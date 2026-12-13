@@ -42,8 +42,10 @@ func (p Ports) lookup(ctx context.Context, c apix.Call, q Probe) output {
 	return start(s, true)
 }
 
+const heldPollMS = 300000
+
 func held(reason string) bool {
-	return slices.Contains([]string{"batch_unit_held", "batch_artifact_missing", "source_alignment_pending"}, reason)
+	return slices.Contains([]string{"allowance_held", "batch_unit_held", "batch_artifact_missing", "source_alignment_pending"}, reason)
 }
 
 func (p Ports) current(ctx context.Context, c apix.Call, id string, repair bool) (Status, bool, error) {
@@ -62,9 +64,18 @@ func (p Ports) current(ctx context.Context, c apix.Call, id string, repair bool)
 	if s.Lane == "" {
 		s.Lane = "fresh"
 	}
-	if s.State == "processing" && held(s.Reason) {
-		v := 300000
-		s.Poll = &v
+	if s.Reason == "allowance_held" {
+		// The next billing period does not guarantee release of parked audio.
+		s.Retry = nil
+		// Only an existing receipt can carry result.held_audio.
+		if s.Result != nil {
+			result := *s.Result
+			result.Held = new(true)
+			s.Result = &result
+		}
+	}
+	if s.State == "processing" && held(s.Reason) || s.State == "queued" && s.Reason == "allowance_held" {
+		s.Poll = new(heldPollMS)
 	}
 	return s, found && s.JobID == id, err
 }

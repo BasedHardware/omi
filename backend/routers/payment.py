@@ -41,6 +41,7 @@ from database.locked_content import has_recoverable_locked_content
 from database.redis_db import claim_payment_recovery_notification, set_credits_invalidation_signal
 from database.redis_db import claim_trial_ending_notification
 from database import trial_decline_deferred_push as trial_decline_store
+from database import auto_monthly as auto_monthly_store
 from config.plan_catalog import _paid_period_still_open, plan_uses_overage
 from utils.subscription_state_machine import (
     project_subscription,
@@ -116,6 +117,7 @@ from utils.overage import (
 from utils.executors import db_executor, stripe_executor, run_blocking
 from utils.log_sanitizer import sanitize
 from utils import monthly_switch, yearly_switch, yearly_switch_price_test
+from utils import auto_monthly_runner
 from utils import omi_flags
 from utils import onboarding_paywall_tests as paywall_tests
 from utils import superwall_revenue
@@ -1676,7 +1678,11 @@ async def _record_trial_decline_owner_state(uid: str, subscription_obj: Mapping,
         await run_blocking(db_executor, trial_decline_store.record_owner_state, *state)
         return
     try:
-        if await run_blocking(db_executor, trial_decline_store.pending_exists):
+        # A waiting automatic-move push (yearly-decline-step-down) is checked against this state too;
+        # without that test's rule there is none, and nothing more is read.
+        if await run_blocking(db_executor, trial_decline_store.pending_exists) or (
+            auto_monthly_runner.rule_active() and await run_blocking(db_executor, auto_monthly_store.pushes_exist)
+        ):
             await run_blocking(db_executor, trial_decline_store.record_owner_state, *state)
     except Exception as error:
         logger.warning('trial decline owner state skipped mode=off error_type=%s', type(error).__name__)
@@ -2475,6 +2481,16 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                     logger.error(f"Error updating subscription after schedule cancellation: {sanitize(str(e))}")
                     if webhook_ledger_enabled():
                         raise HTTPException(503, "Subscription schedule update must be retried") from None
+
+    if event['type'] == 'invoice.payment_failed':
+        # Test yearly-decline-step-down: the notice and the one automatic monthly charge follow a
+        # failed Stripe attempt. Without an active rule nothing is read and Stripe is not called.
+        if auto_monthly_runner.rule_active():
+            if background_tasks is not None:
+                background_tasks.add_task(auto_monthly_runner.handle_payment_failed, event['data']['object'])
+            else:
+                await run_blocking(stripe_executor, auto_monthly_runner.handle_payment_failed, event['data']['object'])
+        return {"status": "success"}
 
     if event['type'] in ('invoice.voided', 'invoice.marked_uncollectible'):
         return await _end_unpaid_cancel_grace(event)

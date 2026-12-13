@@ -236,8 +236,10 @@ async def _connect_to_trigger_pusher(
                 '',
             )
         )
+        secret = os.getenv('PUSHER_SHARED_SECRET')
         socket = await websockets.connect(
             ws_url,
+            extra_headers={'X-Pusher-Secret': secret} if secret else None,
             ping_interval=30,
             ping_timeout=60,
             close_timeout=3,

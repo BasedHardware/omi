@@ -10170,6 +10170,17 @@ class AppLocalizationsId extends AppLocalizations {
   }
 
   @override
+  String homeUnresolvedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Anda memiliki $count tugas yang belum selesai',
+      one: 'Anda memiliki 1 tugas yang belum selesai',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String sharedTasksAdded(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -15229,6 +15240,19 @@ class AppLocalizationsId extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'Pembayaran tahunan Anda sebesar $yearly tidak berhasil. Pada atau setelah $date kami akan memindahkan Anda ke paket bulanan seharga $monthly per bulan. Perbarui kartu Anda untuk tetap di paket tahunan, atau batalkan di $settings.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'Anda sekarang menggunakan paket bulanan';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return 'Pada $date, $price ditagih dan paket diperpanjang setiap bulan. Batalkan di $settings. Untuk pengembalian dana, kirim email ke $email.';
+  }
+
+  @override
   String get trialChargeDeclinedMessage => 'Paket Omi Anda tidak dimulai. Perbarui kartu Anda untuk mengaktifkannya.';
 
   @override
@@ -17321,4 +17345,111 @@ class AppLocalizationsId extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'Rekaman ini saat ini tidak tersedia untuk transkripsi cloud. Silakan coba lagi nanti.';
+
+  @override
+  String get checkingRecording => 'Memeriksa perekaman…';
+
+  @override
+  String get noFailedRecordings => 'Tidak ada perekaman yang gagal';
+
+  @override
+  String get reprocessShort => 'Proses Ulang';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count sumber',
+      one: '1 sumber',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'Proyek';
+
+  @override
+  String get taskProjectUnknown => 'Proyek tidak tersedia';
+
+  @override
+  String get taskProjectNew => 'Proyek Baru';
+
+  @override
+  String get taskProjectRename => 'Ganti Nama Proyek';
+
+  @override
+  String get taskProjectArchive => 'Arsipkan Proyek';
+
+  @override
+  String get taskProjectRestore => 'Pulihkan Proyek';
+
+  @override
+  String get taskProjectAnchor => 'Pilih tugas yang belum ditugaskan untuk memulai proyek ini.';
+
+  @override
+  String get taskProjectName => 'Nama Proyek';
+
+  @override
+  String get taskProjectMove => 'Pindahkan ke Proyek';
+
+  @override
+  String get taskProjectError => 'Gagal memperbarui proyek. Coba lagi.';
+
+  @override
+  String get taskProjectLoadError => 'Gagal memuat proyek.';
+
+  @override
+  String get taskProjectPartial =>
+      'Beberapa tugas tidak dapat dipindahkan. Pastikan proyek dan tugas memiliki tujuan yang sama.';
+
+  @override
+  String get taskProjectArchived => 'Diarsipkan';
+
+  @override
+  String get taskProjectMismatch => 'Pilih proyek terbuka dengan tujuan yang sama.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'Ditambahkan ke $name';
+  }
+
+  @override
+  String get taskProjectCreateFailed => 'Gagal membuat proyek baru. Tugas ini mungkin sudah memiliki proyek.';
+
+  @override
+  String get projectCreateAction => 'Buat Proyek';
+
+  @override
+  String get projectFirstTask => 'Tugas pertama';
+
+  @override
+  String get projectChooseTask => 'Pilih tugas yang sudah ada';
+
+  @override
+  String get projectNoProjects => 'Belum ada proyek';
+
+  @override
+  String get projectEmptyHint => 'Kelompokkan tugas terkait dalam satu proyek agar tetap terkumpul.';
+
+  @override
+  String get projectAlreadyExists => 'Proyek dengan nama ini sudah ada.';
+
+  @override
+  String get projectArchivedHint => 'Pulihkan proyek ini sebelum menambahkan tugas.';
+
+  @override
+  String get projectSavedTaskRetry => 'Tugas tersimpan. Coba lagi untuk menyelesaikan pembuatan proyek.';
+
+  @override
+  String get projectUseTask => 'Gunakan tugas ini';
+
+  @override
+  String get projectChooseTitle => 'Pilih Tugas';
+
+  @override
+  String get projectCreatedFeedback => 'Proyek dibuat';
+
+  @override
+  String get taskProjectPickerTitle => 'Proyek';
 }

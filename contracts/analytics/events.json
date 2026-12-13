@@ -5833,7 +5833,13 @@
       "replaced_by": null,
       "phase": "point",
       "intent": null,
-      "properties": {},
+      "properties": {
+        "ownerAudience": {
+          "type": "int",
+          "wire_name": "owner_audience",
+          "optional": true
+        }
+      },
       "consumers": [
         "subscription-quiet-row"
       ],
@@ -5846,7 +5852,13 @@
       "replaced_by": null,
       "phase": "point",
       "intent": null,
-      "properties": {},
+      "properties": {
+        "ownerAudience": {
+          "type": "int",
+          "wire_name": "owner_audience",
+          "optional": true
+        }
+      },
       "consumers": [
         "subscription-quiet-row"
       ],
@@ -7581,6 +7593,107 @@
       "properties": {},
       "consumers": [
         "agent-connect"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "homeMacCardShown",
+      "wire_name": "Home Mac Card Shown",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {},
+      "consumers": [
+        "home-discovery-prompts"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "homeMacCardTapped",
+      "wire_name": "Home Mac Card Tapped",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {},
+      "consumers": [
+        "home-discovery-prompts"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "homeMacCardDismissed",
+      "wire_name": "Home Mac Card Dismissed",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {},
+      "consumers": [
+        "home-discovery-prompts"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "homeTasksCardShown",
+      "wire_name": "Home Tasks Card Shown",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "count": {
+          "type": "int",
+          "wire_name": "count"
+        }
+      },
+      "consumers": [
+        "home-discovery-prompts"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "homeTasksCardTapped",
+      "wire_name": "Home Tasks Card Tapped",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "count": {
+          "type": "int",
+          "wire_name": "count"
+        }
+      },
+      "consumers": [
+        "home-discovery-prompts"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "homeTasksCardDismissed",
+      "wire_name": "Home Tasks Card Dismissed",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {},
+      "consumers": [
+        "home-discovery-prompts"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "settingsGetMacTapped",
+      "wire_name": "Settings Get Mac Tapped",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {},
+      "consumers": [
+        "home-discovery-prompts"
       ],
       "correlation": null
     },

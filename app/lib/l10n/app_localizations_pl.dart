@@ -10200,6 +10200,17 @@ class AppLocalizationsPl extends AppLocalizations {
   }
 
   @override
+  String homeUnresolvedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Niezakończone zadania: $count',
+      one: 'Masz 1 niezakończone zadanie',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String sharedTasksAdded(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -15258,6 +15269,19 @@ class AppLocalizationsPl extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'Twoja roczna płatność $yearly nie powiodła się. $date lub później przeniesiemy Cię na plan miesięczny za $monthly miesięcznie. Zaktualizuj kartę, aby zostać przy planie rocznym, lub anuluj w $settings.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'Masz teraz plan miesięczny';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return '$date pobrano $price, a plan odnawia się co miesiąc. Anuluj w $settings. W sprawie zwrotu napisz na $email.';
+  }
+
+  @override
   String get trialChargeDeclinedMessage => 'Twój plan Omi się nie rozpoczął. Zaktualizuj kartę, aby go włączyć.';
 
   @override
@@ -17352,4 +17376,111 @@ class AppLocalizationsPl extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'Te nagrania nie są obecnie dostępne do transkrypcji w chmurze. Spróbuj ponownie później.';
+
+  @override
+  String get checkingRecording => 'Sprawdzanie nagrania…';
+
+  @override
+  String get noFailedRecordings => 'Brak nieudanych nagrań';
+
+  @override
+  String get reprocessShort => 'Przetwórz ponownie';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count źródeł',
+      one: '1 źródło',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'Projekty';
+
+  @override
+  String get taskProjectUnknown => 'Projekt niedostępny';
+
+  @override
+  String get taskProjectNew => 'Nowy projekt';
+
+  @override
+  String get taskProjectRename => 'Zmień nazwę projektu';
+
+  @override
+  String get taskProjectArchive => 'Archiwizuj projekt';
+
+  @override
+  String get taskProjectRestore => 'Przywróć projekt';
+
+  @override
+  String get taskProjectAnchor => 'Wybierz nieprzypisane zadanie, aby rozpocząć ten projekt.';
+
+  @override
+  String get taskProjectName => 'Nazwa projektu';
+
+  @override
+  String get taskProjectMove => 'Przenieś do projektu';
+
+  @override
+  String get taskProjectError => 'Nie udało się zaktualizować projektu. Spróbuj ponownie.';
+
+  @override
+  String get taskProjectLoadError => 'Nie udało się wczytać projektów.';
+
+  @override
+  String get taskProjectPartial =>
+      'Nie udało się przenieść niektórych zadań. Sprawdź, czy projekt i zadania mają ten sam cel.';
+
+  @override
+  String get taskProjectArchived => 'Zarchiwizowano';
+
+  @override
+  String get taskProjectMismatch => 'Wybierz otwarty projekt z tym samym celem.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'Dodano do $name';
+  }
+
+  @override
+  String get taskProjectCreateFailed => 'Nie udało się utworzyć nowego projektu. To zadanie może już mieć projekt.';
+
+  @override
+  String get projectCreateAction => 'Utwórz projekt';
+
+  @override
+  String get projectFirstTask => 'Pierwsze zadanie';
+
+  @override
+  String get projectChooseTask => 'Wybierz istniejące zadanie';
+
+  @override
+  String get projectNoProjects => 'Nie ma jeszcze projektów';
+
+  @override
+  String get projectEmptyHint => 'Grupuj powiązane zadania w projektach, aby mieć je w jednym miejscu.';
+
+  @override
+  String get projectAlreadyExists => 'Projekt o tej nazwie już istnieje.';
+
+  @override
+  String get projectArchivedHint => 'Przywróć ten projekt przed dodaniem zadań.';
+
+  @override
+  String get projectSavedTaskRetry => 'Zadanie zostało zapisane. Spróbuj ponownie, aby ukończyć tworzenie projektu.';
+
+  @override
+  String get projectUseTask => 'Użyj tego zadania';
+
+  @override
+  String get projectChooseTitle => 'Wybierz zadanie';
+
+  @override
+  String get projectCreatedFeedback => 'Projekt został utworzony';
+
+  @override
+  String get taskProjectPickerTitle => 'Projekt';
 }

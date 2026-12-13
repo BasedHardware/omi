@@ -77,6 +77,29 @@ void main() {
     });
   }
   for (final status in [404, 409, 200]) {
+    test('label corrections opt out of training and never fall back to bulk: $status', () async {
+      final requests = <ApiRequest>[];
+      final result = await correctRecordingLabels(
+          'c1',
+          [
+            {
+              'conversation_id': 'c1',
+              'segment_ids': ['a']
+            }
+          ],
+          personId: 'maya',
+          wholeRecording: false,
+          episodeId: 'old', send: (request) async {
+        requests.add(request);
+        return http.Response(
+            status == 200 ? '{"enabled":false}' : '{"detail":"recording_speaker_rename_disabled"}', status);
+      });
+      expect(result, isA<ApiFailure<int>>());
+      expect(requests.single.url, endsWith('/conversations/c1/recording-speakers'));
+      expect(jsonDecode(requests.single.body)['use_for_speech_training'], isFalse);
+    });
+  }
+  for (final status in [404, 409, 200]) {
     test('disabled or old recording server falls back to explicit per-conversation ids: $status', () async {
       final requests = <ApiRequest>[];
       final result = await assignRecordingSpeakers(

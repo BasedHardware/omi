@@ -39,13 +39,11 @@ def listen_rule(snapshot: dict, matchers: list[dict]) -> dict:
     if len(matched) != 1 or matched[0].get('routeRules'):
         raise ValueError('expected one path-rule matcher for the Listen host')
     rules = [rule for rule in matched[0]['pathRules'] if PATHS.intersection(rule['paths'])]
-    # Select the capture rule by the identity of its paths. A separate rule that
-    # carries only the declared display paths is the documented end state and is
-    # left untouched (display then stays on the incumbent through a stage); an
-    # undeclared path inside the capture rule still fails closed.
     if len(rules) != 1 or not PATHS <= frozenset(rules[0]['paths']):
         raise ValueError('expected one rule carrying the Listen capture paths')
     rule = rules[0]
+    if any(other is not rule and DISPLAY_PATHS.intersection(other['paths']) for other in matched[0]['pathRules']):
+        raise ValueError('a separate Listen display route cannot be drained safely')
     if frozenset(rule['paths']) - RULE_PATHS:
         raise ValueError('expected the declared Listen paths in one exclusive rule')
     if rule.get('urlRedirect'):

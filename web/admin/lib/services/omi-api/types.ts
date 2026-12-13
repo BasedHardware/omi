@@ -4,7 +4,7 @@
 // adapters (request-body builders, client-narrowed unions) that are not backend
 // schema.
 
-import type { App } from './omiApi.generated';
+import type { App } from "./omiApi.generated";
 
 /**
  * `OmiApp` is the legacy alias for the generated `App` schema — the backend
@@ -19,24 +19,34 @@ export type OmiApp = App;
  * accepting other strings the API may return.
  */
 export type OmiAppCapability =
-  | 'memories'
-  | 'chat'
-  | 'proactive_notification'
-  | 'external_integration'
-  | 'persona'
+  | "memories"
+  | "chat"
+  | "proactive_notification"
+  | "external_integration"
+  | "persona"
   | (string & {});
 
 /**
  * App status. The backend `App.status` is typed as `string`; this union
  * narrows to the known values the admin UI renders.
  */
-export type OmiAppStatus = 'approved' | 'pending' | 'rejected' | 'under-review' | (string & {});
+export type OmiAppStatus =
+  | "approved"
+  | "pending"
+  | "rejected"
+  | "under-review"
+  | (string & {});
 
 /**
  * App payment plan. The backend `App.payment_plan` is typed as `string`;
  * this union narrows to the known values the admin UI renders.
  */
-export type OmiPaymentPlan = 'free' | 'one-time' | 'monthly' | 'yearly' | (string & {});
+export type OmiPaymentPlan =
+  | "free"
+  | "one-time"
+  | "monthly"
+  | "yearly"
+  | (string & {});
 
 /**
  * Request-body builder for create/update app. Client-side shape derived from
@@ -45,25 +55,25 @@ export type OmiPaymentPlan = 'free' | 'one-time' | 'monthly' | 'yearly' | (strin
 export type OmiAppInput = Partial<
   Omit<
     OmiApp,
-    | 'id'
-    | 'uid'
-    | 'approved'
-    | 'status'
-    | 'reviews'
-    | 'user_review'
-    | 'rating_avg'
-    | 'rating_count'
-    | 'deleted'
-    | 'installs'
-    | 'created_at'
-    | 'payment_product_id'
-    | 'payment_price_id'
-    | 'payment_link_id'
-    | 'payment_link'
-    | 'is_user_paid'
-    | 'thumbnail_urls'
-    | 'is_popular'
-    | 'is_influencer'
+    | "id"
+    | "uid"
+    | "approved"
+    | "status"
+    | "reviews"
+    | "user_review"
+    | "rating_avg"
+    | "rating_count"
+    | "deleted"
+    | "installs"
+    | "created_at"
+    | "payment_product_id"
+    | "payment_price_id"
+    | "payment_link_id"
+    | "payment_link"
+    | "is_user_paid"
+    | "thumbnail_urls"
+    | "is_popular"
+    | "is_influencer"
   >
 >;
 
@@ -73,33 +83,33 @@ export type OmiAppInput = Partial<
 // are not part of the Omi REST OpenAPI surface.
 // ---------------------------------------------------------------------------
 
-export interface StripePayout {
+export interface PayoutApp {
   id: string;
-  object: 'payout';
-  amount: number;
-  arrival_date: number;
-  automatic: boolean;
-  balance_transaction: string;
-  created: number;
-  currency: string;
-  description: string;
-  destination: string;
-  failure_balance_transaction?: string;
-  failure_code?: string;
-  failure_message?: string;
-  livemode: boolean;
-  metadata: Record<string, string>;
-  method: string;
-  original_payout?: string;
-  reversed_by?: string;
-  source_type: string;
-  statement_descriptor?: string;
-  status: 'paid' | 'pending' | 'in_transit' | 'canceled' | 'failed';
-  type: 'bank_account' | 'card' | 'fpx';
+  name: string;
+  uid: string;
 }
 
 export interface PayoutWithAppInfo {
-  payout: StripePayout;
-  appName: string;
-  uid: string;
+  payout: Pick<
+    import("stripe").default.Payout,
+    | "id"
+    | "amount"
+    | "arrival_date"
+    | "automatic"
+    | "created"
+    | "currency"
+    | "description"
+    | "failure_message"
+    | "livemode"
+    | "method"
+    | "status"
+    | "type"
+  >;
+  apps: PayoutApp[];
+}
+
+export interface AppPayoutPage {
+  payouts: PayoutWithAppInfo[];
+  partial: boolean;
+  nextCursor: string | null;
 }
