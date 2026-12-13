@@ -1,0 +1,4 @@
+{
+  "change": "Fixed a crash when on-device transcription starts",
+  "platforms": ["ios"]
+}
