@@ -116,7 +116,8 @@ provide a reliable captured duration. Produced ids come from new_memories and
 updated_memories when the job result is available.
 
 Paid work remains synchronous, matching existing user reprocess behavior.
-Retry All reserves up to five retryable items before executing any claims.
+[Retry All](listen_pusher_pipeline/changes/2026-12-13-bounded-attention-recovery.md)
+reserves up to five retryable items before executing any claims.
 Only claimed operations appear in `operations`. The `remaining` count covers
 retryable items beyond the batch within this read, so zero does not rule out
 more items outside the scan window. The reserving request
