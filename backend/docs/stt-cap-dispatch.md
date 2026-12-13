@@ -535,8 +535,10 @@ receipts. This resumes choices parked by an earlier rollover without a new tap. 
 trial grant also rolls, whatever the capacity, keeping its remaining hours, cutoff
 and cursors, since the daily limit can carry it past the month's end. An upgrade
 release rolls only on an unlimited plan and stays automatic (throttled); the Mac app
-has no Process button to resume it. The store re-checks the plan inside its
-transaction, `BACKLOG_RELEASE_ENABLED=false` stops a release before it rolls, and
+has no Process button to resume it. The roll transaction re-checks the row against
+the caller's plan read, a rolled choice stops (back to the Process button) if the
+owner later moves to a finite plan, `BACKLOG_RELEASE_ENABLED=false` stops a release
+before it rolls and shows the Process button, and
 `BACKLOG_UPGRADE_RELEASE_ROLLS_ENABLED=false` restores the tap-only rule for upgrade
 releases (holds stay held). New recordings after reset process normally; older held audio
 and deferred text stay waiting. For every explicitly chosen provider request, current

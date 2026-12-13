@@ -281,3 +281,49 @@ async def test_a_rolled_legacy_reservation_keeps_its_automatic_source(visit, mon
     monkeypatch.setattr(worker, '_process', process)
     await worker.run(UID)
     assert sources == [source]
+
+
+def test_a_roll_marks_the_month_it_carried_the_choice_into(summary):
+    client = summary(october(automatic=True))
+    store.roll(UID, period='2026-11', cutoff=NOW, **UNLIMITED)
+    assert client.rows[SUMMARY]['rolled_into'] == '2026-11'
+
+
+async def test_a_rolled_choice_stops_when_the_owner_moved_to_a_finite_plan(visit, monkeypatch):
+    # Rolled into November on Unlimited, then downgraded to Plus: November consent was never given.
+    visit.job.update(period='2026-11', token='november', cutoff=NOW, rolled_into='2026-11', automatic=True)
+    monkeypatch.setattr(funded, 'capacity', lambda allowance: (100.0, 1000.0))
+    monkeypatch.setattr(worker.store, 'claim', lambda uid, token, period: 'lease')
+    monkeypatch.setattr(worker.store, 'checkpoint', lambda *a: True)
+    finished = []
+    monkeypatch.setattr(worker.store, 'finish', lambda *a: finished.append(a) or False)
+    monkeypatch.setattr(worker, '_selected', AsyncMock(return_value=True))
+    hold = SimpleNamespace(id='held', to_dict=lambda: {'listed_at': 9, 'created_at': NOW - 3600, 'state': 'held'})
+    monkeypatch.setattr(worker, '_page', lambda uid, kind, cursor: [('audio', hold)] if kind == 'audio' else [])
+    monkeypatch.setattr(worker.cap_hold, 'remaining_seconds', lambda row: 60)
+    monkeypatch.setattr(worker.cap_hold_reservations, 'open_units', lambda *a, **kw: 0.0)
+    processed = []
+
+    async def process(uid, item):
+        processed.append(item['id'])
+        return worker.AttemptOutcome.COMPLETE
+
+    monkeypatch.setattr(worker, '_process', process)
+    await worker.run(UID)
+    assert processed == [] and len(finished) == 1
+
+
+def test_under_the_release_kill_switch_an_earlier_upgrade_release_offers_the_process_button(monkeypatch):
+    monkeypatch.setenv('BACKLOG_RELEASE_ENABLED', 'false')
+    monkeypatch.setattr(funded, 'enabled', lambda uid, lane=None: True)
+    monkeypatch.setattr(funded, 'period_id', lambda: '2026-11')
+    monkeypatch.setattr(funded, 'capacity', lambda allowance: (None, None))
+    result = backlog.snapshot(
+        UID,
+        allowance=SimpleNamespace(managed=True),
+        audio={'count': 4, 'seconds': 240},
+        summary=october(automatic=True),
+        paid=True,
+    )
+    assert result.state == 'waiting_choice'
+    assert backlog.rolls(october(), None) is True  # a tap is not gated by the release kill switch

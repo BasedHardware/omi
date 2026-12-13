@@ -4,7 +4,7 @@ from typing import Any
 import math
 import time
 
-from config.backlog_release import PRIORITY_HOURS, upgrade_release_rolls
+from config.backlog_release import PRIORITY_HOURS, enabled as release_enabled, upgrade_release_rolls
 from config.rate_card import recording_units_per_hour, standard_chat_units, budget_units
 from config.plan_catalog import resolve_subscription_entitlements, allocation_limit
 from config.stt_cap_dispatch import TRIAL_RECOVERY_GRANT_HOURS, recovery_cohort_admits
@@ -174,6 +174,8 @@ def rolls(row: dict, remaining: float | None) -> bool:
 
     return (
         store.roll_allowed(row, unlimited=remaining is None, upgrade_releases=upgrade_release_rolls())
+        # Under the release kill switch an automatic row cannot run, so it shows the Process button.
+        and (not row.get('automatic') or release_enabled())
         and row.get('state') == 'processing'
         and isinstance(row.get('period'), str)
         and row['period'] < funded_processing.period_id()

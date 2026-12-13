@@ -176,6 +176,7 @@ def start(
             'scope_skipped': False,
             'cursor_audio': None,
             'cursor_text': None,
+            'rolled_into': None,
         }
         if current.get('state') != 'processing':
             stage_queue_rows(tx, 'processing_backlog_choices', 'in')
@@ -230,6 +231,8 @@ def roll(uid: str, *, period: str, cutoff: float, unlimited: bool, upgrade_relea
             'cursor_text': None,
             'lease_until': 0,
             'rolled_from': previous,
+            # Consent from an earlier month: it stops if the owner later moves to a finite plan.
+            'rolled_into': period,
         }
         if row.get('trial_grant'):
             for kept in ('cutoff', 'remaining', 'cursor_audio', 'cursor_text'):
@@ -433,6 +436,7 @@ def finish(uid: str, token: str, lease: str, period: str) -> bool:
                     'cursor_audio': None,
                     'cursor_text': None,
                     'lease_until': 0,
+                    'rolled_into': None,
                 },
             )
             return True
