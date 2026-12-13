@@ -40,8 +40,6 @@ def _checkout(platform='ios', uid='uid_1', rule=IOS_RULE, **request_fields):
         return SimpleNamespace(url='https://checkout.stripe.com/c/pay/cs_test', id='cs_test')
 
     def snapshot():
-        if isinstance(rule, Exception):
-            raise rule
         return superwall_revenue.omi_flags.Snapshot(1, {FLAG_KEY: rule} if rule else {})
 
     with (
@@ -96,7 +94,10 @@ def test_no_rule_is_todays_call():
 
 
 def test_unreadable_flag_store_is_todays_call():
-    assert _checkout(rule=RuntimeError('flag store down'), superwall_paywall=True) == BASELINE
+    with patch.object(
+        superwall_revenue.omi_flags, 'shows_superwall_paywall', side_effect=RuntimeError('flag store down')
+    ):
+        assert _checkout(superwall_paywall=True) == BASELINE
 
 
 def test_superwall_paywall_must_be_a_boolean_when_sent():
