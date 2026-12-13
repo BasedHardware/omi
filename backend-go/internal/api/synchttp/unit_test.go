@@ -313,3 +313,14 @@ func TestAllowancePoll(t *testing.T) {
 		t.Errorf("parked receipt treated as terminal: %s, %v", raw, err)
 	}
 }
+
+func TestLifecycleSpeechRetentionWire(t *testing.T) {
+	var s Status
+	if err := json.Unmarshal([]byte(`{"status":"completed","result":{"speech_detected_no_text":true}}`), &s); err != nil {
+		t.Fatal(err)
+	}
+	wire, err := json.Marshal(s)
+	if err != nil || !bytes.Contains(wire, []byte(`"speech_detected_no_text":true`)) {
+		t.Fatalf("retention signal lost: %s %v", wire, err)
+	}
+}

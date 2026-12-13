@@ -25,11 +25,12 @@ type UploadStatus struct {
 
 // UploadResult lists the conversations and failure counts for a finished upload.
 type UploadResult struct {
-	New     []string `json:"new_memories"`
-	Updated []string `json:"updated_memories"`
-	Failed  int      `json:"failed_segments"`
-	Total   int      `json:"total_segments"`
-	Errors  []string `json:"errors"`
+	SpeechDetectedNoText bool     `json:"speech_detected_no_text,omitempty"`
+	New                  []string `json:"new_memories"`
+	Updated              []string `json:"updated_memories"`
+	Failed               int      `json:"failed_segments"`
+	Total                int      `json:"total_segments"`
+	Errors               []string `json:"errors"`
 }
 
 // Status reads the state of all chunks associated with an admitted upload.
@@ -40,7 +41,7 @@ func (s *Store) Status(ctx context.Context, a queue.Admitting, handle string) (U
 	status := UploadStatus{JobID: handle, Status: "queued", PollAfter: 3000}
 	rows, err := s.pool.Query(ctx, `SELECT c.state,
 		COALESCE(s.deleted_at IS NOT NULL,false),COALESCE(s.revision>s.flushed,false),
-		c.result IS NOT NULL,COALESCE(s.conversation_id,''),
+		c.result IS NOT NULL,COALESCE(c.metadata->'speech_detected_no_text'='true'::jsonb,false),COALESCE(s.conversation_id,''),
 		COALESCE(NOT s.live AND s.session_id='bss_'||c.chunk_key,false),
 		COALESCE((c.upload_details->($2::text)->>0)::integer,1), COALESCE(c.upload_details->($2::text)->>1,'fresh'),
 		c.state='pending' AND c.route='gpu' AND t.entitlement_check_at IS NOT NULL
@@ -55,10 +56,13 @@ func (s *Store) Status(ctx context.Context, a queue.Admitting, handle string) (U
 	parked := 0
 	for rows.Next() {
 		var state session.State
-		var deleted, dirty, hasResult, creates, held bool
+		var deleted, dirty, hasResult, noText, creates, held bool
 		var cid string
-		if err := rows.Scan(&state, &deleted, &dirty, &hasResult, &cid, &creates, &status.Files, &status.Lane, &held); err != nil {
+		if err := rows.Scan(&state, &deleted, &dirty, &hasResult, &noText, &cid, &creates, &status.Files, &status.Lane, &held); err != nil {
 			return UploadStatus{}, err
+		}
+		if noText && !deleted && state == session.Complete {
+			result.SpeechDetectedNoText = true
 		}
 		if held && !deleted {
 			parked++
@@ -75,6 +79,8 @@ func (s *Store) Status(ctx context.Context, a queue.Admitting, handle string) (U
 		status.Status = "completed"
 		if status.Failed == status.Total {
 			status.Status = "failed"
+		} else if status.Failed > 0 {
+			status.Status = "partial_failure"
 		}
 		status.PollAfter = 0
 		slices.Sort(result.New)

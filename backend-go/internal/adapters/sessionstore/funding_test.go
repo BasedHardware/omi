@@ -256,3 +256,31 @@ func TestLifecycleMixedTerminalUpload(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestLifecycleSpeechWithoutText(t *testing.T) {
+	s, q := testStore(t)
+	ctx := t.Context()
+	err := q.Tenant(ctx, "owner", func(sc *queue.Scope) error {
+		a := sc.Admitting()
+		c := addFundedChunk(t, s, a, 100, session.GPU, session.PlatformFunded)
+		leases, err := s.Claim(ctx, session.GPU, 1, 10, time.Minute)
+		if err != nil || len(leases) != 1 {
+			t.Fatalf("claim = %v, %v", leases, err)
+		}
+		token := leases[0].Reservation()
+		if ok, err := s.Authorize(ctx, a, c.Key, token); err != nil || !ok {
+			t.Fatalf("authorize = %t, %v", ok, err)
+		}
+		if ok, err := s.Settle(ctx, a, c.Key, token, session.Result{Paid: true, SpeechDetectedNoText: true}); err != nil || !ok {
+			t.Fatalf("settle = %t, %v", ok, err)
+		}
+		status, err := s.Status(ctx, a, c.Key.UploadID())
+		if err != nil || status.Status != "completed" || status.Failed != 0 || status.Result == nil || !status.Result.SpeechDetectedNoText || len(status.Result.New) != 0 {
+			t.Fatalf("retention status = %+v, %v", status, err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
