@@ -670,6 +670,55 @@ def recording_relayed_by_phone_app(uid: str, recording_id: Optional[str], *, fir
     return fields.get('source') in OMI_DEVICE_SOURCES and fields.get('client_platform') in PHONE_APP_PLATFORMS
 
 
+# Upload ledger rows read past a silence's start; more than this counts as capture on its own.
+CAPTURE_LEDGER_ROWS = 20
+
+
+def capture_since(
+    uid: str, silent_since: datetime, day_ago: datetime, now: datetime, *, firestore_client: Any = None
+) -> Optional[str]:
+    """Which server record shows the account captured audio though no conversation came of it; None when none does.
+
+    ``upload_arrived``: an offline upload reached the server in ``[day_ago, now)`` (upload ledger).
+    ``upload_unfinished``: an upload that arrived since ``silent_since`` is not completed yet (still
+    processing, held or partial). ``listen_session``: a capture socket opened in ``[day_ago, now)``
+    whose conversation row was not kept. Neither record names the device, so a phone-microphone
+    capture counts too.
+    """
+    from utils.sync.stage import collection_name
+
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    user = client.collection('users').document(uid)
+    ledger = (
+        user.collection(collection_name('sync_content_ledger'))
+        .where(filter=FieldFilter('created_at', '>=', min(silent_since, day_ago)))
+        .order_by('created_at')
+        .limit(CAPTURE_LEDGER_ROWS)
+        .select(['created_at', 'status'])
+    )
+    rows = [_typed_doc(doc) for doc in ledger.stream()]
+    if len(rows) >= CAPTURE_LEDGER_ROWS:
+        return 'upload_arrived'
+    for row in rows:
+        created_at = row.get('created_at')
+        if not isinstance(created_at, datetime) or created_at >= now:
+            continue
+        if created_at >= day_ago:
+            return 'upload_arrived'
+        if created_at >= silent_since and row.get('status') != 'completed':
+            return 'upload_unfinished'
+    sessions = (
+        user.collection('recording_sessions')
+        .where(filter=FieldFilter('created_at', '>=', day_ago))
+        .where(filter=FieldFilter('created_at', '<', now))
+        .limit(1)
+        .select(['created_at'])
+    )
+    for _doc in sessions.stream():
+        return 'listen_session'
+    return None
+
+
 def _get_users_in_timezones(timezones: list[str], filter: str) -> List[Any]:
     """Query main user documents by timezone, then get tokens from subcollection and legacy field"""
     users: List[Any] = []

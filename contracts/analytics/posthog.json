@@ -297,6 +297,8 @@
     "Pendant Stop Question Answered",
     "Pendant Stop Question Dismissed",
     "Capture Day Marked",
+    "Skip Day Silence Day Recorded",
+    "Skip Day Recording Days",
     "Add MCP Server Opened",
     "MCP Active",
     "Agent Key Created",
@@ -3691,6 +3693,24 @@
    ],
    "note": "Server mark (backend/utils/capture_day_mark.py): at most one row per account per captured UTC day, sent when the account's first kept live, sync or desktop conversation from that day is stored. Kept in full because its reader counts captured days per account. The estimate predates first data and is the midpoint of two measured bounds over 2026-11-21..27, the last full week before the keep-list default sampled the phone events at 2%: the mean daily number of accounts whose app reported a saved, kept conversation (Memory Created) or a desktop recording (about 1,900, low because the app does not see conversations created while it is closed), and the mean daily number of accounts with any phone or desktop capture event (about 2,610, high because a session with no kept conversation sends no mark). Replace it with a 7-day count once live.",
    "preserve_coverage": true
+  },
+  "Skip Day Silence Day Recorded": {
+    "est_events_per_day": 515,
+    "identified": true,
+    "purpose": "product",
+    "reader": [
+      "product/experiments/skip-day-silence-push.md"
+    ],
+    "note": "Server outcome of the skip-day-silence-push experiment (backend/utils/other/skip_day_silence_push.py): one row per due moment, 24 hours after it, both arms. Kept in full because the experiment's primary metric reads it per account. The estimate predates first data: the read-only replay of 2026-12-06..12 gave 4,857 due moments in 7 days, 25.8% of them excluded as connected without a conversation, at 100% enrollment. Replace it with a 7-day count once live."
+  },
+  "Skip Day Recording Days": {
+    "est_events_per_day": 165,
+    "identified": true,
+    "purpose": "product",
+    "reader": [
+      "product/experiments/skip-day-silence-push.md"
+    ],
+    "note": "Server outcome of the skip-day-silence-push experiment: one row per exposed account, 7 days after its first due moment, both arms. Kept in full because the secondary metric and the uninstall guard read it per account. The estimate predates first data: about 82 new first-due accounts per arm per day in the 2026-12-06..12 replay at 100% enrollment. Replace it with a 7-day count once live."
   },
   "Capture Stall Episode": {
    "est_events_per_day": 3900,

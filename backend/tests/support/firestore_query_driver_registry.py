@@ -2920,6 +2920,29 @@ _add(
         domains={'since': [None, datetime(2026, 12, 1, tzinfo=timezone.utc)]},
     )
 )
+_add(
+    DriverEntry(
+        'database.notifications.capture_since',
+        base={
+            'uid': UID,
+            'silent_since': datetime(2026, 11, 29, tzinfo=timezone.utc),
+            'day_ago': datetime(2026, 11, 30, tzinfo=timezone.utc),
+            'now': datetime(2026, 12, 1, tzinfo=timezone.utc),
+        },
+        patchers=(_stub('utils.sync.stage.current_stage', 'prod'),),
+    )
+)
+_add(
+    DriverEntry(
+        'database.skip_day_silence_push.get_pendant_rows',
+        base={
+            'source': 'omi',
+            'since': datetime(2026, 12, 1, tzinfo=timezone.utc),
+            'until': datetime(2026, 12, 2, tzinfo=timezone.utc),
+            'limit': 5000,
+        },
+    )
+)
 _add(DriverEntry('database.summary_ready_push.get_first_conversations', base={'uid': UID, 'limit': 100}))
 _add(DriverEntry('database.summary_ready_push.has_fresh_summary', base={'uid': UID, 'since': 1764950400.0}))
 _add(

@@ -2515,6 +2515,7 @@ environment_shared:
           SILENT_DEVICE_PUSH_MODE: {value: 'off', category: rollout}
           SUMMARY_READY_PUSH_MODE: {value: 'off', category: rollout}
           FIRST_WEEK_SILENCE_PUSH_MODE: {value: 'off', category: rollout}
+          SKIP_DAY_SILENCE_PUSH_MODE: {value: 'off', category: rollout}
           TRIAL_DECLINE_PUSH_MODE: {value: 'off', category: rollout}
       x-connector-sync-job:
         flags:

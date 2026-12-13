@@ -736,6 +736,18 @@
       "reviewed": "2026-12-09"
     },
     {
+      "site": "backend/database/notifications.py",
+      "expression": "collection_name('sync_content_ledger')",
+      "collection_pattern": "sync_content_ledger*",
+      "owner": "notifications job silence pushes (first-week-daily-silence-push, skip-day-silence-push) / MUX",
+      "unit": "one capture_since check for one account at its 10:00 hour due check",
+      "reads_per_unit_budget": 22,
+      "reads_per_day_budget": 200000,
+      "basis": "planning-bound",
+      "source": "Owner-scoped only: one range query on the owner's own ledger (created_at since the silence began, field-masked to created_at and status, limit 20), then one range query on the owner's recording_sessions (limit 1): at most 21 reads plus the empty-result minimum. Called only for an account every other check already admits, in the four 15-minute ticks of its 10:00 hour: the 2026-12-06..12 replay gave at most 915 skip-day and about 525 first-week such accounts a day, so about 6,000 checks and 130,000 reads a day at most. Remeasure if either rule's due moments exceed 2,000 a day.",
+      "reviewed": "2026-12-13"
+    },
+    {
       "site": "backend/utils/support/transcription_credit.py",
       "expression": "f'{namespace}_jobs'",
       "collection_pattern": "batch_pipeline_*_jobs",

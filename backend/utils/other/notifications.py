@@ -40,6 +40,7 @@ from utils.other.silent_device_push import MODE_OFF as SILENT_DEVICE_MODE_OFF
 from utils.other.silent_device_push import PASS_TIMEOUT_SECONDS as SILENT_DEVICE_PASS_TIMEOUT_SECONDS
 from utils.other.silent_device_push import mode as silent_device_push_mode
 from utils.other.silent_device_push import run_silent_device_push
+from utils.other.skip_day_silence_push import run_skip_day_silence_pass
 from utils.other.summary_ready_push import run_summary_ready_pass
 from utils.other.trial_decline_deferred_push import MODE_OFF as TRIAL_DECLINE_MODE_OFF
 from utils.other.trial_decline_deferred_push import PASS_TIMEOUT_SECONDS as TRIAL_DECLINE_PASS_TIMEOUT_SECONDS
@@ -560,12 +561,12 @@ async def _acquire_notifications_job_run_lock(token: str) -> bool:
 
 
 async def _run_push_passes(run_locked: bool) -> None:
-    """The silent-device pass, the deferred trial decline pass, the summary-ready pass, then the
-    first-week silence pass, one after the other in one task.
+    """The silent-device pass, the deferred trial decline pass, the summary-ready pass, the
+    first-week silence pass, then the skip-day silence pass, one after the other in one task.
 
     Each is off by env, and neither a failure nor a hang costs the recap. A silent-device pass
     that timed out may still hold its 8 workers, so the trial pass skips that tick: the two
-    never hold more than 8 workers between them. The run lock is held up to the four timeouts.
+    never hold more than 8 workers between them. The run lock is held up to the five timeouts.
     """
     if not run_locked:
         return  # no pass without the job's run lock
@@ -579,6 +580,7 @@ async def _run_push_passes(run_locked: bool) -> None:
     await _run_trial_decline_deferred_push(silent_timed_out)
     await run_summary_ready_pass(run_locked)
     await run_first_week_silence_pass(run_locked)
+    await run_skip_day_silence_pass(run_locked)
 
 
 async def _run_trial_decline_deferred_push(silent_timed_out: bool) -> None:

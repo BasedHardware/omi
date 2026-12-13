@@ -42,6 +42,12 @@ def account_claimed(uid: str) -> bool:
     return bool(redis_db.r.exists(_account_key(uid)))
 
 
+def claimed_within(uid: str, gap_seconds: int, within_seconds: int) -> bool:
+    """Whether the account's gap of ``gap_seconds`` started less than ``within_seconds`` ago. Read-only."""
+    ttl = int(redis_db.r.ttl(_account_key(uid)))
+    return ttl > 0 and gap_seconds - ttl < within_seconds
+
+
 def reserve_daily_slot(day: str, cap: int) -> bool:
     """Atomically take one of the ``cap`` pushes of UTC day ``day`` (YYYY-MM-DD). Never refunded."""
     key = _day_key(day)
