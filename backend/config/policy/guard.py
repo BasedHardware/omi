@@ -23,8 +23,8 @@ LIVE_OBSERVABILITY_ENV_KEYS = frozenset(
 # Read declarations with AST so this check remains stdlib-only and import-pure.
 def protected_env_keys():
     directory = Path(__file__).resolve().parent
-    snapshot = ast.parse((directory / 'batch.py').read_text())
-    switches = ast.parse((directory / 'kill_switches.py').read_text())
+    snapshot = ast.parse((directory / 'batch.py').read_text(encoding='utf-8'))
+    switches = ast.parse((directory / 'kill_switches.py').read_text(encoding='utf-8'))
     owned = next(
         ast.literal_eval(node.value.args[0])
         for node in snapshot.body
@@ -173,7 +173,7 @@ def scan(root: Path):
             relative = path.relative_to(backend).as_posix()
             if relative.startswith('config/policy/'):
                 continue
-            source = path.read_text()
+            source = path.read_text(encoding='utf-8')
             errors.extend(stage_policy_reads(source, relative))
             for key in env_reads(source):
                 if key in protected or (
@@ -192,11 +192,11 @@ def violations(root: Path):
 
 def registry_violations(root: Path):
     rows = {}
-    for line in (root / 'config/feature-flags.yaml').read_text().splitlines():
+    for line in (root / 'config/feature-flags.yaml').read_text(encoding='utf-8').splitlines():
         if line.strip().startswith('- {'):
             row = json.loads(line.strip()[2:])
             rows[row['key']] = row
-    switches = ast.parse((root / 'backend/config/policy/kill_switches.py').read_text())
+    switches = ast.parse((root / 'backend/config/policy/kill_switches.py').read_text(encoding='utf-8'))
     keys = next(
         ast.literal_eval(n.value)
         for n in switches.body
