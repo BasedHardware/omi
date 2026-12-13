@@ -47,8 +47,8 @@ exposure, including accounts with zero hours. Use `Mobile Device Health Daily` a
 complete days after exposure and reports observed zeroes separately from accounts that never report.
 Wait two days for telemetry after the window. Check coverage, arm counts and sample ratio first.
 
-**Secondary metric:** share of exposed accounts with any connected hour in the 7 days after
-exposure (same readout).
+**Secondary metric:** reconnects after exposure: the share of exposed accounts with any connected
+hour in the 7 days after exposure (same readout).
 
 **Guards:** conversations per exposed account over the same 14 days do not fall in the test arm
 (count them from each account's server conversation list; PostHog keeps a 2% sample of
@@ -58,6 +58,10 @@ Taps by audience come from `subscription-quiet-row-by-audience.sql` and are desc
 
 **Why this audience:** of about 5,700 owners whose app sent a health report Dec 7-11, 1,713 wore
 the pendant 0 hours; 901 of those wore it in Oct-Nov.
+
+**Production hold:** the production rule stays off until Nik confirms the 50/50 split for this
+test (Chief of staff for Nik, 2026-12-13). Development, QA-only rules and readout preparation
+continue.
 
 **Release:** verify on a device with a QA-only Omi rule (debug builds can force the test arm with
 `--dart-define=OMI_HOME_QUIET_OWNER_ROW=1`). Start the PostHog readout and enable the Omi rule at
