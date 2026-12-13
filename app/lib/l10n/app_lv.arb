@@ -294,8 +294,6 @@
     "insights": "Ieskati",
     "memories": "Atmiņas",
     "minsUsedThisMonth": "{used} no {limit} min izmantots šomēnes",
-    "wordsUsedThisMonth": "{used} no {limit} vārdiem izmantots šomēnes",
-    "insightsUsedThisMonth": "{used} no {limit} ieskatiem iegūts šomēnes",
     "visibility": "Redzamība",
     "visibilitySubtitle": "Kontrolējiet, kuras sarunas parādās jūsu sarakstā",
     "showShortConversations": "Rādīt īsas sarunas",

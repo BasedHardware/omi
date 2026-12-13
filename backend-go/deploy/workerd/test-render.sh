@@ -11,6 +11,8 @@ render() {
 
 disabled="$(render --set migration.enabled=false)"
 enabled="$(render --set migration.enabled=true)"
+[[ "$disabled" == *'terminationGracePeriodSeconds: 65'* ]] ||
+  { echo 'workerd requires 65s for drain, claim release and shutdown' >&2; exit 1; }
 for fragment in 'kind: Job'; do
   if [[ "$disabled" == *"$fragment"* || "$enabled" != *"$fragment"* ]]; then
     echo "Unexpected boolean switch behavior for $fragment" >&2

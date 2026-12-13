@@ -546,6 +546,16 @@ class NewestConversation(NamedTuple):
     recording_ids: Tuple[str, ...]  # the recordings a server-cut conversation came from; empty when too many
 
 
+class DatedConversation(NamedTuple):
+    """One conversation as the first-week silence push reads it: its start and what ``NewestConversation`` holds."""
+
+    created_at: datetime
+    last_activity_at: datetime
+    source: Optional[str]
+    client_platform: Optional[str]
+    recording_ids: Tuple[str, ...]
+
+
 def get_paid_plan_users(limit: int, *, firestore_client: Any = None) -> List[Tuple[str, Dict[str, Any]]]:
     """Up to ``limit`` accounts whose stored plan is a paid one, as ``(uid, fields)``.
 
@@ -569,6 +579,61 @@ def get_silent_device_user(uid: str, *, firestore_client: Any = None) -> Optiona
     return _typed_doc(doc) if doc.exists else None
 
 
+_CONVERSATION_MARK_FIELDS = [
+    'created_at',
+    'finished_at',
+    'recorded_end',
+    'source',
+    'client_platform',
+    'recording_pieces',
+    'v3_recording_ids',
+]
+
+
+def _newest_conversation(fields: Dict[str, Any]) -> Optional[NewestConversation]:
+    """One conversation row as the silence pushes read it; None when it has no creation time."""
+    created_at = fields.get('created_at')
+    if not isinstance(created_at, datetime):
+        return None
+    ends = [fields.get(name) for name in ('finished_at', 'recorded_end')]
+    source, platform, pieces = fields.get('source'), fields.get('client_platform'), fields.get('recording_pieces')
+    # Every recording the card was cut from: the ones that gave it words (``v3_recording_ids``;
+    # a capture can give words and no audio piece) and the ones that gave it audio. Not the last
+    # in a list: neither list is in time order.
+    worded = fields.get('v3_recording_ids')
+    named = list(worded) if isinstance(worded, list) else []
+    named += [
+        piece.get('recording_id') for piece in (pieces if isinstance(pieces, list) else ()) if isinstance(piece, dict)
+    ]
+    recording_ids = tuple(dict.fromkeys(rid for rid in named if isinstance(rid, str) and rid))
+    return NewestConversation(
+        last_activity_at=max([created_at] + [end for end in ends if isinstance(end, datetime)]),
+        source=source if isinstance(source, str) else None,
+        client_platform=platform if isinstance(platform, str) else None,
+        recording_ids=recording_ids if len(recording_ids) <= MAX_PROVEN_RECORDINGS else (),
+    )
+
+
+def get_conversations_from(
+    uid: str, since: Optional[datetime], limit: int, *, firestore_client: Any = None
+) -> List[DatedConversation]:
+    """Up to ``limit`` of the account's conversations of any source created at or after ``since``
+    (from its first when None), oldest first. Read by the first-week silence push
+    (utils/other/first_week_silence_push.py); served by the automatic single-field index."""
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    query = client.collection('users').document(uid).collection('conversations')
+    if since is not None:
+        query = query.where(filter=FieldFilter('created_at', '>=', since))
+    query = query.order_by('created_at').limit(limit).select(_CONVERSATION_MARK_FIELDS)
+    rows: List[DatedConversation] = []
+    for doc in query.stream():
+        fields = _typed_doc(doc)
+        seen = _newest_conversation(fields)
+        if seen is not None:
+            rows.append(DatedConversation(fields['created_at'], *seen))
+    return rows
+
+
 def get_newest_conversation(uid: str, *, firestore_client: Any = None) -> Optional[NewestConversation]:
     """The account's newest conversation of any source; None when it has none with a creation time."""
     client = firestore_client if firestore_client is not None else get_firestore_client()
@@ -578,42 +643,10 @@ def get_newest_conversation(uid: str, *, firestore_client: Any = None) -> Option
         .collection('conversations')
         .order_by('created_at', direction=firestore.Query.DESCENDING)
         .limit(1)
-        .select(
-            [
-                'created_at',
-                'finished_at',
-                'recorded_end',
-                'source',
-                'client_platform',
-                'recording_pieces',
-                'v3_recording_ids',
-            ]
-        )
+        .select(_CONVERSATION_MARK_FIELDS)
     )
     for doc in query.stream():
-        fields = _typed_doc(doc)
-        created_at = fields.get('created_at')
-        if not isinstance(created_at, datetime):
-            return None
-        ends = [fields.get(name) for name in ('finished_at', 'recorded_end')]
-        source, platform, pieces = fields.get('source'), fields.get('client_platform'), fields.get('recording_pieces')
-        # Every recording the card was cut from: the ones that gave it words (``v3_recording_ids``;
-        # a capture can give words and no audio piece) and the ones that gave it audio. Not the last
-        # in a list: neither list is in time order.
-        worded = fields.get('v3_recording_ids')
-        named = list(worded) if isinstance(worded, list) else []
-        named += [
-            piece.get('recording_id')
-            for piece in (pieces if isinstance(pieces, list) else ())
-            if isinstance(piece, dict)
-        ]
-        recording_ids = tuple(dict.fromkeys(rid for rid in named if isinstance(rid, str) and rid))
-        return NewestConversation(
-            last_activity_at=max([created_at] + [end for end in ends if isinstance(end, datetime)]),
-            source=source if isinstance(source, str) else None,
-            client_platform=platform if isinstance(platform, str) else None,
-            recording_ids=recording_ids if len(recording_ids) <= MAX_PROVEN_RECORDINGS else (),
-        )
+        return _newest_conversation(_typed_doc(doc))
     return None
 
 

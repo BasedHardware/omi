@@ -61,7 +61,7 @@ def claim():
 
 
 @contextmanager
-def go_server(respond):
+def go_server(respond, *, advertise_recheck: bool = True):
     calls = []
 
     class GoHandler(BaseHTTPRequestHandler):
@@ -73,6 +73,8 @@ def go_server(respond):
             data = json.dumps({'version': 1, **result}).encode()
             self.send_response(status)
             self.send_header('Content-Type', 'application/json')
+            if advertise_recheck:
+                self.send_header('X-Omi-Batch-Recheck', '1')
             self.send_header('Content-Length', str(len(data)))
             self.end_headers()
             self.wfile.write(data)
@@ -111,7 +113,7 @@ def test_remote_pull_uses_fresh_capacity_and_preserves_pinned_lease_identity():
         assert calls == [
             (
                 'pull',
-                {'version': 1, 'limit': 3, 'backfill_slots': 2, 'max_item_seconds': 60, 'wait_ms': 250},
+                {'version': 1, 'limit': 3, 'backfill_slots': 2, 'max_item_seconds': 60, 'wait_ms': 0},
                 'Bearer local-jwt',
             )
         ]
@@ -334,3 +336,19 @@ def test_runtime_enabled_uses_go_transport_and_retains_local_scheduler(monkeypat
         monkeypatch.setattr(scheduler_module, 'RemoteScheduler', lambda url, audience: client)
         asyncio.run(runtime.run_process(store, object(), CollectorRegistry(), runtime.RuntimeState()))
     assert [action for action, *_ in calls] == ['pull']
+
+
+@pytest.mark.asyncio
+async def test_empty_go_probe_falls_through_to_ready_local_without_long_poll():
+    queue = Scheduler(MemoryStore())
+    assert queue.enqueue(item('local', priority=0), time.time())
+
+    def respond(action, body):
+        return 200, {'leases': []}
+
+    with go_server(respond) as (client, calls):
+        worker = SimpleNamespace(process_batch=lambda items: [WorkResult(items[0].segment_id, 'gs://synthetic/result')])
+        pump = MixedSchedulerPump(queue, worker, remote=client, capacity=lambda: PoolCapacity(time.time(), 1))
+        assert await pump.run_once(maintain=False) == 1
+        assert [(action, body['wait_ms']) for action, body, _ in calls] == [('pull', 0)]
+        assert queue.store.rows['jobs', 'local']['state'] == 'committed'

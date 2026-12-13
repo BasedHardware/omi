@@ -38,7 +38,7 @@ type Config struct {
 	// DrainDelay is how long the server keeps accepting after shutdown starts and /readyz
 	// has turned 503, so the load balancer stops sending first.
 	DrainDelay time.Duration
-	// ShutdownTimeout is how long in-flight requests may finish after the drain delay.
+	// ShutdownTimeout is the shared API and ops grace after the drain delay.
 	// Serve requires it.
 	ShutdownTimeout time.Duration
 	// MaxHeaderBytes bounds the request header. Zero means 64 KiB.

@@ -34,7 +34,8 @@ That rollback removes the six-node stockout protection.
 **Target bounds (2026-12-09): baseline/min 6, max 24, and a `batch-pipeline-pool`
 total minimum of 6 and total maximum of 24.**
 Keep the live HPA at min 6 / max 12 while the pool's total maximum is 12
-(read 2026-12-10, with total minimum 6). Apply those bounds by patching the live
+(read 2026-12-13, with total minimum 6; it was 24 only during the temporary
+expansion of 2026-12-10 to 2026-12-12). Apply those bounds by patching the live
 HPA directly when only the bounds need changing. A full Helm roll at that pool
 size requires a ceiling of 12 from the start (see below). The chart's ceiling
 of 24 requires the pool's total maximum to reach at least 24 first.
