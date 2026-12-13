@@ -14,8 +14,9 @@ import SubscriptionsPage from "../subscriptions/page";
 const fetchWithAuth = vi.hoisted(() =>
   vi.fn<(url: string, init?: RequestInit) => Promise<Response>>()
 );
+const auth = vi.hoisted(() => ({ token: "test" }));
 vi.mock("@/hooks/useAuthToken", () => ({
-  useAuthFetch: () => ({ token: "test", fetchWithAuth }),
+  useAuthFetch: () => ({ token: auth.token, fetchWithAuth }),
   authenticatedFetcher: async ([url]: [string, string]) =>
     (await fetchWithAuth(url)).json(),
 }));
@@ -25,6 +26,7 @@ vi.mock("@/hooks/useAdminAccess", () => ({
 
 afterEach(() => {
   cleanup();
+  auth.token = "test";
   fetchWithAuth.mockReset();
   vi.restoreAllMocks();
 });
@@ -167,11 +169,11 @@ it("late filter failures do not overwrite newer results", async () => {
   expect(screen.queryByText(/Failed/)).toBeNull();
 });
 
-function report(url: string) {
+function report(url: string, count = 4) {
   return Response.json({
     date: url.split("/").at(-1),
     generated_at: "2026-12-11",
-    total_negative: 4,
+    total_negative: count,
     counts_by_surface: {},
     counts_by_reason: {},
     counts_by_platform: {},
@@ -198,6 +200,58 @@ it.each([200, 500])(
     expect(screen.queryByText("old failure")).toBeNull();
     expect(fetchWithAuth).toHaveBeenCalledTimes(3);
     expect(button("Regenerate").disabled).toBe(false);
+  }
+);
+
+it.each(["return", "renew token", "return after failure"])(
+  "waits for the selected day's pending regeneration on %s",
+  async (scenario) => {
+    const post = delayed();
+    let regenerated = false;
+    fetchWithAuth.mockImplementation(async (url, init) =>
+      init?.method === "POST" ? post.promise : report(url, regenerated ? 7 : 4)
+    );
+    const { rerender } = render(<FeedbackPage />);
+    await screen.findByText(/4 thumbs-down/);
+    const date = screen.getByLabelText("UTC report date") as HTMLInputElement;
+    const original = date.value;
+    click("Regenerate");
+    if (scenario === "renew token") {
+      auth.token = "new token";
+      rerender(<FeedbackPage />);
+    } else {
+      fireEvent.change(date, { target: { value: "2020-12-01" } });
+      await screen.findByText("4 thumbs-down on 2020-12-01");
+      fireEvent.change(date, { target: { value: original } });
+    }
+    expect(button("Generating…").disabled).toBe(true);
+    expect(button("Reload").disabled).toBe(true);
+    expect(fetchWithAuth).toHaveBeenCalledTimes(
+      scenario === "renew token" ? 2 : 3
+    );
+    if (scenario === "return after failure") {
+      await post.deliver(
+        Response.json({ error: "Generation failed" }, { status: 500 })
+      );
+      expect((await screen.findByRole("alert")).textContent).toContain(
+        "Generation failed"
+      );
+      expect(button("Regenerate").disabled).toBe(false);
+      click("Reload");
+      await screen.findByText("4 thumbs-down on " + original);
+    } else {
+      regenerated = true;
+      await post.deliver(Response.json({}));
+      await screen.findByText("7 thumbs-down on " + original);
+    }
+    const requests = fetchWithAuth.mock.calls.filter(([url]) =>
+      url.endsWith(original)
+    );
+    expect(requests.map(([, init]) => init?.method ?? "GET")).toEqual([
+      "GET",
+      "POST",
+      "GET",
+    ]);
   }
 );
 

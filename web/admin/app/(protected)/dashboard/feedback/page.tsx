@@ -1,7 +1,7 @@
 "use client";
 
 import { AdminPageHeader } from "@/components/dashboard/admin-page-header";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -328,6 +328,7 @@ export default function FeedbackPage() {
   const [error, setError] = useState<string | null>(null);
 
   const beginReport = useLatestRequest();
+  const generations = useRef(new Map<string, Promise<void>>());
 
   const load = useCallback(
     async (target: string, regenerate = false) => {
@@ -339,18 +340,27 @@ export default function FeedbackPage() {
         setPending(null);
         return;
       }
-      setPending(regenerate ? "generate" : "load");
+      let generation = generations.current.get(target);
+      setPending(regenerate || generation ? "generate" : "load");
       const url = `/api/omi/feedback/reports/${encodeURIComponent(target)}`;
       try {
-        if (regenerate) {
-          const result = await fetchWithAuth(url, { method: "POST" });
+        // A date change or renewed token retires the view, but the server
+        // keeps writing. A new reader for that date must wait for the write.
+        if (regenerate && !generation) {
+          generation = fetchWithAuth(url, { method: "POST" })
+            .then(async (result) => {
+              if (result.ok) return;
+              const body = await result.json().catch(() => ({}));
+              throw new Error(
+                body?.error || `Failed to generate (${result.status})`
+              );
+            })
+            .finally(() => generations.current.delete(target));
+          generations.current.set(target, generation);
+        }
+        if (generation) {
+          await generation;
           if (!isCurrent()) return;
-          if (!result.ok) {
-            const body = await result.json().catch(() => ({}));
-            throw new Error(
-              body?.error || `Failed to generate (${result.status})`
-            );
-          }
         }
         const res = await fetchWithAuth(url);
         if (!isCurrent()) return;
