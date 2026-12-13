@@ -12,8 +12,10 @@
 #                        registry keeps the prod approval and WIF binding.
 #   listend-image-only  Publish only the admitted linux/amd64 listend relay image.
 #   workerd-image-only  Publish only the admitted prod workerd image.
-#   workerd-install     Migrate and helm-install prod workerd at workerd_digest from the admitted
-#                       SHA. Refuses unless release-identity.sh prints exactly workerd_identity.
+#   workerd-install     Preflight and roll an existing release with unchanged claim inputs.
+#                       For a separate migration-only dispatch prefix the exact workerd_identity
+#                       with migrate-only: and admit that identity in WORKERD_MIGRATION_IDENTITY.
+#                       This never installs. Clear the approval after use. Both paths keep prod-train.
 #   workerd-rollback    helm rollback prod workerd to workerd_helm_revision.
 #   workerd-install-batchshadow / workerd-rollback-batchshadow
 #                       The same job for release prod-omi-batchshadow (chart backend-go/deploy/batchshadowd,
@@ -1163,7 +1165,7 @@ jobs:
   # SCA-3883: the CI route for the workerd chart (no direct Helm, permission audit K3).
   # workerd-install binds to the release identity the RELEASE_GO names: it refuses unless
   # release-identity.sh, run here on the admitted checkout with the pinned helm, prints
-  # exactly workerd_identity. It migrates first, then installs, then checks rollout and
+  # exactly the admitted identity. Normal rolls verify the schema without DDL, then check rollout and
   # /ready, and helm-rolls back to the prior revision if any post-install check fails.
   workerd-helm:
     name: Install or roll back prod workerd or batchshadow
@@ -1185,7 +1187,7 @@ jobs:
       # The mode allowlists the release; no other release can be named.
       RELEASE: ${{ endsWith(inputs.mode, '-batchshadow') && 'prod-omi-batchshadow' || 'prod-omi-workerd' }}
       CHART: ${{ endsWith(inputs.mode, '-batchshadow') && 'backend-go/deploy/batchshadowd' || 'backend-go/deploy/workerd' }}
-      ACTION: ${{ startsWith(inputs.mode, 'workerd-install') && 'install' || 'rollback' }}
+      ACTION: ${{ inputs.mode == 'workerd-install' && startsWith(inputs.workerd_identity, 'migrate-only:') && 'migrate' || startsWith(inputs.mode, 'workerd-install') && 'install' || 'rollback' }}
       REPOSITORY: gcr.io/based-hardware/workerd
     steps:
       - name: Checkout admitted workerd source
@@ -1219,7 +1221,7 @@ jobs:
           if [[ "$RELEASE" == prod-omi-batchshadow ]]; then
             printf 'enabled: true\n' > "$RUNNER_TEMP/release-values.yaml"
             echo "RELEASE_VALUES=$RUNNER_TEMP/release-values.yaml" >> "$GITHUB_ENV"
-          elif [[ "$ACTION" == install ]]; then
+          elif [[ "$ACTION" == install || "$ACTION" == migrate ]]; then
             jq -n --arg erase "$ENABLE_WORKERD_ERASE" --arg eraseAddress "$ERASE_ADDRESS" \
               --arg eraseTLS "$ERASE_TLS_SECRET" --arg eraseAudience "$ERASE_AUDIENCE" --arg eraseSubject "$ERASE_CALLER_SUBJECT" \
               --arg intake "$ENABLE_WORKERD_INTAKE" --arg intakeAddress "$INTAKE_ADDRESS" \
@@ -1270,6 +1272,7 @@ jobs:
 
       - name: Record current release
         id: before
+        if: env.ACTION != 'migrate'
         env:
           REQUESTED_REVISION: ${{ inputs.workerd_helm_revision }}
           ERASE_ROLLBACK_DISARMED: ${{ vars.WORKERD_ERASE_ROLLBACK_DISARMED }}
@@ -1278,7 +1281,7 @@ jobs:
           set -euo pipefail
           if ! status_err="$(helm -n "$NAMESPACE" status "$RELEASE" 2>&1 >/dev/null)"; then
             # A first install has nothing to restore; any other read failure refuses.
-            if [[ "$status_err" == *"release: not found"* && "$ACTION" == install ]]; then
+            if [[ "$status_err" == *"release: not found"* && "$ACTION" == install && "$RELEASE" == prod-omi-batchshadow ]]; then
               echo "revision=0" >> "$GITHUB_OUTPUT"
               { echo "### Prod workerd before"; echo "- No Helm release: first install"; } >> "$GITHUB_STEP_SUMMARY"
               exit 0
@@ -1299,7 +1302,7 @@ jobs:
           { echo "### Prod workerd before"; echo "- Helm revision: \`$revision\`"; echo "- Image: \`$image\`"; } >> "$GITHUB_STEP_SUMMARY"
           helm -n "$NAMESPACE" history "$RELEASE" --max 5
           # A normal install or rollback must preserve routes with live consumers.
-          live_values="$(helm -n "$NAMESPACE" get values "$RELEASE" --all -o json)"
+          live_values="$(helm -n "$NAMESPACE" get values "$RELEASE" --revision "$revision" --all -o json)"
           if [[ "$RELEASE" != prod-omi-workerd ]]; then
             exit 0
           fi
@@ -1326,11 +1329,12 @@ jobs:
           fi
 
       - name: Verify release identity
-        if: env.ACTION == 'install'
+        if: env.ACTION == 'install' || env.ACTION == 'migrate'
         env:
           ADMITTED_SHA: ${{ needs.firestore_readiness.outputs.admitted_sha }}
           WORKERD_DIGEST: ${{ inputs.workerd_digest }}
           EXPECTED_IDENTITY: ${{ inputs.workerd_identity }}
+          MIGRATION_IDENTITY: ${{ vars.WORKERD_MIGRATION_IDENTITY }}
         run: |
           set -euo pipefail
           [[ "$WORKERD_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]] || { echo '::error::workerd_digest must be sha256:<64 hex>.' >&2; exit 1; }
@@ -1340,6 +1344,12 @@ jobs:
             --ref "$ADMITTED_SHA" --chart "$CHART" --release "$RELEASE" ${values[@]+"${values[@]}"} \
             --verify-image "$REPOSITORY" --check-worktree)"
           { echo "### Workerd release identity"; echo '```'; echo "$identity"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$ACTION" == migrate ]]; then
+            [[ "$RELEASE" == prod-omi-workerd && "$EXPECTED_IDENTITY" == "migrate-only:$identity" &&
+               "$MIGRATION_IDENTITY" == "$identity" && "$GITHUB_RUN_ATTEMPT" == 1 ]] ||
+              { echo "::error::Migration requires separate approval of this exact identity." >&2; exit 1; }
+            EXPECTED_IDENTITY="$MIGRATION_IDENTITY"
+          fi
           if [[ "$identity" != "$EXPECTED_IDENTITY" ]]; then
             echo "::error::Release identity differs from workerd_identity; refusing to install." >&2
             printf 'computed: %s\nexpected: %s\n' "$identity" "$EXPECTED_IDENTITY" >&2
@@ -1347,7 +1357,7 @@ jobs:
           fi
 
       - name: Run migration Job
-        if: env.ACTION == 'install'
+        if: env.ACTION == 'migrate' || inputs.mode == 'workerd-install-batchshadow'
         env:
           WORKERD_DIGEST: ${{ inputs.workerd_digest }}
         run: |
@@ -1377,6 +1387,84 @@ jobs:
           fi
           echo "- Migration: \`job/$job\` complete" >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Admit isolated claims and verify the pre-applied schema
+        id: preflight
+        if: inputs.mode == 'workerd-install' && env.ACTION == 'install'
+        env:
+          REVISION: ${{ steps.before.outputs.revision }}
+          WORKERD_DIGEST: ${{ inputs.workerd_digest }}
+          EXPECTED_IDENTITY: ${{ inputs.workerd_identity }}
+          ISOLATED_IDENTITY: ${{ vars.WORKERD_ISOLATED_CLAIMS_IDENTITY }}
+        run: |
+          set -euo pipefail
+          # The reviewed binary must preserve the claim set. A zero HTTP share cannot isolate a worker.
+          [[ -n "$ISOLATED_IDENTITY" && "$ISOLATED_IDENTITY" == "$EXPECTED_IDENTITY" ]] ||
+            { echo "::error::No isolated queue-claim approval for this release identity." >&2; exit 1; }
+          helm template "$RELEASE" "$CHART" --namespace "$NAMESPACE" -f "$CHART/values-prod.yaml" \
+            -f "$RELEASE_VALUES" --set-string "image.digest=$WORKERD_DIGEST" --set migration.enabled=false \
+            --show-only templates/deployment.yaml |
+            kubectl create --dry-run=client -f - -o json > "$RUNNER_TEMP/candidate.json"
+          kubectl -n "$NAMESPACE" get "deployment/$RELEASE" -o json > "$RUNNER_TEMP/live.json"
+          # Compare actual rendered inputs, including literal allowlists and Secret references. No raw env in receipts.
+          jq -e --slurpfile target "$RUNNER_TEMP/candidate.json" --arg image "$REPOSITORY@$WORKERD_DIGEST" '
+            def claims:
+              .spec.template.spec as $pod | $pod.containers[0] as $worker |
+              if ($pod.containers | length) != 1 or $worker.name != "workerd" or
+                 ($pod.initContainers // []) != [] or ($worker.envFrom // []) != [] or
+                 ($worker.args // []) != [] or ($worker.command // []) != [] or
+                 ($worker.env | map(.name) | unique | length) != ($worker.env | length) or
+                 ([$worker.env[] | select(.name == "DATABASE_URL") | .valueFrom.secretKeyRef.name] != ["prod-omi-workerd-runtime"])
+              then error("unexpected queue consumer configuration") else
+                {replicas: .spec.replicas, account: $pod.serviceAccountName, env: $worker.env}
+              end;
+            ($target[0].spec.template.spec.containers[0].image == $image) and
+            (claims == ($target[0] | claims))
+          ' "$RUNNER_TEMP/live.json" >/dev/null || { echo "::error::Queue claim configuration changed." >&2; exit 1; }
+          history="$(helm -n "$NAMESPACE" history "$RELEASE" --max 1 -o json)"
+          chart="$(jq -er --arg rev "$REVISION" '.[-1] | select((.revision|tostring) == $rev and .status == "deployed") |
+            .chart | select(startswith("workerd-"))' <<< "$history")"
+          manifest="$(helm -n "$NAMESPACE" get manifest "$RELEASE" --revision "$REVISION")"
+          [[ -n "$manifest" ]]
+          manifest_sha="$(printf '%s' "$manifest" | sha256sum | cut -d' ' -f1)"
+          digest="$(helm -n "$NAMESPACE" get values "$RELEASE" --revision "$REVISION" --all -o json |
+            jq -er '.image.digest | select(test("^sha256:[0-9a-f]{64}$"))')"
+          receipt="$(jq -ce --arg ns "$NAMESPACE" --arg release "$RELEASE" --argjson revision "$REVISION" \
+            --arg chart "$chart" --arg manifest "$manifest_sha" --arg image "$REPOSITORY@$digest" \
+            --argjson candidate "$EXPECTED_IDENTITY" '
+            select(.metadata.name == $release and .metadata.namespace == $ns and
+              .metadata.annotations["meta.helm.sh/release-name"] == $release and
+              .metadata.annotations["meta.helm.sh/release-namespace"] == $ns and
+              (.metadata.uid | length) > 0 and .metadata.generation > 0 and
+              .spec.template.spec.containers[0].image == $image) |
+            {release:$release, namespace:$ns, revision:$revision, chart:$chart, manifest_sha256:$manifest,
+             image:$image, uid:.metadata.uid, generation:.metadata.generation, candidate:$candidate,
+             queue_claims:"isolated-identity-and-unchanged-inputs"}' "$RUNNER_TEMP/live.json")"
+          echo "rollback=$receipt" >> "$GITHUB_OUTPUT"
+          echo "WORKERD_PREWRITE=$receipt" | tee -a "$GITHUB_STEP_SUMMARY"
+          # This command exits before queue.Start. Use only the runtime account and never the migrator.
+          job="workerd-preflight-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          jq --arg job "$job" '
+            .spec.template.spec as $pod |
+            {apiVersion:"batch/v1",kind:"Job",metadata:{name:$job},spec:{
+              backoffLimit:0,activeDeadlineSeconds:120,ttlSecondsAfterFinished:600,
+              template:{spec:($pod | .restartPolicy="Never" | .containers[0] |=
+                (.args=["preflight"] | del(.readinessProbe,.startupProbe,.livenessProbe,.ports,.lifecycle)))}}}
+          ' "$RUNNER_TEMP/candidate.json" | kubectl -n "$NAMESPACE" create -f -
+          kubectl -n "$NAMESPACE" wait --for=condition=complete "job/$job" --timeout=150s
+          echo "- Runtime schema preflight passed: $job" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Recheck the rollback target immediately before install
+        if: inputs.mode == 'workerd-install' && env.ACTION == 'install'
+        env:
+          RECEIPT: ${{ steps.preflight.outputs.rollback }}
+        run: |
+          set -euo pipefail
+          helm -n "$NAMESPACE" history "$RELEASE" --max 1 -o json |
+            jq -e --argjson r "$RECEIPT" '.[-1] | .status == "deployed" and .revision == $r.revision and .chart == $r.chart' >/dev/null
+          kubectl -n "$NAMESPACE" get "deployment/$RELEASE" -o json |
+            jq -e --argjson r "$RECEIPT" '.metadata.uid == $r.uid and .metadata.generation == $r.generation and
+              .spec.template.spec.containers[0].image == $r.image' >/dev/null
+
       - name: Install chart
         id: install
         if: env.ACTION == 'install'
@@ -1387,7 +1475,7 @@ jobs:
           values=(-f "$CHART/values-prod.yaml")
           [[ -z "$RELEASE_VALUES" ]] || values+=(-f "$RELEASE_VALUES")
           helm upgrade --install "$RELEASE" "$CHART" --namespace "$NAMESPACE" \
-            "${values[@]}" --set-string "image.digest=$WORKERD_DIGEST"
+            "${values[@]}" --set-string "image.digest=$WORKERD_DIGEST" --set migration.enabled=false --no-hooks
 
       - name: Roll back to requested revision
         id: rollback
@@ -1417,7 +1505,7 @@ jobs:
 
       - name: Verify rollout and readiness
         id: verify
-        if: steps.rollback.outputs.uninstalled != 'true'
+        if: env.ACTION != 'migrate' && steps.rollback.outputs.uninstalled != 'true'
         env:
           WORKERD_DIGEST: ${{ inputs.workerd_digest }}
         run: |
@@ -1463,7 +1551,7 @@ jobs:
           kubectl -n "$NAMESPACE" rollout status "deployment/$RELEASE" --timeout=5m
           {
             echo "- **Install failed; restored Helm revision \`$REVISION\`.**"
-            echo "- The migration already applied stays. If the restored image rejects the current migration checksums, fix forward."
+            echo "- Helm rollback never changes the database. If the restored image rejects the current migration checksums, fix forward."
           } >> "$GITHUB_STEP_SUMMARY"
 
   # Plan B B2 release train: build-only from main also publishes every role image
