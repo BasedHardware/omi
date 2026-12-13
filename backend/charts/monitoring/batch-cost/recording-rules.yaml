@@ -12,7 +12,7 @@ spec:
           labels: {caller_group: batch}
           expr: >-
             sum by (project_id) (increase(omi_firestore_billed_reads_by_caller_total{project_id="based-hardware",
-              caller=~"(database|utils)\\.batch.*|database\\.outbox_provider_stt:.*",
+              caller=~"(database|utils)\\.batch.*|database\\.record_partial:(commit|read)|database\\.record_wal_duplicate:(_read|_file_receipts|_completed_status|read)|routers\\.batch_pipeline:read_recovery_job|utils\\.conversations\\.lifecycle:register|utils\\.sync\\.cap_hold_reservations:read|database\\.outbox_provider_stt:.*",
               caller!~"database\\.batch_pipeline_purge:.*|database\\.batch_pipeline_store:packing_candidates"}[1h] offset 5m))
         - record: omi_batch_firestore_attributed_reads_1h
           labels: {caller_group: lifecycle}

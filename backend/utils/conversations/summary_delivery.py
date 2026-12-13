@@ -18,9 +18,10 @@ from utils.conversations import phase_shadow
 from utils.observability.delivery import record_delivery
 
 from prometheus_client import Counter, Gauge, Histogram
-from models.finalization_owner import python_owns_finalization
+from models.finalization_owner import CUSTODY_FIELD, eligible_new_source, python_owns_finalization
+from utils.byok import has_byok_keys
 from config.refactor_modes import default_on
-from config.summary_guarantee import deadline_seconds
+from config.summary_guarantee import deadline_seconds, first_week_open
 from config.policy import FirstSummaryPolicy
 from utils.conversations.minimum_derived import intentional_short_clip_minimum, waive_short_clip_summary_debt
 from utils.summary_quality import valid_title
@@ -39,14 +40,18 @@ LATENCY = Histogram(
     'omi_accept_to_summary_seconds',
     'Acceptance to first durable summary',
     ['lane'],
-    buckets=(30, 60, 120, 300, 600, 1800, 3600, 14400, 43200),
+    buckets=(30, 60, 120, 300, 600, 1800, 3600, 14400, 43200, 86400, 172800, 345600, 604800),
 )
 CLOSED_LATENCY = Histogram(
     'omi_closed_to_summary_seconds',
     'First durable summary after both server acceptance and last speech',
-    ['lane'],
-    buckets=(30, 60, 120, 180, 300, 600, 1800, 3600, 14400),
+    ['lane', 'engine', 'population'],
+    buckets=(30, 60, 120, 180, 300, 600, 1800, 3600, 14400, 43200, 86400, 172800, 345600, 604800),
 )
+# A quiet serving revision still exports an empty comparator histogram.
+for _lane in ('live', 'fresh'):
+    CLOSED_LATENCY.labels(_lane, 'python', 'ordinary_sync')
+
 PROCESSED_LATENCY = Histogram(
     'omi_conversation_processed_seconds',
     'First usable summary durable, once per conversation, from last speech or from the later of last speech and sync',
@@ -153,13 +158,19 @@ def rearm_on_revision_change(existing: Row, write: Row, *, now: float | None = N
     )
 
 
-def prepare(data: Row, uid: str, *, now: float | None = None) -> None:
-    """Called on plaintext inside the existing write codec: zero reads."""
+def prepare(data: Row, uid: str, *, now: float | None = None, first_week: Mapping[str, Any] | None = None) -> None:
+    """Called on plaintext inside the existing write codec: zero reads.
+
+    ``first_week`` is the already-resolved paid-start window from the caller; the
+    codec never reads Firestore. It is stamped once and never moved, so a later
+    renewal or config change cannot reopen or extend an existing window.
+    """
     if 'structured' not in data:
         return
     current = time.time() if now is None else now
     structured = data['structured']
     data['summary_output_present'] = present(structured)
+    _stamp_first_week(data, first_week)
     if field(structured, 'title_provenance') == 'server_minimum' and not present(structured):
         data['summary_title_provenance'] = 'server_minimum'
         if data.get('processing_tier') == 'historical':
@@ -186,6 +197,45 @@ def prepare(data: Row, uid: str, *, now: float | None = None) -> None:
         data.setdefault('summary_first_pending_at', current)
         data.setdefault('summary_due_at', data['summary_first_pending_at'] + deadline_seconds())
         data.setdefault('summary_lane', lane(data))
+
+
+FIRST_WEEK_OUTCOME_FIELD = 'first_week_outcome'
+FIRST_WEEK_FIELD = 'first_week_summary'
+FIRST_WEEK_ATTEMPTS_FIELD = 'first_week_attempts'
+FIRST_WEEK_LAST_CLASS_FIELD = 'first_week_last_class'
+FIRST_WEEK_RECEIPT_FIELDS = (
+    FIRST_WEEK_FIELD,
+    FIRST_WEEK_OUTCOME_FIELD,
+    'first_week_outcome_at',
+    FIRST_WEEK_ATTEMPTS_FIELD,
+    FIRST_WEEK_LAST_CLASS_FIELD,
+)
+
+
+def summary_deadline_seconds(row: Mapping[str, Any]) -> float:
+    """Keep the existing dispatch and repair deadline, independent of first-week eligibility."""
+    policy = row.get('first_summary_policy')
+    if policy is not None:
+        return FirstSummaryPolicy.from_dict(policy).first_summary_deadline_seconds
+    return deadline_seconds()
+
+
+def _stamp_first_week(data: Row, first_week: Mapping[str, Any] | None) -> None:
+    """Record the paid-start window once; a later write never clears the outcome.
+
+    The outcome field is the close-out counting key, so a subsequent processing
+    write must not reset it to null after the window was counted.
+    """
+    if not first_week:
+        return
+    existing = data.get(FIRST_WEEK_FIELD)
+    if isinstance(existing, Mapping):
+        if not isinstance(existing, dict):
+            data[FIRST_WEEK_FIELD] = dict(first_week)
+        return
+    data[FIRST_WEEK_FIELD] = dict(first_week)
+    if FIRST_WEEK_OUTCOME_FIELD not in data:
+        data[FIRST_WEEK_OUTCOME_FIELD] = None
 
 
 def projection_debt_enabled(*, environ: Mapping[str, str] | None = None) -> bool:
@@ -229,6 +279,22 @@ def _past_age_gate(created_at: Any, *, now: float) -> bool:
         and math.isfinite(value)
         and value > 0
         and value < cutoff
+    )
+
+
+def repair_window_closed(row: Mapping[str, Any], *, now: float | None = None) -> bool:
+    """Armed debt the background repair will never admit: past the age gate on either clock.
+
+    The repair scans pending times inside the age window and the outbox parks
+    anything whose pending or created time is older, so such debt stays armed
+    with no worker coming. An open first-week window is the gate's exemption.
+    Explicit retry and open-time summaries still clear the debt when they land.
+    """
+    current = time.time() if now is None else now
+    if first_week_open(row, now=current):
+        return False
+    return _past_age_gate(row.get('summary_first_pending_at'), now=current) or _past_age_gate(
+        row.get('created_at'), now=current
     )
 
 
@@ -302,7 +368,11 @@ def stamp_projection_debt(write: Row, *, now: float | None = None, allow_existin
     if _refusal(candidate) is not None:
         return False
     write['summary_title_provenance'] = 'server_minimum'
-    if _past_age_gate(write.get('created_at'), now=current):
+    # A stamped first-week window is the age gate's explicit exemption: the
+    # projection is late, but the obligation is not historical while the payer's
+    # window is open (SCA-4790, correction 3).
+    first_week = first_week_open(write, now=current)
+    if not first_week and _past_age_gate(write.get('created_at'), now=current):
         return False
     accepted = write.get('summary_first_pending_at')
     if (
@@ -313,10 +383,10 @@ def stamp_projection_debt(write: Row, *, now: float | None = None, allow_existin
         or accepted > current
     ):
         accepted = current
-    if _past_age_gate(accepted, now=current):
+    if not first_week and _past_age_gate(accepted, now=current):
         return False
     write['summary_first_pending_at'] = accepted
-    write['summary_due_at'] = accepted + deadline_seconds()
+    write['summary_due_at'] = accepted + summary_deadline_seconds(write)
     write.setdefault('summary_lane', lane(write))
     return True
 
@@ -484,6 +554,12 @@ def merge_result(existing: Row, write: Row, uid: str, *, now: float | None = Non
     """Inside the existing revision-fenced transaction, before its write."""
     if 'summary_output_present' not in write:
         return None
+    # Codec callers may not have loaded these scheduling receipts. Preserve
+    # their transactionally-read values so a late processing write cannot
+    # reopen a closed first-week outcome or reset its attempt evidence.
+    for field_name in FIRST_WEEK_RECEIPT_FIELDS:
+        if field_name in existing:
+            write[field_name] = existing[field_name]
     current = time.time() if now is None else now
     for name in ('summary_first_pending_at', 'summary_title_provenance', 'summary_completed_at', 'summary_due_at'):
         if name in existing:
@@ -605,12 +681,24 @@ def merge_result(existing: Row, write: Row, uid: str, *, now: float | None = Non
         closed_latency = None
         if server_accepted is not None and isinstance(finished, datetime) and finished.timestamp() <= current:
             closed_latency = max(0, current - max(server_accepted, finished.timestamp()))
+        go_batch_latency = None
+        go_accepted = _timestamp(existing.get('go_batch_last_accepted_at'))
+        if go_accepted is not None and isinstance(finished, datetime) and finished.timestamp() <= current:
+            go_batch_latency = max(0, current - max(go_accepted, finished.timestamp()))
+        ordinary_sync = (
+            closed_latency is not None
+            and not existing.get('sync_batch_session_id')
+            and field(write.get('relevance_decision'), 'trigger') == 'sync_update'
+            and python_ordinary_sync_source(existing, status=write['status'])
+        )
         return dict(
             lane=lane(existing),
             reason=('discarded' if discarded else 'summary') if accepted is not None else 'accept_unknown',
             present=rich,
             latency=max(0, current - accepted) if accepted is not None else None,
             closed_latency=closed_latency,
+            go_batch_latency=go_batch_latency,
+            population='ordinary_sync' if ordinary_sync else 'other',
             # v3 rows publish a preview first; their notes commit owns the observation.
             processed=(
                 processed_latencies(finished, arrival, current) if rich and not existing.get('v3_derived') else None
@@ -618,6 +706,18 @@ def merge_result(existing: Row, write: Row, uid: str, *, now: float | None = Non
             unsummarized=None if rich else 'discarded',
         )
     return None
+
+
+def python_ordinary_sync_source(row: Mapping[str, Any], *, status: str) -> bool:
+    """The source predicates common to processing attempts and completion metrics."""
+    return (
+        bool(row.get('sync_content_revision'))
+        and not row.get('sync_merged_from')
+        and CUSTODY_FIELD not in row
+        and python_owns_finalization(row)
+        and not has_byok_keys()
+        and eligible_new_source(row, status=status)
+    )
 
 
 def _timestamp(value: Any) -> float | None:
@@ -663,11 +763,24 @@ def emit(receipt: Row | None) -> None:
     if receipt['present'] and receipt['latency'] is not None:
         LATENCY.labels(receipt['lane']).observe(receipt['latency'])
     if receipt['present'] and receipt.get('closed_latency') is not None:
-        CLOSED_LATENCY.labels(receipt['lane']).observe(receipt['closed_latency'])
+        CLOSED_LATENCY.labels(receipt['lane'], 'python', receipt['population']).observe(receipt['closed_latency'])
+    if receipt['present'] and receipt.get('go_batch_latency') is not None:
+        CLOSED_LATENCY.labels(receipt['lane'], 'go', 'batch_session').observe(receipt['go_batch_latency'])
     if receipt['present']:
         observe_processed(receipt['lane'], receipt.get('processed'))
     elif receipt.get('unsummarized'):
         SETTLED_UNSUMMARIZED.labels(receipt['lane'], receipt['unsummarized']).inc()
+
+
+def drop_summary_memo(uid: str) -> None:
+    """Forget a request-scoped summary read after its transaction commits.
+
+    Importing the memo cache registers Prometheus series. Conversation imports
+    stay free of that until a summary write has actually committed.
+    """
+    from database.fsr_read_cache import forget_request_reads
+
+    forget_request_reads(uid)
 
 
 def emit_result(
@@ -675,7 +788,7 @@ def emit_result(
     changed: bool,
     receipt: Row | None,
     outcome: str | None,
-    invalidate: Callable[[str], None],
+    invalidate: Callable[[str], None] = drop_summary_memo,
     persisted: bool = True,
 ) -> None:
     """Preserve post-commit housekeeping and count only committed terminals."""

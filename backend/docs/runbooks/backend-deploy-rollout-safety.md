@@ -56,6 +56,46 @@ python3 backend/scripts/deploy_status_report.py \
 
 The command fails if the expected revision is not both latest ready and serving 100% traffic.
 
+## Redis connection headroom during cutover
+
+`backend`, `backend-integration`, `backend-sync`, and `notifications-job`
+use the shared Redis connection code for request work, worker tasks and scheduled
+work. Use these ceilings when sizing revision overlap. A process opens sockets
+on demand and reuses them within each pool.
+
+| Pools that may connect to the same Redis server | One process | Each supervised sync worker |
+| --- | ---: | ---: |
+| Sync primary, shared with translation | 32 | 16 |
+| Async primary, including Pub/Sub subscriptions | 32 | 16 |
+| Sync timeout profiles (0.05, 0.1, 0.2, 0.25, 0.5, 1 and 2 seconds) | 7 × 4 | 7 × 2 |
+| Separate proactivity and privacy-write bindings, if configured | 2 × 4 | 2 × 2 |
+| Dedicated async pools for Vertex reservations, STT health and demand presence | 3 × 4 | 3 × 2 |
+| Conservative ceiling | 112 | 56 |
+
+The API and integration services each have one application process per instance.
+Sync has one process by default or two with the supervised worker option, so
+its ceiling is 112 per instance either way. The notifications job has one
+process per task and uses a subset of the same pools. Budget up to 112 per
+simultaneous task. Other Redis consumers and the old revision's live sockets
+contribute to the server total. An old revision without this fix can exceed
+the table's limits.
+
+1. Record the provider's peak connected-client count at normal peak traffic
+   and the server's effective `maxclients`. Use the observed baseline, expected
+   new instances/tasks and shared consumers when planning overlap.
+2. On the normal release train, capture the provider peak during the four-service
+   cutover with the canary at 10% or more and the previous revision still serving.
+   Record the old/new revision traffic, job execution and the peak
+   `connected_clients / maxclients` ratio. Require that ratio to be at most 70%.
+3. At the end of the cutover, check the cutover hour in Error Reporting for
+   group `CJrCpNiQ-bKMhQE`. Require zero events and confirm the fixed revision
+   served at 100% through the full cutover without an event from the group.
+
+Short connection-refusal bursts get jittered retries during connection setup.
+Persistent refusals surface through the caller's existing failure handling. If
+the cutover fails the headroom or error check, leave traffic on the previous
+revision and use the normal rollback procedure.
+
 ## Development post-deploy acceptance
 
 After a successful Auto Deploy Backend to Development run, Verify Development

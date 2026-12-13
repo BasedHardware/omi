@@ -135,11 +135,8 @@ surfaces:
   - utils/llm/conversation_folder.py::feature:conv_folder
   - utils/open_loops/card.py::feature:open_loop_card
   - utils/open_loops/daily.py::feature:open_loop_daily
-  - utils/open_loops/daily.py::feature:daily_summary_simple
   - utils/llm/conversation_processing.py::feature:conv_discard
   - utils/sync/minimal_redrive.py::feature:sync_redrive_title
-  - utils/episodes/incremental.py::feature:episode_incremental
-  - utils/episodes/composer.py::feature:episode_composer
   - utils/llm/conversation_processing.py::feature:conv_structure
   - utils/llm/conversation_processing.py::feature:conv_app_result
   - utils/llm/conversation_processing.py::feature:conv_app_select
@@ -152,7 +149,6 @@ surfaces:
   - utils/llm/persona.py::feature:<dynamic>
   - utils/llm/persona.py::feature:persona_clone
   - utils/llm/proactive_notification.py::feature:proactive_notification
-  - utils/llm/trends.py::feature:trends
   - utils/llm/wake_word_adjudication.py::feature:wake_word_adjudication
   - utils/llm/working_observations.py::feature:memory_l1
   - utils/memory/canonical_consolidation.py::feature:memory_l2
@@ -160,6 +156,7 @@ surfaces:
   - utils/screen_frames/judge.py::feature:<dynamic>
   - utils/translation_core/providers.py::feature:translation
   - utils/llm/clients.py::host:openrouter.ai
+  - utils/llm/provider_route_errors.py::host:openrouter.ai
   - utils/llm/providers.py::host:generativelanguage.googleapis.com
   - utils/llm/providers.py::host:openrouter.ai
   - llm_gateway/gateway/providers.py::host:api.openai.com
@@ -638,6 +635,7 @@ surfaces:
   - utils/llm/external_integrations.py::feature:external_structure
   - utils/llm/external_integrations.py::feature:daily_summary_simple
   - utils/llm/external_integrations.py::feature:daily_summary
+  - utils/conversations/v3/daily_synthesis.py::feature:daily_summary
   current_provider_model: get_llm('external_structure') / daily_summary*
   request_shape: parser chain and plain chat
   gateway_lane_capability_needed: generated omi:auto:external-structure lane
@@ -645,7 +643,7 @@ surfaces:
   test_guardrail_coverage: backend/tests/unit/test_free_tier_entrypoint_matrix.py
 - surface: sync_limitless
   funded_budget_gate: utils/llm/clients.py:get_llm
-  code_path: backend/utils/sync/pipeline.py:_reprocess_conversation_after_update
+  code_path: backend/utils/sync/legacy_segment_core.py:_reprocess_conversation_after_update
   entrypoint: sync / Limitless create+reprocess
   feature: conv_structure
   plan_gating: basic_not_entitled

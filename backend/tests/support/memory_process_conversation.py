@@ -33,9 +33,7 @@ _ADAPTERS = (
     'utils.llm.memories',
     'utils.llm.usage_tracker',
     'utils.notifications',
-    'utils.other.hume',
     'utils.other.storage',
-    'utils.retrieval.rag',
     'utils.subscription',
     'utils.webhooks',
 )

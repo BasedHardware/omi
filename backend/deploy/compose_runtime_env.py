@@ -43,13 +43,12 @@ _CLOUD_RUN_SERVICE_ORDER = (
     'backend-sync',
     'backend-sync-backfill',
     'backend-integration',
-    'backend-projection-pump',
 )
 # A service may declare ``derive_from: <service>`` to start from that service's fully
 # composed section (env, secrets, flags, identity, forbidden_env) and override keys.
 DERIVE_FROM_KEY = 'derive_from'
-# Prod-only services that staging never runs (SCA-3120): compose_staging drops them.
-STAGING_EXCLUDED_SERVICES = ('backend-projection-pump',)
+# Prod-only services that staging never runs: compose_staging drops them.
+STAGING_EXCLUDED_SERVICES: tuple[str, ...] = ()
 _GKE_SERVICE_ORDER = ('backend-listen', 'parakeet', 'pusher')
 
 
@@ -160,7 +159,8 @@ def _resolve_derived_services(env_config: ConfigDict) -> None:
         own = {key: value for key, value in config.items() if key != DERIVE_FROM_KEY}
         own_forbidden = list(dict.fromkeys(own.get('forbidden_env', [])))
         own_env = _as_config_dict(own.get('env')) or {}
-        conflict = sorted(set(own_forbidden) & set(own_env))
+        own_secrets = _as_config_dict(own.get('secrets')) or {}
+        conflict = sorted(set(own_forbidden) & (own_env.keys() | own_secrets.keys()))
         if conflict:
             raise ValueError(f'Cloud Run service {name} both declares and forbids env vars: {", ".join(conflict)}')
 
@@ -169,10 +169,11 @@ def _resolve_derived_services(env_config: ConfigDict) -> None:
         resolved_forbidden = list(dict.fromkeys([*inherited_forbidden, *own_forbidden]))
         if resolved_forbidden:
             resolved['forbidden_env'] = resolved_forbidden
-        resolved_env = _as_config_dict(resolved.get('env'))
-        if resolved_env is not None:
-            for key in own_forbidden:
-                resolved_env.pop(key, None)
+        for section in ('env', 'secrets'):
+            bindings = _as_config_dict(resolved.get(section))
+            if bindings is not None:
+                for key in own_forbidden:
+                    bindings.pop(key, None)
         services[name] = resolved
 
 
@@ -380,8 +381,8 @@ def compose_staging(
     merged = cast(
         ConfigDict, _deep_merge(_deep_merge(substituted, prod_doc.get('overlay', {})), staging_doc.get('overlay', {}))
     )
-    # Explicit exclusion: the prod-only projection pump (SCA-3120) never deploys to staging,
-    # whose deploy.sh and scale flags cover only the four shared services.
+    # Explicit exclusion: a prod-only service never deploys to staging, whose deploy.sh and
+    # scale flags cover only the four shared services.
     merged_services = _as_config_dict((_as_config_dict(merged.get('cloud_run')) or {}).get('services')) or {}
     for excluded in STAGING_EXCLUDED_SERVICES:
         merged_services.pop(excluded, None)

@@ -3,16 +3,13 @@ package main
 import "time"
 
 type beforeErasure struct {
-	Document                       any                  `json:"conversation"`
-	Derived                        map[string]any       `json:"derived_documents"`
-	BatchPrivacy                   batchPrivacySnapshot `json:"batch_pipeline_privacy"`
-	Cost                           replayCost           `json:"cost"`
-	UpdatedAtChanged               bool                 `json:"updated_at_changed"`
-	PreservedFields                map[string][]string  `json:"preserved_fields"`
-	EpisodeAttachMemoValid         bool                 `json:"episode_attach_memo_valid"`
-	EpisodeAttachMemoExpected      bool                 `json:"episode_attach_memo_expected"`
-	EpisodeAttachMemoFailureReason string               `json:"episode_attach_memo_failure_reason"`
-	Finished                       time.Time            `json:"finished_at"`
+	Document         any                  `json:"conversation"`
+	Derived          map[string]any       `json:"derived_documents"`
+	BatchPrivacy     batchPrivacySnapshot `json:"batch_pipeline_privacy"`
+	Cost             replayCost           `json:"cost"`
+	UpdatedAtChanged bool                 `json:"updated_at_changed"`
+	PreservedFields  map[string][]string  `json:"preserved_fields"`
+	Finished         time.Time            `json:"finished_at"`
 }
 
 // Select the finalization snapshots only for a proved, paired erasure.
@@ -21,14 +18,18 @@ func finalizationBeforeErasure(diffs *[]difference, python, goRun *observation) 
 		python.Effects["erasure"] == nil && goRun.Effects["erasure"] == nil {
 		return python, goRun
 	}
-	const fixture = "erase-removes-owner-and-jobs"
-	if python.ConversationID != fixture || goRun.ConversationID != fixture ||
+	fixture := python.ConversationID
+	if !isErasureFixture(fixture) || goRun.ConversationID != fixture ||
 		python.OwnerID != "replay-"+fixture || goRun.OwnerID != python.OwnerID ||
 		!completedErasure(python) || !provedJobdDeparture(goRun) {
 		addDifference(diffs, "/effects/erasure", "invalid_binding")
 		return python, goRun
 	}
 	return beforeErasureView(diffs, "python", python), beforeErasureView(diffs, "go", goRun)
+}
+
+func isErasureFixture(name string) bool {
+	return name == "erase-removes-owner-and-jobs" || name == "erase-paid-notes-removes-owner-and-jobs"
 }
 
 func completedErasure(run *observation) bool {
@@ -55,9 +56,6 @@ func beforeErasureView(diffs *[]difference, side string, run *observation) *obse
 	view.Cost = pre.Cost
 	view.UpdatedAtChanged = pre.UpdatedAtChanged
 	view.PreservedFields = pre.PreservedFields
-	view.EpisodeAttachMemoValid = pre.EpisodeAttachMemoValid
-	view.EpisodeAttachMemoExpected = pre.EpisodeAttachMemoExpected
-	view.EpisodeAttachMemoFailureReason = pre.EpisodeAttachMemoFailureReason
 	view.Finished = pre.Finished
 	return &view
 }

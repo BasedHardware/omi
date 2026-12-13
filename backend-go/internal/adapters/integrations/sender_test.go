@@ -13,7 +13,9 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/integrationfanout"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/safehttp"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
 
 func testSender(t *testing.T, server *httptest.Server, timeout time.Duration) *Sender {
@@ -49,7 +51,7 @@ func TestSenderPreservesWireContractAndRefusesRedirect(t *testing.T) {
 		AppID: "app", URL: server.URL + "/created?z=a%20b&token=a%2Bb&%75id=other&z=a+b#fragment", Body: []byte(`{"transcript_segments":[]}`),
 		IdempotencyKey: "python-fanout", Headers: map[string]string{"X-Plugin-Signature": "signed", devKeyHeader: "ignored"},
 	}
-	g := queue.GuardedForTest(t, "owner+test&1", "job")
+	g := queuetest.Guarded(t, "owner+test&1", "job")
 	got, err := testSender(t, server, time.Second).Send(t.Context(), g, d)
 	if err != nil || got.Disposition != integrationfanout.Rejected || redirected.Load() {
 		t.Fatalf("redirect result: %+v, %v; followed=%v", got, err, redirected.Load())
@@ -72,7 +74,7 @@ func TestSenderTimesOutBeforeHeadersButAcceptsWithoutWaitingForBody(t *testing.T
 		<-r.Context().Done()
 	}))
 	defer server.Close()
-	g := queue.GuardedForTest(t, "owner", "job")
+	g := queuetest.Guarded(t, "owner", "job")
 	s := testSender(t, server, 250*time.Millisecond)
 	for path, want := range map[string]integrationfanout.Disposition{
 		"/slow": integrationfanout.Transient, "/accepted": integrationfanout.Accepted,
@@ -104,12 +106,12 @@ func TestSenderRefusesPrivateAddressesAndInvalidGuards(t *testing.T) {
 	if _, guardErr := s.Send(t.Context(), queue.Guarded{}, d); !errors.Is(guardErr, queue.ErrLease) {
 		t.Fatalf("invalid guard: %v", guardErr)
 	}
-	got, err := s.Send(t.Context(), queue.GuardedForTest(t, "owner", "job"), d)
+	got, err := s.Send(t.Context(), queuetest.Guarded(t, "owner", "job"), d)
 	if err != nil || got.Disposition != integrationfanout.Rejected {
 		t.Fatalf("private destination: %+v, %v", got, err)
 	}
 	ips := []netip.Addr{netip.MustParseAddr("8.8.8.8"), netip.MustParseAddr("::ffff:127.0.0.1")}
-	if err := validateAddresses(ips); !errors.Is(err, errUnsafeAddress) {
+	if err := safehttp.ValidateAddresses(ips); !errors.Is(err, safehttp.ErrUnsafeAddress) {
 		t.Fatalf("mixed public/private answers: %v", err)
 	}
 }
@@ -130,7 +132,7 @@ func TestDeveloperWebhookKeepsBasicAuthAndUsesDeveloperKey(t *testing.T) {
 		URL:  strings.Replace(server.URL, "://", "://user:p%40ss@", 1) + "?z=one%20two&flag&&%75id=old&tag=%2f&z=%20&broken=%ZZ&encoding=%FF%FF%E2%82x#discard",
 		Body: []byte(`{}`), IdempotencyKey: "developer-key", Headers: map[string]string{appKeyHeader: "ignored"},
 	}
-	got, err := testSender(t, server, time.Second).Send(t.Context(), queue.GuardedForTest(t, "owner", "job"), d)
+	got, err := testSender(t, server, time.Second).Send(t.Context(), queuetest.Guarded(t, "owner", "job"), d)
 	if err != nil || got.Disposition != integrationfanout.Transient || got.Status != http.StatusTemporaryRedirect {
 		t.Fatalf("developer redirect: %+v, %v", got, err)
 	}
@@ -181,7 +183,7 @@ func TestSenderKeepsAcceptanceWhenAppMessageIsInvalidOrOversized(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	g := queue.GuardedForTest(t, "owner", "job")
+	g := queuetest.Guarded(t, "owner", "job")
 	s := testSender(t, server, time.Second)
 	for _, path := range []string{"/invalid", "/large"} {
 		got, err := s.Send(t.Context(), g, integrationfanout.Delivery{

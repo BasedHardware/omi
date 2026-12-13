@@ -14,19 +14,11 @@ from database.batch_pipeline_quarantine_recovery import RecoveryStore
 from utils.batch_pipeline.scheduler import owner_key
 from database.sync_ledger import LEDGER_RETENTION_DAYS
 from database.sync_ledger_ownership import batch_projection_ledger_owner_matches
+from utils.batch_pipeline.input_retention import artifact_missing as artifact_missing
 from utils.batch_pipeline.input_retention import input_expiring
 
 REASON_CODE = 'batch_artifact_missing'
 PROOF_MAX_AGE_SECONDS = 30
-
-
-def artifact_missing(job: dict) -> bool:
-    # Fail closed even if a later writer changes the state around this marker.
-    # An expiring GPU input uses the SAME exact-bundle repair protocol. This
-    # marker authorizes replacement, never a claim that GCS confirmed absence.
-    return (job.get('artifact_disposition') or {}).get('state') == 'missing' or (
-        input_expiring(job) and job.get('input_expiring_leg') == 'gpu'
-    )
 
 
 def fingerprint(job: dict) -> str:
@@ -100,7 +92,7 @@ class ArtifactMissingStore:
         dedupe batch projections. Reuse this exact upload and queue only the
         absent units; projected siblings never re-enter compute or assignment.
         """
-        from database.batch_pipeline_staging import artifact_id
+        from database.batch_pipeline_staging import artifact_id, retire_upload_reservation
         from utils.batch_pipeline.scheduler import Scheduler
         from database.batch_pipeline_projection import held_without_recovery
 
@@ -148,7 +140,7 @@ class ArtifactMissingStore:
                 prepared.append((sid, job, uri, reservation))
             # All authority and staging reads precede queue/artifact writes.
             for sid, job, uri, reservation in prepared:
-                reservation.pop('write_pending_until', None)
+                retire_upload_reservation(reservation)
                 tx.put('artifacts', artifact_id(sid, uri), reservation)
                 job['audio_uri'] = uri
                 job['audio_staged_at'] = now

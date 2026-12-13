@@ -14,6 +14,7 @@ from database import conversation_finalization_jobs as jobs
 from database import conversations_v3
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from utils.conversations import lifecycle
+from utils.conversations.v3.finish_stamp import FINALIZATION_JOB_PATH, FINISH_STAMP_FIELD
 
 UID, CID, JOB = 'owner', 'capture', 'job'
 ROW = ('users', UID, 'conversations', CID)
@@ -328,25 +329,60 @@ def test_native_manual_upload_proof_uses_admission_fields_not_current_row():
     )
 
 
-def _v3_finish(trigger, **row):
+def _v3_finish(trigger, *, job_fields=None, **row):
     db = StrictFirestore(
-        {ROW: {**capture(), 'recording': True, **row}, JOB_ROW: {**job(), 'processing_trigger': trigger}}
+        {
+            ROW: {**capture(), 'recording': True, **row},
+            JOB_ROW: {**job(), 'processing_trigger': trigger, **(job_fields or {})},
+        }
     )
     assert complete(db, {**capture(), 'recording': True, **row}) == 'completed'
     return db.rows[ROW]
 
 
 def test_user_finish_of_audio_only_v3_recording_stores_the_request_not_the_cut():
-    row = _v3_finish('client_finalize')
+    requested = NOW - timedelta(seconds=45)
+    row = _v3_finish('client_finalize', job_fields={'created_at': requested, 'updated_at': NOW})
     assert row['v3_manual_end_requested'] is True
+    assert row[FINISH_STAMP_FIELD] == {'at': requested, 'path': FINALIZATION_JOB_PATH}
     # Admission promotes it once the recording will land as one transcript; here it must stay inert.
     assert 'v3_manual_end' not in row and 'v3_pending' not in row
 
 
 @pytest.mark.parametrize('trigger', ['capture_end', 'server_recovery', None])
 def test_natural_end_stores_no_manual_end_request(trigger):
-    row = _v3_finish(trigger)
+    row = _v3_finish(trigger, job_fields={'created_at': NOW})
     assert 'v3_manual_end_requested' not in row and 'v3_manual_end' not in row
+    assert FINISH_STAMP_FIELD not in row
+
+
+@pytest.mark.parametrize(
+    'job_fields',
+    [
+        {},
+        {'created_at': '2026-11-05T00:00:00Z'},
+        {'created_at': NOW.replace(tzinfo=None)},
+        {'created_at': NOW + timedelta(seconds=1)},
+        {'created_at': NOW - timedelta(hours=3)},
+    ],
+)
+def test_manual_end_still_works_when_job_creation_time_cannot_anchor_latency(job_fields):
+    row = _v3_finish('client_finalize', job_fields=job_fields)
+    assert row['v3_manual_end_requested'] is True
+    assert FINISH_STAMP_FIELD not in row
+
+
+def test_replayed_finalization_does_not_write_or_replace_its_original_finish_stamp():
+    stored = {**capture(), 'recording': True}
+    requested = NOW - timedelta(seconds=45)
+    db = StrictFirestore(
+        {ROW: stored, JOB_ROW: {**job(), 'created_at': requested, 'processing_trigger': 'client_finalize'}}
+    )
+    assert complete(db, stored) == 'completed'
+    db.rows[JOB_ROW]['updated_at'] = NOW + timedelta(seconds=10)
+    assert complete(db, stored) == 'completed'
+    assert not db.transactions[-1].has_written
+    assert db.rows[ROW][FINISH_STAMP_FIELD] == {'at': requested, 'path': FINALIZATION_JOB_PATH}
 
 
 def test_a_legacy_force_process_job_counts_as_a_user_finish():

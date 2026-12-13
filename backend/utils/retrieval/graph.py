@@ -12,6 +12,7 @@ import uuid
 import asyncio
 from contextlib import nullcontext
 from typing import List, Optional, AsyncGenerator, Tuple, Any, Dict, TYPE_CHECKING
+from utils.closing_streaming_response import closing_async_stream
 
 if TYPE_CHECKING:
     from models.conversation import Conversation
@@ -237,6 +238,8 @@ async def execute_chat_stream(
     client_tz: Optional[str] = None,
     device_tool_names: Optional[set] = None,
     shaped_invocation: bool = False,
+    voice_message_id: Optional[str] = None,
+    typed_message_id: Optional[str] = None,
 ) -> AsyncGenerator[Optional[str], None]:
     """Route chat requests to the agentic chat handler.
 
@@ -278,7 +281,7 @@ async def execute_chat_stream(
         # Persona apps previously took a dedicated LangChain/OpenAI stream; every
         # turn now keeps the shared prompt, history and tools so a selected persona
         # cannot drop tool, memory, or file access.
-        async for chunk in execute_agentic_chat_stream(
+        producer = execute_agentic_chat_stream(
             uid,
             messages,
             app,
@@ -292,8 +295,12 @@ async def execute_chat_stream(
             setup_deadline_at=setup_deadline_at,
             device_tool_names=device_tool_names,
             shaped_invocation=shaped_invocation,
-        ):
-            yield chunk
+            voice_message_id=voice_message_id,
+            typed_message_id=typed_message_id,
+        )
+        async with closing_async_stream(producer):
+            async for chunk in producer:
+                yield chunk
 
 
 # Backward compatibility aliases

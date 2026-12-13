@@ -623,11 +623,11 @@ class _TranscriptionStatusIndicator extends StatelessWidget {
 
     switch (status) {
       case TranscriptionStatus.connecting:
-        dotColor = OmiColors.warning;
+        dotColor = OmiColors.textTertiary;
         label = context.l10n.transcriptionConnecting;
         break;
       case TranscriptionStatus.reconnecting:
-        dotColor = OmiColors.warning;
+        dotColor = OmiColors.textTertiary;
         label = context.l10n.transcriptionReconnecting;
         break;
       case TranscriptionStatus.failed:

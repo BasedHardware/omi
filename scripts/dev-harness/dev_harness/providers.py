@@ -99,6 +99,8 @@ class ProviderSpec:
     # False: a missing credential is a warning and the provider stays disabled,
     # unless the active profile names the credential as required.
     required: bool = True
+    # What stays off on the local stack while an optional provider has no key.
+    disabled_features: str | None = None
 
 
 @dataclass(frozen=True)
@@ -152,26 +154,6 @@ def default_provider_specs(repo_root: Path) -> tuple[ProviderSpec, ...]:
             fake_source_path=str(fake_root / "llm.py"),
         ),
         ProviderSpec(
-            name="deepgram",
-            credential_env="DEEPGRAM_API_KEY",
-            billing_owner="developer-local-qa",
-            quota="local-harness $10/day developer budget",
-            data_use="synthetic-or-local-QA audio only",
-            retention="provider policy; not harness-authoritative state",
-            region="provider default",
-            allowed_endpoints=("https://api.deepgram.com/v1/listen", "wss://api.deepgram.com/v1/listen"),
-            allowed_capabilities=("stt.prerecorded", "stt.streaming"),
-            budget=ProviderBudget(
-                max_requests_per_session=120,
-                max_requests_per_day=600,
-                timeout_seconds=120.0,
-                max_upload_bytes=50_000_000,
-                max_audio_seconds=3_600,
-            ),
-            fake_module="stt",
-            fake_source_path=str(fake_root / "stt.py"),
-        ),
-        ProviderSpec(
             name="gemini",
             credential_env="GEMINI_API_KEY",
             billing_owner="developer-local-qa",
@@ -185,6 +167,11 @@ def default_provider_specs(repo_root: Path) -> tuple[ProviderSpec, ...]:
             ),
             allowed_capabilities=("llm.chat", "embedding.read"),
             budget=ProviderBudget(max_requests_per_session=60, max_requests_per_day=300, max_tokens=200_000),
+            required=False,
+            disabled_features=(
+                "spoken answers (POST /v2/tts/synthesize, Gemini TTS), macOS Gemini proxy and realtime voice, "
+                "macOS screen-activity search; phone conversations, memories, voice questions and chat use OpenAI"
+            ),
         ),
         ProviderSpec(
             name="anthropic",
@@ -197,6 +184,12 @@ def default_provider_specs(repo_root: Path) -> tuple[ProviderSpec, ...]:
             allowed_endpoints=("https://api.anthropic.com/v1/messages",),
             allowed_capabilities=("llm.chat",),
             budget=ProviderBudget(max_requests_per_session=60, max_requests_per_day=300, max_tokens=200_000),
+            required=False,
+            disabled_features=(
+                "macOS desktop chat requests that name a Claude model outside the managed lanes "
+                "(POST /v2/chat/completions direct Anthropic path); managed desktop chat and every phone "
+                "path use OpenAI"
+            ),
         ),
         # Production's speech-to-text vendors and second LLM route. Optional for the
         # default stack; the prod-parity profile requires the ones production's
@@ -219,6 +212,7 @@ def default_provider_specs(repo_root: Path) -> tuple[ProviderSpec, ...]:
                 max_audio_seconds=3_600,
             ),
             required=False,
+            disabled_features="pre-recorded speech-to-text on the vendor chain; OMI_LOCAL_STT=parakeet serves it locally",
         ),
         ProviderSpec(
             name="soniox",
@@ -238,6 +232,7 @@ def default_provider_specs(repo_root: Path) -> tuple[ProviderSpec, ...]:
                 max_audio_seconds=3_600,
             ),
             required=False,
+            disabled_features="live speech-to-text on the vendor chain; OMI_LOCAL_STT=parakeet serves it locally",
         ),
         ProviderSpec(
             name="openrouter",
@@ -424,7 +419,8 @@ def provider_preflight(
             secret = source.get(spec.credential_env, "").strip()
             required = spec.required if required_credentials is None else spec.credential_env in required_credentials
             if not secret and not required:
-                warnings.append(f"{spec.credential_env} not set; optional provider {spec.name} stays disabled")
+                disabled = f": {spec.disabled_features}" if spec.disabled_features else ""
+                warnings.append(f"{spec.credential_env} not set; optional provider {spec.name} stays disabled{disabled}")
                 continue
             if not secret:
                 missing.append(

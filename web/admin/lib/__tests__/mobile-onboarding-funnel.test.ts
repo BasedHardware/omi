@@ -41,7 +41,10 @@ describe("mobile onboarding completion funnel", () => {
     await computeMobileOnboarding("first-run", 14);
     const q = query(fetchMock);
     assertGuard(q);
-    for (const step of MOBILE_STEPS) expect(q).toContain(`'${step.event}'`);
+    for (const step of MOBILE_STEPS) {
+      for (const event of [step.event, ...(step.alsoCounts ?? [])])
+        expect(q).toContain(`'${event}'`);
+    }
     expect(q).toContain("properties.journey = 'onboarding'");
     expect(q).toContain("properties.surface = 'onboarding'");
     expect(q).toContain("timestamp >= now() - INTERVAL 14 DAY");
@@ -50,7 +53,8 @@ describe("mobile onboarding completion funnel", () => {
     expect(q).toContain("properties.source = 'first_run'");
     expect(q).toContain("GROUP BY actor_id, event");
     expect(q).toContain("UNION ALL SELECT actor_id, 'Product Journey Started'");
-    expect(q).not.toContain("Onboarding Step Speech Profile Continued");
+    expect(q).toContain("'Onboarding First Memory Completed'");
+    expect(q).toContain("'Onboarding Step Speech Profile Continued'");
     expect(fetchMock.mock.calls[0][0]).toBe(
       "https://posthog.test/api/projects/1/query/"
     );
@@ -83,6 +87,28 @@ describe("mobile onboarding completion funnel", () => {
       users: 1,
     });
     expect(p.methodology).toContain("not view");
+  });
+  it("counts the voice step from either arm or an older build, once per person", async () => {
+    mockRows([
+      ["pocket", "Product Journey Started"],
+      ["control", "Product Journey Started"],
+      ["old", "Product Journey Started"],
+      ["both", "Product Journey Started"],
+      ["skipped", "Product Journey Started"],
+      ["pocket", "Onboarding First Memory Completed"],
+      ["control", "Onboarding Step Speech Profile Continued"],
+      ["old", "Guided Intro Completed"],
+      ["both", "Onboarding First Memory Completed"],
+      ["both", "Onboarding Step Speech Profile Continued"],
+    ]);
+    const p = await computeMobileOnboarding("first-run", 30);
+    if (!("steps" in p)) throw new Error("Missing steps");
+    expect(p.totalUsers).toBe(5);
+    expect(p.steps.find((s) => s.key === "speech")).toMatchObject({
+      optional: true,
+      users: 4,
+      completionRate: 80,
+    });
   });
 });
 

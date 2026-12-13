@@ -51,8 +51,9 @@ def client(monkeypatch):
 
 def test_cardinality_and_generated_contract():
     assert json.loads((ROOT / 'fleet_schema.json').read_text()) == schema(registry())
-    assert max_series() == 3842
-    assert max_series() < 5000
+    assert len(registry()['sync_backlog']['builds']) <= 6
+    assert max_series() == 8906
+    assert max_series() < 10_000
     assert not set(registry()['server_observed_events']) & set(registry()['events'])
 
 
@@ -127,10 +128,10 @@ def test_histogram_conservation_and_cumulative_deltas(client):
     payload = summary()
     payload['histograms'] = [histogram()]
     payload['counters'][0]['event'] = registry()['histograms'][payload['histograms'][0]['name']]['event']
-    collector = fleet.FleetHistograms()
+    collector = fleet.FleetHistograms(fleet.BASE_DIMENSIONS, lambda name: registry()['histograms'][name]['buckets'])
     h = payload['histograms'][0]
     for _ in range(2):
-        collector.add(h['name'], 'ios', 'stable', h['buckets'])
+        collector.add(h['name'], ('ios', 'stable'), [bucket['count'] for bucket in h['buckets']])
     samples = [sample for family in collector.collect() for sample in family.samples]
     buckets = [sample for sample in samples if sample.name.endswith('_bucket_total')]
     assert [s.value for s in buckets] == [2 * b['count'] for b in h['buckets']]
@@ -149,6 +150,85 @@ def test_histogram_conservation_and_cumulative_deltas(client):
         else:
             invalid['counters'] = []
         assert client.post('/v1/telemetry/fleet', json=invalid).status_code == 422
+
+
+def backlog_summary():
+    end = datetime.now(timezone.utc)
+    start = end.replace(minute=0, second=0, microsecond=0)
+    return {
+        **summary(),
+        'window_start': start.isoformat(),
+        'window_end': (start + timedelta(microseconds=1)).isoformat(),
+        'counters': [],
+        'sync_backlog': {
+            'on_phone_audio_seconds': 0,
+            'awaiting_server_audio_seconds': 180,
+            'oldest_awaiting_server_age_seconds': 21600,
+            'on_device_bytes': 0,
+            'ring': {
+                'drain_cohort': 'holdout',
+                'fw_band': 'ge_3_0_20',
+                'fill_ratio': 0.5,
+                'full_observed': 0,
+                'net_drain_packets_per_second': -4,
+                'passes': {'abandoned': 1},
+            },
+        },
+    }
+
+
+def test_fleet_snapshot_exports_one_observation_and_preserves_missing_ages(client):
+    response = client.post('/v1/telemetry/fleet', json=backlog_summary(), headers={'X-App-Build': '1650'})
+    assert response.status_code == 200
+    raw = generate_latest().decode()
+    band = 'build_band="1650",build_channel="stable"'
+    assert (
+        f'omi_client_sync_backlog_oldest_awaiting_server_age_seconds_bucket_total{{{band},le="21600",platform="ios"}} 1.0'
+        in raw
+    )
+    assert f'omi_client_sync_backlog_on_phone_audio_seconds_bucket_total{{{band},le="0",platform="ios"}} 1.0' in raw
+    assert 'omi_client_sync_backlog_oldest_on_phone_age_seconds_' not in raw
+    assert f'omi_client_sync_backlog_snapshots_total{{{band},platform="ios"}} 1.0' in raw
+    assert (
+        'omi_client_pendant_ring_net_drain_packets_per_second_bucket_total{build_channel="stable",drain_cohort="holdout",fw_band="ge_3_0_20",le="0",platform="ios"} 1.0'
+        in raw
+    )
+    assert (
+        'omi_client_pendant_ring_transfer_pass_total{build_channel="stable",drain_cohort="holdout",fw_band="ge_3_0_20",outcome="abandoned",platform="ios"} 1.0'
+        in raw
+    )
+
+
+def test_unknown_audio_still_counts_an_accepted_snapshot(client):
+    payload = {**backlog_summary(), 'platform': 'android', 'build_channel': 'beta', 'sync_backlog': {}}
+    response = client.post('/v1/telemetry/fleet', json=payload, headers={'X-App-Build': '1651'})
+    assert response.status_code == 200
+    raw = generate_latest().decode()
+    band = 'build_band="1651",build_channel="beta",platform="android"'
+    assert f'omi_client_sync_backlog_snapshots_total{{{band}}} 1.0' in raw
+    for metric in ('on_phone_audio_seconds', 'awaiting_server_audio_seconds'):
+        assert f'omi_client_sync_backlog_{metric}_count_total{{{band}}}' not in raw
+
+
+@pytest.mark.parametrize(
+    'change',
+    [
+        lambda p: p.update(platform='macos'),
+        lambda p: p.update(build_channel='dev'),
+        lambda p: p['sync_backlog'].update(on_phone_audio_seconds=float('inf')),
+        lambda p: p['sync_backlog'].update(on_phone_audio_seconds=-1),
+        lambda p: p['sync_backlog'].update(uid='private'),
+        lambda p: p['sync_backlog'].pop('ring'),
+        lambda p: p['sync_backlog']['ring'].update(drain_cohort='other'),
+        lambda p: p['sync_backlog']['ring'].update(full_observed=True),
+        lambda p: p['sync_backlog']['ring'].update(fill_ratio=1.1),
+    ],
+)
+def test_fleet_snapshot_rejects_invalid_shapes(change):
+    payload = backlog_summary()
+    change(payload)
+    with pytest.raises(FleetValidationError, match='invalid_schema'):
+        validate_summary(payload)
 
 
 def test_rate_limit_is_hard_twelve_per_uid_without_denial_amplification(client, monkeypatch):

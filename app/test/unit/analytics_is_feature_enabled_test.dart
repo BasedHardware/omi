@@ -5,11 +5,14 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/experiments/sync_backlog_fleet_gate.dart';
 import 'package:omi/utils/analytics/analytics_adapter.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 
-class _FlagAdapter implements AnalyticsAdapter, AnalyticsIdentityAdapter, AnalyticsFeatureFlagAdapter {
+class _FlagAdapter
+    implements AnalyticsAdapter, AnalyticsIdentityAdapter, AnalyticsFeatureFlagAdapter, AnalyticsBooleanFlagAdapter {
   bool _initialized = false;
+  bool cachedBoolean = false;
   final settles = <Completer<String>>[];
   final flagReads = <Completer<bool>>[];
   final payloadReads = <Completer<Object?>>[];
@@ -35,6 +38,12 @@ class _FlagAdapter implements AnalyticsAdapter, AnalyticsIdentityAdapter, Analyt
     flagReads.add(completer);
     return completer.future;
   }
+
+  @override
+  bool isBooleanFeatureEnabledCached(String key) => cachedBoolean;
+
+  @override
+  Future<bool> isBooleanFeatureEnabled(String key) async => isBooleanFeatureEnabledCached(key);
 
   @override
   Future<Object?> getFeatureFlagPayload(String key) {
@@ -258,6 +267,27 @@ void main() {
     final read = AnalyticsManager().isFeatureEnabled('onboarding-webview');
     adapter.flagReads.single.complete(true);
     expect(await read, isTrue, reason: 'the stale value is still readable; callers must not read after a false reload');
+  });
+
+  test('the sync backlog gate requires a successful reload even when its cached flag was enabled', () async {
+    final adapter = _FlagAdapter()..cachedBoolean = true;
+    AnalyticsManager.configure(adapter);
+    await AnalyticsManager.init();
+    await settleIdentity(adapter, 'user-a');
+    expect(SyncBacklogFleetGate.cached, isTrue);
+
+    final failed = SyncBacklogFleetGate.refresh();
+    adapter.reloads.last.complete(false);
+    expect(await failed, isFalse);
+
+    final enabled = SyncBacklogFleetGate.refresh();
+    adapter.reloads.last.complete(true);
+    expect(await enabled, isTrue);
+
+    final disabled = SyncBacklogFleetGate.refresh();
+    adapter.cachedBoolean = false;
+    adapter.reloads.last.complete(true);
+    expect(await disabled, isFalse);
   });
 
   test('a reload that errors or outlives an identity switch is false', () async {

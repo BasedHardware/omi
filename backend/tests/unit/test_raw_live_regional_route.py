@@ -1,0 +1,193 @@
+"""A failed two-object write stays on its reserved route across rollback."""
+
+from types import SimpleNamespace
+
+import pytest
+from google.api_core.exceptions import NotFound
+
+from database import raw_live_route_writes, raw_live_routes
+from tests.unit.test_audio_custody_frames import frame
+from tests.unit.test_audio_durable_outbox import Blob, Bucket, remote
+from utils.other import audio_frame_table, audio_outbox, raw_audio_read, storage
+
+
+def test_shared_wal_destination_does_not_enable_raw_live_discovery_or_reservations(monkeypatch):
+    from config.record_wal_storage import new_raw_live_route, new_record_wal_route, raw_live_regional_bucket
+
+    monkeypatch.setenv('BUCKET_AUDIO_CANONICAL_REGIONAL', 'regional')
+    monkeypatch.setenv('AUDIO_CANONICAL_REGIONAL_WAL_PERCENT', '100')
+    monkeypatch.setenv('AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT', '100')
+    monkeypatch.delenv('AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED', raising=False)
+    assert new_record_wal_route('owner') == 'regional'
+    assert raw_live_regional_bucket() == ''
+    assert new_raw_live_route('owner') is None
+
+
+@pytest.mark.parametrize('framed', [True, False])
+def test_regional_custody_retry_and_inventory_without_bucket_listing(remote, monkeypatch, framed):
+    uid, cid = 'owner', 'conversation'
+    regional = Bucket()
+    regional.name = 'canonical-regional'
+    buckets = {bucket.name: bucket for bucket in (remote, regional)}
+    client = SimpleNamespace(bucket=buckets.__getitem__)
+    remote.client = regional.client = client
+    monkeypatch.setattr(storage, '_get_storage_client', lambda: client)
+    monkeypatch.setattr(Blob, 'exists', lambda blob, **kwargs: blob.data is not None, raising=False)
+    monkeypatch.setenv('BUCKET_AUDIO_CANONICAL_REGIONAL', regional.name)
+    monkeypatch.setenv('AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT', '100')
+    monkeypatch.setenv('AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED', 'true')
+    monkeypatch.setenv('RAW_LIVE_GAPPED_PACKS_ENABLED', 'true')
+
+    rows = {}
+
+    def reserve(owner, conversation, path, choose_bucket):
+        assert (owner, conversation) == (uid, cid)
+        if path not in rows:
+            rows[path] = {'bucket': choose_bucket()}
+        return rows[path]
+
+    def publish(owner, conversation, receipt):
+        assert (owner, conversation) == (uid, cid)
+        row = rows[receipt['path']]
+        assert row['bucket'] == receipt['bucket']
+        row['receipt'] = receipt
+
+    def inventory(owner, conversation, *, limit, timeout):
+        assert (owner, conversation) == (uid, cid)
+        return (row['receipt'] for row in rows.values() if 'receipt' in row)
+
+    monkeypatch.setattr(raw_live_route_writes, 'reserve', reserve)
+    monkeypatch.setattr(raw_live_route_writes, 'publish', publish)
+    monkeypatch.setattr(raw_live_routes, 'committed_receipts', inventory)
+
+    def lookup(owner, path, *, timeout):
+        assert owner == uid
+        return rows.get(path, {}).get('receipt')
+
+    monkeypatch.setattr(raw_audio_read, 'receipt_for_path', lookup)
+    monkeypatch.setattr(raw_live_routes, 'receipt_for_path', lookup)
+
+    def no_regional_listing(*args, **kwargs):
+        pytest.fail('serving raw-live discovery must use the route index')
+
+    monkeypatch.setattr(regional, 'list_blobs', no_regional_listing)
+    media = b'\x04\x17' * 160
+    frames = [frame(media, 1000), frame(media, 1003, 1, len(media), True)]
+    real_archive = storage.archive_capture_bytes
+
+    def fail_manifest(*args, **kwargs):
+        if args[2] == 'audio-outbox':
+            raise OSError('manifest PUT failed')
+        return real_archive(*args, **kwargs)
+
+    def commit(sequence=0, clock_source='server_projected'):
+        return audio_outbox.commit_pcm_window(
+            uid,
+            media * 2,
+            cid,
+            1000,
+            16000,
+            'root',
+            sequence,
+            frames,
+            data_protection_level='standard',
+            framed=framed,
+            clock_source=clock_source,
+        )
+
+    monkeypatch.setattr(storage, 'archive_capture_bytes', fail_manifest)
+    with pytest.raises(OSError, match='manifest PUT'):
+        commit()
+    assert [row['bucket'] for row in rows.values()] == [regional.name]
+    assert raw_audio_read.list_packs(remote, uid, cid, fresh=True, strict=True) == []
+
+    monkeypatch.setenv('AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT', '0')
+    monkeypatch.setattr(storage, 'archive_capture_bytes', real_archive)
+    receipt = commit()
+    assert receipt.bucket == regional.name
+    assert commit() == receipt
+    with pytest.raises(ValueError, match='manifest digest mismatch'):
+        commit(clock_source='arrival_estimate')
+    assert not remote.list_blobs('raw-live/')
+    assert audio_outbox.read_pcm(uid, receipt) == media * 2
+
+    legacy = commit(sequence=2)
+    assert legacy.bucket == remote.name
+    assert commit(sequence=2) == legacy
+
+    packs = raw_audio_read.list_packs(remote, uid, cid, fresh=True, strict=True)
+    assert {pack['path'] for pack in packs} == {receipt.path, legacy.path}
+    assert {pack['path'] for pack in raw_audio_read.list_packs(regional, uid, cid, fresh=True, strict=True)} == {
+        receipt.path
+    }
+    assert {pack['generation'] for pack in packs if pack['path'] == receipt.path} == {int(receipt.generation)}
+    assert raw_audio_read.read_pack(remote, receipt.path, uid) == media * 2
+    if not framed:
+        blob = regional.blob(receipt.path)
+        pinned = SimpleNamespace(name=blob.name, generation=blob.generation, metadata=None)
+        saved_frames, rate = audio_frame_table.gapped_frames(regional, pinned, uid, metadata=blob.metadata)
+        assert rate == 16000
+        assert [row['start'] for row in saved_frames] == [1000, 1003]
+
+    # A later current generation must never silently replace the acknowledged one.
+    regional.blob(receipt.manifest_path).generation += 1
+    with pytest.raises(NotFound):
+        audio_outbox.read_pcm(uid, receipt)
+    with pytest.raises(NotFound):
+        commit()
+
+
+def test_route_transactions_keep_the_first_destination_and_respect_conversation_deletion(monkeypatch):
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+
+    client = StrictFirestore()
+    monkeypatch.setattr(raw_live_route_writes, 'get_firestore_client', lambda: client)
+    uid, cid, path = 'owner', 'conversation', 'raw-live/owner/conversation/pack.bin'
+    selected = raw_live_route_writes.reserve(uid, cid, path, lambda: 'regional')
+    assert selected['bucket'] == 'regional'
+    assert raw_live_route_writes.reserve(uid, cid, path, lambda: 'private') == selected
+
+    with pytest.raises(ValueError, match='protection changed'):
+        raw_live_route_writes.reserve(uid, cid, path + '.enc', lambda: 'private')
+
+    receipt = {'bucket': 'regional', 'path': path, 'generation': '17'}
+    raw_live_route_writes.publish(uid, cid, receipt)
+    raw_live_route_writes.publish(uid, cid, receipt)
+    assert raw_live_route_writes.reserve(uid, cid, path, lambda: 'private')['receipt'] == receipt
+
+    with pytest.raises(ValueError, match='receipt changed'):
+        raw_live_route_writes.publish(uid, cid, {**receipt, 'generation': '18'})
+
+    client.document(f'users/{uid}/deleted_conversations/{cid}').create({})
+    with pytest.raises(ValueError, match='conversation deletion'):
+        raw_live_route_writes.reserve(uid, cid, path, lambda: 'private')
+    with pytest.raises(ValueError, match='reservation is unavailable'):
+        raw_live_route_writes.publish(uid, cid, receipt)
+
+
+def test_conversation_erasure_sweeps_unreceipted_regional_pack_and_manifest(monkeypatch):
+    from tests.unit.test_owner_storage_purge_and_gate import _Bucket, _Client
+
+    scope = 'owner/conversation'
+    retained = 'owner/other'
+    prefixes = ('raw-live', 'audio-outbox')
+    buckets = {
+        name: _Bucket({f'{prefix}/{cid}/object' for prefix in prefixes for cid in (scope, retained)})
+        for name in ('private', 'regional')
+    }
+    monkeypatch.setattr(storage, '_get_storage_client', lambda: _Client(buckets))
+    monkeypatch.setattr(storage, 'private_cloud_sync_bucket', 'private')
+    monkeypatch.setenv('BUCKET_PRIVATE_CLOUD_SYNC', 'private')
+    monkeypatch.setenv('BUCKET_AUDIO_CANONICAL_REGIONAL', 'regional')
+    monkeypatch.delenv('BUCKET_AUDIO_DERIVED', raising=False)
+    cleanup = []
+
+    def remove_routes(uid, cid):
+        assert all(
+            bucket.names == {f'{prefix}/{retained}/object' for prefix in prefixes} for bucket in buckets.values()
+        )
+        cleanup.append((uid, cid))
+
+    monkeypatch.setattr(raw_live_route_writes, 'delete_conversation_routes', remove_routes)
+    storage.delete_conversation_audio_files('owner', 'conversation')
+    assert cleanup == [('owner', 'conversation')]

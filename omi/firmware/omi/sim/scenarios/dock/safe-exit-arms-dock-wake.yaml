@@ -1,0 +1,18 @@
+id: dock/safe-exit-arms-dock-wake
+summary: Powering off from SAFE mode also arms VIN_DETECT so a subsequent dock placement shows the acknowledgment.
+tags: [dock, safe, guard]
+initial:
+  charging: true
+timeline:
+  - {t: 0, hold: 11000}
+  - {t: 13000, charger: off}
+  - {t: 14000, hold: 3500}
+  - {t: 30000, vin: on}
+end: 45000
+expect:
+  boot_count: 2
+  final: "off"
+  boots:
+    - {exit: poweroff, safe: true, latch_reason: 2, vin_arm: 1, log: ["Safe mode entering system off"]}
+    - {reset: off-wake, exit: poweroff, safe: false, vin_arm: 2, dock_ack_count: 1, log: ["Dock wake: showing brief charging acknowledgment"]}
+  invariants: [no-stuck-safe, poweroff-waits-release, no-watchdog]

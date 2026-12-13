@@ -11,6 +11,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'package:omi/services/freemium_transcription_service.dart';
 import 'package:omi/services/on_device/on_device_tuning.dart';
+import 'package:omi/services/on_device/sherpa_on_device_model.dart';
 import 'package:omi/utils/logger.dart';
 
 enum OnDeviceModelPhase {
@@ -32,6 +33,7 @@ class OnDeviceModelStatus {
     this.progress = 0,
     this.sizeBytes = OnDeviceTuning.modelSizeBytes,
     this.timeLeft,
+    this.waitingForCharger = false,
   });
 
   final OnDeviceModelPhase phase;
@@ -45,6 +47,10 @@ class OnDeviceModelStatus {
   /// Estimated remaining download time, when the rate is known.
   final Duration? timeLeft;
 
+  /// Not downloaded yet because downloads wait for a charger (Android setting). A flag rather than
+  /// a phase so existing exhaustive switches over [OnDeviceModelPhase] keep compiling.
+  final bool waitingForCharger;
+
   bool get isInstalled => phase == OnDeviceModelPhase.installed;
   bool get isSupported => phase != OnDeviceModelPhase.unsupported;
 
@@ -54,10 +60,11 @@ class OnDeviceModelStatus {
       other.phase == phase &&
       other.progress == progress &&
       other.sizeBytes == sizeBytes &&
-      other.timeLeft == timeLeft;
+      other.timeLeft == timeLeft &&
+      other.waitingForCharger == waitingForCharger;
 
   @override
-  int get hashCode => Object.hash(phase, progress, sizeBytes, timeLeft);
+  int get hashCode => Object.hash(phase, progress, sizeBytes, timeLeft, waitingForCharger);
 }
 
 /// The speech model on-device transcription runs on: whether it is here, and getting or removing
@@ -85,12 +92,12 @@ abstract class OnDeviceModel extends ChangeNotifier {
 
   Future<void> remove();
 
-  /// Android uses the existing Whisper directory. Apple assets and Parakeet are
-  /// selected by the native capability bridge, availability-gated from iOS 15.
+  /// Android downloads a sherpa-onnx model chosen by language ([SherpaOnDeviceModel]). Apple
+  /// assets and Parakeet are selected by the native capability bridge, availability-gated from iOS 15.
   static OnDeviceModel forPlatform() => Platform.isIOS
       ? AppleOnDeviceModel()
       : Platform.isAndroid
-          ? WhisperOnDeviceModel()
+          ? SherpaOnDeviceModel()
           : UnavailableOnDeviceModel();
 }
 
@@ -112,9 +119,9 @@ class UnavailableOnDeviceModel extends OnDeviceModel {
   Future<void> remove() async {}
 }
 
-/// The Android Whisper model, in the directory [FreemiumTranscriptionService] already reads
-/// (`<app support>/models/ggml-<name>.bin`), from the same source the Transcription settings page
-/// downloads it from.
+/// The Android whisper.cpp model for live on-device transcription (Settings › Transcription), in the
+/// directory [FreemiumTranscriptionService] already reads (`<app support>/models/ggml-<name>.bin`).
+/// Queued on-device transcription uses [SherpaOnDeviceModel] instead.
 class WhisperOnDeviceModel extends OnDeviceModel {
   WhisperOnDeviceModel({
     FreemiumTranscriptionService? freemium,

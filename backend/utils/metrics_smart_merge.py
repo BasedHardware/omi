@@ -67,7 +67,7 @@ CONVERSATION_SMART_MERGE_REASONS = frozenset(
         'v3_owned',
     }
 )
-CONVERSATION_SMART_MERGE_REFRESH_OUTCOMES = frozenset({'refreshed', 'fenced', 'lease_busy', 'failed'})
+CONVERSATION_SMART_MERGE_REFRESH_OUTCOMES = frozenset({'refreshed', 'fenced', 'lease_busy', 'deferred', 'failed'})
 
 CONVERSATION_SMART_MERGE_DECISION_TOTAL = _reuse_or_create(
     Counter,

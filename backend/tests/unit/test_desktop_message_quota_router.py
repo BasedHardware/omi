@@ -74,6 +74,7 @@ def _make_client():
     # account_cutover import chain, so stub it before the router import.
     product_metrics = _install_module('utils.product_metrics', ModuleType('utils.product_metrics'))
     product_metrics.extract_app_build = MagicMock(return_value='unknown')
+    product_metrics.release_build_band = MagicMock(return_value='unknown')
     product_metrics.record_product_event = MagicMock()
 
     chat_utils = _install_module('utils.chat', ModuleType('utils.chat'))

@@ -107,6 +107,34 @@ lease_until=clock_timestamp()-interval '1 ms' WHERE job_key=$1`, id)
 	}
 }
 
+func TestScopedEnqueueIsRevokedBeforeTenantScopeEnds(t *testing.T) {
+	ctx, store := testStore(t)
+	err := store.Tenant(ctx, "fixture", func(scope *Scope) error {
+		var retained func(NewJob) (Job, error)
+		err := scope.WithEnqueue(ctx, func(admitting Admitting, enqueue func(NewJob) (Job, error)) error {
+			retained = enqueue
+			if err := admitting.Err(); err != nil {
+				return err
+			}
+			_, err := enqueue(demo("reserved", "fixture"))
+			return err
+		})
+		if err != nil {
+			return err
+		}
+		if _, err := retained(demo("late", "fixture")); !errors.Is(err, ErrState) {
+			t.Fatalf("expired enqueue = %v, want ErrState", err)
+		}
+		if _, err := scope.Get(ctx, "late"); !errors.Is(err, ErrAbsent) {
+			t.Fatalf("late reservation reached SQL: %v", err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestEnqueueIdempotencyProperty(t *testing.T) {
 	t.Parallel()
 	ctx, s := testStore(t)

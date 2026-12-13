@@ -30,6 +30,7 @@ from utils.batch_pipeline.contracts import WorkItem, ProjectionBinding, Priority
 from utils.batch_pipeline.projection_segments import projection_segments
 from utils.batch_pipeline.projection_parts import split_result
 from utils.conversations import final_pass_batch as batch, final_pass_pyannote as final, speaker_resolution as stage
+from utils.conversations.final_pass_assignment import assign_words
 
 UID = 'synthetic-batch-owner'
 CAPTURE = 1000.0
@@ -1678,6 +1679,7 @@ def test_partial_pass_reuses_the_resolver_voice_and_keeps_resolved(lane, monkeyp
     assert first.is_user and second.is_user
     resolution = lane.conversation.speaker_resolution
     assert resolution.status == 'resolved' and resolution.version == 2
+    assert resolution.owner_profile_compared is None
 
 
 @pytest.mark.parametrize('switch, prior', [('false', 'resolved'), ('true', 'unavailable')])
@@ -1780,6 +1782,23 @@ def test_a_segment_with_two_voices_splits_at_the_voice_change(lane, monkeypatch,
     assert first.is_user and not second.is_user and not third.is_user
     assert first.speaker_id != second.speaker_id == third.speaker_id
     assert lane.conversation.speaker_resolution.status == 'resolved'
+    assert lane.conversation.speaker_resolution.owner_profile_compared is True
+
+
+def test_complete_final_pass_does_not_certify_a_contended_owner(lane, monkeypatch, results):
+    _turns(monkeypatch, (0, 8, 'A'), (8, 16, 'B'))
+    diarize = final.diarize
+
+    def disputed_owner(*args, **kwargs):
+        output = diarize(*args, **kwargs)
+        output['centroids']['B'] = output['centroids']['A']
+        return output
+
+    monkeypatch.setattr(final, 'diarize', disputed_owner)
+    assert {segment.speaker_identity_status for segment in resolve(lane)} == {'no_match'}
+    assert results[-1]['outcome'] == 'success'
+    assert lane.conversation.speaker_resolution.status == 'resolved'
+    assert lane.conversation.speaker_resolution.owner_profile_compared is None
 
 
 def test_a_later_pass_reads_the_pieces_back(lane, monkeypatch, results):
@@ -1939,3 +1958,124 @@ def test_the_late_identity_repair_skips_a_conversation_with_split_pieces():
     assert stage.completed_identity_retry_skip_reason(raw) == 'split_by_final_pass'
     raw['transcript_segments'] = raw['transcript_segments'][:1]
     assert stage.completed_identity_retry_skip_reason(raw) is None
+
+
+def test_final_pass_owner_name_decisive_abstains_on_near_miss_and_incompatible_owner_dimension():
+    import math
+    from utils.stt.speaker_match import SpeakerMatchDecision
+
+    owner_vec = [1.0, 0.0]
+    # Cosine distance 0.51 sits just past FINALIZE (0.50) inside the near-miss band (< 0.70).
+    near_miss_cos = 1.0 - 0.51
+    near_miss_vec = [near_miss_cos, math.sqrt(1.0 - near_miss_cos**2)]
+    # Cosine distance 0.85 is cleanly outside the near-miss band (>= 0.70).
+    distant_cos = 1.0 - 0.85
+    distant_vec = [distant_cos, math.sqrt(1.0 - distant_cos**2)]
+    decision_near = SpeakerMatchDecision(person_id=None, best_id='user', best_distance=0.51, runner_up_distance=1.0)
+    decision_far = SpeakerMatchDecision(person_id=None, best_id='user', best_distance=0.85, runner_up_distance=1.0)
+    cache = {'user': {'embedding': owner_vec}}
+
+    assert (
+        final._owner_name_decisive(
+            {'A': decision_near},
+            {'A': {'embedding': near_miss_vec, 'evidence_seconds': 6.0}},
+            cache,
+        )
+        is False
+    )
+    assert (
+        final._owner_name_decisive(
+            {'A': decision_far},
+            {'A': {'embedding': distant_vec, 'evidence_seconds': 6.0}},
+            cache,
+        )
+        is True
+    )
+    # Incompatible owner dimension (4-dim owner vs 2-dim centroid) cannot certify owner absence.
+    assert (
+        final._owner_name_decisive(
+            {'A': SpeakerMatchDecision(person_id=None, best_id='person-1', best_distance=0.85, runner_up_distance=1.0)},
+            {'A': {'embedding': distant_vec, 'evidence_seconds': 6.0}},
+            {'user': {'embedding': [1.0, 0.0, 0.0, 0.0]}},
+        )
+        is False
+    )
+
+
+def decoded_unit_words(lane, segments):
+    lane.conversation.transcript_segments = segments
+    deadline = time.monotonic() + 30
+    stream = batch._units(UID, lane.conversation, batch.ArtifactReadBudget(deadline, 8_000_000, 12), deadline=deadline)
+    [(_, _, words, _)] = stream.units
+    return words
+
+
+@pytest.mark.parametrize('vendor', [False, True], ids=['native', 'vendor-v1'])
+@pytest.mark.parametrize('nested', [False, True], ids=['overlap', 'nested-end'])
+def test_decode_uses_group_membership_across_overlapping_segments(lane, monkeypatch, vendor, nested):
+    first, second = 'SPEAKER_00', 'SPEAKER_01'
+    entries = [('North', 0.5, 2.25, first), ('South', 1.75, 3.0, second)]
+    if nested:
+        entries = [('North', 0.5, 7.5, first), ('Pole', 1.0, 2.25, first), ('South', 1.75, 7.5, second)]
+    lane.payload['words'] = [{'word': text, 'timestamp': [start, end]} for text, start, end, _ in entries]
+    lane.payload['diarization']['turns'] = [
+        {'start': 0.0, 'end': 2.0, 'speaker': first},
+        {'start': 2.0, 'end': 3.5, 'speaker': second},
+    ]
+    if vendor:
+        monkeypatch.setenv('BATCH_VENDOR_SPEAKER_TURNS_ENABLED', 'true')
+        lane.payload.update(recovery_version=1, words_provider='soniox')
+        for word, (_, _, _, speaker) in zip(lane.payload['words'], entries):
+            word['speaker'] = speaker
+    segments = projection_segments(lane.items['unit-a'], lane.binding, lane.payload)
+    assert [s.text for s in segments] == ['North Pole' if nested else 'North', 'South']
+    assert segments[0].end > segments[1].start
+    owners = {first: segments[0].id, second: segments[1].id}
+    assert decoded_unit_words(lane, segments) == [
+        dict(text=text, segment_id=owners[speaker], projection_speaker=('unit-a', speaker), timestamp=[start, end])
+        for text, start, end, speaker in entries
+    ]
+
+
+def test_decode_abstains_for_split_source_word_and_places_unvoiced_gap(lane):
+    lane.items['unit-a'] = replace(lane.items['unit-a'], duration_seconds=70)
+    lane.audio['unit-a'] = bytes(32000 * 70)
+    lane.payload.update(audio_seconds=70, speech_seconds=70, speech_spans=[{'start': 0, 'end': 70}])
+    lane.payload['diarization']['turns'] = [{'start': 0, 'end': 65, 'speaker': 'SPEAKER_00'}]
+    lane.payload['words'] = [
+        {'word': 'Long entry', 'timestamp': [0, 60]},
+        {'word': 'tail', 'timestamp': [61, 62]},
+        {'word': 'gap', 'timestamp': [68, 69]},
+    ]
+    segments = projection_segments(lane.items['unit-a'], lane.binding, lane.payload)
+    assert [s.text for s in segments] == ['Long', 'Entry', 'Tail', 'Gap']
+    assert segments[3].speaker_match_source == 'batch_abstention'
+    assert decoded_unit_words(lane, segments) == [
+        dict(text='tail', segment_id=segments[2].id, projection_speaker=('unit-a', 'SPEAKER_00'), timestamp=[61, 62]),
+        dict(
+            text='gap',
+            segment_id=segments[3].id,
+            projection_speaker=('unit-a', segments[3].speaker),
+            timestamp=[68, 69],
+        ),
+    ]
+
+
+def test_nonoverlap_decoded_evidence_equals_legacy_alignment(lane):
+    lane.payload['diarization']['turns'] = [
+        {'start': 0, 'end': 3, 'speaker': 'SPEAKER_00'},
+        {'start': 3, 'end': 8, 'speaker': 'SPEAKER_01'},
+    ]
+    segments = projection_segments(lane.items['unit-a'], lane.binding, lane.payload)
+    turns = [dict(start=s.start, end=s.end, speaker=s.id) for s in segments]
+    voices = {s.id: s.speaker for s in segments}
+    legacy = [
+        dict(
+            text=w['word'],
+            segment_id=w['speaker'],
+            projection_speaker=('unit-a', voices[w['speaker']]),
+            timestamp=w['timestamp'],
+        )
+        for w in assign_words(lane.payload['words'], turns)
+    ]
+    assert decoded_unit_words(lane, segments) == legacy

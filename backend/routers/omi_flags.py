@@ -34,7 +34,9 @@ def client_flags(
     # In-memory evaluation; the snapshot refresh is bounded by the store read timeout.
     platforms = request.headers.getlist('X-App-Platform')
     platform = platforms[0] if len(platforms) == 1 else None
-    version, resolved = omi_flags.resolve_surface(uid, surface, platform)
+    builds = request.headers.getlist('X-App-Build')
+    app_build = builds[0] if len(builds) == 1 else None
+    version, resolved = omi_flags.resolve_surface(uid, surface, platform, app_build=app_build)
     return ClientFlagsResponse(
         version=version,
         flags=[

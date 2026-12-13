@@ -37,7 +37,6 @@ def _setup_stubs_and_import():
     import sys
 
     stubs = [
-        "redis",
         "firebase_admin",
         "firebase_admin.auth",
         "pycountry",

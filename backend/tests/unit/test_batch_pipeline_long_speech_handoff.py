@@ -15,6 +15,7 @@ import pytest
 
 from diarizer.batch_pipeline import PipelineWorker
 from diarizer.batch_pipeline_models import ParakeetWords, StagedAudio, stt_language
+from utils.batch_pipeline import intake_support
 from utils.batch_pipeline import intake  # module level: its import cost stays outside the fast-unit call budget
 from utils.batch_pipeline.audio import audio_unit, with_context
 from utils.batch_pipeline.contracts import Priority, RecoveryWork, ValidationFailureWork, WorkItem
@@ -192,8 +193,8 @@ async def test_intake_freezes_the_resolved_stt_language(monkeypatch, inherit, us
         else:
             yield replace(unit, stored_capture_at=1800000000) if clock == 'early' else unit
 
-    monkeypatch.setattr(intake, 'decode_units', decode_units)
-    monkeypatch.setattr(intake, 'decode_future_units', decode_units)
+    monkeypatch.setattr(intake_support, 'decode_units', decode_units)
+    monkeypatch.setattr(intake_support, 'decode_future_units', decode_units)
     monkeypatch.setattr(intake, 'artifacts_for', lambda store_: SimpleNamespace(stage_audio=stage_audio))
     from config.policy import BatchUnitPolicy
 

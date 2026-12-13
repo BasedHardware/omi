@@ -230,6 +230,22 @@ void main() {
       }
     });
 
+    for (final report in [(0, 12, true), (0, 10, false), (11, 12, false)]) {
+      test('position witnesses require a retained mark interval in INFO ${report.$1}..${report.$2}', () async {
+        await custody.beginConnection('dev', 1, info(writeSeq: 10));
+        custody.setLivePersistEnabled('dev', 1, true);
+        custody.observeLiveMark('dev', 1, RingProtocol.parseLiveMarkNotification(liveMark(42, 10, 0))!);
+        final marks = custody.sourceMarks('dev', 1, 42)!;
+        for (var i = 0; i < 4; i++) {
+          final ordinal = custody.observeLiveFrame('dev', 1, i, 0)!;
+          marks.frame('dev', 42, ordinal, 'root', 1, i, 200);
+        }
+        custody.noteInfo('dev', 1, info(readSeq: report.$1, writeSeq: report.$2));
+        custody.observeLiveMark('dev', 1, RingProtocol.parseLiveMarkNotification(liveMark(42, 12, 4))!);
+        expect(marks.forWal('root', 1, 0, 4, 42) != null, report.$3);
+      });
+    }
+
     test('reconnect with the same ring id replays the durable frontier before read', () async {
       await custody.beginConnection('dev', 1, info());
       await custody.recordDurableRingRange('dev', 1, 42, 0, 10, [

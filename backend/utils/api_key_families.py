@@ -66,5 +66,13 @@ def malformed_api_key_detail(token: str, expected_family: str) -> Optional[str]:
 
 
 def unknown_api_key_detail(expected_family: str) -> str:
-    label = 'MCP' if expected_family == MCP_FAMILY else 'Developer'
-    return f"Unknown or revoked {label} API key. Check the full secret or create a new key."
+    if expected_family == MCP_FAMILY:
+        # The shape check already passed, so this is not a truncated copy: the
+        # key was revoked, replaced by a newer key for the same agent, or never
+        # existed. Retrying the same key cannot succeed.
+        return (
+            "Unknown or revoked MCP API key. The key is well formed, so it was revoked, replaced by a newer key "
+            "for the same agent, or never existed; retrying it will not help. Ask the user for a new key from "
+            "the Omi app (Settings -> Connect an Agent), or connect with MCP OAuth instead."
+        )
+    return "Unknown or revoked Developer API key. Check the full secret or create a new key."

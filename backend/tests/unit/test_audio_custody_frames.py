@@ -158,11 +158,6 @@ async def test_three_second_gap_is_two_spans_one_object_and_fresh_decode_matches
     assert [
         raw_audio_read.select_raw_pcm(raw_audio_read.read_pack(remote, p['path'], 'owner'), p, 16000) for p in packs
     ] == captured
-    chunks = [
-        {'timestamp': f['start'], 'data': pcm, 'span': {'start': f['start'], 'samples': 160, 'sample_rate': 16000}}
-        for f, pcm in zip(manifest['frames'], captured)
-    ]
-    assert raw_audio_read.verified_pcm_paths(remote, 'owner', 'conversation', chunks, 16000) == [receipt.path]
     storage.upload_audio_chunks_batch(
         [{'data': b''.join(captured), 'timestamp': 1000, 'custody_receipt': receipt.to_dict()}],
         'owner',

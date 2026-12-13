@@ -50,6 +50,7 @@ tests/unit/test_pusher_heartbeat.py
 # Backpressure behavior guardrail: plateau, refuse without ACK, then retry once.
 tests/unit/test_pusher_storage_pcm_saturation.py
 tests/unit/test_real_clock_budget_ratchet.py
+tests/unit/test_reliability_experiment_commit_wake.py
 tests/unit/test_storage_fanout_limits.py
 tests/unit/test_streaming_deepgram_backoff.py
 tests/unit/test_subscription_import_cycle.py

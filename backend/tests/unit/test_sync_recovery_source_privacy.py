@@ -4,6 +4,7 @@ from copy import deepcopy
 from pathlib import Path
 
 import pytest
+from prometheus_client import REGISTRY
 
 from database import _client
 from utils.sync.recovery_source import recovery_source_conversation
@@ -69,8 +70,20 @@ def test_recovery_privacy_delete_lock_keeps_existing_privacy_refusal(source_priv
     http, jobs, database, staged, reads = source_privacy
     database.rows['users', 'synthetic-uid', 'conversations', 'source'] = {'id': 'source'}
     database.rows['batch_pipeline_privacy', privacy_owner_key('synthetic-uid')] = {'purging': True}
+    labels = {
+        'route': '/v2/sync-local-files',
+        'status': '409',
+        'reason': 'sync_batch_privacy_blocked',
+        'branch': 'privacy_generation_changed',
+        'memo': '-',
+    }
+    before = REGISTRY.get_sample_value('omi_sync_upload_responses_total', labels) or 0.0
     response = send(http, tmp_path, 'source')
-    assert response.status_code == 409 and response.json()['code'] == 'sync_batch_privacy_blocked'
+    assert response.status_code == 409 and response.json() == {
+        'code': 'sync_batch_privacy_blocked',
+        'detail': 'Capture is unavailable for server processing',
+    }
+    assert REGISTRY.get_sample_value('omi_sync_upload_responses_total', labels) == before + 1
     assert not jobs.rows and not staged
 
 

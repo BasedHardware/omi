@@ -58,9 +58,7 @@ Widget _step(DeviceOnboardingProvider provider, _Messages chat) {
 /// Starts the tutorial and answers the question step the way the pendant path does: two presses,
 /// then the question and Omi's answer arrive in chat.
 Future<(DeviceOnboardingProvider, _Messages)> _answered(WidgetTester tester) async {
-  final provider = DeviceOnboardingProvider()
-    ..startOnboarding()
-    ..advanceStep();
+  final provider = DeviceOnboardingProvider()..startOnboarding();
   final chat = _Messages();
   await tester.pumpWidget(_step(provider, chat));
   provider

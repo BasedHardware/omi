@@ -191,11 +191,6 @@ export async function GET(request: NextRequest) {
       return authResult.json({ affiliates: enriched });
     }
 
-    if (action === "history") {
-      const historyRes = await goaffproGet("/admin/payments?limit=50");
-      return authResult.json(historyRes);
-    }
-
     return authResult.json({ error: "Invalid action" }, { status: 400 });
   } catch (error) {
     console.error("Affiliate payouts error:", error);

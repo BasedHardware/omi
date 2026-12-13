@@ -8,7 +8,7 @@ import pytest
 from utils.batch_pipeline.projection_discovery import ProjectionDiscovery
 from config import batch_pipeline
 from config.policy import kill_switch
-from database.batch_pipeline_store import projection_page
+from database.batch_pipeline_store import projection_page, projection_pending
 from tests.unit.test_batch_pipeline_followup_desync import ResultQuery
 from utils.batch_pipeline import projection_discovery
 
@@ -79,6 +79,42 @@ def test_failed_query_retries_cursor_without_losing_page(monkeypatch):
         (2.0, 'head'),
         (2.0, 'head'),
     ]
+
+
+@pytest.mark.parametrize('paginated', [True, False])
+def test_discovery_returns_snapshots_from_the_existing_reads(monkeypatch, paginated):
+    monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_STRIPING_ENABLED', 'off')
+    monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED', str(paginated).lower())
+    rows = {'main': {'projection_state': 'pending', 'committed_at': 1}}
+    query = ResultQuery(rows)
+    store = Mock()
+    store.projection_page.side_effect = lambda **kwargs: projection_page(query, 'synthetic', **kwargs)
+    store.projection_pending.side_effect = lambda **kwargs: projection_pending(query, 'synthetic', **kwargs)
+    snapshots = {}
+    assert ProjectionDiscovery(store).next(snapshots=snapshots) == ['main']
+    assert snapshots['main'].to_dict() == rows['main']
+    assert len(query.calls) == 1
+
+
+def test_recent_and_main_discovery_keep_snapshots_for_the_combined_page(monkeypatch):
+    monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_STRIPING_ENABLED', 'off')
+    monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED', 'true')
+    monkeypatch.setattr(projection_discovery, 'projection_recent_discovery_seconds', lambda: 20)
+    monkeypatch.setattr(projection_discovery.time, 'time', lambda: 100.0)
+    rows = {
+        sid: {'projection_state': 'pending', 'committed_at': at}
+        for sid, at in [('main', 20), ('already-offered', 90), ('recent', 95)]
+    }
+    query = ResultQuery(rows)
+    store = Mock()
+    store.projection_page.side_effect = lambda **kwargs: projection_page(query, 'synthetic', **kwargs)
+    scan = ProjectionDiscovery(store, recent=True)
+    scan.random = lambda: 0
+    scan.offered['already-offered'] = 95
+    snapshots = {}
+    assert scan.next(limit=4, snapshots=snapshots) == ['recent', 'main', 'already-offered']
+    assert {sid: snap.to_dict() for sid, snap in snapshots.items()} == rows
+    assert len(query.calls) == 2
 
 
 def test_coverage_loss_rebases_cursor_before_the_next_legacy_page(monkeypatch):
@@ -385,17 +421,57 @@ def test_a_main_cursor_that_never_wraps_restarts_at_a_new_random_point(monkeypat
     assert scan.next(20)[0] != first and scan.stripe == 0.75 * 4096
 
 
-def test_one_restart_in_eight_begins_at_the_oldest_row(monkeypatch):
+def test_one_restart_in_eight_selects_the_chronological_scan(monkeypatch):
     """Review round 3: a random point almost never lands on the head of the log."""
     rows = {f'old{i:03d}': {'committed_at': 1_000.0 + 10 * i, 'projection_state': 'pending'} for i in range(900)}
     scan, clock = recent_scanner(monkeypatch, rows, striping='on', stripe=2048, window='1')
     scan.next(20)
-    starts = []
+    head_passes = []
     for draw in (0.124, 0.126, 0.0, 0.5):
         clock['now'] += projection_discovery.MAIN_PASS_SECONDS + 1
         clock['point'] = draw
-        starts.append(scan.next(20)[0])
-    assert [name == 'old000' for name in starts] == [True, False, True, False]
+        page = scan.next(20)
+        if not head_passes:
+            assert page[0] == 'old000'
+        head_passes.append(scan.stripe == 0)
+    assert head_passes == [True, False, True, False]
+
+
+@pytest.mark.parametrize('random_rows', [True, False])
+def test_oldest_scan_resumes_without_resetting_random_or_fresh_discovery(monkeypatch, random_rows):
+    rows = {f'old{i}': {'committed_at': 1000.0, 'projection_state': 'pending'} for i in range(5)}
+    if random_rows:
+        rows.update({f'random{i}': {'committed_at': 9500.0, 'projection_state': 'pending'} for i in range(4)})
+    scan, clock = recent_scanner(monkeypatch, rows, striping='on', stripe=0, window='120')
+    assert scan.next(2) == ['old0', 'old1']
+
+    clock['now'] += projection_discovery.MAIN_PASS_SECONDS + 1
+    clock['point'] = 0.5
+    assert scan.next(2) == (['random0', 'random1'] if random_rows else ['old2', 'old3'])
+    del rows['old1' if random_rows else 'old3']
+
+    clock['now'] += projection_discovery.MAIN_PASS_SECONDS + 1
+    clock['point'] = 0.0
+    rows['fresh'] = {'committed_at': clock['now'] - 2, 'projection_state': 'pending'}
+    assert scan.next(2) == ['fresh', 'old2' if random_rows else 'old4']
+    assert scan.newest_rows == {'fresh'}
+
+    second_worker = ProjectionDiscovery(scan.store, states=('pending',), recent=True)
+    second_worker.random = lambda: 0.0
+    assert second_worker.next(2) == ['fresh', 'old0']
+
+
+def test_oldest_checkpoint_is_discarded_when_outbox_coverage_ends(monkeypatch):
+    rows = {f'old{i}': {'committed_at': 1000.0, 'projection_state': 'pending'} for i in range(3)}
+    scan, _ = recent_scanner(monkeypatch, rows, striping='on', stripe=0, window='120')
+    coverage = iter([True, False])
+    scan.outbox_coverage = lambda: next(coverage)
+    scan.store.projection_page_with_outbox.side_effect = lambda **scope: (
+        *scan.store.projection_page(**scope),
+        {'old0'},
+    )
+    assert scan.next(2) == ['old1']
+    assert scan.next(2) == ['old0', 'old1']
 
 
 def test_a_main_cursor_that_wraps_in_time_is_not_restarted(monkeypatch):

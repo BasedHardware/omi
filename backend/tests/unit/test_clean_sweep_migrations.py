@@ -3,7 +3,6 @@
 Covers round 1:
 - routers/memories.py: postprocess_executor for persona updates, db_executor for DB (not threading.Thread)
 - routers/imports.py: storage_executor for long-running import batch (not critical_executor/Thread)
-- utils/other/hume.py: httpx migration with follow_redirects and RequestError handling
 - utils/llm/knowledge_graph.py: threading import present, llm_executor + bounded semaphore for batch rebuild
 
 Covers round 2:
@@ -74,36 +73,6 @@ class TestImportsExecutorMigration:
         assert 'threading.Thread' not in src
 
 
-class TestHumeHttpxMigration:
-    """Verify Hume client uses httpx, not requests."""
-
-    def test_hume_uses_httpx_not_requests(self):
-        """HumeClient should import httpx, not requests."""
-        src = _read_source('utils/other/hume.py')
-        assert 'import httpx' in src
-        assert 'import requests' not in src
-
-    def test_hume_uses_follow_redirects(self):
-        """httpx.post call must include follow_redirects=True (requests follows by default)."""
-        src = _read_source('utils/other/hume.py')
-        assert 'follow_redirects=True' in src
-
-    def test_hume_catches_request_error(self):
-        """Exception handler should catch httpx.RequestError (closest to requests.RequestException)."""
-        src = _read_source('utils/other/hume.py')
-        assert 'httpx.RequestError' in src
-
-    def test_hume_catches_timeout(self):
-        """Exception handler should catch httpx.TimeoutException."""
-        src = _read_source('utils/other/hume.py')
-        assert 'httpx.TimeoutException' in src
-
-    def test_hume_catches_too_many_redirects(self):
-        """Exception handler should catch httpx.TooManyRedirects."""
-        src = _read_source('utils/other/hume.py')
-        assert 'httpx.TooManyRedirects' in src
-
-
 class TestKnowledgeGraphMigration:
     """Verify knowledge_graph uses threading import and llm_executor with bounded semaphore for batch rebuild."""
 
@@ -160,16 +129,16 @@ class TestSyncHttpxMigration:
     """Verify sync pipeline uses httpx, not requests."""
 
     def test_sync_uses_httpx(self):
-        src = _read_source('utils/sync/pipeline.py')
+        src = _read_source('utils/sync/legacy_segment_core.py')
         assert 'import httpx' in src
         assert 'import requests' not in src
 
     def test_download_audio_uses_httpx_get(self):
-        src = _read_source('utils/sync/pipeline.py')
+        src = _read_source('utils/sync/legacy_segment_core.py')
         assert 'httpx.get(' in src
 
     def test_download_audio_has_float_timeout(self):
-        src = _read_source('utils/sync/pipeline.py')
+        src = _read_source('utils/sync/legacy_segment_core.py')
         assert 'timeout=60.0' in src
 
 
@@ -296,7 +265,7 @@ class TestWrappedExecutorMigration:
 
 
 class TestChatUtilsExecutorMigration:
-    """Verify utils/chat.py uses storage_executor for file cleanup."""
+    """Verify utils/chat.py keeps deferred cleanup off executor-sleeping threads."""
 
     def test_no_threading_thread(self):
         src = _read_source('utils/chat.py')

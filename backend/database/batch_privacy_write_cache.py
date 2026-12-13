@@ -32,14 +32,23 @@ TOKENLESS = Counter(
     'Five-minute batch owner decision cache outcomes',
     ['outcome'],
 )
+# Cloud Run's service-scoped scrape metadata omits the emitting revision.
+_cloud_run_revision = os.getenv('K_REVISION')
+_SHADOW_REVISION_LABELS = {'cloud_run_revision': _cloud_run_revision} if _cloud_run_revision else {}
 TOKENLESS_SHADOW = Counter(
     'omi_batch_pipeline_privacy_tokenless_write_shadow_total',
     'Five-minute batch owner decisions compared with live authority',
-    ['site', 'outcome'],
+    ['site', 'outcome', *_SHADOW_REVISION_LABELS],
 )
-for _outcome in ('match', 'changed_within_window', 'mismatch_outside_window', 'unavailable'):
-    for _site in SITES:
-        TOKENLESS_SHADOW.labels(_site, _outcome)
+_TOKENLESS_SHADOW_COUNTERS = {
+    (site, outcome): TOKENLESS_SHADOW.labels(site, outcome, *_SHADOW_REVISION_LABELS.values())
+    for site in SITES
+    for outcome in ('match', 'changed_within_window', 'mismatch_outside_window', 'unavailable')
+}
+
+
+def tokenless_shadow_counter(site: str, outcome: str) -> Counter:
+    return _TOKENLESS_SHADOW_COUNTERS[site, outcome]
 
 
 @dataclass(frozen=True)
@@ -262,4 +271,4 @@ def compare_tokenless(site: str, candidate: Decision | None, snapshot, version, 
             and candidate.started < changed_at.timestamp() <= now < candidate.started + TTL_SECONDS
         )
         outcome = 'changed_within_window' if within_window else 'mismatch_outside_window'
-    TOKENLESS_SHADOW.labels(site, outcome).inc()
+    tokenless_shadow_counter(site, outcome).inc()

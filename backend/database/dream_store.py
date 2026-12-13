@@ -4,6 +4,7 @@ Abandoned workers retain their reservation and pending dirty versions. New
 admission and reclamation share one transaction, fenced by the current run_id.
 """
 
+import logging
 import os
 import math
 from hashlib import sha256
@@ -12,7 +13,10 @@ from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 from typing import Any
 
+from utils.observability.queue_flow import record_queue_rows
+from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from google.cloud import firestore
+from google.api_core.exceptions import DeadlineExceeded as FirestoreDeadlineExceeded
 
 from config.dream_agent import (
     Caps,
@@ -29,6 +33,14 @@ from config.plan_catalog import PAID_PLAN_IDS
 from database import firestore_transaction_retry
 from database.dream_history import review_id
 from database._client import get_firestore_client
+from database.firestore_retry import FIRESTORE_NO_RETRY
+from utils.other.list_budget import (
+    ListReadBudgetExhausted,
+    budgeted_document_get,
+    budgeted_stream_list,
+)
+
+logger = logging.getLogger(__name__)
 
 
 def _review_store():
@@ -123,16 +135,46 @@ def mark_dirty(uid, refs, *, canary=False, firestore_client=None):
         if start + WRITE_CHUNK >= len(refs):
             batch.set(state, {'score': firestore.Increment(weight)}, merge=True)
             batch.set(database.collection('dream_due').document(uid), {'due_at': priority_due})
-        batch.commit()
+        results = batch.commit()
+        # The existing atomic change_count transform returns 1 only for the
+        # first mark. A refresh of an already-dirty reference is not admission.
+        _record_dirty_admissions(results, len(refs[start : start + WRITE_CHUNK]))
         trim_dirty(uid, firestore_client=database)
     return True
 
 
-def dirty_count(uid, *, transaction=None, firestore_client=None):
+def _record_dirty_admissions(results, ref_count):
+    try:
+        admitted = sum(
+            any(value.integer_value == 1 for value in result.transform_results)
+            for result in (results or [])[:ref_count]
+        )
+        if admitted:
+            record_queue_rows('dream_dirty', 'in', admitted)
+    except Exception:
+        logger.warning('event=dream_dirty_flow_unavailable')
+
+
+def dirty_count(uid, *, transaction=None, firestore_client=None, budget=None):
     # Aggregation reads index entries, not every document's contents. Under the
     # 500-ref cap it costs one billed read and avoids a per-write state transaction.
     query = state_ref(client(firestore_client), uid).collection('dirty')
-    return int(query.count().get(transaction=transaction)[0][0].value)
+    aggregation = query.count()
+    if budget is None:
+        return int(aggregation.get(transaction=transaction)[0][0].value)
+    try:
+        rows = aggregation.get(transaction=transaction, timeout=budget.rpc_timeout(), retry=FIRESTORE_NO_RETRY)
+    except FirestoreDeadlineExceeded as exc:
+        budget.mark_exhausted('deadline')
+        raise ListReadBudgetExhausted('deadline') from exc
+    count = int(rows[0][0].value)
+    try:
+        budget.charge(1)
+    except ListReadBudgetExhausted:
+        # The aggregation already crossed the wire; keep its count and let the
+        # response carry the truncation header.
+        pass
+    return count
 
 
 def dirty_refs(uid, *, limit=DIRTY_LIMIT, newest=True, transaction=None, firestore_client=None):
@@ -150,7 +192,7 @@ def trim_dirty(uid, *, firestore_client=None):
     while (excess := dirty_count(uid, firestore_client=database) - DIRTY_LIMIT) > 0:
         oldest = dirty_refs(uid, limit=min(excess, WRITE_CHUNK), newest=False, firestore_client=database)
 
-        @firestore.transactional
+        @track_queue_transaction(firestore.transactional)
         def trim(tx):
             # Recheck size in the transaction: a pass may have drained records
             # after the outer count. Only prune current excess, never spare refs.
@@ -160,6 +202,9 @@ def trim_dirty(uid, *, firestore_client=None):
             victims = [s for s, row in current if row.get('version') == s.to_dict()['version']][:excess_now]
             for snapshot in victims:
                 tx.delete(snapshot.reference)
+                stage_queue_rows(
+                    tx, 'dream_dirty', 'done', accepted_at=getattr(snapshot, 'create_time', None), disposition='retired'
+                )
             if victims:
                 tx.set(state, {'dirty_dropped': firestore.Increment(len(victims))}, merge=True)
 
@@ -456,7 +501,7 @@ def finish(
     # Seed-only refs have review metadata, never an inspected dirty version.
     deferred_ids = {dirty_id(*ref.split('/', 1)) for ref in deferred - set(seeded)}
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def complete(tx):
         data = state.get(transaction=tx).to_dict() or {}
         current_lease = data.get('lease') or {}
@@ -576,7 +621,11 @@ def finish(
                     frontier = min(frontier, min(remaining_times) - timedelta(microseconds=1))
             watermark = max(watermark, frontier)
         encoded = _review_store().encode_doc(uid, {'source': settled})
+        stage_queue_rows(
+            tx, 'dream_dirty', 'noop', len(waiting) - sum(s.reference.path in acknowledged_paths for s in waiting)
+        )
         for snapshot in acknowledged:
+            stage_queue_rows(tx, 'dream_dirty', 'done', accepted_at=getattr(snapshot, 'create_time', None))
             tx.delete(snapshot.reference)
         for snapshot in waiting:
             if snapshot.reference.path not in acknowledged_paths:
@@ -680,17 +729,32 @@ def finish(
         if not release:
             next_due = now + timedelta(seconds=1740)
         tx.set(database.collection('dream_due').document(uid), {'due_at': next_due})
+        if success and next_due > now:
+            stage_queue_rows(tx, 'dream_due', 'done')
+        elif not success:
+            stage_queue_rows(tx, 'dream_due', 'noop')
         return settled
 
     report.update(complete(database.transaction()))
 
 
-def own_runs(uid, *, limit=10, firestore_client=None):
+def own_runs(uid, *, limit=10, firestore_client=None, budget=None):
+    """The owner's newest runs, materialized under the request's read budget.
+
+    Without ``budget`` this is the released one-stream read. With one, the
+    stream runs at the budget's per-RPC timeout with no retry, every fetched
+    row is charged, and a blocked or slow stream raises
+    :class:`ListReadBudgetExhausted` with the rows already fetched attached as
+    ``partial_snapshots`` instead of hanging the route to its cutoff.
+    """
     query = client(firestore_client).collection('users').document(uid).collection('dream_runs')
-    return [
-        (s.id, s.to_dict())
-        for s in query.order_by('created_at', direction='DESCENDING').limit(max(1, min(limit, 20))).stream()
-    ]
+    query = query.order_by('created_at', direction='DESCENDING').limit(max(1, min(limit, 20)))
+    try:
+        return [(s.id, s.to_dict()) for s in budgeted_stream_list(query, budget)]
+    except ListReadBudgetExhausted as exc:
+        # A stream cut mid-page keeps its honest prefix in the caller's shape.
+        setattr(exc, 'partial_runs', [(s.id, s.to_dict()) for s in getattr(exc, 'partial_snapshots', [])])
+        raise
 
 
 def own_run(uid, run_id, *, firestore_client=None):
@@ -705,8 +769,9 @@ def own_run(uid, run_id, *, firestore_client=None):
     )
 
 
-def own_state(uid, *, firestore_client=None):
-    return state_ref(client(firestore_client), uid).get().to_dict() or {}
+def own_state(uid, *, firestore_client=None, budget=None):
+    snapshot = budgeted_document_get(state_ref(client(firestore_client), uid), budget)
+    return snapshot.to_dict() or {}
 
 
 def vocabulary(uid, *, firestore_client=None):

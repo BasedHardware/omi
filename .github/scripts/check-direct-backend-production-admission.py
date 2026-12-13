@@ -293,6 +293,100 @@ def pusher_image_only_checkout_is_bound(text: str) -> bool:
     )
 
 
+def pusher_verify_checkout_is_bound(text: str) -> bool:
+    steps = [step for step in workflow_steps(text) if step["job"] == "pusher-verify-only"]
+    jobs = yaml.load(text, Loader=yaml.BaseLoader)["jobs"]
+    if len(steps) < 2 or "pusher-verify-only" not in jobs:
+        return False
+    guard, checkout = steps[:2]
+    return (
+        jobs["pusher-verify-only"].get("if") == "inputs.pusher_verify_helm_revision != ''"
+        and all(
+            jobs[job].get("if", "").startswith("inputs.pusher_verify_helm_revision == '' &&")
+            for job in ("deploy", "pusher-image-only")
+        )
+        and guard.get("name") == "Validate verify-only dispatch"
+        and '"$GITHUB_REF" != refs/heads/main' in guard.get("run", "")
+        and '"$GITHUB_SHA" != "$GITHUB_WORKFLOW_SHA"' in guard.get("run", "")
+        and not any(key in step for step in (guard, checkout) for key in ("if", "continue-on-error"))
+        and checkout.get("uses") in CHECKOUT_ACTIONS
+        and checkout.get("with") == {"ref": "${{ github.workflow_sha }}", "persist-credentials": "false"}
+        and sum(step.get("uses") in CHECKOUT_ACTIONS for step in steps) == 1
+    )
+
+
+def listen_canary_checkout_is_bound(text: str) -> bool:
+    """Recognize the isolated readback checkout without exempting deploy source."""
+    steps = [step for step in workflow_steps(text) if step["job"] == "canary-permission-readback"]
+    jobs = yaml.load(text, Loader=yaml.BaseLoader)["jobs"]
+    job = jobs.get("canary-permission-readback", {})
+    if len(steps) != 5 or not job:
+        return False
+    guard, checkout, _, _, readback = steps
+    return (
+        job.get("if")
+        == "${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'canary-permissions' }}"
+        and job.get("environment") == "${{ github.event.inputs.environment == 'prod' && 'prod' || 'development' }}"
+        and not any(key in job for key in ("needs", "outputs", "continue-on-error"))
+        and jobs["helm-upgrade"].get("if")
+        == "${{ inputs.mode != 'canary-permissions' && !startsWith(inputs.mode, 'listend-dark-') }}"
+        and not any("if" in step or "continue-on-error" in step for step in steps)
+        and guard.get("name") == "Require a pinned main dispatch"
+        and guard.get("env", {}).get("DISPATCH_ENVIRONMENT") == "${{ inputs.environment }}"
+        and (
+            'if [[ "$DISPATCH_ENVIRONMENT" != prod ]]; then\n'
+            '  echo "::error::Listen canary permission readback requires environment=prod"\n'
+            '  exit 1\n'
+            'fi\n'
+        ) in guard.get("run", "")
+        and '"$GITHUB_REF" == refs/heads/main' in guard.get("run", "")
+        and '"$EXPECTED_SHA" == "$GITHUB_SHA"' in guard.get("run", "")
+        and checkout.get("uses") in CHECKOUT_ACTIONS
+        and checkout["with"] == {
+            "ref": "${{ github.sha }}",
+            "path": ".github/listen-canary-control",
+            "persist-credentials": "false",
+        }
+        and readback.get("working-directory") == ".github/listen-canary-control/backend"
+        and "python3 -m scripts.listen_canary_permissions" in readback.get("run", "")
+        and sum(step.get("uses") in CHECKOUT_ACTIONS for step in steps) == 1
+    )
+
+
+def listend_dark_checkouts_are_bound(text: str) -> bool:
+    jobs = yaml.load(text, Loader=yaml.BaseLoader)["jobs"]
+    admit = jobs.get("admit-listend-dark", {})
+    apply = jobs.get("apply-listend-dark", {})
+    if (
+        admit.get("permissions") != {"contents": "read"}
+        or admit.get("if")
+        != "${{ github.event_name == 'workflow_dispatch' && startsWith(inputs.mode, 'listend-dark-') }}"
+        or any(key in admit for key in ("environment", "continue-on-error"))
+        or apply.get("needs") != "admit-listend-dark"
+        or apply.get("environment") != "prod"
+        or apply.get("if")
+        != "${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && "
+        "inputs.environment == 'prod' && (inputs.mode == 'listend-dark-apply' || inputs.mode == 'listend-dark-rollback') }}"
+    ):
+        return False
+    steps = workflow_steps(text)
+    preflight = [step for step in steps if step["job"] == "admit-listend-dark"]
+    writer = [step for step in steps if step["job"] == "apply-listend-dark"]
+    pin = {"ref": "${{ github.sha }}", "persist-credentials": "false"}
+    return (
+        len(preflight) == 3
+        and not any("if" in step or "continue-on-error" in step for step in preflight)
+        and '"$GITHUB_REF" == refs/heads/main' in preflight[0].get("run", "")
+        and preflight[1].get("uses") in CHECKOUT_ACTIONS
+        and preflight[1].get("with") == pin | {"fetch-depth": "0"}
+        and "bash .github/scripts/admit-listend-dark.sh" in preflight[2].get("run", "")
+        and bool(writer)
+        and writer[0].get("uses") in CHECKOUT_ACTIONS
+        and writer[0].get("with") == pin
+        and not any(key in writer[0] for key in ("if", "continue-on-error"))
+    )
+
+
 def evidence_commands_bound(text: str) -> bool:
     steps = workflow_steps(text)
     controls = [step for step in steps if step.get('with', {}).get('path') == '.github/listen-evidence-control']
@@ -323,8 +417,8 @@ def evidence_commands_bound(text: str) -> bool:
             {}
             if name.startswith('Reconstruct')
             else {
-                'EVIDENCE_REQUEST': '${{ inputs.evidence_request }}',
-                'LISTEN_PRIVATE_VALUES_YAML': ("${{ fromJSON(inputs.evidence_request).overlay_state != 'references' "
+                'LISTEN_PRIVATE_VALUES_YAML': ("${{ inputs.mode == 'evidence' && "
+                                               "fromJSON(inputs.evidence_request).overlay_state != 'references' "
                                                "&& secrets.LISTEN_PRIVATE_VALUES_YAML || '' }}"),
             }
         )
@@ -357,20 +451,25 @@ def validate(root: Path) -> list[str]:
             firestore_controls = isolated_checkout_count(checkout_text, CONTROL_CHECKOUT)
             evidence_controls = isolated_checkout_count(checkout_text, LISTEN_EVIDENCE_CONTROL)
             commands_bound = evidence_commands_bound(text) if relative == LISTEN_WORKFLOW else True
+            canary_controls = relative == LISTEN_WORKFLOW and listen_canary_checkout_is_bound(text)
+            dark_controls = relative == LISTEN_WORKFLOW and listend_dark_checkouts_are_bound(text)
             image_only_controls = relative == PUSHER_WORKFLOW and pusher_image_only_checkout_is_bound(text)
+            verify_controls = relative == PUSHER_WORKFLOW and pusher_verify_checkout_is_bound(text)
         except (ValueError, KeyError, TypeError, yaml.YAMLError):
             errors.append(f"{relative} must have unambiguous real workflow steps")
             checkout_count, unknown_checkout = -100, True
             firestore_controls = evidence_controls = 0
             commands_bound = False
-            image_only_controls = False
+            image_only_controls = verify_controls = False
+            canary_controls = False
+            dark_controls = False
         if unknown_checkout:
             errors.append(f"{relative} has an unapproved checkout action or version")
-        source_checkouts = checkout_count - firestore_controls - int(image_only_controls)
+        source_checkouts = checkout_count - firestore_controls - int(image_only_controls) - int(verify_controls)
         if relative == LISTEN_WORKFLOW:
             # A separate immutable control checkout is not an application source.
             # Recognize only the exact path/ref/nonpersistent-credentials contract.
-            source_checkouts -= evidence_controls
+            source_checkouts -= evidence_controls + int(canary_controls) + 2 * int(dark_controls)
             if evidence_controls != 1:
                 errors.append(f"{relative} evidence controls must use immutable workflow source in their isolated path")
             if not commands_bound:
@@ -401,6 +500,8 @@ def validate(root: Path) -> list[str]:
             errors.extend(validate_gateway_release_admission(text))
             errors.extend(validate_gateway_break_glass_hatch(text))
         if relative == PUSHER_WORKFLOW:
+            if not verify_controls:
+                errors.append(f"{relative} verify-only job must be isolated and check out immutable controls")
             if not image_only_controls:
                 errors.append(f"{relative} image-only job must verify main dispatch and check out immutable controls")
             for fragment in (

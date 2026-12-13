@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import logging
 import wave
+from collections.abc import AsyncIterator
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -38,6 +39,8 @@ logger = logging.getLogger(__name__)
 
 AUDIO_SAMPLE_RATE = 16000
 AUDIO_URLS_POLL_AFTER_MS = 3000
+PCM_FIXED_LENGTH_LIMIT = 32 * 1024 * 1024
+PCM_STREAM_CHUNK_SIZE = 256 * 1024
 
 
 def _has_recording_pieces(conversation: dict[str, Any] | None) -> bool:
@@ -559,6 +562,11 @@ def _get_inline_download_payload(
     return audio_data, "application/octet-stream", "pcm"
 
 
+async def _iter_pcm_chunks(audio_data: bytes, start: int, stop: int) -> AsyncIterator[bytes]:
+    for offset in range(start, stop, PCM_STREAM_CHUNK_SIZE):
+        yield audio_data[offset : min(offset + PCM_STREAM_CHUNK_SIZE, stop)]
+
+
 def _stream_audio_response(
     audio_data: bytes,
     content_type: str,
@@ -571,12 +579,14 @@ def _stream_audio_response(
     filename = f"conversation_{conversation_id}_audio_{audio_file_id}.{extension}"
     file_size = len(audio_data)
 
-    base_headers = {
+    headers = {
         "Content-Disposition": f"attachment; filename={filename}",
         "Accept-Ranges": "bytes",
         "Cache-Control": "public, max-age=3600",
     }
 
+    start, stop = 0, file_size
+    status_code = 200
     if range_header:
         # Parse the range request
         range_tuple = parse_range_header(range_header, file_size)
@@ -586,33 +596,28 @@ def _stream_audio_response(
                 status_code=416,
                 headers={
                     "Content-Range": f"bytes */{file_size}",
-                    **base_headers,
+                    **headers,
                 },
             )
 
         start, end = range_tuple
-        content_length = end - start + 1
+        stop = end + 1
+        status_code = 206
+        headers["Content-Range"] = f"bytes {start}-{end}/{file_size}"
 
-        # Return partial content
-        return StreamingResponse(
-            io.BytesIO(audio_data[start : end + 1]),
-            status_code=206,
-            media_type=content_type,
-            headers={
-                "Content-Length": str(content_length),
-                "Content-Range": f"bytes {start}-{end}/{file_size}",
-                **base_headers,
-            },
-        )
-
+    content_length = stop - start
+    if extension == "pcm" and content_length > PCM_FIXED_LENGTH_LIMIT:
+        # Without Content-Length, Uvicorn uses chunked HTTP/1 framing, which
+        # bypasses Cloud Run's fixed-length response limit.
+        body = _iter_pcm_chunks(audio_data, start, stop)
+    else:
+        headers["Content-Length"] = str(content_length)
+        body = io.BytesIO(audio_data[start:stop])
     return StreamingResponse(
-        io.BytesIO(audio_data),
-        status_code=200,
+        body,
+        status_code=status_code,
         media_type=content_type,
-        headers={
-            "Content-Length": str(file_size),
-            **base_headers,
-        },
+        headers=headers,
     )
 
 
@@ -714,11 +719,12 @@ def build_playback_artifact(
     raw_memo = ReadMemo()
     if source_fingerprint:
         selected = resolve_sources(
-            source[0], list_audio_chunks(uid, conversation_id, source_identity=True, raw_memo=raw_memo)
+            source[0],
+            list_audio_chunks(uid, conversation_id, source_identity=True, raw_memo=raw_memo, playback_sources=source),
         )
     pcm_data = _merge_playback_sources(uid, conversation_id, timestamps, selected, raw_memo=raw_memo)
     if source_fingerprint:
-        validate_sources(source, list_audio_chunks(uid, conversation_id, source_identity=True))
+        validate_sources(source, list_audio_chunks(uid, conversation_id, source_identity=True, strict_refresh=True))
     if not pcm_data:
         return b''
     segment = AudioSegment(data=pcm_data, sample_width=2, frame_rate=AUDIO_SAMPLE_RATE, channels=1)
@@ -758,7 +764,9 @@ def build_conversation_playback_artifact(
     resolved: list[list[dict[str, Any]] | None] = [None] * len(parts)
     raw_memo = ReadMemo()
     if verified:
-        listing = list_audio_chunks(uid, conversation_id, source_identity=True, raw_memo=raw_memo)
+        listing = list_audio_chunks(
+            uid, conversation_id, source_identity=True, raw_memo=raw_memo, playback_sources=parts
+        )
         resolved = [resolve_sources(af, listing) if af.get('source_fingerprint') else None for af in parts]
     pcm_buf = bytearray()
     spans: list[dict] = []
@@ -794,7 +802,7 @@ def build_conversation_playback_artifact(
         pcm_buf.extend(pcm)
         del pcm
     if verified:
-        validate_sources(parts, list_audio_chunks(uid, conversation_id, source_identity=True))
+        validate_sources(parts, list_audio_chunks(uid, conversation_id, source_identity=True, strict_refresh=True))
     if not pcm_buf:
         raise FileNotFoundError(f'No chunks found for conversation {conversation_id}')
     segment = AudioSegment(data=bytes(pcm_buf), sample_width=2, frame_rate=AUDIO_SAMPLE_RATE, channels=1)

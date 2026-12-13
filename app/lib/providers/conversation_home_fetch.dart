@@ -41,12 +41,15 @@ extension _ConversationHomeFetch on ConversationProvider {
   }
 
   Future<bool> _restoreCacheForFetch(int generation, int fetchRevision) async {
-    final ownerUid = SharedPreferencesUtil().uid;
-    final cached = await _conversationCacheLoader();
+    final prefs = SharedPreferencesUtil();
+    final ownerUid = prefs.uid;
+    final hasOwnedCache = prefs.hasCachedConversationsFor(ownerUid);
+    final cached = hasOwnedCache ? await _conversationCacheLoader() : <ServerConversation>[];
     if (generation != _sessionGeneration ||
         fetchRevision != _conversationFetchRevision ||
         !_isSignedIn() ||
-        SharedPreferencesUtil().uid != ownerUid) {
+        prefs.uid != ownerUid ||
+        (hasOwnedCache && !prefs.hasCachedConversationsFor(ownerUid))) {
       return false;
     }
     final activeProcessingIds = processingConversations
@@ -113,6 +116,7 @@ extension _ConversationHomeFetch on ConversationProvider {
       startDate = since ?? startDate;
       var storageCount = 0;
       final typed = await typedApi.list(
+        acceptHomeListTranscriptEvidence: true,
         heldHomeEpisodes: _homeEpisodeAcknowledgements,
         onStorageCount: (count) => storageCount = count,
         onPageHeaders: (headers) => page = headers,
@@ -143,6 +147,7 @@ extension _ConversationHomeFetch on ConversationProvider {
 
     var storageCount = 0;
     final result = await getConversationsResult(
+      acceptHomeListTranscriptEvidence: true,
       heldHomeEpisodes: _homeEpisodeAcknowledgements,
       onStorageCount: (count) => storageCount = count,
       onPageHeaders: (headers) => page = headers,
@@ -174,6 +179,7 @@ extension _ConversationHomeFetch on ConversationProvider {
     var storageCount = 0;
     var page = const ConversationPageHeaders();
     final result = await api.list(
+      acceptHomeListTranscriptEvidence: true,
       heldHomeEpisodes: _homeEpisodeAcknowledgements,
       onStorageCount: (count) => storageCount = count,
       onPageHeaders: (headers) => page = headers,

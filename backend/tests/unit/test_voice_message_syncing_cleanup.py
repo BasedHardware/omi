@@ -48,3 +48,27 @@ def test_cleanup_leaves_other_users_and_other_folders_alone(monkeypatch, tmp_pat
 
     assert other_user.exists()
     assert nested.exists()
+
+
+def test_cleanup_requires_a_direct_child_of_the_owned_directory(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    other = tmp_path / 'other'
+    other.mkdir()
+    (tmp_path / 'syncing').mkdir()
+    (tmp_path / 'syncing' / 'test-uid').symlink_to(other, target_is_directory=True)
+    _, module, saved = _make_chat_client()
+    try:
+        with patch.object(Path, 'unlink', autospec=True) as unlink:
+            module._cleanup_temp_voice_wavs(
+                [
+                    '/tmp/test-uid_nested/voice.wav',
+                    '/tmp/test-uid_other_clip.wav',
+                    'syncing/test-uid/voice.wav',
+                    '/tmp/test-uid_clip.wav',
+                ],
+                'test-uid',
+            )
+            module._cleanup_temp_voice_wavs(['syncing/../other/voice.wav'], '../other')
+            unlink.assert_called_once_with(Path('/tmp/test-uid_clip.wav'))
+    finally:
+        _cleanup(saved)

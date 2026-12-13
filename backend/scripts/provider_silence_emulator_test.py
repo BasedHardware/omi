@@ -59,9 +59,9 @@ class Artifacts:
             raise TimeoutError('synthetic artifact reply lost')
         return uri
 
-    def find_recovery_result(self, item, token):
+    def recover_result(self, item, token):
         uri = f'gs://synthetic/{item.segment_id}/{token}'
-        return uri if uri in self.objects else None
+        return (uri, self.load_result(item, uri)) if uri in self.objects else None
 
     def load_result(self, item, uri):
         return deepcopy(self.objects[uri])

@@ -11,13 +11,13 @@ from prometheus_client import Counter
 
 from config.monthly_usage import FIELDS as USAGE_FIELDS, usage_month_epoch
 from utils import executors
-from utils.episodes.metrics import reuse_or_create
+from utils.metric_collectors import reuse_or_create
 from utils.observability.reasons import MonthlyUsageShadowOutcome, ReasonFamily, reason_label
 
 SHADOW = reuse_or_create(
     Counter,
     'omi_read_cache_shadow_total',
-    'Sampled read-cache agreement; episode_members compares keys only and cannot detect content staleness',
+    'Sampled read-cache agreement',
     ['cache', 'result'],
 )
 MONTH_SHADOW = reuse_or_create(
@@ -36,8 +36,6 @@ class ShadowSkipped(Exception):
 def _canonical(cache, value):
     if not isinstance(value, Mapping):
         raise ValueError('invalid shadow value')
-    if cache == 'episode_members':
-        return tuple(sorted(value))
     totals = tuple(value[field] for field in USAGE_FIELDS)
     if any(type(total) not in (int, float) or not math.isfinite(total) for total in totals):
         raise ValueError('invalid shadow totals')
@@ -58,7 +56,7 @@ def compare_hit(cache, cached, fetch, *, sample=None):
     and has no queue. Sampling and telemetry failures never escape to the reader.
     Callers pass private cache snapshots; returned responses are deep copies.
     """
-    if cache not in {'usage_month', 'episode_members'}:
+    if cache != 'usage_month':
         return
     try:
         rate = float(os.getenv('OMI_READ_CACHE_SHADOW_RATE', '0.01'))
@@ -76,11 +74,7 @@ def compare_hit(cache, cached, fetch, *, sample=None):
             try:
                 expected = _canonical(cache, cached)
                 actual = _canonical(cache, fetch(READ_TIMEOUT_SECONDS))
-                agrees = (
-                    expected == actual
-                    if cache == 'episode_members'
-                    else all(math.isclose(a, b, rel_tol=1e-9, abs_tol=1e-6) for a, b in zip(expected, actual))
-                )
+                agrees = all(math.isclose(a, b, rel_tol=1e-9, abs_tol=1e-6) for a, b in zip(expected, actual))
                 _record(cache, 'match' if agrees else 'mismatch')
             except ShadowSkipped:
                 _record(cache, 'skipped')

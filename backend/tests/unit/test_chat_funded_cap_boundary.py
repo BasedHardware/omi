@@ -186,7 +186,7 @@ def test_mobile_turn_propagates_funded_402_before_canned_reply_persistence_or_ss
     sink = SimpleNamespace(response=Mock(side_effect=AssertionError('no streaming response at funded cap')))
     function = _load_function(
         'utils/chat_turn.py',
-        '_run_chat_turn',
+        'run_chat_turn',
         dict(
             enforce_chat_quota=boundary.quota,
             HTTPException=HTTPException,

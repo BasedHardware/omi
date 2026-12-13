@@ -76,7 +76,6 @@ def _ensure_process_conversation_importable():
         "database.apps",
         "database.goals",
         "database.notifications",
-        "database.tasks",
         "database.trends",
         "database.calendar_meetings",
         "database.auth",
@@ -101,11 +100,9 @@ def _ensure_process_conversation_importable():
         "typesense",
         "modal",
         "utils.other.storage",
-        "utils.other.hume",
         "utils.webhooks",
         "utils.task_sync",
         "utils.analytics",
-        "utils.retrieval.rag",
         "utils.llm.memories",
         "utils.llm.conversation_processing",
         "utils.llm.external_integrations",
@@ -391,6 +388,7 @@ class TestNoConversationAsMemory:
             content_date="2026-06-01",
             strict=True,
             known_spellings='',
+            before_model_call=None,
         )
 
         text_arg = mock_text_extractor.call_args[0][1]

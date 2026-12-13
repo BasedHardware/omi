@@ -73,14 +73,10 @@ func TestApprovedTimestampRulesRequireSideLocalTypeAndWindow(t *testing.T) {
 		value             func(time.Time) any
 		bad               func(any) any
 	}{
-		{"episode-compose-deferred", "users/u/episodes/e", "compose_deferred_at", timestampValue, func(any) any { return true }},
-		{"episode-created", "users/u/episodes/e", "created_at", timestampValue, func(any) any { return wrappedStamp(ruleStart.Add(-time.Second)) }},
-		{"episode-title-changed", "users/u/episodes/e", "title_changed_at", timestampValue, func(any) any { return map[string]any{"$timestamp": "not-a-time"} }},
 		{"goal-updated", "users/u/goals/g", "updated_at", timestampValue, func(any) any { return "2026-05-06T10:00:00Z" }},
 		{"goal-history-recorded", "users/u/goals/g/goal_history/2026-05-06", "recorded_at", timestampValue, func(any) any { return wrappedStamp(ruleStart.Add(24 * time.Hour)) }},
 		{"llm-usage-updated", "users/u/llm_usage/2026-05-06", "last_updated", timestampValue, func(any) any { return wrappedStamp(ruleStart.Add(-time.Second)) }},
 		{"memory-apply-control-timestamp", "users/u/memory_state/apply_control", "updated_at", timestampValue, func(any) any { return ruleStart.Add(time.Minute).Format(time.RFC3339Nano) }},
-		{"episode-link-updated", "users/u/episode_links/c", "updated_at", timestampValue, func(any) any { return wrappedStamp(ruleStart.Add(3 * time.Hour)) }},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -176,22 +172,6 @@ func homeFixtures() []homeFieldFixture {
 			breakIt: func(run *observation) { delete(mustMap(run.Document), "home_display") },
 		},
 		{
-			field: "home_content_epoch", path: "/derived_documents/users~1u~1episodes~1e/home_content_epoch",
-			link: func(run *observation, token string) {
-				run.Derived["users/u/episodes/e"] = map[string]any{
-					"home_needs_prepare": true, "home_prepare_state": map[string]any{"epoch": token},
-				}
-			},
-			breakIt: func(run *observation) { mustMap(run.Derived["users/u/episodes/e"])["home_needs_prepare"] = false },
-		},
-		{
-			field: "home_display_version", path: "/derived_documents/users~1u~1episodes~1e/home_display_version",
-			link: func(run *observation, _ string) {
-				run.Derived["users/u/episodes/e"] = map[string]any{"home_needs_prepare": true, "home_display": "encrypted-display"}
-			},
-			breakIt: func(run *observation) { delete(mustMap(run.Derived["users/u/episodes/e"]), "home_display") },
-		},
-		{
 			field: "generation", path: "/derived_documents/users~1u~1episode_links~1home_feed_control/generation",
 			link: func(run *observation, _ string) {
 				run.Derived["users/u/episode_links/home_feed_control"] = map[string]any{"ready": false}
@@ -222,8 +202,6 @@ func homeToken(run *observation, fixture homeFieldFixture, token string) {
 	switch fixture.path {
 	case "/conversation/" + fixture.field:
 		run.Document = map[string]any{}
-	case "/derived_documents/users~1u~1episodes~1e/home_content_epoch", "/derived_documents/users~1u~1episodes~1e/home_display_version":
-		run.Derived["users/u/episodes/e"] = map[string]any{}
 	default:
 		run.Derived["users/u/episode_links/home_feed_control"] = map[string]any{}
 	}

@@ -26,6 +26,8 @@ export const ADMIN_FINOPS_TABLES = [
   "omi_finops.margin_meter_hourly",
   "omi_finops.spend_daily",
   "omi_finops.spend_daily_gcp_sku",
+  // A view (finops job loader, SCA-5490): querying it needs its own grant.
+  "omi_finops.margin_daily",
 ] as const;
 
 /** Aggregate FinOps tables only; no user-level table is read.

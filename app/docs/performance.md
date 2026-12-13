@@ -61,6 +61,8 @@ the UI isolate (`MobileBatchBuffer`, a durability trade).
 | Guard | What it catches | Runs |
 |---|---|---|
 | `.github/scripts/check_mobile_ui_isolate.py` | New sync I/O, provider JSON, JSON outside `offUiIsolate` in the WAL index / live transcript / conversation list / preferences modules, fast timers, blur, unsized images, shrinkWrap lists in changed files (no-increase ratchet); any proxy hook that notifies without an `identical`/`==` early return, or whose declaration it cannot read | `mobile-ui-isolate` in `.github/checks-manifest.yaml` |
+| `wal-index-sha256` in the same ratchet | Direct SHA-256 conversion in the WAL index worker (#27165). The worker runs off the UI isolate but its CPU use grows with capture history. | `mobile-ui-isolate` |
+| `test/unit/wal_index_worker_reuse_test.dart` | A one-row change to the worker's own snapshot must preserve untouched rows without encoding them again. | `bash test.sh` |
 | `test/perf/notify_amplification_test.dart` | Proxy hooks re-notifying; capture notifies walking the transcript | `bash test.sh` |
 | `test/perf/home_after_detail_perf_test.dart` | An idle-priority scheduler task behind Home's live dot; the 1-second tick leaving its leaf; tickers or rebuilds left behind by a detail visit; list updates rebuilding more than one shell per mounted row | `bash test.sh` |
 | `test/perf/conversation_list_off_ui_test.dart` | Off-isolate parse/encode drift, stale cache writes, non-sendable payloads | `bash test.sh` |

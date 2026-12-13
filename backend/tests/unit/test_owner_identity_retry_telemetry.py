@@ -53,10 +53,11 @@ def test_registration_reuses_collector_and_only_materializes_closed_pairs():
     telemetry.record_retry('late', 'resolver_exit', 'resolved')
     importlib.reload(telemetry)
     assert telemetry.OWNER_IDENTITY_RETRY is counter
-    assert len(telemetry.PAIRS) == 68
-    assert len(telemetry.PAIRS - {p for p in telemetry.PAIRS if p[0] in ('resolver_exit', 'segment_abstained')}) == 36
+    assert len(telemetry.PAIRS) == 69
+    assert ('cas_refused', 'multipart_unavailable') in telemetry.PAIRS
+    assert len(telemetry.PAIRS - {p for p in telemetry.PAIRS if p[0] in ('resolver_exit', 'segment_abstained')}) == 37
     assert set(counter._metrics) <= {(p, s, r) for p in ('first', 'late') for s, r in telemetry.PAIRS}
-    assert len(counter._metrics) < 136
+    assert len(counter._metrics) < 2 * len(telemetry.PAIRS)
     before = snapshot('late')
     telemetry.record_retry('late', 'dynamic-conversation-id', 'dynamic-uid')
     assert delta('late', before) == {('skipped', 'processing_error'): 1}
@@ -132,6 +133,8 @@ def test_real_resolver_emits_one_primary_exit(env, monkeypatch, pass_name, case,
     if pass_name == 'first':
         expected.update({('entry', 'candidate'): 1, ('eligible', 'candidate'): 1})
     assert delta(pass_name, before) == expected
+    if case == 'disabled':
+        assert conversation.owner_recognition_diagnostics['current_resolver']['gate'] == 'global_disabled'
     if case in ('zero', 'invalid'):
         assert conversation.speaker_resolution.status == ('unavailable' if case == 'invalid' else 'resolved')
         assert not conversation.transcript_segments[1].is_user

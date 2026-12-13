@@ -190,7 +190,6 @@ TASK_EDGES: tuple[TaskEdge, ...] = (
 # per-host behavior.
 COUPLED_FLAGS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ('BATCH_PIPELINE_HEAD_PRIORITY_ENABLED', ('gke/backend-listen', 'helm/batch-pipeline-worker')),
-    ('BATCH_PIPELINE_SHARED_LIVE_ENABLED', ('gke/backend-listen', 'helm/batch-pipeline-worker')),
     ('BATCH_PIPELINE_UNIT_SECONDS', ('cloud_run/backend-sync', 'gke/backend-listen', 'helm/batch-pipeline-worker')),
 )
 
@@ -200,10 +199,8 @@ READER_SPLIT_SCOPES: dict[str, tuple[str, ...]] = {
     'helm/batch-pipeline-worker': ('BATCH_PIPELINE_', 'STT_CAP_', 'PARAKEET_'),
 }
 # Backend hosts whose overrides are role-local by design, so they never define the fleet value a
-# reader-split compares against. SCA-3120: the projection pump derives integration's env and then
-# pins its own tick cadence and keeps recovery and serving off; the worker must still match the
-# serving fleet, not the pump.
-READER_SPLIT_ROLE_LOCAL: frozenset[str] = frozenset({'cloud_run/backend-projection-pump'})
+# reader-split compares against.
+READER_SPLIT_ROLE_LOCAL: frozenset[str] = frozenset()
 
 # Charts rendered with ``helm template`` exactly like their deploy workflow does. Values files are
 # ``{env}_omi_{name}_values.yaml``; ``image_set`` is the workflow's --set-string image argument.

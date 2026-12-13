@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 import threading
 import time
 
-from utils.episodes import composer_context
+from utils.summary_context import composer_context
 from utils.conversations.meeting_context_render import MeetingContextPack, render_meeting_context_pack
 from utils.executors import get_context_executor, submit_with_context
 from utils.other.list_budget import ListReadBudget
@@ -125,6 +125,17 @@ def context_zone(profile):
         return ZoneInfo(str(profile.get('_timezone') or 'UTC'))
     except (KeyError, ValueError):
         return timezone.utc
+
+
+def lines_key(group, messages, preceding):
+    """Key of a stretch's outline by what was said alone: its lines and the conversation before it.
+
+    Everything here is also part of ``cache_key``'s input, so an outline stored under both keys that matches
+    by fingerprint always matches by lines. The account background (``outline_block``) is left out, which
+    is what lets a stored outline be found without reading it (experiment outline_context_on_demand)."""
+    return hashlib.sha256(
+        json.dumps([CONTEXT_VERSION, 'lines', group['fingerprint'], messages, preceding], ensure_ascii=False).encode()
+    ).hexdigest()
 
 
 def cache_key(group, messages):

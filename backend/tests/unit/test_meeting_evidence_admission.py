@@ -8,9 +8,11 @@ adjudication marker; everything else never waits.
 
 import asyncio
 from datetime import datetime, timezone
+from types import SimpleNamespace
 
 import pytest
 
+from database import screen_frames, transcript_multipart
 from models.conversation_enums import ConversationStatus
 from utils.metrics import MEETING_NOTES_EVIDENCE_WAIT_TOTAL
 from utils.conversations import finalizer  # imported at collection: the finalizer's import graph is not per-test cost
@@ -47,8 +49,6 @@ def _environment(monkeypatch):
     monkeypatch.setenv('MEETING_NOTES_EVIDENCE_WAIT_SECONDS', '25')
     monkeypatch.setenv('BUCKET_SCREEN_FRAMES', BUCKET)
     # These meetings have no live episode; keep the enabled scheduling prelude.
-    monkeypatch.delenv('HOME_LIVE_MEMBER_NOTES_DEFERRED_ENABLED', raising=False)
-    monkeypatch.setattr(finalizer.member_notes, 'waits', lambda *args: False)
     monkeypatch.setattr(admission, 'get_meeting_note_screenshots_enabled', lambda uid, **kw: True)
 
     async def inline(_pool, fn, *args, **kwargs):
@@ -91,7 +91,7 @@ def _marker(monkeypatch, stamps, window=CURRENT):
             return None, None
         return value if isinstance(value, tuple) else (value, CURRENT_FINGERPRINT)
 
-    def window_fields(uid, conversation_id, *, rpc_timeout):
+    def window_fields(uid, conversation_id, *, rpc_timeout, deadline_monotonic):
         assert 0 < rpc_timeout <= 25.0
         return window
 
@@ -220,6 +220,40 @@ def test_a_hung_read_cannot_outlive_the_bound(monkeypatch, fallbacks):
     assert all(timeout is not None and timeout <= 0.2 for timeout in seen_timeouts)
 
 
+@pytest.mark.asyncio
+async def test_multipart_hydration_inherits_budget_from_before_executor_start(monkeypatch, clock):
+    class Snapshot:
+        exists = True
+
+        def to_dict(self):
+            return {'id': 'c'}
+
+    class Conversation:
+        def get(self, *, field_paths, timeout, retry):
+            assert timeout == 0.75
+            clock.now += 0.25
+            return Snapshot()
+
+    async def queued(_pool, fn, *args, **kwargs):
+        clock.now += 0.25
+        return fn(*args, **kwargs)
+
+    def prepare(row, uid):
+        assert transcript_multipart.current_read_deadline().remaining() == 0.5
+        return row
+
+    monkeypatch.setattr(transcript_multipart, 'monotonic', clock.monotonic)
+    monkeypatch.setattr(admission, 'run_blocking', queued)
+    monkeypatch.setattr(screen_frames, '_conversation_ref', lambda *args: Conversation())
+    monkeypatch.setattr(screen_frames, 'prepare_conversation_for_read', prepare)
+
+    monkeypatch.setattr(admission, 'time', SimpleNamespace(monotonic=clock.monotonic))
+    monkeypatch.setattr(
+        admission, 'get_conversation_content_window_fields', screen_frames.get_conversation_content_window_fields
+    )
+    assert await admission._current_pass_state('u', 'c', BUCKET, lambda: 1.0) == 'no_window'
+
+
 def test_the_bound_is_capped(monkeypatch):
     monkeypatch.setenv('MEETING_NOTES_EVIDENCE_WAIT_SECONDS', '3600')
     assert admission.evidence_wait_seconds() == admission.MAX_EVIDENCE_WAIT_SECONDS
@@ -240,8 +274,6 @@ def _finalize_until_geolocation(monkeypatch, status):
         if function is finalizer.conversations_db.get_conversation:
             return data
         if function is finalizer.reserve_recording:
-            return function(*args, **kwargs)
-        if function is finalizer.member_notes.waits:
             return function(*args, **kwargs)
         if function is finalizer.get_cached_user_geolocation:
             calls.append('geolocation')
@@ -303,7 +335,9 @@ class TestTheMarkerMustCoverTheCurrentWindow:
         windows = iter([_window(120.0), _window(300.0)])
         _marker(monkeypatch, [(STAMP, CURRENT_FINGERPRINT)])
         monkeypatch.setattr(
-            admission, 'get_conversation_content_window_fields', lambda uid, cid, *, rpc_timeout: next(windows)
+            admission,
+            'get_conversation_content_window_fields',
+            lambda uid, cid, *, rpc_timeout, deadline_monotonic: next(windows),
         )
         # First poll: the transcript still ended at 120 s, so the current-window marker does
         # not match yet; the next read sees the extended transcript and it does.
@@ -313,7 +347,9 @@ class TestTheMarkerMustCoverTheCurrentWindow:
         windows = iter([CURRENT] + [None] * 100)
         _marker(monkeypatch, [None])
         monkeypatch.setattr(
-            admission, 'get_conversation_content_window_fields', lambda uid, cid, *, rpc_timeout: next(windows)
+            admission,
+            'get_conversation_content_window_fields',
+            lambda uid, cid, *, rpc_timeout, deadline_monotonic: next(windows),
         )
         assert _run(clock) == 'timed_out'
 
@@ -339,15 +375,12 @@ def _process_after_wait(monkeypatch, *, reloaded_status, outcome='arrived'):
             return next(reads)
         if function is finalizer.reserve_recording:
             return function(*args, **kwargs)
-        if function is finalizer.member_notes.waits:
-            return function(*args, **kwargs)
         if function is finalizer.apply_call_metadata:
             return function(*args, **kwargs)
         if function is finalizer.get_cached_user_geolocation:
             return None
-        if function is finalizer.process_with_episode_budget:
-            assert args[0] is finalizer.process_conversation
-            processed.append(args[3])
+        if function is finalizer.process_conversation:
+            processed.append(args[2])
             raise _Stop()
         raise AssertionError(f'unexpected blocking call: {function!r}')
 

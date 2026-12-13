@@ -1,0 +1,22 @@
+-- Substitute one app namespace, build number and UTC time window [start, end).
+-- The event is sampled at 2% by the keep-list default (contracts/analytics/posthog.json), so
+-- rendered_est weights each stored row by 100 / omi_sample_pct and is an estimate; sampled_rows
+-- is the raw stored count. Small cells are noisy at 2%.
+SELECT
+    toDate(toTimeZone(timestamp, 'UTC')) AS day_utc,
+    toString(properties['$app_namespace']) AS app_namespace,
+    toString(properties.build_number) AS build_number,
+    toString(properties.app_platform) AS platform,
+    toString(properties.git_sha) AS git_sha,
+    toString(properties.source) AS source,
+    toString(properties.current_plan) AS current_plan,
+    toString(properties.reason) AS reason,
+    count() AS sampled_rows,
+    sum(100 / coalesce(toFloat(properties.omi_sample_pct), 100)) AS rendered_est
+FROM events
+WHERE event = 'Allowance Block Shown'
+    AND properties['$app_namespace'] = '{app_namespace}'
+    AND toString(properties.build_number) = '{build_number}'
+    AND timestamp >= toDateTime('{start_utc}', 'UTC')
+    AND timestamp < toDateTime('{end_utc}', 'UTC')
+GROUP BY day_utc, app_namespace, build_number, platform, git_sha, source, current_plan, reason

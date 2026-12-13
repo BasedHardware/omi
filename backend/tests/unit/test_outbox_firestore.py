@@ -8,6 +8,8 @@ from unittest.mock import Mock
 
 import pytest
 
+import database.outbox_firestore as outbox_firestore_module
+from database.enrichment_outbox_schema import RECEIPT_OWNER_FIELD, receipt_owner_key
 from database.outbox import Claim, Outcome
 from database.outbox_firestore import ENRICHMENT_OUTBOX as outbox, firestore_outbox
 from database.outbox import OutboxKind
@@ -22,7 +24,8 @@ PAYLOAD = {'conversation_id': 'c', 'language': 'en'}
 @pytest.fixture
 def rows(state, monkeypatch):  # noqa: F811
     monkeypatch.setenv('DEMAND_PROCESSING_ENABLED', 'false')
-    monkeypatch.setattr(custody, 'discard_blocked', lambda _row_id: False)
+    monkeypatch.setenv('FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED', 'false')
+    monkeypatch.setattr(custody, 'discard_blocked', lambda _row_id, **_kwargs: False)
     return state
 
 
@@ -34,6 +37,44 @@ def _claim(rows, *, now=1000.0, lease=120.0):
     claimed = outbox.claim_key(KEY, rows[0][KEY]['task_token'], lease, now=now)
     assert isinstance(claimed, Claim), claimed
     return claimed
+
+
+def test_first_week_stamp_is_part_of_the_claim_payload_contract():
+    assert 'first_week_summary' in outbox_firestore_module._PAYLOAD_FIELDS
+
+
+def test_new_producer_rows_reuse_the_conversation_window(monkeypatch):
+    stamp = {'policy_id': 'first_week_summary.v1', 'paid_since': 10, 'window_end_at': 20, 'interval': 'unknown'}
+
+    class Snapshot:
+        exists = True
+
+        def to_dict(self):
+            return {'created_at': 11, 'first_week_summary': stamp}
+
+    class Ref:
+        def get(self, **kwargs):
+            assert kwargs['field_paths'] == ['created_at', 'started_at', 'first_week_summary', 'processing_tier']
+            return Snapshot()
+
+    class Conversations:
+        def document(self, _conversation_id):
+            return Ref()
+
+    class User:
+        def collection(self, _name):
+            return Conversations()
+
+    class Users:
+        def document(self, _uid):
+            return User()
+
+    class Client:
+        def collection(self, _name):
+            return Users()
+
+    monkeypatch.setattr(outbox_firestore_module.users_db, 'first_week_stamp_for', lambda *_args: None)
+    assert outbox_firestore_module._first_week_for_enqueue(Client(), 'u', 'c') == stamp
 
 
 def test_enqueue_writes_a_mark_compatible_row_and_wakes_after_commit(rows):
@@ -80,7 +121,7 @@ def test_claim_key_fences_stale_wakes_busy_leases_and_not_due_rows(rows):
 
 def test_privacy_fence_discards_before_claim(rows, monkeypatch):
     _enqueue(1.0)
-    monkeypatch.setattr(custody, 'discard_blocked', lambda _row_id: True)
+    monkeypatch.setattr(custody, 'discard_blocked', lambda _row_id, **_kwargs: True)
     assert outbox.claim_key(KEY, rows[0][KEY]['task_token'], 120, now=10) is Outcome.DISCARDED
 
 
@@ -154,6 +195,7 @@ def test_record_summary_keeps_a_dormant_receipt(rows):
     assert outbox.ack(claim, 'processed', now=11)
     receipt = state_rows[KEY]
     assert receipt['dormant'] and receipt['summary_seen'] and receipt['uid'] is None
+    assert receipt[RECEIPT_OWNER_FIELD] == receipt_owner_key('u')
     assert 'summary_seen_by' not in receipt
 
 
@@ -184,6 +226,58 @@ def test_long_stuck_custody_deferral_polls_hourly_on_the_consumer_route(rows):
     assert state_rows[KEY]['deferred_since'] == 10
     assert state_rows[KEY]['due_at'] == late + reprocess.STUCK_DEFER_POLL_SECONDS
     assert state_rows[KEY]['task_due_at'] == state_rows[KEY]['wake_check_after'] == state_rows[KEY]['due_at']
+
+
+def test_consumer_route_backs_off_only_when_switched_on(rows, monkeypatch):
+    # outbox_firestore.defer: wake_check_after follows due, so the sweep cannot re-wake before the new due.
+    state_rows, tasks = rows
+
+    def episode_ages(end):
+        now, ages = 10.0, []
+        while now < end:
+            claim = _claim(rows, now=now)
+            token = outbox.defer(claim, now + reprocess.LIVE_DEFER_SECONDS, 'pending_live_bridge', now=now)
+            row = state_rows[KEY]
+            assert row['deferred_since'] == 10 and tasks[-1]['task_token'] == token == row['task_token']
+            assert row['due_at'] == row['task_due_at'] == row['wake_check_after']
+            ages.append(now - 10)
+            now = row['due_at']
+        return ages
+
+    _enqueue(1.0)
+    initial = dict(state_rows[KEY])
+    monkeypatch.delenv('ENRICHMENT_STUCK_DEFER_PROGRESSIVE_BACKOFF', raising=False)  # unset is the default: off
+    default = episode_ages(10 + 26 * 3600)
+    state_rows[KEY] = dict(initial)
+    monkeypatch.setenv('ENRICHMENT_STUCK_DEFER_PROGRESSIVE_BACKOFF', 'true')
+    progressive = episode_ages(10 + 26 * 3600)
+    grace = reprocess.STUCK_DEFER_GRACE_SECONDS
+
+    def windows(ages):
+        return sum(a < grace for a in ages), sum(grace <= a < 86400 for a in ages), sum(86400 <= a for a in ages)
+
+    assert windows(default) == (180, 18, 2)
+    assert windows(progressive) == (22, 18, 2)
+    assert progressive[:6] == default[:6]
+    poll = reprocess.STUCK_DEFER_POLL_SECONDS
+    assert all(
+        b - a <= max(reprocess.LIVE_DEFER_SECONDS, min(a / 4, poll)) for a, b in zip(progressive, progressive[1:])
+    )
+
+
+@pytest.mark.parametrize('progressive', ['false', 'true'])
+def test_consumer_route_keeps_the_caller_floor_and_episode_rules(rows, monkeypatch, progressive):
+    monkeypatch.setenv('ENRICHMENT_STUCK_DEFER_PROGRESSIVE_BACKOFF', progressive)
+    state_rows, _ = rows
+    _enqueue(1.0)
+    outbox.defer(_claim(rows, now=10), 10 + 120, 'open_live_target', now=10)
+    assert state_rows[KEY]['deferred_since'] == 10 and state_rows[KEY]['due_at'] == 130  # fresh: caller's wake
+    at = 10 + 2 * 3600
+    outbox.defer(_claim(rows, now=at), at + 3 * 3600, 'open_live_target', now=at)
+    assert state_rows[KEY]['due_at'] == at + 3 * 3600  # never earlier than the caller's own wake
+    later = at + 3 * 3600
+    outbox.defer(_claim(rows, now=later), later + 30, 'pending_live_bridge', now=later)
+    assert state_rows[KEY]['deferred_since'] == later and state_rows[KEY]['due_at'] == later + 30  # new episode
 
 
 def test_new_cause_or_completed_callback_restarts_the_consumer_episode(rows):

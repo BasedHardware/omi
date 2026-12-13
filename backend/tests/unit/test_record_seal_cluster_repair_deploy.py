@@ -17,6 +17,29 @@ def documents(*args):
     return {(doc['kind'], doc['metadata']['name']): doc for doc in yaml.safe_load_all(result.stdout) if doc}
 
 
+def test_first_week_flag_is_off_in_every_production_batch_worker_workload():
+    docs = documents()
+    seen = set()
+    worker_deployment_seen = False
+
+    for (kind, name), doc in docs.items():
+        if kind == 'Deployment':
+            pod = doc['spec']['template']['spec']
+        elif kind == 'CronJob':
+            pod = doc['spec']['jobTemplate']['spec']['template']['spec']
+        else:
+            continue
+        if name in {'record-seal-worker', 'record-seal-sweeper', 'record-seal-repair'}:
+            seen.add(name)
+        for container in pod['containers']:
+            env = {entry['name']: entry.get('value') for entry in container.get('env', [])}
+            assert env['FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED'] == 'false', (kind, name, container['name'])
+            worker_deployment_seen |= container['name'] == 'worker'
+
+    assert worker_deployment_seen
+    assert seen == {'record-seal-worker', 'record-seal-sweeper', 'record-seal-repair'}
+
+
 def test_independent_job_uses_worker_identity_and_has_separate_deadline():
     docs = documents()
     repair = docs[('CronJob', 'record-seal-repair')]['spec']
@@ -200,7 +223,8 @@ def test_either_job_keeps_shared_narrow_pod_list_role():
     docs = documents('--set', 'recordSealRepair.enabled=false')
     assert ('CronJob', 'record-seal-repair') not in docs and ('Role', 'record-seal-sweeper') in docs
     docs = documents(
-        '--set', 'recordSealSweeper.enabled=false,recordSealRepair.enabled=false,recordSealWorker.enabled=false'
+        '--set',
+        'recordSealSweeper.enabled=false,recordSealRepair.enabled=false,recordSealWorker.enabled=false,recordProjectionRebuild.enabled=false',
     )
     assert not any(kind in {'CronJob', 'Role', 'RoleBinding'} for kind, _ in docs)
 
@@ -283,6 +307,25 @@ def test_projection_debt_kill_switch_reaches_cron_without_disabling_seal_repair(
         env = {e['name']: e.get('value') for e in pod['containers'][0]['env']}
         assert env['PUSHER_PROJECTION_DEBT_DURABLE_ENABLED'] == setting
         assert env['RECORD_SEAL_REPAIR_ENABLED'] == 'true'
+
+
+def test_projection_jobs_pin_customer_project_only_for_named_firestore_database():
+    for database in ('', 'omi-uc1'):
+        docs = documents(
+            '--set',
+            'recordProjectionRebuild.enabled=true,recordProjectionRebuild.sweepEnabled=true',
+            '--set-string',
+            f'firestoreDatabaseId={database}',
+        )
+        for name in ('record-projection-consume', 'record-projection-census', 'record-projection-sweep'):
+            pod = docs[('CronJob', name)]['spec']['jobTemplate']['spec']['template']['spec']
+            env = {e['name']: e.get('value') for e in pod['containers'][0]['env']}
+            if database:
+                assert env['FIRESTORE_DATABASE_ID'] == database
+                assert env['OMI_CUSTOMER_DATA_PROJECT'] == env['OMI_FIRESTORE_DATA_PLANE_PROJECT']
+            else:
+                assert 'FIRESTORE_DATABASE_ID' not in env
+                assert 'OMI_CUSTOMER_DATA_PROJECT' not in env
 
 
 def test_pusher_flag_can_arrive_unshadowed_from_existing_runtime_configmap():

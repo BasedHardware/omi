@@ -257,6 +257,8 @@ def open_summary(uid: str, conversation_id: str) -> tuple[Any, str]:
         raise _refuse(Outcome.LOCKED, 409, 'conversation_locked', 'A paid plan is required to open this conversation')
     if row.get('discarded'):
         raise _refuse(Outcome.DISCARDED, 409, 'conversation_discarded', 'Restore this conversation first')
+    if (row.get('idle_backlog') or {}).get('mode') in ('title_emoji', 'deterministic'):
+        raise _refuse(Outcome.NOT_HISTORICAL, 409, 'idle_backlog', 'Summary is deferred for this conversation')
     if not historical_tier.is_historical(row):
         raise _refuse(Outcome.NOT_HISTORICAL, 409, 'not_historical', 'Use reprocess for this conversation')
     if present(row.get('structured')):

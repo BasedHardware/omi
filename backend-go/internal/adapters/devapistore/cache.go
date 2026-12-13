@@ -1,0 +1,88 @@
+package devapistore
+
+import (
+	"context"
+	"encoding/json"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
+)
+
+const fillScript = `
+if redis.call('EXISTS', KEYS[1]) == 1 then return 0 end
+redis.call('SET', KEYS[2], ARGV[2], 'EX', ARGV[1])
+return 1
+`
+
+type redisCommands interface {
+	Do(context.Context, ...string) (redisx.Value, error)
+}
+
+// Cache is the shared credential cache and its revocation fence.
+type Cache struct{ client redisCommands }
+
+// NewCache wires the shared Redis client.
+func NewCache(client *redisx.Client) Cache {
+	if client == nil {
+		return Cache{}
+	}
+	return Cache{client: client}
+}
+
+type markerState uint8
+
+const (
+	unknown markerState = iota
+	active
+	revoked
+)
+
+func markerKey(hash string) string  { return "api_key:revoked:dev:" + hash }
+func contextKey(hash string) string { return "dev_api_key:" + hash }
+
+func (c Cache) marker(ctx context.Context, hash string) markerState {
+	reply, err := c.client.Do(ctx, "GET", markerKey(hash))
+	switch {
+	case err != nil:
+		return unknown
+	case reply.Nil:
+		return active
+	case reply.Str != "":
+		return revoked
+	default:
+		return unknown
+	}
+}
+
+func (c Cache) read(ctx context.Context, hash string) (credential, markerState, bool) {
+	if state := c.marker(ctx, hash); state != active {
+		return credential{}, state, false
+	}
+	reply, err := c.client.Do(ctx, "GET", contextKey(hash))
+	if err != nil {
+		return credential{}, unknown, false
+	}
+	if reply.Nil {
+		return credential{}, active, false
+	}
+	key, valid := decodeCache(reply.Str)
+	return key, active, valid
+}
+
+func (c Cache) fill(ctx context.Context, hash string, key credential) markerState {
+	payload, err := json.Marshal(key)
+	if err != nil {
+		return unknown
+	}
+	reply, err := c.client.Do(ctx, "EVAL", fillScript, "2", markerKey(hash), contextKey(hash), "3600", string(payload))
+	if err != nil || reply.Nil || reply.Str != "" || reply.Items != nil {
+		return unknown
+	}
+	switch reply.Int {
+	case 0:
+		return revoked
+	case 1:
+		return active
+	default:
+		return unknown
+	}
+}

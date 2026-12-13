@@ -169,6 +169,29 @@
           }
         }
       }
+    },
+    {
+      "if": {
+        "required": [
+          "sync_backlog"
+        ]
+      },
+      "then": {
+        "properties": {
+          "platform": {
+            "enum": [
+              "ios",
+              "android"
+            ]
+          },
+          "build_channel": {
+            "enum": [
+              "stable",
+              "beta"
+            ]
+          }
+        }
+      }
     }
   ],
   "type": "object",
@@ -3089,6 +3112,153 @@
         ]
       },
       "maxItems": 6
+    },
+    "sync_backlog": {
+      "type": "object",
+      "properties": {
+        "on_device_audio_seconds": {
+          "type": "number",
+          "minimum": 0
+        },
+        "on_device_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "on_phone_audio_seconds": {
+          "type": "number",
+          "minimum": 0
+        },
+        "awaiting_server_audio_seconds": {
+          "type": "number",
+          "minimum": 0
+        },
+        "oldest_on_phone_age_seconds": {
+          "type": "number",
+          "minimum": 0
+        },
+        "oldest_awaiting_server_age_seconds": {
+          "type": "number",
+          "minimum": 0
+        },
+        "phone_observed_seconds": {
+          "type": "number",
+          "minimum": 0
+        },
+        "phone_cpu_seconds_per_hour": {
+          "type": "number",
+          "minimum": 0
+        },
+        "phone_peak_rss_mib": {
+          "type": "number",
+          "minimum": 0
+        },
+        "phone_wal_mib_per_hour": {
+          "type": "number",
+          "minimum": 0
+        },
+        "phone_upload_attempt_mib_per_hour": {
+          "type": "number",
+          "minimum": 0
+        },
+        "phone_socket_mib_per_hour": {
+          "type": "number",
+          "minimum": 0
+        },
+        "phone_endpoint_drop_pp_per_hour": {
+          "type": "number",
+          "minimum": 0
+        },
+        "phone_app_files_mib": {
+          "type": "number",
+          "minimum": 0
+        },
+        "ring": {
+          "type": "object",
+          "properties": {
+            "drain_cohort": {
+              "enum": [
+                "none",
+                "on",
+                "holdout"
+              ]
+            },
+            "fw_band": {
+              "enum": [
+                "none",
+                "older",
+                "ge_3_0_20"
+              ]
+            },
+            "fill_ratio": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "read_share_ratio": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "net_drain_packets_per_second": {
+              "type": "number"
+            },
+            "fg_backlog_drain_packets_per_second": {
+              "type": "number"
+            },
+            "dropped_increased": {
+              "enum": [
+                0,
+                1
+              ]
+            },
+            "full_observed": {
+              "enum": [
+                0,
+                1
+              ]
+            },
+            "passes": {
+              "type": "object",
+              "properties": {
+                "started": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 10000
+                },
+                "completed": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 10000
+                },
+                "abandoned": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 10000
+                }
+              },
+              "required": [],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "drain_cohort",
+            "fw_band",
+            "fill_ratio",
+            "full_observed"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [],
+      "additionalProperties": false,
+      "dependentRequired": {
+        "on_device_audio_seconds": [
+          "ring"
+        ],
+        "on_device_bytes": [
+          "ring"
+        ]
+      }
     }
   },
   "required": [

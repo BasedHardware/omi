@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "id": "FC-home-lists-fragments-of-a-shown-conversation",
+  "family": "product-intent",
+  "violated_contract": "Home shows each talk once: a short piece of a talk Home already lists, and late speech from minutes that other cards hold, must not become extra or overlapping Home rows.",
+  "canonical_prevention": "Judge a listed short v3 row against the listed full rows within 5 minutes of it (visibility.hide_short_beside), and let late speech join a published card only across short pauses (planner.ABSORB_REACH). Exercise a short fragment beside a full card, a lone short capture, and a late piece far from the card after it.",
+  "canonical_prevention_artifact": [
+    "backend/tests/unit/test_conversations_v3_short_beside.py",
+    "backend/tests/unit/test_conversations_v3_late_speech_absorb.py",
+    "backend/testing/pipeline_lab/scenario/scenarios/home_short_beside_conversation.json"
+  ],
+  "evidence_prs": [],
+  "scope_hints": ["backend/utils/conversations/v3/"],
+  "status": "open"
+}

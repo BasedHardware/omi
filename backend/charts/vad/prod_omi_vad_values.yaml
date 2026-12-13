@@ -4,6 +4,11 @@
 
 # This will set the replicaset count more information can be found here: https://kubernetes.io/docs/concepts/workloads/controllers/replicaset/
 replicaCount: 1
+# Hosted VAD is retired in prod (2026-11-28): every caller serves STT_GPU_FLEET_OFF=true and runs VAD
+# locally, and the pod did no GPU or request work for 7 days. Maintenance mode renders zero replicas, omits the
+# HPA (a kept HPA rescaled the zero back up), and keeps the Deployment, Service and routes for rollback. See
+# backend/docs/operational/streaming-gpu-retirement.md, "Hosted VAD retirement".
+maintenanceMode: true
 
 # This sets the container image more information can be found here: https://kubernetes.io/docs/concepts/containers/images/
 image:

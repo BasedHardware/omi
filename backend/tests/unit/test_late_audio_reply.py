@@ -18,7 +18,6 @@ from models.transcript_segment import TranscriptSegment
 from routers.listen import transcripts
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_live_oversized_persist_recovery import _processor, _raw_segments, _run_until
-from utils.episodes import finalize as episode_finalize
 from utils.sync import late_audio
 
 T0 = datetime(2026, 10, 30, 20, tzinfo=timezone.utc)
@@ -31,7 +30,6 @@ def intake(monkeypatch):
     monkeypatch.setattr(conversations_db, 'index_sync_assignment', lambda *a, **k: None)
     monkeypatch.setattr(conversations_db, 'db', store)
     monkeypatch.setattr(late_audio.outbox, 'mark', lambda *a, **k: None)
-    monkeypatch.setattr(episode_finalize, 'schedule_synced_intake_attach', lambda *a: None)
     calls = []
 
     def assign(uid, incoming):

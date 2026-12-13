@@ -12,6 +12,8 @@ class _LiveRecoveryState {
   bool deviceStoppedByCaller = false;
 
   Timer? kickTimer;
+  bool kickDueWhileReconnectInFlight = false;
+  CaptureSessionToken? kickDueToken;
   final List<DateTime> kicks = [];
 
   BleDeviceSource? orphanSource;
@@ -40,15 +42,16 @@ void _emitCaptureRecovery(CaptureRecoveryObservedKind kind, CaptureRecoveryObser
 /// arrives while capture holds no BLE listener.
 extension _CaptureLiveRecovery on CaptureController {
   /// Spacing of kicked reconnect attempts, indexed by attempts in the last
-  /// five minutes. The 15 s keep-alive keeps running underneath.
+  /// five minutes. The periodic timer stays idle while a retry is pending.
   static const _kickBackoff = [
     Duration(seconds: 1),
-    Duration(seconds: 2),
-    Duration(seconds: 5),
-    Duration(seconds: 10),
-    Duration(seconds: 15),
+    Duration(seconds: 20),
+    Duration(seconds: 40),
+    Duration(seconds: 80),
+    Duration(seconds: 160),
   ];
   static const _kickWindow = Duration(minutes: 5);
+  static const _minimumReconnectInterval = Duration(seconds: 20);
   static const _orphanRestartInterval = Duration(seconds: 30);
   static const _orphanEpisodeGap = Duration(seconds: 5);
   static const _codecReadTimeout = Duration(seconds: 35);
@@ -95,15 +98,23 @@ extension _CaptureLiveRecovery on CaptureController {
       }
     }
     if (!_shouldReconnectTranscriptionSocket || _transcriptServiceReady) return;
+    final pendingKick = _liveRecovery.kickTimer?.isActive ?? false;
+    final expedite = reason == 'network_change' || reason == 'connectivity_restored' || reason == 'app_resumed';
+    if (pendingKick && !expedite) {
+      return;
+    }
     if (recordingState == RecordingState.deviceRecord) _socketReconnectPending = true;
     if (!(_keepAliveTimer?.isActive ?? false)) _startKeepAliveServices();
     final now = _now();
     final kicks = _liveRecovery.kicks..removeWhere((at) => now.difference(at) > _kickWindow);
-    final delay = _kickBackoff[kicks.length.clamp(0, _kickBackoff.length - 1)];
-    kicks.add(now);
+    final backoff = expedite ? Duration.zero : _kickBackoff[kicks.length.clamp(0, _kickBackoff.length - 1)];
+    final lastAttempt = _keepAliveLastExecutedAt;
+    final untilRateLimit =
+        lastAttempt == null ? Duration.zero : lastAttempt.add(_minimumReconnectInterval).difference(now);
+    final delay = backoff > untilRateLimit ? backoff : untilRateLimit;
     Logger.debug('[Capture] live recovery ($reason) in ${delay.inSeconds}s');
     final token = _sessionOwner?.token;
-    _liveRecovery.kickTimer?.cancel();
+    if (pendingKick) _liveRecovery.kickTimer?.cancel();
     _liveRecovery.kickTimer = _scheduling.once(delay, () => unawaited(_runKickedReconnect(token)));
   }
 
@@ -113,17 +124,56 @@ extension _CaptureLiveRecovery on CaptureController {
     _liveRecovery.kickTimer = null;
     if (_captureControllerDisposed || !_captureSessionIsCurrent(token)) return;
     if (!_shouldReconnectTranscriptionSocket || _transcriptServiceReady || !recordingDeviceServiceReady) return;
-    if (!_auth.isSignedIn() || _keepAliveReconnectEpoch == _keepAliveEpoch) return;
+    if (!_auth.isSignedIn()) return;
+    if (_keepAliveReconnectInFlight) {
+      // The timer's backoff has elapsed. Preserve this retry until the active
+      // connect settles instead of dropping it at the in-flight guard.
+      _liveRecovery.kickDueWhileReconnectInFlight = true;
+      _liveRecovery.kickDueToken = token;
+      return;
+    }
+    if (_reconnectCooldownRemaining() > Duration.zero) {
+      _kickLiveRecovery('reconnect_rate_limited');
+      return;
+    }
+    _liveRecovery.kicks.add(_now());
     _keepAliveLastExecutedAt = _now();
-    final reconnectEpoch = _keepAliveEpoch;
-    _keepAliveReconnectEpoch = reconnectEpoch;
+    _keepAliveReconnectInFlight = true;
     try {
       await _capture.dispatch(const KeepAliveTick());
     } catch (error) {
       Logger.debug('[Capture] kicked reconnect failed: $error');
     } finally {
-      if (_keepAliveReconnectEpoch == reconnectEpoch) _keepAliveReconnectEpoch = null;
+      _keepAliveReconnectInFlight = false;
     }
+    final retryDue = _liveRecovery.kickDueWhileReconnectInFlight;
+    final retryToken = _liveRecovery.kickDueToken;
+    _liveRecovery.kickDueWhileReconnectInFlight = false;
+    _liveRecovery.kickDueToken = null;
+    if (retryDue &&
+        !_captureControllerDisposed &&
+        _captureSessionIsCurrent(retryToken) &&
+        !_transcriptServiceReady &&
+        _shouldReconnectTranscriptionSocket) {
+      await _runKickedReconnect(retryToken);
+      return;
+    }
+    if (!_transcriptServiceReady && _shouldReconnectTranscriptionSocket) {
+      _kickLiveRecovery('reconnect_failed');
+    }
+  }
+
+  Duration _reconnectCooldownRemaining() {
+    final lastAttempt = _keepAliveLastExecutedAt;
+    if (lastAttempt == null) return Duration.zero;
+    final remaining = lastAttempt.add(_minimumReconnectInterval).difference(_now());
+    return remaining > Duration.zero ? remaining : Duration.zero;
+  }
+
+  void _transcriptionSocketRecovered() {
+    _liveRecovery.kickTimer?.cancel();
+    _liveRecovery.kickTimer = null;
+    _liveRecovery.kicks.clear();
   }
 
   bool _orphanAudioAdmitted(String deviceId, {bool ignoreMute = false}) {
@@ -171,7 +221,8 @@ extension _CaptureLiveRecovery on CaptureController {
     if (persistable) {
       final source = state.orphanSource ??=
           BleDeviceSource(codec: codec, deviceId: deviceId, deviceModel: _activeSource?.deviceModel ?? 'Omi');
-      for (final frame in source.processBytes(List<int>.from(packet))) {
+      final owned = BleDeviceSource.ownPacket(packet);
+      for (final frame in source.processBytes(owned)) {
         phone.onFrameCaptured(frame, captureRoot: _captureEvidenceRoot);
       }
       CaptureContinuityMonitor.instance.onFrameInCustody();
@@ -306,12 +357,36 @@ extension _CaptureLiveRecovery on CaptureController {
     _publishCaptureChange();
   }
 
+  /// Pause (app, quick action, Siri or pendant double-press).
+  Future<void> _pauseReporting(CaptureEvent event, CaptureMuteSource source) async {
+    final wasPaused = isPaused;
+    final outcome = await _capture.dispatch(event);
+    outcome.throwIfFailed();
+    _reportMuteToggled(source, wasPaused: wasPaused);
+  }
+
+  /// `Recording Mute Toggled`, once per mute or unmute that took effect, whichever path asked.
+  /// The pendant's own state is read mid-transition (a phone recording handing back to the
+  /// pendant), before the new owner is published: it is always the device, and every other
+  /// path reads the staged owner.
+  void _reportMuteToggled(CaptureMuteSource source, {required bool wasPaused}) {
+    if (isPaused == wasPaused) return;
+    final phone = source != CaptureMuteSource.pendantState && _capture.stagedReadModel.liveOwnerName == 'phone';
+    PlatformManager.instance.analytics.recordingMuteToggled(
+      muted: isPaused,
+      recordingType: phone ? 'phone' : 'device',
+      source: source.wireName,
+    );
+  }
+
   /// Resume (app, quick action or pendant double-press). Muted with no paused
   /// session, Resume only clears the mute, so also start the idle pendant.
-  Future<void> _resumeStartingIdlePendant(CaptureEvent event) async {
+  Future<void> _resumeStartingIdlePendant(CaptureEvent event, CaptureMuteSource source) async {
+    final wasPaused = isPaused;
     final idleMuted = isPaused && _recordingDevice != null && _capture.readModel.phase == CapturePhase.idle;
     final outcome = await _dispatchWithResumeFence(event);
     outcome.throwIfFailed();
+    _reportMuteToggled(source, wasPaused: wasPaused);
     final device = _recordingDevice;
     if (!idleMuted || _captureControllerDisposed || device == null || isPaused) return;
     if (_liveRecovery.deviceStoppedByCaller || _pendantSuspension != null) return;

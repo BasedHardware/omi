@@ -15,10 +15,10 @@ import logging
 import time
 from typing import Any
 
-from config.batch_census import ENTRIES, CensusEntry
+from config.batch_census import BY_KEY, ENTRIES, RUNNABLE_STOCKS, WAITING_CLOCKS, CensusEntry
 from database import batch_census_export
 from utils.executors import db_executor, run_blocking
-from utils.observability.batch_census import publish
+from utils.observability.batch_census import publish, publish_waiting_ages
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +61,42 @@ def _sample(client: Any, entry: CensusEntry, moment: float, budget: float) -> An
         return None
 
 
+def _claim_age_hour(hour: int) -> bool:
+    from database.redis_db import r
+
+    # One admission for all scheduler deliveries and backend-sync workers.
+    return bool(r.set(f'batch-census:waiting-age:{hour}', '1', nx=True, ex=7200))
+
+
+def _sample_age_stock(client: Any, entry: CensusEntry, moment: float, budget: float) -> bool:
+    try:
+        counts = batch_census_export.sample_waiting_ages(client, entry, now=moment, timeout=budget)
+        publish_waiting_ages(entry.key, counts, moment)
+        return True
+    except Exception as error:
+        logger.warning('event=batch_census_age outcome=error key=%s exception_type=%s', entry.key, type(error).__name__)
+        return False
+
+
+async def hourly_waiting_ages(*, firestore_client: Any = None, now: float | None = None) -> dict[str, Any]:
+    client, budget = await run_blocking(db_executor, _prepare, firestore_client)
+    if client is None:
+        return {'outcome': OUTCOME_DISABLED, 'sampled': 0, 'failed': 0}
+    moment = time.time() if now is None else now
+    # Fail closed if Redis is unavailable: no expensive uncoordinated fallback.
+    if not await run_blocking(db_executor, _claim_age_hour, int(moment // 3600)):
+        return {'outcome': 'already_run', 'sampled': 0, 'failed': 0}
+    gate = asyncio.Semaphore(CONCURRENCY)
+
+    async def one(key: str) -> bool:
+        async with gate:
+            return await run_blocking(db_executor, _sample_age_stock, client, BY_KEY[key], moment, budget)
+
+    results = await asyncio.gather(*(one(key) for key in WAITING_CLOCKS))
+    failed = results.count(False)
+    return {'outcome': OUTCOME_PARTIAL if failed else OUTCOME_OK, 'sampled': len(results) - failed, 'failed': failed}
+
+
 async def snapshot(
     *,
     firestore_client: Any = None,
@@ -90,7 +126,7 @@ async def snapshot(
         else:
             samples[key] = sample
     published = publish(samples, failures=failures, now=now)
-    units = sum(int(sample.units) for sample in samples.values())
+    units = sum(int(sample.units) for key, sample in samples.items() if key in RUNNABLE_STOCKS)
     outcome = OUTCOME_PARTIAL if failures else OUTCOME_OK
     logger.info(
         'event=batch_census outcome=%s stocks=%d failed=%d units=%d',

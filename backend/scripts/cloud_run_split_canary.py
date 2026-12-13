@@ -8,7 +8,7 @@ The guard must evaluate only the supplied UTC interval and return its verdict.
 """
 
 import argparse
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
@@ -21,10 +21,19 @@ import sys
 import time
 import urllib.request
 
+if __package__:
+    from . import guard_eval, serving_has
+else:
+    # Isolated Python does not add the script directory to sys.path.
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import guard_eval
+    import serving_has
+
 REVISION = re.compile(r'[a-z][a-z0-9-]{0,62}')
 # Values are (donor hold-back percentage points, post-promotion guard seconds).
 MIN_WINDOW = 30 * 60
 MAX_WINDOW = 4 * 60 * 60
+STAGE_SETTLE_SECONDS = 210  # The public load balancer reports samples up to 210s late.
 SETTLE_SECONDS = 600  # Existing route-log metric settlement allowance.
 HOLDBACK_BY_SERVICE = {
     'backend': (5, 2 * 60 * 60),
@@ -38,6 +47,10 @@ VERDICT_EXIT = {'PASS': 0, 'TRIP': 1, 'NO_COMPARATOR': 3, 'INSUFFICIENT_DATA': 4
 class Hold(RuntimeError):
     """The verified partial map remains in place for Release to resolve."""
 
+    def __init__(self, verdict, state):
+        super().__init__(verdict)
+        self.state = state
+
 
 @dataclass(frozen=True)
 class TrafficState:
@@ -47,9 +60,16 @@ class TrafficState:
     observed: dict
     tags: tuple = ()
     converged: bool = True
+    generation: int = 0
+    annotations: dict = field(default_factory=dict)
+    tags_observed: bool = True
 
 
 REVISION_TARGET = 'TRAFFIC_TARGET_ALLOCATION_TYPE_REVISION'
+RECOVERY_ANNOTATION = 'omi.me/holdback-recovery'
+# Cloud Run reports a move only once the receiving revision has its instances: the prod
+# `backend` 10 -> 50 step took 161 s (run 48925673026), so 90 s failed a healthy release.
+TRAFFIC_SETTLE_SECONDS = 600
 
 
 class CloudRunTraffic:
@@ -66,6 +86,7 @@ class CloudRunTraffic:
         self.name = f'projects/{project}/locations/{region}/services/{service}'
         self.url = 'https://run.googleapis.com/v2/' + self.name
         self.request = request
+        self.promotion = None
 
     def _traffic(self, entries):
         result, tags = {}, {}
@@ -99,7 +120,32 @@ class CloudRunTraffic:
             and generation == doc.get('observedGeneration')
             and tags == observed_tags
         )
-        return TrafficState(doc['uid'], doc['etag'], requested, observed, tags, converged)
+        return TrafficState(
+            doc['uid'],
+            doc['etag'],
+            requested,
+            observed,
+            tags,
+            converged,
+            int(generation or 0),
+            doc.get('annotations') or {},
+            tags == observed_tags,
+        )
+
+    def backend_ready(self, candidate, source):
+        name = self.name + '/revisions/' + candidate
+        doc = self.request('GET', 'https://run.googleapis.com/v2/' + name, timeout=15)
+        if (
+            doc.get('name') != name
+            or doc.get('reconciling')
+            or doc.get('scaling', {}).get('maxInstanceCount') != guard_eval.BACKEND_INSTANCE_CAP
+            or not any(
+                condition.get('type') == 'Ready' and condition.get('state') == 'CONDITION_SUCCEEDED'
+                for condition in doc.get('conditions', [])
+            )
+            or revision_image_source(candidate, self.name.split('/')[1], self.name.split('/')[3], repo='.') != source
+        ):
+            raise ValueError('backend_stage_candidate_unproved')
 
     def replace(self, state, target):
         remaining = dict(target)
@@ -111,22 +157,61 @@ class CloudRunTraffic:
             dict(type=REVISION_TARGET, revision=revision, percent=percent)
             for revision, percent in sorted(remaining.items())
         ]
-        # The entire map (including unchanged tags) changes in one CAS update.
-        self.request(
-            'PATCH',
-            self.url + '?updateMask=traffic',
-            body=dict(name=self.name, etag=state.etag, traffic=traffic),
-            timeout=15,
-        )
-        deadline = time.monotonic() + 90
+        annotations = dict(state.annotations)
+        if self.promotion is not None and target != self.promotion['inverse']:
+            if not state.generation:
+                raise RuntimeError('traffic_generation_unknown')
+            # Store ownership in the same CAS as traffic. A local receipt cannot
+            # cover the interval between the server accepting PATCH and runner loss.
+            annotations[RECOVERY_ANNOTATION] = json.dumps(
+                dict(
+                    self.promotion,
+                    uid=state.uid,
+                    tags=state.tags,
+                    generation=state.generation + 1,
+                    previous_map=state.requested,
+                    requested_map=target,
+                ),
+                separators=(',', ':'),
+            )
+        else:
+            annotations.pop(RECOVERY_ANNOTATION, None)
+        self._patch(state, traffic=traffic, annotations=annotations)
+        self._wait_for(state, target, annotations.get(RECOVERY_ANNOTATION))
+
+    def _wait_for(self, state, target, marker):
+        deadline = time.monotonic() + TRAFFIC_SETTLE_SECONDS
         while (remaining_seconds := deadline - time.monotonic()) > 0:
             live = self.read(timeout=min(15, remaining_seconds))
-            if live.uid != state.uid or live.tags != state.tags:
+            current_marker = live.annotations.get(RECOVERY_ANNOTATION)
+            if (
+                live.uid != state.uid
+                or live.tags != state.tags
+                or current_marker not in (marker, state.annotations.get(RECOVERY_ANNOTATION))
+            ):
                 raise RuntimeError('traffic_identity_changed')
-            if live.converged and live.requested == live.observed == target:
+            if current_marker == marker and live.converged and live.requested == live.observed == target:
                 return
             time.sleep(min(2, max(0, deadline - time.monotonic())))
         raise RuntimeError('traffic_move_not_observed')
+
+    def _patch(self, state, *, annotations, **updates):
+        if annotations != state.annotations:
+            updates['annotations'] = annotations
+        self.request(
+            'PATCH',
+            self.url + '?updateMask=' + ','.join(updates),
+            body=dict(name=self.name, etag=state.etag, **updates),
+            timeout=15,
+        )
+
+    def leave_held(self, state):
+        # An intentional hold belongs to Release and must not look interrupted.
+        owned_move(state, self.promotion)
+        annotations = dict(state.annotations)
+        del annotations[RECOVERY_ANNOTATION]
+        self._patch(state, annotations=annotations)
+        self._wait_for(state, state.requested, None)
 
 
 def plan_for(service, inverse, donor, *, split):
@@ -189,7 +274,60 @@ def allocations(plan, candidate, donor_percent=0):
     return result
 
 
-def restore_completed(service, wire, transport, receipt):
+def promotion_shares(plan, staged_backend=False):
+    if staged_backend:
+        donor_share = plan['inverse'][plan['donor']]
+        last_early_share = donor_share - plan['holdback'] - 1
+        for candidate_share in sorted({min(share, last_early_share) for share in (10, 50)} - {0}):
+            yield donor_share - candidate_share
+    elif len(plan['inverse']) > 1:
+        donor_share = plan['inverse'][plan['donor']]
+        yield donor_share - min(10, donor_share - plan['holdback'] - 1)
+    yield plan['holdback']
+    yield 0
+
+
+def owned_move(state, identity=None):
+    marker = json.loads(state.annotations.get(RECOVERY_ANNOTATION, 'null'))
+    if not isinstance(marker, dict) or (identity and any(marker.get(k) != v for k, v in identity.items())):
+        raise RuntimeError('rollback_traffic_ownership_lost')
+    service, candidate = marker['service'], marker['candidate']
+    plan = decode_plan(service, marker['plan'])
+    if not valid_revision(service, candidate) or candidate in plan['inverse']:
+        raise RuntimeError('rollback_traffic_ownership_lost')
+    maps = [
+        plan['inverse'],
+        *(
+            allocations(plan, candidate, share)
+            for share in promotion_shares(plan, marker.get('staged_backend') is True)
+        ),
+    ]
+    if (
+        not state.generation
+        or state.generation != marker['generation']
+        or state.uid != marker['uid']
+        or state.tags != tuple(map(tuple, marker['tags']))
+        or not state.tags_observed
+        or state.requested != marker['requested_map']
+        or not any(
+            marker['previous_map'] == previous
+            and state.requested == requested
+            and state.observed in (previous, requested)
+            for previous, requested in zip(maps, maps[1:])
+        )
+    ):
+        raise RuntimeError('rollback_traffic_ownership_lost')
+    return marker
+
+
+def check_release_floor(allocations, tags, floor_check):
+    # A zero-percent revision can still receive requests through its tag URL.
+    for revision in sorted(set(allocations) | {revision for _, revision in tags}):
+        if floor_check(revision) is not True:
+            raise ValueError('release_floor_rejected')
+
+
+def restore_completed(service, wire, transport, receipt, *, floor_check):
     plan = decode_plan(service, wire)
     candidate = receipt['candidate']
     if (
@@ -212,7 +350,20 @@ def restore_completed(service, wire, transport, receipt):
         or current.observed != expected
     ):
         raise RuntimeError('rollback_traffic_ownership_lost')
+    check_release_floor(plan['inverse'], current.tags, floor_check)
     transport.replace(current, plan['inverse'])
+
+
+# The published floor lives on origin/main. A long guard window can outlive the
+# fetch that preceded promotion, so every check re-reads that ref first and
+# fails closed when the refresh cannot be proven.
+FLOOR_REFRESH = ('git', 'fetch', '--no-tags', 'origin', '+refs/heads/main:refs/remotes/origin/main')
+
+
+def refresh_release_floor(*, run=subprocess.run):
+    completed = run(list(FLOOR_REFRESH), capture_output=True, text=True, timeout=60)
+    if completed.returncode:
+        raise ValueError('release_floor_refresh_failed')
 
 
 def recovery_plan(receipt, run, run_id):
@@ -247,13 +398,41 @@ def recovery_plan(receipt, run, run_id):
     return service, wire
 
 
-def promote(service, wire, candidate, transport, guard, *, sleep=time.sleep, now=None, on_promoted=None):
+def restore_interrupted(transport, run, run_id, *, floor_check):
+    current = transport.read()
+    marker = owned_move(current)
+    service, _ = recovery_plan(marker, run, run_id)
+    if service != transport.service or marker['target'] != transport.name:
+        raise ValueError('rollback_receipt_mismatch')
+    check_release_floor(marker['inverse'], current.tags, floor_check)
+    transport.replace(current, marker['inverse'])
+
+
+def promote(
+    service,
+    wire,
+    candidate,
+    transport,
+    guard,
+    *,
+    floor_check,
+    refresh_floor=None,
+    recovery_identity=None,
+    sleep=time.sleep,
+    now=None,
+    on_promoted=None,
+    backend_stage=None,
+):
     """Guard a named candidate and return only after its final map is observed.
 
     For a split service a guarded canary first borrows up to 10 percentage
     points from the donor. At every step allocations of other revisions stay
     fixed. A failed guard or move restores the original map if this operation
     still owns the requested traffic.
+
+    Every revision in the admitted inverse is checked against the published
+    release floor before the first traffic move and again before that inverse
+    is restored, so a guard failure cannot re-serve an ineligible revision.
     """
     plan = decode_plan(service, wire)
     inverse, donor = plan['inverse'], plan['donor']
@@ -269,6 +448,12 @@ def promote(service, wire, candidate, transport, guard, *, sleep=time.sleep, now
     ):
         raise ValueError('named_inverse_mismatch')
 
+    if refresh_floor is not None:
+        refresh_floor()
+    check_release_floor(inverse, initial.tags, floor_check)
+    if candidate not in {revision for _, revision in initial.tags} and floor_check(candidate) is not True:
+        raise ValueError('release_floor_rejected')
+
     def read():
         current = transport.read()
         if current.uid != initial.uid or not current.etag or current.tags != initial.tags:
@@ -279,6 +464,8 @@ def promote(service, wire, candidate, transport, guard, *, sleep=time.sleep, now
         current = read()
         if not current.converged or current.requested != expected or current.observed != expected:
             raise RuntimeError('traffic_readback_mismatch')
+        if recovery_identity is not None and expected != inverse:
+            owned_move(current, recovery_identity)
         return current
 
     def move(current, donor_percent):
@@ -287,21 +474,35 @@ def promote(service, wire, candidate, transport, guard, *, sleep=time.sleep, now
         transport.replace(current, target)
         return settled(target)
 
-    def guard_window(current, duration):
-        start = clock().replace(second=0, microsecond=0) + timedelta(minutes=1)
+    def next_minute():
+        return clock().replace(second=0, microsecond=0) + timedelta(minutes=1)
+
+    def guard_window(current, duration, start):
         end = start + timedelta(seconds=duration)
         settled_at = end + timedelta(seconds=SETTLE_SECONDS)
-        sleep(math.ceil((settled_at - clock()).total_seconds()))
+        sleep(max(0, math.ceil((settled_at - clock()).total_seconds())))
         assert_guard_traffic(current)
         if clock() < settled_at:
             raise RuntimeError('guard_window_not_settled')
         verdict = guard(service, candidate, donor, start, end)
         unchanged = assert_guard_traffic(current)
-        if verdict in ('NO_COMPARATOR', 'INSUFFICIENT_DATA'):
-            raise Hold(verdict)
+        if verdict in ('NO_COMPARATOR', 'INSUFFICIENT_DATA') and backend_stage is None:
+            raise Hold(verdict, unchanged)
         if verdict != 'PASS':
-            raise RuntimeError('holdback_guard_tripped' if verdict == 'TRIP' else 'invalid_guard_verdict')
+            if verdict not in VERDICT_EXIT:
+                raise RuntimeError('invalid_guard_verdict')
+            raise RuntimeError(f'holdback_guard_{verdict.lower()}' if verdict != 'TRIP' else 'holdback_guard_tripped')
         return unchanged
+
+    def score_minute(current, start):
+        end = start + timedelta(minutes=1)
+        settled_at = end + timedelta(seconds=STAGE_SETTLE_SECONDS)
+        sleep(max(0, math.ceil((settled_at - clock()).total_seconds())))
+        if clock() < settled_at:
+            raise RuntimeError('backend_stage_window_not_settled')
+        assert_guard_traffic(current)
+        backend_stage.score(current.requested, start, end)
+        return assert_guard_traffic(current)
 
     def assert_guard_traffic(starting_state):
         current = settled(starting_state.requested)
@@ -313,15 +514,38 @@ def promote(service, wire, candidate, transport, guard, *, sleep=time.sleep, now
     attempted = []
     try:
         current = initial
-        if len(inverse) > 1:
-            canary = min(10, inverse[donor] - plan['holdback'] - 1)
-            current = guard_window(move(current, inverse[donor] - canary), MIN_WINDOW)
-        current = guard_window(move(current, plan['holdback']), plan['guard_seconds'])
-        promoted = move(current, 0)
+        if backend_stage is not None:
+            end = (clock() - timedelta(seconds=STAGE_SETTLE_SECONDS)).replace(second=0, microsecond=0)
+            backend_stage.capture(end - timedelta(minutes=guard_eval.STAGE_BASELINE_MINUTES), end)
+            current = assert_guard_traffic(initial)
+            *early_shares, holdback_share, final_share = promotion_shares(plan, staged_backend=True)
+            for share in early_shares:
+                current = move(current, share)
+                current = score_minute(current, next_minute())
+            current = move(current, holdback_share)
+            hold_start = next_minute()
+            for offset in range(0, plan['guard_seconds'], 60):
+                current = score_minute(current, hold_start + timedelta(seconds=offset))
+            current = guard_window(current, plan['guard_seconds'], hold_start)
+            promoted = move(current, final_share)
+            # One minute cannot show sustained throttling: the receipt waits for
+            # as many full-traffic minutes as the guard's 429 window holds.
+            full_start = next_minute()
+            for offset in range(guard_eval.STAGE_THROTTLE_MINUTES):
+                promoted = score_minute(promoted, full_start + timedelta(minutes=offset))
+        else:
+            *guarded_shares, final_share = promotion_shares(plan)
+            windows = (MIN_WINDOW, plan['guard_seconds']) if len(guarded_shares) == 2 else (plan['guard_seconds'],)
+            for share, window in zip(guarded_shares, windows):
+                current = move(current, share)
+                current = guard_window(current, window, next_minute())
+            promoted = move(current, final_share)
         if on_promoted:
             on_promoted(promoted)
         return promoted.observed
-    except Hold:
+    except Hold as held:
+        if recovery_identity is not None:
+            transport.leave_held(held.state)
         raise
     except BaseException:
         if attempted:
@@ -329,6 +553,12 @@ def promote(service, wire, candidate, transport, guard, *, sleep=time.sleep, now
             if current.requested != inverse:
                 if current.requested not in attempted or current.observed not in [inverse, *attempted]:
                     raise RuntimeError('rollback_traffic_ownership_lost')
+                if recovery_identity is not None:
+                    owned_move(current, recovery_identity)
+                # A guard window can outlive the floor read before the move.
+                if refresh_floor is not None:
+                    refresh_floor()
+                check_release_floor(inverse, current.tags, floor_check)
                 transport.replace(current, inverse)
             settled(inverse)
         raise
@@ -377,6 +607,46 @@ def guard_command(command, project, region, *, run=subprocess.run):
     return evaluate
 
 
+def revision_image_source(revision, project, region, *, repo, describe=None, registry=None):
+    """Full source commit of a revision's application image: pinned digest, then
+    the registry's OCI revision label or commit tags (serving_has). The
+    OMI_BACKEND_RELEASE_SHA env stamp is never read: env merges keep stale
+    values, so it can name a release the revision does not serve. Any read
+    that cannot prove the source raises ValueError (fail closed)."""
+    if describe is None:
+
+        def describe(name):
+            flags = ['--project', project, '--region', region, '--format=json']
+            return json.loads(serving_has.command([serving_has.GCLOUD, 'run', 'revisions', 'describe', name, *flags]))
+
+    document = describe(revision)
+    if (document.get('metadata') or {}).get('name') != revision:
+        raise ValueError('revision_identity_mismatch')
+    # No service argument: the desktop-backend env-stamp fallback never applies here.
+    source = serving_has.image_source(document, repo, registry=registry)
+    if not re.fullmatch(r'[0-9a-f]{40}', source or ''):
+        raise ValueError('image_source_unproven')
+    return source
+
+
+def release_floor_command(script, project, region, *, repo='.', run=subprocess.run, describe=None, registry=None):
+    """Prove each revision's image source, then run the reviewed
+    verify_backend_release_floor.py on that exact commit (--sha)."""
+
+    repo = str(Path(repo).resolve())
+    script = Path(script).resolve()
+
+    def check(revision):
+        try:
+            source = revision_image_source(revision, project, region, repo=repo, describe=describe, registry=registry)
+            result = run([sys.executable, '-I', str(script), '--sha', source], cwd=repo, timeout=120)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError, subprocess.SubprocessError):
+            return False
+        return result.returncode == 0
+
+    return check
+
+
 def gcloud_json(method, url, *, body=None, timeout=15):
     # WIF tokens may expire during the soak. Obtain current credentials per
     # request. The workflow provides the account through its existing auth step.
@@ -400,10 +670,10 @@ def gcloud_json(method, url, *, body=None, timeout=15):
 class WorkflowGuardReader:
     """Use only the workflow's existing WIF credential to fetch a read token."""
 
-    def __init__(self):
+    def __init__(self, timeout=120):
         if os.environ.get('GITHUB_ACTIONS') != 'true' or not os.environ.get('GOOGLE_APPLICATION_CREDENTIALS'):
             raise ValueError('workflow_guard_requires_wif')
-        self.deadline = time.monotonic() + 120
+        self.deadline = time.monotonic() + timeout
 
     def remaining(self):
         remaining = self.deadline - time.monotonic()
@@ -420,6 +690,80 @@ class WorkflowGuardReader:
         return result.stdout
 
 
+# Never log arbitrary exception text, even a single token. Readers can raise
+# with credentials, request bodies, URLs or provider-controlled response keys.
+PUBLIC_REASONS = frozenset(
+    {
+        'backend_stage_baseline_unproved',
+        'backend_stage_candidate_unproved',
+        'backend_stage_gate_failed',
+        'backend_stage_page_budget',
+        'backend_stage_pagination_loop',
+        'backend_stage_window_not_settled',
+        'cloud_credentials_unavailable',
+        'cloud_run_traffic_unknown',
+        'guard_binding_mismatch',
+        'guard_credentials_unavailable',
+        'guard_evaluation_unproved',
+        'guard_read_deadline',
+        'guard_window_not_settled',
+        'holdback_binding_mismatch',
+        'holdback_guard_insufficient_data',
+        'holdback_guard_no_comparator',
+        'holdback_guard_tripped',
+        'image_source_unproven',
+        'incomplete_backend_stage_metrics',
+        'invalid_backend_edge_count',
+        'invalid_backend_instance_count',
+        'invalid_backend_latency_histogram',
+        'invalid_candidate',
+        'invalid_cloud_run_target',
+        'invalid_guard_verdict',
+        'invalid_holdback_plan',
+        'invalid_inverse_split',
+        'invalid_promotion_run_identity',
+        'named_inverse_mismatch',
+        'release_floor_refresh_failed',
+        'release_floor_rejected',
+        'revision_identity_mismatch',
+        'rollback_receipt_inverse_mismatch',
+        'rollback_receipt_map_mismatch',
+        'rollback_receipt_mismatch',
+        'rollback_run_binding_mismatch',
+        'rollback_traffic_ownership_lost',
+        'traffic_changed_during_guard',
+        'traffic_generation_unknown',
+        'traffic_identity_changed',
+        'traffic_move_not_observed',
+        'traffic_readback_mismatch',
+        'unexpected_backend_stage_interval',
+        'unexpected_backend_stage_point',
+        'unexpected_backend_stage_series',
+        'unexpected_guard_command',
+        'workflow_guard_requires_wif',
+    }
+)
+
+
+def report_failure(error):
+    kind = next(
+        cls.__name__
+        for cls in (TimeoutError, OSError, ValueError, RuntimeError, KeyError, TypeError, subprocess.SubprocessError)
+        if isinstance(error, cls)
+    )
+    token = error.args[0] if len(error.args) == 1 else None
+    allowed = {'count', 'interval', 'points', 'value', 'timeSeries'} if isinstance(error, KeyError) else PUBLIC_REASONS
+    reason = token if type(token) is str and token in allowed else 'unclassified'
+    message = f'HOLDBACK_FAILED {kind}: {reason} — inspect workflow traffic and guard evidence'
+    print(message, file=sys.stderr)
+    if path := os.getenv('GITHUB_STEP_SUMMARY'):
+        try:
+            with open(path, 'a', encoding='utf-8') as summary:
+                print(f'\n    {message}', file=summary)
+        except OSError:
+            print('Could not append holdback failure to the step summary.', file=sys.stderr)
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ['workflow-guard']:
@@ -429,8 +773,6 @@ def main(argv=None):
             print('HOLDBACK_FAILED workflow guard requires WIF', file=sys.stderr)
             return 1
         sys.path.insert(0, str(Path(__file__).resolve().parent))
-        import guard_eval
-
         return guard_eval.main(argv[1:], reader=reader)
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='mode', required=True)
@@ -442,8 +784,10 @@ def main(argv=None):
         if mode != 'validate-plan':
             command.add_argument('--project', required=True)
             command.add_argument('--region', required=True)
+            command.add_argument('--release-floor-check', type=Path, required=True)
             command.add_argument('--promotion-receipt', type=Path, required=True)
         if mode == 'promote':
+            command.add_argument('--refresh-floor', action='store_true', required=True)
             command.add_argument('--candidate', required=True)
             command.add_argument('--source', required=True)
             command.add_argument('--control', required=True)
@@ -453,17 +797,26 @@ def main(argv=None):
     recovery = commands.add_parser('recover-run')
     recovery.add_argument('--project', required=True)
     recovery.add_argument('--region', required=True)
+    recovery.add_argument('--release-floor-check', type=Path, required=True)
     recovery.add_argument('--run-id', type=int, required=True)
     recovery.add_argument('--run-metadata', type=Path, required=True)
-    recovery.add_argument('--promotion-receipt', type=Path, required=True)
+    recovery.add_argument('--promotion-receipt', type=Path)
     args = parser.parse_args(argv)
     try:
         if args.mode == 'recover-run':
-            receipt = json.loads(args.promotion_receipt.read_text())
             run = json.loads(args.run_metadata.read_text())
-            service, wire = recovery_plan(receipt, run, args.run_id)
-            transport = CloudRunTraffic(args.project, args.region, service, gcloud_json)
-            restore_completed(service, wire, transport, receipt)
+            floor_check = release_floor_command(args.release_floor_check, args.project, args.region)
+            if args.promotion_receipt is not None:
+                receipt = json.loads(args.promotion_receipt.read_text())
+                service, wire = recovery_plan(receipt, run, args.run_id)
+                transport = CloudRunTraffic(args.project, args.region, service, gcloud_json)
+                restore_completed(service, wire, transport, receipt, floor_check=floor_check)
+            else:
+                target = re.match(r'Holdback prod/([a-z-]+) sha=', run['display_title'])
+                if target is None:
+                    raise ValueError('rollback_run_binding_mismatch')
+                transport = CloudRunTraffic(args.project, args.region, target[1], gcloud_json)
+                restore_interrupted(transport, run, args.run_id, floor_check=floor_check)
             print('HOLDBACK_RESTORED exact admitted inverse')
             return 0
         if hashlib.sha256(args.plan.encode()).hexdigest() != args.binding:
@@ -472,8 +825,15 @@ def main(argv=None):
         if args.mode == 'validate-plan':
             return 0
         transport = CloudRunTraffic(args.project, args.region, args.service, gcloud_json)
+        floor_check = release_floor_command(args.release_floor_check, args.project, args.region)
         if args.mode == 'restore-completed':
-            restore_completed(args.service, args.plan, transport, json.loads(args.promotion_receipt.read_text()))
+            restore_completed(
+                args.service,
+                args.plan,
+                transport,
+                json.loads(args.promotion_receipt.read_text()),
+                floor_check=floor_check,
+            )
             print('HOLDBACK_RESTORED exact admitted inverse')
             return 0
 
@@ -484,19 +844,34 @@ def main(argv=None):
         ):
             raise ValueError('invalid_promotion_run_identity')
 
+        identity = dict(
+            schema=1,
+            service=args.service,
+            plan=args.plan,
+            inverse=plan['inverse'],
+            source=args.source,
+            control=args.control,
+            run_id=args.run_id,
+            run_attempt=args.run_attempt,
+            target=transport.name,
+            binding=args.binding,
+            candidate=args.candidate,
+        )
+        backend_stage = None
+        if args.service == 'backend':
+            transport.backend_ready(args.candidate, args.source)
+            identity['staged_backend'] = True
+            backend_stage = guard_eval.BackendStageGuard(
+                lambda: guard_eval.Telemetry(WorkflowGuardReader(timeout=30), args.project, args.region),
+                args.candidate,
+                plan['donor'],
+                plan['inverse'],
+            )
+        transport.promotion = identity
+
         def record(state):
             receipt = dict(
-                schema=1,
-                service=args.service,
-                plan=args.plan,
-                inverse=plan['inverse'],
-                source=args.source,
-                control=args.control,
-                run_id=args.run_id,
-                run_attempt=args.run_attempt,
-                target=transport.name,
-                binding=args.binding,
-                candidate=args.candidate,
+                identity,
                 uid=state.uid,
                 etag=state.etag,
                 tags=state.tags,
@@ -507,14 +882,25 @@ def main(argv=None):
 
         default = [sys.executable, '-I', str(Path(__file__).with_name('guard_eval.py'))]
         guard = guard_command(args.guard_command or default, args.project, args.region)
-        result = promote(args.service, args.plan, args.candidate, transport, guard, on_promoted=record)
+        result = promote(
+            args.service,
+            args.plan,
+            args.candidate,
+            transport,
+            guard,
+            floor_check=floor_check,
+            refresh_floor=refresh_release_floor,
+            recovery_identity=identity,
+            on_promoted=record,
+            backend_stage=backend_stage,
+        )
         print(json.dumps(result, sort_keys=True))
         return 0
     except Hold as error:
         print(f'HOLDBACK_HELD {error}', file=sys.stderr)
         return 75
-    except (OSError, ValueError, RuntimeError, KeyError, TypeError, subprocess.SubprocessError):
-        print('HOLDBACK_FAILED inspect workflow traffic and guard evidence', file=sys.stderr)
+    except (OSError, ValueError, RuntimeError, KeyError, TypeError, subprocess.SubprocessError) as error:
+        report_failure(error)
         return 1
 
 

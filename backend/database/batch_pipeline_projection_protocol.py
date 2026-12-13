@@ -29,6 +29,12 @@ def normalized_binding(raw: dict[str, Any]) -> ProjectionBinding:
     return ProjectionBinding(**values)
 
 
+def binding_from_hint(job: dict, entry: dict) -> ProjectionBinding:
+    if not entry or not job.get('projection_binding'):
+        raise ProjectionBlocked('committed result and durable intake binding required')
+    return normalized_binding(job['projection_binding'])
+
+
 _SOURCE_MARKERS = SOURCE_MARKERS
 
 # Result-row fields stamping a bounded-retry head's first failure. Written

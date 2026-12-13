@@ -14,9 +14,17 @@ on:
           - development
           - prod
       branch:
-        description: 'Branch to deploy from'
+        description: 'Development source branch (ignored for prod)'
         required: true
         default: 'main'
+      source_sha:
+        description: 'Prod only: full plugins source commit SHA on main'
+        required: false
+        type: string
+      workflow_sha:
+        description: 'Prod only: expected full workflow commit SHA at main dispatch'
+        required: false
+        type: string
       release_version:
         description: 'Release version (optional)'
         required: false
@@ -57,10 +65,64 @@ jobs:
       - name: Delete huge unnecessary tools folder
         run: rm -rf /opt/hostedtoolcache
 
-      - name: Checkout
+      # Stage the notification actions and digest resolver from the actual workflow SHA
+      # before pin validation so an invalid production request still reports failure.
+      - name: Checkout production workflow helpers
+        id: workflow-helpers
+        if: github.event.inputs.environment == 'prod'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            .github/actions
+            .github/scripts
+
+      - name: Validate production pins
+        id: production-pins
+        if: github.event.inputs.environment == 'prod'
+        shell: bash
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          EXPECTED_WORKFLOW_SHA: ${{ inputs.workflow_sha }}
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
+        run: |
+          if [[ "$GITHUB_REF" != refs/heads/main || ! "$EXPECTED_WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ || "$EXPECTED_WORKFLOW_SHA" != "$WORKFLOW_SHA" ]]; then
+            echo "::error::Dispatch prod from main with workflow_sha equal to the reviewed main commit (actual workflow SHA: $WORKFLOW_SHA)."
+            exit 1
+          fi
+          if [[ ! "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::source_sha must be a full lowercase Git commit SHA."
+            exit 1
+          fi
+
+      - name: Checkout development source
+        if: github.event.inputs.environment == 'development'
         uses: actions/checkout@v7
         with:
           ref: ${{ github.event.inputs.branch }}
+
+      - name: Checkout production source
+        if: github.event.inputs.environment == 'prod'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_sha }}
+          path: plugins-source
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify production source against dispatched main
+        if: github.event.inputs.environment == 'prod'
+        shell: bash
+        working-directory: plugins-source
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
+        run: |
+          if [[ "$(git rev-parse HEAD)" != "$SOURCE_SHA" ]] || ! git merge-base --is-ancestor "$SOURCE_SHA" "$WORKFLOW_SHA"; then
+            echo "::error::Checkout must match source_sha and be reachable from main at workflow_sha."
+            exit 1
+          fi
 
       # Prod: GitHub WIF as omi-ci-deployer-prod@ (credential-hygiene WS-C, plan v2 Phase E).
       # Development keeps its JSON lane.
@@ -83,7 +145,8 @@ jobs:
 
       - run: gcloud auth configure-docker
 
-      - name: Build and Push Docker image
+      - name: Build and Push Docker image (development)
+        if: github.event.inputs.environment == 'development'
         run: |
           docker build -t gcr.io/${{ vars.GCP_PROJECT_ID }}/${{ env.SERVICE }} -f plugins/Dockerfile .
           python3 backend/scripts/runtime_image_contracts.py smoke \
@@ -91,8 +154,9 @@ jobs:
             --image gcr.io/${{ vars.GCP_PROJECT_ID }}/${{ env.SERVICE }}
           docker push gcr.io/${{ vars.GCP_PROJECT_ID }}/${{ env.SERVICE }}
 
-      - name: Deploy to Cloud Run
+      - name: Deploy to Cloud Run (development)
         id: deploy
+        if: github.event.inputs.environment == 'development'
         uses: google-github-actions/deploy-cloudrun@v3
         with:
           service: ${{ env.SERVICE }}
@@ -101,23 +165,94 @@ jobs:
 
       # If required, use the Cloud Run url output in later steps
       - name: Show Output
+        if: github.event.inputs.environment == 'development'
         run: echo ${{ steps.deploy.outputs.url }}
 
+      - name: Build, smoke-test and publish production image
+        id: plugins-image
+        if: github.event.inputs.environment == 'prod'
+        shell: bash
+        working-directory: plugins-source
+        env:
+          GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          repository="gcr.io/$GCP_PROJECT_ID/$SERVICE"
+          image="$repository:$SOURCE_SHA"
+          docker build --label "org.opencontainers.image.revision=$SOURCE_SHA" -t "$image" -f plugins/Dockerfile .
+          python3 backend/scripts/runtime_image_contracts.py smoke --dockerfile plugins/Dockerfile --image "$image"
+
+          docker push "$image" | tee "$RUNNER_TEMP/plugins-push.log"
+          pushed_digest="$(awk '$2 == "digest:" {print $3}' "$RUNNER_TEMP/plugins-push.log")"
+          digest="$(gcloud container images describe "$image" --format='value(image_summary.digest)')"
+          if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ || "$pushed_digest" != "$digest" ]]; then
+            echo "::error::Registry tag does not resolve to the digest returned by docker push."
+            exit 1
+          fi
+          echo "image=$repository@$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Stage and verify production Cloud Run revision
+        if: github.event.inputs.environment == 'prod'
+        shell: bash
+        env:
+          GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
+          IMAGE: ${{ steps.plugins-image.outputs.image }}
+        run: |
+          registry_digest="${IMAGE##*@}"
+          platform_digest="$(python3 .github/scripts/resolve_plugins_platform_digest.py "$IMAGE")"
+          printf 'Pushed registry digest: %s\nExpected Cloud Run platform digest: %s\n' "$registry_digest" "$platform_digest"
+
+          suffix="${SOURCE_SHA:0:12}-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          revision="$SERVICE-$suffix"
+          gcloud run deploy "$SERVICE" --project "$GCP_PROJECT_ID" --region "$REGION" \
+            --image "$IMAGE" --revision-suffix "$suffix" --no-traffic --quiet \
+            --update-labels "commit-sha=$SOURCE_SHA,workflow-sha=$WORKFLOW_SHA"
+
+          gcloud run revisions describe "$revision" --project "$GCP_PROJECT_ID" --region "$REGION" --format=json |
+            jq -e --arg source "$SOURCE_SHA" --arg workflow "$WORKFLOW_SHA" \
+              --arg digest "$platform_digest" --arg image "${IMAGE%@*}@$platform_digest" '
+              .status.imageDigest as $observed |
+              if $observed != $digest and $observed != $image then
+                error("Cloud Run image digest mismatch: expected \($image), observed \($observed)")
+              else
+                .metadata.labels["commit-sha"] == $source and
+                .metadata.labels["workflow-sha"] == $workflow and
+                any(.status.conditions[]; .type == "Ready" and .status == "True")
+              end
+            '
+          gcloud run services describe "$SERVICE" --project "$GCP_PROJECT_ID" --region "$REGION" --format=json |
+            jq -e --arg revision "$revision" '
+              [.status.traffic[] | select((.percent // 0) > 0)] as $serving |
+              ($serving | map(.percent) | add) == 100 and
+              all($serving[]; .revisionName != null and .revisionName != $revision)
+            '
+          {
+            printf '%s\n' '### Production plugins candidate (0% traffic)'
+            printf -- '- Workflow SHA: %s\n- Source SHA: %s\n- Image: %s\n- Revision: %s\n' \
+              "$WORKFLOW_SHA" "$SOURCE_SHA" "$IMAGE" "$revision"
+            printf -- '- Pushed registry digest (index or direct manifest): %s\n- Verified Cloud Run platform digest: %s\n' \
+              "$registry_digest" "$platform_digest"
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Generate deployment summary
-        if: always() && github.event.inputs.environment == 'prod'
+        if: always() && steps.workflow-helpers.outcome == 'success'
         uses: ./.github/actions/deployment-summary
         with:
-          environment: ${{ github.event.inputs.environment }}
-          release_version: ${{ github.event.inputs.release_version }}
+          deployment_tag: ${{ steps.production-pins.outcome == 'success' && inputs.source_sha || 'unverified' }}
+          environment: prod (candidate staging at 0% traffic)
+          release_version: ${{ steps.production-pins.outcome == 'success' && github.event.inputs.release_version || '' }}
           status: ${{ job.status }}
           service: ${{ env.SERVICE }}
 
       - name: Notify deployment status on Telegram
-        if: always() && github.event.inputs.environment == 'prod'
+        if: always() && steps.workflow-helpers.outcome == 'success'
         uses: ./.github/actions/deployment-notifier
         with:
-          environment: ${{ github.event.inputs.environment }}
-          release_version: ${{ github.event.inputs.release_version }}
+          deployment_tag: ${{ steps.production-pins.outcome == 'success' && inputs.source_sha || 'unverified' }}
+          environment: prod (candidate staging at 0% traffic)
+          release_version: ${{ steps.production-pins.outcome == 'success' && github.event.inputs.release_version || '' }}
           status: ${{ job.status }}
           telegram_bot_token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           telegram_chat_id: ${{ secrets.TELEGRAM_CHAT_ID }}

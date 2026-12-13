@@ -1,0 +1,61 @@
+name: Mobile main failure issues
+on:
+  workflow_run:
+    workflows: [Mobile App Checks]
+    types: [completed]
+    branches: [main]
+permissions: {}
+jobs:
+  report:
+    if: >-
+      github.event.workflow_run.path == '.github/workflows/mobile-app-checks.yml'
+      && github.event.workflow_run.head_repository.full_name == github.repository
+      && contains(fromJSON('["push","schedule"]'), github.event.workflow_run.event)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ github.event.workflow_run.id }}
+          name: mobile-outcomes
+          path: ${{ runner.temp }}/mobile-report
+      - name: Load suite outcomes
+        run: |
+          jq -er 'to_entries[] | select(.key | IN("DART","JOURNEYS","ANDROID_COMPILE","ANDROID_JVM","ANDROID_EMULATOR","TIMEZONES_KIRITIMATI","TIMEZONES_PAGO_PAGO","EVENT","DART_EXPECTED","JOURNEYS_EXPECTED","ANDROID_EXPECTED","TIMEZONES_EXPECTED"))
+            | select(.value | IN("success","failure","skipped","cancelled","push","schedule","true","false",""))
+            | "\(.key)=\(.value)"' "$RUNNER_TEMP/mobile-report/mobile-outcomes.json" >> "$GITHUB_ENV"
+      - name: Reconcile one issue per mobile suite
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+        run: |
+          set -euo pipefail
+          failed=0
+          for spec in "Dart Analyze & Tests:$DART:$DART_EXPECTED" "Seeded Journeys:$JOURNEYS:$JOURNEYS_EXPECTED" "Android Compile Smoke:$ANDROID_COMPILE:$ANDROID_EXPECTED" "Android JVM Unit Tests:$ANDROID_JVM:$ANDROID_EXPECTED" "Android Emulator Acceptance:$ANDROID_EMULATOR:$ANDROID_EXPECTED" "Dart Far Timezones (Pacific/Kiritimati):$TIMEZONES_KIRITIMATI:$TIMEZONES_EXPECTED" "Dart Far Timezones (Pacific/Pago_Pago):$TIMEZONES_PAGO_PAGO:$TIMEZONES_EXPECTED"; do
+            suite="${spec%%:*}"
+            rest="${spec#*:}"
+            result="${rest%%:*}"
+            expected="${rest#*:}"
+            [[ "$EVENT" == push && "$expected" != true && "$result" == skipped ]] && continue
+            title="CI post-merge failure: $suite"
+            issue_number="$(gh api --method GET "repos/$REPO/issues?state=open&per_page=100" --paginate --slurp | jq -r --arg title "$title" '[.[][] | select(.title == $title and .pull_request == null)][0].number // empty')"
+            if [[ "$result" == success ]]; then
+              if [[ -n "$issue_number" ]]; then
+                gh issue close "$issue_number" --repo "$REPO" --reason completed
+              fi
+              continue
+            fi
+            failed=1
+            printf 'The %s suite was %s on a main or nightly run.\n\nEvidence: %s\n' "$suite" "$result" "$RUN_URL" > /tmp/ci-suite-issue.md
+            if [[ -n "$issue_number" ]]; then
+              gh issue edit "$issue_number" --repo "$REPO" --body-file /tmp/ci-suite-issue.md
+            else
+              gh issue create --repo "$REPO" --title "$title" --body-file /tmp/ci-suite-issue.md
+            fi
+          done
+          exit "$failed"

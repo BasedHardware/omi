@@ -119,8 +119,8 @@ contains only allocated measured spend. Add the reconciled OpenAI residual
 before comparing with vendor totals. Never add cohort and plan partitions of
 `unit_cost_daily`: they are alternate allocations of the same cost.
 
-Compare 10-24/25 baseline with a complete D+1 vendor day and the GCP export
-`based-hardware.gcp_billing_export.gcp_billing_export_resource_v1_01B287_9348DC_02D256`.
+Compare the 10-24/25 baseline with a complete D+1 vendor day and the active GCP billing export table
+(configured via `FINOPS_GCP_BILLING_TABLE` / private `gcp_billing.json`).
 External OpenAI cash does not appear in that export; retain vendor costs as its
 billing proof and check GCP for offsetting costs. For Vertex embeddings compare
 net cost of `Large Text Embedding Model - Predictions`. Verify export freshness;

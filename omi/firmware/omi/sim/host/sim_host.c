@@ -36,6 +36,14 @@ static void load(void)
                 sscanf(line, "%*s %d", &plan.button_pressed);
             } else if (!strcmp(word, "charging")) {
                 sscanf(line, "%*s %d", &plan.charging);
+            } else if (!strcmp(word, "vin")) {
+                sscanf(line, "%*s %d", &plan.vin_high);
+            } else if (!strcmp(word, "button_latched")) {
+                sscanf(line, "%*s %d", &plan.button_latched);
+            } else if (!strcmp(word, "vin_latched")) {
+                sscanf(line, "%*s %d", &plan.vin_latched);
+            } else if (!strcmp(word, "prev_vin_arm")) {
+                sscanf(line, "%*s %d", &plan.prev_vin_arm);
             } else if (!strcmp(word, "battery_mv")) {
                 sscanf(line, "%*s %d", &plan.battery_mv);
             } else if (!strcmp(word, "connected")) {

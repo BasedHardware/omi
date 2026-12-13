@@ -4,6 +4,7 @@ import copy
 import importlib.util
 import json
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import unittest
@@ -162,6 +163,25 @@ class WorkerDepthOnlyTest(unittest.TestCase):
                 self.assertEqual(cluster.commands[-6], "receipt")
                 self.assertEqual(cluster.receipts[-1]["depth"], target)
 
+    def test_one_pod_at_a_time_strategy_is_admitted_and_reported(self):
+        # Production rolls one worker at a time (prod values rollout.maxUnavailable 1, 2026-12-02).
+        cluster = Cluster()
+        cluster.primary["spec"]["strategy"]["rollingUpdate"]["maxUnavailable"] = 1
+        cluster.execute(operation="apply")
+        self.assertEqual(depth_binding(cluster.primary)["value"], "4")
+        self.assertEqual(cluster.receipts[0]["strategy"], {"type": "RollingUpdate", "maxSurge": 0, "maxUnavailable": 1})
+
+    def test_rollout_wait_covers_a_serial_roll_inside_the_step_deadline(self):
+        workflow = yaml.load((ROOT / ".github/workflows/gcp_diarizer.yml").read_text(), Loader=yaml.BaseLoader)
+        step = next(
+            s
+            for s in workflow["jobs"]["deploy"]["steps"]
+            if s.get("name") == "Rehearse or apply the production worker depth CAS"
+        )
+        # 12 one-pod steps of about 2.5 min each, with headroom; the step outlives the wait.
+        self.assertGreaterEqual(depth.ROLLOUT_TIMEOUT, 12 * 300)
+        self.assertGreater(int(step["timeout-minutes"]) * 60, depth.ROLLOUT_TIMEOUT + 30)
+
     def test_invalid_inputs_refuse_before_kubernetes(self):
         for kwargs in (
             {"operation": "write"},
@@ -197,6 +217,8 @@ class WorkerDepthOnlyTest(unittest.TestCase):
             lambda obj: obj["spec"]["strategy"].update(type="Recreate"),
             lambda obj: obj["spec"]["strategy"]["rollingUpdate"].update(maxSurge=1),
             lambda obj: obj["spec"]["strategy"]["rollingUpdate"].update(maxUnavailable="25%"),
+            lambda obj: obj["spec"]["strategy"]["rollingUpdate"].update(maxUnavailable=2),
+            lambda obj: obj["spec"].update(paused=True),
             lambda obj: obj["metadata"].update(deletionTimestamp="now"),
             lambda obj: depth.pod_spec(obj)["containers"].append(depth.pod_spec(obj)["containers"][0]),
             lambda obj: depth.pod_spec(obj)["containers"][0]["env"].append(depth_binding(obj)),
@@ -297,10 +319,19 @@ class WorkflowValidationTest(unittest.TestCase):
 
     def test_dispatch_gate(self):
         workflow = yaml.load((ROOT / ".github/workflows/gcp_diarizer.yml").read_text(), Loader=yaml.BaseLoader)
-        self.assertIn("'prod-train'", workflow["concurrency"]["group"])
-        self.assertIn("github.event.inputs.break_glass_lock != 'true'", workflow["concurrency"]["group"])
+        # Per-surface prod locks (2026-12-02): depth mode serializes on the worker release's own lock.
+        self.assertNotIn("'prod-train'", workflow["concurrency"]["group"])
+        self.assertIn(
+            "format('deploy-gke-{0}-{1}', github.event.inputs.service || 'diarizer', "
+            "github.event.inputs.environment)",
+            workflow["concurrency"]["group"],
+        )
         self.assertEqual(workflow["concurrency"]["cancel-in-progress"], "false")
-        first = workflow["jobs"]["deploy"]["steps"][0]
+        first = next(
+            step for step in workflow["jobs"]["deploy"]["steps"] if step.get("name") == "Validate Environment Input"
+        )
+        self.assertIn("validate_deploy_inputs.sh", first["run"])
+        script = "bash " + shlex.quote(str(TOOLS / "validate_deploy_inputs.sh"))
         fields = {
             "DEPTH_OPERATION": "plan",
             "TARGET_DEPTH": "4",
@@ -315,9 +346,11 @@ class WorkflowValidationTest(unittest.TestCase):
         }
 
         def invoke(environment="prod", **changes):
-            script = first["run"].replace("${{ github.event.inputs.environment }}", environment)
-            script = script.replace("${{ inputs.environment }}", environment)
-            return subprocess.run(["bash", "-e", "-c", script], env={**fields, **changes}, capture_output=True)
+            return subprocess.run(
+                ["bash", "-e", "-c", script],
+                env={**fields, "DEPLOY_ENVIRONMENT": environment, **changes},
+                capture_output=True,
+            )
 
         self.assertEqual(invoke().returncode, 0)
         self.assertEqual(invoke(DEPTH_OPERATION="apply").returncode, 0)

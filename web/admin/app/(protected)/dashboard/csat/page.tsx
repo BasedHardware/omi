@@ -1,5 +1,6 @@
 "use client";
 
+import { AdminPageHeader } from "@/components/dashboard/admin-page-header";
 import { useCallback, useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -137,31 +138,32 @@ export default function CsatPage() {
 
   return (
     <div className="max-w-4xl space-y-6">
-      <div>
-        <h1 className="text-2xl font-semibold">CSAT</h1>
-        <p className="text-sm text-muted-foreground">
-          Built-in Desktop rating bar — not the Prompts survey builder. Copy
-          edits reach clients within ~5 minutes.
-        </p>
-      </div>
+      <AdminPageHeader
+        title="CSAT"
+        description="Edit the built-in rating bar for Omi Desktop. Changes reach clients in about five minutes. Use Desktop prompts for surveys."
+      />
 
       {loading ? (
         <p className="text-sm text-muted-foreground">Loading…</p>
       ) : (
         <>
           {partial && (
-            <p className="text-sm text-amber-600">
-              Partially loaded — one source failed; refresh to retry.
+            <p className="text-sm text-amber-800 dark:text-amber-300">
+              One source failed to load. Refresh to retry.
             </p>
           )}
-          {error && <p className="text-sm text-red-500">{error}</p>}
+          {error && (
+            <p role="alert" className="text-sm text-destructive">
+              {error}
+            </p>
+          )}
 
           <Card>
             <CardHeader>
               <CardTitle className="text-base">Copy &amp; trigger</CardTitle>
               <CardDescription>
-                One product-wide config; every save bumps the revision clients
-                report back with their rating.
+                Saving updates the revision sent with each rating across Omi
+                Desktop.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
@@ -170,6 +172,7 @@ export default function CsatPage() {
                   <div className="flex items-center gap-3">
                     <Switch
                       checked={config.enabled}
+                      aria-label="Prompt enabled"
                       onCheckedChange={(enabled) =>
                         setConfig({ ...config, enabled })
                       }
@@ -203,7 +206,7 @@ export default function CsatPage() {
                       }
                     />
                   </div>
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <div className="space-y-1">
                       <Label htmlFor="csat-thanks">Thank-you text</Label>
                       <Input
@@ -231,7 +234,7 @@ export default function CsatPage() {
                       />
                     </div>
                   </div>
-                  <div className="flex items-end gap-3">
+                  <div className="flex flex-wrap items-end gap-3">
                     <div className="space-y-1">
                       <Label htmlFor="csat-threshold">
                         Ask after Nth question (1–50)
@@ -300,13 +303,13 @@ export default function CsatPage() {
             </CardHeader>
             <CardContent className="space-y-4">
               {!stats.available ? (
-                <p className="text-sm text-amber-600">
+                <p className="text-sm text-amber-800 dark:text-amber-300">
                   Stats unavailable (N/A) — Firestore read failed. No zeros are
                   shown for a failed read.
                 </p>
               ) : (
                 <>
-                  <div className="flex items-center gap-6 text-sm">
+                  <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
                     <span>
                       <strong>{stats.total}</strong> ratings
                     </span>
@@ -356,7 +359,7 @@ export default function CsatPage() {
                           key={`${c.platform}_${c.uid}`}
                           className="rounded-md border p-2 text-sm"
                         >
-                          <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                             <span>{c.score}★</span>
                             <span>{c.platform}</span>
                             <span>v{c.app_version || "?"}</span>

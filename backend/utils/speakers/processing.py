@@ -97,7 +97,7 @@ def _roster(uid: str, conversation: Any) -> list[dict]:
         or (getattr(conversation, 'external_data', None) or {}).get('calendar_meeting_context')
     )
     try:
-        from utils.episodes.boundaries import boundary_roster
+        from utils.boundary_evidence.boundaries import boundary_roster
 
         times = {name: getattr(conversation, name, None) for name in ('started_at', 'finished_at', 'last_speech_at')}
         candidates.extend(

@@ -1,0 +1,91 @@
+{
+  "display": "ActionsLineGraph",
+  "chartSettings": {
+    "xAxis": {
+      "column": "period"
+    },
+    "yAxis": [
+      {
+        "column": "admitted_pct",
+        "settings": {
+          "display": {
+            "color": "#97704a",
+            "label": "Audio admitted",
+            "displayType": "line"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": "%",
+            "decimalPlaces": 1
+          }
+        }
+      },
+      {
+        "column": "recognized_pct",
+        "settings": {
+          "display": {
+            "color": "#8b66bb",
+            "label": "Recognition ready",
+            "displayType": "line"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": "%",
+            "decimalPlaces": 1
+          }
+        }
+      },
+      {
+        "column": "ordered_pct",
+        "settings": {
+          "display": {
+            "color": "#368fc2",
+            "label": "Committed in order",
+            "displayType": "line"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": "%",
+            "decimalPlaces": 1
+          }
+        }
+      },
+      {
+        "column": "written_pct",
+        "settings": {
+          "display": {
+            "color": "#4560a8",
+            "label": "Transcript written",
+            "displayType": "line"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": "%",
+            "decimalPlaces": 1
+          }
+        }
+      },
+      {
+        "column": "batch_both_pct",
+        "settings": {
+          "display": {
+            "color": "#14865c",
+            "label": "Record and transcript",
+            "displayType": "line"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": "%",
+            "decimalPlaces": 1
+          }
+        }
+      }
+    ],
+    "showLegend": true,
+    "legendPosition": "top",
+    "leftYAxisSettings": {
+      "label": "Batch conversations (%)",
+      "startAtZero": true
+    }
+  }
+}

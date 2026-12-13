@@ -1,0 +1,230 @@
+package developer
+
+import (
+	"fmt"
+	"math"
+	"strings"
+	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+)
+
+type query struct {
+	in     apix.Input
+	issues []Document
+}
+
+func (q *query) text(name string) *string {
+	values := q.in.Query(name)
+	if len(values) == 0 {
+		return nil
+	}
+	return &values[len(values)-1]
+}
+
+// FastAPI includes constraint context on bound and pattern failures.
+func (q *query) add(issue apix.Issue, ctx Document) {
+	detail := Document{"type": issue.Type, "loc": issue.Loc, "msg": issue.Msg, "input": issue.Input}
+	if ctx != nil {
+		detail["ctx"] = ctx
+	}
+	q.issues = append(q.issues, detail)
+}
+
+func (q *query) invalid(name, kind, value, message string, ctx Document) {
+	q.add(apix.Issue{Type: kind, Loc: []any{"query", name}, Msg: message, Input: value}, ctx)
+}
+
+func (q *query) err() *apix.Error {
+	if len(q.issues) == 0 {
+		return nil
+	}
+	return &apix.Error{Status: 422, Reason: apix.ReasonInvalidRequest, Detail: q.issues}
+}
+
+func (q *query) integer(name string, fallback int) int {
+	value := q.text(name)
+	if value == nil {
+		return fallback
+	}
+	n, issues := apix.QueryInt(q.in, name)
+	for _, issue := range issues {
+		q.add(issue, nil)
+	}
+	return n
+}
+
+func (q *query) bounded(name string, fallback, lo, hi int) int {
+	before := len(q.issues)
+	n := q.integer(name, fallback)
+	if value := q.text(name); value != nil && len(q.issues) == before {
+		switch {
+		case n < lo:
+			q.invalid(name, "greater_than_equal", *value, fmt.Sprintf("Input should be greater than or equal to %d", lo), Document{"ge": lo})
+		case n > hi:
+			q.invalid(name, "less_than_equal", *value, fmt.Sprintf("Input should be less than or equal to %d", hi), Document{"le": hi})
+		}
+	}
+	return n
+}
+
+func (q *query) boolean(name string) *bool {
+	value := q.text(name)
+	if value == nil {
+		return nil
+	}
+	v, issues := apix.QueryBool(q.in, name)
+	for _, issue := range issues {
+		q.add(issue, nil)
+	}
+	if len(issues) > 0 {
+		return nil
+	}
+	return &v
+}
+
+func (q *query) timestamp(name string) *time.Time {
+	value := q.text(name)
+	if value == nil {
+		return nil
+	}
+	for _, layout := range []string{time.RFC3339Nano, "2006-01-02T15:04:05", "2006-01-02 15:04:05", time.DateOnly} {
+		if stamp, err := time.Parse(layout, *value); err == nil {
+			utc := stamp.UTC()
+			return &utc
+		}
+	}
+	q.invalid(name, "datetime_from_date_parsing", *value, "Input should be a valid datetime or date", nil)
+	return nil
+}
+
+func (q *query) day(name string) string {
+	value := q.text(name)
+	if value == nil {
+		return ""
+	}
+	if !dayShape(*value) {
+		const pattern = "^\\d{4}-\\d{2}-\\d{2}$"
+		q.invalid(name, "string_pattern_mismatch", *value, "String should match pattern '"+pattern+"'", Document{"pattern": pattern})
+	}
+	return *value
+}
+
+func dayShape(value string) bool {
+	if len(value) != len(time.DateOnly) {
+		return false
+	}
+	for i, c := range value {
+		if i == 4 || i == 7 {
+			if c != '-' {
+				return false
+			}
+		} else if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func (q *query) page(fallback, ceiling int) PageQuery {
+	return PageQuery{Limit: min(ceiling, max(1, q.integer("limit", fallback))), Offset: max(0, q.integer("offset", 0))}
+}
+
+func (q *query) categories() []string {
+	var categories []string
+	if raw := q.text("categories"); raw != nil {
+		for category := range strings.SplitSeq(*raw, ",") {
+			if category = strings.TrimSpace(category); category != "" {
+				categories = append(categories, category)
+			}
+		}
+	}
+	return categories
+}
+
+func decodeSummaries(in apix.Input) (SummaryQuery, *apix.Error) {
+	q := query{in: in}
+	return SummaryQuery{
+		Limit: q.bounded("limit", 30, 1, 100), Offset: q.bounded("offset", 0, 0, math.MaxInt),
+		Start: q.day("start_date"), End: q.day("end_date"),
+	}, q.err()
+}
+
+func decodeScreen(in apix.Input) (ScreenQuery, *apix.Error) {
+	q := query{in: in}
+	out := ScreenQuery{Limit: q.bounded("limit", 100, 1, 1000), App: q.text("app"), Cursor: q.text("cursor")}
+	if issue := q.err(); issue != nil {
+		return ScreenQuery{}, issue
+	}
+	start, refusal := screenDate(q.text("start_date"), "start_date")
+	if refusal != nil {
+		return ScreenQuery{}, refusal
+	}
+	end, refusal := screenDate(q.text("end_date"), "end_date")
+	if refusal != nil {
+		return ScreenQuery{}, refusal
+	}
+	out.Start = start
+	if end != nil {
+		bound := end.Add(24*time.Hour - time.Microsecond)
+		out.End = &bound
+	}
+	return out, nil
+}
+
+func screenDate(value *string, field string) (*time.Time, *apix.Error) {
+	if value == nil || *value == "" {
+		return nil, nil
+	}
+	at, err := time.Parse(time.DateOnly, *value)
+	if err != nil {
+		return nil, badRequest(fmt.Sprintf("Invalid %s format: '%s'. Expected YYYY-MM-DD.", field, *value))
+	}
+	return &at, nil
+}
+
+func decodeActions(in apix.Input) (PageQuery, *apix.Error) {
+	q := query{in: in}
+	completed := q.boolean("completed")
+	start, end := q.timestamp("start_date"), q.timestamp("end_date")
+	page := q.page(100, 1000)
+	page.Conversation, page.Completed = q.text("conversation_id"), completed
+	page.Start, page.End = start, end
+	return page, q.err()
+}
+
+func decodeMemories(in apix.Input) (PageQuery, *apix.Error) {
+	q := query{in: in}
+	page := q.page(25, 1000)
+	page.Categories = q.categories()
+	return page, q.noSearch()
+}
+
+func decodeConversations(in apix.Input) (PageQuery, *apix.Error) {
+	q := query{in: in}
+	start, end := q.timestamp("start_date"), q.timestamp("end_date")
+	page := q.page(25, 200)
+	page.Start, page.End = start, end
+	page.IncludeText = trueValue(q.boolean("include_transcript"))
+	page.Cursor, page.Categories = q.text("cursor"), q.categories()
+	if folder := q.text("folder_id"); folder != nil {
+		page.FolderID = *folder
+		if *folder == "" {
+			q.invalid("folder_id", "string_too_short", *folder, "String should have at least 1 character", Document{"min_length": 1})
+		}
+	}
+	page.Starred = q.boolean("starred")
+	return page, q.noSearch()
+}
+
+func (q *query) noSearch() *apix.Error {
+	if issue := q.err(); issue != nil {
+		return issue
+	}
+	if q.text("query") != nil {
+		return badRequest("Unknown query parameter. List routes do not search; use the /search route.")
+	}
+	return nil
+}
+
+func trueValue(v *bool) bool { return v != nil && *v }

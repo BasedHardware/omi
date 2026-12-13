@@ -255,6 +255,20 @@ abstract class Env {
 
   static String? get intercomAndroidApiKey => _instance.intercomAndroidApiKey;
 
+  /// Klaviyo public API key (Site ID) for production mobile push.
+  /// Ships on by default for the prod flavor; override or pass an empty value
+  /// via `--dart-define=OMI_KLAVIYO_PUBLIC_API_KEY=` as a kill switch.
+  static const _klaviyoPublicApiKeyFromDefine = String.fromEnvironment(
+    'OMI_KLAVIYO_PUBLIC_API_KEY',
+    defaultValue: 'UF3yF8',
+  );
+
+  static String? get klaviyoPublicApiKey {
+    if (F.env != Environment.prod) return null;
+    final key = _klaviyoPublicApiKeyFromDefine.trim();
+    return key.isEmpty ? null : key;
+  }
+
   static String? get googleClientId => _instance.googleClientId;
 
   static String? get googleClientSecret => _instance.googleClientSecret;

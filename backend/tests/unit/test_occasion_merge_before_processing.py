@@ -321,7 +321,6 @@ async def test_real_finalizer_closes_absorbed_donor_without_any_fanout(world, mo
 
     monkeypatch.setenv('BATCH_PIPELINE_LIVE_ADMISSION_ENABLED', 'false')
     monkeypatch.setenv('CALLS_RECAP_MODE', 'off')
-    monkeypatch.setenv('EPISODES_ENABLED', 'off')
     world.raw('n').update(finalization_job_id=JOB, finalization_revision=1)
     jobs = _Jobs(world, monkeypatch)
 
@@ -420,7 +419,6 @@ def test_max_hold_budget_denial_settles_merge_refresh_without_rearming(world, mo
     monkeypatch.setattr(callback, 'repair_fenced', lambda _: False)
     monkeypatch.setattr(callback, 'claim_from_snapshot', lambda *_: True)
     monkeypatch.setattr(callback, 'get_firestore_client', lambda: world.store)
-    monkeypatch.setattr(callback, 'schedule_after_finalization', lambda *_: None)
     monkeypatch.setattr(callback.time, 'time', lambda: 3700)
 
     def denied(_uid, _language, conversation, *, persistence_observer, **_kwargs):

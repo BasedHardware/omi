@@ -119,7 +119,7 @@ class JsonFormatter(logging.Formatter):
         trace = _TRACE.get()
         if trace is None and record.exc_info:
             trace = _exception_trace(record.exc_info[1])
-        if trace and self.project:
+        if trace and self.project and not getattr(record, 'omit_trace', False):
             payload['logging.googleapis.com/trace'] = f'projects/{self.project}/traces/{trace[0]}'
             payload['logging.googleapis.com/spanId'] = trace[1]
             payload['logging.googleapis.com/trace_sampled'] = trace[2]
@@ -146,6 +146,15 @@ class AccessFilter(logging.Filter):
             return True
         _, method, path, _, status = args
         return not (method in ('GET', 'HEAD') and path in PROBE_PATHS and status == 200)
+
+
+class WebSocketConnectionFilter(logging.Filter):
+    """Suppress only the known successful Uvicorn handshake and lifecycle messages."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.name != 'uvicorn.error' or record.levelno != logging.INFO or record.exc_info:
+            return True
+        return record.msg not in ('connection open', 'connection closed', '%s - "WebSocket %s" [accepted]')
 
 
 class NeMoFilter(logging.Filter):
@@ -200,6 +209,8 @@ def configure_logging(
         else logging.Formatter('%(levelname)s %(name)s: %(message)s')
     )
     handler.setLevel(level)
+    if on_kubernetes and service in ('backend', 'pusher'):
+        handler.addFilter(WebSocketConnectionFilter())
     handlers = [handler]
     if on_gcp and not structured:
         handler.addFilter(BelowWarningFilter())

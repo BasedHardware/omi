@@ -307,20 +307,23 @@ def test_all_profile_writers_use_account_deletion_fence(db, writer):
     assert db.rows == original and not db.transactions[-1].has_written
 
 
+@pytest.mark.parametrize('budgeted', [False, True])
 @pytest.mark.parametrize('level', ['standard', 'enhanced'])
 @pytest.mark.parametrize(
     'revocation', ['consent', 'sync', 'candidate_expiry', 'evidence_expiry', 'eviction', 'ttl', 'person', 'rejection']
 )
-def test_conversation_read_drops_revoked_recurring_links(db, level, revocation):
+def test_conversation_read_drops_revoked_recurring_links(db, level, revocation, budgeted):
     from database import conversations
+    from utils.other.list_budget import ListReadBudget
 
     assign(db)
     raw = conversations.encode_conversation_for_write('u', {'transcript_segments': segments()}, level)
     raw['data_protection_level'] = level
+    budget = ListReadBudget(deadline_monotonic=2, clock=lambda: 0, strict_documents=True) if budgeted else None
     assert (
-        conversations.prepare_conversation_for_read(raw, 'u', firestore_client=db)['transcript_segments'][0][
-            'recurring_voice_id'
-        ]
+        conversations.prepare_conversation_for_read(raw, 'u', firestore_client=db, read_budget=budget)[
+            'transcript_segments'
+        ][0]['recurring_voice_id']
         == 'v'
     )
     if revocation in {'consent', 'sync'}:
@@ -345,7 +348,7 @@ def test_conversation_read_drops_revoked_recurring_links(db, level, revocation):
         blob = store.seal('u', 'v', profile)
         db.rows[('users', 'u', store.COLLECTION, 'v')]['sealed'] = blob
         db.rows[('users', 'u')][store.INDEX]['v'] = store.pools.pool_token(blob)
-    result = conversations.prepare_conversation_for_read(raw, 'u', firestore_client=db)
+    result = conversations.prepare_conversation_for_read(raw, 'u', firestore_client=db, read_budget=budget)
     assert 'recurring_voice_id' not in result['transcript_segments'][0]
     assert result['transcript_segments'][0]['text'] == 'hello'
 

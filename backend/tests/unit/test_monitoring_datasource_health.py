@@ -55,10 +55,7 @@ def test_business_error_policy_preserves_firing_state_and_admission_debt():
     for uid, rule in rules.items():
         if rule.get('isPaused') or uid.startswith('omi-datasource-'):
             continue
-        if uid == 'omi-cr-start-fail':
-            # Existing unsupported Logging-plugin rule is migrated separately.
-            assert rule['execErrState'] == 'OK'
-        elif uid in inventory['legacy_debt']:
+        if uid in inventory['legacy_debt']:
             assert b.fingerprint(rule) == inventory['legacy_debt'][uid]['sha256']
         else:
             assert rule['execErrState'] == 'KeepLast', uid

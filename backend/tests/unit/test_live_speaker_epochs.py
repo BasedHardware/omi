@@ -13,7 +13,6 @@ from routers.listen.transcripts import TranscriptProcessor
 from tests.unit.test_speaker_match import _live_matcher, _segment
 from tests.unit.test_soniox_idle_close import build, settle
 from utils.speakers.display import display_participants
-from utils.episodes import incremental
 from utils.speakers.policy import CROSS_EPOCH
 from utils.stt.speaker_match import group_epoch_voices
 from utils.stt.speaker_identity import ConversationSpeakerIdAllocator, SpeakerProviderEpoch
@@ -145,39 +144,6 @@ async def test_idle_reopen_listen_reconnect_short_turns_and_owner_evidence(monke
         assert not any(r.is_user for r in rows[4:8])
     finally:
         await idle.drain_and_close()
-
-
-def test_unnamed_display_never_joins_distinct_voice_turns(monkeypatch):
-    monkeypatch.setattr(incremental, 'shadow_or_serve', lambda *_: False)
-    rows = [dict(speaker_id=i, speaker_id_scope='s', text=f'turn{i}', start=i, end=i + 1) for i in (1, 2)]
-    assert incremental.render_moment(rows).text == 'Unknown speaker: turn1\nUnknown speaker: turn2'
-
-
-@pytest.mark.parametrize(
-    'start,end,conversation_id,expected',
-    [(6, 7, 'c', 'Speaker A'), (-1, -1, 'c', 'Speaker A'), (6, 7, 'other', 'Unknown speaker')],
-)
-def test_moment_ledger_retains_qualification_across_short_deltas(monkeypatch, start, end, conversation_id, expected):
-    monkeypatch.setattr(incremental, 'shadow_or_serve', lambda *_: False)
-    voice = dict(speaker_id=1, speaker_id_scope='listen:0')
-    first = incremental.render_moment(
-        [dict(voice, id='anchor', text='first turn', start=0, end=6)], conversation_id='c', voice_order=[]
-    )
-    assert first.text == 'Speaker A: first turn'
-    assert len(first.voice_order) == 1
-    # The episode caller supplies only its new delta plus the saved ledger.
-    # A new epoch must qualify independently; a different conversation cannot
-    # borrow qualification even when the raw provider identity happens to agree.
-    next_moment = incremental.render_moment(
-        [
-            dict(voice, id='reply', text='short reply', start=start, end=end),
-            dict(id='new-epoch', speaker_id=2, speaker_id_scope='listen:1', text='new voice', start=8, end=9),
-        ],
-        conversation_id=conversation_id,
-        voice_order=first.voice_order,
-    )
-    assert next_moment.text == f'{expected}: short reply\nUnknown speaker: new voice'
-    assert next_moment.voice_order == first.voice_order
 
 
 @pytest.mark.parametrize('delta,linked', [(0.0, False), (-0.001, True)])

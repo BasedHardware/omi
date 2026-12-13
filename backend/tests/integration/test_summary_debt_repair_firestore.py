@@ -91,6 +91,33 @@ def test_repair_preserves_v3_custody_settlement(debt_store, terminal):
     assert len(tasks) == 1
 
 
+def test_repair_never_reopens_an_unreadable_transcript_park(debt_store):
+    """SCA-4178: the terminal park is a receipt. Re-admitting it every repair tick would restart the loop."""
+    client, uid, tasks, _ref, _row = debt_store
+    assert repair.redrive(client, uid, 'c', now=220)
+    outbox = client.collection(reprocess.COLLECTION).document(reprocess.key(uid, 'c'))
+    outbox.update(
+        {
+            'dormant': True,
+            'due_at': None,
+            'task_due_at': None,
+            'lease_until': 0,
+            'owner': None,
+            'held_reason': 'transcript_unreadable',
+            'held_at': 230,
+        }
+    )
+    settled = outbox.get()
+    assert not repair.redrive(client, uid, 'c', now=300)
+    assert outbox.get().update_time == settled.update_time
+    assert len(tasks) == 1
+    # New content reopens the same obligation through ``mark``; the park is never permanent data loss.
+    reprocess.mark(uid, 'c', 'en', now=310)
+    reopened = outbox.get().to_dict()
+    assert not reopened['dormant'] and reopened.get('held_reason') is None
+    assert reopened['due_at'] is not None
+
+
 @pytest.mark.parametrize(
     'field,value',
     [
@@ -361,6 +388,40 @@ def test_empty_failure_never_clears_a_previously_committed_good_overview(debt_st
     assert outbox.get().to_dict()['summary_seen']
     reprocess.mark(uid, 'c', 'en', now=300)
     assert outbox.get().to_dict()['due_at'] == 900  # Later revisions retain ordinary coalescing.
+
+
+def test_claim_defers_and_worker_parks_emit_distinct_visits(debt_store, monkeypatch):
+    from utils.enrichment import row_cas
+    from utils.sync import processing_hold
+
+    client, uid, _, _, _ = debt_store
+    reprocess.mark(uid, 'c', 'en', now=100)
+    key = reprocess.key(uid, 'c')
+    ref = client.collection(reprocess.COLLECTION).document(key)
+    events = []
+
+    def record(*args):
+        events.append(args)
+
+    monkeypatch.setattr(reprocess, 'record_queue_rows', record)
+    monkeypatch.setattr(row_cas, 'record_queue_rows', record)
+
+    def fenced(*_):
+        raise processing_hold.finalization_owner_deferral()
+
+    row = ref.get().to_dict()
+    ref.update({'lease_until': row['due_at'] + 1})
+    assert reprocess.run(key, row['task_token'], fenced, now=row['due_at']) == 'busy'
+    assert events == [('enrichment_outbox', 'noop')]
+    events.clear()
+    ref.update({'lease_until': 0})
+    assert reprocess.run(key, row['task_token'], fenced, now=row['due_at'] - 1) == 'deferred'
+    assert events == [('enrichment_outbox', 'noop')]
+    events.clear()
+    row = ref.get().to_dict()
+    assert reprocess.run(key, row['task_token'], fenced, now=row['due_at']) == 'deferred'
+    assert ref.get().to_dict()['dormant']
+    assert events == [('enrichment_outbox', 'parked')]
 
 
 def test_empty_failure_from_replaced_owner_or_token_does_not_record_or_block(debt_store):

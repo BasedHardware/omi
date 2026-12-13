@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "FC-failed-post-commit-erasure-only-logged",
+  "family": "work-bounded-resumable",
+  "violated_contract": "Erasure that runs after the user-visible delete has committed is owed until it succeeds. A user conversation delete hard-deleted the row and answered 204, then purged the conversation's audio in a background task; when that purge raised StoragePrefixPurgeError (failed or blocked) it wrote one log line and nothing else, so the conversation disappeared while its audio stayed stored with no durable record left to retry it.",
+  "canonical_prevention": "A post-commit erasure that cannot complete arms the durable per-conversation erasure obligation (conversation_erasure_jobs) whose runner re-runs the idempotent cascade and redrives with backoff; a test makes the first purge fail and asserts the obligation exists, the runner's retry purges, and the obligation is retired.",
+  "canonical_prevention_artifact": [
+    "backend/tests/unit/test_conversation_delete_accept.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "backend/routers/conversations.py",
+    "backend/database/conversation_tombstones.py",
+    "backend/database/conversation_batch_purge_jobs.py"
+  ],
+  "status": "open"
+}

@@ -296,6 +296,30 @@ void main() {
       expect(player.lastWorkerIsolateName, isNot(equals(Isolate.current.debugName)));
     });
 
+    test('shares several WALs as one WAV each, in one share sheet, built off the UI isolate', () async {
+      final first = await pcmFile(2100, [1, 1, 2, 2]);
+      final second = await pcmFile(2200, [3, 3, 4, 4]);
+
+      await player.shareWalsAsAudio([first, second]);
+
+      expect(shares, hasLength(2));
+      expect(player.lastWorkerIsolateName, equals('decodeWalAudio'));
+      expect(player.lastWorkerIsolateName, isNot(equals(Isolate.current.debugName)));
+      expect(await File('${dir.path}/audio_2100.bin').exists(), isTrue, reason: 'sharing only reads the file');
+      final firstShare = List.of(shares);
+      await player.shareWalsAsAudio([first]);
+      for (final path in firstShare) {
+        expect(await File(path).exists(), isFalse, reason: 'the next share clears the last one\'s WAVs');
+      }
+      expect(await File(shares.last).exists(), isTrue);
+    });
+
+    test('refuses to share when a WAL has no audio on this phone', () async {
+      final onDevice = Wal(timerStart: 2300, codec: BleAudioCodec.pcm16, seconds: 10, storage: WalStorage.mem);
+      await expectLater(player.shareWalsAsAudio([onDevice]), throwsException);
+      expect(shares, isEmpty);
+    });
+
     test('decodes single WAL audio file on a background isolate', () async {
       final wal = await pcmFile(2500, [5, 6, 7, 8]);
       final path = await player.ensureAudioFileExists(wal);

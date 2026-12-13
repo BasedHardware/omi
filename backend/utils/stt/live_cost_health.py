@@ -17,7 +17,7 @@ from config.live_stt_resilience import (
     failover_surge_censor_enabled,
     sole_primary_hold_enabled,
 )
-from config.live_stt_registry import DEFAULT_TARGETS, Target, registry, assigned, window_ja_admits
+from config.live_stt_registry import DEFAULT_TARGETS, Target, registry, assigned
 from utils.stt.live_gate import GateState, begin_trial, transition, generation_allows, reset_generation_floor
 from utils.stt.live_primary_guard import effective_primary_stages
 from utils.stt.live_metrics import (
@@ -355,7 +355,6 @@ class CostHealthMixin(ABC):
                 and assigned(uid, target.id, target.ramp())
                 and not target.at_capacity()
                 and self._account_bench_until(target.family) <= now
-                and window_ja_admits(target, uid, language)
             ]
         except (ValueError, TypeError):
             return {}

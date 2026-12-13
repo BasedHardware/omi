@@ -188,6 +188,7 @@ class ListReadBudget:
         owner_uid: Optional[str] = None,
         context: Any = None,
         clock: Callable[[], float] = time.monotonic,
+        strict_documents: bool = False,
     ) -> "ListReadBudget":
         """Build the route's budget from the middleware-stamped request start."""
         started = None
@@ -210,6 +211,7 @@ class ListReadBudget:
             route=route,
             clock=clock,
             started_monotonic=float(started),
+            strict_documents=strict_documents,
         )
 
     # -- inspection ---------------------------------------------------------
@@ -309,6 +311,7 @@ def list_read_budget_for_request(
     owner_uid: Optional[str] = None,
     context: Any = None,
     clock: Callable[[], float] = time.monotonic,
+    strict_documents: bool = False,
 ) -> ListReadBudget:
     """Route-facing factory: the one budget shared by a list GET's reads."""
     return ListReadBudget.for_request(
@@ -319,6 +322,7 @@ def list_read_budget_for_request(
         owner_uid=owner_uid,
         context=context,
         clock=clock,
+        strict_documents=strict_documents,
     )
 
 
@@ -352,6 +356,10 @@ def budgeted_stream_list(query: Any, budget: Optional[ListReadBudget]) -> List[A
         # Test fakes predating the budget seam do not accept a timeout kwarg;
         # the deadline still bites on the next charge/check.
         iterator = query.stream()
+    except _FirestoreDeadlineExceeded as exc:
+        # A client that starts the RPC eagerly raises here instead of mid-iteration.
+        budget.mark_exhausted('deadline')
+        raise ListReadBudgetExhausted('deadline') from exc
     docs: List[Any] = []
     exhausted: Optional[_FirestoreDeadlineExceeded] = None
     try:
@@ -415,12 +423,23 @@ def budgeted_get_all(
     return snapshots
 
 
-def budgeted_document_get(reference: Any, budget: Optional[ListReadBudget], *, transaction: Any = None) -> Any:
+def budgeted_document_get(
+    reference: Any,
+    budget: Optional[ListReadBudget],
+    *,
+    transaction: Any = None,
+    field_paths: Optional[List[str]] = None,
+    max_timeout: Optional[float] = None,
+) -> Any:
     """``reference.get()`` under the budget."""
-    read_options = {'transaction': transaction} if transaction is not None else {}
+    read_options: dict[str, Any] = {'transaction': transaction} if transaction is not None else {}
+    if field_paths is not None:
+        read_options['field_paths'] = field_paths
     if budget is None:
         return reference.get(**read_options)
     timeout = budget.rpc_timeout()
+    if max_timeout is not None:
+        timeout = min(timeout, max_timeout)
     try:
         snapshot = reference.get(**read_options, timeout=timeout, retry=FIRESTORE_NO_RETRY)
     except TypeError:
@@ -437,7 +456,7 @@ _STREAM_RETRY_UNSET = object()
 
 
 def budgeted_stream_iter(
-    query: Any, budget: Optional[ListReadBudget], *, retry: Any = _STREAM_RETRY_UNSET
+    query: Any, budget: Optional[ListReadBudget], *, retry: Any = _STREAM_RETRY_UNSET, transaction: Any = None
 ) -> Iterable[Any]:
     """Iterate ``query.stream()`` lazily under the budget, charging per row.
 
@@ -451,24 +470,32 @@ def budgeted_stream_iter(
     budgeted streams, since Firestore's default query retry also retries
     ``DeadlineExceeded`` and would restart the derived timeout. A bounded
     scan may still pass an explicit retry that excludes it.
+
+    ``transaction`` (when given) reads at that transaction's snapshot.
     """
+    in_transaction = {} if transaction is None else {'transaction': transaction}
     if budget is None:
-        yield from query.stream()
+        yield from query.stream(**in_transaction)
         return
     timeout = budget.rpc_timeout()
     query = _strict_query_window(query, budget)
-    stream_kwargs = {'timeout': timeout, 'retry': FIRESTORE_NO_RETRY}
+    stream_kwargs = {'timeout': timeout, 'retry': FIRESTORE_NO_RETRY, **in_transaction}
     if retry is not _STREAM_RETRY_UNSET:
         stream_kwargs['retry'] = retry
     try:
         iterator = query.stream(**stream_kwargs)
     except TypeError:
+        if in_transaction:
+            raise
         try:
             # Test fakes predating the retry seam accept timeout only.
             iterator = query.stream(timeout=timeout)
         except TypeError:
             # Test fakes predating the budget seam do not accept a timeout kwarg.
             iterator = query.stream()
+    except _FirestoreDeadlineExceeded as exc:
+        budget.mark_exhausted('deadline')
+        raise ListReadBudgetExhausted('deadline') from exc
     iterator = iter(iterator)
     emitted = False
     try:

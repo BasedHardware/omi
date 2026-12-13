@@ -34,6 +34,7 @@ from google.cloud import firestore, storage
 from google.cloud.firestore_v1.base_query import FieldFilter
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from database.operator_firestore import operator_firestore_database
 from utils.conversations.empty_capture_recovery import (
     Changed,
     AuthorityBlocked,
@@ -500,7 +501,7 @@ def run(args):
     require(not args.apply or os.getenv('GCP_AGENT_TIER') not in {'ro-prod', 'ro-dev'}, 'read_only_tier')
     require(not args.apply or os.getenv('CAPTURE_EMPTY_APPLY_AUTHORIZED') == OPERATION, 'apply_authorization_required')
     modules = runtime()
-    census = Census(firestore.Client(project=PROJECT), args.pace_seconds)
+    census = Census(firestore.Client(project=PROJECT, database=operator_firestore_database(PROJECT)), args.pace_seconds)
     audio = Audio(
         storage.Client(project=PROJECT),
         modules,

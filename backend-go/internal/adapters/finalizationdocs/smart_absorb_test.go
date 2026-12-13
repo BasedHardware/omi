@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
@@ -72,21 +71,12 @@ func seedAbsorbPair(t *testing.T, store Store, bench docstoretest.Bench, claim f
 	return finalization.SmartAbsorbPlan{SurvivorID: "survivor", DonorWritten: donor.UpdateTime, SurvivorWritten: target.UpdateTime}
 }
 
-func TestF22DeletedDonorCannotReplayOrRepointEpisode(t *testing.T) {
+func TestF22DeletedDonorCannotReplay(t *testing.T) {
 	t.Parallel()
 	store, bench, g, claim := admitted(t)
 	beginClaim(t, store, g, claim)
 	plan := seedAbsorbPair(t, store, bench, claim)
 	donor := claim.Intent.Ref
-	root := "users/" + donor.Owner + "/"
-	store.Codec = crypt.New("synthetic-membership-encryption-key-at-least-32-bytes")
-	content, err := store.Codec.Seal(donor.Owner, []byte(`{"moments":[{"conversation_id":"fixture-conversation"}]}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	put(t, bench, root+"episode_links/"+donor.ID, document{"episode_id": "covering"})
-	put(t, bench, root+"episodes/covering", document{"conversation_ids": []string{donor.ID}, "state_version": int64(1), "content": content})
-	put(t, bench, root+"episode_segment_receipts/"+donor.ID, document{"ids": []string{"speech"}})
 	result, err := store.Absorb(t.Context(), g, claim, plan)
 	if err != nil {
 		t.Fatal(err)
@@ -97,15 +87,5 @@ func TestF22DeletedDonorCannotReplayOrRepointEpisode(t *testing.T) {
 	}
 	if err := store.ClaimRefresh(t.Context(), g, claim, result); !errors.Is(err, finalization.ErrStale) {
 		t.Fatalf("a deleted donor started refresh: %v", err)
-	}
-	if err := store.RepointEpisode(t.Context(), g, claim, result); !errors.Is(err, finalization.ErrStale) {
-		t.Fatalf("a deleted donor repointed an episode: %v", err)
-	}
-	episode := read(t, bench, root+"episodes/covering")
-	ids := field[[]any](episode, "conversation_ids")
-	if len(ids) != 1 || ids[0] != donor.ID || episode["state_version"] != int64(1) || episode["content"] != content ||
-		bench.Exists(t, root+"episode_links/"+result.Survivor.ID) ||
-		bench.Exists(t, root+"episode_segment_receipts/"+result.Survivor.ID) {
-		t.Fatal("deleted donor moved an episode moment, membership, or receipt")
 	}
 }
