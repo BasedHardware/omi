@@ -1570,14 +1570,13 @@ def test_partial_refund_ends_the_grace_only_when_it_covers_the_time_left(
         assert lane.current.current_period_end == YEAR_END
 
 
-def test_zero_invoice_cancel_keeps_todays_grace_without_a_charge_read(lane, refunds):
+def test_zero_invoice_immediate_cancel_ends_pro_now_without_a_charge_read(lane, refunds):
+    # A $0 period that is no trial and no paid Shopify term (a free code): nothing paid, nothing kept.
     refunds.amount_paid = 0
-    _graced(lane)
+    lane.event = _deleted(_yearly())
+    assert run(lane) == {'status': 'success'}
+    assert lane.current.plan == PlanType.basic
     assert refunds.reads == ['in-year']
-    lane.event = _refund_event('credit_note.created')
-    run(lane)
-    assert lane.current.plan == PlanType.unlimited_v2
-    assert lane.calls == []
 
 
 def test_refund_on_a_period_end_cancel_leaves_the_active_plan(lane, refunds):
@@ -1678,3 +1677,122 @@ def test_late_paid_redelivery_after_a_refund_does_not_restore_the_grace(lane, re
     run(lane)
     assert lane.current == _stored_basic()
     assert lane.calls == []
+
+
+# ── Support's immediate-cancel rule (Dec 13 2026, utils/cancel_grace.py) through the webhook ─────
+
+ZERO_PAID = {'id': 'in-zero', 'status': 'paid', 'total': 0, 'amount_paid': 0}
+CODE_YEAR_END = NOW + 360 * DAY
+CODE_YEAR_DISCOUNT = {
+    'id': 'di-year',
+    'coupon': {'id': 'omi_shopify_pro_year_20261102', 'percent_off': 100.0},
+    'end': CODE_YEAR_END,
+}
+CREATOR_DISCOUNT = {'id': 'di-creator', 'coupon': {'id': 'creator', 'percent_off': 100.0}, 'end': None}
+
+
+def _canceled_now(latest_invoice=ZERO_PAID, metadata=None, **fields):
+    obj = event('customer.subscription.deleted', 'canceled', PlanType.unlimited_v2)['data']['object']
+    obj.update(latest_invoice=latest_invoice, ended_at=NOW - 60, canceled_at=NOW - 60, cancel_at_period_end=False)
+    obj['metadata'] = {'uid': 'fixture-user', **(metadata or {})}
+    obj.update(fields)
+    return obj
+
+
+@pytest.mark.parametrize(
+    'snapshot,kept_to',
+    [
+        # 1. marker: ends now, even on a code year
+        (lambda: _canceled_now(metadata={'prepaid_code_redemption': '1'}, discount=CODE_YEAR_DISCOUNT), None),
+        # 3a. code year, cut inside its trial: to the discount's end, past Stripe's period end
+        (lambda: _canceled_now(discount=CODE_YEAR_DISCOUNT, trial_end=NOW + 100), CODE_YEAR_END),
+        # 3c. Support's paid-term extension: to the trial end, two years out
+        (
+            lambda: _canceled_now(
+                metadata={'shopify_order': '#1', 'prepaid_days': '365', 'manual_extension': 'x'},
+                trial_end=NOW + 700 * DAY,
+                current_period_end=NOW + 700 * DAY,
+            ),
+            NOW + 700 * DAY,
+        ),
+        # 4. ordinary trial
+        (lambda: _canceled_now(trial_end=NOW + 100), NOW + 100),
+        # 5. a free code
+        (lambda: _canceled_now(discount=CREATOR_DISCOUNT), None),
+        (lambda: _canceled_now(discount=CREATOR_DISCOUNT, trial_end=NOW + 100), None),
+        # 6. paid above $0
+        (lambda: _canceled_now(latest_invoice={'id': 'in-paid', 'status': 'paid', 'total': 4800}), NOW + 100),
+    ],
+    ids=['marker', 'code_year', 'extension', 'trial', 'free_code', 'free_code_trial', 'paid'],
+)
+def test_immediate_cancel_follows_supports_rule(lane, snapshot, kept_to):
+    lane.event = _deleted(snapshot())
+    assert run(lane) == {'status': 'success'}
+    if kept_to is None:
+        assert lane.current.plan == PlanType.basic
+        assert 'conversations' not in [name for name, _ in lane.calls]
+    else:
+        assert lane.current.plan == PlanType.unlimited_v2
+        assert lane.current.current_period_end == kept_to
+        assert lane.current.cancel_at_period_end is True
+
+
+def test_code_year_grace_survives_a_refund_or_void_event(lane, monkeypatch):
+    canceled = _canceled_now(latest_invoice='in-zero', discount=CODE_YEAR_DISCOUNT, trial_end=NOW + 100)
+    monkeypatch.setattr(payment.stripe.Invoice, 'retrieve', lambda _id: stripe.Invoice.construct_from(ZERO_PAID, 'f'))
+    lane.event = _deleted(canceled)
+    run(lane)
+    graced = lane.current
+    assert graced.current_period_end == CODE_YEAR_END
+    lane.stripe_obj = canceled
+    lane.calls.clear()
+    for refund_or_void in (
+        _refund_event('charge.refunded', invoice='in-zero'),
+        _invoice_event('invoice.voided', 'in-zero'),
+    ):
+        lane.event = refund_or_void
+        assert run(lane) == {'status': 'success'}
+        assert lane.current == graced
+    assert lane.calls == []
+
+
+def test_extension_grace_survives_a_void_of_its_latest_invoice(lane):
+    extension = _canceled_now(
+        latest_invoice='in-renewal',
+        metadata={'shopify_order': '#1', 'manual_extension': 'x'},
+        trial_end=NOW + 90 * DAY,
+        current_period_end=NOW + 90 * DAY,
+    )
+    lane.current = _stored_paid()
+    lane.stripe_obj = extension
+    lane.event = _invoice_event('invoice.voided')
+    assert run(lane) == {'status': 'success'}
+    assert lane.current == _stored_paid()
+    assert lane.calls == []
+
+
+def test_marker_plan_reads_pro_while_running_and_ends_at_its_own_end(lane, monkeypatch):
+    end = NOW + 30 * DAY
+    marker = {'prepaid_code_redemption': '1', 'manual_redemption': 'x', 'shopify_order': '#1', 'prepaid_days': '30'}
+    running = event('customer.subscription.updated', 'trialing', PlanType.unlimited_v2)['data']['object']
+    running.update(metadata={'uid': 'fixture-user', **marker}, trial_end=end, current_period_end=end, cancel_at=end)
+    running['cancel_at_period_end'] = False
+    lane.event = {'id': 'evt-run', 'type': 'customer.subscription.updated', 'created': NOW, 'data': {'object': running}}
+    run(lane)
+    assert lane.current.plan == PlanType.unlimited_v2
+    assert lane.current.current_period_end == end
+    assert lane.current.prepaid is True
+    # Stripe ends it at cancel_at; the deleted event is processed at or after that time: Free from then on.
+    ended = dict(running, status='canceled', ended_at=end, canceled_at=end, latest_invoice=ZERO_PAID)
+    lane.event = _deleted(ended)
+    monkeypatch.setattr(payment.time, 'time', lambda: end + 2)
+    run(lane)
+    assert lane.current.plan == PlanType.basic
+
+
+def test_late_deleted_event_of_a_code_year_after_stripes_period_end_keeps_the_year(lane):
+    # Cut inside its trial; the event lands after the trial (Stripe's period) ended but inside the paid year.
+    lane.event = _deleted(_canceled_now(discount=CODE_YEAR_DISCOUNT, trial_end=NOW - 10, current_period_end=NOW - 10))
+    run(lane)
+    assert lane.current.plan == PlanType.unlimited_v2
+    assert lane.current.current_period_end == CODE_YEAR_END

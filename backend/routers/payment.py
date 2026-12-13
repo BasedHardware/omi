@@ -70,7 +70,7 @@ from utils.notification_dispatch import (
     dispatch_notification_async,
 )
 from utils import billing_recovery
-from utils import refunded_period
+from utils import cancel_grace, refunded_period
 from utils import payment_recovery_push
 from utils import local_currency
 from utils import trial_reminder
@@ -316,9 +316,9 @@ class AvailablePlansResponse(BaseModel):
 
 
 def _cancel_grace_window_open(stripe_sub: dict, now: int) -> bool:
-    """True when a canceled snapshot would be eligible for paid-through grace by its period alone."""
-    period_end = stripe_sub.get('current_period_end')
-    return stripe_sub.get('status') == 'canceled' and bool(period_end) and period_end > now
+    """True when a canceled snapshot could still keep its plan past ``now`` (``utils.cancel_grace``)."""
+    end = cancel_grace.latest_end(stripe_sub)
+    return stripe_sub.get('status') == 'canceled' and end is not None and end > now
 
 
 def _stripe_id(value) -> str | None:
@@ -333,25 +333,22 @@ def _latest_invoice_id(stripe_sub: dict) -> str | None:
     return _stripe_id(stripe_sub.get('latest_invoice'))
 
 
-def _cancel_grace_period_paid(stripe_sub: dict) -> bool:
-    """Whether the current period's latest invoice is paid and kept (Stripe IO; call off the event loop).
+def _cancel_grace_end(stripe_sub: dict, now: int, invoice: dict | None = None) -> int | None:
+    """Until when an immediately canceled subscription keeps its plan; None ends it now (``utils.cancel_grace``).
 
-    No latest invoice, or one that is open, void, uncollectible or draft, means the
-    period was not paid; so does a refund of the time left after an early cancel
-    (``utils.refunded_period``). A Stripe read failure raises so the webhook is retried
-    rather than granting or revoking on a guess.
+    Stripe IO (call off the event loop): reads the latest invoice unless the caller has it, and a paid invoice's
+    charge for a refund of the time left (``utils.refunded_period``). A missing invoice counts as unpaid. Any
+    other Stripe read failure raises so the webhook is retried rather than granting or revoking on a guess.
     """
-    latest = stripe_sub.get('latest_invoice')
-    if not latest:
-        return False
+    latest = invoice if invoice is not None else stripe_sub.get('latest_invoice')
     if isinstance(latest, str):
         try:
             latest = stripe.Invoice.retrieve(latest)
         except stripe.error.InvalidRequestError as e:
-            if e.code == 'resource_missing':
-                return False
-            raise
-    return latest.get('status') == 'paid' and not refunded_period.period_refunded(stripe_sub, latest)
+            if e.code != 'resource_missing':
+                raise
+            latest = None
+    return cancel_grace.kept_until(stripe_sub, latest, now, lambda: refunded_period.period_refunded(stripe_sub, latest))
 
 
 def _invoice_subscription_id(invoice: dict) -> str | None:
@@ -366,39 +363,27 @@ def _invoice_subscription_id(invoice: dict) -> str | None:
 
 
 def _build_subscription_from_stripe_object(
-    stripe_sub: dict, grant_cancel_grace: bool = False, now: int | None = None, period_paid: bool = False
+    stripe_sub: dict, grant_cancel_grace: bool = False, now: int | None = None, kept_until: int | None = None
 ) -> Subscription | None:
     """Builds a Subscription object from a Stripe Subscription object.
 
-    ``period_paid`` must be True for the paid-through grace to apply: it says the
-    current period's latest invoice is paid (see ``_cancel_grace_period_paid``).
+    ``kept_until`` is the date an immediate cancel keeps the plan to (``_cancel_grace_end``); None ends it.
     """
     stripe_status = stripe_sub['status']
-    # A prepaid plan's term end is its real end: no paid-through grace, the user drops to Free now. Same for a
-    # Shopify prepaid year: its $0 invoices read paid, but the money went to Shopify, and Support cancels one
-    # immediately only after refunding that order.
-    if prepaid_code_config.is_prepaid_subscription(stripe_sub) or prepaid_year.year_end(stripe_sub) is not None:
-        grant_cancel_grace = False
-
     # For inactive subscriptions (canceled, unpaid, etc.), always downgrade to Basic
     # regardless of price ID — ensures deleted/canceled users don't keep paid access.
     # Exception (subscription-event paths only): an immediately-canceled subscription
-    # (e.g. the customer portal's "cancel immediately" mode) whose paid period has not
-    # ended yet. The customer paid through current_period_end, so paid access must
-    # survive the early terminal event. The candidate still routes through the
-    # stale-downgrade shield in the webhook handler, so a newer stored paid
-    # subscription or an adopted replacement always wins over this grace.
-    # Grace needs the period to have been paid: a renewal that dunning or a void
-    # left unpaid also ends in `canceled` with a future period end, and must not
-    # re-grant the plan for that unpaid period.
+    # (e.g. the customer portal's "cancel immediately" mode) keeps its plan to the date
+    # Support's rule gives (``utils.cancel_grace``): the paid period's end, a paid Shopify
+    # term's end or an ordinary trial's end; an unpaid renewal or a $0 code ends now. The
+    # candidate still routes through the stale-downgrade shield in the webhook handler, so
+    # a newer stored paid subscription or an adopted replacement always wins over this grace.
     if stripe_status not in ('active', 'trialing'):
-        period_end = stripe_sub.get('current_period_end')
         if (
             grant_cancel_grace
-            and period_paid
+            and kept_until
             and stripe_status == 'canceled'
-            and period_end
-            and period_end > (now if now is not None else int(time.time()))
+            and kept_until > (now if now is not None else int(time.time()))
         ):
             items = stripe_sub.get('items', {}).get('data', [])
             price_id = items[0]['price']['id'] if items else None
@@ -410,7 +395,7 @@ def _build_subscription_from_stripe_object(
                 return Subscription(
                     plan=paid_plan,
                     status=SubscriptionStatus.active,
-                    current_period_end=period_end,
+                    current_period_end=kept_until,
                     current_period_start=stripe_sub.get('current_period_start'),
                     stripe_subscription_id=stripe_sub['id'],
                     cancel_at_period_end=True,
@@ -1856,10 +1841,12 @@ async def _restore_paid_cancel_grace(invoice: dict, subscription_obj: dict) -> N
     current = await run_blocking(db_executor, users_db.get_existing_user_subscription, uid)
     if current is None or current.stripe_subscription_id != subscription_id or is_paid_plan(current.plan):
         return
-    if await run_blocking(stripe_executor, refunded_period.period_refunded, subscription_obj, invoice):
-        return  # a late redelivery after the payment was refunded
+    # The event invoice is paid (checked above); a refund since then ends the grace (rule 6).
+    kept_until = await run_blocking(
+        stripe_executor, _cancel_grace_end, subscription_obj, now, dict(invoice, status='paid')
+    )
     restored = _build_subscription_from_stripe_object(
-        subscription_obj, grant_cancel_grace=True, now=now, period_paid=True
+        subscription_obj, grant_cancel_grace=True, now=now, kept_until=kept_until
     )
     if restored is None or not is_paid_plan(restored.plan):
         return
@@ -1943,6 +1930,8 @@ async def _end_unpaid_cancel_grace(event: dict) -> dict:
         )
     except _GraceUntouched as untouched:
         return untouched.response
+    if await run_blocking(stripe_executor, _cancel_grace_end, subscription_obj, int(time.time()), invoice):
+        return {"status": "success"}  # a paid Shopify term runs to its date whatever its latest invoice
     basic = project_subscription(subscription_obj, None, get_basic_plan_limits())
     return await _write_cancel_grace_end(event, uid, subscription_obj, current, basic)
 
@@ -1970,11 +1959,9 @@ async def _end_refunded_cancel_grace(event: dict) -> dict:
     except _GraceUntouched as untouched:
         return untouched.response
     now = int(time.time())
-    period_paid = _cancel_grace_window_open(subscription_obj, now) and await run_blocking(
-        stripe_executor, _cancel_grace_period_paid, subscription_obj
-    )
+    kept_until = await run_blocking(stripe_executor, _cancel_grace_end, subscription_obj, now, invoice)
     rebuilt = _build_subscription_from_stripe_object(
-        subscription_obj, grant_cancel_grace=True, now=now, period_paid=period_paid
+        subscription_obj, grant_cancel_grace=True, now=now, kept_until=kept_until
     )
     if rebuilt is None or is_paid_plan(rebuilt.plan):
         return {"status": "success"}
@@ -2226,11 +2213,13 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                             expected_revision=renewal['revision'],
                         )
             now = int(time.time())
-            period_paid = _cancel_grace_window_open(subscription_obj, now) and await run_blocking(
-                stripe_executor, _cancel_grace_period_paid, subscription_obj
+            kept_until = (
+                await run_blocking(stripe_executor, _cancel_grace_end, subscription_obj, now)
+                if _cancel_grace_window_open(subscription_obj, now)
+                else None
             )
             new_subscription = _build_subscription_from_stripe_object(
-                subscription_obj, grant_cancel_grace=True, now=now, period_paid=period_paid
+                subscription_obj, grant_cancel_grace=True, now=now, kept_until=kept_until
             )
             stale_guard = late_subscription_event.guard_enabled()
             if new_subscription and stale_guard and is_paid_plan(new_subscription.plan):
@@ -2250,7 +2239,7 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                     )
                     subscription_obj = live_subscription
                     new_subscription = _build_subscription_from_stripe_object(
-                        subscription_obj, grant_cancel_grace=True, now=now, period_paid=period_paid
+                        subscription_obj, grant_cancel_grace=True, now=now, kept_until=kept_until
                     )
             if new_subscription:
                 if (
