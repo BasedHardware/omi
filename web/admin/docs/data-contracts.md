@@ -85,6 +85,10 @@ Page headings use `AdminPageHeader` and allow actions to wrap. The analytics
 board remains an iframe, including its existing login refresh and kiosk path.
 The dashboard palette is scoped to the console and its login.
 
+[App Payouts](app-payouts.md) groups paid apps by connected account, keeps
+pagination stable across tied timestamps and pauses on incomplete reads.
+Program-wide totals remain out of scope.
+
 Implementation checklist
 
 - [x] Preserve direct links, role checks, read-only notices, sign-out and theme controls.
