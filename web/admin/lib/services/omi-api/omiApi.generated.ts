@@ -25232,5 +25232,3 @@ export async function get_speech_profile_v4_speech_profile_get(header: { authori
   if (!_res.ok) throw new OmiApiError(_res.status, _res);
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
-
-// Total: 571 client methods generated.
