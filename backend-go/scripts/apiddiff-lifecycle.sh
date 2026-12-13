@@ -2,7 +2,7 @@
 # Unlike -run alone, require a passing result for every named contract.
 set -euo pipefail
 cases=(
-    TestAllowancePoll TestParkedUploadSurvivesDeadlineAndReleases
+    TestAllowancePoll TestParkedUploadReleasesOnlyOnChoice TestParkedUploadExpiresBeforeStagingLifecycle TestParkDeadlineFollowsAnOlderStagedObject
     TestLifecycleMixedTerminalUpload TestSessionSettlesPositiveVADWithoutRecoverableWords
     TestLifecycleSpeechWithoutText TestLifecycleSpeechRetentionWire
     TestAllowanceAdmissionOnHomeAndDetail TestLifecycleFolderKeep TestLifecycleOwnerViews
