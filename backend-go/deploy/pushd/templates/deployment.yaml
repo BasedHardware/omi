@@ -41,6 +41,11 @@ spec:
           env:
             - {name: PUSHD_ADDR, value: ":8080"}
             - {name: PUSHD_MODE, value: {{ .Values.mode | quote }}}
+            {{- with .Values.pusherSharedSecretName }}
+            - name: PUSHER_SHARED_SECRET
+              valueFrom:
+                secretKeyRef: {name: {{ . | quote }}, key: PUSHER_SHARED_SECRET}
+            {{- end }}
             - {name: PUSHD_SETTINGS, value: {{ .Values.settings | quote }}}
             - {name: PUSHD_APP_INTEGRATIONS, value: {{ .Values.appIntegrations.mode | quote }}}
             {{- if eq .Values.appIntegrations.mode "live" }}

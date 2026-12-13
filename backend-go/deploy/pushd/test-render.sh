@@ -21,7 +21,7 @@ fails() {
 test -z "$(helm template dev-omi-pushd "$chart" --namespace dev-omi-backend)"
 test -z "$(render)"
 
-# Enabled: zero replicas, shadow mode, fixed settings, no Service and no credential.
+# Production enabled: zero replicas, shadow mode, fixed settings and shared-secret verification.
 shadow="$(render --set enabled=true --set-string "image.digest=$digest")"
 grep -qE '^kind: Deployment$' <<<"$shadow"
 grep -qE '^kind: PodMonitoring$' <<<"$shadow"
@@ -36,15 +36,24 @@ grep -qF 'httpGet: {path: /ready, port: http}' <<<"$shadow"
 grep -qF 'httpGet: {path: /health, port: http}' <<<"$shadow"
 grep -qF '{port: http, path: /metrics, interval: 15s}' <<<"$shadow"
 grep -qE 'terminationGracePeriodSeconds: 60$' <<<"$shadow"
-if grep -qE '^kind: (Service|Ingress)$|secretKeyRef|iam[.]gke[.]io|FIRESTORE_|REDIS_|PUSHD_DEV_WEBHOOKS|PUSHD_APP_INTEGRATIONS_URL|PUSHD_APP_INTEGRATIONS_AUDIENCE' <<<"$shadow"; then
-  echo "a shadow render must expose no Service and carry no credential or store setting" >&2
+grep -A2 -Fx '            - name: PUSHER_SHARED_SECRET' <<<"$shadow" \
+  | grep -Fxq '                secretKeyRef: {name: "prod-omi-backend-secrets", key: PUSHER_SHARED_SECRET}'
+test "$(grep -cE 'secretKeyRef:' <<<"$shadow")" = 1
+dev_shadow="$(helm template dev-omi-pushd "$chart" --namespace dev-omi-backend \
+  --set enabled=true --set-string "image.digest=$digest")"
+if grep -qF PUSHER_SHARED_SECRET <<<"$dev_shadow"; then
+  echo "dev defaults must not reference the shared secret" >&2
+  exit 1
+fi
+if grep -qE '^kind: (Service|Ingress)$|iam[.]gke[.]io|FIRESTORE_|REDIS_|PUSHD_DEV_WEBHOOKS|PUSHD_APP_INTEGRATIONS_URL|PUSHD_APP_INTEGRATIONS_AUDIENCE' <<<"$shadow"; then
+  echo "a shadow render must expose no Service and carry no store setting" >&2
   exit 1
 fi
 
 # Live settings: Redis from one Secret, read-only Firestore identity, prod database.
 live="$(render --set enabled=true --set-string "image.digest=$digest" --set settings=live \
   --set redisSecret=prod-omi-pushd-redis --set firestoreServiceAccount=omi-pushd@based-hardware.iam.gserviceaccount.com)"
-test "$(grep -cE 'secretKeyRef:' <<<"$live")" = 3
+test "$(grep -cE 'secretKeyRef:' <<<"$live")" = 4
 grep -qF '{name: FIRESTORE_PROJECT, value: "based-hardware"}' <<<"$live"
 grep -qF '{name: FIRESTORE_DATABASE_ID, value: "omi-uc1"}' <<<"$live"
 grep -qF 'iam.gke.io/gcp-service-account: "omi-pushd@based-hardware.iam.gserviceaccount.com"' <<<"$live"
