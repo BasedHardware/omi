@@ -11,9 +11,8 @@ overlay:
   conversations_v3: 'on'
   llm_gateway:
     env:
-      # SCA-6906: ships off. Release turns it on (here and in prod_omi_llm_gateway_values.yaml) only after
-      # Margin GO and the paired replay in docs/runbooks/conversation-flex-replay.md.
-      LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'off', category: rollout}
+      # SCA-6906: keep in sync with prod_omi_llm_gateway_values.yaml. Use 'off' to roll back.
+      LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
       # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
       FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
       OMI_FLAGS_FIRESTORE_PROJECT: {value: based-hardware, category: service_discovery}
