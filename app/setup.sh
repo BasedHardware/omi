@@ -49,7 +49,9 @@ echo "- bash setup.sh android"
 echo "- bash setup.sh ios beta   # explicit production-data dogfood build"
 echo "- bash setup.sh android beta   # explicit production-data dogfood build"
 echo "- OMI_MOBILE_BUILD_MODE=profile bash setup.sh ios   # AOT build that opens from the Home Screen without flutter run"
-echo "- OMI_AUTH_CALLBACK_SCHEME=omi-preview bash setup.sh ios   # iOS preview build paired with native AUTH_CALLBACK_SCHEME"
+echo "- OMI_AUTH_CALLBACK_SCHEME=omi-preview bash setup.sh ios [beta]   # iOS dev/beta build with paired native + Dart callback scheme"
+echo "- Production-profile iOS preview (coexists with App Store omi://): set AUTH_CALLBACK_SCHEME=omi-preview in ios/Flutter/Custom.xcconfig, then run:"
+echo "    flutter run --flavor prod --dart-define=OMI_APP_PROFILE=production --dart-define=OMI_AUTH_CALLBACK_SCHEME=omi-preview"
 echo ""
 
 LOCAL_DEV_HOST="${OMI_DEV_HOST:-127.0.0.1}"
@@ -104,17 +106,46 @@ function generate_device_suffix() {
 }
 
 ######################################
+# Validate and normalize custom iOS OAuth callback scheme
+######################################
+function normalize_auth_callback_scheme() {
+  local raw="${1:-}"
+  raw="${raw#"${raw%%[![:space:]]*}"}"
+  raw="${raw%"${raw##*[![:space:]]}"}"
+  if [[ -z "$raw" ]]; then
+    return 0
+  fi
+  local normalized
+  normalized=$(printf '%s' "$raw" | tr '[:upper:]' '[:lower:]')
+  if [[ ! "$normalized" =~ ^[a-z][a-z0-9+.-]*$ ]]; then
+    echo "ERROR: OMI_AUTH_CALLBACK_SCHEME='$raw' is not a valid custom URL scheme (expected ^[A-Za-z][A-Za-z0-9+.-]*$)." >&2
+    return 1
+  fi
+  case "$normalized" in
+    http|https|javascript|data|vbscript|file|blob|filesystem|about)
+      echo "ERROR: OMI_AUTH_CALLBACK_SCHEME='$raw' is a forbidden redirect scheme." >&2
+      return 1
+      ;;
+  esac
+  echo "$normalized"
+}
+
+######################################
 # Generate custom configs for iOS
 ######################################
 function generate_ios_custom_config() {
   local config_name="${1:-Dev}"
   local default_scheme="omi-dev"
   if [[ "$config_name" == "Prod" ]]; then
-    default_scheme="omi"
+    default_scheme="omi-beta"
   fi
   # Note: OMI_AUTH_CALLBACK_SCHEME pairs the native iOS CFBundleURLSchemes entry
   # in Custom.xcconfig with the Dart redirect URI passed via --dart-define.
-  local callback_scheme="${OMI_AUTH_CALLBACK_SCHEME:-${2:-$default_scheme}}"
+  local env_scheme=""
+  if [[ -n "${OMI_AUTH_CALLBACK_SCHEME:-}" ]]; then
+    env_scheme=$(normalize_auth_callback_scheme "$OMI_AUTH_CALLBACK_SCHEME") || return 1
+  fi
+  local callback_scheme="${env_scheme:-${2:-$default_scheme}}"
   bash scripts/generate_ios_custom_config.sh "ios/Config/${config_name}/GoogleService-Info.plist" ios/Flutter
 
   if [[ "$config_name" == "Dev" ]]; then
@@ -592,15 +623,19 @@ function run_build_ios() {
     [[ -n "$provenance_def" ]] && flutter_args+=("$provenance_def")
   done < <(build_provenance_define_lines)
   if [[ -n "${OMI_AUTH_CALLBACK_SCHEME:-}" ]]; then
-    local has_callback_define=0
-    for arg in "${flutter_args[@]}"; do
-      if [[ "$arg" == --dart-define=OMI_AUTH_CALLBACK_SCHEME=* ]]; then
-        has_callback_define=1
-        break
+    local normalized_callback_scheme
+    normalized_callback_scheme=$(normalize_auth_callback_scheme "$OMI_AUTH_CALLBACK_SCHEME") || return 1
+    if [[ -n "$normalized_callback_scheme" ]]; then
+      local has_callback_define=0
+      for arg in "${flutter_args[@]}"; do
+        if [[ "$arg" == --dart-define=OMI_AUTH_CALLBACK_SCHEME=* ]]; then
+          has_callback_define=1
+          break
+        fi
+      done
+      if [[ $has_callback_define -eq 0 ]]; then
+        flutter_args+=("--dart-define=OMI_AUTH_CALLBACK_SCHEME=${normalized_callback_scheme}")
       fi
-    done
-    if [[ $has_callback_define -eq 0 ]]; then
-      flutter_args+=("--dart-define=OMI_AUTH_CALLBACK_SCHEME=${OMI_AUTH_CALLBACK_SCHEME}")
     fi
   fi
   local device_id
@@ -658,13 +693,13 @@ case "${1}" in
       prepare_mobile_build_env prod \
         && setup_firebase \
         && setup_firebase_with_service_account_ios \
-        && generate_ios_custom_config Prod omi-beta \
+        && generate_ios_custom_config Prod \
         && run_build_ios prod --dart-define=OMI_APP_PROFILE=mobile_beta
     else
       prepare_mobile_build_env dev \
         && setup_firebase \
         && bash scripts/generate_ios_dev_info_plist.sh \
-        && generate_ios_custom_config Dev omi-dev \
+        && generate_ios_custom_config Dev \
         && run_build_ios dev \
           --dart-define=OMI_API_BASE_URL="$LOCAL_API_BASE_URL" \
           --dart-define=OMI_FIREBASE_AUTH_EMULATOR_HOST="$LOCAL_DEV_HOST"

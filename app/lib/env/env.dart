@@ -142,6 +142,25 @@ abstract class Env {
   /// its own scheme: the App Store app also registers `omi://`, and iOS gave it the redirect.
   static const _authCallbackSchemeFromDefine = String.fromEnvironment('OMI_AUTH_CALLBACK_SCHEME');
 
+  /// Matches RFC 3986 custom scheme syntax and mirrors backend `_validate_redirect_uri`.
+  static final RegExp _validAuthCallbackSchemePattern = RegExp(r'^[A-Za-z][A-Za-z0-9+.-]*$');
+  static const Set<String> _forbiddenAuthCallbackSchemes = {
+    'http',
+    'https',
+    'javascript',
+    'data',
+    'vbscript',
+    'file',
+    'blob',
+    'filesystem',
+    'about',
+  };
+
+  static bool isValidAuthCallbackScheme(String scheme) {
+    final normalized = scheme.trim().toLowerCase();
+    return _validAuthCallbackSchemePattern.hasMatch(normalized) && !_forbiddenAuthCallbackSchemes.contains(normalized);
+  }
+
   static String get authCallbackScheme =>
       authCallbackSchemeForProfile(profile, definedScheme: _authCallbackSchemeFromDefine);
 
@@ -149,8 +168,11 @@ abstract class Env {
     AppEnvironmentProfile configuredProfile, {
     String definedScheme = _authCallbackSchemeFromDefine,
   }) {
-    final trimmedScheme = definedScheme.trim();
-    return trimmedScheme.isNotEmpty ? trimmedScheme : configuredProfile.authCallbackScheme;
+    final normalized = definedScheme.trim().toLowerCase();
+    if (normalized.isEmpty || !isValidAuthCallbackScheme(normalized)) {
+      return configuredProfile.authCallbackScheme;
+    }
+    return normalized;
   }
 
   static String get authRedirectUri => '$authCallbackScheme://auth/callback';

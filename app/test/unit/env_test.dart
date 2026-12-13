@@ -79,24 +79,61 @@ void main() {
       expect(AppEnvironmentProfile.localProd.authCallbackScheme, 'omi');
     });
 
-    test('authCallbackSchemeForProfile honors OMI_AUTH_CALLBACK_SCHEME for preview bundle ids', () {
+    test('authCallbackSchemeForProfile honors valid OMI_AUTH_CALLBACK_SCHEME defines and falls back otherwise', () {
       expect(Env.authCallbackSchemeForProfile(AppEnvironmentProfile.production), 'omi');
       expect(
         Env.authCallbackSchemeForProfile(AppEnvironmentProfile.production, definedScheme: 'omi-preview'),
         'omi-preview',
       );
       expect(
+        Env.authCallbackSchemeForProfile(AppEnvironmentProfile.production, definedScheme: '  Omi.Preview+1  '),
+        'omi.preview+1',
+      );
+      expect(
         Env.authCallbackSchemeForProfile(AppEnvironmentProfile.mobileBeta, definedScheme: ''),
         'omi-beta',
       );
-      expect(
-        Env.authCallbackSchemeForProfile(AppEnvironmentProfile.production, definedScheme: '   '),
-        'omi',
-      );
-      expect(
-        Env.authCallbackSchemeForProfile(AppEnvironmentProfile.production, definedScheme: '  omi-preview  '),
-        'omi-preview',
-      );
+      for (final invalid in [
+        '   ',
+        'http',
+        'https',
+        'HTTPS',
+        'javascript',
+        'data',
+        'file',
+        'omi://x',
+        '123bad',
+        'omi preview',
+        'omi_preview',
+      ]) {
+        expect(
+          Env.authCallbackSchemeForProfile(AppEnvironmentProfile.production, definedScheme: invalid),
+          'omi',
+          reason: 'invalid define "$invalid" must fall back to profile scheme',
+        );
+      }
+    });
+
+    test('dev and raybanDat iOS xcconfigs allow Custom.xcconfig to override AUTH_CALLBACK_SCHEME', () {
+      for (final name in [
+        'devDebug.xcconfig',
+        'devProfile.xcconfig',
+        'devRelease.xcconfig',
+        'raybanDatDebug.xcconfig',
+        'raybanDatProfile.xcconfig',
+        'raybanDatRelease.xcconfig',
+      ]) {
+        final content = File('ios/Flutter/$name').readAsStringSync();
+        final schemeIndex = content.indexOf('AUTH_CALLBACK_SCHEME=omi-dev');
+        final customIncludeIndex = content.indexOf('#include "Custom.xcconfig"');
+        expect(schemeIndex, isNonNegative, reason: '$name should set default dev AUTH_CALLBACK_SCHEME');
+        expect(customIncludeIndex, isNonNegative, reason: '$name should include Custom.xcconfig');
+        expect(
+          schemeIndex,
+          lessThan(customIncludeIndex),
+          reason: '$name must include Custom.xcconfig after AUTH_CALLBACK_SCHEME=omi-dev so overrides win',
+        );
+      }
     });
 
     test('local profile rejects a production Firebase project', () {
