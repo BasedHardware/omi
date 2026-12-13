@@ -49,7 +49,11 @@ for about 7k to 11k summaries a day.
 No flag: it ships with the next backend-sync release. Rollback is a revert. Done check over one serving day:
 `deliveries_total{outcome="continued"}` near the old `budget_yield`-after-summary rate,
 `wakes_total{source="budget_continuation",result="error"}` and the new fallback near zero, no growth in
-conversations-v3 queue depth or 5xx, and the time from a backlog owner's first summary to their last down. Ends
-must not wait longer behind a chain: `omi_conversations_v3_end_lock_wait_seconds_count{outcome=~"busy|gave_up"}`
-and user-lane 409s (`deliveries_total{name_class="end",outcome=~"busy|deferred|budget_yield|retry"}`) no higher
-than the serving day before.
+conversations-v3 queue depth or 5xx, and the time from a backlog owner's first summary to their last down.
+Hard limit: the End summary must not get slower. `omi_conversations_v3_end_to_summary_seconds{end="manual"}` p50 and
+p95 measure it directly and must be no higher than the serving day before. If they move, two signals show where Ends
+waited:
+`omi_conversations_v3_end_lock_wait_seconds_count{outcome=~"busy|gave_up"}` and user-lane 409s
+(`deliveries_total{name_class="end",outcome=~"busy|deferred|budget_yield|retry"}`). Late rewrites no longer wait for
+the 30 s backoff that used to batch them: `omi_conversations_v3_summary_writes_total{kind="rewrite"}` no higher than
+the serving day before.
