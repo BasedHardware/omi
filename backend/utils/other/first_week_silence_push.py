@@ -58,7 +58,7 @@ import os
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from time import monotonic
-from typing import Any, List, Mapping, Optional, Tuple
+from typing import Any, List, Mapping, Optional, Sequence, Tuple
 
 import pytz
 from prometheus_client import REGISTRY, Counter as PrometheusCounter
@@ -596,7 +596,7 @@ async def run_first_week_silence_push(now: Optional[datetime] = None) -> Optiona
         outcomes['posthog_unconfigured'] = 1
         return outcomes
     day = _utc_day(now)
-    users: List[Tuple[str, Mapping[str, Any]]] = []
+    users: Sequence[Tuple[str, Mapping[str, Any]]] = []
     in_hour: List[Tuple[str, Mapping[str, Any]]] = []
     # A Redis error here ends the pass: no confirmed room under the cap, no push.
     room = MAX_DUE_PER_DAY - await run_blocking(db_executor, claims.daily_count, day)
