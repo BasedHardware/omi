@@ -7,7 +7,7 @@ strict Firestore fake.
 import hashlib
 
 from copy import deepcopy
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from dataclasses import asdict, replace
 from pathlib import Path
 import re
@@ -23,6 +23,7 @@ from config.batch_pipeline import PLACEMENT_RUN_FIELD as RUN_FIELD
 from config.policy import ProjectionPolicy
 from database import conversations, missing_target_placement_reads as reads
 from database.batch_pipeline_projection_release import ProjectionReleaseStore
+from database.conversation_idle_policy import OVERVIEW_TITLE_ATTEMPTS, TITLE_CLAIM_LEASE_SECONDS, claim_operator_title
 from database.sync_ledger import sync_content_ledger_ref
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_batch_pipeline_owner_chain_projection import SUCCESS_PAYLOAD
@@ -707,6 +708,78 @@ def test_a_multipart_unit_with_any_part_held_for_another_reason_stays_held(lane,
     )
 
 
+@pytest.mark.parametrize('hold', ['poison_head', 'payload_contract'])
+def test_a_unit_hold_from_before_reasons_is_never_taken_or_counted(monkeypatch, hold):
+    """A poison head held on its first failure and a payload-contract hold before any part write a unit receipt,
+    and before reasons were stored they carried neither a reason nor a stamp. Nothing shows them to be live-target
+    conflicts: release leaves them held, and their words never count toward a neighbour's row."""
+    lane = build_lane(monkeypatch, [('a', CAPTURE_AT, 10.0, 100), ('b', CAPTURE_AT + 20, 10.0, 100)])
+    lane.held('a')
+    job, _, binding = lane.projector.store.read('b')
+    if hold == 'poison_head':
+        assert lane.projector._hold_failing_head('b', job, binding)
+    else:
+        item = WorkItem(**{key: job[key] for key in WorkItem.__dataclass_fields__ if key in job})
+        policy = ProjectionPolicy.from_dict(job['policy_parts']['projection'])
+        lane.projector._quarantine_payload_contract(item, binding, policy, ValueError('contract'))
+    receipt = lane.row('b')['projection']
+    assert receipt.pop('hold_reason') == hold and 'part_index' not in receipt  # as stored before reasons
+    admit(monkeypatch)
+    before = deepcopy(lane.client.rows)
+    assert not lane.release(unit='b')
+    assert lane.client.rows == before
+    assert lane.release(unit='a')
+    lane.assign('a')
+    assert_held(lane, 'placement_scrap', unit='a')
+    assert not lane.conversations_of_owner()
+
+
+def as_stored_before_reasons(lane, unit):
+    row = lane.row(unit)
+    for receipt in (row['projection'], *(row.get('projection_parts') or {}).values()):
+        for field in ('hold_reason', 'hold_conflict_subtype'):
+            receipt.pop(field, None)
+
+
+def test_a_chain_held_before_reasons_lands_as_one_listed_row(monkeypatch):
+    """A hold from before reasons proves nothing about its words, so a neighbour counts none of them. Release still
+    takes each back (it was held per part); one comes back as a scrap with its reason stored, and the chain lands
+    as one listed row."""
+    lane = build_lane(monkeypatch, [('a', CAPTURE_AT, 10.0, 100), ('b', CAPTURE_AT + 20, 10.0, 100)])
+    lane.held('a', 'b')
+    for unit in ('a', 'b'):
+        as_stored_before_reasons(lane, unit)
+    admit(monkeypatch)
+    assert lane.release(unit='a')
+    lane.assign('a')
+    assert_held(lane, 'placement_scrap', unit='a')
+    assert lane.release(unit='b')
+    lane.assign('b')
+    placed = lane.row('b')['projection']['conversation_id']
+    assert lane.release(unit='a')
+    lane.assign('a')
+    assert lane.row('a')['projection']['conversation_id'] == placed
+    assert set(lane.conversations_of_owner()) == {placed}
+    assert not lane.conversations_of_owner()[placed].get('home_hidden')
+
+
+def test_a_chain_member_its_own_rules_keep_held_counts_no_words(monkeypatch):
+    """A reaches 150 words only with B's, and B is covered by a phone conversation beyond A's join window, so B
+    stays held. Counting B would leave A a short row for good: a member's words count only when its own deletion
+    and coverage rules pass."""
+    lane = build_lane(monkeypatch, [('a', CAPTURE_AT, 100.0, 100), ('b', CAPTURE_AT + 150, 300.0, 100)])
+    existing(lane, 'phone', CAPTURE_AT + 250, CAPTURE_AT + 450, has_content=True, source='phone')
+    phone = deepcopy(lane.client.rows[('users', OWNER, 'conversations', 'phone')])
+    lane.held('a', 'b')
+    admit(monkeypatch)
+    assert lane.release(unit='a')
+    lane.assign('a')
+    assert_held(lane, 'placement_scrap', unit='a')
+    assert not lane.release(unit='b')
+    assert lane.row('b')['placement_refusal'] == 'placement_covered'
+    assert lane.conversations_of_owner() == {'phone': phone}
+
+
 def test_a_release_takes_back_only_its_own_unit(monkeypatch):
     """The held scan visits every unit of a chain on its own; one release never adds a chain's worth of work to
     a scan page or its deadline."""
@@ -1335,7 +1408,8 @@ def test_a_failed_title_call_is_retried_a_bounded_number_of_times(lane, monkeypa
 
 def test_the_post_step_listing_finds_placed_rows_still_without_a_summary(monkeypatch, capsys):
     """A single-piece row whose title call failed has no later join to retry it: the post-step listing names it,
-    and ``--retitle`` titles it through minimal redrive's operator title path."""
+    and ``--retitle`` takes the title claim and titles it through minimal redrive's operator title path. A row
+    still waiting once the step has drained is a failure to undo."""
     from scripts import missing_target_placement_rows as listing
 
     lone, done = ('lone', CAPTURE_AT + 3600, DURATION), ('done', CAPTURE_AT + 7200, DURATION)
@@ -1346,7 +1420,9 @@ def test_the_post_step_listing_finds_placed_rows_still_without_a_summary(monkeyp
         assert lane.release(unit=unit)
         lane.assign(unit)
     ids = {unit: lane.row(unit)['projection']['conversation_id'] for unit in (UNITS[0], 'lone', 'done')}
-    title_replies(monkeypatch, ['{"title": "Launch plan", "overview": "They set dates."}', '{"title": "No summary"}'])
+    calls = title_replies(
+        monkeypatch, ['{"title": "Launch plan", "overview": "They set dates."}', '{"title": "No summary"}']
+    )
     process_automatically(lane, monkeypatch, ids['done'])
     process_automatically(lane, monkeypatch, ids['lone'])  # fails; nothing triggers this row again
     for other in ({}, {RUN_FIELD: f'{RUN}-later'}):  # an ordinary row, and one from another run
@@ -1361,9 +1437,61 @@ def test_the_post_step_listing_finds_placed_rows_still_without_a_summary(monkeyp
     monkeypatch.setattr(listing, 'get_firestore_client', lambda: QueryFake(lane.client.rows))
     monkeypatch.setattr(listing, 'title_new_conversation', lambda uid, cid: retitled.append((uid, cid)) or 'titled')
     assert listing.main(['--uid', OWNER, '--run', RUN]) == 0 and not retitled
+    out = capsys.readouterr().out
+    assert f'untitled {ids["lone"]}' in out and f'waiting {ids[UNITS[0]]}' in out
+    assert listing.main(['--uid', OWNER, '--run', RUN, '--drained']) == 1
+    # The automatic call claimed a moment ago may still be running: the operator claim waits out its lease.
+    assert listing.main(['--uid', OWNER, '--run', RUN, '--retitle']) == 0 and not retitled
+    lone_row = lane.client.rows[('users', OWNER, 'conversations', ids['lone'])]
+    lone_row['idle_backlog']['title_claimed_at'] -= timedelta(seconds=TITLE_CLAIM_LEASE_SECONDS)
     assert listing.main(['--uid', OWNER, '--run', RUN, '--retitle']) == 0
     assert retitled == [(OWNER, ids['lone'])]
-    assert f'untitled {ids["lone"]}' in capsys.readouterr().out
+    # The operator claim spends every automatic attempt, so no automatic call races it.
+    assert lone_row['idle_backlog']['title_attempts'] == OVERVIEW_TITLE_ATTEMPTS
+    process_automatically(lane, monkeypatch, ids['lone'])
+    assert len(calls) == 2
+    # Only a stand-in title outside the Home gate is claimed: never a titled row, never a waiting one.
+    done_row = lane.client.rows[('users', OWNER, 'conversations', ids['done'])]
+    done_row['idle_backlog']['title_claimed_at'] -= timedelta(seconds=TITLE_CLAIM_LEASE_SECONDS)
+    assert not any(claim_operator_title(OWNER, ids[unit]) for unit in (UNITS[0], 'done'))
+
+
+def test_the_listing_flags_a_title_a_later_piece_of_its_chain_never_reached(monkeypatch):
+    """The first piece to land with the minimum is titled at once, so a later piece that joins is not in its title.
+    The claim stores the end of the speech it covered, and the listing flags the row."""
+    from scripts import missing_target_placement_rows as listing
+
+    lane = build_lane(monkeypatch, [('a', CAPTURE_AT, 10.0), ('b', CAPTURE_AT + 20, 10.0, 40)])
+    lane.held('a', 'b')
+    admit(monkeypatch)
+    assert lane.release(unit='a')
+    lane.assign('a')
+    placed = lane.row('a')['projection']['conversation_id']
+    title_replies(monkeypatch, ['{"title": "Launch plan", "overview": "They set dates."}'])
+    process_automatically(lane, monkeypatch, placed)
+    (row,) = listing.run_rows(QueryFake(lane.client.rows), OWNER, RUN)
+    assert listing.status(row) == 'titled'
+    assert lane.release(unit='b')
+    lane.assign('b')
+    assert lane.row('b')['projection']['conversation_id'] == placed
+    (row,) = listing.run_rows(QueryFake(lane.client.rows), OWNER, RUN)
+    assert listing.status(row) == 'titled_early'
+
+
+def test_a_row_whose_processing_hold_skipped_its_title_is_listed_untitled(lane, monkeypatch):
+    """The processing hold's unchanged, late_cap and immaterial outcomes settle the hold and claim no title: the row
+    keeps its stand-in title, and the listing names it untitled for ``--retitle``."""
+    from scripts import missing_target_placement_rows as listing
+
+    admit(monkeypatch)
+    lane.assign()
+    ((placed, row),) = lane.conversations_of_owner().items()
+    assert conversations.complete_sync_processing_hold(
+        OWNER, placed, row.get('sync_content_revision'), None, firestore_client=lane.client
+    )
+    assert row['structured']['title_provenance'] == 'server_minimum'
+    (listed,) = listing.run_rows(QueryFake(lane.client.rows), OWNER, RUN)
+    assert listing.status(listed) == 'untitled'
 
 
 @pytest.mark.parametrize('words, listed', [(guard.MIN_HOME_WORDS - 1, False), (guard.MIN_HOME_WORDS, True)])

@@ -12,8 +12,9 @@ Each rule keeps the unit held when it cannot rule the risk out:
   only less may be placed. Time overlap overstates duplicates; a false "covered" only keeps the unit held.
 - Scraps. A unit that would start a conversation needs ``MIN_HOME_WORDS``, the minimum a live capture needs to
   be listed on Home with a summary, across its whole chain: the units assignment groups with it (same missing
-  target, gaps under ``CONTINUE_GAP_SECONDS``), before and after it, that no conversation holds yet. Every unit
-  of a chain finds the same chain, so the release order does not matter. Only forward projection counts words;
+  target, gaps under ``CONTINUE_GAP_SECONDS``), before and after it, that no conversation holds yet and whose own
+  deletion and coverage rules pass. Every unit of a chain finds the same chain, so the release order does not
+  matter. Only forward projection counts words;
   release counts none, so a held scrap goes back only to join this run's row next to it.
 - Rows. Inside the assignment transaction a plan may only create a conversation, or add a unit of the same
   chain to the conversation this run is building, when it carries no user edit (``run_fence``); a row the user
@@ -206,16 +207,16 @@ def chain(client, namespace: str, owner_key: str, binding, job: dict) -> list[di
 
 
 def chain_words(members: list[dict], own_words: int, member_words) -> int:
-    """The unit's own words plus its chain members' (``member_words(segment_id)``), read until the minimum.
+    """The unit's own words plus its chain members' (``member_words(member)``), read until the minimum.
 
-    A member already in a conversation, or whose words cannot be read, counts nothing, so the total is a lower
-    bound on what a new conversation would hold.
+    A member already in a conversation, held for good, kept held by its own deletion or coverage rule, or whose
+    words cannot be read, counts nothing, so the total is a lower bound on what a new conversation would hold.
     """
     total = own_words
     for member in members[1:]:
         if total >= MIN_HOME_WORDS:
             break
-        total += member_words(member['segment_id'])
+        total += member_words(member)
     return total
 
 

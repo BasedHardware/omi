@@ -296,8 +296,15 @@ class StrictFirestoreDocument:
                     'manual_speaker_assignments',
                     'manual_speaker_assignments_compressed',
                 ],
-                # conversation_idle_policy.idle_processing_policy: the idle title claim.
-                ['idle_backlog', 'structured.title', 'structured.title_provenance', 'deleted', 'home_hidden_reason'],
+                # conversation_idle_policy: the idle and operator title claims.
+                [
+                    'idle_backlog',
+                    'structured.title',
+                    'structured.title_provenance',
+                    'deleted',
+                    'home_hidden_reason',
+                    'finished_at',
+                ],
             ):
                 raise UnsupportedFirestoreOperationError(
                     "only privacy, folder membership, language, episode visibility and speaker-evidence projections "
