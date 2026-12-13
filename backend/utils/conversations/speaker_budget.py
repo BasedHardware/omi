@@ -1,10 +1,11 @@
 """How long speaker resolution may run, and which processing path asked for it.
 
 ``CONVERSATION_SPEAKER_RESOLUTION_BUDGET_SECONDS`` is a ceiling. Time above the 45 s
-default goes only to ``EXTRA_TIME_PATHS``, work nobody is waiting on, and only while the
-caller's own budget (an active v3 pass, or a request deadline) still keeps
-``NOTES_RESERVE_SECONDS`` for the notes that follow. An End, a v3 summary, a finalization
-job, the summary auto-retry and any untagged path keep 45 s. No path gets less than before.
+default goes only to ``EXTRA_TIME_PATHS`` (v3 backfill of historical rows, which sends no
+push), and only while the caller's own budget (an active v3 pass, or a request deadline) still
+keeps ``NOTES_RESERVE_SECONDS`` for the notes that follow. An End, a v3 summary, a finalization
+job, the processing backlog, the summary auto-retry and any untagged path keep 45 s. No path
+gets less than before.
 """
 
 import logging
@@ -27,9 +28,10 @@ MAX_SECONDS = 300.0
 # The v3 notes call's own timeout (models.SUMMARY_REQUEST_TIMEOUT_SECONDS): a notes call that
 # fits today is never cut by the extra resolver time.
 NOTES_RESERVE_SECONDS = 90.0
-# A v3 summary, a finalization job (the first summary of a silence-ended conversation) and the auto-retry (whose
-# request deadline also covers people, persist and apps after the notes) are summaries someone may be waiting on.
-EXTRA_TIME_PATHS = frozenset(('backfill', 'backlog'))
+# Someone may be waiting on a v3 summary, a finalization job (the first summary of a silence-ended conversation), the
+# processing backlog (the first summary of a held conversation its owner chose to process) and the auto-retry (whose
+# request deadline also covers people, persist and apps after the notes).
+EXTRA_TIME_PATHS = frozenset(('backfill',))
 
 _PATH: ContextVar[str] = ContextVar('speaker_resolution_path', default='other')
 

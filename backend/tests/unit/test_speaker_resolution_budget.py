@@ -88,11 +88,10 @@ def test_without_the_setting_every_path_keeps_45(monkeypatch):
 
 
 def test_120_applies_only_to_work_nobody_waits_on(monkeypatch):
-    for path in ('backlog', 'backfill'):
-        assert limit(monkeypatch, '120', path) == 120
+    assert limit(monkeypatch, '120', 'backfill') == 120
     # A summary someone may be waiting on, untagged or unknown work and an End keep today's 45 s, also with no
     # v3 pass (CONVERSATIONS_V3_PASS_BUDGET=off) and no request deadline around them.
-    for path in ('end', 'summary', 'finalization', 'auto_retry', 'other', 'somewhere'):
+    for path in ('end', 'summary', 'finalization', 'backlog', 'auto_retry', 'other', 'somewhere'):
         assert limit(monkeypatch, '120', path) == 45
 
 
@@ -114,9 +113,9 @@ def test_extra_time_inside_a_v3_pass_keeps_the_notes_timeout(monkeypatch):
 
 
 def test_a_request_deadline_keeps_the_notes_timeout_for_the_rest_of_the_request(monkeypatch):
-    assert limit(monkeypatch, '120', 'backlog', request_left=165) == pytest.approx(75, abs=0.5)
-    assert limit(monkeypatch, '120', 'backlog', request_left=120) == 45
-    assert limit(monkeypatch, '120', 'backlog', request_left=300, pass_left=115) == 45
+    assert limit(monkeypatch, '120', 'backfill', request_left=165) == pytest.approx(75, abs=0.5)
+    assert limit(monkeypatch, '120', 'backfill', request_left=120) == 45
+    assert limit(monkeypatch, '120', 'backfill', request_left=300, pass_left=115) == 45
     # The auto-retry's 165 s request also covers people, persist and apps after the notes: it keeps 45 s.
     assert limit(monkeypatch, '120', 'auto_retry', request_left=165) == 45
     assert limit(monkeypatch, '120', 'end', request_left=600) == 45
@@ -141,12 +140,12 @@ def test_the_resolver_uses_the_limit_and_writes_it_and_the_path_into_its_exit_ro
     monkeypatch.setattr(stage, '_resolve', lambda *a, deadline, **kw: seen.append(deadline - time.monotonic()))
     caplog.set_level('INFO')
     conversation = _conversation([0])
-    with speaker_budget.path('backlog'):
+    with speaker_budget.path('backfill'):
         stage.resolve_speakers_for_processing('u', conversation)
     assert len(seen) == 1 and 119 < seen[0] <= 120
     exit_row = conversation.owner_recognition_diagnostics['first_resolver']
-    assert exit_row['path'] == 'backlog' and exit_row['limit_s'] == 120.0
-    assert "'path': 'backlog'" in caplog.text and "'limit_s': 120.0" in caplog.text
+    assert exit_row['path'] == 'backfill' and exit_row['limit_s'] == 120.0
+    assert "'path': 'backfill'" in caplog.text and "'limit_s': 120.0" in caplog.text
 
 
 def test_an_empty_transcript_exit_still_records_its_path(env):
@@ -182,7 +181,9 @@ def test_a_v3_pass_tags_a_user_end_apart_from_other_summaries(monkeypatch, passe
     seen = _path_seen_by_notes(monkeypatch)
     service._process('u', row(manual_end=True), 'token')
     service._process('u', row(), 'token')
-    assert seen == ['end', 'summary']
+    service._process('u', row(backfilled=True), 'token')
+    service._process('u', row(manual_end=True, backfilled=True), 'token')
+    assert seen == ['end', 'summary', 'backfill', 'end']
 
 
 def test_the_backlog_and_the_auto_retry_tag_their_runs(monkeypatch):
