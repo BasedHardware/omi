@@ -15,10 +15,14 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
-// A parked chunk has no wake time. Also respect receipts from before the
-// deadline was retired, even after a tenant's funding is refreshed.
+// A parked chunk has no wake time. Its only audio copy is staged under the
+// session-staging prefix, which the bucket lifecycle deletes at age 7 days, so
+// parking stamps a deadline below that age; an expired chunk fails and is no
+// longer offered as processable.
 const parkedChunk = "(c.ready_at='infinity' OR c.allowance_deadline IS NOT NULL)"
+const parkTTL = "interval '6 days'"
 const heldChunk = `c.state='pending' AND NOT ` + byokChunk + ` AND
+ (c.allowance_deadline IS NULL OR c.allowance_deadline>statement_timestamp()) AND
  (` + parkedChunk + ` OR (c.route='gpu' AND t.entitlement_check_at IS NOT NULL))`
 
 const visibleSession = `s.deleted_at IS NULL AND NOT EXISTS (
@@ -121,6 +125,7 @@ func stampAdmission(ctx context.Context, tx pgx.Tx, uid string, keys []string, p
  SELECT chunk_key,blocked OR ($3 AND $4::bigint=0 AND seconds>$5) AS held FROM inputs
  ), stamped AS (
  UPDATE session_chunks c SET ready_at=CASE WHEN d.held THEN 'infinity' ELSE c.ready_at END,
+ allowance_deadline=CASE WHEN d.held THEN statement_timestamp()+`+parkTTL+` ELSE c.allowance_deadline END,
  metadata=CASE WHEN $4>0 THEN COALESCE(c.metadata,'{}'::jsonb)||jsonb_build_object('paid_until',$4)
  ELSE c.metadata END
  FROM decisions d WHERE c.uid=$1 AND c.chunk_key=d.chunk_key

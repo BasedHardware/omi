@@ -288,14 +288,14 @@ func (s *Store) decodeFolderRow(owner string, row storedDetail, includeDiscarded
 	if row.Compressed && !row.Locked {
 		return Detail{}, crypt.ErrUnreadable
 	}
-	userTitle := row.UserTitle
-	row.UserTitle = ""
+	userTitle, wait := row.UserTitle, row.wait
+	row.UserTitle, row.wait = "", captureWait{}
 	detail, err := s.decodeListRow(owner, row, row.UpdatedAt, includeDiscarded)
 	if err != nil {
 		return Detail{}, err
 	}
-	row.UserTitle = userTitle
-	row.ownerFields(&detail, row.wait)
+	row.UserTitle, row.wait = userTitle, wait
+	row.ownerFields(&detail, wait)
 	applyHoldTitle(&detail, row)
 	detail.StoredTiming = &conversations.Timing{Arrival: row.Arrival, Start: row.RecordedStart, End: row.RecordedEnd, Clock: row.Clock}
 	return detail, nil

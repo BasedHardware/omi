@@ -176,7 +176,7 @@ func TestBYOKVendorAndExpiredGrantsAreNotMetered(t *testing.T) {
 	}
 }
 
-func TestParkedUploadSurvivesDeadlineAndReleases(t *testing.T) {
+func TestParkedUploadReleasesOnlyOnChoice(t *testing.T) {
 	s, q := testStore(t)
 	ctx := t.Context()
 	if err := q.HoldCondition(ctx, "owner", queue.Entitlement, 1); err != nil {
@@ -218,9 +218,6 @@ func TestParkedUploadSurvivesDeadlineAndReleases(t *testing.T) {
 	check(platform.Key.UploadID(), "allowance_held", 300000)
 	check(byok.Key.UploadID(), nil, 3000)
 	check("mixed", nil, 3000)
-	if _, err := s.pool.Exec(ctx, "UPDATE session_chunks SET allowance_deadline=statement_timestamp()-interval '1 day' WHERE chunk_key=$1", platform.Key); err != nil {
-		t.Fatal(err)
-	}
 	claims, err := s.Claim(ctx, session.GPU, 4, 10, time.Minute)
 	if err != nil || len(claims) != 1 || claims[0].Chunk.Key != byok.Key {
 		t.Fatalf("held claims = %+v, %v", claims, err)
@@ -238,6 +235,51 @@ func TestParkedUploadSurvivesDeadlineAndReleases(t *testing.T) {
 	claims, err = s.Claim(ctx, session.GPU, 4, 10, time.Minute)
 	if err != nil || len(claims) != 1 || claims[0].Chunk.Key != platform.Key {
 		t.Fatalf("restored claims = %+v, %v", claims, err)
+	}
+}
+
+// Parked audio lives only in session staging, which the bucket deletes at 7 days:
+// the park expires first, fails the chunk and stops offering it as processable.
+func TestParkedUploadExpiresBeforeStagingLifecycle(t *testing.T) {
+	s, q := testStore(t)
+	ctx := t.Context()
+	if err := q.HoldCondition(ctx, "owner", queue.Entitlement, 1); err != nil {
+		t.Fatal(err)
+	}
+	var platform session.Chunk
+	if err := q.Tenant(ctx, "owner", func(sc *queue.Scope) error {
+		platform = addFundedChunk(t, s, sc.Admitting(), 100, session.GPU, session.PlatformFunded)
+		_, _, err := s.AdmitUpload(ctx, sc.Admitting(), "parked", []session.Chunk{platform}, session.UploadDetails{Files: 1, Lane: "fresh"})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var ttl float64
+	if err := s.pool.QueryRow(ctx, `SELECT extract(epoch FROM allowance_deadline-statement_timestamp())
+		FROM session_chunks WHERE chunk_key=$1`, platform.Key).Scan(&ttl); err != nil || ttl <= 5*86400 || ttl >= 7*86400 {
+		t.Fatalf("park deadline in %v s, %v", ttl, err)
+	}
+	if _, err := s.pool.Exec(ctx, "UPDATE session_chunks SET allowance_deadline=statement_timestamp()-interval '1 second' WHERE chunk_key=$1", platform.Key); err != nil {
+		t.Fatal(err)
+	}
+	if claims, err := s.Claim(ctx, session.GPU, 4, 10, time.Minute); err != nil || len(claims) != 0 {
+		t.Fatalf("expired park claims = %+v, %v", claims, err)
+	}
+	if err := q.Tenant(ctx, "owner", func(sc *queue.Scope) error {
+		status, err := s.Status(ctx, sc.Admitting(), "parked")
+		if err != nil {
+			return err
+		}
+		if status.Failed != 1 || status.Reason != "" {
+			t.Fatalf("expired park status = %+v", status)
+		}
+		held, err := s.HeldAudio(ctx, sc.Admitting())
+		if err != nil || held.Count != 0 {
+			t.Fatalf("expired park still offered: %+v, %v", held, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 

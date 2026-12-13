@@ -95,7 +95,7 @@ func (s *Store) Status(ctx context.Context, a queue.Admitting, handle string) (U
 		status.Status = "processing"
 	}
 	// A mixed upload keeps polling normally while any other work can progress.
-	if parked > 0 && parked+status.Successful == status.Total {
+	if parked > 0 && parked+status.Processed == status.Total {
 		status.Reason = "allowance_held"
 		status.PollAfter = 300000
 	}

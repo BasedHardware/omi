@@ -14,7 +14,7 @@ func renderPage(row Detail, now time.Time) map[string]any {
 	switch row.Status {
 	case "completed":
 		body["home_step"] = "ready"
-		if row.SummaryFailed {
+		if row.SummaryFailed || row.Overdue {
 			body["home_step"] = "failed"
 		}
 	case "processing", "merging":

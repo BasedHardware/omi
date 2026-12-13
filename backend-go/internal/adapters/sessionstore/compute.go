@@ -42,7 +42,7 @@ func (s *Store) claim(ctx context.Context, route session.Route, limit, backfill 
         UPDATE session_chunks c SET state='failed',lease_until=NULL,settled_at=statement_timestamp()
         WHERE c.route=$1 AND (
             c.state='reserved' AND c.authorized_at IS NULL AND c.lease_until<=statement_timestamp() AND c.attempts >= $6
-            OR c.state='pending' AND NOT `+parkedChunk+` AND c.attempts >= $6)
+            OR c.state='pending' AND (c.allowance_deadline<=statement_timestamp() OR NOT `+parkedChunk+` AND c.attempts >= $6))
     ), seed AS (
 		SELECT c.uid,c.session_id,COALESCE(c.metadata->'fresh'='true'::jsonb,false) AS fresh,
 		  t.entitlement_check_at IS NOT NULL AS held
