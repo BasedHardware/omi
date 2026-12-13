@@ -290,7 +290,7 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'פעולה זו תשלב $count שיחות לאחת. כל התוכן יוזג ויוחדש.';
+    return 'פעולה זו תשלב $count שיחות לאחת. השיחות המקוריות יימחקו ולא ניתן יהיה לשחזר אותן.';
   }
 
   @override
@@ -17052,6 +17052,58 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'בסדר. שישי ב-10 פנוי. תתקשר עד יום רביעי ונשמור אותו.';
+
+  @override
+  String phoneOnlySavePreparing(int done, int total) {
+    final intl.NumberFormat doneNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String doneString = doneNumberFormat.format(done);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+
+    return 'מכין $doneString מתוך $totalString';
+  }
+
+  @override
+  String phoneOnlySavePartial(int saved, int total, int failed) {
+    final intl.NumberFormat savedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String savedString = savedNumberFormat.format(saved);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+    final intl.NumberFormat failedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String failedString = failedNumberFormat.format(failed);
+
+    return 'נשמרו $savedString מתוך $totalString קבצים. לא ניתן היה לקרוא $failedString.';
+  }
+
+  @override
+  String phoneOnlySaveNoSpace(int gigabytes) {
+    final intl.NumberFormat gigabytesNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String gigabytesString = gigabytesNumberFormat.format(gigabytes);
+
+    return 'אין מספיק מקום פנוי. שמירת השמע הזה דורשת כ-$gigabytesString GB פנויים.';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'לא ניתן לשייך $count הקלטות לחשבון שלך',
+      one: 'לא ניתן לשייך הקלטה אחת לחשבון שלך',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'ייתכן שהן שייכות לחשבון אחר שהיה בשימוש בטלפון הזה.',
+      one: 'ייתכן שהיא שייכת לחשבון אחר שהיה בשימוש בטלפון הזה.',
+    );
+    return '$_temp0';
+  }
 
   @override
   String get phoneOnlyDownloadAll => 'הורד הכול';

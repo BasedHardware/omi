@@ -1491,6 +1491,13 @@ jobs:
           kubectl -n "$NAMESPACE" get "deployment/$RELEASE" -o json |
             jq -e --argjson r "$RECEIPT" '.metadata.uid == $r.uid and .metadata.generation == $r.generation and
               .spec.template.spec.containers[0].image == $r.image' >/dev/null
+          # The stored rollback manifest must still hash to the WORKERD_PREWRITE receipt.
+          rev="$(jq -er '.revision | tostring | select(test("^[1-9][0-9]*$"))' <<< "$RECEIPT")"
+          helm -n "$NAMESPACE" get manifest "$RELEASE" --revision "$rev" > "$RUNNER_TEMP/recheck.yaml"
+          [[ -s "$RUNNER_TEMP/recheck.yaml" ]] || { echo "::error::Rollback manifest for revision $rev is empty." >&2; exit 1; }
+          manifest_sha="$(shasum -a 256 "$RUNNER_TEMP/recheck.yaml" | cut -d' ' -f1)"
+          jq -e --arg sha "$manifest_sha" '.manifest_sha256 | test("^[0-9a-f]{64}$") and . == $sha' <<< "$RECEIPT" >/dev/null ||
+            { echo "::error::Rollback manifest for revision $rev changed since WORKERD_PREWRITE." >&2; exit 1; }
 
       - name: Install chart
         id: install

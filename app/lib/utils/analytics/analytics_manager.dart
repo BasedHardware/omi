@@ -2887,9 +2887,9 @@ class AnalyticsManager {
   void phoneOnlyAlertDismissed({required String trigger, required String via}) =>
       track('Phone Only Alert Dismissed', properties: {'trigger': trigger, 'via': via});
 
-  /// A save of phone-only audio reached the share sheet. [source]: row | all.
-  void phoneOnlyAudioSaved({required int count, required String source}) =>
-      track('Phone Only Audio Saved', properties: {'count': count, 'source': source});
+  /// A save of phone-only audio reached the share sheet. [source]: row | all. [skipped]: unreadable files left out.
+  void phoneOnlyAudioSaved({required int count, required String source, int skipped = 0}) =>
+      track('Phone Only Audio Saved', properties: {'count': count, 'source': source, 'skipped': skipped});
 
   /// [source]: settings | home_toast | day_page.
   void activityLogOpened({required String source}) => track('Activity Log Opened', properties: {'source': source});

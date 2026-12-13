@@ -327,7 +327,7 @@
     "@mergeConversations": {
         "description": "Merge dialog title"
     },
-    "mergeConversationsMessage": "Ovo će kombinovati {count} razgovora u jedan. Sav sadržaj će biti spojen i regenerisan.",
+    "mergeConversationsMessage": "Ovo će kombinovati {count} razgovora u jedan. Originalni razgovori će biti izbrisani i ne mogu se vratiti.",
     "@mergeConversationsMessage": {
         "description": "Merge confirmation message",
         "placeholders": {
@@ -12617,6 +12617,11 @@
     "homeSampleConversationLine1": "Zdravo, ovdje stomatološka ordinacija. Moramo pomjeriti vaše čišćenje u četvrtak.",
     "homeSampleConversationLine2": "Petak bi mogao odgovarati. Provjerit ću i nazvati vas.",
     "homeSampleConversationLine3": "Može. Petak u 10 je slobodan. Nazovite do srijede i zadržat ćemo ga.",
+    "phoneOnlySavePreparing": "Priprema {done} od {total}",
+    "phoneOnlySavePartial": "Sačuvano: {saved} od {total} datoteka. Nije moguće pročitati: {failed}.",
+    "phoneOnlySaveNoSpace": "Nema dovoljno slobodnog prostora. Za čuvanje ovog zvuka potrebno je oko {gigabytes} GB.",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{1 snimku nije moguće povezati s vašim računom} other{Snimci koje nije moguće povezati s vašim računom: {count}}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{Možda potiče s drugog računa koji je korišten na ovom telefonu.} other{Možda potiču s drugog računa koji je korišten na ovom telefonu.}}",
     "phoneOnlyDownloadAll": "Preuzmi sve",
     "captureCheckSttKey": "Provjerite API ključ",
     "captureSttAudioRefused": "Dio audija nije prepisan",

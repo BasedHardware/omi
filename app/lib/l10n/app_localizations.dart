@@ -735,10 +735,10 @@ abstract class AppLocalizations {
   /// **'Merge Conversations'**
   String get mergeConversations;
 
-  /// Merge confirmation message
+  /// Merge confirmation message; warns that the original conversations are permanently deleted
   ///
   /// In en, this message translates to:
-  /// **'This will combine {count} conversations into one. All content will be merged and regenerated.'**
+  /// **'This will combine {count} conversations into one. The original conversations will be deleted and can\'t be restored.'**
   String mergeConversationsMessage(int count);
 
   /// Snackbar message during merge
@@ -30068,6 +30068,36 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Sure. Friday at 10 is open. Call us by Wednesday and we\'ll hold it.'**
   String get homeSampleConversationLine3;
+
+  /// Label of the Download all button in Activity > On this phone while it builds the audio files: {done} files ready so far of {total}. Must stay short (one line in a button).
+  ///
+  /// In en, this message translates to:
+  /// **'Preparing {done} of {total}'**
+  String phoneOnlySavePreparing(int done, int total);
+
+  /// Toast after Download all's share sheet closes when some files could not be read: files saved, the total, and how many could not be read.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved {saved} of {total} files. {failed} couldn\'t be read.'**
+  String phoneOnlySavePartial(int saved, int total, int failed);
+
+  /// Error toast when Download all stops before copying anything because the phone does not have enough free storage. {gigabytes} is about how many gigabytes must be free, rounded up.
+  ///
+  /// In en, this message translates to:
+  /// **'Not enough free space. Saving this audio needs about {gigabytes} GB free.'**
+  String phoneOnlySaveNoSpace(int gigabytes);
+
+  /// Title of the confirm shown before Download all saves audio files that no record on this phone matches to the signed-in account. {count} is how many such files. Buttons: Cancel / Continue.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 recording can\'t be matched to your account} other{{count} recordings can\'t be matched to your account}}'**
+  String phoneOnlySaveUnmatchedTitle(int count);
+
+  /// Body of the same confirm, under phoneOnlySaveUnmatchedTitle: the unmatched recordings may belong to another account that was signed in on this phone. {count} is how many (singular or plural pronoun).
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{It may come from another account used on this phone.} other{They may come from another account used on this phone.}}'**
+  String phoneOnlySaveUnmatchedMessage(int count);
 
   /// Button in Activity > On this phone that downloads every audio recording on the phone as audio files in one share sheet
   ///

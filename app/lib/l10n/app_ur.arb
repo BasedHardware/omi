@@ -327,7 +327,7 @@
     "@mergeConversations": {
         "description": "Merge dialog title"
     },
-    "mergeConversationsMessage": "یہ {count} بات چیتوں کو ایک میں ملاتا ہے۔ تمام مواد ملایا اور دوبارہ تیار کیا جائے گا۔",
+    "mergeConversationsMessage": "یہ {count} بات چیتوں کو ایک میں ملاتا ہے۔ اصل بات چیتیں حذف کر دی جائیں گی اور انہیں بحال نہیں کیا جا سکے گا۔",
     "@mergeConversationsMessage": {
         "description": "Merge confirmation message",
         "placeholders": {
@@ -12617,6 +12617,11 @@
     "homeSampleConversationLine1": "السلام علیکم، ڈینٹل کلینک سے بات کر رہے ہیں۔ ہمیں آپ کی جمعرات کی صفائی کا وقت بدلنا ہوگا۔",
     "homeSampleConversationLine2": "جمعہ ہو سکتا ہے۔ میں دیکھ کر آپ کو واپس کال کرتا ہوں۔",
     "homeSampleConversationLine3": "ٹھیک ہے۔ جمعہ 10 بجے خالی ہے۔ بدھ تک کال کریں تو ہم اسے رکھ لیں گے۔",
+    "phoneOnlySavePreparing": "تیار ہو رہا ہے {done}/{total}",
+    "phoneOnlySavePartial": "محفوظ کی گئیں: {saved}/{total} فائلیں۔ نہیں پڑھی جا سکیں: {failed}۔",
+    "phoneOnlySaveNoSpace": "کافی خالی جگہ نہیں ہے۔ اس آڈیو کو محفوظ کرنے کے لیے تقریباً {gigabytes} GB خالی جگہ درکار ہے۔",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{1 ریکارڈنگ آپ کے اکاؤنٹ سے میل نہیں کھاتی} other{{count} ریکارڈنگز آپ کے اکاؤنٹ سے میل نہیں کھاتیں}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{یہ اس فون پر استعمال ہونے والے کسی دوسرے اکاؤنٹ کی ہو سکتی ہے۔} other{یہ اس فون پر استعمال ہونے والے کسی دوسرے اکاؤنٹ کی ہو سکتی ہیں۔}}",
     "phoneOnlyDownloadAll": "تمام ڈاؤن لوڈ کریں",
     "captureCheckSttKey": "API کی چیک کریں",
     "captureSttAudioRefused": "کچھ آڈیو ٹرانسکرپٹ نہیں ہوئی",

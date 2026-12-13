@@ -293,7 +293,7 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'Aceasta va combina $count conversații într-una singură. Tot conținutul va fi combinat și regenerat.';
+    return 'Aceasta va combina $count conversații într-una singură. Conversațiile originale vor fi șterse și nu vor putea fi restaurate.';
   }
 
   @override
@@ -17258,6 +17258,58 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'Sigur. Vineri la 10 e liber. Sunați-ne până miercuri și vi-l păstrăm.';
+
+  @override
+  String phoneOnlySavePreparing(int done, int total) {
+    final intl.NumberFormat doneNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String doneString = doneNumberFormat.format(done);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+
+    return 'Se pregătesc $doneString din $totalString';
+  }
+
+  @override
+  String phoneOnlySavePartial(int saved, int total, int failed) {
+    final intl.NumberFormat savedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String savedString = savedNumberFormat.format(saved);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+    final intl.NumberFormat failedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String failedString = failedNumberFormat.format(failed);
+
+    return 'Salvate: $savedString din $totalString fișiere. Nu s-au putut citi: $failedString.';
+  }
+
+  @override
+  String phoneOnlySaveNoSpace(int gigabytes) {
+    final intl.NumberFormat gigabytesNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String gigabytesString = gigabytesNumberFormat.format(gigabytes);
+
+    return 'Spațiu liber insuficient. Salvarea acestui audio necesită aproximativ $gigabytesString GB liberi.';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Înregistrări care nu pot fi asociate contului tău: $count',
+      one: '1 înregistrare nu poate fi asociată contului tău',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Pot proveni de la alt cont folosit pe acest telefon.',
+      one: 'Poate proveni de la alt cont folosit pe acest telefon.',
+    );
+    return '$_temp0';
+  }
 
   @override
   String get phoneOnlyDownloadAll => 'Descarcă tot';

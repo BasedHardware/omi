@@ -194,7 +194,7 @@ BODY_DIGEST = {
     'database.conversations_v3._oldest_pending': 'e2da208a3dcbae7d7c7c59335883b422e27dc71c9cfae51568883aa452bcfc57',
     'database.conversations_v3._pending_started_between': 'af14329acd9cc36912cc6202c2e3a3db8d90acd3cf1aa4633a03df6c5c292a77',
     'database.conversations_v3.record_blocked': 'c73455e69bb8ed411f8bccb7af58e914b91ebf4f452f8792be1d39916c469b1e',
-    'database.conversations_v3.commit_projection': 'f6d332b7068a3c5715a263b0fbee5019682a950dcb152d3f99cdcf24919702df',
+    'database.conversations_v3.commit_projection': '4812e60921a4fa863efaf3d195c73b1f49e4816d2187b5d8be4cf0ea861b0e61',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': '662c759fc79795f0851e0b18082b7dcb006e109253e45ba1fde2190d542bddf8',
     'database.batch_privacy_dead_letter_stock.publish_dead_letter_stock': '95836f087ba8b4a8087b7b15f85c14f4f370844024fa786fff25a0d761d90617',
@@ -292,7 +292,8 @@ BODY_DIGEST = {
     # Re-reviewed: the early user-finish admission judges the snapshot already held; no collection query
     # (cohort mode adds one cached point read of the owner's rollout_cohorts document).
     # Re-reviewed 2026-12-10: adds a Redis delete of the compressed app catalog; queries unchanged.
-    'database.user_data_deletion.purge_user_subtree': 'cc25b24e1b76bf5f74315814787c214da35962c5efcb470938acb46316ccd36a',
+    # Re-reviewed 2026-12-11 (SCA-8468): purges plugin_user_state/{uid} by point delete; queries unchanged.
+    'database.user_data_deletion.purge_user_subtree': 'ad8007b2f5f6243272fd832a93b305839bca12600e7f975a6ae07fe2f67a892d',
     'database.conversation_finalization_jobs._create_or_get_finalization_intent_txn': '32e9d1df9a003088ca0cd292b25195c2225223b515627ab40d5e637ba2c11257',
     'database.durable_queue_age._publish_queue_ages': '58e66cfc32f39bdc2e9b1e6c805d18599c1ff14be8dbcff68eadc23506656d9b',
     'database.firestore_query_types.FirestoreQuerySpec.build': '2c26a157a8e87be2bcfef668e3bd5cdc0a9c0d96e0b56bada98c30741c8be01a',
@@ -3880,7 +3881,8 @@ for entry in (
         'found for the target_exists park log; on that refusal it reads every new id instead of stopping at the first. '
         'A target_deleted refusal also names, from the plan and the tombstone reads it already made, the recordings '
         'that feed the deleted ids (Conflict.feeders, Conflict.head). No new read. '
-        'Re-reviewed 2026-12-11 (#27655/#28074): SIZE_HELD recordings patch claims only and keep pending/purge fields; no new query.',
+        'Re-reviewed 2026-12-11 (#27655/#28074): SIZE_HELD recordings patch claims only and keep pending/purge fields; no new query. '
+        'Re-reviewed 2026-12-12: failed first splits reuse inline sizes for quarantine without additional reads.',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.conversations_v3.commit_projection'],
     ),

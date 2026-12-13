@@ -37,6 +37,12 @@ def active() -> bool:
     return _budget.get() is not None
 
 
+def deadline() -> float | None:
+    """The pass's absolute monotonic deadline, or ``None`` outside a pass."""
+    budget = _budget.get()
+    return None if budget is None else budget.deadline
+
+
 def checkpoint():
     budget = _budget.get()
     if budget is not None and monotonic() >= budget.deadline:

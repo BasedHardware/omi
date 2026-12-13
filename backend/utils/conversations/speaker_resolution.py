@@ -18,6 +18,7 @@ from utils.conversations.speaker_clips import verified_speech_seconds
 from utils.conversations.speaker_embed_order import paced_clips
 from utils.conversations.speaker_sync_store import in_store, single_store_placements
 from utils.conversations.speaker_window_cohort import per_window_evidence
+from utils.conversations import speaker_budget
 from utils.speakers import processing as speaker_evidence
 
 import bisect
@@ -145,10 +146,6 @@ def resolver_reason(reason: str) -> None:
 
 def resolution_enabled() -> bool:
     return os.getenv('CONVERSATION_SPEAKER_RESOLUTION_ENABLED', 'true').strip().lower() != 'false'
-
-
-def _budget_seconds() -> float:
-    return float(os.getenv('CONVERSATION_SPEAKER_RESOLUTION_BUDGET_SECONDS', '45'))
 
 
 def _max_new_embeddings() -> int:
@@ -845,6 +842,7 @@ def resolve_speakers_for_processing(
 ) -> bool:
     """Resolve voices and return whether the manual receipt was read and applied."""
     trace = resolver_trace()
+    owner_diagnostics.resolver_counts(path=speaker_budget.current_path())
     if trace is not None and trace.pass_name == 'first':
         record_retry('first', 'entry', 'candidate')
     if not isinstance(conversation, Conversation) or not conversation.transcript_segments:
@@ -872,6 +870,8 @@ def resolve_speakers_for_processing(
     except Exception:
         match_scores.record_failure(logger, reason='malformed_doc')
     began = time.monotonic()
+    limit = speaker_budget.limit_seconds(began, budget_seconds)
+    owner_diagnostics.resolver_counts(limit_s=round(limit))
     receipt: Mapping[str, Any] = {}
     receipt_read = False
     receipt_applied = False
@@ -935,8 +935,7 @@ def resolve_speakers_for_processing(
                 receipt=receipt,
                 max_embedding_attempts=max_embedding_attempts,
                 allow_owner_audio_repair=allow_owner_audio_repair,
-                deadline=began
-                + (min(_budget_seconds(), budget_seconds) if budget_seconds is not None else _budget_seconds()),
+                deadline=began + limit,
             )
     except Exception as error:
         resolver_reason('other')

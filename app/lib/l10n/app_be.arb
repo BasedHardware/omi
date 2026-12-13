@@ -327,7 +327,7 @@
     "@mergeConversations": {
         "description": "Merge dialog title"
     },
-    "mergeConversationsMessage": "Гэта аб'яднае {count} размоў у адну. Усё змесціва будзе аб'яднана і перагенеравана.",
+    "mergeConversationsMessage": "Гэта аб'яднае {count} размоў у адну. Арыгінальныя размовы будуць выдалены, і іх нельга будзе аднавіць.",
     "@mergeConversationsMessage": {
         "description": "Merge confirmation message",
         "placeholders": {
@@ -12617,6 +12617,11 @@
     "homeSampleConversationLine1": "Добры дзень, гэта стаматалогія. Нам трэба перанесці вашу чыстку ў чацвер.",
     "homeSampleConversationLine2": "Пятніца можа падысці. Я праверу і ператэлефаную.",
     "homeSampleConversationLine3": "Добра. У пятніцу а 10 ёсць час. Патэлефануйце да серады, і мы яго пакінем.",
+    "phoneOnlySavePreparing": "Падрыхтоўка {done} з {total}",
+    "phoneOnlySavePartial": "Захавана: {saved} з {total} файлаў. Не ўдалося прачытаць: {failed}.",
+    "phoneOnlySaveNoSpace": "Недастаткова вольнага месца. Каб захаваць гэта аўдыя, патрэбна каля {gigabytes} ГБ.",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{1 запіс немагчыма звязаць з вашым акаўнтам} other{Запісы, якія немагчыма звязаць з вашым акаўнтам: {count}}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{Ён можа быць з іншага акаўнта, які выкарыстоўваўся на гэтым тэлефоне.} other{Яны могуць быць з іншага акаўнта, які выкарыстоўваўся на гэтым тэлефоне.}}",
     "phoneOnlyDownloadAll": "Загрузіць усё",
     "captureCheckSttKey": "Праверка API-ключа",
     "captureSttAudioRefused": "Частка аўдыё без транскрыпцыі",
