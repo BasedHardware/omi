@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/rules"
@@ -27,6 +28,8 @@ var (
 // Store reads a tenant's conversation documents through their deletion fence.
 type Store struct {
 	docs       *docstore.Store
+	batchStage string
+	log        *slog.Logger
 	codec      crypt.Codec
 	shares     ShareIndex
 	recordings RecordingObjects
@@ -69,45 +72,47 @@ func (s *Store) Detail(ctx context.Context, call apix.Call, query conversations.
 }
 
 type storedDetail struct {
-	Language             *string                   `firestore:"language"`
-	AppResults           []conversations.AppResult `firestore:"apps_results"`
-	HasPhotos            bool                      `firestore:"has_photos"`
-	UpdatedAt            time.Time                 `firestore:"-"`
-	Arrival              *time.Time                `firestore:"arrival_at"`
-	RecordedStart        *time.Time                `firestore:"recorded_start"`
-	RecordedEnd          *time.Time                `firestore:"recorded_end"`
-	Clock                *string                   `firestore:"clock"`
-	ID                   string                    `firestore:"id"`
-	CreatedAt            time.Time                 `firestore:"created_at"`
-	StartedAt            *time.Time                `firestore:"started_at"`
-	FinishedAt           *time.Time                `firestore:"finished_at"`
-	FolderID             *string                   `firestore:"folder_id"`
-	Source               *string                   `firestore:"source"`
-	Status               *string                   `firestore:"status"`
-	HomeHidden           *bool                     `firestore:"home_hidden"`
-	MergedInto           string                    `firestore:"sync_merged_into"`
-	Deleted              bool                      `firestore:"deleted"`
-	RecordLaneOwner      string                    `firestore:"record_lane_owner"`
-	Deferred             bool                      `firestore:"deferred"`
-	Derived              *bool                     `firestore:"v3_derived"`
-	Duplicate            string                    `firestore:"dream_duplicate_of"`
-	Recording            *bool                     `firestore:"recording"`
-	Starred              bool                      `firestore:"starred"`
-	Visibility           *string                   `firestore:"visibility"`
-	Locked               bool                      `firestore:"is_locked"`
-	Discarded            bool                      `firestore:"discarded"`
-	Protection           string                    `firestore:"data_protection_level"`
-	Structured           *storedNote               `firestore:"structured"`
-	UserTitle            string                    `firestore:"user_title"`
-	Transcript           any                       `firestore:"transcript_segments"`
-	Compressed           bool                      `firestore:"transcript_segments_compressed"`
-	UserKept             bool                      `firestore:"sync_relevance_user_kept"`
-	FolderUserSet        bool                      `firestore:"folder_user_set"`
-	InlinePhotos         []any                     `firestore:"photos"`
-	BridgePending        map[string]any            `firestore:"sync_bridge_pending"`
-	RelevanceDecision    map[string]any            `firestore:"relevance_decision"`
-	TranscriptionDue     *time.Time                `firestore:"home_transcription_deadline_at"`
-	EpisodeTranscriptDue *time.Time                `firestore:"episode_transcription_deadline_at"`
+	Language          *string                   `firestore:"language"`
+	AppResults        []conversations.AppResult `firestore:"apps_results"`
+	HasPhotos         bool                      `firestore:"has_photos"`
+	UpdatedAt         time.Time                 `firestore:"-"`
+	Arrival           *time.Time                `firestore:"arrival_at"`
+	RecordedStart     *time.Time                `firestore:"recorded_start"`
+	RecordedEnd       *time.Time                `firestore:"recorded_end"`
+	Clock             *string                   `firestore:"clock"`
+	ID                string                    `firestore:"id"`
+	CreatedAt         time.Time                 `firestore:"created_at"`
+	StartedAt         *time.Time                `firestore:"started_at"`
+	FinishedAt        *time.Time                `firestore:"finished_at"`
+	FolderID          *string                   `firestore:"folder_id"`
+	Source            *string                   `firestore:"source"`
+	Status            *string                   `firestore:"status"`
+	HomeHidden        *bool                     `firestore:"home_hidden"`
+	MergedInto        string                    `firestore:"sync_merged_into"`
+	Deleted           bool                      `firestore:"deleted"`
+	RecordLaneOwner   string                    `firestore:"record_lane_owner"`
+	Deferred          bool                      `firestore:"deferred"`
+	Derived           *bool                     `firestore:"v3_derived"`
+	Duplicate         string                    `firestore:"dream_duplicate_of"`
+	Recording         *bool                     `firestore:"recording"`
+	Starred           bool                      `firestore:"starred"`
+	Visibility        *string                   `firestore:"visibility"`
+	Locked            bool                      `firestore:"is_locked"`
+	Discarded         bool                      `firestore:"discarded"`
+	Protection        string                    `firestore:"data_protection_level"`
+	Structured        *storedNote               `firestore:"structured"`
+	UserTitle         string                    `firestore:"user_title"`
+	Transcript        any                       `firestore:"transcript_segments"`
+	Compressed        bool                      `firestore:"transcript_segments_compressed"`
+	UserKept          bool                      `firestore:"sync_relevance_user_kept"`
+	FolderUserSet     bool                      `firestore:"folder_user_set"`
+	InlinePhotos      []any                     `firestore:"photos"`
+	BridgePending     map[string]any            `firestore:"sync_bridge_pending"`
+	RelevanceDecision map[string]any            `firestore:"relevance_decision"`
+	wait              captureWait
+	retryable         *bool
+	coverage          string
+	client            any
 }
 
 type storedNote struct {
@@ -136,13 +141,8 @@ func (s *Store) readDetail(ctx context.Context, call apix.Call, query conversati
 		if err != nil {
 			return err
 		}
-		if source != nil {
-			if *source != "omi" {
-				return conversations.ErrSource
-			}
-			if row.Source == nil || *row.Source != "omi" {
-				return ErrMissing
-			}
+		if err = row.checkSource(source); err != nil {
+			return err
 		}
 		if err = applyVisibility(&row, query.Now, includeDiscarded && !query.DefaultDiscarded); err != nil {
 			return err
@@ -150,9 +150,20 @@ func (s *Store) readDetail(ctx context.Context, call apix.Call, query conversati
 		if hydrateErr := hydrateDetailMultipart(tx, id, &row, includeDiscarded); hydrateErr != nil {
 			return hydrateErr
 		}
+		wait := row.wait
+		row.wait = captureWait{}
 		detail, err = s.decodeOwnerDetail(owner, row, version, includeDiscarded)
-		if err == nil && row.HasPhotos && !row.hasMalformedEnhancedTranscript() {
+		if err != nil {
+			return err
+		}
+		row.ownerFields(&detail, wait)
+		if row.HasPhotos && !row.hasMalformedEnhancedTranscript() {
 			detail.Photos, err = readPhotos(tx, []string{"conversations", id})
+		}
+		if err == nil && wait.present(&detail, row, query.Now) {
+			rows := []Detail{detail}
+			s.admissions(tx, rows, map[string]string{id: row.UserTitle}, query.Now)
+			detail = rows[0]
 		}
 		return err
 	})
@@ -160,6 +171,19 @@ func (s *Store) readDetail(ctx context.Context, call apix.Call, query conversati
 		return Detail{}, err
 	}
 	return detail, nil
+}
+
+func (row storedDetail) checkSource(source *string) error {
+	if source == nil {
+		return nil
+	}
+	if *source != "omi" {
+		return conversations.ErrSource
+	}
+	if valueOr(row.Source, "") != "omi" {
+		return ErrMissing
+	}
+	return nil
 }
 
 func hydrateDetailMultipart(tx docstore.TenantReadTx, id string, row *storedDetail, includeDiscarded bool) error {
@@ -285,7 +309,7 @@ func (s *Store) decodeListRow(owner string, row storedDetail, version time.Time,
 
 func (s *Store) project(owner string, row storedDetail, version time.Time) (Detail, error) {
 	if row.CreatedAt.IsZero() || row.Structured == nil || row.BridgePending != nil ||
-		row.RelevanceDecision != nil || row.TranscriptionDue != nil || row.EpisodeTranscriptDue != nil {
+		row.RelevanceDecision != nil || !row.wait.deadline.IsZero() {
 		return Detail{}, ErrUnsupported
 	}
 	if row.Protection != "" && row.Protection != "standard" {

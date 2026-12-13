@@ -72,9 +72,18 @@ func (opt *options) setMode(value string) error {
 	return nil
 }
 
-func listenerFlag(addr *string) func(string) error {
+// podListener is the one non-loopback API address: the IPv4 wildcard on a fixed port,
+// for the dark apid canary's NEG. Only read-only serving may bind it; probes and
+// metrics stay on loopback.
+func podListener(addr string) bool {
+	endpoint, err := netip.ParseAddrPort(addr)
+	return err == nil && endpoint.Addr() == netip.IPv4Unspecified() && endpoint.Port() != 0
+}
+
+func listenerFlag(addr *string, allowPod bool) func(string) error {
 	return func(value string) error {
-		if *addr != "" || !loopback(value, true) {
+		accepted := loopback(value, true) || allowPod && podListener(value)
+		if *addr != "" || !accepted {
 			return errors.New("invalid listener")
 		}
 		*addr = value
@@ -101,8 +110,8 @@ func parseArgs(args []string) (options, error) {
 		opt.names = strings.Split(value, ",")
 		return nil
 	})
-	flags.Func("listen", "loopback host:port", listenerFlag(&opt.addr))
-	flags.Func("ops-listen", "loopback host:port for probes and metrics", listenerFlag(&opt.ops))
+	flags.Func("listen", "loopback host:port, or 0.0.0.0:port in read-only mode", listenerFlag(&opt.addr, true))
+	flags.Func("ops-listen", "loopback host:port for probes and metrics", listenerFlag(&opt.ops, false))
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
 		return options{}, errors.New("invalid apid flags")
 	}
@@ -121,6 +130,9 @@ func validateOptions(opt options) (options, error) {
 	}
 	if opt.mode == 0 && (len(opt.names) != 1 || opt.names[0] != candidateUnit) {
 		return options{}, errors.New("specify --mode and --allowlist, or --allowlist candidatescontrol")
+	}
+	if podListener(opt.addr) && opt.mode != ModeReadOnly {
+		return options{}, errors.New("only read-only serving may listen beyond loopback")
 	}
 	if opt.mode == 0 && opt.ops != "" {
 		return options{}, errors.New("candidate proof has no separate ops listener")

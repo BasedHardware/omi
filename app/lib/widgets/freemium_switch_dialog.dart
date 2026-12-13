@@ -34,6 +34,8 @@ import 'package:omi/services/experiments/free_tier_on_device_stt_gate.dart';
 import 'package:omi/services/experiments/on_device_overflow_gate.dart';
 import 'package:omi/services/freemium_transcription_service.dart';
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
+import 'package:omi/services/services.dart';
+import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/analytics/registry/typed_events.dart';
@@ -276,6 +278,13 @@ class FreemiumSwitchHandler {
     switch (choice) {
       case OnDeviceAtCapChoice.transcribeOnPhone:
         await controller.updateSettings(controller.settings.copyWith(enabled: true));
+        if (ServiceManager.isInitialized) {
+          final phoneSync = ServiceManager.instance().wal.getSyncs().phone;
+          if (phoneSync is LocalWalSyncImpl) {
+            final reclaimed = await phoneSync.reclaimAllowanceHeldForOnDevice();
+            if (reclaimed > 0) unawaited(controller.runPending?.call(false));
+          }
+        }
         if (context.mounted && !controller.model.status.isInstalled) {
           await openOnDeviceSetup(context);
         }

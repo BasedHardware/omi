@@ -40,7 +40,7 @@ RECORD_SEAL_RULE: dict[str, Any] = {
     '  and on (namespace, worker_release, pod)\n'
     '  (time() - omi_record_seal_refreshed_at_seconds < 60)\n)',
 }
-# Pin the additive shadow rule independently of both renders. No HPA uses it.
+# Pin the opt-in rule independently of both renders.
 CLAIMABLE_RULE: dict[str, Any] = {
     'seriesQuery': 'omi_batch_pipeline_claimable_ready_units{namespace!="",worker_release!="",priority=~"fresh|recent|deep"}',
     'resources': {'overrides': {'namespace': {'resource': 'namespace'}}},
@@ -54,7 +54,9 @@ CLAIMABLE_RULE: dict[str, Any] = {
     omi_batch_pipeline_claimable_ready_units{priority=~"fresh|recent|deep",<<.LabelMatchers>>}
   ) == 3)
   and
-  (time() - omi_batch_pipeline_claimable_refreshed_at_seconds{<<.LabelMatchers>>} < 60)
+  (0 <= time() - omi_batch_pipeline_claimable_refreshed_at_seconds{<<.LabelMatchers>>} < 180)
+  and
+  (0 <= time() - omi_batch_pipeline_claimable_census_at_seconds{<<.LabelMatchers>>} < 480)
 )""",
 }
 # Reviewed post-2452706c3f chain-busy form (per-instance sampler clock), held

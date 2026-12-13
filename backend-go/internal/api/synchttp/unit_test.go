@@ -269,3 +269,58 @@ func TestReceiptWaitOutcomes(t *testing.T) {
 		t.Fatal("receipt wait on without a waiter")
 	}
 }
+
+type parkedProcessor struct {
+	unused
+	state string
+}
+
+func (p parkedProcessor) Lookup(_ context.Context, _ apix.Call, id string, _ bool) (Status, bool, error) {
+	s := Status{JobID: id, State: p.state, Reason: "allowance_held", Retry: new(86400), Poll: new(3000)}
+	if p.state == "completed" {
+		s.Result = &Result{Total: 1}
+	}
+	return s, true, nil
+}
+
+func TestAllowancePoll(t *testing.T) {
+	c := apitest.CallForTest(t, "owner")
+	for _, state := range []string{"queued", "processing"} {
+		p := Ports{Processor: parkedProcessor{state: state}}
+		s, found, err := p.current(t.Context(), c, "bp_a", false)
+		if err != nil || !found || s.Poll == nil || *s.Poll != 300000 || s.Reason != "allowance_held" || s.Retry != nil || s.Result != nil {
+			t.Errorf("%s: got %+v, %v", state, s, err)
+		}
+		for _, lookup := range []bool{false, true} {
+			raw, err := json.Marshal(start(s, lookup).Body)
+			if err != nil || !bytes.Contains(raw, []byte(`"reason_code":"allowance_held"`)) {
+				t.Errorf("start (lookup=%v): %s, %v", lookup, raw, err)
+			}
+		}
+	}
+	waiter := waitStub{ready: []string{"bp_a"}}
+	p := Ports{Processor: parkedProcessor{state: "completed"}, Store: waiter, Receipts: waiter}
+	s, found, err := p.current(t.Context(), c, "bp_a", false)
+	if err != nil || !found {
+		t.Fatal("missing held receipt", err)
+	}
+	raw, err := json.Marshal(s)
+	if err != nil || !bytes.Contains(raw, []byte(`"held_audio":true`)) {
+		t.Errorf("held result: %s, %v", raw, err)
+	}
+	raw, err = json.Marshal(p.collect(t.Context(), c, waiter.ready, true).Body)
+	if err != nil || !bytes.Contains(raw, []byte(`"fallback":["bp_a"]`)) {
+		t.Errorf("parked receipt treated as terminal: %s, %v", raw, err)
+	}
+}
+
+func TestLifecycleSpeechRetentionWire(t *testing.T) {
+	var s Status
+	if err := json.Unmarshal([]byte(`{"status":"completed","result":{"speech_detected_no_text":true}}`), &s); err != nil {
+		t.Fatal(err)
+	}
+	wire, err := json.Marshal(s)
+	if err != nil || !bytes.Contains(wire, []byte(`"speech_detected_no_text":true`)) {
+		t.Fatalf("retention signal lost: %s %v", wire, err)
+	}
+}
