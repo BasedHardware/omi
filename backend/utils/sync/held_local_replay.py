@@ -19,18 +19,19 @@ Constraints upheld:
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
 import logging
 import time
-from typing import Any, Callable
+from typing import Any, Callable, Literal
 import uuid
 
 from database import conversations as conversations_db
 from database import redis_db
 from database.batch_pipeline_privacy import BatchPrivacyReason
 from models.conversation import Conversation
-from models.conversation_enums import ConversationSource, ConversationStatus
+from models.conversation_enums import ConversationSource
 from models.structured import Structured
 from models.transcript_segment import TranscriptSegment
 from utils.batch_pipeline.contracts import WorkItem
@@ -281,7 +282,6 @@ def default_persist_rejoin(
 
     conv['transcript_segments'] = merged_segments
     conv['structured'] = structured
-    conv['status'] = ConversationStatus.completed.value
     conv['discarded'] = False
     conv['recording'] = False
     conv['home_hidden'] = False
@@ -345,7 +345,6 @@ def default_persist_create(
         finished_at=end_dt,
         source=ConversationSource.omi,
         language=language or 'en',
-        status=ConversationStatus.completed,
         discarded=False,
         structured=Structured(title=title, overview=overview),
         transcript_segments=[TranscriptSegment(**seg) for seg in merged_segments],
@@ -383,6 +382,16 @@ def _invalidate_held_summary_cache(uid: str) -> None:
         )
 
 
+@dataclass(frozen=True)
+class HeldLocalCommitOutcome:
+    conversation_id: str
+    outcome: Literal['committed', 'already_committed']
+    committed_segment_ids: list[str]
+    rejoined_existing: bool
+    home_visible: bool
+    segment_count: int | None = None
+
+
 def commit_held_local_transcript(
     uid: str,
     *,
@@ -398,7 +407,7 @@ def commit_held_local_transcript(
     persist_create: Callable[..., dict[str, Any]] | None = None,
     invalidate_cache: Callable[[str], None] | None = None,
     now: float | None = None,
-) -> dict[str, Any]:
+) -> HeldLocalCommitOutcome:
     """Commit locally transcribed segments for ``allowance_held`` units, then atomically supersede them.
 
     Preserves server bytes if conversation write fails. Repeat commits are idempotent.
@@ -430,13 +439,13 @@ def commit_held_local_transcript(
     if len(existing_replay_cids) == 1:
         replayed_cid = next(iter(existing_replay_cids))
         if isinstance(replayed_cid, str) and replayed_cid:
-            return {
-                'conversation_id': replayed_cid,
-                'status': 'already_committed',
-                'committed_segment_ids': list(unique_ids),
-                'rejoined_existing': any(_job_record_origin(job) for _, job in jobs) or bool(target_conversation_id),
-                'home_visible': True,
-            }
+            return HeldLocalCommitOutcome(
+                conversation_id=replayed_cid,
+                outcome='already_committed',
+                committed_segment_ids=list(unique_ids),
+                rejoined_existing=any(_job_record_origin(job) for _, job in jobs) or bool(target_conversation_id),
+                home_visible=True,
+            )
 
     # Reject units already transcribed on server or no longer held.
     for seg_id, job in jobs:
@@ -546,11 +555,11 @@ def commit_held_local_transcript(
     store.run(_supersede)
     invalidate_fn(uid)
 
-    return {
-        'conversation_id': conversation_id,
-        'status': 'committed',
-        'committed_segment_ids': list(unique_ids),
-        'rejoined_existing': rejoined_existing,
-        'home_visible': bool(persisted.get('home_visible', True)),
-        'segment_count': int(persisted.get('segment_count', len(normalized_segments))),
-    }
+    return HeldLocalCommitOutcome(
+        conversation_id=conversation_id,
+        outcome='committed',
+        committed_segment_ids=list(unique_ids),
+        rejoined_existing=rejoined_existing,
+        home_visible=bool(persisted.get('home_visible', True)),
+        segment_count=int(persisted.get('segment_count', len(normalized_segments))),
+    )

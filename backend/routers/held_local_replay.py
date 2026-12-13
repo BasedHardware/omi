@@ -114,8 +114,8 @@ def _run_download(uid: str, namespace: str, segment_id: str) -> bytes:
     return fetch_held_unit_audio(uid, segment_id, store=_store(namespace), artifacts=_artifacts(namespace))
 
 
-def _run_commit(uid: str, namespace: str, body: HeldLocalCommitRequest) -> dict[str, Any]:
-    return commit_held_local_transcript(
+def _run_commit(uid: str, namespace: str, body: HeldLocalCommitRequest) -> HeldLocalCommitResponse:
+    res = commit_held_local_transcript(
         uid,
         segment_ids=body.segment_ids,
         segments=[seg.model_dump() for seg in body.segments],
@@ -125,6 +125,14 @@ def _run_commit(uid: str, namespace: str, body: HeldLocalCommitRequest) -> dict[
         finished_at=body.finished_at,
         language=body.language,
         store=_store(namespace),
+    )
+    return HeldLocalCommitResponse(
+        conversation_id=res.conversation_id,
+        status=res.outcome,
+        committed_segment_ids=res.committed_segment_ids,
+        rejoined_existing=res.rejoined_existing,
+        home_visible=res.home_visible,
+        segment_count=res.segment_count,
     )
 
 
