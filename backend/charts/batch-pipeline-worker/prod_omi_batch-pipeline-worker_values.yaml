@@ -20,9 +20,25 @@ podMonitoring:
   dropMetrics: 'omi_batch_pipeline_(stage_seconds_bucket|inter_upload_gap_seconds(_(bucket|sum|count|created))?)'
 namespace: batch_pipeline_prod
 secretName: prod-omi-backend-secrets
-# Keep the Dec 12 rollback through Helm upgrades. The L4 node pool maximum
-# is not a throughput target. Raise this ceiling only after requalification.
-# replicaCount and minReplicas set the same floor on installs and HPA rolls.
+# Floor 6 (2026-12-09, owner decision on cost; the floor of 2026-11-20 again,
+# superseding the floor 12 of 2026-12-01, which never reached prod): six more
+# always-on L4 nodes cost at most 6 x $0.8536/h, about $3,700 a month at list
+# price, and subscription margin is negative. The live HPA minimum and the
+# batch-pipeline-pool total minimum were 6 throughout (read 2026-12-10), so
+# applying this value changes nothing live.
+# What 6 gives up: the weekday peak needs 12.5-14.7 workers and GCE hands out L4
+# nodes at about one an hour or slower while the fleet is short (16-30 Nov), so
+# a fleet that has scaled in to 6 overnight can start the 12:00Z ramp short on a
+# stockout day. Over 2-9 Dec the HPA asked for its maximum of 12 in every hour
+# the worker ran, so the floor did not bind. A higher floor is an owner cost
+# decision: both values below plus the pool minimum, applied while that many
+# nodes are standing.
+# The batch-pipeline-pool node minimum must match the floor (operator-managed,
+# docs/runbooks/batch-vendor-routing-capacity.md).
+# Keep the Dec 12 rollback at 12 workers through Helm upgrades. Raising
+# the pool maximum alone does not qualify a higher HPA ceiling.
+# Lowering the ceiling below the live count removes extra workers immediately.
+# They drain and their leases retry.
 replicaCount: 6
 autoscaling:
   enabled: true
@@ -59,7 +75,6 @@ t4Fallback:
   # The fallback has its own live scope and read/backfill policy.
   preserveLiveEnv:
     - BATCH_PIPELINE_SHADOW_LANGUAGE_ONLY
-    - FIRESTORE_READ_LEVERS
     - UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED
     - UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS
 tolerations:
@@ -92,6 +107,9 @@ worker:
   preserveLiveEnv:
     - BATCH_PIPELINE_PROTECTED_CAPTURED_SINCE
     - BATCH_PIPELINE_UID_ALLOWLIST
+    - FIRESTORE_READ_LEVERS
+    - BATCH_PIPELINE_SHADOW_PERCENT
+    - BATCH_PIPELINE_MERGE_STALE_HEAD_UID_ALLOWLIST
     - RECORD_SEAL_REPAIR_FRESH_ENABLED
     - BATCH_PIPELINE_PROTECTED_SHARE_ENABLED
     - BATCH_PIPELINE_PROTECTED_SHARE_PERCENT
@@ -116,8 +134,8 @@ worker:
   # g2-standard-8 node with daemons). The T4 fallback stays at t4Fallback.processes 1.
   # Kill switch / rollback: processes: 1 (values-only Helm roll).
   processes: 2
-  # Depth 4 regressed throughput in the Dec 12 fleet trial. Keep the
-  # rollback at three lanes per process. The T4 fallback pins its own depth.
+  # The Dec 12 trial raised both depth and the HPA ceiling and throughput fell.
+  # Keep three lanes per process. The T4 fallback pins its own depth.
   pipelineDepth: 3
   servingMetricsMinRefreshSeconds: 60
   # Matches the prod backend hosts (deploy contract reader-split invariant):
@@ -157,9 +175,6 @@ worker:
   apiUrl: https://backend-sync-hhibjajaja-uc.a.run.app
   audience: https://backend-sync-hhibjajaja-uc.a.run.app
   # Go Batch compute lease client (SCA-4373): drains GPU-routed Go Batch chunks alongside Python.
-  # Chart values govern fresh installs and cpuCanary; existing prod Deployments with
-  # BATCH_PIPELINE_UID_ALLOWLIST in preserveLiveEnv apply/roll back via
-  # .github/scripts/worker_go_compute_only.py (preview/forward/inverse-preview/inverse).
   goComputeEnabled: "1"
   goComputeUrl: https://workerd-intake.internal.omi.me
   goComputeAudience: https://workerd-intake.internal.omi.me
@@ -174,6 +189,8 @@ worker:
 # git on purpose: batch is 100% and the final-pass allowlist only scopes one account's repair-time policy.
 # Rollback: recordSealRepair.suspend: true.
 recordSealRepair:
+  # The separate projection rollout owns the queue consumer.
+  projectionStandalone: true
   suspend: false
   mode: apply
   rowSeconds: 270
@@ -196,7 +213,14 @@ recordSealRepair:
 # recordSealWorker.serverFlags stays at the chart default {} (worker IO refused, as in live release r71). Running the
 # worker AND repair with IO would let both pick the same pending row: the transactional seal prevents a double seal,
 # but both would do the proof and audio reads (Luna r1 P2 on #24643). Enable one IO path at a time after measuring.
+recordTokenLease:
+  mode: shadow
+  deployedAt: "1795662310"
 recordSealWorker:
   # Serve /metrics idle; an enabled runtime with the refused policy exits before readiness.
   runtimeEnabled: false
   preserveLiveFreshEnv: true
+
+# Projection jobs use the separate prod_projection_jobs_values.yaml overlay.
+recordProjectionRebuild:
+  enabled: false

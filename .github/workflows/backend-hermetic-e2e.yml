@@ -42,7 +42,7 @@ env:
 jobs:
   scope:
     name: Detect Hermetic Backend Scope
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}
     # Checkout only the event SHA, then fetch one blobless base history for
     # name-only scope diffs against the live base. Fetching every branch and
     # tag made the old all-refs checkout exceed its five-minute step cap.

@@ -100,9 +100,7 @@ UserSubscriptionResponse _subscription({int? remaining = 1800, CloudHeldAudio? h
       transcriptionSecondsUsed: 18000 - (remaining ?? 0),
       transcriptionSecondsLimit: 18000,
       wordsTranscribedUsed: 0,
-      wordsTranscribedLimit: 0,
       insightsGainedUsed: 0,
-      insightsGainedLimit: 0,
       transcriptionAllowance: TranscriptionAllowanceSnapshot(
         mode: remaining == 0 ? 'on_device' : 'managed',
         reason: remaining == 0 ? 'plan_allowance_exhausted' : 'plan_allowance',

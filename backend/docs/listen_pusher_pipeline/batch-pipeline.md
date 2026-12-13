@@ -269,7 +269,33 @@ capacity tradeoff, not a distributed projection fence (revision overlap remains 
 
 ## Batch worker admission refusals
 
-GPU admission refusals use a durable per-unit backoff of 30, 60, 120, 240 then 300
+For Go session GPU leases, call `POST /internal/batch/compute/authorize` once at
+flight admission. Every enforced ASR microbatch and recovery dispatch uses
+`POST /internal/batch/compute/recheck` with the same lease identity. A missing
+decision holds the work. A recheck cannot authorize an unpaid reservation.
+The worker reads the lease language for generation-pinned session WAVs under
+`batch-pipeline/<namespace>/session-staging/owners/<sha256(owner)>/<segment>/audio`
+and the legacy `sessions/<segment>/audio` suffix.
+
+Deploy workerd with both recheck and authorized GPU defer before Python workers.
+Roll back the workers first. A funding hold or missing decision stops ASR. Only
+transport and 5xx failures get up to two short recheck retries while the lease
+allows. A denial or 404 stops dispatch immediately. Never repeat authorization.
+
+For a live authorized Go `gpu` reservation, `defer` clears the grant and token,
+refunds the attempt and retains audio in `pending` without adding a paid call.
+The worker passes the policy delay or 60 seconds for a held dispatch. A fresh
+claim and grant are required. Initial, ungranted Go deferrals use ordinary
+release and keep the claim attempt. Deletion and privacy refusal are terminal
+for this dispatch and block both authorized defer and retryable GPU failure.
+
+On a 409 from authorized defer (including older workerd), the worker requests
+a retry via `fail` with the same token and no terminal evidence. This consumes
+an attempt and uses Go's bounded failure backoff. At the cap it can dead-letter.
+The worker logs a failed settlement. An authorized lease left unsettled can
+still expire failed and count as paid for platform-funded work.
+
+The Python scheduler's GPU refusals use a durable backoff of 30, 60, 120, 240 then 300
 seconds, while honoring longer policy retry delays through 24 hours. Both the
 initial admission and the pre-ASR recheck retain those delays. A successful
 authorization alone does not reset the streak; a completed worker result does.

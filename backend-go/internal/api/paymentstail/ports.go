@@ -53,6 +53,7 @@ type Access interface {
 type Account struct {
 	Exists, Prepaid, PlayHistory, Referred                   bool
 	Customer, Subscription, Provider, Plan, Connect, Default string
+	RenewalRevision                                          string
 	Period                                                   int64
 	PayPal                                                   *PayPal
 	Window                                                   Window
@@ -331,7 +332,7 @@ type Catalog interface {
 }
 
 // Free excludes paid and unknown plans.
-func (a Account) Free() bool { return a.Plan == "" || a.Plan == "basic" }
+func (a Account) Free() bool { return a.Plan == "" || a.Plan == "basic" || a.Plan == "free" }
 
 // Fresh excludes both providers' billing history.
 func (a Account) Fresh() bool {

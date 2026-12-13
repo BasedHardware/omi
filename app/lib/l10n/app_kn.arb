@@ -1095,28 +1095,6 @@
             }
         }
     },
-    "wordsUsedThisMonth": "{used} of {limit} ಪದ ಈ ತಿಂಗಳು ಬಳಕೆ",
-    "@wordsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
-            }
-        }
-    },
-    "insightsUsedThisMonth": "{used} of {limit} ಸೂಚನೆ ಈ ತಿಂಗಳು ಗುಳಿದ",
-    "@insightsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
-            }
-        }
-    },
     "visibility": "ಗೋಚರತೆ",
     "visibilitySubtitle": "ನಿಮ್ಮ ಪಟ್ಟಿಯಲ್ಲಿ ಯಾವ ಸಂವಾದ ಕಾಣಿಸಬೇಕೆ ತಿ ನಿಯಂತ್ರಿಸಿ",
     "showShortConversations": "ಸಂಕ್ಷಿಪ್ತ ಸಂವಾದ ತೋರಿಸಿ",
@@ -5295,10 +5273,6 @@
     "@noSpecificDataAccessConfigured": {
         "description": "Message shown when app has no specific data access"
     },
-    "basicPlanDescription": "300 ಪ್ರೀಮಿಯಮ್ ನಿಮಿಷಗಳು + ಅನಿಯಮಿತ ಆನ್-ಡಿವೈಸ್",
-    "@basicPlanDescription": {
-        "description": "Description of basic plan features in usage page"
-    },
     "minutes": "ನಿಮಿಷಗಳು",
     "@minutes": {
         "description": "Unit label for minutes"
@@ -7042,10 +7016,6 @@
     "@cloudProvider": {
         "description": "Tab label for cloud provider option"
     },
-    "premiumMinutesInfo": "ತಿಂಗಳಿಗೆ 300 ಪ್ರೀಮಿಯಂ ನಿಮಿಷಗಳು. ಅನಿಯಮಿತ ಉಚಿತ ಟ್ರಾನ್ಸ್‌ಕ್ರಿಪ್ಶನ್‌ಗಾಗಿ \"ಸಾಧನದಲ್ಲಿ\" ಆಯ್ಕೆಮಾಡಿ.",
-    "@premiumMinutesInfo": {
-        "description": "Info about premium minutes"
-    },
     "viewUsage": "ಬಳಕೆ ವಿವರಿಸಿ",
     "@viewUsage": {
         "description": "Link to view usage"
@@ -7152,10 +7122,6 @@
     "batteryDrainSignificantly": "ಬ್ಯಾಟರಿ ಕ್ಷರಣವು ಗಮನಾರ್ಹವಾಗಿ ಹೆಚ್ಚುತ್ತದೆ.",
     "@batteryDrainSignificantly": {
         "description": "Warning about battery drain"
-    },
-    "premiumMinutesMonth": "ತಿಂಗಳಿಗೆ 300 ಪ್ರೀಮಿಯಂ ನಿಮಿಷಗಳು. ಅನಿಯಮಿತ ಉಚಿತ ಟ್ರಾನ್ಸ್‌ಕ್ರಿಪ್ಶನ್‌ಗಾಗಿ \"ಸಾಧನದಲ್ಲಿ\" ಆಯ್ಕೆಮಾಡಿ. ",
-    "@premiumMinutesMonth": {
-        "description": "Description of premium minutes quota"
     },
     "audioProcessedLocally": "ಆಡಿಯೋ ಸ್ಥಳೀಯವಾಗಿ ಪ್ರಕ್ರಿಯೆಗೊಳ್ಳುತ್ತದೆ. ಮೊಬೈಲ್ ಇಂಟರ್‌ನೆಟ್ ಇಲ್ಲದೇ ಕೆಲಸ ಮಾಡುತ್ತದೆ, ಹೆಚ್ಚು ಖಾಸಗಿ, ಆದರೆ ಹೆಚ್ಚು ಬ್ಯಾಟರಿ ಬಳಕೆ ಮಾಡುತ್ತದೆ.",
     "@audioProcessedLocally": {
@@ -12128,12 +12094,13 @@
     "syncTooOldExplanation": "This recording is older than Omi's sync window, so Omi can't transcribe it. Download the audio to keep it, then delete it here.",
     "freeMinutesUsedTitle": "{used}/{limit, plural, one{{limit} ಉಚಿತ ನಿಮಿಷವನ್ನು} other{{limit} ಉಚಿತ ನಿಮಿಷಗಳನ್ನು}} ಬಳಸಲಾಗಿದೆ",
     "freeMinutesResets": "{date} ರಂದು ಮರುಹೊಂದಿಕೆ",
-    "freeCapTitle": "ಈ ತಿಂಗಳ {minutes} ನಿಮಿಷಗಳನ್ನು ಬಳಸಿದ್ದೀರಿ",
-    "freeCapBody": "Omi ಇನ್ನೂ ರೆಕಾರ್ಡ್ ಮಾಡುತ್ತಿದೆ. ಟ್ರಾನ್ಸ್‌ಕ್ರಿಪ್ಷನ್ ಮುಂದುವರಿಸುವ ವಿಧಾನವನ್ನು ಆರಿಸಿ.",
+    "freeCapBody": "Omi ಇನ್ನೂ ರೆಕಾರ್ಡ್ ಮಾಡುತ್ತಿದೆ.",
     "omiProPlanName": "Omi Pro",
     "freeCapProUnlimited": "ಅನಿಯಮಿತ ಕ್ಲೌಡ್ ಟ್ರಾನ್ಸ್‌ಕ್ರಿಪ್ಷನ್",
     "freeCapProAccuracy": "ಅತ್ಯುತ್ತಮ ನಿಖರತೆ",
     "freeCapProWaiting": "ನಿಮ್ಮ ಕಾಯುತ್ತಿರುವ ರೆಕಾರ್ಡಿಂಗ್‌ಗಳನ್ನು ಟ್ರಾನ್ಸ್‌ಕ್ರೈಬ್ ಮಾಡುತ್ತದೆ",
+    "planChoiceRowTitle": "Omi ಇನ್ನೂ ರೆಕಾರ್ಡ್ ಮಾಡುತ್ತಿದೆ",
+    "planChoiceRowSubtitle": "ಟ್ರಾನ್ಸ್‌ಕ್ರಿಪ್ಷನ್ ಮುಂದುವರಿಸುವ ವಿಧಾನವನ್ನು ಆರಿಸಿ",
     "freeCapPhoneSubtitle": "ಉಚಿತ. ನೀವು ಹಿಂದಕ್ಕೆ ಬದಲಿಸುವವರೆಗೆ ಆನ್ ಆಗಿರುತ್ತದೆ.",
     "transcribingOnThisPhone": "ಈ ಫೋನ್‌ನಲ್ಲಿ ಟ್ರಾನ್ಸ್‌ಕ್ರೈಬ್ ಆಗುತ್ತಿದೆ",
     "getPro": "Pro ಪಡೆಯಿರಿ",

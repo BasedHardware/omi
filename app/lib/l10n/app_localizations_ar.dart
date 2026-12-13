@@ -953,16 +953,6 @@ class AppLocalizationsAr extends AppLocalizations {
   }
 
   @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '$used من $limit كلمة مستخدمة هذا الشهر';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '$used من $limit رؤية تم اكتسابها هذا الشهر';
-  }
-
-  @override
   String get visibility => 'الظهور';
 
   @override
@@ -4550,9 +4540,6 @@ class AppLocalizationsAr extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'لم يتم تكوين وصول محدد للبيانات.';
 
   @override
-  String get basicPlanDescription => '300 دقيقة مميزة + غير محدود على الجهاز';
-
-  @override
   String get minutes => 'دقائق';
 
   @override
@@ -5813,9 +5800,6 @@ class AppLocalizationsAr extends AppLocalizations {
   String get cloudProvider => 'مزود سحابي';
 
   @override
-  String get premiumMinutesInfo => '300 دقيقة مميزة شهريًا. اختر «على الجهاز» للحصول على نسخ مجاني غير محدود.';
-
-  @override
   String get viewUsage => 'عرض الاستخدام';
 
   @override
@@ -5890,9 +5874,6 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'سيزداد استنزاف البطارية بشكل كبير.';
-
-  @override
-  String get premiumMinutesMonth => '300 دقيقة مميزة شهريًا. اختر «على الجهاز» للحصول على نسخ مجاني غير محدود. ';
 
   @override
   String get audioProcessedLocally =>
@@ -15240,12 +15221,7 @@ class AppLocalizationsAr extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'لقد استخدمت $minutes دقيقة هذا الشهر';
-  }
-
-  @override
-  String get freeCapBody => 'لا يزال Omi يسجّل. اختر كيف تواصل التفريغ.';
+  String get freeCapBody => 'لا يزال Omi يسجّل.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15258,6 +15234,12 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'يفرّغ تسجيلاتك المنتظرة';
+
+  @override
+  String get planChoiceRowTitle => 'لا يزال Omi يسجّل';
+
+  @override
+  String get planChoiceRowSubtitle => 'اختر كيف تواصل التفريغ';
 
   @override
   String get freeCapPhoneSubtitle => 'مجاني. يبقى مفعّلًا حتى تعود.';

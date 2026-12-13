@@ -449,7 +449,7 @@ overlay:
           value: 'true'
           category: rollout
         TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED:
-          value: 'true'
+          value: 'false'
           category: rollout
         TRANSCRIPTION_SHADOW_ENABLED:
           value: 'false'
@@ -943,7 +943,7 @@ overlay:
             value: 'true'
             category: rollout
           TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED:
-            value: 'true'
+            value: 'false'
             category: rollout
           TRANSCRIPTION_SHADOW_ENABLED:
             value: 'false'
@@ -1483,7 +1483,7 @@ overlay:
             value: 'true'
             category: rollout
           TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED:
-            value: 'true'
+            value: 'false'
             category: rollout
           TRANSCRIPTION_SHADOW_ENABLED:
             value: 'false'
@@ -1989,7 +1989,7 @@ overlay:
             value: 'true'
             category: rollout
           TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED:
-            value: 'true'
+            value: 'false'
             category: rollout
           TRANSCRIPTION_SHADOW_ENABLED:
             value: 'false'
@@ -2688,6 +2688,11 @@ overlay:
           # UTC day. On since 2026-12-08 (Nik) after three dry-run ticks: 37 to 43 s a pass, no
           # deferred_budget, 3 distinct pairs in 45 minutes. Rollback: 'off' stops the pass before any read.
           SUMMARY_READY_PUSH_MODE: {value: 'on', category: rollout}
+          # Experiment first-week-daily-silence-push (Nik, 2026-12-12): dry_run logs which new owners
+          # would be due each day and writes nothing. 'on' also needs the flag store rule, a PostHog
+          # capture key and the flag store binding on this job (product/experiments/first-week-daily-silence-push.md).
+          # Rollback: 'off' stops the pass before any read.
+          FIRST_WEEK_SILENCE_PUSH_MODE: {value: 'dry_run', category: rollout}
           # The declined-trial push skipped at night, sent at 10:00 local, at most 200 a day. On since
           # 2026-12-09 (job deployed before the webhook services). Rollback: 'dry_run' or 'off'.
           TRIAL_DECLINE_PUSH_MODE: {value: 'on', category: rollout}

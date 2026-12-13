@@ -18,6 +18,8 @@ type providers struct {
 	failFirst, foreign                                            bool
 	upgrade                                                       atomic.Int32
 	upgradeKeys                                                   sync.Map
+	cancelKeys                                                    []string
+	noticeFailure                                                 int
 }
 
 func (f *providers) Resolve(context.Context, apix.Call, tail.Client) (tail.Flags, error) {
@@ -34,7 +36,8 @@ func (f *providers) Upgrade(_ context.Context, _ apix.Call, cmd tail.BillingComm
 	return tail.PlanResult{Status: "upgraded", Subscription: json.RawMessage(`{"plan":"pro"}`)}, nil
 }
 
-func (*providers) Cancel(context.Context, apix.Call, tail.BillingCommand) (string, error) {
+func (f *providers) Cancel(_ context.Context, _ apix.Call, cmd tail.BillingCommand) (string, error) {
+	f.cancelKeys = append(f.cancelKeys, cmd.Key)
 	return "cancelled", nil
 }
 
@@ -119,7 +122,9 @@ func (*providers) VerifyAndBind(_ context.Context, _ apix.Call, _, token, _ stri
 }
 
 func (f *providers) Notification(context.Context, apix.Call, string, json.RawMessage) (string, error) {
-	f.notice.Add(1)
+	if f.notice.Add(1) == 1 && f.noticeFailure != 0 {
+		return "", &tail.ProviderError{Status: f.noticeFailure, Detail: "provider refusal"}
+	}
 	return "test", nil
 }
 
