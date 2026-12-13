@@ -144,6 +144,9 @@ void main() {
 
   testWidgets('the carousel says its first title once', (tester) async {
     await _pump(tester);
+    // The carousel comes after the dated timeline, so it starts under the fold.
+    await tester.ensureVisible(find.byType(PageView, skipOffstage: false));
+    await tester.pumpAndSettle();
     final carousel = find.byType(PageView);
     expect(find.descendant(of: carousel, matching: find.text('Unlimited summaries, kept forever')), findsOneWidget);
   });

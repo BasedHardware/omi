@@ -707,32 +707,9 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
                               style: _Paper.headline(30)),
                         ),
                         const SizedBox(height: 20),
-                        SizedBox(
-                          height: 250,
-                          child: PageView.builder(
-                            controller: _slides,
-                            itemCount: slides.length,
-                            onPageChanged: (index) => setState(() => _slide = index),
-                            itemBuilder: (context, index) => Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 6),
-                              child: _SlideCard(spec: slides[index]),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 14),
-                        _Dots(count: slides.length, current: _slide),
-                        const SizedBox(height: 22),
-                        if (terms != _TrialTerms.freeTrial)
-                          const SizedBox.shrink()
-                        else if (playTrialUnknown)
-                          loading
-                              ? const Padding(
-                                  key: Key('trial_paywall_timeline_pending'),
-                                  padding: EdgeInsets.symmetric(horizontal: 16),
-                                  child: _Skeleton(height: 120),
-                                )
-                              : const SizedBox.shrink()
-                        else
+                        // When the first charge happens comes before the carousel: both timeline rows stay above
+                        // the pinned footer at the default text size, down to a 667pt phone.
+                        if (terms == _TrialTerms.freeTrial && !playTrialUnknown) ...[
                           _Card(
                             key: const Key('trial_paywall_timeline'),
                             child: Column(
@@ -755,7 +732,30 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
                               ],
                             ),
                           ),
-                        const SizedBox(height: 16),
+                          const SizedBox(height: 20),
+                        ] else if (terms == _TrialTerms.freeTrial && loading) ...[
+                          const Padding(
+                            key: Key('trial_paywall_timeline_pending'),
+                            padding: EdgeInsets.symmetric(horizontal: 16),
+                            child: _Skeleton(height: 120),
+                          ),
+                          const SizedBox(height: 20),
+                        ],
+                        SizedBox(
+                          height: 250,
+                          child: PageView.builder(
+                            controller: _slides,
+                            itemCount: slides.length,
+                            onPageChanged: (index) => setState(() => _slide = index),
+                            itemBuilder: (context, index) => Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 6),
+                              child: _SlideCard(spec: slides[index]),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                        _Dots(count: slides.length, current: _slide),
+                        const SizedBox(height: 22),
                         _Card(
                           child: Column(
                             children: [
