@@ -233,7 +233,10 @@ def complete(lane, item, binding):
     lane.merge.commit_next(lane.uid, 2)
 
 
-def test_finalize_racing_projection_and_replay_preserve_one_visible_record(lane):
+@pytest.mark.parametrize('engine', ['python', 'to_go', 'go'])
+def test_finalize_racing_projection_and_replay_preserve_one_visible_record(lane, engine):
+    owner = lane.client.collection(f'{lane.store.namespace}_owners').document(owner_key(lane.uid))
+    owner.set({'batch_engine': engine, 'batch_engine_epoch': 7})
     item, binding, live = native(lane, status='processing')
     register_recording(lane.uid, live, store=lane.store, now=0)
     # Current admission requires completed finalization. Admit a completed row,
@@ -257,6 +260,7 @@ def test_finalize_racing_projection_and_replay_preserve_one_visible_record(lane)
     assert len(active_rows(lane)) == 1 and active_rows(lane)[0]['record_projection_revision'] == 1
     accounting = lane.projector.store.prepare_accounting(binding, 3)
     assert accounting['seconds'] == 4 and accounting['completed'] and not accounting['updates']
+    assert owner.get().get('batch_engine') == engine and owner.get().get('batch_engine_epoch') == 7
 
 
 @pytest.mark.parametrize(
@@ -894,3 +898,40 @@ def test_registered_nonterminal_stt_is_not_settled_by_summary_exhaustion(lane):
     job = lane.projector.store.ref('jobs', item.segment_id).get().to_dict()
     assert job['state'] == 'record_pending'
     assert not empty_transcription.terminal(active_rows(lane)[0])
+
+
+@pytest.mark.parametrize('engine', ['to_go', 'go'])
+def test_native_claim_and_python_admission_have_one_winner(lane, engine):
+    from threading import Barrier
+    from utils.batch_pipeline import go_native_record
+
+    item, binding, row = native(lane)
+    row['record_upload_revision'] = 1
+    lane.user.collection('conversations').document(row['id']).update({'record_upload_revision': 1})
+    assert register_recording(lane.uid, row, store=lane.store, now=0)
+    owner = lane.client.collection(f'{lane.store.namespace}_owners').document(owner_key(lane.uid))
+    owner.set({'batch_engine': engine, 'batch_engine_epoch': 7})
+    marker = {'engine_epoch': 7, 'handle': 'bp_go_' + 'a' * 64, 'claim_token': 'one', 'upload_revision': 1}
+    start = Barrier(2, timeout=10)
+
+    def claim():
+        start.wait()
+        return getattr(go_native_record, '_claim')(
+            lane.store, lane.uid, binding.content_id, item.segment_id, marker, 1, None, None, lease_until=601
+        )
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        go = pool.submit(claim)
+        start.wait()
+        python = admit(lane.store, [item], binding, 1, namespace=lane.store.namespace)
+        winner = go.result(timeout=30)
+    job = lane.store.run(lambda tx: tx.get('jobs', item.segment_id))
+    ledger = lane.store.run(lambda tx: tx.get('content', f'{lane.uid}/{binding.content_id}'))
+    if winner == 'claimed':
+        assert python == {'outcome': 'busy', 'job_id': marker['handle']}
+        assert job['state'] == 'record_pending' and ledger['claim_token'] == marker['claim_token']
+        assert not owner.get().to_dict().get('revision')
+    else:
+        assert winner == 'python' and python == {'outcome': 'batch', 'job_id': binding.job_id}
+        assert job['state'] == 'ready' and ledger['job_id'] == binding.job_id
+        assert owner.get().get('revision') == 1

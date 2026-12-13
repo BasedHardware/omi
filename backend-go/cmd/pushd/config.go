@@ -32,6 +32,10 @@ type config struct {
 	shadowSettings pushd.Settings
 	// adapters selects the production adapters.
 	adapters adapterConfig
+	// sharedSecret is PUSHER_SHARED_SECRET. When nonempty, a trigger stream must present it in
+	// X-Pusher-Secret or is refused 403 before the upgrade; empty accepts every caller, as
+	// Python Pusher does, so callers can be configured before verification is turned on.
+	sharedSecret []byte
 }
 
 const (
@@ -46,6 +50,9 @@ func readConfig(lookup lookupEnv) (config, error) {
 	}
 	if v, ok := lookup("PUSHD_ADDR"); ok && v != "" {
 		cfg.addr = v
+	}
+	if v, ok := lookup("PUSHER_SHARED_SECRET"); ok && v != "" {
+		cfg.sharedSecret = []byte(v)
 	}
 	if v, ok := lookup("PUSHD_MODE"); ok && v != "" {
 		cfg.mode = v

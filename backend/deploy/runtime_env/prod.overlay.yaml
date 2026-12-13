@@ -731,6 +731,10 @@ overlay:
             secret: PLAY_ACCOUNT_ID_HMAC_KEY
             version: latest
         env:
+          # #28424 step 1 (chief of staff, Dec 13): the 5 blocked paid owners, tags only. Widening is the
+          # chief's call after 24 h clean; see config/feature-flags.yaml. Roll back by setting the value to ''
+          # on all four services; never delete the line (Cloud Run keeps omitted env entries).
+          SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997', category: rollout}
           GO_BATCH_WORKERD_URL: &batch_workerd_url {value: 'https://workerd-intake.internal.omi.me', category: service_discovery}
           GO_BATCH_WORKERD_AUDIENCE: &batch_workerd_audience {value: 'https://workerd-intake.internal.omi.me', category: service_auth}
           GO_QUEUE_ERASE_URL: &go_queue_erase_url {value: 'https://workerd-erase.internal.omi.me/internal/v1/tenant-erase', category: service_discovery}
@@ -1267,6 +1271,7 @@ overlay:
             secret: OMI_PLUGIN_TRANSPORT_JSON
             version: latest
         env:
+          SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997', category: rollout}
           GO_BATCH_WORKERD_URL: *batch_workerd_url
           GO_BATCH_WORKERD_AUDIENCE: *batch_workerd_audience
           GO_QUEUE_ERASE_URL: *go_queue_erase_url
@@ -1611,6 +1616,13 @@ overlay:
             category: rollout
           CONVERSATION_RELEVANCE_JEV_PERCENT:
             value: '100'
+          # Speaker resolution may run up to 120 s instead of 45 s, on backend-sync only. Above 45 s it goes
+          # only to v3 backfill of historical rows, capped so a v3 pass or request keeps 90 s for notes; every
+          # End and summary stays at 45 s (utils/conversations/speaker_budget.py). At 45 s, 81 of 182 long
+          # conversations (40+ segments) ran out of time in revalidation (Dec 13 17:22-18:22Z). Rollback: set
+          # '45'; never delete the line (Cloud Run keeps omitted entries). An empty, broken or >300 value falls
+          # back to 45.
+          CONVERSATION_SPEAKER_RESOLUTION_BUDGET_SECONDS: {value: '120', category: config}
           NOTES_TIER_ESCALATION_ENABLED:
             value: 'true'
             category: rollout
@@ -1791,6 +1803,7 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
+          SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997', category: rollout}
           GO_BATCH_WORKERD_URL: *batch_workerd_url
           GO_BATCH_WORKERD_AUDIENCE: *batch_workerd_audience
           GO_QUEUE_ERASE_URL: *go_queue_erase_url
@@ -2253,6 +2266,7 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
+          SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997', category: rollout}
           # SCA-7791: progressive stuck-defer backoff rolled back after its first 6 h window: done/processed fell
           # below baseline. Keep an explicit 'false'; deleting the line would leave the served 'true' in place.
           ENRICHMENT_STUCK_DEFER_PROGRESSIVE_BACKOFF: {value: 'false', category: rollout}

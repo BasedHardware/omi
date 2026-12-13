@@ -1117,6 +1117,7 @@ def _load_sync_router_for_fast_path():
         sys.modules[mod_name] = MagicMock()
 
     sys.modules['database.legal_holds'].DestructiveOperationInProgress = actual_destructive_operation_in_progress
+    sys.modules['utils.sync.capture_manifest'].RECOVERY_HEADER = 'X-Omi-Wal-Coverage-Recovery'
 
     # utils.conversations is a namespace package on disk (no __init__.py), so the
     # sync pipeline's submodule imports resolve only through a real __path__.

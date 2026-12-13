@@ -20,6 +20,15 @@ def flow(monkeypatch):
         {path: {'uid': 'owner', 'category': 'personality-emulation', 'connected_accounts': ['omi'], 'name': 'original'}}
     )
     monkeypatch.setattr(apps_db, 'get_firestore_client', lambda: database)
+    monkeypatch.setattr(
+        apps,
+        'get_persona_by_id_db',
+        lambda pid: (
+            dict(database.rows[(apps_db.apps_collection, pid)])
+            if (apps_db.apps_collection, pid) in database.rows
+            else None
+        ),
+    )
     monkeypatch.setattr(apps, 'get_user_from_uid', lambda uid: {'uid': uid})
     provider = SimpleNamespace(provider_id='apple.com')
     monkeypatch.setattr(apps.auth, 'get_user', lambda uid: SimpleNamespace(provider_data=[provider]))
