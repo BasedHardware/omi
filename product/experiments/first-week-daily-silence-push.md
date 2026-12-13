@@ -21,6 +21,15 @@ not being deleted. At most one per local day, 6 per account, 2000 per UTC day ac
 No stored time zone, no due moment. Both arms take the same Redis claims in the same order. The
 account and its newest conversation are read again right before the claims.
 
+**Connected, no conversation: excluded from both arms (2026-12-13).** An owner whose audio reached
+the server without a conversation had the pendant connected and must not be told to put it on:
+an offline upload that arrived in the previous 24 hours or one since the newest conversation that
+is not completed yet (upload ledger), or a capture socket opened in the previous 24 hours whose row
+was not kept (`database.notifications.capture_since`, the same read as `skip-day-silence-push`). Such
+an account is no due moment in either arm and keeps the 24 to 72 h push as today; the pass line
+counts it as `connected_no_conversation`. It misses a pendant connected over BLE that sent no audio
+and audio still on the phone, and neither record names the device.
+
 **Arms.** Halves by `sha1("first-week-daily-silence-push-arm.{uid}")`, independent of the rollout
 hash, so a rollout change never moves an account (the mechanism of `yearly-switch-price-test`).
 - `control`: nothing new is sent. The 24 to 72 h silent-device push applies as today (paying
@@ -76,6 +85,14 @@ have a proven pendant conversation and a time zone. Replaying the rule over the 
 at least one. That replay has no 6-per-account cap, token or deletion check, so it is an upper
 estimate. At 100% that is about 540 accounts per arm per week, each with one first due moment; two
 weeks give about 1,000 per arm, enough to see a difference of about 6 points in the primary metric.
+
+**Power (prod replay of UTC days 2026-12-06..12, read-only, 2026-12-13).** With the connected
+exclusion (15.7% of due moments), about 215 accounts a arm have their first due moment on the first
+day (the stock of owners already in their first week), then about 31 a arm a day; the 540 a arm a
+week above counted that stock as weekly flow. The primary metric's base rate is about 12.5% (control
+12.4%, test 12.7%, no push in either). A 5-point difference at two-sided alpha 0.05 and power 0.8
+needs about 800 a arm: about 20 days of enrolment. At a 28 to 33% base it needs 1,328 to 1,434 a arm,
+37 to 41 days. Half and half stays.
 
 **Decision rule.** Ship the daily push to every new owner if the primary metric is at least 5 points
 higher in `test` and `days_with_conversation` is not lower. Nik decides any ship.

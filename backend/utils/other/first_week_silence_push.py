@@ -15,6 +15,11 @@ Who is due, the same for both arms:
 - today is day 1 to 7 after the local day that conversation ended on. Day 0 (the same local
   day) and day 8 on are never due; neither is a 7th day once the account has had 6;
 - no conversation of the account, of any source, ended in the previous 24 hours;
+- no capture reached the server without a conversation (``notification_db.capture_since``): no
+  offline upload arrived and no capture socket opened in the previous 24 hours, and no upload since
+  the newest conversation is still unfinished. Such an owner had the pendant connected but got no
+  conversation (parked or late audio), so is not told to put it on: no due moment in either arm,
+  and the 24 to 72 h push applies as today (``handles`` does not claim the account);
 - it is the 10:00 hour of the account's stored time zone (outside the 22:00 to 08:00 quiet
   hours); an account with no usable time zone is never due;
 - notifications are on, the account is not being deleted and it has a push token.
@@ -150,6 +155,9 @@ PAST_CUTOFF = 'past_cutoff'
 EXPOSURE_NOT_ACCEPTED = 'exposure_not_accepted'
 PAST_WINDOW = 'past_window'
 # Outcomes that are a due moment.
+# Refusals of an account whose audio reached the server without a conversation, by record
+# (``notification_db.capture_since``); the pass line sums them as connected_no_conversation.
+CONNECTED_PREFIX = 'connected_'
 _DUE_OUTCOMES = frozenset({SENT, WOULD_SEND, NOT_DELIVERED, CONTROL_DUE})
 # Outcomes that used up one of the day's due moments.
 _SPENDS_A_SLOT = _DUE_OUTCOMES | {EXPOSURE_NOT_ACCEPTED}
@@ -330,7 +338,17 @@ def handles(uid: str, now: datetime) -> bool:
     if user is None:
         return False
     refusal, _first = week_refusal(uid, user, now)
-    return refusal is None
+    if refusal is not None:
+        return False
+    newest = notification_db.get_newest_conversation(uid)
+    return newest is None or connected_refusal(uid, newest, now) is None
+
+
+def connected_refusal(uid: str, newest: notification_db.NewestConversation, now: datetime) -> Optional[str]:
+    """``connected_<record>`` when audio reached the server since the newest conversation ended but
+    no conversation came of it (``notification_db.capture_since``); None when nothing did."""
+    capture = notification_db.capture_since(uid, newest.last_activity_at, now - SILENT_AFTER, now)
+    return None if capture is None else CONNECTED_PREFIX + capture
 
 
 class _PassClock:
@@ -456,6 +474,8 @@ def _consider(uid: str, user: Mapping[str, Any], now: datetime, dry_run: bool, c
         return refusal or 'no_pendant_conversation'
     newest = notification_db.get_newest_conversation(uid)
     refusal = due_refusal(user, first.last_activity_at, newest, now)
+    if refusal is None and newest is not None:
+        refusal = connected_refusal(uid, newest, now)
     if refusal is not None:
         return refusal
     if account_deletion_blocks_user_work(uid):
@@ -654,11 +674,13 @@ async def run_first_week_silence_push(now: Optional[datetime] = None) -> Optiona
     if not dry_run:
         await _report_outcomes(now, started, deadline, outcomes)
     logger.info(
-        'first_week_silence_push pass mode=%s signups=%d in_hour=%d due=%d sent=%d duration_s=%.1f outcomes=%s',
+        'first_week_silence_push pass mode=%s signups=%d in_hour=%d due=%d connected_no_conversation=%d sent=%d '
+        'duration_s=%.1f outcomes=%s',
         current_mode,
         len(users),
         len(in_hour),
         sum(outcomes[name] for name in _DUE_OUTCOMES),
+        sum(count for name, count in outcomes.items() if name.startswith(CONNECTED_PREFIX)),
         outcomes[SENT],
         monotonic() - started,
         dict(sorted(outcomes.items())),

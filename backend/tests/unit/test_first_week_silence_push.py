@@ -70,6 +70,9 @@ class World:
         self.delivered = 1
         self.reads: List[str] = []
         self.on_fresh_read: Optional[Callable[[], None]] = None
+        # The server record of capture without a conversation, per account (``capture_since``).
+        self.capture: Dict[str, str] = {}
+        self.capture_reads: List[Tuple[str, datetime, datetime, datetime]] = []
         # Accounts on an active paid plan, which the 24 to 72 h pass reads.
         self.paying: set[str] = set()
         self.add(TEST_UID)
@@ -179,6 +182,12 @@ class World:
             push.notification_db, 'recording_relayed_by_phone_app', lambda uid, rid: uid in self.paired and bool(rid)
         )
         monkeypatch.setattr(push.notification_db, 'get_all_tokens', lambda uid, **_k: list(self.tokens.get(uid, [])))
+
+        def capture_since(uid: str, silent_since: datetime, day_ago: datetime, now: datetime) -> Optional[str]:
+            self.capture_reads.append((uid, silent_since, day_ago, now))
+            return self.capture.get(uid)
+
+        monkeypatch.setattr(push.notification_db, 'capture_since', capture_since)
         monkeypatch.setattr(push, 'account_deletion_blocks_user_work', lambda uid: uid in self.deleting)
         monkeypatch.setattr(push.claims, 'claim_today', claim_today)
         monkeypatch.setattr(push.claims, 'claimed_today', claimed_today)
@@ -299,7 +308,10 @@ def test_dry_run_logs_who_would_be_due_and_writes_nothing(world: World, monkeypa
     assert (
         f'first_week_silence_push dry_run would_send uid={CONTROL_UID} day=1 arm=control enrolled=False' in caplog.text
     )
-    assert 'first_week_silence_push pass mode=dry_run signups=2 in_hour=2 due=2 sent=0' in caplog.text
+    assert (
+        'first_week_silence_push pass mode=dry_run signups=2 in_hour=2 due=2 connected_no_conversation=0 sent=0'
+        in caplog.text
+    )
 
 
 def test_dry_run_counts_each_due_moment_once_per_local_day(world: World, monkeypatch: pytest.MonkeyPatch):
@@ -356,7 +368,10 @@ def test_test_arm_gets_the_push_that_opens_the_device_page(world: World, caplog)
     assert dict(intent.data) == {'type': 'silent_device', 'navigate_to': '/settings/device'}
     assert world.exposures() == [(TEST_UID, 'test')]
     assert f'first_week_silence_push sent uid={TEST_UID} day=1' in caplog.text
-    assert 'first_week_silence_push pass mode=on signups=1 in_hour=1 due=1 sent=1' in caplog.text
+    assert (
+        'first_week_silence_push pass mode=on signups=1 in_hour=1 due=1 connected_no_conversation=0 sent=1'
+        in caplog.text
+    )
 
 
 def test_control_arm_sends_nothing_but_is_counted(world: World, caplog):
@@ -372,7 +387,7 @@ def test_control_arm_sends_nothing_but_is_counted(world: World, caplog):
     assert CONTROL_UID in world.today and world.account_counts[CONTROL_UID] == 1
     assert world.day_counts == {'2026-12-02': 2}
     assert f'first_week_silence_push would_send uid={CONTROL_UID} day=1 arm=control' in caplog.text
-    assert 'due=2 sent=1' in caplog.text
+    assert 'due=2 connected_no_conversation=0 sent=1' in caplog.text
 
 
 def test_exposure_names_the_flag_and_the_arm_for_posthog(world: World):
@@ -897,6 +912,33 @@ def test_a_test_arm_account_the_daily_pass_will_not_serve_keeps_the_24h_push(wor
         world.account_counts[TEST_UID] = push.MAX_PER_WEEK
     old, _new = world.tick(NOW)
     assert old[old_push.SENT] == 1 and old['first_week_rule'] == 0
+    assert [intent.source for intent in world.sent] == ['silent_device_push']
+
+
+@pytest.mark.parametrize('record', ['upload_arrived', 'upload_unfinished', 'listen_session'])
+def test_audio_that_reached_the_server_without_a_conversation_is_no_due_moment_in_either_arm(
+    world: World, record: str, caplog
+):
+    world.add(TEST_UID, first_days_ago=2)
+    world.add(CONTROL_UID, first_days_ago=2)
+    world.capture = {TEST_UID: record, CONTROL_UID: record}
+    with caplog.at_level(logging.INFO):
+        outcomes = world.run()
+    assert outcomes[f'connected_{record}'] == 2
+    assert world.sent == [] and world.events == [] and world.dues == {}
+    assert 'due=0 connected_no_conversation=2 sent=0' in caplog.text
+    # The read spans the silence since the newest conversation and the last 24 hours.
+    uid, silent_since, day_ago, now = world.capture_reads[0]
+    assert silent_since == world.rows[uid][-1].last_activity_at and day_ago == NOW - push.SILENT_AFTER and now == NOW
+
+
+def test_a_connected_test_arm_account_keeps_the_24h_push(world: World):
+    world.paying.add(TEST_UID)
+    world.add(TEST_UID, first_days_ago=2)
+    world.capture = {TEST_UID: 'upload_unfinished'}
+    assert push.handles(TEST_UID, NOW) is False
+    old, new = world.tick(NOW)
+    assert old[old_push.SENT] == 1 and old['first_week_rule'] == 0 and new['connected_upload_unfinished'] == 1
     assert [intent.source for intent in world.sent] == ['silent_device_push']
 
 
