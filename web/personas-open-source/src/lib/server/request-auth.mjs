@@ -22,6 +22,7 @@ export async function firebaseUidFromRequest(req, { apiKey, fetchImpl = fetch } 
   if (!token || !apiKey) return null;
 
   let response;
+  let body;
   try {
     response = await fetchImpl(
       `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(
@@ -34,13 +35,15 @@ export async function firebaseUidFromRequest(req, { apiKey, fetchImpl = fetch } 
         signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS),
       },
     );
+    if (response.status === 429 || response.status >= 500)
+      throw new VerificationUnavailable();
+    if (!response.ok) return null;
+    // The timeout also covers the body; a stalled or failed read is an outage, not a bad token.
+    body = await response.json();
   } catch {
     throw new VerificationUnavailable();
   }
-  if (response.status === 429 || response.status >= 500)
-    throw new VerificationUnavailable();
-  if (!response.ok) return null;
-  const user = (await response.json().catch(() => ({}))).users?.[0];
+  const user = body?.users?.[0];
   if (!user?.localId || user.disabled === true) return null;
   return user.localId;
 }

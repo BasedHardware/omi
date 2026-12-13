@@ -92,7 +92,14 @@ test('a lookup outage is 503, not a bad token', async () => {
     throw new Error('network');
   };
   const overloaded = async () => ({ ok: false, status: 503, json: async () => ({}) });
-  for (const fetchImpl of [throwing, overloaded]) {
+  const stalledBody = async () => ({
+    ok: true,
+    status: 200,
+    json: async () => {
+      throw new DOMException('timed out', 'TimeoutError');
+    },
+  });
+  for (const fetchImpl of [throwing, overloaded, stalledBody]) {
     assert.deepEqual(
       await authorizeUid(request('Bearer t'), 'alice', { apiKey: 'k', fetchImpl }),
       { status: 503, error: 'Verification unavailable' },
