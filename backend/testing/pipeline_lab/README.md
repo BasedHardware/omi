@@ -504,7 +504,7 @@ name, uid or id); a bool, a non-finite number or a longer string is an extractor
 **The web view** (`view DIR`, or `scenario view DIR`) is a stateless read-only page on loopback: the verdict
 and checks, Home as the route returned it with a snapshot picker and a "Not on Home" group, a timeline of
 recordings, seals, landings, sync arrivals, gaps, Finish and checkpoints, a detail drawer, the stand-ins, and
-base/head for a compare. "On Home" means the server's Home routes returned the conversation
+a comparison arm picker against the baseline, metric deltas and harness drift for compare runs. "On Home" means the server's Home routes returned the conversation
 (`GET /v1/conversations` and `/v1/conversations/live`, as the app calls them for a v3 account); the phone's
 own client-side filtering is not modelled.
 

@@ -5,7 +5,7 @@
 (() => {
   const $ = (id) => document.getElementById(id);
   // zoom: null = the range that holds the Home moment shown; 'run' | 'events' once the reader picks one.
-  const state = { overview: null, name: null, data: null, snap: null, card: null, side: null, zoom: null, repeat: 1 };
+  const state = { overview: null, arm: null, name: null, data: null, snap: null, card: null, side: null, zoom: null, repeat: 1 };
   const THEMES = ['auto', 'light', 'dark'];
 
   // ---- tiny DOM helper ------------------------------------------------------------------------
@@ -197,10 +197,11 @@
     const raw = location.hash.replace(/^#\/?/, '');
     const [name, q] = raw.split('?');
     const p = new URLSearchParams(q || '');
-    return { name: decodeURIComponent(name || ''), snap: p.get('snap'), card: p.get('card'), theme: p.get('theme'), zoom: p.get('zoom'), repeat: p.get('repeat') };
+    return { name: decodeURIComponent(name || ''), arm: p.get('arm'), snap: p.get('snap'), card: p.get('card'), theme: p.get('theme'), zoom: p.get('zoom'), repeat: p.get('repeat') };
   }
   function writeHash() {
     const p = new URLSearchParams();
+    if (state.arm && state.arm !== state.overview.arms[1]) p.set('arm', state.arm);
     if (state.snap !== null) p.set('snap', state.snap);
     if (state.card) p.set('card', state.card);
     if (state.zoom) p.set('zoom', state.zoom);
@@ -222,11 +223,15 @@
       $('main').replaceChildren(h('p', { class: 'empty', text: `Could not read the run directory: ${err.message}` }));
       return;
     }
+    if (isCompare()) {
+      const candidates = state.overview.arms.slice(1);
+      state.arm = candidates.includes(want.arm) ? want.arm : candidates[0];
+    }
     renderHeader();
     renderRail();
     const names = state.overview.scenarios || [];
     if (!names.length) {
-      $('main').replaceChildren(h('p', { class: 'notice', text: `No scenario directories (with result.json, home.json or scenario.json) in ${state.overview.root}.` }));
+      render();
       return;
     }
     await select(names.includes(want.name) ? want.name : names[0], want.snap, want.card, state.repeat);
@@ -254,7 +259,8 @@
   }
 
   const isCompare = () => state.overview && state.overview.kind === 'compare';
-  const primarySide = () => (isCompare() ? 'head' : 'run');
+  const baseline = () => state.overview.arms?.[0];
+  const primarySide = () => state.arm || 'run';
   const primaryBundle = () => (state.data && state.data.sides[primarySide()]) || null;
 
   // ---- header and rail ------------------------------------------------------------------------
@@ -272,7 +278,7 @@
     const o = state.overview;
     const meta = $('run-meta');
     meta.replaceChildren();
-    const sides = isCompare() ? ['base', 'head'] : ['run'];
+    const sides = isCompare() ? [baseline(), primarySide()] : ['run'];
     for (const side of sides) {
       const info = runInfo(side);
       const prefix = isCompare() ? `${side} ` : '';
@@ -298,11 +304,11 @@
     list.replaceChildren();
     for (const name of o.scenarios) {
       const head = (o.sides[primarySide()] || {}).outcomes || {};
-      const base = isCompare() ? ((o.sides.base || {}).outcomes || {})[name] : null;
+      const base = isCompare() ? ((o.sides[baseline()] || {}).outcomes || {})[name] : null;
       const btn = h('button', { type: 'button', 'data-name': name, 'aria-current': 'false', title: name, onclick: () => select(name) },
         mark(head[name] || 'unknown'),
         h('span', { class: 'rail-text' }, h('span', { class: 'rail-name' }, breakable(name)),
-          isCompare() ? h('span', { class: 'rail-sub', text: `base: ${outcomeOf(base || 'unknown').text.toLowerCase()}` }) : null));
+          isCompare() ? h('span', { class: 'rail-sub', text: `${baseline()}: ${outcomeOf(base || 'unknown').text.toLowerCase()}` }) : null));
       list.append(h('li', {}, btn));
     }
     const notes = $('rail-notes');
@@ -315,11 +321,55 @@
   }
 
   // ---- main panel -----------------------------------------------------------------------------
+  function comparisonSection() {
+    const { arms, compare } = state.overview;
+    const base = baseline();
+    const arm = primarySide();
+    const section = h('section', { class: 'section', 'aria-label': 'Comparison' });
+    section.append(h('h2', { text: 'Comparison' }));
+    const picker = h('select', { 'aria-label': 'Comparison arm', onchange: (event) => {
+      state.arm = event.target.value;
+      state.side = null;
+      renderHeader();
+      renderRail();
+      if (state.name) select(state.name);
+      else render();
+    } }, arms.slice(1).map((name) => h('option', { value: name, selected: name === arm, text: name })));
+    section.append(h('p', {}, `Baseline: ${base} · Compare with `, arms.length > 2 ? picker : arm));
+
+    const harness = compare.harness;
+    if (harness?.error) {
+      section.append(h('p', { class: 'notice', text: `Harness check failed: ${harness.error}` }));
+    } else if (harness?.drift) {
+      const different = Object.keys(harness.arms || {}).filter((name) => harness.arms[name].same_as_ran === false);
+      section.append(h('p', { class: 'notice', text: `Harness drift: this checkout’s checks differ from those in ${different.join(', ')}.` }));
+    }
+
+    const metrics = compare.metrics;
+    if (metrics?.keys?.length) {
+      const table = h('table', { class: 'checks', 'aria-label': 'Comparison metrics' },
+        h('thead', {}, h('tr', {}, ['Metric', base, arm, 'Delta'].map((label) => h('th', { scope: 'col', text: label })))));
+      const body = h('tbody', {}, metrics.keys.map((key) => h('tr', {},
+        h('th', { scope: 'row', text: key }),
+        [metrics.values[base]?.[key], metrics.values[arm]?.[key], metrics.deltas[arm]?.[key]].map((v) => h('td', { text: valueText(v) })))));
+      table.append(body);
+      section.append(table);
+    }
+    for (const name of [base, arm]) {
+      for (const [metric, error] of Object.entries(metrics?.errors?.[name] || {})) {
+        section.append(h('p', { class: 'notice', text: `${name} · ${metric}: ${error}` }));
+      }
+    }
+    return section;
+  }
+
   function render() {
     const b = primaryBundle();
     const main = $('main');
-    const parts = [];
-    if (!b) {
+    const parts = isCompare() && state.overview.compare?.schema === 2 ? [comparisonSection()] : [];
+    if (!state.name) {
+      parts.push(h('p', { class: 'notice', text: `No scenario directories (with result.json, home.json or scenario.json) in ${state.overview.root}.` }));
+    } else if (!b) {
       parts.push(h('p', { class: 'notice', text: `This scenario is not in ${primarySide()}/.` }));
     } else {
       parts.push(verdictSection(b));
@@ -357,9 +407,9 @@
       h('div', { class: `big ${m.cls}`, role: 'status' }, h('span', { 'aria-hidden': 'true', text: m.icon }),
         h('span', {}, m.text, m.note ? h('small', { text: m.note }) : null))));
     if (isCompare()) {
-      const base = state.data.sides.base;
-      const bo = ((state.overview.sides.base || {}).outcomes || {})[state.name];
-      sec.append(h('p', { class: 'meta-line' }, 'base: ', base ? mark(bo || 'unknown') : 'not in base/', '  head: ', mark(outcome)));
+      const base = state.data.sides[baseline()];
+      const bo = ((state.overview.sides[baseline()] || {}).outcomes || {})[state.name];
+      sec.append(h('p', { class: 'meta-line' }, `${baseline()}: `, base ? mark(bo || 'unknown') : `not in ${baseline()}/`, `  ${primarySide()}: `, mark(outcome)));
     }
     const repeats = b.repeats || [];
     if (repeats.length > 1) {
@@ -480,12 +530,12 @@
     sec.append(pick);
     const cols = h('div', { class: 'home-cols' });
     if (isCompare()) {
-      const base = state.data.sides.base;
+      const base = state.data.sides[baseline()];
       const headSnap = snaps[state.snap];
       const baseSnaps = snapshotsOf(base);
       const baseSnap = baseSnaps.find((s) => s.label === headSnap.label) || baseSnaps[baseSnaps.length - 1];
       const diff = compareCards(cardsOf(base, baseSnap), cardsOf(b, headSnap));
-      cols.append(phone('base', base, baseSnap, diff.base), phone('head', b, headSnap, diff.head));
+      cols.append(phone(baseline(), base, baseSnap, diff.base), phone(primarySide(), b, headSnap, diff.head));
       sec.append(cols);
       sec.append(compareSummary(diff));
     } else {
@@ -591,15 +641,15 @@
     const box = h('div', { class: 'compare-summary' });
     const changed = diff.rows.filter((r) => !r.base || !r.head || (r.fields && r.fields.length));
     if (!changed.length) {
-      box.append(h('p', { text: 'Base and head agree.' }));
+      box.append(h('p', { text: `${baseline()} and ${primarySide()} agree.` }));
     } else {
       const fields = [...new Set(changed.flatMap((r) => (r.base && r.head ? r.fields : ['present'])))];
       const named = fields.map((f) => (f === 'present' ? 'on one side only' : f));
       box.append(h('p', { text: `${plural(changed.length, 'card differs', 'cards differ')}: ${named.join(', ')}.` }));
       const ul = h('ul');
       for (const row of changed) {
-        if (!row.base) ul.append(h('li', { text: `${cardName(row.head)}: only in head.` }));
-        else if (!row.head) ul.append(h('li', { text: `${cardName(row.base)}: only in base.` }));
+        if (!row.base) ul.append(h('li', { text: `${cardName(row.head)}: only in ${primarySide()}.` }));
+        else if (!row.head) ul.append(h('li', { text: `${cardName(row.base)}: only in ${baseline()}.` }));
         else {
           const what = row.fields.map((f) => {
             const pick = { title: 'title', words: 'words', 'tile state': 'tile' }[f];
@@ -611,18 +661,20 @@
       box.append(ul);
     }
     const cmp = state.overview.compare;
-    const entry = cmp && Array.isArray(cmp.scenarios) ? cmp.scenarios.find((x) => x && x.name === state.name) : null;
+    const row = cmp && Array.isArray(cmp.scenarios) ? cmp.scenarios.find((x) => x && x.name === state.name) : null;
+    const entry = row?.arms ? row.arms[primarySide()] : row;
     if (entry) {
+      const headOutcome = row.arms ? entry.outcome : entry.head;
       const lines = [];
-      if (entry.base !== entry.head) lines.push(`The outcome differs: base ${outcomeOf(entry.base).text.toLowerCase()}, head ${outcomeOf(entry.head).text.toLowerCase()}.`);
+      if (row.base !== headOutcome) lines.push(`The outcome differs: ${baseline()} ${outcomeOf(row.base).text.toLowerCase()}, ${primarySide()} ${outcomeOf(headOutcome).text.toLowerCase()}.`);
       const convs = entry.conversations || [];
-      if (!entry.differs) lines.push('At the end of the run, base and head agree on every conversation (compare.json).');
+      if (!entry.differs) lines.push(`At the end of the run, ${baseline()} and ${primarySide()} agree on every conversation (compare.json).`);
       else if (convs.length) lines.push(`At the end of the run, ${plural(convs.length, 'conversation differs', 'conversations differ')} (compare.json):`);
       box.append(...lines.map((t) => h('p', { text: t })));
       if (convs.length) {
         box.append(h('ul', {}, convs.map((c) => {
-          if (!c.base) return h('li', { text: `${c.key}: only in head.` });
-          if (!c.head) return h('li', { text: `${c.key}: only in base.` });
+          if (!c.base) return h('li', { text: `${c.key}: only in ${primarySide()}.` });
+          if (!c.head) return h('li', { text: `${c.key}: only in ${baseline()}.` });
           return h('li', { text: `${c.key}: ${c.fields.map((f) => `${f.replace(/_/g, ' ')} ${valueText(c.base[f])} → ${valueText(c.head[f])}`).join('; ')}.` });
         })));
       }
@@ -848,11 +900,11 @@
 
   // ---- selection and drawer -------------------------------------------------------------------
   function findCard(handle, side) {
-    const b = side === 'base' ? state.data.sides.base : primaryBundle();
+    const b = side === baseline() ? state.data.sides[baseline()] : primaryBundle();
     if (!b) return null;
     const snaps = snapshotsOf(b);
     let snap = snaps[state.snap];
-    if (side === 'base') {
+    if (side === baseline()) {
       const head = snapshotsOf(primaryBundle())[state.snap];
       snap = snaps.find((s) => head && s.label === head.label) || snaps[snaps.length - 1];
     }
