@@ -143,8 +143,11 @@ def attach_subscription_held_audio(response: Any, uid: str, allowance: Any, subs
     response.held_audio = client_held_audio(uid, allowance=allowance, subscription=subscription)
 
 
-def _number(value: Any) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+def _positive(value: Any) -> float | None:
+    """The value as a float when it is a real number above zero, else None."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+        return None
+    return float(value)
 
 
 def batch_held_totals(units: list[dict], held_count: int) -> dict:
@@ -157,10 +160,9 @@ def batch_held_totals(units: list[dict], held_count: int) -> dict:
     grouped: dict[str, dict] = {}
     seen, valid = 0.0, 0
     for unit in units:
-        cid, start, seconds = unit.get('conversation_id'), unit.get('capture_at'), unit.get('duration_seconds')
-        if not isinstance(cid, str) or not cid or not _number(start) or not _number(seconds):
-            continue
-        if start <= 0 or seconds <= 0:
+        cid = unit.get('conversation_id')
+        start, seconds = _positive(unit.get('capture_at')), _positive(unit.get('duration_seconds'))
+        if not isinstance(cid, str) or not cid or start is None or seconds is None:
             continue
         row = grouped.setdefault(cid, {'id': cid, 'started_at': start, 'seconds': 0.0})
         row['started_at'] = min(row['started_at'], start)
