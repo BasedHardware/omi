@@ -46,6 +46,7 @@ export default function App() {
 
     return () => {
       // Clean up subscription and manager when component unmounts
+      stopScanRef.current?.();
       subscription.remove();
       if (bleManagerRef.current) {
         bleManagerRef.current.destroy();
@@ -128,9 +129,10 @@ export default function App() {
     }
 
     // Don't clear devices list, just start scanning
+    stopScanRef.current?.();
     setScanning(true);
 
-    stopScanRef.current = omiConnection.scanForDevices(
+    const stopDeviceScan = omiConnection.scanForDevices(
       (device) => {
         setDevices((prev) => {
           // Check if device already exists
@@ -143,19 +145,18 @@ export default function App() {
       30000 // 30 seconds timeout
     );
 
-    // Auto-stop after 30 seconds
-    setTimeout(() => {
-      stopScan();
-    }, 30000);
+    const stop = () => {
+      if (stopScanRef.current !== stop) return;
+      stopScanRef.current = null;
+      clearTimeout(timeout);
+      stopDeviceScan();
+      setScanning(false);
+    };
+    stopScanRef.current = stop;
+    const timeout = setTimeout(stop, 30000);
   };
 
-  const stopScan = () => {
-    if (stopScanRef.current) {
-      stopScanRef.current();
-      stopScanRef.current = null;
-    }
-    setScanning(false);
-  };
+  const stopScan = () => stopScanRef.current?.();
 
   const connectToDevice = async (deviceId: string) => {
     try {

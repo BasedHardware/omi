@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: sca-6559-batch-admission-fixtures
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: block-fixture-pods-and-jobs
+  namespace: sca-6559-batch-admission-fixtures
+spec:
+  hard:
+    count/pods: "0"
+    count/jobs.batch: "0"

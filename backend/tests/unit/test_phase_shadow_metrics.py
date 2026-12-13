@@ -7,23 +7,20 @@ import pytest
 from prometheus_client import generate_latest
 
 from utils.conversations import phase_shadow as shadow
-from utils.conversations.phase import ConversationPhase as C, EpisodePhase as E
+from utils.conversations.phase import ConversationPhase as C
 
 
 @pytest.mark.parametrize('value', ['false', '0', 'off', 'no', ' OFF '])
 def test_switch_prevents_all_derivation_and_metrics(monkeypatch, value):
     monkeypatch.setenv('PHASE_SHADOW_ENABLED', value)
     derive = Mock(side_effect=AssertionError('must never derive'))
-    episode = Mock(side_effect=AssertionError('must never derive'))
     metric = Mock(side_effect=AssertionError('must never collect'))
     monkeypatch.setattr(shadow, 'derive_conversation_phase', derive)
-    monkeypatch.setattr(shadow, 'derive_episode_phase', episode)
     for collector in (shadow.SHADOW, shadow.AGE, shadow.ERRORS):
         monkeypatch.setattr(collector, 'labels', metric)
     for reader in shadow.READERS:
         shadow.observe(reader, {'uid': 'secret', 'id': 'secret'}, True)
     derive.assert_not_called()
-    episode.assert_not_called()
     metric.assert_not_called()
 
 
@@ -57,16 +54,6 @@ def test_collector_and_age_failures_never_escape_and_are_counted(monkeypatch):
         ({'processing_admitted_at': 20, 'created_at': 1}, C.PROCESSING, 20),
         ({'summary_first_pending_at': 30}, C.TRANSCRIBED, 30),
         ({'summary_completed_at': 40}, C.COMPLETE, 40),
-        ({'wrap_up_requested_at': 50}, E.CLOSING, 50),
-        ({'closed_at': 60}, E.CLOSED, 60),
-        ({'composed_at': 70}, E.COMPOSED, 70),
-        ({'closed_at': True}, E.CLOSED, None),
-        ({'closed_at': float('nan')}, E.CLOSED, None),
-        (
-            {'closed_at': datetime(2026, 11, 3, tzinfo=timezone.utc)},
-            E.CLOSED,
-            datetime(2026, 11, 3, tzinfo=timezone.utc).timestamp(),
-        ),
     ],
 )
 def test_phase_age_uses_only_existing_event_clock(row, phase, expected):

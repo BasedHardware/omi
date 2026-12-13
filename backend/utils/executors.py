@@ -45,6 +45,7 @@ import importlib
 import logging
 import os
 import queue
+import sys
 import threading
 from collections import deque
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -52,7 +53,9 @@ from contextlib import contextmanager
 from typing import Any, Callable, Coroutine, Dict, List, ParamSpec, TypeVar, cast
 
 from prometheus_client import REGISTRY, Gauge
+from config.backend_sync_workers import worker_budget, worker_directory
 from config.occasion_conversations import LIFECYCLE_V2_MODE_ENV
+from utils.executor_marks import holds_provider_permit
 from config.refactor_modes import serving_for
 
 logger = logging.getLogger(__name__)
@@ -71,10 +74,6 @@ T = TypeVar("T")
 # Static task vocabulary: never derive metric labels from arguments or task IDs.
 _TASKS = frozenset(
     {
-        'record_episode_finalized',
-        'record_moment',
-        'attach_conversation',
-        'process_with_episode_budget',
         'process_conversation',
         'extract_memories',
         '_save_summary_vector_fail_soft',
@@ -120,6 +119,10 @@ class MonitoredThreadPoolExecutor(ThreadPoolExecutor):
     def __init__(
         self, name: str, *, max_queue_size: int | None = None, wait_on_saturation: bool = False, **kwargs: Any
     ):
+        if kwargs.get('max_workers') is not None:
+            kwargs['max_workers'] = worker_budget(kwargs['max_workers'])
+        if max_queue_size is not None and worker_directory():
+            max_queue_size //= 2
         super().__init__(**kwargs)
         self.name = name
         EXECUTOR_MAX_WORKERS.labels(executor=name).set(self._max_workers)
@@ -343,6 +346,23 @@ from_segments_executor = MonitoredThreadPoolExecutor(
     wait_on_saturation=True,
     thread_name_prefix="from-segments",
 )
+# Isolate read-only enrichment calls which can outlive their stage waiter.
+from_segments_enrichment_executor = MonitoredThreadPoolExecutor(
+    name="from_segments_enrichment",
+    max_workers=8,
+    max_queue_size=4,
+    wait_on_saturation=True,
+    thread_name_prefix="from-segments-enrichment",
+)
+# Keyed iOS work can outlive the HTTP wait. Keep its longer provider calls
+# from filling the pool used by the other from-segments clients.
+ios_from_segments_executor = MonitoredThreadPoolExecutor(
+    name="ios_from_segments",
+    max_workers=4,
+    max_queue_size=4,
+    wait_on_saturation=True,
+    thread_name_prefix="ios-from-segments",
+)
 # Optional per-window LID must not hold the shared sync coordination pool.
 # Bound outstanding calls; run_blocking awaits capacity without blocking a loop.
 record_language_executor = MonitoredThreadPoolExecutor(
@@ -364,6 +384,16 @@ cleanup_executor = MonitoredThreadPoolExecutor(name="cleanup", max_workers=4, th
 # front of account wipes on cleanup's four workers.
 erasure_executor = MonitoredThreadPoolExecutor(name="erasure", max_workers=20, thread_name_prefix="erasure")
 storage_executor = MonitoredThreadPoolExecutor(name="storage", max_workers=128, thread_name_prefix="storage")
+# Revalidation is the bounded fan-out after batch identity decoding. Keep it
+# shared across conversations so concurrent passes cannot each create a pool.
+BATCH_IDENTITY_REVALIDATION_WORKERS = 8
+batch_identity_revalidation_executor = MonitoredThreadPoolExecutor(
+    name="batch_identity_revalidation",
+    max_workers=BATCH_IDENTITY_REVALIDATION_WORKERS,
+    max_queue_size=64,
+    wait_on_saturation=True,
+    thread_name_prefix="batch-identity-revalidation",
+)
 # Optional playback discovery cannot consume mandatory custody/readback workers.
 # Its process coordinator admits at most two calls; this pool has no queue.
 playback_metadata_executor = MonitoredThreadPoolExecutor(
@@ -420,11 +450,14 @@ _ALL_EXECUTORS = [
     sync_executor,
     auth_deadline_executor,
     from_segments_executor,
+    from_segments_enrichment_executor,
+    ios_from_segments_executor,
     record_language_executor,
     postprocess_executor,
     cleanup_executor,
     erasure_executor,
     storage_executor,
+    batch_identity_revalidation_executor,
     playback_metadata_executor,
     playback_debt_executor,
     speaker_tag_verify_executor,
@@ -437,21 +470,21 @@ _lifecycle_pools: dict[str, MonitoredThreadPoolExecutor] = {}
 _lifecycle_pools_lock = threading.Lock()
 
 
-def lifecycle_executor(uid: str, *, episode: bool = False) -> MonitoredThreadPoolExecutor:
-    """Isolate episode bookkeeping first; backpressure admitted postprocessing.
+def lifecycle_executor(uid: str) -> MonitoredThreadPoolExecutor:
+    """Backpressure admitted postprocessing.
 
     The legacy pool remains unchanged for shadow and off users. Async callers
     await capacity on these pools; sync submission fails explicitly on saturation.
     """
     if not serving_for(LIFECYCLE_V2_MODE_ENV, uid):
         return postprocess_executor
-    name = 'episode' if episode else 'postprocess_v2'
+    name = 'postprocess_v2'
     with _lifecycle_pools_lock:
         if name not in _lifecycle_pools:
             pool = MonitoredThreadPoolExecutor(
                 name,
-                max_workers=2 if episode else 24,
-                max_queue_size=8 if episode else 96,
+                max_workers=24,
+                max_queue_size=96,
                 wait_on_saturation=True,
                 thread_name_prefix=name,
             )
@@ -492,23 +525,24 @@ def get_context_executor() -> MonitoredThreadPoolExecutor:
         return _context_executor
 
 
+FAST_FINISH_CHUNK_WORKERS = 16
 _fast_finish_chunk_executor: MonitoredThreadPoolExecutor | None = None
 _fast_finish_chunk_executor_lock = threading.Lock()
 
 
 def get_fast_finish_chunk_executor() -> MonitoredThreadPoolExecutor:
-    """Leaf provider requests for v3 fast-finish chunks: six at once per process.
+    """Leaf provider requests for v3 fast-finish chunks: sixteen at once per process.
 
     The pass that submits them coordinates from ``storage_executor``, never from this pool. The queue
     is bounded by its callers, not here: two short-pass slots of four chunks plus one long-pass slot
-    of three is eleven submissions at most, and a submission-slot bound would race the done callback
-    that frees it. A long pass's three leave three workers for short Finishes.
+    of twelve is twenty submissions at most, and a submission-slot bound would race the done callback
+    that frees it. A long pass's twelve leave four workers for short Finishes.
     """
     global _fast_finish_chunk_executor
     with _fast_finish_chunk_executor_lock:
         if _fast_finish_chunk_executor is None:
             _fast_finish_chunk_executor = MonitoredThreadPoolExecutor(
-                name='fast_finish_chunk', max_workers=6, thread_name_prefix='ff-chunk'
+                name='fast_finish_chunk', max_workers=FAST_FINISH_CHUNK_WORKERS, thread_name_prefix='ff-chunk'
             )
             _ALL_EXECUTORS.append(_fast_finish_chunk_executor)
         return _fast_finish_chunk_executor
@@ -753,6 +787,18 @@ def _classify_byok_halt_in_context(fn: Callable[P, T]) -> Callable[P, T]:
     return run
 
 
+def bind_privacy_worker(ctx: contextvars.Context, *, hold: bool = True) -> Any:
+    """SCA-3508: bind a copied context to the running privacy permit, if any.
+
+    A permit scope can exist only once ``database.batch_privacy_cert`` is loaded,
+    so an unloaded module means no scope and nothing is imported here (no cycle,
+    no extra closure for runtimes that never load it). ``hold=False`` binds a task
+    that makes no provider call: it keeps no hold and its requests walk live.
+    """
+    cert = sys.modules.get('database.batch_privacy_cert')
+    return cert.bind_worker(ctx, hold=hold) if cert is not None else None
+
+
 def submit_with_context(
     executor: ThreadPoolExecutor, fn: Callable[P, T], *args: P.args, **kwargs: P.kwargs
 ) -> Future[T]:
@@ -760,10 +806,16 @@ def submit_with_context(
 
     Callers overwhelmingly discard the Future, so a raised exception would otherwise
     be retained on it and never surface. The done callback logs it instead; callers
-    that do read the Future keep their own handling.
+    that do read the Future keep their own handling. Inside a privacy pre-call
+    permit scope the Future is tracked, so the permit's drain count outlives a
+    caller that stops waiting (SCA-3508), unless *fn* is marked
+    ``utils.executor_marks.no_provider_call``.
     """
     ctx = contextvars.copy_context()
+    worker = bind_privacy_worker(ctx, hold=holds_provider_permit(fn))
     future = executor.submit(ctx.run, _classify_byok_halt_in_context(fn), *args, **kwargs)
+    if worker is not None:
+        worker.track(future)
     future.add_done_callback(functools.partial(_log_background_failure, getattr(fn, '__name__', repr(fn))))
     return future
 
@@ -773,7 +825,10 @@ def submit_with_context_retry(
 ) -> Future[T]:
     """Sync fire-and-forget admission with a bounded retry queue on saturation."""
     ctx = contextvars.copy_context()
+    worker = bind_privacy_worker(ctx, hold=holds_provider_permit(fn))
     future = cast(Future[T], executor.submit_when_available(ctx.run, fn, *args, **kwargs))
+    if worker is not None:
+        worker.track(future)
     future.add_done_callback(functools.partial(_log_background_failure, getattr(fn, '__name__', repr(fn))))
     return future
 
@@ -870,6 +925,17 @@ def start_background_task(
 
     task.add_done_callback(_done)
     return task
+
+
+def create_task_with_read_origin(coro: Coroutine[Any, Any, T], *, origin: str) -> asyncio.Task[T]:
+    """``asyncio.create_task`` whose Firestore reads record the constant ``origin`` (telemetry only).
+
+    Task creation copies the context, as in ``start_background_task``; the caller keeps the task.
+    """
+    from database.firestore_read_origin import read_origin
+
+    with read_origin(origin):
+        return asyncio.create_task(coro)
 
 
 def get_background_task_count() -> int:

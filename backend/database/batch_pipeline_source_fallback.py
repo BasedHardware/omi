@@ -7,6 +7,7 @@ canonical dependencies. Own upload/privacy fences and normal paid admission stay
 from dataclasses import replace
 from datetime import datetime, timezone
 
+from database import batch_pipeline_queue_flow as flow
 from config.policy import BatchUnitPolicy
 from database.batch_pipeline_projection_outbox import arm as arm_projection
 from database.batch_pipeline_staging import artifact_id
@@ -137,6 +138,7 @@ def enqueue(session, view, item, now):
     # The dormant slot lives on the job while ordinary worker/provider recovery
     # expects no committed result. Both changes commit atomically.
     view.transaction.delete(session.result_ref)
+    flow.stage_projection(view.transaction, session.entry, None)
 
 
 def merge_ready(tx, job, now):

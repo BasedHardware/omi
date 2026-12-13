@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "FC-android-gradle-central-egress-unmirrored",
+  "family": "ci-merge-integrity",
+  "violated_contract": "Android Gradle dependency and plugin resolution in CI must not depend on Maven Central's shared-runner egress, which answers HTTP 429: every Maven Central repository in the app build and in Flutter's included plugin build must resolve through a mirror. Mobile PR Checks run 47567234494 job 145821981299 died in Flutter's included `:gradle` build resolving org.jetbrains.kotlin artifacts, and run 47689365217 job 146209601359 died on the JVM test runtime classpath downloading org.robolectric:nativeruntime-dist-compat. Both passed on a rerun of the same commit. The checked-in retry window either multiplied the wait across artifacts (26 minutes) or ran out, so retrying the throttled host is not a prevention.",
+  "canonical_prevention": "Install .github/scripts/maven-central-mirror.init.gradle into $GRADLE_USER_HOME/init.d in every Android Gradle job. The init script rewrites every Maven Central repository URL to Google's hosted mirror in place, so each build keeps its declared order and content filters; it also gives Flutter's included build, which declares no pluginManagement repositories, the mirror before the Plugin Portal that redirects to Central. This keeps local and Codemagic builds on the canonical repositories.",
+  "canonical_prevention_artifact": [
+    ".github/scripts/test_android_maven_mirror.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    ".github/scripts/maven-central-mirror.init.gradle",
+    ".github/scripts/test_android_maven_mirror.py",
+    ".github/workflows/mobile-app-checks.yml"
+  ],
+  "status": "open"
+}

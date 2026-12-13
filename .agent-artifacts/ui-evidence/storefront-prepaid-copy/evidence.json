@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-prepaid-entry.png",
+      "platform": "mobile-ios",
+      "description": "Prepaid-only entry in the real plan storefront; synthetic iOS-sized widget render.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-discount-refusal.png",
+      "platform": "mobile-ios",
+      "description": "Discount-code refusal in the real modal; synthetic HTTP response, no payment or checkout.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-prepaid-large-text.png",
+      "platform": "mobile-ios",
+      "description": "Compact 320x568 viewport at 2x text scale; the prepaid entry remains readable and reachable.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

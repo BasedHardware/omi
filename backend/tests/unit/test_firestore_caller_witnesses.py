@@ -184,6 +184,8 @@ def test_profile_membership_rejects_widened_domains():
         'starred': None,
         'sources': None,
         'indexed_home': False,
+        'home_cutoff': None,
+        'home_branch': None,
     }
     assert matching_profile(target, dict(base), names) is not None
     assert matching_profile(target, dict(base, categories=['unreviewed-category']), names) is None

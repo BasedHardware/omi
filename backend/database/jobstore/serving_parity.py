@@ -30,10 +30,12 @@ from database.jobstore.cohort import production_policy_applies
 STORE_QUERIES = frozenset(
     {
         'due',
+        'due_page',
         'protected_retries',
         'oldest',
         'oldest_retry',
         'oldest_admissible_ready',
+        'aged_ready',
         'ready_for_capacity',
         'control_candidate',
         'control_candidates',

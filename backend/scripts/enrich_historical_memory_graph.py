@@ -25,6 +25,7 @@ from google.cloud import firestore  # noqa: E402
 from google.cloud.firestore_v1 import FieldFilter  # noqa: E402
 from google.oauth2 import service_account  # noqa: E402
 
+from database.operator_firestore import operator_firestore_database  # noqa: E402
 from database.memory_apply_store import apply_long_term_patch_firestore  # noqa: E402
 from database.memory_collections import MemoryCollections  # noqa: E402
 from database.firestore_index_registry import CANONICAL_MEMORY_ATLAS_READ_QUERY  # noqa: E402
@@ -234,9 +235,9 @@ def _firestore_client(*, project: str) -> Any:
     """Use an injected runtime service identity when present, else local ADC."""
     service_account_json = os.getenv("SERVICE_ACCOUNT_JSON", "").strip()
     if not service_account_json:
-        return firestore.Client(project=project)
+        return firestore.Client(project=project, database=operator_firestore_database(project))
     credentials = service_account.Credentials.from_service_account_info(json.loads(service_account_json))
-    return firestore.Client(project=project, credentials=credentials)
+    return firestore.Client(project=project, database=operator_firestore_database(project), credentials=credentials)
 
 
 def _is_replan_candidate(item: MemoryItem) -> bool:

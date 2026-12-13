@@ -116,12 +116,12 @@ class TestPremiumMini:
 
 
 # ---------------------------------------------------------------------------
-# Premium profile — gpt-5-nano light/binary features
+# Premium profile — Luna light/binary features
 # ---------------------------------------------------------------------------
-class TestPremiumNano:
-    """Test gpt-5-nano features in premium profile respond to real prompts."""
+class TestPremiumLight:
+    """Test light/binary features in premium profile respond to real prompts."""
 
-    NANO_FEATURES = [
+    LIGHT_FEATURES = [
         'conv_app_select',
         'conv_folder',
         'conv_discard',
@@ -131,10 +131,10 @@ class TestPremiumNano:
         'memory_category',
     ]
 
-    @pytest.mark.parametrize("feature", NANO_FEATURES)
-    def test_nano_feature_responds(self, feature):
+    @pytest.mark.parametrize("feature", LIGHT_FEATURES)
+    def test_light_feature_responds(self, feature):
         model = get_model(feature)
-        assert model == 'gpt-5-nano', f"{feature} should be gpt-5-nano in premium, got {model}"
+        assert model == LUNA_MODEL, f"{feature} should be {LUNA_MODEL} in premium, got {model}"
         llm = get_llm(feature)
         response = llm.invoke(SIMPLE_PROMPT)
         assert response.content.strip(), f"{feature} ({model}) returned empty response"

@@ -1,4 +1,4 @@
-from utils.sync import pipeline
+from utils.sync import legacy_segment_core as pipeline
 from routers.listen import transcripts
 
 """Speaker-sample verification must not silently default to English (#12899).

@@ -81,6 +81,7 @@ type AdmissionFacts struct {
 	LocalPending           bool
 	TerminalNoDerived      bool
 	HasContent             bool
+	SyncCandidate          bool
 	RecoverySource         bool
 	RecoveryContentBounded bool
 	BackfillEligible       bool
@@ -124,7 +125,16 @@ func Admission(trigger Trigger, cutoff time.Time, requireExpiredLease bool, fact
 		case facts.Status == InProgress:
 			return BindNext
 		}
-	case SyncUpdate, FirstOpen, BacklogChoice, UserReprocess, Merge, SmartMerge, CaptureGroup, ScreenEvidence, HistoricalOpen:
+	case SyncUpdate:
+		switch {
+		case !facts.SyncCandidate || facts.Discarded || facts.Deferred || facts.Protected:
+			return Refuse
+		case facts.ExistingJob:
+			return UseBound
+		case !facts.HasBinding && (facts.Status == InProgress || facts.Status == Processing || facts.Status == Completed):
+			return BindNext
+		}
+	case FirstOpen, BacklogChoice, UserReprocess, Merge, SmartMerge, CaptureGroup, ScreenEvidence, HistoricalOpen:
 		// These entry points use a separate processing protocol.
 	}
 	return Refuse

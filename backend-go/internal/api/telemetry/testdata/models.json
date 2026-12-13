@@ -1,0 +1,3739 @@
+{
+ "create": [
+  {
+   "accepted": {
+    "stored": {
+     "active": true,
+     "app_version": null,
+     "content": {
+      "title": "t"
+     },
+     "created_at": {
+      "$ts": "2026-12-10T12:00:30.250000+00:00"
+     },
+     "device_models": null,
+     "expires_at": null,
+     "firmware_version": null,
+     "id": "a-1",
+     "type": "changelog"
+    },
+    "wire": {
+     "active": true,
+     "app_version": null,
+     "content": {
+      "title": "t"
+     },
+     "created_at": "2026-12-10T12:00:30.250000Z",
+     "device_models": null,
+     "display": null,
+     "expires_at": null,
+     "firmware_version": null,
+     "id": "a-1",
+     "targeting": null,
+     "type": "changelog"
+    }
+   },
+   "body": {
+    "content": {
+     "title": "t"
+    },
+    "id": "a-1",
+    "type": "changelog"
+   },
+   "issues": []
+  },
+  {
+   "accepted": {
+    "stored": {
+     "active": false,
+     "app_version": null,
+     "content": {
+      "title": "t"
+     },
+     "created_at": {
+      "$ts": "2026-12-10T12:00:30.250000+00:00"
+     },
+     "device_models": null,
+     "expires_at": null,
+     "firmware_version": null,
+     "id": "a-1",
+     "type": "changelog"
+    },
+    "wire": {
+     "active": false,
+     "app_version": null,
+     "content": {
+      "title": "t"
+     },
+     "created_at": "2026-12-10T12:00:30.250000Z",
+     "device_models": null,
+     "display": null,
+     "expires_at": null,
+     "firmware_version": null,
+     "id": "a-1",
+     "targeting": null,
+     "type": "changelog"
+    }
+   },
+   "body": {
+    "active": false,
+    "content": {
+     "title": "t"
+    },
+    "id": "a-1",
+    "type": "changelog"
+   },
+   "issues": []
+  },
+  {
+   "accepted": {
+    "stored": {
+     "active": false,
+     "app_version": null,
+     "content": {
+      "title": "t"
+     },
+     "created_at": {
+      "$ts": "2026-12-10T12:00:30.250000+00:00"
+     },
+     "device_models": null,
+     "expires_at": null,
+     "firmware_version": null,
+     "id": "a-1",
+     "type": "changelog"
+    },
+    "wire": {
+     "active": false,
+     "app_version": null,
+     "content": {
+      "title": "t"
+     },
+     "created_at": "2026-12-10T12:00:30.250000Z",
+     "device_models": null,
+     "display": null,
+     "expires_at": null,
+     "firmware_version": null,
+     "id": "a-1",
+     "targeting": null,
+     "type": "changelog"
+    }
+   },
+   "body": {
+    "active": "no",
+    "content": {
+     "title": "t"
+    },
+    "id": "a-1",
+    "type": "changelog"
+   },
+   "issues": []
+  },
+  {
+   "body": {
+    "active": null,
+    "content": {
+     "title": "t"
+    },
+    "id": "a-1",
+    "type": "changelog"
+   },
+   "issues": [
+    {
+     "loc": [
+      "body",
+      "active"
+     ],
+     "type": "bool_type"
+    }
+   ]
+  },
+  {
+   "body": {
+    "content": {
+     "title": "t"
+    },
+    "id": 5,
+    "type": "changelog"
+   },
+   "issues": [
+    {
+     "loc": [
+      "body",
+      "id"
+     ],
+     "type": "string_type"
+    }
+   ]
+  },
+  {
+   "accepted": {
+    "stored": {
+     "active": true,
+     "app_version": null,
+     "content": {
+      "title": "t"
+     },
+     "created_at": {
+      "$ts": "2026-12-10T12:00:30.250000+00:00"
+     },
+     "device_models": null,
+     "expires_at": null,
+     "firmware_version": null,
+     "id": "",
+     "type": "changelog"
+    },
+    "wire": {
+     "active": true,
+     "app_version": null,
+     "content": {
+      "title": "t"
+     },
+     "created_at": "2026-12-10T12:00:30.250000Z",
+     "device_models": null,
+     "display": null,
+     "expires_at": null,
+     "firmware_version": null,
+     "id": "",
+     "targeting": null,
+     "type": "changelog"
+    }
+   },
+   "body": {
+    "content": {
+     "title": "t"
+    },
+    "id": "",
+    "type": "changelog"
+   },
+   "issues": []
+  },
+  {
+   "accepted": {
+    "stored": {
+     "active": true,
+     "app_version": "1.0.5",
+     "content": {
+      "title": "t"
+     },
+     "created_at": {
+      "$ts": "2026-12-10T12:00:30.250000+00:00"
+     },
+     "device_models": [
+      "Omi",
+      "Omi 2"
+     ],
+     "expires_at": null,
+     "firmware_version": "2.1.0",
+     "id": "a-1",
+     "type": "feature"
+    },
+    "wire": {
+     "active": true,
+     "app_version": "1.0.5",
+     "content": {
+      "title": "t"
+     },
+     "created_at": "2026-12-10T12:00:30.250000Z",
+     "device_models": [
+      "Omi",
+      "Omi 2"
+     ],
+     "display": null,
+     "expires_at": null,
+     "firmware_version": "2.1.0",
+     "id": "a-1",
+     "targeting": null,
+     "type": "feature"
+    }
+   },
+   "body": {
+    "app_version": "1.0.5",
+    "content": {
+     "title": "t"
+    },
+    "device_models": [
+     "Omi",
+     "Omi 2"
+    ],
+    "firmware_version": "2.1.0",
+    "id": "a-1",
+    "type": "feature"
+   },
+   "issues": []
+  },
+  {
+   "accepted": {
+    "stored": {
+     "active": true,
+     "app_version": null,
+     "content": {
+      "title": "t"
+     },
+     "created_at": {
+      "$ts": "2026-12-10T12:00:30.250000+00:00"
+     },
+     "device_models": [],
+     "expires_at": null,
+     "firmware_version": null,
+     "id": "a-1",
+     "type": "changelog"
+    },
+    "wire": {
+     "active": true,
+     "app_version": null,
+     "content": {
+      "title": "t"
+     },
+     "created_at": "2026-12-10T12:00:30.250000Z",
+     "device_models": [],
+     "display": null,
+     "expires_at": null,
+     "firmware_version": null,
+     "id": "a-1",
+     "targeting": null,
+     "type": "changelog"
+    }
+   },
+   "body": {
+    "content": {
+     "title": "t"
+    },
+    "device_models": [],
+    "id": "a-1",
+    "type": "changelog"
+   },
+   "issues": []
+  },
+  {
+   "body": {
+    "content": {
+     "title": "t"
+    },
+    "device_models": "Omi",
+    "id": "a-1",
+    "type": "changelog"
+   },
+   "issues": [
+    {
+     "loc": [
+      "body",
+      "device_models"
+     ],
+     "type": "list_type"
+    }
+   ]
+  },
+  {
+   "body": {
+    "content": {
+     "title": "t"
+    },
+    "device_models": [
+     null
+    ],
+    "id": "a-1",
+    "type": "changelog"
+   },
+   "issues": [
+    {
+     "loc": [
+      "body",
+      "device_models",
+      0
+     ],
+     "type": "string_type"
+    }
+   ]
+  },
+  {
+   "body": {
+    "app_version": 5,
+    "content": {
+     "title": "t"
+    },
+    "id": "a-1",
+    "type": "changelog"
+   },
+   "issues": [
+    {
+     "loc": [
+      "body",
+      "app_version"
+     ],
+     "type": "string_type"
+    }
+   ]
+  },
+  {
+   "accepted": {
+    "stored": {
+     "active": true,
+     "app_version": null,
+     "content": {
+      "title": "t"
+     },
+     "created_at": {
+      "$ts": "2026-12-10T12:00:30.250000+00:00"
+     },
+     "device_models": null,
+     "expires_at": {
+      "$ts": "2027-01-01T00:00:00+00:00"
+     },
+     "firmware_version": null,
+     "id": "a-1",
+     "type": "changelog"
+    },
+    "wire": {
+     "active": true,
+     "app_version": null,
+     "content": {
+      "title": "t"
+     },
+     "created_at": "2026-12-10T12:00:30.250000Z",
+     "device_models": null,
+     "display": null,
+     "expires_at": "2027-01-01T00:00:00Z",
+     "firmware_version": null,
+     "id": "a-1",
+     "targeting": null,
+     "type": "changelog"
+    }
+   },
+   "body": {
+    "content": {
+     "title": "t"
+    },
+    "expires_at": "2027-01-01T00:00:00Z",
+    "id": "a-1",
+    "type": "changelog"
+   },
+   "issues": []
+  },
+  {
+   "accepted": {
+    "stored": {
+     "active": true,
+     "app_version": null,
+     "content": {
+      "title": "t"
+     },
+     "created_at": {
+      "$ts": "2026-12-10T12:00:30.250000+00:00"
+     },
+     "device_models": null,
+     "expires_at": {
+      "$ts": "2027-01-01T00:00:00+00:00"
+     },
+     "firmware_version": null,
+     "id": "a-1",
+     "type": "changelog"
+    },
+    "wire": {
+     "active": true,
+     "app_version": null,
+     "content": {
+      "title": "t"
+     },
+     "created_at": "2026-12-10T12:00:30.250000Z",
+     "device_models": null,
+     "display": null,
+     "expires_at": "2027-01-01T00:00:00Z",
+     "firmware_version": null,
+     "id": "a-1",
+     "targeting": null,
+     "type": "changelog"
+    }
+   },
+   "body": {
+    "content": {
+     "title": "t"
+    },
+    "expires_at": "2027-01-01T00:00:00",
+    "id": "a-1",
+    "type": "changelog"
+   },
+   "issues": []
+  },
+  {
+   "accepted": {
+    "stored": {
+     "active": true,
+     "app_version": null,
+     "content": {
+      "title": "t"
+     },
+     "created_at": {
+      "$ts": "2026-12-10T12:00:30.250000+00:00"
+     },
+     "device_models": null,
+     "expires_at": {
+      "$ts": "2027-01-01T00:00:00+00:00"
+     },
+     "firmware_version": null,
+     "id": "a-1",
+     "type": "changelog"
+    },
+    "wire": {
+     "active": true,
+     "app_version": null,
+     "content": {
+      "title": "t"
+     },
+     "created_at": "2026-12-10T12:00:30.250000Z",
+     "device_models": null,
+     "display": null,
+     "expires_at": "2027-01-01T07:00:00+07:00",
+     "firmware_version": null,
+     "id": "a-1",
+     "targeting": null,
+     "type": "changelog"
+    }
+   },
+   "body": {
+    "content": {
+     "title": "t"
+    },
+    "expires_at": "2027-01-01T07:00:00+07:00",
+    "id": "a-1",
+    "type": "changelog"
+   },
+   "issues": []
+  },
+  {
+   "accepted": {
+    "stored": {
+     "active": true,
+     "app_version": null,
+     "content": {
+      "title": "t"
+     },
+     "created_at": {
+      "$ts": "2026-12-10T12:00:30.250000+00:00"
+     },
+     "device_models": null,
+     "expires_at": {
+      "$ts": "2027-01-01T00:00:00.123456+00:00"
+     },
+     "firmware_version": null,
+     "id": "a-1",
+     "type": "changelog"
+    },
+    "wire": {
+     "active": true,
+     "app_version": null,
+     "content": {
+      "title": "t"
+     },
+     "created_at": "2026-12-10T12:00:30.250000Z",
+     "device_models": null,
+     "display": null,
+     "expires_at": "2027-01-01T00:00:00.123456Z",
+     "firmware_version": null,
+     "id": "a-1",
+     "targeting": null,
+     "type": "changelog"
+    }
+   },
+   "body": {
+    "content": {
+     "title": "t"
+    },
+    "expires_at": "2027-01-01 00:00:00.123456789Z",
+    "id": "a-1",
+    "type": "changelog"
+   },
+   "issues": []
+  },
+  {
+   "accepted": {
+    "stored": {
+     "active": true,
+     "app_version": null,
+     "content": {
+      "title": "t"
+     },
+     "created_at": {
+      "$ts": "2026-12-10T12:00:30.250000+00:00"
+     },
+     "device_models": null,
+     "expires_at": {
+      "$ts": "2027-01-01T00:00:00+00:00"
+     },
+     "firmware_version": null,
+     "id": "a-1",
+     "type": "changelog"
+    },
+    "wire": {
+     "active": true,
+     "app_version": null,
+     "content": {
+      "title": "t"
+     },
+     "created_at": "2026-12-10T12:00:30.250000Z",
+     "device_models": null,
+     "display": null,
+     "expires_at": "2027-01-01T00:00:00Z",
+     "firmware_version": null,
+     "id": "a-1",
+     "targeting": null,
+     "type": "changelog"
+    }
+   },
+   "body": {
+    "content": {
+     "title": "t"
+    },
+    "expires_at": "2027-01-01",
+    "id": "a-1",
+    "type": "changelog"
+   },
+   "issues": []
+  },
+  {
+   "accepted": {
+    "stored": {
+     "active": true,
+     "app_version": null,
+     "content": {
+      "title": "t"
+     },
+     "created_at": {
+      "$ts": "2026-12-10T12:00:30.250000+00:00"
+     },
+     "device_models": null,
+     "expires_at": {
+      "$ts": "2027-01-15T08:00:00+00:00"
+     },
+     "firmware_version": null,
+     "id": "a-1",
+     "type": "changelog"
+    },
+    "wire": {
+     "active": true,
+     "app_version": null,
+     "content": {
+      "title": "t"
+     },
+     "created_at": "2026-12-10T12:00:30.250000Z",
+     "device_models": null,
+     "display": null,
+     "expires_at": "2027-01-15T08:00:00Z",
+     "firmware_version": null,
+     "id": "a-1",
+     "targeting": null,
+     "type": "changelog"
+    }
+   },
+   "body": {
+    "content": {
+     "title": "t"
+    },
+    "expires_at": 1800000000,
+    "id": "a-1",
+    "type": "changelog"
+   },
+   "issues": []
+  },
+  {
+   "accepted": {
+    "stored": {
+     "active": true,
+     "app_version": null,
+     "content": {
+      "title": "t"
+     },
+     "created_at": {
+      "$ts": "2026-12-10T12:00:30.250000+00:00"
+     },
+     "device_models": null,
+     "expires_at": {
+      "$ts": "2027-01-15T08:00:00.500000+00:00"
+     },
+     "firmware_version": null,
+     "id": "a-1",
+     "type": "changelog"
+    },
+    "wire": {
+     "active": true,
+     "app_version": null,
+     "content": {
+      "title": "t"
+     },
+     "created_at": "2026-12-10T12:00:30.250000Z",
+     "device_models": null,
+     "display": null,
+     "expires_at": "2027-01-15T08:00:00.500000Z",
+     "firmware_version": null,
+     "id": "a-1",
+     "targeting": null,
+     "type": "changelog"
+    }
+   },
+   "body": {
+    "content": {
+     "title": "t"
+    },
+    "expires_at": 1800000000.5,
+    "id": "a-1",
+    "type": "changelog"
+   },
+   "issues": []
+  },
+  {
+   "accepted": {
+    "stored": {
+     "active": true,
+     "app_version": null,
+     "content": {
+      "title": "t"
+     },
+     "created_at": {
+      "$ts": "2026-12-10T12:00:30.250000+00:00"
+     },
+     "device_models": null,
+     "expires_at": {
+      "$ts": "2027-01-15T08:00:00+00:00"
+     },
+     "firmware_version": null,
+     "id": "a-1",
+     "type": "changelog"
+    },
+    "wire": {
+     "active": true,
+     "app_version": null,
+     "content": {
+      "title": "t"
+     },
+     "created_at": "2026-12-10T12:00:30.250000Z",
+     "device_models": null,
+     "display": null,
+     "expires_at": "2027-01-15T08:00:00Z",
+     "firmware_version": null,
+     "id": "a-1",
+     "targeting": null,
+     "type": "changelog"
+    }
+   },
+   "body": {
+    "content": {
+     "title": "t"
+    },
+    "expires_at": "1800000000",
+    "id": "a-1",
+    "type": "changelog"
+   },
+   "issues": []
+  },
+  {
+   "body": {
+    "content": {
+     "title": "t"
+    },
+    "expires_at": true,
+    "id": "a-1",
+    "type": "changelog"
+   },
+   "issues": [
+    {
+     "loc": [
+      "body",
+      "expires_at"
+     ],
+     "type": "datetime_type"
+    }
+   ]
+  },
+  {
+   "body": {
+    "content": {
+     "title": "t"
+    },
+    "expires_at": "soon",
+    "id": "a-1",
+    "type": "changelog"
+   },
+   "issues": [
+    {
+     "loc": [
+      "body",
+      "expires_at"
+     ],
+     "type": "datetime_from_date_parsing"
+    }
+   ]
+  },
+  {
+   "body": {
+    "content": {
+     "title": "t"
+    },
+    "expires_at": [],
+    "id": "a-1",
+    "type": "changelog"
+   },
+   "issues": [
+    {
+     "loc": [
+      "body",
+      "expires_at"
+     ],
+     "type": "datetime_type"
+    }
+   ]
+  },
+  {
+   "accepted": {
+    "stored": {
+     "active": true,
+     "app_version": null,
+     "content": {
+      "title": "t"
+     },
+     "created_at": {
+      "$ts": "2026-12-10T12:00:30.250000+00:00"
+     },
+     "device_models": null,
+     "expires_at": null,
+     "firmware_version": null,
+     "id": "a-1",
+     "targeting": {
+      "app_version_max": null,
+      "app_version_min": null,
+      "device_models": null,
+      "firmware_version_max": null,
+      "firmware_version_min": null,
+      "platforms": null,
+      "test_uids": null,
+      "trigger": "version_upgrade"
+     },
+     "type": "changelog"
+    },
+    "wire": {
+     "active": true,
+     "app_version": null,
+     "content": {
+      "title": "t"
+     },
+     "created_at": "2026-12-10T12:00:30.250000Z",
+     "device_models": null,
+     "display": null,
+     "expires_at": null,
+     "firmware_version": null,
+     "id": "a-1",
+     "targeting": {
+      "app_version_max": null,
+      "app_version_min": null,
+      "device_models": null,
+      "firmware_version_max": null,
+      "firmware_version_min": null,
+      "platforms": null,
+      "test_uids": null,
+      "trigger": "version_upgrade"
+     },
+     "type": "changelog"
+    }
+   },
+   "body": {
+    "content": {
+     "title": "t"
+    },
+    "id": "a-1",
+    "targeting": {},
+    "type": "changelog"
+   },
+   "issues": []
+  },
+  {
+   "accepted": {
+    "stored": {
+     "active": true,
+     "app_version": null,
+     "content": {
+      "title": "t"
+     },
+     "created_at": {
+      "$ts": "2026-12-10T12:00:30.250000+00:00"
+     },
+     "device_models": null,
+     "expires_at": null,
+     "firmware_version": null,
+     "id": "a-1",
+     "type": "changelog"
+    },
+    "wire": {
+     "active": true,
+     "app_version": null,
+     "content": {
+      "title": "t"
+     },
+     "created_at": "2026-12-10T12:00:30.250000Z",
+     "device_models": null,
+     "display": null,
+     "expires_at": null,
+     "firmware_version": null,
+     "id": "a-1",
+     "targeting": null,
+     "type": "changelog"
+    }
+   },
+   "body": {
+    "content": {
+     "title": "t"
+    },
+    "display": null,
+    "id": "a-1",
+    "targeting": null,
+    "type": "changelog"
+   },
+   "issues": []
+  },
+  {
+   "accepted": {
+    "stored": {
+     "active": true,
+     "app_version": null,
+     "content": {
+      "title": "t"
+     },
+     "created_at": {
+      "$ts": "2026-12-10T12:00:30.250000+00:00"
+     },
+     "device_models": null,
+     "expires_at": null,
+     "firmware_version": null,
+     "id": "a-1",
+     "targeting": {
+      "app_version_max": "2.0.0",
+      "app_version_min": "1.0.0",
+      "device_models": [
+       "Omi"
+      ],
+      "firmware_version_max": null,
+      "firmware_version_min": null,
+      "platforms": [
+       "ios"
+      ],
+      "test_uids": [
+       "uid-test-a"
+      ],
+      "trigger": "immediate"
+     },
+     "type": "changelog"
+    },
+    "wire": {
+     "active": true,
+     "app_version": null,
+     "content": {
+      "title": "t"
+     },
+     "created_at": "2026-12-10T12:00:30.250000Z",
+     "device_models": null,
+     "display": null,
+     "expires_at": null,
+     "firmware_version": null,
+     "id": "a-1",
+     "targeting": {
+      "app_version_max": "2.0.0",
+      "app_version_min": "1.0.0",
+      "device_models": [
+       "Omi"
+      ],
+      "firmware_version_max": null,
+      "firmware_version_min": null,
+      "platforms": [
+       "ios"
+      ],
+      "test_uids": [
+       "uid-test-a"
+      ],
+      "trigger": "immediate"
+     },
+     "type": "changelog"
+    }
+   },
+   "body": {
+    "content": {
+     "title": "t"
+    },
+    "id": "a-1",
+    "targeting": {
+     "app_version_max": "2.0.0",
+     "app_version_min": "1.0.0",
+     "device_models": [
+      "Omi"
+     ],
+     "extra": 1,
+     "platforms": [
+      "ios"
+     ],
+     "test_uids": [
+      "uid-test-a"
+     ],
+     "trigger": "immediate"
+    },
+    "type": "changelog"
+   },
+   "issues": []
+  },
+  {
+   "body": {
+    "content": {
+     "title": "t"
+    },
+    "id": "a-1",
+    "targeting": {
+     "trigger": "soon"
+    },
+    "type": "changelog"
+   },
+   "issues": [
+    {
+     "loc": [
+      "body",
+      "targeting",
+      "trigger"
+     ],
+     "type": "enum"
+    }
+   ]
+  },
+  {
+   "body": {
+    "content": {
+     "title": "t"
+    },
+    "id": "a-1",
+    "targeting": {
+     "trigger": null
+    },
+    "type": "changelog"
+   },
+   "issues": [
+    {
+     "loc": [
+      "body",
+      "targeting",
+      "trigger"
+     ],
+     "type": "enum"
+    }
+   ]
+  },
+  {
+   "body": {
+    "content": {
+     "title": "t"
+    },
+    "id": "a-1",
+    "targeting": [],
+    "type": "changelog"
+   },
+   "issues": [
+    {
+     "loc": [
+      "body",
+      "targeting"
+     ],
+     "type": "model_type"
+    }
+   ]
+  },
+  {
+   "body": {
+    "content": {
+     "title": "t"
+    },
+    "id": "a-1",
+    "targeting": {
+     "app_version_min": 5,
+     "platforms": [
+      1,
+      "ios"
+     ],
+     "test_uids": "uid"
+    },
+    "type": "changelog"
+   },
+   "issues": [
+    {
+     "loc": [
+      "body",
+      "targeting",
+      "app_version_min"
+     ],
+     "type": "string_type"
+    },
+    {
+     "loc": [
+      "body",
+      "targeting",
+      "platforms",
+      0
+     ],
+     "type": "string_type"
+    },
+    {
+     "loc": [
+      "body",
+      "targeting",
+      "test_uids"
+     ],
+     "type": "list_type"
+    }
+   ]
+  },
+  {
+   "accepted": {
+    "stored": {
+     "active": true,
+     "app_version": null,
+     "content": {
+      "title": "t"
+     },
+     "created_at": {
+      "$ts": "2026-12-10T12:00:30.250000+00:00"
+     },
+     "device_models": null,
+     "display": {
+      "dismissible": true,
+      "expires_at": null,
+      "priority": 0,
+      "show_once": true,
+      "start_at": null
+     },
+     "expires_at": null,
+     "firmware_version": null,
+     "id": "a-1",
+     "type": "changelog"
+    },
+    "wire": {
+     "active": true,
+     "app_version": null,
+     "content": {
+      "title": "t"
+     },
+     "created_at": "2026-12-10T12:00:30.250000Z",
+     "device_models": null,
+     "display": {
+      "dismissible": true,
+      "expires_at": null,
+      "priority": 0,
+      "show_once": true,
+      "start_at": null
+     },
+     "expires_at": null,
+     "firmware_version": null,
+     "id": "a-1",
+     "targeting": null,
+     "type": "changelog"
+    }
+   },
+   "body": {
+    "content": {
+     "title": "t"
+    },
+    "display": {},
+    "id": "a-1",
+    "type": "changelog"
+   },
+   "issues": []
+  },
+  {
+   "accepted": {
+    "stored": {
+     "active": true,
+     "app_version": null,
+     "content": {
+      "title": "t"
+     },
+     "created_at": {
+      "$ts": "2026-12-10T12:00:30.250000+00:00"
+     },
+     "device_models": null,
+     "display": {
+      "dismissible": false,
+      "expires_at": {
+       "$ts": "2027-01-01T00:00:00+00:00"
+      },
+      "priority": 5,
+      "show_once": false,
+      "start_at": {
+       "$ts": "2026-12-01T00:00:00+00:00"
+      }
+     },
+     "expires_at": null,
+     "firmware_version": null,
+     "id": "a-1",
+     "type": "changelog"
+    },
+    "wire": {
+     "active": true,
+     "app_version": null,
+     "content": {
+      "title": "t"
+     },
+     "created_at": "2026-12-10T12:00:30.250000Z",
+     "device_models": null,
+     "display": {
+      "dismissible": false,
+      "expires_at": "2027-01-01T00:00:00Z",
+      "priority": 5,
+      "show_once": false,
+      "start_at": "2026-12-01T00:00:00Z"
+     },
+     "expires_at": null,
+     "firmware_version": null,
+     "id": "a-1",
+     "targeting": null,
+     "type": "changelog"
+    }
+   },
+   "body": {
+    "content": {
+     "title": "t"
+    },
+    "display": {
+     "dismissible": false,
+     "expires_at": "2027-01-01T00:00:00",
+     "priority": 5,
+     "show_once": "false",
+     "start_at": "2026-12-01T00:00:00Z"
+    },
+    "id": "a-1",
+    "type": "changelog"
+   },
+   "issues": []
+  },
+  {
+   "accepted": {
+    "stored": {
+     "active": true,
+     "app_version": null,
+     "content": {
+      "title": "t"
+     },
+     "created_at": {
+      "$ts": "2026-12-10T12:00:30.250000+00:00"
+     },
+     "device_models": null,
+     "display": {
+      "dismissible": true,
+      "expires_at": null,
+      "priority": 7,
+      "show_once": true,
+      "start_at": null
+     },
+     "expires_at": null,
+     "firmware_version": null,
+     "id": "a-1",
+     "type": "changelog"
+    },
+    "wire": {
+     "active": true,
+     "app_version": null,
+     "content": {
+      "title": "t"
+     },
+     "created_at": "2026-12-10T12:00:30.250000Z",
+     "device_models": null,
+     "display": {
+      "dismissible": true,
+      "expires_at": null,
+      "priority": 7,
+      "show_once": true,
+      "start_at": null
+     },
+     "expires_at": null,
+     "firmware_version": null,
+     "id": "a-1",
+     "targeting": null,
+     "type": "changelog"
+    }
+   },
+   "body": {
+    "content": {
+     "title": "t"
+    },
+    "display": {
+     "priority": "7"
+    },
+    "id": "a-1",
+    "type": "changelog"
+   },
+   "issues": []
+  },
+  {
+   "accepted": {
+    "stored": {
+     "active": true,
+     "app_version": null,
+     "content": {
+      "title": "t"
+     },
+     "created_at": {
+      "$ts": "2026-12-10T12:00:30.250000+00:00"
+     },
+     "device_models": null,
+     "display": {
+      "dismissible": true,
+      "expires_at": null,
+      "priority": 7,
+      "show_once": true,
+      "start_at": null
+     },
+     "expires_at": null,
+     "firmware_version": null,
+     "id": "a-1",
+     "type": "changelog"
+    },
+    "wire": {
+     "active": true,
+     "app_version": null,
+     "content": {
+      "title": "t"
+     },
+     "created_at": "2026-12-10T12:00:30.250000Z",
+     "device_models": null,
+     "display": {
+      "dismissible": true,
+      "expires_at": null,
+      "priority": 7,
+      "show_once": true,
+      "start_at": null
+     },
+     "expires_at": null,
+     "firmware_version": null,
+     "id": "a-1",
+     "targeting": null,
+     "type": "changelog"
+    }
+   },
+   "body": {
+    "content": {
+     "title": "t"
+    },
+    "display": {
+     "priority": 7.0
+    },
+    "id": "a-1",
+    "type": "changelog"
+   },
+   "issues": []
+  },
+  {
+   "body": {
+    "content": {
+     "title": "t"
+    },
+    "display": {
+     "priority": 7.5
+    },
+    "id": "a-1",
+    "type": "changelog"
+   },
+   "issues": [
+    {
+     "loc": [
+      "body",
+      "display",
+      "priority"
+     ],
+     "type": "int_from_float"
+    }
+   ]
+  },
+  {
+   "accepted": {
+    "stored": {
+     "active": true,
+     "app_version": null,
+     "content": {
+      "title": "t"
+     },
+     "created_at": {
+      "$ts": "2026-12-10T12:00:30.250000+00:00"
+     },
+     "device_models": null,
+     "display": {
+      "dismissible": true,
+      "expires_at": null,
+      "priority": 1,
+      "show_once": true,
+      "start_at": null
+     },
+     "expires_at": null,
+     "firmware_version": null,
+     "id": "a-1",
+     "type": "changelog"
+    },
+    "wire": {
+     "active": true,
+     "app_version": null,
+     "content": {
+      "title": "t"
+     },
+     "created_at": "2026-12-10T12:00:30.250000Z",
+     "device_models": null,
+     "display": {
+      "dismissible": true,
+      "expires_at": null,
+      "priority": 1,
+      "show_once": true,
+      "start_at": null
+     },
+     "expires_at": null,
+     "firmware_version": null,
+     "id": "a-1",
+     "targeting": null,
+     "type": "changelog"
+    }
+   },
+   "body": {
+    "content": {
+     "title": "t"
+    },
+    "display": {
+     "priority": true
+    },
+    "id": "a-1",
+    "type": "changelog"
+   },
+   "issues": []
+  },
+  {
+   "body": {
+    "content": {
+     "title": "t"
+    },
+    "display": {
+     "priority": null
+    },
+    "id": "a-1",
+    "type": "changelog"
+   },
+   "issues": [
+    {
+     "loc": [
+      "body",
+      "display",
+      "priority"
+     ],
+     "type": "int_type"
+    }
+   ]
+  },
+  {
+   "body": {
+    "content": {
+     "title": "t"
+    },
+    "display": {
+     "dismissible": null
+    },
+    "id": "a-1",
+    "type": "changelog"
+   },
+   "issues": [
+    {
+     "loc": [
+      "body",
+      "display",
+      "dismissible"
+     ],
+     "type": "bool_type"
+    }
+   ]
+  },
+  {
+   "accepted": {
+    "stored": {
+     "active": true,
+     "app_version": null,
+     "content": {
+      "title": "t"
+     },
+     "created_at": {
+      "$ts": "2026-12-10T12:00:30.250000+00:00"
+     },
+     "device_models": null,
+     "display": {
+      "dismissible": true,
+      "expires_at": {
+       "$ts": "2027-01-15T08:00:00+00:00"
+      },
+      "priority": 0,
+      "show_once": true,
+      "start_at": null
+     },
+     "expires_at": null,
+     "firmware_version": null,
+     "id": "a-1",
+     "type": "changelog"
+    },
+    "wire": {
+     "active": true,
+     "app_version": null,
+     "content": {
+      "title": "t"
+     },
+     "created_at": "2026-12-10T12:00:30.250000Z",
+     "device_models": null,
+     "display": {
+      "dismissible": true,
+      "expires_at": "2027-01-15T08:00:00Z",
+      "priority": 0,
+      "show_once": true,
+      "start_at": null
+     },
+     "expires_at": null,
+     "firmware_version": null,
+     "id": "a-1",
+     "targeting": null,
+     "type": "changelog"
+    }
+   },
+   "body": {
+    "content": {
+     "title": "t"
+    },
+    "display": {
+     "expires_at": 1800000000,
+     "start_at": null
+    },
+    "id": "a-1",
+    "type": "changelog"
+   },
+   "issues": []
+  },
+  {
+   "body": {
+    "content": {
+     "title": "t"
+    },
+    "display": "x",
+    "id": "a-1",
+    "type": "changelog"
+   },
+   "issues": [
+    {
+     "loc": [
+      "body",
+      "display"
+     ],
+     "type": "model_type"
+    }
+   ]
+  },
+  {
+   "accepted": {
+    "stored": {
+     "active": true,
+     "app_version": null,
+     "content": {},
+     "created_at": {
+      "$ts": "2026-12-10T12:00:30.250000+00:00"
+     },
+     "device_models": null,
+     "expires_at": null,
+     "firmware_version": null,
+     "id": "a-1",
+     "type": "changelog"
+    },
+    "wire": {
+     "active": true,
+     "app_version": null,
+     "content": {},
+     "created_at": "2026-12-10T12:00:30.250000Z",
+     "device_models": null,
+     "display": null,
+     "expires_at": null,
+     "firmware_version": null,
+     "id": "a-1",
+     "targeting": null,
+     "type": "changelog"
+    }
+   },
+   "body": {
+    "content": {},
+    "id": "a-1",
+    "type": "changelog"
+   },
+   "issues": []
+  },
+  {
+   "accepted": {
+    "stored": {
+     "active": true,
+     "app_version": null,
+     "content": {
+      "changes": [
+       {
+        "description": "b",
+        "icon": null,
+        "title": "a"
+       }
+      ],
+      "title": "t"
+     },
+     "created_at": {
+      "$ts": "2026-12-10T12:00:30.250000+00:00"
+     },
+     "device_models": null,
+     "expires_at": null,
+     "firmware_version": null,
+     "id": "a-1",
+     "type": "changelog"
+    },
+    "wire": {
+     "active": true,
+     "app_version": null,
+     "content": {
+      "changes": [
+       {
+        "description": "b",
+        "icon": null,
+        "title": "a"
+       }
+      ],
+      "title": "t"
+     },
+     "created_at": "2026-12-10T12:00:30.250000Z",
+     "device_models": null,
+     "display": null,
+     "expires_at": null,
+     "firmware_version": null,
+     "id": "a-1",
+     "targeting": null,
+     "type": "changelog"
+    }
+   },
+   "body": {
+    "content": {
+     "changes": [
+      {
+       "description": "b",
+       "icon": null,
+       "title": "a"
+      }
+     ],
+     "title": "t"
+    },
+    "id": "a-1",
+    "type": "changelog"
+   },
+   "issues": []
+  },
+  {
+   "body": {
+    "content": null,
+    "id": "a-1",
+    "type": "changelog"
+   },
+   "issues": [
+    {
+     "loc": [
+      "body",
+      "content"
+     ],
+     "type": "dict_type"
+    }
+   ]
+  },
+  {
+   "body": {
+    "content": "x",
+    "id": "a-1",
+    "type": "changelog"
+   },
+   "issues": [
+    {
+     "loc": [
+      "body",
+      "content"
+     ],
+     "type": "dict_type"
+    }
+   ]
+  },
+  {
+   "body": {
+    "id": "a"
+   },
+   "issues": [
+    {
+     "loc": [
+      "body",
+      "type"
+     ],
+     "type": "missing"
+    },
+    {
+     "loc": [
+      "body",
+      "content"
+     ],
+     "type": "missing"
+    }
+   ]
+  },
+  {
+   "body": {},
+   "issues": [
+    {
+     "loc": [
+      "body",
+      "id"
+     ],
+     "type": "missing"
+    },
+    {
+     "loc": [
+      "body",
+      "type"
+     ],
+     "type": "missing"
+    },
+    {
+     "loc": [
+      "body",
+      "content"
+     ],
+     "type": "missing"
+    }
+   ]
+  },
+  {
+   "body": [],
+   "issues": [
+    {
+     "loc": [
+      "body"
+     ],
+     "type": "model_type"
+    }
+   ]
+  },
+  {
+   "body": null,
+   "issues": [
+    {
+     "loc": [
+      "body"
+     ],
+     "type": "model_type"
+    }
+   ]
+  }
+ ],
+ "created_at": "2026-12-10T12:00:30.250000+00:00",
+ "csat": [
+  {
+   "accepted": {
+    "app_version": "",
+    "comment": null,
+    "platform": "macos",
+    "revision": 0,
+    "score": 4
+   },
+   "body": {
+    "platform": "macos",
+    "score": 4
+   },
+   "issues": []
+  },
+  {
+   "accepted": {
+    "app_version": "",
+    "comment": null,
+    "platform": "macos",
+    "revision": 0,
+    "score": 4
+   },
+   "body": {
+    "platform": "macos",
+    "score": "4"
+   },
+   "issues": []
+  },
+  {
+   "accepted": {
+    "app_version": "",
+    "comment": null,
+    "platform": "macos",
+    "revision": 0,
+    "score": 4
+   },
+   "body": {
+    "platform": "macos",
+    "score": " 4 "
+   },
+   "issues": []
+  },
+  {
+   "accepted": {
+    "app_version": "",
+    "comment": null,
+    "platform": "macos",
+    "revision": 0,
+    "score": 4
+   },
+   "body": {
+    "platform": "macos",
+    "score": 4.0
+   },
+   "issues": []
+  },
+  {
+   "accepted": {
+    "app_version": "",
+    "comment": null,
+    "platform": "macos",
+    "revision": 0,
+    "score": 1
+   },
+   "body": {
+    "platform": "macos",
+    "score": true
+   },
+   "issues": []
+  },
+  {
+   "accepted": {
+    "app_version": "",
+    "comment": null,
+    "platform": "macos",
+    "revision": 0,
+    "score": 4
+   },
+   "body": {
+    "platform": "macos",
+    "score": "4.0"
+   },
+   "issues": []
+  },
+  {
+   "body": {
+    "platform": "macos",
+    "score": "4.5"
+   },
+   "issues": [
+    {
+     "loc": [
+      "body",
+      "score"
+     ],
+     "type": "int_parsing"
+    }
+   ]
+  },
+  {
+   "body": {
+    "platform": "macos",
+    "score": 1e+30
+   },
+   "issues": [
+    {
+     "loc": [
+      "body",
+      "score"
+     ],
+     "type": "int_parsing_size"
+    }
+   ]
+  },
+  {
+   "body": {
+    "platform": "macos",
+    "score": null
+   },
+   "issues": [
+    {
+     "loc": [
+      "body",
+      "score"
+     ],
+     "type": "int_type"
+    }
+   ]
+  },
+  {
+   "body": {
+    "app_version": null,
+    "platform": "macos",
+    "score": 4
+   },
+   "issues": [
+    {
+     "loc": [
+      "body",
+      "app_version"
+     ],
+     "type": "string_type"
+    }
+   ]
+  },
+  {
+   "body": {
+    "app_version": 5,
+    "platform": "macos",
+    "score": 4
+   },
+   "issues": [
+    {
+     "loc": [
+      "body",
+      "app_version"
+     ],
+     "type": "string_type"
+    }
+   ]
+  },
+  {
+   "accepted": {
+    "app_version": "",
+    "comment": null,
+    "platform": "macos",
+    "revision": 2,
+    "score": 4
+   },
+   "body": {
+    "comment": null,
+    "platform": "macos",
+    "revision": "2",
+    "score": 4
+   },
+   "issues": []
+  },
+  {
+   "body": {
+    "platform": "macos",
+    "revision": null,
+    "score": 4
+   },
+   "issues": [
+    {
+     "loc": [
+      "body",
+      "revision"
+     ],
+     "type": "int_type"
+    }
+   ]
+  },
+  {
+   "body": {
+    "platform": "macos",
+    "revision": 2.5,
+    "score": 4
+   },
+   "issues": [
+    {
+     "loc": [
+      "body",
+      "revision"
+     ],
+     "type": "int_from_float"
+    }
+   ]
+  },
+  {
+   "body": {
+    "platform": "macos",
+    "score": [
+     4
+    ]
+   },
+   "issues": [
+    {
+     "loc": [
+      "body",
+      "score"
+     ],
+     "type": "int_type"
+    }
+   ]
+  },
+  {
+   "body": {
+    "platform": null,
+    "score": 4
+   },
+   "issues": [
+    {
+     "loc": [
+      "body",
+      "platform"
+     ],
+     "type": "string_type"
+    }
+   ]
+  },
+  {
+   "accepted": {
+    "app_version": "",
+    "comment": null,
+    "platform": "macos",
+    "revision": 0,
+    "score": 99999999999999999999
+   },
+   "body": {
+    "platform": "macos",
+    "score": 99999999999999999999
+   },
+   "issues": []
+  },
+  {
+   "accepted": {
+    "app_version": "",
+    "comment": null,
+    "platform": "macos",
+    "revision": 0,
+    "score": 10
+   },
+   "body": {
+    "platform": "macos",
+    "score": "1_0"
+   },
+   "issues": []
+  },
+  {
+   "body": [],
+   "issues": [
+    {
+     "loc": [
+      "body"
+     ],
+     "type": "model_type"
+    }
+   ]
+  },
+  {
+   "body": null,
+   "issues": [
+    {
+     "loc": [
+      "body"
+     ],
+     "type": "model_type"
+    }
+   ]
+  }
+ ],
+ "dismiss": [
+  {
+   "accepted": {
+    "cta_clicked": false
+   },
+   "body": {},
+   "issues": []
+  },
+  {
+   "accepted": {
+    "cta_clicked": true
+   },
+   "body": {
+    "cta_clicked": true
+   },
+   "issues": []
+  },
+  {
+   "accepted": {
+    "cta_clicked": true
+   },
+   "body": {
+    "cta_clicked": "true"
+   },
+   "issues": []
+  },
+  {
+   "accepted": {
+    "cta_clicked": true
+   },
+   "body": {
+    "cta_clicked": "yes"
+   },
+   "issues": []
+  },
+  {
+   "accepted": {
+    "cta_clicked": true
+   },
+   "body": {
+    "cta_clicked": "ON"
+   },
+   "issues": []
+  },
+  {
+   "accepted": {
+    "cta_clicked": true
+   },
+   "body": {
+    "cta_clicked": 1
+   },
+   "issues": []
+  },
+  {
+   "accepted": {
+    "cta_clicked": false
+   },
+   "body": {
+    "cta_clicked": 0
+   },
+   "issues": []
+  },
+  {
+   "body": {
+    "cta_clicked": 2
+   },
+   "issues": [
+    {
+     "loc": [
+      "body",
+      "cta_clicked"
+     ],
+     "type": "bool_parsing"
+    }
+   ]
+  },
+  {
+   "accepted": {
+    "cta_clicked": true
+   },
+   "body": {
+    "cta_clicked": 1.0
+   },
+   "issues": []
+  },
+  {
+   "body": {
+    "cta_clicked": 0.5
+   },
+   "issues": [
+    {
+     "loc": [
+      "body",
+      "cta_clicked"
+     ],
+     "type": "bool_type"
+    }
+   ]
+  },
+  {
+   "body": {
+    "cta_clicked": null
+   },
+   "issues": [
+    {
+     "loc": [
+      "body",
+      "cta_clicked"
+     ],
+     "type": "bool_type"
+    }
+   ]
+  },
+  {
+   "body": {
+    "cta_clicked": "maybe"
+   },
+   "issues": [
+    {
+     "loc": [
+      "body",
+      "cta_clicked"
+     ],
+     "type": "bool_parsing"
+    }
+   ]
+  },
+  {
+   "body": {
+    "cta_clicked": []
+   },
+   "issues": [
+    {
+     "loc": [
+      "body",
+      "cta_clicked"
+     ],
+     "type": "bool_type"
+    }
+   ]
+  },
+  {
+   "accepted": {
+    "cta_clicked": false
+   },
+   "body": {
+    "other": 1
+   },
+   "issues": []
+  },
+  {
+   "body": [],
+   "issues": [
+    {
+     "loc": [
+      "body"
+     ],
+     "type": "model_type"
+    }
+   ]
+  },
+  {
+   "body": null,
+   "issues": [
+    {
+     "loc": [
+      "body"
+     ],
+     "type": "model_type"
+    }
+   ]
+  },
+  {
+   "body": "x",
+   "issues": [
+    {
+     "loc": [
+      "body"
+     ],
+     "type": "model_type"
+    }
+   ]
+  }
+ ],
+ "documents": [
+  {
+   "doc": {
+    "active": true,
+    "app_version": "1.0.5",
+    "content": {
+     "title": "t"
+    },
+    "created_at": {
+     "$ts": "2026-11-01T08:30:00.123456+00:00"
+    },
+    "id": "a-1",
+    "type": "changelog"
+   },
+   "doc_id": "doc-0",
+   "wire": {
+    "active": true,
+    "app_version": "1.0.5",
+    "content": {
+     "title": "t"
+    },
+    "created_at": "2026-11-01T08:30:00.123456Z",
+    "device_models": null,
+    "display": null,
+    "expires_at": null,
+    "firmware_version": null,
+    "id": "a-1",
+    "targeting": null,
+    "type": "changelog"
+   }
+  },
+  {
+   "doc": {
+    "created_at": "2026-11-01T08:30:00Z",
+    "device_models": [
+     "Omi",
+     null,
+     3
+    ],
+    "firmware_version": 2,
+    "type": "feature"
+   },
+   "doc_id": "doc-1",
+   "wire": {
+    "active": true,
+    "app_version": null,
+    "content": {},
+    "created_at": "2026-11-01T08:30:00Z",
+    "device_models": [
+     "Omi",
+     "3"
+    ],
+    "display": null,
+    "expires_at": null,
+    "firmware_version": "2",
+    "id": "doc-1",
+    "targeting": null,
+    "type": "feature"
+   }
+  },
+  {
+   "doc": {
+    "active": "yes",
+    "content": "x",
+    "created_at": "not a date",
+    "id": "",
+    "type": "banner"
+   },
+   "doc_id": "doc-2",
+   "wire": {
+    "active": true,
+    "app_version": null,
+    "content": {},
+    "created_at": "1970-01-01T00:00:00Z",
+    "device_models": null,
+    "display": null,
+    "expires_at": null,
+    "firmware_version": null,
+    "id": "doc-2",
+    "targeting": null,
+    "type": "announcement"
+   }
+  },
+  {
+   "doc": {
+    "app_version": 1.5,
+    "created_at": null,
+    "device_models": "Omi",
+    "expires_at": "2027-01-01T00:00:00",
+    "id": 7
+   },
+   "doc_id": "doc-3",
+   "wire": {
+    "active": true,
+    "app_version": "1.5",
+    "content": {},
+    "created_at": "1970-01-01T00:00:00Z",
+    "device_models": null,
+    "display": null,
+    "expires_at": "2027-01-01T00:00:00Z",
+    "firmware_version": null,
+    "id": "7",
+    "targeting": null,
+    "type": "announcement"
+   }
+  },
+  {
+   "doc": {
+    "content": {
+     "body": "b",
+     "cta": {
+      "action": "url:https://example.com",
+      "text": "go"
+     },
+     "title": "t"
+    },
+    "created_at": {
+     "$ts": "2026-11-01T08:30:00.123456+00:00"
+    },
+    "display": {
+     "dismissible": false,
+     "expires_at": null,
+     "priority": 9,
+     "show_once": true,
+     "start_at": {
+      "$ts": "2026-11-01T08:30:00.123456+00:00"
+     }
+    },
+    "expires_at": {
+     "$ts": "2026-11-01T08:30:00.123456+00:00"
+    },
+    "id": "a-2",
+    "targeting": {
+     "app_version_min": "1.0.0",
+     "platforms": [
+      "ios"
+     ],
+     "test_uids": [
+      " uid-test-a "
+     ],
+     "trigger": "immediate"
+    },
+    "type": "announcement"
+   },
+   "doc_id": "doc-4",
+   "wire": {
+    "active": true,
+    "app_version": null,
+    "content": {
+     "body": "b",
+     "cta": {
+      "action": "url:https://example.com",
+      "text": "go"
+     },
+     "title": "t"
+    },
+    "created_at": "2026-11-01T08:30:00.123456Z",
+    "device_models": null,
+    "display": {
+     "dismissible": false,
+     "expires_at": null,
+     "priority": 9,
+     "show_once": true,
+     "start_at": "2026-11-01T08:30:00.123456Z"
+    },
+    "expires_at": "2026-11-01T08:30:00.123456Z",
+    "firmware_version": null,
+    "id": "a-2",
+    "targeting": {
+     "app_version_max": null,
+     "app_version_min": "1.0.0",
+     "device_models": null,
+     "firmware_version_max": null,
+     "firmware_version_min": null,
+     "platforms": [
+      "ios"
+     ],
+     "test_uids": [
+      " uid-test-a "
+     ],
+     "trigger": "immediate"
+    },
+    "type": "announcement"
+   }
+  },
+  {
+   "doc": {
+    "created_at": {
+     "$ts": "2026-11-01T08:30:00.123456+00:00"
+    },
+    "display": {
+     "priority": "high"
+    },
+    "id": "a-3",
+    "targeting": {
+     "trigger": "soon"
+    }
+   },
+   "doc_id": "doc-5",
+   "wire": {
+    "active": true,
+    "app_version": null,
+    "content": {},
+    "created_at": "2026-11-01T08:30:00.123456Z",
+    "device_models": null,
+    "display": null,
+    "expires_at": null,
+    "firmware_version": null,
+    "id": "a-3",
+    "targeting": null,
+    "type": "announcement"
+   }
+  },
+  {
+   "doc": {
+    "created_at": {
+     "$ts": "2026-11-01T08:30:00.123456+00:00"
+    },
+    "display": {},
+    "id": "a-4",
+    "targeting": {}
+   },
+   "doc_id": "doc-6",
+   "wire": {
+    "active": true,
+    "app_version": null,
+    "content": {},
+    "created_at": "2026-11-01T08:30:00.123456Z",
+    "device_models": null,
+    "display": null,
+    "expires_at": null,
+    "firmware_version": null,
+    "id": "a-4",
+    "targeting": null,
+    "type": "announcement"
+   }
+  },
+  {
+   "doc": {
+    "created_at": {
+     "$ts": "2026-11-01T08:30:00.123456+00:00"
+    },
+    "display": {
+     "dismissible": "no",
+     "priority": "4"
+    },
+    "id": "a-5",
+    "targeting": {
+     "platforms": "ios"
+    }
+   },
+   "doc_id": "doc-7",
+   "wire": {
+    "active": true,
+    "app_version": null,
+    "content": {},
+    "created_at": "2026-11-01T08:30:00.123456Z",
+    "device_models": null,
+    "display": {
+     "dismissible": false,
+     "expires_at": null,
+     "priority": 4,
+     "show_once": true,
+     "start_at": null
+    },
+    "expires_at": null,
+    "firmware_version": null,
+    "id": "a-5",
+    "targeting": null,
+    "type": "announcement"
+   }
+  },
+  {
+   "doc": {
+    "active": null,
+    "content": null,
+    "created_at": {
+     "$ts": "2026-11-01T08:30:00.123456+00:00"
+    },
+    "display": 5,
+    "id": "a-6",
+    "targeting": "x"
+   },
+   "doc_id": "doc-8",
+   "wire": {
+    "active": true,
+    "app_version": null,
+    "content": {},
+    "created_at": "2026-11-01T08:30:00.123456Z",
+    "device_models": null,
+    "display": null,
+    "expires_at": null,
+    "firmware_version": null,
+    "id": "a-6",
+    "targeting": null,
+    "type": "announcement"
+   }
+  },
+  {
+   "doc": {
+    "created_at": "2026-11-01 08:30:00+02:00",
+    "display": {
+     "priority": 2.0,
+     "start_at": "2026-12-01"
+    },
+    "id": "a-7"
+   },
+   "doc_id": "doc-9",
+   "wire": {
+    "active": true,
+    "app_version": null,
+    "content": {},
+    "created_at": "2026-11-01T08:30:00+02:00",
+    "device_models": null,
+    "display": {
+     "dismissible": true,
+     "expires_at": null,
+     "priority": 2,
+     "show_once": true,
+     "start_at": "2026-12-01T00:00:00Z"
+    },
+    "expires_at": null,
+    "firmware_version": null,
+    "id": "a-7",
+    "targeting": null,
+    "type": "announcement"
+   }
+  },
+  {
+   "doc": {
+    "created_at": {
+     "$ts": "2026-11-01T08:30:00.123456+00:00"
+    },
+    "display": {
+     "priority": true,
+     "show_once": 0,
+     "start_at": 1800000000
+    },
+    "id": "a-8"
+   },
+   "doc_id": "doc-10",
+   "wire": {
+    "active": true,
+    "app_version": null,
+    "content": {},
+    "created_at": "2026-11-01T08:30:00.123456Z",
+    "device_models": null,
+    "display": {
+     "dismissible": true,
+     "expires_at": null,
+     "priority": 1,
+     "show_once": false,
+     "start_at": "2027-01-15T08:00:00Z"
+    },
+    "expires_at": null,
+    "firmware_version": null,
+    "id": "a-8",
+    "targeting": null,
+    "type": "announcement"
+   }
+  },
+  {
+   "doc": {
+    "created_at": {
+     "$ts": "2026-11-01T08:30:00.123456+00:00"
+    },
+    "id": "a-9",
+    "targeting": {
+     "app_version_min": 5
+    }
+   },
+   "doc_id": "doc-11",
+   "wire": {
+    "active": true,
+    "app_version": null,
+    "content": {},
+    "created_at": "2026-11-01T08:30:00.123456Z",
+    "device_models": null,
+    "display": null,
+    "expires_at": null,
+    "firmware_version": null,
+    "id": "a-9",
+    "targeting": null,
+    "type": "announcement"
+   }
+  },
+  {
+   "doc": {
+    "created_at": {
+     "$ts": "2026-11-01T08:30:00.123456+00:00"
+    },
+    "display": {
+     "expires_at": "soon"
+    },
+    "id": "a-10",
+    "targeting": {
+     "device_models": [
+      1
+     ]
+    }
+   },
+   "doc_id": "doc-12",
+   "wire": {
+    "active": true,
+    "app_version": null,
+    "content": {},
+    "created_at": "2026-11-01T08:30:00.123456Z",
+    "device_models": null,
+    "display": null,
+    "expires_at": null,
+    "firmware_version": null,
+    "id": "a-10",
+    "targeting": null,
+    "type": "announcement"
+   }
+  }
+ ],
+ "feedback": [
+  {
+   "accepted": {
+    "app_build": null,
+    "app_version": null,
+    "client_app_namespace": null,
+    "client_app_profile": null,
+    "comment": null,
+    "correlation_id": null,
+    "feedback_id": "fb-1",
+    "kind": "summary_helpfulness",
+    "platform": null,
+    "reason": null,
+    "schema_version": "mobile_feedback.v1",
+    "target_id": "conv-1",
+    "target_kind": null,
+    "value": 1
+   },
+   "body": {
+    "feedback_id": "fb-1",
+    "kind": "summary_helpfulness",
+    "target_id": "conv-1",
+    "value": 1
+   },
+   "issues": []
+  },
+  {
+   "accepted": {
+    "app_build": null,
+    "app_version": null,
+    "client_app_namespace": null,
+    "client_app_profile": null,
+    "comment": null,
+    "correlation_id": null,
+    "feedback_id": "fb-1",
+    "kind": "summary_helpfulness",
+    "platform": null,
+    "reason": null,
+    "schema_version": "mobile_feedback.v1",
+    "target_id": "conv-1",
+    "target_kind": null,
+    "value": -1
+   },
+   "body": {
+    "feedback_id": "fb-1",
+    "kind": "summary_helpfulness",
+    "target_id": "conv-1",
+    "value": -1
+   },
+   "issues": []
+  },
+  {
+   "accepted": {
+    "app_build": null,
+    "app_version": null,
+    "client_app_namespace": null,
+    "client_app_profile": null,
+    "comment": null,
+    "correlation_id": null,
+    "feedback_id": "fb-1",
+    "kind": "summary_helpfulness",
+    "platform": null,
+    "reason": null,
+    "schema_version": "mobile_feedback.v1",
+    "target_id": "conv-1",
+    "target_kind": null,
+    "value": 1
+   },
+   "body": {
+    "feedback_id": "fb-1",
+    "kind": "summary_helpfulness",
+    "target_id": "conv-1",
+    "value": true
+   },
+   "issues": []
+  },
+  {
+   "accepted": {
+    "app_build": null,
+    "app_version": null,
+    "client_app_namespace": null,
+    "client_app_profile": null,
+    "comment": null,
+    "correlation_id": null,
+    "feedback_id": "fb-1",
+    "kind": "summary_helpfulness",
+    "platform": null,
+    "reason": null,
+    "schema_version": "mobile_feedback.v1",
+    "target_id": "conv-1",
+    "target_kind": null,
+    "value": 1
+   },
+   "body": {
+    "feedback_id": "fb-1",
+    "kind": "summary_helpfulness",
+    "target_id": "conv-1",
+    "value": 1.0
+   },
+   "issues": []
+  },
+  {
+   "accepted": {
+    "app_build": null,
+    "app_version": null,
+    "client_app_namespace": null,
+    "client_app_profile": null,
+    "comment": null,
+    "correlation_id": null,
+    "feedback_id": "fb-1",
+    "kind": "summary_helpfulness",
+    "platform": null,
+    "reason": null,
+    "schema_version": "mobile_feedback.v1",
+    "target_id": "conv-1",
+    "target_kind": null,
+    "value": -1
+   },
+   "body": {
+    "feedback_id": "fb-1",
+    "kind": "summary_helpfulness",
+    "target_id": "conv-1",
+    "value": -1.0
+   },
+   "issues": []
+  },
+  {
+   "body": {
+    "feedback_id": "fb-1",
+    "kind": "summary_helpfulness",
+    "target_id": "conv-1",
+    "value": "1"
+   },
+   "issues": [
+    {
+     "loc": [
+      "body",
+      "value"
+     ],
+     "type": "literal_error"
+    }
+   ]
+  },
+  {
+   "body": {
+    "feedback_id": "fb-1",
+    "kind": "summary_helpfulness",
+    "target_id": "conv-1",
+    "value": 1.5
+   },
+   "issues": [
+    {
+     "loc": [
+      "body",
+      "value"
+     ],
+     "type": "literal_error"
+    }
+   ]
+  },
+  {
+   "body": {
+    "feedback_id": "fb-1",
+    "kind": "summary_helpfulness",
+    "target_id": "conv-1",
+    "value": null
+   },
+   "issues": [
+    {
+     "loc": [
+      "body",
+      "value"
+     ],
+     "type": "literal_error"
+    }
+   ]
+  },
+  {
+   "accepted": {
+    "app_build": null,
+    "app_version": null,
+    "client_app_namespace": null,
+    "client_app_profile": null,
+    "comment": null,
+    "correlation_id": null,
+    "feedback_id": "fb-2",
+    "kind": "summary_helpfulness",
+    "platform": null,
+    "reason": null,
+    "schema_version": "mobile_feedback.v1",
+    "target_id": "c",
+    "target_kind": null,
+    "value": 1
+   },
+   "body": {
+    "feedback_id": "  fb-2  ",
+    "kind": "summary_helpfulness",
+    "target_id": " c ",
+    "value": 1
+   },
+   "issues": []
+  },
+  {
+   "accepted": {
+    "app_build": null,
+    "app_version": null,
+    "client_app_namespace": null,
+    "client_app_profile": null,
+    "comment": null,
+    "correlation_id": null,
+    "feedback_id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "kind": "summary_helpfulness",
+    "platform": null,
+    "reason": null,
+    "schema_version": "mobile_feedback.v1",
+    "target_id": "conv-1",
+    "target_kind": null,
+    "value": 1
+   },
+   "body": {
+    "feedback_id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "kind": "summary_helpfulness",
+    "target_id": "conv-1",
+    "value": 1
+   },
+   "issues": []
+  },
+  {
+   "accepted": {
+    "app_build": null,
+    "app_version": null,
+    "client_app_namespace": null,
+    "client_app_profile": null,
+    "comment": null,
+    "correlation_id": null,
+    "feedback_id": "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9",
+    "kind": "summary_helpfulness",
+    "platform": null,
+    "reason": null,
+    "schema_version": "mobile_feedback.v1",
+    "target_id": "conv-1",
+    "target_kind": null,
+    "value": 1
+   },
+   "body": {
+    "feedback_id": "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9",
+    "kind": "summary_helpfulness",
+    "target_id": "conv-1",
+    "value": 1
+   },
+   "issues": []
+  },
+  {
+   "body": {
+    "feedback_id": "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9",
+    "kind": "summary_helpfulness",
+    "target_id": "conv-1",
+    "value": 1
+   },
+   "issues": [
+    {
+     "loc": [
+      "body",
+      "feedback_id"
+     ],
+     "type": "string_too_long"
+    }
+   ]
+  },
+  {
+   "body": {
+    "feedback_id": " xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "kind": "summary_helpfulness",
+    "target_id": "conv-1",
+    "value": 1
+   },
+   "issues": [
+    {
+     "loc": [
+      "body",
+      "feedback_id"
+     ],
+     "type": "string_too_long"
+    }
+   ]
+  },
+  {
+   "body": {
+    "feedback_id": "fb-1",
+    "kind": "summary_helpfulness",
+    "target_id": "ttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+    "value": 1
+   },
+   "issues": [
+    {
+     "loc": [
+      "body",
+      "target_id"
+     ],
+     "type": "string_too_long"
+    }
+   ]
+  },
+  {
+   "accepted": {
+    "app_build": null,
+    "app_version": null,
+    "client_app_namespace": null,
+    "client_app_profile": null,
+    "comment": null,
+    "correlation_id": null,
+    "feedback_id": "fb-1",
+    "kind": "recording_quality",
+    "platform": null,
+    "reason": null,
+    "schema_version": "mobile_feedback.v1",
+    "target_id": "conv-1",
+    "target_kind": null,
+    "value": 1
+   },
+   "body": {
+    "feedback_id": "fb-1",
+    "kind": "recording_quality",
+    "target_id": "conv-1",
+    "value": 1
+   },
+   "issues": []
+  },
+  {
+   "accepted": {
+    "app_build": null,
+    "app_version": null,
+    "client_app_namespace": null,
+    "client_app_profile": null,
+    "comment": null,
+    "correlation_id": null,
+    "feedback_id": "fb-1",
+    "kind": "recording_quality",
+    "platform": null,
+    "reason": "recording_other",
+    "schema_version": "mobile_feedback.v1",
+    "target_id": "conv-1",
+    "target_kind": "recording",
+    "value": 1
+   },
+   "body": {
+    "feedback_id": "fb-1",
+    "kind": "recording_quality",
+    "reason": "recording_other",
+    "target_id": "conv-1",
+    "target_kind": "recording",
+    "value": 1
+   },
+   "issues": []
+  },
+  {
+   "body": {
+    "feedback_id": "fb-1",
+    "kind": "recording_quality",
+    "reason": "summary_other",
+    "target_id": "conv-1",
+    "target_kind": "conversation",
+    "value": 1
+   },
+   "issues": [
+    {
+     "loc": [
+      "body"
+     ],
+     "type": "value_error"
+    }
+   ]
+  },
+  {
+   "accepted": {
+    "app_build": null,
+    "app_version": null,
+    "client_app_namespace": null,
+    "client_app_profile": null,
+    "comment": null,
+    "correlation_id": null,
+    "feedback_id": "fb-1",
+    "kind": "recording_quality",
+    "platform": null,
+    "reason": null,
+    "schema_version": "mobile_feedback.v1",
+    "target_id": "conv-1",
+    "target_kind": null,
+    "value": 1
+   },
+   "body": {
+    "feedback_id": "fb-1",
+    "kind": "recording_quality",
+    "target_id": "conv-1",
+    "target_kind": null,
+    "value": 1
+   },
+   "issues": []
+  },
+  {
+   "accepted": {
+    "app_build": null,
+    "app_version": null,
+    "client_app_namespace": null,
+    "client_app_profile": null,
+    "comment": null,
+    "correlation_id": null,
+    "feedback_id": "fb-1",
+    "kind": "summary_helpfulness",
+    "platform": null,
+    "reason": null,
+    "schema_version": "mobile_feedback.v1",
+    "target_id": "conv-1",
+    "target_kind": "conversation",
+    "value": 1
+   },
+   "body": {
+    "feedback_id": "fb-1",
+    "kind": "summary_helpfulness",
+    "target_id": "conv-1",
+    "target_kind": "conversation",
+    "value": 1
+   },
+   "issues": []
+  },
+  {
+   "body": {
+    "feedback_id": "fb-1",
+    "kind": "summary_helpfulness",
+    "target_id": "conv-1",
+    "target_kind": "recording",
+    "value": 1
+   },
+   "issues": [
+    {
+     "loc": [
+      "body"
+     ],
+     "type": "value_error"
+    }
+   ]
+  },
+  {
+   "body": {
+    "feedback_id": "fb-1",
+    "kind": "summary_helpfulness",
+    "target_id": "conv-1",
+    "target_kind": 5,
+    "value": 1
+   },
+   "issues": [
+    {
+     "loc": [
+      "body",
+      "target_kind"
+     ],
+     "type": "literal_error"
+    }
+   ]
+  },
+  {
+   "accepted": {
+    "app_build": null,
+    "app_version": null,
+    "client_app_namespace": null,
+    "client_app_profile": null,
+    "comment": null,
+    "correlation_id": null,
+    "feedback_id": "fb-1",
+    "kind": "summary_helpfulness",
+    "platform": null,
+    "reason": "summary_other",
+    "schema_version": "mobile_feedback.v1",
+    "target_id": "conv-1",
+    "target_kind": null,
+    "value": 1
+   },
+   "body": {
+    "feedback_id": "fb-1",
+    "kind": "summary_helpfulness",
+    "reason": "summary_other",
+    "target_id": "conv-1",
+    "value": 1
+   },
+   "issues": []
+  },
+  {
+   "accepted": {
+    "app_build": null,
+    "app_version": null,
+    "client_app_namespace": null,
+    "client_app_profile": null,
+    "comment": null,
+    "correlation_id": null,
+    "feedback_id": "fb-1",
+    "kind": "summary_helpfulness",
+    "platform": null,
+    "reason": null,
+    "schema_version": "mobile_feedback.v1",
+    "target_id": "conv-1",
+    "target_kind": null,
+    "value": 1
+   },
+   "body": {
+    "comment": null,
+    "feedback_id": "fb-1",
+    "kind": "summary_helpfulness",
+    "reason": null,
+    "target_id": "conv-1",
+    "value": 1
+   },
+   "issues": []
+  },
+  {
+   "body": {
+    "feedback_id": "fb-1",
+    "kind": "summary_helpfulness",
+    "reason": 5,
+    "target_id": "conv-1",
+    "value": 1
+   },
+   "issues": [
+    {
+     "loc": [
+      "body",
+      "reason"
+     ],
+     "type": "enum"
+    }
+   ]
+  },
+  {
+   "accepted": {
+    "app_build": null,
+    "app_version": null,
+    "client_app_namespace": null,
+    "client_app_profile": null,
+    "comment": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "correlation_id": null,
+    "feedback_id": "fb-1",
+    "kind": "summary_helpfulness",
+    "platform": null,
+    "reason": null,
+    "schema_version": "mobile_feedback.v1",
+    "target_id": "conv-1",
+    "target_kind": null,
+    "value": 1
+   },
+   "body": {
+    "comment": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "feedback_id": "fb-1",
+    "kind": "summary_helpfulness",
+    "target_id": "conv-1",
+    "value": 1
+   },
+   "issues": []
+  },
+  {
+   "accepted": {
+    "app_build": null,
+    "app_version": null,
+    "client_app_namespace": null,
+    "client_app_profile": null,
+    "comment": "",
+    "correlation_id": null,
+    "feedback_id": "fb-1",
+    "kind": "summary_helpfulness",
+    "platform": null,
+    "reason": null,
+    "schema_version": "mobile_feedback.v1",
+    "target_id": "conv-1",
+    "target_kind": null,
+    "value": 1
+   },
+   "body": {
+    "comment": "",
+    "feedback_id": "fb-1",
+    "kind": "summary_helpfulness",
+    "target_id": "conv-1",
+    "value": 1
+   },
+   "issues": []
+  },
+  {
+   "body": {
+    "comment": 5,
+    "feedback_id": "fb-1",
+    "kind": "summary_helpfulness",
+    "target_id": "conv-1",
+    "value": 1
+   },
+   "issues": [
+    {
+     "loc": [
+      "body",
+      "comment"
+     ],
+     "type": "string_type"
+    }
+   ]
+  },
+  {
+   "accepted": {
+    "app_build": null,
+    "app_version": null,
+    "client_app_namespace": null,
+    "client_app_profile": null,
+    "comment": null,
+    "correlation_id": null,
+    "feedback_id": "fb-1",
+    "kind": "summary_helpfulness",
+    "platform": null,
+    "reason": null,
+    "schema_version": "mobile_feedback.v1",
+    "target_id": "conv-1",
+    "target_kind": null,
+    "value": 1
+   },
+   "body": {
+    "feedback_id": "fb-1",
+    "kind": "summary_helpfulness",
+    "schema_version": "mobile_feedback.v1",
+    "target_id": "conv-1",
+    "value": 1
+   },
+   "issues": []
+  },
+  {
+   "body": {
+    "feedback_id": "fb-1",
+    "kind": "summary_helpfulness",
+    "schema_version": null,
+    "target_id": "conv-1",
+    "value": 1
+   },
+   "issues": [
+    {
+     "loc": [
+      "body",
+      "schema_version"
+     ],
+     "type": "literal_error"
+    }
+   ]
+  },
+  {
+   "accepted": {
+    "app_build": "45",
+    "app_version": "1.2.3+45",
+    "client_app_namespace": "com.omi",
+    "client_app_profile": "prod",
+    "comment": null,
+    "correlation_id": "corr-1",
+    "feedback_id": "fb-1",
+    "kind": "summary_helpfulness",
+    "platform": "iOS",
+    "reason": null,
+    "schema_version": "mobile_feedback.v1",
+    "target_id": "conv-1",
+    "target_kind": null,
+    "value": 1
+   },
+   "body": {
+    "app_build": "45",
+    "app_version": "1.2.3+45",
+    "client_app_namespace": "com.omi",
+    "client_app_profile": "prod",
+    "correlation_id": "corr-1",
+    "feedback_id": "fb-1",
+    "kind": "summary_helpfulness",
+    "platform": "iOS",
+    "target_id": "conv-1",
+    "value": 1
+   },
+   "issues": []
+  },
+  {
+   "body": {
+    "app_build": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "app_version": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+    "client_app_namespace": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+    "client_app_profile": "ppppppppppppppppppppppppppppppppp",
+    "correlation_id": "ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "feedback_id": "fb-1",
+    "kind": "summary_helpfulness",
+    "target_id": "conv-1",
+    "value": 1
+   },
+   "issues": [
+    {
+     "loc": [
+      "body",
+      "app_version"
+     ],
+     "type": "string_too_long"
+    },
+    {
+     "loc": [
+      "body",
+      "app_build"
+     ],
+     "type": "string_too_long"
+    },
+    {
+     "loc": [
+      "body",
+      "client_app_namespace"
+     ],
+     "type": "string_too_long"
+    },
+    {
+     "loc": [
+      "body",
+      "client_app_profile"
+     ],
+     "type": "string_too_long"
+    },
+    {
+     "loc": [
+      "body",
+      "correlation_id"
+     ],
+     "type": "string_too_long"
+    }
+   ]
+  },
+  {
+   "accepted": {
+    "app_build": null,
+    "app_version": null,
+    "client_app_namespace": null,
+    "client_app_profile": null,
+    "comment": null,
+    "correlation_id": null,
+    "feedback_id": "fb-1",
+    "kind": "summary_helpfulness",
+    "platform": null,
+    "reason": null,
+    "schema_version": "mobile_feedback.v1",
+    "target_id": "conv-1",
+    "target_kind": null,
+    "value": 1
+   },
+   "body": {
+    "feedback_id": "fb-1",
+    "kind": "summary_helpfulness",
+    "target_id": "conv-1",
+    "unknown_field": 1,
+    "value": 1
+   },
+   "issues": []
+  },
+  {
+   "body": {
+    "feedback_id": "fb-1",
+    "kind": 5,
+    "target_id": "conv-1",
+    "value": [
+     1
+    ]
+   },
+   "issues": [
+    {
+     "loc": [
+      "body",
+      "kind"
+     ],
+     "type": "enum"
+    },
+    {
+     "loc": [
+      "body",
+      "value"
+     ],
+     "type": "literal_error"
+    }
+   ]
+  },
+  {
+   "body": {
+    "feedback_id": null,
+    "kind": null,
+    "target_id": null,
+    "value": 1
+   },
+   "issues": [
+    {
+     "loc": [
+      "body",
+      "feedback_id"
+     ],
+     "type": "string_type"
+    },
+    {
+     "loc": [
+      "body",
+      "kind"
+     ],
+     "type": "enum"
+    },
+    {
+     "loc": [
+      "body",
+      "target_id"
+     ],
+     "type": "string_type"
+    }
+   ]
+  },
+  {
+   "body": [],
+   "issues": [
+    {
+     "loc": [
+      "body"
+     ],
+     "type": "model_type"
+    }
+   ]
+  },
+  {
+   "body": "text",
+   "issues": [
+    {
+     "loc": [
+      "body"
+     ],
+     "type": "model_type"
+    }
+   ]
+  },
+  {
+   "body": null,
+   "issues": [
+    {
+     "loc": [
+      "body"
+     ],
+     "type": "model_type"
+    }
+   ]
+  },
+  {
+   "body": 5,
+   "issues": [
+    {
+     "loc": [
+      "body"
+     ],
+     "type": "model_type"
+    }
+   ]
+  }
+ ],
+ "update": [
+  {
+   "accepted": {},
+   "body": {},
+   "issues": []
+  },
+  {
+   "accepted": {
+    "active": false
+   },
+   "body": {
+    "active": false
+   },
+   "issues": []
+  },
+  {
+   "accepted": {},
+   "body": {
+    "active": null
+   },
+   "issues": []
+  },
+  {
+   "accepted": {
+    "active": false
+   },
+   "body": {
+    "active": "off"
+   },
+   "issues": []
+  },
+  {
+   "accepted": {
+    "app_version": "1.0.6"
+   },
+   "body": {
+    "app_version": "1.0.6",
+    "firmware_version": null
+   },
+   "issues": []
+  },
+  {
+   "accepted": {
+    "device_models": []
+   },
+   "body": {
+    "device_models": []
+   },
+   "issues": []
+  },
+  {
+   "accepted": {
+    "device_models": [
+     "Omi"
+    ]
+   },
+   "body": {
+    "device_models": [
+     "Omi"
+    ]
+   },
+   "issues": []
+  },
+  {
+   "accepted": {
+    "expires_at": {
+     "$ts": "2027-02-02T00:00:00+00:00"
+    }
+   },
+   "body": {
+    "expires_at": "2027-02-02T00:00:00Z"
+   },
+   "issues": []
+  },
+  {
+   "accepted": {},
+   "body": {
+    "expires_at": null
+   },
+   "issues": []
+  },
+  {
+   "accepted": {
+    "targeting": {
+     "app_version_max": null,
+     "app_version_min": null,
+     "device_models": null,
+     "firmware_version_max": null,
+     "firmware_version_min": "2.0.0",
+     "platforms": null,
+     "test_uids": null,
+     "trigger": "firmware_upgrade"
+    }
+   },
+   "body": {
+    "targeting": {
+     "firmware_version_min": "2.0.0",
+     "trigger": "firmware_upgrade"
+    }
+   },
+   "issues": []
+  },
+  {
+   "accepted": {
+    "targeting": {
+     "app_version_max": null,
+     "app_version_min": null,
+     "device_models": null,
+     "firmware_version_max": null,
+     "firmware_version_min": null,
+     "platforms": null,
+     "test_uids": null,
+     "trigger": "version_upgrade"
+    }
+   },
+   "body": {
+    "targeting": {}
+   },
+   "issues": []
+  },
+  {
+   "accepted": {
+    "display": {
+     "dismissible": true,
+     "expires_at": null,
+     "priority": 3,
+     "show_once": false,
+     "start_at": null
+    }
+   },
+   "body": {
+    "display": {
+     "priority": 3,
+     "show_once": false
+    }
+   },
+   "issues": []
+  },
+  {
+   "accepted": {
+    "display": {
+     "dismissible": true,
+     "expires_at": null,
+     "priority": 0,
+     "show_once": true,
+     "start_at": {
+      "$ts": "2026-11-30T22:00:00+00:00"
+     }
+    }
+   },
+   "body": {
+    "display": {
+     "start_at": "2026-12-01T00:00:00+02:00"
+    }
+   },
+   "issues": []
+  },
+  {
+   "accepted": {
+    "content": {}
+   },
+   "body": {
+    "content": {}
+   },
+   "issues": []
+  },
+  {
+   "accepted": {
+    "content": {
+     "title": "n"
+    }
+   },
+   "body": {
+    "content": {
+     "title": "n"
+    }
+   },
+   "issues": []
+  },
+  {
+   "body": {
+    "content": []
+   },
+   "issues": [
+    {
+     "loc": [
+      "body",
+      "content"
+     ],
+     "type": "dict_type"
+    }
+   ]
+  },
+  {
+   "body": {
+    "targeting": "x"
+   },
+   "issues": [
+    {
+     "loc": [
+      "body",
+      "targeting"
+     ],
+     "type": "model_type"
+    }
+   ]
+  },
+  {
+   "body": {
+    "active": 5,
+    "device_models": [
+     5
+    ]
+   },
+   "issues": [
+    {
+     "loc": [
+      "body",
+      "active"
+     ],
+     "type": "bool_parsing"
+    },
+    {
+     "loc": [
+      "body",
+      "device_models",
+      0
+     ],
+     "type": "string_type"
+    }
+   ]
+  },
+  {
+   "accepted": {},
+   "body": {
+    "unknown": 1
+   },
+   "issues": []
+  },
+  {
+   "body": [],
+   "issues": [
+    {
+     "loc": [
+      "body"
+     ],
+     "type": "model_type"
+    }
+   ]
+  },
+  {
+   "body": null,
+   "issues": [
+    {
+     "loc": [
+      "body"
+     ],
+     "type": "model_type"
+    }
+   ]
+  }
+ ]
+}

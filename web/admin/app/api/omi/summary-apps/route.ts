@@ -104,9 +104,14 @@ export async function POST(request: NextRequest) {
 
   try {
     const body = await request.json();
-    const { appId } = body;
+    const appId = body?.appId;
 
-    if (!appId) {
+    if (
+      typeof appId !== "string" ||
+      appId.length === 0 ||
+      appId === "." ||
+      appId === ".."
+    ) {
       return authResult.json({ error: "App ID is required" }, { status: 400 });
     }
 
@@ -116,7 +121,8 @@ export async function POST(request: NextRequest) {
       throw new Error("OMI API env vars missing");
     }
 
-    const res = await fetch(`${baseUrl}/v1/summary-app-ids/${appId}`, {
+    const url = `${baseUrl}/v1/summary-app-ids/${encodeURIComponent(appId)}`;
+    const res = await fetch(url, {
       method: "POST",
       headers: {
         "secret-key": secret,
@@ -144,9 +150,14 @@ export async function DELETE(request: NextRequest) {
 
   try {
     const body = await request.json();
-    const { appId } = body;
+    const appId = body?.appId;
 
-    if (!appId) {
+    if (
+      typeof appId !== "string" ||
+      appId.length === 0 ||
+      appId === "." ||
+      appId === ".."
+    ) {
       return authResult.json({ error: "App ID is required" }, { status: 400 });
     }
 
@@ -156,7 +167,8 @@ export async function DELETE(request: NextRequest) {
       throw new Error("OMI API env vars missing");
     }
 
-    const res = await fetch(`${baseUrl}/v1/summary-app-ids/${appId}`, {
+    const url = `${baseUrl}/v1/summary-app-ids/${encodeURIComponent(appId)}`;
+    const res = await fetch(url, {
       method: "DELETE",
       headers: {
         "secret-key": secret,

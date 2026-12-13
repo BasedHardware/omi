@@ -19,8 +19,8 @@ This fix ships default ON per owner approval. Only boolean PostHog
 or variant-valued flags leave it ON. Launch reads the cache synchronously;
 background refresh at start/resume and every five minutes applies a late kill
 without gating connection attempts. Disabling cancels the new timer/native policy
-and preserves the legacy one-shot launch connect, ignoring the new persisted
-blocks and creating no new ones. iOS derives eligibility
+and preserves the legacy one-shot connect for launch and explicit user reconnects,
+ignoring the new persisted blocks and creating no new ones. iOS derives eligibility
 from Dart's saved pairing rather than persisting the scan-discovered peripheral
 set. Android preserves its existing native retry loop and makes repeated Dart
 manage requests idempotent, with user-disconnect protection for queued starts.

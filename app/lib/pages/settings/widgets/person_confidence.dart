@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'package:omi/backend/schema/person.dart';
+import 'package:omi/pages/settings/widgets/voice_readiness.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
@@ -133,12 +134,17 @@ class _ConfidenceSheet extends StatelessWidget {
       'unverified' => l10n.confidenceSummaryUnverified(name),
       _ => l10n.unknown,
     };
+    // A missing sample is fixed by labeling, unless a setup step is in the way: say which.
+    final blocker = VoiceReadiness.of(context).blockerFor(person.voiceLearningState);
+    final voiceNext = blocker != null && stepFor(blocker) != null
+        ? l10n.confidenceNextVoiceSetup(name)
+        : l10n.confidenceNextVoiceLabel(name);
     final next = <String>[
       if (person.confidence == 'confirmed') l10n.confidenceIsConfirmed(name),
       if (person.confidence != 'confirmed' && (person.labelsToConfirm ?? 0) > 0)
         l10n.confidenceNextLabels(person.labelsToConfirm!),
       if (person.confidence != 'unknown' && person.confidence != 'confirmed' && person.voiceReadiness != 'ready')
-        l10n.confidenceNextVoice(name),
+        voiceNext,
     ];
     return SingleChildScrollView(
       padding: const EdgeInsets.only(bottom: OmiSpacing.lg),

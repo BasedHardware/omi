@@ -67,7 +67,8 @@ in `deploy/runtime_env/prod.overlay.yaml` with the deploy and turn them on per s
 The lab evidence for the switch is the same-ref compare (`scenario compare --arm off --arm on --metric speakers`
 with the two switches false and true): final pass `skipped_merged` -> `success`, owner recall 0 -> 1.
 
-## Not covered
+## Sync-off and live naming
 
-Sync-off v3 rows (`utils/batch_pipeline/voice_evidence.py` reads `database/batch_voice_evidence.load_reference`)
-keep the old receipt rule. Live listen naming is unchanged.
+Sync-off v3 rows kept the direct-receipt rule in this change. The
+[sync-off v3 follow-up](2026-11-29-sync-off-v3-speaker-receipts.md) adds fenced source recording receipts.
+Live listen naming remains unchanged.

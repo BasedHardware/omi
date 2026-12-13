@@ -112,7 +112,6 @@ def test_batch_pipeline_admission_is_configured_without_uid_allowlists(manifest,
                 allowlist = env.get('BATCH_PIPELINE_UID_ALLOWLIST')
                 assert allowlist is None or allowlist.get('value', '') == ''
             assert env['BATCH_PIPELINE_WORKER_ENABLED']['value'] == 'false'
-            assert env['BATCH_PIPELINE_SHARED_LIVE_ENABLED']['value'] == 'false'
             if stage == 'dev':
                 assert env['BATCH_PIPELINE_SERVING_ENABLED']['value'] == 'false'
                 assert env.get('BATCH_PIPELINE_UID_ALLOWLIST', {}).get('value', '') == ''
@@ -122,8 +121,8 @@ def test_batch_pipeline_admission_is_configured_without_uid_allowlists(manifest,
     assert 'BATCH_PIPELINE_UID_ALLOWLIST' not in listen_chart_envs[1]
     assert listen_chart_envs[1]['BATCH_PIPELINE_ENABLED'] == 'true'
     prod_hosts = hosts(manifest['prod'])
-    assert prod_hosts['backend-sync']['SYNC_BACKFILL_ORDER_PERCENT']['value'] == '100'
-    assert prod_hosts['backend-sync-backfill']['SYNC_BACKFILL_ORDER_PERCENT']['value'] == '0'
+    assert 'SYNC_BACKFILL_ORDER_PERCENT' not in prod_hosts['backend-sync']
+    assert 'SYNC_BACKFILL_ORDER_PERCENT' not in prod_hosts['backend-sync-backfill']
     assert prod_hosts['backend-integration']['BATCH_PIPELINE_TERMINAL_EMPTY_DISPOSITION_ENABLED']['value'] == 'true'
 
 
@@ -133,8 +132,8 @@ def test_prod_sync_redrive_and_summary_deadline_manifest_fail_safe(manifest, mon
     prod_hosts = hosts(manifest['prod'])
     for service in ('backend-sync', 'backend-sync-backfill'):
         env = prod_hosts[service]
-        assert env['SYNC_DURABLE_REDRIVE_GUARD'] == {'value': 'true', 'category': 'rollout'}
-        assert env['SYNC_LEGACY_COMPLETION_CONVERGENCE'] == {'value': 'true', 'category': 'rollout'}
+        assert 'SYNC_DURABLE_REDRIVE_GUARD' not in env
+        assert 'SYNC_LEGACY_COMPLETION_CONVERGENCE' not in env
     for service in ('backend', 'backend-integration', 'backend-listen'):
         env = prod_hosts[service]
         assert 'SYNC_DURABLE_REDRIVE_GUARD' not in env
@@ -176,7 +175,7 @@ def test_quarantine_recovery_uses_private_membership_only_on_prod_integration(
         assert chart_env['BATCH_PIPELINE_RECOVERY_UID_ALLOWLIST'] == ''
 
 
-def test_only_always_cpu_integration_host_runs_projection_pump(manifest):
+def test_only_always_cpu_integration_host_runs_projection_serving(manifest):
     for stage, config in manifest.items():
         active = [
             name for name, env in hosts(config).items() if env['BATCH_PIPELINE_SERVING_ENABLED']['value'] == 'true'
@@ -184,7 +183,7 @@ def test_only_always_cpu_integration_host_runs_projection_pump(manifest):
         assert active == (['backend-integration'] if stage == 'prod' else [])
     deploy = (ROOT.parent / '.github/actions/deploy-backend-stack/action.yml').read_text()
     integration = deploy.split('id: deploy-backend-integration', 1)[1].split('id: capture-backend-integration', 1)[0]
-    # 2026-10-24 right-sizing: prod integration stays warm for the projection pump;
+    # 2026-10-24 right-sizing: prod integration stays warm for the projection serving loops;
     # the dev project (based-hardware-dev) idles at 0 (lead's live change).
     integration_min = "--min-instances=${{ inputs.runtime_env == 'prod' && '3' || '0' }}"
     assert '--no-cpu-throttling' in integration and integration_min in integration

@@ -208,7 +208,9 @@ FROM queue_tenants t WHERE t.uid=j.uid AND j.custody_deadline>statement_timestam
 
 // AuthorizeTimedFunding is called under the guard before the first paid call. Only
 // a newer funded observation can spend. Clearing the refusal before the call keeps
-// its result recoverable if a retry crosses the original custody deadline.
+// its result recoverable if a retry crosses the original custody deadline. The claim's
+// token is the ownership fence, as everywhere else; `timed_deadline` is the separate
+// bound on the funding window.
 func (r *Run) AuthorizeTimedFunding(ctx context.Context, fact EntitlementSnapshot) error {
 	if r.job.timedGeneration == 0 {
 		return nil
@@ -217,7 +219,7 @@ func (r *Run) AuthorizeTimedFunding(ctx context.Context, fact EntitlementSnapsho
 		return Classify(ErrDeferred, Hold(CauseAllowanceExhausted, 5*time.Minute))
 	}
 	tag, err := r.store.pool.Exec(ctx, `UPDATE queue_jobs j SET timed_generation=0,timed_deadline=NULL,owed_since=statement_timestamp()
-WHERE job_key=$1 AND lease_token=$2 AND state='leased' AND lease_until>clock_timestamp()
+WHERE job_key=$1 AND lease_token=$2 AND state='leased'
 AND timed_deadline>clock_timestamp() AND NOT EXISTS
 (SELECT 1 FROM queue_tenants t WHERE t.uid=j.uid AND t.entitlement_generation>=$3 AND t.entitlement_check_at IS NOT NULL)`, r.lease.key, r.lease.token, fact.Generation)
 	if err != nil {

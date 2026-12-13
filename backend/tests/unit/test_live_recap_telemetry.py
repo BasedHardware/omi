@@ -207,7 +207,6 @@ def test_live_recap_notes_skip_ancillary_work_and_finalize_preserves_it(monkeypa
     monkeypatch.setattr(process, '_fetch_dedup_candidates_for_query', unwanted)
     monkeypatch.setattr(process, '_proposes_task_candidates', unwanted)
     monkeypatch.setattr(context, 'summary', unwanted)
-    monkeypatch.setattr(process.member_notes, 'before_model', unwanted)
     monkeypatch.setattr(process.notification_db, 'get_user_time_zone', lambda uid: 'UTC')
     monkeypatch.setattr(process, 'resolve_output_language', lambda *args: 'en')
     monkeypatch.setattr(process, 'relevance_arm', lambda *_: 'jev')

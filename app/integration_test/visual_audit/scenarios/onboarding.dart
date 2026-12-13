@@ -1,20 +1,30 @@
-// First-run onboarding steps: AI consent, survey, name, language, permissions, progress dots and
-// the device search.
+// First-run onboarding steps: AI consent, survey, name, language, permissions, progress dots,
+// the device search, pairing (wake, Apple's accessory sheet) and the first conversation.
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/pages/onboarding/ai_consent_widget.dart';
+import 'package:omi/pages/onboarding/ai_tools/ai_tools_step.dart';
 import 'package:omi/pages/onboarding/find_device/page.dart';
+import 'package:omi/pages/onboarding/first_memory/first_memory_step.dart';
 import 'package:omi/pages/onboarding/found_omi/found_omi_widget.dart';
 import 'package:omi/pages/onboarding/name/name_widget.dart';
 import 'package:omi/pages/onboarding/permissions/onboarding_permissions_panel.dart';
-import 'package:omi/pages/onboarding/permissions/permissions_widget.dart';
+import 'package:omi/pages/onboarding/permissions/permission_priming_step.dart';
 import 'package:omi/pages/onboarding/primary_language/primary_language_widget.dart';
-import 'package:omi/pages/onboarding/wrapper.dart';
+import 'package:omi/pages/onboarding/variants/pocket/accessory_pairing_step.dart';
+import 'package:omi/pages/onboarding/variants/pocket/pocket_wake_step.dart';
+import 'package:omi/pages/onboarding/widgets/onboarding_step_layout.dart';
+import 'package:omi/pages/voice_profile/activation_capture.dart';
+import 'package:omi/services/devices/accessory_setup.dart';
 import 'package:omi/providers/home_provider.dart';
 import 'package:omi/providers/onboarding_provider.dart';
 import 'package:omi/ui/ui.dart';
 
+import '../fakes.dart';
 import '../harness.dart';
 
 final onboardingScenarios = <AuditScenario>[
@@ -24,7 +34,13 @@ final onboardingScenarios = <AuditScenario>[
     page: 'lib/pages/onboarding/ai_consent_widget.dart (AiConsentWidget)',
     state: 'Signed-in fixture account that has not yet agreed',
     run: (a) async {
-      await a.pump(AiConsentWidget(onAgree: () {}, onUseDifferentAccount: () {}));
+      await a.pump(
+        OnboardingStepShell(
+          backdrop: OnboardingBackdrop.welcome,
+          child: AiConsentWidget(onAgree: () {}, onUseDifferentAccount: () {}),
+        ),
+        scaffold: false,
+      );
       await a.shot('AI consent: Agree & Continue and Use a Different Account');
     },
   ),
@@ -34,8 +50,24 @@ final onboardingScenarios = <AuditScenario>[
     page: 'lib/pages/onboarding/found_omi/found_omi_widget.dart (FoundOmiWidget)',
     state: 'No answer chosen yet',
     run: (a) async {
-      await a.pump(FoundOmiWidget(goNext: () {}));
+      await a.pump(
+        OnboardingStepShell(child: FoundOmiWidget(goNext: () {})),
+        scaffold: false,
+      );
       await a.shot('The survey with its Skip affordance');
+    },
+  ),
+  AuditScenario(
+    id: 'onboarding-ai-tools',
+    title: 'Agent notification examples step',
+    page: 'lib/pages/onboarding/ai_tools/ai_tools_step.dart (AiToolsStep)',
+    state: 'First-run Pocket onboarding step over the real onboarding backdrop',
+    run: (a) async {
+      await a.pump(
+        OnboardingStepShell(child: AiToolsStep(goNext: () {})),
+        scaffold: false,
+      );
+      await a.shot('Onboarding AI tools step over the real onboarding backdrop');
     },
   ),
   AuditScenario(
@@ -44,7 +76,10 @@ final onboardingScenarios = <AuditScenario>[
     page: 'lib/pages/onboarding/name/name_widget.dart (NameWidget)',
     state: 'Signed-in fixture account with no given name',
     run: (a) async {
-      await a.pump(NameWidget(goNext: () {}));
+      await a.pump(
+        OnboardingStepShell(child: NameWidget(goNext: () {})),
+        scaffold: false,
+      );
       await a.shot('Onboarding name step');
     },
   ),
@@ -54,28 +89,14 @@ final onboardingScenarios = <AuditScenario>[
     page: 'lib/pages/onboarding/primary_language/primary_language_widget.dart (PrimaryLanguageWidget)',
     state: 'No primary language chosen yet',
     run: (a) async {
-      await a.pump(PrimaryLanguageWidget(goNext: () {}));
+      await a.pump(
+        OnboardingStepShell(
+          backdrop: OnboardingBackdrop.language,
+          child: PrimaryLanguageWidget(goNext: () {}),
+        ),
+        scaffold: false,
+      );
       await a.shot('Onboarding primary-language step');
-    },
-  ),
-  AuditScenario(
-    id: 'onboarding-permissions',
-    title: 'Permissions step, one row per permission',
-    page: 'lib/pages/onboarding/permissions/permissions_widget.dart (PermissionsWidget)',
-    state: 'A permissions source reporting location askable and notifications blocked',
-    run: (a) async {
-      await a.pump(PermissionsWidget(goNext: () {}, source: _FixedPermissionsSource()));
-      await a.shot('Onboarding permissions step');
-    },
-  ),
-  AuditScenario(
-    id: 'onboarding-progress-dots',
-    title: 'Onboarding progress dots',
-    page: 'lib/pages/onboarding/wrapper.dart (OnboardingProgressDots)',
-    state: 'Step 2 of 6',
-    run: (a) async {
-      await a.pump(const Center(child: OnboardingProgressDots(current: 1, total: 6)));
-      await a.shot('Progress dots on step 2 of 6');
     },
   ),
   AuditScenario(
@@ -85,22 +106,196 @@ final onboardingScenarios = <AuditScenario>[
     state:
         'OnboardingProvider with no discovered devices and pairing instructions enabled; BLE scan and speaker-profile check are no-ops',
     run: (a) async {
-      await a.pump(FindDevicesPage(goNext: () {}, includeSkip: true, isFromOnboarding: true), providers: [
-        ChangeNotifierProvider<OnboardingProvider>.value(value: _NoDevicesOnboardingProvider()),
-        ChangeNotifierProvider<HomeProvider>(create: (_) => _NoSpeakerCheckHomeProvider()),
-      ]);
+      await a.pump(
+        FindDevicesPage(goNext: () {}, includeSkip: true, isFromOnboarding: true),
+        scaffold: true,
+        providers: [
+          ChangeNotifierProvider<OnboardingProvider>.value(value: _NoDevicesOnboardingProvider()),
+          ChangeNotifierProvider<HomeProvider>(create: (_) => _NoSpeakerCheckHomeProvider()),
+        ],
+      );
+      _expectPairingBackground(FindDevicesPage);
       await a.shot("The can't-find-your-device state");
+    },
+  ),
+  AuditScenario(
+    id: 'onboarding-priming-notifications',
+    title: 'Notifications permission, its own screen',
+    page: 'lib/pages/onboarding/permissions/permission_priming_step.dart (PermissionPrimingStep)',
+    state: 'Notifications not asked yet',
+    run: (a) async {
+      await a.pump(
+        OnboardingStepShell(
+          backdrop: OnboardingBackdrop.permissions,
+          child: PermissionPrimingStep(
+            permission: OnboardingPermission.notifications,
+            goNext: () {},
+            source: _FixedPermissionsSource(all: OmiPermissionStatus.askable),
+          ),
+        ),
+        scaffold: false,
+      );
+      expect(find.byKey(const Key('permission_priming_allow_notifications')), findsOneWidget);
+      await a.shot('Notifications priming: mock notification, Allow notifications, Not now');
+    },
+  ),
+  AuditScenario(
+    id: 'onboarding-priming-location',
+    title: 'Location permission, its own screen',
+    page: 'lib/pages/onboarding/permissions/permission_priming_step.dart (PermissionPrimingStep)',
+    state: 'Location not asked yet',
+    run: (a) async {
+      await a.pump(
+        OnboardingStepShell(
+          backdrop: OnboardingBackdrop.permissions,
+          child: PermissionPrimingStep(
+            permission: OnboardingPermission.location,
+            goNext: () {},
+            source: _FixedPermissionsSource(all: OmiPermissionStatus.askable),
+          ),
+        ),
+        scaffold: false,
+      );
+      await a.shot('Location priming: place chip, Allow location, Not now');
+    },
+  ),
+  AuditScenario(
+    id: 'onboarding-priming-blocked',
+    title: 'A permission turned off in Settings',
+    page: 'lib/pages/onboarding/permissions/permission_priming_step.dart (PermissionPrimingStep)',
+    state: 'Notifications blocked',
+    run: (a) async {
+      await a.pump(
+        OnboardingStepShell(
+          backdrop: OnboardingBackdrop.permissions,
+          child: PermissionPrimingStep(
+            permission: OnboardingPermission.notifications,
+            goNext: () {},
+            source: _FixedPermissionsSource(all: OmiPermissionStatus.blocked),
+          ),
+        ),
+        scaffold: false,
+      );
+      await a.shot('Blocked: Open Settings instead of the system ask');
+    },
+  ),
+  AuditScenario(
+    id: 'onboarding-pairing-wake',
+    title: 'Pairing: turn on your Omi',
+    page: 'lib/pages/onboarding/variants/pocket/pocket_wake_step.dart (PocketWakeStep)',
+    state: 'Before the scan starts',
+    run: (a) async {
+      await a.pump(
+        PocketWakeStep(onNext: () {}, onSkip: () {}),
+        scaffold: true,
+      );
+      _expectPairingBackground(PocketWakeStep);
+      await a.shot('Wake: press loop, Continue, Having trouble?, Not now');
+    },
+  ),
+  AuditScenario(
+    id: 'onboarding-pairing-accessory',
+    title: "Pairing: Apple's accessory sheet",
+    page: 'lib/pages/onboarding/variants/pocket/accessory_pairing_step.dart (AccessoryPairingStep)',
+    state: "Apple's sheet is up (the picker stands in and never returns), then closed without a choice",
+    run: (a) async {
+      final pending = Completer<AccessoryPick>();
+      await a.pump(
+        AccessoryPairingStep(
+          key: const ValueKey('picking'),
+          onConnected: () {},
+          onSkip: () {},
+          pick: () => pending.future,
+        ),
+        scaffold: true,
+      );
+      _expectPairingBackground(AccessoryPairingStep);
+      await a.shot('Hold close: looking for your Omi while the sheet is up', step: 'picking');
+      await a.pump(
+        AccessoryPairingStep(
+          key: const ValueKey('cancelled'),
+          onConnected: () {},
+          onSkip: () {},
+          pick: () async => const AccessoryPick(AccessoryPickOutcome.cancelled),
+        ),
+        scaffold: true,
+      );
+      _expectPairingBackground(AccessoryPairingStep);
+      expect(find.byKey(const Key('pairing_accessory_try_again')), findsOneWidget);
+      await a.shot('Sheet closed: Try again, Having trouble?, Not now', step: 'closed');
+    },
+  ),
+  AuditScenario(
+    id: 'onboarding-first-memory',
+    title: 'Omi is already listening (first conversation)',
+    page: 'lib/pages/onboarding/first_memory/first_memory_step.dart (FirstMemoryStep)',
+    state: 'An Omi streaming; nothing heard yet, then a few sentences heard and the voice sample 60% in',
+    run: (a) async {
+      final capture = AuditVoiceCapture(device: true);
+      await a.pump(
+        OnboardingStepShell(
+          child: FirstMemoryStep(
+            key: const ValueKey('empty'),
+            deviceConnected: true,
+            onDone: ({required bool made}) {},
+            capture: capture,
+          ),
+        ),
+        scaffold: false,
+      );
+      await a.shot('Listening, nothing heard yet: Continue waits for words', step: 'empty');
+      capture.say(
+        'Hey Omi, so this week I am mostly fixing our onboarding flow, starting with pairing, and on the '
+        'weekend I play a lot of Hearthstone Battlegrounds with friends.',
+        voice: 0.6,
+      );
+      await a.settle();
+      await a.shot('Live words, voice sample filling, Continue enabled', step: 'talking');
+    },
+  ),
+  AuditScenario(
+    id: 'onboarding-first-memory-phone',
+    title: 'Omi is listening through the phone (no Omi paired)',
+    page: 'lib/pages/onboarding/first_memory/first_memory_step.dart (FirstMemoryStep)',
+    state: 'No Omi; phone microphone not allowed yet',
+    run: (a) async {
+      await a.pump(
+        OnboardingStepShell(
+          child: FirstMemoryStep(
+            deviceConnected: false,
+            onDone: ({required bool made}) {},
+            capture: AuditVoiceCapture(device: false, startResult: ActivationStart.needsMicrophone),
+          ),
+        ),
+        scaffold: false,
+      );
+      await a.shot('Phone path: asks for the microphone first');
     },
   ),
 ];
 
+void _expectPairingBackground(Type pageType) {
+  final page = find.byType(pageType).evaluate().single;
+  expect(page.findAncestorWidgetOfExactType<OnboardingStepShell>(), isNull);
+  final scaffold = page.findAncestorWidgetOfExactType<Scaffold>();
+  expect(scaffold, isNotNull);
+  expect(scaffold!.backgroundColor ?? Theme.of(page).scaffoldBackgroundColor, OmiColors.surface0);
+}
+
 class _FixedPermissionsSource implements OnboardingPermissionsSource {
+  _FixedPermissionsSource({this.all});
+
+  /// Every permission in this state; null keeps the list fixture (location askable, notifications
+  /// blocked).
+  final OmiPermissionStatus? all;
+
   @override
   List<OnboardingPermission> get permissions =>
       const [OnboardingPermission.location, OnboardingPermission.notifications];
   @override
   Future<OmiPermissionStatus> status(OnboardingPermission permission) async =>
-      permission == OnboardingPermission.notifications ? OmiPermissionStatus.blocked : OmiPermissionStatus.askable;
+      all ??
+      (permission == OnboardingPermission.notifications ? OmiPermissionStatus.blocked : OmiPermissionStatus.askable);
   @override
   Future<void> request(OnboardingPermission permission) async {}
 }

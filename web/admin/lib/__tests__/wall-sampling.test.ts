@@ -35,8 +35,17 @@ describe("readers of sampled product events (SCA-3665)", () => {
   it("uses the same per-actor population weight in weekly growth and activity", () => {
     const sql = weeklyGrowthQuery(end, 1);
     expect(sql).toContain("if(sum(fgn)>0,1,100/max(cap_pct)) weight");
-    expect(sql).toContain("groupArray(tuple(period,primary,n,weight))");
+    expect(sql).toContain("groupArray(tuple(period,primary,n,weight,nf))");
     expect(sql).toContain("round(sum(tupleElement(t,6)))");
+  });
+
+  it("counts Power users days from unsampled foreground and MCP rows", () => {
+    const sql = weeklyGrowthQuery(end, 1);
+    expect(sql).toContain(
+      "groupUniqArrayIf(intDiv(toUnixTimestamp(qt),86400),fg) fds"
+    );
+    expect(sql).toContain("groupUniqArray(mcp_days.utc_day) fds");
+    expect(sql).toContain("'__fgdays_'");
   });
 
   it("weights MAU offsets per window", () => {

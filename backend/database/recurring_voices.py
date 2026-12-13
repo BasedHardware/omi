@@ -16,6 +16,7 @@ from database.people_generation import generation_ref
 from utils import encryption
 from utils.speakers import auto_enroll as pools, recurring_voices as policy
 from utils.observability.recurring_voices import profile_event, match_outcome
+from utils.other.list_budget import budgeted_document_get
 
 INDEX = 'speaker_recurring_voices'
 COLLECTION = 'speaker_recurring_voices'
@@ -70,12 +71,13 @@ def _index(owner):
     return index
 
 
-def read_profiles(transaction, user, owner):
+def read_profiles(transaction, user, owner, *, read_budget=None):
     if not pools.retained(owner):
         return {}
     profiles = {}
     for vid, token in _index(owner).items():
-        row = user.collection(COLLECTION).document(vid).get(transaction=transaction).to_dict() or {}
+        ref = user.collection(COLLECTION).document(vid)
+        row = budgeted_document_get(ref, read_budget, transaction=transaction).to_dict() or {}
         blob = row.get('sealed')
         if pools.pool_token(blob) == token:
             profile = open_profile(user.id, vid, blob)
@@ -216,12 +218,12 @@ def prepare_retraction(transaction, user, owner, *, conversations=None, person_i
     return following
 
 
-def active_ids(transaction, user):
-    """Read current authority in the caller's transaction, before any writes."""
-    owner = user.get(transaction=transaction).to_dict() or {}
+def active_ids(transaction, user, *, read_budget=None):
+    """Read current authority before writes, or under a caller's read budget."""
+    owner = budgeted_document_get(user, read_budget, transaction=transaction).to_dict() or {}
     if not pools.retained(owner):
         return set()
-    profiles = read_profiles(transaction, user, owner)
+    profiles = read_profiles(transaction, user, owner, read_budget=read_budget)
     now = datetime.now(timezone.utc).timestamp()
     return {
         vid
@@ -232,10 +234,16 @@ def active_ids(transaction, user):
     }
 
 
-def suggestable_ids(uid, *, firestore_client=None):
+def suggestable_ids(uid, *, firestore_client=None, read_budget=None):
     """Current retained authority, never a cached segment marker alone."""
     client = firestore_client if firestore_client is not None else get_firestore_client()
     user = client.collection('users').document(uid)
+    if read_budget is not None:
+        # Each sealed profile must match the token from this owner snapshot.
+        # A concurrent profile replacement or deletion can only drop a link.
+        # Read the token and profiles directly so the SDK cannot start an
+        # unbudgeted transaction or retry its lifecycle.
+        return active_ids(None, user, read_budget=read_budget)
 
     @firestore.transactional
     def read(transaction):

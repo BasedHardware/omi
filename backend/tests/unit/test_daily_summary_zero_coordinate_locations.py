@@ -229,6 +229,7 @@ def test_daily_summary_populates_new_stats_and_prompt_context(ext):
         "watching_minutes_basis": "screen_observation_interval_union",
         "watching_coverage": "synced_observations_only; capture_completeness_unknown",
         "reported_device_watching_minutes": 6,
+        "watching_by_hour": [],
     }
     prompt = ext.get_llm.return_value.invoke.call_args.args[0]
     assert "Daily stats: 4 memories created, 2 action items created, 0 minutes watched, 7 proactive moments." in prompt

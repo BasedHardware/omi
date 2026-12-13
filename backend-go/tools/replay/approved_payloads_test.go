@@ -35,6 +35,35 @@ func sealReplayValue(t *testing.T, uid, plaintext string, nonceByte byte) string
 	return base64.StdEncoding.EncodeToString(sealed)
 }
 
+func TestEmptySyncDiscardEmojiComparisonRequiresSharedSetAndMatchingCard(t *testing.T) {
+	const owner = "emoji-fixture"
+	observed := func(emoji, card, title, trigger string, nonce byte) *observation {
+		return &observation{OwnerID: owner, Document: map[string]any{
+			"discarded": true, "structured": map[string]any{"emoji": emoji},
+			"relevance_decision": map[string]any{"trigger": trigger, "reason": "empty_transcript"},
+			"home_display":       sealReplayValue(t, owner, `{"emoji":"`+card+`","title":"`+title+`"}`, nonce),
+		}}
+	}
+	python := observed("🧠", "🧠", "", "sync_update", 1)
+	goRun := observed("🎉", "🎉", "", "sync_update", 2)
+	diffs := []difference{{Path: "/conversation/structured/emoji", Kind: "different_value"},
+		{Path: "/conversation/home_display", Kind: "different_value"}}
+	applyComparisonRules(diffs, python, goRun, nil, nil)
+	if diffs[0].Reason != emptyDiscardEmojiReason || diffs[1].Reason != emptyDiscardEmojiReason {
+		t.Fatalf("reviewed draws were not accepted: %+v", diffs)
+	}
+	for _, invalid := range []*observation{
+		observed("🎙️", "🎙️", "", "sync_update", 3),
+		observed("🎉", "🎉", "Changed title", "sync_update", 4),
+		observed("🎉", "💬", "", "sync_update", 5),
+		observed("🎉", "🎉", "", "capture_end", 6),
+	} {
+		if reason, _ := protectedDifferenceEvidence("/conversation/home_display", python, invalid); reason != "" {
+			t.Fatalf("unexpected allowance for %+v: %s", invalid.Document, reason)
+		}
+	}
+}
+
 func encryptedTranscript(t *testing.T, segments any, nonceByte byte) string {
 	t.Helper()
 	const uid = "synthetic-owner"
@@ -101,15 +130,9 @@ func TestProtectedFieldsAllowDifferentNoncesOnlyForEqualPlaintext(t *testing.T) 
 		"transcript_segments_compressed": true,
 		"home_display":                   sealReplayValue(t, uid, `{"schema":"home-v1","title":"Agenda"}`, 4),
 	}
-	pyContent := sealReplayValue(t, uid, `{"title":"Agenda","lede":"Review"}`, 5)
-	goContent := sealReplayValue(t, uid, `{"title":"Agenda","lede":"Review"}`, 6)
-	pyDisplay := sealReplayValue(t, uid, `{"schema":"episode-v1","title":"Agenda"}`, 7)
-	goDisplay := sealReplayValue(t, uid, `{"schema":"episode-v1","title":"Agenda"}`, 8)
-	python.Derived["users/"+uid+"/episodes/e"] = map[string]any{"content": pyContent, "home_display": pyDisplay}
-	goRun.Derived["users/"+uid+"/episodes/e"] = map[string]any{"content": goContent, "home_display": goDisplay}
 
 	diffs := compareObservations(python, goRun)
-	if hasUnexplained(diffs) || !hasReason(diffs, "transcript_segments") || !hasReason(diffs, "home_display") || !hasReason(diffs, "/content") {
+	if hasUnexplained(diffs) || !hasReason(diffs, "transcript_segments") || !hasReason(diffs, "home_display") {
 		t.Fatalf("equal plaintext with different nonces was not approved: %+v", diffs)
 	}
 
@@ -119,20 +142,6 @@ func TestProtectedFieldsAllowDifferentNoncesOnlyForEqualPlaintext(t *testing.T) 
 		t.Fatalf("different home display plaintext was excused: %+v", diffs)
 	}
 	mustMap(goRun.Document)["home_display"] = sealReplayValue(t, uid, `{"schema":"home-v1","title":"Agenda"}`, 10)
-
-	goDoc := mustMap(goRun.Derived["users/"+uid+"/episodes/e"])
-	goDoc["content"] = sealReplayValue(t, uid, `{"title":"Different","lede":"Review"}`, 11)
-	diffs = compareObservations(python, goRun)
-	if !hasUnexplainedAt(diffs, "/content") {
-		t.Fatalf("different episode content plaintext was excused: %+v", diffs)
-	}
-	goDoc["content"] = sealReplayValue(t, uid, `{"title":"Agenda","lede":"Review"}`, 12)
-	goDoc["home_display"] = sealReplayValue(t, uid, `{"schema":"episode-v1","title":"Different"}`, 13)
-	diffs = compareObservations(python, goRun)
-	if !hasUnexplainedAt(diffs, "home_display") {
-		t.Fatalf("different episode Home plaintext was excused: %+v", diffs)
-	}
-	goDoc["home_display"] = sealReplayValue(t, uid, `{"schema":"episode-v1","title":"Agenda"}`, 14)
 
 	mustMap(goRun.Document)["transcript_segments"] = "not-an-authenticated-envelope"
 	diffs = compareObservations(python, goRun)
@@ -314,86 +323,6 @@ func TestUserCorrectionsRequireConsistentCompressedStorageAndEqualPlaintext(t *t
 	}
 }
 
-func TestEpisodeAttachMemoDifferenceRequiresBothSideChecks(t *testing.T) {
-	python, goRun := ruleRun(), ruleRun()
-	python.EpisodeAttachMemoValid, goRun.EpisodeAttachMemoValid = true, true
-	goRun.EpisodeAttachMemoExpected = true
-	path := "users/u/episode_links/c"
-	python.Derived[path] = map[string]any{
-		"attach_revision": "python-key", "attach_completed": "python-key", "attach_finalized": nil,
-	}
-	goRun.Derived[path] = map[string]any{
-		"attach_revision": "go-key", "attach_completed": "go-key", "attach_finalized": "go-key",
-	}
-	diffs := compareObservations(python, goRun)
-	for _, field := range []string{"attach_revision", "attach_completed", "attach_finalized"} {
-		found := false
-		for _, diff := range diffs {
-			if strings.HasSuffix(diff.Path, "/"+field) && diff.Reason == "attach_memo_cache_fallthrough" {
-				found = true
-				break
-			}
-		}
-		if !found {
-			t.Fatalf("valid attach memo checks did not explain %s with cache fall-through: %+v", field, diffs)
-		}
-	}
-	goRun.EpisodeAttachMemoValid = false
-	goRun.EpisodeAttachMemoFailureReason = "finalized_binding_mismatch"
-	if diffs = compareObservations(python, goRun); !hasUnexplainedAt(diffs, "/go/episode_attach_memo") {
-		t.Fatalf("invalid Go memo evidence was excused: %+v", diffs)
-	}
-
-	// Equal raw fields are still invalid when Go cannot reproduce its memo key.
-	python.Derived[path] = goRun.Derived[path]
-	if diffs = compareObservations(python, goRun); !hasUnexplainedAt(diffs, "/go/episode_attach_memo") {
-		t.Fatalf("equal invalid Go memo fields escaped validation: %+v", diffs)
-	}
-}
-
-func TestInvalidGoAttachMemoIsReportedEvenWhenStoredValuesMatchPython(t *testing.T) {
-	python, goRun := ruleRun(), ruleRun()
-	python.OwnerID, goRun.OwnerID = "u", "u"
-	python.ConversationID, goRun.ConversationID = "c", "c"
-	python.EpisodeAttachMemoValid = true
-	goRun.EpisodeAttachMemoValid = false
-	goRun.EpisodeAttachMemoFailureReason = "completed_key_mismatch"
-	path := "users/u/episode_links/c"
-	link := map[string]any{
-		"attach_revision": "same-key", "attach_completed": "same-key",
-		"attach_finalized": "same-key", "attach_owner_id": "episode",
-	}
-	python.Derived[path] = link
-	goRun.Derived[path] = map[string]any{
-		"attach_revision": "same-key", "attach_completed": "same-key",
-		"attach_finalized": "same-key", "attach_owner_id": "episode",
-	}
-
-	diffs := compareObservations(python, goRun)
-	if !hasKindPath(diffs, "invalid_binding", "/go/derived_documents/users~1u~1episode_links~1c/attach_memo_evidence") {
-		t.Fatalf("invalid Go memo evidence was hidden by equal stored values: %+v", diffs)
-	}
-}
-
-func TestPythonMemoExpectationRequiresGoProof(t *testing.T) {
-	python, goRun := ruleRun(), ruleRun()
-	python.EpisodeAttachMemoExpected, python.EpisodeAttachMemoValid = true, true
-	if diffs := compareObservations(python, goRun); !hasKindPath(diffs, "invalid_binding", "/go/episode_attach_memo") {
-		t.Fatalf("missing Go memo proof was hidden by its absent expectation: %+v", diffs)
-	}
-}
-
-func TestUnkeyableRowStillRequiresProofForStoredMemo(t *testing.T) {
-	python, goRun := ruleRun(), ruleRun()
-	goRun.EpisodeAttachMemoFailureReason = "content_key_unavailable"
-	path := "users/u/episode_links/c"
-	python.Derived[path] = map[string]any{"attach_revision": "stale"}
-	goRun.Derived[path] = map[string]any{"attach_revision": "stale"}
-	if diffs := compareObservations(python, goRun); !hasKindPath(diffs, "invalid_binding", "/go/derived_documents/"+escapePointer(path)+"/attach_memo_evidence") {
-		t.Fatalf("an unkeyable row was allowed to retain an unverified memo: %+v", diffs)
-	}
-}
-
 func TestProtectedFieldReasonDoesNotExposePlaintext(t *testing.T) {
 	uid := "synthetic-owner"
 	left, right := ruleRun(), ruleRun()
@@ -407,84 +336,5 @@ func TestProtectedFieldReasonDoesNotExposePlaintext(t *testing.T) {
 	}
 	if bytes.Contains(encoded, []byte("secret")) || !bytes.Contains(encoded, []byte("fixture key")) {
 		t.Fatalf("protected comparison report leaked data or omitted rule evidence: %s", string(encoded))
-	}
-}
-
-func TestTerminalEpisodeMemoShape(t *testing.T) {
-	fields := []string{"attach_revision", "attach_completed", "attach_finalized", "attach_owner_id"}
-	for _, cid := range []string{"empty-capture", "transcript-empty-text", unreadableReplayCase} {
-		t.Run(cid, func(t *testing.T) {
-			python, goRun := ruleRun(), ruleRun()
-			path := "users/replay-" + cid + "/episode_links/" + cid
-			deadLetter := cid == unreadableReplayCase
-			for _, obs := range []*observation{python, goRun} {
-				obs.OwnerID, obs.ConversationID = "replay-"+cid, cid
-				obs.Document = map[string]any{"episode_id": "episode"}
-				link := map[string]any{"episode_id": "episode"}
-				obs.Derived[path] = link
-				if !deadLetter {
-					obs.Status = "discarded"
-					mustMap(obs.Document)["discarded"] = true
-					link["attach_owner_id"] = "episode"
-					for _, field := range fields[:3] {
-						link[field] = nil
-					}
-				}
-			}
-			if deadLetter {
-				python.Status, goRun.Status = "parked", "failure"
-				goRun.GoEvidence = map[string]any{"job": map[string]any{"state": "dead_letter", "cause": "conversation_unreadable"}}
-			}
-
-			verify := func(t *testing.T, invalidSide string) {
-				t.Helper()
-				terminalReport, err := compare([]replayCase{{Name: cid, Python: python, Go: goRun}})
-				if err != nil {
-					t.Fatal(err)
-				}
-				entry := terminalReport.Cases[0]
-				for _, side := range []string{"go", "python"} {
-					check := entry.EpisodeAttachMemoChecks[side]
-					invalid := side == invalidSide
-					if check.Valid == invalid || (check.FailureReason != "") != invalid ||
-						hasUnexplainedAt(entry.Differences, "/"+side+"/episode_attach_memo") != invalid {
-						t.Fatalf("%s memo check %+v, expected invalid side %q", side, check, invalidSide)
-					}
-					if invalid && deadLetter && check.FailureReason != "terminal_attach_memo_present" {
-						t.Fatalf("unexpected Go terminal memo failure: %+v", check)
-					}
-				}
-				for _, d := range entry.Differences {
-					if strings.HasSuffix(d.Path, "/attach_memo_evidence") {
-						t.Fatalf("live memo proof was applied to terminal output: %+v", d)
-					}
-					if episodeAttachMemoField(d.Path, python) && episodeAttachMemoField(d.Path, goRun) {
-						t.Fatalf("terminal memo placeholders leaked into value comparison: %+v", d)
-					}
-				}
-			}
-			verify(t, "")
-			for side, obs := range map[string]*observation{"python": python, "go": goRun} {
-				link := mustMap(obs.Derived[path])
-				for _, field := range fields {
-					t.Run(side+"/"+field, func(t *testing.T) {
-						original, present := link[field]
-						link[field] = "stale"
-						verify(t, side)
-						if deadLetter {
-							link[field] = nil
-						} else {
-							delete(link, field)
-						}
-						verify(t, side)
-						if present {
-							link[field] = original
-						} else {
-							delete(link, field)
-						}
-					})
-				}
-			}
-		})
 	}
 }

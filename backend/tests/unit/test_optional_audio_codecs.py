@@ -169,7 +169,6 @@ def test_storage_import_defers_missing_native_opus(monkeypatch, _warmed_storage_
 
         storage = importlib.import_module("utils.other.storage")
 
-        assert storage.opuslib is None
         with pytest.raises(RuntimeError, match=MISSING_OPUS_MESSAGE):
             storage.encode_pcm_to_opus(b"\x00" * 640)
     finally:

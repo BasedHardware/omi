@@ -1,0 +1,3 @@
+{
+  "change": "After you end a conversation, Finishing up no longer claims it is writing the summary; as soon as the conversation shows up it takes that row's place and shows its real step."
+}

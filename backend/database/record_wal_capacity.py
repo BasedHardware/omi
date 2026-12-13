@@ -6,6 +6,8 @@ an original even without a receipt. Only completed privacy erasure releases it.
 
 from google.cloud import firestore
 
+from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
+
 from config.batch_pipeline_record_wal_handoff import pending_limits
 from database._client import run_transactional
 from database.batch_pipeline_privacy import privacy_owner_key
@@ -61,6 +63,37 @@ def sample(client):
     return _counts(ref.get().to_dict())
 
 
+def read_ledgers(client, tx, uid):
+    """Read phase of a settlement release: both ledger refs and their counts."""
+    refs = _refs(client, uid)
+    return refs, [_counts(ref.get(transaction=tx).to_dict()) for ref in refs]
+
+
+def write_release(tx, refs, counts, charges):
+    """Write phase: release settled reservations (``charges`` are per-file quota bytes).
+
+    Settlement keeps the original object (it stays retained under the archive
+    bucket's policy), but it is no longer *pending*, so it stops counting
+    against the pending budget. Erasure later finds no ``quota_bytes`` on the
+    settled row and releases nothing twice.
+    """
+    if not charges:
+        return
+    if any(type(charge) is not int or charge <= 0 for charge in charges):
+        raise ValueError('invalid WAL reservation charge')
+    released = {'bytes': sum(charges), 'files': len(charges)}
+    if any(count['bytes'] < released['bytes'] or count['files'] < released['files'] for count in counts):
+        raise ValueError('WAL capacity ledger underflow')
+    for ref, count in zip(refs, counts):
+        remaining = {k: count[k] - released[k] for k in released}
+        if remaining['files']:
+            tx.set(ref, {'schema': SCHEMA, **remaining})
+        elif remaining['bytes']:
+            raise ValueError('WAL capacity ledger imbalance')
+        else:
+            tx.delete(ref)
+
+
 def erase_file(client, reference, uid, *, fence=None):
     """Release once, atomically with metadata deletion, after media erasure.
 
@@ -69,7 +102,7 @@ def erase_file(client, reference, uid, *, fence=None):
     discovery cannot erase their accounting before this transaction.
     """
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def erase(tx):
         if fence is not None:
             fence(tx)
@@ -78,6 +111,10 @@ def erase_file(client, reference, uid, *, fence=None):
             return
         if row.get('owner_id') != uid:
             raise ValueError('WAL reservation erase owner mismatch')
+        if 'wal_pending_since' in row:
+            stage_queue_rows(
+                tx, 'record_wal_handoff', 'done', accepted_at=row.get('wal_pending_since'), disposition='deleted'
+            )
         charge = row.get('quota_bytes')
         if charge is None:  # Reader compatibility with pre-budget receipts.
             tx.delete(reference)

@@ -1,5 +1,6 @@
-from utils.daily_summary_read_contract import screen_observation_minutes
+from utils.daily_summary_read_contract import screen_observation_by_hour, screen_observation_minutes
 from utils.conversations.relevance_content import exclude_from_derived
+from utils.conversations.v3 import daily_synthesis
 from utils.mcp_data import action_item_source
 import database.screen_activity as screen_activity_db
 from utils.generated_compute import require_generated_compute
@@ -12,7 +13,7 @@ import pytz
 from langchain_core.prompts import ChatPromptTemplate
 from pydantic import ValidationError
 from config.daily_summary_depth import normalize_daily_summary_depth
-from config.episodes import episode_output_language_pinned
+from config.output_language import episode_output_language_pinned
 import database.action_items as action_items_db
 import database.daily_summaries as daily_summaries_db
 import database.goals as goals_db
@@ -354,6 +355,24 @@ def _total_duration_minutes(conversations: List[Any]) -> float:
     return sum((conversation_duration_seconds(c) or 0.0) / 60 for c in conversations)
 
 
+def _conversation_refs(conversations: List[Any]) -> List[Dict[str, Any]]:
+    """What the recap summarized, in start order, for its conversations and recorded-time pages."""
+    refs = []
+    for c in conversations:
+        structured = getattr(c, 'structured', None)
+        started = getattr(c, 'started_at', None) or getattr(c, 'created_at', None)
+        refs.append(
+            {
+                'id': c.id,
+                'title': (getattr(structured, 'title', None) or '').strip(),
+                'emoji': getattr(structured, 'emoji', None) or '',
+                'started_at': started.isoformat() if started else None,
+                'duration_seconds': int(round(conversation_duration_seconds(c) or 0)),
+            }
+        )
+    return sorted(refs, key=lambda r: r['started_at'] or '')
+
+
 def generate_comprehensive_daily_summary(
     uid: str,
     conversations: List[Conversation],
@@ -454,6 +473,7 @@ def generate_comprehensive_daily_summary(
         uid, start_date=stats_start_date_utc, end_date=stats_end_date_utc, limit=5001
     )
     watching_minutes = screen_observation_minutes(screen_rows[:5000], stats_start_date_utc, stats_end_date_utc)
+    watching_by_hour = screen_observation_by_hour(screen_rows[:5000], stats_start_date_utc, stats_end_date_utc)
     proactive_moments = desktop_usage.get('proactive_cards_shown', 0)
 
     # Extract ALL locations from non-discarded conversations.
@@ -532,7 +552,48 @@ def generate_comprehensive_daily_summary(
         ),
         reported_device_watching_minutes=int(round(desktop_usage.get("watching_seconds", 0) / 60)),
         summarized_conversations=len(non_discarded),
+        watching_by_hour=watching_by_hour,
     )
+    conversation_refs = _conversation_refs(non_discarded)
+
+    # A since-last-recap window can span parts of two days; tell the model which.
+    period_text = (
+        f"{stats_start_date_utc.astimezone(user_tz).strftime('%a %b %d %H:%M')} to "
+        f"{stats_end_date_utc.astimezone(user_tz).strftime('%a %b %d %H:%M')} ({user_tz_str})"
+    )
+
+    # CONVERSATIONS_DAILY_SYNTHESIS_V2 (default on): one admitted-only synthesis call on the same daily_summary model.
+    # None (off, nothing admitted, unusable reply) falls through to the legacy prompt below. The saved depth holds:
+    # brief and normal pass their overview length; deep keeps the deep-reflection prompt (prior recaps and goals).
+    synthesized = (
+        daily_synthesis.summary_fields(
+            uid,
+            non_discarded,
+            tz=user_tz,
+            start=stats_start_date_utc,
+            end=stats_end_date_utc,
+            language_rule=language_rule,
+            depth_rule=f'DETAIL LEVEL: {depth}. day_narrative: {overview_copy}',
+            owner_name=user_name,
+        )
+        if depth != 'deep'
+        else None
+    )
+    if synthesized is not None:
+        return {
+            "id": str(uuid.uuid4()),
+            "date": date_str,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            **synthesized,
+            "stats": stats.model_dump(),
+            "action_items": actual_action_items,
+            "memories_learned": learned_refs,
+            "locations": locations,
+            "read_contract_version": 2,
+            "memories_learned_coverage": "bounded_review_selection_max_3_from_600_newest_updated; not all stored memories",
+            "action_items_coverage": "created_in_window",
+            "conversation_refs": conversation_refs,
+        }
 
     # Build conversation ID mapping for the LLM
     convo_id_map = {i + 1: c.id for i, c in enumerate(non_discarded)}
@@ -546,11 +607,12 @@ and unfinished actions when supported by the supplied conversation notes, action
 accomplishments without evidence of participation. Do not amplify repeated ASR filler.
 
 Today's date: {date_str}
+Period covered: {period_text}
 Conversations available for recap: {len(non_discarded)} (total recordings in day: {total_conversations})
 Daily stats: {memories_created} memories created, {action_items_created} action items created, {watching_minutes} minutes watched, {proactive_moments} proactive moments.
 {reflection_context}
 
-Here are {user_name}'s conversations from today (numbered 1-{len(non_discarded)}):
+Here are {user_name}'s conversations from this period (numbered 1-{len(non_discarded)}):
 {attribution_guidance}
 ```
 {conversation_history}
@@ -673,26 +735,33 @@ Respond with ONLY valid JSON. Do not include any other text or comments."""
             "read_contract_version": 2,
             "memories_learned_coverage": "bounded_review_selection_max_3_from_600_newest_updated; not all stored memories",
             "action_items_coverage": "created_in_window",
+            "conversation_refs": conversation_refs,
         }
     except json.JSONDecodeError as e:
         logger.error("Failed to decode daily summary payload JSON: %s", sanitize(str(e)))
-        return _basic_daily_summary(
-            date_str,
-            total_conversations,
-            total_duration_minutes,
-            actual_action_items,
-            locations,
-            stats,
-            memories_learned=learned_refs,
-        )
+        return {
+            **_basic_daily_summary(
+                date_str,
+                total_conversations,
+                total_duration_minutes,
+                actual_action_items,
+                locations,
+                stats,
+                memories_learned=learned_refs,
+            ),
+            "conversation_refs": conversation_refs,
+        }
     except ValidationError as e:
         logger.error("Failed to validate daily summary payload: %s", sanitize_validation_error(cast(Any, e)))
-        return _basic_daily_summary(
-            date_str,
-            total_conversations,
-            total_duration_minutes,
-            actual_action_items,
-            locations,
-            stats,
-            memories_learned=learned_refs,
-        )
+        return {
+            **_basic_daily_summary(
+                date_str,
+                total_conversations,
+                total_duration_minutes,
+                actual_action_items,
+                locations,
+                stats,
+                memories_learned=learned_refs,
+            ),
+            "conversation_refs": conversation_refs,
+        }

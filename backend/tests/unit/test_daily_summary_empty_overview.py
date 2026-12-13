@@ -13,7 +13,16 @@ generator that returned an empty overview, not the titles-only decline.
 
 from types import SimpleNamespace
 
+import pytest
+
 import utils.other.notifications as notif
+
+
+@pytest.fixture(autouse=True)
+def _calendar_day_recap_window(monkeypatch):
+    # These cases pin the calendar-day window (the RECAP_WINDOW_MODE kill switch);
+    # test_recap_window and test_recap_window_cron cover the since-last default.
+    monkeypatch.setenv('RECAP_WINDOW_MODE', 'calendar_day')
 
 
 class _FakeConvo:

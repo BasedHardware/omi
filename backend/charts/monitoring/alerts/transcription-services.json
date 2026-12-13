@@ -793,166 +793,6 @@
     }
   },
   {
-    "id": 5,
-    "uid": "bevykefxxe0owd",
-    "orgID": 1,
-    "folderUID": "betdycdziadc0e",
-    "ruleGroup": "Transcription Services",
-    "title": "Deepgram Engine stream latency by p99 is high",
-    "condition": "C",
-    "data": [
-      {
-        "refId": "A",
-        "queryType": "",
-        "relativeTimeRange": {
-          "from": 21600,
-          "to": 0
-        },
-        "datasourceUid": "prometheus",
-        "model": {
-          "adhocFilters": [],
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "editorMode": "code",
-          "expr": "histogram_quantile(0.99, sum by (le) (rate(engine_stream_latency_bucket[5m]))) or vector(0)",
-          "instant": false,
-          "interval": "",
-          "intervalMs": 30000,
-          "legendFormat": "p99",
-          "maxDataPoints": 43200,
-          "range": true,
-          "refId": "A"
-        }
-      },
-      {
-        "refId": "B",
-        "queryType": "",
-        "relativeTimeRange": {
-          "from": 0,
-          "to": 0
-        },
-        "datasourceUid": "__expr__",
-        "model": {
-          "conditions": [
-            {
-              "evaluator": {
-                "params": [],
-                "type": "gt"
-              },
-              "operator": {
-                "type": "and"
-              },
-              "query": {
-                "params": [
-                  "H"
-                ]
-              },
-              "reducer": {
-                "params": [],
-                "type": "last"
-              },
-              "type": "query"
-            }
-          ],
-          "datasource": {
-            "type": "__expr__",
-            "uid": "__expr__"
-          },
-          "expression": "A",
-          "intervalMs": 1000,
-          "maxDataPoints": 43200,
-          "reducer": "last",
-          "refId": "B",
-          "type": "reduce"
-        }
-      },
-      {
-        "refId": "C",
-        "queryType": "",
-        "relativeTimeRange": {
-          "from": 0,
-          "to": 0
-        },
-        "datasourceUid": "__expr__",
-        "model": {
-          "conditions": [
-            {
-              "evaluator": {
-                "params": [
-                  2
-                ],
-                "type": "gt"
-              },
-              "operator": {
-                "type": "and"
-              },
-              "query": {
-                "params": [
-                  "I"
-                ]
-              },
-              "reducer": {
-                "params": [],
-                "type": "last"
-              },
-              "type": "query"
-            }
-          ],
-          "datasource": {
-            "type": "__expr__",
-            "uid": "__expr__"
-          },
-          "expression": "B",
-          "intervalMs": 1000,
-          "maxDataPoints": 43200,
-          "refId": "C",
-          "type": "threshold"
-        }
-      }
-    ],
-    "updated": "2026-06-20T02:27:38Z",
-    "noDataState": "Alerting",
-    "execErrState": "Error",
-    "for": "5m",
-    "keep_firing_for": "0s",
-    "annotations": {
-      "__dashboardUid__": "6d3d0897-c5a8-4f7b-b034-a3718c52a63b",
-      "__panelId__": "11",
-      "threshold": "2s",
-      "summary": "Omi live transcription alert: Deepgram Engine stream latency by p99 is high.",
-      "user_impact": "Users may be unable to complete this Omi interaction or may experience degraded results.",
-      "scope": "The Omi live transcription production service path.",
-      "verification": "Verify the condition in the linked Grafana panel and correlate it with production traffic before intervention.",
-      "safe_next_action": "Inspect the linked dashboard and the affected user path; mitigate through the documented service runbook only after verification."
-    },
-    "labels": {
-      "instatus_component": "live-transcription",
-      "severity": "critical",
-      "alert_identity": "bevykefxxe0owd",
-      "component": "live-transcription",
-      "impact": "user-experience",
-      "tier": "agent",
-      "audience": "agent",
-      "owner": "two-lane-lead"
-    },
-    "isPaused": false,
-    "notification_settings": {
-      "receiver": "Omi - Services Alerting (Telegram)",
-      "group_by": [
-        "alertname"
-      ],
-      "group_wait": "30s",
-      "group_interval": "5m",
-      "repeat_interval": "4h",
-      "mute_time_intervals": [
-        "omi-tier-silent"
-      ]
-    },
-    "record": null
-  },
-  {
     "uid": "omi-stt-fallback-leg-dead",
     "orgID": 1,
     "folderUID": "betdycdziadc0e",
@@ -967,13 +807,13 @@
           "from": 21600,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "sum by (to_mode) (increase(omi_fallback_total{job=\"backend-listen-metrics\",component=~\"stt_selection|stt_live_session\",to_mode!=\"unavailable\",to_mode!=\"vendor\"}[6h])) unless on(to_mode) label_replace(max by (provider) (omi_stt_provider_retired{job=\"backend-listen-metrics\"} == 1), \"to_mode\", \"$1\", \"provider\", \"(.*)\")",
+          "expr": "sum by (to_mode) (increase(omi_fallback_total{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",namespace=\"prod-omi-backend\",job=\"prod-omi-backend-listen-bulk\",component=~\"stt_selection|stt_live_session\",from_mode=~\"parakeet|modulate|soniox|deepgram\",to_mode=~\"parakeet|modulate|soniox|deepgram\",reason!~\"capability_mismatch|allocation_rejected|config_incomplete\"}[6h])) unless on(to_mode) label_replace(max by (provider) (omi_stt_provider_retired{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",namespace=\"prod-omi-backend\",job=\"prod-omi-backend-listen-bulk\"} == 1), \"to_mode\", \"$1\", \"provider\", \"(.*)\")",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -987,13 +827,13 @@
           "from": 21600,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "sum by (to_mode) (increase(omi_fallback_total{job=\"backend-listen-metrics\",component=~\"stt_selection|stt_live_session\",to_mode!=\"unavailable\",to_mode!=\"vendor\",outcome=\"recovered\"}[6h])) or sum by (to_mode) (increase(omi_fallback_total{job=\"backend-listen-metrics\",component=~\"stt_selection|stt_live_session\",to_mode!=\"unavailable\",to_mode!=\"vendor\"}[6h])) * 0",
+          "expr": "sum by (to_mode) (increase(omi_fallback_total{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",namespace=\"prod-omi-backend\",job=\"prod-omi-backend-listen-bulk\",component=~\"stt_selection|stt_live_session\",from_mode=~\"parakeet|modulate|soniox|deepgram\",to_mode=~\"parakeet|modulate|soniox|deepgram\",reason!~\"capability_mismatch|allocation_rejected|config_incomplete\",outcome=\"recovered\"}[6h])) or sum by (to_mode) (increase(omi_fallback_total{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",namespace=\"prod-omi-backend\",job=\"prod-omi-backend-listen-bulk\",component=~\"stt_selection|stt_live_session\",from_mode=~\"parakeet|modulate|soniox|deepgram\",to_mode=~\"parakeet|modulate|soniox|deepgram\",reason!~\"capability_mismatch|allocation_rejected|config_incomplete\"}[6h])) * 0",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -1072,9 +912,9 @@
       "__dashboardUid__": "omi-resilience-fallbacks",
       "__panelId__": "16",
       "summary": "A live-STT fallback leg (to_mode) had at least 50 selection or mid-session hops in 6h and recovered none of them",
-      "threshold": "recovered < 1 with >= 50 stt_selection|stt_live_session attempts in 6h, per to_mode (excluding the terminal to_mode=unavailable), for 30m",
+      "threshold": "recovered < 1 with >= 50 stt_selection|stt_live_session attempts in 6h, per to_mode, counting only hops whose from_mode and to_mode are both parakeet|modulate|soniox|deepgram and whose reason is not capability_mismatch|allocation_rejected|config_incomplete, for 30m",
       "user_impact": "That provider is not serving live sessions. The chain may still recover via another leg; if every remaining leg is also dead, sessions exhaust (see chain-exhaustion alerts). Retired providers (omi_stt_provider_retired == 1, e.g. Deepgram) are excluded so an intentionally unfunded leg cannot page. Soniox was in this state for 27.5h on 2026-09-19/20 because recovered was recorded at connect.",
-      "scope": "backend-listen omi_fallback_total component=~stt_selection|stt_live_session, grouped by to_mode. to_mode=unavailable is the no-provider-left sentinel, never a leg that can recover, so it is excluded (chain-exhaustion alerts own it). job=backend-listen-metrics Counter.",
+      "scope": "backend-listen omi_fallback_total on GMP (gmp-cloud-run, job=prod-omi-backend-listen-bulk) component=~stt_selection|stt_live_session, grouped by to_mode. Only provider-to-provider legs count: marker to_modes (batch_only, stream, unavailable, vendor) can never recover, and capability, allocation and config refusals never dial a leg. Chain-exhaustion alerts own the no-provider-left sentinel. Counter.",
       "verification": "Evidence layer is Cloud Logging. Deepgram: recovered=0 in both the 2026-09-18 09:00Z 5m tolerable window and the 2026-09-19 04:40-10:40Z 6h incident window; exhausted-to-deepgram was 20000+ (query cap) in that 6h. Soniox mid-session: omi_fallback_event was recorded as component=other from=modulate to=soniox outcome=recovered at connect (58 recovered alongside 42 budget closes in the 2026-09-19 16:00Z 2m window). After truthful recovery those hops are exhausted, recovered=0, so this rule would fire on to_mode=soniox. 2m budget-close/connect samples: 2026-09-19 03:00Z 30/30, 04:40Z 32/32, 2026-09-20 04:00Z 40/39 versus good 2026-09-18 09:00Z 0/16 and 2026-09-20 07:30Z 0/13. Prometheus replay 2026-10-13 (30m steps, 10 days, after excluding unavailable and retired legs): one real episode, to_mode=parakeet 10-06 13:43 to 10-07 04:13 (capacity_full exhaustion during the L4 stockout), plus two single samples.",
       "safe_next_action": "Identify the to_mode on panel 16. For budget exhaustion see panel 18 and raise the vendor cap. For Deepgram, confirm the account/handshake error in backend-listen logs; do not rotate unrelated provider keys.",
       "runbook": "backend/docs/runbooks/resilience-dashboards.md",
@@ -1323,12 +1163,13 @@
           "expression": "C",
           "intervalMs": 1000,
           "maxDataPoints": 43200,
+          "reducer": "last",
           "refId": "D",
           "type": "reduce"
         }
       }
     ],
-    "updated": "2026-10-14T00:00:00Z",
+    "updated": "2026-12-03T00:00:00Z",
     "noDataState": "OK",
     "execErrState": "KeepLast",
     "for": "5m",

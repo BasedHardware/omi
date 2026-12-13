@@ -18,7 +18,7 @@ before expanding. Measure valid-attempt 503 share, completed replays after a
 budget cut, and two consecutive healthy route ticks in SCA-3846. Roll back the
 cohort via the mode or revert the change.
 
-The [pipeline contract](../../listen_pusher_pipeline.mdx#continued-ios-from-segments-processing)
+The [pipeline contract](../sync-and-recovery.md#continued-ios-and-macos-from-segments-processing)
 lists the cohort controls and attribution tags. The route tests use a held notes
 call to verify 503, claim retention, completion, and a 200 replay with one
 processing invocation.

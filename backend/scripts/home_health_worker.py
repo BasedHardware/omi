@@ -11,7 +11,8 @@ import time
 from google.cloud import firestore
 from google.cloud.firestore_v1.base_query import FieldFilter
 
-from config import episode_composition, episodes, transcription_pending
+from database.operator_firestore import operator_firestore_database
+from config import home, transcription_pending
 from config.summary_guarantee import deadline_seconds
 from database import rpc_deadline
 from services import home_health_repair as repair, home_health_review as review
@@ -118,21 +119,21 @@ def run(client, args, *, now, monotonic=time.monotonic, utcnow=lambda: datetime.
         },
         'surface': 'legacy_conversation_list_card_projection',
         'selection': 'newest_in_each_status',
-        'home_step_projection_enabled': episodes.home_step_projection_enabled(),
+        'home_step_projection_enabled': home.home_step_projection_enabled(),
         'home_visibility_policy': {
             'source': 'operator_environment',
-            'transcription_presentation_gate_enabled': episodes.home_transcription_presentation_gate_enabled(),
-            'transcription_queue_hold_enabled': episodes.home_transcription_queue_hold_enabled(),
+            'transcription_presentation_gate_enabled': home.home_transcription_presentation_gate_enabled(),
+            'transcription_queue_hold_enabled': home.home_transcription_queue_hold_enabled(),
             'transcription_seal_wait_enabled': transcription_pending.seal_wait_enabled(),
-            'hide_below_floor_rows_enabled': episodes.home_hide_below_floor_rows_enabled(),
-            'empty_output_noise_enabled': episodes.home_empty_output_noise_enabled(),
+            'hide_below_floor_rows_enabled': home.home_hide_below_floor_rows_enabled(),
+            'empty_output_noise_enabled': home.home_empty_output_noise_enabled(),
             'stale_empty_noise_enabled': transcription_pending.stale_empty_noise_enabled(),
-            'legacy_empty_wire_enabled': episode_composition.legacy_empty_wire_enabled(),
+            'legacy_empty_wire_enabled': home.legacy_empty_wire_enabled(),
             'processing_max_age_seconds': (
-                episodes.home_processing_max_age_seconds() or episodes.DEFAULT_HOME_PROCESSING_MAX_AGE_SECONDS
+                home.home_processing_max_age_seconds() or home.DEFAULT_HOME_PROCESSING_MAX_AGE_SECONDS
             ),
-            'transcription_max_age_seconds': episodes.home_transcription_max_age_seconds(),
-            'transcription_deadline_seconds': episodes.home_transcription_deadline_seconds(),
+            'transcription_max_age_seconds': home.home_transcription_max_age_seconds(),
+            'transcription_deadline_seconds': home.home_transcription_deadline_seconds(),
         },
         'notes_deadline_seconds': deadline_seconds(),
         'repair_max_age_seconds': max_age_seconds(),
@@ -258,7 +259,9 @@ def main():
         if os.environ.get('GCP_AGENT_TIER') != tier or not os.environ.get('GOOGLE_APPLICATION_CREDENTIALS'):
             parser.error(f'this production mode requires the {tier} agent environment')
     try:
-        report, failed = run(firestore.Client(project=args.project), args, now=now)
+        report, failed = run(
+            firestore.Client(project=args.project, database=operator_firestore_database(args.project)), args, now=now
+        )
     except Exception:
         print(json.dumps({'schema_version': 1, 'error': 'worker_failed'}))
         return 1

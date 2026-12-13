@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { quantitiesFor } from "../../jobs/omi-tv-live/live";
 import {
   allInCost,
   BillingDay,
@@ -186,12 +187,29 @@ describe("liveCostDays: freshness and the partial-day rule", () => {
   });
 });
 
+it.each([
+  ["2026-12-05", 0],
+  ["2026-12-06", 84.22 + 45.2 - 38.85],
+  ["2026-12-07", 84.22 + 45.2 - 37.84],
+  ["2026-12-12", 84.22 + 45.2 - 38.85],
+  ["2026-12-13", 84.22 - 38.85],
+])("prices Firestore storage carry for %s", (date, delta) => {
+  const now = at(date);
+  const base = { ...settledDays("2026-12-05", 1)[0], gcpDev: 0 };
+  const live = liveCostDay(liveDay(date, 0.5, now, 0), base, null);
+  const dayType = date === "2026-12-07" ? "weekday" : "weekend";
+  expect(live.gcp).toBeCloseTo(
+    RATES.gkePoolsDay[dayType] + RATES.carryDay[dayType] + delta,
+    8
+  );
+});
+
 describe("producer math and document", () => {
   it("meters Cloud Run from instance-seconds, Firestore by read and write, GCS and logs", () => {
     const m = meteredUsd({
       crInstanceSeconds: { backend: 1000, unknownsvc: 100 },
-      fsReads: 1_000_000,
-      fsWrites: 100_000,
+      fsReads: { nam5: 1_000_000, "us-central1": 1_668_014_951 },
+      fsWrites: { nam5: 100_000, "us-central1": 119_132_796 },
       gcsA: 1_000_000,
       gcsB: 1_000_000,
       logBytes: 1e9,
@@ -207,11 +225,57 @@ describe("producer math and document", () => {
       9
     );
     expect(m.firestore).toBeCloseTo(
-      RATES.fsReadReq * 1e6 + RATES.fsWriteReq * 1e5,
-      9
+      340.4 +
+        71.62 +
+        RATES.firestoreOps.nam5.read * 1e6 +
+        RATES.firestoreOps.nam5.write * 1e5,
+      5
     );
     expect(m.gcs).toBeCloseTo(RATES.gcsA * 1e6 + RATES.gcsB * 1e6, 9);
     expect(m.logging).toBeCloseTo(RATES.logPerByte * 1e9, 9);
+  });
+
+  it("collects document operations by location and requires both meters", async () => {
+    const series = (location: string, database_id: string, count: number) => ({
+      resource: { labels: { location, database_id } },
+      metric: { labels: { type: count === 9 ? "QUERY" : "LOOKUP" } },
+      points: [{ value: { int64Value: String(count) } }],
+    });
+    let returnIowaWrites = true;
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (url) => {
+        const filter = new URL(String(url)).searchParams.get("filter") ?? "";
+        const timeSeries = filter.includes("document/read_ops_count")
+          ? [
+              series("us-central1", "omi-uc1", 7),
+              series("us-central1", "omi-uc1", 9),
+              series("nam5", "omi-flags", 2),
+            ]
+          : filter.includes("document/write_ops_count")
+          ? [
+              series("nam5", "(default)", 0),
+              ...(returnIowaWrites
+                ? [series("us-central1", "omi-uc1", 3)]
+                : []),
+            ]
+          : [];
+        return Response.json({ timeSeries, data: { result: [] } });
+      });
+    const start = at("2026-12-06", 0);
+    try {
+      const q = await quantitiesFor(start, start + DAY_MS, "test-token");
+      expect(q.fsReads).toEqual({ "us-central1": 16, nam5: 2 });
+      expect(q.fsWrites).toEqual({ "us-central1": 3, nam5: 0 });
+      expect(q.seen.firestore).toBe(true);
+      returnIowaWrites = false;
+      expect(
+        (await quantitiesFor(start, start + DAY_MS, "test-token")).seen
+          .firestore
+      ).toBe(false);
+    } finally {
+      fetchMock.mockRestore();
+    }
   });
 
   it("covers yesterday fully and today up to now minus the 5-minute lag", () => {
@@ -370,8 +434,8 @@ describe("Luna r1 fixes: unavailable metering, pricing flags, trailing basis, de
   const seenAll = { cloudRun: true, firestore: true, gcs: true, logging: true };
   const q = (over: Partial<Parameters<typeof meteredUsd>[0]> = {}) => ({
     crInstanceSeconds: { backend: 1000 },
-    fsReads: 1,
-    fsWrites: 1,
+    fsReads: { nam5: 1 },
+    fsWrites: { nam5: 1 },
     gcsA: 1,
     gcsB: 1,
     logBytes: 1,
@@ -578,8 +642,8 @@ describe("BigQuery live rows (item 9): write and read map one to one", () => {
     expect(
       estimatedServices({
         crInstanceSeconds: { "backend-sync-backfill": 1, backend: 1 },
-        fsReads: 0,
-        fsWrites: 0,
+        fsReads: { nam5: 0 },
+        fsWrites: { nam5: 0 },
         gcsA: 0,
         gcsB: 0,
         logBytes: 0,

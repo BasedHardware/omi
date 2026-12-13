@@ -177,7 +177,7 @@ class AuthenticationProvider extends BaseProvider {
         authToken = null;
         final rootContext = globalNavigatorKey.currentContext;
         if (rootContext != null && rootContext.mounted) {
-          clearAllUserState(rootContext);
+          await clearAllUserState(rootContext);
         }
         notifyListeners();
         await SiriIntegration.instance.accountChanged(null);

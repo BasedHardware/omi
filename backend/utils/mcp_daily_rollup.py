@@ -42,8 +42,10 @@ QUALIFYING_INITIATORS = frozenset({"user", "unknown"})
 ENABLED_ENV = "MCP_DAILY_ROLLUP_ENABLED"
 
 # KEYS[1] stats hash, KEYS[2] dirty zset. ARGV: tool, eligible (0/1), flush delay, ttl,
-# an optional fixed Redis clock in seconds (tests only; production passes ''), and
-# the successful call's timestamp in seconds. Redis TIME orders cadence; success
+# an optional fixed Redis clock in seconds (tests only; production passes ''),
+# the successful call's timestamp in seconds, and the bounded agent label
+# (config.mcp_agents; '' skips it). Agent counts live in the same hash so the
+# uid/client/day key and its reader stay unchanged. Redis TIME orders cadence; success
 # time is retained separately for reader-window attribution.
 # Redis TIME orders calls across instances, so gaps are never negative. Gaps are
 # whole seconds, matching dateDiff('second', ...) on the raw stream. Ineligible
@@ -53,6 +55,7 @@ local now = tonumber(ARGV[5]) or tonumber(redis.call('TIME')[1])
 local success = tonumber(ARGV[6]) or now
 local key = KEYS[1]
 redis.call('HINCRBY', key, 'raw', 1)
+if ARGV[7] and ARGV[7] ~= '' then redis.call('HINCRBY', key, 'a:' .. ARGV[7], 1) end
 if ARGV[2] == '1' then
   local last = tonumber(redis.call('HGET', key, 'last') or '-1')
   if last < 0 then
@@ -127,6 +130,7 @@ def record_success(
     now: Optional[datetime] = None,
     redis: Any = None,
     clock_s: Optional[int] = None,
+    agent: str = "",
 ) -> bool:
     """Accumulate one successful call; returns False when skipped or Redis failed."""
     if not enabled() or not uid:
@@ -150,6 +154,7 @@ def record_success(
             KEY_TTL_SECONDS,
             "" if clock_s is None else str(int(clock_s)),
             str(int(success_at.timestamp())),
+            agent or "",
         )
     except Exception:  # noqa: BLE001 - telemetry must fail open
         record_rollup_degradation('redis_record', 'skip', 'unavailable')
@@ -169,6 +174,11 @@ def snapshot_properties(day: str, client: str, stats: dict) -> dict:
     # Fall back to the old processing-time field while a pre-fix Redis key is
     # waiting for its first success under the new writer.
     last_success = as_int("last_success") or last
+    # Agent attribution: the label with the most calls this day (ties break by
+    # name) and how many distinct labels were seen. Additive fields: schema
+    # version 1 readers ignore them.
+    agent_calls = {name[2:]: as_int(name) for name in fields if name.startswith("a:")}
+    agent = max(sorted(agent_calls), key=lambda name: agent_calls[name]) if agent_calls else "unknown"
     return {
         "utc_day": f"{day[:4]}-{day[4:6]}-{day[6:]}",
         "client": client,
@@ -179,6 +189,8 @@ def snapshot_properties(day: str, client: str, stats: dict) -> dict:
         "sum_gap_sq_s": as_int("sg2"),
         "span_s": max(0, last - first) if as_int("n") else 0,
         "dominant_tool_calls": as_int("dom"),
+        "agent": agent,
+        "agent_count": len(agent_calls),
         "last_call_at": datetime.fromtimestamp(last_success, timezone.utc).isoformat() if as_int("n") else None,
         "last_call_s": last_success if as_int("n") else 0,
         "schema_version": ROLLUP_SCHEMA_VERSION,

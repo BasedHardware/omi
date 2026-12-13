@@ -109,6 +109,12 @@ def check_unit_privacy(tx, job):
             )
         )
     tx.check_privacy(job['owner_id'], ids, job.get('privacy_generation', binding.get('privacy_generation')))
+    if job.get('journal_generation') is not None:
+        # A revoked journal generation is refused at flush (authorize_buffered_writes); refuse it here
+        # first so a probe never stages a write that fails the whole transaction.
+        check = getattr(tx, 'check_journal', None) or getattr(tx, '_check_journal_generation', None)
+        if check is not None:
+            check(job['owner_id'], job['journal_generation'])
 
 
 def unit_anchor(tx, job):

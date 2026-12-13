@@ -88,6 +88,7 @@ from utils.other.account_gate_http import account_gate_busy_http_exception
 from utils.other.list_budget import (
     ListReadBudget,
     ListReadBudgetExhausted,
+    budgeted_document_get,
     budgeted_get_all,
     canonical_scan_window_size,
     indexed_list_reads_enabled,
@@ -1250,9 +1251,16 @@ class HistoricalMemoryAdapter:
         )
         return slots, exhausted
 
-    def get(self, uid: str, memory_id: str) -> Optional[HistoricalMemoryRecord]:
+    def get(
+        self, uid: str, memory_id: str, *, budget: Optional[ListReadBudget] = None
+    ) -> Optional[HistoricalMemoryRecord]:
         try:
-            raw = memories_db.get_memory(uid, memory_id, **self._firestore_kwargs())
+            kwargs = self._firestore_kwargs()
+            if budget is not None:
+                kwargs['budget'] = budget
+            raw = memories_db.get_memory(uid, memory_id, **kwargs)
+        except ListReadBudgetExhausted:
+            raise
         except Exception as exc:
             raise MemoryBackingStoreUnavailable("Historical memory unavailable", stream="historical") from exc
         if not raw:
@@ -2040,20 +2048,31 @@ class MemoryService:
             return status
         raise HTTPException(status_code=503, detail="Canonical memory unavailable")
 
-    def _canonical_status(self, uid: str, memory_id: str) -> Optional[MemoryItemStatus]:
+    def _canonical_status(
+        self, uid: str, memory_id: str, *, budget: Optional[ListReadBudget] = None, canonical_absent: bool = False
+    ) -> Optional[MemoryItemStatus]:
         """Read one canonical status to suppress historical identity collisions.
 
         A present item with a valid status is authority: do not read the override.
         A present but unparseable item or override is 503 (historical is never
         admitted). Both docs absent admits the historical row.
+
+        ``canonical_absent`` says the caller already observed the item document
+        absent under the same request budget, so this call skips the duplicate
+        read and resolves the receipt/override frontier directly.
         """
         client = self.db_client if self.db_client is not None else default_db_client
         try:
-            snapshot = client.document(f"{MemoryCollections(uid=uid).memory_items}/{memory_id}").get()
-            if getattr(snapshot, "exists", False) is True:
-                return self._present_item_status(snapshot)
+            if not canonical_absent:
+                snapshot = budgeted_document_get(
+                    client.document(f"{MemoryCollections(uid=uid).memory_items}/{memory_id}"), budget
+                )
+                if getattr(snapshot, "exists", False) is True:
+                    return self._present_item_status(snapshot)
             receipt_id = privacy_deletion_receipt_id(uid, memory_id)
-            receipt = client.document(f"{MemoryCollections(uid=uid).memory_deletion_receipts}/{receipt_id}").get()
+            receipt = budgeted_document_get(
+                client.document(f"{MemoryCollections(uid=uid).memory_deletion_receipts}/{receipt_id}"), budget
+            )
             if getattr(receipt, "exists", False) is True:
                 receipt_payload = receipt.to_dict()
                 if (
@@ -2063,11 +2082,15 @@ class MemoryService:
                     and receipt_payload.get("receipt_id") == receipt_id
                 ):
                     return MemoryItemStatus.tombstoned
-            override = client.document(f"{MemoryCollections(uid=uid).memory_historical_overrides}/{memory_id}").get()
+            override = budgeted_document_get(
+                client.document(f"{MemoryCollections(uid=uid).memory_historical_overrides}/{memory_id}"), budget
+            )
             if getattr(override, "exists", False) is True:
                 return self._present_override_status(override)
             return None
         except HTTPException:
+            raise
+        except ListReadBudgetExhausted:
             raise
         except Exception as exc:
             raise HTTPException(status_code=503, detail="Canonical memory unavailable") from exc
@@ -2572,7 +2595,7 @@ class MemoryService:
                     return {
                         memory_id: status
                         for memory_id in normalized_ids
-                        if (status := self._canonical_status(uid, memory_id))
+                        if (status := self._canonical_status(uid, memory_id, budget=budget))
                     }
                 missing_ids: List[str] = []
                 for index, memory_id in enumerate(chunk):
@@ -2598,14 +2621,18 @@ class MemoryService:
                     return {
                         memory_id: status
                         for memory_id in normalized_ids
-                        if (status := self._canonical_status(uid, memory_id))
+                        if (status := self._canonical_status(uid, memory_id, budget=budget))
                     }
                 for index, memory_id in enumerate(missing_ids):
                     override_snapshot = (override_by_path or {}).get(override_refs[index].path)
                     if getattr(override_snapshot, "exists", False) is True:
                         statuses[memory_id] = self._present_override_status(override_snapshot)
             return statuses
-        return {memory_id: status for memory_id in normalized_ids if (status := self._canonical_status(uid, memory_id))}
+        return {
+            memory_id: status
+            for memory_id in normalized_ids
+            if (status := self._canonical_status(uid, memory_id, budget=budget))
+        }
 
     def _canonical_statuses_by_query(
         self,
@@ -2911,10 +2938,7 @@ class MemoryService:
             canonical = self._canonical_read(uid, authoritative=authoritative, **canonical_kwargs)
         except ListReadBudgetExhausted:
             if authoritative:
-                # Released search keeps the previous contract: a dead request
-                # budget returns an empty window. The budget is already flagged
-                # truncated (#11831).
-                return []
+                raise
             # The canonical keyset stopped on the shared request budget. Keep
             # merging historical rows through its own budgeted reader; that
             # reader stops on the same budget instead of streaming the canonical
@@ -2964,6 +2988,8 @@ class MemoryService:
                     budget=budget,
                     **({"index_state": read_state.index} if read_state is not None else {}),
                 )
+                if authoritative and budget is not None:
+                    budget.check()
                 merged = list(canonical)
                 identity_suppressed = 0
                 state_suppressed = 0
@@ -3020,6 +3046,8 @@ class MemoryService:
                     step=max(bounded_limit, window),
                 )
         except ListReadBudgetExhausted:
+            if authoritative:
+                raise
             # The shared request budget ended this read mid-merge. ``merged``
             # holds the last fully assembled round; keep the merged view from
             # the last completed round so the page stays an honest prefix.
@@ -3472,11 +3500,18 @@ class MemoryService:
         memory_id: str,
         *,
         device_scope_request: Optional[DeviceScopeRequest] = None,
+        budget: Optional[ListReadBudget] = None,
+        canonical_absent: bool = False,
     ) -> MemoryDB:
-        try:
-            item = read_canonical_memory_item(uid, memory_id, db_client=self.db_client)
-        except Exception as exc:
-            raise HTTPException(status_code=503, detail="Canonical memory unavailable") from exc
+        budget_kwargs: Dict[str, Any] = {"budget": budget} if budget is not None else {}
+        item = None
+        if not canonical_absent:
+            try:
+                item = read_canonical_memory_item(uid, memory_id, db_client=self.db_client, **budget_kwargs)
+            except ListReadBudgetExhausted:
+                raise
+            except Exception as exc:
+                raise HTTPException(status_code=503, detail="Canonical memory unavailable") from exc
         if item is not None:
             if (
                 device_scope_request is not None
@@ -3488,10 +3523,10 @@ class MemoryService:
             if memory.is_locked:
                 raise HTTPException(status_code=402, detail="A paid plan is required to access this memory.")
             return memory
-        status = self._canonical_status(uid, memory_id)
+        status = self._canonical_status(uid, memory_id, canonical_absent=canonical_absent, **budget_kwargs)
         if status is not None:
             raise HTTPException(status_code=404, detail="Memory not found")
-        record = self.history.get(uid, memory_id)
+        record = self.history.get(uid, memory_id, **budget_kwargs)
         if record is None:
             raise HTTPException(status_code=404, detail="Memory not found")
         if record.memory.is_locked:
@@ -3771,14 +3806,21 @@ class MemoryService:
             next_offset=next_offset,
         )
 
-    def search_mcp(self, uid: str, query: str, *, limit: int = 5) -> List[McpSearchPayload]:
+    def search_mcp(
+        self,
+        uid: str,
+        query: str,
+        *,
+        limit: int = 5,
+        project_fields: Callable[[Dict[str, Any]], Dict[str, Any]] = memory_provenance_timestamps,
+    ) -> List[McpSearchPayload]:
         return [
             {
                 "id": match.memory.id,
                 "content": match.memory.content,
                 "category": match.memory.category.value,
                 "relevance_score": round(float(match.score), 4),
-                **memory_provenance_timestamps(match.memory.model_dump()),
+                **project_fields(match.memory.model_dump()),
             }
             for match in self.search(uid, query, limit=limit)
         ]
@@ -3794,6 +3836,7 @@ class MemoryService:
         offset: int = 0,
         view: str = 'released',
         as_of: Optional[datetime] = None,
+        budget: Optional[ListReadBudget] = None,
     ) -> Dict[str, Any]:
         """Return one default-memory product view across both physical origins.
 
@@ -3829,6 +3872,9 @@ class MemoryService:
         }
         if as_of is not None:
             read_kwargs["as_of"] = as_of
+        if budget is not None:
+            budget.check()
+            read_kwargs["budget"] = budget
         # Search keeps the authoritative collection read. List reads are the
         # path that must not stream ``memory_items``.
         rows = self.read(uid, authoritative=True, **read_kwargs)
@@ -3838,6 +3884,8 @@ class MemoryService:
         query_tokens = {token for token in query_words if len(token) > 2} or query_words
         items: List[Dict[str, Any]] = []
         for memory in rows:
+            if budget is not None:
+                budget.check()
             # archive_requires_explicit_query: this default product search never
             # admits Archive, regardless of physical origin.
             if memory.is_locked:
@@ -3872,6 +3920,8 @@ class MemoryService:
                 }
             )
 
+        if budget is not None:
+            budget.check()
         total_count = len(items)
         paged = items[bounded_offset : bounded_offset + bounded_limit]
         return self._default_product_search_response(

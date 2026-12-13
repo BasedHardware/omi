@@ -22,6 +22,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../integration_test/visual_audit/fakes.dart' show AuditDeviceProvider;
+import '../helpers/real_fonts.dart';
 import '../widgets/onboarding_polish_test.dart' as polish;
 
 typedef Reason = DeviceConnectFailureShownFailureReason;
@@ -66,12 +67,17 @@ class DiscoveryDeviceProvider extends AuditDeviceProvider {
 
 class RecordingAdapter implements AnalyticsAdapter {
   final names = <String>[];
+  final props = <String, Map<String, Object>>{};
   @override
   bool isInitialized = false;
   @override
   Future<void> init() async => isInitialized = true;
   @override
-  void track({required String eventName, Map<String, Object>? properties}) => names.add(eventName);
+  void track({required String eventName, Map<String, Object>? properties}) {
+    names.add(eventName);
+    props[eventName] = properties ?? const {};
+  }
+
   @override
   dynamic noSuchMethod(Invocation invocation) => null;
 }
@@ -135,7 +141,7 @@ void main() {
     final live = DiscoveryDeviceProvider(device: device, connected: true, battery: 3);
     addTearDown(live.dispose);
     final render = Platform.environment['FIRST_CHARGE_RENDER'] == '1';
-    if (render) await tester.runAsync(polish.loadFonts);
+    if (render) await tester.runAsync(loadFonts);
     tester.view.physicalSize = const Size(1179, 2556);
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.resetPhysicalSize);
@@ -261,6 +267,9 @@ void main() {
     expect(find.byType(PairingFailureCard), findsNothing);
     await AnalyticsManager.flushPending(force: true);
     expect(adapter.names, contains('Device Scan Empty'));
+    // No BLE scan started in the window, so the diagnosis must say so rather than reuse an old count.
+    expect(adapter.props['Device Scan Empty Diagnosis'], containsPair('scan_outcome', 'not_started'));
+    expect(adapter.props['Device Scan Empty Diagnosis'], containsPair('peripherals_seen', 0));
     expect(adapter.names, isNot(contains('Device Connect Failure Shown')));
     provider.onDevices([BtDevice(id: 'omi-appeared', name: 'Omi Appeared', type: DeviceType.omi, rssi: -50)]);
     await tester.pump();
@@ -427,7 +436,7 @@ void main() {
 
   testWidgets('render real empty-scan result on iOS and Android with real fonts', (tester) async {
     if (Platform.environment['ONB_POLISH_RENDER'] != '1') return;
-    await tester.runAsync(polish.loadFonts);
+    await tester.runAsync(loadFonts);
     const boundary = Key('provider-empty-render');
     for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
       debugDefaultTargetPlatformOverride = platform;

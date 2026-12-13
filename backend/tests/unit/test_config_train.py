@@ -35,6 +35,16 @@ INTENTIONAL_STAGING_QUEUE_CAPACITY_DIVERGENCES = {
         'max_concurrent_dispatches': (96, 48),
         'max_dispatches_per_second': (20.0, 10.0),
     },
+    # 2026-11-30: production worker refusals outran 16 recovery slots; staging has no such volume.
+    'batch-quarantine-recovery': {'max_concurrent_dispatches': (64, 16)},
+    # Production capacity for full stage-queue enrollment; staging retains its smaller workload limits.
+    'conversations-v3-summary': {'max_concurrent_dispatches': (96, 64)},
+    'conversations-v3-memory': {'max_concurrent_dispatches': (64, 24)},
+    # SCA-6050 (David GO 2026-12-01): production builder backlog drain; staging has no such volume.
+    'conversations-v3': {
+        'max_concurrent_dispatches': (256, 64),
+        'max_dispatches_per_second': (40.0, 20.0),
+    },
 }
 
 
@@ -254,7 +264,7 @@ def test_prod_carries_both_stall_repoints_and_recovery_16_8():
     assert all(services[s].env['FAIR_USE_ENABLED'] == 'true' for s in services)
     queues = {q.name: q for q in spec.queues}
     recovery = queues['batch-quarantine-recovery'].fields
-    assert (recovery['max_concurrent_dispatches'], recovery['max_dispatches_per_second']) == (16, 8.0)
+    assert (recovery['max_concurrent_dispatches'], recovery['max_dispatches_per_second']) == (64, 8.0)
     # Plan C prod activation: the config-train creates C3's enrichment and C8's provider-stt queues before the
     # backend roll that points ENRICHMENT_ROUTE / PROVIDER_STT_TASKS_* at them (draining needs provider_stt_live).
     assert queues['enrichment'].enabled is True
@@ -472,7 +482,9 @@ def test_queue_values_compare_after_normalization():
 @pytest.mark.parametrize('environment,suffix', [('prod', ''), ('staging', '-staging')])
 def test_memory_train_dry_run_and_rollback(environment, suffix, tmp_path):
     # Use the full ops file, with all queues and non-memory settings already reconciled.
-    baseline = {f'backend{suffix}': '4Gi', f'backend-sync{suffix}': '6Gi'}
+    baseline = {f'backend{suffix}': '4Gi', f'backend-integration{suffix}': '4Gi', f'backend-sync{suffix}': '6Gi'}
+    # safe_dump sorts service keys. Integration sorts before backend-staging only in staging.
+    baseline = dict(sorted(baseline.items()))
     original = (ops_train.OPS_DIR / f'{environment}.yaml').read_text()
     rollback = yaml.safe_load(original)
     assert {name for name, cfg in rollback['cloud_run'].items() if 'memory' in cfg} == baseline.keys()
@@ -675,6 +687,41 @@ def test_cli_exit_codes(tmp_path, capsys):
     assert ops_train.main(['apply', '--env', 'prod', '--revision-suffix', 'cfg-2'], gcloud=fake, ops_dir=tmp_path) == 3
 
 
+def test_scoped_queue_apply_skips_other_drift_and_verifies_only_the_selected_queue(tmp_path):
+    path = tmp_path / 'prod.yaml'
+    path.write_text(PROD_HEADER + QUEUE_SPEC + '  other: {max_concurrent_dispatches: 2}\n')
+    fake = FakeGcloud()
+    _live_matching(fake)
+    fake.services.clear()
+    fake.queues['sync-backfill-fresh']['rateLimits']['maxConcurrentDispatches'] = 60
+    report = tmp_path / 'scope.json'
+    options = ['--env', 'prod', '--queue', 'sync-backfill-fresh', '--report', str(report)]
+    assert ops_train.main(['plan', *options], gcloud=fake, ops_dir=tmp_path) == ops_train.EXIT_CHANGES
+    assert fake.mutations() == []
+    assert ops_train.main(['apply', *options, '--revision-suffix', 'cfg-test'], gcloud=fake, ops_dir=tmp_path) == 0
+    assert [(call[2], call[3]) for call in fake.mutations()] == [('update', 'sync-backfill-fresh')]
+    evidence = yaml.safe_load(report.read_text())
+    assert evidence['queue'] == 'sync-backfill-fresh'
+    assert evidence['verify']['changes'] == []
+    assert evidence['verify']['blockers'] == []
+
+
+@pytest.mark.parametrize('name', ['typo', 'disabled', ''])
+def test_scoped_queue_rejects_invalid_selection_before_live_access(tmp_path, name, capsys):
+    (tmp_path / 'prod.yaml').write_text(
+        PROD_HEADER + QUEUE_SPEC + '  disabled: {enabled: false, max_concurrent_dispatches: 1}\n'
+    )
+    fake = FakeGcloud()
+    assert (
+        ops_train.main(
+            ['apply', '--env', 'prod', '--queue', name, '--revision-suffix', 'cfg-test'], gcloud=fake, ops_dir=tmp_path
+        )
+        == ops_train.EXIT_ERROR
+    )
+    assert 'no enabled queue declaration' in capsys.readouterr().err
+    assert fake.calls == []
+
+
 # ----------------------------------------------------------------------------- workflow contract
 
 
@@ -697,6 +744,10 @@ def test_workflow_keeps_the_prod_approval_gate_and_the_train_lock():
     assert 'backend/scripts/ops_train.py plan' in runs
     assert 'backend/scripts/ops_train.py apply' in runs
     assert 'merge-base --is-ancestor' in runs
+    for step in job['steps']:
+        script = step.get('run', '')
+        if 'backend/scripts/ops_train.py plan ' in script or 'backend/scripts/ops_train.py apply ' in script:
+            assert '${OPS_QUEUE:+"--queue=$OPS_QUEUE"}' in script
 
 
 def _ops_queue_step() -> str:

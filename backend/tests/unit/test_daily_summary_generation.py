@@ -14,6 +14,13 @@ import utils.other.notifications as notif
 
 
 @pytest.fixture(autouse=True)
+def _calendar_day_recap_window(monkeypatch):
+    # These cases pin the calendar-day window (the RECAP_WINDOW_MODE kill switch);
+    # test_recap_window and test_recap_window_cron cover the since-last default.
+    monkeypatch.setenv('RECAP_WINDOW_MODE', 'calendar_day')
+
+
+@pytest.fixture(autouse=True)
 def isolate_generation_status_store(monkeypatch):
     monkeypatch.setattr(notif.daily_summaries_db, 'set_daily_summary_generation_status', MagicMock())
 

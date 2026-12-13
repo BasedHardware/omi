@@ -370,7 +370,7 @@ def test_play_subscriber_gets_typed_play_answers_from_stripe_portal_and_cancel(m
     import routers.payment as payment
 
     row = Subscription(plan=PlanType.unlimited_v2, current_period_end=NOW + DAY, provider='play')
-    monkeypatch.setattr(payment.users_db, 'get_user_subscription', lambda uid: row)
+    monkeypatch.setattr(payment.users_db, 'get_user_subscription', lambda uid, **kwargs: row)
     portal = payment.create_customer_portal_endpoint(uid=UID)
     assert portal['url'].startswith('https://play.google.com/store/account/subscriptions?sku=omi_pro')
     with pytest.raises(HTTPException) as cancel:

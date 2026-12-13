@@ -15,6 +15,25 @@ ACCOUNT_DELETION_INVALID_STATUS = '__invalid_account_deletion_status__'
 # access fence treats it like an active deletion, but the irreversible wipe is
 # deferred until ``wipe_due_at`` so the owner can restore the account.
 ACCOUNT_DELETION_GRACE_STATUS = 'pending_deletion'
+ACCOUNT_DELETION_HOLD_BLOCKED_STATUS = 'blocked_operational_hold'
+ACCOUNT_DELETION_HOLD_BLOCK_OPERATION = 'owner_storage_objects'
+ACCOUNT_DELETION_HOLD_BLOCK_CLASS = 'OperationalStorageHoldBlocked'
+
+# To restore legacy retries, disable parking while keeping the blocked-marker
+# reader deployed so any already parked jobs can be claimed again.
+PARK_OPERATIONAL_STORAGE_HOLD_WIPES = True
+
+
+def blocked_deletion_wipe_can_retry(marker: dict) -> bool:
+    if not PARK_OPERATIONAL_STORAGE_HOLD_WIPES or marker.get('wipe_hold_retry_requested') is True:
+        return True
+    approval = marker.get('operational_hold_release_approval')
+    return (
+        marker.get('wipe_hold_had_approval') is False
+        and isinstance(approval, dict)
+        and approval.get('issuer') == 'reviewed_operator'
+    )
+
 
 # A grace marker is restorable until the window-end wipe is claimed; once a
 # task claim or worker owns the wipe the data is being destroyed.

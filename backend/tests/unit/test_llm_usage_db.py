@@ -3,6 +3,7 @@ Unit tests for LLM usage database operations.
 """
 
 import os
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import ModuleType
 from unittest.mock import MagicMock, patch
@@ -114,6 +115,33 @@ def test_record_llm_usage_sanitizes_model_with_dots():
     # the payload was exactly right and Firestore stored it as one field whose NAME contained dots,
     # because a dot is a field path in update() and a literal character in set().
     assert set(call["data"]["chat"]["gpt-4_1-mini"]) >= {"input_tokens", "output_tokens"}
+
+
+def test_notes_usage_merge_can_use_the_plan_already_read_by_settlement():
+    now = datetime(2026, 12, 3, 23, 30, tzinfo=timezone(timedelta(hours=-5)))
+    with patch.object(llm_usage, 'db') as db:
+        data = llm_usage.build_llm_usage_update(
+            'conv_structure', 'omi:auto:conv-structure', 90, 12, now=now, plan_id=None
+        )
+        assert db.mock_calls == []
+
+    model = 'omi:auto:conv-structure'
+    tokens = {'input_tokens': 90, 'output_tokens': 12, 'call_count': 1}
+    assert data == {
+        'date': '2026-12-04',
+        'last_updated': now.astimezone(timezone.utc),
+        'conv_structure': {model: tokens},
+        'plan_usage': {
+            '_unattributed': {
+                'conv_structure': {model: tokens},
+                '_metadata': {
+                    'cost_status_counts': {'missing': 1},
+                    'cost_exclusions': {'provider_cost_not_recorded': 1},
+                    'last_cost_status': 'missing',
+                },
+            },
+        },
+    }
 
 
 def test_bucket_attribution_maps_legacy_pro_and_omits_unmeasured_cost():

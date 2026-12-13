@@ -219,7 +219,10 @@ class BaseBatchAudioWriter {
         writeData: @escaping (FileHandle, Data) throws -> Void = { try $0.write(contentsOf: $1) }
     ) {
         self.tag = tag
-        self.queue = queue ?? DispatchQueue(label: queueLabel)
+        // BLE batch and flash-drain writes are background file IO. Utility QoS
+        // keeps them off performance cores. Callers that pass a queue (phone-mic
+        // capture) keep that queue's class. Frames are enqueued, not dropped.
+        self.queue = queue ?? DispatchQueue(label: queueLabel, qos: .utility)
         self.recoveryPrefix = recoveryPrefix
         self.writeData = writeData
     }

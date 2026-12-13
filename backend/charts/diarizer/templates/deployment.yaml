@@ -112,6 +112,11 @@ spec:
 {{- if ne (index .Values.warmFallback.nodeSelector "cloud.google.com/gke-provisioning") "standard" }}
 {{- fail "warmFallback requires cloud.google.com/gke-provisioning=standard" }}
 {{- end }}
+{{- $serviceSelector := default dict .Values.service.selectorLabels }}
+{{- $sharedServiceSelector := omit $serviceSelector "app.kubernetes.io/instance" }}
+{{- if and .Values.warmFallback.routeThroughService (not $sharedServiceSelector) }}
+{{- fail "warmFallback.routeThroughService requires shared Service selectors that match both releases" }}
+{{- end }}
 {{- $warm := include "diarizer.deployment" . | fromYaml }}
 {{- $instance := printf "%s-fallback" .Release.Name }}
 {{- $_ := set $warm.metadata "name" (printf "%s-fallback" (include "diarizer.fullname" . | trunc 54 | trimSuffix "-")) }}
@@ -121,9 +126,11 @@ spec:
 {{- $_ := set $warm.spec.template.metadata.labels "app.kubernetes.io/instance" $instance }}
 {{- $_ := set $warm.spec.template.spec "nodeSelector" .Values.warmFallback.nodeSelector }}
 {{- $_ := unset $warm.spec.template.spec "affinity" }}
-{{- range $key, $value := .Values.service.selectorLabels }}
+{{- if .Values.warmFallback.routeThroughService }}
+{{- range $key, $value := $sharedServiceSelector }}
 {{- if ne (index $warm.spec.template.metadata.labels $key) $value }}
 {{- fail "service.selectorLabels must match both the primary and warm fallback pods" }}
+{{- end }}
 {{- end }}
 {{- end }}
 ---

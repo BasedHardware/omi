@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:clock/clock.dart';
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
 
@@ -140,6 +142,88 @@ void main() {
     }
   });
 
+  test('a cached-position lookup that returns after the deadline cannot start a location fix', () {
+    fakeAsync((time) {
+      final lastKnown = Completer<Position?>();
+      var currentCalls = 0;
+      final capture = ConversationLocationCapture(
+        newStopwatch: clock.stopwatch,
+        isLocationServiceEnabled: () async => true,
+        checkPermission: () async => LocationPermission.whileInUse,
+        getLastKnownPosition: () => lastKnown.future,
+        getCurrentPosition: () async {
+          currentCalls++;
+          return _position(latitude: 1, longitude: 2);
+        },
+      );
+
+      var completed = false;
+      capture.capture().then((result) {
+        expect(result, isNull);
+        completed = true;
+      });
+      time.elapse(const Duration(seconds: 3));
+      expect(completed, isTrue);
+      lastKnown.complete(null);
+      time.flushMicrotasks();
+      expect(currentCalls, 0);
+    });
+  });
+
+  test('one current fix shares the remaining recording location budget', () {
+    fakeAsync((time) {
+      var currentCalls = 0;
+      final capture = ConversationLocationCapture(
+        newStopwatch: clock.stopwatch,
+        isLocationServiceEnabled: () async => true,
+        checkPermission: () async => LocationPermission.whileInUse,
+        getLastKnownPosition: () => Future<Position?>.delayed(const Duration(milliseconds: 2500), () => null),
+        getCurrentPosition: () {
+          currentCalls++;
+          return Completer<Position>().future;
+        },
+      );
+
+      var completed = false;
+      capture.capture().then((result) {
+        expect(result, isNull);
+        completed = true;
+      });
+      time.elapse(const Duration(milliseconds: 2999));
+      expect(currentCalls, 1);
+      expect(completed, isFalse);
+      time.elapse(const Duration(milliseconds: 1));
+      expect(completed, isTrue);
+    });
+  });
+
+  test('a hung platform location fix is bounded by the remaining capture budget', () {
+    final original = GeolocatorPlatform.instance;
+    final platform = _HangingLocationPlatform();
+    GeolocatorPlatform.instance = platform;
+    addTearDown(() => GeolocatorPlatform.instance = original);
+
+    fakeAsync((time) {
+      final capture = ConversationLocationCapture(
+        newStopwatch: clock.stopwatch,
+        isLocationServiceEnabled: () async => true,
+        checkPermission: () async => LocationPermission.whileInUse,
+        getLastKnownPosition: () => Future<Position?>.delayed(const Duration(milliseconds: 2500), () => null),
+      );
+      var completed = false;
+      capture.capture().then((result) {
+        expect(result, isNull);
+        completed = true;
+      });
+
+      time.elapse(const Duration(milliseconds: 2999));
+      expect(platform.settings?.timeLimit, const Duration(milliseconds: 500));
+      expect(completed, isFalse);
+      time.elapse(const Duration(milliseconds: 1));
+      expect(completed, isTrue);
+    });
+  });
+
   test('preserves the snapshot when the compatibility upload fails', () async {
     final capture = ConversationLocationCapture(
       isLocationServiceEnabled: () async => true,
@@ -209,6 +293,16 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     expect(uploadedLatitudes, [1, 2]);
   });
+}
+
+class _HangingLocationPlatform extends GeolocatorPlatform {
+  LocationSettings? settings;
+
+  @override
+  Future<Position> getCurrentPosition({LocationSettings? locationSettings}) {
+    settings = locationSettings;
+    return Completer<Position>().future;
+  }
 }
 
 Position _position({required double latitude, required double longitude, DateTime? timestamp}) {

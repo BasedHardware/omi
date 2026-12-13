@@ -365,9 +365,10 @@ def test_missing_days_have_stubs_and_day_based_continuation(monkeypatch):
         lambda *a: {'status': 'failed'} if a[-1] == '2026-10-21' else None,
     )
     monkeypatch.setattr(other.daily_summaries_db, 'get_day_recording_count', lambda *a: 0 if a[1].day == 20 else 120)
+    monkeypatch.setattr(other.daily_summaries_db, 'get_daily_summaries', lambda *args, **kwargs: [])
     args = {'start_date': '2026-10-20', 'end_date': '2026-10-22', 'limit': 2}
     first = other.get_daily_summaries(OWNER, args)
-    assert [row['status'] for row in first['daily_summaries']] == ['not_generated', 'failed']
+    assert [row['status'] for row in first['daily_summaries']] == ['pending_next_recap', 'failed']
     second = other.get_daily_summaries(OWNER, {**args, 'cursor': first['next_cursor']})
     assert second['daily_summaries'] == [
         {'date': '2026-10-20', 'status': 'no_recordings', 'generated_at': None, 'timezone': 'UTC'}

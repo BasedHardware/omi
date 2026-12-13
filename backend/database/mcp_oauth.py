@@ -15,6 +15,7 @@ from urllib.parse import unquote, urlsplit
 from google.cloud import firestore
 from google.api_core.exceptions import Aborted, DeadlineExceeded, InvalidArgument, ServiceUnavailable
 
+from config.mcp_agents import MUSE_CLIENT_ID, MUSE_REDIRECT_URIS
 from config.mcp_scopes import CONNECTOR_ACCESS_REGISTRY
 from config.mcp_client_ids import is_url_form_client_id
 from config.mcp_resource_urls import canonical_mcp_resource_url, legacy_mcp_resource_url, mcp_resource_urls_match
@@ -71,6 +72,7 @@ CHATGPT_READ_SCOPE_FLOOR = frozenset(CONNECTOR_ACCESS_REGISTRY["chatgpt"]["requi
 PRODUCTION_CROSS_PLANE_CLIENT_IDS = {"omi-chatgpt-prod", "omi-claude-prod"}
 CHATGPT_CONNECTOR_REDIRECT_URI_PREFIX = "https://chatgpt.com/connector/oauth/"
 CLAUDE_CONNECTOR_REDIRECT_URI = "https://claude.ai/api/mcp/auth_callback"
+MUSE_CLIENT_NAME = "Muse (Meta)"
 
 
 class AccountDeletionAccessBlocked(RuntimeError):
@@ -269,6 +271,23 @@ def _default_claude_client() -> Dict[str, Any]:
     }
 
 
+def _muse_client() -> Dict[str, Any]:
+    """Muse asks the person for a client ID and has no metadata document, so
+    Omi pre-registers it: public PKCE, Meta's callback only, read scopes only."""
+    return {
+        "id": MUSE_CLIENT_ID,
+        "name": MUSE_CLIENT_NAME,
+        "registration_mode": "builtin_agent",
+        "allowed_redirect_uris": list(MUSE_REDIRECT_URIS),
+        "allowed_redirect_uri_prefixes": [],
+        "allowed_resources": [MCP_RESOURCE_URL],
+        "allowed_scopes": list(CONNECTOR_ACCESS_REGISTRY["muse"]["default_scopes"]),
+        "token_endpoint_auth_method": "none",
+        "client_secret_hash": "",
+        "disabled_at": None,
+    }
+
+
 def _public_redirect_uris() -> List[str]:
     return _csv_env("MCP_OAUTH_PUBLIC_REDIRECT_URIS") or _csv_env("MCP_OAUTH_CHATGPT_REDIRECT_URIS")
 
@@ -342,6 +361,11 @@ def get_client(client_id: str) -> Optional[Dict[str, Any]]:
         return _finalize_client(url_client)
     client: Optional[Dict[str, Any]] = None
     doc = db.collection("mcp_oauth_clients").document(client_id).get()
+    # The Muse document created for its first live test predates the built-in
+    # client; once it is disabled, the built-in client takes over instead of
+    # leaving Muse without a client.
+    if doc.exists and client_id == MUSE_CLIENT_ID and _typed_doc(doc).get("disabled_at"):
+        return _finalize_client(_muse_client())
     if doc.exists:
         data: Dict[str, Any] = _typed_doc(doc)
         data.setdefault("id", client_id)
@@ -362,6 +386,8 @@ def get_client(client_id: str) -> Optional[Dict[str, Any]]:
             client = _default_claude_client()
         elif client_id == DEFAULT_PUBLIC_CLIENT_ID:
             client = _default_public_client()
+        elif client_id == MUSE_CLIENT_ID:
+            client = _muse_client()
         else:
             client = _builtin_public_chatgpt_client(client_id)
     return _finalize_client(client)
@@ -424,10 +450,39 @@ def _redirect_uri_matches_prefix(redirect_uri: str, prefix: str) -> bool:
     return redirect_path == prefix_path or redirect_path.startswith(prefix_path + "/")
 
 
+def _loopback_redirect_matches(redirect_uri: str, registered: str) -> bool:
+    """RFC 8252 section 7.3: a native app's loopback redirect may use any port.
+
+    Claude Code and Codex register ``http://localhost/callback`` and then
+    listen on a random port, so only scheme, host, path and query must match.
+    Applies only when both URIs are plain-HTTP loopback addresses.
+    """
+    try:
+        got = urlsplit(redirect_uri)
+        want = urlsplit(registered)
+        got.port
+        want.port
+    except ValueError:
+        return False
+    if got.scheme != "http" or want.scheme != "http":
+        return False
+    if got.username or got.password or want.username or want.password or got.fragment:
+        return False
+    got_host = (got.hostname or "").lower()
+    if not got_host or got_host != (want.hostname or "").lower():
+        return False
+    if not mcp_client_metadata.is_native_loopback_host(got_host):
+        return False
+    return got.path == want.path and got.query == want.query
+
+
 def validate_redirect_uri(client: Dict[str, Any], redirect_uri: str) -> bool:
     if urlsplit(redirect_uri).fragment:
         return False
-    if redirect_uri in set(client.get("allowed_redirect_uris") or []):
+    registered = list(client.get("allowed_redirect_uris") or [])
+    if redirect_uri in set(registered):
+        return True
+    if any(_loopback_redirect_matches(redirect_uri, uri) for uri in registered):
         return True
     return any(
         _redirect_uri_matches_prefix(redirect_uri, prefix)

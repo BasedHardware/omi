@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "FC-completion-gate-on-signal-progress-does-not-show",
+  "family": "ui-surface-contract",
+  "violated_contract": "A step that shows its own progress as complete must let the reader finish from the signal that progress measures. The first-run voice step filled its bar from the Omi's local audio and said \"Got your voice\", but Continue and the auto-advance also required live words from the server (#26852). When the listen session sent no live words, the bar was full and Continue stayed gray with no message, so new owners talked for minutes and then skipped; voice-profile enrollment fell from 69% to 4% (#27519).",
+  "canonical_prevention": "The completion gate reads the same signal the progress shows. A full voice bar turns Continue on and its audio is enrolled without live words; server words only widen the gate (the 60-word fallback), never narrow it.",
+  "canonical_prevention_artifact": [
+    "app/lib/pages/voice_profile/teach_voice_view.dart",
+    "app/test/widgets/teach_voice_view_test.dart"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "app/lib/pages/voice_profile/**"
+  ],
+  "status": "open"
+}

@@ -12,9 +12,10 @@ from secrets import token_hex
 import time
 from types import SimpleNamespace
 from typing import Any, Callable
+from unittest.mock import Mock, call
 
 import pytest
-from google.api_core.exceptions import NotFound
+from google.api_core.exceptions import NotFound, ServiceUnavailable
 from google.auth.credentials import AnonymousCredentials
 from google.cloud import firestore, tasks_v2
 
@@ -358,22 +359,8 @@ def test_account_deletion_cloud_task_retries_required_purge_failure_without_losi
     test_uid, auth_headers = account_deletion_identity
     _configure_durable_account_deletion(monkeypatch)
     _stub_external_deletion_boundaries(monkeypatch)
-    purge_calls: list[str] = []
-    purge_results = iter(
-        [
-            {
-                "required_failures": [{"operation": "conversation_vectors", "error": "fake unavailable"}],
-                "best_effort_failures": [],
-            },
-            {"required_failures": [], "best_effort_failures": []},
-        ]
-    )
-
-    def controlled_purge(uid: str) -> dict[str, list[dict[str, str]]]:
-        purge_calls.append(uid)
-        return next(purge_results)
-
-    monkeypatch.setattr(account_deletion, "purge_derived_user_data", controlled_purge)
+    storage_purge = Mock(side_effect=[ServiceUnavailable("synthetic storage outage"), 0])
+    monkeypatch.setattr(account_deletion, "delete_all_user_storage_objects", storage_purge)
     _seed_deletable_user(fake_firestore, test_uid)
     cloud_tasks_client.expect_pending_marker(fake_firestore, test_uid)
     claimed_markers = _observe_claim_transitions(monkeypatch, fake_firestore, test_uid)
@@ -395,7 +382,7 @@ def test_account_deletion_cloud_task_retries_required_purge_failure_without_losi
     assert len(claimed_markers) == 1
     assert claimed_markers[0]["wipe_status"] == "retrying"
     assert "wipe_claimed_at" in claimed_markers[0]
-    assert purge_calls == [test_uid]
+    storage_purge.assert_called_once_with(test_uid)
 
     retried_delivery = client.post(
         "/v1/users/account-deletion-wipes/run", json=payload, headers=_worker_headers(retry_count=1)
@@ -406,7 +393,7 @@ def test_account_deletion_cloud_task_retries_required_purge_failure_without_losi
     _assert_user_data_deleted(fake_firestore, test_uid)
     assert len(claimed_markers) == 2
     assert all(marker["wipe_status"] == "retrying" and "wipe_claimed_at" in marker for marker in claimed_markers)
-    assert purge_calls == [test_uid, test_uid]
+    assert storage_purge.call_args_list == [call(test_uid), call(test_uid)]
 
     redelivery = client.post(
         "/v1/users/account-deletion-wipes/run", json=payload, headers=_worker_headers(retry_count=2)
@@ -414,7 +401,115 @@ def test_account_deletion_cloud_task_retries_required_purge_failure_without_losi
     assert redelivery.status_code == 200, redelivery.text
     assert redelivery.json() == {"status": "dropped", "reason": "completed"}
     assert len(claimed_markers) == 2
-    assert purge_calls == [test_uid, test_uid]
+    assert storage_purge.call_args_list == [call(test_uid), call(test_uid)]
+
+
+def test_owner_storage_hold_parks_wipe_until_reviewed_approval(
+    client, fake_firestore, monkeypatch, account_deletion_identity, cloud_tasks_client
+):
+    from database import account_deletion_operational_holds as holds
+    from scripts import account_deletion_operational_holds as operator
+    from services.users import account_deletion
+
+    uid, auth_headers = account_deletion_identity
+    _configure_durable_account_deletion(monkeypatch)
+    _stub_external_deletion_boundaries(monkeypatch)
+    _seed_deletable_user(fake_firestore, uid)
+    prefix = f"syncing/{uid}/"
+    blobs = []
+    bucket = SimpleNamespace(name="syncing-local", list_blobs=lambda **kwargs: list(blobs))
+    blob = SimpleNamespace(
+        name=f"{prefix}synthetic.bin",
+        bucket=bucket,
+        generation=123,
+        metageneration=2,
+        temporary_hold=True,
+        event_based_hold=False,
+        retention=SimpleNamespace(mode=None, retain_until_time=None),
+        retention_expiration_time=None,
+        metadata={},
+        reload=Mock(),
+    )
+
+    def patch_blob(**kwargs):
+        assert kwargs == {"if_generation_match": 123, "if_metageneration_match": 2}
+        assert blob.temporary_hold is False
+        blob.metageneration = 3
+
+    blob.patch = Mock(side_effect=patch_blob)
+    blob.delete = Mock(side_effect=lambda **kwargs: blobs.remove(blob))
+    blobs.append(blob)
+    storage_purge = Mock(
+        side_effect=lambda owner: holds.delete_owner_bucket_prefix(
+            bucket, prefix, real_gcs=True, account_deletion_uid=owner
+        )
+    )
+    monkeypatch.setattr(account_deletion, "delete_all_user_storage_objects", storage_purge)
+    telemetry = Mock()
+    monkeypatch.setattr(account_deletion, "_emit_deletion_telemetry", telemetry)
+
+    admitted = client.request("DELETE", "/v1/users/delete-account", headers=auth_headers, json={"erase_now": True})
+    assert admitted.status_code == 200, admitted.text
+    job_id = _read_marker(fake_firestore, uid)["wipe_job_id"]
+    payload = _assert_enqueued_task_schema(cloud_tasks_client, job_id)
+
+    blocked = client.post("/v1/users/account-deletion-wipes/run", json=payload, headers=_worker_headers(0))
+    assert blocked.status_code == 200, blocked.text
+    assert blocked.json() == {"status": "blocked_operational_hold"}
+    marker = _read_marker(fake_firestore, uid)
+    assert marker["wipe_status"] == "blocked_operational_hold"
+    assert marker["wipe_blocked_operation"] == "owner_storage_objects"
+    assert marker["wipe_blocked_class"] == "OperationalStorageHoldBlocked"
+    assert marker["wipe_job_id"] == job_id
+    assert blob.temporary_hold is True
+    blob.patch.assert_not_called()
+    blob.delete.assert_not_called()
+    telemetry.assert_called_once_with(
+        uid,
+        account_deletion.ACCOUNT_DELETION_WIPE_BLOCKED,
+        {
+            "failed_operations": ["owner_storage_objects"],
+            "blocked_class": "OperationalStorageHoldBlocked",
+            "retry_count": 0,
+            "terminal": True,
+        },
+    )
+    # The fake Firestore is session-scoped, so prove the reconciler's effect
+    # relative to this marker (no new enqueue, status unchanged) instead of
+    # asserting a globally empty result that test order could flake.
+    enqueues_before_reconcile = len(cloud_tasks_client.create_calls)
+    account_deletion.reconcile_pending_deletion_wipes()
+    assert _read_marker(fake_firestore, uid)["wipe_status"] == "blocked_operational_hold"
+    assert len(cloud_tasks_client.create_calls) == enqueues_before_reconcile
+    redelivery = client.post("/v1/users/account-deletion-wipes/run", json=payload, headers=_worker_headers(1))
+    assert redelivery.status_code == 200, redelivery.text
+    assert redelivery.json() == {"status": "dropped", "reason": "not_actionable"}
+    storage_purge.assert_called_once_with(uid)
+
+    plan = operator.build_plan(uid, [blob], {(holds.object_digest(blob.name), str(blob.generation))})
+    approval = {
+        "issuer": "reviewed_operator",
+        "approval_ref": "synthetic-review",
+        "plan": plan,
+        "plan_sha256": holds.plan_digest(plan),
+    }
+    with operator.destructive_operation_gate(uid, kind="account_deletion", firestore_client=fake_firestore) as token:
+        operator.register_plan(fake_firestore.transaction(), fake_firestore, uid, job_id, token, approval)
+    account_deletion.reconcile_pending_deletion_wipes()
+    assert len(cloud_tasks_client.create_calls) == enqueues_before_reconcile + 1
+    assert json.loads(cloud_tasks_client.create_calls[-1][1].http_request.body) == payload
+    account_deletion.reconcile_pending_deletion_wipes()
+    assert len(cloud_tasks_client.create_calls) == enqueues_before_reconcile + 1
+
+    completed = client.post("/v1/users/account-deletion-wipes/run", json=payload, headers=_worker_headers(0))
+    assert completed.status_code == 200, completed.text
+    assert completed.json() == {"status": "done"}
+    marker = _read_marker(fake_firestore, uid)
+    assert marker["wipe_status"] == "completed"
+    assert marker["wipe_job_id"] == job_id
+    blob.patch.assert_called_once()
+    blob.delete.assert_called_once_with(if_generation_match=123, if_metageneration_match=3)
+    _assert_user_data_deleted(fake_firestore, uid)
 
 
 def test_queue_not_found_preserves_auth_and_reconciles_from_the_marker(

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:omi/backend/http/api/speaker_labels.dart' as api;
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/schema/person.dart';
+import 'package:omi/pages/settings/widgets/voice_readiness.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
@@ -139,8 +140,9 @@ class SpeakerTagOutcomeController extends ChangeNotifier {
 }
 
 /// The card above the transcript after a person is tagged: what the tag did, whether the voice was
-/// learned, and a way to label the same voice in earlier conversations.
-class SpeakerTagOutcomeCard extends StatelessWidget {
+/// learned (and when not, the real reason, with the button that fixes it), and a way to label the
+/// same voice in earlier conversations.
+class SpeakerTagOutcomeCard extends StatefulWidget {
   const SpeakerTagOutcomeCard({super.key, required this.outcome, required this.onClose, this.onReview});
 
   final SpeakerTagOutcome outcome;
@@ -150,10 +152,75 @@ class SpeakerTagOutcomeCard extends StatelessWidget {
   final VoidCallback? onReview;
 
   @override
+  State<SpeakerTagOutcomeCard> createState() => _SpeakerTagOutcomeCardState();
+}
+
+class _SpeakerTagOutcomeCardState extends State<SpeakerTagOutcomeCard> {
+  @override
+  void initState() {
+    super.initState();
+    // Read the settings now, so a voice that was not learned can be explained when the tag settles.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _read());
+  }
+
+  /// The settings read failed: the unread line offers Try Again.
+  bool _readFailed = false;
+
+  Future<void> _read() async {
+    if (!mounted) return;
+    if (_readFailed) setState(() => _readFailed = false);
+    final known = await loadVoiceReadiness(context);
+    if (mounted && !known) setState(() => _readFailed = true);
+  }
+
+  Widget _voiceLine(BuildContext context, String state) {
+    final l10n = context.l10n;
+    final outcome = widget.outcome;
+    final learned = state == 'learned';
+    final blocker = outcome.isSettled && !learned ? VoiceReadiness.of(context).blockerFor(state) : null;
+    if (blocker != null) {
+      return KeyedSubtree(
+        key: Key('speaker_tag_outcome_voice_$state'),
+        // Per person, so a fix in progress for one tag never carries over to the next.
+        child: VoiceBlockerLine(
+          key: ValueKey('voice_blocker_${outcome.personId}'),
+          blocker: blocker,
+          name: outcome.personName,
+          dense: true,
+        ),
+      );
+    }
+    if (state == 'disabled') {
+      // The server said no and the settings that say why are not read (yet, or the read failed).
+      return unreadVoiceLine(
+        context,
+        key: Key('speaker_tag_outcome_voice_$state'),
+        failed: _readFailed,
+        onRetry: _read,
+        dense: true,
+      );
+    }
+    return _OutcomeRow(
+      key: Key('speaker_tag_outcome_voice_$state'),
+      leading: state == 'pending'
+          ? const OmiSpinner(size: OmiSpinnerSize.small)
+          : Icon(
+              learned ? Icons.check : Icons.schedule,
+              size: 18,
+              color: learned ? OmiColors.success : OmiColors.textSecondary,
+            ),
+      title: l10n.speakerLabelVoiceStatus(state),
+      detail: l10n.speakerLabelVoiceDetail(state, outcome.personName),
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
+    final outcome = widget.outcome;
+    final onClose = widget.onClose;
+    final onReview = widget.onReview;
     final state = outcome.voiceState;
-    final learned = state == 'learned';
     return Semantics(
       container: true,
       liveRegion: true,
@@ -196,18 +263,7 @@ class SpeakerTagOutcomeCard extends StatelessWidget {
                     title: l10n.speakerLabelLinesLabeled(outcome.linesLabeled),
                   ),
                   const SizedBox(height: OmiSpacing.xs),
-                  _OutcomeRow(
-                    key: Key('speaker_tag_outcome_voice_$state'),
-                    leading: state == 'pending'
-                        ? const OmiSpinner(size: OmiSpinnerSize.small)
-                        : Icon(
-                            learned ? Icons.check : Icons.schedule,
-                            size: 18,
-                            color: learned ? OmiColors.success : OmiColors.warning,
-                          ),
-                    title: l10n.speakerLabelVoiceStatus(state),
-                    detail: l10n.speakerLabelVoiceDetail(state, outcome.personName),
-                  ),
+                  _voiceLine(context, state),
                   if (outcome.matches.isNotEmpty && onReview != null) ...[
                     const SizedBox(height: OmiSpacing.xs),
                     _OutcomeRow(

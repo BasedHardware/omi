@@ -8,6 +8,7 @@ from time import monotonic
 from config.llm_spend import background_flex_retry_enabled
 
 BUDGET_HEADER = 'X-Omi-Background-Flex-Budget-Ms'
+SUMMARY_BUDGET_HEADER = 'X-Omi-Background-Summary-Flex-Budget-Ms'
 SCOPED_FEATURES = frozenset({'conv_structure', 'memory_l1', 'conversation_v3_summary'})
 
 # These sync call sites borrow a shared worker. Stay inside its existing 60s

@@ -162,9 +162,11 @@ void main() {
     addTearDown(provider.prepareFirstChargeCheck(device.id));
     expect(provider.settingsBatteryLevel, -1);
 
+    expect(provider.supportsInteractiveTutorial, isTrue);
     device.resolvedType = DeviceType.openglass;
     await provider.getDeviceInfo(forceRefresh: true);
     expect(provider.capabilityNormalizedDevice?.type, DeviceType.openglass);
+    expect(provider.supportsInteractiveTutorial, isFalse);
     expect(provider.settingsBatteryLevel, 72);
   });
 

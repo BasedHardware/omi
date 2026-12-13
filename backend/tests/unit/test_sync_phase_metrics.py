@@ -295,6 +295,7 @@ def test_app_shutdown_stops_and_joins_metrics_worker(monkeypatch, app_shutdown_h
         'batch_pressure': SimpleNamespace(stop=AsyncMock()),
         'flush_active': AsyncMock(),
         'drain_background_tasks': AsyncMock(),
+        'drain_local_byok_finalizations': AsyncMock(),
         'shutdown_managed_spend_ledger': AsyncMock(),
         'shutdown_sync_metrics': metrics.shutdown_sync_metrics,
         'close_all_clients': AsyncMock(),

@@ -86,6 +86,14 @@
           ]
         },
         {
+          "name": "NEXT_PUBLIC_FIRESTORE_DATABASE_ID",
+          "required": true,
+          "source": "repository_config",
+          "allowed_scopes": [
+            "repository"
+          ]
+        },
+        {
           "name": "NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET",
           "required": true,
           "source": "repository_config",
@@ -465,6 +473,14 @@
         },
         {
           "name": "NEXT_PUBLIC_FIREBASE_PROJECT_ID",
+          "required": true,
+          "source": "repository_config",
+          "allowed_scopes": [
+            "repository"
+          ]
+        },
+        {
+          "name": "NEXT_PUBLIC_FIRESTORE_DATABASE_ID",
           "required": true,
           "source": "repository_config",
           "allowed_scopes": [

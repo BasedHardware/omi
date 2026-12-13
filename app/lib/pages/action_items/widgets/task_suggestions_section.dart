@@ -17,7 +17,7 @@ class TaskSuggestionsSection extends StatelessWidget {
     return ListenableBuilder(
       listenable: state,
       builder: (context, _) {
-        if (state.items.isEmpty && state.loadProblem == null && !state.loading) return const SizedBox.shrink();
+        if (state.items.isEmpty && state.loadProblem == null) return const SizedBox.shrink();
         final l10n = context.l10n;
         return Padding(
           key: const ValueKey('task_suggestions'),
@@ -26,8 +26,8 @@ class TaskSuggestionsSection extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               OmiSectionHeader(l10n.reviewTitle),
-              if (state.loading) const LinearProgressIndicator(),
-              if (state.loadProblem != null) ...[
+              if (state.loading && state.loadProblem != null) const LinearProgressIndicator(),
+              if (state.loadProblem != null && !state.loading) ...[
                 Text(l10n.reviewLoadFailed, style: OmiType.subhead),
                 Align(
                   alignment: AlignmentDirectional.centerStart,
@@ -57,7 +57,7 @@ class TaskSuggestionsSection extends StatelessWidget {
                             key: ValueKey('accept_task_${item.candidateId}'),
                             label: state.saved(item.candidateId) ? l10n.tryAgain : l10n.reviewAddTask,
                             size: OmiButtonSize.compact,
-                            isLoading: state.busy(item.candidateId),
+                            // Spins for its own tap only; a Dismiss in flight leaves it disabled.
                             onPressed: state.busy(item.candidateId)
                                 ? null
                                 : () async {

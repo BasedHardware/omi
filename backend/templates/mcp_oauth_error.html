@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Omi couldn't start sign-in</title>
+    {% include "_oauth_shared_styles.html" %}
+</head>
+
+<body>
+    <main class="oauth-shell">
+        <div class="oauth-card">
+            <div class="oauth-content">
+                <div class="oauth-hero">
+                    <h1>Omi couldn't start sign-in</h1>
+                    <p class="oauth-subtitle">{{ reason }}</p>
+                </div>
+                <p class="oauth-subtitle">Check the connector settings in the app that sent you here, then try again:</p>
+                <ul class="oauth-subtitle">
+                    <li>Server URL: <strong dir="ltr">{{ server_url }}</strong></li>
+                    {% for hint in client_hints %}
+                    <li>{{ hint.app }}: OAuth client ID <strong dir="ltr">{{ hint.client_id }}</strong>, client secret left empty</li>
+                    {% endfor %}
+                    <li>Any other app: leave the client ID empty if the app allows it.</li>
+                </ul>
+            </div>
+        </div>
+    </main>
+</body>
+
+</html>

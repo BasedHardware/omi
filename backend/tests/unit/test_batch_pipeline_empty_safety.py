@@ -6,8 +6,10 @@ from unittest.mock import Mock
 
 import numpy as np
 import pytest
+from prometheus_client import CollectorRegistry
 
 from config.batch_pipeline_empty_asr import safety_net_enabled
+from diarizer import asr_spend
 from diarizer.batch_pipeline import PipelineWorker
 from diarizer.batch_pipeline_models import ParakeetWords
 from tests.unit.test_batch_pipeline_worker import item
@@ -182,17 +184,27 @@ def test_retry_authorization_refusal_cannot_dispatch_or_terminally_complete(monk
 
 @pytest.mark.parametrize('near_empty', [False, True])
 def test_empty_or_near_empty_retry_hands_off_with_measured_vad(near_empty):
-    retry = Mock(return_value=[{'word': '.', 'timestamp': [1, 2]}] if near_empty else [])
+    model = Mock()
+    model.transcribe.side_effect = [
+        [SimpleNamespace(text='.' if near_empty else '', timestamp={'word': words if near_empty else []})]
+        for words in ([{'word': '.', 'start': 0.1, 'end': 0.2}], [{'word': '.', 'start': 3, 'end': 4}])
+    ]
+    provider = ParakeetWords(model)
+    retry = Mock(wraps=provider.recover_empty)
     worker = make_worker(vad=lambda _: [(0, 2)], retry=retry)
-    if near_empty:
-        worker.words.transcribe_batch.side_effect = lambda batch: [
-            [{'word': '.', 'timestamp': [0.1, 0.2]}] for _ in batch
-        ]
-    result = worker.process_batch([item('a', 4)])[0]
+    worker.words = provider
+    registry = CollectorRegistry()
+    with asr_spend.AsrSpend(registry).flight():
+        result = worker.process_batch([item('a', 4)])[0]
     assert isinstance(result, RecoveryWork)
     assert result.measured_held_vad_speech_seconds == 2
     assert result.worker_vad_receipt == vad_receipt(item('a', 4).audio_uri, 64000, 2)
     assert retry.call_count == 1
+    for stage in ('primary', 'recovery'):
+        labels = {'stage': stage, 'audio': 'at_least_2s', 'timing': 'unknown'}
+        expected_outcome = 'near_empty' if near_empty else 'empty'
+        assert registry.get_sample_value('omi_batch_asr_windows_total', {**labels, 'outcome': expected_outcome}) == 1
+        assert registry.get_sample_value('omi_batch_asr_windows_total', {**labels, 'outcome': 'words'}) is None
 
 
 @pytest.mark.parametrize('speech', [0.46, 1.0, 7.1])

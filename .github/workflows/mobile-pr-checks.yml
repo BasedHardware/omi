@@ -1,0 +1,105 @@
+name: Mobile PR Checks
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions: {}
+
+concurrency:
+  group: mobile-pr-dispatch-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  route:
+    name: Select mobile workflow revision
+    if: >-
+      vars.OMI_PR_PRIORITY_DISABLED != 'true' && github.repository_id == '776121034'
+      && github.event.pull_request.head.repo.id == 776121034
+      && contains(fromJSON('[20745917,43514161,9387252]'), github.event.pull_request.user.id)
+    runs-on: ubuntu-slim
+    timeout-minutes: 2
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      matches_main: ${{ steps.compare.outputs.matches_main }}
+    steps:
+      - uses: actions/github-script@v9
+        id: compare
+        with:
+          script: |
+            // A PR editing the mobile workflow must exercise its candidate definition.
+            // A missing ref or API error falls back to the local workflow.
+            const blob = async ref => {
+              const {data} = await github.rest.repos.getContent({
+                ...context.repo, path: '.github/workflows/mobile-app-checks.yml', ref,
+              });
+              return data.sha;
+            };
+            try {
+              const [{data: run}, candidate] = await Promise.all([
+                github.rest.actions.getWorkflowRunAttempt({
+                  ...context.repo, run_id: context.runId,
+                  attempt_number: Number(process.env.GITHUB_RUN_ATTEMPT),
+                }),
+                blob(context.sha),
+              ]);
+              const worker = run.referenced_workflows?.find(workflow =>
+                workflow.path.startsWith('BasedHardware/omi/.github/workflows/mobile-app-checks.yml@')
+                && (workflow.ref === 'refs/heads/main' || workflow.path.endsWith('@main')));
+              // main can move after GitHub resolves the reusable workflow.
+              // Compare with the immutable revision it selected for this attempt.
+              if (!worker?.sha) {
+                core.notice('Protected mobile workflow revision unavailable; using the candidate.');
+                return;
+              }
+              const matches = Boolean(candidate && candidate === await blob(worker.sha));
+              core.info(`Protected workflow revision ${worker.sha}; matches candidate: ${matches}`);
+              core.setOutput('matches_main', matches);
+            } catch (error) {
+              core.warning(`Cannot compare workflow revisions: ${error.message}`);
+            }
+
+  priority:
+    name: Priority
+    needs: route
+    if: >-
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+      needs.route.outputs.matches_main == 'true'
+    # The organization runner group permits only the workflow definition on main.
+    uses: BasedHardware/omi/.github/workflows/mobile-app-checks.yml@main
+    permissions:
+      contents: read
+      # GitHub validates the previous main worker's reporter permission during rollout.
+      # Its write job only runs on push/schedule. PR test jobs have read access.
+      issues: write
+
+  standard:
+    name: Standard
+    needs: route
+    if: >-
+      ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+          (!cancelled() && needs.route.outputs.matches_main != 'true')
+      }}
+    uses: ./.github/workflows/mobile-app-checks.yml
+    with:
+      standard_runner: true
+    permissions:
+      contents: read
+      issues: read
+
+  eligibility:
+    name: Mobile Release Eligibility
+    needs: [priority, standard]
+    # Skipped required checks pass branch protection. Skip only after exactly
+    # one worker and its real aggregate succeeded, including on fork PRs.
+    if: >-
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+      always() && !(
+        (needs.priority.result == 'success' && needs.priority.outputs.eligibility == 'success' && needs.standard.result == 'skipped')
+        || (needs.standard.result == 'success' && needs.standard.outputs.eligibility == 'success' && needs.priority.result == 'skipped'))
+    runs-on: ubuntu-slim
+    timeout-minutes: 2
+    steps:
+      - run: exit 1

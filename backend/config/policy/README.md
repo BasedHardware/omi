@@ -11,7 +11,7 @@ fields are ignored; missing fields use original code defaults, never current env
 | --- | --- | --- |
 | `BatchUnitPolicy` | Sync or native-record admission: batch/cohort, live-record admission, nested retire, local final-pass decision | Batch job `policy`, Redis sync job beside `ledger_fence_mode` |
 | `ProjectionPolicy` | Projection's first handling: contention, async, labels, live target, timing | Batch job `policy_parts.projection` |
-| `SchedulerPolicy` | Scheduler's first pull/failure: head priority, shared live, max attempts | Batch job `policy_parts.scheduler` |
+| `SchedulerPolicy` | Scheduler's first pull/failure: head priority, max attempts | Batch job `policy_parts.scheduler` |
 | `RecoveryPolicy` | Quarantine owner's first handling: mode/cohort, multilingual and terminal-empty decisions | Batch job `policy_parts.recovery` |
 | `FirstSummaryPolicy` | Enrichment owner when creating the obligation: cohort and deadline | Outbox `first_summary_policy` (sim: recorded obligation part) |
 
@@ -134,7 +134,7 @@ new conversations after their current recorded session ends, rather than
 changing the current arm. All `STT_ROUTING_*` and window allocation raw reads are
 rejected outside `config/policy/` by the existing local/CI AST guard.
 
-Listen also records paid-spillover admission and its three provider caps, failover recovery, connect shedding/probes/account cooldown,
+Listen also records failover recovery, connect shedding/probes/account cooldown,
 no-text diagnostics/rescue, language hint/learning cohort and demand-routing
 admission/dwell controls. Parakeet-window uses `cohort_bucket(..., bits=64)` with
 its original `parakeet-window:` salt and first eight sha256 bytes. E1's batch

@@ -1,0 +1,546 @@
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:omi/backend/preferences.dart';
+import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/backend/schema/geolocation.dart';
+import 'package:omi/providers/sync_provider.dart';
+import 'package:omi/services/capture/capture_stall_detector.dart';
+import 'package:omi/services/capture/end_checkpoint.dart';
+import 'package:omi/services/wals/local_wal_sync.dart';
+import 'package:omi/services/wals/recording_wait_deferrals.dart';
+import 'package:omi/services/wals/sync_rate_limiter.dart';
+import 'package:omi/services/wals/sync_upload_batch.dart';
+import 'package:omi/services/wals/sync_upload_gate.dart';
+import 'package:omi/services/wals/wal.dart';
+import 'package:omi/services/wals/wal_interfaces.dart';
+import 'package:omi/utils/wal_file_manager.dart';
+
+class _NoopListener implements IWalSyncListener {
+  @override
+  void onWalUpdated() {}
+
+  @override
+  void onWalSynced(Wal wal, {ServerConversation? conversation}) {}
+}
+
+class _CountingUploadGate extends SyncUploadGate {
+  _CountingUploadGate({
+    required super.limiter,
+    required super.uploader,
+    required super.fairUseStatusLoader,
+    super.clock,
+    super.recordingWaits,
+  });
+
+  int isRecordingWaitingCalls = 0;
+
+  @override
+  bool isRecordingWaiting({String? recordingGroup, String? filePath}) {
+    isRecordingWaitingCalls++;
+    return super.isRecordingWaiting(recordingGroup: recordingGroup, filePath: filePath);
+  }
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  const validRoot = '12345678-9abc-def0-1234-56789abcdef0';
+
+  Wal makeWal({
+    int timerStart = 1790000000,
+    int seconds = 60,
+    int totalFrames = 6000,
+    BleAudioCodec codec = BleAudioCodec.opus,
+    WalStatus status = WalStatus.miss,
+    WalStorage storage = WalStorage.disk,
+    String device = 'omi-1',
+    String? filePath,
+    String? conversationId,
+    String? recordingSessionId,
+    Geolocation? geolocation,
+    String? captureRoot,
+    int? sourceFrameStart,
+    int? sourceClockEpoch,
+    int retryCount = 0,
+    int storageOffset = 0,
+    int fileNum = 1,
+    double? deviceDownloadFraction,
+  }) =>
+      Wal(
+        timerStart: timerStart,
+        codec: codec,
+        seconds: seconds,
+        totalFrames: totalFrames,
+        sampleRate: 16000,
+        channel: 1,
+        status: status,
+        storage: storage,
+        device: device,
+        filePath: filePath,
+        conversationId: conversationId,
+        recordingSessionId: recordingSessionId,
+        geolocation: geolocation,
+        captureRoot: captureRoot,
+        sourceFrameStart: sourceFrameStart,
+        sourceClockEpoch: sourceClockEpoch,
+        retryCount: retryCount,
+        storageOffset: storageOffset,
+        fileNum: fileNum,
+      )..deviceDownloadFraction = deviceDownloadFraction;
+
+  group('walUploadFileName and zero-alloc upload predicates parity', () {
+    String refUploadFileName(Wal wal) {
+      final fp = wal.filePath;
+      return (fp != null && fp.isNotEmpty) ? fp.split('/').last : wal.getFileName();
+    }
+
+    bool refIsPhoneMic(Wal wal) {
+      final lower = refUploadFileName(wal).toLowerCase();
+      return lower.contains('phonemic') || lower.contains('omibatchphone');
+    }
+
+    bool refIsMobileStandardBatch(Wal wal) => refUploadFileName(wal).startsWith('audio_omimobilebatch');
+
+    test('matches reference implementations across all WAL filename formats', () {
+      final cases = <Wal>[
+        makeWal(filePath: null, device: 'omi-1'),
+        makeWal(filePath: '', device: 'PhoneMic'),
+        makeWal(filePath: null, device: 'omimobilebatch'),
+        makeWal(filePath: 'audio_omi_opus_16000_1_fs160_1790000000.bin'),
+        makeWal(filePath: '/docs/audio_omi_opus_16000_1_fs160_1790000000.bin'),
+        makeWal(filePath: '/var/mobile/Documents/audio_phonemic_pcm16_16000_1_fs320_1790000000.bin'),
+        makeWal(filePath: '/var/mobile/Documents/audio_PhoneMic_pcm16_16000_1_fs320_1790000000.bin'),
+        makeWal(filePath: '/var/mobile/Documents/audio_PHONEMIC_1790000000.bin'),
+        makeWal(filePath: '/var/mobile/Documents/audio_omibatchphone_1790000000.bin'),
+        makeWal(filePath: '/var/mobile/Documents/audio_OmiBatchPhone_1790000000.bin'),
+        makeWal(filePath: 'phonemic/dir/audio_omi_1790000000.bin'),
+        makeWal(filePath: 'omibatchphone/dir/audio_omi_1790000000.bin'),
+        makeWal(filePath: 'audio_omimobilebatch_opus_16000_1_fs160_1790000000.bin'),
+        makeWal(filePath: '/nested/dir/audio_omimobilebatch_opus_16000_1_fs160_1790000000.bin'),
+        makeWal(filePath: '/nested/dir/AUDIO_OMIMOBILEBATCH_1790000000.bin'),
+        makeWal(filePath: 'audio_omimobilebatch'),
+        makeWal(filePath: 'audio_omimobilebatc'),
+        makeWal(filePath: 'trailing_slash/'),
+        makeWal(filePath: '/'),
+        makeWal(filePath: 'audio_limitless_opus_16000_1_fs320_r1_2_1790000000000.bin'),
+      ];
+
+      for (final wal in cases) {
+        final label = 'filePath=${wal.filePath} device=${wal.device}';
+        expect(walUploadFileName(wal), refUploadFileName(wal), reason: label);
+        expect(isPhoneMicrophoneUpload(wal), refIsPhoneMic(wal), reason: label);
+        expect(isMobileStandardBatchWal(wal), refIsMobileStandardBatch(wal), reason: label);
+      }
+
+      // Claimable check short-circuits on missing captureRoot and matches exact name slice rules.
+      final nonClaimable = makeWal(filePath: 'invalid name with space.bin', captureRoot: null);
+      expect(captureEvidenceWalClaimable(nonClaimable), isFalse);
+
+      final claimableNullPath = makeWal(
+        filePath: null,
+        device: 'omi-1',
+        captureRoot: validRoot,
+        sourceFrameStart: 0,
+        sourceClockEpoch: 0,
+      );
+      expect(captureEvidenceWalClaimable(claimableNullPath), isTrue);
+
+      final claimableNested = makeWal(
+        filePath: '/dir with space/audio_valid-1.bin',
+        captureRoot: validRoot,
+        sourceFrameStart: 100,
+        sourceClockEpoch: 1,
+      );
+      expect(captureEvidenceWalClaimable(claimableNested), isTrue);
+
+      final nonClaimableBadBase = makeWal(
+        filePath: '/valid_dir/audio invalid.bin',
+        captureRoot: validRoot,
+        sourceFrameStart: 100,
+        sourceClockEpoch: 1,
+      );
+      expect(captureEvidenceWalClaimable(nonClaimableBadBase), isFalse);
+    });
+  });
+
+  group('EndCheckpointUploads.endIdForPath fast path and exact suffix matching', () {
+    tearDown(EndCheckpointUploads.clearForTesting);
+
+    test('matches exact and slash-delimited suffix without false substring matches', () {
+      expect(EndCheckpointUploads.hasTaggedFiles, isFalse);
+      expect(EndCheckpointUploads.endIdForPath(null), isNull);
+      expect(EndCheckpointUploads.endIdForPath(''), isNull);
+      expect(EndCheckpointUploads.endIdForPath('audio_1.bin'), isNull);
+
+      EndCheckpointUploads.tag('audio_1.bin', 'end-1');
+      expect(EndCheckpointUploads.hasTaggedFiles, isTrue);
+      expect(EndCheckpointUploads.endIdForPath('audio_1.bin'), 'end-1');
+      expect(EndCheckpointUploads.endIdForPath('/docs/audio_1.bin'), 'end-1');
+      expect(EndCheckpointUploads.endIdForPath('/docs/xaudio_1.bin'), isNull);
+      expect(EndCheckpointUploads.endIdForPath('xaudio_1.bin'), isNull);
+      expect(EndCheckpointUploads.endIdFor(['/docs/other.bin', '/docs/audio_1.bin']), 'end-1');
+    });
+  });
+
+  group('recordingGroupKeyForTarget and nextSyncUploadBatch parity & scale', () {
+    test('recordingGroupKeyForTarget matches recordingGroupKeys across keyed and id-less WALs', () {
+      const base = 1790000000;
+      final wals = <Wal>[
+        makeWal(timerStart: base, device: 'omi-sd', filePath: 'sd_0.bin', status: WalStatus.synced),
+        makeWal(timerStart: base + 60, device: 'omi-sd', filePath: 'sd_1.bin', status: WalStatus.miss),
+        makeWal(timerStart: base + 500, device: 'omi-sd', filePath: 'sd_2.bin', status: WalStatus.miss),
+        makeWal(
+          timerStart: base + 1000,
+          device: 'omi-1',
+          conversationId: 'c1',
+          recordingSessionId: 's1',
+          filePath: 'audio_omimobilebatch_1.bin',
+        ),
+      ];
+      final full = recordingGroupKeys(wals);
+      for (final wal in wals) {
+        expect(recordingGroupKeyForTarget(wals, wal), full[wal]);
+      }
+    });
+
+    test('nextSyncUploadBatch preserves grouping, geolocation equality, and claimable skipping order', () {
+      const now = 1790100000;
+      final utc = DateTime.utc(2026, 12, 6, 10, 0, 0);
+      final localSameInstant = utc.toLocal();
+
+      // Unclaimable first WAL (240s), followed by a 120s claimable WAL (must be skipped before budget check!),
+      // followed by a 60s unclaimable WAL (fits 240 + 60 = 300s).
+      final w1 = makeWal(
+        timerStart: 1790000000,
+        seconds: 240,
+        conversationId: 'c-mix',
+        recordingSessionId: 's-mix',
+        filePath: 'audio_1.bin',
+        geolocation: Geolocation(latitude: 37.77, longitude: -122.41, time: utc),
+      );
+      final w2Claimable = makeWal(
+        timerStart: 1790000240,
+        seconds: 120,
+        conversationId: 'c-mix',
+        recordingSessionId: 's-mix',
+        filePath: 'audio_2.bin',
+        captureRoot: validRoot,
+        sourceFrameStart: 0,
+        sourceClockEpoch: 0,
+        geolocation: Geolocation(latitude: 37.77, longitude: -122.41, time: localSameInstant),
+      );
+      final w3Fits = makeWal(
+        timerStart: 1790000360,
+        seconds: 60,
+        conversationId: 'c-mix',
+        recordingSessionId: 's-mix',
+        filePath: 'audio_3.bin',
+        geolocation: Geolocation(latitude: 37.77, longitude: -122.41, time: localSameInstant),
+      );
+      final w4OtherLoc = makeWal(
+        timerStart: 1790000420,
+        seconds: 60,
+        conversationId: 'c-mix',
+        recordingSessionId: 's-mix',
+        filePath: 'audio_4.bin',
+        geolocation: Geolocation(latitude: 38.0, longitude: -122.41, time: utc),
+      );
+      final w5PhoneMic = makeWal(
+        timerStart: 1790000480,
+        seconds: 60,
+        conversationId: 'c-mix',
+        recordingSessionId: 's-mix',
+        filePath: 'audio_PhoneMic_5.bin',
+        geolocation: Geolocation(latitude: 37.77, longitude: -122.41, time: utc),
+      );
+
+      final batch = nextSyncUploadBatch([w5PhoneMic, w4OtherLoc, w3Fits, w2Claimable, w1], now);
+      expect(batch, [w1, w3Fits]);
+    });
+
+    test('nextSyncUploadBatch stays fast across 3,000 pending WALs from 600 conversations', () {
+      const now = 1790500000;
+      final pending = <Wal>[
+        for (var i = 0; i < 3000; i++)
+          makeWal(
+            timerStart: 1790000000 + i * 60,
+            seconds: 60,
+            conversationId: 'conv-${i ~/ 5}',
+            recordingSessionId: 'sess-${i ~/ 5}',
+            filePath: '/docs/audio_omi_${1790000000 + i * 60}.bin',
+          ),
+      ];
+      final sw = Stopwatch()..start();
+      for (var pass = 0; pass < 20; pass++) {
+        final batch = nextSyncUploadBatch(pending, now);
+        expect(batch.length, 5);
+        expect(batch.first.conversationId, 'conv-0');
+      }
+      sw.stop();
+      expect(sw.elapsedMilliseconds, lessThan(1000));
+    });
+  });
+
+  group('Zero-wait fast path in SyncUploadGate and LocalWalSyncImpl._syncAll', () {
+    late Directory tempDir;
+
+    setUp(() async {
+      SharedPreferences.setMockInitialValues({'uid': 'zero-wait-uid'});
+      await SharedPreferencesUtil.init();
+      tempDir = await Directory.systemTemp.createTemp('sync_alloc_zero_wait_');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('plugins.flutter.io/path_provider'),
+        (MethodCall call) async => call.method == 'getApplicationDocumentsDirectory' ? tempDir.path : null,
+      );
+      await WalFileManager.init();
+      SyncRateLimiter.instance.clear();
+    });
+
+    tearDown(() async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('plugins.flutter.io/path_provider'),
+        null,
+      );
+      SyncRateLimiter.instance.clear();
+      if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+    });
+
+    test('SyncUploadGate.hasActiveRecordingWaits reflects empty, active, and expired deferrals', () async {
+      var now = DateTime.utc(2026, 12, 6, 12);
+      final deferrals = RecordingWaitDeferrals(() => now);
+      final gate = SyncUploadGate(
+        limiter: SyncRateLimiter.instance,
+        uploader: (files,
+                {onUploadProgress,
+                conversationId,
+                captureEvidence,
+                recordingSessionId,
+                audioStartSeconds,
+                audioEndSeconds,
+                claimLiveCapture = false,
+                geolocation}) async =>
+            UploadFilesResult.queued('job-1'),
+        fairUseStatusLoader: () async => {'stage': 'none'},
+        clock: () => now,
+        recordingWaits: deferrals,
+      );
+
+      expect(gate.hasActiveRecordingWaits, isFalse);
+      expect(gate.isRecordingWaiting(recordingGroup: 'g1', filePath: '/docs/a.bin'), isFalse);
+
+      await deferrals.defer({'group:g1'}, 30);
+      expect(gate.hasActiveRecordingWaits, isTrue);
+      expect(gate.isRecordingWaiting(recordingGroup: 'g1'), isTrue);
+      expect(gate.isRecordingWaiting(recordingGroup: 'g2'), isFalse);
+
+      now = now.add(const Duration(seconds: 60));
+      expect(gate.hasActiveRecordingWaits, isFalse);
+      expect(gate.isRecordingWaiting(recordingGroup: 'g1'), isFalse);
+    });
+
+    test('_syncAll drains without active waits and still honors active recording wait deferrals', () async {
+      var now = DateTime.utc(2026, 12, 6, 12);
+      final deferrals = RecordingWaitDeferrals(() => now);
+      final uploaded = <String>[];
+      final gate = _CountingUploadGate(
+        limiter: SyncRateLimiter.instance,
+        uploader: (files,
+            {onUploadProgress,
+            conversationId,
+            captureEvidence,
+            recordingSessionId,
+            audioStartSeconds,
+            audioEndSeconds,
+            claimLiveCapture = false,
+            geolocation}) async {
+          uploaded.addAll(files.map((f) => f.uri.pathSegments.last));
+          return UploadFilesResult.queued('job-${uploaded.length}');
+        },
+        fairUseStatusLoader: () async => {'stage': 'none'},
+        clock: () => now,
+        recordingWaits: deferrals,
+      );
+      final sync = LocalWalSyncImpl(_NoopListener(), uploadGate: gate, now: () => now);
+
+      Future<Wal> diskWal(String name, int ts, String conv, String sess) async {
+        await File('${tempDir.path}/$name').writeAsBytes(List<int>.filled(32, 1));
+        return makeWal(
+          timerStart: ts,
+          filePath: name,
+          conversationId: conv,
+          recordingSessionId: sess,
+          captureRoot: validRoot,
+          sourceFrameStart: 0,
+          sourceClockEpoch: 0,
+        );
+      }
+
+      final wWaiting = await diskWal('audio_waiting.bin', 1790000000, 'c-wait', 's-wait');
+      final wReady = await diskWal('audio_ready.bin', 1790000060, 'c-ready', 's-ready');
+      sync.testWals = [wWaiting, wReady];
+
+      // Defer wWaiting's group; _syncAll must skip wWaiting and upload wReady.
+      await deferrals.defer({RecordingWaitDeferrals.key(recordingGroup: recordingWaitGroupKey(wWaiting))!}, 60);
+      expect(gate.hasActiveRecordingWaits, isTrue);
+
+      await sync.syncAll();
+      expect(uploaded, ['audio_ready.bin']);
+      expect(wWaiting.status, WalStatus.miss);
+      expect(wReady.status, WalStatus.uploaded);
+      expect(gate.isRecordingWaitingCalls, greaterThan(0));
+
+      // Once deferral expires, zero-wait fast path skips isRecordingWaiting / recordingWaitGroupKey completely.
+      gate.isRecordingWaitingCalls = 0;
+      now = now.add(const Duration(seconds: 90));
+      expect(gate.hasActiveRecordingWaits, isFalse);
+      await sync.syncAll();
+      expect(uploaded, ['audio_ready.bin', 'audio_waiting.bin']);
+      expect(wWaiting.status, WalStatus.uploaded);
+      expect(gate.isRecordingWaitingCalls, 0);
+    });
+  });
+
+  group('CaptureStallSnapshotBuilder memoization, parity, and scale', () {
+    CaptureStallSnapshotBuilder<Wal> newBuilder() => CaptureStallSnapshotBuilder<Wal>(
+          idOf: (w) => w.id,
+          statusOf: (w) => w.status,
+          statusNameOf: (w) => w.status.name,
+          retryCountOf: (w) => w.retryCount,
+          isOnConnectedDevice: (w, id) =>
+              (w.storage == WalStorage.sdcard || w.storage == WalStorage.flashPage) && w.device == id,
+          secondsOf: (w) => w.seconds,
+          deviceSlotOf: SyncProvider.captureStallDeviceSlot,
+          storageOffsetOf: (w) => w.storageOffset,
+          downloadFractionOf: (w) => w.deviceDownloadFraction,
+        );
+
+    test('interns miss tokens, reuses unchanged map, invalidates on mutation, and computes device metrics in one pass',
+        () {
+      expect(identical(CaptureStallSnapshot.walStateToken('miss', 0), CaptureStallSnapshot.walStateToken('miss', 0)),
+          isTrue);
+      expect(CaptureStallSnapshot.walStateToken('miss', 99), 'miss:99');
+      expect(CaptureStallSnapshot.walStateToken('uploaded', 0), 'uploaded:0');
+
+      final builder = newBuilder();
+      final detector = CaptureStallDetector();
+      final t0 = DateTime.utc(2026, 12, 6, 9, 0);
+
+      final p1 = makeWal(timerStart: 1790000000, seconds: 600, retryCount: 0);
+      final p2 = makeWal(timerStart: 1790000600, seconds: 600, retryCount: 2);
+      final d1 = makeWal(
+        timerStart: 1790001200,
+        seconds: 1800,
+        storage: WalStorage.sdcard,
+        device: 'omi-1',
+        fileNum: 3,
+        storageOffset: 512,
+        deviceDownloadFraction: 0.4,
+      );
+      final dOther = makeWal(
+        timerStart: 1790001800,
+        seconds: 900,
+        storage: WalStorage.flashPage,
+        device: 'omi-other',
+        fileNum: 7,
+        storageOffset: 100,
+      );
+      final missing = [p1, p2, d1, dOther];
+
+      final s1 = builder.build(
+        phoneItems: [p1, p2],
+        phonePendingSeconds: 1200,
+        hasNetwork: true,
+        connectedDeviceId: 'omi-1',
+        missingItems: missing,
+      );
+      expect(s1.phoneWalStates, {p1.id: 'miss:0', p2.id: 'miss:2'});
+      expect(s1.devicePendingSeconds, 1800);
+      expect(s1.deviceOffsets, {'sdcard:3': 512});
+      expect(s1.deviceDownloadFractions, {'sdcard:3': 0.4});
+
+      // Unchanged phone list returns the exact same map reference.
+      final s2 = builder.build(
+        phoneItems: [p1, p2],
+        phonePendingSeconds: 1200,
+        hasNetwork: true,
+        connectedDeviceId: null,
+        missingItems: missing,
+      );
+      expect(identical(s1.phoneWalStates, s2.phoneWalStates), isTrue);
+      expect(s2.devicePendingSeconds, 0);
+      expect(s2.deviceOffsets, isEmpty);
+      expect(s2.deviceDownloadFractions, isEmpty);
+
+      // Detector sees no movement on unchanged snapshots and detects movement on retryCount / timerStart changes.
+      detector.evaluate(s1, t0);
+      detector.evaluate(s2, t0.add(const Duration(minutes: 10)));
+      expect(detector.clocks?.phoneProgressAt, t0);
+
+      p2.retryCount = 3;
+      final s3 = builder.build(
+        phoneItems: [p1, p2],
+        phonePendingSeconds: 1200,
+        hasNetwork: true,
+        connectedDeviceId: null,
+        missingItems: missing,
+      );
+      expect(identical(s2.phoneWalStates, s3.phoneWalStates), isFalse);
+      expect(s3.phoneWalStates[p2.id], 'miss:3');
+      detector.evaluate(s3, t0.add(const Duration(minutes: 20)));
+      expect(detector.clocks?.phoneProgressAt, t0.add(const Duration(minutes: 20)));
+
+      // In-place timerStart mutation changes wal.id and must invalidate cache.
+      p1.timerStart = 1790000001;
+      final s4 = builder.build(
+        phoneItems: [p1, p2],
+        phonePendingSeconds: 1200,
+        hasNetwork: true,
+        connectedDeviceId: null,
+        missingItems: missing,
+      );
+      expect(identical(s3.phoneWalStates, s4.phoneWalStates), isFalse);
+      expect(s4.phoneWalStates.containsKey('omi-1_1790000001'), isTrue);
+    });
+
+    test('3,000-WAL repeated unchanged and draining refreshes stay fast', () {
+      final builder = newBuilder();
+      final detector = CaptureStallDetector();
+      final wals = [for (var i = 0; i < 3000; i++) makeWal(timerStart: 1790000000 + i * 60, seconds: 60)];
+      var now = DateTime.utc(2026, 12, 6, 9, 0);
+
+      final sw = Stopwatch()..start();
+      // 30 unchanged refreshes + 10 shrinking drain refreshes.
+      for (var i = 0; i < 30; i++) {
+        final snap = builder.build(
+          phoneItems: wals,
+          phonePendingSeconds: wals.length * 60,
+          hasNetwork: true,
+          connectedDeviceId: null,
+          missingItems: wals,
+        );
+        detector.evaluate(snap, now);
+        now = now.add(const Duration(seconds: 1));
+      }
+      for (var i = 0; i < 10; i++) {
+        wals.removeRange(0, 5);
+        final snap = builder.build(
+          phoneItems: wals,
+          phonePendingSeconds: wals.length * 60,
+          hasNetwork: true,
+          connectedDeviceId: null,
+          missingItems: wals,
+        );
+        detector.evaluate(snap, now);
+        now = now.add(const Duration(seconds: 1));
+      }
+      sw.stop();
+      expect(wals.length, 2950);
+      expect(sw.elapsedMilliseconds, lessThan(1000));
+    });
+  });
+}

@@ -220,6 +220,7 @@ class PlayBilling {
     required PlayPlanOffer offer,
     required bool withTrial,
     required String obfuscatedAccountId,
+    void Function()? onLaunched,
   }) async {
     if (_purchase != null) return const PlayPurchaseResult(PlayPurchaseOutcome.failed);
     _accountId = obfuscatedAccountId;
@@ -246,7 +247,9 @@ class PlayBilling {
     } catch (error) {
       Logger.debug('Play purchase launch failed: $error');
       _finish(const PlayPurchaseResult(PlayPurchaseOutcome.failed));
+      return completer.future;
     }
+    onLaunched?.call();
     return completer.future;
   }
 

@@ -183,15 +183,6 @@ def test_upload_rehome_holds_inside_the_flip_grace_without_any_read(monkeypatch,
     assert upload_rehome(LegacySyncMode.DARK, UID, CID, firestore_client=forbidden, mode_age=age) is RehomeOutcome.HELD
 
 
-def test_the_flip_grace_bounds_the_stale_admission_window():
-    """The router re-reads a mode older than ADMISSION_REVALIDATE_SECONDS before a legacy job and the
-    ramp cache refreshes within TTL_SECONDS, so no stale 'on' creates a legacy job later than their
-    sum after a flip; the grace that holds re-homes must exceed it."""
-    from utils.rollout.runtime_percent import TTL_SECONDS
-
-    assert final_pass_rehome.FLIP_GRACE_SECONDS > legacy_dark.ADMISSION_REVALIDATE_SECONDS + TTL_SECONDS
-
-
 def test_mode_age_reads_the_ramp_write_time_and_fails_closed(monkeypatch):
     from utils.rollout import runtime_percent
 

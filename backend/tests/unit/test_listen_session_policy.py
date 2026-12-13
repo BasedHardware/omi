@@ -488,27 +488,6 @@ def test_kill_switch_log_on_change_keeps_first_transition_and_rollback(monkeypat
     assert lines[-2:] == [f'event=batch_policy_kill_switch policy_id=third switch={name} enabled=True count=1'] * 2
 
 
-def test_paid_spillover_settings_stay_recorded_after_flip(monkeypatch):
-    from utils.stt import paid_admission
-
-    flags = {'STT_PAID_SPILLOVER_BUDGET_ENABLED': 'true', 'STT_PAID_SPILLOVER_SONIOX_PER_MINUTE': '17'}
-    policy = resolve_listen_policy('owner', flags=flags)
-    current_listen_policy.set(policy)
-    monkeypatch.setenv('STT_PAID_SPILLOVER_BUDGET_ENABLED', 'false')
-    monkeypatch.setenv('STT_PAID_SPILLOVER_SONIOX_PER_MINUTE', '0')
-    assert paid_admission.enabled() and paid_admission.limit('soniox') == 17
-
-
-def test_invalid_spillover_cap_only_affects_its_provider():
-    from utils.stt import paid_admission
-
-    policy = resolve_listen_policy('owner', flags={'STT_PAID_SPILLOVER_SONIOX_PER_MINUTE': 'bad'})
-    current_listen_policy.set(policy)
-    assert paid_admission.limit('deepgram') == 30
-    with pytest.raises(ValueError):
-        paid_admission.limit('soniox')
-
-
 def test_fallback_liveness_grace_is_pinned_but_nonlisten_getter_stays_process_owned():
     from config.policy.listen import fallback_liveness_grace
 

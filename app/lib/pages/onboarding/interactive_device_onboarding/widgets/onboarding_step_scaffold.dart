@@ -18,9 +18,10 @@ class OnboardingProgressDots extends StatelessWidget {
   Widget build(BuildContext context) {
     return Row(
       mainAxisAlignment: MainAxisAlignment.center,
-      children: List.generate(DeviceOnboardingProvider.totalSteps, (index) {
-        final isActive = index == currentStep;
-        final isCompleted = index < currentStep;
+      children: List.generate(DeviceOnboardingProvider.totalSteps - DeviceOnboardingProvider.askQuestionStep, (index) {
+        final step = DeviceOnboardingProvider.askQuestionStep + index;
+        final isActive = step == currentStep;
+        final isCompleted = step < currentStep;
         return AnimatedContainer(
           duration: const Duration(milliseconds: 320),
           curve: Curves.easeOutCubic,

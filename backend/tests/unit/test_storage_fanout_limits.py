@@ -45,9 +45,9 @@ class TestChunkDownloadSlidingWindow:
         assert '_CHUNK_WINDOW_SIZE = 8' in src
 
     def test_global_chunk_semaphore_is_32(self):
-        """Global chunk semaphore must be BoundedSemaphore(32)."""
+        """The storage chunk budget is 32 across the backend-sync instance."""
         src = _read_source('utils/other/storage.py')
-        assert 'BoundedSemaphore(32)' in src
+        assert '_STORAGE_CHUNK_SEM = threading.BoundedSemaphore(backend_sync_workers.worker_budget(32))' in src
 
     def test_sliding_window_uses_wait_first_completed(self):
         """download_audio_chunks_and_merge must use FIRST_COMPLETED wait for sliding window."""
@@ -102,13 +102,13 @@ class TestPrecacheFileSemaphore:
         assert '_PRECACHE_FILE_SEM' in src
 
     def test_precache_file_semaphore_is_4(self):
-        """Global precache file semaphore must be BoundedSemaphore(4).
+        """The precache file budget is 4 across the backend-sync instance.
 
         Was 2 while storage_executor was saturated by per-file sleep(480)
         deletion timers; restored to 4 once the janitor thread took those
         over (see test_deferred_blob_janitor.py)."""
         src = _read_source('utils/other/storage.py')
-        assert '_PRECACHE_FILE_SEM = threading.BoundedSemaphore(4)' in src
+        assert '_PRECACHE_FILE_SEM = threading.BoundedSemaphore(backend_sync_workers.worker_budget(4))' in src
 
     def test_precache_conversation_audio_uses_semaphore(self):
         """precache_conversation_audio must gate submissions with _PRECACHE_FILE_SEM."""

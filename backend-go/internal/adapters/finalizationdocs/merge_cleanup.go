@@ -108,7 +108,7 @@ func readMergeCleanupSource(tx *docstore.Tx, claim finalization.MergeJob, id str
 	if field[bool](row, "deleted") && field[string](row, "sync_merged_into") == claim.Target {
 		return path, false, nil
 	}
-	if field[bool](row, "deleted") || field[bool](row, "is_locked") ||
+	if field[bool](row, "deleted") || field[bool](row, "is_deleted") || field[bool](row, "is_locked") ||
 		field[string](row, "merge_job_id") != claim.ID || field[string](row, "transcript_corrections_moved_to") != claim.Target {
 		return path, false, finalization.ErrStale
 	}
@@ -150,6 +150,7 @@ func (s Store) CompleteMergeCleanup(ctx context.Context, a queue.Admitting, clai
 			}
 		}
 		row["status"], row["updated_at"], row["completed_at"] = completed, now, now
+		row["expires_at"] = now.Add(terminalRetention)
 		delete(row, "reconcile_after_at")
 		return tx.Set(path, row)
 	})

@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from google.api_core.exceptions import GoogleAPICallError
 
-from config.episodes import (
+from config.home import (
     home_step_projection_enabled,
     home_transcription_deadline_seconds,
     home_transcription_max_age_seconds,

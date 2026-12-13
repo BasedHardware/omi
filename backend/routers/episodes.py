@@ -1,17 +1,13 @@
-"""Episodes API: the live occasion overlay the mobile app lists and opens.
+"""Retired Episodes API (SCA-5535) and the Home feed routes that share this router.
 
-``enabled`` in every read is the server capability. With ``EPISODES_ENABLED``
-off it is false and the app keeps today's
-per-conversation UI; a server that predates this router answers 404, which
-the app treats the same way.
+Episodes are deleted. Released beta apps still call these routes, so each keeps its
+path, parameters and response model: reads answer ``enabled: false`` (the answer
+the app treats as "keep the per-conversation UI") and by-id or write routes
+answer 404. No route reads or writes episode state.
 
-A call is admitted when the request's ``X-Omi-App-Channel`` is in
-``EPISODES_CLIENT_CHANNELS`` (default ``beta``). A
-store, missing or unknown channel answers ``enabled: false`` (404 for writes),
-so that client keeps today's UI. Every admitted call is also the
-client-capability signal: it leaves the sticky ``episodes:client_seen:{uid}``
-marker (``utils/episodes/client_gate.py``, rewritten at most hourly) that listen
-and the finalizer require before spending anything.
+Every beta-channel call still refreshes the beta client marker
+(``utils/conversations/beta_client_marker.py``), which v3 beta-stage admission
+and the speaker evidence cohort read.
 """
 
 from __future__ import annotations
@@ -30,8 +26,6 @@ from fastapi import BackgroundTasks, APIRouter, Depends, Header, HTTPException, 
 
 from config.app_channel import APP_CHANNEL_HEADER, app_channel
 from config.home_feed import home_feed_enabled
-from config.episodes import client_channel_admitted, episodes_enabled_for
-from utils.episodes import home_read
 from database import home_feed as compact_home
 from models.home_feed import HomeFeedResponse, HomeFeedPreparationResponse
 from models.episode import (
@@ -41,7 +35,7 @@ from models.episode import (
     EpisodeLookupResponse,
     EpisodeWrapUpRequest,
 )
-from utils.episodes import client_gate, metrics, service
+from utils.conversations import beta_client_marker
 from utils.other import endpoints as auth
 
 from config.conversations_v3 import conversations_v3_enabled, episode_build_bucket
@@ -54,7 +48,7 @@ def _v3_request_admission(
     channel: Optional[str] = Header(None, alias=APP_CHANNEL_HEADER),
 ) -> bool:
     if app_channel(channel) == 'beta':
-        client_gate.note_client_seen(uid)
+        beta_client_marker.note_client_seen(uid)
     return conversations_v3_enabled(uid)
 
 
@@ -80,24 +74,8 @@ def _record_episode_request(
 router = APIRouter(tags=['episodes'], dependencies=[Depends(_record_episode_request)])
 
 
-def _admitted(uid: str, channel: Optional[str], *, v3_enabled=None) -> bool:
-    """Cohort and client channel, then the capability marker (sync routes run off the loop)."""
-    label = app_channel(channel)
-    if not isinstance(v3_enabled, bool):
-        v3_enabled = _v3_request_admission(uid, channel)
-    if v3_enabled:
-        metrics.record_client_request(label, 'not_admitted')
-        return False
-    if not episodes_enabled_for(uid):
-        metrics.record_client_request(label, 'not_admitted')
-        return False
-    if not client_channel_admitted(channel):
-        metrics.record_client_request(label, 'channel_closed')
-        return False
-    if label == 'beta':
-        client_gate.note_client_seen(uid)
-    metrics.record_client_request(label, 'admitted')
-    return True
+def _not_available() -> HTTPException:
+    return HTTPException(status_code=404, detail='Episodes are not available')
 
 
 @router.get('/v1/episodes', response_model=EpisodeListResponse)
@@ -110,19 +88,7 @@ def list_episodes(
     channel: Optional[str] = Header(None, alias=APP_CHANNEL_HEADER),
     v3_enabled: bool = Depends(_v3_request_admission),
 ):
-    if not _admitted(uid, channel, v3_enabled=v3_enabled):
-        return {'enabled': False}
-    if start.tzinfo is None or end.tzinfo is None or start > end:
-        raise HTTPException(status_code=422, detail='Expected an ordered, timezone-aware window')
-    try:
-        rows, next_cursor = home_read.list_episode_window(uid, start, end, limit=limit, cursor=cursor)
-    except ValueError as error:
-        raise HTTPException(status_code=422, detail=str(error)) from error
-    return {
-        'enabled': True,
-        'episodes': home_read.project_episodes(uid, rows),
-        'next_cursor': next_cursor,
-    }
+    return {'enabled': False}
 
 
 @router.get('/v1/episodes/live', response_model=EpisodeLiveResponse, response_model_exclude_unset=True)
@@ -131,19 +97,7 @@ def get_live_episode(
     channel: Optional[str] = Header(None, alias=APP_CHANNEL_HEADER),
     v3_enabled: bool = Depends(_v3_request_admission),
 ):
-    if not _admitted(uid, channel, v3_enabled=v3_enabled):
-        return {'enabled': False, 'episode': None}
-    episode = service.live_episode(uid)
-    response = {
-        'enabled': True,
-        'episode': home_read.wire_episode(episode),
-    }
-    # Without a live episode this response is the recovery-navigation answer, so the
-    # recap is read fresh; alongside a live episode it comes from the poll cache.
-    closed = service.last_closed_episode(uid, fresh=episode is None)
-    if closed is not None:
-        response['last_closed_episode'] = home_read.wire_episode(closed)
-    return response
+    return {'enabled': False, 'episode': None}
 
 
 @router.get('/v1/episodes/by-conversation/{conversation_id}', response_model=EpisodeLookupResponse)
@@ -153,17 +107,7 @@ def get_episode_for_conversation(
     channel: Optional[str] = Header(None, alias=APP_CHANNEL_HEADER),
     v3_enabled: bool = Depends(_v3_request_admission),
 ):
-    if not _admitted(uid, channel, v3_enabled=v3_enabled):
-        return {'enabled': False, 'episode': None}
-    return {
-        'enabled': True,
-        'episode': home_read.project_lookup(uid, service.episode_for_conversation(uid, conversation_id)),
-    }
-
-
-def _require(uid: str, channel: Optional[str], *, v3_enabled=None) -> None:
-    if not _admitted(uid, channel, v3_enabled=v3_enabled):
-        raise HTTPException(status_code=404, detail='Episodes are not available')
+    return {'enabled': False, 'episode': None}
 
 
 @router.get('/v1/episodes/{episode_id}', response_model=Episode)
@@ -173,16 +117,7 @@ def get_episode(
     channel: Optional[str] = Header(None, alias=APP_CHANNEL_HEADER),
     v3_enabled: bool = Depends(_v3_request_admission),
 ):
-    _require(uid, channel, v3_enabled=v3_enabled)
-    episode = service.episode_by_id(uid, episode_id)
-    if episode is None:
-        raise HTTPException(status_code=404, detail='Episode not found')
-    projected = home_read.project_episode(uid, episode)
-    if projected is None:
-        raise HTTPException(status_code=404, detail='Episode not found')
-    # Opening the page is the trigger for a late episode's deferred compose.
-    home_read.schedule_opened_compose(uid, episode)
-    return projected
+    raise _not_available()
 
 
 @router.post('/v1/episodes/{episode_id}/wrap-up', response_model=Episode)
@@ -193,11 +128,7 @@ def wrap_up_episode(
     channel: Optional[str] = Header(None, alias=APP_CHANNEL_HEADER),
     v3_enabled: bool = Depends(_v3_request_admission),
 ):
-    _require(uid, channel, v3_enabled=v3_enabled)
-    episode = service.wrap_up(uid, episode_id, conversation_id=body.conversation_id if body else None)
-    if episode is None:
-        raise HTTPException(status_code=404, detail='Episode not found')
-    return home_read.wire_episode(episode)
+    raise _not_available()
 
 
 @router.post('/v1/episodes/{episode_id}/items/{item_id}/dismiss', response_model=Episode)
@@ -208,11 +139,7 @@ def dismiss_episode_item(
     channel: Optional[str] = Header(None, alias=APP_CHANNEL_HEADER),
     v3_enabled: bool = Depends(_v3_request_admission),
 ):
-    _require(uid, channel, v3_enabled=v3_enabled)
-    episode = service.dismiss_item(uid, episode_id, item_id)
-    if episode is None:
-        raise HTTPException(status_code=404, detail='Episode not found')
-    return home_read.wire_episode(episode)
+    raise _not_available()
 
 
 @router.patch(
@@ -231,14 +158,7 @@ def assign_episode_speaker(
     channel: Optional[str] = Header(None, alias=APP_CHANNEL_HEADER),
     v3_enabled: bool = Depends(_v3_request_admission),
 ):
-    _require(uid, channel, v3_enabled=v3_enabled)
-    from routers.recording_speakers import edit
-
-    episode = service.episode_by_id(uid, episode_id)
-    if not episode or not episode.get('conversation_ids'):
-        raise HTTPException(status_code=404, detail='Episode not found')
-    anchor = body.selections[0].conversation_id if body.selections else episode['conversation_ids'][0]
-    return edit(uid, anchor, body, background_tasks, episode_id=episode_id)
+    raise _not_available()
 
 
 @router.get('/v1/home/feed', response_model=HomeFeedResponse, tags=['home'])
@@ -252,9 +172,8 @@ def get_home_feed(
     if not home_feed_enabled():
         raise HTTPException(status_code=404, detail='Home feed is unavailable')
     try:
-        return compact_home.feed(
-            uid, limit=limit, cursor=cursor, episodes_admitted=_admitted(uid, channel, v3_enabled=v3_enabled)
-        )
+        # Episodes are retired (SCA-5535): Home is a conversation-only feed.
+        return compact_home.feed(uid, limit=limit, cursor=cursor)
     except compact_home.AccountUnavailable as error:
         compact_home.FEED_OUTCOME.labels(outcome='denied').inc()
         raise HTTPException(status_code=403, detail='Home feed account unavailable') from error

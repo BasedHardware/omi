@@ -16,6 +16,7 @@ from threading import Lock
 from typing import Any, Callable
 
 from config.backlog_release import (
+    IDLE_DUE_WINDOW_SECONDS,
     IDLE_MAX_DEEP_READY,
     IDLE_MAX_FRESH_RECENT_READY,
     IDLE_SAMPLE_MAX_AGE_SECONDS,
@@ -24,6 +25,7 @@ from config.backlog_release import (
     enabled,
 )
 from config.batch_pipeline import Priority
+from config.batch_ready_count_cap import above
 from config.rate_card import recording_units_per_hour
 
 logger = logging.getLogger(__name__)
@@ -44,9 +46,9 @@ class Decision:
 
 
 class IdleGate:
-    """Counts the HPA's own ready units. No sample, or a stale one, reads as not idle."""
+    """Counts ready units that came due within a day. No sample, or a stale one, reads as not idle."""
 
-    def __init__(self, count: Callable[[int, float], int], *, clock: Callable[[], float] = time.time) -> None:
+    def __init__(self, count: Callable[..., int], *, clock: Callable[[], float] = time.time) -> None:
         self._count = count
         self._clock = clock
         self._lock = Lock()
@@ -59,8 +61,14 @@ class IdleGate:
             if now - self._sampled_at < IDLE_SAMPLE_SECONDS:
                 return self._answer
         try:
-            ahead = self._count(int(Priority.FRESH), now) + self._count(int(Priority.RECENT), now)
-            deep = self._count(int(Priority.DEEP), now)
+            # Each count is capped strictly above its threshold (SCA-6363). A capped FRESH or RECENT
+            # count alone already exceeds IDLE_MAX_FRESH_RECENT_READY, so the sum's comparison is exact.
+            ahead_cap = above(IDLE_MAX_FRESH_RECENT_READY)
+            since = now - IDLE_DUE_WINDOW_SECONDS
+            ahead = self._count(int(Priority.FRESH), now, cap=ahead_cap, since=since) + self._count(
+                int(Priority.RECENT), now, cap=ahead_cap, since=since
+            )
+            deep = self._count(int(Priority.DEEP), now, cap=above(IDLE_MAX_DEEP_READY), since=since)
             answer = ahead < IDLE_MAX_FRESH_RECENT_READY and deep < IDLE_MAX_DEEP_READY
         except Exception as error:
             logger.warning('event=backlog_release_idle outcome=unavailable exception_type=%s', type(error).__name__)

@@ -1,9 +1,5 @@
 """Atomic sync intake and conservative, speaker-independent relevance policy.
-
-The assignment index contains only interval metadata, never transcript text.
-Firestore retries the whole read/append/write operation on contention. There is
-no expiring lock that lets a late worker overwrite a newer transcript.
-"""
+Index holds interval metadata only; Firestore retries on contention with no expiring lock."""
 
 from copy import deepcopy
 from dataclasses import dataclass
@@ -12,11 +8,11 @@ from utils.sync import processing_hold, bridge_pending
 from config.record_wal_duplicate import has_retained_custody
 from config.recorded_time import late_audio_intake_enabled
 from config.conversations_v3 import SPEECH_LANDED_FIELD
-from config.episodes import episodes_enabled, episode_compose_transcript_ready_enabled
 from models.conversation_continuity import DEFAULT_GAP_SECONDS
 import time
 
 import logging
+from database.conversation_queue_flow import stage_conversation_flow
 from typing import TYPE_CHECKING, Any, Callable, NamedTuple, Optional, TypeVar
 from uuid import NAMESPACE_URL, uuid5
 
@@ -25,10 +21,12 @@ from config.sync_live_dedupe import sync_live_dedupe_active_for
 from config.sync_safety_wal import sync_safety_wal_enabled
 from config.sync_lineage import sync_lineage_resolve_enabled
 from database import transcript_pointer
+from database.home_feed_writer import note_stored_conversation
 from database._client import firestore_document_kind, firestore_error_document_path, is_document_size_limit_error
-from database.batch_privacy_attempt import CONVERSATION_AUTHORITY_FIELDS
+from database.batch_privacy_attempt import omit_unchanged_conversation_authority
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason, STRUCTURAL_REASONS
 from utils.firestore_document_size import FIRESTORE_MAX_DOCUMENT_BYTES
+from utils.conversations.end_checkpoint_receipt import late_tail_patch
 from utils.conversations.size_limit import (
     CONVERSATION_ABSORPTION_BYTE_CAP,
     projected_document_bytes,
@@ -58,7 +56,11 @@ from utils.conversations.recorded_time import recorded_span, sync_recorded_end, 
 from utils.conversations.relevance import sync_intake_decision
 from utils.conversations.terminal_relevance import stamp_terminal_decision
 from utils.conversations.smart_merge_policy import user_managed as _policy_user_managed
-from utils.conversations.relevance_rules import deterministic_relevance
+from utils.sync.assignment_policy import (
+    apply_idle_contribution,
+    fragment_rule,
+    needs_fragment_review as needs_fragment_review,
+)
 from utils.batch_pipeline.live_projection import replace_record
 from utils.sync.capture_repeat_evidence import capture_covered_indices
 from utils.sync.clock_run import SYNC_CLOCK_RUN_FIELD
@@ -134,28 +136,6 @@ def capture_mismatch(left: dict, right: dict, uid: str | None = None) -> str:
     if not assignment_keys_compatible(left, right, uid):
         fields.append('capture_key')
     return '_'.join(fields) or 'none'
-
-
-def needs_fragment_review(segments: list[dict]) -> bool:
-    """Whether the deterministic relevance rules discard this transcript outright.
-
-    Speaker IDs, profiles, and is_user are intentionally not consulted. Even a
-    false positive keeps a recoverable transcript, and subsequent content is assessed
-    over the entire merged recording, allowing automatic promotion. Everything
-    the rules cannot settle stays ``keep`` here and is assessed by the
-    relevance step when the sync pipeline processes it.
-    """
-    verdict, rule = fragment_rule(segments)
-    # Segments with no recognized words are unknown content here, not filler:
-    # intake keeps them, and the relevance step settles them when processed.
-    return verdict == 'discard' and rule != 'empty_transcript'
-
-
-def fragment_rule(segments: list[dict]) -> tuple[Optional[str], str]:
-    return deterministic_relevance(
-        [s.get('text', '') for s in segments],
-        sum(max(0, s['end'] - s['start']) for s in segments),
-    )
 
 
 def interval_matches(row: dict, incoming: dict) -> bool:
@@ -277,7 +257,6 @@ def assign_in_transaction(
     if absorbed is not None:
         absorbed.clear()
     incoming = deepcopy(incoming)
-    transcript_receipt = incoming.pop('_episode_transcript_receipt', False)
     lineage_eligible = incoming.pop('_sync_lineage_eligible', False) is True
     lineage_binding = incoming.pop('_sync_lineage_binding', None)
     capture_clock_shift = float(incoming.pop('_sync_capture_clock_offset', 0.0) or 0.0)
@@ -291,7 +270,9 @@ def assign_in_transaction(
 
     def load(cid: str) -> dict | None:
         if cid not in read:
-            row = collection.document(cid).get(transaction=transaction).to_dict()
+            ref = collection.document(cid)
+            row = ref.get(transaction=transaction).to_dict()
+            note_stored_conversation(transaction, ref, row)
             if row and not row.get('deleted') and isinstance(row.get('transcript_segments'), dict):
                 try:
                     # Validate before canonical/candidate admission; later merge
@@ -384,6 +365,7 @@ def assign_in_transaction(
         current = decode(target)
         obligations = record_obligations() if current.get('discarded') and record_obligations is not None else ()
         result, survivors = replace_record(current, incoming, record_span, obligations=obligations)
+        apply_idle_contribution(result, incoming, [current], survivors)
         if result.get('transcript_segments') != current.get('transcript_segments'):
             rearm_on_revision_change(current, result)
             if current.get('recording'):
@@ -603,6 +585,7 @@ def assign_in_transaction(
             extent['started_at'] = incoming['started_at'] + timedelta(seconds=min(s['start'] for s in selected))
             extent['finished_at'] = incoming['started_at'] + timedelta(seconds=max(s['end'] for s in selected))
         recorded_input_finish = extent['finished_at']
+        own_extent = {**extent}
         if plan_target_id and plan_target:
             matched[plan_target_id] = plan_target
             target_span = (
@@ -694,13 +677,12 @@ def assign_in_transaction(
                 )
         if merge_before_processing.enabled():
             if not plan_target_id and not receipt_owner and processed_ids:
-                # Keep an enriched identity as the parent, preferring the retry
-                # anchor. Late bridges must never turn completed notes into a
-                # discarded donor after the maximum hold has elapsed.
+                # Completed notes are never a donor. Parent: the retry anchor, else the earliest one this audio touches.
+                near = {cid for cid in processed_ids if interval_matches(matched[cid], own_extent)} or processed_ids
                 canonical = (
                     own_id
                     if own_id is not None and own_id in processed_ids
-                    else min(processed_ids, key=lambda cid: (matched[cid]['started_at'], cid))
+                    else min(near, key=lambda cid: (matched[cid]['started_at'], cid))
                 )
             protected_donors = processed_ids - {canonical}
             if absorb_contained_processed_donor and plan_target_id and own_id in protected_donors:
@@ -1013,6 +995,7 @@ def assign_in_transaction(
         persist_identity(user_ref.id, result, incoming, live_row)
         result['has_content'] = bool(segments)
         result['sync_content_revision'] = max([row.get('sync_content_revision') or 0 for row in records] + [0]) + 1
+        apply_idle_contribution(result, incoming, records, survivors)
         if processing_hold.enabled():
             result[processing_hold.FIELD] = processing_hold.activity_patch(
                 result,
@@ -1109,10 +1092,6 @@ def assign_in_transaction(
         index.read(extent)
         result.update(write_span(result, arrival_at=incoming.get('arrival_at')))
         if survivors or transfers:
-            if transcript_receipt and episodes_enabled() and episode_compose_transcript_ready_enabled():
-                # Commit the revision signal with speech, including every size rollover.
-                # Exact assignment retries preserve the original marker.
-                result['episode_transcript_updated_at'] = datetime.now(timezone.utc)
             rearm_on_revision_change(current or {}, result)
             if result.get('recording'):
                 # v3: the landing time commits with the speech it describes.
@@ -1154,10 +1133,21 @@ def assign_in_transaction(
                 result['v3_pending_since'] = result.get('v3_pending_since') or datetime.now(timezone.utc)
                 for cid in custody_donors:
                     donor_updates[cid].update(custody_updates.pop(cid))
+        # Only words the row did not already hold count: a safety-copy re-transcription of speech the
+        # live socket delivered before the End is not a late tail.
+        tail_patch = late_tail_patch(
+            current or {},
+            [seg['timestamp'] for seg in survivors],
+            result['sync_content_revision'],
+            texts=[seg.get('text') for seg in survivors],
+            existing_texts=[seg.get('text') for seg in existing],
+        )
+        if tail_patch:
+            result.update(end_tail_revision=tail_patch['end_tail_revision'], end_tail_pending=False)
         payload = encode(result)
         payload.pop('photos', None)
         if current is not None:
-            _omit_unchanged_authority_fields(payload, current)
+            omit_unchanged_conversation_authority(payload, current)
         estimated_bytes = _stored_document_bytes(collection.document(canonical), payload, current, invalidate)
         absorption_bytes = max(
             [estimated_bytes]
@@ -1509,6 +1499,7 @@ def assign_in_transaction(
     for accepted in [chosen, *extra_plans]:
         remember_size_payload(accepted.canonical, accepted.result)
         payload = accepted.payload
+        stage_conversation_flow(transaction, accepted.matched.get(accepted.canonical) or {}, payload)
         if accepted.created:
             # DELETE_FIELD is invalid in a Firestore set without merge.
             clears: dict = {}
@@ -1526,6 +1517,14 @@ def assign_in_transaction(
         for cid, patch in (accepted.custody_updates or {}).items():
             transaction.update(collection.document(cid), patch)
         index.write(accepted.result, set(accepted.matched) | {accepted.canonical})
+        if accepted.created:
+            # The encoder can add a first-week stamp. Return the committed
+            # scheduling fields to the producer alongside the logical row.
+            for field in ('finished_at', 'created_at', 'started_at', 'first_week_summary', 'processing_tier'):
+                if field in payload:
+                    accepted.result[field] = deepcopy(payload[field])
+                else:
+                    accepted.result.pop(field, None)
     if extra_plans:
         result['_sync_size_rollover_rows'] = [(p.result, p.created) for p in extra_plans]
         survivors = [s for p in [chosen, *extra_plans] for s in p.survivors]
@@ -1557,21 +1556,6 @@ def assign_in_transaction(
     result['_sync_projected_size_bucket'] = projected_size_bucket(chosen.estimated_bytes)
     capture_assignment_metrics(result, [chosen, *extra_plans])
     return result, created, survivors
-
-
-def _omit_unchanged_authority_fields(payload: dict, current: dict) -> None:
-    """Drop authority fields the update would rewrite with the value already stored.
-
-    ``current`` is this transaction's read of the row, so an omitted field is
-    still the committed value (a concurrent change aborts the transaction).
-    An update replaces only the fields it names, so the stored document is
-    identical; the batch-privacy fence then rotates the owner's token only for
-    a real authority change. A field absent from the row is never omitted:
-    absent consent means enabled, which an explicit value may change.
-    """
-    for field in CONVERSATION_AUTHORITY_FIELDS:
-        if field in payload and field in current and payload[field] == current[field]:
-            del payload[field]
 
 
 def _donor_redirect_patch(row: dict, canonical: str) -> dict:

@@ -6,7 +6,7 @@ import asyncio
 import logging
 import os
 
-from database.llm_gateway_accounting import record_llm_gateway_attempt
+from database.llm_gateway_accounting import GatewayAccountingAccountDeleted, record_llm_gateway_attempt
 from llm_gateway.gateway.accounting import AccountingContext, AttemptTrace, ProviderAttempt, build_accounting_event
 from llm_gateway.gateway.metrics import observe_accounting_event
 from utils.executors import db_executor, run_blocking
@@ -65,9 +65,13 @@ async def _persist_attempt(context: AccountingContext, attempt: ProviderAttempt)
     try:
         event = build_accounting_event(context, attempt)
         created = await asyncio.wait_for(
-            run_blocking(db_executor, record_llm_gateway_attempt, event.as_dict()),
+            run_blocking(db_executor, record_llm_gateway_attempt, event.as_dict(), fence_account_deletion=True),
             timeout=accounting_write_timeout_seconds(),
         )
+    except GatewayAccountingAccountDeleted:
+        assert event is not None  # The persistence call raises this only after the event is built.
+        observe_accounting_event(event, delivery='account_deleted')
+        return
     except Exception:
         if event is not None:
             observe_accounting_event(event, delivery='failed')

@@ -325,7 +325,7 @@ async def test_walked_async_tails_behind_parked_cursors_still_start_followups(mo
     service = Serving(MemoryStore(), projector=projector)
     started = []
 
-    async def run(self, segment):
+    async def run(self, segment, *, source='discovered'):
         started.append(segment)
 
     monkeypatch.setattr(projection_followup.ProjectionFollowups, 'run', run)
@@ -363,7 +363,7 @@ async def test_owed_tails_start_even_when_the_queue_was_busy_at_handoff(monkeypa
     service = Serving(MemoryStore(), projector=projector)
     release, started = asyncio.Event(), []
 
-    async def run(self, segment):
+    async def run(self, segment, *, source='discovered'):
         if segment.startswith('busy'):
             await release.wait()
         started.append(segment)
@@ -404,7 +404,7 @@ def test_walk_read_failure_after_a_persisted_async_row_still_hands_it_off():
 @pytest.mark.asyncio
 async def test_owed_rows_fall_through_to_discovery_once_the_queue_launches():
     runner = projection_followup.ProjectionFollowups(Mock())
-    runner.candidates = lambda: ['page-a']
+    runner.candidates = lambda hints=None: ['page-a']
     snapshots = []
 
     def launch():
@@ -434,7 +434,7 @@ async def test_owed_overflow_restarts_followup_discovery_at_the_head():
 async def test_owed_rows_join_behind_the_discovered_page_and_never_block_discovery():
     projector = Mock()
     runner = projection_followup.ProjectionFollowups(projector)
-    runner.candidates = lambda: ['page-a', 'page-b']
+    runner.candidates = lambda hints=None: ['page-a', 'page-b']
     launched = []
     runner.launch = lambda: launched.append(list(runner.pending))
     runner.pending.append('queued')
@@ -737,7 +737,7 @@ async def test_no_follow_up_is_starved_behind_a_pending_backlog(monkeypatch):
     service = Serving(MemoryStore(), projector=projector)
     started = []
 
-    async def run(self, segment):
+    async def run(self, segment, *, source='discovered'):
         started.append(segment)
 
     monkeypatch.setattr(projection_followup.ProjectionFollowups, 'run', run)

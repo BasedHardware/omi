@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/providers/conversations_v3_provider.dart';
 import 'package:omi/services/capture/optimistic_processing.dart';
+import 'package:omi/utils/reliability_experiments.dart';
 
 final firstEnd = DateTime.utc(2026, 11, 26, 0, 36, 27, 759);
 final secondEnd = DateTime.utc(2026, 11, 26, 0, 36, 48, 954);
@@ -70,6 +71,16 @@ void main() {
     expect(v3.finishTerminalMatch([earlier, mine])?.id, 'mine');
     expect(v3.acknowledgeManualFinish(row), isTrue);
     expect(v3.finishRow, isNull);
+  });
+
+  test('under live_words_cascade an End never hides the Listening row: capture goes on', () {
+    ReliabilityExperiments.overrideForTesting({'live_words_cascade'});
+    addTearDown(() => ReliabilityExperiments.overrideForTesting(null));
+    final v3 = provider();
+    final row = startStoredEnd(v3, secondEnd);
+
+    expect(v3.finishRow, same(row));
+    expect(v3.suppressListeningAfterFinish('capture-1'), isFalse);
   });
 
   test('with no conversation for the stored End, the row goes after two minutes and Home reads once', () {

@@ -31,9 +31,11 @@ from .bark import BARK_ENDPOINT, Bark
 from . import oidc
 from .oidc import OIDCVerifier, fetch_certificates
 from .publisher import REDIS
+from .queue_routes import QUEUE_PAGE_INSTANCES, QUEUE_PUBLISH_PATH, QUEUE_TARGET
 from .store import ATTEMPT_LEASE, RETRY_DELAY, Store
 
 SECRET = b'local-fixture-signing-key-only-0000'
+QUEUE_SECRET = b'local-independent-queue-signing-key-0000'
 AUDIENCE = 'https://fixture.invalid'
 PUBLISH = '/v1/publish/grafana-redis'
 DRAIN = '/internal/drain'
@@ -207,7 +209,7 @@ class PagerFixture(unittest.TestCase):
         self.provider = []
         self.restart()
 
-    def restart(self, enabled=True):
+    def restart(self, enabled=True, *, queue_secret=QUEUE_SECRET.decode()):
         def send(request):
             self.calls.append((str(request.url), json.loads(request.content)))
             outcome = self.provider.pop(0) if self.provider else 'accepted'
@@ -232,6 +234,7 @@ class PagerFixture(unittest.TestCase):
             enabled,
             clock=lambda: self.now,
             authorize=authorize,
+            queue_secret=queue_secret,
         )
 
     def alert(self, status='firing', starts_at=None, **labels):
@@ -244,12 +247,12 @@ class PagerFixture(unittest.TestCase):
             'annotations': {'summary': 'fixture input that must never reach the audit or handset'},
         }
 
-    def publish(self, *alerts, signed_at=None, signature_valid=True):
+    def publish(self, *alerts, signed_at=None, signature_valid=True, secret=SECRET, path=PUBLISH):
         body = json.dumps({'alerts': alerts}).encode()
         timestamp = str(int((signed_at or self.now).timestamp()))
-        signature = hmac.digest(SECRET, timestamp.encode() + b':' + body, 'sha256').hex()
+        signature = hmac.digest(secret, timestamp.encode() + b':' + body, 'sha256').hex()
         return self.app.test_client().post(
-            PUBLISH,
+            path,
             data=body,
             headers={
                 'X-Grafana-Alerting-Timestamp': timestamp,
@@ -314,6 +317,53 @@ class PagerFixture(unittest.TestCase):
             self.app.test_client().post(ack, headers={'Authorization': 'fixture-operator'}).status_code, 200
         )
         self.assertEqual(self.delivery(receipt)['acknowledgement']['kind'], 'handset_witness')
+
+    def test_queue_pages_authenticate_both_route_and_instance_and_coalesce_redelivery(self):
+        def send(*alerts):
+            return self.publish(*alerts, path=QUEUE_PUBLISH_PATH, secret=QUEUE_SECRET)
+
+        def queue_alert(uid, queue, status='firing'):
+            return self.alert(status, alert_identity=uid, queue=queue, paging_target=QUEUE_TARGET)
+
+        uid = 'omi-flow-no-drain-6-page'
+        privacy, deletion = [queue_alert(uid, queue) for queue in QUEUE_PAGE_INSTANCES[uid]]
+        self.assertEqual(self.publish(privacy, path=QUEUE_PUBLISH_PATH).status_code, 401)
+        self.assertEqual(self.publish(self.alert(), secret=QUEUE_SECRET).status_code, 401)
+        self.assertEqual(self.publish(privacy).status_code, 400)
+        self.assertEqual(send(self.alert()).status_code, 400)
+        self.assertEqual(send(queue_alert(uid, 'memory_outbox')).status_code, 400)
+        self.assertEqual(send(queue_alert('omi-flow-no-drain-1-page', 'privacy_late_erasure')).status_code, 400)
+
+        receipts = send(privacy, deletion).json['receipts']
+        self.assertNotEqual(receipts[0]['delivery_id'], receipts[1]['delivery_id'])
+        self.assertEqual(send(privacy).json['receipts'][0]['state'], 'duplicate')
+        self.assertEqual(send(queue_alert(uid, 'privacy_late_erasure', 'resolved')).status_code, 202)
+        self.assertEqual(self.drain().json['attempted'], 1)
+        phone = self.calls[0][1]
+        self.assertIn('tasks-account-deletion', phone['body'])
+        self.assertIn(uid, phone['url'])
+        self.assertNotIn('fixture input', str(phone))
+
+    def test_unusable_queue_key_disables_only_queue_admission(self):
+        uid = 'omi-flow-no-drain-6-page'
+        queue_alert = self.alert(alert_identity=uid, queue='privacy_late_erasure', paging_target=QUEUE_TARGET)
+        configurations = (
+            ('absent', None),
+            ('short', b'short'),
+            ('blank', b' ' * 32),
+            ('invalid_text', chr(0xDCFF)),
+            ('redis_key', SECRET.decode()),
+        )
+        for label, key in configurations:
+            with self.subTest(configuration=label):
+                self.restart(queue_secret=key)
+                self.operations.clear()
+                response = self.publish(queue_alert, path=QUEUE_PUBLISH_PATH, secret=SECRET)
+                self.assertEqual((response.status_code, response.json), (503, {'error': 'publisher_unconfigured'}))
+                self.assertFalse(self.operations)
+                self.assertEqual(self.publish(self.alert(), signature_valid=False).status_code, 401)
+                self.assertEqual(self.publish(self.alert()).status_code, 202)
+        self.assertEqual(self.drain().json, {'attempted': 1})
 
     def test_concurrent_replay_and_drain_send_once(self):
         alert = self.alert()

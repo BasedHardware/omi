@@ -88,7 +88,7 @@ def held(h):
 def coordinator(h, *, provider=None):
     artifacts = Mock()
     artifacts.fetch_audio.return_value = wav_bytes()
-    artifacts.find_recovery_result.return_value = None
+    artifacts.recover_result.return_value = None
     artifacts.persist_recovery_result.return_value = 'gs://synthetic/result#18'
     provider = provider or Mock(side_effect=RuntimeError('synthetic vendor credit unavailable'))
     second = Mock(side_effect=AssertionError('provider failure is not an empty-recognition receipt'))
@@ -140,8 +140,7 @@ def test_pl057_lost_result_ack_reconciles_same_object_without_a_second_paid_call
     # The write landed but its acknowledgment did not. A new process finds it
     # by the original intent token and settles through the real transaction.
     restarted, reconciled, _, _ = coordinator(h, provider=provider)
-    reconciled.find_recovery_result.return_value = uri
-    reconciled.load_result.return_value = payload
+    reconciled.recover_result.return_value = (uri, payload)
     assert restarted.recover(work.segment_id, work.owner_id) == 'reconciled'
     complete = job(h)
     assert complete['recovery']['token'] == running['recovery']['token']

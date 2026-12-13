@@ -7,7 +7,7 @@ import pytest
 
 from models.boundary_evidence import BoundarySignal
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
-from utils.episodes import boundaries, boundary_store
+from utils.boundary_evidence import boundaries, boundary_store
 
 NOW = datetime.now(timezone.utc).replace(microsecond=0)
 ACCOUNT = 'fixture-owner-39'

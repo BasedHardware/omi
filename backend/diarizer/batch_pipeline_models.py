@@ -28,6 +28,7 @@ except ImportError:
 from config.batch_pipeline_providers import provider_config
 from config.batch_pipeline_empty_asr import safety_net_enabled
 from utils.batch_pipeline.word_validation import validate_words
+from diarizer import asr_spend
 from diarizer.batch_pipeline import (
     PipelineWorker,
     SAMPLE_RATE,
@@ -44,7 +45,7 @@ from diarizer.batch_pipeline_flight import (
     diarization_payload,
     install_shared_trunk,
 )
-from utils.batch_pipeline.audio import INTAKE_CONTEXT_VERSION, read_context
+from utils.batch_pipeline.audio import INTAKE_CONTEXT_VERSION, mask_pcm, read_context
 from utils.batch_pipeline import leaf_timings
 
 # NeMo label-looping CUDA graph modes; both replay the eager algorithm exactly.
@@ -104,14 +105,15 @@ class ParakeetWords:
         if self.cuda_graphs is not None:
             assert_decoding_mode(self.model, self.cuda_graphs)
         # NeMo accepts float32 16kHz arrays: no file write, read or second decode.
-        hypotheses = self.model.transcribe(
-            samples,
-            batch_size=len(samples),
-            timestamps=True,
-            return_hypotheses=True,
-            num_workers=0,
-            verbose=False,
-        )
+        with asr_spend.measure(torch, self.model, len(samples)) as outcomes:
+            hypotheses = self.model.transcribe(
+                samples,
+                batch_size=len(samples),
+                timestamps=True,
+                return_hypotheses=True,
+                num_workers=0,
+                verbose=False,
+            )
         if self.cuda_graphs is not None:
             assert_decoding_mode(self.model, self.cuda_graphs)
         result = []
@@ -121,6 +123,8 @@ class ParakeetWords:
             if hypothesis.text.strip() and not words and not safety_net_enabled():
                 raise ValueError('Parakeet returned text without word clocks')
             result.append(words)
+        if outcomes is not None:
+            outcomes.extend('words' if words else 'empty' for words in result)
         return result
 
     def recover_empty(self, samples, max_padded_seconds, *, before_dispatch=None, after_dispatch=None):
@@ -229,7 +233,8 @@ class StagedAudio:
         self._streams[id(item)] = (item, capture_stream(item, context))
         self._languages[id(item)] = (
             item,
-            stt_language(
+            getattr(item, 'session_language', None)
+            or stt_language(
                 context,
                 duration_seconds=item.duration_seconds,
                 expected_owner_id=item.owner_id,
@@ -239,7 +244,9 @@ class StagedAudio:
         for pending in (self._streams, self._languages):
             while len(pending) > self.MAX_PENDING:
                 pending.popitem(last=False)
-        return leaf_timings.call('decode', decode_pcm16_wav, body)
+        if not getattr(item, 'live_receipt_overlap_samples', ()):
+            return leaf_timings.call('decode', decode_pcm16_wav, body)
+        return leaf_timings.call('decode', decode_pcm16_wav, body, item.live_receipt_overlap_samples)
 
     def stream(self, item):
         stream = self._streams.pop(id(item), (None, None))[1]
@@ -353,7 +360,7 @@ def stt_language(
     return value
 
 
-def decode_pcm16_wav(body):
+def decode_pcm16_wav(body, overlap_samples=()):
     """Bounded canonical staging format; callers decrypt/fetch before this step."""
     with wave.open(io.BytesIO(body), 'rb') as handle:
         if (handle.getnchannels(), handle.getsampwidth(), handle.getframerate()) != (1, 2, 16000):
@@ -363,6 +370,7 @@ def decode_pcm16_wav(body):
         raw = handle.readframes(handle.getnframes())
         if len(raw) != handle.getnframes() * 2:
             raise ValueError('truncated staged WAV')
+    raw = mask_pcm(raw, overlap_samples)
     return np.frombuffer(raw, dtype='<i2').astype(np.float32) / 32768
 
 
@@ -386,9 +394,7 @@ def create_local_worker(
     """
     config = provider_config()
     if config.pool_kind != 'dedicated_batch':
-        raise ValueError(
-            'local model chain requires dedicated batch GPU; shared-live requires its existing GPU arbiter'
-        )
+        raise ValueError('local model chain requires the dedicated batch GPU pool')
     pin_parakeet_decoding(parakeet_model, cuda_graphs=config.asr_cuda_graphs)
     words = ParakeetWords(parakeet_model, cuda_graphs=config.asr_cuda_graphs)
     flight = (

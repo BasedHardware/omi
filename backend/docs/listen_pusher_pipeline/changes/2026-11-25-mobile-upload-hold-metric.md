@@ -36,13 +36,14 @@ wait for durable transcript publication. Verify that
 `X-Omi-Upload-Hold` and `X-Omi-Upload-Hold-Age-Ms` produce a positive count
 increase on `omi_batch_pipeline_upload_hold_age_seconds`, and that
 `omi_batch_pipeline_upload_to_transcript_seconds` advances under the same
-`hold_state` and `recovered="false"`. Check that the phone-age series has the
+`hold_state`, `recovered="false"`, and `timing_origin=""`. Check that the phone-age series has the
 expected `gate` label. Record the app build, serving revisions, measurement
 window, and per-state count deltas in the SCA-4508 ramp receipt. A missing
 series or one with no new samples leaves that state unverified.
 
 For the absolute latency guard, use explicit hold states, filter both
-histograms to `recovered="false"`, and select the labeled phone series with
+histograms to `recovered="false"`, select `timing_origin=""` for the
+server-publication histogram, and select the labeled phone series with
 `gate=~".+",gate!~"offline|retries_exhausted"`. Compare the sum of phone-age
 p90 and server-publication p90 per state with the state's hold window plus
 300 seconds. The existing SCA-3891 paired seal-to-transcript p90 comparison

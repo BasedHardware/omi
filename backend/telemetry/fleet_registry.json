@@ -346,5 +346,238 @@
         "+Inf"
       ]
     }
+  },
+  "sync_backlog": {
+    "platforms": [
+      "ios",
+      "android"
+    ],
+    "build_channels": [
+      "stable",
+      "beta"
+    ],
+    "builds": [
+      "1500",
+      "1597",
+      "1650",
+      "1651"
+    ],
+    "amounts": {
+      "on_device_audio_seconds": [
+        0,
+        60,
+        300,
+        900,
+        3600,
+        10800,
+        21600,
+        43200,
+        86400,
+        259200,
+        604800,
+        "+Inf"
+      ],
+      "on_device_bytes": [
+        0,
+        1000,
+        10000,
+        100000,
+        1000000,
+        10000000,
+        100000000,
+        500000000,
+        1000000000,
+        "+Inf"
+      ],
+      "on_phone_audio_seconds": [
+        0,
+        60,
+        300,
+        900,
+        3600,
+        10800,
+        21600,
+        43200,
+        86400,
+        259200,
+        604800,
+        "+Inf"
+      ],
+      "awaiting_server_audio_seconds": [
+        0,
+        60,
+        300,
+        900,
+        3600,
+        10800,
+        21600,
+        43200,
+        86400,
+        259200,
+        604800,
+        "+Inf"
+      ],
+      "oldest_on_phone_age_seconds": [
+        0,
+        60,
+        300,
+        900,
+        3600,
+        10800,
+        21600,
+        43200,
+        86400,
+        259200,
+        604800,
+        "+Inf"
+      ],
+      "oldest_awaiting_server_age_seconds": [
+        0,
+        60,
+        300,
+        900,
+        3600,
+        10800,
+        21600,
+        43200,
+        86400,
+        259200,
+        604800,
+        "+Inf"
+      ],
+      "phone_observed_seconds": [
+        60,
+        900,
+        3600,
+        14400,
+        43200,
+        "+Inf"
+      ],
+      "phone_cpu_seconds_per_hour": [
+        1,
+        10,
+        60,
+        300,
+        900,
+        "+Inf"
+      ],
+      "phone_peak_rss_mib": [
+        64,
+        128,
+        256,
+        512,
+        1024,
+        "+Inf"
+      ],
+      "phone_wal_mib_per_hour": [
+        1,
+        8,
+        32,
+        128,
+        "+Inf"
+      ],
+      "phone_upload_attempt_mib_per_hour": [
+        1,
+        8,
+        32,
+        128,
+        "+Inf"
+      ],
+      "phone_socket_mib_per_hour": [
+        1,
+        8,
+        32,
+        128,
+        "+Inf"
+      ],
+      "phone_endpoint_drop_pp_per_hour": [
+        0,
+        1,
+        2,
+        5,
+        10,
+        "+Inf"
+      ],
+      "phone_app_files_mib": [
+        64,
+        256,
+        1024,
+        4096,
+        "+Inf"
+      ]
+    },
+    "ring": {
+      "drain_cohorts": [
+        "none",
+        "on",
+        "holdout"
+      ],
+      "firmware_bands": [
+        "none",
+        "older",
+        "ge_3_0_20"
+      ],
+      "observations": {
+        "fill_ratio": [
+          0,
+          0.05,
+          0.1,
+          0.25,
+          0.5,
+          0.75,
+          0.9,
+          0.99,
+          1,
+          "+Inf"
+        ],
+        "read_share_ratio": [
+          0,
+          0.1,
+          0.25,
+          0.5,
+          0.75,
+          0.9,
+          1,
+          "+Inf"
+        ],
+        "net_drain_packets_per_second": [
+          -10,
+          0,
+          5,
+          10,
+          20,
+          30,
+          40,
+          60,
+          "+Inf"
+        ],
+        "fg_backlog_drain_packets_per_second": [
+          -10,
+          0,
+          5,
+          10,
+          20,
+          30,
+          40,
+          60,
+          "+Inf"
+        ],
+        "dropped_increased": [
+          0,
+          1,
+          "+Inf"
+        ],
+        "full_observed": [
+          0,
+          1,
+          "+Inf"
+        ]
+      },
+      "pass_outcomes": [
+        "started",
+        "completed",
+        "abandoned"
+      ]
+    }
   }
 }

@@ -47,3 +47,22 @@ def test_serving_kill_scenario_admission_retries_same_capture(monkeypatch, tmp_p
     assert manifest.args[0].endswith('/v2/sync-capture-manifest')
     assert first_upload == retry
     sleep.assert_called_once_with(1)
+
+
+def test_shared_receipt_recording_stays_inside_one_clock_hour():
+    """Capture packs split when the clock hour changes (`boundary` in utils/other/raw_audio.py)."""
+    from testing.sync_cloud_tasks_stack.shared_receipt_case import _name_inside_one_hour
+
+    hour = 1796936400  # 2026-12-10T21:00:00Z
+    assert hour % 3600 == 0
+    for second in range(3600):
+        start = hour + second
+        name, timestamp = _name_inside_one_hour(f'audio_omi_pcm16_16000_1_fs160_{start}.bin')
+        last_frame = timestamp + 59.9  # 600 frames of 0.1 s
+        assert timestamp // 3600 == last_frame // 3600, second
+        assert name == f'audio_omi_pcm16_16000_1_fs160_{timestamp}.bin'
+        assert start - timestamp in (0, 60)  # never later than asked: a future capture time is rejected
+
+    # The red run: a start at 21:59:57Z split the first pack three seconds in.
+    assert _name_inside_one_hour('audio_omi_pcm16_16000_1_fs160_1796939997.bin')[1] == 1796939937
+    assert _name_inside_one_hour('audio_omi_pcm16_16000_1_fs160_1796939940.bin')[1] == 1796939940
