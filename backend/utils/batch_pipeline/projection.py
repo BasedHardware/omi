@@ -1241,9 +1241,13 @@ class Projector:
                         if ends is not None:
                             incoming[v3_manual_cuts.ATTACH_KEY] = ends
                         try:
-                            assign = self.assign_conversation or conversations_db.assign_sync_conversation
                             # Backlog units whose named target never persisted are placed by time (opt-in).
-                            assigned = assign_or_place(assign, binding, job, self.clock())(
+                            assigned = assign_or_place(
+                                self.assign_conversation or conversations_db.assign_sync_conversation,
+                                binding,
+                                job,
+                                self.clock(),
+                            )(
                                 binding.owner_id,
                                 incoming,
                                 target_id=context.target_id,
