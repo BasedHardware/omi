@@ -439,5 +439,30 @@ def full_cases():
     return cases
 
 
+if os.environ.get('PARITY_MAINTENANCE_NOTICE') == '1':
+    flags = firestore.Client(
+        project=os.environ['OMI_FLAGS_FIRESTORE_PROJECT'],
+        database=os.environ['OMI_FLAGS_FIRESTORE_DATABASE'],
+    )
+    batch = flags.batch()
+    batch.set(flags.collection('omi_flags_meta').document('state'), {'version': 1})
+    batch.set(
+        flags.collection('omi_flags').document('maintenance_notice'),
+        {
+            'active': True,
+            'rollout_percentage': 100,
+            'surfaces': ['backend'],
+            'payload': json.dumps(
+                {
+                    'id': 'parity-maintenance-notice',
+                    'title': 'Scheduled parity maintenance',
+                    'body': 'Synthetic notice from the parity flag store.',
+                    'show_until': (TODAY + timedelta(days=2)).isoformat(),
+                }
+            ),
+        },
+    )
+    batch.commit()
+
 cases = {'1': public_cases, '2': read_cases, '3': full_cases}[os.environ['COHORT']]()
 (out / 'cases').write_text(json.dumps(cases))
