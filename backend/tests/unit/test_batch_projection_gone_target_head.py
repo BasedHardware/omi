@@ -13,6 +13,7 @@ import re
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+from google.api_core.exceptions import NotFound, ServiceUnavailable
 import pytest
 import yaml
 
@@ -273,7 +274,7 @@ def test_empty_evidence_accepts_the_recovery_payload_projection_accepts(monkeypa
 
 
 def unreadable():
-    raise FileNotFoundError('result artifact cleaned up')
+    raise NotFound('result artifact cleaned up')
 
 
 def racer_alias(store, copy, binding, now, load=unreadable):
@@ -317,6 +318,25 @@ def test_unreadable_racer_payload_is_no_evidence_and_records_one_wait():
         racer_alias(store, copy, binding, NOW)
     assert raised.value.empty_evidence is False
     assert source_reuse.EVENTS.labels('alias_wait')._value.get() == waits + 1
+
+
+def test_transient_evidence_read_keeps_the_wait_and_never_parks():
+    # Final review of #28383: a storage hiccup on a settled empty canonical must not park a healthy racer.
+    store, copy, binding = racer()
+    patch_document(store, store.ref('results', COPY), {'recovery_version': 1})
+    waits = source_reuse.EVENTS.labels('alias_wait')._value.get()
+
+    def hiccup():
+        raise ServiceUnavailable('storage busy')
+
+    with pytest.raises(CanonicalSourceUnavailable) as raised:
+        racer_alias(store, copy, binding, NOW, load=hiccup)
+    assert raised.value.empty_evidence is None
+    assert source_reuse.EVENTS.labels('alias_wait')._value.get() == waits + 1
+    job, entry = read(store, COPY)
+    rows = deepcopy(store.client.rows)
+    assert not park_head(store, COPY, job, entry, binding, raised.value, NOW + PARK_AGE_SECONDS)
+    assert store.client.rows == rows
 
 
 def test_racer_alias_that_succeeds_on_the_second_pass_records_no_wait(monkeypatch):

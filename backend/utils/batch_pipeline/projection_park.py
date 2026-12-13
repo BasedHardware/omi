@@ -79,20 +79,27 @@ def _target_deleted(session, transaction, conversation_id: str) -> bool:
     return False
 
 
-def empty_evidence(load_payload, item, entry: dict) -> bool:
+def empty_evidence(load_payload, item, entry: dict) -> bool | None:
     """A ``no_recoverable_speech`` racer carries the terminal-empty evidence its own projection requires.
 
-    Only then may it alias an empty canonical (#28140).
+    Only then may it alias an empty canonical (#28140). None: the read failed transiently, so this turn
+    decides nothing and the head is never parked on it.
     """
     if entry.get('recovery_version') != 1:
         return False
     try:
         payload = load_payload()
-    except Exception as error:  # noqa: BLE001 - an unreadable result is no evidence; the racer keeps its wait or park
+    except Exception as error:  # noqa: BLE001 - classified here; never escapes the alias path
+        from utils.batch_pipeline.projection import projection_exception_transient
+
+        transient = projection_exception_transient(error)
         logger.warning(
-            'event=batch_projection action=empty_evidence outcome=unreadable exception_type=%s', type(error).__name__
+            'event=batch_projection action=empty_evidence outcome=%s exception_type=%s',
+            'retry' if transient else 'unreadable',
+            type(error).__name__,
         )
-        return False
+        # A result that cannot be read or parsed is no evidence; a storage hiccup keeps the wait.
+        return None if transient else False
     seconds = payload.get('audio_seconds') if isinstance(payload, dict) else None
     if (
         not isinstance(seconds, (int, float))
@@ -191,7 +198,10 @@ def park_head(
     # A multipart result's other parts plan their own outputs; one part's deleted target never holds them.
     if reason == 'deleted_target' and getattr(error, 'part_count', 1) != 1:
         return False
-    evidence = getattr(error, 'empty_evidence', True) is not False
+    evidence = getattr(error, 'empty_evidence', True)
+    if evidence is None:
+        return False  # The evidence read failed transiently; the next turn reads it again.
+    evidence = evidence is not False
     policy = ProjectionPolicy.from_dict(job['policy_parts']['projection'])
     sessions = []
 

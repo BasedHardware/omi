@@ -45,7 +45,7 @@ class CanonicalSourceUnavailable(SourceReuseUnavailable):
 
     park_reason = 'canonical_source_unavailable'
 
-    def __init__(self, *args, empty_evidence: bool = True):
+    def __init__(self, *args, empty_evidence: bool | None = True):
         super().__init__(*args)
         self.empty_evidence = empty_evidence
 
