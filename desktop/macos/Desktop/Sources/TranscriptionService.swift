@@ -208,7 +208,7 @@ class TranscriptionService: @unchecked Sendable {
   /// Replay frames from one open. A frame whose send fails goes back into
   /// `pendingAudio` at `restoredCount`, so failed frames keep their order ahead of
   /// audio deferred after the failure.
-  private final class ReplayBatch {
+  private final class ReplayBatch: @unchecked Sendable {  // mutated only under audioBufferLock
     let socket: URLSessionWebSocketTask?
     var restoredCount = 0
     init(socket: URLSessionWebSocketTask?) { self.socket = socket }
@@ -516,7 +516,7 @@ class TranscriptionService: @unchecked Sendable {
   }
 
   /// Actually send an audio chunk to the backend
-  private func sendAudioChunk(_ data: Data, onFailure: (() -> Void)? = nil) {
+  private func sendAudioChunk(_ data: Data, onFailure: (@Sendable () -> Void)? = nil) {
     #if DEBUG
       if let sink = audioFrameSinkForTesting {
         if isConnected, !sink(data) {
