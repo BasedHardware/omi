@@ -295,7 +295,15 @@ def test_auto_model_pick_stale_cache_preserved_on_refresh_failure(client, monkey
     assert resp1.status_code == 200
     assert resp1.json()["provider"] == "gptRealtime2"
 
+    from routers import auto_model
+
+    tick = [100.0]
+    attempts = 0
+    monkeypatch.setattr(auto_model, 'monotonic', lambda: tick[0])
+
     async def mock_failing(self, url, **kwargs):
+        nonlocal attempts
+        attempts += 1
         req = httpx.Request("GET", url)
         raise httpx.RequestError("Network drop", request=req)
 
@@ -304,7 +312,15 @@ def test_auto_model_pick_stale_cache_preserved_on_refresh_failure(client, monkey
 
     resp2 = client.get("/v1/auto/model-pick")
     assert resp2.status_code == 200
-    assert resp2.json()["provider"] == "gptRealtime2"
+    assert resp2.json() == resp1.json()
+    assert client.get("/v1/auto/model-pick").json() == resp1.json()
+    assert attempts == 1
+
+    tick[0] += auto_model.REFRESH_FAILURE_BACKOFF_SECONDS
+    monkeypatch.setattr(httpx.AsyncClient, "get", mock_success)
+    recovered = client.get("/v1/auto/model-pick").json()
+    assert recovered["provider"] == "gptRealtime2"
+    assert recovered["updated_at"] == 91000.0
 
 
 def test_auto_model_pick_unauthorized_empty_uid():
