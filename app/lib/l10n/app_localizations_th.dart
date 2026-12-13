@@ -15277,6 +15277,9 @@ class AppLocalizationsTh extends AppLocalizations {
   String get freeCapProWaiting => 'ถอดเสียงไฟล์บันทึกที่รออยู่';
 
   @override
+  String get planChoiceRowSubtitle => 'เลือกวิธีถอดเสียงต่อ';
+
+  @override
   String get freeCapPhoneSubtitle => 'ฟรี เปิดใช้ไว้จนกว่าคุณจะเปลี่ยนกลับ';
 
   @override

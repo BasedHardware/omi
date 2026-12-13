@@ -4632,6 +4632,7 @@
     "freeCapProUnlimited": "Необмежене хмарне транскрибування",
     "freeCapProAccuracy": "Найкраща точність",
     "freeCapProWaiting": "Транскрибує ваші записи в очікуванні",
+    "planChoiceRowSubtitle": "Виберіть, як продовжити транскрибування",
     "freeCapPhoneSubtitle": "Безкоштовно. Залишається ввімкненим, доки не переключитеся назад.",
     "transcribingOnThisPhone": "Транскрибування на цьому телефоні",
     "getPro": "Отримати Pro",

@@ -15393,6 +15393,9 @@ class AppLocalizationsRu extends AppLocalizations {
   String get freeCapProWaiting => 'Расшифровывает ожидающие записи';
 
   @override
+  String get planChoiceRowSubtitle => 'Выберите, как продолжить расшифровку';
+
+  @override
   String get freeCapPhoneSubtitle => 'Бесплатно. Остаётся включённым, пока вы не переключитесь обратно.';
 
   @override

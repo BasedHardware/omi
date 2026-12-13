@@ -15346,6 +15346,9 @@ class AppLocalizationsFa extends AppLocalizations {
   String get freeCapProWaiting => 'ضبط‌های در انتظار شما را رونویسی می‌کند';
 
   @override
+  String get planChoiceRowSubtitle => 'انتخاب کنید رونویسی چگونه ادامه پیدا کند';
+
+  @override
   String get freeCapPhoneSubtitle => 'رایگان. تا وقتی برنگردید روشن می‌ماند.';
 
   @override

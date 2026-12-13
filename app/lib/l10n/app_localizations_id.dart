@@ -15362,6 +15362,9 @@ class AppLocalizationsId extends AppLocalizations {
   String get freeCapProWaiting => 'Mentranskripsi rekaman Anda yang menunggu';
 
   @override
+  String get planChoiceRowSubtitle => 'Pilih cara melanjutkan transkripsi';
+
+  @override
   String get freeCapPhoneSubtitle => 'Gratis. Tetap aktif sampai Anda beralih kembali.';
 
   @override

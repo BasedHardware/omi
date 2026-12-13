@@ -15453,6 +15453,9 @@ class AppLocalizationsTa extends AppLocalizations {
   String get freeCapProWaiting => 'காத்திருக்கும் பதிவுகளை எழுத்துப்படியாக்குகிறது';
 
   @override
+  String get planChoiceRowSubtitle => 'எப்படி எழுத்துப்படியைத் தொடர்வது என்பதைத் தேர்வுசெய்க';
+
+  @override
   String get freeCapPhoneSubtitle => 'இலவசம். நீங்கள் மீண்டும் மாற்றும் வரை இயங்கும்.';
 
   @override

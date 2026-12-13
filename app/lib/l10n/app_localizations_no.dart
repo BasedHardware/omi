@@ -15350,6 +15350,9 @@ class AppLocalizationsNo extends AppLocalizations {
   String get freeCapProWaiting => 'Transkriberer ventende opptak';
 
   @override
+  String get planChoiceRowSubtitle => 'Velg hvordan du vil fortsette å transkribere';
+
+  @override
   String get freeCapPhoneSubtitle => 'Gratis. Forblir på til du bytter tilbake.';
 
   @override

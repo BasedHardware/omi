@@ -15390,6 +15390,9 @@ class AppLocalizationsNl extends AppLocalizations {
   String get freeCapProWaiting => 'Transcribeert je wachtende opnames';
 
   @override
+  String get planChoiceRowSubtitle => 'Kies hoe je verder wilt transcriberen';
+
+  @override
   String get freeCapPhoneSubtitle => 'Gratis. Blijft aan tot je terugschakelt.';
 
   @override

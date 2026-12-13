@@ -4632,6 +4632,7 @@
     "freeCapProUnlimited": "クラウド文字起こしが無制限",
     "freeCapProAccuracy": "最高の精度",
     "freeCapProWaiting": "待機中の録音を文字起こし",
+    "planChoiceRowSubtitle": "文字起こしを続ける方法を選んでください",
     "freeCapPhoneSubtitle": "無料。元に戻すまでオンのままです。",
     "transcribingOnThisPhone": "このスマートフォンで文字起こし中",
     "getPro": "Pro にする",

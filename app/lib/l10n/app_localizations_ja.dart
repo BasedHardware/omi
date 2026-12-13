@@ -15126,6 +15126,9 @@ class AppLocalizationsJa extends AppLocalizations {
   String get freeCapProWaiting => '待機中の録音を文字起こし';
 
   @override
+  String get planChoiceRowSubtitle => '文字起こしを続ける方法を選んでください';
+
+  @override
   String get freeCapPhoneSubtitle => '無料。元に戻すまでオンのままです。';
 
   @override

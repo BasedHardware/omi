@@ -15332,6 +15332,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get freeCapProWaiting => 'Transcribes your waiting recordings';
 
   @override
+  String get planChoiceRowSubtitle => 'Choose how to keep transcribing';
+
+  @override
   String get freeCapPhoneSubtitle => 'Free. Stays on until you switch back.';
 
   @override

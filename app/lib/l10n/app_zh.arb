@@ -4632,6 +4632,7 @@
     "freeCapProUnlimited": "无限云端转录",
     "freeCapProAccuracy": "最佳准确度",
     "freeCapProWaiting": "转录你等待中的录音",
+    "planChoiceRowSubtitle": "选择继续转录的方式",
     "freeCapPhoneSubtitle": "免费。在你切换回来之前保持开启。",
     "transcribingOnThisPhone": "正在此手机上转录",
     "getPro": "获取 Pro",

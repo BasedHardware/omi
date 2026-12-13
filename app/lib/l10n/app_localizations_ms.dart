@@ -15385,6 +15385,9 @@ class AppLocalizationsMs extends AppLocalizations {
   String get freeCapProWaiting => 'Mentranskripsi rakaman anda yang menunggu';
 
   @override
+  String get planChoiceRowSubtitle => 'Pilih cara untuk terus mentranskripsi';
+
+  @override
   String get freeCapPhoneSubtitle => 'Percuma. Kekal aktif sehingga anda bertukar semula.';
 
   @override

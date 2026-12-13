@@ -15343,6 +15343,9 @@ class AppLocalizationsBn extends AppLocalizations {
   String get freeCapProWaiting => 'আপনার অপেক্ষমাণ রেকর্ডিং ট্রান্সক্রাইব করে';
 
   @override
+  String get planChoiceRowSubtitle => 'কীভাবে ট্রান্সক্রিপশন চালিয়ে যাবেন বেছে নিন';
+
+  @override
   String get freeCapPhoneSubtitle => 'বিনামূল্যে। ফিরে না যাওয়া পর্যন্ত চালু থাকবে।';
 
   @override

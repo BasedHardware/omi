@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-home-plan-choice-light.png",
+      "platform": "mobile-ios",
+      "description": "Home, light: a free account out of cloud minutes that has not chosen. The row stays in the prompt slot under Today until Omi Pro or this phone is picked; it cannot be swiped away.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-home-phone-took-over-light.png",
+      "platform": "mobile-ios",
+      "description": "Home, light: the phone took over transcription on its own. The same row says so once, until it is opened or swiped away.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-plan-choice-sheet-light.png",
+      "platform": "mobile-ios",
+      "description": "Light: the existing limit sheet the row opens, unchanged: Omi Pro or Transcribe on this phone.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-ios-home-plan-choice-dark.png",
+      "platform": "mobile-ios",
+      "description": "Home, dark: the row asking how to keep transcribing.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "005-mobile-ios-home-phone-took-over-dark.png",
+      "platform": "mobile-ios",
+      "description": "Home, dark: the notice that the phone took over.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "006-mobile-ios-plan-choice-sheet-dark.png",
+      "platform": "mobile-ios",
+      "description": "Dark: the existing limit sheet the row opens.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

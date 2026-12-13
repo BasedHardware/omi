@@ -4632,6 +4632,7 @@
     "freeCapProUnlimited": "Rajaton pilvilitterointi",
     "freeCapProAccuracy": "Paras tarkkuus",
     "freeCapProWaiting": "Litteroi odottavat tallenteesi",
+    "planChoiceRowSubtitle": "Valitse, miten litterointi jatkuu",
     "freeCapPhoneSubtitle": "Ilmainen. Pysyy päällä, kunnes vaihdat takaisin.",
     "transcribingOnThisPhone": "Litteroidaan tällä puhelimella",
     "getPro": "Hanki Pro",

@@ -15411,6 +15411,9 @@ class AppLocalizationsRo extends AppLocalizations {
   String get freeCapProWaiting => 'Transcrie înregistrările în așteptare';
 
   @override
+  String get planChoiceRowSubtitle => 'Alege cum continui transcrierea';
+
+  @override
   String get freeCapPhoneSubtitle => 'Gratuit. Rămâne activ până revii.';
 
   @override

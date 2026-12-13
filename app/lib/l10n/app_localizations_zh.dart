@@ -15101,6 +15101,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get freeCapProWaiting => '转录你等待中的录音';
 
   @override
+  String get planChoiceRowSubtitle => '选择继续转录的方式';
+
+  @override
   String get freeCapPhoneSubtitle => '免费。在你切换回来之前保持开启。';
 
   @override

@@ -4674,6 +4674,7 @@
     "freeCapProUnlimited": "Ubegrænset transskription i skyen",
     "freeCapProAccuracy": "Bedste nøjagtighed",
     "freeCapProWaiting": "Transskriberer dine ventende optagelser",
+    "planChoiceRowSubtitle": "Vælg, hvordan du vil fortsætte med at transskribere",
     "freeCapPhoneSubtitle": "Gratis. Forbliver slået til, indtil du skifter tilbage.",
     "transcribingOnThisPhone": "Transskriberer på denne telefon",
     "getPro": "Få Pro",

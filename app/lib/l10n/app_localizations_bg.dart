@@ -15398,6 +15398,9 @@ class AppLocalizationsBg extends AppLocalizations {
   String get freeCapProWaiting => 'Транскрибира чакащите ви записи';
 
   @override
+  String get planChoiceRowSubtitle => 'Изберете как да продължи транскрипцията';
+
+  @override
   String get freeCapPhoneSubtitle => 'Безплатно. Остава включено, докато не превключите обратно.';
 
   @override

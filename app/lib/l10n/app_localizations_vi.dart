@@ -15348,6 +15348,9 @@ class AppLocalizationsVi extends AppLocalizations {
   String get freeCapProWaiting => 'Chép lời các bản ghi đang chờ';
 
   @override
+  String get planChoiceRowSubtitle => 'Chọn cách tiếp tục chép lời';
+
+  @override
   String get freeCapPhoneSubtitle => 'Miễn phí. Giữ nguyên cho đến khi bạn chuyển lại.';
 
   @override

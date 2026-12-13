@@ -15132,6 +15132,9 @@ class AppLocalizationsKo extends AppLocalizations {
   String get freeCapProWaiting => '대기 중인 녹음을 전사합니다';
 
   @override
+  String get planChoiceRowSubtitle => '전사를 이어갈 방법을 선택하세요';
+
+  @override
   String get freeCapPhoneSubtitle => '무료. 다시 전환할 때까지 유지됩니다.';
 
   @override

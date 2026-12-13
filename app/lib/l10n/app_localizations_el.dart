@@ -15449,6 +15449,9 @@ class AppLocalizationsEl extends AppLocalizations {
   String get freeCapProWaiting => 'Μεταγράφει τις εγγραφές σας σε αναμονή';
 
   @override
+  String get planChoiceRowSubtitle => 'Επιλέξτε πώς θα συνεχιστεί η μεταγραφή';
+
+  @override
   String get freeCapPhoneSubtitle => 'Δωρεάν. Παραμένει ενεργό μέχρι να επιστρέψετε.';
 
   @override

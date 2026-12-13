@@ -15363,6 +15363,9 @@ class AppLocalizationsTr extends AppLocalizations {
   String get freeCapProWaiting => 'Bekleyen kayıtlarınızı yazıya döker';
 
   @override
+  String get planChoiceRowSubtitle => 'Transkripsiyona nasıl devam edileceğini seçin';
+
+  @override
   String get freeCapPhoneSubtitle => 'Ücretsiz. Geri dönene kadar açık kalır.';
 
   @override

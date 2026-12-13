@@ -4632,6 +4632,7 @@
     "freeCapProUnlimited": "Neribotas transkribavimas debesyje",
     "freeCapProAccuracy": "Didžiausias tikslumas",
     "freeCapProWaiting": "Transkribuoja laukiančius įrašus",
+    "planChoiceRowSubtitle": "Pasirinkite, kaip tęsti transkribavimą",
     "freeCapPhoneSubtitle": "Nemokama. Lieka įjungta, kol perjungsite atgal.",
     "transcribingOnThisPhone": "Transkribuojama šiame telefone",
     "getPro": "Gauti Pro",

@@ -389,6 +389,13 @@ void main() {
     });
   });
 
+  test('a credit after the plan is spent prepares the model however much of it is left', () {
+    expect(
+        OnDeviceSttPreparer.shouldPrepareFor(
+            const TranscriptionAllowanceSnapshot(mode: 'managed', reason: 'support_credit', remainingSeconds: 172800)),
+        isTrue);
+  });
+
   group('review round 1', () {
     test('transient on_device reasons never prepare a model', () {
       for (final reason in SttModeResolver.transientAllowanceReasons) {
