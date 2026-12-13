@@ -474,7 +474,7 @@ void main() {
     // #21177 follow-up: the card offered Sync for these, and Sync skipped them.
     await _pump(tester, _tooOldAfternoon());
 
-    expect(find.textContaining('need attention'), findsWidgets);
+    expect(find.text('Needs attention · 1 recording'), findsOneWidget);
     expect(find.text('Sync'), findsNothing);
     expect(find.byKey(const Key('offline_sync_card_retry_attention')), findsNothing);
   });

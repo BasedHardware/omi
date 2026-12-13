@@ -36,7 +36,7 @@ type Subscription struct {
 	Phone            object     `json:"phone_call_quota"`
 	GrandfatherUntil *int64     `json:"desktop_grandfather_until"`
 	Allowance        *Allowance `json:"transcription_allowance"`
-	Held             object     `json:"held_audio,omitempty"`
+	Held             *HeldAudio `json:"held_audio,omitempty"`
 	Backlog          *Backlog   `json:"processing_backlog,omitempty"`
 	Vectors          *bool      `json:"cloud_screen_vectors,omitempty"`
 	PaymentIssue     object     `json:"payment_issue,omitempty"`
@@ -68,4 +68,24 @@ func (s *Subscription) project() {
 	if limits, ok := s.Plan["limits"].(object); ok {
 		limits["transcription_seconds"] = a.Limit
 	}
+}
+
+// FreeSeconds is the monthly on-demand allowance and the lifetime introductory ceiling.
+const FreeSeconds = 18_000
+
+// HeldRecording contains no object reference or capture evidence.
+type HeldRecording struct {
+	ID        string `json:"id"`
+	StartedAt int64  `json:"started_at"`
+	Seconds   int64  `json:"seconds"`
+}
+
+// HeldAudio totals include all recordings, even beyond the returned page.
+type HeldAudio struct {
+	Count      int64           `json:"count"`
+	Seconds    int64           `json:"seconds"`
+	Recordings []HeldRecording `json:"recordings"`
+	ResetAt    int64           `json:"reset_at"`
+	RetainLive bool            `json:"retain_live"`
+	State      string          `json:"state"`
 }

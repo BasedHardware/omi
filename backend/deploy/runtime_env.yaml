@@ -2310,6 +2310,9 @@ environments:
             OMI_LLM_GATEWAY_SERVICE_TOKEN:
               secret: OMI_LLM_GATEWAY_SERVICE_TOKEN
               version: latest
+            MEMORY_V3_CURSOR_SECRET:
+              secret: MEMORY_V3_CURSOR_SECRET
+              version: latest
             POSTHOG_PROJECT_API_KEY:
               secret: POSTHOG_PROJECT_API_KEY
               version: latest
@@ -2536,6 +2539,9 @@ environments:
             MEMORY_TYPESENSE_COLLECTION:
               value: canonical_memory_atoms
               category: memory_rollout
+            MEMORY_V3_CURSOR_SECRET_VERSION:
+              value: dev-v1
+              category: memory_rollout
             POSTHOG_HOST:
               category: telemetry
               value: https://app.posthog.com
@@ -2739,6 +2745,7 @@ environments:
             SILENT_DEVICE_PUSH_MODE: {value: 'off', category: rollout}
             SUMMARY_READY_PUSH_MODE: {value: 'off', category: rollout}
             FIRST_WEEK_SILENCE_PUSH_MODE: {value: 'off', category: rollout}
+            SKIP_DAY_SILENCE_PUSH_MODE: {value: 'off', category: rollout}
             TRIAL_DECLINE_PUSH_MODE: {value: 'off', category: rollout}
             OMI_FIRESTORE_DATA_PLANE_DATABASE_ID:
               value: omi-uc1
@@ -6347,6 +6354,9 @@ environments:
             OMI_LLM_GATEWAY_SERVICE_TOKEN:
               secret: OMI_LLM_GATEWAY_SERVICE_TOKEN
               version: latest
+            MEMORY_V3_CURSOR_SECRET:
+              secret: MEMORY_V3_CURSOR_SECRET
+              version: latest
             GO_BATCH_SESSION_EDGE_KEY:
               secret: go-batch-session-edge-key
               version: '1'
@@ -6597,6 +6607,9 @@ environments:
             MEMORY_TYPESENSE_COLLECTION:
               value: canonical_memory_atoms
               category: memory_rollout
+            MEMORY_V3_CURSOR_SECRET_VERSION:
+              value: prod-v1
+              category: memory_rollout
             POSTHOG_HOST:
               category: telemetry
               value: https://us.posthog.com
@@ -6632,7 +6645,7 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'on', category: rollout}
-            ENRICHMENT_STUCK_DEFER_PROGRESSIVE_BACKOFF: {value: 'true', category: rollout}
+            ENRICHMENT_STUCK_DEFER_PROGRESSIVE_BACKOFF: {value: 'false', category: rollout}
             RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
             RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
             GO_BATCH_WORKERD_URL:
@@ -6785,13 +6798,13 @@ environments:
               value: open
               category: config
             BATCH_PIPELINE_BACKLOG_RELEASE_RATE_PER_HOUR:
-              value: '120'
+              value: '5000'
               category: config
             BATCH_PIPELINE_BACKLOG_RELEASE_REACH_SECONDS:
               value: '0'
               category: config
             BATCH_PIPELINE_BACKLOG_RELEASE_MODE:
-              value: allowlist_only
+              value: all
               category: config
             BATCH_FINAL_PASS_ENABLED:
               value: 'false'
@@ -7049,6 +7062,7 @@ environments:
             SILENT_DEVICE_PUSH_MODE: {value: 'on', category: rollout}
             SUMMARY_READY_PUSH_MODE: {value: 'on', category: rollout}
             FIRST_WEEK_SILENCE_PUSH_MODE: {value: dry_run, category: rollout}
+            SKIP_DAY_SILENCE_PUSH_MODE: {value: dry_run, category: rollout}
             TRIAL_DECLINE_PUSH_MODE: {value: 'on', category: rollout}
             FIRESTORE_DATABASE_ID:
               value: omi-uc1
@@ -7069,6 +7083,15 @@ environments:
               value: '13151'
             OMI_CUSTOMER_DATA_PROJECT:
               value: based-hardware
+            OMI_FLAGS_FIRESTORE_PROJECT:
+              value: based-hardware
+              category: service_discovery
+            OMI_FLAGS_FIRESTORE_DATABASE:
+              value: omi-flags
+              category: service_discovery
+            POSTHOG_EXPERIMENT_CAPTURE_TOKEN:
+              value: phc_z3qUFhGUgYIOMYnfxVSrLmYISQvbgph8iREQv3sez3Y
+              category: telemetry
             CONVERSATIONS_V3:
               value: 'on'
               category: ops_kill

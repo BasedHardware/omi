@@ -3749,6 +3749,31 @@ def test_prod_capture_mark_token_is_only_on_cloud_run_backend():
             assert 'POSTHOG_CAPTURE_MARK_TOKEN' not in env, scope
 
 
+def test_prod_experiment_capture_token_is_only_on_the_notifications_job():
+    """The first-week silence push experiment records its events there; the job's product family stays off."""
+    validator = load_validator()
+    manifest = validator._load_yaml(validator.DEFAULT_MANIFEST)
+    prod = manifest['environments']['prod']
+    job_env = prod['cloud_run']['jobs']['notifications-job']['env']
+    job_secrets = prod['cloud_run']['jobs']['notifications-job'].get('secrets') or {}
+    token = prod['gke']['backend-listen']['env']['POSTHOG_PRODUCT_CAPTURE_TOKEN']['value']
+    assert job_env['POSTHOG_EXPERIMENT_CAPTURE_TOKEN'] == {'value': token, 'category': 'telemetry'}
+    for name in ('POSTHOG_PRODUCT_CAPTURE_TOKEN', 'POSTHOG_PROJECT_API_KEY', 'POSTHOG_API_KEY'):
+        assert name not in job_env and name not in job_secrets, name
+    assert job_env['OMI_FLAGS_FIRESTORE_PROJECT']['value'] == 'based-hardware'
+    assert job_env['OMI_FLAGS_FIRESTORE_DATABASE']['value'] == 'omi-flags'
+    assert job_env['FIRST_WEEK_SILENCE_PUSH_MODE']['value'] == 'dry_run'
+    assert job_env['SKIP_DAY_SILENCE_PUSH_MODE']['value'] == 'dry_run'
+
+    classification = json.loads((ROOT.parent / 'config/deployment-setting-classification.json').read_text())
+    assert 'POSTHOG_EXPERIMENT_CAPTURE_TOKEN' in classification['kinds']['config']
+    assert 'POSTHOG_EXPERIMENT_CAPTURE_TOKEN' not in classification['kinds']['secret']
+
+    for scope, env in _manifest_env_blocks(prod):
+        if scope != 'cloud_run/jobs/notifications-job':
+            assert 'POSTHOG_EXPERIMENT_CAPTURE_TOKEN' not in env, scope
+
+
 def test_prod_product_capture_token_is_scoped_to_gke_listen_and_pusher():
     validator = load_validator()
     manifest = validator._load_yaml(validator.DEFAULT_MANIFEST)

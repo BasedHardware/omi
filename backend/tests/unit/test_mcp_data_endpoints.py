@@ -893,9 +893,13 @@ class TestChat:
 
     @patch('utils.mcp_server.handlers.other.chat_db')
     def test_tool(self, mock_db):
-        mock_db.get_messages.return_value = [{'id': 'm1', 'text': 'hi', 'sender': 'ai', 'type': 'text'}]
+        mock_db.get_messages.return_value = [
+            {'id': 'm1', 'text': 'hi', 'sender': 'ai', 'type': 'text'},
+            {'id': 'm2', 'text': 'hi', 'sender': 'human', 'type': 'text', 'server_input_source': 'voice_upload'},
+        ]
         result = sse.execute_tool(UID, 'get_chat_messages', {'limit': 10})
-        assert result['messages'][0]['sender'] == 'ai'
+        assert 'input_source' not in result['messages'][0]
+        assert result['messages'][1]['input_source'] == 'voice_upload'
 
 
 class TestPeople:
