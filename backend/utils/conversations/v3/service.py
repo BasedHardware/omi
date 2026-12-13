@@ -2389,6 +2389,8 @@ async def summarise(uid, cid, lane=handoff.BACKGROUND):
             pass_budget.admit_expensive_work(models.SUMMARY_REQUEST_TIMEOUT_SECONDS)
             lane_args = {'lane': lane} if lane != handoff.BACKGROUND else {}
             result = await _process_leased(uid, current, token, **lane_args)
+            if result != NOT_BEGUN:
+                pass_budget.settled()
     except FinalizationOwnedElsewhere:
         return 'done'
     except Conflict as error:
