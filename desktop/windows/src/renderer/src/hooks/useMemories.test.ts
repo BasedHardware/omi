@@ -26,6 +26,7 @@ vi.mock('../lib/authSessionScope', () => ({
   captureAuthRequestScope: (generation: number) => ({ __authGeneration: generation })
 }))
 
+import { cache, publish } from '../lib/memoriesCache'
 import { useMemories, type Memory } from './useMemories'
 
 const memory = (id: string, content: string, visibility?: string): unknown => ({
@@ -211,6 +212,55 @@ describe('useMemories — edit/visibility query-param contract (C9)', () => {
     ).rejects.toThrow('network down')
 
     expect(result.current.memories.find((m) => m.id === 'm1')?.content).toBe('Original content')
+  })
+
+  it('reverts a failed edit by id even when cache.list was re-mapped while the edit was in flight', async () => {
+    const { result } = renderHook(() => useMemories())
+    await act(async () => {
+      await result.current.refresh()
+    })
+    let fail = (_error: Error): void => {
+      throw new Error('request not started')
+    }
+    omiApiPatch.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          fail = reject
+        })
+    )
+    await act(async () => {
+      const pending = result.current.editMemory('m1', 'Unsaved draft after remap')
+      // Re-map cache.list into fresh cloned row objects so object identity with optimisticRow is lost
+      publish((cache.list ?? []).map((m) => ({ ...m })))
+      fail(new Error('edit failed'))
+      await expect(pending).rejects.toThrow('edit failed')
+    })
+    expect(result.current.memories.find((m) => m.id === 'm1')?.content).toBe('Original content')
+  })
+
+  it('does not overwrite a newer edit on the same row when an earlier edit fails', async () => {
+    const { result } = renderHook(() => useMemories())
+    await act(async () => {
+      await result.current.refresh()
+    })
+    let failFirst = (_error: Error): void => {
+      throw new Error('first request not started')
+    }
+    omiApiPatch
+      .mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            failFirst = reject
+          })
+      )
+      .mockResolvedValueOnce({ data: { status: 'ok' } })
+    await act(async () => {
+      const first = result.current.editMemory('m1', 'Stale first draft')
+      await result.current.editMemory('m1', 'Newer saved content')
+      failFirst(new Error('first failed'))
+      await expect(first).rejects.toThrow('first failed')
+    })
+    expect(result.current.memories.find((m) => m.id === 'm1')?.content).toBe('Newer saved content')
   })
 })
 

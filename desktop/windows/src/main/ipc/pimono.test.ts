@@ -61,6 +61,12 @@ vi.mock('../codingAgent/piMono', () => ({
 }))
 // The token verifier: mocked so the wiring test controls "genuine vs forged"
 // without real crypto/cert fetches. Its own suite proves it rejects bad tokens.
+const requestFreshSessionMock = vi.hoisted(() =>
+  vi.fn<() => Promise<{ token: string; desktopApiBase?: string } | null>>(async () => null)
+)
+vi.mock('../assistants/core/session', () => ({
+  requestFreshSession: requestFreshSessionMock
+}))
 vi.mock('../auth/firebaseIdToken', () => ({
   verifyFirebaseIdToken: vi.fn(() => Promise.resolve(null))
 }))
@@ -77,13 +83,15 @@ import {
 import { DEFAULT_LOCAL_OWNER_ID } from '../agentKernel/controlTools'
 import {
   __resetPiMonoSessionForTests,
-  __setByokKeyStoreForTests
+  __setByokKeyStoreForTests,
+  ensureFreshPiMonoSession
 } from '../codingAgent/piMonoSession'
 import {
   getAssistantSettingsOwner,
   registerAssistantSettingsHandlers,
   _resetAssistantSettingsForTests
 } from './assistantSettings'
+import { _resetForTests as _resetAppSettingsForTests } from '../appSettings'
 import type { AssistantSettingsView } from '../../shared/types'
 import type { ByokKeyStore } from '../agentKernel/byokStore'
 
@@ -104,6 +112,10 @@ beforeEach(() => {
   handlers.clear()
   verify.mockReset()
   verify.mockResolvedValue(null)
+  requestFreshSessionMock.mockReset()
+  requestFreshSessionMock.mockResolvedValue(null)
+  _resetAppSettingsForTests()
+  rmSync(join(dir, 'app-settings.json'), { force: true })
   resetControlPlaneForTests()
   __resetPiMonoSessionForTests()
   __setByokKeyStoreForTests(noByok)
@@ -204,6 +216,72 @@ describe('pimono:setSession — control-plane owner wiring', () => {
     await setSession({ token: 'fresh-A', desktopApiBase: base })
     finish(null)
     await old
+    expect(controlPlaneOwnerId()).toBe('account-A')
+    expect(getAssistantSettingsOwner()).toBe('account-A')
+  })
+
+  it('keeps the previous verified owner active during a same-account token refresh', async () => {
+    const tokenFor = (sub: string, jti: string): string =>
+      `h.${Buffer.from(JSON.stringify({ sub, jti })).toString('base64url')}.s`
+    verify.mockResolvedValueOnce('account-A')
+    await setSession({ token: tokenFor('account-A', '1'), desktopApiBase: base })
+    expect(controlPlaneOwnerId()).toBe('account-A')
+    expect(getAssistantSettingsOwner()).toBe('account-A')
+
+    let finish = (_uid: string | null): void => {
+      throw new Error('verification not started')
+    }
+    verify.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve
+        })
+    )
+    const refreshing = setSession({ token: tokenFor('account-A', '2'), desktopApiBase: base })
+    // Owner must never fall back to default or null while re-verifying the same account.
+    expect(hasKnownControlPlaneOwner()).toBe(true)
+    expect(controlPlaneOwnerId()).toBe('account-A')
+    expect(getAssistantSettingsOwner()).toBe('account-A')
+
+    const setSettingsHandler = handlers.get('assistants:setSettings')
+    if (!setSettingsHandler) throw new Error('assistants:setSettings was not registered')
+    const duringRefresh = setSettingsHandler(
+      {},
+      { memoryEnabled: true },
+      'account-A'
+    ) as AssistantSettingsView
+    expect(duringRefresh.memoryEnabled).toBe(true)
+
+    finish('account-A')
+    await refreshing
+    expect(controlPlaneOwnerId()).toBe('account-A')
+    expect(getAssistantSettingsOwner()).toBe('account-A')
+  })
+
+  it('keeps verified ownership when ensureFreshPiMonoSession replaces the session object at spawn', async () => {
+    const tokenFor = (sub: string, jti: string): string =>
+      `h.${Buffer.from(JSON.stringify({ sub, jti })).toString('base64url')}.s`
+    let finish = (_uid: string | null): void => {
+      throw new Error('verification not started')
+    }
+    verify.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve
+        })
+    )
+    const initialToken = tokenFor('account-A', 'initial')
+    const pulledToken = tokenFor('account-A', 'spawn-pull')
+    requestFreshSessionMock.mockResolvedValueOnce({ token: pulledToken, desktopApiBase: base })
+
+    const relay = setSession({ token: initialToken, desktopApiBase: base })
+    // Simulate a concurrent pi-mono spawn replacing the session wrapper object in place.
+    const refreshed = await ensureFreshPiMonoSession()
+    expect(refreshed?.token).toBe(pulledToken)
+
+    finish('account-A')
+    await relay
+    expect(hasKnownControlPlaneOwner()).toBe(true)
     expect(controlPlaneOwnerId()).toBe('account-A')
     expect(getAssistantSettingsOwner()).toBe('account-A')
   })

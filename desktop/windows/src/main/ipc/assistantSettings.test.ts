@@ -182,16 +182,28 @@ describe('assistantSettings IPC', () => {
       expect(getAssistantSettingsOwner()).toBe('verified-user')
     })
 
-    it('rejects owner-tagged writes without an owner while keeping local untagged settings usable', () => {
+    it('persists owner-tagged writes when verification is unavailable (no verified owner yet)', () => {
+      const persisted = invoke(
+        'assistants:setSettings',
+        { memoryEnabled: true },
+        'signed-in-unverified-user'
+      ) as AssistantSettingsView
+      expect(persisted.memoryEnabled).toBe(true)
+      expect(getAppSettings().memoryEnabled).toBe(true)
+    })
+
+    it('rejects owner-tagged writes after explicit sign-out while keeping local untagged settings usable', () => {
+      setAssistantSettingsOwner('active-user')
+      setAssistantSettingsOwner(null, { signedOut: true })
       const rejected = invoke(
         'assistants:setSettings',
         { memoryEnabled: true },
-        'signed-out-user'
+        'active-user'
       ) as AssistantSettingsView
       expect(rejected.memoryEnabled).toBe(false)
       const embeddedOwner = invoke('assistants:setSettings', {
         memoryEnabled: true,
-        ownerUid: 'signed-out-user'
+        ownerUid: 'active-user'
       }) as AssistantSettingsView
       expect(embeddedOwner.memoryEnabled).toBe(false)
       const local = invoke('assistants:setSettings', {

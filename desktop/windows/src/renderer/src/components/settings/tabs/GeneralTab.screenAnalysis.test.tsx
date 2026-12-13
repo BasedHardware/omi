@@ -92,4 +92,16 @@ describe('GeneralTab ScreenAnalysisRow', () => {
     })
     expect(sw().getAttribute('aria-checked')).toBe('false')
   })
+
+  it('re-syncs toggle to the stored projection when a write is dropped by main', async () => {
+    setSettings.mockResolvedValueOnce({ ...VIEW, screenAnalysisEnabled: true })
+    renderRow()
+    await screen.findByText('Screen Analysis')
+    expect(sw().getAttribute('aria-checked')).toBe('true')
+    await act(async () => {
+      fireEvent.click(sw())
+      await Promise.resolve()
+    })
+    expect(sw().getAttribute('aria-checked')).toBe('true')
+  })
 })

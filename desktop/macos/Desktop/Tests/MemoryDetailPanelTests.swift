@@ -114,6 +114,22 @@ final class MemoryDetailPanelTests: XCTestCase {
     XCTAssertFalse(viewModel.isSavingMemoryEdit)
   }
 
+  func testSaveWithoutAuthorizationSnapshotSetsEditError() async {
+    RuntimeOwnerAuthorizationAuthority.shared.beginTransition()
+    let viewModel = MemoriesViewModel()
+    let original = makeMemory(id: "no-auth-edit", content: "original")
+    viewModel.selectedMemory = original
+    viewModel.editingMemory = original
+    viewModel.editText = "draft without auth"
+
+    let saved = await viewModel.saveEditedMemory(original)
+
+    XCTAssertFalse(saved)
+    XCTAssertNotNil(viewModel.editError)
+    XCTAssertEqual(viewModel.editText, "draft without auth")
+    XCTAssertEqual(viewModel.editingMemory?.id, original.id)
+  }
+
   func testCanonicalReplacementAndSupersededCacheRowCommitTogether() async throws {
     let original = makeMemory(id: "old-correction", content: "before")
     let replacement = makeMemory(id: "new-correction", content: "after")

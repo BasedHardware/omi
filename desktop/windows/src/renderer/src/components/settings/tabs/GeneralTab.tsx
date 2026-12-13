@@ -200,12 +200,13 @@ export function ScreenAnalysisRow(): React.JSX.Element {
   }, [])
 
   const change = (next: boolean): void => {
-    setOn(next) // optimistic; the coordinator re-syncs off the settings write
-    if (user?.uid) {
-      void window.omi?.assistantsSetSettings?.({ screenAnalysisEnabled: next }, user.uid)
-    } else {
-      void window.omi?.assistantsSetSettings?.({ screenAnalysisEnabled: next })
-    }
+    setOn(next) // optimistic; re-sync to the returned projection so dropped writes never drift
+    const req = user?.uid
+      ? window.omi?.assistantsSetSettings?.({ screenAnalysisEnabled: next }, user.uid)
+      : window.omi?.assistantsSetSettings?.({ screenAnalysisEnabled: next })
+    void req?.then((view) => {
+      if (view) setOn(view.screenAnalysisEnabled)
+    })
   }
 
   return (

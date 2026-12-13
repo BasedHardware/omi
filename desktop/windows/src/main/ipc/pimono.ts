@@ -9,13 +9,22 @@
 
 import { ipcMain } from 'electron'
 import { configurePiMonoSession, getPiMonoSession } from '../codingAgent/piMonoSession'
-import { ensurePiMonoAdapterRegistered, setControlPlaneOwner } from '../agentKernel/controlPlane'
+import {
+  controlPlaneOwnerId,
+  ensurePiMonoAdapterRegistered,
+  hasKnownControlPlaneOwner,
+  setControlPlaneOwner
+} from '../agentKernel/controlPlane'
 import { verifyFirebaseIdToken } from '../auth/firebaseIdToken'
-import { setAssistantSettingsOwner } from './assistantSettingsOwner'
+import { decodeUidFromIdToken } from '../auth/omiAuth'
+import { getAssistantSettingsOwner, setAssistantSettingsOwner } from './assistantSettingsOwner'
+
+let sessionRelayEpoch = 0
 
 /** Registers the `pimono:*` IPC handlers backing the session store. */
 export function registerPiMonoHandlers(): void {
   ipcMain.handle('pimono:setSession', async (_e, session: unknown): Promise<void> => {
+    const myEpoch = ++sessionRelayEpoch
     configurePiMonoSession(session)
     // Wire the control-plane owner to the signed-in user, HOST-DERIVED and
     // SIGNATURE-VERIFIED. The relayed payload carries no uid; we take it from the
@@ -33,13 +42,44 @@ export function registerPiMonoHandlers(): void {
     // kernel chat + control tools. Fail closed, never fall back to the decode path.
     // On sign-out (session === null) it resets to default.
     const current = getPiMonoSession()
-    setControlPlaneOwner(null)
-    setAssistantSettingsOwner(null)
-    const uid = current ? await verifyFirebaseIdToken(current.token) : null
-    // configurePiMonoSession creates a new admitted session object even when
-    // signing back into the same UID/token. An older verifier cannot rebind
-    // either owner after a newer credential or sign-out replaced that object.
-    if (getPiMonoSession() !== current) return
+    if (!current) {
+      setControlPlaneOwner(null)
+      setAssistantSettingsOwner(null, { signedOut: true })
+      return
+    }
+    const previousOwner = hasKnownControlPlaneOwner()
+      ? controlPlaneOwnerId()
+      : getAssistantSettingsOwner()
+    // Preserve the already-verified owner during an in-flight same-account token
+    // refresh (decoded sub is used ONLY to decide whether to keep existing
+    // verified ownership during re-verify, never to grant or switch ownership).
+    const candidateUid = decodeUidFromIdToken(current.token)
+    const sameAccountRefresh = Boolean(
+      previousOwner && candidateUid && candidateUid === previousOwner
+    )
+    if (!sameAccountRefresh) {
+      setControlPlaneOwner(null)
+      setAssistantSettingsOwner(null, { signedOut: Boolean(previousOwner) })
+    }
+
+    const uid = await verifyFirebaseIdToken(current.token)
+    // Fence on relay epoch + active token/uid rather than session object
+    // identity: ensureFreshPiMonoSession replaces the session wrapper object at
+    // spawn without changing the signed-in account, and must not leave both
+    // owners unset until the next hourly relay.
+    const active = getPiMonoSession()
+    if (myEpoch !== sessionRelayEpoch || !active) return
+    const activeUid = decodeUidFromIdToken(active.token)
+    const tokenMatches = active.token === current.token
+    const sameAccountSpawnRefresh = uid !== null && activeUid !== '' && activeUid === uid
+    if (!tokenMatches && !sameAccountSpawnRefresh) {
+      const refreshedUid = await verifyFirebaseIdToken(active.token)
+      if (myEpoch !== sessionRelayEpoch || getPiMonoSession()?.token !== active.token) return
+      setControlPlaneOwner(refreshedUid)
+      setAssistantSettingsOwner(refreshedUid)
+      ensurePiMonoAdapterRegistered()
+      return
+    }
     setControlPlaneOwner(uid)
     setAssistantSettingsOwner(uid)
     // Register the managed-cloud pi-mono adapter into the kernel now that a

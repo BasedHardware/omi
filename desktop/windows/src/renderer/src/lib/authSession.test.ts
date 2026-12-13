@@ -42,6 +42,16 @@ beforeEach(() => {
   __resetReauthGuardForTest()
 })
 
+it('does not advance session generation on Firebase initial auth emission on launch', () => {
+  const before = getAuthSessionGeneration()
+  h.authCb?.({ uid: 'initial-user' })
+  expect(getAuthSessionGeneration()).toBe(before)
+
+  // Subsequent transitions still advance generation and revoke older scopes.
+  h.authCb?.(null)
+  expect(getAuthSessionGeneration()).toBe(before + 1)
+})
+
 it('revokes earlier request scopes across sign-out and same-account sign-in', () => {
   h.authCb?.({ uid: 'same-account' })
   const original = getAuthSessionGeneration()

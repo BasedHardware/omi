@@ -1788,9 +1788,11 @@ class MemoriesViewModel: ObservableObject {
   @discardableResult
   func saveEditedMemory(_ memory: ServerMemory) async -> Bool {
     let trimmed = editText.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty, !isSavingMemoryEdit,
-      let authorization = RuntimeOwnerIdentity.captureAuthorizationSnapshot()
-    else { return false }
+    guard !trimmed.isEmpty, !isSavingMemoryEdit else { return false }
+    guard let authorization = RuntimeOwnerIdentity.captureAuthorizationSnapshot() else {
+      editError = "Your sign-in session is not ready. Please sign in again and retry."
+      return false
+    }
     memoryEditGeneration &+= 1
     let generation = memoryEditGeneration
     isSavingMemoryEdit = true

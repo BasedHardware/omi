@@ -50,7 +50,8 @@ async function patchMemoryOptimistic(
   id: string,
   urlPath: string,
   value: string,
-  apply: (m: Memory) => Memory
+  apply: (m: Memory) => Memory,
+  revertIfUnchanged: (current: Memory, original: Memory) => Memory
 ): Promise<Memory | null> {
   const originUid = getCacheUid()
   const originGeneration = getAuthSessionGeneration()
@@ -92,7 +93,15 @@ async function patchMemoryOptimistic(
     // A's cache, so re-publishing A's `prev` list would stamp it under B.
     if (isCurrent()) {
       const original = prev.find((m) => m.id === id)
-      if (original) publish((cache.list ?? []).map((m) => (m === optimisticRow ? original : m)))
+      if (original) {
+        publish(
+          (cache.list ?? []).map((m) => {
+            if (m.id !== id) return m
+            if (m === optimisticRow) return original
+            return revertIfUnchanged(m, original)
+          })
+        )
+      }
     }
     throw e
   }
@@ -195,10 +204,17 @@ export function useMemories(): {
   const editMemory = async (id: string, content: string): Promise<Memory | null> => {
     const text = content.trim()
     if (!text) return null
-    return await patchMemoryOptimistic(id, `/v3/memories/${id}`, text, (m) => ({
-      ...m,
-      content: text
-    }))
+    return await patchMemoryOptimistic(
+      id,
+      `/v3/memories/${id}`,
+      text,
+      (m) => ({
+        ...m,
+        content: text
+      }),
+      (current, original) =>
+        current.content === text ? { ...current, content: original.content } : current
+    )
   }
 
   // Same query-param contract as editMemory, for PATCH /v3/memories/{id}/visibility.
@@ -206,10 +222,19 @@ export function useMemories(): {
     id: string,
     visibility: 'public' | 'private'
   ): Promise<void> => {
-    await patchMemoryOptimistic(id, `/v3/memories/${id}/visibility`, visibility, (m) => ({
-      ...m,
-      visibility
-    }))
+    await patchMemoryOptimistic(
+      id,
+      `/v3/memories/${id}/visibility`,
+      visibility,
+      (m) => ({
+        ...m,
+        visibility
+      }),
+      (current, original) =>
+        current.visibility === visibility
+          ? { ...current, visibility: original.visibility }
+          : current
+    )
   }
 
   // Delete a single memory, optimistically dropping it from the cache and

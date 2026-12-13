@@ -164,17 +164,26 @@ test('failed correction retains its draft; retry selects and persists only the c
   const ipc = await page.evaluate(async () => {
     const before = await window.omi.assistantsGetSettings()
     const legacy = await window.omi.assistantsSetSettings({ notificationFrequency: 2 })
-    const refused = await window.omi.assistantsSetSettings(
+    const unverifiedTagged = await window.omi.assistantsSetSettings(
+      { notificationFrequency: 3 },
+      'unverified-owner'
+    )
+    await window.omi.pimonoSetSession(null)
+    const refusedAfterSignOut = await window.omi.assistantsSetSettings(
       { notificationFrequency: 5 },
       'unverified-owner'
     )
     await window.omi.assistantsSetSettings({ notificationFrequency: before.notificationFrequency })
-    return { legacy: legacy.notificationFrequency, refused: refused.notificationFrequency }
+    return {
+      legacy: legacy.notificationFrequency,
+      unverifiedTagged: unverifiedTagged.notificationFrequency,
+      refusedAfterSignOut: refusedAfterSignOut.notificationFrequency
+    }
   })
   assert.deepEqual(
     ipc,
-    { legacy: 2, refused: 2 },
-    'legacy local writes work; unverified owner-tagged writes stay refused'
+    { legacy: 2, unverifiedTagged: 3, refusedAfterSignOut: 3 },
+    'legacy and unverified-owner writes work; owner-tagged writes after explicit sign-out stay refused'
   )
 
   await page.evaluate(() => {
