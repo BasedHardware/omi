@@ -40,6 +40,7 @@ from database import (
 from database.locked_content import has_recoverable_locked_content
 from database.redis_db import claim_payment_recovery_notification, set_credits_invalidation_signal
 from database.redis_db import claim_trial_ending_notification
+from database import cloud_admission_grace
 from database import trial_decline_deferred_push as trial_decline_store
 from config.plan_catalog import _paid_period_still_open, plan_uses_overage
 from utils.subscription_state_machine import (
@@ -1553,20 +1554,12 @@ async def _schedule_payment_recovery_notification(
     billing_owner_confirmed: bool,
     event_created: Optional[int] = None,
 ) -> None:
-    """Claim and schedule only after persistence.
-
-    One push per owner and invoice: a declined renewal (PAYMENT_RECOVERY_NOTIFICATION_ENABLED) or a
-    declined first charge after a trial (TRIAL_DECLINE_PUSH_MODE off|dry_run|on). Both use the same
-    kind, dispatcher and tap target. Neither reads the app's notification setting. Only the trial push
-    checks quiet hours (22:00 to 08:00 in the stored time zone; unknown or unreadable counts as quiet). A quiet
-    skip leaves a pending marker that the notifications job sends at 10:00 local
-    (utils/other/trial_decline_deferred_push.py), under the same per-invoice claim.
-    """
+    """Stamp first-charge grace after persistence, then apply push switches and quiet hours."""
     renewal_enabled = payment_recovery_notification_enabled()
     trial_mode = trial_decline_push_mode()
     if (
-        (not renewal_enabled and trial_mode == 'off')
-        or not billing_owner_confirmed
+        not billing_owner_confirmed
+        or (not renewal_enabled and trial_mode == 'off' and not subscription_obj.get('trial_end'))
         or persisted_subscription.stripe_subscription_id != subscription_obj.get('id')
         or not billing_recovery.payment_recovery_transition(subscription_obj, previous_attributes)
     ):
@@ -1581,8 +1574,14 @@ async def _schedule_payment_recovery_notification(
         invoice_id = latest_invoice if isinstance(latest_invoice, str) else None
     if not isinstance(invoice_id, str) or not invoice_id.strip():
         raise ValueError('Payment recovery notification requires a current invoice id')
-    issue = billing_recovery.payment_recovery_notification_issue(uid, subscription_obj, previous_attributes, invoice)
-    if issue is None or not billing_recovery.push_switched_on(issue, renewal_enabled, trial_mode):
+    issue = billing_recovery.payment_recovery_issue(uid, subscription_obj, previous_attributes, invoice)
+    if issue is None:
+        return
+    if issue.kind == billing_recovery.TRIAL_CHARGE_DECLINED and isinstance(event_created, int):
+        await run_blocking(db_executor, cloud_admission_grace.stamp, uid, invoice_id.strip(), event_created)
+    if not billing_recovery.can_notify(issue, invoice) or not billing_recovery.push_switched_on(
+        issue, renewal_enabled, trial_mode
+    ):
         return
     if issue.kind == billing_recovery.TRIAL_CHARGE_DECLINED:
         try:

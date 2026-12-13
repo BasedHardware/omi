@@ -10,6 +10,7 @@ import os
 from threading import Lock
 
 KILL_SWITCHES = {
+    'CLOUD_ADMISSION_REFUSE_UNENTITLED_ENABLED': True,
     'BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED': True,
     'BATCH_RESULT_PROTOCOL_GUARD_ENABLED': True,
     'BATCH_ALLOWANCE_PARK_ENABLED': True,
@@ -150,6 +151,7 @@ def kill_switch(name: str, *, policy_id: str = 'control', flags=None, log: bool 
         if value in {'false', '0', 'no'}:
             logger.warning("only 'off' disables %s; value '%s' keeps it ON", name, value)
     elif name in {
+        'CLOUD_ADMISSION_REFUSE_UNENTITLED_ENABLED',
         'CONVERSATION_TERMINAL_FAMILY_MODE',
         'BATCH_PIPELINE_FRESH_GUARD_ENABLED',
         'BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED',

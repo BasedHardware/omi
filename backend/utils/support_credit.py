@@ -24,8 +24,6 @@ grant by one meter lag, the same property the plan cap has today.
 
 from __future__ import annotations
 
-import logging
-import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Callable, Mapping
@@ -110,7 +108,7 @@ def remaining_by_grant(
     ``month_used`` returns a past month's ``transcription_seconds`` and raises
     when it cannot be read; it is called at most once per past month. A past
     month's plan is unknown, so it uses the smallest allowance recorded by a
-    grant live that month (more overage, never less).
+    grant live that month or today's lower allowance. Basic has zero funded seconds.
     """
     remaining = {grant.action_id: grant.seconds for grant in grants}
     if not grants:
@@ -124,7 +122,7 @@ def remaining_by_grant(
         if month == current:
             used, allowance = current_used, current_allowance
         else:
-            used, allowance = month_used(month), min(grant.allowance_seconds for grant in live)
+            used, allowance = month_used(month), min(current_allowance, min(grant.allowance_seconds for grant in live))
         _charge(live, remaining, used=used, allowance=allowance, month_start=start, now=now)
     return remaining
 
@@ -181,7 +179,6 @@ def serialize(grant: Grant) -> dict[str, int]:
 REASON = 'support_credit'
 # The caller did not read the credit; ``None`` is a real answer (no credit stored).
 UNREAD: Any = object()
-logger = logging.getLogger(__name__)
 
 
 def read_credit(uid: str, *, firestore_client: Any = None) -> Any:
@@ -216,51 +213,12 @@ def usage_seconds(usage: Any) -> int | None:
     return value
 
 
-def after_plan(uid: str, raw: Any = UNREAD, *, used: int, allowance: int, now: float | None = None):
-    """The managed answer a live credit funds once a finite plan is spent, or ``None`` (no usable credit).
-
-    ``raw`` is the stored map when the caller already read it (the hold
-    controller does). ``limit_seconds`` stays the plan's: batch capacity and
-    usage displays are plan-only. A read failure is no credit, so a blip keeps
-    today's parking answer for the whole exhausted cohort, and so does a
-    malformed map (logged as an error). A well-formed credit whose usage cannot
-    be read is transient (``allowance_unavailable``): the user was already on
-    the local path, and the hold controller retries instead of acknowledging a
-    generation.
-    """
-    from utils.transcription_allowance import TranscriptionAllowance
-
-    if not enabled():
-        return None
-    if raw is UNREAD:
-        try:
-            raw = read_credit(uid)
-        except Exception as exc:
-            logger.warning('support credit read failed for uid=%s: %s', uid, type(exc).__name__)
-            return None
-    try:
-        parsed = parse_grants(raw)
-    except CreditUnreadable as exc:
-        # A data defect, not a blip: no credit, so today's answer stands and the hold
-        # controller acknowledges it; repairing the map changes the generation.
-        logger.error('support credit malformed for uid=%s: %s', uid, exc)
-        return None
-    at = time.time() if now is None else now
-    grants = retained(parsed, at)
-    if not grants:
-        return None
-    try:
-        left = remaining_by_grant(
-            grants,
-            now=at,
-            current_used=used,
-            current_allowance=allowance,
-            month_used=lambda month: past_month_used(uid, month),
-        )
-        usable = usable_seconds(grants, left, at)
-    except Exception as exc:
-        logger.warning('support credit unavailable for uid=%s: %s', uid, type(exc).__name__)
-        return TranscriptionAllowance('on_device', 0, 'allowance_unavailable', limit_seconds=allowance)
-    if usable <= 0:
-        return None
-    return TranscriptionAllowance('managed', usable, REASON, limit_seconds=allowance)
+def balance(uid: str, grants: list[Grant], *, used: int, allowance: int, now: float) -> int:
+    left = remaining_by_grant(
+        grants,
+        now=now,
+        current_used=used,
+        current_allowance=allowance,
+        month_used=lambda month: past_month_used(uid, month),
+    )
+    return usable_seconds(grants, left, now)

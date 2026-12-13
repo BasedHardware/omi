@@ -14,7 +14,7 @@ from database.fsr_read_cache import fresh_reader
 from dataclasses import dataclass
 import time
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Literal, Optional, Set, Tuple, overload
+from typing import Any, Dict, List, Literal, Optional, Set, Tuple, assert_never, overload
 
 from fastapi import HTTPException
 import stripe
@@ -53,7 +53,9 @@ from config import ladder_v1 as ladder_policy
 from config import prepaid_code_redeem
 from config.refactor_modes import default_on as refactor_default_on
 from utils import ladder_v1
-from utils.support_credit import UNREAD as SUPPORT_CREDIT_UNREAD, after_plan as support_credit_after_plan
+from database import cloud_admission_grace
+from utils import support_credit as credits
+from utils.cloud_admission import AdmitCloud, Facts, FundingReason, Grace, RefuseKeepOnDevice, admit_cloud
 
 logger = logging.getLogger(__name__)
 
@@ -776,7 +778,6 @@ def get_chat_quota_snapshot(
     Platform is retained for callers; all platforms use the real plan quota.
     """
     subscription = users_db.get_user_valid_subscription(uid, firestore_client=firestore_client, provision=provision)
-    shared_budget = ladder_v1.budget_snapshot(uid, subscription, firestore_client=firestore_client)
     plan = subscription.plan if subscription else PlanType.basic
     limits = get_plan_limits(plan)
     usage = user_usage_db.get_monthly_chat_usage(uid, firestore_client=firestore_client)
@@ -805,16 +806,6 @@ def get_chat_quota_snapshot(
         'allowed': allowed,
         'reset_at': usage['reset_at'],
     }
-    if shared_budget is not None:
-        # Preserve the installed-client unit enum; the v2 sheet owns the shared meter.
-        result['allowed'] = shared_budget['budget_percent'] < 100
-        result['reset_at'] = shared_budget['reset_at']
-        result['is_overage_plan'] = False
-        result['uses_shared_budget'] = True
-        if not result['allowed']:
-            from utils.storefront_copy import chat_at_cap
-
-            result['chat_at_cap'] = chat_at_cap(shared_budget['plan_id'], shared_budget['reset_at'])
     return result
 
 
@@ -829,7 +820,6 @@ def enforce_chat_quota(
 ) -> None:
     """Block or allow a chat request based on the user's plan + usage.
 
-    - Flagged ladder/Free shared budgets pause chat at 100%, including BYOK.
     - Shared funded-compute admission also pauses legacy/overage tiers at cap.
     - Otherwise BYOK users with a validated LLM provider key attached: allowed —
       unless ``byok_exempt`` is False, for surfaces that only ever spend Omi's
@@ -855,13 +845,8 @@ def enforce_chat_quota(
         )
         return
 
-    # The flagged shared budget pauses chat on every ladder tier, including Free.
-    if ladder_v1.enforce_chat_budget(uid, firestore_client=firestore_client):
-        return
-
     # Admission must fail before chat persists a turn or constructs an SSE
     # response, including legacy/overage tiers under funded-seconds enforcement.
-    # Keep ladder's existing chat_at_cap detail above and the both-off path.
     require_generated_compute(
         uid, 'chat_agent', allow_byok=byok_exempt, provider=required_llm_provider, **funded_kwargs
     )
@@ -1450,27 +1435,61 @@ def _closed(reason: str, *, limit_seconds: Optional[int] = 0) -> TranscriptionAl
     return TranscriptionAllowance(TRANSCRIPTION_MODE_ON_DEVICE, 0, reason, limit_seconds=limit_seconds)
 
 
-# resolve_transcription_allowance() reasons meaning "this lookup could not be
-# trusted", as opposed to "the plan's minutes are actually exhausted". Failing
-# closed on these is right for a live listen socket (refusing one costs
-# nothing) but wrong for a decision written durably to storage, since nothing
-# routinely re-checks it later (#15232 — see should_lock in routers/sync.py).
+# Transients may stop an immediate dispatch but must never become a durable denial.
 TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS = frozenset({'allowance_unavailable', 'usage_invalid'})
 
 
-def _usage_seconds(usage: Any) -> Optional[int]:
-    """Transcription seconds used this month, or ``None`` when the record is not trustworthy."""
-    if not isinstance(usage, dict):
-        return None
-    value = usage.get('transcription_seconds', 0)
-    if value is None:
-        return 0
-    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-        return None
-    return value
-
-
 from utils.marketplace_reviewers import is_marketplace_reviewer
+
+
+def _funding_facts(uid, subscription, limit, usage, ready_usage_only, support_credit, firestore_client, now):
+    def seconds_used():
+        record = usage
+        if record is _UNRESOLVED:
+            record = (
+                get_monthly_usage_for_subscription(uid, ready_only=True)
+                if ready_usage_only
+                else get_monthly_usage_for_subscription(uid)
+            )
+        if record is None:
+            raise LookupError('Usage unavailable')
+        return credits.usage_seconds(record)
+
+    paid = is_paid_plan(subscription.plan)
+    used = None
+    if paid:
+        if limit is not None:
+            used = seconds_used()
+            if used is None:
+                return Facts(now, invalid_usage=True), 0
+        if limit is None or used < limit:
+            trialing = getattr(subscription, 'status', None) == 'trialing'
+            return Facts(now, paid=True, trialing=trialing), None if limit is None else limit - used
+
+    credit_enabled = credits.enabled()
+    if paid:
+        if credit_enabled and support_credit is credits.UNREAD:
+            support_credit = credits.read_credit(uid, firestore_client=firestore_client)
+    else:
+        read_credit = credit_enabled and support_credit is credits.UNREAD
+        raw, stored = cloud_admission_grace.read_funding(
+            uid, include_credit=read_credit, firestore_client=firestore_client
+        )
+        grace = Grace(**raw) if raw is not None else None
+        if grace and grace.live(now):
+            return Facts(now, grace=grace), None
+        if read_credit:
+            support_credit = stored
+
+    grants = credits.retained(credits.parse_grants(support_credit), now) if credit_enabled else []
+    if not grants:
+        return Facts(now), 0
+    if used is None:
+        used = seconds_used()
+        if used is None:
+            return Facts(now, invalid_usage=True), 0
+    balance = credits.balance(uid, grants, used=used, allowance=limit if paid else 0, now=now)
+    return Facts(now, support_seconds=balance), balance
 
 
 def resolve_transcription_allowance(
@@ -1481,95 +1500,54 @@ def resolve_transcription_allowance(
     usage: Any = _UNRESOLVED,
     byok_active: Any = _UNRESOLVED,
     omi_funded: bool = False,
-    usage_cache: Any = None,
+    firestore_client: Any = None,
     provision_subscription: bool = True,
     ready_usage_only: bool = False,
-    support_credit: Any = SUPPORT_CREDIT_UNREAD,
+    support_credit: Any = credits.UNREAD,
 ) -> TranscriptionAllowance:
-    """Resolve the managed-transcription allowance for one uid, once. Never raises.
-
-    ``source`` is the listen-WS ``source`` query param (``desktop``, ``omi``,
-    ``phone_call``, ...) or the HTTP ``X-App-Platform`` header. It is retained
-    for callers; all sources use the same allowance authority.
-
-    ``subscription`` / ``usage`` / ``byok_active`` let a caller that has
-    already read the valid subscription (``None`` when there is none), the
-    monthly usage and the BYOK enrolment pass them in, so the startup snapshot
-    and this answer come from the same reads.
-
-    Spend admission passes ``provision_subscription=False``: checking an
-    allowance must not create a subscription or restore an erased user root.
-
-    Order: reviewer → BYOK → plan → unlimited → remaining. A
-    subscription the lookup calls invalid (an inactive basic account) has no
-    managed minutes; an expired paid subscription is downgraded to a fresh
-    basic one by that lookup and gets basic's minutes. Any dependency that
-    cannot be read, and any usage record that cannot be trusted, resolves to
-    the free local path rather than a billed socket.
-    """
-    known_limit_seconds: Optional[int] = 0
+    """Resolve once for every source. Basic's catalog limit is display-only."""
+    now = time.time()
+    limit = remaining = None
     try:
-        # The reviewer identities the subscription snapshot already treats as
-        # unlimited in both the snapshot and admission.
         if is_marketplace_reviewer(uid):
-            return TranscriptionAllowance(TRANSCRIPTION_MODE_MANAGED, None, 'marketplace_reviewer', limit_seconds=None)
+            return TranscriptionAllowance('managed', None, 'marketplace_reviewer', limit_seconds=None)
         if uid == RELEASE_PROBE_UID:
-            return TranscriptionAllowance(TRANSCRIPTION_MODE_MANAGED, None, 'release_probe', limit_seconds=None)
-        # Require the Deepgram header on this request so a user cannot activate
-        # BYOK with fake fingerprints and then omit x-byok-deepgram to ride Omi's key.
-        if omi_funded:
-            byok_active = False
-        if byok_active is _UNRESOLVED:
+            return TranscriptionAllowance('managed', None, 'release_probe', limit_seconds=None)
+        if not omi_funded and byok_active is _UNRESOLVED:
             byok_active = users_db.is_byok_active(uid)
-        if byok_active and get_byok_key('deepgram'):
-            return TranscriptionAllowance(TRANSCRIPTION_MODE_MANAGED, None, 'byok', limit_seconds=None)
-        if subscription is _UNRESOLVED:
-            subscription_kwargs = {} if provision_subscription else {'provision': False}
-            subscription = users_db.get_user_valid_subscription(uid, **subscription_kwargs)
-        if not subscription:
-            return _closed('subscription_inactive')
-        budget_kwargs = {'session_cache': usage_cache} if usage_cache is not None else {}
-        ladder_budget = ladder_v1.budget_snapshot(uid, subscription, **budget_kwargs)
-        if ladder_budget is not None:
-            exhausted = ladder_budget['budget_percent'] >= 100
-            return TranscriptionAllowance(
-                TRANSCRIPTION_MODE_ON_DEVICE if exhausted else TRANSCRIPTION_MODE_MANAGED,
-                0 if exhausted else None,
-                'usage_budget_exhausted' if exhausted else 'usage_budget_available',
-                limit_seconds=None,
-                remaining_units=max(0, ladder_budget['budget_units'] - ladder_budget['used_units']),
-                budget_units=ladder_budget['budget_units'],
-            )
-        allowance = transcription_allowance_seconds(subscription.plan)
-        known_limit_seconds = allowance
-        # The catalog's explicit unlimited marker projects to None. A finite
-        # zero is a real zero allowance and must therefore fail closed.
-        if allowance is None:
-            return TranscriptionAllowance(TRANSCRIPTION_MODE_MANAGED, None, 'plan_unlimited', limit_seconds=None)
-        if usage is _UNRESOLVED:
-            if ready_usage_only:
-                usage = get_monthly_usage_for_subscription(uid, ready_only=True)
-                if usage is None:
-                    return _closed('allowance_unavailable', limit_seconds=allowance)
+        if not omi_funded and byok_active and get_byok_key('deepgram'):
+            facts = Facts(now, byok=True)
+        else:
+            if subscription is _UNRESOLVED:
+                kwargs = {} if provision_subscription else {'provision': False}
+                subscription = users_db.get_user_valid_subscription(uid, **kwargs)
+            if subscription is None:
+                facts = Facts(now, active=False)
             else:
-                usage = get_monthly_usage_for_subscription(uid)
-        used = _usage_seconds(usage)
-        if used is None:
-            logger.warning('transcription allowance: untrusted usage record for uid=%s', uid)
-            return _closed('usage_invalid', limit_seconds=allowance)
-        remaining = max(0, allowance - used)
-        if remaining > 0:
-            return TranscriptionAllowance(
-                TRANSCRIPTION_MODE_MANAGED, remaining, 'plan_within_allowance', limit_seconds=allowance
-            )
-        # Spent finite plan: a support credit may fund it (utils/support_credit.py); none keeps today's answer.
-        exhausted = TranscriptionAllowance(
-            TRANSCRIPTION_MODE_ON_DEVICE, 0, 'plan_allowance_exhausted', limit_seconds=allowance
-        )
-        return support_credit_after_plan(uid, support_credit, used=used, allowance=allowance) or exhausted
-    except Exception as exc:  # fail closed: a billed socket is never the default
+                limit = transcription_allowance_seconds(subscription.plan)
+                facts, remaining = _funding_facts(
+                    uid, subscription, limit, usage, ready_usage_only, support_credit, firestore_client, now
+                )
+    except Exception as exc:
         logger.warning('transcription allowance unavailable for uid=%s: %s', uid, type(exc).__name__)
-        return _closed('allowance_unavailable', limit_seconds=known_limit_seconds)
+        facts = Facts(now, unavailable=True)
+
+    match admit_cloud(facts):
+        case RefuseKeepOnDevice(reason):
+            return _closed(reason.value, limit_seconds=limit or 0)
+        case AdmitCloud(FundingReason.BYOK):
+            return TranscriptionAllowance('managed', None, 'byok', limit_seconds=None)
+        case AdmitCloud(FundingReason.SUPPORT_CREDIT):
+            return TranscriptionAllowance('managed', facts.support_seconds, credits.REASON, limit_seconds=limit)
+        case AdmitCloud(FundingReason.PAID | FundingReason.TRIAL):
+            reason_code = 'plan_unlimited' if remaining is None else 'plan_within_allowance'
+            return TranscriptionAllowance('managed', remaining, reason_code, limit_seconds=limit)
+        case AdmitCloud(FundingReason.ONE_TIME_DECLINED_TRIAL_GRACE):
+            return TranscriptionAllowance('managed', None, 'trial_charge_declined', limit_seconds=limit)
+        case AdmitCloud(FundingReason.EXPLICIT_USER_CLICK):
+            raise AssertionError('No explicit click producer')
+        case unexpected:
+            assert_never(unexpected)
 
 
 def has_transcription_credits(uid: str, source: Optional[str] = None) -> bool:
@@ -1669,11 +1647,6 @@ def resolve_conversation_processing_allowance(
             subscription = users_db.get_user_valid_subscription(uid)
         if not subscription:
             return _processing_closed('subscription_inactive')
-        ladder_budget = ladder_v1.budget_snapshot(uid, subscription)
-        if ladder_budget is not None:
-            if ladder_budget['budget_percent'] >= 100:
-                return _processing_closed('usage_budget_exhausted')
-            return ConversationProcessingAllowance(CONVERSATION_PROCESSING_MODE_ALLOWED, None, 'usage_budget_available')
         allowance = transcription_allowance_seconds(subscription.plan)
         if allowance is None:
             return ConversationProcessingAllowance(CONVERSATION_PROCESSING_MODE_ALLOWED, None, 'plan_unlimited')

@@ -30,7 +30,6 @@ def cap(monkeypatch):
     monkeypatch.setenv('SYNC_BACKFILL_ENABLED', 'true')
     monkeypatch.setenv('SYNC_BACKFILL_MAX_AGE_SECONDS', str(60 * DAY))  # prod window
     monkeypatch.setattr(router, 'resolve_transcription_allowance', lambda *_a, **_k: UNLIMITED)
-    monkeypatch.setattr(router, 'has_transcription_credits', lambda *_a, **_k: True)
     monkeypatch.setattr(router, 'retry_after_until_next_utc_day', lambda: 4321)
     state = {'plan': 'unlimited_v2', 'seconds': 0, 'reads': 0}
 

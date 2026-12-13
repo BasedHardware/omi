@@ -103,7 +103,7 @@ _DECLINE_LOCKED = 'locked'
 _DECLINE_NO_CONVERSATIONS = 'no_conversations'
 # daily_recap.generate's budget decline; a budget-declined recap spends no
 # sibling-step tokens either.
-_DECLINE_USAGE_BUDGET = 'usage_budget_exhausted'
+_DECLINE_USAGE_BUDGET = 'cloud_admission_refused'
 # The window held conversations, but none this job may summarize (all ``is_locked``, none
 # carried transcript content, or nothing carried summary body content — titles alone).
 # Distinct from ``no_conversations`` because the owner *was*
@@ -220,7 +220,7 @@ def _legacy_generate_and_store_daily_summary(
     the day never got a recap at all.
     """
     if not generated_compute_allowed(uid, 'daily_summary'):
-        return None, False, 'usage_budget_exhausted'
+        return None, False, 'cloud_admission_refused'
 
     from utils.other.daily_recap import delivery_allowed, finish_legacy_stub
 

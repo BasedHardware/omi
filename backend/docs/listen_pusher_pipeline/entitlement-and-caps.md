@@ -11,6 +11,17 @@ restrict-only decay. Enabled state reads persist throttle → warning after
 [decay change note](changes/2026-11-04-fair-use-throttle-decay.md)
 for legacy recovery and telemetry semantics.
 
+## Cloud admission
+
+The [admission contract](../../utils/ADMISSION_CONTRACT.md) defines funding.
+Free has no recurring seconds. A verified declined first trial charge grants
+48 hours once, independent of notification delivery. Sync returns 202
+`kept_on_device` / `keep_on_device` only with `X-Omi-Phone-First` and
+`CLOUD_ADMISSION_REFUSE_UNENTITLED_ENABLED` (default on). Otherwise the
+definitive refusal is 429 `cloud_admission_refused` with Retry-After 86400
+and no rate-limit reason header. Unresolved lookups return 503 with
+Retry-After 60. Neither refusal takes custody or parks the upload.
+
 ## Funded transcription cap
 
 The SCA-1750 watch-only phase uses a shared transactional shadow ledger for
@@ -29,8 +40,8 @@ shared live admission state, including multichannel, replay and replacement legs
 Denial preserves receiving and existing audio storage paths; accepted provider
 work drains. Custom/on-device STT and flag-off metering retain their behavior.
 Sync and batch spend refusal is separately **default on** via the kill switch
-`STT_CAP_OFFLINE_ENFORCEMENT=false`. Both upload versions hold denied audio before
-cloud STT; language probes, confirmation retries, multilingual recovery, queued
+`STT_CAP_OFFLINE_ENFORCEMENT=false`. New sync uploads refuse before staging.
+Language probes, confirmation retries, multilingual recovery, queued
 GPU authorization, worker microbatches and batch vendor dispatch recheck current
 allowance. Unselected/disabled legacy batch scope cannot permit capped cloud
 spend. Admitted BYOK funding and reviewer/paid-through resolver access are preserved.

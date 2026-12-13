@@ -97,7 +97,6 @@ def allowance_decision_reason(allowance) -> DispatchReason:
         if allowance.managed
         else {
             'plan_allowance_exhausted': DispatchReason.ALLOWANCE_EXHAUSTED,
-            'usage_budget_exhausted': DispatchReason.BUDGET_EXHAUSTED,
             'unlimited_v2_backfill_day_tx_hours_cap': DispatchReason.ALLOWANCE_EXHAUSTED,
             'allowance_unavailable': DispatchReason.ALLOWANCE_UNAVAILABLE,
             'usage_invalid': DispatchReason.ALLOWANCE_UNAVAILABLE,
