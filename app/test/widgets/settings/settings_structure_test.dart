@@ -280,6 +280,7 @@ void main() {
       'settings_group_notifications',
       'settings_group_integrations',
       'settings_row_connect_agent',
+      'settings_row_get_omi_for_mac',
       'settings_group_privacy',
       'settings_row_memories',
       'settings_row_goals',
@@ -302,6 +303,7 @@ void main() {
       en.notificationsAndDisplay,
       en.integrations,
       en.connectAnAgent,
+      en.getOmiForMac,
       en.dataAndPrivacy,
       en.memories,
       en.goals,
@@ -356,6 +358,7 @@ void main() {
       SettingsDestination.developer: 'settings_group_developer',
       // Connect an Agent joined the sheet (2026-10-14) so agent setup is not buried in Developer.
       SettingsDestination.connectAgent: 'settings_row_connect_agent',
+      SettingsDestination.getOmiForMac: 'settings_row_get_omi_for_mac',
       SettingsDestination.planAndUsage: 'settings_row_planAndUsage',
       SettingsDestination.referral: 'settings_row_referral',
       SettingsDestination.feedback: 'settings_row_feedback', // where Intercom is supported (the host test is)

@@ -3246,6 +3246,7 @@
     "noPeopleYet": "Chưa có ai",
     "deleteTasksTitle": "{count, plural, =1{Xóa 1 việc?} other{Xóa {count} việc?}}",
     "tasksCountLabel": "{count, plural, =1{1 việc} other{{count} việc}}",
+    "homeUnresolvedTasks": "{count, plural, =1{Bạn có 1 việc chưa hoàn thành} other{Bạn có {count} việc chưa hoàn thành}}",
     "sharedTasksAdded": "{count, plural, =1{Đã thêm 1 việc vào danh sách} other{Đã thêm {count} việc vào danh sách}}",
     "sharedTasksAddButton": "{count, plural, =1{Thêm 1 việc} other{Thêm {count} việc}}",
     "sharedTasksTitle": "{name} đã chia sẻ {count, plural, =1{1 việc} other{{count} việc}}",

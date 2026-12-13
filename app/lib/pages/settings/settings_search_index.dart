@@ -47,6 +47,7 @@ enum SettingsDestination {
 
   /// Opens the web developer home (agent setup prompts, MCP and Developer API keys).
   connectAgent,
+  getOmiForMac,
 
   /// Opens the Intercom messenger: a support conversation that carries the signed-in user.
   contactSupport,
@@ -262,6 +263,7 @@ final List<SettingsSearchEntry> settingsSearchEntries = [
     _drawer,
     aliases: (l) => [l.mcp, l.mcpServer, l.developerApi, l.claudeCode],
   ),
+  SettingsSearchEntry('getOmiForMac', (l) => l.getOmiForMac, SettingsDestination.getOmiForMac, _drawer),
 
   // Notifications
   SettingsSearchEntry(

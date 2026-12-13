@@ -3246,6 +3246,7 @@
     "noPeopleYet": "अभी कोई व्यक्ति नहीं",
     "deleteTasksTitle": "{count, plural, =1{1 कार्य हटाएँ?} other{{count} कार्य हटाएँ?}}",
     "tasksCountLabel": "{count, plural, =1{1 कार्य} other{{count} कार्य}}",
+    "homeUnresolvedTasks": "{count, plural, =1{आपका 1 काम अधूरा है} other{आपके {count} काम अधूरे हैं}}",
     "sharedTasksAdded": "{count, plural, =1{आपकी सूची में 1 कार्य जोड़ा गया} other{आपकी सूची में {count} कार्य जोड़े गए}}",
     "sharedTasksAddButton": "{count, plural, =1{1 कार्य जोड़ें} other{{count} कार्य जोड़ें}}",
     "sharedTasksTitle": "{name} ने {count, plural, =1{1 कार्य साझा किया} other{{count} कार्य साझा किए}}",

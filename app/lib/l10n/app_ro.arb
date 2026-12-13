@@ -3246,6 +3246,7 @@
     "noPeopleYet": "Nicio persoană încă",
     "deleteTasksTitle": "{count, plural, =1{Ștergi 1 sarcină?} other{Ștergi {count} sarcini?}}",
     "tasksCountLabel": "{count, plural, =1{1 sarcină} other{{count} sarcini}}",
+    "homeUnresolvedTasks": "{count, plural, =1{Ai 1 sarcină nefinalizată} other{Sarcini nefinalizate: {count}}}",
     "sharedTasksAdded": "{count, plural, =1{A fost adăugată 1 sarcină în listă} other{Au fost adăugate {count} sarcini în listă}}",
     "sharedTasksAddButton": "{count, plural, =1{Adaugă 1 sarcină} other{Adaugă {count} sarcini}}",
     "sharedTasksTitle": "{name} a partajat {count, plural, =1{1 sarcină} other{{count} sarcini}}",

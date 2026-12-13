@@ -3246,6 +3246,7 @@
     "noPeopleYet": "Belum Ada Orang",
     "deleteTasksTitle": "{count, plural, =1{Padam 1 Tugasan?} other{Padam {count} Tugasan?}}",
     "tasksCountLabel": "{count, plural, =1{1 tugasan} other{{count} tugasan}}",
+    "homeUnresolvedTasks": "{count, plural, =1{Anda ada 1 tugasan yang belum selesai} other{Anda ada {count} tugasan yang belum selesai}}",
     "sharedTasksAdded": "{count, plural, =1{1 tugasan ditambah ke senarai anda} other{{count} tugasan ditambah ke senarai anda}}",
     "sharedTasksAddButton": "{count, plural, =1{Tambah 1 Tugasan} other{Tambah {count} Tugasan}}",
     "sharedTasksTitle": "{name} berkongsi {count, plural, =1{1 tugasan} other{{count} tugasan}}",

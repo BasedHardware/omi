@@ -3246,6 +3246,7 @@
     "noPeopleYet": "Поки немає людей",
     "deleteTasksTitle": "{count, plural, =1{Видалити 1 завдання?} other{Видалити завдання ({count})?}}",
     "tasksCountLabel": "{count, plural, =1{1 завдання} other{Завдань: {count}}}",
+    "homeUnresolvedTasks": "{count, plural, =1{У вас 1 незавершене завдання} other{Незавершені завдання: {count}}}",
     "sharedTasksAdded": "{count, plural, =1{До вашого списку додано 1 завдання} other{До вашого списку додано завдань: {count}}}",
     "sharedTasksAddButton": "{count, plural, =1{Додати 1 завдання} other{Додати завдання ({count})}}",
     "sharedTasksTitle": "{name} ділиться {count, plural, =1{1 завданням} other{завданнями ({count})}}",

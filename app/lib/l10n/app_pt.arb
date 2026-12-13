@@ -3281,6 +3281,7 @@
     "noPeopleYet": "Nenhuma pessoa ainda",
     "deleteTasksTitle": "{count, plural, =1{Excluir 1 tarefa?} other{Excluir {count} tarefas?}}",
     "tasksCountLabel": "{count, plural, =1{1 tarefa} other{{count} tarefas}}",
+    "homeUnresolvedTasks": "{count, plural, =1{Você tem 1 tarefa pendente} other{Você tem {count} tarefas pendentes}}",
     "sharedTasksAdded": "{count, plural, =1{1 tarefa adicionada à sua lista} other{{count} tarefas adicionadas à sua lista}}",
     "sharedTasksAddButton": "{count, plural, =1{Adicionar 1 tarefa} other{Adicionar {count} tarefas}}",
     "sharedTasksTitle": "{name} compartilhou {count, plural, =1{1 tarefa} other{{count} tarefas}}",

@@ -10583,6 +10583,7 @@
     "noPeopleYet": "ಇನ್ನೂ ಯಾವುದೇ ವ್ಯಕ್ತಿಗಳಿಲ್ಲ",
     "deleteTasksTitle": "{count, plural, =1{1 ಕಾರ್ಯವನ್ನು ಅಳಿಸುವುದೇ?} other{{count} ಕಾರ್ಯಗಳನ್ನು ಅಳಿಸುವುದೇ?}}",
     "tasksCountLabel": "{count, plural, =1{1 ಕಾರ್ಯ} other{{count} ಕಾರ್ಯಗಳು}}",
+    "homeUnresolvedTasks": "{count, plural, =1{ನಿಮ್ಮಲ್ಲಿ 1 ಪೂರ್ಣಗೊಳ್ಳದ ಕಾರ್ಯವಿದೆ} other{ನಿಮ್ಮಲ್ಲಿ {count} ಪೂರ್ಣಗೊಳ್ಳದ ಕಾರ್ಯಗಳಿವೆ}}",
     "sharedTasksAdded": "{count, plural, =1{ನಿಮ್ಮ ಪಟ್ಟಿಗೆ 1 ಕಾರ್ಯವನ್ನು ಸೇರಿಸಲಾಗಿದೆ} other{ನಿಮ್ಮ ಪಟ್ಟಿಗೆ {count} ಕಾರ್ಯಗಳನ್ನು ಸೇರಿಸಲಾಗಿದೆ}}",
     "sharedTasksAddButton": "{count, plural, =1{1 ಕಾರ್ಯ ಸೇರಿಸಿ} other{{count} ಕಾರ್ಯಗಳನ್ನು ಸೇರಿಸಿ}}",
     "sharedTasksTitle": "{name} {count, plural, =1{1 ಕಾರ್ಯವನ್ನು ಹಂಚಿಕೊಂಡಿದ್ದಾರೆ} other{{count} ಕಾರ್ಯಗಳನ್ನು ಹಂಚಿಕೊಂಡಿದ್ದಾರೆ}}",

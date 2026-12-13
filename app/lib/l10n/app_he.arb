@@ -10583,6 +10583,7 @@
     "noPeopleYet": "עדיין אין אנשים",
     "deleteTasksTitle": "{count, plural, =1{למחוק משימה אחת?} other{למחוק {count} משימות?}}",
     "tasksCountLabel": "{count, plural, =1{משימה אחת} other{{count} משימות}}",
+    "homeUnresolvedTasks": "{count, plural, =1{יש לך משימה אחת שלא הושלמה} other{יש לך {count} משימות שלא הושלמו}}",
     "sharedTasksAdded": "{count, plural, =1{משימה אחת נוספה לרשימה שלך} other{{count} משימות נוספו לרשימה שלך}}",
     "sharedTasksAddButton": "{count, plural, =1{הוספת משימה אחת} other{הוספת {count} משימות}}",
     "sharedTasksTitle": "{name} שיתף/ה {count, plural, =1{משימה אחת} other{{count} משימות}}",

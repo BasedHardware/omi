@@ -3246,6 +3246,7 @@
     "noPeopleYet": "Isikuid veel pole",
     "deleteTasksTitle": "{count, plural, =1{Kas kustutada 1 ülesanne?} other{Kas kustutada {count} ülesannet?}}",
     "tasksCountLabel": "{count, plural, =1{1 ülesanne} other{{count} ülesannet}}",
+    "homeUnresolvedTasks": "{count, plural, =1{Sul on 1 lõpetamata ülesanne} other{Sul on {count} lõpetamata ülesannet}}",
     "sharedTasksAdded": "{count, plural, =1{Sinu loendisse lisati 1 ülesanne} other{Sinu loendisse lisati {count} ülesannet}}",
     "sharedTasksAddButton": "{count, plural, =1{Lisa 1 ülesanne} other{Lisa {count} ülesannet}}",
     "sharedTasksTitle": "{name} jagas {count, plural, =1{1 ülesannet} other{{count} ülesannet}}",

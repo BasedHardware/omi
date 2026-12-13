@@ -3246,6 +3246,7 @@
     "noPeopleYet": "Δεν υπάρχουν άτομα ακόμη",
     "deleteTasksTitle": "{count, plural, =1{Διαγραφή 1 εργασίας;} other{Διαγραφή {count} εργασιών;}}",
     "tasksCountLabel": "{count, plural, =1{1 εργασία} other{{count} εργασίες}}",
+    "homeUnresolvedTasks": "{count, plural, =1{Έχεις 1 εκκρεμή εργασία} other{Έχεις {count} εκκρεμείς εργασίες}}",
     "sharedTasksAdded": "{count, plural, =1{Προστέθηκε 1 εργασία στη λίστα σας} other{Προστέθηκαν {count} εργασίες στη λίστα σας}}",
     "sharedTasksAddButton": "{count, plural, =1{Προσθήκη 1 εργασίας} other{Προσθήκη {count} εργασιών}}",
     "sharedTasksTitle": "Ο/Η {name} μοιράστηκε {count, plural, =1{1 εργασία} other{{count} εργασίες}}",

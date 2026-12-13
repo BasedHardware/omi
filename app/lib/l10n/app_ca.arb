@@ -3246,6 +3246,7 @@
     "noPeopleYet": "Encara no hi ha persones",
     "deleteTasksTitle": "{count, plural, =1{Vols suprimir 1 tasca?} other{Vols suprimir {count} tasques?}}",
     "tasksCountLabel": "{count, plural, =1{1 tasca} other{{count} tasques}}",
+    "homeUnresolvedTasks": "{count, plural, =1{Tens 1 tasca pendent} other{Tens {count} tasques pendents}}",
     "sharedTasksAdded": "{count, plural, =1{S'ha afegit 1 tasca a la llista} other{S'han afegit {count} tasques a la llista}}",
     "sharedTasksAddButton": "{count, plural, =1{Afegeix 1 tasca} other{Afegeix {count} tasques}}",
     "sharedTasksTitle": "{name} ha compartit {count, plural, =1{1 tasca} other{{count} tasques}}",

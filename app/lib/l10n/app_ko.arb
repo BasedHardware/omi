@@ -3246,6 +3246,7 @@
     "noPeopleYet": "아직 사람이 없어요",
     "deleteTasksTitle": "{count, plural, =1{작업 1개를 삭제할까요?} other{작업 {count}개를 삭제할까요?}}",
     "tasksCountLabel": "{count, plural, =1{작업 1개} other{작업 {count}개}}",
+    "homeUnresolvedTasks": "{count, plural, =1{완료하지 않은 할 일이 1개 있어요} other{완료하지 않은 할 일이 {count}개 있어요}}",
     "sharedTasksAdded": "{count, plural, =1{목록에 작업 1개를 추가했어요} other{목록에 작업 {count}개를 추가했어요}}",
     "sharedTasksAddButton": "{count, plural, =1{작업 1개 추가} other{작업 {count}개 추가}}",
     "sharedTasksTitle": "{name}님이 {count, plural, =1{작업 1개를 공유했어요} other{작업 {count}개를 공유했어요}}",

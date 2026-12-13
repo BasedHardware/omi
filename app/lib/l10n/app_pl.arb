@@ -3281,6 +3281,7 @@
     "noPeopleYet": "Brak osób",
     "deleteTasksTitle": "{count, plural, =1{Usunąć 1 zadanie?} other{Usunąć zadania ({count})?}}",
     "tasksCountLabel": "{count, plural, =1{1 zadanie} other{Zadania: {count}}}",
+    "homeUnresolvedTasks": "{count, plural, =1{Masz 1 niezakończone zadanie} other{Niezakończone zadania: {count}}}",
     "sharedTasksAdded": "{count, plural, =1{Dodano 1 zadanie do listy} other{Dodano zadania do listy: {count}}}",
     "sharedTasksAddButton": "{count, plural, =1{Dodaj 1 zadanie} other{Dodaj zadania ({count})}}",
     "sharedTasksTitle": "{name} udostępnia {count, plural, =1{1 zadanie} other{zadania ({count})}}",

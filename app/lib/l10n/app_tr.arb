@@ -3281,6 +3281,7 @@
     "noPeopleYet": "Henüz Kişi Yok",
     "deleteTasksTitle": "{count, plural, =1{1 görev silinsin mi?} other{{count} görev silinsin mi?}}",
     "tasksCountLabel": "{count, plural, =1{1 görev} other{{count} görev}}",
+    "homeUnresolvedTasks": "{count, plural, =1{Tamamlanmamış 1 görevin var} other{Tamamlanmamış {count} görevin var}}",
     "sharedTasksAdded": "{count, plural, =1{Listenize 1 görev eklendi} other{Listenize {count} görev eklendi}}",
     "sharedTasksAddButton": "{count, plural, =1{1 Görev Ekle} other{{count} Görev Ekle}}",
     "sharedTasksTitle": "{name} {count, plural, =1{1 görev paylaştı} other{{count} görev paylaştı}}",

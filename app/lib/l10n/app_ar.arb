@@ -3246,6 +3246,7 @@
     "noPeopleYet": "لا يوجد أشخاص بعد",
     "deleteTasksTitle": "{count, plural, =1{حذف مهمة واحدة؟} other{حذف {count} مهام؟}}",
     "tasksCountLabel": "{count, plural, =1{مهمة واحدة} other{{count} مهام}}",
+    "homeUnresolvedTasks": "{count, plural, =1{لديك مهمة واحدة غير منجزة} other{المهام غير المنجزة: {count}}}",
     "sharedTasksAdded": "{count, plural, =1{تمت إضافة مهمة واحدة إلى قائمتك} other{تمت إضافة {count} مهام إلى قائمتك}}",
     "sharedTasksAddButton": "{count, plural, =1{إضافة مهمة واحدة} other{إضافة {count} مهام}}",
     "sharedTasksTitle": "شارك {name} {count, plural, =1{مهمة واحدة} other{{count} مهام}}",

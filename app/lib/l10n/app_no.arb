@@ -3246,6 +3246,7 @@
     "noPeopleYet": "Ingen personer ennå",
     "deleteTasksTitle": "{count, plural, =1{Slette 1 oppgave?} other{Slette {count} oppgaver?}}",
     "tasksCountLabel": "{count, plural, =1{1 oppgave} other{{count} oppgaver}}",
+    "homeUnresolvedTasks": "{count, plural, =1{Du har 1 uferdig oppgave} other{Du har {count} uferdige oppgaver}}",
     "sharedTasksAdded": "{count, plural, =1{La til 1 oppgave i listen din} other{La til {count} oppgaver i listen din}}",
     "sharedTasksAddButton": "{count, plural, =1{Legg til 1 oppgave} other{Legg til {count} oppgaver}}",
     "sharedTasksTitle": "{name} delte {count, plural, =1{1 oppgave} other{{count} oppgaver}}",
