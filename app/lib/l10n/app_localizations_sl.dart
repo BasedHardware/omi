@@ -17211,6 +17211,36 @@ class AppLocalizationsSl extends AppLocalizations {
   String get homeSampleConversationLine3 => 'Velja. Petek ob 10 je prost. Pokličite do srede in ga zadržimo.';
 
   @override
+  String phoneOnlySavePreparing(int done, int total) {
+    final intl.NumberFormat doneNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String doneString = doneNumberFormat.format(done);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+
+    return 'Pripravljanje $doneString od $totalString';
+  }
+
+  @override
+  String phoneOnlySavePartial(int saved, int total, int failed) {
+    final intl.NumberFormat savedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String savedString = savedNumberFormat.format(saved);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+    final intl.NumberFormat failedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String failedString = failedNumberFormat.format(failed);
+
+    return 'Shranjeno: $savedString od $totalString datotek. Ni bilo mogoče prebrati: $failedString.';
+  }
+
+  @override
+  String phoneOnlySaveNoSpace(int gigabytes) {
+    final intl.NumberFormat gigabytesNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String gigabytesString = gigabytesNumberFormat.format(gigabytes);
+
+    return 'Ni dovolj prostora. Za shranjevanje tega zvoka potrebujete približno $gigabytesString GB.';
+  }
+
+  @override
   String get phoneOnlyDownloadAll => 'Prenesite vse';
 
   @override

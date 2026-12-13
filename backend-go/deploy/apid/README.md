@@ -2,9 +2,9 @@
 
 The Deployment starts at zero replicas. A selectorless ClusterIP reserves a
 private name. No route or pod endpoint is published, even on scale-up.
-Positive replicas require an immutable image digest and a disposable Redis
-reachable at `redisHost:6379` for the read-only desktop unit. No other units
-are admitted. The tag is only for zero-replica renders.
+Positive replicas require an immutable image digest and a Redis for the
+read-only desktop unit's readiness check (`redisHost`, default placeholder
+`redis-dark`, at `redisPort`, default 6379). No other units are admitted. The tag is only for zero-replica renders.
 
 The API and ops listeners bind to loopback ports 8080 and 9090. Kubelet runs
 the binary's own `--probe` command inside the container. The 35-second grace
@@ -26,7 +26,8 @@ project and database (prod `based-hardware` / `omi-uc1`; apid refuses any
 other prod database at startup), and the flag store project and database
 (prod `based-hardware` / `omi-flags`). The flag store feeds the
 `maintenance_notice` overlay that Python applies on this route; seed an active
-notice in the parity cohort. It then:
+notice in the parity cohort. It also requires a real Redis: the chart refuses the `redis-dark` placeholder
+unless `redisHostConfigMap` (or another `redisHost`) is set. It then:
 
 - serves `--mode=read-only --allowlist=desktop,updates` on `0.0.0.0:8080`
   (only read-only mode may leave loopback; ops stays on loopback);
@@ -37,6 +38,29 @@ Enabling sends no traffic. Only the api.omi.me URL map routes requests, and
 only `canary.py plan` changes it, one stage at a time behind the map
 fingerprint. The path rule matches all methods. apid mounts only GET and
 handles CORS preflights before routing.
+
+### Prod wiring
+
+The prod release is `prod-omi-apid` in `prod-omi-backend`, publishing the NEG
+`prod-apid-neg`; the load balancer health check is `prod-apid-healthcheck`.
+It uses the backend's existing Redis, so there is no new Redis to provision,
+and wires it the way the other `prod-omi-backend` pods do (`pusher`,
+`llm-gateway`, `backend-listen`):
+
+```yaml
+redisHostConfigMap: {name: prod-omi-backend-config, key: REDIS_DB_HOST}
+redisPasswordSecret: {name: prod-omi-backend-secrets, key: REDIS_DB_PASSWORD}
+redisPort: "13151"  # literal in every prod chart; the ConfigMap has no port key
+```
+
+Firestore access is read-only. The canary route reads
+`desktop_update_policy/current` in `based-hardware` / `omi-uc1` and the
+`omi_flags` collection (for `maintenance_notice`) in `based-hardware` /
+`omi-flags`. The loaded `updates` unit may also read `desktop_update_channels`,
+`desktop_release_manifests`, `desktop_preview_pointers` and
+`desktop_preview_manifests`, but the URL map routes no other path to apid.
+Redis serves the readiness check; any `updates` cache entries use Python's own
+`cache:` keys (`internal/adapters/updatesstore/README.md`).
 
 ### Prerequisites, each separately approved
 

@@ -21328,6 +21328,48 @@
     "@homeSampleConversationLine3": {
         "description": "Third line of the sample transcript, said by the dental office."
     },
+    "phoneOnlySavePreparing": "Preparing {done} of {total}",
+    "@phoneOnlySavePreparing": {
+        "description": "Label of the Download all button in Activity > On this phone while it builds the audio files: {done} files ready so far of {total}. Must stay short (one line in a button).",
+        "placeholders": {
+            "done": {
+                "type": "int",
+                "format": "decimalPattern"
+            },
+            "total": {
+                "type": "int",
+                "format": "decimalPattern"
+            }
+        }
+    },
+    "phoneOnlySavePartial": "Saved {saved} of {total} files. {failed} couldn't be read.",
+    "@phoneOnlySavePartial": {
+        "description": "Toast after Download all's share sheet closes when some files could not be read: files saved, the total, and how many could not be read.",
+        "placeholders": {
+            "saved": {
+                "type": "int",
+                "format": "decimalPattern"
+            },
+            "total": {
+                "type": "int",
+                "format": "decimalPattern"
+            },
+            "failed": {
+                "type": "int",
+                "format": "decimalPattern"
+            }
+        }
+    },
+    "phoneOnlySaveNoSpace": "Not enough free space. Saving this audio needs about {gigabytes} GB free.",
+    "@phoneOnlySaveNoSpace": {
+        "description": "Error toast when Download all stops before copying anything because the phone does not have enough free storage. {gigabytes} is about how many gigabytes must be free, rounded up.",
+        "placeholders": {
+            "gigabytes": {
+                "type": "int",
+                "format": "decimalPattern"
+            }
+        }
+    },
     "phoneOnlyDownloadAll": "Download all",
     "@phoneOnlyDownloadAll": {
         "description": "Button in Activity > On this phone that downloads every audio recording on the phone as audio files in one share sheet"

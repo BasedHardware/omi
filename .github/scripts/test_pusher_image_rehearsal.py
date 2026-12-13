@@ -614,7 +614,7 @@ class RehearsalTest(unittest.TestCase):
             return ""
 
         with patch.object(helper, "run", side_effect=command):
-            self.assertEqual(helper.check_provenance(self.proof, result)["receipt"], "qualified")
+            self.assertEqual(helper.check_provenance(self.proof, result, publish=True)["receipt"], "qualified")
 
         commands = {reason: args for args, reason in seen}
         self.assertEqual(result["fresh_main_check"]["status"], "matched")
@@ -628,6 +628,12 @@ class RehearsalTest(unittest.TestCase):
             for read_name in ("origin_main", "github_api_main"):
                 datetime.fromisoformat(attempt[read_name]["started_at"].replace("Z", "+00:00"))
                 datetime.fromisoformat(attempt[read_name]["finished_at"].replace("Z", "+00:00"))
+        self.assertEqual(commands["qualified_image_publish_failed"][-2:], [
+            f"{dev_repo}@{digest}", f"{prod_repo}:promotion-{digest.removeprefix('sha256:')}",
+        ])
+        reasons = [reason for _, reason in seen]
+        self.assertLess(reasons.index("development_qualification_failed"), reasons.index("qualified_image_publish_failed"))
+        self.assertLess(reasons.index("qualified_image_publish_failed"), len(reasons) - 1)
         self.assertIn(f"head_sha={source}", commands["release_eligibility_unavailable"][2])
         self.assertIn("--require-first-attempt", commands["source_admission_failed"])
         self.assertEqual(commands["source_not_merged"][-2:], [source, "4" * 40])
@@ -647,8 +653,8 @@ class RehearsalTest(unittest.TestCase):
             [args[4] for args, reason in seen if reason == "registry_digest_unavailable"],
             [
                 f"{dev_repo}@{digest}",
-                f"{prod_repo}@{digest}",
                 PRIOR,
+                f"{prod_repo}@{digest}",
             ],
         )
 
