@@ -291,7 +291,7 @@ async def supervise(
 
     async def renew_sampler_lease(lease: LeaderLease):
         while True:
-            await asyncio.sleep(lease.ttl_seconds / 3)
+            await asyncio.sleep(min(METRICS_SAMPLE_SECONDS, lease.ttl_seconds / 3))
             # The sampler acquires its lease before reading. Renew it while the
             # blocking reads are in flight, even when one refresh exceeds the TTL.
             if (
@@ -355,7 +355,7 @@ async def run_process(store: Any, artifacts: Any, registry: CollectorRegistry, s
             return shadow_from_env().shadow_recover(segment)
 
         pump_leader = LeaderLease(store, PUMP_RECOVERY, ttl_seconds=30)
-        worker_sampler_lease = LeaderLease(store, WORKER_QUEUE_METRICS, ttl_seconds=30)
+        worker_sampler_lease = LeaderLease(store, WORKER_QUEUE_METRICS, ttl_seconds=90)
         metrics = QueueMetrics(
             registry,
             worker_release=os.environ.get('BATCH_PIPELINE_WORKER_RELEASE', 'unscoped'),

@@ -536,6 +536,7 @@ def test_process_composes_a_pump_with_fresh_dedicated_capacity(monkeypatch, capl
     assert not state.ready and captured['batch_size'] == 4
     assert captured['flights'] == 2
     assert captured['metrics'].worker_sampler_leader.role == runtime.WORKER_QUEUE_METRICS
+    assert captured['metrics'].worker_sampler_leader.ttl_seconds == 90
     assert captured['metrics'].live_ready_leader is captured['leader']
     shadow = captured['metrics'].claimable
     assert shadow.leader.role == runtime.CLAIMABLE_CENSUS
