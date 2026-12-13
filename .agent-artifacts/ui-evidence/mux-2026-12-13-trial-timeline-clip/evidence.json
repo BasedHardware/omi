@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-trial-paywall-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Trial paywall first screen, iPhone 17 Pro simulator, default text, light. Left main: the In 7 days row is cut under the footer. Right this change: both timeline rows whole under the headline.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "002-mobile-ios-trial-paywall-se-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Trial paywall first screen, iPhone SE (3rd generation) simulator, default text, light. Left main: no timeline on the first screen. Right this change: both timeline rows whole.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "003-mobile-ios-trial-paywall-xxxl-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Trial paywall first screen at the largest text size, iPhone 17 Pro simulator. Main and this change look the same; the first charge date stays beside the button.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}
