@@ -902,3 +902,22 @@ def test_only_automatic_moves_are_in_the_safety_stops_base(world):
     assert not hasattr(am, 'record_tap_move')  # a one-tap switch is in neither number
     _move(world, _ready(world))
     assert store.moved_charges(10) == ['in_monthly']
+
+
+def test_a_landed_move_is_recognised_on_a_service_without_the_plan_prices(world, monkeypatch):
+    # Only the API service carries the plans' price ids. Anywhere else the attempt's own recorded
+    # monthly price says whether the move landed: a landed charge is never closed as interrupted.
+    from models.users import PlanType
+
+    attempt = _interrupted(world, landed=True)
+    monkeypatch.setattr(
+        ms,
+        '_plan_definitions',
+        lambda: [{'plan_type': PlanType.unlimited_v2, 'monthly_price_id': None, 'annual_price_id': None}],
+    )
+
+    outcome, updated = am.reconcile(attempt, NOW + HOUR)
+
+    assert outcome == am.PAID and updated is not None
+    assert 'resume' not in world.writes()
+    assert store.unfinished_attempts(NOW + DAY) == []

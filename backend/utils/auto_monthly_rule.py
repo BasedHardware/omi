@@ -20,6 +20,11 @@ def active() -> bool:
     return rule is not None and rule.active
 
 
+def known() -> bool:
+    """The flag store was read: ``active`` and ``exists`` answer from it, not from an empty fallback."""
+    return omi_flags.snapshot().loaded
+
+
 def exists() -> bool:
     """The store holds the rule, active or not: the test ran or runs, and what it already did still counts."""
     return omi_flags.snapshot().rules.get(TEST_FLAG_KEY) is not None

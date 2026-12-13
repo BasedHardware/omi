@@ -646,3 +646,19 @@ def test_a_voided_superseded_invoice_raises_no_alarm(monkeypatch):
 
     assert ms.void_superseded(switched) is True
     assert fallbacks.events == []
+
+
+def test_a_lock_store_failure_after_the_pause_puts_collection_back(monkeypatch):
+    # The lock is renewed between the pause and the charge. When that store fails, nothing was charged
+    # and Stripe must go on retrying the yearly invoice as before.
+    fake = _Stripe(monkeypatch)
+
+    def unavailable(uid, token):
+        raise ConnectionError('redis down')
+
+    monkeypatch.setattr(ms, 'hold_lock', unavailable)
+    with pytest.raises(ConnectionError):
+        ms.switch(UID, 'sub_1', NEO_MONTHLY, 1999, 'attempt-1')
+
+    assert 'modify' not in fake.names()
+    assert fake.auto_advance() is True

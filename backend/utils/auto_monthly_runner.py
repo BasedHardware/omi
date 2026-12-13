@@ -177,13 +177,21 @@ def publish_rule_state() -> None:
     An absent rule is published as off, like an inactive one. Never raises.
     """
     try:
+        if not auto_monthly_rule.known():
+            return  # the flag store was not read: an unpublished state holds the notices, "off" would drop them
         store.note_rule_state(auto_monthly_rule.active(), RULE_STATE_TTL_SECONDS)
     except Exception as error:  # noqa: BLE001 - an unpublished state holds the notices back, it sends none
         logger.error('auto monthly rule state not published error_type=%s', type(error).__name__)
 
 
 def timer_pass(now: int) -> dict[str, int]:
-    """One pass of the backend's timer: publish the rule state, then finish open attempts."""
+    """One pass of the backend's timer: publish the rule state, then finish open attempts.
+
+    Does nothing on a service without the switchable plans' prices (everything but the API service):
+    such a service cannot tell a landed move from an interrupted one.
+    """
+    if not monthly_switch.prices_configured():
+        return {}
     publish_rule_state()
     return reconcile_interrupted(now)
 
@@ -290,7 +298,7 @@ def handle_payment_failed(event_invoice: Mapping[str, Any], now: Optional[int] =
         if metadata.get('app_id') or not isinstance(uid, str) or not uid:
             return 'not_a_plan'
         stored = users_db.get_user_subscription(uid)
-        if stored is None or stored.stripe_subscription_id != subscription_id:
+        if stored.stripe_subscription_id != subscription_id:
             return 'not_the_stored_subscription'
         decision = _decide(uid, sub, invoice, now)
         if decision.arm != auto_monthly.AUTO_MONTHLY or decision.settings is None:

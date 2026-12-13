@@ -673,3 +673,29 @@ def test_the_job_side_loads_no_stripe(module):
         [sys.executable, '-c', code], cwd=backend, capture_output=True, text=True, timeout=120, check=True
     )
     assert out.stdout.strip().splitlines()[-1] == 'False'
+
+
+def test_the_timer_does_nothing_on_a_service_without_the_plan_prices(world, monkeypatch):
+    # backend-sync, backend-integration and listen run the same app but carry no plan prices: they
+    # neither publish the rule nor touch an open attempt.
+    _died_mid_move(world, started=NOW - DAY)
+    before = list(world.writes())
+    monkeypatch.setattr(ms, '_plan_definitions', lambda: [])
+
+    assert runner.timer_pass(NOW) == {}
+
+    assert store.rule_state() is None
+    assert [a.invoice_id for a in store.unfinished_attempts(NOW)] == ['in_yearly']
+    assert world.writes() == before
+    assert world.invoices['in_yearly']['auto_advance'] is False
+
+
+def test_an_unread_flag_store_is_not_published_as_off(world, monkeypatch):
+    # "off" drops the notices held for the night. A store that was not read says nothing, which only holds them.
+    runner.timer_pass(NOW)
+    assert store.rule_state() is True
+    monkeypatch.setattr(omi_flags, 'snapshot', lambda: omi_flags.EMPTY)
+
+    runner.timer_pass(NOW)
+
+    assert store.rule_state() is True

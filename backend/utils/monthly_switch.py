@@ -165,6 +165,36 @@ def _plan_definitions() -> list[dict]:
     return get_paid_plan_definitions()
 
 
+def item_of(sub: Any) -> Any:
+    """The subscription's first item."""
+    return _item(sub)
+
+
+def price_id_of(sub: Any) -> Optional[str]:
+    """The price id of the subscription's first item."""
+    return _price_id(sub)
+
+
+def is_target_monthly(price_id: Optional[str]) -> bool:
+    """``price_id`` is a switchable plan's configured monthly price."""
+    return _is_target_monthly(price_id)
+
+
+def restore_collection(invoice_id: str, resume: Optional[Callable[[], Any]] = None) -> bool:
+    """Put Stripe's automatic collection of the yearly invoice back. False when it could not."""
+    return _restore_collection(invoice_id, resume)
+
+
+def prices_configured() -> bool:
+    """This service knows a switchable plan's yearly and monthly price: only such a service can tell a move."""
+    return any(
+        getattr(d['plan_type'], 'value', d['plan_type']) in SWITCH_PLAN_IDS
+        and d.get('monthly_price_id')
+        and d.get('annual_price_id')
+        for d in _plan_definitions()
+    )
+
+
 def target_for(yearly_price_id: Optional[str]) -> Optional[Target]:
     """The plan's monthly price when ``yearly_price_id`` is a switchable plan's configured yearly price."""
     if not yearly_price_id:
@@ -456,7 +486,12 @@ def switch(
     except BaseException:
         _restore_collection(invoice_id)  # a timed-out pause may still have landed
         raise
-    if not hold_lock(uid, attempt):
+    try:
+        held = hold_lock(uid, attempt)
+    except BaseException:
+        _restore_collection(invoice_id)  # the lock store failed after the pause: never leave it paused
+        raise
+    if not held:
         # Stripe was slow enough for the lock to pass to another switch: that one owns the charge. Its
         # pause is left alone when it is the server's; otherwise collection goes back as it was.
         try:

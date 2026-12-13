@@ -153,6 +153,14 @@ def _id(value: Any) -> Optional[str]:
     return value if isinstance(value, str) else _get(value, 'id')
 
 
+def _must_id(value: Any) -> str:
+    """The id of a Stripe object that always has one. Raises rather than write under a missing id."""
+    found = _id(value)
+    if not found:
+        raise ValueError('stripe object without an id')
+    return found
+
+
 def settings(payload: Optional[str]) -> Optional[Settings]:
     """The rule's ``after_attempt`` and optional ``notice_after_attempt``.
 
@@ -289,7 +297,10 @@ def default_payment_method(sub: Any) -> Optional[str]:
     own = _id(_get(sub, 'default_payment_method'))
     if own:
         return own
-    customer = stripe.Customer.retrieve(_id(_get(sub, 'customer')))
+    customer_id = _id(_get(sub, 'customer'))
+    if not customer_id:
+        return None
+    customer = stripe.Customer.retrieve(customer_id)
     return _id(_get(_get(customer, 'invoice_settings'), 'default_payment_method')) or _id(
         _get(customer, 'default_source')
     )
@@ -320,7 +331,7 @@ def plan_notice(
     decline = latest_decline(invoice)
     if decline not in SOFT:
         return None, 'hard_decline' if decline == HARD else 'decline_unknown'
-    target = monthly_switch.target_for(monthly_switch._price_id(sub))
+    target = monthly_switch.target_for(monthly_switch.price_id_of(sub))
     if target is None:
         return None, 'not_offered'
     amount = monthly_switch.monthly_amount(stripe.Price.retrieve(target.price_id), target)
@@ -340,7 +351,7 @@ def plan_notice(
         # The automatic attempts seen so far: the move follows a later one, never a customer's own try.
         'seen_attempts': str(attempts),
     }
-    if not store.plan_notice(uid, _id(invoice), fields):
+    if not store.plan_notice(uid, _must_id(invoice), fields):
         return None, 'already_planned'
     return fields, 'planned'
 
@@ -380,12 +391,17 @@ def move_refusal(
     return None
 
 
-def _switched(sub: Any, invoice_id: str) -> bool:
-    """Stripe holds this subscription active on a monthly price in place of ``invoice_id``."""
+def _switched(sub: Any, invoice_id: str, monthly_price_id: Optional[str] = None) -> bool:
+    """Stripe holds this subscription active on a monthly price in place of ``invoice_id``.
+
+    ``monthly_price_id`` is the price the attempt recorded before it charged. With it the answer does not
+    depend on this service's own price settings, which only the API service carries.
+    """
+    price_id = monthly_switch.price_id_of(sub)
     return (
         _get(_get(sub, 'metadata') or {}, monthly_switch.SUPERSEDED_INVOICE_KEY) == invoice_id
         and _get(sub, 'status') == 'active'
-        and monthly_switch._is_target_monthly(monthly_switch._price_id(sub))
+        and (bool(monthly_price_id and price_id == monthly_price_id) or monthly_switch.is_target_monthly(price_id))
     )
 
 
@@ -491,11 +507,11 @@ def move(
     lock lost before the charge (another switch owns the invoice), and a resume that failed.
     """
     now = int(now if now is not None else time.time())
-    subscription_id, invoice_id = _get(sub, 'id'), _id(invoice)
+    subscription_id, invoice_id = _must_id(sub), _must_id(invoice)
     refusal = move_refusal(invoice, record, rule_settings, default_payment_method(sub), now=now)
     if refusal:
         return Outcome(SKIPPED, refusal)
-    target = monthly_switch.target_for(monthly_switch._price_id(sub))
+    target = monthly_switch.target_for(monthly_switch.price_id_of(sub))
     if target is None or target.price_id != record.get('price_id'):
         return Outcome(SKIPPED, 'price_changed')
     amount = monthly_switch.monthly_amount(stripe.Price.retrieve(target.price_id), target)
@@ -520,7 +536,7 @@ def move(
         return outcome
 
     def resume_then_finish(outcome: Outcome) -> Outcome:
-        resumed = monthly_switch._restore_collection(
+        resumed = monthly_switch.restore_collection(
             invoice_id, lambda: client.invoices.update(invoice_id, params={'auto_advance': True})
         )
         # A resume that failed keeps the attempt open: reconciliation resumes the invoice later.
@@ -541,7 +557,7 @@ def move(
         updated = client.subscriptions.update(
             subscription_id,
             params={
-                'items': [{'id': _get(monthly_switch._item(sub), 'id'), 'price': target.price_id}],
+                'items': [{'id': _get(monthly_switch.item_of(sub), 'id'), 'price': target.price_id}],
                 'proration_behavior': 'none',
                 'billing_cycle_anchor': 'now',
                 'payment_behavior': 'error_if_incomplete',
@@ -583,7 +599,7 @@ def reconcile(attempt: store.Started, now: Optional[int] = None) -> tuple[str, O
     now = int(now if now is not None else time.time())
     sub = stripe.Subscription.retrieve(attempt.subscription_id).to_dict()
     record = store.record(attempt.uid, attempt.invoice_id)
-    if _switched(sub, attempt.invoice_id):
+    if _switched(sub, attempt.invoice_id, record.get('price_id')):
         if _get(_get(sub, 'metadata') or {}, AUTO_KEY) != '1':
             store.finish_attempt(attempt.uid, attempt.subscription_id, attempt.invoice_id, TAPPED, now)
             return TAPPED, None
@@ -595,7 +611,7 @@ def reconcile(attempt: store.Started, now: Optional[int] = None) -> tuple[str, O
     ours = bool(_get(_get(invoice, 'metadata') or {}, ATTEMPT_KEY))
     if _get(invoice, 'status') == 'open' and _get(invoice, 'auto_advance') is False and ours:
         client = monthly_switch.bounded_stripe()
-        if not monthly_switch._restore_collection(
+        if not monthly_switch.restore_collection(
             attempt.invoice_id, lambda: client.invoices.update(attempt.invoice_id, params={'auto_advance': True})
         ):
             raise RuntimeError('collection not resumed')
@@ -693,7 +709,7 @@ def row_state(uid: str, sub: Any, invoice: Any, issue: PaymentIssue) -> Optional
             return None
         if decision.arm == CONTROL:
             return PaymentIssueAutoMonthly(arm=CONTROL)
-        record = store.record(uid, _id(invoice))
+        record = store.record(uid, _must_id(invoice))
         own_card = _id(_get(sub, 'default_payment_method'))
         pending = (
             bool(record.get('notice_at'))
