@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -10,6 +10,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { useLatestRequest } from "@/hooks/useLatestRequest";
 import { useAuthFetch } from "@/hooks/useAuthToken";
 
 // Daily thumbs-down report. The list of entries is pointers only — the report
@@ -311,27 +312,35 @@ export default function FeedbackPage() {
   const { fetchWithAuth, token } = useAuthFetch();
   const [date, setDate] = useState(yesterdayUtc());
   const [report, setReport] = useState<Report | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [generating, setGenerating] = useState(false);
+  const [pending, setPending] = useState<"load" | "generate" | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // Which date the newest in-flight load is for. A day with hundreds of
-  // entries can still be in flight when the user picks another date; without
-  // this the slower response wins the race and paints the previous day's
-  // report under the newly selected date, with nothing on screen saying so.
-  const latestRequest = useRef(0);
+  const beginReport = useLatestRequest();
 
   const load = useCallback(
-    async (target: string) => {
-      const requestId = ++latestRequest.current;
-      const isCurrent = () => latestRequest.current === requestId;
-
-      setLoading(true);
+    async (target: string, regenerate = false) => {
+      // Regeneration and its follow-up GET share ownership of one date.
+      const isCurrent = beginReport();
+      setReport(null);
       setError(null);
+      if (!target) {
+        setPending(null);
+        return;
+      }
+      setPending(regenerate ? "generate" : "load");
+      const url = `/api/omi/feedback/reports/${encodeURIComponent(target)}`;
       try {
-        const res = await fetchWithAuth(
-          `/api/omi/feedback/reports/${encodeURIComponent(target)}`
-        );
+        if (regenerate) {
+          const result = await fetchWithAuth(url, { method: "POST" });
+          if (!isCurrent()) return;
+          if (!result.ok) {
+            const body = await result.json().catch(() => ({}));
+            throw new Error(
+              body?.error || `Failed to generate (${result.status})`
+            );
+          }
+        }
+        const res = await fetchWithAuth(url);
         if (!isCurrent()) return;
         if (res.status === 404) {
           setReport(null);
@@ -348,41 +357,23 @@ export default function FeedbackPage() {
         }
         const body = await res.json();
         if (!isCurrent()) return;
+        if (body.date !== target)
+          throw new Error("Report date does not match the selection.");
         setReport(body);
       } catch (e) {
         if (!isCurrent()) return;
         setReport(null);
         setError(e instanceof Error ? e.message : "Failed to load report");
       } finally {
-        if (isCurrent()) setLoading(false);
+        if (isCurrent()) setPending(null);
       }
     },
-    [fetchWithAuth]
+    [fetchWithAuth, beginReport]
   );
 
   useEffect(() => {
     if (token) void load(date);
   }, [token, date, load]);
-
-  const generate = useCallback(async () => {
-    setGenerating(true);
-    setError(null);
-    try {
-      const res = await fetchWithAuth(
-        `/api/omi/feedback/reports/${encodeURIComponent(date)}`,
-        { method: "POST" }
-      );
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body?.error || `Failed to generate (${res.status})`);
-      }
-      await load(date);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to generate report");
-    } finally {
-      setGenerating(false);
-    }
-  }, [date, fetchWithAuth, load]);
 
   return (
     <div className="space-y-4 p-6">
@@ -398,25 +389,32 @@ export default function FeedbackPage() {
       <div className="flex flex-wrap items-center gap-2">
         <input
           type="date"
+          aria-label="UTC report date"
           value={date}
-          onChange={(e) => setDate(e.target.value)}
+          onChange={(e) => {
+            beginReport();
+            setDate(e.target.value);
+          }}
           className="h-9 rounded-md border bg-background px-3 text-sm"
         />
         <Button
           variant="outline"
           onClick={() => void load(date)}
-          disabled={loading}
+          disabled={!date || pending !== null}
         >
-          {loading ? "Loading…" : "Reload"}
+          {pending === "load" ? "Loading…" : "Reload"}
         </Button>
-        <Button onClick={() => void generate()} disabled={generating}>
-          {generating ? "Generating…" : "Regenerate"}
+        <Button
+          onClick={() => void load(date, true)}
+          disabled={!date || pending !== null}
+        >
+          {pending === "generate" ? "Generating…" : "Regenerate"}
         </Button>
       </div>
 
       {error && <div className="text-sm text-destructive">{error}</div>}
 
-      {report && (
+      {report && report.date === date && (
         <>
           <Card>
             <CardHeader>

@@ -38,3 +38,31 @@ Subscription metrics use `lib/stripe-subscriptions.ts`; never list subscriptions
 - Marketplace apps are excluded by `metadata.app_id`, stamped by the backend on app checkout.
 - MRR includes `active` and `past_due`; report `trialing` separately.
 - Normalize amounts with each price's `interval` and `interval_count`; never assume monthly or annual pricing.
+
+## Record navigation
+
+`useLatestRequest` gives each independent screen section a current-request
+check. Carry the same check through the entire operation, including a case
+lookup followed by a user read, or a report regeneration followed by a GET.
+Back and a new selection retire the prior result. A submitted write may
+still finish on the server. Fair Use waits for any pending write to the
+same UID before reopening it and refreshes the list under its current filter.
+
+Subscriptions stores the path of forward cursors in component state.
+Previous removes the last cursor. Retry reuses the failed cursor and status.
+Status changes and Refresh return to the first page. Search filters the current
+page. Aggregate reads run independently of table navigation.
+
+### Verification checklist
+
+- [x] Delay Fair Use case and detail reads, then change users or go Back.
+- [x] Navigate during reset, stage change, resolution and the following reload.
+- [x] Switch UTC dates while regeneration succeeds or fails on another day.
+- [x] Navigate three subscription pages, retry a failed page, and change
+      status while the previous cursor is pending.
+- [x] Keep a valid zero distinct from unavailable revenue, and ignore stale
+      metrics after an explicit refresh.
+
+Run `npm test -- record-navigation.test.tsx` in `web/admin`. The tests exercise
+page components with synthetic responses, without changing enforcement,
+reporting or billing data.
