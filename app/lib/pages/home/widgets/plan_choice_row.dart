@@ -28,15 +28,12 @@ enum PlanChoiceKind {
   onPhone,
 }
 
-/// The open question of a free account that is out of cloud minutes, or null when there is none.
+/// The open question of a free account without cloud transcription, or null when there is none.
 @immutable
 class PlanChoice {
-  const PlanChoice({required this.kind, required this.limitMinutes, this.trialChargeDeclined = false});
+  const PlanChoice({required this.kind, this.trialChargeDeclined = false});
 
   final PlanChoiceKind kind;
-
-  /// The plan's monthly cloud minutes, for the title.
-  final int limitMinutes;
 
   /// The first charge after a trial was declined: the plan never started, so this question comes
   /// before the declined-card row, and Upgrade leads to the card.
@@ -70,24 +67,18 @@ class PlanChoice {
     final pinned = PhoneTranscriptionChoice.isPinned(prefs);
     // A Custom STT the reader set up themselves already answers the question.
     if (prefs.customSttConfig.isEnabled && !pinned) return null;
-    final limitMinutes = (response.transcriptionSecondsLimit / 60).round();
-    if (!pinned && limitMinutes <= 0) return null;
     return PlanChoice(
       kind: pinned ? PlanChoiceKind.onPhone : PlanChoiceKind.choose,
-      limitMinutes: limitMinutes,
       trialChargeDeclined: response.paymentIssue?.isTrialChargeDeclined ?? false,
     );
   }
 
   @override
   bool operator ==(Object other) =>
-      other is PlanChoice &&
-      other.kind == kind &&
-      other.limitMinutes == limitMinutes &&
-      other.trialChargeDeclined == trialChargeDeclined;
+      other is PlanChoice && other.kind == kind && other.trialChargeDeclined == trialChargeDeclined;
 
   @override
-  int get hashCode => Object.hash(kind, limitMinutes, trialChargeDeclined);
+  int get hashCode => Object.hash(kind, trialChargeDeclined);
 }
 
 class PlanChoiceRow extends StatefulWidget {
@@ -137,7 +128,7 @@ class _PlanChoiceRowState extends State<PlanChoiceRow> {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final onPhone = widget.choice.kind == PlanChoiceKind.onPhone;
-    final title = onPhone ? l10n.transcribingOnThisPhone : l10n.freeCapTitle(widget.choice.limitMinutes);
+    final title = onPhone ? l10n.transcribingOnThisPhone : l10n.planChoiceRowTitle;
     final subtitle = onPhone ? l10n.freeCapPhoneSubtitle : l10n.planChoiceRowSubtitle;
     return HomeRowShell(
       key: const ValueKey('plan_choice_row'),

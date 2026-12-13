@@ -4584,9 +4584,6 @@ class AppLocalizationsTr extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'Belirli veri erişimi yapılandırılmamış.';
 
   @override
-  String get basicPlanDescription => '300 premium dakika + cihazda sınırsız';
-
-  @override
   String get minutes => 'dakika';
 
   @override
@@ -5856,9 +5853,6 @@ class AppLocalizationsTr extends AppLocalizations {
   String get cloudProvider => 'Bulut Sağlayıcı';
 
   @override
-  String get premiumMinutesInfo => 'Ayda 300 premium dakika. Sınırsız ücretsiz transkripsiyon için Cihazda\'yı seçin.';
-
-  @override
   String get viewUsage => 'Kullanımı görüntüle';
 
   @override
@@ -5934,10 +5928,6 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'Pil tüketimi önemli ölçüde artacaktır.';
-
-  @override
-  String get premiumMinutesMonth =>
-      'Ayda 300 premium dakika. Sınırsız ücretsiz transkripsiyon için Cihazda\'yı seçin. ';
 
   @override
   String get audioProcessedLocally =>
@@ -15330,12 +15320,7 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'Bu ayın $minutes dakikasını kullandınız';
-  }
-
-  @override
-  String get freeCapBody => 'Omi kayda devam ediyor. Transkripsiyona nasıl devam edileceğini seçin.';
+  String get freeCapBody => 'Omi kayda devam ediyor.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15348,6 +15333,9 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'Bekleyen kayıtlarınızı yazıya döker';
+
+  @override
+  String get planChoiceRowTitle => 'Omi kayda devam ediyor';
 
   @override
   String get planChoiceRowSubtitle => 'Transkripsiyona nasıl devam edileceğini seçin';

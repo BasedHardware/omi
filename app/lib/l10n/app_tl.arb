@@ -5273,10 +5273,6 @@
     "@noSpecificDataAccessConfigured": {
         "description": "Message shown when app has no specific data access"
     },
-    "basicPlanDescription": "300 premium mins + unlimited on-device",
-    "@basicPlanDescription": {
-        "description": "Description of basic plan features in usage page"
-    },
     "minutes": "minutes",
     "@minutes": {
         "description": "Unit label for minutes"
@@ -7020,10 +7016,6 @@
     "@cloudProvider": {
         "description": "Tab label for cloud provider option"
     },
-    "premiumMinutesInfo": "300 premium minuto bawat buwan. Piliin ang On Device para sa walang limitasyong libreng transcription.",
-    "@premiumMinutesInfo": {
-        "description": "Info about premium minutes"
-    },
     "viewUsage": "Tingnan ang paggamit",
     "@viewUsage": {
         "description": "Link to view usage"
@@ -7130,10 +7122,6 @@
     "batteryDrainSignificantly": "Ang battery drain ay tataas ng malaki.",
     "@batteryDrainSignificantly": {
         "description": "Warning about battery drain"
-    },
-    "premiumMinutesMonth": "300 premium minuto bawat buwan. Piliin ang On Device para sa walang limitasyong libreng transcription. ",
-    "@premiumMinutesMonth": {
-        "description": "Description of premium minutes quota"
     },
     "audioProcessedLocally": "Ang audio ay napoproseso nang lokal. Gumagana nang offline, mas pribado, ngunit gumagamit ng mas maraming battery.",
     "@audioProcessedLocally": {
@@ -12106,12 +12094,12 @@
     "syncTooOldExplanation": "This recording is older than Omi's sync window, so Omi can't transcribe it. Download the audio to keep it, then delete it here.",
     "freeMinutesUsedTitle": "{used} sa {limit, plural, one{{limit} libreng minuto} other{{limit} libreng minuto}} ang nagamit",
     "freeMinutesResets": "Magre-reset sa {date}",
-    "freeCapTitle": "Nagamit mo na ang {minutes} minuto ngayong buwan",
-    "freeCapBody": "Nagre-record pa rin ang Omi. Piliin kung paano magpapatuloy ang transcription.",
+    "freeCapBody": "Nagre-record pa rin ang Omi.",
     "omiProPlanName": "Omi Pro",
     "freeCapProUnlimited": "Walang limitasyong cloud transcription",
     "freeCapProAccuracy": "Pinakamataas na katumpakan",
     "freeCapProWaiting": "Itina-transcribe ang mga naghihintay mong recording",
+    "planChoiceRowTitle": "Nagre-record pa rin ang Omi",
     "planChoiceRowSubtitle": "Piliin kung paano magpapatuloy ang transcription",
     "freeCapPhoneSubtitle": "Libre. Mananatiling naka-on hanggang ibalik mo.",
     "transcribingOnThisPhone": "Nagta-transcribe sa phone na ito",

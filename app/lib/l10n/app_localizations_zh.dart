@@ -4500,9 +4500,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get noSpecificDataAccessConfigured => '未配置特定数据访问。';
 
   @override
-  String get basicPlanDescription => '300 高级分钟 + 设备端无限';
-
-  @override
   String get minutes => '分钟';
 
   @override
@@ -5751,9 +5748,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get cloudProvider => '云服务提供商';
 
   @override
-  String get premiumMinutesInfo => '每月 300 分钟高级时长。选择“设备端”可无限免费转录。';
-
-  @override
   String get viewUsage => '查看使用量';
 
   @override
@@ -5827,9 +5821,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => '电池消耗将显著增加。';
-
-  @override
-  String get premiumMinutesMonth => '每月 300 分钟高级时长。选择“设备端”可无限免费转录。 ';
 
   @override
   String get audioProcessedLocally => '音频在本地处理。可离线使用，更私密，但消耗更多电量。';
@@ -15068,12 +15059,7 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return '本月的 $minutes 分钟已用完';
-  }
-
-  @override
-  String get freeCapBody => 'Omi 仍在录音。选择继续转录的方式。';
+  String get freeCapBody => 'Omi 仍在录音。';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15086,6 +15072,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => '转录你等待中的录音';
+
+  @override
+  String get planChoiceRowTitle => 'Omi 仍在录音';
 
   @override
   String get planChoiceRowSubtitle => '选择继续转录的方式';

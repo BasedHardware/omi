@@ -4580,9 +4580,6 @@ class AppLocalizationsBn extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'কোনো নির্দিষ্ট ডেটা অ্যাক্সেস কনফিগার করা হয়নি।';
 
   @override
-  String get basicPlanDescription => '৩০০ প্রিমিয়াম মিনিট + ডিভাইসে আনলিমিটেড';
-
-  @override
   String get minutes => 'মিনিট';
 
   @override
@@ -5851,10 +5848,6 @@ class AppLocalizationsBn extends AppLocalizations {
   String get cloudProvider => 'ক্লাউড প্রদানকারী';
 
   @override
-  String get premiumMinutesInfo =>
-      'প্রতি মাসে ৩০০ প্রিমিয়াম মিনিট। সীমাহীন বিনামূল্যে ট্রান্সক্রিপশনের জন্য \"ডিভাইসে\" বেছে নিন।';
-
-  @override
   String get viewUsage => 'ব্যবহার দেখুন';
 
   @override
@@ -5931,10 +5924,6 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'ব্যাটারি ড্রেইন উল্লেখযোগ্যভাবে বৃদ্ধি পাবে।';
-
-  @override
-  String get premiumMinutesMonth =>
-      'প্রতি মাসে ৩০০ প্রিমিয়াম মিনিট। সীমাহীন বিনামূল্যে ট্রান্সক্রিপশনের জন্য \"ডিভাইসে\" বেছে নিন। ';
 
   @override
   String get audioProcessedLocally =>
@@ -15310,12 +15299,7 @@ class AppLocalizationsBn extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'এই মাসের $minutes মিনিট ব্যবহার হয়ে গেছে';
-  }
-
-  @override
-  String get freeCapBody => 'Omi এখনও রেকর্ড করছে। কীভাবে ট্রান্সক্রিপশন চালিয়ে যাবেন বেছে নিন।';
+  String get freeCapBody => 'Omi এখনও রেকর্ড করছে।';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15328,6 +15312,9 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'আপনার অপেক্ষমাণ রেকর্ডিং ট্রান্সক্রাইব করে';
+
+  @override
+  String get planChoiceRowTitle => 'Omi এখনও রেকর্ড করছে';
 
   @override
   String get planChoiceRowSubtitle => 'কীভাবে ট্রান্সক্রিপশন চালিয়ে যাবেন বেছে নিন';

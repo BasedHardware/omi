@@ -4583,9 +4583,6 @@ class AppLocalizationsPl extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'Nie skonfigurowano konkretnego dostępu do danych.';
 
   @override
-  String get basicPlanDescription => '300 minut premium + nieograniczone na urządzeniu';
-
-  @override
   String get minutes => 'minut';
 
   @override
@@ -5856,10 +5853,6 @@ class AppLocalizationsPl extends AppLocalizations {
   String get cloudProvider => 'Dostawca chmury';
 
   @override
-  String get premiumMinutesInfo =>
-      '300 minut premium miesięcznie. Wybierz „Na urządzeniu”, aby korzystać z bezpłatnej transkrypcji bez limitu.';
-
-  @override
   String get viewUsage => 'Zobacz wykorzystanie';
 
   @override
@@ -5936,10 +5929,6 @@ class AppLocalizationsPl extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'Rozładowywanie baterii znacznie wzrośnie.';
-
-  @override
-  String get premiumMinutesMonth =>
-      '300 minut premium miesięcznie. Wybierz „Na urządzeniu”, aby korzystać z bezpłatnej transkrypcji bez limitu. ';
 
   @override
   String get audioProcessedLocally =>
@@ -15358,12 +15347,7 @@ class AppLocalizationsPl extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'Wykorzystano $minutes minut w tym miesiącu';
-  }
-
-  @override
-  String get freeCapBody => 'Omi wciąż nagrywa. Wybierz, jak kontynuować transkrypcję.';
+  String get freeCapBody => 'Omi wciąż nagrywa.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15376,6 +15360,9 @@ class AppLocalizationsPl extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'Transkrybuje oczekujące nagrania';
+
+  @override
+  String get planChoiceRowTitle => 'Omi wciąż nagrywa';
 
   @override
   String get planChoiceRowSubtitle => 'Wybierz, jak kontynuować transkrypcję';
