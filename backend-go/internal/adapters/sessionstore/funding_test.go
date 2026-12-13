@@ -221,3 +221,38 @@ func TestParkedUploadSurvivesDeadlineAndReleases(t *testing.T) {
 		t.Fatalf("restored claims = %+v, %v", claims, err)
 	}
 }
+
+func TestLifecycleMixedTerminalUpload(t *testing.T) {
+	s, q := testStore(t)
+	ctx := t.Context()
+	err := q.Tenant(ctx, "owner", func(sc *queue.Scope) error {
+		a := sc.Admitting()
+		first := addFundedChunk(t, s, a, 100, session.GPU, session.PlatformFunded)
+		second := addFundedChunk(t, s, a, 102, session.GPU, session.PlatformFunded)
+		_, _, err := s.AdmitUpload(ctx, a, "siblings", []session.Chunk{first, second}, session.UploadDetails{Files: 2, Lane: "fresh"})
+		if err != nil {
+			return err
+		}
+		claims, err := s.Claim(ctx, session.GPU, 2, 10, time.Minute)
+		if err != nil || len(claims) != 2 {
+			t.Fatalf("claims = %v, %v", claims, err)
+		}
+		for i, c := range claims {
+			if ok, err := s.Authorize(ctx, a, c.Chunk.Key, c.Reservation()); err != nil || !ok {
+				t.Fatalf("authorize = %t, %v", ok, err)
+			}
+			if ok, err := s.Settle(ctx, a, c.Chunk.Key, c.Reservation(), session.Result{Paid: true, Failed: i == 1}); err != nil || !ok {
+				t.Fatalf("settle = %t, %v", ok, err)
+			}
+		}
+		status, err := s.Status(ctx, a, "siblings")
+		if err != nil || status.Status != "partial_failure" || status.Successful != 1 || status.Failed != 1 ||
+			status.PollAfter != 0 || status.Result == nil || status.Result.Failed != 1 {
+			t.Fatalf("mixed status = %+v, %v", status, err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
