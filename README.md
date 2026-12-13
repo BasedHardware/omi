@@ -35,14 +35,15 @@ Builds the macOS app, connects to the cloud backend, and launches. No env files,
 ```powershell
 git clone https://github.com/BasedHardware/omi.git
 cd omi\desktop\windows
-npm install
+pnpm install --frozen-lockfile
 copy .env.example .env
-npm run dev
+pnpm run dev
 ```
 
 Starts the Windows desktop app from source using the public config in `.env.example`.
 
-> **Requirements:** [Node.js](https://nodejs.org/)
+> **Requirements:** [Node.js](https://nodejs.org/) 22.x (22.19.0 or later) and [pnpm](https://pnpm.io/10.x/installation) 10. See the [Windows setup guide](desktop/windows/README.md#run-from-source) for details.
+> Install the [.NET 10 SDK](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) before running `pnpm install` to build the optional screen OCR, audio and UI automation helpers.
 
 In a development worktree, run `make setup` once. It installs the Git hooks and syncs the pinned backend Python environment that some pre-push checks use. Mobile and desktop environments stay opt-in.
 
