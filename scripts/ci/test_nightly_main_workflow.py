@@ -67,6 +67,14 @@ MOBILE_PR_RUNNER = "${{ needs.admit.outputs.priority == 'true' && 'omi-pr-priori
 SLIM_RUNNER = "${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}"
 
 INTENTIONAL_BUDGET_CHANGES = {
+    ("backend-checks.yml", "changes", "runs-on"): SLIM_RUNNER,
+    ("backend-hermetic-e2e.yml", "scope", "runs-on"): SLIM_RUNNER,
+    ("backend-unit-tests.yml", "ci-tier", "runs-on"): SLIM_RUNNER,
+    ("backend-unit-tests.yml", "backend-unit-suite", "runs-on"): SLIM_RUNNER,
+    ("desktop-checks.yml", "changes", "runs-on"): SLIM_RUNNER,
+    ("desktop-swift-ci.yml", "changes", "runs-on"): SLIM_RUNNER,
+    ("repo-checks.yml", "changes", "runs-on"): SLIM_RUNNER,
+    ("web-checks.yml", "changes", "runs-on"): SLIM_RUNNER,
     ("backend-hermetic-e2e.yml", "merge-gate", "runs-on"): SLIM_RUNNER,
     ("desktop-swift-ci.yml", "desktop-swift", "runs-on"): SLIM_RUNNER,
     ("desktop-swift-ci.yml", "desktop-swift", "timeout-minutes"): "5",
