@@ -193,8 +193,8 @@ def roll(uid: str, *, period: str, cutoff: float) -> dict | None:
 
     The caller has just confirmed the owner's recovery spends no finite
     allowance, or that this is a trial grant. A manual choice rolls with a new
-    cutoff. A trial grant keeps its remaining hours, cutoff and cursors. A
-    conversion intent never rolls. Each gets a new token (fencing out any worker
+    cutoff, as does an upgrade release (it keeps ``automatic``, so it stays
+    throttled). A trial grant keeps its remaining hours, cutoff and cursors. Each gets a new token (fencing out any worker
     of the old month) and the new period. A reservation carries over to finish
     under its source's idempotent claim and receipts.
     """
@@ -207,7 +207,6 @@ def roll(uid: str, *, period: str, cutoff: float) -> dict | None:
         previous = row.get('period')
         if (
             row.get('state') != 'processing'
-            or (row.get('automatic') and not row.get('trial_grant'))
             or not isinstance(previous, str)
             or previous >= period
             or row.get('lease_until', 0) > time.time()

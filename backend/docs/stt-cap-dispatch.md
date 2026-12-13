@@ -528,13 +528,14 @@ released backfill apart from fresh audio. Metric:
 A paid owner's tap expires at the monthly rollover only when recovery spends a
 finite allowance (Plus keeps the monthly tap, so prior consent never spends a new
 month). When the owner's current capacity is unlimited, the worker rolls an
-earlier month's unleased manual choice (`processing_backlog.rolls`,
+earlier month's unleased manual choice or upgrade release (`processing_backlog.rolls`,
 `database.processing_backlog.roll`) into the current month with a new token,
 period and cutoff, carrying any reservation to finish under its source's claim and
 receipts. This resumes choices parked by an earlier rollover without a new tap. A
 trial grant also rolls, whatever the capacity, keeping its remaining hours, cutoff
-and cursors, since the daily limit can carry it past the month's end. A conversion
-never rolls. New recordings after reset process normally; older held audio
+and cursors, since the daily limit can carry it past the month's end. An upgrade
+release rolls only on an unlimited plan and stays automatic (throttled); the Mac app
+has no Process button to resume it. New recordings after reset process normally; older held audio
 and deferred text stay waiting. For every explicitly chosen provider request, current
 funded allowance and the existing hard abuse restrictions must pass again before
 every new recovered provider request. Already persisted receipts can settle at

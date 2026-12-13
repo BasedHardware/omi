@@ -72,7 +72,6 @@ def test_a_manual_october_choice_rolls_with_a_new_fence(summary):
         None,  # no choice: nothing is created
         {},
         october(state='waiting_choice'),
-        october(automatic=True),  # a trial grant or legacy upgrade intent was not a tap
         october(period='2026-11'),
         october(period=None),
         october(lease_until=NOW + 60),  # a live worker still holds the old month
@@ -83,6 +82,14 @@ def test_only_an_unleased_earlier_manual_choice_rolls(summary, row):
     before = deepcopy(client.rows)
     assert store.roll(UID, period='2026-11', cutoff=NOW) is None
     assert client.rows == before
+
+
+def test_an_upgrade_release_rolls_and_stays_throttled(summary):
+    client = summary(october(automatic=True))
+    rolled = store.roll(UID, period='2026-11', cutoff=NOW)
+    row = client.rows[SUMMARY]
+    assert rolled == row and row['period'] == '2026-11' and row['rolled_from'] == '2026-10'
+    assert row['automatic'] is True and row['cutoff'] == NOW and row['token'] != 'october'
 
 
 def test_the_old_months_worker_loses_its_fence_after_a_roll(summary):
@@ -99,7 +106,8 @@ def test_the_old_months_worker_loses_its_fence_after_a_roll(summary):
         (None, october(), True),
         (100.0, october(), False),  # Plus: recovery spends its 25 h, so it keeps the monthly tap
         (0.0, october(), False),
-        (None, october(automatic=True), False),
+        (None, october(automatic=True), True),  # an upgrade release on an unlimited plan spends no allowance
+        (100.0, october(automatic=True), False),  # Plus keeps its monthly tap for an upgrade release too
         (None, october(state='waiting_choice'), False),
         (None, october(period='2026-11'), False),
     ],

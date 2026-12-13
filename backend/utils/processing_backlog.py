@@ -161,15 +161,17 @@ def is_active(row: dict) -> bool:
 
 
 def rolls(row: dict, remaining: float | None) -> bool:
-    """An earlier month's tap or trial grant continues; a conversion stays in its month.
+    """An unlimited owner's earlier-month tap or upgrade release continues; so does a trial grant.
 
     ``remaining`` is the owner's current capacity; None is the catalog's
     unlimited marker. A finite plan (Plus) keeps the monthly tap, so prior
-    consent never spends a new month's allowance. A trial grant keeps its own
-    hours across the month, since the daily limit can carry it past the boundary.
+    consent never spends a new month's allowance. An upgrade release on an
+    unlimited plan spends no allowance either, and an owner with no Process
+    button (the Mac app) has no other way to resume it. A trial grant keeps its
+    own hours across the month, since the daily limit can carry it past the boundary.
     """
     return (
-        (row.get('trial_grant') or (remaining is None and not row.get('automatic')))
+        (row.get('trial_grant') or remaining is None)
         and row.get('state') == 'processing'
         and isinstance(row.get('period'), str)
         and row['period'] < funded_processing.period_id()
