@@ -631,7 +631,7 @@ class _SyncPageState extends State<SyncPage> {
           ? '${l.syncDetailsTranscribing} · ${dur(audio.processingSeconds)}'
           : l.syncCardProcessing;
       subtitle = l.syncProcessingBackgroundHint;
-    } else if (syncProvider.needsAttentionWalsCount > 0) {
+    } else if (_failed.attentionCount + _pending.attentionCount > 0) {
       title =
           '${l.activityNeedsAttention} · ${l.captureRecordingsCount(_failed.attentionCount + _pending.attentionCount + _synced.attentionCount)}';
       if (_synced.attentionCount > 0) subtitle = l.transcriptionUnavailable;
@@ -653,6 +653,9 @@ class _SyncPageState extends State<SyncPage> {
     } else if (syncProvider.derivedWals.stalledUploadsAt().isNotEmpty) {
       title = l.deviceUploadsWaitingOnServer;
       titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : OmiColors.textSecondary;
+    } else if (_synced.attentionCount > 0) {
+      title = l.transcriptionUnavailable;
+      subtitle = l.captureRecordingsCount(_synced.attentionCount);
     } else {
       title = idleSyncTitle(syncProvider, l);
       titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : OmiColors.textSecondary;
