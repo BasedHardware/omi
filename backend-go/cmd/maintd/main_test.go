@@ -227,7 +227,8 @@ func TestCleanupSweepClockJobKeyAtHourBoundary(t *testing.T) {
 func TestMessagingCleanupSweepsItsTickOnceAndASecondRunAddsNothing(t *testing.T) {
 	t.Parallel()
 	r := openRig(t, true)
-	c := cleanupSweepClock{at: time.Date(2026, time.December, 13, 20, 59, 59, 0, time.UTC)}
+	// Postgres compares the job's ready time with its live clock.
+	c := cleanupSweepClock{at: time.Date(2020, time.December, 13, 20, 59, 59, 0, time.UTC)}
 	past, future := c.Now().Add(-time.Hour), c.Now().Add(time.Hour)
 	r.seed(t, "channel_link_proofs/proof-test-old", map[string]any{"uid": "uid-test-a", "expires_at": past})
 	r.seed(t, "users/uid-test-a/channel_link_proofs/proof-test-old", map[string]any{"expires_at": past})
