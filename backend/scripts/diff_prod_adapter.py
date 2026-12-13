@@ -80,8 +80,7 @@ CLAIMABLE_RULE: dict[str, Any] = {
   (0 <= time() - omi_batch_pipeline_claimable_census_at_seconds{<<.LabelMatchers>>} < 480)
 )""",
 }
-# Reviewed post-2452706c3f chain-busy form (per-instance sampler clock), held
-# back from the prod values; the deployed pre-sampler form below stays live.
+# The worker heartbeat keeps non-leader pods in the GPU busy-time HPA metric.
 BATCH_PIPELINE_CHAIN_RULE: dict[str, Any] = {
     'seriesQuery': 'omi_batch_pipeline_stage_seconds_sum{namespace!="",stage="worker_flight"}',
     'resources': {'overrides': {'namespace': {'resource': 'namespace'}}},
@@ -103,9 +102,7 @@ BATCH_PIPELINE_CHAIN_RULE: dict[str, Any] = {
         ')'
     ),
 }
-# The chain rule currently deployed live predates the per-instance sampler clock
-# (2452706c3f). The values file must render this form verbatim until the
-# reviewed sampler change rolls.
+# The captured live rule predates the per-pod sampler heartbeat.
 BATCH_PIPELINE_CHAIN_RULE_LIVE: dict[str, Any] = {
     'seriesQuery': 'omi_batch_pipeline_stage_seconds_sum{namespace!="",stage="worker_flight"}',
     'resources': {'overrides': {'namespace': {'resource': 'namespace'}}},
@@ -175,6 +172,10 @@ LISTEN_REQUESTS_QUERIES = {
 REVIEWED_TRANSITIONS = {
     'backend_listen_active_ws_connections_per_pod': ('listen', LISTEN_WS_QUERIES),
     'backend_listen_requests_per_pod': ('listen requests', LISTEN_REQUESTS_QUERIES),
+    'omi_batch_pipeline_gpu_chain_busy_seconds': (
+        'batch worker GPU busy',
+        {'metricsQuery': (BATCH_PIPELINE_CHAIN_RULE_LIVE['metricsQuery'], BATCH_PIPELINE_CHAIN_RULE['metricsQuery'])},
+    ),
 }
 
 
@@ -198,7 +199,7 @@ def _apply_reviewed_transition(expected, metric, label, changes):
 
 
 def expected_config(live):
-    """Captured live rules plus the reviewed Listen rules and pinned shadow addition."""
+    """Captured live rules plus reviewed transitions and pinned additions."""
     expected = copy.deepcopy(live)
     for metric, (label, changes) in REVIEWED_TRANSITIONS.items():
         _apply_reviewed_transition(expected, metric, label, changes)
@@ -272,6 +273,41 @@ def compare(rendered, configmap, deployment, apiservices, allow_reviewed_changes
     return reports, errors
 
 
+# The only rules a rollback may drop: the additions this reviewed upgrade
+# introduces (shadow claimable rule and Listen slot B rules).
+ROLLBACK_REMOVABLE_RULES = frozenset(
+    {CLAIMABLE_RULE['name']['as'], *(rule['name']['as'] for rule in SLOT_B_LISTEN_RULES)}
+)
+
+
+def _rule_names(config):
+    return {rule['name']['as'] for key in ('rules', 'externalRules') for rule in config.get(key, [])}
+
+
+def rollback_errors(target, configmap, deployment, apiservices):
+    """A stored rollback target must keep every live rule except reviewed additions,
+    the live Deployment arguments and both live APIService specs."""
+    errors = []
+    maps = [obj for obj in target if obj['kind'] == 'ConfigMap' and 'config.yaml' in obj.get('data', {})]
+    if len(maps) != 1:
+        return ['Rollback target has no single adapter rules ConfigMap; HOLD the rollback']
+    missing = _rule_names(yaml.safe_load(configmap['data']['config.yaml'])) - _rule_names(
+        yaml.safe_load(maps[0]['data']['config.yaml'])
+    )
+    missing -= ROLLBACK_REMOVABLE_RULES
+    if missing:
+        errors.append(f'Rollback target drops live rules {sorted(missing)}; HOLD the rollback')
+    deployments = [obj for obj in target if obj['kind'] == 'Deployment']
+    live_args = deployment['spec']['template']['spec']['containers'][0]['args']
+    if len(deployments) != 1 or deployments[0]['spec']['template']['spec']['containers'][0]['args'] != live_args:
+        errors.append('Rollback target Deployment arguments differ from live; HOLD the rollback')
+    target_apis = {obj['metadata']['name']: api_spec(obj) for obj in target if obj['kind'] == 'APIService'}
+    live_apis = {obj['metadata']['name']: api_spec(obj) for obj in apiservices['items']}
+    if set(target_apis) != API_SERVICES or target_apis != live_apis:
+        errors.append('Rollback target APIService specs differ from live or are incomplete; HOLD the rollback')
+    return errors
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('rendered', 'configmap', 'deployment', 'apiservices'):
@@ -279,8 +315,27 @@ def main():
     parser.add_argument(
         '--require-live-config', action='store_true', help='require exact live rules for rollback review'
     )
+    parser.add_argument(
+        '--rollback-target',
+        action='store_true',
+        help='check a stored rollback target (--rendered) keeps live rules, Deployment args and APIServices',
+    )
     args = parser.parse_args()
     rendered = [obj for obj in yaml.safe_load_all(args.rendered.read_text()) if obj]
+    if args.rollback_target:
+        if args.require_live_config:
+            parser.error('--rollback-target and --require-live-config are exclusive')
+        errors = rollback_errors(
+            rendered,
+            yaml.safe_load(args.configmap.read_text()),
+            yaml.safe_load(args.deployment.read_text()),
+            yaml.safe_load(args.apiservices.read_text()),
+        )
+        for error in errors:
+            print(f'DRIFT: {error}')
+        if not errors:
+            print('PASS: rollback target keeps live rules, Deployment args and APIService specs.')
+        return bool(errors)
     reports, errors = compare(
         rendered,
         yaml.safe_load(args.configmap.read_text()),

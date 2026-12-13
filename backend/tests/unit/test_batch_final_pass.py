@@ -255,7 +255,7 @@ def test_incomplete_coverage_keeps_all_resolver_labels(lane, monkeypatch, refusa
     def fetch(item, *, read_budget):
         assert read_budget.max_bytes == 320 * 1024 * 1024
         assert read_budget.max_objects == 3 * batch.MAX_UNITS
-        assert 170 < read_budget.deadline - time.monotonic() <= 180
+        assert 590 < read_budget.deadline - time.monotonic() <= 600
         if item.segment_id == 'unit-b':
             if refusal == 'read_bytes':
                 read_budget.reserve(read_budget.max_bytes)

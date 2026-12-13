@@ -8,6 +8,7 @@ from pathlib import Path
 import json
 import os
 import subprocess
+import sys
 
 import pytest
 
@@ -33,6 +34,7 @@ def _run_scripts(workflow: dict) -> str:
 MAIN_DEPLOY_CONDITION = (
     "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'"
     " && inputs.pager_only != true && inputs.environment == 'prod'"
+    " && inputs.adapter_only != true && inputs.adapter_rollback_revision == ''"
 )
 
 
@@ -230,7 +232,7 @@ def test_pager_dispatch_can_only_run_the_protected_read_job() -> None:
     assert pager_input['default'] == 'false'
 
     jobs = workflow['jobs']
-    assert set(jobs) == {'deploy', 'provision-live-alerts', 'batch-pager-receipt'}
+    assert set(jobs) == {'deploy', 'provision-live-alerts', 'batch-pager-receipt', 'prometheus-adapter'}
     assert jobs['deploy']['if'] == MAIN_DEPLOY_CONDITION
     assert jobs['provision-live-alerts']['if'] == (
         f"{MAIN_DEPLOY_CONDITION} && github.event.inputs.import_grafana != 'false'"
@@ -239,6 +241,7 @@ def test_pager_dispatch_can_only_run_the_protected_read_job() -> None:
     assert pager['if'] == (
         "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'"
         " && inputs.pager_only && inputs.environment == 'prod'"
+        " && inputs.adapter_only != true && inputs.adapter_rollback_revision == ''"
     )
     assert pager['environment'] == 'prod'
     assert pager['permissions'] == {'contents': 'read'}
@@ -304,3 +307,325 @@ def test_production_verifies_operator_created_replicas_before_egress_success() -
     assert 'gke_based-hardware_us-central1_prod-omi-gke' in script
     assert 'verify_prometheus_replica_readiness.py' in script
     assert all(flag in script for flag in ['--statefulset-json', '--pods-json', '--pvcs-json'])
+
+
+# --- prod-omi-prometheus-adapter upgrade/rollback (SCA-8856, SCA-8045) ---
+
+ADAPTER_CONDITION = (
+    "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'"
+    " && inputs.environment == 'prod' && (inputs.adapter_only || inputs.adapter_rollback_revision != '')"
+)
+
+
+def _adapter_steps() -> dict:
+    return {step['name']: step for step in _workflow()['jobs']['prometheus-adapter']['steps']}
+
+
+def test_adapter_inputs_default_to_the_existing_behavior() -> None:
+    inputs = _workflow()['on']['workflow_dispatch']['inputs']
+    assert inputs['adapter_only']['type'] == 'boolean'
+    assert inputs['adapter_only']['default'] == 'false'
+    assert inputs['adapter_rollback_revision']['type'] == 'string'
+    assert inputs['adapter_rollback_revision']['default'] == ''
+    assert inputs['adapter_only']['required'] == inputs['adapter_rollback_revision']['required'] == 'false'
+
+
+def test_adapter_job_is_main_prod_only_and_isolated_from_other_jobs() -> None:
+    jobs = _workflow()['jobs']
+    adapter = jobs['prometheus-adapter']
+    assert adapter['if'] == ADAPTER_CONDITION
+    assert adapter['environment'] == 'prod'
+    assert adapter['permissions'] == {'contents': 'read', 'id-token': 'write'}
+    assert 'needs' not in adapter
+    assert adapter['env'] == {
+        'ADAPTER_RELEASE': 'prod-omi-prometheus-adapter',
+        'ADAPTER_CHART_VERSION': '4.14.2',
+        'ADAPTER_VALUES': 'backend/charts/monitoring/prometheus-adapter/prod_omi_prometheus_adapter.yaml',
+        'MONITORING_NAMESPACE': 'prod-omi-monitoring',
+        'PROD_CONTEXT': 'gke_based-hardware_us-central1_prod-omi-gke',
+    }
+    assert (ROOT / adapter['env']['ADAPTER_VALUES']).is_file()
+    # Every other job skips whenever an adapter input is set.
+    for name in ('deploy', 'provision-live-alerts', 'batch-pager-receipt'):
+        assert "inputs.adapter_only != true && inputs.adapter_rollback_revision == ''" in jobs[name]['if'], name
+    steps = _adapter_steps()
+    auth = steps['Google Auth (prod WIF)']['with']
+    assert auth['service_account'] == 'omi-ci-monitoring-prod@based-hardware.iam.gserviceaccount.com'
+    assert auth['workload_identity_provider'].endswith('/workloadIdentityPools/omi-gha-deploy-prod/providers/github')
+    checkout = steps['Checkout reviewed adapter configuration']
+    assert checkout['with'] == {'ref': '${{ github.sha }}', 'persist-credentials': 'false'}
+    # The adapter job never touches the other releases or Grafana.
+    scripts = '\n'.join(step.get('run', '') for step in steps.values())
+    for other in ('kube-prometheus-stack', 'stackdriver-exporter', 'MONITOR_GRAFANA', 'helm upgrade --install'):
+        assert other not in scripts
+
+
+def _run_validate(tmp_path, pager='false', adapter='false', revision=''):
+    script = _adapter_steps()['Validate adapter dispatch inputs']['run']
+    github_env = tmp_path / 'github_env'
+    github_env.write_text('')
+    env = {
+        **os.environ,
+        'PAGER_ONLY': pager,
+        'ADAPTER_ONLY': adapter,
+        'ROLLBACK_REVISION': revision,
+        'GITHUB_ENV': str(github_env),
+    }
+    result = subprocess.run(['bash', '-c', script], env=env, capture_output=True, text=True)
+    return result, github_env.read_text()
+
+
+@pytest.mark.parametrize(
+    'pager, adapter, revision, mode',
+    [
+        ('false', 'true', '', 'upgrade'),
+        ('false', 'false', '7', 'rollback'),
+        ('false', 'false', '12', 'rollback'),
+    ],
+)
+def test_adapter_validation_selects_one_mode(tmp_path, pager, adapter, revision, mode) -> None:
+    result, github_env = _run_validate(tmp_path, pager, adapter, revision)
+    assert result.returncode == 0, result.stderr
+    assert f'ADAPTER_MODE={mode}\n' in github_env
+    assert f'ADAPTER_ROLLBACK_REVISION={revision}\n' in github_env
+
+
+@pytest.mark.parametrize(
+    'pager, adapter, revision',
+    [
+        ('true', 'true', ''),
+        ('true', 'false', '3'),
+        ('false', 'true', '3'),
+        ('false', 'false', '0'),
+        ('false', 'false', '03'),
+        ('false', 'false', '-1'),
+        ('false', 'false', '3 --dry-run'),
+        ('false', 'false', '3;id'),
+        ('false', 'false', 'latest'),
+        ('false', 'false', ''),
+    ],
+)
+def test_adapter_validation_fails_closed(tmp_path, pager, adapter, revision) -> None:
+    result, github_env = _run_validate(tmp_path, pager, adapter, revision)
+    assert result.returncode != 0
+    assert 'ADAPTER_MODE' not in github_env
+
+
+def test_adapter_gates_run_before_any_cluster_write() -> None:
+    steps = _workflow()['jobs']['prometheus-adapter']['steps']
+    by_name = {step['name']: step for step in steps}
+    names = [step['name'] for step in steps]
+    order = [
+        'Validate adapter dispatch inputs',
+        'Checkout reviewed adapter configuration',
+        'Google Auth (prod WIF)',
+        'Capture live adapter state and the deployed revision',
+        'Gate the upgrade on the rollback manifest and the candidate render',
+        'Gate the rollback on the requested revision',
+        'Record the prior revision and rollback command',
+        'Upgrade the production adapter',
+        'Roll back the production adapter',
+        'Verify adapter readiness and the Listen HPA metric',
+    ]
+    assert [name for name in names if name in order] == order
+
+    def executed(name):
+        # The summary only echoes the rollback command for the operator.
+        lines = by_name[name].get('run', '').splitlines()
+        return '\n'.join(line for line in lines if not line.strip().startswith('echo '))
+
+    writes = [name for name in names if any(w in executed(name) for w in WRITE_VERBS)]
+    assert writes == ['Upgrade the production adapter', 'Roll back the production adapter']
+    assert by_name['Gate the upgrade on the rollback manifest and the candidate render']['if'] == (
+        "env.ADAPTER_MODE == 'upgrade'"
+    )
+    assert by_name['Upgrade the production adapter']['if'] == "env.ADAPTER_MODE == 'upgrade'"
+    assert by_name['Gate the rollback on the requested revision']['if'] == "env.ADAPTER_MODE == 'rollback'"
+    assert by_name['Roll back the production adapter']['if'] == "env.ADAPTER_MODE == 'rollback'"
+    for name in (
+        'Capture live adapter state and the deployed revision',
+        'Record the prior revision and rollback command',
+    ):
+        assert 'if' not in by_name[name]
+
+
+WRITE_VERBS = ('helm upgrade', 'helm rollback', 'helm install', 'kubectl apply', 'kubectl label', 'kubectl annotate')
+
+
+def test_upgrade_gate_checks_the_rollback_manifest_then_the_candidate_render() -> None:
+    script = _adapter_steps()['Gate the upgrade on the rollback manifest and the candidate render']['run']
+    assert '"prometheus-adapter-$ADAPTER_CHART_VERSION"' in script
+    rollback_check = script.index('diff_prod_adapter.py --require-live-config')
+    assert '--rendered "$ADAPTER_REVIEW_DIR/rollback.yaml"' in script[rollback_check : rollback_check + 200]
+    render = script.index('helm template "$ADAPTER_RELEASE" prometheus-community/prometheus-adapter')
+    candidate = script.index('--rendered "$ADAPTER_REVIEW_DIR/rendered.yaml"')
+    assert rollback_check < render < candidate
+    assert '--version "$ADAPTER_CHART_VERSION"' in script
+    assert '--values "$ADAPTER_VALUES"' in script
+    assert '--api-versions apiregistration.k8s.io/v1' in script
+    assert script.count('backend/scripts/diff_prod_adapter.py') == 2
+
+
+def test_upgrade_and_rollback_commands_are_pinned() -> None:
+    steps = _adapter_steps()
+    upgrade = ' '.join(steps['Upgrade the production adapter']['run'].replace('\\\n', ' ').split())
+    assert (
+        'helm upgrade "$ADAPTER_RELEASE" prometheus-community/prometheus-adapter --kube-context "$PROD_CONTEXT"'
+        ' --version "$ADAPTER_CHART_VERSION" --namespace "$MONITORING_NAMESPACE" --values "$ADAPTER_VALUES"'
+        ' --atomic --wait --timeout 10m'
+    ) in upgrade
+    rollback = ' '.join(steps['Roll back the production adapter']['run'].replace('\\\n', ' ').split())
+    assert (
+        'helm rollback "$ADAPTER_RELEASE" "$ADAPTER_ROLLBACK_REVISION" --kube-context "$PROD_CONTEXT"'
+        ' --namespace "$MONITORING_NAMESPACE" --wait --timeout 10m'
+    ) in rollback
+    summary = steps['Record the prior revision and rollback command']['run']
+    assert '$GITHUB_STEP_SUMMARY' in summary
+    assert '$ADAPTER_PRIOR_REVISION' in summary
+    assert '$ADAPTER_CHART_VERSION' in summary
+    assert 'helm rollback $ADAPTER_RELEASE $ADAPTER_PRIOR_REVISION' in summary
+    verify = steps['Verify adapter readiness and the Listen HPA metric']['run']
+    assert 'rollout status "deployment/$ADAPTER_RELEASE"' in verify
+    assert 'backend_listen_requests_per_pod' in verify
+    assert 'hpa prod-omi-backend-listen' in verify
+    assert '--for=condition=Available' in verify
+
+
+def _rules_config(*names):
+    rules = [{'name': {'as': name}, 'seriesQuery': name, 'metricsQuery': name} for name in names]
+    return yaml.safe_dump({'externalRules': rules})
+
+
+API_SPEC = {
+    'service': {'name': 'prod-omi-prometheus-adapter', 'namespace': 'prod-omi-monitoring'},
+    'version': 'v1beta1',
+}
+LIVE_RULES = ('backend_listen_requests_per_pod', 'pusher_active_ws_connections_per_pod')
+
+
+def _adapter_manifest(rules=LIVE_RULES, args=('--a',), apis=('custom', 'external')):
+    objects = [
+        {
+            'kind': 'ConfigMap',
+            'metadata': {'name': 'prod-omi-prometheus-adapter'},
+            'data': {'config.yaml': _rules_config(*rules)},
+        },
+        {
+            'kind': 'Deployment',
+            'metadata': {'name': 'prod-omi-prometheus-adapter'},
+            'spec': {'template': {'spec': {'containers': [{'args': list(args)}]}}},
+        },
+    ]
+    for api in apis:
+        objects.append({'kind': 'APIService', 'metadata': {'name': f'v1beta1.{api}.metrics.k8s.io'}, 'spec': API_SPEC})
+    return yaml.safe_dump_all(objects)
+
+
+ADAPTER_MANIFEST = _adapter_manifest()
+
+
+def _fake_tools(tmp_path, history, manifest=ADAPTER_MANIFEST):
+    bin_dir = tmp_path / 'bin'
+    bin_dir.mkdir()
+    (tmp_path / 'history.json').write_text(json.dumps(history))
+    (tmp_path / 'manifest.yaml').write_text(manifest)
+    (bin_dir / 'helm').write_text(
+        '#!/usr/bin/env bash\n'
+        f'echo "$*" >> {tmp_path}/helm.log\n'
+        f'case "$*" in *" history "*) cat {tmp_path}/history.json ;; *"get manifest"*) cat {tmp_path}/manifest.yaml ;; esac\n'
+    )
+    (bin_dir / 'kubectl').write_text(f'#!/usr/bin/env bash\necho "$*" >> {tmp_path}/kubectl.log\necho "kind: List"\n')
+    for tool in ('helm', 'kubectl'):
+        (bin_dir / tool).chmod(0o755)
+    tools = tmp_path / 'runner' / 'adapter-tools' / 'bin'
+    tools.mkdir(parents=True)
+    (tools / 'python').write_text(f'#!/usr/bin/env bash\nexec {sys.executable} "$@"\n')
+    (tools / 'python').chmod(0o755)
+    github_env = tmp_path / 'github_env'
+    github_env.write_text('')
+    return {
+        **os.environ,
+        'PATH': str(bin_dir) + os.pathsep + os.environ['PATH'],
+        'RUNNER_TEMP': str(tmp_path / 'runner'),
+        'GITHUB_ENV': str(github_env),
+        **_workflow()['jobs']['prometheus-adapter']['env'],
+    }
+
+
+def _env_file(env) -> dict:
+    lines = Path(env['GITHUB_ENV']).read_text().splitlines()
+    return dict(line.split('=', 1) for line in lines if line)
+
+
+def test_capture_pins_the_single_deployed_revision(tmp_path) -> None:
+    history = [
+        {'revision': 6, 'status': 'superseded', 'chart': 'prometheus-adapter-4.14.2'},
+        {'revision': 7, 'status': 'deployed', 'chart': 'prometheus-adapter-4.14.2'},
+    ]
+    env = _fake_tools(tmp_path, history)
+    script = _adapter_steps()['Capture live adapter state and the deployed revision']['run']
+    result = subprocess.run(['bash', '-c', script], env=env, capture_output=True, text=True, cwd=ROOT)
+    assert result.returncode == 0, result.stderr
+    captured = _env_file(env)
+    assert captured['ADAPTER_PRIOR_REVISION'] == '7'
+    assert captured['ADAPTER_PRIOR_CHART'] == 'prometheus-adapter-4.14.2'
+    helm_log = (tmp_path / 'helm.log').read_text()
+    assert 'get manifest prod-omi-prometheus-adapter --revision 7' in helm_log
+    assert 'upgrade' not in helm_log and 'rollback' not in helm_log
+    kubectl_log = (tmp_path / 'kubectl.log').read_text()
+    assert kubectl_log and all(' get ' in line for line in kubectl_log.splitlines())
+
+
+@pytest.mark.parametrize('deployed', [0, 2])
+def test_capture_holds_without_exactly_one_deployed_revision(tmp_path, deployed) -> None:
+    history = [
+        {'revision': n, 'status': 'deployed' if n <= deployed else 'superseded', 'chart': 'prometheus-adapter-4.14.2'}
+        for n in (1, 2, 3)
+    ]
+    env = _fake_tools(tmp_path, history)
+    script = _adapter_steps()['Capture live adapter state and the deployed revision']['run']
+    result = subprocess.run(['bash', '-c', script], env=env, capture_output=True, text=True, cwd=ROOT)
+    assert result.returncode != 0
+    assert 'ADAPTER_PRIOR_REVISION' not in _env_file(env)
+
+
+def _run_rollback_gate(tmp_path, target, manifest=ADAPTER_MANIFEST):
+    history = [
+        {'revision': 6, 'status': 'superseded', 'chart': 'prometheus-adapter-4.14.2'},
+        {'revision': 7, 'status': 'deployed', 'chart': 'prometheus-adapter-4.14.2'},
+    ]
+    env = _fake_tools(tmp_path, history, manifest)
+    review = tmp_path / 'review'
+    review.mkdir()
+    (review / 'history.json').write_text(json.dumps(history))
+    # Live captures after the reviewed upgrade: the shadow claimable rule was added.
+    live = list(yaml.safe_load_all(_adapter_manifest(LIVE_RULES + ('omi_batch_pipeline_claimable_ready_units',))))
+    (review / 'configmap.yaml').write_text(yaml.safe_dump(live[0]))
+    (review / 'deployment.yaml').write_text(yaml.safe_dump(live[1]))
+    (review / 'apiservices.yaml').write_text(yaml.safe_dump({'items': live[2:]}))
+    env.update(ADAPTER_REVIEW_DIR=str(review), ADAPTER_PRIOR_REVISION='7', ADAPTER_ROLLBACK_REVISION=target)
+    script = _adapter_steps()['Gate the rollback on the requested revision']['run']
+    return subprocess.run(['bash', '-c', script], env=env, capture_output=True, text=True, cwd=ROOT)
+
+
+def test_rollback_gate_accepts_a_complete_earlier_revision(tmp_path) -> None:
+    result = _run_rollback_gate(tmp_path, '6')
+    assert result.returncode == 0, result.stderr
+    assert 'get manifest prod-omi-prometheus-adapter --revision 6' in (tmp_path / 'helm.log').read_text()
+
+
+@pytest.mark.parametrize(
+    'target, manifest',
+    [
+        ('7', ADAPTER_MANIFEST),  # already deployed
+        ('5', ADAPTER_MANIFEST),  # not in history
+        ('6', _adapter_manifest(apis=('custom',))),  # external APIService missing
+        ('6', _adapter_manifest().split('---', 1)[1]),  # rules ConfigMap missing
+        ('6', _adapter_manifest(rules=LIVE_RULES[:1])),  # drops a live rule an HPA reads
+        ('6', _adapter_manifest(args=('--b',))),  # Deployment arguments differ
+    ],
+)
+def test_rollback_gate_holds_on_unsafe_targets(tmp_path, target, manifest) -> None:
+    result = _run_rollback_gate(tmp_path, target, manifest)
+    assert result.returncode != 0
+    assert 'HOLD' in result.stderr + result.stdout
