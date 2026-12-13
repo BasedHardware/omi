@@ -42,9 +42,8 @@ def _install_stubs():
     database.__path__ = []
     db_apps = types.ModuleType("database.apps")
     for name in (
-        "update_app_in_db",
         "upsert_app_to_db",
-        "get_persona_by_id_db",
+        "link_twitter_to_owned_persona_db",
         "get_persona_by_username_twitter_handle_db",
         "invalidate_public_approved_apps_cache",
     ):
