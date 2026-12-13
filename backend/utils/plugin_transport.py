@@ -32,7 +32,10 @@ from .plugin_transport_wire import (
 
 BACKUP_AUDIO = 'backup_audio'
 ZAPIER_CONNECTION = 'zapier_connection'
-CAPABILITIES = frozenset((BACKUP_AUDIO, ZAPIER_CONNECTION))
+VOICE_ORIGIN = 'voice_origin'
+CAPABILITIES = frozenset((BACKUP_AUDIO, ZAPIER_CONNECTION, VOICE_ORIGIN))
+# Chat-tool field carrying the stored id of the voice message that started the turn (VOICE_ORIGIN apps only).
+VOICE_MESSAGE_FIELD = '_omi_voice_message_id'
 
 
 @lru_cache(maxsize=2)

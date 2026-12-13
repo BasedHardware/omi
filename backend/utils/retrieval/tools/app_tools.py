@@ -33,7 +33,7 @@ from utils.http_client import UnsafeWebhookURLError, get_webhook_circuit_breaker
 from utils.executors import db_executor, run_blocking
 from utils.model_text import UNTRUSTED_LEGEND, truncation_note, untrusted_block
 from utils.notifications import send_notification
-from utils.plugin_transport import merge_tool_query, plugin_transport
+from utils.plugin_transport import VOICE_MESSAGE_FIELD, VOICE_ORIGIN, merge_tool_query, plugin_transport
 import logging
 
 logger = logging.getLogger(__name__)
@@ -355,6 +355,11 @@ async def _call_tool_endpoint(
     try:
         transport = plugin_transport(app_id)
         if transport is not None:
+            if VOICE_ORIGIN in transport.capabilities:
+                # Bound by the server to this turn's stored voice message; never taken from the model.
+                payload.pop(VOICE_MESSAGE_FIELD, None)
+                if configurable.get('voice_message_id'):
+                    payload[VOICE_MESSAGE_FIELD] = configurable['voice_message_id']
             if method == 'GET':
                 url = merge_tool_query(url, payload)
             transport.validate_url(url)
