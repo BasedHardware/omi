@@ -39,18 +39,24 @@ nobody) and `BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_RUN_ID` (the pilot run id; 
   return, but it can only take this placement: no ghost settle, no ordinary release and no ghost count for a privacy
   refusal in that pass. Privacy refusals, binding and owner checks, `recovery_state`, operator intents, the
   three-release cap, `expected_job` / `expected_entry` and the `input_expiring` rules are unchanged.
-  - A hold written before reasons were stored (neither field) qualifies too, unless the unit's chain head waited on
-    something other than an assignment conflict: `projection_blocked_since` set with a `projection_block_type` other
-    than `SyncAssignmentConflict`. That is a poison head held after a transient error; releasing it would restart its
-    24 h retry window in front of the owner's later units. A live-target hold whose head waited while the capture was
-    fresh carries the conflict stamp and still qualifies.
+  - A hold written before reasons were stored (neither field) qualifies only on positive evidence: assignment
+    conflicts are held per part, so its receipt names a part (`part_index`). A poison head held on its first failure
+    (`_hold_failing_head`) and a payload-contract hold before any part write a unit receipt with no `part_index`, so
+    they stay held. So does a hold whose chain head waited on something other than an assignment conflict:
+    `projection_blocked_since` set with a `projection_block_type` other than `SyncAssignmentConflict`, a poison head
+    held after a transient error whose release would restart its 24 h retry window in front of the owner's later
+    units. A live-target hold whose head waited while the capture was fresh carries the conflict stamp and still
+    qualifies. A pre-reason payload-contract or `ambiguous_generation` hold written inside a part also names its
+    part; release takes it back at most once, since its next hold stores its reason.
   - `poison_head`, `payload_contract` and `ambiguous_generation` holds, other conflict subtypes and parked heads
     (`projection_park_reason`, which store no hold reason) never qualify.
   - Every held receipt must qualify, the summary and each held part, because a multipart summary names only its first
     held part.
   - A refusal found here is counted once, after the commit (`path=release`), and noted on the result row
     (`placement_refusal`); a refusal the forward path stored or a pass already noted is not counted again, and a
-    release clears the note. Retried transactions count nothing twice.
+    release clears the note. Retried transactions count nothing twice. The note keeps the latest refusal only, so a
+    unit whose refusal changes and comes back (covered, then deleted nearby, then covered) counts the returning one
+    again.
 - **Stored hold reason.** A held receipt now stores `hold_reason` (`conflict`, `poison_head`, `payload_contract`,
   `ambiguous_generation`) and, for an assignment conflict, `hold_conflict_subtype` (the bounded subtype token). A
   multipart summary names its first held part; release checks every held part. `disposition` stays
@@ -82,7 +88,10 @@ nobody) and `BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_RUN_ID` (the pilot run id; 
     name, and segment ids are hashes) does not change the decision. Words are counted with that module's
     `text_word_count` over this unit's transcript plus the committed results of the chain's units that no
     conversation holds yet (a placed unit's words are already in a row), read until 150. A result that cannot be
-    read counts nothing, nor does a member held for a reason release never takes back (it never lands). A unit
+    read counts nothing. Neither does a member held for a reason release never takes back, a held member whose hold
+    stores no reason (nothing shows it will land; it is taken back on its own and held again with its reason stored),
+    or a member its own deletion or coverage rule keeps held: each member whose words would count runs those reads
+    for its own capture, so no row is created on words that cannot join it. A unit
     beside this run's unedited row joins it and skips the rule. Release counts no words: it takes a scrap hold back
     only when this run's unedited row is beside it, and the unit then joins that row.
   - `would_change_existing` / `user_edited` (inside the assignment transaction, `run_fence`): the plan may only
@@ -134,11 +143,21 @@ nobody) and `BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_RUN_ID` (the pilot run id; 
     while the stand-in title is still there. A failed call (`path=title,outcome=failed`, logged with the run id) or
     a write a later join fenced out leaves the stand-in, so the row's next automatic trigger (a join, a recovery
     pass) retries. After 3 the row keeps its stand-in title. Other idle markers keep their one-shot claim.
+  - A piece of 150 words or more that lands first is titled at once, and pieces that join later are not in its
+    title. Titles are not redone: an `overview` claim stores the end of the speech it covered
+    (`idle_backlog.title_claimed_through`, the row's `finished_at`, with `title_claimed_at`), and the listing flags
+    such a row as `titled_early` for the chief of staff.
+  - The processing hold's `unchanged`, `late_cap` and `immaterial` outcomes (`utils/enrichment/callback.py`) settle
+    the hold and claim no title. The row keeps its stand-in title and the listing names it `untitled`.
   - A single-piece row whose call failed has no later trigger. After each step run
-    `scripts/missing_target_placement_rows.py --uid <uid> --run <run>`: it counts the run's rows as `titled`,
-    `waiting` (under the Home gate) or `untitled` and prints the untitled ids, never text. `--retitle` titles those
-    rows through minimal redrive's operator path (`title_new_conversation`: title and overview, fenced on the row's
-    sync revision).
+    `scripts/missing_target_placement_rows.py --uid <uid> --run <run>`. It counts the run's rows as `titled`,
+    `titled_early`, `waiting` (under the Home gate) or `untitled`, and prints the ids of every row but `titled`,
+    never text. `--retitle` takes the operator title claim for each `untitled` row
+    (`conversation_idle_policy.claim_operator_title`: stand-in title only, never under the Home gate, not within 10
+    min of the last claim, and it spends every automatic attempt, so no automatic call races it) and titles it
+    through minimal redrive's operator path (`title_new_conversation`: title and overview, fenced on the row's sync
+    revision). `--drained`, once the step has drained, exits 1 while any row is `waiting`: nothing more lands, so
+    those rows are failures to undo (below). No short cards.
 - **Telemetry.** `omi_batch_pipeline_missing_target_placement_total{path=forward|release|title,outcome}` and an
   `event=batch_missing_target_placement path=... outcome=...` log line, with no owner, unit or target id (the title
   failure line names the run id).
@@ -154,7 +173,8 @@ already reached `_target_restorable`. Both now reach the placement check for adm
 The guard adds per decision: one tombstone query, one conversation query by `created_at`, one conversation query
 by span, one jobs query (`state`, `owner_key`, `capture_at` range 30 min either side, 64 rows; existing index) and,
 on the forward path only, up to 63 chain members read (each its job, receipt and stored result; placed members count
-nothing) until 150 words are counted. Release counts no words and reads no chain members.
+nothing) until 150 words are counted, and for each member whose words would count, that member's own tombstone,
+`created_at` and span queries. Release counts no words and reads no chain members.
 
 ## List and undo a run
 
@@ -166,6 +186,8 @@ their conversation, and every row a run created carries its id.
 - List, per owner: `users/{uid}/conversations` where `recovery_run_id == <run>` (automatic single-field index;
   `scripts/missing_target_placement_rows.py`).
   A fleet-wide `collection_group` listing needs a declared collection-group field index first.
+- After a drained step, `--drained` names the rows still `waiting`. They stay under 150 words and off Home for
+  good, so undo them as below. No short cards.
 - Undo, per row: skip any row that now carries a user-edit marker (above) and report it. Delete the rest without a
   tombstone, as the v3 rederive undo does (`database/conversations_v3_rederive.py`), because the user never deleted
   them. Their units stay `persisted`; a later batch reprojection is not triggered by the delete.
@@ -174,9 +196,10 @@ their conversation, and every row a run created carries its id.
 ## Pilot
 
 Nobody is switched on until every rule above passes its tests. The chief of staff approves each step. Each step sets
-a new `BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_RUN_ID`; `_OWNERS` holds tags only, never uids. After each step, list
-the run's rows with `scripts/missing_target_placement_rows.py` (retitle any `untitled`), and look at Home on that
-account.
+a new `BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_RUN_ID`; `_OWNERS` holds tags only, never uids. After each step has
+drained, run `scripts/missing_target_placement_rows.py --drained` for the account (retitle any `untitled`, undo any
+`waiting`, report any `titled_early`), and look at Home on that account. There is no fleet step: going past the 26
+modelled owners is a new decision.
 
 1. **The QA account.** It holds no piece, so first make one: a desktop recording whose target is never saved.
    1. Server settings for the QA account: live cap hold on, legacy sync draining or dark, and
