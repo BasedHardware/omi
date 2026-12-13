@@ -27,7 +27,9 @@ stops the owner walk with no bound, so the generic 24 h poison-head rule never s
   lost. A `no_recoverable_speech` racer must first carry the terminal-empty evidence its own projection requires
   (`recovery_version` 1, a valid recovery payload, finite audio seconds within 0.1 s): `projection_park.empty_evidence`.
   `project_racer_alias` reads that payload only after a first alias pass without it waits, so a replay or an alias
-  onto a canonical with text never reads storage. A `silence` racer needs no evidence, as in its own projection.
+  onto a canonical with text never reads storage. A payload that cannot be read or parsed is no evidence, so the
+  racer keeps its wait. Only the last pass records the wait (`alias_wait`, follow-up hint), so a racer that aliases
+  on the second pass records none. A `silence` racer needs no evidence, as in its own projection.
   Counted as `omi_batch_pipeline_source_reuse_total{event="empty_alias"}`. A racer with its own transcript still
   never aliases an empty canonical.
 - **Gone-target park (`utils/batch_pipeline/projection_park.py`).** A walk head refused with

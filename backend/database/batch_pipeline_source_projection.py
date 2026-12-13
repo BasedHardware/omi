@@ -42,7 +42,7 @@ def racer_canonical(view, item, job, now, *, empty_evidence=True):
     )
 
 
-def project_alias(store, item, binding, now, *, policy, empty_evidence=True):
+def project_alias(store, item, binding, now, *, policy, empty_evidence=True, record_wait=True):
     @track_queue_transaction(firestore.transactional)
     def commit(transaction):
         view = FirestoreTransaction(store.client, store.store.namespace, transaction)
@@ -90,9 +90,10 @@ def project_alias(store, item, binding, now, *, policy, empty_evidence=True):
         if not row or row.get('segment_id') == item.segment_id:
             return False, False
         if canonical is None:
-            source_reuse.observe('alias_wait')
-            # A hint for the follow-up push (``utils.batch_pipeline.followup_push``): which row is awaited.
-            source_reuse.note_wait(item.owner_id, row.get('segment_id'))
+            if record_wait:  # Off only for a first pass that retries at once (projection_park.project_racer_alias).
+                source_reuse.observe('alias_wait')
+                # A hint for the follow-up push (``utils.batch_pipeline.followup_push``): which row is awaited.
+                source_reuse.note_wait(item.owner_id, row.get('segment_id'))
             if expected:
                 raise SourceReuseUnavailable('canonical source result not ready')
             # The head park rechecks this refusal with the same evidence verdict.

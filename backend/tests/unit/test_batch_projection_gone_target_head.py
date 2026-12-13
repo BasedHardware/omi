@@ -307,6 +307,27 @@ def test_racer_alias_onto_an_empty_canonical_needs_evidence_only_for_no_recovera
     assert store.ref('results', COPY).get().to_dict()['projection']['disposition'] == 'source_alias'
 
 
+def test_unreadable_racer_payload_is_no_evidence_and_records_one_wait():
+    # Third review of #28383: a missing or corrupt result must not escape the alias path, and the
+    # two-pass alias must record the wait once.
+    store, copy, binding = racer()
+    patch_document(store, store.ref('results', COPY), {'recovery_version': 1})
+    waits = source_reuse.EVENTS.labels('alias_wait')._value.get()
+    with pytest.raises(CanonicalSourceUnavailable) as raised:
+        racer_alias(store, copy, binding, NOW)
+    assert raised.value.empty_evidence is False
+    assert source_reuse.EVENTS.labels('alias_wait')._value.get() == waits + 1
+
+
+def test_racer_alias_that_succeeds_on_the_second_pass_records_no_wait(monkeypatch):
+    store, copy, binding = racer()
+    patch_document(store, store.ref('results', COPY), {'recovery_version': 1})
+    monkeypatch.setattr(projection_park, 'result_outcome', lambda payload: 'no_recoverable_speech')
+    waits = source_reuse.EVENTS.labels('alias_wait')._value.get()
+    assert racer_alias(store, copy, binding, NOW, load=lambda: {'audio_seconds': copy.duration_seconds})
+    assert source_reuse.EVENTS.labels('alias_wait')._value.get() == waits
+
+
 @pytest.mark.parametrize('case', ['privacy_hold', 'unsettled_ledger'])
 def test_racer_behind_a_canonical_that_can_still_resume_is_never_parked(case, monkeypatch):
     store, copy, binding = settled_unaliasable()

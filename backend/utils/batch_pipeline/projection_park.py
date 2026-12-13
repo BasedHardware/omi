@@ -86,7 +86,13 @@ def empty_evidence(load_payload, item, entry: dict) -> bool:
     """
     if entry.get('recovery_version') != 1:
         return False
-    payload = load_payload()
+    try:
+        payload = load_payload()
+    except Exception as error:  # noqa: BLE001 - an unreadable result is no evidence; the racer keeps its wait or park
+        logger.warning(
+            'event=batch_projection action=empty_evidence outcome=unreadable exception_type=%s', type(error).__name__
+        )
+        return False
     seconds = payload.get('audio_seconds') if isinstance(payload, dict) else None
     if (
         not isinstance(seconds, (int, float))
@@ -105,20 +111,22 @@ def project_racer_alias(store, item, binding, now, *, policy, job: dict, entry: 
     """``project_alias``, reading a ``no_recoverable_speech`` racer's own payload only when its alias needs it.
 
     The first pass never reads storage, so a replay or an alias onto a canonical with text behaves as before.
-    Only when that pass waits does a still-unprojected empty racer read its evidence and try once more.
+    Only when that pass waits does a still-unprojected empty racer read its evidence and try once more. The
+    first pass of such a racer records no wait; the second pass records it once, only if it still waits.
     """
-    try:
+    if (
+        job.get('source_alias')
+        or entry.get('projection')
+        or (entry.get('result') or {}).get('outcome') != 'no_recoverable_speech'
+        or not projection_gone_target_head_enabled()
+    ):
         return project_alias(store, item, binding, now, policy=policy, empty_evidence=False)
+    try:
+        return project_alias(store, item, binding, now, policy=policy, empty_evidence=False, record_wait=False)
     except CanonicalSourceUnavailable:
-        if (
-            job.get('source_alias')
-            or entry.get('projection')
-            or (entry.get('result') or {}).get('outcome') != 'no_recoverable_speech'
-            or not projection_gone_target_head_enabled()
-            or not empty_evidence(load_payload, item, entry)
-        ):
-            raise
-    return project_alias(store, item, binding, now, policy=policy, empty_evidence=True)
+        pass
+    evidence = empty_evidence(load_payload, item, entry)
+    return project_alias(store, item, binding, now, policy=policy, empty_evidence=evidence)
 
 
 def _canonical_settled(view, row: dict) -> bool:
