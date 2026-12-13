@@ -405,6 +405,7 @@ and an explicit empty literal renders as `''`.
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `ACCOUNT_DELETION_GRACE_ENABLED` | Default-on account deletion grace; explicit false restores immediate erasure | backend | env | open | — | — | — | — | keep | keep | — | unowned |
 | `ACTION_ITEMS_LIST_STALE_CLIENT_REFUSE` | Refuse stale action-items list clients | backend | env | open | — | — | 1 | — | keep | keep | — | unowned |
+| `ACTION_ITEM_AUTO_EXPORT_AGE_GUARD_ENABLED` | Default on; automatic task export (first processing and automatic refresh) skips tasks of a conversation that ended more than 7 days ago, by the conversation's own end time; the tasks stay in Omi and manual export is unaffected; false restores export of old conversations | backend | env | open | — | — | — | — | keep | keep | — | backend |
 | `ACTION_ITEM_SOURCE_LINKS_ENABLED` | Default on; shared app/tool create validates supplied conversation sources within the authenticated account | backend | env | open | — | — | — | — | keep | keep | — | auditfix |
 | `ADMIN_KEY_AUTH_ENABLED` | Allow administrator-key authentication | backend | env | open | — | — | — | — | keep | keep | — | unowned |
 | `AI_PROFILE_BACKEND_REFRESH_ENABLED` | Default on; the backend regenerates users/{uid}.ai_user_profile at most once per owner per ~20h after a processed conversation or a stale GET, for owners admitted to generated compute | backend | env | open | — | — | — | — | keep | keep | — | memory |
@@ -1031,8 +1032,6 @@ and an explicit empty literal renders as `''`.
 | `OMI_MESSAGING_KILL_SWITCH_DOC` | Optional Firestore channel switch document, cached at most 60 seconds; missing/read failure denies. Unset uses env admission only. | backend | env | closed | — | — | — | — | keep | keep | — | firestore-lead |
 | `OMI_MESSAGING_RETENTION_DAYS` | Hourly messaging maintenance retains done inbox markers and unknown identities for 30 days by default; minimum seven; does not send. | backend | env | closed | — | — | — | — | keep | keep | — | auditfix |
 | `OMI_READ_CACHE_SHADOW_RATE` | Default 0.01; sample episode-members cache hits for fresh-read correctness comparison; 0 disables | backend | env | open | — | — | — | — | keep | keep | — | firestore-lead |
-| `OMI_REFERRAL_CAMPAIGN_ENABLED` | Default off; Pocket-match hardware referrals and milestone Pro rewards | backend | env | closed | — | — | — | — | keep | keep | — | auditfix |
-| `OMI_REFERRAL_CAMPAIGN_PREVIEW_UIDS` | Default empty; comma-separated team uids that see the real referral campaign snapshot while the campaign is off | backend | env | closed | — | — | viUv7GtdoHXbK1UBCDlPuTDuPgJ2,kiTPO8XwMlOpFpb4x1diyMg213j2,UZXlf0K6KlNbPmkNwPH73krNwhj1 | — | keep | keep | — | auditfix |
 | `OMI_ROLLOUT_MEMBERSHIP_SHARED_CACHE_ENABLED` | Default on; share encrypted cohort observations across replicas within the existing sixty-second source lease | backend | env | closed | — | — | — | — | keep | keep | — | cl2-coordkit |
 | `OMI_SHAPED_AGENT_MODE` | Notes and mobile/app chat shaped invocation. on serves shaped to everyone; off/unset/unknown disables shaped serving. cohort is an alias of on after legacy removal. Legacy comparison and shadow serving have been removed. Default off. | backend | env | closed | — | on (backend-listen (chart), cloud_run/backend, cloud_run/backend-integration, cloud_run/backend-sync, cloud_run/backend-sync-backfill, gke/backend-listen, gke/pusher, pusher (chart)) | on (backend-listen (chart), cloud_run/backend, cloud_run/backend-integration, cloud_run/backend-sync, cloud_run/backend-sync-backfill, gke/backend-listen, gke/pusher, pusher (chart)) | — | keep | keep | — | cl2-deploy |
 | `OMI_TELEGRAM_ENABLED` | Default-off registration of the private-chat Telegram adapter. | backend | env | closed | — | — | on | — | keep | keep | — | auditfix |
@@ -1322,6 +1321,7 @@ their code default (`fail` tells you which way a missing value resolves).
 
 - `ACCOUNT_DELETION_GRACE_ENABLED` — Default-on account deletion grace; explicit false restores immediate erasure (fail: open)
 - `ACCOUNT_DELETION_GRACE_WINDOW_DAYS` — Account deletion grace window in whole days; defaults to 14 and clamps to 0..365 (fail: open)
+- `ACTION_ITEM_AUTO_EXPORT_AGE_GUARD_ENABLED` — Default on; automatic task export (first processing and automatic refresh) skips tasks of a conversation that ended more than 7 days ago, by the conversation's own end time; the tasks stay in Omi and manual export is unaffected; false restores export of old conversations (fail: open)
 - `ACTION_ITEM_REMINDER_REDESIGN_ENABLED` — Default on; explicit reminder validation and source-clock date precision on the existing staged conversation path; false stops new admission and undelivered owned exports (fail: closed)
 - `ACTION_ITEM_SOURCE_LINKS_ENABLED` — Default on; shared app/tool create validates supplied conversation sources within the authenticated account (fail: open)
 - `ADMIN_KEY_AUTH_ENABLED` — Allow administrator-key authentication (fail: open)
@@ -1710,7 +1710,6 @@ their code default (`fail` tells you which way a missing value resolves).
 - `OMI_MESSAGING_KILL_SWITCH_DOC` — Optional Firestore channel switch document, cached at most 60 seconds; missing/read failure denies. Unset uses env admission only. (fail: closed)
 - `OMI_MESSAGING_RETENTION_DAYS` — Hourly messaging maintenance retains done inbox markers and unknown identities for 30 days by default; minimum seven; does not send. (fail: closed)
 - `OMI_READ_CACHE_SHADOW_RATE` — Default 0.01; sample episode-members cache hits for fresh-read correctness comparison; 0 disables (fail: open)
-- `OMI_REFERRAL_CAMPAIGN_ENABLED` — Default off; Pocket-match hardware referrals and milestone Pro rewards (fail: closed)
 - `OMI_ROLLOUT_MEMBERSHIP_SHARED_CACHE_ENABLED` — Default on; share encrypted cohort observations across replicas within the existing sixty-second source lease (fail: closed)
 - `OMI_STAGED_PROMOTE_LONG_TTL_ENABLED` — Default on unless false; one-hour write-invalidated promote empty TTL; false restores 90 seconds (fail: open)
 - `OMI_STAGED_TASK_PROMOTE_EMPTY_CACHE_ENABLED` — Default on unless false; Cache empty staged promote projections for one hour (90 seconds with long-TTL kill switch disabled) with UID generation and write-version fences (fail: open)
