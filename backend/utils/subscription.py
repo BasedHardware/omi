@@ -52,6 +52,7 @@ import logging
 from config import ladder_v1 as ladder_policy
 from config import prepaid_code_redeem, prepaid_year
 from config.refactor_modes import default_on as refactor_default_on
+from config.stt_provider_policy import deepgram_cloud_serves_streaming
 from utils import ladder_v1
 from utils.support_credit import UNREAD as SUPPORT_CREDIT_UNREAD, after_plan as support_credit_after_plan
 
@@ -1516,13 +1517,13 @@ def resolve_transcription_allowance(
             return TranscriptionAllowance(TRANSCRIPTION_MODE_MANAGED, None, 'marketplace_reviewer', limit_seconds=None)
         if uid == RELEASE_PROBE_UID:
             return TranscriptionAllowance(TRANSCRIPTION_MODE_MANAGED, None, 'release_probe', limit_seconds=None)
-        # Require the Deepgram header on this request so a user cannot activate
-        # BYOK with fake fingerprints and then omit x-byok-deepgram to ride Omi's key.
+        # Require the Deepgram header (so fake fingerprints cannot ride Omi's key) and
+        # a Deepgram Cloud streaming route (else Omi-funded providers serve the socket).
         if omi_funded:
             byok_active = False
         if byok_active is _UNRESOLVED:
             byok_active = users_db.is_byok_active(uid)
-        if byok_active and get_byok_key('deepgram'):
+        if byok_active and get_byok_key('deepgram') and deepgram_cloud_serves_streaming():
             return TranscriptionAllowance(TRANSCRIPTION_MODE_MANAGED, None, 'byok', limit_seconds=None)
         if subscription is _UNRESOLVED:
             subscription_kwargs = {} if provision_subscription else {'provision': False}
