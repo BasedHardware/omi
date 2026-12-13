@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireScope } from "@/lib/auth";
 import { posthogResults } from "@/lib/posthog";
-import { getDb } from "@/lib/firebase/admin";
 import {
   parsePlatformScope,
   scopeFilterAnd,
@@ -10,24 +9,19 @@ import {
 export const dynamic = "force-dynamic";
 export const maxDuration = 3600;
 
-// The viral loop is measured from three concrete signals:
-//   friend   — onboarding "How did you hear about us?" answered "Friend"
-//              (macOS/Windows `Onboarding How Did You Hear`, source='Friend').
-//   referral — referral-trial redemptions. Firestore `users/{uid}.referral`
-//              (written transactionally on every granted claim) is the durable
-//              ledger; the PostHog funnel events only started firing 2026-08-25.
-//   shares   — conversation summaries shared: macOS `Share Action`
-//              category='conversation' (share-link copies) + server-side
-//              `Conversation Summary Shared` (delivered share emails) +
-//              mobile `Conversation Shared`.
+// The viral loop is measured from two concrete signals:
+//   friend — onboarding "How did you hear about us?" answered "Friend"
+//            (macOS/Windows `Onboarding How Did You Hear`, source='Friend').
+//   shares — conversation summaries shared: macOS `Share Action`
+//            category='conversation' (share-link copies) + server-side
+//            `Conversation Summary Shared` (delivered share emails) +
+//            mobile `Conversation Shared`.
 // K-factor = viral events per first-seen new user in the same window.
-const REFERRAL_PROGRAM = "desktop_operator_month_v1";
 const NYC_DAY = "toDate(toTimeZone(timestamp, 'America/New_York'))";
 
 type DailyRow = {
   date: string;
   friend: number;
-  referral: number;
   shares: number;
   viralEvents: number;
   newUsers: number;
@@ -53,34 +47,6 @@ function friendFilter(platform: PlatformScope): string {
   return `event = 'Onboarding How Did You Hear' AND properties.source = 'Friend' ${scopeFilterAnd(
     platform
   )}`;
-}
-
-export const REFERRAL_LEDGER_PAGE_SIZE = 1000;
-
-async function referralClaimTimes(): Promise<number[]> {
-  // Firestore is the transactional record of granted referral trials
-  // (backend/database/referrals.py); claimed_at is epoch seconds. Cursor
-  // pagination (document-ID order, no composite index needed) reads the WHOLE
-  // ledger — a bare unordered limit() silently dropped arbitrary claims once
-  // the ledger outgrew it.
-  const base = getDb()
-    .collection("users")
-    .where("referral.program", "==", REFERRAL_PROGRAM);
-  const times: number[] = [];
-  let cursor: any = null;
-  for (;;) {
-    let query = base.limit(REFERRAL_LEDGER_PAGE_SIZE);
-    if (cursor) query = query.startAfter(cursor);
-    const snapshot = await query.get();
-    for (const doc of snapshot.docs) {
-      const claimedAt = doc.get("referral.claimed_at");
-      const seconds =
-        typeof claimedAt === "number" ? claimedAt : claimedAt?.seconds;
-      if (seconds) times.push(seconds * 1000);
-    }
-    if (snapshot.docs.length < REFERRAL_LEDGER_PAGE_SIZE) return times;
-    cursor = snapshot.docs[snapshot.docs.length - 1];
-  }
 }
 
 function nycDateDaysAgo(daysAgo: number): string {
@@ -135,15 +101,6 @@ export async function computeKFactor(
           ${scopeFilterAnd(platform)}
         GROUP BY actor
       `;
-  const referralFunnelQuery = (event: string, extraFilter = "") => `
-        SELECT uniq(COALESCE(person_id, distinct_id)) AS unique_users
-        FROM events
-        WHERE event = '${event}'
-          AND timestamp >= now() - INTERVAL ${days} DAY
-          AND properties.program = '${REFERRAL_PROGRAM}'
-          ${extraFilter}
-      `;
-
   const run = (query: string) =>
     posthogResults(host, projectId, apiKey, query) as Promise<any[]>;
 
@@ -154,10 +111,6 @@ export async function computeKFactor(
     friendRollingRows,
     sharesRollingRows,
     newRollingRows,
-    issuedRows,
-    capturedRows,
-    grantedRows,
-    referralTimes,
   ] = await Promise.all([
     run(dailyCountQuery(friendFilter(platform))),
     run(dailyCountQuery(shareEventsFilter(platform))),
@@ -177,17 +130,7 @@ export async function computeKFactor(
         FROM (${firstSeenSubquery})
         WHERE min_ts >= now() - INTERVAL 7 DAY
       `),
-    run(referralFunnelQuery("Referral Link Issued")),
-    run(referralFunnelQuery("Referral Link Captured")),
-    run(
-      referralFunnelQuery("Referral Claimed", "AND properties.claimed = true")
-    ),
-    // The referral program grants a desktop trial, so redemptions belong to
-    // the macos and all scopes; the mobile board honestly reports zero.
-    platform === "mobile" ? Promise.resolve([]) : referralClaimTimes(),
   ]);
-  const toNycDate = (ms: number) =>
-    new Date(ms).toLocaleDateString("en-CA", { timeZone: "America/New_York" });
 
   const toDayMap = (rows: any[]) => {
     const map = new Map<string, number>();
@@ -199,11 +142,6 @@ export async function computeKFactor(
   const friendByDay = toDayMap(friendDailyRows);
   const sharesByDay = toDayMap(sharesDailyRows);
   const newByDay = toDayMap(newDailyRows);
-  const referralByDay = new Map<string, number>();
-  for (const ms of referralTimes) {
-    const date = toNycDate(ms);
-    referralByDay.set(date, (referralByDay.get(date) ?? 0) + 1);
-  }
 
   const today = nycDateDaysAgo(0);
   const daily: DailyRow[] = [];
@@ -211,14 +149,12 @@ export async function computeKFactor(
     const date = nycDateDaysAgo(i);
     if (date > today) continue;
     const friend = friendByDay.get(date) ?? 0;
-    const referral = referralByDay.get(date) ?? 0;
     const shares = sharesByDay.get(date) ?? 0;
     const newUsers = newByDay.get(date) ?? 0;
-    const viralEvents = friend + referral + shares;
+    const viralEvents = friend + shares;
     daily.push({
       date,
       friend,
-      referral,
       shares,
       viralEvents,
       newUsers,
@@ -229,12 +165,6 @@ export async function computeKFactor(
   const [friend24h, friend7d] = friendRollingRows?.[0] ?? [0, 0];
   const [shares24h, shares7d] = sharesRollingRows?.[0] ?? [0, 0];
   const [new24h, new7d] = newRollingRows?.[0] ?? [0, 0];
-  const referral24h = referralTimes.filter(
-    (ms) => ms >= Date.now() - 86_400_000
-  ).length;
-  const referral7d = referralTimes.filter(
-    (ms) => ms >= Date.now() - 7 * 86_400_000
-  ).length;
 
   // Window totals come from the CALENDAR buckets only. A trailing-24h window
   // overlaps yesterday's calendar bucket, so summing it alongside yesterday
@@ -242,13 +172,12 @@ export async function computeKFactor(
   const totals = daily.reduce(
     (acc, row) => ({
       friend: acc.friend + row.friend,
-      referral: acc.referral + row.referral,
       shares: acc.shares + row.shares,
       newUsers: acc.newUsers + row.newUsers,
     }),
-    { friend: 0, referral: 0, shares: 0, newUsers: 0 }
+    { friend: 0, shares: 0, newUsers: 0 }
   );
-  const viralEvents = totals.friend + totals.referral + totals.shares;
+  const viralEvents = totals.friend + totals.shares;
 
   // Weekly tracker: NYC Monday buckets aggregated from the calendar daily
   // series (same non-overlap rule as the totals above); only the
@@ -267,14 +196,12 @@ export async function computeKFactor(
       ({
         date: week,
         friend: 0,
-        referral: 0,
         shares: 0,
         viralEvents: 0,
         newUsers: 0,
         kFactor: null,
       } as DailyRow);
     bucket.friend += row.friend;
-    bucket.referral += row.referral;
     bucket.shares += row.shares;
     bucket.viralEvents += row.viralEvents;
     bucket.newUsers += row.newUsers;
@@ -287,13 +214,12 @@ export async function computeKFactor(
     const rolling = {
       week: weekly[weekly.length - 1].week,
       friend: Number(friend7d) || 0,
-      referral: referral7d,
       shares: Number(shares7d) || 0,
       viralEvents: 0,
       newUsers: Number(new7d) || 0,
       kFactor: null as number | null,
     };
-    rolling.viralEvents = rolling.friend + rolling.referral + rolling.shares;
+    rolling.viralEvents = rolling.friend + rolling.shares;
     rolling.kFactor =
       rolling.newUsers > 0 ? rolling.viralEvents / rolling.newUsers : null;
     weekly[weekly.length - 1] = rolling;
@@ -310,15 +236,10 @@ export async function computeKFactor(
   if (last && last.date === today) {
     last.friend = Math.max(last.friend, Number(friend24h) || 0);
     last.shares = Math.max(last.shares, Number(shares24h) || 0);
-    last.referral = Math.max(last.referral, referral24h);
     last.newUsers = Math.max(last.newUsers, Number(new24h) || 0);
-    last.viralEvents = last.friend + last.referral + last.shares;
+    last.viralEvents = last.friend + last.shares;
     last.kFactor = last.newUsers > 0 ? last.viralEvents / last.newUsers : null;
   }
-
-  const issued = Number(issuedRows?.[0]?.[0] ?? 0);
-  const captured = Number(capturedRows?.[0]?.[0] ?? 0);
-  const granted = Number(grantedRows?.[0]?.[0] ?? 0);
 
   return {
     days,
@@ -326,14 +247,12 @@ export async function computeKFactor(
     available: true as const,
     kFactor: totals.newUsers > 0 ? viralEvents / totals.newUsers : null,
     reason:
-      "K-factor = viral events (friend signups + referral redemptions + summary shares) per first-seen new user.",
-    funnel: { issued, captured, granted },
+      "K-factor = viral events (friend signups + summary shares) per first-seen new user.",
     summary: {
       ...totals,
       viralEvents,
       kFactor: totals.newUsers > 0 ? viralEvents / totals.newUsers : null,
       friend7d: Number(friend7d) || 0,
-      referral7d,
       shares7d: Number(shares7d) || 0,
     },
     daily,
