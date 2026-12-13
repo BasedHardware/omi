@@ -1643,7 +1643,7 @@ def change_app_visibility(app_id: str, private: bool, uid: str = Depends(auth.ge
         # Older registrations marked private connections approved. Submit those
         # connections for review in the same write that changes their visibility.
         update_app_in_db({'id': app_id, 'private': False, **_PUBLICATION_REVIEW})
-    elif private and app.is_popular:
+    elif private and app.is_popular is True:
         update_app_in_db({'id': app_id, 'private': True, 'is_popular': False})
     else:
         update_app_visibility_in_db(app_id, private)
@@ -1653,7 +1653,7 @@ def change_app_visibility(app_id: str, private: bool, uid: str = Depends(auth.ge
     # (issue #3783).
     if app.approved:
         invalidate_approved_apps_cache()
-    if app.is_popular and (private or (app_data and has_mcp_integration(app_data))):
+    if app.is_popular is True and (private or (app_data and has_mcp_integration(app_data))):
         invalidate_popular_apps_cache()
     delete_app_cache_by_id(app_id)
     return {'status': 'ok'}
