@@ -126,6 +126,15 @@ EXCEPTIONS: dict[str, SelectorException] = {
         '715c9b47ddbe3ca8a7f639ae6e5acb12dd0e2f18d5ed89e87f77331f2c3ae9d3',
         owner='omi-pipeline',
     ),
+    'database.batch_pipeline_admission_view.read_held_units': SelectorException(
+        'batch-pipeline',
+        'Subscription summary of one owner at the plan limit: parked units have no due clock',
+        100,
+        'one owner page per subscription read, remembered 15 minutes',
+        date(2027, 3, 1),
+        'Replace with held seconds kept on the allowance owner row',
+        '02b10aa269c3571882844c3d6a81ea9e377f76a6832d94a60198a523b0571791',
+    ),
     'database.batch_pipeline_delivered_share.delivered_share_page': _legacy(
         'Fixed healthy-age audit cohort with explicit truncation',
         5000,
@@ -480,7 +489,7 @@ EXCEPTIONS: dict[str, SelectorException] = {
         32,
         'serving recovery tick',
         'Use native due seal repair clock',
-        '3d1a55e35828c27c9b23d4a86901a6b69b4f740b5bf043b36a468e50ff019d34',
+        'a47997770fc19dd5b18b8ee00855874ce558bc426cfed565097269115b95a08b',
     ),
     'utils.processing_backlog_worker._page': _legacy(
         'Hold cursor advances under a bounded recovery budget',

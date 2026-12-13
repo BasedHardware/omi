@@ -477,7 +477,7 @@ class AppLocalizationsSv extends AppLocalizations {
   String get integrations => 'Integrationer';
 
   @override
-  String get feedbackBug => 'Återkoppling / Bugg';
+  String get suggestFeature => 'Föreslå en funktion';
 
   @override
   String get helpCenter => 'Hjälpcenter';
@@ -957,16 +957,6 @@ class AppLocalizationsSv extends AppLocalizations {
   @override
   String minsUsedThisMonth(String used, int limit) {
     return '$used av $limit min använt denna månad';
-  }
-
-  @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '$used av $limit ord använt denna månad';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '$used av $limit insikter vunna denna månad';
   }
 
   @override
@@ -4588,9 +4578,6 @@ class AppLocalizationsSv extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'Ingen specifik dataåtkomst konfigurerad.';
 
   @override
-  String get basicPlanDescription => '300 premium-minuter + obegränsat på enheten';
-
-  @override
   String get minutes => 'minuter';
 
   @override
@@ -5859,9 +5846,6 @@ class AppLocalizationsSv extends AppLocalizations {
   String get cloudProvider => 'Molnleverantör';
 
   @override
-  String get premiumMinutesInfo => '300 premiumminuter i månaden. Välj På enhet för obegränsad gratis transkription.';
-
-  @override
   String get viewUsage => 'Visa användning';
 
   @override
@@ -5937,9 +5921,6 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'Batteritömningen kommer att öka avsevärt.';
-
-  @override
-  String get premiumMinutesMonth => '300 premiumminuter i månaden. Välj På enhet för obegränsad gratis transkription. ';
 
   @override
   String get audioProcessedLocally => 'Ljud behandlas lokalt. Fungerar offline, mer privat, men använder mer batteri.';
@@ -15336,12 +15317,7 @@ class AppLocalizationsSv extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'Du har använt månadens $minutes minuter';
-  }
-
-  @override
-  String get freeCapBody => 'Omi spelar fortfarande in. Välj hur du vill fortsätta transkribera.';
+  String get freeCapBody => 'Omi spelar fortfarande in.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15354,6 +15330,12 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'Transkriberar dina väntande inspelningar';
+
+  @override
+  String get planChoiceRowTitle => 'Omi spelar fortfarande in';
+
+  @override
+  String get planChoiceRowSubtitle => 'Välj hur du vill fortsätta transkribera';
 
   @override
   String get freeCapPhoneSubtitle => 'Gratis. Förblir på tills du byter tillbaka.';
@@ -16293,7 +16275,7 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Finns den inte i listan? Slå på den, håll den nära telefonen och parkoppla den sedan som en ny enhet.';
+      'Enheter som redan har konfigurerats på den här telefonen finns i listan ovan och visas inte när du parkopplar en ny enhet. Finns den inte i listan? Slå på den, håll den nära telefonen och parkoppla den.';
 
   @override
   String get voiceSetupTitle => 'Lär Omi att känna igen röster';
@@ -17205,6 +17187,69 @@ class AppLocalizationsSv extends AppLocalizations {
   String get capturePhoneWarm => 'Telefonen är varm, pausar';
 
   @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'Få $days dagar till gratis. Din provperiod pågår nu till $date.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'Få $days dagar till gratis';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'Klart. Din gratis provperiod pågår nu till $date.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '$price/mån första året';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '$price/mån nästa år';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'Faktureras en gång om året: $amount den $date, sedan $renewal per år. Inget debiteras i dag.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'Din plan byts till årsvis. Faktureras en gång om året: $amount den $date, sedan $renewal per år. Inget debiteras i dag.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return 'Stanna för $price/mån';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'Klart. Du debiteras $amount den $date.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount debiteras den $date';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'Det motsvarar $price/mån i ett år, sedan $renewal per år. Inget debiteras i dag.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'Din plan byts till årsvis. Det motsvarar $price/mån i ett år, sedan $renewal per år. Inget debiteras i dag.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'Behåll min plan';
+
+  @override
   String get deviceCalendarTitle => 'Enhetens kalender';
 
   @override
@@ -17222,4 +17267,50 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'Kalendern är synkroniserad';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Ingen gratis provperiod';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, debiteras i dag';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Det här får du med Omi Pro.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'Ditt ljud är sparat på den här telefonen. Omi kommer att fortsätta försöka ladda upp det automatiskt.';
+
+  @override
+  String get syncBackupChecking => 'Omi kontrollerar om servern har tagit emot allt ljud som har spelats in live.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'Detta raderar alla $count ljudfiler i den här inspelningen.';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration på den här telefonen utan bekräftad transkription';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Granska inspelningar';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Skicka $duration av inspelningar från den här telefonen till Omi för transkription? Detta använder molnminuter.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Skicka till molnet';
+
+  @override
+  String get syncKeepOnPhone => 'Behåll på telefonen';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Dessa inspelningar är inte tillgängliga för transkription i molnet just nu. Försök igen senare.';
 }

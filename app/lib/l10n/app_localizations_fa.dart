@@ -477,7 +477,7 @@ class AppLocalizationsFa extends AppLocalizations {
   String get integrations => 'ادغام‌ها';
 
   @override
-  String get feedbackBug => 'بازخورد / مشکل';
+  String get suggestFeature => 'پیشنهاد یک قابلیت';
 
   @override
   String get helpCenter => 'مرکز کمک';
@@ -956,16 +956,6 @@ class AppLocalizationsFa extends AppLocalizations {
   @override
   String minsUsedThisMonth(String used, int limit) {
     return '$used از $limit دقیقه این ماه استفاده‌شده است';
-  }
-
-  @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '$used از $limit کلمه این ماه استفاده‌شده است';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '$used از $limit بینش این ماه کسب‌شده است';
   }
 
   @override
@@ -4587,9 +4577,6 @@ class AppLocalizationsFa extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'هیچ دسترسی داده خاصی تنظیم‌نشده است.';
 
   @override
-  String get basicPlanDescription => '300 دقیقه حرفه‌ای + نامحدود روی‌دستگاه';
-
-  @override
   String get minutes => 'دقیقه';
 
   @override
@@ -5856,9 +5843,6 @@ class AppLocalizationsFa extends AppLocalizations {
   String get cloudProvider => 'ارائه دهنده ابری';
 
   @override
-  String get premiumMinutesInfo => '300 دقیقه ویژه در ماه. برای رونویسی رایگان و نامحدود «روی دستگاه» را انتخاب کنید.';
-
-  @override
   String get viewUsage => 'مشاهده استفاده';
 
   @override
@@ -5934,10 +5918,6 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'تخلیه باتری به طور قابل توجهی افزایش خواهد یافت.';
-
-  @override
-  String get premiumMinutesMonth =>
-      '300 دقیقه ویژه در ماه. برای رونویسی رایگان و نامحدود «روی دستگاه» را انتخاب کنید. ';
 
   @override
   String get audioProcessedLocally =>
@@ -15323,12 +15303,7 @@ class AppLocalizationsFa extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return '$minutes دقیقهٔ این ماه را استفاده کرده‌اید';
-  }
-
-  @override
-  String get freeCapBody => 'Omi همچنان در حال ضبط است. انتخاب کنید رونویسی چگونه ادامه پیدا کند.';
+  String get freeCapBody => 'Omi همچنان در حال ضبط است.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15341,6 +15316,12 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'ضبط‌های در انتظار شما را رونویسی می‌کند';
+
+  @override
+  String get planChoiceRowTitle => 'Omi همچنان در حال ضبط است';
+
+  @override
+  String get planChoiceRowSubtitle => 'انتخاب کنید رونویسی چگونه ادامه پیدا کند';
 
   @override
   String get freeCapPhoneSubtitle => 'رایگان. تا وقتی برنگردید روشن می‌ماند.';
@@ -16280,7 +16261,7 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'در فهرست نیست؟ آن را روشن کنید، نزدیک تلفن نگه دارید و سپس به‌عنوان دستگاهی جدید جفت‌سازی کنید.';
+      'دستگاه‌هایی که قبلاً روی این گوشی راه‌اندازی شده‌اند در فهرست بالا دیده می‌شوند و هنگام جفت‌کردن دستگاه جدید ظاهر نمی‌شوند. در فهرست نیست؟ آن را روشن کنید، نزدیک گوشی خود نگه دارید و سپس آن را جفت کنید.';
 
   @override
   String get voiceSetupTitle => 'به Omi یاد بدهید صداها را تشخیص دهد';
@@ -17187,6 +17168,69 @@ class AppLocalizationsFa extends AppLocalizations {
   String get capturePhoneWarm => 'گوشی گرم، توقف موقت';
 
   @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return '$days روز دیگر رایگان بگیرید. دوره آزمایشی شما اکنون تا $date ادامه دارد.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return '$days روز دیگر رایگان بگیرید';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'انجام شد. دوره آزمایشی رایگان شما اکنون تا $date ادامه دارد.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '$price/ماه برای سال اول';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '$price/ماه برای سال بعد';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'پرداخت سالانه: $amount در $date، سپس سالی $renewal. امروز هیچ مبلغی کسر نمی‌شود.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'طرح شما سالانه می‌شود. پرداخت سالانه: $amount در $date، سپس سالی $renewal. امروز هیچ مبلغی کسر نمی‌شود.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return 'ماندن با $price/ماه';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'انجام شد. مبلغ $amount در $date از شما کسر می‌شود.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount در $date پرداخت می‌شود';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'یعنی $price/ماه برای یک سال، سپس سالی $renewal. امروز هیچ مبلغی کسر نمی‌شود.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'طرح شما سالانه می‌شود. یعنی $price/ماه برای یک سال، سپس سالی $renewal. امروز هیچ مبلغی کسر نمی‌شود.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'حفظ طرح من';
+
+  @override
   String get deviceCalendarTitle => 'تقویم دستگاه';
 
   @override
@@ -17203,4 +17247,51 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'تقویم همگام‌سازی شد';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'بدون دوره آزمایشی رایگان';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price، امروز کسر می‌شود';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'این چیزی است که با Omi Pro به دست می‌آورید.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'صدای شما روی این گوشی ذخیره شده است. Omi تلاش برای بارگذاری خودکار آن را ادامه می‌دهد.';
+
+  @override
+  String get syncBackupChecking =>
+      'Omi در حال بررسی این است که آیا سرور تمام صداهای ضبط‌شده به‌صورت زنده را دریافت کرده است.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'این عمل تمام $count فایل صوتی این ضبط را حذف می‌کند.';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration روی این تلفن بدون رونویسی تأییدشده';
+  }
+
+  @override
+  String get syncReviewRecordings => 'بازبینی ضبط‌ها';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'آیا $duration از ضبط‌های این تلفن برای رونویسی به Omi ارسال شود؟ این کار از دقایق ابری استفاده می‌کند.';
+  }
+
+  @override
+  String get syncSendToCloud => 'ارسال به ابر';
+
+  @override
+  String get syncKeepOnPhone => 'نگه‌داشتن روی تلفن';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'این ضبط‌ها در حال حاضر برای رونویسی ابری در دسترس نیستند. بعداً دوباره تلاش کنید.';
 }

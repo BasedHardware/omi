@@ -865,21 +865,6 @@ def serving_tick_seconds() -> float:
     return _serving_effective_tick(serving_sweep_page_rows(), requested_tick)
 
 
-def projection_pump_enabled() -> bool:
-    """Process-role opt-in: only ``true`` starts the otherwise inert pump."""
-    from config.policy import kill_switch
-
-    return kill_switch('BATCH_PIPELINE_PROJECTION_PUMP_ENABLED')
-
-
-def projection_pump_tick_seconds() -> int:
-    return _pump_bound(os.getenv('BATCH_PIPELINE_PUMP_TICK_SECONDS', '20'), 20, 60, 2)
-
-
-def projection_pump_sweep_pages() -> int:
-    return _pump_bound(os.getenv('BATCH_PIPELINE_PUMP_SWEEP_PAGES', '1'), 1, 4)
-
-
 def max_owner_drains() -> int:
     return _pump_bound(os.getenv('BATCH_PIPELINE_MAX_OWNER_DRAINS', '8'), 8, 16)
 

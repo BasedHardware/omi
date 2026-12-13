@@ -36,11 +36,18 @@ def cleanup(monkeypatch):
 
     def run(rows, delete=None):
         monkeypatch.setattr(retention.queries, 'due_artifacts', lambda *args: rows)
+        monkeypatch.setattr(retention.queries, 'late_sweep_owners', lambda *a: [])
+        retention.CLEANUP.reset()
         delete = delete or Mock()
         count = retention.cleanup_completed_artifacts(store, now, delete_uri=delete)
         return count, delete
 
     return run, store, mirror, now
+
+
+def deleted_rows(store):
+    """Receipt rows cleanup deleted in its batches (SCA-8001: the row goes with its object)."""
+    return [call.args[0] for call in store.client.batch.return_value.delete.call_args_list]
 
 
 @pytest.mark.parametrize('uri', [None, '', '   '])
@@ -74,7 +81,7 @@ def test_incident_audio_and_results_are_held_before_any_delete(cleanup):
 )
 @pytest.mark.parametrize('erasure', [False, True])
 def test_inconsistent_owner_receipt_never_authorizes_routine_or_privacy_delete(cleanup, values, erasure):
-    run, _, _, _ = cleanup
+    run, store, _, _ = cleanup
     inconsistent = row('bad-owner', **values, erasure_requested=erasure)
     good = row('good')
     count, delete = run([inconsistent, good])
@@ -86,6 +93,7 @@ def test_inconsistent_owner_receipt_never_authorizes_routine_or_privacy_delete(c
     assert update['expires_at'] is retention.firestore.DELETE_FIELD
     assert inconsistent.reference.update.call_args.kwargs['option']._last_update_time == inconsistent.update_time
     inconsistent.reference.delete.assert_not_called()
+    assert deleted_rows(store) == [good.reference]
 
 
 def test_old_receipts_resolve_capture_range_from_job(cleanup):
@@ -135,7 +143,7 @@ def test_privacy_erasure_bypasses_hold_including_unknown_provenance(cleanup):
     count, delete = run([artifact])
     assert count == 1
     delete.assert_called_once()
-    artifact.reference.delete.assert_called_once()
+    assert deleted_rows(store) == [artifact.reference]
     store.client.collection.assert_not_called()
 
 
@@ -146,7 +154,7 @@ def test_verified_privacy_erasure_removes_uri_less_metadata_without_object_io(cl
     count, delete = run([artifact])
     assert count == 1
     delete.assert_not_called()
-    artifact.reference.delete.assert_called_once()
+    assert deleted_rows(store) == [artifact.reference]
     artifact.reference.update.assert_not_called()
     store.client.collection.assert_not_called()
 
@@ -154,8 +162,10 @@ def test_verified_privacy_erasure_removes_uri_less_metadata_without_object_io(cl
 def test_uri_less_erasure_with_inconsistent_owner_cannot_erase_metadata(cleanup):
     run, _, _, _ = cleanup
     artifact = row(erasure_requested=True, uri=None, owner_key='different-owner')
+    store = cleanup[1]
     assert run([artifact])[0] == 0
     artifact.reference.delete.assert_not_called()
+    assert deleted_rows(store) == []
 
 
 @pytest.mark.parametrize('value', [False, None, 'false', 'true', 1, {}])
@@ -173,9 +183,12 @@ def test_hold_kill_switch_and_delete_failure_keep_original_reference(cleanup, mo
     artifact = row(capture_at=None, duration_seconds=None)
     assert run([artifact])[0] == 1
     artifact.reference.reset_mock()
-    with pytest.raises(RuntimeError, match='storage unavailable'):
-        run([artifact], Mock(side_effect=RuntimeError('storage unavailable')))
-    artifact.reference.update.assert_not_called()
+    # A failed delete is that row's error (SCA-7909): the pass continues, the URI stays, and the
+    # receipt only moves its due time an hour on, conditionally.
+    assert run([artifact], Mock(side_effect=RuntimeError('storage unavailable')))[0] == 0
+    (changes,), kwargs = artifact.reference.update.call_args
+    assert set(changes) == {'cleanup_after', 'cleanup_retry_error', 'cleanup_retry_at'}
+    assert kwargs['option']._last_update_time == artifact.update_time
 
 
 def test_deleted_metadata_is_never_recreated_by_hold(cleanup):
@@ -199,3 +212,60 @@ def test_concurrent_privacy_erasure_cannot_be_postponed_by_a_stale_hold(cleanup)
     artifact.reference.update.side_effect = newer_erasure
     assert run([artifact])[0] == 0
     artifact.reference.delete.assert_not_called()
+    # The row changed under the read: the next pass reads it again by id (SCA-8001).
+    assert retention.CLEANUP.retry == [artifact.id]
+
+
+def _paged(rows):
+    """``due_artifacts`` with its cursor: (cleanup_after, id) order, rows after ``after``."""
+    ordered = sorted(rows, key=lambda artifact: (artifact.to_dict()['cleanup_after'], artifact.id))
+
+    def due(_client, _namespace, _now, limit, after=None, floor=None):
+        return [
+            a
+            for a in ordered
+            if (after is None or (a.to_dict()['cleanup_after'], a.id) > tuple(after))
+            and (floor is None or a.to_dict()['cleanup_after'] >= floor)
+        ][:limit]
+
+    return due
+
+
+def test_a_raising_row_and_a_page_of_staying_rows_never_stop_cleanup(cleanup, monkeypatch):
+    """SCA-7909: the head was a receipt that raised on every pass; rows behind it were never cleaned."""
+    _, store, _, now = cleanup
+    due_at = now - timedelta(days=8)
+    poison = row('000-poison', cleanup_after=due_at)
+    # A lost conditional update leaves a malformed receipt due: 100 of them fill the first page.
+    stayers = [row(f'001-stay-{n:03}', uri=None, cleanup_after=due_at) for n in range(100)]
+    for stayer in stayers:
+        stayer.reference.update.side_effect = FailedPrecondition('changed')
+    behind = row('002-behind', cleanup_after=due_at + timedelta(seconds=1))
+    monkeypatch.setattr(retention.queries, 'due_artifacts', _paged([poison, *stayers, behind]))
+    monkeypatch.setattr(retention.queries, 'late_sweep_owners', lambda *a: [])
+    retention.CLEANUP.reset()
+
+    def delete(owner, uri):
+        if delete.calls == 0:
+            delete.calls += 1
+            raise RuntimeError('storage unavailable')
+        delete.calls += 1
+
+    delete.calls = 0
+    assert retention.cleanup_completed_artifacts(store, now, delete_uri=delete) == 1
+    assert deleted_rows(store) == [behind.reference]
+    # The receipts that stayed due are read again by id, not by rescanning from the head.
+    assert retention.CLEANUP.retry == [stayer.id for stayer in stayers]
+    # The failed delete keeps its obligation but leaves the head of the scan for an hour.
+    deferred = poison.reference.update.call_args.args[0]
+    assert deferred['cleanup_after'] == now + retention.HOLD_RECHECK
+    assert deferred['cleanup_retry_error'] == 'RuntimeError'
+
+
+def test_cleaning_a_receipt_deletes_it_with_its_upload_reservation(cleanup):
+    """A cleaned receipt leaves the staging reaper's scan with the row itself (SCA-7909, SCA-8001)."""
+    run, store, _, now = cleanup
+    receipt = row('reserved', write_pending_until=now - timedelta(days=30))
+    assert run([receipt])[0] == 1
+    receipt.reference.update.assert_not_called()
+    assert deleted_rows(store) == [receipt.reference]

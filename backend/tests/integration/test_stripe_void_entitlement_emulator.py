@@ -28,7 +28,9 @@ def owner(monkeypatch):
     marker = client.collection('account_deletions').document(uid)
     monkeypatch.setattr(users, 'db', client)
     monkeypatch.setattr(users, 'get_data_plane_firestore_client', lambda: client)
-    monkeypatch.setattr(fsr_read_cache, '_redis', lambda: SimpleNamespace(eval=lambda *_: None))
+    monkeypatch.setattr(
+        fsr_read_cache, '_redis', lambda: SimpleNamespace(eval=lambda *_: None, evalsha=lambda *_: None)
+    )
     yield uid, ref, marker
     marker.delete()
     ref.delete()

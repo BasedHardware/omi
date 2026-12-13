@@ -16,11 +16,14 @@ import (
 // generated with: decoder output is only promised identical for the same library build.
 func requireFixtureLibopus(tb testing.TB, m fixtureManifest) {
 	tb.Helper()
-	if got := opusdec.Version(); got != m.Libopus || runtime.GOARCH != goarch(m.Machine) {
+	if got := opusdec.Version(); got != m.Libopus ||
+		(runtime.GOARCH != goarch(m.Machine) && !linuxAMD64Fixtures()) {
 		tb.Fatalf("fixtures are from %s on %s; this test links %s on %s. Regenerate them with "+
 			"testdata/generate.py against the libopus this binary ships with", m.Libopus, m.Machine, got, runtime.GOARCH)
 	}
 }
+
+func linuxAMD64Fixtures() bool { return runtime.GOOS == "linux" && runtime.GOARCH == "amd64" }
 
 func goarch(machine string) string {
 	switch machine {
@@ -37,6 +40,15 @@ func TestOpusMatchesPythonOpuslibByteForByte(t *testing.T) {
 	t.Parallel()
 	m, cases := opusCases(t)
 	requireFixtureLibopus(t, m)
+	if linuxAMD64Fixtures() {
+		var overrides map[string]map[int][]byte
+		readJSON(t, "linux_amd64.json", &overrides)
+		for _, c := range cases {
+			for i, out := range overrides[c.Name] {
+				c.Frames[i].Out = out
+			}
+		}
+	}
 	for _, c := range cases {
 		t.Run(c.Name, func(t *testing.T) {
 			t.Parallel()

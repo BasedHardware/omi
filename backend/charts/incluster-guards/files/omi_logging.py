@@ -148,6 +148,15 @@ class AccessFilter(logging.Filter):
         return not (method in ('GET', 'HEAD') and path in PROBE_PATHS and status == 200)
 
 
+class WebSocketConnectionFilter(logging.Filter):
+    """Suppress only the known successful Uvicorn handshake and lifecycle messages."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.name != 'uvicorn.error' or record.levelno != logging.INFO or record.exc_info:
+            return True
+        return record.msg not in ('connection open', 'connection closed', '%s - "WebSocket %s" [accepted]')
+
+
 class NeMoFilter(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
         if record.levelno >= logging.ERROR or record.exc_info:
@@ -200,6 +209,8 @@ def configure_logging(
         else logging.Formatter('%(levelname)s %(name)s: %(message)s')
     )
     handler.setLevel(level)
+    if on_kubernetes and service in ('backend', 'pusher'):
+        handler.addFilter(WebSocketConnectionFilter())
     handlers = [handler]
     if on_gcp and not structured:
         handler.addFilter(BelowWarningFilter())

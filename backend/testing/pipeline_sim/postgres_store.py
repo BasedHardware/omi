@@ -150,6 +150,9 @@ class PgSimStore(SimStore):
     def due(self, state: str, now: float, limit: int = 100) -> list[str]:
         return self.pg.due(state, now, limit)
 
+    def due_page(self, state: str, now: float, limit: int = 100, after=None) -> list[tuple[str, Any]]:
+        return self.pg.due_page(state, now, limit, after)
+
     def protected_retries(self, now, limit, *, after=None):
         return self.pg.protected_retries(now, limit, after=after)
 

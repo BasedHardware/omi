@@ -338,6 +338,48 @@ maximum per class across identical worker samplers, then sums the classes.
 Absent/stale/partial data stays unavailable; never replace it with zero or sum
 the same global queue once per replica.
 
+The opt-in metric `omi_batch_pipeline_claimable_ready_units{priority}`
+estimates units reachable through the batch queue, without reserving
+a slot or authorizing compute. Compare it with the uncapped counts above.
+`omi_batch_pipeline_claimable_excluded_units{priority,reason}` counts distinct
+units behind a privacy or duration gate, at that gate, on a backed-off shard,
+or outside an active queue. Protected work that can splice through a writable
+predecessor remains reachable. Repeat visits to a parked owner add no units.
+The census estimates reachable inventory over successive pulls. It does not
+predict pull order, concurrent claims, or subsequent admission decisions.
+
+One sampling worker renews a 480-second lease every 300 seconds. Each pass has a 90-second
+deadline and one read-only Firestore snapshot. A limited count scans at most
+16,385 matching index entries (up to 17 billed reads). Above 16,384 due rows
+the scan stops there. Otherwise the pass reads at most 16,384 projected job
+documents and 8,192 projected queue, shard and privacy documents, including
+missing keys. That is at most 24,593 reads per pass plus lease coordination.
+Between walks the holder reuses each complete capacity refresh. For each class
+it reports the larger of the last reachable count and current admissible count
+minus the last excluded count. Only that holder widens each limited aggregate
+by its class exclusions so a burst behind a saturated count remains visible.
+This adds no queries. Up to 16,384 excluded units across three classes can
+add at most 19 billed index reads per capped refresh. The original admissible
+gauge retains its cap. New blocked arrivals can temporarily overstate demand.
+An unblock or replacement without net growth can wait until the next census.
+
+The adapter needs fresh, recent and deep from one source, with
+`omi_batch_pipeline_claimable_refreshed_at_seconds` younger than 180 seconds
+and `omi_batch_pipeline_claimable_census_at_seconds` younger than 480 seconds.
+The former dates the capacity estimate and the latter dates its gate evidence.
+Same-token renewal keeps the previous complete census until replacement.
+A broken chain, exceeded read budget, failed walk or lost lease removes the
+signal. An incomplete capacity refresh never advances its clock. With a missing
+metric the HPA blocks scale-down and can still scale up on GPU-chain demand.
+
+Keep `autoscaling.useClaimableReady=false` until Release verifies the sampler,
+the adapter ConfigMap and external API, and seven days of continuous shadow
+coverage including peaks. Compare queue waits and fresh p50/p90 with the
+admissible baseline. Reject a regression or gaps at peak. Enable with
+`autoscaling.useClaimableReady=true` only after qualification. Revert the
+switch first if coverage drops or waits regress. The GPU-chain signal, targets,
+rate limits and replica bounds stay unchanged.
+
 Production values hold a twelve-worker on-demand GPU floor (2026-12-01; six
 from 11-20, four from 11-01, three before) so batch keeps GPUs through vendor
 outages and L4 stockouts and starts the weekday peak with its nodes standing;

@@ -15,7 +15,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
-	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
 
 const recordOracle = "../../batchcompare/testdata/record/golden.json"
@@ -288,7 +288,7 @@ func TestReplaceRecordWritesOnceUnderTheFence(t *testing.T) {
 	}
 	ops := map[string]int{}
 	writer := testSessionWriter(t, db, ops)
-	a := queue.AdmittingForTest(t, owner)
+	a := queuetest.Admitting(t, owner)
 	binding := RecordBinding{TargetID: "record", SegmentIDs: []string{"unit"}, Native: true}
 	unit := RecordUnit{CaptureAt: float64(start.Unix()), Duration: 6}
 	request := RecordRequest{Obligation: []string{"batch_pipeline_v1_jobs", "unit"}, Plan: RecordPlanInput{
@@ -427,4 +427,38 @@ func mustReadOracle(t *testing.T, path string) []byte {
 		t.Fatal(err)
 	}
 	return raw
+}
+
+func TestRewritePreservesSpeakerID(t *testing.T) {
+	t.Parallel()
+	for _, level := range []string{"standard", "enhanced"} {
+		t.Run(level, func(t *testing.T) {
+			t.Parallel()
+			codec := crypt.New("0123456789abcdef0123456789abcdef")
+			stored := map[string]any{"data_protection_level": level, transcriptField: []any{map[string]any{"speaker": "SPEAKER_00", "speaker_id": int64(4), "text": "kept"}}}
+			if err := sealField(codec, "owner", level, transcriptField, stored); err != nil {
+				t.Fatal(err)
+			}
+			planned, err := decode(codec, "owner", stored)
+			if err != nil {
+				t.Fatal(err)
+			}
+			planned[transcriptField] = append(asSegments(planned[transcriptField]), map[string]any{"text": "new", "speaker": "SPEAKER_00", "speaker_id": 7})
+			writer := SessionWriter{Codec: codec, Clock: clock.Fixed{}}
+			fields, err := writer.recordFields("owner", stored, planned)
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, err := decode(codec, "owner", fields)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := asMap(asSegments(result[transcriptField])[1])["speaker_id"]; got != json.Number("7") {
+				t.Errorf("assigned speaker_id = %v, want 7", got)
+			}
+			if got := asMap(asSegments(result[transcriptField])[0])["speaker_id"]; got != json.Number("4") {
+				t.Fatalf("retained speaker_id = %v, want 4", got)
+			}
+		})
+	}
 }

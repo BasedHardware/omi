@@ -125,6 +125,18 @@ def size_quarantine_filters() -> bool:
     return size_quarantine_enabled() and bounded_pending_enabled()
 
 
+def head_set_aside_enabled() -> bool:
+    """Default off. A pending recording whose own closure keeps overflowing a closure budget, alone in its pass and
+    in time, is set aside like a size-quarantined one so the recordings behind it are placed. The same for one
+    that alone keeps planning a new conversation under a deleted id (target_deleted)."""
+    return default_off('CONVERSATIONS_V3_HEAD_SET_ASIDE')
+
+
+def head_set_aside_filters() -> bool:
+    """Whether such heads are set aside and skipped: the size quarantine's list and skips carry them."""
+    return head_set_aside_enabled() and size_quarantine_filters()
+
+
 def finish_no_pointer_enabled() -> bool:
     return os.getenv('CONVERSATIONS_V3_FINISH_NO_POINTER', 'on').strip().lower() not in {'off', 'false', '0', 'no'}
 
@@ -338,6 +350,22 @@ def max_window_seconds() -> int:
     except ValueError:
         return DEFAULT_MAX_WINDOW_SECONDS
     return value if value == 0 or 120 <= value <= DEFAULT_MAX_WINDOW_SECONDS else DEFAULT_MAX_WINDOW_SECONDS
+
+
+OUTLINE_POLICIES = ('off', 'key', 'key_np')
+
+
+def outline_policy() -> str:
+    """``OMI_V3_OUTLINE_POLICY``: how the v3 builder stores and finds a stretch's outline.
+
+    ``key`` (default, and any unknown value): the stretch's own messages, including its pinned language rule,
+    and the preceding conversation's title and line. The account background (profile, bound people, the day's
+    earlier titles) is out of the key and is read only for a model call. ``key_np``: ``key``, with the preceding
+    conversation also left out of the key (it stays in the prompt). ``off``: the kill switch, the earlier key
+    over the whole prompt.
+    """
+    value = os.getenv('OMI_V3_OUTLINE_POLICY', 'key').strip().lower()
+    return value if value in OUTLINE_POLICIES else 'key'
 
 
 def backfill_enabled() -> bool:

@@ -368,7 +368,7 @@ def test_production_first_week_flag_matches_pr1_scope():
     # The key stays declared there as an ops kill switch, so a rollback to 'false'
     # is a manifest-only change; every other service stays off until census.
     pr1 = ('backend-integration', 'backend-sync')
-    services = ('backend', 'backend-sync-backfill', 'backend-projection-pump')
+    services = ('backend', 'backend-sync-backfill')
     for service in pr1:
         assert value(cloud_run['services'][service]['env']) in {'true', 'false'}, service
     for service in services:

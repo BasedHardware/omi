@@ -563,10 +563,7 @@
     "@integrations": {
         "description": "Integrations menu item"
     },
-    "feedbackBug": "প্রতিক্রিয়া / বাগ",
-    "@feedbackBug": {
-        "description": "Feedback menu item"
-    },
+    "suggestFeature": "একটি ফিচার প্রস্তাব করুন",
     "helpCenter": "সহায়তা কেন্দ্র",
     "@helpCenter": {
         "description": "Help center menu item"
@@ -1095,28 +1092,6 @@
             },
             "limit": {
                 "type": "int"
-            }
-        }
-    },
-    "wordsUsedThisMonth": "এই মাসে {limit} শব্দের মধ্যে {used} ব্যবহৃত হয়েছে",
-    "@wordsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
-            }
-        }
-    },
-    "insightsUsedThisMonth": "এই মাসে {limit} অন্তর্দৃষ্টির মধ্যে {used} প্রাপ্ত হয়েছে",
-    "@insightsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
             }
         }
     },
@@ -5298,10 +5273,6 @@
     "@noSpecificDataAccessConfigured": {
         "description": "Message shown when app has no specific data access"
     },
-    "basicPlanDescription": "৩০০ প্রিমিয়াম মিনিট + ডিভাইসে আনলিমিটেড",
-    "@basicPlanDescription": {
-        "description": "Description of basic plan features in usage page"
-    },
     "minutes": "মিনিট",
     "@minutes": {
         "description": "Unit label for minutes"
@@ -7045,10 +7016,6 @@
     "@cloudProvider": {
         "description": "Tab label for cloud provider option"
     },
-    "premiumMinutesInfo": "প্রতি মাসে ৩০০ প্রিমিয়াম মিনিট। সীমাহীন বিনামূল্যে ট্রান্সক্রিপশনের জন্য \"ডিভাইসে\" বেছে নিন।",
-    "@premiumMinutesInfo": {
-        "description": "Info about premium minutes"
-    },
     "viewUsage": "ব্যবহার দেখুন",
     "@viewUsage": {
         "description": "Link to view usage"
@@ -7155,10 +7122,6 @@
     "batteryDrainSignificantly": "ব্যাটারি ড্রেইন উল্লেখযোগ্যভাবে বৃদ্ধি পাবে।",
     "@batteryDrainSignificantly": {
         "description": "Warning about battery drain"
-    },
-    "premiumMinutesMonth": "প্রতি মাসে ৩০০ প্রিমিয়াম মিনিট। সীমাহীন বিনামূল্যে ট্রান্সক্রিপশনের জন্য \"ডিভাইসে\" বেছে নিন। ",
-    "@premiumMinutesMonth": {
-        "description": "Description of premium minutes quota"
     },
     "audioProcessedLocally": "অডিও স্থানীয়ভাবে প্রক্রিয়া করা হয়। অফলাইনে কাজ করে, আরও ব্যক্তিগত, কিন্তু আরও ব্যাটারি ব্যবহার করে।",
     "@audioProcessedLocally": {
@@ -12131,12 +12094,13 @@
     "syncTooOldExplanation": "This recording is older than Omi's sync window, so Omi can't transcribe it. Download the audio to keep it, then delete it here.",
     "freeMinutesUsedTitle": "{used}/{limit, plural, one{{limit} ফ্রি মিনিট} other{{limit} ফ্রি মিনিট}} ব্যবহৃত",
     "freeMinutesResets": "{date} রিসেট হবে",
-    "freeCapTitle": "এই মাসের {minutes} মিনিট ব্যবহার হয়ে গেছে",
-    "freeCapBody": "Omi এখনও রেকর্ড করছে। কীভাবে ট্রান্সক্রিপশন চালিয়ে যাবেন বেছে নিন।",
+    "freeCapBody": "Omi এখনও রেকর্ড করছে।",
     "omiProPlanName": "Omi Pro",
     "freeCapProUnlimited": "সীমাহীন ক্লাউড ট্রান্সক্রিপশন",
     "freeCapProAccuracy": "সেরা নির্ভুলতা",
     "freeCapProWaiting": "আপনার অপেক্ষমাণ রেকর্ডিং ট্রান্সক্রাইব করে",
+    "planChoiceRowTitle": "Omi এখনও রেকর্ড করছে",
+    "planChoiceRowSubtitle": "কীভাবে ট্রান্সক্রিপশন চালিয়ে যাবেন বেছে নিন",
     "freeCapPhoneSubtitle": "বিনামূল্যে। ফিরে না যাওয়া পর্যন্ত চালু থাকবে।",
     "transcribingOnThisPhone": "এই ফোনে ট্রান্সক্রাইব হচ্ছে",
     "getPro": "Pro নিন",
@@ -12407,7 +12371,7 @@
     "pairingRemoveDevice": "Omi থেকে সরান",
     "pairingRemoveDeviceFailed": "এই ডিভাইসটি সরানো যায়নি। আবার চেষ্টা করুন, অথবা সেটিংস > Omi > অ্যাক্সেসরিজ থেকে সরান।",
     "pairingPairNewDevice": "নতুন ডিভাইস পেয়ার করুন",
-    "pairingNewDeviceHint": "তালিকায় নেই? এটি চালু করুন, ফোনের কাছে রাখুন, তারপর নতুন ডিভাইস হিসেবে পেয়ার করুন।",
+    "pairingNewDeviceHint": "এই ফোনে আগে থেকে সেট আপ করা ডিভাইসগুলো উপরের তালিকায় আছে এবং নতুন ডিভাইস পেয়ার করার সময় সেগুলো দেখা যাবে না। তালিকায় নেই? ডিভাইসটি চালু করুন, ফোনের কাছে ধরুন, তারপর পেয়ার করুন।",
     "voiceSetupTitle": "কণ্ঠস্বর চিনতে Omi-কে শেখান",
     "voiceSetupProgress": "সম্পন্ন: {done}/{total}",
     "voiceSetupReadyTitle": "কণ্ঠস্বর শনাক্তকরণ চালু আছে",
@@ -12657,10 +12621,35 @@
     "heldAudioWaitingStatus": "প্রসেস হওয়ার অপেক্ষায়",
     "heldAudioKeptNotice": "আপনার ফোনে সংরক্ষিত। আমাদের সার্ভার এটিকে ৬০ দিন রাখে।",
     "heldAudioUpgradeToProcess": "এখনই প্রসেস করতে আপগ্রেড করুন",
+    "cancelOfferMoreDaysBody": "আরও {days} দিন বিনামূল্যে নিন। আপনার ট্রায়াল এখন {date} পর্যন্ত চলবে।",
+    "cancelOfferMoreDaysAccept": "আরও {days} দিন বিনামূল্যে নিন",
+    "cancelOfferMoreDaysApplied": "হয়ে গেছে। আপনার বিনামূল্যের ট্রায়াল এখন {date} পর্যন্ত চলবে।",
+    "cancelOfferPerMonthFirstYear": "প্রথম বছরে {price}/মাস",
+    "cancelOfferPerMonthNextYear": "পরের বছরে {price}/মাস",
+    "cancelOfferBilledYearly": "বছরে একবার বিল: {amount} ({date} তারিখে), তারপর বছরে {renewal}। আজ কোনো টাকা কাটা হবে না।",
+    "cancelOfferSwitchToYearly": "আপনার প্ল্যান বার্ষিকে বদলে যাবে। বছরে একবার বিল: {amount} ({date} তারিখে), তারপর বছরে {renewal}। আজ কোনো টাকা কাটা হবে না।",
+    "cancelOfferStayPerMonth": "{price}/মাসে থাকুন",
+    "cancelOfferBilledApplied": "হয়ে গেছে। {amount} কাটা হবে {date} তারিখে।",
+    "cancelOfferConfirmTitle": "{amount} বিল হবে {date} তারিখে",
+    "cancelOfferConfirmBody": "অর্থাৎ বছরজুড়ে {price}/মাস, তারপর বছরে {renewal}। আজ কোনো টাকা কাটা হবে না।",
+    "cancelOfferConfirmSwitchBody": "আপনার প্ল্যান বার্ষিকে বদলে যাবে। অর্থাৎ বছরজুড়ে {price}/মাস, তারপর বছরে {renewal}। আজ কোনো টাকা কাটা হবে না।",
+    "cancelOfferConfirmKeep": "আমার প্ল্যান রাখুন",
     "deviceCalendarTitle": "ডিভাইস ক্যালেন্ডার",
     "deviceCalendarConnectBody": "মিটিং নোট এবং চ্যাটের জন্য এই ডিভাইস থেকে ক্যালেন্ডার সিঙ্ক করুন।",
     "deviceCalendarAccessOff": "ক্যালেন্ডার অ্যাক্সেস বন্ধ আছে। সেটিংসে এটি চালু করুন।",
     "deviceCalendarNoCalendars": "এই ডিভাইসে কোনো ক্যালেন্ডার নেই।",
     "deviceCalendarOnThisDevice": "এই ডিভাইসে",
-    "deviceCalendarSynced": "ক্যালেন্ডার সিঙ্ক হয়েছে"
+    "deviceCalendarSynced": "ক্যালেন্ডার সিঙ্ক হয়েছে",
+    "paywallTrialMonthlyNoTrial": "কোনো ফ্রি ট্রায়াল নেই",
+    "paywallTrialChargedToday": "{price}, আজই চার্জ হবে",
+    "paywallPlanHeadline": "Omi Pro-তে আপনি যা পাবেন।",
+    "syncWaitingAutoRetry": "আপনার অডিও এই ফোনে সংরক্ষিত আছে। Omi এটি স্বয়ংক্রিয়ভাবে আপলোড করার চেষ্টা চালিয়ে যাবে।",
+    "syncBackupChecking": "Omi যাচাই করছে সার্ভার লাইভে রেকর্ড করা সমস্ত অডিও পেয়েছে কিনা।",
+    "syncDeleteWholeRecording": "এটি এই রেকর্ডিংয়ের মোট {count}টি অডিও ফাইল মুছে ফেলবে।",
+    "syncPhonePending": "এই ফোনে নিশ্চিতকৃত ট্রান্সক্রিপশন ছাড়া {duration}",
+    "syncReviewRecordings": "রেকর্ডিং পর্যালোচনা করুন",
+    "syncPhoneReviewBody": "এই ফোন থেকে {duration} রেকর্ডিং ট্রান্সক্রিপশনের জন্য Omi-তে পাঠাবেন? এতে ক্লাউড মিনিট ব্যবহৃত হবে।",
+    "syncSendToCloud": "ক্লাউডে পাঠান",
+    "syncKeepOnPhone": "ফোনে রাখুন",
+    "syncPhoneReviewFailed": "এই রেকর্ডিংগুলি এখন ক্লাউড ট্রান্সক্রিপশনের জন্য উপলব্ধ নয়। অনুগ্রহ করে পরে আবার চেষ্টা করুন।"
 }

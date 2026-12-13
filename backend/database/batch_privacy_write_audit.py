@@ -31,7 +31,6 @@ def _deployment_role() -> str:
         'backend-integration': 'integration',
         'backend-sync': 'sync',
         'backend-sync-backfill': 'sync',
-        'backend-projection-pump': 'projection_pump',
     }.get(os.getenv('K_SERVICE', ''), 'other')
 
 

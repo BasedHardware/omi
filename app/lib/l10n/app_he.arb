@@ -563,10 +563,7 @@
     "@integrations": {
         "description": "Integrations menu item"
     },
-    "feedbackBug": "משוב / באג",
-    "@feedbackBug": {
-        "description": "Feedback menu item"
-    },
+    "suggestFeature": "הצעת תכונה",
     "helpCenter": "מרכז עזרה",
     "@helpCenter": {
         "description": "Help center menu item"
@@ -1095,28 +1092,6 @@
             },
             "limit": {
                 "type": "int"
-            }
-        }
-    },
-    "wordsUsedThisMonth": "{used} מתוך {limit} מילים משומשות החודש",
-    "@wordsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
-            }
-        }
-    },
-    "insightsUsedThisMonth": "{used} מתוך {limit} תובנות שהתקבלו החודש",
-    "@insightsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
             }
         }
     },
@@ -5298,10 +5273,6 @@
     "@noSpecificDataAccessConfigured": {
         "description": "Message shown when app has no specific data access"
     },
-    "basicPlanDescription": "300 דקות פרימיום + בלתי מוגבל במכשיר",
-    "@basicPlanDescription": {
-        "description": "Description of basic plan features in usage page"
-    },
     "minutes": "דקות",
     "@minutes": {
         "description": "Unit label for minutes"
@@ -7045,10 +7016,6 @@
     "@cloudProvider": {
         "description": "Tab label for cloud provider option"
     },
-    "premiumMinutesInfo": "300 דקות פרימיום בחודש. בחר „על המכשיר” לתמלול חינמי ללא הגבלה.",
-    "@premiumMinutesInfo": {
-        "description": "Info about premium minutes"
-    },
     "viewUsage": "הצג שימוש",
     "@viewUsage": {
         "description": "Link to view usage"
@@ -7155,10 +7122,6 @@
     "batteryDrainSignificantly": "זליגת הסוללה תגדל משמעותית.",
     "@batteryDrainSignificantly": {
         "description": "Warning about battery drain"
-    },
-    "premiumMinutesMonth": "300 דקות פרימיום בחודש. בחר „על המכשיר” לתמלול חינמי ללא הגבלה. ",
-    "@premiumMinutesMonth": {
-        "description": "Description of premium minutes quota"
     },
     "audioProcessedLocally": "אודיו מעובד מקומית. עובד במצב לא מקוון, פרטי יותר, אך משתמש בסוללה יותר.",
     "@audioProcessedLocally": {
@@ -12131,12 +12094,13 @@
     "syncTooOldExplanation": "This recording is older than Omi's sync window, so Omi can't transcribe it. Download the audio to keep it, then delete it here.",
     "freeMinutesUsedTitle": "נוצלו {used} מתוך {limit, plural, one{דקת חינם {limit}} other{{limit} דקות חינם}}",
     "freeMinutesResets": "מתאפס ב-{date}",
-    "freeCapTitle": "ניצלת את {minutes} הדקות של החודש",
-    "freeCapBody": "Omi ממשיך להקליט. בחרו איך להמשיך בתמלול.",
+    "freeCapBody": "Omi ממשיך להקליט.",
     "omiProPlanName": "Omi Pro",
     "freeCapProUnlimited": "תמלול בענן ללא הגבלה",
     "freeCapProAccuracy": "הדיוק הטוב ביותר",
     "freeCapProWaiting": "מתמלל את ההקלטות הממתינות שלך",
+    "planChoiceRowTitle": "Omi ממשיך להקליט",
+    "planChoiceRowSubtitle": "בחרו איך להמשיך בתמלול",
     "freeCapPhoneSubtitle": "חינם. נשאר פעיל עד שתחזרו.",
     "transcribingOnThisPhone": "מתמלל בטלפון הזה",
     "getPro": "קבלו Pro",
@@ -12407,7 +12371,7 @@
     "pairingRemoveDevice": "הסרה מ-Omi",
     "pairingRemoveDeviceFailed": "לא ניתן להסיר את המכשיר. אפשר לנסות שוב או להסיר אותו דרך הגדרות > Omi > אביזרים.",
     "pairingPairNewDevice": "צימוד מכשיר חדש",
-    "pairingNewDeviceHint": "המכשיר לא מופיע ברשימה? יש להפעיל אותו, להחזיק אותו קרוב לטלפון ואז לצמד אותו כמכשיר חדש.",
+    "pairingNewDeviceHint": "מכשירים שכבר הוגדרו בטלפון הזה מופיעים ברשימה למעלה ולא יופיעו בעת צימוד של מכשיר חדש. לא מופיע ברשימה? הפעל אותו, החזק אותו קרוב לטלפון שלך ואז בצע צימוד.",
     "voiceSetupTitle": "למדו את Omi לזהות קולות",
     "voiceSetupProgress": "{done}/{total} הושלמו",
     "voiceSetupReadyTitle": "זיהוי קולות מופעל",
@@ -12657,10 +12621,35 @@
     "heldAudioWaitingStatus": "בהמתנה לעיבוד",
     "heldAudioKeptNotice": "ההקלטה נשמרת בטלפון שלך. השרתים שלנו שומרים אותה 60 ימים.",
     "heldAudioUpgradeToProcess": "שדרג לעיבוד מיידי",
+    "cancelOfferMoreDaysBody": "קבל עוד {days} ימים בחינם. תקופת הניסיון שלך נמשכת עכשיו עד {date}.",
+    "cancelOfferMoreDaysAccept": "קבל עוד {days} ימים בחינם",
+    "cancelOfferMoreDaysApplied": "בוצע. תקופת הניסיון החינמית שלך נמשכת עכשיו עד {date}.",
+    "cancelOfferPerMonthFirstYear": "{price}/חודש בשנה הראשונה",
+    "cancelOfferPerMonthNextYear": "{price}/חודש בשנה הבאה",
+    "cancelOfferBilledYearly": "חיוב שנתי: {amount} ב-{date}, ואז {renewal} לשנה. היום לא תחויב בכלום.",
+    "cancelOfferSwitchToYearly": "התוכנית שלך עוברת לחיוב שנתי. חיוב שנתי: {amount} ב-{date}, ואז {renewal} לשנה. היום לא תחויב בכלום.",
+    "cancelOfferStayPerMonth": "הישאר ב-{price}/חודש",
+    "cancelOfferBilledApplied": "בוצע. תחויב ב-{amount} ב-{date}.",
+    "cancelOfferConfirmTitle": "{amount} יחויבו ב-{date}",
+    "cancelOfferConfirmBody": "כלומר {price}/חודש למשך שנה, ואז {renewal} לשנה. היום לא תחויב בכלום.",
+    "cancelOfferConfirmSwitchBody": "התוכנית שלך עוברת לחיוב שנתי. כלומר {price}/חודש למשך שנה, ואז {renewal} לשנה. היום לא תחויב בכלום.",
+    "cancelOfferConfirmKeep": "השארת התוכנית שלי",
     "deviceCalendarTitle": "יומן המכשיר",
     "deviceCalendarConnectBody": "סנכרון יומנים מהמכשיר הזה עבור סיכומי פגישות וצ'אט.",
     "deviceCalendarAccessOff": "הגישה ליומן כבויה. הפעל אותה בהגדרות.",
     "deviceCalendarNoCalendars": "אין יומנים במכשיר הזה.",
     "deviceCalendarOnThisDevice": "במכשיר הזה",
-    "deviceCalendarSynced": "היומן סונכרן"
+    "deviceCalendarSynced": "היומן סונכרן",
+    "paywallTrialMonthlyNoTrial": "ללא תקופת ניסיון חינם",
+    "paywallTrialChargedToday": "{price}, החיוב היום",
+    "paywallPlanHeadline": "זה מה שמקבלים עם Omi Pro.",
+    "syncWaitingAutoRetry": "האודיו שלך נשמר בטלפון הזה. Omi ימשיך לנסות להעלות אותו באופן אוטומטי.",
+    "syncBackupChecking": "Omi בודק אם השרת קיבל את כל האודיו שהוקלט בשידור חי.",
+    "syncDeleteWholeRecording": "פעולה זו תמחק את כל {count} קובצי האודיו בהקלטה הזו.",
+    "syncPhonePending": "{duration} בטלפון הזה ללא תמלול מאושר",
+    "syncReviewRecordings": "סקירת הקלטות",
+    "syncPhoneReviewBody": "לשלוח {duration} של הקלטות מהטלפון הזה אל Omi לתמלול? פעולה זו תצרוך דקות ענן.",
+    "syncSendToCloud": "שלח לענן",
+    "syncKeepOnPhone": "השאר בטלפון",
+    "syncPhoneReviewFailed": "ההקלטות האלה אינן זמינות כרגע לתמלול בענן. אנא נסה שוב מאוחר יותר."
 }

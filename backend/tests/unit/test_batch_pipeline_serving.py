@@ -95,7 +95,6 @@ def test_non_serving_process_does_not_construct_store_or_task(monkeypatch, outbo
     from utils.batch_pipeline import serving
 
     monkeypatch.delenv('BATCH_PIPELINE_SERVING_ENABLED', raising=False)
-    monkeypatch.delenv('BATCH_PIPELINE_PROJECTION_PUMP_ENABLED', raising=False)
     monkeypatch.setenv('BATCH_PROJECTION_OUTBOX', outbox_enabled)
 
     def forbidden(*args, **kwargs):
@@ -113,7 +112,6 @@ async def test_serving_outbox_recovers_without_legacy_projection_discovery(monke
 
     monkeypatch.setenv('BATCH_PIPELINE_SERVING_ENABLED', 'true')
     monkeypatch.setenv('BATCH_PIPELINE_SERVING_PROJECTION_SWEEP', 'off')
-    monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_PUMP_ENABLED', 'false')
     monkeypatch.setenv('BATCH_PROJECTION_OUTBOX', 'on')
     monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
     started = asyncio.Event()
@@ -727,7 +725,6 @@ def test_metrics_retains_legacy_drain_until_both_controls_are_on(api, monkeypatc
 def test_repeated_legacy_metrics_uses_separate_lease_from_held_expiry_supervisor(api, monkeypatch):
     client, store = api
     monkeypatch.setenv('BATCH_PIPELINE_SERVING_ENABLED', 'false')
-    monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_PUMP_ENABLED', 'false')
     monkeypatch.setenv('BATCH_PIPELINE_READ_ONLY_METRICS_ENABLED', 'false')
     monkeypatch.setenv('BATCH_HELD_DEAD_LETTER_ENABLED', 'true')
 
@@ -813,31 +810,6 @@ def test_serving_loop_and_fresh_guard_share_the_skipped_expiry_lease():
     assert not guard_follower.refresh_serving_fresh_guard()
     guard_follower.metrics.fresh_guard.deactivate.assert_called_once()
     assert ('leases', SERVING_MAINTENANCE) not in store.rows
-
-
-@pytest.mark.parametrize(
-    'scrape_flag,serving_flag', [(None, 'false'), ('true', 'false'), (None, 'true'), ('true', 'true')]
-)
-def test_pump_metrics_refreshes_without_reconcile_regardless_of_serving_controls(
-    api, monkeypatch, scrape_flag, serving_flag
-):
-    from unittest.mock import AsyncMock
-
-    client, store = api
-    monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_PUMP_ENABLED', 'true')
-    monkeypatch.setenv('BATCH_PIPELINE_SERVING_ENABLED', serving_flag)
-    monkeypatch.delenv('BATCH_PIPELINE_READ_ONLY_METRICS_ENABLED', raising=False)
-    if scrape_flag is not None:
-        monkeypatch.setenv('BATCH_PIPELINE_READ_ONLY_METRICS_ENABLED', scrape_flag)
-    service = Serving(store, metrics=Mock(), leader=Mock())
-    service.reconcile_async = AsyncMock(side_effect=AssertionError('pump metrics must never reconcile'))
-    monkeypatch.setattr(module, 'serving_for_stage', lambda stage: service)
-
-    assert client.get('/v2/batch-pipeline/metrics').status_code == 200
-    service.metrics.refresh.assert_called_once()
-    assert service.metrics.refresh.call_args.args[0] is store
-    service.reconcile_async.assert_not_awaited()
-    service.leader.acquire.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -1030,6 +1002,36 @@ def test_expected_retry_classes_are_defined_where_the_router_matches_them():
         assert class_name in {node.name for node in tree.body if isinstance(node, ast.ClassDef)}
 
 
+def test_artifact_cleanup_runs_on_one_instance_even_for_explicit_reconcile(monkeypatch):
+    """SCA-8001: cleanup's pace is fleet-wide, so its strict lease holds also where maintenance fails open."""
+    from utils.batch_pipeline import leader as leader_module
+    from utils.batch_pipeline.leader import ARTIFACT_CLEANUP, SERVING_MAINTENANCE, LeaderLease
+
+    # BATCH_PIPELINE_LEADER_LEASE_ENABLED=false: every advisory role leads; the strict cleanup role still elects.
+    monkeypatch.setattr(leader_module, 'leader_lease_enabled', lambda: False)
+    store = MemoryStore()
+    instances = []
+    for _ in range(2):
+        instance = Serving(
+            store,
+            projector=Mock(),
+            cleanup=Mock(),
+            enrichment_sweep=Mock(),
+            recovery=Mock(),
+            metrics=Mock(),
+            leader=LeaderLease(store, SERVING_MAINTENANCE, ttl_seconds=60),
+            cleanup_leader=LeaderLease(store, ARTIFACT_CLEANUP, ttl_seconds=60),
+        )
+        instance.held_dead_letter.tick = Mock()
+        instances.append(instance)
+    for instance in instances:
+        instance.reconcile(recover_quarantine=True)  # explicit: the advisory maintenance lease is not asked
+    first, second = instances
+    first.cleanup.assert_called_once()
+    second.cleanup.assert_not_called()
+    assert first.cleanup.call_args.kwargs['lease'].is_current_holder() is True
+
+
 def test_periodic_maintenance_runs_on_one_serving_instance_per_lease():
     from utils.batch_pipeline.leader import SERVING_MAINTENANCE, LeaderLease
 
@@ -1218,7 +1220,6 @@ def test_request_paths_leave_held_expiry_to_supervisor(api, monkeypatch):
     service = module.serving_for_stage('dev')
     service.metrics = Mock()
     service.reconcile_async = AsyncMock()
-    monkeypatch.setattr(module, 'projection_pump_enabled', lambda: False)
     monkeypatch.setattr(module, 'read_only_metrics_enabled', lambda: False)
 
     response = client.post('/v2/batch-pipeline/reconcile', json={'stage': 'dev'})

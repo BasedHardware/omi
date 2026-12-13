@@ -190,25 +190,35 @@ def mark_device_meetings_removed(
 
     Sets ``removed_at`` (never deletes); a later upsert of the same event clears it. Returns the count marked.
     """
+    page_size = min(scan_limit, 500)
     query = (
         _get_meetings_collection(uid)
         .where(filter=FieldFilter('start_time', '>=', _to_utc(start_date)))
         .where(filter=FieldFilter('start_time', '<=', _to_utc(end_date)))
-        .limit(scan_limit)
+        .order_by('start_time')
+        .order_by('__name__')
+        .limit(page_size)
     )
-    batch = db.batch()
     marked = 0
-    for doc in query.stream():
-        raw: object = doc.to_dict()
-        data: Dict[str, Any] = cast(Dict[str, Any], raw) if isinstance(raw, dict) else {}
-        if data.get('calendar_source') != calendar_source or data.get('removed_at'):
-            continue
-        if str(data.get('calendar_event_id') or '') in live_event_ids:
-            continue
-        batch.update(doc.reference, {'removed_at': now})
-        marked += 1
-    if marked:
-        batch.commit()
+    page_query = query
+    while page := list(page_query.stream()):
+        batch = db.batch()
+        page_marked = 0
+        for doc in page:
+            raw: object = doc.to_dict()
+            data: Dict[str, Any] = cast(Dict[str, Any], raw) if isinstance(raw, dict) else {}
+            if data.get('calendar_source') != calendar_source or data.get('removed_at'):
+                continue
+            if str(data.get('calendar_event_id') or '') in live_event_ids:
+                continue
+            batch.update(doc.reference, {'removed_at': now})
+            page_marked += 1
+        if page_marked:
+            batch.commit()
+            marked += page_marked
+        if len(page) < page_size:
+            break
+        page_query = query.start_after(page[-1])
     return marked
 
 

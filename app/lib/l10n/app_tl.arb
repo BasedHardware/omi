@@ -563,10 +563,7 @@
     "@integrations": {
         "description": "Integrations menu item"
     },
-    "feedbackBug": "Feedback / Bug",
-    "@feedbackBug": {
-        "description": "Feedback menu item"
-    },
+    "suggestFeature": "Magmungkahi ng feature",
     "helpCenter": "Help Center",
     "@helpCenter": {
         "description": "Help center menu item"
@@ -1095,28 +1092,6 @@
             },
             "limit": {
                 "type": "int"
-            }
-        }
-    },
-    "wordsUsedThisMonth": "{used} ng {limit} salita na ginamit sa buwan na ito",
-    "@wordsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
-            }
-        }
-    },
-    "insightsUsedThisMonth": "{used} ng {limit} insights na nakuha sa buwan na ito",
-    "@insightsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
             }
         }
     },
@@ -5298,10 +5273,6 @@
     "@noSpecificDataAccessConfigured": {
         "description": "Message shown when app has no specific data access"
     },
-    "basicPlanDescription": "300 premium mins + unlimited on-device",
-    "@basicPlanDescription": {
-        "description": "Description of basic plan features in usage page"
-    },
     "minutes": "minutes",
     "@minutes": {
         "description": "Unit label for minutes"
@@ -7045,10 +7016,6 @@
     "@cloudProvider": {
         "description": "Tab label for cloud provider option"
     },
-    "premiumMinutesInfo": "300 premium minuto bawat buwan. Piliin ang On Device para sa walang limitasyong libreng transcription.",
-    "@premiumMinutesInfo": {
-        "description": "Info about premium minutes"
-    },
     "viewUsage": "Tingnan ang paggamit",
     "@viewUsage": {
         "description": "Link to view usage"
@@ -7155,10 +7122,6 @@
     "batteryDrainSignificantly": "Ang battery drain ay tataas ng malaki.",
     "@batteryDrainSignificantly": {
         "description": "Warning about battery drain"
-    },
-    "premiumMinutesMonth": "300 premium minuto bawat buwan. Piliin ang On Device para sa walang limitasyong libreng transcription. ",
-    "@premiumMinutesMonth": {
-        "description": "Description of premium minutes quota"
     },
     "audioProcessedLocally": "Ang audio ay napoproseso nang lokal. Gumagana nang offline, mas pribado, ngunit gumagamit ng mas maraming battery.",
     "@audioProcessedLocally": {
@@ -12131,12 +12094,13 @@
     "syncTooOldExplanation": "This recording is older than Omi's sync window, so Omi can't transcribe it. Download the audio to keep it, then delete it here.",
     "freeMinutesUsedTitle": "{used} sa {limit, plural, one{{limit} libreng minuto} other{{limit} libreng minuto}} ang nagamit",
     "freeMinutesResets": "Magre-reset sa {date}",
-    "freeCapTitle": "Nagamit mo na ang {minutes} minuto ngayong buwan",
-    "freeCapBody": "Nagre-record pa rin ang Omi. Piliin kung paano magpapatuloy ang transcription.",
+    "freeCapBody": "Nagre-record pa rin ang Omi.",
     "omiProPlanName": "Omi Pro",
     "freeCapProUnlimited": "Walang limitasyong cloud transcription",
     "freeCapProAccuracy": "Pinakamataas na katumpakan",
     "freeCapProWaiting": "Itina-transcribe ang mga naghihintay mong recording",
+    "planChoiceRowTitle": "Nagre-record pa rin ang Omi",
+    "planChoiceRowSubtitle": "Piliin kung paano magpapatuloy ang transcription",
     "freeCapPhoneSubtitle": "Libre. Mananatiling naka-on hanggang ibalik mo.",
     "transcribingOnThisPhone": "Nagta-transcribe sa phone na ito",
     "getPro": "Kumuha ng Pro",
@@ -12407,7 +12371,7 @@
     "pairingRemoveDevice": "Alisin sa Omi",
     "pairingRemoveDeviceFailed": "Hindi maalis ang device na ito. Subukan ulit, o alisin ito sa Mga Setting > Omi > Mga Accessory.",
     "pairingPairNewDevice": "Magpares ng Bagong Device",
-    "pairingNewDeviceHint": "Wala sa listahan? I-on ito, ilapit sa iyong phone, at ipares bilang bagong device.",
+    "pairingNewDeviceHint": "Ang mga device na naka-set up na sa teleponong ito ay nakalista sa itaas at hindi lalabas kapag magpa-pair ka ng bago. Wala sa listahan? I-on ito, hawakan nang malapit sa iyong telepono, tapos i-pair.",
     "voiceSetupTitle": "Turuan si Omi na kumilala ng mga boses",
     "voiceSetupProgress": "{done}/{total} tapos na",
     "voiceSetupReadyTitle": "Naka-on ang pagkilala sa boses",
@@ -12657,10 +12621,35 @@
     "heldAudioWaitingStatus": "Naghihintay na iproseso",
     "heldAudioKeptNotice": "Naka-save sa iyong telepono. Pinapanatili ito ng mga server namin sa loob ng 60 araw.",
     "heldAudioUpgradeToProcess": "Mag-upgrade para iproseso ngayon",
+    "cancelOfferMoreDaysBody": "Makakuha ng {days} pang araw nang libre. Tatagal na ngayon ang iyong trial hanggang {date}.",
+    "cancelOfferMoreDaysAccept": "Kumuha ng {days} Pang Araw nang Libre",
+    "cancelOfferMoreDaysApplied": "Tapos na. Tatagal na ngayon ang iyong libreng trial hanggang {date}.",
+    "cancelOfferPerMonthFirstYear": "{price}/buwan sa unang taon mo",
+    "cancelOfferPerMonthNextYear": "{price}/buwan sa susunod na taon mo",
+    "cancelOfferBilledYearly": "Sinisingil isang beses kada taon: {amount} sa {date}, pagkatapos {renewal} kada taon. Walang sisingilin ngayong araw.",
+    "cancelOfferSwitchToYearly": "Magiging taunan ang iyong plan. Sinisingil isang beses kada taon: {amount} sa {date}, pagkatapos {renewal} kada taon. Walang sisingilin ngayong araw.",
+    "cancelOfferStayPerMonth": "Manatili sa {price}/buwan",
+    "cancelOfferBilledApplied": "Tapos na. Sisingilin ka ng {amount} sa {date}.",
+    "cancelOfferConfirmTitle": "{amount} na sisingilin sa {date}",
+    "cancelOfferConfirmBody": "Katumbas ito ng {price}/buwan sa loob ng isang taon, pagkatapos {renewal} kada taon. Walang sisingilin ngayong araw.",
+    "cancelOfferConfirmSwitchBody": "Magiging taunan ang iyong plan. Katumbas ito ng {price}/buwan sa loob ng isang taon, pagkatapos {renewal} kada taon. Walang sisingilin ngayong araw.",
+    "cancelOfferConfirmKeep": "Panatilihin ang Plan Ko",
     "deviceCalendarTitle": "Calendar sa Device",
     "deviceCalendarConnectBody": "I-sync ang mga calendar mula sa device na ito para sa meeting notes at chat.",
     "deviceCalendarAccessOff": "Naka-off ang access sa calendar. I-on ito sa Mga Setting.",
     "deviceCalendarNoCalendars": "Walang mga calendar sa device na ito.",
     "deviceCalendarOnThisDevice": "Sa device na ito",
-    "deviceCalendarSynced": "Na-sync na ang calendar"
+    "deviceCalendarSynced": "Na-sync na ang calendar",
+    "paywallTrialMonthlyNoTrial": "Walang libreng trial",
+    "paywallTrialChargedToday": "{price}, sisingilin ngayon",
+    "paywallPlanHeadline": "Ito ang makukuha mo sa Omi Pro.",
+    "syncWaitingAutoRetry": "Naka-save ang iyong audio sa teleponong ito. Patuloy na susubukan ng Omi na i-upload ito nang awtomatiko.",
+    "syncBackupChecking": "Sinusuri ng Omi kung natanggap ng server ang lahat ng audio na na-record nang live.",
+    "syncDeleteWholeRecording": "Tatanggalin nito ang lahat ng {count} audio file sa recording na ito.",
+    "syncPhonePending": "{duration} sa teleponong ito na walang nakumpirmang transcription",
+    "syncReviewRecordings": "Suriin ang mga recording",
+    "syncPhoneReviewBody": "Ipadala ang {duration} ng mga recording mula sa teleponong ito sa Omi para sa transcription? Gumagamit ito ng cloud minutes.",
+    "syncSendToCloud": "Ipadala sa cloud",
+    "syncKeepOnPhone": "Iwanan sa telepono",
+    "syncPhoneReviewFailed": "Hindi magagamit ang mga recording na ito para sa cloud transcription sa ngayon. Subukan ulit mamaya."
 }

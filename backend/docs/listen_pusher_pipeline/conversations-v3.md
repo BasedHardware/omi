@@ -362,6 +362,13 @@ same response. `CONVERSATIONS_V3_RECONCILE_RETRY_RESPONSE` defaults to on. Set i
 [reconcile retry change note](./changes/2026-11-25-v3-reconcile-retry-contract.md)
 for retry metrics and processing settlement.
 
+An explicit detail open that finds the builder lease busy can queue a scoped outline recovery with
+`stage: outline_open` and the target conversation's `cid`. This task answers 409 `locked` while
+the lease is held and rechecks the stored fallback under the lease before retrying Standard.
+See the [outline recovery follow-up](./changes/2026-12-10-v3-outline-recovery-retry.md).
+Its reconcile deliveries use `name_class="outline_open"` in the
+[delivery counter](./changes/2026-12-11-v3-outline-recovery-delivery-attribution.md).
+
 The `/v1/conversations-v3/reconcile` and `/v1/conversations-v3/backfill` Cloud Tasks
 routes answer retryable provider faults with HTTP 409 `dependency_warming`; Cloud Tasks
 uses queue backoff and ignores `Retry-After`. A typed retryable 503 from the shared

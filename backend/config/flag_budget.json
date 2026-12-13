@@ -356,11 +356,6 @@
     "BATCH_PIPELINE_PROJECTION_PREFETCH": {
       "seeded": "2026-10-25"
     },
-    "BATCH_PIPELINE_PROJECTION_PUMP_ENABLED": {
-      "owner": "omi-pipeline / lead2",
-      "review_by": "2026-12-05",
-      "registry": "config/feature-flags.yaml"
-    },
     "BATCH_PIPELINE_PROJECTION_RECENT_DISCOVERY_SECONDS": {
       "owner": "provider-stt drain",
       "review_by": "2026-12-12"
@@ -407,14 +402,6 @@
     },
     "BATCH_PIPELINE_PUBLISH_CONCURRENCY": {
       "seeded": "2026-10-25"
-    },
-    "BATCH_PIPELINE_PUMP_SWEEP_PAGES": {
-      "owner": "omi-pipeline / lead2",
-      "review_by": "2026-12-05"
-    },
-    "BATCH_PIPELINE_PUMP_TICK_SECONDS": {
-      "owner": "omi-pipeline / lead2",
-      "review_by": "2026-12-05"
     },
     "BATCH_PIPELINE_READY_DISCOVERY_CURSOR_ENABLED": {
       "owner": "provider-stt-drain",
@@ -1392,6 +1379,14 @@
       "review_by": "2027-02-01",
       "registry": "config/feature-flags.yaml"
     },
+    "PENDANT_JOURNAL_ENROLL_PERCENT": {
+      "owner": "Goal: Pipeline / SCA-6380",
+      "review_by": "2026-12-31"
+    },
+    "PENDANT_JOURNAL_SHADOW": {
+      "owner": "Goal: Pipeline / SCA-6380",
+      "review_by": "2026-12-31"
+    },
     "SYNC_UPLOAD_RESPONSE_ATTRIBUTION_ENABLED": {
       "owner": "Goal: Margin",
       "review_by": "2026-12-24",
@@ -1400,6 +1395,14 @@
   },
   "retired_history": "docs/history/retired-pipeline-flags.json",
   "retired": {
+    "BATCH_PIPELINE_PUMP_SWEEP_PAGES": {
+      "on": "2026-12-09",
+      "replaced_by": null
+    },
+    "BATCH_PIPELINE_PUMP_TICK_SECONDS": {
+      "on": "2026-12-09",
+      "replaced_by": null
+    },
     "BATCH_VENDOR_ROUTING_SHADOW_PERCENT": {
       "on": "2026-12-08",
       "replaced_by": null
@@ -1525,6 +1528,10 @@
       "replaced_by": null
     },
     "SYNC_INLINE_BACKFILL_CONCURRENCY": {
+      "on": "2026-12-09",
+      "replaced_by": null
+    },
+    "BATCH_PIPELINE_PROJECTION_PUMP_ENABLED": {
       "on": "2026-12-09",
       "replaced_by": null
     }

@@ -102,6 +102,8 @@ class _SyncDetailsSheetState extends State<SyncDetailsSheet> {
             : l.syncDetailsWaitingOnPhone,
         dur(amounts.waitingOnPhoneSeconds)
       ),
+      if (sync.hasPhoneOnlyPending)
+        (l.onDeviceAudioWaiting, sync.phoneOnlyPendingSeconds > 0 ? dur(sync.phoneOnlyPendingSeconds) : l.unknown),
       if (amounts.checkingSeconds > 0) (l.syncDetailsBeingChecked, dur(amounts.checkingSeconds)),
       (l.syncDetailsTranscribing, dur(amounts.processingSeconds)),
     ];
