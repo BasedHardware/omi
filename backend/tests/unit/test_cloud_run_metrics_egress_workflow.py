@@ -413,6 +413,7 @@ def test_adapter_validation_fails_closed(tmp_path, pager, adapter, revision) -> 
 
 def test_adapter_gates_run_before_any_cluster_write() -> None:
     steps = _workflow()['jobs']['prometheus-adapter']['steps']
+    by_name = {step['name']: step for step in steps}
     names = [step['name'] for step in steps]
     order = [
         'Validate adapter dispatch inputs',
@@ -430,12 +431,11 @@ def test_adapter_gates_run_before_any_cluster_write() -> None:
 
     def executed(name):
         # The summary only echoes the rollback command for the operator.
-        lines = _adapter_steps()[name].get('run', '').splitlines()
+        lines = by_name[name].get('run', '').splitlines()
         return '\n'.join(line for line in lines if not line.strip().startswith('echo '))
 
     writes = [name for name in names if any(w in executed(name) for w in WRITE_VERBS)]
     assert writes == ['Upgrade the production adapter', 'Roll back the production adapter']
-    by_name = _adapter_steps()
     assert by_name['Gate the upgrade on the rollback manifest and the candidate render']['if'] == (
         "env.ADAPTER_MODE == 'upgrade'"
     )
