@@ -5106,7 +5106,7 @@ environments:
             BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED:
               value: 'off'
               category: ops_kill
-            BATCH_PIPELINE_SERVING_ENABLED: {value: 'false', category: rollout}
+            BATCH_PIPELINE_SERVING_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_WORKER_ENABLED:
               value: 'false'
               category: ops_kill
@@ -5808,7 +5808,7 @@ environments:
             BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED:
               value: 'off'
               category: ops_kill
-            BATCH_PIPELINE_SERVING_ENABLED: {value: 'false', category: rollout}
+            BATCH_PIPELINE_SERVING_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_WORKER_ENABLED:
               value: 'false'
               category: ops_kill

@@ -1643,8 +1643,9 @@ overlay:
           BATCH_PIPELINE_REQUIRE_LIVE_TARGET_ENABLED:
             value: 'false'
             category: rollout
+          # SCA-4917: serving loops on, admission and shadow percent stay 0 (David, anx ev_f2bc8da1, 2026-12-12T17:13Z). Rollback: 'false'.
           BATCH_PIPELINE_SERVING_ENABLED:
-            value: 'false'
+            value: 'true'
             category: rollout
           BATCH_PIPELINE_SPEECH_EMPTY_MULTILINGUAL_ENABLED:
             value: 'true'
@@ -2120,8 +2121,9 @@ overlay:
           BATCH_PIPELINE_REQUIRE_LIVE_TARGET_ENABLED:
             value: 'false'
             category: rollout
+          # SCA-4917: serving loops on, admission and shadow percent stay 0 (David, anx ev_f2bc8da1, 2026-12-12T17:13Z). Rollback: 'false'.
           BATCH_PIPELINE_SERVING_ENABLED:
-            value: 'false'
+            value: 'true'
             category: rollout
           BATCH_PIPELINE_SPEECH_EMPTY_MULTILINGUAL_ENABLED:
             value: 'true'
