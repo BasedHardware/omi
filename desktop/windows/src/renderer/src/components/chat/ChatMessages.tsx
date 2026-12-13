@@ -6,7 +6,12 @@ import { ChatAttachmentStrip } from './ChatAttachmentStrip'
 import { OmiThinkingSpinner } from './OmiThinkingSpinner'
 import { AgentThreadCard } from './AgentThreadCard'
 import { ChatEvidenceReferenceList } from './ChatEvidenceCard'
+import type { ChatContentBlock } from '../../../../shared/chatContent'
 import type { AgentThreadCardBlock } from '../../../../shared/types'
+
+function isAgentCard(block: ChatContentBlock): block is AgentThreadCardBlock {
+  return block.type === 'agentSpawn' || block.type === 'agentCompletion'
+}
 
 const BUBBLE: Record<'main' | 'overlay', { user: string; assistant: string }> = {
   main: {
@@ -106,9 +111,7 @@ const MessageRow = memo(function MessageRow({
   // Handled before the spinner/copy logic so a card that lands as the last
   // message mid-turn never shows the streaming placeholder or a copy button.
   if (m.blocks?.length) {
-    const cards = m.blocks.filter(
-      (b): b is AgentThreadCardBlock => b.type === 'agentSpawn' || b.type === 'agentCompletion'
-    )
+    const cards = m.blocks.filter(isAgentCard)
     if (cards.length) {
       return (
         <div className="flex flex-col gap-1.5">
@@ -188,13 +191,20 @@ export function ChatMessages({
   sending: boolean
   variant: 'main' | 'overlay'
 }): React.JSX.Element {
+  // Live agent cards append after the reply without ending its stream. Stop at
+  // the first non-card, even if it's a user turn still waiting for a placeholder.
+  let lastTurn = messages.length - 1
+  while (sending && lastTurn >= 0 && messages[lastTurn].blocks?.some(isAgentCard)) {
+    lastTurn--
+  }
+
   return (
     <>
       {messages.map((m, i) => (
         <MessageRow
           key={m.id ?? i}
           m={m}
-          isLast={i === messages.length - 1}
+          isLast={i === lastTurn}
           sending={sending}
           variant={variant}
         />

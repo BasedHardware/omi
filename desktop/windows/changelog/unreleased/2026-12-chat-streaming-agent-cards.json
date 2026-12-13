@@ -1,0 +1,5 @@
+{
+  "changes": [
+    "When a background task card appears mid-reply, the floating bar keeps its waiting indicator and Copy stays hidden until the reply is complete."
+  ]
+}

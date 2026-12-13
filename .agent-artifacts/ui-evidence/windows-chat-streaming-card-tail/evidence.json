@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-desktop-windows-waiting-with-task.png",
+      "platform": "desktop-windows",
+      "description": "Waiting for a reply while the background task card is visible.",
+      "captured_by": "agent",
+      "source": "playwright-e2e"
+    },
+    {
+      "file": "002-desktop-windows-partial-reply.png",
+      "platform": "desktop-windows",
+      "description": "Hovering over partial text does not offer Copy.",
+      "captured_by": "agent",
+      "source": "playwright-e2e"
+    },
+    {
+      "file": "003-desktop-windows-complete-reply.png",
+      "platform": "desktop-windows",
+      "description": "Hovering over the completed reply offers Copy next to the text.",
+      "captured_by": "agent",
+      "source": "playwright-e2e"
+    }
+  ]
+}
