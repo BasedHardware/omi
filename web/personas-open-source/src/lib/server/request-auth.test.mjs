@@ -7,6 +7,7 @@ import {
   authorizeUid,
   boundedMemories,
   firebaseUidFromRequest,
+  VerificationUnavailable,
 } from './request-auth.mjs';
 
 const request = (authorization) =>
@@ -19,7 +20,11 @@ const lookupReturning = (localId, ok = true) => {
   const calls = [];
   const fetchImpl = async (url, init) => {
     calls.push({ url, body: JSON.parse(init.body) });
-    return { ok, json: async () => ({ users: localId ? [{ localId }] : [] }) };
+    return {
+      ok,
+      status: ok ? 200 : 400,
+      json: async () => ({ users: localId ? [{ localId }] : [] }),
+    };
   };
   return { calls, fetchImpl };
 };
@@ -52,8 +57,8 @@ test('a valid token for a different uid is forbidden', async () => {
   );
 });
 
-test('a rejected or failing token lookup is unauthorized', async () => {
-  const rejected = lookupReturning('alice', false).fetchImpl;
+test('a rejected token is unauthorized', async () => {
+  const rejected = async () => ({ ok: false, status: 400, json: async () => ({}) });
   assert.equal(
     (
       await authorizeUid(request('Bearer bad'), 'alice', {
@@ -63,16 +68,54 @@ test('a rejected or failing token lookup is unauthorized', async () => {
     ).status,
     401,
   );
+});
+
+test('a disabled Firebase account is unauthorized', async () => {
+  const disabled = async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({ users: [{ localId: 'alice', disabled: true }] }),
+  });
+  assert.equal(
+    (
+      await authorizeUid(request('Bearer t'), 'alice', {
+        apiKey: 'k',
+        fetchImpl: disabled,
+      })
+    ).status,
+    401,
+  );
+});
+
+test('a lookup outage is 503, not a bad token', async () => {
   const throwing = async () => {
     throw new Error('network');
   };
-  assert.equal(
-    await firebaseUidFromRequest(request('Bearer t'), {
-      apiKey: 'k',
-      fetchImpl: throwing,
-    }),
-    null,
+  const overloaded = async () => ({ ok: false, status: 503, json: async () => ({}) });
+  for (const fetchImpl of [throwing, overloaded]) {
+    assert.deepEqual(
+      await authorizeUid(request('Bearer t'), 'alice', { apiKey: 'k', fetchImpl }),
+      { status: 503, error: 'Verification unavailable' },
+    );
+  }
+  await assert.rejects(
+    firebaseUidFromRequest(request('Bearer t'), { apiKey: 'k', fetchImpl: throwing }),
+    VerificationUnavailable,
   );
+});
+
+test('the lookup carries a timeout signal', async () => {
+  let signal;
+  const capture = async (_url, init) => {
+    signal = init.signal;
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ users: [{ localId: 'alice' }] }),
+    };
+  };
+  await firebaseUidFromRequest(request('Bearer t'), { apiKey: 'k', fetchImpl: capture });
+  assert.ok(signal instanceof AbortSignal);
 });
 
 test('a missing Firebase API key fails closed', async () => {

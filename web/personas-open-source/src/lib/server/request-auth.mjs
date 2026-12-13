@@ -7,13 +7,23 @@
 export const MAX_MEMORIES = 50;
 export const MAX_MEMORY_CHARS = 10_000;
 
-/** Returns the Firebase localId for the request's Bearer ID token, or null. */
+export const LOOKUP_TIMEOUT_MS = 3000;
+
+/** Thrown when Firebase cannot answer, so a lookup outage is not reported as a bad token. */
+export class VerificationUnavailable extends Error {}
+
+/**
+ * Returns the Firebase localId for the request's Bearer ID token, or null for a
+ * missing, rejected or disabled-account token. Throws VerificationUnavailable when
+ * the lookup times out, fails on the network, or Firebase answers 429/5xx.
+ */
 export async function firebaseUidFromRequest(req, { apiKey, fetchImpl = fetch } = {}) {
   const token = req.headers.get('authorization')?.match(/^Bearer\s+(.+)$/i)?.[1];
   if (!token || !apiKey) return null;
 
+  let response;
   try {
-    const response = await fetchImpl(
+    response = await fetchImpl(
       `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(
         apiKey,
       )}`,
@@ -21,14 +31,18 @@ export async function firebaseUidFromRequest(req, { apiKey, fetchImpl = fetch } 
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ idToken: token }),
+        signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS),
       },
     );
-    if (!response.ok) return null;
-    const data = await response.json();
-    return data.users?.[0]?.localId || null;
   } catch {
-    return null;
+    throw new VerificationUnavailable();
   }
+  if (response.status === 429 || response.status >= 500)
+    throw new VerificationUnavailable();
+  if (!response.ok) return null;
+  const user = (await response.json().catch(() => ({}))).users?.[0];
+  if (!user?.localId || user.disabled === true) return null;
+  return user.localId;
 }
 
 /**
@@ -37,7 +51,15 @@ export async function firebaseUidFromRequest(req, { apiKey, fetchImpl = fetch } 
  */
 export async function authorizeUid(req, uid, options) {
   if (!uid || typeof uid !== 'string') return { status: 400, error: 'Missing uid' };
-  const callerUid = await firebaseUidFromRequest(req, options);
+  let callerUid;
+  try {
+    callerUid = await firebaseUidFromRequest(req, options);
+  } catch (err) {
+    if (err instanceof VerificationUnavailable) {
+      return { status: 503, error: 'Verification unavailable' };
+    }
+    throw err;
+  }
   if (!callerUid) return { status: 401, error: 'Unauthorized' };
   if (callerUid !== uid) return { status: 403, error: 'Forbidden' };
   return null;
