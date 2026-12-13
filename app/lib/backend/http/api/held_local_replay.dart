@@ -32,7 +32,7 @@ class HeldLocalUnit {
   final String? jobId;
   final String language;
 
-  factory HeldLocalUnit.fromJson(Map<String, dynamic> json) {
+  factory HeldLocalUnit.fromMap(Map<String, dynamic> json) {
     final segmentId = json['segment_id'];
     final captureAt = json['capture_at'];
     final durationSeconds = json['duration_seconds'];
@@ -70,7 +70,7 @@ class HeldLocalListPage {
     final units = <HeldLocalUnit>[];
     for (final item in rawUnits) {
       if (item is! Map) throw const FormatException('held list: unit not an object');
-      units.add(HeldLocalUnit.fromJson(Map<String, dynamic>.from(item)));
+      units.add(HeldLocalUnit.fromMap(Map<String, dynamic>.from(item)));
     }
     final next = decoded['next_cursor'];
     return HeldLocalListPage(
