@@ -89,7 +89,8 @@ HomePrompt? homePrompt({
 /// their turn instead of stacking. With none of them, the slot holds [YearlySwitchHomeRow] on the few
 /// days it shows (see `YearlySwitchHomeCadence`), otherwise [HomeDiscoveryPrompts]
 /// and, when none apply, [QuietPayerRow], which shows
-/// only for a paying monthly reader whose Omi is offline and has recorded nothing for 5 days (it
+/// only for a paying monthly reader (and, behind its test, half of the other owners) whose Omi is
+/// offline and has recorded nothing for 5 days (it
 /// reads the plan asynchronously, so it cannot be one of the pure answers; voice profile needs a
 /// connected Omi, so it never competes with it). Review questions are still fetched while another prompt shows,
 /// so they appear as soon as the slot frees up.

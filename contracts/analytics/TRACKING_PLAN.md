@@ -237,8 +237,8 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | subscriptionPaymentIssueMonthlyTapped | Subscription Payment Issue Monthly Tapped | none | active | subscription-payment-recovery |
 | subscriptionPaymentIssueMonthlySwitched | Subscription Payment Issue Monthly Switched | none | active | subscription-payment-recovery |
 | subscriptionPaymentIssueMonthlyFailed | Subscription Payment Issue Monthly Failed | reason | active | subscription-payment-recovery |
-| subscriptionQuietRowShown | Subscription Quiet Row Shown | none | active | subscription-quiet-row |
-| subscriptionQuietRowTapped | Subscription Quiet Row Tapped | none | active | subscription-quiet-row |
+| subscriptionQuietRowShown | Subscription Quiet Row Shown | owner_audience | active | subscription-quiet-row |
+| subscriptionQuietRowTapped | Subscription Quiet Row Tapped | owner_audience | active | subscription-quiet-row |
 | planMinutesWarningShown | Plan Minutes Warning Shown | threshold | active | plan-minutes-warning |
 | planMinutesWarningTapped | Plan Minutes Warning Tapped | threshold | active | plan-minutes-warning |
 | planMinutesWarningDismissed | Plan Minutes Warning Dismissed | threshold | active | plan-minutes-warning |
