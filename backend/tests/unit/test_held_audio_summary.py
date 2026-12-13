@@ -492,52 +492,111 @@ def test_batch_held_audio_is_read_only_at_the_plan_limit(monkeypatch):
     assert response.held_audio is None
 
 
-def test_batch_held_audio_cold_cache_populates_exact_totals_and_recovers_after_interruption(monkeypatch):
+def test_batch_held_audio_cold_cache_enforces_deadline_inside_sync_worker_and_fences_lease(monkeypatch):
     import hashlib
+    import threading
+    import time
 
     monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
     stored = _batch_cache(monkeypatch)
     monkeypatch.setattr(summary, 'BATCH_HELD_PAGE_LIMIT', 2)
-    lease = {'held': False}
-    monkeypatch.setattr(
-        summary,
-        '_claim_batch_held_refresh',
-        lambda uid: False if lease['held'] else (lease.__setitem__('held', True) or True),
-    )
-    monkeypatch.setattr(summary, '_release_batch_held_refresh', lambda uid: lease.__setitem__('held', False))
 
-    # Sync hot-path read never touches Firestore on cache miss.
-    monkeypatch.setattr(summary, '_read_batch_held', lambda uid: (_ for _ in ()).throw(AssertionError('sync read')))
-    assert summary.batch_held_audio('synthetic', _exhausted()) is None
+    lease: dict[str, str | None] = {'owner': None}
+    worker_threads: list[int] = []
+    main_thread = threading.get_ident()
 
-    # Simulate an interrupted/timed-out worker on first async attempt: nothing partial cached,
-    # response still succeeds without held_audio, and lease expiry allows clean recovery.
+    def claim(uid, token):
+        worker_threads.append(threading.get_ident())
+        if lease['owner'] is not None:
+            return False
+        lease['owner'] = token
+        return True
+
+    def owns(uid, token):
+        return lease['owner'] == token
+
+    def release(uid, token):
+        if lease['owner'] == token:
+            lease['owner'] = None
+            return True
+        return False
+
+    monkeypatch.setattr(summary, '_claim_batch_held_refresh', claim)
+    monkeypatch.setattr(summary, '_owns_batch_held_refresh', owns)
+    monkeypatch.setattr(summary, '_release_batch_held_refresh', release)
+
+    # 1. Real slow synchronous read (not asyncio.sleep): blocks page 1 past max_wait_seconds.
+    # The worker must NOT issue page 2 after the shared deadline passes and must publish nothing.
     recorded = []
     monkeypatch.setattr(summary, 'record_fallback', lambda **labels: recorded.append(labels))
-    monkeypatch.setattr(summary, '_refresh_batch_held_audio', lambda uid: (_ for _ in ()).throw(TimeoutError()))
+    page_calls: list[tuple[int, float]] = []
+    worker_done = threading.Event()
+    orig_load = summary._load_or_refresh_batch_held_audio
 
-    async def slow_blocking(executor, fn, *args, **kwargs):
-        await asyncio.sleep(0.05)
-        return None
+    def tracked_load(uid, deadline_mono):
+        try:
+            return orig_load(uid, deadline_mono)
+        finally:
+            worker_done.set()
 
-    monkeypatch.setattr(summary, 'run_blocking', slow_blocking)
+    monkeypatch.setattr(summary, '_load_or_refresh_batch_held_audio', tracked_load)
+    monkeypatch.setattr(summary.batch_view, 'read_held_unit_count', lambda store, owner_key, *, timeout: 4)
+
+    def slow_sync_page(store, owner_key, *, limit, timeout, after=None):
+        page_calls.append((len(page_calls) + 1, timeout))
+        time.sleep(0.06)
+        return [
+            {'segment_id': 's1', 'capture_at': 100.0, 'duration_seconds': 30.0},
+            {'segment_id': 's2', 'capture_at': 130.0, 'duration_seconds': 30.0},
+        ]
+
+    monkeypatch.setattr(summary.batch_view, 'read_held_units', slow_sync_page)
+
     first_response = SimpleNamespace(held_audio=None)
-    asyncio.run(
-        summary.attach_batch_held_audio_async(first_response, 'synthetic', _exhausted(), max_wait_seconds=0.005)
-    )
+    asyncio.run(summary.attach_batch_held_audio_async(first_response, 'synthetic', _exhausted(), max_wait_seconds=0.02))
+    assert worker_done.wait(timeout=2.0)
     assert first_response.held_audio is None
+    assert len(page_calls) == 1  # Deadline checked before page 2: never issued another page.
+    assert page_calls[0][1] <= 0.02  # RPC timeout clamped to remaining total budget.
+    assert worker_threads and all(tid != main_thread for tid in worker_threads)  # Redis/claim off event loop.
     assert stored == {}
     assert recorded and recorded[-1]['reason'] == 'timeout'
 
-    # Lease expires after worker interruption -> next cold request recovers and populates exact totals.
-    lease['held'] = False
+    # 2. Ownership-safe publish & release: a stale worker whose lease was superseded cannot
+    # overwrite newer cached totals or delete the newer owner's lease.
+    lease['owner'] = 'token-newer'
+    newer_totals = {'seconds': 99, 'count': 1, 'recordings': [{'id': 'held-900', 'started_at': 900, 'seconds': 99}]}
+    stored['batch_held_audio_summary:synthetic'] = (newer_totals, summary.BATCH_HELD_CACHE_SECONDS)
+    monkeypatch.setattr(
+        summary,
+        '_read_batch_held',
+        lambda uid, **kwargs: {
+            'seconds': 10,
+            'count': 1,
+            'recordings': [{'id': 'held-1', 'started_at': 1, 'seconds': 10}],
+        },
+    )
+    stale_result = summary._refresh_batch_held_audio(
+        'synthetic', deadline_mono=time.monotonic() + 5.0, lease_token='token-stale'
+    )
+    assert stale_result is None
+    assert lease['owner'] == 'token-newer'
+    assert stored['batch_held_audio_summary:synthetic'][0] == newer_totals
+
+    # 3. After lease expiry, a fresh cold request recovers cleanly and populates exact totals.
     monkeypatch.undo()
     monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
     stored = _batch_cache(monkeypatch)
     monkeypatch.setattr(summary, 'BATCH_HELD_PAGE_LIMIT', 2)
-    monkeypatch.setattr(summary, '_claim_batch_held_refresh', lambda uid: True)
-    released = []
-    monkeypatch.setattr(summary, '_release_batch_held_refresh', lambda uid: released.append(uid))
+    lease = {'owner': None}
+    released_tokens: list[str] = []
+    monkeypatch.setattr(summary, '_claim_batch_held_refresh', lambda uid, tok: lease.__setitem__('owner', tok) or True)
+    monkeypatch.setattr(summary, '_owns_batch_held_refresh', lambda uid, tok: lease['owner'] == tok)
+    monkeypatch.setattr(
+        summary,
+        '_release_batch_held_refresh',
+        lambda uid, tok: (released_tokens.append(tok), lease.__setitem__('owner', None), True)[2],
+    )
     pages_called = []
 
     def count(store, owner_key, *, timeout):
@@ -573,11 +632,13 @@ def test_batch_held_audio_cold_cache_populates_exact_totals_and_recovers_after_i
     expected_key = hashlib.sha256(b'synthetic').hexdigest()
     assert pages_called == [(expected_key, 2, None), (expected_key, 2, (115.0, 's2'))]
     assert stored == {'batch_held_audio_summary:synthetic': (expected_totals, summary.BATCH_HELD_CACHE_SECONDS)}
-    assert released == ['synthetic']
+    assert len(released_tokens) == 1 and lease['owner'] is None
 
     # Subsequent read hits Redis directly without touching Firestore.
     _batch_cache(monkeypatch, cached=expected_totals)
-    monkeypatch.setattr(summary, '_read_batch_held', lambda uid: (_ for _ in ()).throw(AssertionError('read')))
+    monkeypatch.setattr(
+        summary, '_read_batch_held', lambda uid, **kwargs: (_ for _ in ()).throw(AssertionError('read'))
+    )
     assert summary.batch_held_audio('synthetic', _exhausted()) == expected_totals
 
 
@@ -704,14 +765,14 @@ def test_batch_held_audio_slow_lookup_under_active_billing_budget_degrades_witho
     stored = _batch_cache(monkeypatch)
     recorded = []
     monkeypatch.setattr(summary, 'record_fallback', lambda **labels: recorded.append(labels))
-    monkeypatch.setattr(summary, '_claim_batch_held_refresh', lambda uid: True)
+    monkeypatch.setattr(summary, '_claim_batch_held_refresh', lambda uid, tok: True)
 
     def slow_get(self, timeout=None, retry=None):
         raise DeadlineExceeded('slow batch lookup')
 
     scoped_get = budget_firestore_rpc(slow_get)
 
-    def slow_read(uid):
+    def slow_read(uid, *, deadline_mono=None):
         # _refresh_batch_held_audio detaches request_read_budget so DeadlineExceeded never
         # poisons the parent user_subscription budget into a 503.
         scoped_get(object(), timeout=summary.BATCH_HELD_READ_SECONDS)

@@ -4,7 +4,9 @@ import asyncio
 from datetime import datetime, timezone
 import hashlib
 import logging
+import time
 from typing import Any
+import uuid
 
 from google.api_core.exceptions import DeadlineExceeded, GoogleAPICallError
 from google.cloud import firestore
@@ -202,17 +204,41 @@ def batch_held_totals(units: list[dict], held_count: int | None = None) -> dict:
     return {'seconds': total, 'count': len(rows), 'recordings': rows[:LIST_LIMIT]}
 
 
-def _read_batch_held(uid: str) -> dict | None:
-    """Exact non-overlapping totals on proven exhaustion, or None when incomplete/above cap."""
+_RELEASE_LEASE_LUA = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end"
+
+
+def _remaining_rpc_timeout(deadline_mono: float | None, default_timeout: float) -> float | None:
+    if deadline_mono is None:
+        return default_timeout
+    remaining = deadline_mono - time.monotonic()
+    if remaining <= 0:
+        return None
+    return min(default_timeout, remaining)
+
+
+def _read_batch_held(uid: str, *, deadline_mono: float | None = None) -> dict | None:
+    """Exact non-overlapping totals on proven exhaustion within ``deadline_mono``, else None."""
     stage = current_stage()
     if stage not in {'prod', 'dev'}:
         return {'seconds': 0, 'count': 0, 'recordings': []}
     # Like the conversation admission view: the batch store's dependencies load only for an owner at the limit.
     from database.batch_pipeline_store import FirestoreStore
 
+    rpc_timeout = _remaining_rpc_timeout(deadline_mono, BATCH_HELD_READ_SECONDS)
+    if rpc_timeout is None:
+        record_fallback(
+            component='firestore_read',
+            from_mode='batch_held_audio_summary',
+            to_mode='omitted',
+            reason='timeout',
+            outcome='degraded',
+            log=logger,
+        )
+        return None
+
     store = FirestoreStore(f'batch_pipeline_{stage}')
     owner_key = hashlib.sha256(uid.encode()).hexdigest()
-    held_count = batch_view.read_held_unit_count(store, owner_key, timeout=BATCH_HELD_READ_SECONDS)
+    held_count = batch_view.read_held_unit_count(store, owner_key, timeout=rpc_timeout)
     if held_count <= 0:
         return {'seconds': 0, 'count': 0, 'recordings': []}
     if held_count > BATCH_HELD_MAX_PAGES * BATCH_HELD_PAGE_LIMIT:
@@ -228,11 +254,22 @@ def _read_batch_held(uid: str) -> dict | None:
     units: list[dict[str, Any]] = []
     after: tuple[float, str] | None = None
     for _ in range(BATCH_HELD_MAX_PAGES):
+        rpc_timeout = _remaining_rpc_timeout(deadline_mono, BATCH_HELD_READ_SECONDS)
+        if rpc_timeout is None:
+            record_fallback(
+                component='firestore_read',
+                from_mode='batch_held_audio_summary',
+                to_mode='omitted',
+                reason='timeout',
+                outcome='degraded',
+                log=logger,
+            )
+            return None
         page = batch_view.read_held_units(
             store,
             owner_key,
             limit=BATCH_HELD_PAGE_LIMIT,
-            timeout=BATCH_HELD_READ_SECONDS,
+            timeout=rpc_timeout,
             after=after,
         )
         if not page:
@@ -277,13 +314,17 @@ def _read_batch_held(uid: str) -> dict | None:
     return None
 
 
-def _claim_batch_held_refresh(uid: str) -> bool:
-    """Single-flight lease across workers so cold subscription GETs never stampede Firestore."""
+def _lease_key(uid: str) -> str:
+    return f'batch_held_audio_refresh:{uid}'
+
+
+def _claim_batch_held_refresh(uid: str, lease_token: str) -> bool:
+    """Single-flight fenced lease across workers so cold subscription GETs never stampede Firestore."""
     try:
         return bool(
             redis_db.request_deadline_redis_client().set(
-                f'batch_held_audio_refresh:{uid}',
-                '1',
+                _lease_key(uid),
+                lease_token,
                 nx=True,
                 ex=BATCH_HELD_REFRESH_LOCK_SECONDS,
             )
@@ -292,18 +333,38 @@ def _claim_batch_held_refresh(uid: str) -> bool:
         return False
 
 
-def _release_batch_held_refresh(uid: str) -> None:
+def _owns_batch_held_refresh(uid: str, lease_token: str) -> bool:
     try:
-        redis_db.request_deadline_redis_client().delete(f'batch_held_audio_refresh:{uid}')
+        current = redis_db.request_deadline_redis_client().get(_lease_key(uid))
+    except Exception:  # noqa: BLE001 - fail closed when Redis is unavailable
+        return False
+    if isinstance(current, bytes):
+        current = current.decode('utf-8', errors='ignore')
+    return current == lease_token
+
+
+def _release_batch_held_refresh(uid: str, lease_token: str) -> bool:
+    """Compare-and-delete lease release so a late worker can never clear a newer owner's lease."""
+    try:
+        client = redis_db.request_deadline_redis_client()
+        return bool(client.eval(_RELEASE_LEASE_LUA, 1, _lease_key(uid), lease_token))
     except Exception:  # noqa: BLE001 - TTL still expires automatically
-        pass
+        return False
 
 
-def _refresh_batch_held_audio(uid: str) -> dict | None:
+def _refresh_batch_held_audio(
+    uid: str,
+    *,
+    deadline_mono: float | None = None,
+    lease_token: str | None = None,
+) -> dict | None:
     """Compute exact held-audio totals detached from request_read_budget and store them in Redis."""
     token = request_read_budget.set(None)
     try:
-        totals = _read_batch_held(uid)
+        if deadline_mono is None:
+            totals = _read_batch_held(uid)
+        else:
+            totals = _read_batch_held(uid, deadline_mono=deadline_mono)
     except (GoogleAPICallError, InvalidSyncStage, ListReadBudgetExhausted) as exc:
         record_fallback(
             component='firestore_read',
@@ -318,8 +379,21 @@ def _refresh_batch_held_audio(uid: str) -> dict | None:
         request_read_budget.reset(token)
     if totals is None:
         return None
+    if deadline_mono is not None and time.monotonic() > deadline_mono:
+        record_fallback(
+            component='firestore_read',
+            from_mode='batch_held_audio_summary',
+            to_mode='omitted',
+            reason='timeout',
+            outcome='degraded',
+            log=logger,
+        )
+        return None
+    if lease_token is not None and not _owns_batch_held_refresh(uid, lease_token):
+        return None
     redis_db.set_generic_cache(f'batch_held_audio_summary:{uid}', totals, BATCH_HELD_CACHE_SECONDS)
-    _release_batch_held_refresh(uid)
+    if lease_token is not None:
+        _release_batch_held_refresh(uid, lease_token)
     return totals
 
 
@@ -334,6 +408,19 @@ def _nonempty_batch_held(totals: dict | None) -> dict | None:
     if totals is None:
         return None
     return totals if whole_seconds(totals.get('seconds')) > 0 and totals.get('recordings') else None
+
+
+def _load_or_refresh_batch_held_audio(uid: str, deadline_mono: float) -> dict | None:
+    """Bounded worker entrypoint: performs sync Redis read, fenced lease claim, and indexed scan off the loop."""
+    cached = _valid_cached_batch_held(uid)
+    if cached is not None:
+        return cached
+    if time.monotonic() >= deadline_mono:
+        return None
+    lease_token = uuid.uuid4().hex
+    if not _claim_batch_held_refresh(uid, lease_token):
+        return None
+    return _refresh_batch_held_audio(uid, deadline_mono=deadline_mono, lease_token=lease_token)
 
 
 def batch_held_audio(uid: str, allowance: Any) -> dict | None:
@@ -377,40 +464,38 @@ async def attach_batch_held_audio_async(
 ) -> None:
     """Attach exact allowance-held batch audio outside the critical subscription read budget.
 
-    Serves directly from Redis on cache hit. On cold cache, awaits a single-flight indexed scan on
-    ``postprocess_executor`` bounded by ``BATCH_HELD_REQUEST_WAIT_SECONDS`` (never un-awaited on
-    Cloud Run, never mutating the parent ``user_subscription`` ``ListReadBudget``). If the bounded
-    wait expires or the worker is interrupted before proven exhaustion, nothing partial is cached,
-    the subscription response still succeeds (HTTP 200), and the short lease TTL allows clean recovery.
+    Offloads both the Redis lookup/lease and any cold indexed scan to ``postprocess_executor``
+    under one shared monotonic deadline (capped at ``BATCH_HELD_REQUEST_WAIT_SECONDS``), so the
+    event loop never blocks on sync Redis, the worker stops issuing pages once the deadline passes,
+    and ownership-fenced lease release/publish prevents a late worker from clobbering newer state.
     """
     if not kill_switch(BATCH_HELD_SWITCH, log=False):
         return
     if getattr(allowance, 'managed', True) or getattr(allowance, 'reason', None) != BATCH_HELD_EXHAUSTED:
         return
-    totals = _valid_cached_batch_held(uid)
-    if totals is None:
-        wait_limit = BATCH_HELD_REQUEST_WAIT_SECONDS
-        if max_wait_seconds is not None:
-            wait_limit = min(wait_limit, max(0.0, max_wait_seconds))
-        if wait_limit <= 0 or not _claim_batch_held_refresh(uid):
-            return
-        try:
-            totals = await asyncio.wait_for(
-                run_blocking(postprocess_executor, _refresh_batch_held_audio, uid),
-                timeout=wait_limit,
-            )
-        except TimeoutError:
-            record_fallback(
-                component='firestore_read',
-                from_mode='batch_held_audio_summary',
-                to_mode='omitted',
-                reason='timeout',
-                outcome='degraded',
-                log=logger,
-            )
-            return
-        except RuntimeError:
-            return
+    wait_limit = BATCH_HELD_REQUEST_WAIT_SECONDS
+    if max_wait_seconds is not None:
+        wait_limit = min(wait_limit, max(0.0, max_wait_seconds))
+    if wait_limit <= 0:
+        return
+    deadline_mono = time.monotonic() + wait_limit
+    try:
+        totals = await asyncio.wait_for(
+            run_blocking(postprocess_executor, _load_or_refresh_batch_held_audio, uid, deadline_mono),
+            timeout=wait_limit,
+        )
+    except TimeoutError:
+        record_fallback(
+            component='firestore_read',
+            from_mode='batch_held_audio_summary',
+            to_mode='omitted',
+            reason='timeout',
+            outcome='degraded',
+            log=logger,
+        )
+        return
+    except RuntimeError:
+        return
     _merge_batch_held(response, totals, subscription)
 
 
