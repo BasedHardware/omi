@@ -22,6 +22,7 @@ ENABLED = [
     "--set", f"replicaCount=2,image.repository=example.invalid/apid,image.digest={DIGEST}",
     "--set", "canary.enabled=true,canary.negName=prod-apid-neg,canary.serviceAccountName=apid",
     "--set", "canary.firestoreProject=based-hardware,canary.firestoreDatabase=omi-uc1",
+    "--set", "canary.flagsFirestoreProject=based-hardware,canary.flagsFirestoreDatabase=omi-flags",
 ]
 
 
@@ -66,7 +67,12 @@ def test_enabled_publishes_only_the_neg_and_declares_the_stage(weight):
     ]
     assert pod["serviceAccountName"] == "apid" and pod["automountServiceAccountToken"] is False
     env = {v["name"]: v["value"] for v in container["env"]}
-    assert env["FIRESTORE_PROJECT"] == "based-hardware" and env["FIRESTORE_DATABASE_ID"] == "omi-uc1"
+    assert env == {
+        "REDIS_DB_HOST": "redis-dark", "REDIS_DB_PORT": "6379",
+        "FIRESTORE_PROJECT": "based-hardware", "FIRESTORE_DATABASE_ID": "omi-uc1",
+        # The maintenance_notice overlay reads the flag store; without it the body loses parity.
+        "OMI_FLAGS_FIRESTORE_PROJECT": "based-hardware", "OMI_FLAGS_FIRESTORE_DATABASE": "omi-flags",
+    }
     route = json.loads(objects["ConfigMap"]["data"]["route.json"])
     assert route == {"method": "GET", "path": canary.PATH, "weight": weight, "neg": "prod-apid-neg",
                      "revision": REVISION, "inverse": {"weight": 0}}
@@ -87,6 +93,7 @@ def test_refuses_invalid_route_or_weight(option):
 
 @pytest.mark.parametrize("option", [
     "replicaCount=1", "canary.negName=", "canary.negName=Bad_Name", "canary.serviceAccountName=", "canary.firestoreProject=",
+    "canary.firestoreDatabase=", "canary.flagsFirestoreProject=", "canary.flagsFirestoreDatabase=",
 ])
 def test_enabled_canary_requires_every_prerequisite(option):
     assert refuses(*ENABLED, "--set", option)
@@ -181,9 +188,32 @@ def observation(weight=1, **changes):
     return obs
 
 
-@pytest.mark.parametrize(("weight", "decision", "to"), [(1, "ADVANCE", 10), (10, "ADVANCE", 50), (50, "ADVANCE", 100), (100, "SERVING", 100)])
+@pytest.mark.parametrize(("weight", "decision", "to"), [(1, "ADVANCE", 10), (10, "ADVANCE", 50), (50, "ADVANCE", 100)])
 def test_gate_advances_one_stage_on_a_clean_window(weight, decision, to):
     assert canary.gate(observation(weight), REVISION, weight) == {"decision": decision, "to_weight": to, "reasons": []}
+
+
+EMPTY = {"requests": 0, "status_5xx": 0, "p99_ms": 0}
+BASELINE = {"requests": 50000, "status_5xx": 5, "p99_ms": 150}
+
+
+def test_full_stage_compares_against_the_carried_baseline():
+    # At 100% the incumbent arm is empty: a healthy canary must not roll back against p99 0.
+    obs = observation(100, incumbent=EMPTY, baseline=BASELINE)
+    assert canary.gate(obs, REVISION, 100) == {"decision": "SERVING", "to_weight": 100, "reasons": []}
+    slow = observation(100, incumbent=EMPTY, baseline=BASELINE, canary__p99_ms=400)
+    assert canary.gate(slow, REVISION, 100)["decision"] == "ROLLBACK"
+
+
+def test_full_stage_without_a_baseline_holds_but_absolute_limits_still_roll_back():
+    assert canary.gate(observation(100, incumbent=EMPTY), REVISION, 100) == {"decision": "HOLD", "to_weight": 100, "reasons": ["baseline"]}
+    for change in ({"canary__p99_ms": 1500}, {"canary__status_5xx": 5}):
+        assert canary.gate(observation(100, incumbent=EMPTY, **change), REVISION, 100)["decision"] == "ROLLBACK"
+
+
+def test_gate_refuses_an_empty_baseline():
+    with pytest.raises(ValueError):
+        canary.gate(observation(100, incumbent=EMPTY, baseline=EMPTY), REVISION, 100)
 
 
 @pytest.mark.parametrize(("changes", "reason"), [

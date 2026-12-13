@@ -30,6 +30,9 @@
 {{- end }}
 {{- $_ := required "canary.serviceAccountName is required" $canary.serviceAccountName }}
 {{- $_ := required "canary.firestoreProject is required" $canary.firestoreProject }}
+{{- $_ := required "canary.firestoreDatabase is required" $canary.firestoreDatabase }}
+{{- $_ := required "canary.flagsFirestoreProject is required" $canary.flagsFirestoreProject }}
+{{- $_ := required "canary.flagsFirestoreDatabase is required" $canary.flagsFirestoreDatabase }}
 {{- end }}
 {{- $labels := dict "app.kubernetes.io/name" "apid" "app.kubernetes.io/instance" .Release.Name }}
 {{- $repo := required "image.repository is required" .Values.image.repository }}
@@ -82,9 +85,9 @@ spec:
             - {name: REDIS_DB_PORT, value: "6379"}
             {{- if $canary.enabled }}
             - {name: FIRESTORE_PROJECT, value: {{ $canary.firestoreProject | quote }}}
-            {{- with $canary.firestoreDatabase }}
-            - {name: FIRESTORE_DATABASE_ID, value: {{ . | quote }}}
-            {{- end }}
+            - {name: FIRESTORE_DATABASE_ID, value: {{ $canary.firestoreDatabase | quote }}}
+            - {name: OMI_FLAGS_FIRESTORE_PROJECT, value: {{ $canary.flagsFirestoreProject | quote }}}
+            - {name: OMI_FLAGS_FIRESTORE_DATABASE, value: {{ $canary.flagsFirestoreDatabase | quote }}}
             {{- end }}
           ports:
             - {name: http, containerPort: 8080}

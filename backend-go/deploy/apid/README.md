@@ -21,7 +21,12 @@ the chart refuses any other method or path, a weight outside 0, 1, 10, 50 and
 
 `canary.enabled=true` requires at least two pinned replicas, a NEG name, an
 existing Kubernetes service account with read access to
-`desktop_update_policy/current`, and the Firestore project. It then:
+`desktop_update_policy/current` and the flag store, the primary Firestore
+project and database (prod `based-hardware` / `omi-uc1`; apid refuses any
+other prod database at startup), and the flag store project and database
+(prod `based-hardware` / `omi-flags`). The flag store feeds the
+`maintenance_notice` overlay that Python applies on this route; seed an active
+notice in the parity cohort. It then:
 
 - serves `--mode=read-only --allowlist=desktop,updates` on `0.0.0.0:8080`
   (only read-only mode may leave loopback; ops stays on loopback);
@@ -61,6 +66,9 @@ the canary and incumbent arms by backend service:
 | Non-GET on the canary arm | every one a 405 |
 | Data | ≥ 60 min, ≥ 300 canary requests, ≥ 1 parity sample, else HOLD |
 
+At 100% the incumbent arm is empty, so the observation carries `baseline`: the
+incumbent's 5xx count, requests and p99 from the last 50% window. Without one,
+relative checks cannot run and the gate HOLDs; absolute limits still roll back.
 `ADVANCE` names the next stage, `SERVING` means 100% passed. Any breach returns
 `ROLLBACK` to weight 0, even on thin data. The inverse from any stage is
 `plan --to-weight 0`, which removes the rule; requests fall back to `backend`

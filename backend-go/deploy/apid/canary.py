@@ -121,16 +121,23 @@ def gate(observation: dict, revision: str, weight: int) -> dict:
         # Mixed or foreign revisions cannot be attributed: refuse rather than guess.
         raise ValueError('observation must cover exactly the canary revision')
     canary, incumbent, parity = observation['canary'], observation['incumbent'], observation['parity']
-    for arm in (canary, incumbent):
+    # At 100% (or in a quiet window) the incumbent arm is empty; relative limits then use the
+    # carried baseline from the previous stage, and without one they cannot run.
+    reference = incumbent if incumbent['requests'] else observation.get('baseline')
+    for arm in (canary, incumbent, *([reference] if reference is not incumbent and reference is not None else [])):
         _count(arm['requests'])
         if _count(arm['status_5xx']) > arm['requests']:
             raise ValueError('more 5xx than requests')
         _ms(arm['p99_ms'])
+    if reference is not None and not reference['requests']:
+        raise ValueError('the baseline must cover requests')
     non_get = canary['non_get']
     breaches = []
-    if _ratio(canary) > slo['max5xxRatio'] or _ratio(canary) > _ratio(incumbent) + slo['max5xxRatioOverIncumbent']:
+    if _ratio(canary) > slo['max5xxRatio'] or reference and _ratio(canary) > _ratio(reference) + slo['max5xxRatioOverIncumbent']:
         breaches.append('5xx')
-    p99_limit = min(slo['maxP99Ms'], max(incumbent['p99_ms'] * slo['maxP99Ratio'], incumbent['p99_ms'] + slo['p99SlackMs']))
+    p99_limit = slo['maxP99Ms']
+    if reference:
+        p99_limit = min(p99_limit, max(reference['p99_ms'] * slo['maxP99Ratio'], reference['p99_ms'] + slo['p99SlackMs']))
     if canary['requests'] and canary['p99_ms'] > p99_limit:
         breaches.append('p99')
     if _count(parity['body_mismatches']) + _count(parity['header_mismatches']) > slo['maxParityMismatches']:
@@ -144,7 +151,7 @@ def gate(observation: dict, revision: str, weight: int) -> dict:
         breaches.append('method')
     if breaches:
         return {'decision': 'ROLLBACK', 'to_weight': CONTRACT['inverseWeight'], 'reasons': breaches}
-    thin = []
+    thin = [] if reference else ['baseline']
     if _count(observation['window_minutes']) < slo['minWindowMinutes']:
         thin.append('window')
     if canary['requests'] < slo['minCanaryRequests']:
