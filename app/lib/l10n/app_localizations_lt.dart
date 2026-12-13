@@ -15356,6 +15356,9 @@ class AppLocalizationsLt extends AppLocalizations {
   String get freeCapProWaiting => 'Transkribuoja laukiančius įrašus';
 
   @override
+  String get planChoiceRowSubtitle => 'Pasirinkite, kaip tęsti transkribavimą';
+
+  @override
   String get freeCapPhoneSubtitle => 'Nemokama. Lieka įjungta, kol perjungsite atgal.';
 
   @override

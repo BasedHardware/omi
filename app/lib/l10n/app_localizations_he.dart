@@ -15225,6 +15225,9 @@ class AppLocalizationsHe extends AppLocalizations {
   String get freeCapProWaiting => 'מתמלל את ההקלטות הממתינות שלך';
 
   @override
+  String get planChoiceRowSubtitle => 'בחרו איך להמשיך בתמלול';
+
+  @override
   String get freeCapPhoneSubtitle => 'חינם. נשאר פעיל עד שתחזרו.';
 
   @override

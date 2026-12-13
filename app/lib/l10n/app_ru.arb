@@ -4664,6 +4664,7 @@
     "freeCapProUnlimited": "Неограниченная облачная расшифровка",
     "freeCapProAccuracy": "Наилучшая точность",
     "freeCapProWaiting": "Расшифровывает ожидающие записи",
+    "planChoiceRowSubtitle": "Выберите, как продолжить расшифровку",
     "freeCapPhoneSubtitle": "Бесплатно. Остаётся включённым, пока вы не переключитесь обратно.",
     "transcribingOnThisPhone": "Расшифровка на этом телефоне",
     "getPro": "Получить Pro",

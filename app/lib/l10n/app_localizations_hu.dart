@@ -15391,6 +15391,9 @@ class AppLocalizationsHu extends AppLocalizations {
   String get freeCapProWaiting => 'Átírja a várakozó felvételeidet';
 
   @override
+  String get planChoiceRowSubtitle => 'Válaszd ki, hogyan folytatódjon az átírás';
+
+  @override
   String get freeCapPhoneSubtitle => 'Ingyenes. Bekapcsolva marad, amíg vissza nem váltasz.';
 
   @override

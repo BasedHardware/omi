@@ -15348,6 +15348,9 @@ class AppLocalizationsUr extends AppLocalizations {
   String get freeCapProWaiting => 'آپ کی منتظر ریکارڈنگز ٹرانسکرائب کرتا ہے';
 
   @override
+  String get planChoiceRowSubtitle => 'منتخب کریں کہ ٹرانسکرپشن کیسے جاری رکھیں';
+
+  @override
   String get freeCapPhoneSubtitle => 'مفت۔ واپس تبدیل کرنے تک آن رہتا ہے۔';
 
   @override

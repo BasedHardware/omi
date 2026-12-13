@@ -15329,6 +15329,9 @@ class AppLocalizationsEt extends AppLocalizations {
   String get freeCapProWaiting => 'Transkribeerib ootel salvestused';
 
   @override
+  String get planChoiceRowSubtitle => 'Vali, kuidas transkribeerimist jätkata';
+
+  @override
   String get freeCapPhoneSubtitle => 'Tasuta. Jääb sisse, kuni lülitad tagasi.';
 
   @override

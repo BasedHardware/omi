@@ -15360,6 +15360,9 @@ class AppLocalizationsSl extends AppLocalizations {
   String get freeCapProWaiting => 'Prepiše vaše čakajoče posnetke';
 
   @override
+  String get planChoiceRowSubtitle => 'Izberite, kako nadaljevati s prepisovanjem';
+
+  @override
   String get freeCapPhoneSubtitle => 'Brezplačno. Ostane vklopljeno, dokler ne preklopite nazaj.';
 
   @override

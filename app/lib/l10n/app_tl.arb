@@ -12112,6 +12112,7 @@
     "freeCapProUnlimited": "Walang limitasyong cloud transcription",
     "freeCapProAccuracy": "Pinakamataas na katumpakan",
     "freeCapProWaiting": "Itina-transcribe ang mga naghihintay mong recording",
+    "planChoiceRowSubtitle": "Piliin kung paano magpapatuloy ang transcription",
     "freeCapPhoneSubtitle": "Libre. Mananatiling naka-on hanggang ibalik mo.",
     "transcribingOnThisPhone": "Nagta-transcribe sa phone na ito",
     "getPro": "Kumuha ng Pro",

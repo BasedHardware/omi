@@ -4629,6 +4629,7 @@
     "freeCapProUnlimited": "ถอดเสียงบนคลาวด์ไม่จำกัด",
     "freeCapProAccuracy": "แม่นยำที่สุด",
     "freeCapProWaiting": "ถอดเสียงไฟล์บันทึกที่รออยู่",
+    "planChoiceRowSubtitle": "เลือกวิธีถอดเสียงต่อ",
     "freeCapPhoneSubtitle": "ฟรี เปิดใช้ไว้จนกว่าคุณจะเปลี่ยนกลับ",
     "transcribingOnThisPhone": "กำลังถอดเสียงบนโทรศัพท์เครื่องนี้",
     "getPro": "รับ Pro",

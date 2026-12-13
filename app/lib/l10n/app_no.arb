@@ -4629,6 +4629,7 @@
     "freeCapProUnlimited": "Ubegrenset transkripsjon i skyen",
     "freeCapProAccuracy": "Best nøyaktighet",
     "freeCapProWaiting": "Transkriberer ventende opptak",
+    "planChoiceRowSubtitle": "Velg hvordan du vil fortsette å transkribere",
     "freeCapPhoneSubtitle": "Gratis. Forblir på til du bytter tilbake.",
     "transcribingOnThisPhone": "Transkriberer på denne telefonen",
     "getPro": "Få Pro",

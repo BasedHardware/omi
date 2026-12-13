@@ -15457,6 +15457,9 @@ class AppLocalizationsTl extends AppLocalizations {
   String get freeCapProWaiting => 'Itina-transcribe ang mga naghihintay mong recording';
 
   @override
+  String get planChoiceRowSubtitle => 'Piliin kung paano magpapatuloy ang transcription';
+
+  @override
   String get freeCapPhoneSubtitle => 'Libre. Mananatiling naka-on hanggang ibalik mo.';
 
   @override
