@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-welcome.png",
+      "platform": "mobile-ios",
+      "description": "Welcome: about a minute, the three questions with how each is answered, the listening note just above Let's Go, and Not Now. Captured on an iPhone 15 iOS 17.5 simulator with the flag's step opened on its own, the debug demo capture (OMI_ACTIVATION_DEMO=device) and sample memories; no real pendant or server.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "002-mobile-ios-q1-name-live-words.png",
+      "platform": "mobile-ios",
+      "description": "Question 1 of 3 (spoken): the name question with an example sentence; the live words box shows the answer and Next is on. Captured on an iPhone 15 iOS 17.5 simulator with the flag's step opened on its own, the debug demo capture (OMI_ACTIVATION_DEMO=device) and sample memories; no real pendant or server.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "003-mobile-ios-q2-help-chips-back.png",
+      "platform": "mobile-ios",
+      "description": "Question 2 of 3 (tapped): what Omi should help with, two chips picked; the circled Back steps back one question while the recording continues. Captured on an iPhone 15 iOS 17.5 simulator with the flag's step opened on its own, the debug demo capture (OMI_ACTIVATION_DEMO=device) and sample memories; no real pendant or server.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "004-mobile-ios-q3-one-thing-live-words.png",
+      "platform": "mobile-ios",
+      "description": "Question 3 of 3 (spoken): one thing to do, with examples; live words show the answer and Done is on. Captured on an iPhone 15 iOS 17.5 simulator with the flag's step opened on its own, the debug demo capture (OMI_ACTIVATION_DEMO=device) and sample memories; no real pendant or server.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "005-mobile-ios-saving.png",
+      "platform": "mobile-ios",
+      "description": "Saving: what the reader said is shown while Omi writes the memories. Captured on an iPhone 15 iOS 17.5 simulator with the flag's step opened on its own, the debug demo capture (OMI_ACTIVATION_DEMO=device) and sample memories; no real pendant or server.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "006-mobile-ios-saved-memories-edit.png",
+      "platform": "mobile-ios",
+      "description": "What Omi saved: each memory in a soft card with Edit (Omi's edit sheet, with Delete and Undo), the help picks, and Done. Captured on an iPhone 15 iOS 17.5 simulator with the flag's step opened on its own, the debug demo capture (OMI_ACTIVATION_DEMO=device) and sample memories; no real pendant or server.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}
