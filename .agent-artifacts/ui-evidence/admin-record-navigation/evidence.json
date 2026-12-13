@@ -21,6 +21,20 @@
       "description": "Synthetic subscriptions at the last page after a failed request and successful retry.",
       "captured_by": "agent",
       "source": "playwright-e2e"
+    },
+    {
+      "file": "004-web-admin-navigation.png",
+      "platform": "web",
+      "description": "Dashboard navigation in dark mode with synthetic subscription and chart data.",
+      "captured_by": "agent",
+      "source": "playwright-e2e"
+    },
+    {
+      "file": "005-web-mobile-navigation.png",
+      "platform": "web",
+      "description": "Opening the phone menu and filtering pages by Finance. Synthetic data.",
+      "captured_by": "agent",
+      "source": "playwright-e2e"
     }
   ]
 }

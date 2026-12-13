@@ -66,3 +66,23 @@ page. Aggregate reads run independently of table navigation.
 Run `npm test -- record-navigation.test.tsx` in `web/admin`. The tests exercise
 page components with synthetic responses, without changing enforcement,
 reporting or billing data.
+
+## Admin shell and page states
+
+The dashboard layout owns the viewport and the scrollable main area. The
+navigation and breadcrumb share the same section list. Page filtering operates
+only on links already visible to the current role. Route checks and server
+authorization remain authoritative. A mobile menu opens over content and resets
+on navigation. Only desktop changes persist the sidebar preference.
+
+Page headings use `AdminPageHeader` and allow actions to wrap. The analytics
+board remains an iframe, including its existing login refresh and kiosk path.
+The dashboard palette is scoped to the console and its login.
+
+Implementation checklist
+
+- [x] Preserve direct links, role checks, read-only notices, sign-out and theme controls.
+- [x] Restore the selected record and cursor correctly after delayed requests.
+- [x] Distinguish loaded rows from totals and hide unavailable actions behind disabled controls.
+- [ ] Reconcile the separate App Payouts aggregator across accounts before displaying program-wide totals. Check cursor continuity, duplicate destinations and per-account failures.
+- [ ] Enable subscription export only when a real scoped export is implemented.
