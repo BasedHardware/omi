@@ -72,15 +72,27 @@ func TestWorkerEnvironment(t *testing.T) {
 	t.Setenv("ENCRYPTION_SECRET", "private")
 	t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", "private")
 	t.Setenv("CUDA_MPS_PIPE_DIRECTORY", "mps")
+	settings := map[string]string{
+		"CUDA_MPS_PINNED_DEVICE_MEM_LIMIT":                     "0=7G",
+		"PYTORCH_CUDA_ALLOC_CONF":                              "expandable_segments:True",
+		"BATCH_PIPELINE_WORKER_SILENCE_DISPOSITION_ENABLED":    "true",
+		"BATCH_PIPELINE_WORKER_VALIDATION_DISPOSITION_ENABLED": "true",
+	}
+	for name, value := range settings {
+		t.Setenv(name, value)
+	}
 	var offline, mps bool
 	for _, value := range workerEnv() {
 		if strings.Contains(value, "private") {
 			t.Fatal("service configuration escaped")
 		}
+		if name, v, ok := strings.Cut(value, "="); ok && settings[name] == v {
+			delete(settings, name)
+		}
 		offline = offline || value == "HF_HUB_OFFLINE=1"
 		mps = mps || value == "CUDA_MPS_PIPE_DIRECTORY=mps"
 	}
-	if !offline || !mps {
+	if !offline || !mps || len(settings) > 0 {
 		t.Fatal("missing worker settings")
 	}
 }
