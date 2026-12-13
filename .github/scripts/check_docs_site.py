@@ -36,7 +36,7 @@ LINK_MD = re.compile(r'\]\((/[^)\s#]+)\)')
 
 
 def load_nav_and_redirects() -> tuple[set[str], dict[str, str], list[str]]:
-    config = json.loads((DOCS / "docs.json").read_text())
+    config = json.loads((DOCS / "docs.json").read_text(encoding="utf-8"))
     nav: set[str] = set()
     redirects: dict[str, str] = {}
 
@@ -98,6 +98,9 @@ def all_pages() -> set[str]:
 
 def main() -> int:
     global problems, DOCS
+    # Page and link names can be non-ASCII; a Windows console/pipe defaults to cp1252.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
     if len(sys.argv) > 2 and sys.argv[1] == "--docs":
         DOCS = pathlib.Path(sys.argv[2]).resolve()
     nav, redirects, problems = load_nav_and_redirects()
@@ -128,7 +131,7 @@ def main() -> int:
             path = DOCS / (page + ext)
             if not path.is_file():
                 continue
-            text = path.read_text()
+            text = path.read_text(encoding="utf-8")
             for match in LINK_ATTR.findall(text) + LINK_MD.findall(text):
                 target = match.rstrip("/")
                 if target.startswith("/images") or any(target.startswith(f"/{d}") for d in NON_PAGE_DIRS):
