@@ -81,7 +81,7 @@
     "selectedCount": "{count} atlasīts",
     "merge": "Apvienot",
     "mergeConversations": "Apvienot sarunas",
-    "mergeConversationsMessage": "Tas apvienos {count} sarunas vienā. Viss saturs tiks apvienots un ģenerēts no jauna.",
+    "mergeConversationsMessage": "Tas apvienos {count} sarunas vienā. Sākotnējās sarunas tiks dzēstas, un tās nevarēs atjaunot.",
     "mergingInBackground": "Apvieno fonā. Tas var aizņemt brīdi.",
     "failedToStartMerge": "Neizdevās sākt apvienošanu",
     "askAnything": "Jautājiet jebko",

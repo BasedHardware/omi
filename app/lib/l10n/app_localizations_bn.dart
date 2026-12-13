@@ -290,7 +290,7 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'এটি $count টি কথোপকথনকে একটিতে একত্রিত করবে। সমস্ত বিষয়বস্তু মার্জ এবং পুনরায় তৈরি করা হবে।';
+    return 'এটি $count টি কথোপকথনকে একটিতে একত্রিত করবে। মূল কথোপকথনগুলি মুছে ফেলা হবে এবং পুনরুদ্ধার করা যাবে না।';
   }
 
   @override

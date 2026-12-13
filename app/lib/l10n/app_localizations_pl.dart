@@ -291,7 +291,7 @@ class AppLocalizationsPl extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'Spowoduje to połączenie $count rozmów w jedną. Cała zawartość zostanie scalone i wygenerowana ponownie.';
+    return 'Spowoduje to połączenie $count rozmów w jedną. Oryginalne rozmowy zostaną usunięte i nie będzie można ich przywrócić.';
   }
 
   @override

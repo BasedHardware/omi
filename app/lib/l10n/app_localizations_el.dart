@@ -293,7 +293,7 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'Αυτό θα συνδυάσει $count συνομιλίες σε μία. Όλο το περιεχόμενο θα συγχωνευτεί και θα αναδημιουργηθεί.';
+    return 'Αυτό θα συνδυάσει $count συνομιλίες σε μία. Οι αρχικές συνομιλίες θα διαγραφούν και δεν θα μπορούν να ανακτηθούν.';
   }
 
   @override

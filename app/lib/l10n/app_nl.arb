@@ -81,7 +81,7 @@
     "selectedCount": "{count} geselecteerd",
     "merge": "Samenvoegen",
     "mergeConversations": "Gesprekken samenvoegen",
-    "mergeConversationsMessage": "Dit combineert {count} gesprekken tot één. Alle inhoud wordt samengevoegd en opnieuw gegenereerd.",
+    "mergeConversationsMessage": "Dit combineert {count} gesprekken tot één. De oorspronkelijke gesprekken worden verwijderd en kunnen niet worden hersteld.",
     "mergingInBackground": "Samenvoegen op de achtergrond. Dit kan even duren.",
     "failedToStartMerge": "Kan samenvoegen niet starten",
     "askAnything": "Vraag wat je wilt",

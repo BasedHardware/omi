@@ -81,7 +81,7 @@
     "selectedCount": "{count} valgt",
     "merge": "Flet",
     "mergeConversations": "Flet samtaler",
-    "mergeConversationsMessage": "Dette vil kombinere {count} samtaler til én. Alt indhold vil blive flettet og regenereret.",
+    "mergeConversationsMessage": "Dette vil kombinere {count} samtaler til én. De oprindelige samtaler bliver slettet og kan ikke gendannes.",
     "mergingInBackground": "Fletter i baggrunden. Dette kan tage et øjeblik.",
     "failedToStartMerge": "Kunne ikke starte fletning",
     "askAnything": "Spørg om hvad som helst",

@@ -291,7 +291,7 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'To bo $count pogovorov kombiniralo v enega. Vsa vsebina bo združena in regenerirana.';
+    return 'To bo združilo $count pogovorov v enega. Izvirni pogovori bodo izbrisani in jih ne bo mogoče obnoviti.';
   }
 
   @override

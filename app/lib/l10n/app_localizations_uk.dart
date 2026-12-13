@@ -292,7 +292,7 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'Це об\'єднає $count розмов в одну. Весь вміст буде об\'єднано та перегенеровано.';
+    return 'Це об\'єднає $count розмов в одну. Початкові розмови буде видалено без можливості відновлення.';
   }
 
   @override

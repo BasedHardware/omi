@@ -81,7 +81,7 @@
     "selectedCount": "Đã chọn {count}",
     "merge": "Gộp",
     "mergeConversations": "Gộp cuộc trò chuyện",
-    "mergeConversationsMessage": "Thao tác này sẽ kết hợp {count} cuộc trò chuyện thành một. Tất cả nội dung sẽ được gộp và tạo lại.",
+    "mergeConversationsMessage": "Thao tác này sẽ kết hợp {count} cuộc trò chuyện thành một. Các cuộc trò chuyện gốc sẽ bị xóa và không thể khôi phục.",
     "mergingInBackground": "Đang gộp trong nền. Có thể mất một chút thời gian.",
     "failedToStartMerge": "Không thể bắt đầu gộp",
     "askAnything": "Hỏi bất cứ điều gì",

@@ -327,7 +327,7 @@
     "@mergeConversations": {
         "description": "Merge dialog title"
     },
-    "mergeConversationsMessage": "این {count} گفتگو را در یکی ادغام خواهد کرد. تمام محتوا ادغام و دوباره تولید خواهد شد.",
+    "mergeConversationsMessage": "این {count} گفتگو را در یکی ادغام خواهد کرد. گفتگوهای اصلی حذف می‌شوند و قابل بازیابی نیستند.",
     "@mergeConversationsMessage": {
         "description": "Merge confirmation message",
         "placeholders": {

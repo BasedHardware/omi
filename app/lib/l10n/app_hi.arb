@@ -81,7 +81,7 @@
     "selectedCount": "{count} चयनित",
     "merge": "विलय करें",
     "mergeConversations": "बातचीत का विलय करें",
-    "mergeConversationsMessage": "यह {count} बातचीतों को एक में मिला देगा। सभी सामग्री विलय और पुन: उत्पन्न की जाएगी।",
+    "mergeConversationsMessage": "यह {count} बातचीतों को एक में मिला देगा। मूल बातचीतें हटा दी जाएंगी और उन्हें वापस नहीं लाया जा सकेगा।",
     "mergingInBackground": "बैकग्राउंड में विलय हो रहा है। इसमें थोड़ा समय लग सकता है।",
     "failedToStartMerge": "विलय शुरू करने में विफल",
     "askAnything": "कुछ भी पूछें",

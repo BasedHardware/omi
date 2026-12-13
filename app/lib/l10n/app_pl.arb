@@ -81,7 +81,7 @@
     "selectedCount": "Wybrano: {count}",
     "merge": "Scal",
     "mergeConversations": "Scal rozmowy",
-    "mergeConversationsMessage": "Spowoduje to połączenie {count} rozmów w jedną. Cała zawartość zostanie scalone i wygenerowana ponownie.",
+    "mergeConversationsMessage": "Spowoduje to połączenie {count} rozmów w jedną. Oryginalne rozmowy zostaną usunięte i nie będzie można ich przywrócić.",
     "mergingInBackground": "Scalanie w tle. To może chwilę potrwać.",
     "failedToStartMerge": "Nie udało się rozpocząć scalania",
     "askAnything": "Zapytaj o cokolwiek",

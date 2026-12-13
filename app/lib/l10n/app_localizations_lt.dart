@@ -291,7 +291,7 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'Bus sujungti $count pokalbiai į vieną. Visas turinys bus sujungtas ir iš naujo sugeneruotas.';
+    return 'Bus sujungti $count pokalbiai į vieną. Pradiniai pokalbiai bus ištrinti ir jų nebus galima atkurti.';
   }
 
   @override

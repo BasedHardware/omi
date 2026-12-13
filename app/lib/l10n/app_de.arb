@@ -81,7 +81,7 @@
     "selectedCount": "{count} ausgewählt",
     "merge": "Zusammenführen",
     "mergeConversations": "Unterhaltungen zusammenführen",
-    "mergeConversationsMessage": "Dies wird {count} Unterhaltungen zu einer zusammenfassen. Alle Inhalte werden zusammengeführt und neu generiert.",
+    "mergeConversationsMessage": "Dies wird {count} Unterhaltungen zu einer zusammenfassen. Die ursprünglichen Unterhaltungen werden gelöscht und können nicht wiederhergestellt werden.",
     "mergingInBackground": "Zusammenführung im Hintergrund. Dies kann einen Moment dauern.",
     "failedToStartMerge": "Zusammenführung konnte nicht gestartet werden",
     "askAnything": "Frag irgendetwas",

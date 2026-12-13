@@ -292,7 +292,7 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'Ito ay pagsasama ng $count pag-uusap sa isa. Lahat ng nilalaman ay pagsasama at muling bubuo.';
+    return 'Pagsasamahin nito ang $count pag-uusap sa isa. Buburahin ang mga orihinal na pag-uusap at hindi na maibabalik.';
   }
 
   @override

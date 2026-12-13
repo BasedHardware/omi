@@ -292,7 +292,7 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'Tas apvienos $count sarunas vienā. Viss saturs tiks apvienots un ģenerēts no jauna.';
+    return 'Tas apvienos $count sarunas vienā. Sākotnējās sarunas tiks dzēstas, un tās nevarēs atjaunot.';
   }
 
   @override

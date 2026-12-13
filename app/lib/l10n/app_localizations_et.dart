@@ -291,7 +291,7 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'See ühendab $count vestlust üheks. Kogu sisu ühendatakse ja luuakse uuesti.';
+    return 'See ühendab $count vestlust üheks. Algsed vestlused kustutatakse ja neid ei saa taastada.';
   }
 
   @override

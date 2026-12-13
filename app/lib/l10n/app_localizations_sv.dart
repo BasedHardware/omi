@@ -292,7 +292,7 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'Detta kommer att kombinera $count konversationer till en. Allt innehåll kommer att slås ihop och genereras på nytt.';
+    return 'Detta kommer att kombinera $count konversationer till en. De ursprungliga konversationerna raderas och kan inte återställas.';
   }
 
   @override

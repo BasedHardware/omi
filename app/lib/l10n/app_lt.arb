@@ -1173,7 +1173,7 @@
     "memoryManagement": "Atminties valdymas",
     "merge": "Sujungti",
     "mergeConversations": "Sujungti pokalbius",
-    "mergeConversationsMessage": "Bus sujungti {count} pokalbiai į vieną. Visas turinys bus sujungtas ir iš naujo sugeneruotas.",
+    "mergeConversationsMessage": "Bus sujungti {count} pokalbiai į vieną. Pradiniai pokalbiai bus ištrinti ir jų nebus galima atkurti.",
     "mergeConversationsSuccessBody": "{count} pokalbiai sėkmingai sujungti",
     "mergeConversationsSuccessTitle": "Pokalbiai sėkmingai sujungti",
     "mergingInBackground": "Sujungiama fone. Tai gali užtrukti.",

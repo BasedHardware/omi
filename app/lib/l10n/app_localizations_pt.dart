@@ -291,7 +291,7 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'Isso combinará $count conversas em uma. Todo o conteúdo será mesclado e regenerado.';
+    return 'Isso combinará $count conversas em uma. As conversas originais serão excluídas e não poderão ser restauradas.';
   }
 
   @override

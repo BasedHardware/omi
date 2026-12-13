@@ -327,7 +327,7 @@
     "@mergeConversations": {
         "description": "Merge dialog title"
     },
-    "mergeConversationsMessage": "פעולה זו תשלב {count} שיחות לאחת. כל התוכן יוזג ויוחדש.",
+    "mergeConversationsMessage": "פעולה זו תשלב {count} שיחות לאחת. השיחות המקוריות יימחקו ולא ניתן יהיה לשחזר אותן.",
     "@mergeConversationsMessage": {
         "description": "Merge confirmation message",
         "placeholders": {

@@ -81,7 +81,7 @@
     "selectedCount": "{count} seleccionats",
     "merge": "Fusionar",
     "mergeConversations": "Fusionar converses",
-    "mergeConversationsMessage": "Això combinarà {count} converses en una. Tot el contingut es fusionarà i regenerarà.",
+    "mergeConversationsMessage": "Això combinarà {count} converses en una. Les converses originals s'eliminaran i no es podran recuperar.",
     "mergingInBackground": "Fusionant en segon pla. Això pot trigar una mica.",
     "failedToStartMerge": "No s'ha pogut iniciar la fusió",
     "askAnything": "Pregunta qualsevol cosa",

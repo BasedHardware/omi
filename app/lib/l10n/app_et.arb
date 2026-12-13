@@ -81,7 +81,7 @@
     "selectedCount": "{count} valitud",
     "merge": "Ühenda",
     "mergeConversations": "Ühenda vestlused",
-    "mergeConversationsMessage": "See ühendab {count} vestlust üheks. Kogu sisu ühendatakse ja luuakse uuesti.",
+    "mergeConversationsMessage": "See ühendab {count} vestlust üheks. Algsed vestlused kustutatakse ja neid ei saa taastada.",
     "mergingInBackground": "Ühendamine käib taustal. See võib võtta hetke aega.",
     "failedToStartMerge": "Ühendamise alustamine ebaõnnestus",
     "askAnything": "Küsi mida tahes",

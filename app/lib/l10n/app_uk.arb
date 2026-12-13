@@ -81,7 +81,7 @@
     "selectedCount": "Вибрано: {count}",
     "merge": "Об'єднати",
     "mergeConversations": "Об'єднати розмови",
-    "mergeConversationsMessage": "Це об'єднає {count} розмов в одну. Весь вміст буде об'єднано та перегенеровано.",
+    "mergeConversationsMessage": "Це об'єднає {count} розмов в одну. Початкові розмови буде видалено без можливості відновлення.",
     "mergingInBackground": "Об'єднання у фоновому режимі. Це може зайняти деякий час.",
     "failedToStartMerge": "Не вдалося розпочати об'єднання",
     "askAnything": "Запитайте що завгодно",

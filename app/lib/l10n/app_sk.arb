@@ -81,7 +81,7 @@
     "selectedCount": "{count} vybraných",
     "merge": "Zlúčiť",
     "mergeConversations": "Zlúčiť konverzácie",
-    "mergeConversationsMessage": "Toto zlúči {count} konverzácií do jednej. Celý obsah bude zlúčený a znovu vygenerovaný.",
+    "mergeConversationsMessage": "Toto zlúči {count} konverzácií do jednej. Pôvodné konverzácie budú odstránené a nebude možné ich obnoviť.",
     "mergingInBackground": "Zlučovanie prebieha na pozadí. Môže to chvíľu trvať.",
     "failedToStartMerge": "Nepodarilo sa spustiť zlučovanie",
     "askAnything": "Spýtajte sa na čokoľvek",

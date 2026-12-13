@@ -327,7 +327,7 @@
     "@mergeConversations": {
         "description": "Merge dialog title"
     },
-    "mergeConversationsMessage": "Ово ќе ги спои {count} разговори во еден. Сва содржина ќе биде спојена и регенерирана.",
+    "mergeConversationsMessage": "Ово ќе ги спои {count} разговори во еден. Оригиналните разговори ќе бидат избришани и нема да можат да се вратат.",
     "@mergeConversationsMessage": {
         "description": "Merge confirmation message",
         "placeholders": {

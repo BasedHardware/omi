@@ -81,7 +81,7 @@
     "selectedCount": "已选择 {count} 项",
     "merge": "合并",
     "mergeConversations": "合并对话",
-    "mergeConversationsMessage": "这将把 {count} 个对话合并为一个。所有内容将被合并并重新生成。",
+    "mergeConversationsMessage": "这将把 {count} 个对话合并为一个。原始对话将被删除且无法恢复。",
     "mergingInBackground": "后台合并中。这可能需要一点时间。",
     "failedToStartMerge": "无法开始合并",
     "askAnything": "随便问问",
