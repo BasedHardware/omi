@@ -312,6 +312,11 @@ targets and provision the Release notifier secrets `TELEGRAM_BOT_TOKEN` and
 `BasedHardware/omi` on `main` for this workflow and environment, including the
 Firestore index reader. Confirm the deploy identity can read the serving
 Pusher Ingress and list Cloud Monitoring time series in `based-hardware`.
+Before enabling automatic promotion for the first time, run an approved full
+production Helm deployment and verify that it uploads a
+`pusher-prod-deployment-receipt` that matches the live Deployment. An older
+image-only receipt without its serving template hash is refused with
+`serving_receipt_requires_rebaseline`.
 Set the environment variable
 `PUSHER_AUTO_PROMOTE_ENABLED=true` to enable the workflow. Clear that value to
 pause future automatic runs. GitHub can replace a pending run in a concurrency
@@ -427,9 +432,11 @@ A manual rollback uses the latest successful image-only promotion, including
 an automatic promotion. Reuse its four binding fields (`source_sha`,
 `prior_image`, `candidate_image`, `qualification_run_id`) and include
 `"promotion": {"run_id": <successful image-only promote run>}`. The production
-approval applies to this manual dispatch. The rollback checks the currently
-serving Deployment and namespace identities, pod template, and dependency
-versions against the promotion receipt. A full Helm change requires an
+approval applies to this manual dispatch. The rollback verifies the live
+Deployment against the newest write receipt, which may record a verified
+reverse. It separately verifies the referenced successful promotion and
+checks its Deployment and namespace identities, template, and dependency
+versions against the current state. A full Helm change requires an
 inverse that also restores its chart and config changes.
 
 - Every referenced run is fetched from the GitHub API and must be this

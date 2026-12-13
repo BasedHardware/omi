@@ -228,6 +228,10 @@ def run_metadata(run_id, *, workflow=control.PROMOTION_WORKFLOW, event="workflow
     } | overrides
 
 
+def run_metadata_for_lookup(run_id, workflow, *, expected_sha=None, event="workflow_dispatch", **kwargs):
+    return run_metadata(run_id, workflow=workflow, head_sha=expected_sha or WORKFLOW_SHA, event=event)
+
+
 def approvals(*entries):
     """GitHub `GET /actions/runs/{id}/approvals` shape."""
     return [
@@ -299,6 +303,16 @@ class ImageOnlyTest(unittest.TestCase):
     def promote_packet(self):
         return packet_for("promote")
 
+    def rollback_evidence(self, promotion):
+        receipt = promotion | {"schema": 2, "status": "PASS", "stage": "complete"}
+        self.enterContext(patch.object(control, "read_json", return_value=receipt))
+        self.enterContext(patch.object(
+            control, "workflow_run_metadata", side_effect=run_metadata_for_lookup,
+        ))
+        self.enterContext(patch.object(control, "run_approvals", return_value=["release"]))
+        self.command.return_value = promotion["prior_image"].split("@")[1]
+        return receipt
+
     def refuse(self, *, inverse_dry_run=True, reverse_live=False):
         def admit(_old, ops, dry):
             reverse = ops[3]["value"] == CANDIDATE and ops[4]["value"] == BASELINE
@@ -358,8 +372,8 @@ class ImageOnlyTest(unittest.TestCase):
         self.assertEqual(helper.current_image(self.fake.target), CANDIDATE)
 
         self.ready.reset_mock()
-        self.latest.return_value = forward | {"status": "PASS", "artifact_id": 200}
-        self.command.return_value = BASELINE.split("@")[1]
+        promotion = self.rollback_evidence(forward)
+        self.latest.return_value = promotion | {"artifact_id": 200}
         reverse = self.result("rollback") | {"run_id": 101}
         control.execute("rollback", packet_for("rollback"), self.live, reverse, writer=self.writer)
         self.assertEqual(reverse["live_inverse_server_dry_run"], "PASS")
@@ -369,7 +383,7 @@ class ImageOnlyTest(unittest.TestCase):
         self.assertEqual([ops[-1]["value"] for ops in patches], [CANDIDATE, BASELINE])
         self.assertTrue(all([op["op"] for op in ops] == ["test"] * 4 + ["replace"] for ops in patches))
 
-    def test_automatic_two_consecutive_changes_chain_receipts_and_reverse_to_the_second(self):
+    def test_rollback_uses_successful_promotion_after_a_later_automatic_reverse(self):
         first = self.result("auto-promote")
         control.execute("auto-promote", packet_for("auto-promote"), self.live, first, writer=self.writer)
         self.latest.return_value = first | {"status": "PASS", "artifact_id": 200, "artifact_created_at": OLD_RECEIPT_TIME}
@@ -407,6 +421,18 @@ class ImageOnlyTest(unittest.TestCase):
         ])
         self.preview.assert_not_called()
         self.canary.assert_not_called()
+
+        self.latest.return_value = third | {"status": "REVERSED", "artifact_id": 202}
+        self.rollback_evidence(second)
+        rollback_packet = second_packet | {"mode": "rollback", "promotion": {"run_id": 101}}
+        rollback = self.result("rollback") | {"run_id": 103}
+        control.execute("rollback", rollback_packet, self.live, rollback, writer=self.writer)
+        self.assertEqual(rollback["incumbent_receipt"], {"run_id": 102, "artifact_id": 202})
+        self.assertEqual(rollback["promotion_run_id"], 101)
+        self.assertEqual(rollback["serving_image"], CANDIDATE)
+        self.assertEqual([ops[-1]["value"] for ops in live_patches(self.fake)], [
+            CANDIDATE, second_image, OTHER_BASELINE, second_image, CANDIDATE,
+        ])
 
     def automatic_main(self):
         env = {
@@ -505,25 +531,38 @@ class ImageOnlyTest(unittest.TestCase):
         self.assertEqual((code, receipt["status"]), (0, "PASS"))
         self.assertEqual(receipt["request_guard"]["incumbent"]["start"], prior_window_start)
 
-    def test_rollback_refuses_if_latest_promotion_or_live_custody_changed(self):
+    def test_rollback_refuses_if_promotion_evidence_or_live_custody_changed(self):
         forward = self.result("promote")
         control.execute("promote", self.promote_packet(), self.live, forward, writer=self.writer)
         self.fake.requests.clear()
-        receipt = forward | {"status": "PASS", "artifact_id": 200}
-        self.command.return_value = BASELINE.split("@")[1]
+        promotion = self.rollback_evidence(forward)
+        latest = promotion | {"artifact_id": 200}
+        self.latest.return_value = latest
         for field, value, reason in (
-            ("run_id", 99, "protected_promotion_mismatch"),
+            ("run_id", 99, "protected_run_receipt_refused"),
+            ("status", "REVERSED", "protected_run_receipt_refused"),
             ("mode", "preview", "protected_promotion_mismatch"),
             ("candidate_image", OTHER_BASELINE, "protected_promotion_mismatch"),
-            ("serving_deployment_uid", "replacement-uid", "serving_receipt_live_mismatch"),
-            ("namespace_uid", "replacement-namespace", "serving_receipt_live_mismatch"),
-            ("serving_template_sha256", "f" * 64, "serving_receipt_live_mismatch"),
             ("dependencies_sha256", "f" * 64, "protected_promotion_state_changed"),
+            ("serving_template_sha256", "f" * 64, "protected_promotion_state_changed"),
         ):
-            with self.subTest(field=field):
-                self.latest.return_value = receipt | {field: value}
-                with self.assertRaisesRegex(helper.Refused, reason):
-                    control.execute("rollback", packet_for("rollback"), self.live, self.result("rollback"), writer=self.writer)
+            with (
+                self.subTest(field=field),
+                patch.dict(promotion, {field: value}),
+                self.assertRaisesRegex(helper.Refused, reason),
+            ):
+                control.execute("rollback", packet_for("rollback"), self.live, self.result("rollback"), writer=self.writer)
+        for field, value in (
+            ("serving_deployment_uid", "replacement-uid"),
+            ("namespace_uid", "replacement-namespace"),
+            ("serving_template_sha256", "f" * 64),
+        ):
+            with (
+                self.subTest(field=field),
+                patch.dict(latest, {field: value}),
+                self.assertRaisesRegex(helper.Refused, "serving_receipt_live_mismatch"),
+            ):
+                control.execute("rollback", packet_for("rollback"), self.live, self.result("rollback"), writer=self.writer)
         self.assertFalse(any(ops and ops[0]["op"] == "test" for _, ops in self.fake.requests))
 
     def test_promote_and_canary_refuse_when_the_effective_environment_differs(self):
@@ -812,9 +851,9 @@ class ImageOnlyTest(unittest.TestCase):
     def test_rollback_failure_after_its_write_holds(self):
         forward = self.result("promote")
         control.execute("promote", self.promote_packet(), self.live, forward, writer=self.writer)
-        self.latest.return_value = forward | {"status": "PASS", "artifact_id": 200}
+        promotion = self.rollback_evidence(forward)
+        self.latest.return_value = promotion | {"artifact_id": 200}
         self.fake.requests.clear()
-        self.command.return_value = BASELINE.split("@")[1]
         result = self.result("rollback")
         with patch.object(control, "verify_serving", side_effect=helper.Refused("rollout_unconfirmed")):
             with self.assertRaises(control.Hold):
@@ -1369,6 +1408,7 @@ class ServingReceiptTest(unittest.TestCase):
             "workflow_sha": WORKFLOW_SHA,
             **control.evidence_binding(packet_for("promote")),
             "serving_image": CANDIDATE,
+            "serving_template_sha256": "a" * 64,
             "live_inverse_server_dry_run": "PASS",
             "canary_inverse_receipt": "PASS",
             "deploy_status_report": "PASS",
@@ -1387,7 +1427,7 @@ class ServingReceiptTest(unittest.TestCase):
             }),
         ))
         self.metadata = self.enterContext(patch.object(
-            control, "workflow_run_metadata", side_effect=lambda run_id, *args, **kwargs: run_metadata(run_id)
+            control, "workflow_run_metadata", side_effect=run_metadata_for_lookup
         ))
         self.read = self.enterContext(patch.object(control, "read_serving_artifact", side_effect=self.read_artifact))
         self.approvals = self.enterContext(patch.object(control, "run_approvals", return_value=["release"]))
@@ -1439,6 +1479,11 @@ class ServingReceiptTest(unittest.TestCase):
         with patch.object(control, "verify_ready") as ready:
             control.verify_incumbent(live, control.state(live), receipt)
         ready.assert_called_once_with(live, deployment, CANDIDATE, require_drained=False)
+
+    def test_latest_image_only_receipt_without_template_hash_requires_rebaseline(self):
+        del self.receipt["serving_template_sha256"]
+        with self.assertRaisesRegex(helper.Refused, "serving_receipt_requires_rebaseline"):
+            control.latest_serving_receipt(102)
 
     def test_latest_unresolved_write_blocks_use_of_older_evidence(self):
         self.receipt["status"] = "HOLD"

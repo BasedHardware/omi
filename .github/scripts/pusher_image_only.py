@@ -543,36 +543,41 @@ def latest_serving_receipt(current_run_id):
             continue
         require(status in {"PASS", "REVERSED"}, "serving_receipt_unresolved_write")
 
-        mode = receipt["mode"]
-        automatic = mode == "auto-promote"
-        metadata = workflow_run_metadata(
-            run_id, PROMOTION_WORKFLOW, require_success=status == "PASS",
-            event="workflow_run" if automatic else "workflow_dispatch",
-        )
-        reversed_write = status == "REVERSED"
-        rollback = reversed_write or mode == "rollback"
-        require(
-            receipt["schema"] == 2
-            and receipt["run_id"] == run_id
-            and receipt["workflow_sha"] == metadata["head_sha"]
-            and metadata["status"] == "completed"
-            and mode in {"auto-promote", "promote", "rollback"}
-            and IMAGE.fullmatch(receipt["prior_image"])
-            and IMAGE.fullmatch(receipt["candidate_image"])
-            and receipt["serving_image"] == receipt["prior_image" if rollback else "candidate_image"]
-            and receipt["stage"] == ("reversed_after_write" if reversed_write else "complete")
-            and receipt["deploy_status_report"] == "PASS"
-            and receipt["binding_sha256"] == evidence_binding(receipt)["binding_sha256"]
-            and (reversed_write or receipt["live_inverse_server_dry_run"] == "PASS")
-            and (not reversed_write or receipt["reverse_patch"] == "succeeded")
-            and (mode != "promote" or receipt["canary_inverse_receipt"] == "PASS"),
-            "serving_receipt_mismatch",
-        )
-        workflow_run_metadata(receipt["qualification_run_id"], QUALIFICATION_WORKFLOW, expected_sha=receipt["source_sha"])
-        if not automatic:
-            run_approvals(run_id)
+        verify_image_only_receipt(receipt, run_id)
         return receipt | {"artifact_id": artifact["id"], "artifact_created_at": artifact["created_at"]}
     raise Refused("serving_receipt_missing")
+
+
+def verify_image_only_receipt(receipt, run_id):
+    status, mode = receipt["status"], receipt["mode"]
+    require("serving_template_sha256" in receipt, "serving_receipt_requires_rebaseline")
+    automatic = mode == "auto-promote"
+    metadata = workflow_run_metadata(
+        run_id, PROMOTION_WORKFLOW, require_success=status == "PASS",
+        event="workflow_run" if automatic else "workflow_dispatch",
+    )
+    reversed_write = status == "REVERSED"
+    rollback = reversed_write or mode == "rollback"
+    require(
+        receipt["schema"] == 2
+        and receipt["run_id"] == run_id
+        and receipt["workflow_sha"] == metadata["head_sha"]
+        and metadata["status"] == "completed"
+        and mode in {"auto-promote", "promote", "rollback"}
+        and IMAGE.fullmatch(receipt["prior_image"])
+        and IMAGE.fullmatch(receipt["candidate_image"])
+        and receipt["serving_image"] == receipt["prior_image" if rollback else "candidate_image"]
+        and receipt["stage"] == ("reversed_after_write" if reversed_write else "complete")
+        and receipt["deploy_status_report"] == "PASS"
+        and receipt["binding_sha256"] == evidence_binding(receipt)["binding_sha256"]
+        and (reversed_write or receipt["live_inverse_server_dry_run"] == "PASS")
+        and (not reversed_write or receipt["reverse_patch"] == "succeeded")
+        and (mode != "promote" or receipt["canary_inverse_receipt"] == "PASS"),
+        "serving_receipt_mismatch",
+    )
+    workflow_run_metadata(receipt["qualification_run_id"], QUALIFICATION_WORKFLOW, expected_sha=receipt["source_sha"])
+    if not automatic:
+        run_approvals(run_id)
 
 
 def helm_serving_receipt(run_id, artifact_id):
@@ -1125,7 +1130,7 @@ def execute(mode, packet, live, result, *, writer=None):
         incumbent_receipt={"run_id": receipt["run_id"], "artifact_id": receipt["artifact_id"]},
     )
     if mode == "rollback":
-        return rollback(packet, live, writer, result, receipt=receipt)
+        return rollback(packet, live, writer, result, before=before)
     if automatic:
         if candidate == prior:
             # Duplicate development runs can qualify the already serving digest.
@@ -1324,18 +1329,26 @@ def reverse_once(live, writer, before, candidate, result, *, trigger):
     raise Reversed(f"{trigger}_REVERSED")
 
 
-def rollback(packet, live, writer, result, *, receipt):
+def rollback(packet, live, writer, result, *, before):
     prior = packet["prior_image"]
     candidate = packet["candidate_image"]
     result["stage"] = "verify_protected_promotion"
+    run_id = packet["promotion"]["run_id"]
+    promotion = download_receipt(run_id)
     require(
-        receipt["run_id"] == packet["promotion"]["run_id"]
-        and receipt["status"] == "PASS"
-        and receipt["mode"] in {"promote", "auto-promote"}
-        and all(receipt[key] == value for key, value in evidence_binding(packet).items()),
+        promotion["mode"] in {"promote", "auto-promote"}
+        and all(promotion[key] == value for key, value in evidence_binding(packet).items()),
         "protected_promotion_mismatch",
     )
-    result["promotion_run_id"] = receipt["run_id"]
+    verify_image_only_receipt(promotion, run_id)
+    require(
+        before["deployment"][0] == promotion["serving_deployment_uid"]
+        and before["namespace_uid"] == promotion["namespace_uid"]
+        and before["template_sha256"] == promotion["serving_template_sha256"]
+        and result["dependencies_sha256"] == promotion["dependencies_sha256"],
+        "protected_promotion_state_changed",
+    )
+    result["promotion_run_id"] = run_id
     result["stage"] = "verify_baseline_registry"
     digest = run(
         ["gcloud", "container", "images", "describe", prior, "--format=value(image_summary.digest)"],
@@ -1343,12 +1356,8 @@ def rollback(packet, live, writer, result, *, receipt):
     ).strip()
     require(digest == prior.split("@")[1], "baseline_registry_mismatch")
     result["stage"] = "observe_candidate"
-    before = state(live)
-    require(before["image"] == candidate, "observed_image_changed")
-    result.update(summary(before), deployment_uid_before=before["deployment"][0])
     deployment = live.deployment()
     require(version(deployment) == before["deployment"], "state_changed_while_verifying")
-    require(result["dependencies_sha256"] == receipt["dependencies_sha256"], "protected_promotion_state_changed")
     result["stage"] = "server_dry_run_inverse"
     live.probe(deployment, TARGET, candidate, prior)
     result["live_inverse_server_dry_run"] = "PASS"
