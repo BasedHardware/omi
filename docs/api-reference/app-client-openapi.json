@@ -93886,11 +93886,14 @@
         "responses": {
           "200": {
             "content": {
-              "application/json": {
-                "schema": {}
+              "audio/wav": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
               }
             },
-            "description": "Successful Response"
+            "description": "Owner-authenticated held audio WAV payload."
           },
           "401": {
             "$ref": "#/components/responses/Error401"

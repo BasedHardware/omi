@@ -149,7 +149,19 @@ async def list_held_audio_endpoint(
         raise HTTPException(status_code=400, detail=error.code) from error
 
 
-@router.get('/v2/sync-local-files/held-audio/{segment_id}/audio', tags=['v2'])
+@router.get(
+    '/v2/sync-local-files/held-audio/{segment_id}/audio',
+    tags=['v2'],
+    response_class=Response,
+    responses={
+        200: {
+            'description': 'Owner-authenticated held audio WAV payload.',
+            'content': {
+                'audio/wav': {'schema': {'type': 'string', 'format': 'binary'}},
+            },
+        },
+    },
+)
 async def download_held_audio_endpoint(
     segment_id: str,
     uid: str = Depends(held_replay_uid),
