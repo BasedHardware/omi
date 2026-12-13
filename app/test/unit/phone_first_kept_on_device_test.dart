@@ -99,18 +99,12 @@ void main() {
 
     test('the header is advertised only when the phone can honour the answer', () {
       expect(PhoneFirst.headers(), isEmpty);
-      expect(PhoneFirst.subscriptionHeaders(), isEmpty);
       PhoneFirst.update(active: true, capable: true);
       expect(PhoneFirst.headers(), {'X-Omi-Phone-First': '1'});
-      expect(PhoneFirst.subscriptionHeaders(), {'X-Omi-Phone-First': '1'});
-      // A phone that cannot transcribe still reads cloud_held_audio (contract §3).
       PhoneFirst.update(active: true, capable: false);
       expect(PhoneFirst.headers(), isEmpty);
-      expect(PhoneFirst.subscriptionHeaders(), {'X-Omi-Phone-First': '1'});
-      // The kill drops both.
       PhoneFirst.update(active: false, capable: true);
       expect(PhoneFirst.headers(), isEmpty);
-      expect(PhoneFirst.subscriptionHeaders(), isEmpty);
     });
 
     test('a receipt wait may answer kept_on_device', () {

@@ -10,7 +10,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:omi/backend/http/api/users.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart' show BleAudioCodec;
 import 'package:omi/l10n/app_localizations.dart';
@@ -95,7 +94,7 @@ Wal _heldUpload(DateTime start, int seconds) => Wal(
       allowanceHeldUntil: DateTime(2027, 1, 1).millisecondsSinceEpoch ~/ 1000,
     );
 
-UserSubscriptionResponse _subscription({int? remaining = 1800, CloudHeldAudio? held}) => UserSubscriptionResponse(
+UserSubscriptionResponse _subscription({int? remaining = 1800}) => UserSubscriptionResponse(
       subscription: Subscription(plan: PlanType.basic, status: SubscriptionStatus.active),
       transcriptionSecondsUsed: 18000 - (remaining ?? 0),
       transcriptionSecondsLimit: 18000,
@@ -106,10 +105,7 @@ UserSubscriptionResponse _subscription({int? remaining = 1800, CloudHeldAudio? h
         reason: remaining == 0 ? 'plan_allowance_exhausted' : 'plan_allowance',
         remainingSeconds: remaining,
       ),
-      cloudHeldAudio: held,
     );
-
-const _held = CloudHeldAudio(count: 14, seconds: 3 * 3600 + 5 * 60);
 
 Future<void> _loadFonts() async {
   final fonts = jsonDecode(await rootBundle.loadString('FontManifest.json')) as List<dynamic>;
@@ -199,10 +195,9 @@ Future<void> _shot(WidgetTester tester, String name) async {
   });
 }
 
-UsageProvider _usage(UserSubscriptionResponse sub, {CloudHeldProcessRequest? process}) {
+UsageProvider _usage(UserSubscriptionResponse sub) {
   final usage = UsageProvider(
     subscriptionRequest: () async => sub,
-    cloudHeldProcessRequest: process,
   )..debugSetSubscription(sub);
   return usage;
 }
@@ -214,17 +209,13 @@ void main() {
     await SharedPreferencesUtil.init();
   });
 
-  testWidgets('Plan & Usage: on your phone, and waiting in the cloud', (tester) async {
+  testWidgets('Plan & Usage: phone-kept audio can use this month\'s minutes', (tester) async {
     await withClock(Clock.fixed(_now), () async {
       final sync = _FakeSync([
         _kept(DateTime(2026, 12, 1, 18), 80 * 60),
         _kept(DateTime(2026, 12, 2, 8), 50 * 60),
       ]);
-      final processed = <String?>[];
-      final usage = _usage(_subscription(held: _held), process: ({required idempotencyKey, conversationId}) async {
-        processed.add(conversationId);
-        return const CloudHeldProcessReleased(releasedCount: 5, releasedSeconds: 1800, leftCount: 9, leftSeconds: 9300);
-      });
+      final usage = _usage(_subscription());
       addTearDown(usage.dispose);
       final controller = _controller();
       addTearDown(controller.dispose);
@@ -234,30 +225,13 @@ void main() {
       expect(find.text('2h 10m on your phone'), findsOneWidget);
       expect(find.text('Process on Phone Now'), findsOneWidget);
       expect(find.text("Use This Month's Minutes"), findsOneWidget);
-      expect(find.text('3h 5m waiting'), findsOneWidget);
-      expect(find.text('Saved on your phone. Our servers keep it 60\u00a0days.'), findsOneWidget);
-      expect(find.text("Process now uses this month's minutes, newest first."), findsOneWidget);
-      expect(find.text('Process Now'), findsOneWidget);
-      // Beside Process Now, Upgrade stays short; no date is promised.
-      expect(find.descendant(of: find.byKey(const Key('cloud_held_upgrade')), matching: find.text('Upgrade')),
-          findsOneWidget);
-      expect(find.textContaining('Processes free'), findsNothing);
-      expect(find.textContaining('Jan 1'), findsNothing);
+      expect(find.text('Process Now'), findsNothing);
       await _shot(tester, '01-plan-usage-held-audio');
 
       await tester.tap(find.text("Use This Month's Minutes"));
       await tester.pump();
       expect(sync.uploads, 1);
       expect(find.text('Uploading with this month\'s minutes'), findsOneWidget);
-      // Let that toast leave before the next one queues.
-      await tester.pump(const Duration(seconds: 3));
-      await tester.pump(const Duration(seconds: 1));
-
-      await tester.tap(find.byKey(const Key('cloud_held_process')));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 500));
-      expect(processed, [null]);
-      expect(find.text("Processing 30m. 2h 35m didn't fit this month's minutes."), findsOneWidget);
       await tester.pump(const Duration(seconds: 5));
     });
   });
@@ -343,61 +317,18 @@ void main() {
     await _shot(tester, '06-phone-kept-unsupported');
   });
 
-  testWidgets('waiting in the cloud: no minutes left, and processing', (tester) async {
-    await withClock(Clock.fixed(_now), () async {
-      final none = _usage(_subscription(remaining: 0, held: _held));
-      addTearDown(none.dispose);
-      await _pump(tester, const CloudHeldAudioCard(), usage: none, height: 300);
-      expect(find.text('Saved on your phone. Our servers keep it 60\u00a0days.'), findsOneWidget);
-      expect(find.text("Process now uses this month's minutes, newest first."), findsNothing);
-      expect(find.byKey(const Key('cloud_held_process')), findsNothing);
-      // Alone, the button carries what upgrading does: process it now.
-      expect(
-          find.descendant(
-              of: find.byKey(const Key('cloud_held_upgrade')), matching: find.text('Upgrade to process now')),
-          findsOneWidget);
-      expect(find.textContaining('Processes free'), findsNothing);
-      expect(find.textContaining('Jan 1'), findsNothing);
-      await _shot(tester, '07-cloud-held-no-minutes');
-
-      final running = _usage(_subscription(held: _held.copyWith(processing: true)));
-      addTearDown(running.dispose);
-      await _pump(tester, const CloudHeldAudioCard(key: Key('running')), usage: running, height: 300);
-      expect(find.text('Processing'), findsOneWidget);
-      expect(find.textContaining('Our servers keep it'), findsNothing);
-      expect(find.text('Upgrade to process now'), findsNothing);
-      expect(find.byKey(const Key('cloud_held_process')), findsNothing);
-      await _shot(tester, '08-cloud-held-processing');
-    });
-  });
-
-  testWidgets('the retention notice stays visible after the capture month', (tester) async {
-    await withClock(Clock.fixed(DateTime.utc(2027, 2, 27, 23, 30)), () async {
-      final usage = _usage(_subscription(held: _held));
-      addTearDown(usage.dispose);
-      await _pump(tester, const CloudHeldAudioCard(), usage: usage, height: 300);
-      expect(find.text('Saved on your phone. Our servers keep it 60\u00a0days.'), findsOneWidget);
-      expect(find.textContaining('Processes free'), findsNothing);
-      expect(find.textContaining('Mar 1'), findsNothing);
-    });
-  });
-
   testWidgets('a card is as tall as its content, never stretched below its buttons', (tester) async {
     await withClock(Clock.fixed(_now), () async {
-      final usage = _usage(_subscription(held: _held));
+      final usage = _usage(_subscription());
       addTearDown(usage.dispose);
       final controller = _controller();
       addTearDown(controller.dispose);
       // A tall viewport with loose height, the way Plan & Usage and On the Way lay the cards out.
       await _pump(tester, HeldAudioSection(controller: controller),
           sync: _FakeSync([_kept(DateTime(2026, 12, 2, 8), 50 * 60)]), usage: usage, height: 1400);
-      for (final (card, lastButton) in [
-        (const Key('phone_kept_audio_card'), const Key('phone_kept_upgrade')),
-        (const Key('cloud_held_audio_card'), const Key('cloud_held_upgrade')),
-      ]) {
-        final below = tester.getBottomLeft(find.byKey(card)).dy - tester.getBottomLeft(find.byKey(lastButton)).dy;
-        expect(below, lessThanOrEqualTo(OmiSpacing.md + 1), reason: '$card ends right below its buttons');
-      }
+      final below = tester.getBottomLeft(find.byKey(const Key('phone_kept_audio_card'))).dy -
+          tester.getBottomLeft(find.byKey(const Key('phone_kept_upgrade'))).dy;
+      expect(below, lessThanOrEqualTo(OmiSpacing.md + 1));
       expect(tester.getSize(find.byType(HeldAudioSection)).height, lessThan(500));
     });
   });
@@ -407,10 +338,9 @@ void main() {
       final sync = _FakeSync([
         _kept(DateTime(2026, 12, 2, 8), 50 * 60),
         _heldUpload(DateTime(2026, 12, 1, 15, 10), 2 * 3600),
-        // Captured in a month that has closed: it already waits in the free idle lane (contract v5).
         _heldUpload(DateTime(2026, 11, 28, 9, 30), 3600),
       ]);
-      final usage = _usage(_subscription(held: _held));
+      final usage = _usage(_subscription());
       addTearDown(usage.dispose);
       final controller = _controller();
       addTearDown(controller.dispose);
@@ -420,11 +350,9 @@ void main() {
       await _pump(tester, OnTheWayPage(multiFileSync: true, clock: () => _now),
           sync: sync, usage: usage, page: true, height: 1100);
       expect(find.text('50m on your phone'), findsOneWidget);
-      expect(find.text('3h 5m waiting'), findsOneWidget);
-      // The cloud card describes the held uploads; no second row repeats them.
-      expect(find.byKey(const Key('on_the_way_allowance_held')), findsNothing);
-      expect(find.text('Waiting to process'), findsOneWidget);
-      expect(find.text('Processing'), findsOneWidget);
+      expect(find.byKey(const Key('on_the_way_allowance_held')), findsOneWidget);
+      expect(find.text('Waiting to process'), findsNWidgets(3));
+      expect(find.text('Processing'), findsNothing);
       expect(find.textContaining('Processes free'), findsNothing);
       await _shot(tester, '09-on-the-way-held-and-kept');
     });

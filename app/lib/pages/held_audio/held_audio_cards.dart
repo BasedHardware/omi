@@ -4,9 +4,6 @@ import 'package:flutter/material.dart';
 
 import 'package:provider/provider.dart';
 
-import 'package:omi/backend/http/api/users.dart';
-import 'package:omi/models/subscription.dart';
-import 'package:omi/pages/held_audio/allowance_block_observation.dart';
 import 'package:omi/pages/held_audio/held_audio_views.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
@@ -14,19 +11,7 @@ import 'package:omi/utils/sync_confirmation.dart';
 import 'package:omi/services/on_device/on_device_model.dart';
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
 import 'package:omi/ui/ui.dart';
-import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/l10n_extensions.dart';
-
-/// Phone-first free tier and held cloud audio (SCA-6157 C, David 2026-12-01).
-///
-/// Two kinds of audio wait for transcription, and each card says where it is and what the reader
-/// can do:
-/// - [PhoneKeptAudioCard]: over this month's cloud minutes, kept on the phone; the phone
-///   transcribes it for free while charging. Process on Phone Now, Use This Month's Minutes, or
-///   Upgrade.
-/// - [CloudHeldAudioCard]: already in the cloud (older apps, or before phone-first shipped). The
-///   server can process it on idle capacity. Unclaimed audio expires from the server
-///   after 60 days. Process Now (this month's minutes, newest first) or Upgrade skips the wait.
 
 /// What the phone's speech engine can do for kept audio right now.
 enum PhoneKeptEngineState { ready, transcribing, settingUp, waitingForWifi, unsupported }
@@ -243,146 +228,6 @@ class _PhoneKeptAudioCardState extends State<PhoneKeptAudioCard> {
   }
 }
 
-/// "3h 5m waiting": allowance-held cloud audio from the subscription (contract §3, v4). A status,
-/// not a warning: the server processes it on idle capacity; Process Now spends this month's
-/// minutes to skip the wait.
-class CloudHeldAudioCardView extends StatelessWidget {
-  const CloudHeldAudioCardView({
-    super.key,
-    required this.held,
-    required this.hasMinutes,
-    required this.canUpgrade,
-    this.processing = false,
-    this.onProcess,
-    this.onUpgrade,
-  });
-
-  final CloudHeldAudio held;
-  final bool hasMinutes;
-  final bool canUpgrade;
-
-  final bool processing;
-  final FutureOr<void> Function()? onProcess;
-  final VoidCallback? onUpgrade;
-
-  @override
-  Widget build(BuildContext context) {
-    final l = context.l10n;
-    final busy = processing || held.processing;
-    final canProcess = hasMinutes && !held.processing;
-    return _HeldCard(
-      key: const Key('cloud_held_audio_card'),
-      icon: Icons.cloud_queue,
-      title: l.cloudHeldAudioTitle(OmiDuration.compact(held.seconds, l)),
-      busy: busy,
-      lines: [
-        busy ? l.cloudHeldAudioProcessing : l.heldAudioKeptNotice,
-        if (!busy && hasMinutes) l.cloudHeldAudioBody,
-      ],
-      actions: [
-        if (canProcess)
-          OmiButton(
-            key: const Key('cloud_held_process'),
-            label: l.processNow,
-            size: OmiButtonSize.compact,
-            isLoading: processing,
-            onPressed: onProcess,
-          ),
-        // Beside Process Now, Upgrade is the quiet second choice; alone, it is the card's button.
-        if (canUpgrade && canProcess)
-          OmiButton.tertiary(
-            key: const Key('cloud_held_upgrade'),
-            label: l.upgrade,
-            size: OmiButtonSize.compact,
-            onPressed: onUpgrade,
-          )
-        else if (canUpgrade)
-          // Alone, the button says what upgrading does for this audio.
-          OmiButton.secondary(
-            key: const Key('cloud_held_upgrade'),
-            label: busy ? l.upgrade : l.heldAudioUpgradeToProcess,
-            size: OmiButtonSize.compact,
-            onPressed: onUpgrade,
-          ),
-      ],
-    );
-  }
-}
-
-/// Shows what a Process answer means, as a toast.
-void showCloudHeldProcessOutcome(BuildContext context, CloudHeldProcessOutcome outcome, {VoidCallback? onRetry}) {
-  final l = context.l10n;
-  switch (outcome) {
-    case CloudHeldProcessReleased(:final releasedSeconds, :final leftSeconds, :final releasedCount):
-      if (releasedCount == 0) {
-        OmiFeedback.info(context, l.heldProcessNoMinutes);
-      } else if (leftSeconds > 0) {
-        OmiFeedback.info(context,
-            l.heldProcessPartial(OmiDuration.compact(releasedSeconds, l), OmiDuration.compact(leftSeconds, l)));
-      } else {
-        OmiFeedback.confirm(context, l.heldProcessStarted(OmiDuration.compact(releasedSeconds, l)));
-      }
-    case CloudHeldProcessNoMinutes():
-      OmiFeedback.info(context, l.heldProcessNoMinutes);
-    case CloudHeldProcessNothingHeld():
-      OmiFeedback.info(context, l.heldProcessNothingWaiting);
-    case CloudHeldProcessInProgress():
-      OmiFeedback.info(context, l.cloudHeldAudioProcessing);
-    case CloudHeldProcessFailed():
-      OmiFeedback.error(context, l.somethingWentWrong,
-          actionLabel: onRetry == null ? null : l.tryAgain, onAction: onRetry);
-  }
-}
-
-/// Process this conversation's (or, with null, all) held cloud audio and show the answer.
-Future<void> processHeldAudioWithMinutes(BuildContext context, {String? conversationId}) async {
-  final usage = context.read<UsageProvider?>();
-  if (usage == null) return;
-  final outcome = await usage.processCloudHeldAudio(conversationId: conversationId);
-  if (context.mounted) {
-    showCloudHeldProcessOutcome(context, outcome,
-        onRetry: () => unawaited(processHeldAudioWithMinutes(context, conversationId: conversationId)));
-  }
-}
-
-/// Live [CloudHeldAudioCardView]: renders nothing while nothing is held in the cloud.
-class CloudHeldAudioCard extends StatelessWidget {
-  const CloudHeldAudioCard({super.key});
-
-  // Duplicate mounts within one route present the same allowance block.
-  // The weak route key lets a reopened page start a new presentation.
-  static final _presentations = Expando<AllowanceBlockPresentation>();
-
-  @override
-  Widget build(BuildContext context) {
-    final usage = context.watch<UsageProvider?>();
-    final held = usage?.cloudHeldAudio;
-    if (usage == null || held == null || held.isEmpty) return const SizedBox.shrink();
-    final subscription = usage.subscription;
-    final paid = subscription?.subscription.plan.isPaid ?? false;
-    final hasMinutes = usage.hasAllowanceLeft;
-    final canUpgrade = usage.showSubscriptionUI && !paid;
-    final processing = usage.isProcessingCloudHeld();
-    final blocked = canUpgrade && !hasMinutes && !processing && !held.processing;
-    final route = ModalRoute.of(context);
-    final presentation = route == null ? null : (_presentations[route] ??= AllowanceBlockPresentation());
-    return AllowanceBlockObservation(
-      subscription: blocked ? subscription : null,
-      source: AllowanceBlockShownSource.heldAudio,
-      presentation: presentation,
-      child: CloudHeldAudioCardView(
-        held: held,
-        hasMinutes: hasMinutes,
-        canUpgrade: canUpgrade,
-        processing: processing,
-        onProcess: () => processHeldAudioWithMinutes(context),
-        onUpgrade: () => openHeldAudioPlans(context),
-      ),
-    );
-  }
-}
-
-/// Both cards, stacked, for Plan & Usage and On the Way.
 class HeldAudioSection extends StatelessWidget {
   const HeldAudioSection({super.key, this.controller, this.padding = const EdgeInsets.only(top: OmiSpacing.sm)});
 
@@ -392,19 +237,7 @@ class HeldAudioSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final kept = context.select<SyncProvider?, int>((p) => p?.derivedWals.phoneKeptSeconds ?? 0);
-    final held = context.select<UsageProvider?, CloudHeldAudio?>((p) => p?.cloudHeldAudio);
-    if (kept <= 0 && held == null) return const SizedBox.shrink();
-    return Padding(
-      padding: padding,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (kept > 0) PhoneKeptAudioCard(controller: controller),
-          if (kept > 0 && held != null) const SizedBox(height: OmiSpacing.sm),
-          if (held != null) const CloudHeldAudioCard(),
-        ],
-      ),
-    );
+    if (kept <= 0) return const SizedBox.shrink();
+    return Padding(padding: padding, child: PhoneKeptAudioCard(controller: controller));
   }
 }
