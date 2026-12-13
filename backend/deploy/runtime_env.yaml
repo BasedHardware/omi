@@ -5599,6 +5599,9 @@ environments:
             GOOGLE_CLOUD_PROJECT:
               value: based-hardware
             OMI_LLM_GATEWAY_ALLOW_PROD_FEATURE_MODE: {value: 'true', category: rollout}
+            CONVERSATION_SPEAKER_RESOLUTION_BUDGET_SECONDS:
+              value: '120'
+              category: config
             NOTES_TIER_ESCALATION_ENABLED: {value: 'true', category: rollout}
             SYNC_BACKFILL_ROUTING_ENABLED: {value: 'true', category: rollout}
             SYNC_BACKFILL_TASKS_HANDLER_URL:
