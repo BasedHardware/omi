@@ -46,8 +46,10 @@ nobody) and `BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_RUN_ID` (the pilot run id; 
     `projection_blocked_since` set with a `projection_block_type` other than `SyncAssignmentConflict`, a poison head
     held after a transient error whose release would restart its 24 h retry window in front of the owner's later
     units. A live-target hold whose head waited while the capture was fresh carries the conflict stamp and still
-    qualifies. A pre-reason payload-contract or `ambiguous_generation` hold written inside a part also names its
-    part; release takes it back at most once, since its next hold stores its reason.
+    qualifies, on a part receipt or on the unit receipt `_hold_failing_head` wrote when a fresh capture's writer wait
+    ran out its 24 h bound (about 0.8% of held units with speech in a prod sample). A pre-reason payload-contract or
+    `ambiguous_generation` hold written inside a part, or a poison head that first waited on the conflict, is taken
+    back at most once, since its next hold stores its reason.
   - `poison_head`, `payload_contract` and `ambiguous_generation` holds, other conflict subtypes and parked heads
     (`projection_park_reason`, which store no hold reason) never qualify.
   - Every held receipt must qualify, the summary and each held part, because a multipart summary names only its first
@@ -59,7 +61,9 @@ nobody) and `BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_RUN_ID` (the pilot run id; 
     again.
 - **Stored hold reason.** A held receipt now stores `hold_reason` (`conflict`, `poison_head`, `payload_contract`,
   `ambiguous_generation`) and, for an assignment conflict, `hold_conflict_subtype` (the bounded subtype token). A
-  multipart summary names its first held part; release checks every held part. `disposition` stays
+  multipart summary names its first held part; release checks every held part. A chain head whose assignment
+  conflict ran out its retry bound (`_hold_failing_head`, a fresh capture's writer wait) stores `conflict` and the
+  conflict's subtype, not `poison_head` (`projection_disposition.head_hold`). `disposition` stays
   `ambiguous_generation`, so the release gate and the old-binary fence (`protocol_version: 2`,
   `lineage_quarantine_version: 1`) are unchanged. A release clears both fields with the held receipt.
 - **Guard** (`utils/batch_pipeline/missing_target_placement_guard.py`). Before either path places a unit, bounded
@@ -87,12 +91,13 @@ nobody) and `BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_RUN_ID` (the pilot run id; 
     (64 units). Every unit of a chain finds the same chain, so the order the held scan reaches them in (by document
     name, and segment ids are hashes) does not change the decision. Words are counted with that module's
     `text_word_count` over this unit's transcript plus the committed results of the chain's units that no
-    conversation holds yet (a placed unit's words are already in a row), read until 150. A result that cannot be
-    read counts nothing. Neither does a member held for a reason release never takes back, a held member whose hold
-    stores no reason (nothing shows it will land; it is taken back on its own and held again with its reason stored),
-    or a member its own deletion or coverage rule keeps held: each member whose words would count runs those reads
-    for its own capture, so no row is created on words that cannot join it. A unit
-    beside this run's unedited row joins it and skips the rule. Release counts no words: it takes a scrap hold back
+    conversation holds yet, read until 150. Only members that would land count, and only they link the chain: a
+    member already in a conversation, held for a reason release never takes back, held with no stored reason
+    (nothing shows it will land; it is taken back on its own and held again with its reason stored), unreadable, or
+    kept held by its own deletion or coverage rule is dropped, and the chain is rebuilt around the unit from the
+    members left (`guard.chain_words`). So no row is created on words that cannot join it. The members' rules run in
+    memory over one tombstone, one `created_at` and one span query across the whole chain's window; a full page
+    lands no member. A unit beside this run's unedited row joins it and skips the rule. Release counts no words: it takes a scrap hold back
     only when this run's unedited row is beside it, and the unit then joins that row.
   - `would_change_existing` / `user_edited` (inside the assignment transaction, `run_fence`): the plan may only
     create a conversation, or add a unit of the same chain to the conversation this run is building, when that row
@@ -172,9 +177,15 @@ already reached `_target_restorable`. Both now reach the placement check for adm
 
 The guard adds per decision: one tombstone query, one conversation query by `created_at`, one conversation query
 by span, one jobs query (`state`, `owner_key`, `capture_at` range 30 min either side, 64 rows; existing index) and,
-on the forward path only, up to 63 chain members read (each its job, receipt and stored result; placed members count
-nothing) until 150 words are counted, and for each member whose words would count, that member's own tombstone,
-`created_at` and span queries. Release counts no words and reads no chain members.
+on the forward path only, one more tombstone, `created_at` and span query across the chain's whole window, and up to
+63 chain members read (each its job, receipt and stored result) until 150 words are counted. Release counts no words
+and reads no chain members.
+
+Two races are accepted. The deletion and coverage reads run just before the assignment transaction and are not
+repeated inside it: a conversation deleted, or one that lands over the capture, between those reads and the commit is
+missed. A deleted target is still caught (its tombstone is read inside the transaction, and the session privacy
+fence too); a conversation landing over the capture is not, and the unit is placed beside it. The window is one
+projection.
 
 ## List and undo a run
 
