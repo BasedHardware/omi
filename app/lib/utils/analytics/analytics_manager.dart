@@ -205,6 +205,7 @@ class AnalyticsManager {
     if (adapter is AnalyticsIdentityAdapter && !_identityKnown) return;
     final reset = _identityResetNeeded;
     final epoch = _identityEpoch;
+    if (reset) currentScreen.value = null; // the SDK reset drops its saved screen too
     try {
       String? distinctId = _boundIdentity;
       if (adapter is AnalyticsIdentityAdapter) {
@@ -376,7 +377,7 @@ class AnalyticsManager {
   @visibleForTesting
   static void resetForTesting() {
     _adapter = null;
-    _screenName = null;
+    currentScreen.value = null;
     _initStarted = false;
     _pendingTimedEvents.clear();
     _lastSentPersonProperty.clear();
@@ -436,14 +437,14 @@ class AnalyticsManager {
     track(eventName, properties: properties);
   }
 
-  static String? _screenName;
-  String? get screenName => _screenName; // the code-defined page name now registered
+  /// The code-defined page name now registered; read by ScreenContextObserver.
+  static final ValueNotifier<String?> currentScreen = ValueNotifier(null);
 
   void setInteractionContext({String? screenName, required String target}) =>
       PlatformService.executeIfSupported(PlatformService.isAnalyticsSupported, () {
         final adapter = _adapter;
         if (adapter == null || !adapter.isInitialized) return;
-        _screenName = screenName ?? _screenName;
+        if (screenName != null) currentScreen.value = screenName;
         try {
           adapter.setInteractionContext(screenName: screenName, target: target);
         } catch (_) {}
@@ -594,6 +595,7 @@ class AnalyticsManager {
       try {
         adapter.disable();
         adapter.reset();
+        currentScreen.value = null;
       } catch (_) {}
       unawaited(_clearPersonPropertyCache());
     });
@@ -2023,6 +2025,7 @@ class AnalyticsManager {
         if (adapter == null) return;
         adapter.track(eventName: 'User Deleted');
         adapter.reset();
+        currentScreen.value = null;
       });
 
   // Apps Filter

@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
@@ -84,31 +87,58 @@ String? _findTarget(List<RenderObject> path) {
 /// Keeps the code-defined `screen` analytics name on the page in view after a
 /// route closes, instead of the last page that was named.
 ///
-/// `AnalyticsManager.pageOpened` names a page just before its route is pushed,
-/// so the name in effect at push time belongs to that route, or to the page
-/// beneath it when the route names nothing. When a route is popped, the name
-/// recorded for the route now on top comes back; a route pushed before any
-/// name was set gets the generic `unnamed_screen`.
+/// Each name change is saved, a microtask later, against the route then on
+/// top. A page named just before its push (most `pageOpened` callers) lands on
+/// its own route; a Home tab, or a page named in `initState` or `build`, lands
+/// on the route already showing. A pushed route starts with the name of the
+/// page beneath it. When a route closes, the saved name of the route now on
+/// top comes back, or the generic `unnamed_screen` when it has none, as after a
+/// sign-out reset.
 class ScreenContextObserver extends NavigatorObserver {
-  ScreenContextObserver({String? Function()? current, void Function(String name)? restore})
-      : _current = current ?? (() => AnalyticsManager().screenName),
-        _restore = restore ?? ((name) => AnalyticsManager().setInteractionContext(screenName: name, target: 'screen'));
+  ScreenContextObserver({ValueListenable<String?>? current, void Function(String name)? restore})
+      : _current = current ?? AnalyticsManager.currentScreen,
+        _restore = restore ?? ((name) => AnalyticsManager().setInteractionContext(screenName: name, target: 'screen')) {
+    _current.addListener(_changed);
+  }
 
-  final String? Function() _current;
+  final ValueListenable<String?> _current;
   final void Function(String name) _restore;
-  final Expando<({String? name})> _names = Expando();
+  Expando<String> _names = Expando();
+  Route<dynamic>? _top;
+
+  void _changed() {
+    // A sign-out reset clears the name; forget every page's saved name with it.
+    if (_current.value == null) _names = Expando();
+    _save();
+  }
+
+  void _save() => scheduleMicrotask(() {
+        final top = _top;
+        if (top != null) _names[top] = _current.value;
+      });
+
+  void _closed(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    if (route != _top) return;
+    _top = previousRoute;
+    if (previousRoute != null) _restore(_names[previousRoute] ?? 'unnamed_screen');
+  }
 
   @override
-  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) => _names[route] = (name: _current());
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    _top = route;
+    _save();
+  }
 
   @override
   void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {
-    if (newRoute != null) _names[newRoute] = (name: _current());
+    if (oldRoute != _top || newRoute == null) return;
+    _top = newRoute;
+    _save();
   }
 
   @override
-  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
-    final recorded = previousRoute == null ? null : _names[previousRoute];
-    if (recorded != null) _restore(recorded.name ?? 'unnamed_screen');
-  }
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) => _closed(route, previousRoute);
+
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) => _closed(route, previousRoute);
 }

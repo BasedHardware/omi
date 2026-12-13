@@ -72,34 +72,47 @@ void main() {
     expect(tester.binding.semanticsEnabled, isFalse);
   }, semanticsEnabled: false);
 
-  testWidgets('closing a route puts back the page name recorded for the route beneath', (tester) async {
-    String? current;
+  testWidgets('closing a route puts back the name saved for the page now on top', (tester) async {
+    final current = ValueNotifier<String?>(null);
     final restored = <String>[];
     final navigator = GlobalKey<NavigatorState>();
-    await tester.pumpWidget(MaterialApp(
-      navigatorKey: navigator,
-      navigatorObservers: [ScreenContextObserver(current: () => current, restore: restored.add)],
-      home: const Text('Home'),
-    ));
+    final observer = ScreenContextObserver(current: current, restore: (name) => restored.add(current.value = name));
+    await tester
+        .pumpWidget(MaterialApp(navigatorKey: navigator, navigatorObservers: [observer], home: const Text('Home')));
+    Future<void> open(String? name, Route<void> route, {bool nameAfterOpen = false}) async {
+      if (!nameAfterOpen && name != null) current.value = name; // pageOpened just before the push
+      navigator.currentState!.push(route);
+      if (nameAfterOpen) current.value = name; // pageOpened in initState / build
+      await tester.pumpAndSettle();
+    }
 
-    // pageOpened('Settings') runs just before the push, as in settings_destinations.dart.
-    current = 'Settings';
-    navigator.currentState!.push(MaterialPageRoute<void>(builder: (_) => const Text('Settings page')));
-    await tester.pumpAndSettle();
-    // A page that names nothing keeps the page beneath it.
-    navigator.currentState!.push(MaterialPageRoute<void>(builder: (_) => const Text('Profile page')));
-    await tester.pumpAndSettle();
-    current = 'Profile Change Name';
-    showDialog<void>(context: navigator.currentContext!, builder: (_) => const Text('Dialog'));
-    await tester.pumpAndSettle();
+    Future<void> back() async {
+      navigator.currentState!.pop();
+      await tester.pumpAndSettle();
+    }
 
-    navigator.currentState!.pop(); // dialog
-    await tester.pumpAndSettle();
-    navigator.currentState!.pop(); // Profile
-    await tester.pumpAndSettle();
-    navigator.currentState!.pop(); // Settings, back to Home, which no page name covered
-    await tester.pumpAndSettle();
+    current.value = 'Tasks'; // a Home tab: no route opens
+    await tester.pump();
+    await open('Settings', MaterialPageRoute<void>(builder: (_) => const Text('Settings page')));
+    await open(null, MaterialPageRoute<void>(builder: (_) => const Text('Profile page'))); // names nothing
+    await open('Referral Program', MaterialPageRoute<void>(builder: (_) => const Text('Referral')),
+        nameAfterOpen: true);
+    await open('Profile Change Name',
+        DialogRoute<void>(context: navigator.currentContext!, builder: (_) => const Text('Dialog')));
 
-    expect(restored, ['Settings', 'Settings', 'unnamed_screen']);
+    await back(); // dialog
+    await back(); // Referral
+    await back(); // Profile
+    await back(); // Settings
+    expect(restored, ['Referral Program', 'Settings', 'Settings', 'Tasks']);
+
+    await open('Search', MaterialPageRoute<void>(builder: (_) => const Text('Search page')));
+    navigator.currentState!
+        .pushAndRemoveUntil(MaterialPageRoute<void>(builder: (_) => const Text('Sign in')), (_) => false);
+    await tester.pumpAndSettle();
+    current.value = null; // sign-out reset
+    await open(null, MaterialPageRoute<void>(builder: (_) => const Text('Onboarding step')));
+    await back();
+    expect(restored.last, 'unnamed_screen');
   });
 }
