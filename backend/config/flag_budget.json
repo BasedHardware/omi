@@ -331,6 +331,11 @@
       "review_by": "2026-12-06",
       "registry": "config/feature-flags.yaml"
     },
+    "BATCH_PIPELINE_PROJECTION_GONE_TARGET_HEAD_ENABLED": {
+      "owner": "omi-pipeline",
+      "review_by": "2027-01-15",
+      "registry": "config/feature-flags.yaml"
+    },
     "BATCH_PIPELINE_PROJECTION_HOLD_LOG_ENABLED": {
       "owner": "omi-pipeline",
       "review_by": "2026-12-08",

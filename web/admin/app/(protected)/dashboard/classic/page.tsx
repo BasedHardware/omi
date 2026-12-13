@@ -312,7 +312,6 @@ interface KFactorData {
   available: boolean;
   kFactor: number | null;
   reason: string;
-  funnel?: { issued: number; captured: number; granted: number };
 }
 
 interface MacosVersionBreakdown {
@@ -3017,14 +3016,13 @@ export default function AnalyticsPage() {
   );
 
   const growthGoalItems = useMemo<ChartItem[]>(() => {
-    const referralGrants = kFactorData?.funnel?.granted;
     const kFactorValue =
-      kFactorData?.available && referralGrants != null
-        ? referralGrants.toLocaleString()
+      kFactorData?.available && kFactorData.kFactor != null
+        ? kFactorData.kFactor.toFixed(2)
         : "Not tracked";
-    const kFactorSubtitle = kFactorData?.funnel
-      ? `${kFactorData.funnel.issued} issued / ${kFactorData.funnel.captured} captured / ${kFactorData.funnel.granted} granted`
-      : kFactorData?.reason ?? "Referral funnel is unavailable";
+    const kFactorSubtitle = kFactorData?.available
+      ? "30d friend signups + summary shares per new user"
+      : kFactorData?.reason ?? "K-factor is unavailable";
 
     return [
       {
@@ -3187,7 +3185,7 @@ export default function AnalyticsPage() {
       },
       {
         id: "kpi-k-factor",
-        title: "Referral grants",
+        title: "K-factor",
         variant: "kpi",
         icon: <Share2 className="h-3.5 w-3.5" />,
         initialLayout: { cols: 3, rows: 1 },

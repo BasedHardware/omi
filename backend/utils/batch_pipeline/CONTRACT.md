@@ -47,6 +47,11 @@ record. Live transcription is a preview; the batch result is the record.
   for their writer; `tests/unit/test_pipeline_sim_poison_head.py` pins every
   kind, and `tests/unit/test_batch_projection_exception_taxonomy.py` fails
   when a new raise site appears without a disposition.
+  A head refused because its output target is gone (`CanonicalSourceUnavailable`
+  racer behind a settled canonical, or a single-part `DeletedTargetRefused`) is
+  held 24 h after commit by `projection_park.park_head`, which rechecks the
+  refusal in the hold transaction and writes no conversation (#28140). A privacy
+  hold on a released (`projection_redriven_at`) row never moves the watermark.
 - **Contention**: `database/batch_pipeline_store.py:FirestoreStore.run` retries
   fresh Firestore transaction IDs on explicit `Aborted` contention and expired
   transaction errors (up to five chains; expired chains keep the three-chain
