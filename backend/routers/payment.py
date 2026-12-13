@@ -539,10 +539,10 @@ def _try_reactivate_subscription(uid: str, target_price_id: str) -> dict | None:
         if status in stripe_utils.TERMINAL_SUBSCRIPTION_STATUSES:
             return None
 
-        # Check if subscription is active but scheduled to cancel. A prepaid no-card subscription is
-        # never un-cancelled (it has no card to renew with): it falls through to the 409 below.
+        # Check if subscription is active or in its free trial but scheduled to cancel. A prepaid no-card
+        # subscription is never un-cancelled (it has no card to renew with): it falls through to the 409 below.
         if (
-            status == 'active'
+            status in ('active', 'trialing')
             and stripe_sub_dict.get('cancel_at_period_end') == True
             and not prepaid_code_config.is_prepaid_subscription(stripe_sub_dict)
         ):
@@ -554,7 +554,7 @@ def _try_reactivate_subscription(uid: str, target_price_id: str) -> dict | None:
                 resumed = stripe.Subscription.modify(
                     current_subscription.stripe_subscription_id, cancel_at_period_end=False
                 )
-                if resumed.get('status') != 'active' or resumed.get('cancel_at_period_end') is not False:
+                if resumed.get('status') != status or resumed.get('cancel_at_period_end') is not False:
                     raise HTTPException(status_code=503, detail="Could not confirm subscription reactivation.")
                 if recovered_from_stripe:
                     current_subscription.cancel_at_period_end = False

@@ -63,6 +63,7 @@ cloud_run:
       TYPESENSE_HOST_PORT: '443'
     max_instances: {owner: none, floor: 8, ceiling: 40}
   backend-integration-staging:
+    memory: 3Gi
     env:
       # SCA-4928: staging retains its 200/10/class16 cadence.
       BATCH_PIPELINE_SERVING_SWEEP_PAGE_ROWS: '200'

@@ -280,8 +280,9 @@ def test_omitted_image_opt_in_refuses_before_registry_transport(service):
 def test_global_lock_and_closed_default_remain_unchanged():
     workflow = yaml.safe_load((ROOT / '.github/workflows/gcp_backend.yml').read_text())
     assert workflow['concurrency'] == {
-        # Build-only takes a per-commit build group, not the deploy lock (David, 2026-12-01).
-        'group': "${{ github.event.inputs.environment == 'prod' && github.event.inputs.mode == 'build-only' && format('build-backend-prod-{0}', github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'prod-train' || format('deploy-backend-stack-{0}', github.event.inputs.environment) }}",
+        # Build-only takes a per-commit build group, not the deploy lock (David, 2026-12-01); the
+        # immutable Go image publishes take a per-(artifact, commit) group (David, 2026-12-12).
+        'group': "${{ github.event.inputs.environment == 'prod' && github.event.inputs.mode == 'build-only' && format('build-backend-prod-{0}', github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && (github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only') && format('build-{0}-prod-{1}', github.event.inputs.mode, github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'prod-train' || format('deploy-backend-stack-{0}', github.event.inputs.environment) }}",
         'cancel-in-progress': False,
     }
     assert ACTION['inputs']['cloud_run_service']['default'] == 'all'
@@ -330,7 +331,7 @@ def test_step_census_refuses_an_unclassified_new_step():
     assert memory['if'] == (
         "${{ inputs.runtime_env == 'prod' && inputs.integration_only != 'true' && "
         "(inputs.cloud_run_service == 'all' || inputs.cloud_run_service == 'backend' || "
-        "inputs.cloud_run_service == 'backend-sync') }}"
+        "inputs.cloud_run_service == 'backend-sync' || inputs.cloud_run_service == 'backend-integration') }}"
     )
     assert (
         hashlib.sha256(json.dumps([s['name'] for s in STEPS]).encode()).hexdigest()
@@ -449,10 +450,8 @@ def test_selected_workflow_binds_admitted_inverse(tmp_path, service, inverse_kin
         emitted = dict(line.split('=', 1) for line in output.read_text().splitlines())
         assert emitted['rollback_revision'] == inverse
         assert 'inputs.selected_rollback_revision' in workflow['run-name']
-        assert (
-            'needs.validate-production-boundary.outputs.rollback_revision'
-            in jobs['deploy']['steps'][1]['with']['rollback_revision']
-        )
+        deploy = next(s for s in jobs['deploy']['steps'] if s.get('uses') == './.github/actions/deploy-backend-stack')
+        assert 'needs.validate-production-boundary.outputs.rollback_revision' in deploy['with']['rollback_revision']
         boundary = subprocess.run(
             ['bash', '-c', render(step('Validate deploy profile boundary')['run'])],
             env=dict(

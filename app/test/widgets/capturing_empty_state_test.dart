@@ -326,9 +326,7 @@ void main() {
               transcriptionSecondsUsed: 300,
               transcriptionSecondsLimit: 300,
               wordsTranscribedUsed: 0,
-              wordsTranscribedLimit: 0,
               insightsGainedUsed: 0,
-              insightsGainedLimit: 0,
             ));
     addTearDown(usage.dispose);
     await usage.fetchSubscription();

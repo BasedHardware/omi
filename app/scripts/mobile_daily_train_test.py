@@ -1,11 +1,7 @@
 #!/usr/bin/env python3
 """Offline contract tests for the daily mobile release train.
 
-The self-driving posture (2026-10-14): iOS submits AFTER_APPROVAL with the
-phased-release brake (pausable in App Store Connect), Android writes a staged
-production rollout at 10% (haltable in Play Console). An approved but
-unreleased iOS version blocks the train for a human: Apple refuses to cancel
-its COMPLETE review submission.
+Normal iOS review overlaps soak. Only the approved build passes admission.
 """
 
 from __future__ import annotations
@@ -171,8 +167,7 @@ class PlanTests(unittest.TestCase):
         plan = train.plan_ios(self.state(pending=(pending,), candidate_version_id=None))
         self.assertEqual(plan.action, "blocked")
         self.assertIsNone(plan.submit)
-        self.assertIn("ACTION REQUIRED", plan.reason)
-        self.assertIn("releases 1.0.554 or rejects its binary", plan.reason)
+        self.assertIn("release approved 1.0.554 after admission", plan.reason)
 
     def test_pending_newer_than_testflight_is_never_offered_for_rejection(self):
         pending = train.IOSVersion("pend", "1.0.560", "PENDING_DEVELOPER_RELEASE")
@@ -463,8 +458,8 @@ class RunIOSTests(unittest.TestCase):
         self.env.stop()
         self.tmp.cleanup()
 
-    def test_pinned_candidate_holds_without_current_soak_evidence(self):
-        with patch.dict(os.environ, {"TRAIN_PIN_IOS": "1.0.554/1334"}), patch.object(
+    def test_rollback_pinned_candidate_holds_without_current_soak_evidence(self):
+        with patch.dict(os.environ, {"TRAIN_PIN_IOS": "1.0.554/1334", "IOS_SUBMIT_IMMEDIATELY": "false"}), patch.object(
             train, "ios_phased_release_action", return_value=("none", "no phased release")
         ), patch.object(train, "ios_phased_release_paused", return_value=False), patch.object(
             train, "ios_build_beta_soak_ready", return_value=(False, "missing receipt")
@@ -475,6 +470,7 @@ class RunIOSTests(unittest.TestCase):
         sampling.assert_not_called()
         submit.assert_not_called()
 
+    @patch.dict(os.environ, {"IOS_SUBMIT_IMMEDIATELY": "false"})
     def test_unverified_sampling_holds_before_thin_sample_health_evaluation(self):
         with patch.object(
             train, "ios_phased_release_action", return_value=("none", "no phased release")
@@ -508,13 +504,56 @@ class RunIOSTests(unittest.TestCase):
         pause.assert_not_called()
         complete.assert_called_once_with("live")
 
-    def test_live_phase_health_hold_allows_a_daily_candidate_to_be_evaluated(self):
+    def test_live_phase_hold_blocks_even_a_new_daily_candidate(self):
         with patch.object(train, "ios_phased_release_action", return_value=("hold", "thin sample")), patch.object(
             train, "ios_phased_release_paused", return_value=False
         ), patch.object(train, "ios_build_beta_soak_ready", return_value=(False, "missing receipt")) as soak:
             result = train.run_ios(dry_run=False, release_date="2026-10-06", asc=FakeASC(live_responses()))
+        self.assertIn("ios=hold", result)
+        soak.assert_not_called()
+
+    def test_active_phase_blocks_review_until_six_hours(self):
+        phase = {"attributes": {"phasedReleaseState": "ACTIVE", "startDate": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}}
+        with patch.object(train, "ios_phased_release", return_value=phase), patch.object(train, "submit_ios_candidate") as submit:
+            result = train.run_ios(dry_run=False, release_date="2026-10-06", asc=FakeASC(live_responses()))
+        self.assertIn("observation window", result)
+        submit.assert_not_called()
+
+    def test_urgent_pin_bypasses_ramp_without_completing_old_phase(self):
+        env = {"TRAIN_IOS_URGENT": "customer-blocking", "TRAIN_PLATFORM": "ios", "TRAIN_PIN_IOS": "1.0.554/1334"}
+        with patch.dict(os.environ, env), patch.object(train, "ios_phased_release_action") as phase, patch.object(
+            train, "check_ios_replacement"
+        ), patch.object(train, "submit_ios_candidate", return_value="draft") as submit, patch.object(
+            train, "wait_for_version_state"
+        ), patch.object(train, "ios_build_beta_soak_ready") as soak, redirect_stdout(io.StringIO()) as output:
+            result = train.run_ios(dry_run=False, scoped_daily=True, release_date="2026-10-06", asc=FakeASC(live_responses()))
+        self.assertIn("AFTER_APPROVAL/unphased", result)
+        self.assertIn("request expedited review at https://", output.getvalue())
+        self.assertTrue(submit.call_args.kwargs["urgent"])
+        phase.assert_not_called()
+        soak.assert_not_called()
+
+    def test_cycle_retries_beta_for_reviewed_binary_when_newer_build_exists(self):
+        reviewed = version("review", "1.0.554", "IN_REVIEW")
+        asc = FakeASC(live_responses(states={"IN_REVIEW": [reviewed]}))
+        with patch.dict(os.environ, {"TRAIN_MODE": "ios-cycle"}), patch.object(train, "ios_phased_release", return_value=None), patch.object(
+            train, "ios_version_build", return_value=build("b1333", "1333")
+        ), patch.object(train, "ios_build_beta_soak", return_value=(train.SOAK_WAITING, "young")), patch.object(
+            train, "promote_ios_beta", return_value="ios-beta=waiting-review"
+        ) as beta:
+            result = train.run_ios(dry_run=True, release_date="2026-10-06", asc=asc)
+        self.assertIn("ios=hold", result)
+        beta.assert_called_once_with(dry_run=True, exact=train.IOSCandidate("b1333", "1.0.554", 1333))
+        self.assertEqual(asc.mutations(), [])
+
+    def test_approved_build_waits_for_its_own_soak(self):
+        with _APPROVED_BUILD, patch.object(train, "ios_phased_release", return_value=None), patch.object(
+            train, "ios_build_beta_soak_ready", return_value=(False, "young")
+        ) as soak, patch.object(train, "_release_approved_version") as release:
+            result = train.run_ios(dry_run=False, release_date="2026-10-06", asc=self._pending_asc())
         self.assertIn("waiting-beta-soak", result)
         soak.assert_called_once_with("b1334")
+        release.assert_not_called()
 
     def test_dry_run_reads_everything_and_mutates_nothing(self):
         asc = FakeASC(live_responses())
@@ -636,7 +675,7 @@ class RunIOSTests(unittest.TestCase):
             with self.assertRaisesRegex(train.TrainError, "phased-release lookup failed"):
                 train.ios_phased_release_paused("live-version-id")
 
-    def test_submission_attaches_exact_build_localizes_and_phases_before_review(self):
+    def test_submission_attaches_exact_build_localizes_and_defers_phase(self):
         def versions_for_candidate(query):
             if "filter[versionString]" in query:
                 self.assertEqual(query["filter[versionString]"], ["1.0.554"])
@@ -665,19 +704,48 @@ class RunIOSTests(unittest.TestCase):
         ) as process:
             result = train.run_ios(dry_run=False, release_date="2026-10-06", asc=asc)
         process.assert_not_called()
-        self.assertIn("WAITING_FOR_REVIEW (AFTER_APPROVAL/phased)", result)
+        self.assertIn("WAITING_FOR_REVIEW (MANUAL)", result)
         writes = [(method, path, payload["data"]) for method, path, payload in asc.mutations()]
         self.assertEqual([path for _, path, _ in writes], [
             "/v1/appStoreVersions", "/v1/appStoreVersionLocalizations", "/v1/appStoreVersionLocalizations",
-            "/v1/appStoreVersionPhasedReleases", "/v1/reviewSubmissions", "/v1/reviewSubmissionItems",
+            "/v1/reviewSubmissions", "/v1/reviewSubmissionItems",
             "/v1/reviewSubmissions/submission",
         ])
-        self.assertEqual(writes[0][2]["attributes"]["releaseType"], "AFTER_APPROVAL")
+        self.assertEqual(writes[0][2]["attributes"]["releaseType"], "MANUAL")
         self.assertEqual(writes[0][2]["relationships"]["build"]["data"]["id"], "b1334")
         self.assertEqual([write[2]["attributes"] for write in writes[1:3]], [
             {"locale": "en-US", "whatsNew": "- New thing"}, {"locale": "fr-FR", "whatsNew": "- New thing"},
         ])
         self.assertEqual(writes[-1][2]["attributes"], {"submitted": True})
+
+    def test_cycle_resumes_editable_draft_without_pinned_replacement_check(self):
+        def versions(query):
+            if "filter[versionString]" in query:
+                return [version("draft", "1.0.554", "PREPARE_FOR_SUBMISSION")]
+            return live_responses()[("GET", VERSIONS_PATH)](query)
+
+        asc = FakeASC(live_responses(extra={
+            ("GET", VERSIONS_PATH): versions,
+            ("GET", "/v1/appStoreVersions/draft/build"): build("old", "1333"),
+            ("PATCH", "/v1/appStoreVersions/draft"): (200, {}),
+            ("GET", "/v1/appStoreVersions/draft/appStoreVersionLocalizations"): [],
+            ("POST", "/v1/appStoreVersionLocalizations"): (201, {}),
+            ("GET", f"/v1/apps/{train.APP_ID}/reviewSubmissions"): [],
+            ("POST", "/v1/reviewSubmissions"): (201, {"data": {"id": "submission"}}),
+            ("GET", "/v1/reviewSubmissions/submission/items"): [],
+            ("POST", "/v1/reviewSubmissionItems"): (201, {}),
+            ("GET", "/v1/builds/b1334/appStoreVersion"): {"id": "draft"},
+            ("PATCH", "/v1/reviewSubmissions/submission"): (200, {}),
+            ("GET", "/v1/appStoreVersions/draft"): version("draft", "1.0.554", "WAITING_FOR_REVIEW"),
+        }))
+        with patch.dict(os.environ, {"TRAIN_MODE": "ios-cycle"}), patch.object(
+            train, "ios_phased_release", return_value=None
+        ), patch.object(train, "promote_ios_beta", return_value="already promoted"), patch.object(
+            train, "_testflight_request", side_effect=AssertionError("unexpected pinned replacement check")
+        ):
+            result = train.run_ios(dry_run=False, release_date="2026-10-06", asc=asc)
+        self.assertIn("WAITING_FOR_REVIEW (MANUAL)", result)
+        self.assertEqual(asc.mutations()[0][2]["data"]["relationships"]["build"]["data"]["id"], "b1334")
 
     def test_submission_updates_an_older_editable_draft(self):
         def find_version(query):
@@ -712,7 +780,7 @@ class RunIOSTests(unittest.TestCase):
 
     def test_submission_retry_reuses_exact_review_item_and_does_not_send_unrelated_items(self):
         editable = version("new-version", "1.0.554", "PREPARE_FOR_SUBMISSION")
-        editable["attributes"]["releaseType"] = "AFTER_APPROVAL"
+        editable["attributes"]["releaseType"] = "MANUAL"
         item = {"relationships": {"appStoreVersion": train.testflight.relationship("appStoreVersions", "new-version")}}
         asc = FakeASC({
             ("GET", VERSIONS_PATH): [editable],
@@ -905,10 +973,10 @@ class RunIOSTests(unittest.TestCase):
         phased = {"attributes": {"phasedReleaseState": "ACTIVE", "startDate": "2026-01-01T00:00:00Z"}}
         with patch.object(train, "ios_phased_release", return_value=phased):
             action, reason = train.ios_phased_release_action(
-                "x", now=datetime(2026, 1, 1, 11, 59, tzinfo=timezone.utc)
+                "x", now=datetime(2026, 1, 1, 5, 59, tzinfo=timezone.utc)
             )
         self.assertNotEqual(action, "complete")
-        self.assertIn("12.0h", reason)
+        self.assertIn("6.0h", reason)
 
     def test_the_phased_jump_holds_for_any_state_but_active(self):
         # Apple's states are ACTIVE, PAUSED, COMPLETE and INACTIVE; only ACTIVE is
@@ -919,7 +987,7 @@ class RunIOSTests(unittest.TestCase):
                 action, reason = train.ios_phased_release_action(
                     "x", now=datetime(2026, 1, 20, tzinfo=timezone.utc)
                 )
-            self.assertEqual(action, "none", state)
+            self.assertEqual(action, "none" if state == "COMPLETE" else "hold", state)
             self.assertIn(state, reason)
 
     def _phased_response(self, state):
@@ -1001,12 +1069,125 @@ class ReleaseNotesTests(unittest.TestCase):
         fake.collect.assert_not_called()
 
 
+class StoreNotesSinceLiveTests(unittest.TestCase):
+    """Detailed notes require immutable source bounds, independently for each store.
+
+    Review resubmissions and rollout observations can move long after a binary
+    and its notes were fixed. Unknown provenance must not repeat old items or
+    advertise fragments from a newer checkout.
+    """
+
+    SUBMISSIONS = f"/v1/apps/{train.APP_ID}/reviewSubmissions"
+
+    @staticmethod
+    def submission(sid, submitted):
+        return {"id": sid, "type": "reviewSubmissions", "attributes": {"submittedDate": submitted}}
+
+    @staticmethod
+    def items(version_id):
+        return [{"id": f"i-{version_id}", "relationships": {"appStoreVersion": {"data": {"type": "appStoreVersions", "id": version_id}}}}]
+
+    def test_ios_resubmission_date_does_not_move_the_source_boundary(self):
+        source = datetime(2026, 12, 9, 8, 30, tzinfo=timezone.utc)
+        asc = FakeASC({
+            ("GET", "/v1/appStoreVersions/live/build"): {"id": "build", "attributes": {"version": "1340"}},
+            ("GET", self.SUBMISSIONS): [self.submission("resubmit", "2026-12-11T08:30:00Z")],
+        })
+        fake = Mock()
+        fake.source_commit_for_build.return_value = "a" * 40
+        fake.source_commit_time.return_value = source
+        with patch.object(train, "spec_from_file_location", return_value=Mock(loader=Mock())), patch.object(
+            train, "module_from_spec", return_value=fake
+        ):
+            self.assertEqual(train.ios_live_notes_set_at(asc, "live", "1.0.554"), source)
+        fake.source_commit_for_build.assert_called_once_with("1.0.554", "1340", "ios")
+        self.assertEqual(len(asc.calls), 1)  # Mutable review dates are never consulted.
+
+    def test_ios_boundary_is_unknown_without_live_build_provenance(self):
+        asc = FakeASC({("GET", "/v1/appStoreVersions/live/build"): {"id": "build", "attributes": {"version": "1340"}}})
+        fake = Mock()
+        fake.source_commit_for_build.return_value = None
+        fake.source_commit_time.return_value = None
+        with patch.object(train, "spec_from_file_location", return_value=Mock(loader=Mock())), patch.object(
+            train, "module_from_spec", return_value=fake
+        ):
+            self.assertIsNone(train.ios_live_notes_set_at(asc, "live", "1.0.554"))
+        fake.source_commit_time.assert_called_once_with(None)
+
+    def test_play_boundary_is_the_immutable_source_of_the_live_release(self):
+        source = datetime(2026, 12, 9, 13, 30, 5, tzinfo=timezone.utc)
+        name = train._staged_name_with_receipt("1.0.553", notes_source=source, observed=True)
+        production = {"track": "production", "releases": [
+            {"name": "1.0.552 (gate 2026-12-01-0900)", "versionCodes": ["1246"], "status": "completed"},
+            {"name": name, "versionCodes": ["1250"], "status": "inProgress"},
+        ]}
+        self.assertEqual(train.play_live_notes_set_at(production), source)
+        self.assertNotEqual(train._gate_receipt_dt(name), source)
+        production["releases"][-1]["status"] = "completed"
+        self.assertEqual(train.play_live_notes_set_at(production), source)
+
+    def test_legacy_gate_cannot_be_reused_as_a_notes_boundary(self):
+        production = {"track": "production", "releases": [{"name": "1.0.553 (gate 2026-12-11-1330)",
+                                   "versionCodes": ["1250"], "status": "completed"}]}
+        self.assertIsNone(train.play_live_notes_set_at(production))
+
+    def test_play_boundary_is_unknown_for_a_release_the_train_did_not_stage(self):
+        production = {"track": "production", "releases": [{"name": "1.0.552 (1246)", "versionCodes": ["1246"], "status": "completed"}]}
+        self.assertIsNone(train.play_live_notes_set_at(production))
+
+    def _collect_with(self, since):
+        fake = Mock()
+        fake.RELEASES_DIR = Path("/nonexistent")
+        fake.unreleased_fragment_paths.return_value = [Path("a.json")]
+        fake.ChangelogError = ValueError
+        fake.source_commit_for_build.return_value = "a" * 40
+        fake.release_since.return_value = {"version": "1.0.608", "date": "2026-12-12", "changes": []}
+        with patch.object(train, "spec_from_file_location") as spec, patch.object(train, "module_from_spec", return_value=fake):
+            spec.return_value = Mock(loader=Mock())
+            train.ensure_release_notes("1.0.608", "2026-12-12", write=True, since=since, store="ios", build="1700")
+        fake.source_commit_for_build.assert_called_once_with("1.0.608", "1700", "ios")
+        fake.collect.assert_not_called()
+        return fake.release_since
+
+    def test_collect_folds_only_fragments_after_the_live_notes(self):
+        boundary = datetime(2026, 12, 9, 8, 30, tzinfo=timezone.utc)
+        collect = self._collect_with(lambda: boundary)
+        collect.assert_called_once_with("1.0.608", "2026-12-12", boundary, source_commit="a" * 40)
+
+    def test_unknown_boundary_folds_nothing_so_old_items_never_repeat(self):
+        collect = self._collect_with(lambda: None)
+        self.assertIsNone(collect.call_args.args[2])
+
+    def test_android_run_reads_the_boundary_from_the_live_release(self):
+        held_off = patch.object(promote, "CHANGES_NOT_SENT_FOR_REVIEW", False)
+        held_off.start()
+        self.addCleanup(held_off.stop)
+        client = Mock()
+        tracks = {
+            "internal": {"track": "internal", "releases": [{"name": "1.0.554 (1340)", "versionCodes": ["1340"], "status": "completed"}]},
+            "alpha": {"track": "alpha", "releases": []},
+            "production": {"track": "production", "releases": [
+                {"name": train._staged_name_with_receipt("1.0.552", notes_source=datetime(2026, 12, 10, 13, 30, tzinfo=timezone.utc)), "versionCodes": ["1246"], "status": "completed"}]},
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            release = Path(tmp) / "1.0.554.json"
+            release.write_text(json.dumps({"version": "1.0.554", "date": "2026-12-12", "changes": []}))
+            with patch.object(promote, "play_edit", return_value=(client, "edit")), patch.object(
+                promote, "play_track", side_effect=lambda c, e, name: tracks[name]
+            ), patch.object(train, "ensure_release_notes", return_value=release) as ensure_notes, patch.object(
+                promote, "require_notes", return_value="Bug fixes and improvements"
+            ):
+                train.run_android(dry_run=False, release_date="2026-12-12")
+        since = ensure_notes.call_args.kwargs["since"]
+        self.assertEqual(since(), datetime(2026, 12, 10, 13, 30, tzinfo=timezone.utc))
+
+
 class ReleaseExposureTests(unittest.TestCase):
     def test_android_starts_at_ten_percent_and_takes_two_four_hour_hops(self):
         self.assertEqual(train.STAGED_ROLLOUT_FRACTION, 0.10)
         self.assertEqual(train.STAGED_ROLLOUT_LADDER, (0.10, 0.50, 1.0))
         self.assertEqual(train.ROLLOUT_HOP_MIN_HOURS, 4)
-        self.assertEqual(train.IOS_PHASED_JUMP_HOURS, 12)
+        self.assertEqual(train.IOS_PHASED_JUMP_HOURS, 6)
 
 
 class AndroidTests(unittest.TestCase):
@@ -1029,6 +1210,43 @@ class AndroidTests(unittest.TestCase):
             ],
         }
         self.alpha = {"track": "alpha", "releases": [{"name": "1.0.553", "versionCodes": ["1320"], "status": "completed"}]}
+
+    def test_notes_origin_survives_every_rollout_hop(self):
+        source = datetime(2026, 12, 9, 10, tzinfo=timezone.utc)
+        source_hex = f"{int(source.timestamp()):08x}"
+        staged = {"name": f"1.0.554 (g:{source_hex},n:{source_hex})", "versionCodes": ["1340"],
+                  "status": "inProgress", "userFraction": 0.10,
+                  "releaseNotes": [{"language": "en-US", "text": "Original notes"}]}
+        production = {"track": "production", "releases": [staged]}
+        tracks = {"internal": self.internal, "alpha": self.alpha, "production": production}
+        for day, expected_status, expected_fraction in ((10, "inProgress", 0.50), (11, "completed", None)):
+            client = Mock()
+            with patch.object(promote, "play_edit", return_value=(client, "edit")), patch.object(
+                promote, "play_track", side_effect=lambda c, e, name: tracks[name]
+            ), patch.object(train, "datetime", wraps=datetime) as clock:
+                clock.now.return_value = datetime(2026, 12, day, 10, tzinfo=timezone.utc)
+                train.run_android(dry_run=False, release_date=f"2026-12-{day}")
+            staged = client.edits().tracks().update.call_args.kwargs["body"]["releases"][0]
+            production["releases"] = [staged]
+            self.assertEqual(staged["status"], expected_status)
+            self.assertEqual(staged.get("userFraction"), expected_fraction)
+            self.assertEqual(staged["releaseNotes"], [{"language": "en-US", "text": "Original notes"}])
+            self.assertEqual(train.play_live_notes_set_at(production), source)
+            self.assertEqual(train._gate_receipt_dt(staged["name"]), datetime(2026, 12, day, 10, tzinfo=timezone.utc))
+
+    def test_publication_observation_preserves_notes_origin(self):
+        source = datetime(2026, 12, 9, 10, tzinfo=timezone.utc)
+        name = train._staged_name_with_receipt("1.0.554", notes_source=source) + train.ANDROID_AUTO_REVIEW
+        staged = {"name": name, "versionCodes": ["1340"], "status": "inProgress", "userFraction": 0.10}
+        with patch.object(promote, "play_release_lifecycle", return_value=train.PLAY_PUBLISHED), patch.object(
+            promote, "open_play_edit", return_value="edit"
+        ), patch.object(promote, "play_track", return_value={"track": "production", "releases": [staged]}), patch.object(promote, "submit_android") as submit:
+            train._observe_android_publication(Mock(), name, ["1340"], 0.10, "1.0.554", "Original notes")
+        observed = submit.call_args.kwargs["release_name"]
+        self.assertTrue(observed.endswith(train.ANDROID_AUTO_ROLLOUT))
+        self.assertEqual(train._notes_receipt_dt(observed), source)
+        self.assertLessEqual(len(observed), 50)
+        self.assertEqual(submit.call_args.args[4], "Original notes")
 
     def test_newest_code_newer_than_live_wins_across_tracks(self):
         candidate = train.pick_play_candidate({"internal": self.internal, "alpha": self.alpha}, self.production)
@@ -1060,7 +1278,7 @@ class AndroidTests(unittest.TestCase):
         self.assertEqual(body["releases"][0]["status"], "inProgress")
         self.assertEqual(body["releases"][0]["userFraction"], train.STAGED_ROLLOUT_FRACTION)
         self.assertEqual(body["releases"][0]["versionCodes"], ["1340"])
-        self.assertRegex(body["releases"][0]["name"], r"^1\.0\.554 \(gate \d{4}-\d{2}-\d{2}-\d{4}\)$")
+        self.assertRegex(body["releases"][0]["name"], r"^1\.0\.554 \(g:[0-9a-f]{8},n:-\)$")
         self.assertEqual(body["releases"][0]["releaseNotes"], [{"language": "en-US", "text": "Faster sync"}])
         client.edits().commit.assert_called_once()
 
@@ -1149,8 +1367,11 @@ class AndroidTests(unittest.TestCase):
         # pinned build at the SAME fraction — one held commit, still sent for
         # review by a human, exposure never rises.
         client = Mock()
+        base_source = datetime(2026, 10, 20, 10, tzinfo=timezone.utc)
+        base_name = train._staged_name_with_receipt("1.0.577", notes_source=base_source)
+        held_source = datetime(2026, 10, 27, 9, tzinfo=timezone.utc)
         staged = {
-            "name": "1.0.578 (gate 2026-10-27-0900)",
+            "name": train._staged_name_with_receipt("1.0.578", notes_source=held_source),
             "versionCodes": ["1522"],
             "status": "inProgress",
             "userFraction": 0.01,
@@ -1160,7 +1381,7 @@ class AndroidTests(unittest.TestCase):
             "track": "production",
             "releases": [
                 {
-                    "name": "1.0.577 (1500)",
+                    "name": base_name,
                     "versionCodes": ["1500"],
                     "status": "completed",
                     "releaseNotes": [{"language": "en-US", "text": "Base release notes"}],
@@ -1175,12 +1396,12 @@ class AndroidTests(unittest.TestCase):
         tracks = {"internal": internal, "alpha": {"track": "alpha", "releases": []}, "production": production}
         with tempfile.TemporaryDirectory() as tmp:
             release = Path(tmp) / "1.0.579.json"
-            release.write_text(json.dumps({"version": "1.0.579", "date": "2026-10-28", "changes": ["Currency fix"]}))
+            release.write_text(json.dumps({"version": "1.0.579", "date": "2026-10-28", "changes": ["Currency fix"], "notes_source_time": "2026-10-28T08:00:00Z"}))
             with patch.object(promote, "CHANGES_NOT_SENT_FOR_REVIEW", True), patch.object(
                 promote, "play_edit", return_value=(client, "edit")
             ), patch.object(promote, "play_track", side_effect=lambda c, e, name: tracks[name]), patch.object(
                 train, "ensure_release_notes", return_value=release
-            ), patch.object(promote, "require_notes", return_value="Currency fix"), patch.dict(
+            ) as ensure_notes, patch.object(promote, "require_notes", return_value="Currency fix"), patch.dict(
                 train.os.environ, {"TRAIN_PIN_ANDROID": "1.0.579/1527"}
             ):
                 summary = train.run_android(dry_run=False, release_date="2026-10-28")
@@ -1198,7 +1419,7 @@ class AndroidTests(unittest.TestCase):
         self.assertEqual(
             base,
             {
-                "name": "1.0.577 (1500)",
+                "name": base_name,
                 "versionCodes": ["1500"],
                 "status": "completed",
                 "releaseNotes": [{"language": "en-US", "text": "Base release notes"}],
@@ -1206,7 +1427,8 @@ class AndroidTests(unittest.TestCase):
         )
         self.assertEqual(superseding["status"], "inProgress")
         self.assertEqual(superseding["versionCodes"], ["1527"])
-        self.assertRegex(superseding["name"], r"^1\.0\.579 \(gate \d{4}-\d{2}-\d{2}-\d{4}\)$")
+        self.assertEqual(train._notes_receipt_dt(superseding["name"]), datetime(2026, 10, 28, 8, tzinfo=timezone.utc))
+        self.assertEqual(ensure_notes.call_args.kwargs["since"](), base_source)
         # The candidate ships its own What's New; the stale held release's text
         # must not survive the replacement.
         self.assertEqual(superseding["releaseNotes"], [{"language": "en-US", "text": "Currency fix"}])
@@ -1442,7 +1664,7 @@ class AndroidTests(unittest.TestCase):
             summary,
             "android=dry-run:staged-superseded 1.0.578 1522 -> 1.0.579 1527 @1% (held; would supersede)",
         )
-        ensure_notes.assert_called_once_with("1.0.579", "2026-10-28", write=False)
+        ensure_notes.assert_called_once_with("1.0.579", "2026-10-28", write=False, since=unittest.mock.ANY, store="android", build="1527")
         client.edits().tracks().update.assert_not_called()
         client.edits().commit.assert_not_called()
 
@@ -1685,7 +1907,7 @@ class AndroidTests(unittest.TestCase):
             summary = train.run_android(dry_run=False, release_date="2026-10-07")
         self.assertEqual(summary, "android=staged 1.0.554 1340 @10%")
         body = client.edits().tracks().update.call_args.kwargs["body"]
-        self.assertRegex(body["releases"][0]["name"], r"^1\.0\.554 \(gate \d{4}-\d{2}-\d{2}-\d{4}\)$")
+        self.assertRegex(body["releases"][0]["name"], r"^1\.0\.554 \(g:[0-9a-f]{8},n:-\)$")
         self.assertEqual(body["releases"][0]["userFraction"], 0.10)
         client.edits().commit.assert_called_once()
 
@@ -1716,7 +1938,7 @@ class AndroidTests(unittest.TestCase):
                 body = client.edits().tracks().update.call_args.kwargs["body"]
                 self.assertEqual(body["releases"][0]["status"], "inProgress")
                 self.assertEqual(body["releases"][0]["userFraction"], 0.05)
-                self.assertRegex(body["releases"][0]["name"], r"^1\.0\.554 \(gate \d{4}-\d{2}-\d{2}-\d{4}\)$")
+                self.assertRegex(body["releases"][0]["name"], r"^1\.0\.554 \(g:[0-9a-f]{8},n:-\)$")
                 self.assertEqual(body["releases"][0]["releaseNotes"], [{"language": "en-US", "text": "Shipped text"}])
                 ensure_notes.assert_not_called()
 
@@ -2056,7 +2278,7 @@ class PinTests(unittest.TestCase):
         ) as health, patch.object(train, "_testflight_request") as request, redirect_stdout(output):
             train.run_ios_canary(train.StorePin("1.0.554", "1334"), retry=True)
         request.assert_not_called()
-        health.assert_called_once_with("ios", build="1334", allow_override=False)
+        health.assert_called_once_with("ios", build="1334", stage="admit", allow_override=False)
         self.assertIn('"outcome": "hold"', output.getvalue())
         self.assertIn("56 wedge users/day", output.getvalue())
 
@@ -2208,6 +2430,17 @@ class MainTests(unittest.TestCase):
             ios.assert_not_called()
             android.assert_not_called()
 
+    def test_cycle_selects_only_ios_and_honors_rollback(self):
+        with patch.dict(os.environ, {"TRAIN_MODE": "ios-cycle", "TRAIN_PIN_ANDROID": "skip"}), patch.object(
+            train, "run_ios", return_value="ios=hold"
+        ) as ios, patch.object(train, "run_android") as android:
+            self.assertEqual(train.main(["--dry-run"]), 0)
+            self.assertFalse(ios.call_args.kwargs["scoped_daily"])
+            with patch.dict(os.environ, {"IOS_SUBMIT_IMMEDIATELY": "false"}):
+                self.assertEqual(train.main([]), 0)
+        ios.assert_called_once()
+        android.assert_not_called()
+
     def test_watch_scope_uses_only_the_selected_runner_without_a_candidate_pin(self):
         with patch.dict(os.environ, {"TRAIN_PLATFORM": "android", "TRAIN_ADVANCE_ROLLOUTS": "true"}), patch.object(
             train, "run_ios"
@@ -2218,11 +2451,24 @@ class MainTests(unittest.TestCase):
 
 
 class CaptureHealthWiringTests(unittest.TestCase):
-    """The two exposure-expanding hops wait on capture health (mobile_capture_health.py)."""
+    """Verify store health decisions on exposure-expanding hops."""
+
+    def test_real_ios_gate_waits_at_six_hours_and_warns_at_twelve_when_key_is_missing(self):
+        phased = {"attributes": {"phasedReleaseState": "ACTIVE", "startDate": "2026-01-01T00:00:00Z"}}
+        _RELEASE_HEALTH_GREEN.stop()
+        self.addCleanup(_RELEASE_HEALTH_GREEN.start)
+        with patch.dict(os.environ, {}, clear=True), patch.object(train, "ios_phased_release", return_value=phased), redirect_stdout(io.StringIO()) as output:
+            for hour in (6, 11):
+                action, _ = train.ios_phased_release_action("live", now=datetime(2026, 1, 1, hour, tzinfo=timezone.utc))
+                self.assertEqual(action, "hold")
+            self.assertNotIn("CAPTURE HEALTH UNREADABLE", output.getvalue())
+            action, _ = train.ios_phased_release_action("live", now=datetime(2026, 1, 1, 12, tzinfo=timezone.utc))
+            self.assertEqual(action, "complete")
+            self.assertIn("CAPTURE HEALTH UNREADABLE", output.getvalue())
 
     def test_the_ios_jump_queries_unified_health_once_for_the_exact_build(self):
         phased = {"attributes": {"phasedReleaseState": "ACTIVE", "startDate": "2026-01-01T00:00:00Z"}}
-        verdict = train.release_health.HealthVerdict("ios", "1360", "hop", "hold", "PostHog unavailable", ())
+        verdict = train.release_health.HealthVerdict("ios", "1360", "hop", "hold", "Crashlytics unavailable", ())
         with patch.object(train, "ios_phased_release", return_value=phased), patch.object(
             train, "ios_version_build_number", return_value="1360"
         ) as lookup, patch.object(train, "evaluate_rollout_health", return_value=verdict) as evaluate:
@@ -2230,7 +2476,7 @@ class CaptureHealthWiringTests(unittest.TestCase):
                 "live-id", now=datetime(2026, 1, 1, 13, tzinfo=timezone.utc)
             )
         self.assertEqual(action, "hold")
-        self.assertIn("PostHog unavailable", reason)
+        self.assertIn("Crashlytics unavailable", reason)
         lookup.assert_called_once_with("live-id")
         evaluate.assert_called_once_with("ios", build="1360", stage="hop")
 
@@ -2273,6 +2519,21 @@ class CaptureHealthWiringTests(unittest.TestCase):
         client.edits().tracks().update.assert_not_called()
         client.edits().commit.assert_not_called()
 
+    def test_android_thin_only_hold_expires_per_published_stage(self):
+        for hours, thin, advances in [(5, True, False), (12, True, True), (72, False, False)]:
+            stamp = datetime.now(timezone.utc) - timedelta(hours=hours)
+            staged = {"name": f"1.0.554 (gate {stamp:%Y-%m-%d-%H%M})", "versionCodes": ["1340"],
+                      "releaseNotes": [{"language": "en-US", "text": "Changes"}], "status": "inProgress", "userFraction": 0.10}
+            check = train.release_health.CheckResult("play_vitals", "hold", "thin", {"thin_only": thin})
+            verdict = train.release_health.HealthVerdict("android", "1340", "hop", "hold", "thin", (check,))
+            with self.subTest(hours=hours), patch.object(promote, "CHANGES_NOT_SENT_FOR_REVIEW", False), patch.object(
+                promote, "play_edit", return_value=(Mock(), "edit")
+            ), patch.object(promote, "play_track", side_effect=lambda c, e, name: {
+                "track": name, "releases": [staged] if name == "production" else []
+            }), patch.object(train, "evaluate_rollout_health", return_value=verdict):
+                summary = train.run_android(dry_run=True, release_date="2026-10-06")
+                self.assertEqual("staged-hop" in summary, advances, summary)
+
     def test_an_android_rollout_auto_halts_on_confirmed_health_breach_even_inside_window(self):
         client = Mock()
         fresh_name = f"1.0.554 (gate {datetime.now(timezone.utc):%Y-%m-%d-%H%M})"
@@ -2298,7 +2559,7 @@ class CaptureHealthWiringTests(unittest.TestCase):
 
     def test_ios_phased_rollout_auto_pauses_on_confirmed_health_breach_even_inside_window(self):
         phased = {"attributes": {"phasedReleaseState": "ACTIVE", "startDate": "2026-01-01T00:00:00Z"}}
-        halt_verdict = train.release_health.HealthVerdict("ios", "1360", "hop", "halt", "capture wedge 3x baseline", ())
+        halt_verdict = train.release_health.HealthVerdict("ios", "1360", "hop", "halt", "crash rate 3x baseline", ())
         with patch.object(train, "ios_phased_release", return_value=phased), patch.object(
             train, "ios_version_build_number", return_value="1360"
         ), patch.object(train, "evaluate_rollout_health", return_value=halt_verdict):
@@ -2308,17 +2569,17 @@ class CaptureHealthWiringTests(unittest.TestCase):
         self.assertEqual(action, "pause")
         self.assertIn("AUTO-PAUSE", reason)
 
-    def test_ios_phased_rollout_holds_the_jump_on_health_hold_at_12_hours(self):
+    def test_ios_phased_rollout_holds_on_unavailable_metrics_at_six_hours(self):
         phased = {"attributes": {"phasedReleaseState": "ACTIVE", "startDate": "2026-01-01T00:00:00Z"}}
-        hold_verdict = train.release_health.HealthVerdict("ios", "1360", "hop", "hold", "PostHog HTTP 503", ())
+        hold_verdict = train.release_health.HealthVerdict("ios", "1360", "hop", "hold", "Crashlytics HTTP 503", ())
         with patch.object(train, "ios_phased_release", return_value=phased), patch.object(
             train, "ios_version_build_number", return_value="1360"
         ), patch.object(train, "evaluate_rollout_health", return_value=hold_verdict):
-            before, _ = train.ios_phased_release_action("live-id", now=datetime(2026, 1, 1, 11, 59, tzinfo=timezone.utc))
-            action, reason = train.ios_phased_release_action("live-id", now=datetime(2026, 1, 1, 12, tzinfo=timezone.utc))
-        self.assertEqual(before, "none")
+            before, _ = train.ios_phased_release_action("live-id", now=datetime(2026, 1, 1, 5, 59, tzinfo=timezone.utc))
+            action, reason = train.ios_phased_release_action("live-id", now=datetime(2026, 1, 1, 6, tzinfo=timezone.utc))
+        self.assertEqual(before, "hold")
         self.assertEqual(action, "hold")
-        self.assertIn("PostHog HTTP 503", reason)
+        self.assertIn("Crashlytics HTTP 503", reason)
 
     def test_promote_ios_beta_assigns_newest_build_and_is_idempotent(self):
         def fake_asc(method, path):

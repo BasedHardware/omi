@@ -481,7 +481,7 @@ class AppLocalizationsFr extends AppLocalizations {
   String get integrations => 'Intégrations';
 
   @override
-  String get feedbackBug => 'Retour / Bug';
+  String get suggestFeature => 'Suggérer une fonctionnalité';
 
   @override
   String get helpCenter => 'Centre d\'aide';
@@ -961,16 +961,6 @@ class AppLocalizationsFr extends AppLocalizations {
   @override
   String minsUsedThisMonth(String used, int limit) {
     return '$used sur $limit min utilisées ce mois-ci';
-  }
-
-  @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '$used sur $limit mots utilisés ce mois-ci';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '$used sur $limit aperçus obtenus ce mois-ci';
   }
 
   @override
@@ -4629,9 +4619,6 @@ class AppLocalizationsFr extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'Aucun accès aux données spécifique configuré.';
 
   @override
-  String get basicPlanDescription => '300 minutes premium + illimité sur l\'appareil';
-
-  @override
   String get minutes => 'minutes';
 
   @override
@@ -5908,10 +5895,6 @@ class AppLocalizationsFr extends AppLocalizations {
   String get cloudProvider => 'Fournisseur cloud';
 
   @override
-  String get premiumMinutesInfo =>
-      '300 minutes premium par mois. Choisissez « Sur l\'appareil » pour une transcription gratuite et illimitée.';
-
-  @override
   String get viewUsage => 'Voir lutilisation';
 
   @override
@@ -5989,10 +5972,6 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'La consommation de batterie augmentera considérablement.';
-
-  @override
-  String get premiumMinutesMonth =>
-      '300 minutes premium par mois. Choisissez « Sur l\'appareil » pour une transcription gratuite et illimitée. ';
 
   @override
   String get audioProcessedLocally =>
@@ -10271,6 +10250,17 @@ class AppLocalizationsFr extends AppLocalizations {
       locale: localeName,
       other: '$count tâches',
       one: '1 tâche',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String homeUnresolvedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Vous avez $count tâches en attente',
+      one: 'Vous avez 1 tâche en attente',
     );
     return '$_temp0';
   }
@@ -15453,12 +15443,7 @@ class AppLocalizationsFr extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'Vous avez utilisé les $minutes minutes de ce mois-ci';
-  }
-
-  @override
-  String get freeCapBody => 'Omi enregistre toujours. Choisissez comment continuer la transcription.';
+  String get freeCapBody => 'Omi enregistre toujours.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15471,6 +15456,12 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'Transcrit vos enregistrements en attente';
+
+  @override
+  String get planChoiceRowTitle => 'Omi enregistre toujours';
+
+  @override
+  String get planChoiceRowSubtitle => 'Choisissez comment continuer la transcription';
 
   @override
   String get freeCapPhoneSubtitle => 'Gratuit. Reste activé jusqu\'à ce que vous changiez.';
@@ -17444,4 +17435,147 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get paywallPlanHeadline => 'Voici ce que vous obtenez avec Omi Pro.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'Votre audio est enregistré sur ce téléphone. Omi continuera d\'essayer de le téléverser automatiquement.';
+
+  @override
+  String get syncBackupChecking => 'Omi vérifie si le serveur a bien reçu tout l\'audio enregistré en direct.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'Cela supprimera tous les $count fichiers audio de cet enregistrement.';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration sur ce téléphone sans transcription confirmée';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Vérifier les enregistrements';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Envoyer $duration d\'enregistrements de ce téléphone à Omi pour transcription ? Cela utilise des minutes de cloud.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Envoyer vers le cloud';
+
+  @override
+  String get syncKeepOnPhone => 'Garder sur le téléphone';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Ces enregistrements ne sont pas disponibles pour la transcription dans le cloud pour le moment. Veuillez réessayer plus tard.';
+
+  @override
+  String get checkingRecording => 'Vérification de l\'enregistrement…';
+
+  @override
+  String get noFailedRecordings => 'Aucun enregistrement en échec';
+
+  @override
+  String get reprocessShort => 'Retraiter';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count sources',
+      one: '1 source',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'Projets';
+
+  @override
+  String get taskProjectUnknown => 'Projet indisponible';
+
+  @override
+  String get taskProjectNew => 'Nouveau projet';
+
+  @override
+  String get taskProjectRename => 'Renommer le projet';
+
+  @override
+  String get taskProjectArchive => 'Archiver le projet';
+
+  @override
+  String get taskProjectRestore => 'Restaurer le projet';
+
+  @override
+  String get taskProjectAnchor => 'Choisissez une tâche non attribuée pour démarrer ce projet.';
+
+  @override
+  String get taskProjectName => 'Nom du projet';
+
+  @override
+  String get taskProjectMove => 'Déplacer vers le projet';
+
+  @override
+  String get taskProjectError => 'Impossible de mettre à jour le projet. Réessayez.';
+
+  @override
+  String get taskProjectLoadError => 'Impossible de charger les projets.';
+
+  @override
+  String get taskProjectPartial =>
+      'Certaines tâches n\'ont pas pu être déplacées. Vérifiez que le projet et les tâches partagent le même objectif.';
+
+  @override
+  String get taskProjectArchived => 'Archivé';
+
+  @override
+  String get taskProjectMismatch => 'Choisissez un projet ouvert partageant le même objectif.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'Ajoutée à $name';
+  }
+
+  @override
+  String get taskProjectCreateFailed =>
+      'Impossible de créer un nouveau projet. Cette tâche a peut-être déjà un projet.';
+
+  @override
+  String get projectCreateAction => 'Créer un projet';
+
+  @override
+  String get projectFirstTask => 'Première tâche';
+
+  @override
+  String get projectChooseTask => 'Choisir une tâche existante';
+
+  @override
+  String get projectNoProjects => 'Aucun projet pour le moment';
+
+  @override
+  String get projectEmptyHint => 'Regroupez les tâches associées dans un projet pour les garder ensemble.';
+
+  @override
+  String get projectAlreadyExists => 'Un projet portant ce nom existe déjà.';
+
+  @override
+  String get projectArchivedHint => 'Restaurez ce projet avant d\'ajouter des tâches.';
+
+  @override
+  String get projectSavedTaskRetry => 'Tâche enregistrée. Réessayez pour terminer la création du projet.';
+
+  @override
+  String get projectUseTask => 'Utiliser cette tâche';
+
+  @override
+  String get projectChooseTitle => 'Choisir une tâche';
+
+  @override
+  String get projectCreatedFeedback => 'Projet créé';
+
+  @override
+  String get taskProjectPickerTitle => 'Projet';
 }

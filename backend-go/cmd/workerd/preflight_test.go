@@ -256,75 +256,43 @@ func TestPreflightReportsClosedCausesAndExitsNonzero(t *testing.T) {
 	}
 }
 
-func TestPreflightFailsMissingVendorKeyWithoutReadingIt(t *testing.T) {
+func TestSessionConfigPreflightAndRuntimeAgree(t *testing.T) {
 	t.Parallel()
-	env := preflightFullEnv()
-	delete(env, "SONIOX_API_KEY")
-	report, out, err := runFakePreflight(t, env, &fakeProbes{})
-	if got := checkOf(t, report, checkSonioxKey); got.Status != statusFailed || got.Cause != causeMissing || err == nil {
-		t.Fatalf("soniox = %+v, err %v", got, err)
-	}
-	if got := checkOf(t, report, checkModulateKey); got.Status != statusOK {
-		t.Fatalf("modulate = %+v", got)
-	}
-	if strings.Contains(out, preflightModulate) || strings.Contains(out, fmt.Sprint(len(preflightModulate))) {
-		t.Fatal("report reveals the vendor key or its length")
-	}
-}
-
-func TestPreflightRejectsMalformedSessionWiringWithoutCalls(t *testing.T) {
-	t.Parallel()
-	env := preflightFullEnv()
-	env["GO_BATCH_SESSION_NAMESPACE"] = "wrong/namespace"
-	env["GO_BATCH_SESSION_SUMMARY_QUEUE"] = "session-summary"
-	fake := &fakeProbes{}
-	report, _, err := runFakePreflight(t, env, fake)
-	for _, name := range []checkName{checkSessionStaging, checkSummaryQueue} {
-		if got := checkOf(t, report, name); got.Status != statusFailed || got.Cause != causeInvalid {
-			t.Fatalf("%s = %+v", name, got)
-		}
-	}
-	if err == nil || len(fake.called("staging"))+len(fake.called("tasks")) != 0 {
-		t.Fatal("malformed wiring reached a remote probe or exited zero")
-	}
-}
-
-func TestPreflightAppliesTheSessionRuntimePredicate(t *testing.T) {
-	t.Parallel()
-	sessionChecks := []checkName{checkSessionSchema, checkSessionMarker, checkSessionStaging, checkSummaryQueue}
-	for _, tc := range []struct{ name, key, value string }{
-		{"short edge key", "GO_BATCH_SESSION_EDGE_KEY", strings.Repeat("k", 31)},
-		{"no compute audience", "GO_BATCH_COMPUTE_AUDIENCE", ""},
-		{"no compute subject", "GO_BATCH_COMPUTE_SUBJECT", ""},
-		{"bucket not opaque", "GO_BATCH_SESSION_BUCKET", "staging/bucket"},
+	for _, tc := range []struct {
+		key, value string
+		valid      bool
+	}{
+		{"GO_BATCH_SESSION_BYOK", "on", true},
+		{"GO_BATCH_SESSION_BYOK", "off", true},
+		{"GO_BATCH_SESSION_BYOK", "yes", false},
+		{nativeRecordEnv, "yes", false},
+		{"GO_BATCH_SESSION_EDGE_KEY", strings.Repeat("k", 31), false},
+		{"GO_BATCH_COMPUTE_AUDIENCE", "", false},
+		{"GO_BATCH_COMPUTE_SUBJECT", "", false},
+		{"GO_BATCH_SESSION_BUCKET", "bad/bucket", false},
+		{"GO_BATCH_SESSION_NAMESPACE", "wrong", false},
+		{"GO_BATCH_SESSION_SUMMARY_QUEUE", "queue", false},
+		{"GO_BATCH_SESSION_SUMMARY_HANDLER", "http://handler", false},
+		{"GO_BATCH_SESSION_SUMMARY_INVOKER", "", false},
+		{"MODULATE_API_KEY", "", false},
+		{"SONIOX_API_KEY", "", false},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tc.key+"/"+tc.value, func(t *testing.T) {
 			t.Parallel()
 			env := preflightFullEnv()
-			// Without the intake listener, readConfig leaves the edge key to the session
-			// runtime (outside prod), so only the runtime's own predicate can refuse it.
-			for _, key := range []string{"INTAKE_PORT", "INTAKE_TLS_CERT", "INTAKE_TLS_KEY"} {
-				delete(env, key)
-			}
+			delete(env, "INTAKE_PORT")
 			env[tc.key] = tc.value
-			if sessionWiringValid(env["GO_BATCH_SESSION_EDGE_KEY"], env["GO_BATCH_SESSION_BUCKET"],
-				env["GO_BATCH_SESSION_NAMESPACE"], env["GO_BATCH_COMPUTE_AUDIENCE"], env["GO_BATCH_COMPUTE_SUBJECT"]) {
-				t.Fatal("fixture does not break the session runtime predicate")
-			}
+			_, startupErr := readConfig(envLookup(env), false)
 			fake := &fakeProbes{}
-			report, _, err := runFakePreflight(t, env, fake)
-			for _, name := range sessionChecks {
-				if got := checkOf(t, report, name); got.Status != statusFailed || got.Cause != causeInvalid {
-					t.Fatalf("%s = %+v", name, got)
-				}
+			report, out, err := runFakePreflight(t, env, fake)
+			if (startupErr == nil) != tc.valid || (err == nil) != tc.valid {
+				t.Fatalf("startup %v, preflight %v, want valid %t", startupErr, err, tc.valid)
 			}
-			for _, probe := range []string{"session", "marker:demo-workerd", "staging", "tasks"} {
-				if calls := fake.called(probe); len(calls) != 0 {
-					t.Fatalf("invalid session wiring reached %s: %+v", probe, calls)
-				}
+			if !tc.valid && (len(fake.calls) != 0 || len(report.Checks) != 1 || checkOf(t, report, checkConfig).Cause != causeInvalid) {
+				t.Fatalf("invalid config reached probes: %s", out)
 			}
-			if report.Verdict != verdictFail || err == nil {
-				t.Fatalf("verdict %s, err %v", report.Verdict, err)
+			if strings.Contains(out, preflightModulate) || strings.Contains(out, preflightSoniox) {
+				t.Fatal("report reveals vendor key")
 			}
 		})
 	}

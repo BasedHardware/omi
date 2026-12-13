@@ -180,6 +180,55 @@ def test_capture_mark_token_enables_only_the_mark_and_sends_synchronously(monkey
     assert sdk.capture.call_args.kwargs['event'] == 'Capture Day Marked'
 
 
+@pytest.mark.parametrize(
+    'configured,key',
+    [
+        ({'POSTHOG_EXPERIMENT_CAPTURE_TOKEN': 'phc_experiment'}, 'phc_experiment'),
+        (
+            {'POSTHOG_EXPERIMENT_CAPTURE_TOKEN': 'phc_experiment', 'POSTHOG_PRODUCT_CAPTURE_TOKEN': 'phc_product'},
+            'phc_experiment',
+        ),
+        ({'POSTHOG_PRODUCT_CAPTURE_TOKEN': 'phc_product'}, 'phc_product'),
+        ({'POSTHOG_EXPERIMENT_CAPTURE_TOKEN': 'disabled', 'POSTHOG_PRODUCT_CAPTURE_TOKEN': 'phc_product'}, None),
+        ({'POSTHOG_PROJECT_API_KEY': 'disabled'}, None),
+        ({'POSTHOG_CAPTURE_MARK_TOKEN': 'phc_mark', 'POSTHOG_BILLING_API_KEY': 'phc_billing'}, None),
+    ],
+)
+@pytest.mark.parametrize(
+    'event',
+    [
+        '$feature_flag_called',
+        'First Week Silence Day Recorded',
+        'First Week Recording Days',
+        'Skip Day Silence Day Recorded',
+        'Skip Day Recording Days',
+    ],
+)
+def test_experiment_events_admission_key(monkeypatch, configured, key, event):
+    for name, value in configured.items():
+        monkeypatch.setenv(name, value)
+    assert telemetry._capture_project_key(event) == key
+
+
+def test_experiment_token_enables_only_the_experiment_events_and_sends_synchronously(monkeypatch):
+    """The notifications job's token: its other events (Push Token Status) stay off."""
+    sdk = Mock()
+    factory = Mock(return_value=sdk)
+    monkeypatch.setattr(telemetry.importlib, 'import_module', lambda _: SimpleNamespace(Posthog=factory))
+    monkeypatch.setenv('POSTHOG_EXPERIMENT_CAPTURE_TOKEN', 'phc_experiment')
+    monkeypatch.setenv('POSTHOG_PROJECT_API_KEY', 'disabled')
+    for event in ('Push Token Status', 'Example', 'Capture Day Marked', 'MCP Daily Activity'):
+        assert not telemetry.emit_product_event(uid='u', event=event, properties={})
+    factory.assert_not_called()
+    assert telemetry.emit_product_event(uid='u', event='$feature_flag_called', properties={'$feature_flag': 'x'})
+    factory.assert_called_once()
+    assert factory.call_args.kwargs['project_api_key'] == 'phc_experiment'
+    assert factory.call_args.kwargs['sync_mode'] is True
+    assert sdk.capture.call_args.kwargs['event'] == '$feature_flag_called'
+    sdk.capture.side_effect = RuntimeError('posthog down')
+    assert not telemetry.emit_product_event(uid='u', event='First Week Silence Day Recorded', properties={})
+
+
 def test_capture_failure_and_queue_rejection_are_not_success():
     fake = Mock()
     telemetry.set_product_telemetry_client_for_tests(fake)

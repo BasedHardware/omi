@@ -563,10 +563,7 @@
     "@integrations": {
         "description": "Integrations menu item"
     },
-    "feedbackBug": "Адзнагадзенне / Памылка",
-    "@feedbackBug": {
-        "description": "Feedback menu item"
-    },
+    "suggestFeature": "Прапанаваць функцыю",
     "helpCenter": "Центр дапамогі",
     "@helpCenter": {
         "description": "Help center menu item"
@@ -1095,28 +1092,6 @@
             },
             "limit": {
                 "type": "int"
-            }
-        }
-    },
-    "wordsUsedThisMonth": "{used} з {limit} слоў выкарыстана гэты месяц",
-    "@wordsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
-            }
-        }
-    },
-    "insightsUsedThisMonth": "{used} з {limit} ўсвідомленняў атрыманы гэты месяц",
-    "@insightsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
             }
         }
     },
@@ -5298,10 +5273,6 @@
     "@noSpecificDataAccessConfigured": {
         "description": "Message shown when app has no specific data access"
     },
-    "basicPlanDescription": "300 прэміум мін + неабмежавана на прыладзе",
-    "@basicPlanDescription": {
-        "description": "Description of basic plan features in usage page"
-    },
     "minutes": "хвіліны",
     "@minutes": {
         "description": "Unit label for minutes"
@@ -7045,10 +7016,6 @@
     "@cloudProvider": {
         "description": "Tab label for cloud provider option"
     },
-    "premiumMinutesInfo": "300 прэміум-хвілін у месяц. Выберыце «На прыладзе» для неабмежаванай бясплатнай расшыфроўкі.",
-    "@premiumMinutesInfo": {
-        "description": "Info about premium minutes"
-    },
     "viewUsage": "Прагляд выкарыстання",
     "@viewUsage": {
         "description": "Link to view usage"
@@ -7155,10 +7122,6 @@
     "batteryDrainSignificantly": "Дранаж батарэі значна павеліцца.",
     "@batteryDrainSignificantly": {
         "description": "Warning about battery drain"
-    },
-    "premiumMinutesMonth": "300 прэміум-хвілін у месяц. Выберыце «На прыладзе» для неабмежаванай бясплатнай расшыфроўкі. ",
-    "@premiumMinutesMonth": {
-        "description": "Description of premium minutes quota"
     },
     "audioProcessedLocally": "Аудыё апрацоўваецца лакальна. Працуе аўтаномна, больш прыватна, але выкарыстоўвае больш батарэі.",
     "@audioProcessedLocally": {
@@ -10620,6 +10583,7 @@
     "noPeopleYet": "Пакуль няма людзей",
     "deleteTasksTitle": "{count, plural, =1{Выдаліць 1 задачу?} other{Выдаліць задачы: {count}?}}",
     "tasksCountLabel": "{count, plural, =1{1 задача} other{Задач: {count}}}",
+    "homeUnresolvedTasks": "{count, plural, =1{У вас 1 нявыкананае заданне} other{Нявыкананыя заданні: {count}}}",
     "sharedTasksAdded": "{count, plural, =1{Дададзена 1 задача ў ваш спіс} other{Дададзена задач у ваш спіс: {count}}}",
     "sharedTasksAddButton": "{count, plural, =1{Дадаць 1 задачу} other{Дадаць задачы: {count}}}",
     "sharedTasksTitle": "{name} падзяліўся(-лася) {count, plural, =1{1 задачай} other{задачамі: {count}}}",
@@ -12131,12 +12095,13 @@
     "syncTooOldExplanation": "This recording is older than Omi's sync window, so Omi can't transcribe it. Download the audio to keep it, then delete it here.",
     "freeMinutesUsedTitle": "Выкарыстана {used} з {limit, plural, one{{limit} бясплатнай хвіліны} other{{limit} бясплатных хвілін}}",
     "freeMinutesResets": "Скід: {date}",
-    "freeCapTitle": "Вы выкарысталі {minutes} хвілін гэтага месяца",
-    "freeCapBody": "Omi працягвае запіс. Выберыце, як працягнуць транскрыпцыю.",
+    "freeCapBody": "Omi працягвае запіс.",
     "omiProPlanName": "Omi Pro",
     "freeCapProUnlimited": "Неабмежаваная воблачная транскрыпцыя",
     "freeCapProAccuracy": "Найлепшая дакладнасць",
     "freeCapProWaiting": "Транскрыбуе вашы запісы, якія чакаюць",
+    "planChoiceRowTitle": "Omi працягвае запіс",
+    "planChoiceRowSubtitle": "Выберыце, як працягнуць транскрыпцыю",
     "freeCapPhoneSubtitle": "Бясплатна. Застаецца ўключаным, пакуль не пераключыце назад.",
     "transcribingOnThisPhone": "Транскрыпцыя на гэтым тэлефоне",
     "getPro": "Атрымаць Pro",
@@ -12678,5 +12643,46 @@
     "deviceCalendarSynced": "Каляндар сінхранізаваны",
     "paywallTrialMonthlyNoTrial": "Без бясплатнага пробнага перыяду",
     "paywallTrialChargedToday": "{price}, спісваецца сёння",
-    "paywallPlanHeadline": "Вось што вы атрымліваеце з Omi Pro."
+    "paywallPlanHeadline": "Вось што вы атрымліваеце з Omi Pro.",
+    "syncWaitingAutoRetry": "Ваша аўдыё захавана на гэтым тэлефоне. Omi будзе працягваць спрабаваць загрузіць яго аўтаматычна.",
+    "syncBackupChecking": "Omi правярае, ці атрымаў сервер увесь аўдыё, запісаны ў рэальным часе.",
+    "syncDeleteWholeRecording": "Гэта выдаліць усе аўдыёфайлы ў гэтым запісе ({count}).",
+    "syncPhonePending": "{duration} на гэтым тэлефоне без пацверджанай транскрыпцыі",
+    "syncReviewRecordings": "Прагледзець запісы",
+    "syncPhoneReviewBody": "Даслаць {duration} запісаў з гэтага тэлефона ў Omi для транскрыпцыі? Гэта будзе выкарыстоўваць хмарныя хвіліны.",
+    "syncSendToCloud": "Даслаць у воблака",
+    "syncKeepOnPhone": "Пакінуць на тэлефоне",
+    "syncPhoneReviewFailed": "Гэтыя запісы зараз недаступныя для хмарнай транскрыпцыі. Спрабуйце яшчэ раз пазней.",
+    "checkingRecording": "Праверка запісу…",
+    "noFailedRecordings": "Няма няўдалых запісаў",
+    "reprocessShort": "Перапрацаваць",
+    "chatSourcesCount": "{count, plural, =1{1 крыніца} other{Крыніцы: {count}}}",
+    "taskProjects": "Праекты",
+    "taskProjectUnknown": "Праект недаступны",
+    "taskProjectNew": "Новы праект",
+    "taskProjectRename": "Перайменаваць праект",
+    "taskProjectArchive": "Архіваваць праект",
+    "taskProjectRestore": "Аднавіць праект",
+    "taskProjectAnchor": "Выберыце задачу без прызначэння, каб пачаць гэты праект.",
+    "taskProjectName": "Назва праекта",
+    "taskProjectMove": "Перамясціць у праект",
+    "taskProjectError": "Не атрымалася абнавіць праект. Паспрабуйце яшчэ раз.",
+    "taskProjectLoadError": "Не атрымалася загрузіць праекты.",
+    "taskProjectPartial": "Некаторыя задачы не ўдалося перамясціць. Праверце, ці адносяцца праект і задачы да адной мэты.",
+    "taskProjectArchived": "Архівавана",
+    "taskProjectMismatch": "Выберыце адкрыты праект з той самай мэтай.",
+    "taskProjectAuto": "Дададзена ў {name}",
+    "taskProjectCreateFailed": "Не атрымалася стварыць новы праект. Магчыма, гэтая задача ўжо мае праект.",
+    "projectCreateAction": "Стварыць праект",
+    "projectFirstTask": "Першая задача",
+    "projectChooseTask": "Выбраць наяўную задачу",
+    "projectNoProjects": "Пакуль няма праектаў",
+    "projectEmptyHint": "Групуйце звязаныя задачы ў праекце, каб трымаць іх разам.",
+    "projectAlreadyExists": "Праект з такой назвай ужо існуе.",
+    "projectArchivedHint": "Аднавіце гэты праект, перш чым дадаваць задачы.",
+    "projectSavedTaskRetry": "Задачу захавана. Паспрабуйце яшчэ раз, каб завяршыць стварэнне праекта.",
+    "projectUseTask": "Выкарыстаць гэту задачу",
+    "projectChooseTitle": "Выберыце задачу",
+    "projectCreatedFeedback": "Праект створаны",
+    "taskProjectPickerTitle": "Праект"
 }

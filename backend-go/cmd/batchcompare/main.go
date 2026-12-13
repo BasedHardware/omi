@@ -86,6 +86,10 @@ func setupError(stderr io.Writer, message string) int {
 	return 2
 }
 
+// The replay driver caps a candidate response at 32 MiB. Bound each
+// input as a whole, including streams of individually small records.
+const maxInputBytes = 32 << 20
+
 func readStream(path, side, commit string) (records []batchcompare.Record, err error) {
 	file, err := os.Open(filepath.Clean(path))
 	if err != nil {
@@ -96,7 +100,8 @@ func readStream(path, side, commit string) (records []batchcompare.Record, err e
 }
 
 func scanStream(stream io.Reader, side, commit string) ([]batchcompare.Record, error) {
-	scanner := bufio.NewScanner(stream)
+	limited := &io.LimitedReader{R: stream, N: maxInputBytes + 1}
+	scanner := bufio.NewScanner(limited)
 	scanner.Buffer(make([]byte, 64<<10), 4<<20)
 	var records []batchcompare.Record
 	for scanner.Scan() {
@@ -105,6 +110,9 @@ func scanStream(stream io.Reader, side, commit string) ([]batchcompare.Record, e
 			return nil, batchcompare.ErrInvalidRecord
 		}
 		records = append(records, record)
+	}
+	if limited.N == 0 {
+		return nil, errors.New("decision stream too large")
 	}
 	return records, scanner.Err()
 }

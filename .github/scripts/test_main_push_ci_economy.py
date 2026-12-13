@@ -259,10 +259,19 @@ class MainPushCICollapseContractTests(unittest.TestCase):
         self.assertEqual(
             {
                 "branches": ["main"],
-                "paths": triggers["pull_request"]["paths"],
+                "paths": [
+                    "backend-go/**",
+                    "backend/**/*.py",
+                    ".github/scripts/go_port_tasks.py",
+                    ".github/scripts/test_go_port_tasks.py",
+                    ".github/workflows/backend-go-checks.yml",
+                ],
             },
             triggers["push"],
         )
+        # The pull-request trigger carries no path filter: "Backend Go gate" must
+        # report on every pull request, and port-task-tests scopes it in the job.
+        self.assertNotIn("paths", triggers["pull_request"])
 
         jobs = workflow["jobs"]
         self.assertIn("github.event_name == 'push'", jobs["port-tasks"]["if"])

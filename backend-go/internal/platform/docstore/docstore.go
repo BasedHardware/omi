@@ -25,6 +25,9 @@ import (
 	"google.golang.org/grpc/status"
 )
 
+// ServerTimestamp is a field value resolved by Firestore at commit time.
+const ServerTimestamp = firestore.ServerTimestamp
+
 // Errors a caller can match with errors.Is.
 var (
 	// ErrOwnerDeleting means the owner's deletion marker forbids the write.
@@ -137,6 +140,10 @@ func (s *Store) Close() error {
 // Ref names one document.
 type Ref struct{ path string }
 
+func validSegment(segment string) bool {
+	return segment != "" && segment != "." && segment != ".." && !strings.Contains(segment, "/")
+}
+
 // Doc builds a document reference from alternating collection and document ids, for example
 // Doc("users", uid, "conversations", id). It rejects an empty segment and one containing a
 // slash, so an id can never address a different document than intended.
@@ -146,7 +153,7 @@ func Doc(collection, id string, more ...string) (Ref, error) {
 		return Ref{}, fmt.Errorf("%w: a document path has an even number of segments", ErrPath)
 	}
 	for _, segment := range segments {
-		if segment == "" || segment == "." || segment == ".." || strings.Contains(segment, "/") {
+		if !validSegment(segment) {
 			return Ref{}, fmt.Errorf("%w: empty, dotted or slashed segment", ErrPath)
 		}
 	}
@@ -237,6 +244,15 @@ type Tx struct {
 func (s *Store) Fenced(ctx context.Context, live Live, owner string, fn func(*Tx) error) error {
 	_, err := s.fenced(ctx, live, owner, fn)
 	return err
+}
+
+// FencedCommitTime runs a fenced transaction and returns its successful server commit time.
+func (s *Store) FencedCommitTime(ctx context.Context, live Live, owner string, fn func(*Tx) error) (time.Time, error) {
+	var response firestore.CommitResponse
+	if _, err := s.fenced(ctx, live, owner, fn, firestore.WithCommitResponseTo(&response)); err != nil {
+		return time.Time{}, err
+	}
+	return response.CommitTime(), nil
 }
 
 // FencedLimited preserves both live checks and the deletion fence and caps

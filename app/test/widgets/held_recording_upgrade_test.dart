@@ -38,9 +38,7 @@ UsageProvider _usage(PlanType plan, {TranscriptionAllowanceSnapshot? allowance =
       transcriptionSecondsUsed: 19200,
       transcriptionSecondsLimit: 18000,
       wordsTranscribedUsed: 0,
-      wordsTranscribedLimit: 0,
       insightsGainedUsed: 0,
-      insightsGainedLimit: 0,
       transcriptionAllowance: allowance));
 
 ServerConversation _recording({String? admission = 'allowance_held', String homeStep = 'failed', String? title}) =>
@@ -196,9 +194,11 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('an older server\'s overdue-only row keeps Retry without an allowance claim', (tester) async {
+  testWidgets('an overdue-only row says not transcribed yet, with no Retry and no allowance claim', (tester) async {
     await pump(tester, _usage(PlanType.basic), _recording(admission: null));
-    expect(find.text('Try Again'), findsOneWidget);
+    // A summary retry on it can only be answered 409 transcription_pending.
+    expect(find.text('Not transcribed yet'), findsOneWidget);
+    expect(find.text('Try Again'), findsNothing);
     expect(find.text('Upgrade'), findsNothing);
     expect(find.textContaining('300 minutes'), findsNothing);
     await tester.pumpWidget(const SizedBox());

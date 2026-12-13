@@ -166,7 +166,7 @@ def _blob_public_url(blob: Any, bucket_name: Optional[str], path: str) -> str:
     return f'https://storage.googleapis.com/{bucket_name}/{path}'
 
 
-def _uses_real_gcs_bucket(bucket: Any) -> bool:
+def uses_real_gcs_bucket(bucket: Any) -> bool:
     """Return whether ``bucket`` is a concrete GCS bucket, not a test double.
 
     Storage unit tests inject lightweight bucket fakes. They represent the
@@ -196,7 +196,7 @@ def owner_storage_write_gate(uid: str, bucket: Any = None):
         raise ValueError('owner storage writes require a uid')
     stage = os.getenv('OMI_ENV_STAGE', '').strip().lower()
     provider_mode = os.getenv('PROVIDER_MODE', '').strip().lower()
-    if stage in {'local', 'offline'} or provider_mode == 'offline' or not _uses_real_gcs_bucket(bucket):
+    if stage in {'local', 'offline'} or provider_mode == 'offline' or not uses_real_gcs_bucket(bucket):
         yield None
         return
     with external_write_fence(uid):
@@ -228,7 +228,7 @@ def _delete_owner_bucket_prefix(
     return delete_owner_bucket_prefix(
         bucket,
         prefix,
-        real_gcs=_uses_real_gcs_bucket(bucket),
+        real_gcs=uses_real_gcs_bucket(bucket),
         account_deletion_uid=account_deletion_uid,
         object_name_allowed=object_name_allowed,
     )
@@ -681,7 +681,7 @@ def get_syncing_file_temporal_signed_url_with_receipt(
 def delete_syncing_temporal_file(file: str | SyncingTemporalFileReceipt):
     if isinstance(file, SyncingTemporalFileReceipt):
         bucket = _get_storage_client().bucket(file.bucket_name)
-        if file.generation is None and _uses_real_gcs_bucket(bucket):
+        if file.generation is None and uses_real_gcs_bucket(bucket):
             logger.warning('retaining staged chat input without a generation receipt')
             return
         delete_kwargs = {'if_generation_match': file.generation} if file.generation is not None else {}
@@ -1258,12 +1258,12 @@ def count_retained_raw_conversation_objects(uid: str, conversation_id: str) -> i
     count = 0
     for bucket_name in filter(None, bucket_names):
         bucket = _get_storage_client().bucket(bucket_name)
-        listing_kwargs = {'versions': True} if _uses_real_gcs_bucket(bucket) else {}
+        listing_kwargs = {'versions': True} if uses_real_gcs_bucket(bucket) else {}
         for prefix in ('chunks', 'audio', 'raw-live'):
             count += sum(1 for _ in bucket.list_blobs(prefix=f'{prefix}/{uid}/{conversation_id}/', **listing_kwargs))
     if regional := canonical_regional_bucket():
         bucket = _get_storage_client().bucket(regional)
-        listing_kwargs = {'versions': True} if _uses_real_gcs_bucket(bucket) else {}
+        listing_kwargs = {'versions': True} if uses_real_gcs_bucket(bucket) else {}
         count += sum(1 for _ in bucket.list_blobs(prefix=f'raw-live/{uid}/{conversation_id}/', **listing_kwargs))
     return count
 
@@ -1291,7 +1291,7 @@ def delete_conversation_audio_files(uid: str, conversation_id: str, *, merged_in
             delete_owner_bucket_prefix(
                 bucket,
                 f'record-wal/{uid}/{conversation_id}/',
-                real_gcs=_uses_real_gcs_bucket(bucket),
+                real_gcs=uses_real_gcs_bucket(bucket),
                 tolerate_object_races=False,
             )
         if bucket_name == private_cloud_sync_bucket:
@@ -1317,7 +1317,7 @@ def delete_conversation_audio_files(uid: str, conversation_id: str, *, merged_in
             delete_owner_bucket_prefix(
                 bucket,
                 f'{prefix}/{uid}/{conversation_id}/',
-                real_gcs=_uses_real_gcs_bucket(bucket),
+                real_gcs=uses_real_gcs_bucket(bucket),
                 tolerate_object_races=False,
             )
         from database.raw_live_route_writes import delete_conversation_routes

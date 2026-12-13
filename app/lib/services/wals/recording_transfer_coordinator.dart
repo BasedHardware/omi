@@ -18,6 +18,10 @@ enum WakeTrigger {
   periodic,
   foregrounded,
   mobileBatchReady,
+
+  /// Explicitly reviewed historical phone audio. Keep ordinary upload policy,
+  /// without the ring read and broad retry reset of a manual Sync.
+  phoneBacklogReady,
   connectivityRestored,
   deviceConnected,
   socketReconnected,
@@ -554,6 +558,7 @@ class RecordingTransferCoordinator {
   }
 
   bool _isBackgroundEligible(WakeTrigger trigger) =>
+      trigger == WakeTrigger.phoneBacklogReady ||
       trigger == WakeTrigger.periodic ||
       trigger == WakeTrigger.mobileBatchReady ||
       trigger == WakeTrigger.parkedUplinkBurst ||
@@ -575,7 +580,7 @@ class RecordingTransferCoordinator {
   int _wakePriority(WakeTrigger trigger) => switch (trigger) {
         WakeTrigger.userRetry || WakeTrigger.manualRingUpload => 4,
         // Above mobileBatchReady: a coalesced burst must keep its backlog window.
-        WakeTrigger.parkedUplinkBurst => 4,
+        WakeTrigger.parkedUplinkBurst || WakeTrigger.phoneBacklogReady => 4,
         WakeTrigger.mobileBatchReady => 3,
         WakeTrigger.periodic ||
         WakeTrigger.deviceConnected ||
@@ -723,6 +728,7 @@ class RecordingTransferCoordinator {
       return;
     }
     final backlogWake = trigger == WakeTrigger.periodic ||
+        trigger == WakeTrigger.phoneBacklogReady ||
         trigger == WakeTrigger.deviceConnected ||
         trigger == WakeTrigger.ringChunkDurable ||
         trigger == WakeTrigger.manualRingUpload ||

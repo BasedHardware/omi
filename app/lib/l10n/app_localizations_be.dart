@@ -476,7 +476,7 @@ class AppLocalizationsBe extends AppLocalizations {
   String get integrations => 'Інтэграцыі';
 
   @override
-  String get feedbackBug => 'Адзнагадзенне / Памылка';
+  String get suggestFeature => 'Прапанаваць функцыю';
 
   @override
   String get helpCenter => 'Центр дапамогі';
@@ -956,16 +956,6 @@ class AppLocalizationsBe extends AppLocalizations {
   @override
   String minsUsedThisMonth(String used, int limit) {
     return '$used з $limit хвіл. выкарыстана гэты месяц';
-  }
-
-  @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '$used з $limit слоў выкарыстана гэты месяц';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '$used з $limit ўсвідомленняў атрыманы гэты месяц';
   }
 
   @override
@@ -4595,9 +4585,6 @@ class AppLocalizationsBe extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'Немаэ канфігураванага спецыфічнага доступу да дадзеных.';
 
   @override
-  String get basicPlanDescription => '300 прэміум мін + неабмежавана на прыладзе';
-
-  @override
   String get minutes => 'хвіліны';
 
   @override
@@ -5870,10 +5857,6 @@ class AppLocalizationsBe extends AppLocalizations {
   String get cloudProvider => 'Облачны пастаўшчык';
 
   @override
-  String get premiumMinutesInfo =>
-      '300 прэміум-хвілін у месяц. Выберыце «На прыладзе» для неабмежаванай бясплатнай расшыфроўкі.';
-
-  @override
   String get viewUsage => 'Прагляд выкарыстання';
 
   @override
@@ -5950,10 +5933,6 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'Дранаж батарэі значна павеліцца.';
-
-  @override
-  String get premiumMinutesMonth =>
-      '300 прэміум-хвілін у месяц. Выберыце «На прыладзе» для неабмежаванай бясплатнай расшыфроўкі. ';
 
   @override
   String get audioProcessedLocally =>
@@ -10213,6 +10192,17 @@ class AppLocalizationsBe extends AppLocalizations {
       locale: localeName,
       other: 'Задач: $count',
       one: '1 задача',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String homeUnresolvedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Нявыкананыя заданні: $count',
+      one: 'У вас 1 нявыкананае заданне',
     );
     return '$_temp0';
   }
@@ -15362,12 +15352,7 @@ class AppLocalizationsBe extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'Вы выкарысталі $minutes хвілін гэтага месяца';
-  }
-
-  @override
-  String get freeCapBody => 'Omi працягвае запіс. Выберыце, як працягнуць транскрыпцыю.';
+  String get freeCapBody => 'Omi працягвае запіс.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15380,6 +15365,12 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'Транскрыбуе вашы запісы, якія чакаюць';
+
+  @override
+  String get planChoiceRowTitle => 'Omi працягвае запіс';
+
+  @override
+  String get planChoiceRowSubtitle => 'Выберыце, як працягнуць транскрыпцыю';
 
   @override
   String get freeCapPhoneSubtitle => 'Бясплатна. Застаецца ўключаным, пакуль не пераключыце назад.';
@@ -17321,4 +17312,146 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String get paywallPlanHeadline => 'Вось што вы атрымліваеце з Omi Pro.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'Ваша аўдыё захавана на гэтым тэлефоне. Omi будзе працягваць спрабаваць загрузіць яго аўтаматычна.';
+
+  @override
+  String get syncBackupChecking => 'Omi правярае, ці атрымаў сервер увесь аўдыё, запісаны ў рэальным часе.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'Гэта выдаліць усе аўдыёфайлы ў гэтым запісе ($count).';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration на гэтым тэлефоне без пацверджанай транскрыпцыі';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Прагледзець запісы';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Даслаць $duration запісаў з гэтага тэлефона ў Omi для транскрыпцыі? Гэта будзе выкарыстоўваць хмарныя хвіліны.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Даслаць у воблака';
+
+  @override
+  String get syncKeepOnPhone => 'Пакінуць на тэлефоне';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Гэтыя запісы зараз недаступныя для хмарнай транскрыпцыі. Спрабуйце яшчэ раз пазней.';
+
+  @override
+  String get checkingRecording => 'Праверка запісу…';
+
+  @override
+  String get noFailedRecordings => 'Няма няўдалых запісаў';
+
+  @override
+  String get reprocessShort => 'Перапрацаваць';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Крыніцы: $count',
+      one: '1 крыніца',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'Праекты';
+
+  @override
+  String get taskProjectUnknown => 'Праект недаступны';
+
+  @override
+  String get taskProjectNew => 'Новы праект';
+
+  @override
+  String get taskProjectRename => 'Перайменаваць праект';
+
+  @override
+  String get taskProjectArchive => 'Архіваваць праект';
+
+  @override
+  String get taskProjectRestore => 'Аднавіць праект';
+
+  @override
+  String get taskProjectAnchor => 'Выберыце задачу без прызначэння, каб пачаць гэты праект.';
+
+  @override
+  String get taskProjectName => 'Назва праекта';
+
+  @override
+  String get taskProjectMove => 'Перамясціць у праект';
+
+  @override
+  String get taskProjectError => 'Не атрымалася абнавіць праект. Паспрабуйце яшчэ раз.';
+
+  @override
+  String get taskProjectLoadError => 'Не атрымалася загрузіць праекты.';
+
+  @override
+  String get taskProjectPartial =>
+      'Некаторыя задачы не ўдалося перамясціць. Праверце, ці адносяцца праект і задачы да адной мэты.';
+
+  @override
+  String get taskProjectArchived => 'Архівавана';
+
+  @override
+  String get taskProjectMismatch => 'Выберыце адкрыты праект з той самай мэтай.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'Дададзена ў $name';
+  }
+
+  @override
+  String get taskProjectCreateFailed => 'Не атрымалася стварыць новы праект. Магчыма, гэтая задача ўжо мае праект.';
+
+  @override
+  String get projectCreateAction => 'Стварыць праект';
+
+  @override
+  String get projectFirstTask => 'Першая задача';
+
+  @override
+  String get projectChooseTask => 'Выбраць наяўную задачу';
+
+  @override
+  String get projectNoProjects => 'Пакуль няма праектаў';
+
+  @override
+  String get projectEmptyHint => 'Групуйце звязаныя задачы ў праекце, каб трымаць іх разам.';
+
+  @override
+  String get projectAlreadyExists => 'Праект з такой назвай ужо існуе.';
+
+  @override
+  String get projectArchivedHint => 'Аднавіце гэты праект, перш чым дадаваць задачы.';
+
+  @override
+  String get projectSavedTaskRetry => 'Задачу захавана. Паспрабуйце яшчэ раз, каб завяршыць стварэнне праекта.';
+
+  @override
+  String get projectUseTask => 'Выкарыстаць гэту задачу';
+
+  @override
+  String get projectChooseTitle => 'Выберыце задачу';
+
+  @override
+  String get projectCreatedFeedback => 'Праект створаны';
+
+  @override
+  String get taskProjectPickerTitle => 'Праект';
 }

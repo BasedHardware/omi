@@ -24,7 +24,6 @@ enum FreeCapChoice { upgrade, transcribeOnPhone }
 /// [usage] supplies the offer shown under Upgrade, and redraws it once the prices arrive.
 Future<FreeCapChoice?> showFreeCapSheet(
   BuildContext context, {
-  required int capMinutes,
   UserSubscriptionResponse? subscription,
   UsageProvider? usage,
 }) {
@@ -32,7 +31,6 @@ Future<FreeCapChoice?> showFreeCapSheet(
     context: context,
     builder: (sheetContext) {
       FreeCapSheet sheet() => FreeCapSheet(
-            capMinutes: capMinutes,
             offer: usage == null ? null : freeCapUpgradeOffer(usage),
             loading: usage != null && freeCapPricesLoading(usage),
             onChoice: (choice) => Navigator.of(sheetContext).pop(choice),
@@ -84,10 +82,7 @@ void loadFreeCapPrices(UsageProvider usage) {
 }
 
 class FreeCapSheet extends StatelessWidget {
-  const FreeCapSheet({super.key, required this.capMinutes, required this.onChoice, this.offer, this.loading = false});
-
-  /// The plan's monthly cloud minutes, as the title states them.
-  final int capMinutes;
+  const FreeCapSheet({super.key, required this.onChoice, this.offer, this.loading = false});
 
   /// What Upgrade opens, from [freeCapUpgradeOffer]. Null: no line, except one held empty while
   /// [loading] so nothing moves when the price arrives.
@@ -103,7 +98,7 @@ class FreeCapSheet extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Semantics(header: true, child: Text(l10n.freeCapTitle(capMinutes), style: OmiType.title2)),
+          Semantics(header: true, child: Text(l10n.planChoiceRowSubtitle, style: OmiType.title2)),
           const SizedBox(height: OmiSpacing.xs),
           Text(l10n.freeCapBody, style: OmiType.callout.copyWith(color: OmiColors.textSecondary, height: 1.4)),
           const SizedBox(height: OmiSpacing.lg),

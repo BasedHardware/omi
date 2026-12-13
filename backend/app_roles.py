@@ -31,6 +31,7 @@ from routers import (
     fleet_telemetry,
     pendant_journal,
     budget_choice,
+    held_local_replay,
     candidate_integration_sweep,
     chat_receipts,
     dream_cohort,
@@ -41,6 +42,7 @@ from routers import (
     app_review_config_sweep,
     review,
     proactivity,
+    pushd_app_integrations,
     chat,
     chat_video,
     firmware,
@@ -139,6 +141,7 @@ from routers import (
     memory_product,
     task_recommendations,
     conversation_finalization,
+    speaker_learning_tasks,
     pending_work,
     episodes,
     boundary_evidence,
@@ -190,8 +193,10 @@ ROUTER_MOUNTS: tuple[Mount, ...] = (
     Mount(pendant_journal),
     Mount(pendant_journal, 'stream', API_REALTIME),
     Mount(budget_choice),
+    Mount(held_local_replay),
     Mount(messaging),
     Mount(proactivity),
+    Mount(pushd_app_integrations, roles=API_WORKERS),
     Mount(dream_cohort),
     Mount(dream_report),
     Mount(dream_sweep, roles=API_WORKERS),  # Scheduler: /v2/dream-agent/sweep, canary
@@ -239,6 +244,7 @@ ROUTER_MOUNTS: tuple[Mount, ...] = (
     Mount(device_diagnostics),
     Mount(desktop_prompts),
     Mount(conversation_finalization, roles=EVERY),  # Cloud Tasks; listen enqueues
+    Mount(speaker_learning_tasks, roles=frozenset({AppRole.WORKERS})),
     Mount(pending_work),
     Mount(boundary_evidence),
     Mount(episodes),  # main #22877 via sync 15 (same position as main.py)

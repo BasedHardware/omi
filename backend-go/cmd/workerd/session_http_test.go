@@ -294,9 +294,15 @@ func TestSessionSettlesPositiveVADWithoutRecoverableWords(t *testing.T) {
 	raw := []byte(`{"audio_seconds":2,"speech_seconds":1.5,"words":[]}`)
 	receipt := batch.ResultReceipt{Outcome: rules.NoRecoverableSpeech, SpeechSeconds: new(1.5)}
 	result, err := speechResult(raw, 2, &receipt)
-	if err != nil || !result.Failed || result.SpeechSeconds != 0 || len(result.Payload) != 0 {
+	if err != nil || result.Failed || result.SpeechDetectedNoText || result.SpeechSeconds != 0 || len(result.Payload) != 0 {
 		t.Fatalf("empty recognition settlement: %+v, %v", result, err)
 	}
+	*receipt.SpeechSeconds = 2
+	kept, err := speechResult([]byte(`{"audio_seconds":2,"speech_seconds":2,"words":[]}`), 2, &receipt)
+	if err != nil || kept.Failed || !kept.SpeechDetectedNoText || kept.SpeechSeconds != 0 || kept.Payload != nil {
+		t.Fatalf("phone retention: %+v, %v", kept, err)
+	}
+	*receipt.SpeechSeconds = 1.5
 	receipt.Outcome = rules.Silence
 	if _, err := speechResult(raw, 2, &receipt); !errors.Is(err, session.ErrInvalid) {
 		t.Fatalf("positive VAD accepted as silence: %v", err)
@@ -305,5 +311,26 @@ func TestSessionSettlesPositiveVADWithoutRecoverableWords(t *testing.T) {
 	*receipt.SpeechSeconds = 1
 	if _, err := speechResult(raw, 2, &receipt); !errors.Is(err, session.ErrInvalid) {
 		t.Fatalf("mismatched worker speech accepted: %v", err)
+	}
+}
+
+func TestSessionRejectsIncompleteEvidence(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		outcome rules.Outcome
+		raw     string
+	}{
+		{rules.Silence, `{"audio_seconds":2,"words":[]}`},
+		{rules.Silence, `{"audio_seconds":2,"speech_seconds":null,"words":[]}`},
+		{rules.Silence, `{"audio_seconds":2,"speech_seconds":0}`},
+		{rules.NoRecoverableSpeech, `{"audio_seconds":2,"speech_seconds":1,"words":null}`},
+		{rules.Success, `{"audio_seconds":1.95,"speech_seconds":2,"words":[{"word":"hi","timestamp":[0,1]}]}`},
+	} {
+		if _, err := speechResult([]byte(tc.raw), 2, &batch.ResultReceipt{Outcome: tc.outcome}); !errors.Is(err, session.ErrInvalid) {
+			t.Errorf("accepted invalid %s evidence: %s", tc.outcome, tc.raw)
+		}
+	}
+	if _, err := speechResult([]byte(`{"audio_seconds":2,"speech_seconds":0,"words":[]}`), 2, &batch.ResultReceipt{Outcome: rules.Silence}); err != nil {
+		t.Fatal(err)
 	}
 }

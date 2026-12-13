@@ -405,6 +405,13 @@
       "kind": "threading.Thread",
       "count": 1,
       "why": "Single lazily started daemon event loop for best-effort external realtime webhook/app delivery after a batch part has already committed to Firestore (SCA-3363). Capped at MAX_IN_FLIGHT=64 with atexit shutdown and per-part Redis SET NX dedupe. Losing an in-flight external webhook at SIGKILL never affects Firestore transcript durability, conversation state, billing, or projection watermarks."
+    },
+    {
+      "path": "utils/batch_pipeline/metrics.py",
+      "function": "_ClaimableMetrics.refresh",
+      "kind": "submit_with_context",
+      "count": 1,
+      "why": "Shadow-only, read-only Firestore census sampler on GKE batch-pipeline-worker (leader-leased, 300s cadence, 25s timeout). Writes no durable state and has no live HPA or custody authority; losing a pass at SIGKILL only leaves the shadow gauge stale (automatically excluded by the adapter's 60s freshness window) until the next leader pass completes."
     }
   ]
 }

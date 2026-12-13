@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from unittest.mock import patch
 
 import pytest
-from fastapi import HTTPException
+from fastapi import HTTPException, Response
 
 import routers.conversations as conv_router
 from models.conversation import (
@@ -166,7 +166,7 @@ def _call_shared(conversation: Conversation, people_data=None):
     ), patch.object(
         conv_router.users_db, 'get_people_by_ids', return_value=people_data or []
     ):
-        return conv_router.get_shared_conversation_by_id('c1')
+        return conv_router.get_shared_conversation_by_id('c1', Response())
 
 
 def _payload(response: SharedConversationResponse) -> dict:
@@ -206,7 +206,7 @@ def test_pending_owner_cannot_read_an_existing_public_conversation_link():
         conv_router, 'account_deletion_blocks_user_work', return_value=True
     ), patch.object(conv_router, '_get_valid_conversation_by_id') as read_conversation:
         with pytest.raises(HTTPException) as error:
-            conv_router.get_shared_conversation_by_id('c1')
+            conv_router.get_shared_conversation_by_id('c1', Response())
 
     assert error.value.status_code == 404
     read_conversation.assert_not_called()
@@ -327,14 +327,14 @@ def test_private_conversation_still_404s():
         conv_router, '_get_valid_conversation_by_id', return_value={'visibility': 'private'}
     ), patch.object(conv_router, 'account_deletion_blocks_user_work', return_value=False):
         with pytest.raises(HTTPException) as exc:
-            conv_router.get_shared_conversation_by_id('c1')
+            conv_router.get_shared_conversation_by_id('c1', Response())
     assert exc.value.status_code == 404
 
 
 def test_missing_share_link_still_404s():
     with patch.object(conv_router.redis_db, 'get_conversation_uid', return_value=None):
         with pytest.raises(HTTPException) as exc:
-            conv_router.get_shared_conversation_by_id('c1')
+            conv_router.get_shared_conversation_by_id('c1', Response())
     assert exc.value.status_code == 404
 
 

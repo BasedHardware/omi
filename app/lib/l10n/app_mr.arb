@@ -563,10 +563,7 @@
     "@integrations": {
         "description": "Integrations menu item"
     },
-    "feedbackBug": "प्रतिक्रिया / बग",
-    "@feedbackBug": {
-        "description": "Feedback menu item"
-    },
+    "suggestFeature": "वैशिष्ट्य सुचवा",
     "helpCenter": "मदत केंद्र",
     "@helpCenter": {
         "description": "Help center menu item"
@@ -1095,28 +1092,6 @@
             },
             "limit": {
                 "type": "int"
-            }
-        }
-    },
-    "wordsUsedThisMonth": "या महिन्यात {used} of {limit} शब्द वापरले",
-    "@wordsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
-            }
-        }
-    },
-    "insightsUsedThisMonth": "या महिन्यात {used} of {limit} अंतर्दृष्टी मिळवली",
-    "@insightsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
             }
         }
     },
@@ -5298,10 +5273,6 @@
     "@noSpecificDataAccessConfigured": {
         "description": "Message shown when app has no specific data access"
     },
-    "basicPlanDescription": "३०० प्रीमियम मिनिटे + डिव्हाइसवर अनलिमिटेड",
-    "@basicPlanDescription": {
-        "description": "Description of basic plan features in usage page"
-    },
     "minutes": "मिनिटे",
     "@minutes": {
         "description": "Unit label for minutes"
@@ -7045,10 +7016,6 @@
     "@cloudProvider": {
         "description": "Tab label for cloud provider option"
     },
-    "premiumMinutesInfo": "दर महिन्याला 300 प्रीमियम मिनिटे. अमर्यादित मोफत ट्रांसक्रिप्शनसाठी \"उपकरणावर\" निवडा.",
-    "@premiumMinutesInfo": {
-        "description": "Info about premium minutes"
-    },
     "viewUsage": "वापर पहा",
     "@viewUsage": {
         "description": "Link to view usage"
@@ -7155,10 +7122,6 @@
     "batteryDrainSignificantly": "बॅटरी ड्रेन लक्षणीयरित्या वाढेल.",
     "@batteryDrainSignificantly": {
         "description": "Warning about battery drain"
-    },
-    "premiumMinutesMonth": "दर महिन्याला 300 प्रीमियम मिनिटे. अमर्यादित मोफत ट्रांसक्रिप्शनसाठी \"उपकरणावर\" निवडा. ",
-    "@premiumMinutesMonth": {
-        "description": "Description of premium minutes quota"
     },
     "audioProcessedLocally": "ऑडिओ स्थानिकरित्या प्रक्रिया केला जातो. ऑफलाइन कार्य करते, अधिक खाजगी, परंतु अधिक बॅटरी वापरते.",
     "@audioProcessedLocally": {
@@ -10620,6 +10583,7 @@
     "noPeopleYet": "अद्याप कोणीही नाही",
     "deleteTasksTitle": "{count, plural, =1{1 कार्य हटवायचे?} other{{count} कार्ये हटवायची?}}",
     "tasksCountLabel": "{count, plural, =1{1 कार्य} other{{count} कार्ये}}",
+    "homeUnresolvedTasks": "{count, plural, =1{तुमचे १ काम अपूर्ण आहे} other{तुमची {count} कामे अपूर्ण आहेत}}",
     "sharedTasksAdded": "{count, plural, =1{तुमच्या यादीत 1 कार्य जोडले} other{तुमच्या यादीत {count} कार्ये जोडली}}",
     "sharedTasksAddButton": "{count, plural, =1{1 कार्य जोडा} other{{count} कार्ये जोडा}}",
     "sharedTasksTitle": "{name} यांनी {count, plural, =1{1 कार्य शेअर केले} other{{count} कार्ये शेअर केली}}",
@@ -12131,12 +12095,13 @@
     "syncTooOldExplanation": "This recording is older than Omi's sync window, so Omi can't transcribe it. Download the audio to keep it, then delete it here.",
     "freeMinutesUsedTitle": "{used}/{limit, plural, one{{limit} मोफत मिनिट} other{{limit} मोफत मिनिटे}} वापरली",
     "freeMinutesResets": "{date} रोजी रीसेट",
-    "freeCapTitle": "या महिन्याची {minutes} मिनिटे वापरली गेली आहेत",
-    "freeCapBody": "Omi अजूनही रेकॉर्ड करत आहे. ट्रान्सक्रिप्शन कसे सुरू ठेवायचे ते निवडा.",
+    "freeCapBody": "Omi अजूनही रेकॉर्ड करत आहे.",
     "omiProPlanName": "Omi Pro",
     "freeCapProUnlimited": "अमर्यादित क्लाउड ट्रान्सक्रिप्शन",
     "freeCapProAccuracy": "सर्वोत्तम अचूकता",
     "freeCapProWaiting": "तुमची प्रतीक्षेतील रेकॉर्डिंग्ज ट्रान्सक्राइब करते",
+    "planChoiceRowTitle": "Omi अजूनही रेकॉर्ड करत आहे",
+    "planChoiceRowSubtitle": "ट्रान्सक्रिप्शन कसे सुरू ठेवायचे ते निवडा",
     "freeCapPhoneSubtitle": "मोफत. तुम्ही परत बदलेपर्यंत चालू राहते.",
     "transcribingOnThisPhone": "या फोनवर ट्रान्सक्राइब होत आहे",
     "getPro": "Pro मिळवा",
@@ -12678,5 +12643,46 @@
     "deviceCalendarSynced": "कॅलेंडर सिंक झाला",
     "paywallTrialMonthlyNoTrial": "मोफत ट्रायल नाही",
     "paywallTrialChargedToday": "{price}, आज शुल्क आकारले जाईल",
-    "paywallPlanHeadline": "Omi Pro सोबत तुम्हाला हे मिळते."
+    "paywallPlanHeadline": "Omi Pro सोबत तुम्हाला हे मिळते.",
+    "syncWaitingAutoRetry": "तुमचा ऑडिओ या फोनवर साठवला आहे. Omi तो आपोआप अपलोड करण्याचा प्रयत्न करत राहील.",
+    "syncBackupChecking": "Omi तपासत आहे की सर्व्हरने लाइव्हमध्ये रेकॉर्ड केलेला सर्व ऑडिओ मिळाला आहे का.",
+    "syncDeleteWholeRecording": "यामुळे या रेकॉर्डिंगमधील सर्व {count} ऑडिओ फाइल्स हटवल्या जातील.",
+    "syncPhonePending": "{duration} या फोनवरील रेकॉर्डिंगचे ट्रान्स्क्रिप्शन अद्याप पुष्टीकृत नाही",
+    "syncReviewRecordings": "रेकॉर्डिंग पहा",
+    "syncPhoneReviewBody": "या फोनवरील {duration} रेकॉर्डिंग ट्रान्स्क्रिप्शनसाठी Omiकडे पाठवायचे का? यामध्ये क्लाउड मिनिटे वापरल्या जातील.",
+    "syncSendToCloud": "क्लाउडवर पाठवा",
+    "syncKeepOnPhone": "फोनवर ठेवा",
+    "syncPhoneReviewFailed": "या रेकॉर्डिंग सध्या क्लाउड ट्रान्स्क्रिप्शनसाठी उपलब्ध नाहीत. कृपया नंतर पुन्हा प्रयत्न करा.",
+    "checkingRecording": "रेकॉर्डिंगची तपासणी सुरू आहे…",
+    "noFailedRecordings": "अयशस्वी रेकॉर्डिंग नाहीत",
+    "reprocessShort": "पुन: प्रक्रिया करा",
+    "chatSourcesCount": "{count, plural, =1{1 स्रोत} other{{count} स्रोत}}",
+    "taskProjects": "प्रकल्प",
+    "taskProjectUnknown": "प्रकल्प अनुपलब्ध",
+    "taskProjectNew": "नवीन प्रकल्प",
+    "taskProjectRename": "प्रकल्पाचे नाव बदला",
+    "taskProjectArchive": "प्रकल्प संग्रहित करा",
+    "taskProjectRestore": "प्रकल्प पुनर्स्थापित करा",
+    "taskProjectAnchor": "हा प्रकल्प सुरू करण्यासाठी वाटप न झालेले कार्य निवडा.",
+    "taskProjectName": "प्रकल्पाचे नाव",
+    "taskProjectMove": "प्रकल्पात हलवा",
+    "taskProjectError": "प्रकल्प अपडेट करणे अयशस्वी. पुन्हा प्रयत्न करा.",
+    "taskProjectLoadError": "प्रकल्प लोड करणे अयशस्वी.",
+    "taskProjectPartial": "काही कार्ये हलवणे अयशस्वी. प्रकल्प आणि कार्ये एकाच ध्येयाचे आहेत याची खात्री करा.",
+    "taskProjectArchived": "संग्रहित",
+    "taskProjectMismatch": "त्याच ध्येयाचा खुला प्रकल्प निवडा.",
+    "taskProjectAuto": "{name} मध्ये जोडले",
+    "taskProjectCreateFailed": "नवीन प्रकल्प तयार करणे अयशस्वी. या कार्याचा प्रकल्प आधीच असू शकतो.",
+    "projectCreateAction": "प्रोजेक्ट तयार करा",
+    "projectFirstTask": "पहिले कार्य",
+    "projectChooseTask": "विद्यमान कार्य निवडा",
+    "projectNoProjects": "अजून कोणतेही प्रोजेक्ट नाहीत",
+    "projectEmptyHint": "संबंधित कार्ये एकत्र ठेवण्यासाठी ती प्रोजेक्टमध्ये गटबद्ध करा.",
+    "projectAlreadyExists": "या नावाचा प्रोजेक्ट आधीच आहे.",
+    "projectArchivedHint": "कार्ये जोडण्यापूर्वी हा प्रोजेक्ट पुनर्संचयित करा.",
+    "projectSavedTaskRetry": "कार्य जतन केले आहे. प्रोजेक्ट तयार करणे पूर्ण करण्यासाठी पुन्हा प्रयत्न करा.",
+    "projectUseTask": "हे कार्य वापरा",
+    "projectChooseTitle": "कार्य निवडा",
+    "projectCreatedFeedback": "प्रोजेक्ट तयार झाला",
+    "taskProjectPickerTitle": "प्रोजेक्ट"
 }
