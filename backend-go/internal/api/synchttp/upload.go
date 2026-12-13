@@ -89,6 +89,9 @@ type receipt struct {
 
 func start(s Status, lookup bool) output {
 	body := fields{"job_id": s.JobID, "status": s.State, "total_files": s.Files, "total_segments": s.Segments, "poll_after_ms": s.Poll}
+	if s.Reason == "allowance_held" {
+		body["reason_code"], body["poll_after_ms"] = s.Reason, heldPollMS
+	}
 	o := reply(202, body)
 	if lookup {
 		o.Header = headers{"X-Omi-Wal-Receipt": "found"}

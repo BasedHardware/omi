@@ -267,7 +267,8 @@ func speechResult(raw []byte, duration float64, receipt *batch.ResultReceipt) (s
 		// Keep the acoustic observation in receipt validation. Empty recognition
 		// contributes neither transcript nor speech usage.
 		if len(payload.Words) == 0 {
-			return session.Result{Failed: true}, nil
+			// Match the phone retention threshold in batch_pipeline_projection.
+			return session.Result{SpeechDetectedNoText: speech >= 2}, nil
 		}
 	}
 	return session.Result{}, session.ErrInvalid
