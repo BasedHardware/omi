@@ -15267,6 +15267,19 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'Je jaarbetaling van $yearly is niet gelukt. Op of na $date zetten we je over naar het maandabonnement voor $monthly per maand. Werk je kaart bij om je jaarabonnement te houden, of zeg op via $settings.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'Je hebt nu het maandabonnement';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return 'Op $date is $price afgeschreven en het abonnement wordt maandelijks verlengd. Zeg op via $settings. Mail voor een terugbetaling naar $email.';
+  }
+
+  @override
   String get trialChargeDeclinedMessage => 'Je Omi-abonnement is niet gestart. Werk je kaart bij om het aan te zetten.';
 
   @override

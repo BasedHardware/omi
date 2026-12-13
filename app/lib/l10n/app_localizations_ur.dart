@@ -15241,6 +15241,19 @@ class AppLocalizationsUr extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'آپ کی $yearly کی سالانہ ادائیگی مکمل نہیں ہو سکی۔ $date کو یا اس کے بعد ہم آپ کو $monthly ماہانہ والے ماہانہ پلان پر منتقل کر دیں گے۔ سالانہ پلان پر رہنے کے لیے اپنا کارڈ اپ ڈیٹ کریں، یا $settings میں منسوخ کریں۔';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'اب آپ ماہانہ پلان پر ہیں';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return '$date کو $price چارج کیے گئے اور یہ ہر ماہ تجدید ہوتا ہے۔ $settings میں منسوخ کریں۔ رقم کی واپسی کے لیے $email پر لکھیں۔';
+  }
+
+  @override
   String get trialChargeDeclinedMessage => 'آپ کا Omi پلان شروع نہیں ہوا۔ اسے آن کرنے کے لیے اپنا کارڈ اپ ڈیٹ کریں۔';
 
   @override

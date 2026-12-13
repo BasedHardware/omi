@@ -352,8 +352,13 @@ void main() {
   testWidgets('the row survives a subscription round-trip through toJson', (tester) async {
     final json = _response(issue: _pastDue).toJson();
 
-    expect(json['payment_issue'],
-        {'kind': 'renewal_declined', 'plan': 'unlimited_v2', 'status': 'past_due', 'monthly_switch': null});
+    expect(json['payment_issue'], {
+      'kind': 'renewal_declined',
+      'plan': 'unlimited_v2',
+      'status': 'past_due',
+      'monthly_switch': null,
+      'auto_monthly': null,
+    });
     expect(UserSubscriptionResponse.fromJson(json).paymentIssue, _pastDue);
     expect(UserSubscriptionResponse.fromJson(_response(issue: _yearlyPastDue).toJson()).paymentIssue, _yearlyPastDue);
   });
@@ -763,6 +768,225 @@ void main() {
       expect(find.byKey(const Key('monthly_switch_error')), findsOneWidget);
       expect(find.text("You're on monthly"), findsNothing);
       expect(find.byKey(const Key('monthly_switch_confirm')), findsOneWidget);
+    });
+  });
+
+  group('yearly-decline-step-down test', () {
+    const offer = MonthlySwitchOffer(
+      priceId: 'price_1TuIa81F8wnoWYvw0iX0j5M8',
+      amount: 2999,
+      currency: 'usd',
+      yearlyAmount: 26991,
+    );
+    const trialLine = 'Your Omi plan did not start. Update your card to turn it on.';
+    const monthlyLine = 'Update it, or get Omi Pro back for US\$29.99 a month';
+    // Noon UTC on Dec 14, 2026: the same local day in every time zone a test machine runs in.
+    const moveAt = 1797249600;
+    const announced = PaymentIssueAutoMonthly(
+      arm: 'auto_monthly',
+      moveNotBefore: moveAt,
+      monthlyAmount: 2999,
+      yearlyAmount: 26991,
+      currency: 'usd',
+    );
+    // Read after the app loaded its date symbols.
+    String noticeLine() => 'Your yearly payment of US\$269.91 did not go through. On or after '
+        '${shortLocalDate(moveAt, 'en')} we will move you to the monthly plan at US\$29.99 a month. '
+        'Update your card to stay yearly, or cancel in Update > Manage Payment Method.';
+
+    PaymentIssue trial({PaymentIssueAutoMonthly? test, MonthlySwitchOffer? monthly = offer}) => PaymentIssue(
+          status: 'past_due',
+          plan: PlanType.unlimitedV2,
+          kind: 'trial_charge_declined',
+          monthlySwitch: monthly,
+          autoMonthly: test,
+        );
+
+    late List<(String, String)> exposures;
+    late void Function(String, String) realExposure;
+    setUp(() {
+      exposures = [];
+      realExposure = paymentIssueRecordExposure;
+      paymentIssueRecordExposure = (key, arm) => exposures.add((key, arm));
+    });
+    tearDown(() => paymentIssueRecordExposure = realExposure);
+
+    testWidgets('outside the test nothing is reported and the row is unchanged', (tester) async {
+      await _pump(tester, _response(issue: _yearlyPastDue));
+      await tester.pump();
+      expect(find.text(monthlyLine), findsOneWidget);
+      expect(exposures, isEmpty);
+    });
+
+    testWidgets('control: a trial decline keeps its line and only Update, and reports control', (tester) async {
+      final usage = await _pump(
+        tester,
+        _response(issue: trial(test: const PaymentIssueAutoMonthly(arm: 'control'))),
+        portalUrl: 'https://billing.stripe.com/x',
+      );
+      await tester.pump();
+
+      expect(find.text(trialLine), findsOneWidget);
+      expect(find.textContaining(r'$'), findsNothing);
+      expect(exposures, [('yearly-decline-step-down', 'control')]);
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('payment_issue_monthly')), findsNothing);
+      expect(usage.portalOpens, 1);
+      expect(await events(tester), isNot(contains('Subscription Payment Issue Monthly Shown')));
+    });
+
+    testWidgets('control: a renewal keeps the monthly offer it has today', (tester) async {
+      const renewal = PaymentIssue(
+        status: 'past_due',
+        plan: PlanType.unlimitedV2,
+        monthlySwitch: offer,
+        autoMonthly: PaymentIssueAutoMonthly(arm: 'control'),
+      );
+      await _pump(tester, _response(issue: renewal));
+      await tester.pump();
+      expect(find.text(monthlyLine), findsOneWidget);
+      await openActions(tester);
+      expect(find.byKey(const ValueKey('payment_issue_monthly')), findsOneWidget);
+      expect(exposures, [('yearly-decline-step-down', 'control')]);
+    });
+
+    testWidgets('auto_monthly: a trial decline offers Switch to Monthly from the first decline', (tester) async {
+      tester.view.physicalSize = const Size(402, 874);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      var charged = 0;
+      final usage = await _pump(
+        tester,
+        _response(issue: trial(test: const PaymentIssueAutoMonthly(arm: 'auto_monthly'))),
+        portalUrl: 'https://billing.stripe.com/x',
+        applyMonthlySwitch: ({required priceId, required expectedAmount}) async {
+          charged = expectedAmount;
+          return {'status': 'ok'};
+        },
+      );
+      await tester.pump();
+
+      expect(find.text(monthlyLine), findsOneWidget);
+      expect(find.text(trialLine), findsNothing);
+      expect(exposures, [('yearly-decline-step-down', 'auto_monthly')]);
+      expect(await events(tester), ['Subscription Payment Issue Shown', 'Subscription Payment Issue Monthly Shown']);
+
+      await openActions(tester);
+      expect(find.byKey(const ValueKey('payment_issue_update')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('payment_issue_monthly')));
+      await tester.pumpAndSettle();
+      expect(find.text('Omi Pro, US\$29.99 a month'), findsOneWidget);
+      expect(tester.widget<Text>(find.byKey(const Key('monthly_switch_due_today'))).data, 'US\$29.99');
+      expect(
+          find.text('Replaces the unpaid US\$269.91 yearly charge. Renews monthly. Cancel anytime.'), findsOneWidget);
+
+      usage.backend.current = _response(plan: PlanType.unlimitedV2);
+      await tester.tap(find.byKey(const Key('monthly_switch_confirm')));
+      await tester.pumpAndSettle();
+      expect(charged, 2999);
+      expect(find.byKey(const Key('monthly_switch_done')), findsOneWidget);
+    });
+
+    testWidgets('auto_monthly: Update from a trial decline still tags the trial charge', (tester) async {
+      await _pump(
+        tester,
+        _response(issue: trial(test: const PaymentIssueAutoMonthly(arm: 'auto_monthly'))),
+        portalUrl: 'https://billing.stripe.com/x',
+      );
+      await openActions(tester);
+      await tester.tap(find.byKey(const ValueKey('payment_issue_update')));
+      await tester.pumpAndSettle();
+      await tester.runAsync(() => AnalyticsManager.flushPending(force: true));
+      final tapped = analytics.events.firstWhere((e) => e.$1 == 'Subscription Payment Issue Update Tapped');
+      expect(tapped.$2['trial_charge_declined'], 1);
+    });
+
+    testWidgets('auto_monthly without an offer from the server keeps the trial line and only Update', (tester) async {
+      final usage = await _pump(
+        tester,
+        _response(issue: trial(test: const PaymentIssueAutoMonthly(arm: 'auto_monthly'), monthly: null)),
+        portalUrl: 'https://billing.stripe.com/x',
+      );
+      expect(find.text(trialLine), findsOneWidget);
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      expect(usage.portalOpens, 1);
+    });
+
+    testWidgets('auto_monthly: the announced move names both amounts, the date and the two ways out', (tester) async {
+      tester.view.physicalSize = const Size(402, 420);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await _pump(tester, _response(issue: trial(test: announced)),
+          portalUrl: 'https://billing.stripe.com/x', inHomeList: true);
+      await tester.pump();
+
+      expect(find.text('Your card was declined'), findsOneWidget);
+      expect(find.text(noticeLine()), findsOneWidget);
+      expect(exposures, [('yearly-decline-step-down', 'auto_monthly')]);
+
+      // Both ways back stay one tap away.
+      await openActions(tester);
+      expect(find.byKey(const ValueKey('payment_issue_update')), findsOneWidget);
+      expect(find.byKey(const ValueKey('payment_issue_monthly')), findsOneWidget);
+    });
+
+    testWidgets('auto_monthly: the notice wraps in full at the largest text', (tester) async {
+      tester.view.physicalSize = const Size(402, 874);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await _pump(tester, _response(issue: trial(test: announced)), textScale: 3.2, inHomeList: true);
+
+      expect(tester.takeException(), isNull);
+      expect(tester.renderObject<RenderParagraph>(find.text(noticeLine())).didExceedMaxLines, isFalse);
+      expect(tester.getRect(row).right, lessThanOrEqualTo(402));
+    });
+
+    testWidgets('a notice with a figure missing is not shown', (tester) async {
+      const partial = PaymentIssueAutoMonthly(arm: 'auto_monthly', moveNotBefore: moveAt, monthlyAmount: 2999);
+      await _pump(tester, _response(issue: trial(test: partial)));
+      expect(find.text(monthlyLine), findsOneWidget);
+      expect(find.textContaining('On or after'), findsNothing);
+    });
+
+    testWidgets('control never shows a notice, even if a server sent its figures', (tester) async {
+      const wrong = PaymentIssueAutoMonthly(
+        arm: 'control',
+        moveNotBefore: moveAt,
+        monthlyAmount: 2999,
+        yearlyAmount: 26991,
+        currency: 'usd',
+      );
+      await _pump(tester, _response(issue: trial(test: wrong)));
+      expect(find.text(trialLine), findsOneWidget);
+      expect(find.textContaining('On or after'), findsNothing);
+    });
+
+    testWidgets('a Play build keeps its neutral line: no notice, no amounts, nothing opens', (tester) async {
+      final usage = await _pump(tester, _response(issue: trial(test: announced), play: playConfig),
+          portalUrl: 'https://billing.stripe.com/x');
+      await tester.pump();
+      expect(find.text('Your Omi Pro plan is paused.'), findsOneWidget);
+      expect(find.textContaining(r'$'), findsNothing);
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      expect(usage.portalOpens, 0);
+      expect(find.byKey(const ValueKey('payment_issue_monthly')), findsNothing);
+      expect(exposures, [('yearly-decline-step-down', 'auto_monthly')]);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+    testWidgets('the arm and the announced move survive a round-trip through toJson', (tester) async {
+      final sent = _response(issue: trial(test: announced));
+      final read = UserSubscriptionResponse.fromJson(sent.toJson());
+      expect(read.paymentIssue, sent.paymentIssue);
+      expect(read.paymentIssue?.autoMonthly?.announcesMove, isTrue);
+      final control = UserSubscriptionResponse.fromJson(
+          _response(issue: trial(test: const PaymentIssueAutoMonthly(arm: 'control'))).toJson());
+      expect(control.paymentIssue?.autoMonthly?.isAutoMonthly, isFalse);
+      expect(control.paymentIssue?.offersMonthlySwitch, isFalse);
+      expect(UserSubscriptionResponse.fromJson(_response(issue: _trialDeclined).toJson()).paymentIssue?.autoMonthly,
+          isNull);
     });
   });
 

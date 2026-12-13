@@ -15340,6 +15340,19 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'Deine Jahreszahlung von $yearly ist fehlgeschlagen. Ab dem $date stellen wir dich auf das Monatsabo für $monthly pro Monat um. Aktualisiere deine Karte, um beim Jahresabo zu bleiben, oder kündige unter $settings.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'Du hast jetzt das Monatsabo';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return 'Am $date wurden $price abgebucht, das Abo verlängert sich monatlich. Kündige unter $settings. Für eine Erstattung schreib an $email.';
+  }
+
+  @override
   String get trialChargeDeclinedMessage =>
       'Ihr Omi-Abo wurde nicht gestartet. Aktualisieren Sie Ihre Karte, um es zu aktivieren.';
 

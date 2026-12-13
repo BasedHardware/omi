@@ -15288,6 +15288,19 @@ class AppLocalizationsRo extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'Plata ta anuală de $yearly nu a reușit. Pe $date sau ulterior te vom trece la planul lunar, la $monthly pe lună. Actualizează cardul pentru a rămâne la planul anual sau anulează din $settings.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'Acum ai planul lunar';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return 'Pe $date s-au debitat $price, iar planul se reînnoiește lunar. Anulează din $settings. Pentru o rambursare, scrie la $email.';
+  }
+
+  @override
   String get trialChargeDeclinedMessage => 'Planul dvs. Omi nu a început. Actualizați cardul pentru a-l activa.';
 
   @override
