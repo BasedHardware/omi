@@ -582,7 +582,7 @@ class WorkflowContractTests(unittest.TestCase):
         release, namespace = "prod-omi-workerd", "prod-omi-backend"
         repository = "gcr.io/based-hardware/workerd"
         digest, target = "sha256:" + "a" * 64, "sha256:" + "b" * 64
-        identity = json.dumps({"digest": target})
+        identity = json.dumps({"digest": target, "rendered_sha256": "c" * 64})
         worker = {"name": "workerd", "image": repository + "@" + digest, "env": [
             {"name": "DATABASE_URL", "valueFrom": {"secretKeyRef": {"name": "prod-omi-workerd-runtime", "key": "DATABASE_URL"}}},
             {"name": "WORKERS", "value": "4"},
@@ -597,7 +597,7 @@ class WorkflowContractTests(unittest.TestCase):
             env = dict(os.environ, RUNNER_TEMP=tmp, GITHUB_OUTPUT=str(root / "output"), GITHUB_STEP_SUMMARY=str(root / "summary"),
                        RELEASE=release, NAMESPACE=namespace, REPOSITORY=repository, WORKERD_DIGEST=target, REVISION="7",
                        CHART="chart", RELEASE_VALUES="values", GITHUB_RUN_ID="1", GITHUB_RUN_ATTEMPT="1",
-                       EXPECTED_IDENTITY=identity, WAIT="0",
+                       EXPECTED_IDENTITY=identity, LISTENER_ADMISSION="", WAIT="0",
                        VALUES=json.dumps({"image": {"digest": digest}}))
             (root / "live").write_text(json.dumps(live))
             (root / "target").write_text(json.dumps(live).replace(digest, target))
@@ -625,6 +625,15 @@ class WorkflowContractTests(unittest.TestCase):
             self.assertEqual(container["image"], repository + "@" + target)
             self.assertEqual(run(recheck, RECEIPT=receipt).returncode, 0)
             self.assertNotEqual(run(preflight, WAIT="1").returncode, 0)
+            for port in ("ERASE_PORT", "INTAKE_PORT"):
+                changed = json.loads(json.dumps(live).replace(digest, target))
+                changed["spec"]["template"]["spec"]["containers"][0]["env"].append({"name": port, "value": "9443"})
+                (root / "target").write_text(json.dumps(changed))
+                if port == "INTAKE_PORT":
+                    self.assertNotEqual(run(preflight).returncode, 0)
+                    self.assertEqual(run(preflight, LISTENER_ADMISSION="enable-intake:" + "c" * 64).returncode, 0)
+                else:
+                    self.assertEqual(run(preflight).returncode, 0)
             (root / "live").write_text(json.dumps(live).replace("uid1", "uid2"))
             self.assertNotEqual(run(recheck, RECEIPT=receipt).returncode, 0)
 
