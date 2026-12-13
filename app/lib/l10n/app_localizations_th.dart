@@ -4551,9 +4551,6 @@ class AppLocalizationsTh extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'ไม่มีการกำหนดค่าการเข้าถึงข้อมูลเฉพาะ';
 
   @override
-  String get basicPlanDescription => '300 นาทีพรีเมียม + ไม่จำกัดบนอุปกรณ์';
-
-  @override
   String get minutes => 'นาที';
 
   @override
@@ -5815,9 +5812,6 @@ class AppLocalizationsTh extends AppLocalizations {
   String get cloudProvider => 'ผู้ให้บริการคลาวด์';
 
   @override
-  String get premiumMinutesInfo => 'พรีเมียม 300 นาทีต่อเดือน เลือก \"บนอุปกรณ์\" เพื่อถอดเสียงฟรีไม่จำกัด';
-
-  @override
   String get viewUsage => 'ดูการใช้งาน';
 
   @override
@@ -5893,9 +5887,6 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'การใช้แบตเตอรี่จะเพิ่มขึ้นอย่างมาก';
-
-  @override
-  String get premiumMinutesMonth => 'พรีเมียม 300 นาทีต่อเดือน เลือก \"บนอุปกรณ์\" เพื่อถอดเสียงฟรีไม่จำกัด ';
 
   @override
   String get audioProcessedLocally =>
@@ -15244,12 +15235,7 @@ class AppLocalizationsTh extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'คุณใช้ $minutes นาทีของเดือนนี้ครบแล้ว';
-  }
-
-  @override
-  String get freeCapBody => 'Omi ยังบันทึกอยู่ เลือกวิธีถอดเสียงต่อ';
+  String get freeCapBody => 'Omi ยังบันทึกอยู่';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15262,6 +15248,9 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'ถอดเสียงไฟล์บันทึกที่รออยู่';
+
+  @override
+  String get planChoiceRowTitle => 'Omi ยังบันทึกอยู่';
 
   @override
   String get planChoiceRowSubtitle => 'เลือกวิธีถอดเสียงต่อ';

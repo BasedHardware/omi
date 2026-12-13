@@ -123,8 +123,10 @@ void main() {
 
   group('who is asked', () {
     test('a free account out of cloud minutes, also while a credit pays for the cloud', () {
-      expect(_choice(_response()), const PlanChoice(kind: PlanChoiceKind.choose, limitMinutes: 300));
-      expect(_choice(_response(allowance: _credit)), const PlanChoice(kind: PlanChoiceKind.choose, limitMinutes: 300));
+      expect(_choice(_response()), const PlanChoice(kind: PlanChoiceKind.choose));
+      expect(_choice(_response(allowance: _credit)), const PlanChoice(kind: PlanChoiceKind.choose));
+      // A free plan with no cloud minutes at all still asks.
+      expect(_choice(_response(limit: 0)), const PlanChoice(kind: PlanChoiceKind.choose));
     });
 
     test('not with minutes left, a failed lookup, a paid or unknown plan, or hidden subscription UI', () {
@@ -185,7 +187,7 @@ void main() {
   group('the row', () {
     testWidgets('asks with the limit sheet\'s own words, opens the choice, and cannot be swiped away', (tester) async {
       final opened = await _pump(tester, _response(allowance: _credit));
-      expect(find.text("You've used this month's 300 minutes"), findsOneWidget);
+      expect(find.text("Omi is still recording"), findsOneWidget);
       expect(find.text('Choose how to keep transcribing'), findsOneWidget);
       await tester.drag(_row, const Offset(-600, 0));
       await tester.pumpAndSettle();

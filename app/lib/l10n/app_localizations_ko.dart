@@ -4506,9 +4506,6 @@ class AppLocalizationsKo extends AppLocalizations {
   String get noSpecificDataAccessConfigured => '특정 데이터 액세스가 구성되지 않았습니다.';
 
   @override
-  String get basicPlanDescription => '300 프리미엄 분 + 무제한 온디바이스';
-
-  @override
   String get minutes => '분';
 
   @override
@@ -5760,9 +5757,6 @@ class AppLocalizationsKo extends AppLocalizations {
   String get cloudProvider => '클라우드 제공자';
 
   @override
-  String get premiumMinutesInfo => '매월 300분의 프리미엄 시간. 무제한 무료 전사를 원하면 \'기기에서\'를 선택하세요.';
-
-  @override
   String get viewUsage => '사용량 보기';
 
   @override
@@ -5836,9 +5830,6 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => '배터리 소모가 크게 증가합니다.';
-
-  @override
-  String get premiumMinutesMonth => '매월 300분의 프리미엄 시간. 무제한 무료 전사를 원하면 \'기기에서\'를 선택하세요. ';
 
   @override
   String get audioProcessedLocally => '오디오가 로컬에서 처리됩니다. 오프라인 작동, 더 프라이빗하지만 배터리 사용량이 더 많습니다.';
@@ -15099,12 +15090,7 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return '이번 달 $minutes분을 모두 사용했습니다';
-  }
-
-  @override
-  String get freeCapBody => 'Omi는 계속 녹음 중입니다. 전사를 이어갈 방법을 선택하세요.';
+  String get freeCapBody => 'Omi는 계속 녹음 중입니다.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15117,6 +15103,9 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => '대기 중인 녹음을 전사합니다';
+
+  @override
+  String get planChoiceRowTitle => 'Omi는 계속 녹음 중입니다';
 
   @override
   String get planChoiceRowSubtitle => '전사를 이어갈 방법을 선택하세요';

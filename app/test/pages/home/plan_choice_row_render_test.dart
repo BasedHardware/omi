@@ -67,7 +67,7 @@ void main() {
         providers: [ChangeNotifierProvider<UsageProvider>.value(value: usage(allowance: credit))],
       );
       expect(row, findsOneWidget);
-      expect(find.text("You've used this month's 300 minutes"), findsOneWidget);
+      expect(find.text("Omi is still recording"), findsOneWidget);
       await captureRenderFrame(tester, name(1, 'home-plan-choice'));
     });
 
@@ -109,7 +109,7 @@ void main() {
     testWidgets('the sheet the row opens ($theme)', (tester) async {
       await pumpSheetOnShell(
         tester,
-        (context) => showFreeCapSheet(context, capMinutes: 300),
+        (context) => showFreeCapSheet(context),
         brightness: brightness,
         providers: [ChangeNotifierProvider<UsageProvider>.value(value: usage(allowance: credit))],
       );

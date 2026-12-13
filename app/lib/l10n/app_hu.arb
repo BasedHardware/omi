@@ -1395,7 +1395,6 @@
     "accessesAndTriggeredBy": "{accessDescription} és {triggerDescription}.",
     "isTriggeredBy": "{triggerDescription}.",
     "noSpecificDataAccessConfigured": "Nincs beállítva specifikus adathozzáférés.",
-    "basicPlanDescription": "300 prémium perc + korlátlan eszközön",
     "minutes": "perc",
     "omiHas": "Omi:",
     "premiumMinutesUsed": "Prémium percek elhasználva.",
@@ -1817,7 +1816,6 @@
     "deviceMayWarmUp": "Az eszköz felmelegedhet hosszabb használat során.",
     "speedAccuracyLower": "A sebesség és pontosság alacsonyabb lehet, mint a felhőmodellekkel.",
     "cloudProvider": "Felhő szolgáltató",
-    "premiumMinutesMonth": "Havi 300 prémium perc. Korlátlan ingyenes átíráshoz válaszd az „Eszközön” lehetőséget. ",
     "viewUsage": "Használat megtekintése",
     "audioProcessedLocally": "A hang helyileg kerül feldolgozásra. Offline működik, privátabb, de több akkumulátort használ.",
     "languageLabel": "Nyelv",
@@ -2393,10 +2391,6 @@
     "onDeviceSlower": "Az eszközön történő átírás lassabb lehet ezen a készüléken.",
     "@onDeviceSlower": {
         "description": "Warning about slower transcription"
-    },
-    "premiumMinutesInfo": "Havi 300 prémium perc. Korlátlan ingyenes átíráshoz válaszd az „Eszközön” lehetőséget.",
-    "@premiumMinutesInfo": {
-        "description": "Information about premium minutes"
     },
     "redownload": "Újratöltés",
     "@redownload": {
@@ -4719,12 +4713,12 @@
     "syncTooOldExplanation": "This recording is older than Omi's sync window, so Omi can't transcribe it. Download the audio to keep it, then delete it here.",
     "freeMinutesUsedTitle": "{used}/{limit, plural, one{{limit} ingyenes perc} other{{limit} ingyenes perc}} felhasználva",
     "freeMinutesResets": "Újraindul: {date}",
-    "freeCapTitle": "Felhasználtad a havi {minutes} percet",
-    "freeCapBody": "Az Omi továbbra is rögzít. Válaszd ki, hogyan folytatódjon az átírás.",
+    "freeCapBody": "Az Omi továbbra is rögzít.",
     "omiProPlanName": "Omi Pro",
     "freeCapProUnlimited": "Korlátlan felhőalapú átírás",
     "freeCapProAccuracy": "Legjobb pontosság",
     "freeCapProWaiting": "Átírja a várakozó felvételeidet",
+    "planChoiceRowTitle": "Az Omi továbbra is rögzít",
     "planChoiceRowSubtitle": "Válaszd ki, hogyan folytatódjon az átírás",
     "freeCapPhoneSubtitle": "Ingyenes. Bekapcsolva marad, amíg vissza nem váltasz.",
     "transcribingOnThisPhone": "Átírás ezen a telefonon",
