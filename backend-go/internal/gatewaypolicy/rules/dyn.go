@@ -61,7 +61,7 @@ func ParseDreamMode(name string) (DreamMode, bool) {
 
 // ParseBackgroundFlexGate turns a wire name into a background Flex gate.
 func ParseBackgroundFlexGate(name string) (BackgroundFlexGate, bool) {
-	return parseOne(name, []BackgroundFlexGate{FlexGateNone, FlexGateFlexFirst, FlexGateOutlineSwitch})
+	return parseOne(name, []BackgroundFlexGate{FlexGateNone, FlexGateFlexFirst, FlexGateOutlineSwitch, FlexGateSummarySwitch})
 }
 
 // ParsePTActionKind turns a wire name into a reserved-capacity action.

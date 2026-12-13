@@ -147,16 +147,10 @@ def verify_phone_number(
                     status_code=409,
                     detail="A verification call is already in progress for this number. Please answer the call and enter the code.",
                 )
-        logger.error(
-            f"Failed to start phone verification for {_redact_phone(phone_number)}: {sanitize(str(e))}",
-            exc_info=True,
-        )
+        logger.error("Failed to start phone verification: status=%s code=%s", e.status, e.code)
         raise HTTPException(status_code=500, detail="Failed to start phone number verification")
     except Exception as e:
-        logger.error(
-            f"Unexpected error starting phone verification for {_redact_phone(phone_number)}: {sanitize(str(e))}",
-            exc_info=True,
-        )
+        logger.error("Unexpected error starting phone verification: error_type=%s", type(e).__name__)
         raise HTTPException(status_code=500, detail="Failed to start phone number verification")
 
 

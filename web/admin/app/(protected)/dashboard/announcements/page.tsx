@@ -72,6 +72,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { toast } from "sonner";
 import { format } from "date-fns";
 import { ImageUpload } from "@/components/ui/image-upload";
+import { useAuthFetch } from "@/hooks/useAuthToken";
 import { uploadImage } from "@/lib/utils/upload";
 
 const Spinner = () => (
@@ -317,6 +318,7 @@ function AnnouncementFormDialog({
   onSubmit: (data: CreateAnnouncementData) => Promise<void>;
   editingAnnouncement?: Announcement | null;
 }) {
+  const { fetchWithAuth } = useAuthFetch();
   const [type, setType] = useState<AnnouncementType>(
     editingAnnouncement?.type || "changelog"
   );
@@ -490,11 +492,15 @@ function AnnouncementFormDialog({
               toast.loading(`Uploading image ${i + 1}...`, {
                 id: `upload-${i}`,
               });
-              imageUrl = await uploadImage(
-                pendingFile,
-                "announcements/features"
-              );
-              toast.dismiss(`upload-${i}`);
+              try {
+                imageUrl = await uploadImage(
+                  fetchWithAuth,
+                  pendingFile,
+                  "features"
+                );
+              } finally {
+                toast.dismiss(`upload-${i}`);
+              }
             }
             return {
               title: step.title,
@@ -521,11 +527,15 @@ function AnnouncementFormDialog({
         let finalImageUrl = announcementImageUrl;
         if (announcementPendingFile) {
           toast.loading("Uploading image...", { id: "upload-announcement" });
-          finalImageUrl = await uploadImage(
-            announcementPendingFile,
-            "announcements/general"
-          );
-          toast.dismiss("upload-announcement");
+          try {
+            finalImageUrl = await uploadImage(
+              fetchWithAuth,
+              announcementPendingFile,
+              "general"
+            );
+          } finally {
+            toast.dismiss("upload-announcement");
+          }
         }
 
         content = {

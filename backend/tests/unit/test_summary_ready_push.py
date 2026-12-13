@@ -970,11 +970,12 @@ def test_the_cheap_check_reads_one_document_and_no_fields():
 
 
 def test_the_signup_read_projects_the_push_fields_only():
+    """The sign-in time is read too: the first-week silence push counts its window from it."""
     from database.summary_ready_push import get_recent_signups
 
     client = _Query([_Doc('u1', {'signup_platform_at': NOW})])
     get_recent_signups(NOW - timedelta(days=28), 10, firestore_client=client)
-    assert client.selected == ['time_zone', 'notifications_enabled', 'fcm_token']
+    assert client.selected == ['time_zone', 'notifications_enabled', 'fcm_token', 'signup_platform_at']
 
 
 # ------------------------------------------------------------------ promises of the pass

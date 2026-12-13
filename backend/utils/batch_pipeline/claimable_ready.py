@@ -1,4 +1,4 @@
-"""Shadow-only inventory of reachable batch work, independent of free GPU slots.
+"""Read-only inventory of reachable batch work, independent of free GPU slots.
 
 Count units, not owner visits. A single read-only snapshot contains the ready
 links, control rings and authority projections. The live scheduler remains the
@@ -28,7 +28,12 @@ from utils.batch_pipeline.queue_transaction import probe_queue_head
 INTERVAL = 300
 MAX_ROWS = 16_384
 MAX_POINTS = 8_192
-TIMEOUT = 25
+# The projected authority walk can exceed 25s on large queues. Keep its
+# existing read limits and allow one throttled queue tick plus the next walk
+# before expiring a complete census, including during asynchronous renewal.
+TIMEOUT = 90
+CENSUS_TTL = INTERVAL + TIMEOUT + 90
+CAPACITY_TTL = TIMEOUT + 90  # first walk can finish just after a throttled refresh
 PRIORITIES = (Priority.FRESH, Priority.RECENT, Priority.DEEP)
 REASONS = ('privacy', 'pool_duration', 'behind_privacy', 'behind_pool_duration', 'shard_backoff', 'unlinked')
 JOB_FIELDS = (
@@ -90,8 +95,10 @@ def due_rows(client, namespace, now, transaction, timeout):
     expected = query.count().get(transaction=transaction, retry=None, timeout=timeout)[0][0].value
     if type(expected) is float and expected == 0:
         expected = 0
-    if type(expected) is not int or not 0 <= expected <= MAX_ROWS:
-        raise Incomplete('row budget or invalid count')
+    if type(expected) is not int or expected < 0:
+        raise Incomplete('invalid count')
+    if expected > MAX_ROWS:
+        raise Incomplete('row budget')
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         raise Incomplete('deadline')
