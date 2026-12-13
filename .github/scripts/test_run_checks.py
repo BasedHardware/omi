@@ -1441,6 +1441,7 @@ class PushRangePrBodyTests(unittest.TestCase):
             root = Path(tmp)
             manifest, records = self._prepare_range_fixture(root)
             self._git(root, "init", "-q", str(root))
+            self._git(root, "config", "core.quotePath", "true")
             self._git(root, "add", ".")
             self._git(root, "commit", "-qm", "base fixture")
             base = self._git(root, "rev-parse", "HEAD")
@@ -1448,7 +1449,7 @@ class PushRangePrBodyTests(unittest.TestCase):
                 root, "backend/alpha.py", "alpha = 1\n", "feat: add alpha (#101)\n\nDecl-OK: alpha\n"
             )
             sha_b = self._commit(
-                root, "backend/beta.py", "beta = 1\n", "fix: repair beta (#102)\n\nDecl-OK: beta\n"
+                root, "backend/\u4f1a\u8bae \u8bb0\u5f55.py", "beta = 1\n", "fix: repair beta (#102)\n\nDecl-OK: beta\n"
             )
             result = self._run_push_range(root, manifest, base)
             seen = self._records(records)
@@ -1465,15 +1466,37 @@ class PushRangePrBodyTests(unittest.TestCase):
         self.assertEqual(body_runs[0]["files"], "backend/alpha.py\n")
         self.assertEqual(body_runs[1]["base"], f"{sha_b}^")
         self.assertEqual(body_runs[1]["head"], sha_b)
-        self.assertEqual(body_runs[1]["files"], "backend/beta.py\n")
+        self.assertEqual(body_runs[1]["files"], "backend/\u4f1a\u8bae \u8bb0\u5f55.py\n")
         # Checks that consume no PR metadata still run once over the whole range.
         source_runs = [record for record in seen if "body" not in record]
         self.assertEqual(len(source_runs), 1)
         self.assertEqual(source_runs[0]["base"], base)
         self.assertEqual(source_runs[0]["head"], "HEAD")
         self.assertEqual(
-            sorted(source_runs[0]["files"].splitlines()), ["backend/alpha.py", "backend/beta.py"]
+            sorted(source_runs[0]["files"].splitlines()), ["backend/alpha.py", "backend/\u4f1a\u8bae \u8bb0\u5f55.py"]
         )
+
+    def test_intermediate_line_break_in_a_path_fails_only_its_commits(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            manifest, records = self._prepare_range_fixture(root)
+            self._git(root, "init", "-q", str(root))
+            self._git(root, "add", ".")
+            self._git(root, "commit", "-qm", "base fixture")
+            base = self._git(root, "rev-parse", "HEAD")
+            name = "backend/one\u2028two.py"
+            added = self._commit(root, name, "x = 1\n", "add\n\nDecl-OK: add")
+            self._git(root, "rm", "-q", name)
+            self._git(root, "commit", "-qm", "remove\n\nDecl-OK: remove")
+            removed = self._git(root, "rev-parse", "HEAD")
+            self._commit(root, "backend/valid.py", "x = 2\n", "valid\n\nDecl-OK: valid")
+            result = self._run_push_range(root, manifest, base)
+            seen = self._records(records)
+
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("line break", result.stderr)
+        self.assertIn(f"failing commits: {added[:12]}, {removed[:12]}", result.stderr)
+        self.assertEqual([row["files"] for row in seen if "body" in row], ["backend/valid.py\n"])
 
     def test_per_commit_refuses_commit_whose_body_lacks_the_declaration(self) -> None:
         """The control half of the contract: undeclared changes stay refused."""

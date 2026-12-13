@@ -19,10 +19,12 @@ from pr_metadata import TransientPRMetadataError, PullRequestMetadata, load_from
 from run_checks import (
     MANIFEST_RELATIVE_PATH,
     VALID_TIERS,
+    changed_files,
     detect_platform,
     load_manifest,
     manifest_changed_check_ids,
     resolve_checks,
+    run_git,
 )
 
 
@@ -38,19 +40,6 @@ def _resolve_repo_root() -> Path:
         return Path(run_git(Path.cwd(), "rev-parse", "--show-toplevel"))
     except subprocess.CalledProcessError:
         return Path.cwd()
-
-
-def run_git(root: Path, *args: str) -> str:
-    result = subprocess.run(
-        ["git", *args],
-        cwd=root,
-        check=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        encoding="utf-8",
-    )
-    return result.stdout.strip()
 
 
 def run_python_capture(root: Path, *args: str, errors: str = "strict") -> subprocess.CompletedProcess[str]:
@@ -93,23 +82,6 @@ def configure_output_streams() -> None:
         if os.name == "nt":
             options["encoding"] = "utf-8"
         reconfigure(**options)
-
-
-def changed_files(root: Path, base: str, head: str, *, include_worktree: bool = False) -> list[str]:
-    """PR file list: three-dot *base*...*head*. Never first-parent or HEAD~."""
-    output = run_git(
-        root,
-        "diff",
-        "--name-only",
-        "--no-renames",
-        "--diff-filter=ACMRTD",
-        f"{base}...{head}",
-    )
-    files = set(output.splitlines())
-    if include_worktree and head == "HEAD":
-        files.update(run_git(root, "diff", "--name-only", "--no-renames", "--diff-filter=ACMRTD", "HEAD").splitlines())
-        files.update(run_git(root, "ls-files", "--others", "--exclude-standard").splitlines())
-    return sorted(path for path in files if path)
 
 
 def select_checks(
@@ -355,6 +327,9 @@ def main() -> int:
         files = changed_files(root, args.base, args.head, include_worktree=args.lane == "local")
     except subprocess.CalledProcessError as exc:
         print(f"FAIL: could not resolve preflight diff: {exc.stderr.strip()}", file=sys.stderr)
+        return 1
+    except ValueError as exc:
+        print(f"FAIL: could not resolve preflight diff: {exc}", file=sys.stderr)
         return 1
     tier = args.tier or "all"
     checks = select_checks(
