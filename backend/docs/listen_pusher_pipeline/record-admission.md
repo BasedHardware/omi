@@ -262,7 +262,9 @@ parts are sent only with the `server_batch_only` marker (no live stream covered
 them); locked rows, redrives and captures that ended more than
 two hours ago (fixed `MAX_AGE_SECONDS`) are not.
 Delivery is at most once per `(segment_id, part_index)` (Redis `SET NX`, TTL 1
-day) and best effort: a full in-flight cap (64) drops the part. Kill switch
+day) and best effort: a full in-flight cap (64) drops the part. App shutdown
+refuses new parts (`dropped_shutdown`) and gives in-flight ones 3 s before the
+shared executors close, then cancels the rest. Kill switch
 `BATCH_REALTIME_WEBHOOK_DISPATCH_ENABLED` (default on). Counted in
 `omi_batch_realtime_webhook_dispatch_total{outcome}`.
 

@@ -72,6 +72,7 @@ from utils.executors import (
     erasure_executor,
 )
 from utils.executors import start_background_task
+from utils.batch_pipeline.realtime_webhooks import drain_batch_realtime_webhooks
 from utils.batch_pipeline.serving import start_serving_from_env, stop_serving
 from utils.cloud_tasks import (
     is_conversation_batch_purge_dispatch_configured,
@@ -659,6 +660,8 @@ async def shutdown_event():
             pass
     if (serving_task := getattr(app.state, 'batch_pipeline_serving', None)) is not None:
         await stop_serving(serving_task)
+    # After the last projection producer stops; deliveries need db_executor, which interpreter exit closes.
+    await drain_batch_realtime_webhooks()
     await batch_pressure.stop()
     await flush_active(timeout=30.0)
     await drain_background_tasks(timeout=10.0)
