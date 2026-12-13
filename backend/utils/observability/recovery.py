@@ -14,5 +14,6 @@ def record(component: str, succeeded: int, failed: int) -> None:
     ATTEMPTED.labels(component).inc(succeeded + failed)
     SUCCEEDED.labels(component).inc(succeeded)
     FAILED.labels(component).inc(failed)
+    last_success = LAST_SUCCESS.labels(component)
     if succeeded:
-        LAST_SUCCESS.labels(component).set_to_current_time()
+        last_success.set_to_current_time()

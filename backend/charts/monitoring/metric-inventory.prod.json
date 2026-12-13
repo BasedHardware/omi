@@ -2514,6 +2514,11 @@
         "omi_batch_pipeline_vendor_in_flight_limit",
         "omi_log_exception_events_total",
         "omi_batch_leader_lease_total",
+        "omi_recovery_attempted_total",
+        "omi_recovery_failed_total",
+        "omi_recovery_succeeded_total",
+        "omi_recovery_last_success_timestamp_seconds",
+        "omi_summary_auto_retry_total",
         "omi_scan_loop_rows_total",
         "omi_scan_loop_last_pass_timestamp_seconds",
         "omi_scan_loop_last_progress_timestamp_seconds"
