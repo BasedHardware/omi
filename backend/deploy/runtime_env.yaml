@@ -7069,6 +7069,15 @@ environments:
               value: '13151'
             OMI_CUSTOMER_DATA_PROJECT:
               value: based-hardware
+            OMI_FLAGS_FIRESTORE_PROJECT:
+              value: based-hardware
+              category: service_discovery
+            OMI_FLAGS_FIRESTORE_DATABASE:
+              value: omi-flags
+              category: service_discovery
+            POSTHOG_EXPERIMENT_CAPTURE_TOKEN:
+              value: phc_z3qUFhGUgYIOMYnfxVSrLmYISQvbgph8iREQv3sez3Y
+              category: telemetry
             CONVERSATIONS_V3:
               value: 'on'
               category: ops_kill
