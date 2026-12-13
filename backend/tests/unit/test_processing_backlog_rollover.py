@@ -329,10 +329,12 @@ def test_under_the_release_kill_switch_an_earlier_upgrade_release_offers_the_pro
     assert backlog.rolls(october(), None) is True  # a tap is not gated by the release kill switch
 
 
-@pytest.mark.parametrize('newer_out_of_scope', [False, True])
-async def test_a_rolled_choice_on_a_finite_plan_ends_even_after_a_scope_skip(summary, monkeypatch, newer_out_of_scope):
+@pytest.mark.parametrize('holds_in_scope', ['older_only', 'newer_excluded', 'all_excluded'])
+async def test_a_rolled_choice_on_a_finite_plan_ends_even_after_a_scope_skip(summary, monkeypatch, holds_in_scope):
     # Real store: a newer out-of-scope hold sets scope_skipped before the older in-scope one stops the choice.
-    client = summary(october(period='2026-11', token='november', cutoff=NOW, rolled_into='2026-11', automatic=False))
+    client = summary(
+        october(period='2026-11', token='november', cutoff=NOW, rolled_into='2026-11', scope_skipped=False)
+    )
     monkeypatch.setattr(store, 'read', lambda uid: deepcopy(client.rows[SUMMARY]))
     monkeypatch.setattr(worker.time, 'time', lambda: NOW)
     monkeypatch.setenv('STT_CAP_DISPATCH_ENFORCEMENT', 'true')
@@ -356,13 +358,15 @@ async def test_a_rolled_choice_on_a_finite_plan_ends_even_after_a_scope_skip(sum
             id=name, to_dict=lambda: {'listed_at': listed_at, 'created_at': NOW - 3600, 'state': 'held'}
         )
 
-    holds = [('audio', hold('excluded', 20))] if newer_out_of_scope else []
-    monkeypatch.setattr(
-        worker, '_page', lambda uid, kind, cursor: holds + [('audio', hold('selected', 10))] if kind == 'audio' else []
-    )
+    holds = {
+        'older_only': [('audio', hold('selected', 10))],
+        'newer_excluded': [('audio', hold('excluded', 20)), ('audio', hold('selected', 10))],
+        'all_excluded': [('audio', hold('excluded', 20)), ('audio', hold('excluded-2', 10))],
+    }[holds_in_scope]
+    monkeypatch.setattr(worker, '_page', lambda uid, kind, cursor: holds if kind == 'audio' else [])
 
     async def selected(uid, item):
-        return item['id'] != 'excluded'
+        return not item['id'].startswith('excluded')
 
     monkeypatch.setattr(worker, '_selected', selected)
     processed = []
