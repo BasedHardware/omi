@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
+import { ApiHttpError } from '@/lib/api';
 import {
   RESUBSCRIBE_FIRST,
   EXISTING_SUBSCRIPTION,
+  prepaidYearAsk,
   purchaseErrorMessage,
   renewalDateSeconds,
   yourPlanEndsOn,
@@ -30,5 +32,35 @@ describe('cancel pending purchase copy', () => {
     expect(renewalDateSeconds(1_762_128_000)).toBe(1_762_128_000);
     expect(renewalDateSeconds('1762128000')).toBe(1_762_128_000);
     expect(renewalDateSeconds(undefined, 10)).toBe(10);
+  });
+
+  it('shows the prepaid-year ask sentence the server sent, and nothing else', () => {
+    const sentence =
+      'You already paid for a year of Omi Pro. Use the code from your order email and pay nothing. If that year is for someone else, tap again to continue.';
+    const ask = new ApiHttpError(
+      400,
+      'API error: 400',
+      undefined,
+      sentence,
+      'prepaid_year_unused',
+    );
+    expect(prepaidYearAsk(ask)).toBe(sentence);
+    expect(purchaseErrorMessage(ask, 'checkout')).toBe(sentence);
+    expect(prepaidYearAsk(new ApiHttpError(400, 'x', undefined, sentence))).toBeNull();
+    expect(
+      prepaidYearAsk(new ApiHttpError(400, 'x', undefined, sentence, 'other')),
+    ).toBeNull();
+    expect(
+      prepaidYearAsk(
+        new ApiHttpError(409, 'x', undefined, sentence, 'prepaid_year_unused'),
+      ),
+    ).toBeNull();
+    expect(
+      prepaidYearAsk(
+        new ApiHttpError(400, 'x', undefined, undefined, 'prepaid_year_unused'),
+      ),
+    ).toBeNull();
+    expect(prepaidYearAsk(new Error('API error: 400'))).toBeNull();
+    expect(prepaidYearAsk(null)).toBeNull();
   });
 });

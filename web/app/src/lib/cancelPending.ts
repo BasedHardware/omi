@@ -13,6 +13,20 @@ export function yourPlanWillRenewOn(plan: string, date: string): string {
 export const EXISTING_SUBSCRIPTION =
   'You already have a subscription. Manage your existing subscription instead of starting a new checkout.';
 
+/**
+ * The server's sentence when it asks once before a new checkout because the
+ * account already paid for an Omi Pro year. Tapping again goes through.
+ */
+export function prepaidYearAsk(error: unknown): string | null {
+  const refusal = error as { status?: unknown; code?: unknown; detail?: unknown } | null;
+  return refusal?.status === 400 &&
+    refusal.code === 'prepaid_year_unused' &&
+    typeof refusal.detail === 'string' &&
+    refusal.detail
+    ? refusal.detail
+    : null;
+}
+
 function isConflict(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error ?? '');
   return /\b409\b/.test(message);
@@ -26,6 +40,8 @@ export function purchaseErrorMessage(
   error: unknown,
   route: 'upgrade' | 'checkout',
 ): string {
+  const ask = prepaidYearAsk(error);
+  if (ask) return ask;
   if (isConflict(error))
     return route === 'upgrade' ? RESUBSCRIBE_FIRST : EXISTING_SUBSCRIPTION;
   return 'An error occurred. Please try again.';

@@ -12,6 +12,7 @@ import logging
 import os
 from concurrent.futures import TimeoutError as FutureTimeoutError
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from functools import lru_cache
 from typing import Any, Optional
 
@@ -53,7 +54,7 @@ class LookupFailed(Exception):
 
 @dataclass(frozen=True)
 class Lookup:
-    outcome: str  # asked_before, no_email, no_paid_year, code_used, unused
+    outcome: str  # asked_before, no_email, no_paid_year (none paid or none a day old), code_used, unused
     order_name: str = ''
     email_verified: bool = False
 
@@ -126,9 +127,10 @@ def _lookup(uid: str) -> Lookup:
     if not email:
         return Lookup('no_email')
     orders = _shopify_orders(email)
-    if not ask_config.paid_year_orders(orders, email):
+    now = datetime.now(timezone.utc)
+    if not ask_config.paid_year_orders(orders, email, now):
         return Lookup('no_paid_year')
-    order_name = ask_config.unused_order(orders, _stripe_subscriptions(uid), email)
+    order_name = ask_config.unused_order(orders, _stripe_subscriptions(uid), email, now)
     if not order_name:
         return Lookup('code_used')
     return Lookup('unused', order_name, email_verified)

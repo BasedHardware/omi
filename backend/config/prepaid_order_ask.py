@@ -7,7 +7,8 @@ to use the code. A second attempt by the same account within ``ASKED_TTL_SECONDS
 
 Nothing links an order to its code: the codes are a pre-minted pool and their Stripe metadata carries no
 order or email. So "unused" is a guess: the account holds no subscription carrying that order
-(``shopify_order``) and fewer redeemed Shopify codes than paid Pro years.
+(``shopify_order``) and fewer redeemed Shopify codes than paid Pro years. Orders younger than
+``MIN_ORDER_AGE_SECONDS`` are left out.
 
 An owner is admitted when ``PREPAID_ORDER_ASK_ENABLED`` is on and the owner is on ``PREPAID_ORDER_ASK_OWNERS``
 (owner tags, the first 12 hex of sha256(uid), comma-separated; ``*`` admits everyone; kept in Secret Manager,
@@ -20,6 +21,7 @@ import hashlib
 import math
 import os
 import re
+from datetime import datetime, timezone
 from typing import Any, Mapping, Optional, Sequence
 
 from config import prepaid_year
@@ -31,6 +33,8 @@ COHORT_SALT = 'prepaid-order-ask'
 LOOKUP_TIMEOUT_SECONDS = 1.5
 # A second attempt within this window goes through without a lookup; after it the account is asked again.
 ASKED_TTL_SECONDS = 24 * 3600
+# Buyers within a day of their order usually type the code on the Stripe page themselves, so only older orders ask.
+MIN_ORDER_AGE_SECONDS = 24 * 3600
 CODE = 'prepaid_year_unused'
 
 # Shopify line titles of a Pro year (Omi Unlimited is Pro's earlier name). Months, free months and gift cards
@@ -103,9 +107,20 @@ def _order_key(name: object) -> str:
     return str(name or '').strip().lstrip('#')
 
 
-def paid_year_orders(orders: Sequence[Mapping[str, Any]], email: str) -> list[tuple[str, int]]:
-    """(order name, Pro years) of this email's fully paid orders, newest first. Fully paid: Shopify reads PAID
-    (not partly paid, not partly or fully refunded) and the order is not cancelled."""
+def old_enough(order: Mapping[str, Any], now: datetime) -> bool:
+    """The order is at least ``MIN_ORDER_AGE_SECONDS`` old. An unreadable creation time counts as too new."""
+    try:
+        created = datetime.fromisoformat(str(order.get('createdAt') or ''))
+    except ValueError:
+        return False
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=timezone.utc)
+    return (now - created).total_seconds() >= MIN_ORDER_AGE_SECONDS
+
+
+def paid_year_orders(orders: Sequence[Mapping[str, Any]], email: str, now: datetime) -> list[tuple[str, int]]:
+    """(order name, Pro years) of this email's fully paid orders at least a day old, newest first. Fully paid:
+    Shopify reads PAID (not partly paid, not partly or fully refunded) and the order is not cancelled."""
     wanted = (email or '').strip().casefold()
     if not wanted:
         return []
@@ -115,6 +130,8 @@ def paid_year_orders(orders: Sequence[Mapping[str, Any]], email: str) -> list[tu
         if str(order.get('email') or '').strip().casefold() != wanted:
             continue
         if order.get('displayFinancialStatus') != 'PAID' or order.get('cancelledAt'):
+            continue
+        if not old_enough(order, now):
             continue
         units = year_units(order)
         if units and _order_key(order.get('name')):
@@ -134,14 +151,14 @@ def _discount_coupons(subscription: Mapping[str, Any]) -> list[object]:
 
 
 def unused_order(
-    orders: Sequence[Mapping[str, Any]], subscriptions: Sequence[Mapping[str, Any]], email: str
+    orders: Sequence[Mapping[str, Any]], subscriptions: Sequence[Mapping[str, Any]], email: str, now: datetime
 ) -> Optional[str]:
     """The newest fully paid Pro-year order this account seems not to have used, or None.
 
     An order a subscription carries (metadata ``shopify_order``, Support's grants and extensions) is used. Every
     other subscription that redeemed a Shopify code (a code marker or the prepaid-year coupon) uses one paid year,
     since the server cannot tell which order a code came from."""
-    paid = paid_year_orders(orders, email)
+    paid = paid_year_orders(orders, email, now)
     if not paid:
         return None
     held = set()

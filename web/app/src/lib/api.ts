@@ -79,6 +79,8 @@ export class ApiHttpError extends Error {
     public readonly state?: string,
     /** The server's own `detail` sentence, when it sent one. */
     public readonly detail?: string,
+    /** The server's machine-readable `code`, when it sent one. */
+    public readonly code?: string,
   ) {
     super(message);
     this.name = 'ApiHttpError';
@@ -145,11 +147,13 @@ async function fetchWithAuthResponse<T>(
       }
       let state: string | undefined;
       let detail: string | undefined;
+      let code: string | undefined;
       try {
         const body = JSON.parse(errorText);
         const value = body?.state ?? body?.detail?.state;
         if (typeof value === 'string') state = value;
         if (typeof body?.detail === 'string') detail = body.detail;
+        if (typeof body?.code === 'string') code = body.code;
       } catch {
         /* Non-JSON errors retain their HTTP status. */
       }
@@ -158,6 +162,7 @@ async function fetchWithAuthResponse<T>(
         `API error: ${response.status} ${response.statusText}`,
         state,
         detail,
+        code,
       );
     }
 

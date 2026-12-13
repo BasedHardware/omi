@@ -205,6 +205,47 @@ describe('StorefrontPanel purchase routing', () => {
     );
   });
 
+  it('a prepaid-year ask shows the server sentence and the second tap opens checkout', async () => {
+    const sentence =
+      'You already paid for a year of Omi Pro. Use the code from your order email and pay nothing. If that year is for someone else, tap again to continue.';
+    api.getStorefront.mockResolvedValue(golden('free_settings'));
+    api.createCheckoutSession
+      .mockRejectedValueOnce(
+        Object.assign(new Error('API error: 400 Bad Request'), {
+          status: 400,
+          detail: sentence,
+          code: 'prepaid_year_unused',
+        }),
+      )
+      .mockResolvedValue({ url: 'https://checkout.stripe.test/s' });
+    render(<StorefrontPanel source="web_plans" onSubscriptionUpdate={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Get Plus' }));
+    expect((await screen.findByRole('alert')).textContent).toBe(sentence);
+    fireEvent.click(await screen.findByRole('button', { name: 'Get Plus' }));
+    await waitFor(() =>
+      expect(window.open).toHaveBeenCalledWith(
+        'https://checkout.stripe.test/s',
+        '_blank',
+      ),
+    );
+    expect(api.createCheckoutSession).toHaveBeenCalledTimes(2);
+  });
+
+  it('any other checkout failure keeps the generic line', async () => {
+    api.getStorefront.mockResolvedValue(golden('free_settings'));
+    api.createCheckoutSession.mockRejectedValue(
+      Object.assign(new Error('API error: 400 Bad Request'), {
+        status: 400,
+        detail: 'Invalid price',
+      }),
+    );
+    render(<StorefrontPanel source="web_plans" onSubscriptionUpdate={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Get Plus' }));
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'Something went wrong. Try again.',
+    );
+  });
+
   it('a paid subscriber changes plan through upgrade-subscription', async () => {
     api.getStorefront.mockResolvedValue(golden('pro_budget_cap'));
     api.upgradeSubscription.mockResolvedValue({ status: 'success' });

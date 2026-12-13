@@ -5,6 +5,7 @@ import os
 import sys
 import threading
 import time
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -20,6 +21,11 @@ import utils.prepaid_order_ask as ask  # noqa: E402
 from routers.payment import CreateCheckoutRequest  # noqa: E402
 
 EMAIL = 'buyer@example.com'
+NOW = datetime(2026, 12, 13, 12, 0, tzinfo=timezone.utc)
+
+
+def _iso(moment):
+    return moment.strftime('%Y-%m-%dT%H:%M:%SZ')
 
 
 def _line(title='Omi Pro: 1st Year', amount='199.00', quantity=1, ships=False):
@@ -172,6 +178,20 @@ def test_refunded_year_line_passes(switch_on, redis, world):
     assert ask.checkout_refusal('uid_1') is None
 
 
+def test_order_younger_than_a_day_passes(switch_on, redis, world):
+    world.orders = [_order(created=_iso(datetime.now(timezone.utc) - timedelta(hours=23, minutes=59)))]
+    before = _count('no_paid_year')
+    assert ask.checkout_refusal('uid_1') is None
+    assert _count('no_paid_year') == before + 1
+    assert world.stripe_calls == 0
+    assert not redis.exists('prepaid_order_ask:uid_1')
+
+
+def test_order_a_day_old_asks(switch_on, redis, world):
+    world.orders = [_order(created=_iso(datetime.now(timezone.utc) - timedelta(hours=24)))]
+    assert ask.checkout_refusal('uid_1')['code'] == 'prepaid_year_unused'
+
+
 def test_unverified_email_gets_the_sentence_without_the_order_number(switch_on, redis, world):
     world.verified = False
     detail = ask.checkout_refusal('uid_1')['detail']
@@ -302,40 +322,65 @@ def test_only_fully_paid_pro_year_lines_count():
     assert ask_config.year_units(_order(lines=[_line(quantity=2)])) == 2
 
 
+def test_only_orders_at_least_a_day_old_count():
+    assert ask_config.MIN_ORDER_AGE_SECONDS == 24 * 3600
+    young = _order(created=_iso(NOW - timedelta(hours=23, minutes=59)))
+    day_old = _order(created=_iso(NOW - timedelta(hours=24)))
+    assert ask_config.paid_year_orders([young], EMAIL, NOW) == []
+    assert ask_config.unused_order([young], [], EMAIL, NOW) is None
+    assert ask_config.paid_year_orders([day_old], EMAIL, NOW) == [('#12345', 1)]
+    assert ask_config.unused_order([day_old], [], EMAIL, NOW) == '#12345'
+    # Shopify sends UTC with an offset; a time without one reads as UTC; an unreadable time counts as too new.
+    assert ask_config.old_enough({'createdAt': '2026-12-12T04:00:00-08:00'}, NOW)
+    assert not ask_config.old_enough({'createdAt': '2026-12-12T12:01:00'}, NOW)
+    assert not ask_config.old_enough({'createdAt': 'yesterday'}, NOW)
+    assert not ask_config.old_enough({}, NOW)
+
+
+def test_a_young_second_order_does_not_ask_while_the_older_one_is_used():
+    orders = [
+        _order('#11111', created='2026-10-01T00:00:00Z'),
+        _order('#22222', created=_iso(NOW - timedelta(hours=2))),
+    ]
+    used = [{'metadata': {'redeemed_promotion_code_id': 'promo_1'}}]
+    assert ask_config.unused_order(orders, used, EMAIL, NOW) is None
+    assert ask_config.unused_order(orders, used, EMAIL, NOW + timedelta(days=1)) == '#22222'
+
+
 def test_cancelled_order_does_not_count():
-    assert ask_config.paid_year_orders([_order(cancelled='2026-11-21T00:00:00Z')], EMAIL) == []
+    assert ask_config.paid_year_orders([_order(cancelled='2026-11-21T00:00:00Z')], EMAIL, NOW) == []
 
 
 def test_only_the_exact_order_email_matches():
     # Shopify's order search matches loosely; the server compares the whole address.
-    assert ask_config.paid_year_orders([_order(email='other.buyer@example.com')], EMAIL) == []
-    assert ask_config.paid_year_orders([_order(email='Buyer@Example.com')], EMAIL) == [('#12345', 1)]
+    assert ask_config.paid_year_orders([_order(email='other.buyer@example.com')], EMAIL, NOW) == []
+    assert ask_config.paid_year_orders([_order(email='Buyer@Example.com')], EMAIL, NOW) == [('#12345', 1)]
 
 
 def test_a_subscription_carrying_the_order_holds_it():
     subscriptions = [{'status': 'trialing', 'metadata': {'shopify_order': '#12345', 'manual_extension': '1'}}]
-    assert ask_config.unused_order([_order()], subscriptions, EMAIL) is None
+    assert ask_config.unused_order([_order()], subscriptions, EMAIL, NOW) is None
 
 
 def test_support_grant_with_prepaid_marker_holds_its_order_only():
     orders = [_order('#12345'), _order('#22222', created='2026-12-01T00:00:00Z')]
     subscriptions = [{'metadata': {'shopify_order': '#12345', 'prepaid_code_redemption': '1'}}]
-    assert ask_config.unused_order(orders, subscriptions, EMAIL) == '#22222'
+    assert ask_config.unused_order(orders, subscriptions, EMAIL, NOW) == '#22222'
 
 
 def test_prepaid_year_coupon_discount_counts_as_a_used_code():
     subscriptions = [{'discounts': [{'coupon': {'id': 'omi_shopify_pro_year_20261102'}}], 'metadata': {}}]
-    assert ask_config.unused_order([_order()], subscriptions, EMAIL) is None
+    assert ask_config.unused_order([_order()], subscriptions, EMAIL, NOW) is None
     other = [{'discounts': [{'coupon': {'id': 'some_other_coupon'}}], 'metadata': {}}]
-    assert ask_config.unused_order([_order()], other, EMAIL) == '#12345'
+    assert ask_config.unused_order([_order()], other, EMAIL, NOW) == '#12345'
 
 
 def test_two_paid_years_and_one_used_code_still_asks_with_the_newest_order():
     orders = [_order('#11111', created='2026-10-01T00:00:00Z'), _order('#22222', created='2026-12-01T00:00:00Z')]
     subscriptions = [{'metadata': {'redeemed_promotion_code_id': 'promo_1'}}]
-    assert ask_config.unused_order(orders, subscriptions, EMAIL) == '#22222'
+    assert ask_config.unused_order(orders, subscriptions, EMAIL, NOW) == '#22222'
     subscriptions.append({'metadata': {'manual_redemption': 'intercom-1'}})
-    assert ask_config.unused_order(orders, subscriptions, EMAIL) is None
+    assert ask_config.unused_order(orders, subscriptions, EMAIL, NOW) is None
 
 
 def test_owner_admission(monkeypatch):

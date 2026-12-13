@@ -1,6 +1,7 @@
 'use client';
 
 import { CHECKOUT_POPUP_BLOCKED, openCheckoutWindow } from '@/lib/checkoutWindow';
+import { prepaidYearAsk } from '@/lib/cancelPending';
 
 import * as Dialog from '@radix-ui/react-dialog';
 import { X } from 'lucide-react';
@@ -168,8 +169,8 @@ export function StorefrontPanel({
       );
       setError(purchaseError);
       checkoutBlocked = purchaseError === CHECKOUT_POPUP_BLOCKED;
-    } catch {
-      setError('Something went wrong. Try again.');
+    } catch (err) {
+      setError(prepaidYearAsk(err) ?? 'Something went wrong. Try again.');
     } finally {
       setBusyPriceId(null);
       // Reloading unmounts the interval picker and would reset a blocked offer.
