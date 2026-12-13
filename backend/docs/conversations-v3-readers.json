@@ -1106,5 +1106,9 @@
   "backend/utils/sync/held_local_replay.py:get_conversation": {
     "policy": "both",
     "reason": "Owner-authenticated local replay of allowance-held batch audio: reads one owner-scoped recording or conversation by id to rejoin live-lane held segments (including hidden recording=true docs) and perform deterministic client_session_id deduplication."
+  },
+  "backend/utils/batch_pipeline/missing_target_placement.py:collection": {
+    "policy": "storage",
+    "reason": "Release precheck: reads the owner-scoped named live target and its deletion tombstone by id, only to confirm both are absent before a held unit is reset for recorded-time placement; never returns conversation content."
   }
 }

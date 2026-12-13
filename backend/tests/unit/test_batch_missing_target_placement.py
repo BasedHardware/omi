@@ -6,12 +6,15 @@ strict Firestore fake.
 
 from copy import deepcopy
 from dataclasses import asdict, replace
+from pathlib import Path
+import re
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 from google.cloud.firestore_v1.transforms import ArrayUnion
 from prometheus_client import REGISTRY
 import pytest
+import yaml
 
 from config.policy import ProjectionPolicy
 from database import conversations
@@ -29,6 +32,7 @@ CAPTURE_AT, DURATION = 1000, 10
 SETTLED = CAPTURE_AT + DURATION + 6 * 3600  # The backfill-lane writer-wait threshold, exactly.
 ENABLED = 'BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_ENABLED'
 OWNERS = 'BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_OWNERS'
+BACKEND = Path(__file__).resolve().parents[2]
 
 
 def counted(path, outcome):
@@ -406,3 +410,15 @@ def test_release_leaves_a_unit_whose_policy_never_required_the_live_target(lane,
     lane.client.rows[lane.result_key]['projection'].pop('hold_conflict_subtype', None)
     admit(monkeypatch)
     assert not unchanged_after_release(lane)
+
+
+@pytest.mark.parametrize('service', ['backend_integration', 'backend_sync', 'sync'])
+@pytest.mark.parametrize('path', sorted(missing_target_placement.OUTCOMES))
+def test_placement_counter_survives_every_cloud_run_scrape_filter(service, path):
+    config = yaml.safe_load((BACKEND / f'deploy/cloud_run_gmp_{service}.yaml').read_text())
+    for outcome in missing_target_placement.OUTCOMES[path]:
+        labels = {'__name__': 'omi_batch_pipeline_missing_target_placement_total', 'path': path, 'outcome': outcome}
+        for rule in config['spec']['endpoints'][0]['metricRelabeling']:
+            value = ';'.join(labels.get(label, '') for label in rule['sourceLabels'])
+            matched = re.fullmatch(rule['regex'], value) is not None
+            assert matched if rule['action'] == 'keep' else not matched, f'{service} drops the placement counter'
