@@ -8,13 +8,13 @@ import socket
 import struct
 import time
 from types import SimpleNamespace
-from typing import Protocol
+from typing import Any, Protocol, TYPE_CHECKING
 
 import numpy as np
 
 # The isolated simulator is launched by filename with -I and only needs NumPy.
 # Real mode runs as a module in the joint image with its offline model cache.
-if __package__:
+if TYPE_CHECKING or __package__:
     from prometheus_client import Histogram
 
     from config.stt_cap_dispatch import offline_admission_enabled
@@ -112,7 +112,7 @@ def disposition(result, payload):
         return {'outcome': 'defer', 'retry_after_s': result.retry_after, 'held_reason': result.reason}
     if not isinstance(result, (FailedWork, RecoveryWork, ValidationFailureWork)):
         raise RuntimeError('unknown worker disposition')
-    evidence = {
+    evidence: dict[str, Any] = {
         'measured_held_vad_speech_seconds': result.measured_held_vad_speech_seconds,
         'worker_vad_receipt': result.worker_vad_receipt,
     }
@@ -127,14 +127,15 @@ def disposition(result, payload):
 def build_real_worker(*, decode, persist):
     if os.environ.get('HF_HUB_OFFLINE') != '1':
         raise RuntimeError('real inference requires a prewarmed offline cache')
-    if startup.torch is None or startup.torch.cuda.device_count() != 1 or not startup.torch.cuda.is_bf16_supported():
+    torch_mod: Any = getattr(startup, 'torch', None)
+    if torch_mod is None or torch_mod.cuda.device_count() != 1 or not torch_mod.cuda.is_bf16_supported():
         raise RuntimeError('one visible BF16 CUDA GPU required')
     # load_worker also probes Kubernetes. Use its model-only composition instead.
     model = startup.load_local_worker(
         SimpleNamespace(persist_result=persist),
         device='cuda:0',
         dtype='bfloat16',
-        model_batch_size=startup._model_batch_size_override(),
+        model_batch_size=getattr(startup, '_model_batch_size_override')(),
     )
     model.decode = decode
     return model
@@ -266,6 +267,7 @@ def read_flight(conn, first, baseline):
         first = header(conn)
     frames, units = [], set()
     remaining = MAX_PCM
+    delay = 0
     for index in range(count):
         size, kind, unit = header(conn) if index else first
         if kind not in (WORK, CHECKED_WORK) or kind != first[1] or unit in units or size <= 4:
@@ -344,6 +346,7 @@ def serve(conn, runner: Runner, *, baseline=False):
         # A running kernel must drain before the process returns its credit.
         while select.select([conn], [], [], 0)[0]:
             record_cancel(header(conn), units, cancelled)
+        result = None
         for unit, result in zip((frame[0] for frame in frames), results, strict=True):
             if unit in cancelled:
                 respond(conn, CANCELLED, unit)
