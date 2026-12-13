@@ -10,6 +10,7 @@ from typing import Any, Callable
 
 from config.home import home_failure_age_cutoff_enabled, home_failure_age_cutoff_seconds, home_step_projection_enabled
 from utils.conversations import home_step
+from utils.conversations.home_step import HomeProcessingAgeReason
 
 from google.cloud import firestore
 from google.cloud.firestore_v1.base_query import FieldFilter
@@ -266,7 +267,7 @@ def list_items(
             )
             last_failure = max((moment for moment in moments if moment is not None), default=None)
             if last_failure and (now - last_failure).total_seconds() >= cutoff:
-                home_step.PROCESSING_AGE_TOTAL.labels(reason=home_step.HomeProcessingAgeReason.AGED_UNRESOLVED).inc()
+                home_step.PROCESSING_AGE_TOTAL.labels(reason=HomeProcessingAgeReason.AGED_UNRESOLVED).inc()
         item['title'] = (row or {}).get('user_title') or ((row or {}).get('structured') or {}).get('title')
         item.pop('generation', None)
         item.pop('active', None)

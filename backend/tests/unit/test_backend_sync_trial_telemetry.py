@@ -110,7 +110,7 @@ def test_trial_profile_stays_within_the_sync_sample_budget():
     assert (
         trial_regex
         == '(process_resident_memory_bytes|'
-        + sync_regex.replace('(pending_age_seconds|', '(pending_age_seconds|live_pending_age_seconds|', 1)
+        + sync_regex.replace('|pending_age_seconds|', '|pending_age_seconds|live_pending_age_seconds|', 1)
         + ')'
     )
 

@@ -55,10 +55,11 @@ class AttentionRetryResponse(BaseModel):
     state: Literal['in_progress', 'succeeded', 'failed']
 
 
-class AttentionRetryAllOperation(AttentionRetryResponse):
-    id: str
+class AttentionRetryAllOperation(BaseModel):
+    operation_id: str
     # 'not_claimed': past this batch's bound; clients read any other state as not in progress.
     state: Literal['in_progress', 'succeeded', 'failed', 'not_claimed']
+    id: str
 
 
 class AttentionRetryAllResponse(BaseModel):

@@ -4654,7 +4654,8 @@
             "enum": [
               "in_progress",
               "succeeded",
-              "failed"
+              "failed",
+              "not_claimed"
             ],
             "title": "State",
             "type": "string"
