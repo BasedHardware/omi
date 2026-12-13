@@ -276,44 +276,66 @@ async def test_worker_defers_an_uncommitted_finish_and_replays_without_spending_
 @pytest.mark.asyncio
 async def test_each_redelivery_inside_the_bound_defers_again(monkeypatch):
     db, job_path, clock, _deltas, deliver = _route(monkeypatch)
-    db.rows[job_path]['live_archive_wait_started_at'] = NOW - jobs.LIVE_ARCHIVE_MAX_WAIT + timedelta(seconds=1)
+    db.rows[job_path]['live_archive_wait_started_at'] = NOW - jobs.LIVE_ARCHIVE_FAST_RECHECK_WINDOW + timedelta(seconds=1)
     _worker(monkeypatch, db.rows[ROW], [])
 
     response = await deliver(1)
 
     assert json.loads(response.body) == {'status': 'deferred'}
     job = db.rows[job_path]
-    # The first deferral's start is kept, so the bound counts from the first uncommitted delivery.
-    assert job['live_archive_wait_started_at'] == NOW - jobs.LIVE_ARCHIVE_MAX_WAIT + timedelta(seconds=1)
+    # The fast recheck window starts at the first uncommitted delivery.
+    assert job['live_archive_wait_started_at'] == NOW - jobs.LIVE_ARCHIVE_FAST_RECHECK_WINDOW + timedelta(seconds=1)
     assert job['attempt_count'] == 4
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('audio_received', [True, False])
-async def test_open_archive_terminalizes_without_a_budget_requeue(monkeypatch, audio_received):
+async def test_open_archive_parks_then_processes_late_audio(monkeypatch, audio_received):
     db, job_path, clock, _deltas, deliver = _route(monkeypatch, attempt_count=1)
     job_id = job_path[1]
-    started = NOW - jobs.LIVE_ARCHIVE_MAX_WAIT
+    started = NOW - jobs.LIVE_ARCHIVE_FAST_RECHECK_WINDOW
     db.rows[job_path].update(live_archive_wait_started_at=started, dispatch_generation=5)
     db.rows[ROW]['server_batch_audio_received'] = audio_received
-    calls = _worker(monkeypatch, db.rows[ROW], [])
-    monkeypatch.setattr(jobs, 'stop_quiet_checks_for_job', lambda *args, **kwargs: None)
+    row_before = dict(db.rows[ROW])
+    _worker(monkeypatch, db.rows[ROW], [])
 
     response = await deliver(5)
 
-    assert (response.status_code, json.loads(response.body)) == (200, {'status': 'dead_letter'})
-    assert calls == (['defer'] if audio_received else [])
+    assert (response.status_code, json.loads(response.body)) == (200, {'status': 'deferred'})
     job = db.rows[job_path]
-    assert job['status'] == 'dead_letter'
-    assert job['last_failure_code'] == jobs.SERVER_BATCH_ARCHIVE_NOT_CLOSED
+    assert job['status'] == 'queued'
+    assert job['last_failure_code'] == jobs.LIVE_ARCHIVE_UNCOMMITTED
+    assert job['attempt_count'] == job['worker_claim_count'] == 1
     assert job['live_archive_wait_started_at'] == started
     assert not job.get('budget_requeue_count')
-    assert db.rows[ROW]['status'] == 'completed'
-    assert db.rows[ROW]['finalization_status'] == 'dead_letter'
+    assert db.rows[ROW] == row_before
+    duplicate = await deliver(5)
+    assert duplicate.status_code == 200
+    assert json.loads(duplicate.body) == {'status': 'dropped', 'reason': 'not_actionable'}
+    due = NOW + jobs.LIVE_ARCHIVE_SLOW_RECHECK_INTERVAL
+    assert job['reconcile_after_at'] == due
 
-    clock[0] += timedelta(hours=1)
-    assert not jobs.claim_finalization_replay(job_id, stale_after=timedelta(minutes=5))['created']
-    assert (await deliver(5)).status_code == 200
+    stale_after = timedelta(minutes=5)
+    clock[0] = due - timedelta(seconds=1)
+    assert not jobs.claim_finalization_replay(job_id, stale_after=stale_after)['created']
+
+    committed = {
+        **row_before,
+        'server_batch_audio_received': True,
+        'has_content': True,
+        'server_batch_audio_start': 1.0,
+        'server_batch_audio_end': 38.0,
+    }
+    db.rows[ROW] = committed
+    calls = _worker(monkeypatch, committed, [])
+    monkeypatch.setattr(jobs, 'mark_finalization_completed', lambda *args, **kwargs: True)
+    clock[0] = due
+    replay = jobs.claim_finalization_replay(job_id, stale_after=stale_after, max_attempts=5)
+    assert replay['created'] and replay['dispatch_generation'] == 6
+    response = await deliver(6)
+
+    assert (response.status_code, json.loads(response.body)) == (200, {'status': 'done'})
+    assert calls == [('register', committed), ('complete', committed)]
 
 
 @pytest.mark.asyncio

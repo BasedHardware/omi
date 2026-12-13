@@ -111,13 +111,8 @@ DEFAULT_LEASE_SECONDS = 1500
 DEFAULT_RECONCILE_STALE_SECONDS = 300
 LIVE_ARCHIVE_UNCOMMITTED = 'live_archive_uncommitted'
 LIVE_ARCHIVE_RECHECK_INTERVAL = timedelta(seconds=10)
-SERVER_BATCH_ARCHIVE_NOT_CLOSED = 'server_batch_archive_not_closed'
-# Past this bound the worker can settle the job as an archive failure.
-LIVE_ARCHIVE_MAX_WAIT = timedelta(minutes=10)
-
-
-class LiveArchiveWaitExpired(Exception):
-    """The live archive stayed uncommitted for LIVE_ARCHIVE_MAX_WAIT; the job was not written."""
+LIVE_ARCHIVE_FAST_RECHECK_WINDOW = timedelta(minutes=10)
+LIVE_ARCHIVE_SLOW_RECHECK_INTERVAL = timedelta(minutes=1)
 
 
 OWNERSHIP_RECHECK_INTERVAL = timedelta(hours=1)
@@ -1032,6 +1027,15 @@ def _claim_finalization_job_txn(
         return _claim_result('blocked_byok')
     if int(job.get('dispatch_generation') or 1) != dispatch_generation:
         return _claim_result('stale_generation')
+    if (
+        count_worker_claim
+        and status == 'queued'
+        and job.get('last_failure_code') == LIVE_ARCHIVE_UNCOMMITTED
+        and not isinstance(job.get('dispatch_requested_at'), datetime)
+    ):
+        # Reconciliation owns redispatch after an archive wait. ACK duplicates
+        # of the delivery that yielded instead of letting them bypass the wait.
+        return _claim_result('not_actionable')
     if job.get('finalization_waiting_on_owner'):
         return _claim_result('not_actionable')
     if job.get('sync_revision_waiting') and not (
@@ -1777,13 +1781,15 @@ def _mark_finalization_retryable_txn(
     park = failure_code == FINALIZATION_OWNER_REFUSAL and not count_attempt and ownership_target_id is not None
     waiting_for_archive = failure_code == LIVE_ARCHIVE_UNCOMMITTED and not count_attempt
     wait_started = parse_timestamp(job.get('live_archive_wait_started_at')) or now
-    if waiting_for_archive and now >= wait_started + LIVE_ARCHIVE_MAX_WAIT:
-        raise LiveArchiveWaitExpired(failure_code)
     retry_after = get_finalization_reconcile_stale_after()
     if park:
         retry_after = OWNERSHIP_RECHECK_INTERVAL
     elif waiting_for_archive:
-        retry_after = LIVE_ARCHIVE_RECHECK_INTERVAL
+        retry_after = (
+            LIVE_ARCHIVE_RECHECK_INTERVAL
+            if now < wait_started + LIVE_ARCHIVE_FAST_RECHECK_WINDOW
+            else LIVE_ARCHIVE_SLOW_RECHECK_INTERVAL
+        )
     transaction.update(
         job_ref,
         {
@@ -1843,9 +1849,7 @@ def mark_finalization_retryable(
 # a deliberate immediate-terminal policy ("a retry gives the same answer",
 # database/conversation_terminal_title.py SUMMARY_RETRYABLE_FAILURE_CODES), and
 # an unidentifiable job must not re-run a budget on garbage.
-NEVER_REQUEUE_CAUSES = frozenset(
-    {'recovery_structure_unavailable', 'invalid_job', 'deterministic_processing_failed', SERVER_BATCH_ARCHIVE_NOT_CLOSED}
-)
+NEVER_REQUEUE_CAUSES = frozenset({'recovery_structure_unavailable', 'invalid_job', 'deterministic_processing_failed'})
 
 
 def _grant_finalization_budget_requeue_txn(
@@ -2002,13 +2006,6 @@ def _dead_letter_finalization_job(
         conversation_ref = conversation_ref_for_job(uid, conversation_id)
         conversation_snapshot = conversation_ref.get(transaction=transaction)
         conversation = conversation_snapshot.to_dict() if getattr(conversation_snapshot, 'exists', False) else None
-    if (
-        failure_code == SERVER_BATCH_ARCHIVE_NOT_CLOSED
-        and isinstance(conversation, Mapping)
-        and (server_batch.has_audio(conversation) or conversation.get('server_batch_audio_closed'))
-    ):
-        # A late commit or close won the race. Replay can take the normal completion path.
-        return False
     conversation_updates: dict[str, Any] | None = None
     if (
         conversation_ref is not None

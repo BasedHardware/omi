@@ -313,25 +313,20 @@ async def _finalize_admitted_conversation(
             return ConversationFinalizationDisposition.discarded
         if wait_for_archive and server_batch_live_audio_uncommitted(conversation_data):
             # Yield the lease without spending an attempt; the job and the held audio stay untouched.
-            try:
-                yielded = await run_blocking(
-                    db_executor,
-                    finalization_jobs_db.mark_finalization_retryable,
-                    finalization_job_id,
-                    dispatch_generation,
-                    lease_epoch,
-                    finalization_jobs_db.LIVE_ARCHIVE_UNCOMMITTED,
-                    count_attempt=False,
-                )
-            except finalization_jobs_db.LiveArchiveWaitExpired:
-                # The worker settles an archive that is still open after the wait expires.
-                logger.warning('event=live_archive_wait outcome=expired')
-            else:
-                return (
-                    ConversationFinalizationDisposition.deferred
-                    if yielded
-                    else ConversationFinalizationDisposition.fenced
-                )
+            yielded = await run_blocking(
+                db_executor,
+                finalization_jobs_db.mark_finalization_retryable,
+                finalization_job_id,
+                dispatch_generation,
+                lease_epoch,
+                finalization_jobs_db.LIVE_ARCHIVE_UNCOMMITTED,
+                count_attempt=False,
+            )
+            return (
+                ConversationFinalizationDisposition.deferred
+                if yielded
+                else ConversationFinalizationDisposition.fenced
+            )
         if not server_batch_has_audio(conversation_data):
             if not conversation_data.get('server_batch_audio_closed'):
                 raise ServerBatchArchiveNotClosed('server batch archive is not closed')

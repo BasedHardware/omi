@@ -298,17 +298,17 @@ async def run_listen_finalization_job(
                     >= get_listen_finalization_tasks_max_attempts_for_worker() - 1,
                 )
         except ServerBatchArchiveNotClosed:
-            disposition = await run_blocking(
+            yielded = await run_blocking(
                 db_executor,
-                final_attempt_failed,
+                jobs_db.mark_finalization_retryable,
                 job_id,
                 dispatch_generation,
                 claimed_lease_epoch,
-                max(task_retry_count, failed_attempts) + 1,
-                failure_code=jobs_db.SERVER_BATCH_ARCHIVE_NOT_CLOSED,
+                jobs_db.LIVE_ARCHIVE_UNCOMMITTED,
+                count_attempt=False,
             )
-            if disposition == 'dead_letter':
-                return JSONResponse(status_code=200, content={'status': 'dead_letter'})
+            if yielded:
+                return JSONResponse(status_code=200, content={'status': 'deferred'})
             return JSONResponse(status_code=409, content={'status': 'completion_conflict'})
         except ConversationFinalizationError as error:
             if recovery_minimum_terminal_enabled() and isinstance(error.__cause__, RecoveryStructureUnavailableError):
