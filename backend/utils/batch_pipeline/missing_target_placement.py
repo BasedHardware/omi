@@ -5,10 +5,14 @@ A batch unit names the conversation listen had open at capture time. Under
 is absent (``live_target_not_persisted``): listen may still persist it, and a new
 row would then be its twin. Once the capture ended ``AWAITING_WRITER_AGE_SECONDS``
 ago, listen will not persist it any more (a capped live session, a desktop session
-that never persisted). For an admitted owner's non-record unit, assignment then
-runs once more without the live-target fence and takes its ordinary missing-target
-path: a tombstoned target still supersedes (the user's deletion wins), any other
-missing target falls back to recorded-time assignment. Everything else, including
+that never persisted). For an admitted owner's non-record unit, under a pilot run
+id, assignment then runs once more without the live-target fence and takes its
+ordinary missing-target path: a tombstoned target still supersedes (the user's
+deletion wins), any other missing target falls back to recorded-time assignment.
+Before that, ``missing_target_placement_guard`` keeps the unit held when a deleted
+or existing conversation could already hold its speech, or when it would start a
+conversation from a scrap; inside the transaction it lets the plan write only new
+rows or this run's unedited rows, stamped quiet. Everything else, including
 record-origin units and fresh captures, keeps the fence.
 """
 
@@ -16,9 +20,11 @@ import logging
 
 from prometheus_client import Counter
 
-from config.batch_pipeline import missing_target_placement_admits
+from config.batch_pipeline import missing_target_placement_admits, missing_target_placement_run_id
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
+from utils.batch_pipeline import missing_target_placement_guard as guard
 from utils.batch_pipeline.projection_hold_policy import capture_settled
+from utils.batch_pipeline.scheduler import owner_key
 from utils.sync.assignment_errors import SyncAssignmentConflict, SyncAssignmentConflictReason, SyncAssignmentSuperseded
 
 logger = logging.getLogger(__name__)
@@ -31,20 +37,31 @@ PLACEMENTS = Counter(
     'Held or holding units whose never-persisted live target was dropped for recorded-time placement',
     ['path', 'outcome'],
 )
+REFUSALS = {
+    subtype: subtype.removeprefix('placement_')
+    for subtype in SyncAssignmentConflictReason
+    if subtype.startswith('placement_')
+}
 OUTCOMES = {
-    'forward': frozenset({'placed', 'superseded', 'privacy', 'conflict', 'error'}),
-    'release': frozenset({'released'}),
+    'forward': frozenset({'placed', 'superseded', 'privacy', 'conflict', 'error', *REFUSALS.values()}),
+    'release': frozenset({'released', *(REFUSALS[subtype] for subtype in guard.RELEASABLE_SUBTYPES)}),
 }
 
 
 def admits(binding, job, now) -> bool:
-    """Switch and owner, a non-record unit, and a capture listen can no longer persist."""
+    """Switch, owner and run id, a non-record unit, and a capture listen can no longer persist."""
     return bool(
         binding is not None
         and not binding.record_origin
         and missing_target_placement_admits(binding.owner_id)
+        and missing_target_placement_run_id() is not None
         and capture_settled(job, now=now)
     )
+
+
+def _refuse(path: str, subtype: str):
+    record(path, REFUSALS[subtype])
+    return SyncAssignmentConflict('missing-target placement refused', subtype=subtype)
 
 
 def record(path: str, outcome: str) -> None:
@@ -55,24 +72,41 @@ def record(path: str, outcome: str) -> None:
     logger.info('event=batch_missing_target_placement path=%s outcome=%s', path, outcome)
 
 
-def assign_or_place(assign, binding, job, now):
-    """``assign``; on a never-persisted target of an admitted backlog unit, assign once more without the fence."""
+def assign_or_place(assign, binding, job, projector):
+    """``assign``; on a never-persisted target of an admitted backlog unit, assign once more without the fence.
+
+    The retry runs only when the guard rules nothing out, and its plan is fenced and stamped quiet.
+    """
 
     def call(owner_id, incoming, **options):
         try:
             return assign(owner_id, incoming, **options)
         except SyncAssignmentConflict as error:
-            if error.subtype != LIVE_TARGET_NOT_PERSISTED or not admits(binding, job, now):
+            if error.subtype != LIVE_TARGET_NOT_PERSISTED or not admits(binding, job, projector.clock()):
                 raise
+        run = missing_target_placement_run_id()
+        client = projector.store.client
+        # The projection session behind ``before_assign`` holds this part's measured speech (projection.py
+        # sets it before assignment).
+        speech = getattr(getattr(options.get('before_assign'), '__self__', None), 'speech_seconds', None)
+        namespace = projector.store.store.namespace
+        grouped = (job or {}).get(guard.ADMITTED_RUN_FIELD) == run
+        refused = guard.blocker(
+            client, namespace, owner_key(owner_id), binding, job, run, speech=speech, grouped=grouped
+        )
+        if refused is not None:
+            raise _refuse('forward', refused)
         for key in FENCE_KEYS:
             incoming.pop(key, None)
+        guard.quiet(incoming, run)
+        options['validate_plan'] = guard.run_fence(options.get('validate_plan'), client, owner_id, run)
         try:
             assigned = assign(owner_id, incoming, **options)
         except SyncAssignmentSuperseded:
             record('forward', 'superseded')
             raise
-        except SyncAssignmentConflict:
-            record('forward', 'conflict')
+        except SyncAssignmentConflict as error:
+            record('forward', REFUSALS.get(error.subtype, 'conflict'))
             raise
         except BatchPrivacyBlocked:
             # A deletion that landed since the refusal wins through the privacy fence.
@@ -87,12 +121,14 @@ def assign_or_place(assign, binding, job, now):
     return call
 
 
-def target_placeable(transaction, client, binding, job, receipt, now) -> bool:
+def target_placeable(transaction, store, binding, job, receipt, now, *, grouped=False) -> bool:
     """A held unit the forward rule would place: its target was never persisted and never deleted.
 
     Only a unit whose recorded projection policy requires the live target can have been held by
-    that fence. A stored hold subtype other than ``live_target_not_persisted`` names another hold;
-    rows held before the subtype was stored qualify by the policy and the target reads alone.
+    that fence. A stored hold subtype other than ``live_target_not_persisted`` or a rechecked
+    placement refusal names another hold; rows held before the subtype was stored qualify by the
+    policy and the target reads alone. The guard's reads then run as a bounded pre-read, with the
+    speech the unit measured when it was held; ``grouped`` marks a unit its chain's release pulled.
     """
     policy = ((job or {}).get('policy_parts') or {}).get('projection') or {}
     subtype = (receipt or {}).get('hold_conflict_subtype')
@@ -100,12 +136,60 @@ def target_placeable(transaction, client, binding, job, receipt, now) -> bool:
         not admits(binding, job, now)
         or not binding.target_conversation_id
         or policy.get('require_live_target') is not True
-        or subtype not in {None, LIVE_TARGET_NOT_PERSISTED}
+        or subtype not in {None, LIVE_TARGET_NOT_PERSISTED, *guard.RELEASABLE_SUBTYPES}
     ):
         return False
-    user = client.collection('users').document(binding.owner_id)
+    user = store.client.collection('users').document(binding.owner_id)
     target = binding.target_conversation_id
-    return not (
+    if (
         user.collection('conversations').document(target).get(transaction=transaction).exists
         or user.collection('deleted_conversations').document(target).get(transaction=transaction).exists
+    ):
+        return False
+    refused = guard.blocker(
+        store.client,
+        store.store.namespace,
+        owner_key(binding.owner_id),
+        binding,
+        job,
+        missing_target_placement_run_id(),
+        speech=(receipt or {}).get('held_speech_seconds'),
+        grouped=grouped,
     )
+    if refused is not None:
+        record('release', REFUSALS[refused])
+        return False
+    return True
+
+
+def admitted_fields() -> dict:
+    """Job fields a placement release writes: the run that admitted the unit (``guard.ADMITTED_RUN_FIELD``)."""
+    return {guard.ADMITTED_RUN_FIELD: missing_target_placement_run_id()}
+
+
+def pull_group(release_store, segment_id: str, now: float) -> None:
+    """Release the held units chained after the placed one too, so the chain lands together, not one scrap at a time.
+
+    Each takes its own full release with every fence except the scrap rule its chain already passed;
+    a pulled release never pulls again.
+    """
+    from database.batch_pipeline_projection_protocol import normalized_binding
+    from database.batch_pipeline_projection_release import ProjectionReleaseStore
+
+    store = release_store.store
+    job = store.ref('jobs', segment_id).get().to_dict() or {}
+    if not job.get('projection_binding'):
+        return
+    binding = normalized_binding(job['projection_binding'])
+    for member in guard.chain(store.client, store.store.namespace, owner_key(binding.owner_id), binding, job)[1:]:
+        if member.get('recovery_state') != 'held':
+            continue
+        neighbour = ProjectionReleaseStore(store)
+        neighbour.pulled = True
+        try:
+            neighbour.release(member['segment_id'], now)
+        except Exception as error:
+            # The scan still visits this unit on its own pass.
+            logger.warning(
+                'event=batch_missing_target_placement path=release outcome=pull_error error=%s', type(error).__name__
+            )

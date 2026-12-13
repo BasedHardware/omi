@@ -138,6 +138,8 @@ class ProjectionReleaseStore:
         self.ghost_settled = False
         self.ghost_skip: str | None = None
         self.ghost_age: str | None = None
+        # Set by missing_target_placement.pull_group: this release follows its chain's.
+        self.pulled = False
 
     def _target_restorable(self, transaction, binding) -> bool:
         """Mirror ``replace_record``'s own raises: anything still raising there
@@ -358,7 +360,7 @@ class ProjectionReleaseStore:
             # A target that never persisted (and was never deleted) re-enters projection,
             # where the same rule places the unit by its own time instead of holding it.
             placed = not restorable and missing_target_placement.target_placeable(
-                transaction, self.store.client, binding, job, held_receipt, now
+                transaction, self.store, binding, job, held_receipt, now, grouped=self.pulled
             )
             if not (restorable or placed):
                 if self._expire_assignment(transaction, segment_id, entry, now, expired, attempts) == 'expired':
@@ -400,13 +402,15 @@ class ProjectionReleaseStore:
                     for index, part in entry['projection_parts'].items()
                     if part.get('state') != 'quarantined'
                 }
+            admitted = missing_target_placement.admitted_fields() if placed else {}
             flow.stage_projection(transaction, entry, 'pending')
-            flow.stage_job(transaction, job, {**job, 'recovery_state': None})
+            flow.stage_job(transaction, job, {**job, 'recovery_state': None, **admitted})
             transaction.update(self.store.ref('results', segment_id), reset)
             transaction.update(
                 self.store.ref('jobs', segment_id),
                 {
                     'recovery_state': None,
+                    **admitted,
                     **({'state': 'committed', 'dead_letter_reason': None} if terminal_input else {}),
                 },
             )
@@ -425,6 +429,8 @@ class ProjectionReleaseStore:
         released = outcome is True or outcome == 'placement'
         if outcome == 'placement':
             missing_target_placement.record('release', 'released')
+            if not self.pulled:
+                missing_target_placement.pull_group(self, segment_id, now)
         if released or self.expired or self.ghost_settled:
             try:
                 mirror_refresh(

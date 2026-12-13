@@ -25,6 +25,12 @@ class SyncAssignmentConflictReason(StrEnum):
     RECORD_ROUTE_OWNER_CHANGED = 'record_route_owner_changed'
     RECORD_PRIVACY_CHANGED = 'record_privacy_changed'
     V3_CUSTODY = 'v3_custody'  # Explicit redirect refused. Enrichment defers with a bounded budget.
+    # Missing-target placement refusals (utils/batch_pipeline/missing_target_placement_guard.py): the unit stays held.
+    PLACEMENT_DELETED_NEARBY = 'placement_deleted_nearby'
+    PLACEMENT_COVERED = 'placement_covered'
+    PLACEMENT_SCRAP = 'placement_scrap'
+    PLACEMENT_EXISTING_ROW = 'placement_existing_row'
+    PLACEMENT_USER_EDITED = 'placement_user_edited'
 
 
 SYNC_ASSIGNMENT_CONFLICT_SUBTYPES = frozenset(reason.value for reason in SyncAssignmentConflictReason)
@@ -45,6 +51,11 @@ SYNC_ASSIGNMENT_CONFLICT_STRUCTURAL = frozenset(
         SyncAssignmentConflictReason.RECORD_ROUTE_OWNER_CHANGED.value,
         SyncAssignmentConflictReason.RECORD_PRIVACY_CHANGED.value,
         SyncAssignmentConflictReason.V3_CUSTODY.value,
+        SyncAssignmentConflictReason.PLACEMENT_DELETED_NEARBY.value,
+        SyncAssignmentConflictReason.PLACEMENT_COVERED.value,
+        SyncAssignmentConflictReason.PLACEMENT_SCRAP.value,
+        SyncAssignmentConflictReason.PLACEMENT_EXISTING_ROW.value,
+        SyncAssignmentConflictReason.PLACEMENT_USER_EDITED.value,
     }
 )
 

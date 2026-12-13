@@ -29,6 +29,8 @@ class EarlyConversation(NamedTuple):
     title: str
     topics: int
     tasks: int
+    # Placed by a missing-target recovery run (``recovery_run_id``): weeks-old speech, never announced.
+    recovered: bool = False
 
 
 def _client(firestore_client: Any) -> Any:
@@ -73,6 +75,7 @@ def _early_conversation(doc_id: str, fields: Dict[str, Any]) -> Optional[EarlyCo
         title=title.strip() if isinstance(title, str) else '',
         topics=len(sections) if isinstance(sections, list) else 0,
         tasks=len(action_items) if isinstance(action_items, list) else 0,
+        recovered=bool(fields.get('recovery_run_id')),
     )
 
 

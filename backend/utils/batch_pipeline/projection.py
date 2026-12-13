@@ -1246,7 +1246,7 @@ class Projector:
                                 self.assign_conversation or conversations_db.assign_sync_conversation,
                                 binding,
                                 job,
-                                self.clock(),
+                                self,
                             )(
                                 binding.owner_id,
                                 incoming,
