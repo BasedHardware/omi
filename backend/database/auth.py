@@ -20,6 +20,12 @@ def _firebase_get_user(uid: str) -> Any:
     return auth.get_user(uid)  # type: ignore[reportUnknownMemberType]  # firebase_admin.auth stub gap
 
 
+def get_email_and_verified(uid: str) -> tuple[Optional[str], bool]:
+    """The account's email and whether Firebase verified it. Errors propagate to the caller."""
+    user: Any = _firebase_get_user(uid)
+    return user.email, user.email_verified is True
+
+
 def get_user_from_uid(uid: str) -> Optional[Dict[str, Any]]:
     try:
         raw_user: Any = _firebase_get_user(uid) if uid else None

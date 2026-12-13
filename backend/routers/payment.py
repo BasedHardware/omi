@@ -17,6 +17,7 @@ from config import prepaid_code_redeem as prepaid_code_config
 from config import play_billing as play_billing_config
 from config import prepaid_year
 from utils import late_subscription_event
+from utils import prepaid_order_ask
 import functools
 import os
 from datetime import datetime, timezone
@@ -990,6 +991,7 @@ def create_checkout_session_endpoint(
     # Validate promotion code early — reject invalid codes before any subscription changes
     resolved_checkout_promo_id = None
     resolved_checkout_attribution = None
+    resolved_promotion = None
     if request.promotion_code and new_owner_coupon_id is None:
         promo_list = stripe.PromotionCode.list(
             code=request.promotion_code, active=True, limit=1, expand=['data.coupon']
@@ -1051,6 +1053,10 @@ def create_checkout_session_endpoint(
     shown_currency = request.currency.lower() if request.currency else None
     if shown_currency is not None and shown_currency != (checkout_currency or 'usd'):
         raise HTTPException(status_code=400, detail="Prices have changed. Please reopen the plan page.")
+
+    # A paid Shopify Pro year whose code looks unused: refuse the first new trial or plan once, with what to do.
+    if prepaid_refusal := prepaid_order_ask.checkout_refusal(uid, promotion=resolved_promotion):
+        return JSONResponse(status_code=400, content=prepaid_refusal)
 
     # Normal checkout flow for new subscriptions (Scenario B or first-time subscribers)
     idempotency_key = str(uuid.uuid4())

@@ -153,6 +153,15 @@ def promotion_code_attribution(promotion_code: Any) -> Dict[str, str]:
     return {**issuance, 'bundle_promotion_code_id': promo_id}
 
 
+def promotion_code_coupon_id(promotion_code: Any) -> Optional[str]:
+    """The coupon id of a resolved PromotionCode (``coupon``, or ``promotion.coupon`` on newer API versions)."""
+    promo = _object_dict(promotion_code)
+    promotion = promo.get('promotion')
+    coupon = promo.get('coupon') or (promotion.get('coupon') if isinstance(promotion, Mapping) else None)
+    coupon_id = coupon.get('id') if isinstance(coupon, Mapping) else coupon
+    return coupon_id if isinstance(coupon_id, str) and coupon_id else None
+
+
 def checkout_promotion_code_ids(session: Any) -> list[str]:
     """Extract only Stripe server-provided PromotionCode IDs from a completed Session."""
     session_dict = _object_dict(session)

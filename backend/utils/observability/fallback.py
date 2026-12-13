@@ -222,6 +222,7 @@ ALLOWED_COMPONENTS = frozenset(
         'capture_day_mark',
         'feature_flags',
         'play_billing',
+        'checkout_prepaid_ask',
         'conversations_v3',
         'other',
     }
