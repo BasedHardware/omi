@@ -73,8 +73,8 @@ func TestEdgeTailBeforeAbort(t *testing.T) {
 			} {
 				ctx, cancel := context.WithCancel(t.Context())
 				client := &tailSocket{in: make(chan incoming, 2)}
-				client.in <- incoming{Message: Message{Data: []byte("head")}}
-				client.in <- incoming{Message: Message{Data: []byte("tail")}}
+				client.in <- incoming{Data: []byte("head")}
+				client.in <- incoming{Data: []byte("tail")}
 				upstream := &tailSocket{in: make(chan incoming, 1), sendErr: tc.sendErr}
 				audio := &EdgeAudio{Rate: lep.RateWide, Decoder: tailDecoder{func() {
 					if tc.code == rules.CodeServiceRestart {
