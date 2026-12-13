@@ -13,6 +13,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/webhookkeys"
 	"github.com/BasedHardware/omi/backend-go/internal/pushd"
 )
 
@@ -180,8 +181,8 @@ func TestLiveAdaptersAreWiredAndMeasured(t *testing.T) {
 	project := strings.SplitN(bench.Raw.Collection("users").Path, "/", 3)[1]
 	uid := redistest.Unique(t, "u")
 	for key, value := range map[string]string{
-		"users:" + uid + ":developer:webhook_status:audio_bytes": "true",
-		"users:" + uid + ":developer:webhook:audio_bytes":        "http://127.0.0.1:9/hook,2",
+		webhookkeys.EnumStatusKey(uid, webhookkeys.AudioBytes):  "true",
+		webhookkeys.EnumSettingKey(uid, webhookkeys.AudioBytes): "http://127.0.0.1:9/hook,2",
 	} {
 		if _, err := redis.Do(t.Context(), "SET", key, value, "EX", "300"); err != nil {
 			t.Fatal(err)

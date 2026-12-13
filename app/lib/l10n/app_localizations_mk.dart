@@ -959,16 +959,6 @@ class AppLocalizationsMk extends AppLocalizations {
   }
 
   @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '$used од $limit зборови користени овој месец';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '$used од $limit увиди добиени овој месец';
-  }
-
-  @override
   String get visibility => 'Видливост';
 
   @override
@@ -4604,9 +4594,6 @@ class AppLocalizationsMk extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'Нема конфигуриран специфичен пристап до податоци.';
 
   @override
-  String get basicPlanDescription => '300 премиум минути + неограничено на уред';
-
-  @override
   String get minutes => 'минути';
 
   @override
@@ -5881,10 +5868,6 @@ class AppLocalizationsMk extends AppLocalizations {
   String get cloudProvider => 'Облачен добавувач';
 
   @override
-  String get premiumMinutesInfo =>
-      '300 премиум минути месечно. Изберете „На уред“ за неограничена бесплатна транскрипција.';
-
-  @override
   String get viewUsage => 'Преглед на користење';
 
   @override
@@ -5961,10 +5944,6 @@ class AppLocalizationsMk extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'Потрошувачката на батеријата ќе се зголеми значајно.';
-
-  @override
-  String get premiumMinutesMonth =>
-      '300 премиум минути месечно. Изберете „На уред“ за неограничена бесплатна транскрипција. ';
 
   @override
   String get audioProcessedLocally =>
@@ -15389,12 +15368,7 @@ class AppLocalizationsMk extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'Ги искористивте $minutes минути за овој месец';
-  }
-
-  @override
-  String get freeCapBody => 'Omi сè уште снима. Изберете како да продолжи транскрипцијата.';
+  String get freeCapBody => 'Omi сè уште снима.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15407,6 +15381,12 @@ class AppLocalizationsMk extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'Ги транскрибира вашите снимки што чекаат';
+
+  @override
+  String get planChoiceRowTitle => 'Omi сè уште снима';
+
+  @override
+  String get planChoiceRowSubtitle => 'Изберете како да продолжи транскрипцијата';
 
   @override
   String get freeCapPhoneSubtitle => 'Бесплатно. Останува вклучено додека не се вратите.';

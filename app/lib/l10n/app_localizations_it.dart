@@ -963,16 +963,6 @@ class AppLocalizationsIt extends AppLocalizations {
   }
 
   @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '$used di $limit parole utilizzate questo mese';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '$used di $limit insight ottenuti questo mese';
-  }
-
-  @override
   String get visibility => 'Visibilità';
 
   @override
@@ -4612,9 +4602,6 @@ class AppLocalizationsIt extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'Nessun accesso ai dati specifico configurato.';
 
   @override
-  String get basicPlanDescription => '300 minuti premium + illimitato sul dispositivo';
-
-  @override
   String get minutes => 'minuti';
 
   @override
@@ -5887,10 +5874,6 @@ class AppLocalizationsIt extends AppLocalizations {
   String get cloudProvider => 'Provider cloud';
 
   @override
-  String get premiumMinutesInfo =>
-      '300 minuti premium al mese. Scegli «Sul Dispositivo» per una trascrizione gratuita illimitata.';
-
-  @override
   String get viewUsage => 'Visualizza utilizzo';
 
   @override
@@ -5969,10 +5952,6 @@ class AppLocalizationsIt extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'Il consumo della batteria aumenterà significativamente.';
-
-  @override
-  String get premiumMinutesMonth =>
-      '300 minuti premium al mese. Scegli «Sul Dispositivo» per una trascrizione gratuita illimitata. ';
 
   @override
   String get audioProcessedLocally =>
@@ -15400,12 +15379,7 @@ class AppLocalizationsIt extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'Hai usato i $minutes minuti di questo mese';
-  }
-
-  @override
-  String get freeCapBody => 'Omi continua a registrare. Scegli come continuare la trascrizione.';
+  String get freeCapBody => 'Omi continua a registrare.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15418,6 +15392,12 @@ class AppLocalizationsIt extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'Trascrive le registrazioni in attesa';
+
+  @override
+  String get planChoiceRowTitle => 'Omi continua a registrare';
+
+  @override
+  String get planChoiceRowSubtitle => 'Scegli come continuare la trascrizione';
 
   @override
   String get freeCapPhoneSubtitle => 'Gratis. Resta attivo finché non torni indietro.';

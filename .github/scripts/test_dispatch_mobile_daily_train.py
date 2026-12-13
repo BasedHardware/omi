@@ -16,6 +16,24 @@ import dispatch_mobile_daily_train as dispatcher  # noqa: E402
 
 
 class DispatchTests(unittest.TestCase):
+    def test_cycle_carries_settings_and_excludes_android(self):
+        with patch.dict(os.environ, {"IOS_PHASED_JUMP_HOURS": "8", "ANDROID_THIN_LIMIT_HOURS": "16"}):
+            variables = dispatcher.build_payload("app", mode="ios-cycle", dry_run=False)["environment"]["variables"]
+        self.assertEqual(variables["TRAIN_MODE"], "ios-cycle")
+        self.assertEqual(variables["TRAIN_PIN_ANDROID"], "skip")
+        self.assertEqual(variables["IOS_PHASED_JUMP_HOURS"], "8")
+        self.assertEqual(variables["ANDROID_THIN_LIMIT_HOURS"], "16")
+        with self.assertRaises(dispatcher.DispatchError):
+            dispatcher.build_payload("app", mode="ios-cycle", dry_run=False, platform="android")
+
+    def test_urgent_requires_exact_ios_scope_and_declaration(self):
+        with patch.dict(os.environ, {"TRAIN_IOS_URGENT": "production-incident"}):
+            for scope, pin in [("", ""), ("both", "1.0.611/1700"), ("ios", "none")]:
+                with self.assertRaises(dispatcher.DispatchError):
+                    dispatcher.build_payload("app", platform=scope, pin_ios=pin, dry_run=False)
+            payload = dispatcher.build_payload("app", platform="ios", pin_ios="1.0.611/1700", dry_run=False)
+            self.assertEqual(payload["environment"]["variables"]["TRAIN_IOS_URGENT"], "production-incident")
+
     def test_payload_targets_the_train_on_main_with_a_non_empty_dry_run_flag(self):
         payload = dispatcher.build_payload("app-1", dry_run=False)
         self.assertEqual(payload["workflowId"], "mobile-daily-train")
@@ -206,7 +224,7 @@ class WaitForBuildTests(unittest.TestCase):
             patch.dict(os.environ, {"CODEMAGIC_API_TOKEN": "token"}),
             patch.object(dispatcher, "_api_post", return_value={"buildId": self.BUILD_ID}),
             patch.object(dispatcher, "_api_get", return_value={"build": {"status": "queued"}}),
-            patch.object(dispatcher.time, "monotonic", side_effect=[0, 0, 2099, 2100]),
+            patch.object(dispatcher.time, "monotonic", side_effect=[0, 0, 7199, 7200]),
             patch.object(dispatcher.time, "sleep") as sleep,
             redirect_stdout(io.StringIO()),
         ):

@@ -59,7 +59,7 @@ env:
 jobs:
   changes:
     name: Detect Desktop Swift Changes
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}
     outputs:
       diff_base: ${{ steps.changed.outputs.diff_base }}
       full_ci: ${{ inputs.nightly_main_sha != '' && 'true' || (steps.tier.outputs.full_ci) }}

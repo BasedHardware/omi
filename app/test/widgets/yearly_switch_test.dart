@@ -210,9 +210,7 @@ Future<_Usage> _pump(
       transcriptionSecondsUsed: 0,
       transcriptionSecondsLimit: 0,
       wordsTranscribedUsed: 0,
-      wordsTranscribedLimit: 0,
       insightsGainedUsed: 0,
-      insightsGainedLimit: 0,
       playBilling: play,
     ),
   );
@@ -732,9 +730,7 @@ void main() {
           transcriptionSecondsUsed: 0,
           transcriptionSecondsLimit: 0,
           wordsTranscribedUsed: 0,
-          wordsTranscribedLimit: 0,
           insightsGainedUsed: 0,
-          insightsGainedLimit: 0,
         ),
       );
       await tester.pumpAndSettle();
@@ -953,9 +949,7 @@ void main() {
           transcriptionSecondsUsed: 0,
           transcriptionSecondsLimit: 0,
           wordsTranscribedUsed: 0,
-          wordsTranscribedLimit: 0,
           insightsGainedUsed: 0,
-          insightsGainedLimit: 0,
         ),
       );
       final conversations = _Conversations(const Duration(days: 1));

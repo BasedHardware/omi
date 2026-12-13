@@ -44,6 +44,7 @@ type batch struct {
 	flags          *edgestore.Flags
 	github         *githubreleases.Client
 	githubConfig   githubreleases.Config
+	jwks           http.RoundTripper // Firebase key transport (see localAuth)
 	namespace      string
 }
 
@@ -77,10 +78,15 @@ func (b *batch) serve(ctx context.Context, opt options, reg registry, ready func
 }
 
 func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Server, error) {
-	if os.Getenv("APID_FIREBASE_JWKS_FILE") != "" && (!demoProject.MatchString(os.Getenv("FIRESTORE_PROJECT")) || !loopback(os.Getenv("FIRESTORE_EMULATOR_HOST"), false)) {
-		return nil, errors.New("APID_FIREBASE_JWKS_FILE requires a loopback demo emulator")
+	var err error
+	if b.jwks, _, err = localAuth(os.Getenv("FIRESTORE_PROJECT"), os.Getenv("FIRESTORE_EMULATOR_HOST"), &b.githubConfig); err != nil {
+		return nil, err
 	}
 	selected, err := reg.resolve(opt.mode, opt.names)
+	if err != nil {
+		return nil, err
+	}
+	shutdown, err := shutdownTimeout()
 	if err != nil {
 		return nil, err
 	}
@@ -98,12 +104,12 @@ func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Se
 	// In the local full-mode proof, count admissions without persisting user hints.
 	var hook apix.ActivityHook
 	if opt.mode == ModeFull && os.Getenv("FIRESTORE_EMULATOR_HOST") != "" {
-		counter := prometheus.NewCounter(prometheus.CounterOpts{Name: "apid_emulator_activity_total", Help: "Activity admissions in the local full-mode proof."})
+		counter := prometheus.NewCounter(prometheus.CounterOpts{Name: "omi_apid_emulator_activity_total", Help: "Activity admissions in the local full-mode proof."})
 		b.metrics.MustRegister(counter)
 		hook = func(context.Context, apix.Activity) { counter.Inc() }
 	}
 	server, err := apix.New(apix.Config{ActivityHook: hook, Addr: opt.addr, OpsAddr: opt.ops, Timeouts: apix.DefaultTimeouts(), MaxSeries: registrySeriesBudget,
-		LogSalt: salt, ShutdownTimeout: 10 * time.Second}, auth, b, b, b.metrics, clock.System{}, slog.Default())
+		LogSalt: salt, ShutdownTimeout: shutdown}, auth, b, b, b.metrics, clock.System{}, slog.Default())
 	if err != nil {
 		return nil, err
 	}
@@ -219,7 +225,11 @@ func (b *batch) openDocs(ctx context.Context, auth apix.Authenticators, names []
 	if project == "" || emulator != "" && (!demoProject.MatchString(project) || !loopback(emulator, false)) {
 		return errors.New("require FIRESTORE_PROJECT and a loopback demo project for emulation")
 	}
-	docs, err := docstore.Open(ctx, docstore.Config{Project: project, Emulator: emulator})
+	primary, err := primaryFirestoreConfig(project, emulator)
+	if err != nil {
+		return err
+	}
+	docs, err := docstore.Open(ctx, primary)
 	if err != nil {
 		return errors.New("cannot open Firestore")
 	}
@@ -238,22 +248,11 @@ func (b *batch) openDocs(ctx context.Context, auth apix.Authenticators, names []
 		}
 		b.flags = edgestore.NewFlags(cfg, clock.System{}, slog.Default())
 	}
-	return b.configureAuth(auth, project, emulator)
+	return b.configureAuth(auth, project)
 }
 
-func (b *batch) configureAuth(auth apix.Authenticators, project, emulator string) error {
-	var err error
-	client := &http.Client{Timeout: 3 * time.Second}
-	if keys := os.Getenv("APID_FIREBASE_JWKS_FILE"); keys != "" {
-		if !demoProject.MatchString(project) || !loopback(emulator, false) {
-			return errors.New("fixture JWKS requires a loopback demo emulator")
-		}
-		b.githubConfig.Base = "http://127.0.0.1:1"
-		client.Transport, err = loadFixture(keys)
-		if err != nil {
-			return err
-		}
-	}
+func (b *batch) configureAuth(auth apix.Authenticators, project string) error {
+	client := &http.Client{Timeout: 3 * time.Second, Transport: b.jwks}
 	verifier, err := firebaseauth.New(firebaseauth.Config{ProjectID: project, Clock: clock.System{}, HTTPClient: client})
 	if err != nil {
 		return err

@@ -21,9 +21,7 @@ UserSubscriptionResponse _subscription(PlanType plan, {String? mode = 'managed'}
       transcriptionSecondsUsed: 0,
       transcriptionSecondsLimit: 0,
       wordsTranscribedUsed: 0,
-      wordsTranscribedLimit: 0,
       insightsGainedUsed: 0,
-      insightsGainedLimit: 0,
       transcriptionAllowance:
           mode == null ? null : TranscriptionAllowanceSnapshot(mode: mode, reason: 'plan_within_allowance'),
     );

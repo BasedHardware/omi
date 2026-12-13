@@ -1,0 +1,82 @@
+{{- if or (not (kindIs "bool" .Values.trafficEnabled)) .Values.trafficEnabled }}
+{{- fail "this chart has no traffic admission" }}
+{{- end }}
+{{- $labels := dict "app.kubernetes.io/name" "apid" "app.kubernetes.io/instance" .Release.Name }}
+{{- $repo := required "image.repository is required" .Values.image.repository }}
+{{- $image := "" }}
+{{- if .Values.image.digest }}
+{{- if not (regexMatch "^sha256:[a-f0-9]{64}$" .Values.image.digest) }}
+{{- fail "image.digest must be a sha256 digest" }}
+{{- end }}
+{{- $image = printf "%s@%s" $repo .Values.image.digest }}
+{{- else }}
+{{- if gt (int .Values.replicaCount) 0 }}
+{{- fail "positive replicas require image.digest" }}
+{{- end }}
+{{- $image = printf "%s:%s" $repo (required "image.tag is required" .Values.image.tag) }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels: {{ toYaml $labels | nindent 6 }}
+  template:
+    metadata:
+      labels: {{ toYaml $labels | nindent 8 }}
+        service_name: apid
+        omi_image_revision: {{ .Values.image.digest | trimPrefix "sha256:" | trunc 40 | quote }}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 35
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: apid
+          image: {{ $image | quote }}
+          args: ["--mode=read-only", "--allowlist=desktop", "--listen=127.0.0.1:8080", "--ops-listen=127.0.0.1:9090"]
+          env:
+            - {name: REDIS_DB_HOST, value: {{ required "redisHost is required" .Values.redisHost | quote }}}
+            - {name: REDIS_DB_PORT, value: "6379"}
+          ports:
+            - {name: http, containerPort: 8080}
+            - {name: ops, containerPort: 9090}
+          readinessProbe:
+            exec:
+              command: ["/apid", "--probe", "/readyz"]
+            timeoutSeconds: 5
+          livenessProbe:
+            exec:
+              command: ["/apid", "--probe", "/healthz"]
+            timeoutSeconds: 5
+            initialDelaySeconds: 30
+          resources: {{ toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  type: ClusterIP
+  # Reserve the private name without publishing any pod endpoints.
+  ports:
+    - {name: http, port: 8080, targetPort: 8080}
+{{- if gt (int .Values.replicaCount) 0 }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {{ toYaml $labels | nindent 6 }}
+{{- end }}
