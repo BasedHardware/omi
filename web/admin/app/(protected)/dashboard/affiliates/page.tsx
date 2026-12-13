@@ -17,9 +17,11 @@ export default function AffiliatesPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-3xl font-bold">Affiliates</h1>
-        <p className="text-muted-foreground">
-          Browse all affiliates and manage commission payouts
+        <h1 className="text-2xl font-semibold leading-tight tracking-tight sm:text-3xl">
+          Affiliates
+        </h1>
+        <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
+          Find an affiliate or review unpaid commissions.
         </p>
       </div>
 

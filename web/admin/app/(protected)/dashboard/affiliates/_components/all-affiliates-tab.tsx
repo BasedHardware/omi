@@ -94,14 +94,18 @@ export function AllAffiliatesTab({
           <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             aria-label="Search affiliates"
-            placeholder="Name, email, ref code or coupon"
+            placeholder="Search affiliates"
+            title="Search by name, email, referral code or coupon"
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
             className="pl-9"
           />
         </div>
         <Select value={status} onValueChange={setStatus}>
-          <SelectTrigger className="min-w-0 flex-1 sm:w-[160px] sm:flex-none">
+          <SelectTrigger
+            aria-label="Affiliate status"
+            className="min-w-[136px] flex-1 sm:w-[160px] sm:flex-none"
+          >
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -115,6 +119,7 @@ export function AllAffiliatesTab({
         <Button
           variant="outline"
           size="sm"
+          className="flex-auto sm:flex-none"
           onClick={refresh}
           disabled={loading || seconds > 0}
         >
