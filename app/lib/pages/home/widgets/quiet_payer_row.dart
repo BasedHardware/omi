@@ -1,5 +1,5 @@
 // Home's quiet row for a reader whose saved Omi has recorded nothing for 5 days: every paying monthly
-// reader and, behind the mobile-home-quiet-owner-row test, half of every other owner.
+// reader and, behind the mobile-home-quiet-owner-row-v2 test, half of every other owner.
 // It decides who sees it (unknown answers show nothing) and sends its two Subscription events.
 
 import 'dart:async';
@@ -13,6 +13,7 @@ import 'package:omi/backend/http/api/payment.dart' as payment_api;
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/gen/payments_wire.g.dart' as wire;
+import 'package:omi/models/subscription.dart';
 import 'package:omi/pages/conversations/home/home_row_shell.dart';
 import 'package:omi/pages/episodes/episode_presentation.dart';
 import 'package:omi/pages/settings/device_settings.dart';
@@ -26,6 +27,7 @@ import 'package:omi/providers/local_recordings_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/experiments/home_quiet_owner_row_gate.dart';
+import 'package:omi/services/experiments/pendant_absence.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/analytics/registry/typed_events.dart';
@@ -50,25 +52,43 @@ bool? paidMonthlyFromYearlySwitch(wire.GeneratedYearlySwitchResponse? offer) =>
 
 Future<bool?> _loadMonthlyPayer() async => paidMonthlyFromYearlySwitch(await payment_api.getYearlySwitch());
 
+/// The server holds or has deferred audio for this account: the Omi recorded and the recordings are
+/// waiting, so "Check your Omi" would be wrong.
+bool _serverHoldsAudio(UserSubscriptionResponse response) {
+  final held = response.heldAudio;
+  final backlog = response.processingBacklog;
+  return (held != null && (held.count > 0 || held.seconds > 0)) ||
+      response.cloudHeldAudio != null ||
+      (backlog != null &&
+          (backlog.heldAudioCount > 0 ||
+              backlog.heldAudioSeconds > 0 ||
+              backlog.deferredConversations > 0 ||
+              backlog.deferredSeconds > 0));
+}
+
+DateTime? _lastPendantConnection() => PendantAbsence.instance.lastConnectedAt(SharedPreferencesUtil().uid);
+
 /// Home's quiet row for a paying monthly reader whose Omi has recorded nothing for 5 days.
 ///
 /// Shown only when all hold: a paid monthly subscription with subscription UI allowed and no
-/// payment issue (that row wins); an Omi pendant is paired and not connected; the conversation list
-/// has loaded, unfiltered, and its newest conversation is older than [quietPayerAfter]; and nothing
-/// is being recorded or is on its way to a conversation (live capture, processing, held recordings,
-/// pendant audio waiting to sync). Unknown answers show nothing. The row leaves by itself when a
-/// conversation arrives or the Omi connects. Check opens the device page, the one the Home device
-/// chip opens for a paired Omi.
+/// payment issue (that row wins); an Omi pendant is paired and not connected, and the app has not
+/// seen it connect within [quietPayerAfter]; the conversation list has loaded, unfiltered, and its
+/// newest conversation is older than [quietPayerAfter]; the subscription read shows no audio held or
+/// deferred on the server; and nothing is being recorded or is on its way to a conversation (live
+/// capture, processing, held recordings, pendant audio waiting to sync). Unknown answers show
+/// nothing. The row leaves by itself when a conversation arrives or the Omi connects. Check opens
+/// the device page, the one the Home device chip opens for a paired Omi.
 ///
 /// Every other owner in the same situation whose plan is read and is not a paid monthly price (the
 /// free plan, or a Stripe plan the yearly-switch answer calls yearly, trial or discounted) is in the
-/// `mobile-home-quiet-owner-row` test (see [_QuietOwnerSlot]). A paid plan whose interval the app
+/// `mobile-home-quiet-owner-row-v2` test (see [_QuietOwnerSlot]). A paid plan whose interval the app
 /// cannot read (billed by Google Play, set to cancel, not active) is in neither.
 class QuietPayerRow extends StatefulWidget {
   const QuietPayerRow({
     super.key,
     this.loadMonthlyPayer,
     this.rememberedDevice,
+    this.lastPendantConnection,
     this.devicePage,
     this.readOwnerFlag,
     this.assignOwnerArm,
@@ -80,6 +100,10 @@ class QuietPayerRow extends StatefulWidget {
 
   /// The pairing the app remembers before the device provider has read it; tests swap in a fake.
   final BtDevice Function()? rememberedDevice;
+
+  /// When the app last saw this account's pendant connect, or null; tests swap in a fake.
+  /// Defaults to [PendantAbsence.lastConnectedAt].
+  final DateTime? Function()? lastPendantConnection;
 
   /// The page Check opens; tests swap in a plain page. Defaults to [DeviceSettings].
   final Widget Function()? devicePage;
@@ -118,10 +142,11 @@ class _QuietPayerRowState extends State<QuietPayerRow> {
   @override
   Widget build(BuildContext context) {
     // A Stripe subscription whose monthly price is read below, the free plan (an owner), or nothing:
-    // an unread plan, a payment issue (that row wins) or a paid plan whose interval the app cannot read.
+    // an unread plan, a payment issue (that row wins), audio the server holds or deferred, or a paid
+    // plan whose interval the app cannot read.
     final plan = context.select<UsageProvider?, ({String? subscriptionId})?>((usage) {
       final response = usage?.subscription;
-      if (response == null || response.paymentIssue != null) return null;
+      if (response == null || response.paymentIssue != null || _serverHoldsAudio(response)) return null;
       final id = yearlySwitchCandidate(usage);
       if (id != null) return (subscriptionId: id);
       final plan = response.subscription.plan;
@@ -152,7 +177,11 @@ class _QuietPayerRowState extends State<QuietPayerRow> {
     if (!list.refreshing) _settledNewest = list.newest;
     final newest = _settledNewest;
     if (plan == null || !omiOffline || newest == null) return const SizedBox.shrink();
-    if (clock.now().difference(newest) <= quietPayerAfter) return const SizedBox.shrink();
+    final now = clock.now();
+    if (now.difference(newest) <= quietPayerAfter) return const SizedBox.shrink();
+    // It connected recently and still nothing arrived: the owner wore it, so "check your Omi" is wrong.
+    final connected = (widget.lastPendantConnection ?? _lastPendantConnection)();
+    if (connected != null && now.difference(connected) <= quietPayerAfter) return const SizedBox.shrink();
     return _NothingInFlight(row: widget, subscriptionId: plan.subscriptionId);
   }
 }
@@ -205,7 +234,7 @@ class _NothingInFlight extends StatelessWidget {
       };
 }
 
-/// The `mobile-home-quiet-owner-row` test at its opportunity: an owner who is not paying monthly, signed
+/// The `mobile-home-quiet-owner-row-v2` test at its opportunity: an owner who is not paying monthly, signed
 /// in, with the Home tab selected in the foreground. The rule is read there; an on answer holds for the
 /// app session, an off, failed or late one shows nothing and is read again at the next opportunity.
 /// Both arms record the exposure once per app session; the test arm shows the same row, control
