@@ -77,8 +77,10 @@ func testAdvertisementClassifiesAFind() {
     precondition(classify(ad(name: "Pendant", manufacturer: [0xFF])) == nil)
     precondition(classify(ad(name: "Omi", manufacturer: limitlessData)) == nil)
     precondition(classify(ad(manufacturer: limitlessData)) == nil)
-    // An Omi pendant renamed "...Pendant" still advertises the Omi service and stays Omi.
+    // An advertised catalog service wins over a name, even for an entry listed after the name entry.
     precondition(classify(ad(name: "Omi Pendant", services: [omiService], manufacturer: limitlessData))?.key == "omi_service")
+    let plaudService = CBUUID(string: "00001910-0000-1000-8000-00805F9B34FB")
+    precondition(classify(ad(name: "Pendant", services: [plaudService], manufacturer: limitlessData))?.key == "plaud_service")
     // PLAUD NotePin S: company id 0x005D, little-endian, then its payload.
     precondition(classify(ad(manufacturer: [0x5D, 0x00, 0x04, 0x56, 0xCF, 0x00, 0x11]))?.key == "plaud_company")
     precondition(classify(ad(manufacturer: [0x5D, 0x00, 0x04])) == nil)
