@@ -119,7 +119,7 @@ from utils.observability.external_lists import (
 from utils.observability.firestore_request_reads import ReadComponent, read_component
 from utils import external_list_reads as external_lists
 from utils import external_polling_cache as polling_cache
-from utils.developer_item_reads import project_structured_defaults, read_conversation_item
+from utils.developer_item_reads import project_structured_defaults, read_conversation_item, redact_developer_summaries
 from utils.conversations import transcribing_hold
 from config.home import home_transcription_presentation_gate_enabled
 from config.refactor_modes import FROM_SEGMENTS_CONTINUED_PROCESSING_MODE_ENV, serving_for
@@ -1296,7 +1296,7 @@ def get_developer_daily_summaries(
             raise HTTPException(status_code=503, detail='Daily recap data is temporarily unavailable') from None
         returned_count = len(summaries)
         status = 200
-        return {'summaries': summaries}
+        return {'summaries': redact_developer_summaries(summaries, auth, authorize_memory_external_default_memory_read)}
     finally:
         _audit_developer_read(
             request=request,
@@ -1343,7 +1343,7 @@ def get_developer_daily_summary(
             raise HTTPException(status_code=503, detail='Daily recap data is temporarily unavailable') from None
         status = 200
         returned_count = 1
-        return validated
+        return redact_developer_summaries([validated], auth, authorize_memory_external_default_memory_read)[0]
     finally:
         _audit_developer_read(
             request=request,
