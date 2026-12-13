@@ -16,6 +16,8 @@ func renderPage(row Detail, now time.Time) map[string]any {
 			anchor = *row.FinishedAt
 		}
 		switch {
+		case row.Transcribing:
+			body["home_step"] = "transcribing"
 		case now.Sub(anchor) > 6*time.Hour:
 			body["home_step"] = "failed"
 		case strings.TrimSpace(row.Title) == "":

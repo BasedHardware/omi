@@ -67,15 +67,6 @@ func TestBYOKChunksBypassEntitlementHoldAndMetering(t *testing.T) {
 	if platform.SessionID != byok.SessionID {
 		t.Fatalf("chunks split across sessions: %q %q", platform.SessionID, byok.SessionID)
 	}
-	var platformDeadline, byokDeadline bool
-	if err = s.pool.QueryRow(ctx, `SELECT bool_or(allowance_deadline IS NOT NULL) FILTER (WHERE chunk_key=$1),
-		bool_or(allowance_deadline IS NOT NULL) FILTER (WHERE chunk_key=$2) FROM session_chunks`,
-		platform.Key, byok.Key).Scan(&platformDeadline, &byokDeadline); err != nil {
-		t.Fatal(err)
-	}
-	if !platformDeadline || byokDeadline {
-		t.Fatalf("allowance deadlines: platform=%t byok=%t", platformDeadline, byokDeadline)
-	}
 	claims, err := s.Claim(ctx, session.GPU, 4, 10, time.Minute)
 	if err != nil || len(claims) != 1 || claims[0].Chunk.Key != byok.Key {
 		t.Fatalf("held tenant claims = %+v, %v; want only the BYOK chunk", claims, err)
@@ -168,5 +159,65 @@ func TestBYOKVendorAndExpiredGrantsAreNotMetered(t *testing.T) {
 	}
 	if seconds, calls := ownerUsage(t, s); seconds != 0 || calls != 0 {
 		t.Fatalf("BYOK vendor and expired grants metered %v seconds and %d calls", seconds, calls)
+	}
+}
+
+func TestParkedUploadSurvivesDeadlineAndReleases(t *testing.T) {
+	s, q := testStore(t)
+	ctx := t.Context()
+	if err := q.HoldCondition(ctx, "owner", queue.Entitlement, 1); err != nil {
+		t.Fatal(err)
+	}
+	var platform, byok session.Chunk
+	if err := q.Tenant(ctx, "owner", func(sc *queue.Scope) error {
+		platform = addFundedChunk(t, s, sc.Admitting(), 100, session.GPU, session.PlatformFunded)
+		byok = addFundedChunk(t, s, sc.Admitting(), 102, session.GPU, session.BYOKFunded)
+		_, _, err := s.AdmitUpload(ctx, sc.Admitting(), "mixed", []session.Chunk{platform, byok}, session.UploadDetails{Files: 2, Lane: "fresh"})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	check := func(handle string, reason any, poll int) {
+		t.Helper()
+		err := q.Tenant(ctx, "owner", func(sc *queue.Scope) error {
+			status, err := s.Status(ctx, sc.Admitting(), handle)
+			if err != nil {
+				return err
+			}
+			raw, err := json.Marshal(status)
+			if err != nil {
+				return err
+			}
+			var wire map[string]any
+			if err := json.Unmarshal(raw, &wire); err != nil {
+				return err
+			}
+			if wire["reason_code"] != reason || wire["poll_after_ms"] != float64(poll) || wire["retry_after"] != nil || wire["result"] != nil || status.Failed != 0 {
+				t.Errorf("want reason %v, poll %d, got %s", reason, poll, raw)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(platform.Key.UploadID(), "allowance_held", 300000)
+	check(byok.Key.UploadID(), nil, 3000)
+	check("mixed", nil, 3000)
+	if _, err := s.pool.Exec(ctx, "UPDATE session_chunks SET allowance_deadline=statement_timestamp()-interval '1 day' WHERE chunk_key=$1", platform.Key); err != nil {
+		t.Fatal(err)
+	}
+	claims, err := s.Claim(ctx, session.GPU, 4, 10, time.Minute)
+	if err != nil || len(claims) != 1 || claims[0].Chunk.Key != byok.Key {
+		t.Fatalf("held claims = %+v, %v", claims, err)
+	}
+	check(platform.Key.UploadID(), "allowance_held", 300000)
+	if err = q.Release(ctx, "owner", queue.Entitlement, 2); err != nil {
+		t.Fatal(err)
+	}
+	check(platform.Key.UploadID(), nil, 3000)
+	claims, err = s.Claim(ctx, session.GPU, 4, 10, time.Minute)
+	if err != nil || len(claims) != 1 || claims[0].Chunk.Key != platform.Key {
+		t.Fatalf("restored claims = %+v, %v", claims, err)
 	}
 }

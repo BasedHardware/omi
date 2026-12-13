@@ -19,6 +19,7 @@ type UploadStatus struct {
 	Failed     int           `json:"failed_segments"`
 	Lane       string        `json:"lane"`
 	PollAfter  int           `json:"poll_after_ms"`
+	Reason     string        `json:"reason_code,omitempty"`
 	Result     *UploadResult `json:"result,omitempty"`
 }
 
@@ -40,21 +41,27 @@ func (s *Store) Status(ctx context.Context, a queue.Admitting, handle string) (U
 	rows, err := s.pool.Query(ctx, `SELECT c.state,
 		COALESCE(s.deleted_at IS NOT NULL,false),COALESCE(s.revision>s.flushed,false),
 		c.result IS NOT NULL,COALESCE(s.conversation_id,''),
- COALESCE(NOT s.live AND s.session_id='bss_'||c.chunk_key,false),
-		COALESCE((c.upload_details->($2::text)->>0)::integer,1), COALESCE(c.upload_details->($2::text)->>1,'fresh')
-		FROM session_chunks c LEFT JOIN sessions s USING(uid,session_id)
+		COALESCE(NOT s.live AND s.session_id='bss_'||c.chunk_key,false),
+		COALESCE((c.upload_details->($2::text)->>0)::integer,1), COALESCE(c.upload_details->($2::text)->>1,'fresh'),
+		c.state='pending' AND c.route='gpu' AND t.entitlement_check_at IS NOT NULL
+		  AND NOT COALESCE(c.metadata->>'funding'='byok',false)
+		FROM session_chunks c JOIN queue_tenants t USING(uid) LEFT JOIN sessions s USING(uid,session_id)
 		WHERE c.uid=$1 AND c.upload_ids @> ARRAY[$2::text]`, a.Tenant(), handle)
 	if err != nil {
 		return UploadStatus{}, err
 	}
 	defer rows.Close()
 	result := &UploadResult{New: []string{}, Updated: []string{}, Errors: []string{}}
+	parked := 0
 	for rows.Next() {
 		var state session.State
-		var deleted, dirty, hasResult, creates bool
+		var deleted, dirty, hasResult, creates, held bool
 		var cid string
-		if err := rows.Scan(&state, &deleted, &dirty, &hasResult, &cid, &creates, &status.Files, &status.Lane); err != nil {
+		if err := rows.Scan(&state, &deleted, &dirty, &hasResult, &cid, &creates, &status.Files, &status.Lane, &held); err != nil {
 			return UploadStatus{}, err
+		}
+		if held && !deleted {
+			parked++
 		}
 		status.addChunk(result, state, deleted, dirty, hasResult, cid, creates)
 	}
@@ -81,6 +88,11 @@ func (s *Store) Status(ctx context.Context, a queue.Admitting, handle string) (U
 		status.Result = result
 	} else if status.Processed > 0 {
 		status.Status = "processing"
+	}
+	// A mixed upload keeps polling normally while any other work can progress.
+	if parked > 0 && parked+status.Successful == status.Total {
+		status.Reason = "allowance_held"
+		status.PollAfter = 300000
 	}
 	return status, nil
 }

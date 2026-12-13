@@ -137,7 +137,8 @@ func (b *batch) chats() (apix.Unit, error) {
 }
 
 func (b *batch) conversations() (apix.Unit, error) {
-	return conversations.Unit(conversationviews.New(b.docs, crypt.New(b.secret)), clock.System{}), nil
+	views := conversationviews.New(b.docs, crypt.New(b.secret)).WithBatchStage(strings.ToLower(strings.TrimSpace(os.Getenv("OMI_ENV_STAGE"))), slog.Default())
+	return conversations.Unit(views, clock.System{}), nil
 }
 
 func (b *batch) folders() (apix.Unit, error) {

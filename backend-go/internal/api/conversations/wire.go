@@ -50,6 +50,15 @@ func Render(row Detail) map[string]any {
 		body["apps_results"] = row.AppResults
 	}
 	body["source"], body["status"], body["visibility"] = row.Source, row.Status, row.Visibility
+	if row.Admission != "" {
+		body["transcription_admission"] = string(row.Admission)
+	}
+	if row.Overdue {
+		body["transcription_wait"] = "overdue"
+	}
+	if row.Transcribing || row.Overdue || row.Admission != "" {
+		body["summary_retryable"] = false
+	}
 	if row.Protection == "" {
 		body["data_protection_level"] = nil
 	} else {

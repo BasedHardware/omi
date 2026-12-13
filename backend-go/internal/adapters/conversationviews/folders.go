@@ -67,12 +67,16 @@ func pageScan(scan docstore.GroupScan) docstore.GroupScan {
 		"visibility", "is_locked", "discarded", "data_protection_level", "structured",
 		"user_title", "transcript_segments", "transcript_segments_compressed",
 		"sync_bridge_pending", "relevance_decision", "home_transcription_deadline_at",
-		"episode_transcription_deadline_at",
+		"episode_transcription_deadline_at", "home_transcription_pending_at", "episode_transcription_pending_at",
+		"record_projection_revision", "record_upload_failed", "finalization_status", "record_audio_closed",
+		"server_batch_audio_closed", "record_admitted_at", "home_transcription_queue_observed_at",
+		"summary_completed_at", "summary_output_present",
 	}
 	return scan
 }
 
 type pageOptions struct {
+	pending                             map[string]string
 	now                                 time.Time
 	archive, hideHome, captures, folder bool
 }
@@ -82,7 +86,12 @@ func (s *Store) readPage(ctx context.Context, call apix.Call, scan docstore.Grou
 	var result conversations.Page
 	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
 		result = conversations.Page{Rows: make([]Detail, 0, scan.Limit)}
-		return s.fillPage(tx, owner, pageScan(scan), opts, &result)
+		opts.pending = make(map[string]string)
+		if err := s.fillPage(tx, owner, pageScan(scan), opts, &result); err != nil {
+			return err
+		}
+		s.admissions(tx, result.Rows, opts.pending, opts.now)
+		return nil
 	})
 	if err != nil {
 		return conversations.Page{}, err
@@ -256,11 +265,17 @@ func (s *Store) listCandidate(tx docstore.TenantReadTx, owner string, candidate 
 	}
 	row.BridgePending, row.RelevanceDecision = nil, nil
 	if !row.Locked {
-		if err := hydrateDetailMultipart(tx, id, &row, opts.archive); err != nil {
+		if err = hydrateDetailMultipart(tx, id, &row, opts.archive); err != nil {
 			return Detail{}, err
 		}
 	}
-	return s.decodeListRow(owner, row, candidate.UpdateTime, opts.archive)
+	wait := row.wait
+	row.wait = captureWait{}
+	detail, err := s.decodeListRow(owner, row, candidate.UpdateTime, opts.archive)
+	if err == nil && wait.present(&detail, row, opts.now) {
+		opts.pending[id] = row.UserTitle
+	}
+	return detail, err
 }
 
 func (s *Store) decodeFolderRow(owner string, row storedDetail, includeDiscarded bool) (Detail, error) {
@@ -308,7 +323,7 @@ func storedProjection(fields map[string]any) (storedDetail, error) {
 		Protection: valueOr(str("data_protection_level"), ""), UserTitle: valueOr(str("user_title"), ""),
 		Transcript: fields["transcript_segments"], Compressed: flag("transcript_segments_compressed"),
 		BridgePending: object("sync_bridge_pending"), RelevanceDecision: object("relevance_decision"),
-		TranscriptionDue: stamp("home_transcription_deadline_at"), EpisodeTranscriptDue: stamp("episode_transcription_deadline_at"),
+		wait: readWait(fields),
 	}
 	if updated := stamp("updated_at"); updated != nil {
 		row.UpdatedAt = *updated
