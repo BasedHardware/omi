@@ -67,6 +67,32 @@ Run `npm test -- record-navigation.test.tsx` in `web/admin`. The tests exercise
 page components with synthetic responses, without changing enforcement,
 reporting or billing data.
 
+## Subscription CSV
+
+The export uses the existing subscription list and the same search predicate as
+the table. It starts at the first page for the selected status, including
+canceled records on All, then checks every page for name, email or subscription
+ID matches. Search text stays in the browser. This report follows the account
+listing, which has a broader product and status range than the MRR cards.
+Stripe can change between reads. This is a paginated report, not a snapshot.
+
+Each GET requires `finance:read`. Include only the table and export fields,
+complete any remaining item pages, and return the authenticated viewer with
+cache disabled. A changed viewer, revoked access, duplicate ID, missing cursor,
+or incomplete page invalidates the export. Cancel discards the pending result
+and prevents further reads. Retry starts from page one.
+
+The browser builds a private UTF-8 CSV with one row per subscription item,
+or a single row with blank item fields if there are none. Dates are UTC.
+`unit_amount_minor` preserves the Stripe decimal unit price in the stated
+currency's minor units. Quantity is separate. A blank amount is unknown.
+Customer names and emails are sensitive. Formula-like cells receive a leading
+apostrophe. The application stores no copy of the file.
+
+Run `npm test -- subscription-csv.test.ts subscription-export.test.tsx app/api/omi/subscriptions/__tests__/route.test.ts`
+from `web/admin`. Check a filtered download and a second-page failure in the
+browser before release. Use only synthetic customers for screenshots.
+
 ## Admin shell and page states
 
 The dashboard layout owns the viewport and the scrollable main area. The
@@ -85,4 +111,4 @@ Implementation checklist
 - [x] Restore the selected record and cursor correctly after delayed requests.
 - [x] Distinguish loaded rows from totals and hide unavailable actions behind disabled controls.
 - [ ] Reconcile the separate App Payouts aggregator across accounts before displaying program-wide totals. Check cursor continuity, duplicate destinations and per-account failures.
-- [ ] Enable subscription export only when a real scoped export is implemented.
+- [x] Export matching subscriptions only after every scoped page succeeds.
