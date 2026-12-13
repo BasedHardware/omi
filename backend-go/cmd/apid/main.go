@@ -82,7 +82,8 @@ func podListener(addr string) bool {
 
 func listenerFlag(addr *string, allowPod bool) func(string) error {
 	return func(value string) error {
-		if *addr != "" || !loopback(value, true) && !(allowPod && podListener(value)) {
+		accepted := loopback(value, true) || allowPod && podListener(value)
+		if *addr != "" || !accepted {
 			return errors.New("invalid listener")
 		}
 		*addr = value
