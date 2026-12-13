@@ -1,0 +1,9 @@
+{
+  "ids": ["Alpha", "Beta"],
+  "steps": [
+    {"action": "enter", "id": "Alpha", "selected": ["Alpha"], "merge": "disabled"},
+    {"action": "toggle", "id": "Beta", "selected": ["Alpha", "Beta"], "merge": "enabled"},
+    {"action": "toggle", "id": "Alpha", "selected": ["Beta"], "merge": "disabled"},
+    {"action": "cancel", "selected": [], "merge": "hidden"}
+  ]
+}

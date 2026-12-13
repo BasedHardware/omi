@@ -107,7 +107,7 @@ from utils.executors import db_executor, run_blocking, storage_executor, sync_ex
 from utils.metrics import OMI_PIPELINE_RECORD_WAIT_ANSWERS_TOTAL, OMI_PIPELINE_RECORD_WAIT_MEMO_HITS_TOTAL
 from utils.observability.fallback import record_fallback
 from utils.observability.stt_cap_dispatch import BATCH_ADMISSION_STAGE_SECONDS
-from utils.sync.admission_responses import sync_content_in_progress_response
+from utils.sync.admission_responses import privacy_blocked_response, sync_content_in_progress_response
 from utils.sync.stage import current_stage
 from utils.sync.capture import chunk_identity
 from utils.sync.deleted_conversation import (
@@ -792,6 +792,11 @@ def _upload_route_inputs(
     return admission_language, sampled
 
 
+def _intake_mode(uid, admission_store):
+    # Committed journal content cannot fall back to a legacy claimant.
+    return LegacySyncMode.DARK if admission_store is not None else legacy_dark.current_mode(uid)
+
+
 async def accept_upload(
     *,
     uid: str,
@@ -819,6 +824,7 @@ async def accept_upload(
     release: str | None = None,
     tail_capture_received_at: float | None = None,
     _coalescing_group: dict | None = None,
+    admission_store: FirestoreStore | None = None,
 ) -> JSONResponse | None:
     """None preserves a prior legacy receipt; batch outcomes never fall through.
 
@@ -835,9 +841,9 @@ async def accept_upload(
     phase = 'receipt_read'
     started = time.monotonic()
     try:
-        # A2 seam: the sync upload admission (intakes, jobs, owners, queues, control) is mirrored in shadow mode.
+        # A journal store is fenced per claim. Never cache it in the namespace-wide shadow store.
         store = await run_blocking(
-            db_executor, lambda: shadow_from_env(FirestoreStore(f'batch_pipeline_{current_stage()}'))
+            db_executor, lambda: admission_store or shadow_from_env(FirestoreStore(f'batch_pipeline_{current_stage()}'))
         )
         previous = await run_blocking(db_executor, store.run, lambda tx: tx.get('content', f'{uid}/{content_id}'))
         previous = await _coalescing_previous(store, previous, public_job_id, _coalescing_group)
@@ -868,10 +874,12 @@ async def accept_upload(
                 pin = await go_session_intake.admission_pin(uid, store)
             except go_session_intake.GoAdmissionUnavailable:
                 return sync_unavailable_response()
-        if pin.admits_go and (byok_enabled or not session_log_configured()):
+        if pin.admits_go and (byok_enabled or not session_log_configured() or admission_store is not None):
+            # A journal claim completes only on its own fenced batch receipt, which Go
+            # cannot issue: keep the original in journal custody and retry later.
             return sync_unavailable_response()
         phase = 'ownership_fence'
-        mode = await run_blocking(db_executor, legacy_dark.current_mode, uid)
+        mode = await run_blocking(db_executor, _intake_mode, uid, admission_store)
         adopt = None
         if previous:
             if mode is LegacySyncMode.ON:
@@ -913,6 +921,7 @@ async def accept_upload(
             requires_compute_admission=True,
             conversation_id=conversation_id,
             privacy_generation=_coalescing_generation(_coalescing_group),
+            journal_generation=getattr(admission_store, 'generation', None),
             capture_source_conversation_id=(intake_context or {}).get('capture_source_conversation_id'),
         )
         phase = 'authorization'
@@ -921,23 +930,25 @@ async def accept_upload(
         user = snapshots['user']
         target = snapshots.get('conversations', {}).get(conversation_id) or {}
         user, target = _coalescing_language(user, target, _coalescing_group)
-        pin = await go_session_intake.enroll_external_owner(
-            uid,
-            store,
-            content_id,
-            pin,
-            previous,
-            mode,
-            policy,
-            exclusions=(
-                byok_enabled,
-                repair_job_id,
-                decode,
-                release,
-                _coalescing_group,
-                target.get('record_lane_owner'),
-            ),
-        )
+        if admission_store is None:
+            # A journal claim never starts a Go handoff; its pin stays as read above.
+            pin = await go_session_intake.enroll_external_owner(
+                uid,
+                store,
+                content_id,
+                pin,
+                previous,
+                mode,
+                policy,
+                exclusions=(
+                    byok_enabled,
+                    repair_job_id,
+                    decode,
+                    release,
+                    _coalescing_group,
+                    target.get('record_lane_owner'),
+                ),
+            )
         if pin.admits_go and not previous:
             if await run_blocking(db_executor, requires_python_byok, user):
                 return sync_unavailable_response()
@@ -959,7 +970,7 @@ async def accept_upload(
                 intake_context=intake_context,
                 store=store,
                 vendor_table=vendor_table,
-                unsupported=bool(repair_job_id or _coalescing_group is not None),
+                unsupported=bool(repair_job_id or _coalescing_group is not None or target.get('record_lane_owner')),
                 user=user,
                 content_id=content_id,
             )
@@ -973,6 +984,8 @@ async def accept_upload(
                 OMI_PIPELINE_RECORD_WAIT_ANSWERS_TOTAL.labels(reason='record_router_missing').inc()
                 logger.info('event=sync_record_upload outcome=pending reason=record_router_missing')
                 return JSONResponse(status_code=503, content={'code': 'record_capture_pending'})
+            # Return the original response. The HTTP boundary uses its private
+            # coverage proof to annotate waits after either owner lookup.
             return await record_router(
                 uid=uid,
                 conversation_id=conversation_id,
@@ -1451,9 +1464,9 @@ async def accept_upload(
             status = await run_blocking(db_executor, durable_status, store, uid, outcome['job_id'])
             return start_response(status) if status else sync_content_in_progress_response(outcome['job_id'])
         return sync_content_in_progress_response(outcome.get('job_id'))
-    except BatchPrivacyBlocked:
+    except BatchPrivacyBlocked as error:
         future_capture_request.mark(FutureCaptureOutcome.PREFLIGHT_REFUSED)
-        return privacy_blocked_response()
+        return privacy_blocked_response(error)
     except Exception as error:
         return await _upload_failure_response(
             error, phase, started, decode is None, deterministic_key, uid, content_id, paths
@@ -1779,16 +1792,6 @@ def stranded_adopter(observed: dict, *, owner_job_present: bool | None = None):
         )
 
     return adopt
-
-
-def privacy_blocked_response() -> JSONResponse:
-    return JSONResponse(
-        status_code=409,
-        content={
-            'code': 'sync_batch_privacy_blocked',
-            'detail': 'Capture is unavailable for server processing',
-        },
-    )
 
 
 async def _repair_prior_upload(

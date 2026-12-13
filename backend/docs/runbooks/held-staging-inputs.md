@@ -217,8 +217,10 @@ no implicit loop, no lifecycle/IAM writes and no provider execution.
 
 `config/batch_pipeline_retention.py` is the runtime lifecycle source, already
 inside every consuming image's existing source closure. A unit contract requires
-its value to equal `batch_staging_delete_age_days` in
-`deploy/storage-lifecycle/retention_contract.json` and the production ceiling.
+its value to equal `batch_staging_delete_age_days` and `batch_staging_coldline_age_days` in
+`deploy/storage-lifecycle/retention_contract.json` (since 2026-12-09 the prod bucket
+transitions objects `>= 128 KiB` to Coldline at day 60 instead of whole-bucket Delete,
+while keeping `soft_delete_seconds_max: 0`).
 The JSON is used by operator tools and is not copied into images or read on runtime
 import. Update the Python value and JSON declaration together. There is no
 environment override. Warning is lifecycle minus nine days (51 days),

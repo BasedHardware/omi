@@ -70,6 +70,12 @@ def test_quality_card_totals_leakage_and_attribution():
         'action_items_total': 3,
         'daily_summary_present': 1,
         'daily_summary_chars': 13,
+        'repeat_loops_min3_shown': 1,
+        'short_shown_cards': 0,
+        'compound_title_shown_count': 0,
+        'language_named_title_shown_count': 0,
+        'sections_exceed_segments_shown': 0,
+        'zero_owner_dense_label_shown': 0,
     }
 
 
@@ -85,6 +91,20 @@ def test_quality_card_totals_leakage_and_attribution():
 )
 def test_repeat_loops(text, count):
     assert repeat_loops(_tokens(text)) == count
+
+
+@pytest.mark.parametrize(
+    ('text', 'count'),
+    [
+        ('test words move test words move test words move gap otro caso leve otro caso leve otro caso leve', 2),
+        ('yeah yeah yeah yeah yeah yeah yeah yeah yeah yeah', 0),
+        ('ok sure ok sure ok sure ok sure ok sure ok sure', 0),
+        ('再測試。再測試！再測試', 1),
+        ('好好好好好好好好好好 then one two three one two three one two three', 1),
+    ],
+)
+def test_repeat_loops_min3_skips_short_units(text, count):
+    assert repeat_loops(_tokens(text), 3) == count
 
 
 def test_latency_uses_recorded_paths_excluding_effects_and_unattributed_calls():

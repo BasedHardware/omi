@@ -19,7 +19,7 @@ import asyncio
 import pytz
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
-from google.api_core.exceptions import NotFound
+from google.api_core.exceptions import Aborted, NotFound
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from database import (
@@ -33,6 +33,7 @@ from database import (
     people as people_db,
     users as users_db,
 )
+from database.pendant_journal_erasure import revoke_journal_recordings
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from database._client import get_customer_firestore_client
 from database.go_queue_erase import ERASE_LEASE_SECONDS
@@ -82,7 +83,7 @@ from config import play_billing as play_billing_config
 from config import prepaid_code_redeem as prepaid_code_config
 import database.play_subscriptions as play_subscriptions_db
 from config.daily_summary_depth import DEFAULT_DAILY_SUMMARY_DEPTH, DailySummaryDepth
-from utils.sync.held_audio_summary import attach_subscription_held_audio
+from utils.sync.held_audio_summary import attach_subscription_batch_held_audio, attach_subscription_held_audio
 from config.stt_cap_dispatch import any_execution_admission_enabled as funded_processing_enabled
 from utils.generated_compute import require_generated_compute, generated_compute_configured
 from models.users import PlayBillingConfig, ProcessingBacklog
@@ -123,6 +124,7 @@ from utils.phone_calls import get_quota_snapshot as get_phone_call_quota_snapsho
 from utils.default_summary_template import DEFAULT_SUMMARY_APP_ID, default_summary_app
 from utils.apps import get_available_app_by_id
 from database.fsr_read_cache import fresh_cache_reads
+from utils.served_cancel_flag import with_served_cancel_flag
 from utils.subscription import (
     DESKTOP_CHAT_BYOK_PROVIDER,
     resolve_transcription_allowance,
@@ -673,8 +675,7 @@ def get_store_recording_permission(uid: str = Depends(auth.get_current_user_uid)
 
 @router.delete('/v1/users/store-recording-permission', tags=['v1'], response_model=UserStatusResponse)
 def delete_permission_and_recordings(uid: str = Depends(auth.get_current_user_uid)):
-    set_user_store_recording_permission(uid, False)
-    delete_all_conversation_recordings(uid)
+    revoke_journal_recordings(uid, delete_recordings=delete_all_conversation_recordings)
     return {'status': 'ok'}
 
 
@@ -823,6 +824,12 @@ def delete_person_endpoint(person_id: str, uid: str = Depends(auth.get_current_u
         delete_person(uid, person_id)
     except (DestructiveGateTakeover, DestructiveOperationInProgress, LegalHoldAuthorityUnavailable) as error:
         raise account_gate_busy_http_exception() from error
+    except Aborted as error:
+        raise account_gate_busy_http_exception() from error
+    except ValueError as error:
+        if re.fullmatch(r"Failed to commit transaction in \d+ attempts\.?", str(error)):
+            raise account_gate_busy_http_exception() from error
+        raise
     delete_user_person_speech_samples(uid, person_id)
 
 
@@ -1244,12 +1251,14 @@ def get_training_data_opt_in_status(uid: str = Depends(auth.get_current_user_uid
 
 
 @router.post('/v1/users/training-data-opt-in', tags=['v1'], response_model=UserStatusResponse)
-def set_training_data_opt_in_status(uid: str = Depends(auth.get_current_user_uid)):
-    """Opt-in for training data program. User's request will be reviewed."""
+def set_training_data_opt_in_status(enable_cloud_sync: bool = False, uid: str = Depends(auth.get_current_user_uid)):
+    """Opt-in for training data program. User's request will be reviewed.
+
+    Private cloud sync is only turned on when the client passes enable_cloud_sync=true after the user agreed to it.
+    """
     set_user_training_data_opt_in(uid, 'pending_review')
 
-    # Check if private cloud sync is enabled, if not, enable it
-    if not get_user_private_cloud_sync_enabled(uid):
+    if enable_cloud_sync and not get_user_private_cloud_sync_enabled(uid):
         set_user_private_cloud_sync_enabled(uid, True)
 
     # Send notification to user
@@ -1346,23 +1355,13 @@ def deactivate_byok_endpoint(uid: str = Depends(auth.get_current_user_uid_no_byo
     return {"active": False}
 
 
-def _byok_unlimited_subscription(
-    transcription_seconds: Optional[int] = None, words_transcribed: Optional[int] = None
-) -> Subscription:
-    """BYOK free plan: unlimited limits, marked with the `byok` feature flag.
-
-    LLM-only requests pass the free-tier transcription/words allowances so the
-    snapshot stays metered where Omi still pays for STT; unlimited stays `None`.
-    """
+def _byok_unlimited_subscription(transcription_seconds: Optional[int] = None) -> Subscription:
+    """Preserve BYOK feature access while Omi-funded transcription stays metered."""
     return Subscription(
         plan=PlanType.unlimited,
         status=SubscriptionStatus.active,
         features=["byok"],
-        limits=PlanLimits(
-            transcription_seconds=transcription_seconds,
-            words_transcribed=words_transcribed,
-            insights_gained=None,
-        ),
+        limits=PlanLimits(transcription_seconds=transcription_seconds),
     )
 
 
@@ -1408,6 +1407,7 @@ async def get_user_subscription_endpoint(
         on_exhaustion=lambda: None,
         fallback_mode='unknown',
     )
+    await attach_subscription_batch_held_audio(response, uid, already_read, budget)
     if response.subscription.plan != PlanType.basic or not response.available_plans:
         return response
 
@@ -1477,9 +1477,7 @@ def _attach_subscription_allowance(
     if allowance.remaining_seconds is None or (allowance.limit_seconds is not None and allowance.limit_seconds > 0):
         response.transcription_seconds_limit = allowance.limit_seconds or 0
         response.subscription.limits.transcription_seconds = allowance.limit_seconds
-    # Dispatch off: leave held_audio unset so the response omits the field.
-    # On: reuse this allowance, kick recovery without waiting, and read the
-    # running summary (plus a short newest-first page when the count is positive).
+    already_read['allowance'] = allowance
     attach_subscription_held_audio(response, uid, funded, already_read.get('subscription'))
     if funded_processing_enabled(uid):
         from utils import processing_backlog
@@ -1632,16 +1630,11 @@ async def _user_subscription_response(
         usage = await read_billing_db(_read_usage_with_period, uid, already_read)
         basic_limits = get_basic_plan_limits()
         return UserSubscriptionResponse(
-            subscription=_byok_unlimited_subscription(
-                transcription_seconds=basic_limits.transcription_seconds,
-                words_transcribed=basic_limits.words_transcribed,
-            ),
+            subscription=_byok_unlimited_subscription(basic_limits.transcription_seconds),
             transcription_seconds_used=usage.get('transcription_seconds', 0),
-            # Wire convention (see WIRE BRIDGE below): unlimited remains 0; a
-            # finite allowance must be the real positive limit.
             transcription_seconds_limit=basic_limits.transcription_seconds or 0,
             words_transcribed_used=usage.get('words_transcribed', 0),
-            words_transcribed_limit=basic_limits.words_transcribed or 0,
+            words_transcribed_limit=0,
             insights_gained_used=0,
             insights_gained_limit=0,
             available_plans=[],
@@ -1653,11 +1646,7 @@ async def _user_subscription_response(
         unlimited_sub = Subscription(
             plan=PlanType.unlimited,
             status=SubscriptionStatus.active,
-            limits=PlanLimits(
-                transcription_seconds=None,
-                words_transcribed=None,
-                insights_gained=None,
-            ),
+            limits=PlanLimits(),
         )
         return UserSubscriptionResponse(
             subscription=unlimited_sub,
@@ -1730,26 +1719,8 @@ async def _user_subscription_response(
     words_transcribed_used = usage.get('words_transcribed', 0)
     insights_gained_used = usage.get('insights_gained', 0)
 
-    # WIRE BRIDGE: the backend has retired the `0 == unlimited` sentinel — the catalog
-    # represents unlimited as typed `{"kind": "unlimited"}`, projected as `None`. The wire
-    # has NOT been migrated: shipped clients still read `0` as unlimited (e.g. web
-    # SettingsPage `limit <= 0`, macOS `decodeIfPresent(...) ?? 0`), so `None -> 0` here is
-    # deliberate and load-bearing, not a leftover coercion.
-    #
-    # Retiring the wire sentinel is a breaking client change and belongs to work item W1
-    # in .github/agent-docs/plan-source-of-truth.md, gated on released tolerant decoders. Do not
-    # "fix" this to emit None/-1 without that sequence: it silently reinterprets every
-    # unlimited plan as a zero allowance on clients already in the field.
-    #
-    # The inverse hazard, for whoever does W1: `or 0` also launders a *finite zero* into
-    # the unlimited sentinel. No plan declares a finite-zero transcription/words/insights
-    # allowance today (phone-call zero travels a separate has_access=False path), so this
-    # is latent rather than live -- but a catalog that ever declares one would silently
-    # grant unlimited to a plan entitled to nothing. W1 must distinguish the two zeros,
-    # not just move the sentinel.
+    # Released clients require integer limits and read zero as unlimited.
     transcription_seconds_limit = subscription.limits.transcription_seconds or 0
-    words_transcribed_limit = subscription.limits.words_transcribed or 0
-    insights_gained_limit = subscription.limits.insights_gained or 0
 
     # Version-adapt identities, then filter retired plans from the purchase catalog.
     all_definitions = get_paid_plan_definitions()
@@ -1834,6 +1805,7 @@ async def _user_subscription_response(
     # Grandfather is read from the true plan before the label is remapped for
     # clients whose enum predates `plus`/`unlimited_v2` (see wire_plan_for_client).
     desktop_grandfather_until = neo_grandfather_until(subscription)
+    subscription = with_served_cancel_flag(subscription)
     subscription.plan = wire_plan_for_client(subscription.plan, x_app_platform, x_app_version, plan_identity_version)
 
     return UserSubscriptionResponse(
@@ -1841,9 +1813,9 @@ async def _user_subscription_response(
         transcription_seconds_used=transcription_seconds_used,
         transcription_seconds_limit=transcription_seconds_limit,
         words_transcribed_used=words_transcribed_used,
-        words_transcribed_limit=words_transcribed_limit,
+        words_transcribed_limit=0,
         insights_gained_used=insights_gained_used,
-        insights_gained_limit=insights_gained_limit,
+        insights_gained_limit=0,
         available_plans=available_plans,
         show_subscription_ui=show_subscription_ui,
         trial_eligible=trial_eligible,
@@ -2009,13 +1981,13 @@ def update_daily_summary_settings(data: DailySummarySettingsUpdate, uid: str = D
     Note: Hour is stored as local time. The system determines when to send
     based on the user's timezone and will send the summary at the correct local time
     """
+    if data.hour is not None and not (0 <= data.hour <= 23):
+        raise HTTPException(status_code=400, detail="Hour must be between 0 and 23")
+
     if data.enabled is not None:
         notification_db.set_daily_summary_enabled(uid, data.enabled)
 
     if data.hour is not None:
-        if not (0 <= data.hour <= 23):
-            raise HTTPException(status_code=400, detail="Hour must be between 0 and 23")
-
         try:
             notification_db.set_daily_summary_hour_local(uid, data.hour)
         except ValueError as e:

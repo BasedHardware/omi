@@ -341,40 +341,8 @@ def test_completed_legacy_content_gets_durable_alias_without_gpu_or_redis(cohort
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('status', ['processing', 'retryable', 'completed'])
-async def test_prior_legacy_receipt_uses_canonical_legacy_recovery_without_staging(monkeypatch, status):
-    from utils.batch_pipeline import intake
-
-    store = MemoryStore()
-    store.rows['content', 'synthetic-owner/content'] = {'status': status, 'job_id': 'expired-legacy'}
-    monkeypatch.setattr(intake, 'FirestoreStore', lambda *a, **kw: store)
-    monkeypatch.setattr(intake, 'current_stage', lambda: 'dev')
-
-    def forbidden(*args, **kwargs):
-        raise AssertionError('legacy receipt entered batch staging')
-
-    monkeypatch.setattr(intake_support, 'decode_units', forbidden)
-    monkeypatch.setattr(intake, 'artifacts_for', forbidden)
-    response = await intake.accept_upload(
-        uid='synthetic-owner',
-        job_id='retry',
-        content_id='content',
-        paths=['retained.bin'],
-        lane='backfill',
-        recording_age_seconds=60,
-        source='omi',
-        should_lock=False,
-        conversation_id=None,
-        client_device_id=None,
-        client_platform='ios',
-        byok_enabled=True,
-    )
-    assert response is None  # Caller invokes original cap/stale/missing-Redis claim logic.
-    assert not any(table == 'jobs' for table, _ in store.rows)
-
-
-@pytest.mark.asyncio
-async def test_prior_batch_receipt_or_ambiguous_error_never_selects_legacy(monkeypatch):
+@pytest.mark.parametrize('journal', [False, True], ids=['legacy-store', 'claim-fenced-store'])
+async def test_prior_batch_receipt_or_ambiguous_error_never_selects_legacy(monkeypatch, journal):
     from utils.batch_pipeline import intake
 
     store = MemoryStore()
@@ -394,6 +362,10 @@ async def test_prior_batch_receipt_or_ambiguous_error_never_selects_legacy(monke
         client_device_id=None,
         client_platform='ios',
     )
+    if journal:
+        # A namespace-cached primary could belong to a different journal claim.
+        monkeypatch.setattr(intake, 'shadow_from_env', lambda _: pytest.fail('cached a claim-scoped store'))
+        arguments['admission_store'] = store
     response = await intake.accept_upload(**arguments)
     assert response is not None and response.status_code == 409
 
@@ -764,3 +736,35 @@ def test_batch_owned_upload_with_unsupported_language_uses_provider_even_with_le
     assert route.stt_route == 'provider'
     assert route.provider_reason == 'unsupported_language'
     assert overflow is None
+
+
+@pytest.mark.asyncio
+async def test_journal_claim_never_routes_a_go_pinned_owner_to_go(monkeypatch):
+    from database.batch_engine_pin import EnginePin
+    from utils.batch_pipeline import go_session_intake, intake
+
+    store = MemoryStore()
+    monkeypatch.setattr(intake, 'current_stage', lambda: 'dev')
+    monkeypatch.setattr(intake, 'session_log_configured', lambda: True)
+    monkeypatch.setattr(intake, 'admit_session_upload', lambda *a, **kw: pytest.fail('journal submitted to Go'))
+    monkeypatch.setattr(
+        go_session_intake, 'enroll_external_owner', lambda *a, **kw: pytest.fail('journal enrolled owner in Go')
+    )
+    response = await intake.accept_upload(
+        uid='synthetic-owner',
+        job_id='journal',
+        content_id='journal-work',
+        paths=['retained.bin'],
+        lane='backfill',
+        recording_age_seconds=60,
+        source='omi',
+        should_lock=False,
+        conversation_id=None,
+        client_device_id=None,
+        client_platform=None,
+        admission_store=store,
+        routing_pin=EnginePin('go', 7),
+    )
+    # Retryable: the journal keeps the original until a Python batch receipt exists.
+    assert response is not None and response.status_code == 503
+    assert not any(table == 'jobs' for table, _ in store.rows)

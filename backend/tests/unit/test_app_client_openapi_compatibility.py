@@ -309,6 +309,77 @@ def test_released_status_restoration_record_is_narrow():
     assert ('/v1/conversations/{conversation_id}', 'delete', '204') in checker_module.RELEASED_STATUS_RESTORES
 
 
+def test_shadowed_operation_correction_is_pinned_to_the_exact_transition(monkeypatch):
+    """A recorded shadowed-handler correction skips body/response drift only for the
+    recorded base operationId -> head operationId + head contract digest; any other
+    drift, an expired base, or a parameter change is still compared."""
+    checker = load_checker()
+    route = '/v1/conversations/{conversation_id}/action-items'
+    path_param = {'name': 'conversation_id', 'in': 'path', 'required': True, 'schema': {'type': 'string'}}
+    base = contract()
+    base['paths'][route] = {
+        'delete': {
+            'operationId': 'shadowed',
+            'parameters': [path_param],
+            'responses': {
+                '200': {
+                    'content': {
+                        'application/json': {
+                            'schema': {
+                                'type': 'object',
+                                'properties': {'deleted_count': {'type': 'integer'}},
+                                'required': ['deleted_count'],
+                            }
+                        }
+                    }
+                }
+            },
+        }
+    }
+    head = copy.deepcopy(base)
+    head['components']['schemas']['DeleteRequest'] = {
+        'type': 'object',
+        'properties': {'description': {'type': 'string'}},
+    }
+    head['paths'][route]['delete'] = {
+        'operationId': 'served',
+        'parameters': [path_param],
+        'requestBody': {
+            'required': True,
+            'content': {'application/json': {'schema': {'$ref': '#/components/schemas/DeleteRequest'}}},
+        },
+        'responses': {'200': {'content': {'application/json': {'schema': {'type': 'object'}}}}},
+    }
+    resolver = checker_module.LocalReferenceResolver(head, label='head')
+    digest = checker_module.operation_contract_digest(resolver, head['paths'][route]['delete'])
+    record = checker_module.ShadowedCorrection('shadowed', 'served', digest)
+    monkeypatch.setattr(checker_module, 'SHADOWED_OPERATION_CORRECTIONS', {(route, 'delete'): record})
+    assert checker.compare_specs(base, head) == []
+
+    # Drift in the served contract beyond the recorded correction is compared again,
+    # including drift inside a referenced component.
+    drifted = copy.deepcopy(head)
+    drifted['components']['schemas']['DeleteRequest']['required'] = ['description']
+    assert any('requestBody' in item for item in messages(checker, base, drifted))
+
+    # A different head operation does not borrow the record.
+    renamed = copy.deepcopy(head)
+    renamed['paths'][route]['delete']['operationId'] = 'other'
+    assert any('requestBody' in item for item in messages(checker, base, renamed))
+
+    # Once the corrected operation is the base, the record no longer applies.
+    rebased = copy.deepcopy(base)
+    rebased['paths'][route]['delete']['operationId'] = 'served'
+    assert any('requestBody' in item for item in messages(checker, rebased, head))
+
+    # Parameters are still compared under the correction.
+    narrowed = copy.deepcopy(head)
+    narrowed['paths'][route]['delete']['parameters'].append(
+        {'name': 'confirm', 'in': 'query', 'required': True, 'schema': {'type': 'string'}}
+    )
+    assert messages(checker, base, narrowed)
+
+
 def test_response_media_types_follow_response_direction():
     checker = load_checker()
     base = contract()

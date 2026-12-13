@@ -7,6 +7,11 @@ from uuid import uuid4
 
 from google.api_core.exceptions import FailedPrecondition
 
+from database.batch_pipeline_staging import (
+    result_attach_retirement_enabled,
+    retire_attached_result,
+    run_result_attach,
+)
 from database.batch_privacy_cert import post_intake_scope
 from database.firestore_read_origin import read_origin
 from database.batch_pipeline_recovery_fence import RecoveryFence
@@ -778,6 +783,8 @@ class RecoveryStore(RecoveryFence):
         speech_floor_limit_seconds=None,
         previous_token=None,
     ):
+        retirement = bool(result_uri) and result_attach_retirement_enabled()
+
         def commit(tx):
             job, _ = self.checked(tx, segment_id)
             existing = tx.get('results', segment_id)
@@ -861,6 +868,7 @@ class RecoveryStore(RecoveryFence):
                         raise ValueError('closed recovery failure required')
                     job['recovery']['failure'] = dict(failure)
             else:
+                retire_attached_result(tx, job, segment_id, result_uri, enabled=retirement)
                 owner = tx.get('owners', owner_key(job['owner_id']))
                 job.update(
                     result=WorkResult(segment_id, result_uri, outcome).to_dict(),
@@ -878,7 +886,7 @@ class RecoveryStore(RecoveryFence):
             return True, job['duration_seconds'] if result_uri is not None else 0
 
         settled: list = []
-        changed, seconds = self._run(commit)
+        changed, seconds = run_result_attach(self._run, commit, result_uri, enabled=retirement)
         if changed and settled:
             recognizers, census, guarded = settled[0]
             record_recovery_settlement(
@@ -1192,6 +1200,11 @@ def cancel_fenced_recovery(store, segment_id):
                 conversation_ids=ids,
                 expected_generation=binding.privacy_generation,
             )
+            # A revoked journal generation leaves the account privacy row unchanged.
+            if job.get('journal_generation') is not None:
+                from database.pendant_journal_intake import check_journal_generation
+
+                check_journal_generation(store.client, transaction, binding.owner_id, job['journal_generation'])
         except BatchPrivacyBlocked:
             transaction.update(ref, {'recovery_state': 'cancelled'})
             return True
@@ -1293,6 +1306,8 @@ class SilenceDispositionStore(RecoveryStore):
         if not empty_asr_disposition_enabled():
             return False
 
+        retirement = bool(result_uri) and result_attach_retirement_enabled()
+
         def commit(tx):
             job, binding = self.checked(tx, segment_id, allow_completed_silence=True)
             existing = tx.get('results', segment_id)
@@ -1321,6 +1336,7 @@ class SilenceDispositionStore(RecoveryStore):
                     job['measured_held_vad_speech_seconds'] = census
                     tx.put('jobs', segment_id, job)
                 return False
+            retire_attached_result(tx, job, segment_id, result_uri, enabled=retirement)
             owner = tx.get('owners', owner_key(job['owner_id']))
             job['measured_held_vad_speech_seconds'] = held_vad_census(job, measured_held_vad_speech_seconds)
             owner['revision'] = owner.get('revision', 0) + 1
@@ -1336,4 +1352,4 @@ class SilenceDispositionStore(RecoveryStore):
             tx.put('jobs', segment_id, job)
             return True
 
-        return self.store.run(commit)
+        return run_result_attach(self.store.run, commit, result_uri, enabled=retirement)

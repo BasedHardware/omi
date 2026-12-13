@@ -25,6 +25,7 @@ from utils.observability import (
     speaker_evidence_erasure as _evidence_erasure,  # pyright: ignore[reportUnusedImport]  # noqa: F401
 )
 from utils.sync import absorption_metrics as _absorption_metrics  # pyright: ignore[reportUnusedImport]  # noqa: F401
+from utils.observability import exception_events as _exception_events
 
 if TYPE_CHECKING:
     from fastapi import Response
@@ -32,6 +33,10 @@ if TYPE_CHECKING:
 # All metrics endpoints import this module. prometheus_client otherwise exports a second _created
 # series for every Counter and Histogram child, including idle zero children.
 disable_created_metrics()
+
+# Count `event=<name> ... exception_type=<Type>` log lines so a loop that fails the same way every
+# pass is alertable (omi-error-loop-repeating, SCA-7910).
+_exception_events.install()
 
 OMI_MCP_OAUTH_TOKEN_TOTAL = Counter(
     'omi_mcp_oauth_token_total',
@@ -1371,6 +1376,12 @@ OMI_LISTEN_LIVE_NO_AUDIO_SESSIONS = Gauge(
     'Open backend-STT sockets awaiting first decoded frame for 300s, or receiving no raw byte frames for 300s afterward',
 )
 
+OMI_LISTEN_RECEIVE_FAILURES_TOTAL = Counter(
+    'omi_listen_receive_failures_total',
+    'Unexpected receive-loop exceptions that set Listen close code 1011, by bounded operation and session state',
+    ['operation', 'category', 'client_platform', 'transcription_source', 'first_audio', 'provider'],
+)
+
 OMI_LISTEN_REALTIME_DEMAND_SECONDS_TOTAL = Counter(
     'omi_listen_realtime_demand_seconds_total',
     'Live listen session wall seconds by real-time demand bucket, bounded source and client platform',
@@ -1687,6 +1698,12 @@ PUSHER_DRAIN_IN_PROGRESS = Gauge(
 PUSHER_READY.set(1)
 PUSHER_DRAIN_IN_PROGRESS.set(0)
 
+
+OMI_SYNC_SPEECH_DETECTED_NO_TEXT_COMPLETIONS_TOTAL = Counter(
+    'omi_sync_speech_detected_no_text_completions_total',
+    'New completed sync jobs with verified speech and no recovered text in at least one unit',
+    ['protocol', 'lane'],
+)
 
 OMI_SYNC_JOB_POLL_REQUESTS_TOTAL = Counter(
     'omi_sync_job_poll_requests_total',

@@ -725,8 +725,8 @@ class FirestoreEnrichmentOutbox:
     def defer(self, claim: Claim, available_at: float, reason: str, *, now: float) -> str | None:
         """Re-arm a deferred row. ``reason`` is the consumer's custody cause when it has one.
 
-        Same episode rule as the sync handler's custody deferral (#24264): a cause that has deferred
-        the row past the grace polls hourly. The C3 consumer serves prod (ENRICHMENT_ROUTE=
+        Same episode rule as the sync handler's custody deferral (#24264): a long-stuck cause backs
+        off (``outbox.custody_defer_until``). The C3 consumer serves prod (ENRICHMENT_ROUTE=
         enrichment_queue), where this claim/defer loop was ~130k writes/h on 2026-11-02.
         """
         outbox = _outbox()

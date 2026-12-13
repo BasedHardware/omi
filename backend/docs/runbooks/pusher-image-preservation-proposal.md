@@ -291,8 +291,9 @@ adapter must independently prove.
 
 ## Protected workflow operation
 
-This path accepts the pinned SCA-4763 baseline and the SCA-6392 serving image
-restored by Release. The default dispatch continues to use the existing
+This path accepts the pinned SCA-4763 baseline, the SCA-6392 serving image
+restored by Release, and the incumbent promoted by the protected 2026-12-09
+image-only run. The default dispatch continues to use the existing
 workflow. Release must keep the hold until David has
 approved the reviewed workflow and the exact candidate. Do not publish
 kubeconfigs or raw admission responses.
@@ -342,6 +343,20 @@ rollback packet. The rollback checks the production approval, serving
 Deployment and namespace identities, pod template, and dependency versions
 against the promotion receipt. A full Helm rollout cannot supply that receipt
 and requires an inverse that also restores its chart and config changes.
+
+The control also accepts the live incumbent
+`gcr.io/based-hardware/pusher@sha256:3177d6b53a5ed6f9a9ec71756987db5106c69fa919ae5809d702f0386468ad37`.
+That digest is admitted only after the job re-resolves its pinned lineage:
+qualification run 48165732617 on `1d68e5b33b2e270c85b1b0aa5d4cdb128f2a437d`,
+protected promotion run 48180073125, and receipt artifact 16227862076. The
+promotion receipt must be a successful image-only promote whose source,
+candidate and serving digest, binding hash, canary inverse and live inverse
+receipts match, and the run must still publish that exact artifact. These ids
+are constants in `pusher_image_only.py`, never packet fields: the packet's
+`qualification_run_id` qualifies the new candidate, and a rollback packet's
+`promotion.run_id` names the future promotion being reversed. A missing, failed
+or mismatched part of the lineage refuses the baseline; it does not fall back
+to accepting the digest.
 
 - Every referenced run is fetched from the GitHub API and must be this
   repository on `main` with its producer event: the automatic development

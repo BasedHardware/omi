@@ -193,8 +193,30 @@ void main() {
     expect(wal.status, WalStatus.synced);
     expect(overflow.status, WalStatus.miss);
     expect(overflow.onDeviceConversation, isNull);
+    expect(runner.pendingSeconds, wal.seconds, reason: 'private overflow is not queued work');
     runner.dispose();
     controller.dispose();
+  });
+
+  test('a live link or recovery marker protects a drained file from a second transcription', () async {
+    await selectOnDevice();
+    recording('linked.bin');
+    recording('backup.bin');
+    final linked = drained('linked.bin', 1700000000)..conversationId = 'live';
+    final backup = drained('backup.bin', 1700000100)..keptForTranscriptRecovery = true;
+    final sync = LocalWalSyncImpl(_Listener(), persistWals: (_) async {})..testWals = [linked, backup];
+    final controller = OnDeviceTranscriptionController(model: FakeOnDeviceModel(), power: FakePhonePowerSource())
+      ..debugActivate(settings: const OnDeviceSettings(enabled: true), storefront: false);
+    final posts = <String>[];
+    final runner = runnerFor(sync, controller, posts: posts);
+    addTearDown(controller.dispose);
+    addTearDown(runner.dispose);
+    await runner.run(transcribeNow: true);
+    expect(posts, isEmpty);
+    expect(runner.pendingSeconds, 0);
+    expect(await sync.releaseDrainedDeviceAudioForUpload(), 0);
+    expect(linked.conversationId, 'live');
+    expect([linked, backup].map((w) => w.processing), everyElement(WalProcessing.phoneBackup));
   });
 
   test('a silent group waits and never blocks the older backlog', () async {

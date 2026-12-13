@@ -32,6 +32,7 @@ from uuid import uuid4
 
 from google.cloud import firestore
 
+from config.conversation_purge_switches import gate_peer_busy_enabled
 from config.firestore_read_levers import lever_enabled
 from database.account_deletion_policy import ACCOUNT_DELETION_INVALID_STATUS
 from database.account_deletion_projection_fence import read_account_deletion_projection_fence
@@ -653,11 +654,18 @@ def _finish_failed(finish: Callable[[str], bool]) -> None:
         pass  # The lease expires; the original failure is what the queue must see.
 
 
+# SCA-7987: a foreground delete's audio erasure or a retention sweep holds the gate only for a short
+# operation, exactly like a same-kind delete. Losing to one is a busy hand-off (durable due_at, HTTP 200),
+# not a failure the queue retries as a 500. An account wipe or an unreadable gate stays a failure.
+TRANSIENT_PEER_GATE_KINDS = frozenset({'audio_conversation_deletion', 'retention_cleanup'})
+
+
 def lost_gate_to_peer(error: BaseException, uid: str) -> bool:
     if type(error).__name__ == 'HTTPException' and getattr(error, 'status_code', None) == 409:
         return True  # the cascade's nested gate mapped a same-account peer to account_gate_busy
+    peers = TRANSIENT_PEER_GATE_KINDS if gate_peer_busy_enabled() else frozenset()
     try:
-        return legal_holds.gate_busy_with_peer(error, uid, kind=GATE_KIND) is True
+        return legal_holds.gate_busy_with_peer(error, uid, kind=GATE_KIND, peer_kinds=peers) is True
     except Exception:  # noqa: BLE001 - an unreadable gate is a plain failure (redriven)
         return False
 

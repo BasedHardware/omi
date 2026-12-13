@@ -43,6 +43,7 @@ PROMPT_SOURCES: dict[str, tuple[str, ...]] = {
         'utils/llm/conversation_prompt_context.py',
         'utils/llm/output_language.py',
         'utils/llm/conversation_processing.py',
+        'utils/conversations/followups_section.py',
         'utils/prompts.py',
         'models/structured.py',
         'models/structured_extraction.py',
@@ -96,6 +97,15 @@ PINNED: dict[str, dict[str, str]] = {
         'notes-13': '11abd3db2138577df401c16faf8dc5a3555e08c46905c9290793358974ca9e74',
         # notes-14 adds optional volatile quality_rules in utils/llm/conversation_processing.py.
         'notes-14': 'b450459e4ca2059ee0bd6be3f7c34d4f8e28afd7769d65f893c0f22e30dbfe37',
+        # notes-15 adds the voice-work task rule and the "Follow-ups mentioned" section (followups_section.py).
+        'notes-15': '91c5330abb9f170896c8b053906807dd473ae246b615da52142c0389dff21aa1',
+        # notes-16 adds the single-subject title rule to OUTPUT_RULES in utils/llm/notes_output_contract.py.
+        # Re-pinned in place (SCA-5512): the notes turn now reroutes once off a provider route the account's
+        # data policy excludes (utils/llm/conversation_processing.py). That only replaces a call that previously
+        # raised, so successful inputs keep identical prompt text and output and notes-16 checkpoints stay reusable.
+        'notes-16': '9ec480ff8ceea21d0aaba1b369e41ff4e97073b682d05e78bb4e7a62b1eac528',
+        # notes-17 applies normalized output-language instructions to every notes writer.
+        'notes-17': '08e244304c77edd20aaf10b89e67af5e0bb7e4a0564e8539097c3365bb96336f',
     },
     # SCA-6066 changes model dispatch authorization. Admitted calls use the
     # same prompt inputs and output schema, so existing L1 checkpoints remain reusable.

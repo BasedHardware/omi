@@ -193,6 +193,8 @@ class UsageProvider with ChangeNotifier {
   /// Changes when the account is cleared, independently of ordinary plan refreshes.
   int get accountSession => _sessionGeneration;
 
+  int get accountSessionGeneration => _sessionGeneration;
+
   /// A cancelled choice ends its retry identity. An in-flight request owns its
   /// identity until it answers, even if another surface is postponed.
   void cancelBacklogDecision() {

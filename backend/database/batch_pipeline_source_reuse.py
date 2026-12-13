@@ -10,7 +10,13 @@ from datetime import datetime, timezone
 from typing import Any
 
 from config.batch_pipeline import FRESH_CAPTURE_LAG_SECONDS
-from database.batch_pipeline_staging import artifact_id, retire_upload_reservation
+from database.batch_pipeline_staging import (
+    ResultReservationUnavailable,
+    artifact_id,
+    check_result_generation,
+    check_result_reservation,
+    retire_upload_reservation,
+)
 from database.batch_pipeline_projection_protocol import ProjectionBlocked
 from utils.batch_pipeline.retention import RECEIPT_RETENTION
 from utils.batch_pipeline.result_protocol import stamp
@@ -229,10 +235,10 @@ def claim(session, transaction, receipt):
     )
 
 
-def attach_alias_artifacts(tx, item, proposal):
+def attach_alias_artifacts(tx, item, proposal, *, retirement: bool):
     """Keep every own artifact discoverable from canonical source/output erasure."""
     job = tx.get('jobs', item.segment_id)
-    for uri in (item.audio_uri, proposal['result_uri']):
+    for kind, uri in (('audio', item.audio_uri), ('result', proposal['result_uri'])):
         key = artifact_id(item.segment_id, uri)
         artifact = tx.get('artifacts', key)
         if (
@@ -242,6 +248,12 @@ def attach_alias_artifacts(tx, item, proposal):
             or artifact.get('erasure_requested')
         ):
             raise SourceReuseUnavailable('source alias artifact reservation unavailable')
+        if retirement and kind == 'result' and artifact.get('result_reservation_id'):
+            try:
+                check_result_reservation(artifact, item.segment_id, uri, item.owner_id, item.privacy_generation)
+                check_result_generation(artifact, uri)
+            except ResultReservationUnavailable as error:
+                raise SourceReuseUnavailable('source alias result reservation unavailable') from error
         artifact['source_conversation_ids'] = job['source_conversation_ids']
         retire_upload_reservation(artifact)
         tx.put('artifacts', key, artifact)

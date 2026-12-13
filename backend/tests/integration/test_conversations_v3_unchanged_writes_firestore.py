@@ -130,10 +130,19 @@ async def test_noop_pass_bills_three_lease_writes_and_no_home_dirty_merges(owner
     assert metrics.RECONCILE_BILLED_WRITES.labels('builder')._sum.get() - before == 3
 
 
+def _mark_home_prepared(user, card_id):
+    row = user.collection('conversations').document(card_id).get().to_dict() or {}
+    version = row.get('home_source_version')
+    assert version
+    user.collection('conversations').document(card_id).update({'home_prepared_source_version': version})
+    user.collection('episode_links').document(card_id).set({'home_dirty': False}, merge=True)
+
+
 def test_one_changed_field_writes_and_invalidates_home(owner, confirmed_paths):
     _, user = owner
     rows = projection_rows(2)
     projection_pass(owner, rows, [])
+    _mark_home_prepared(user, 'card-0')
     control = user.collection('episode_links').document(CONTROL)
     control.set({'ready': True}, merge=True)
     generation = control.get().to_dict()['generation']
@@ -155,6 +164,15 @@ def test_flag_off_restores_projection_and_pending_writes(owner, confirmed_paths,
     rows = projection_rows(2)
     projection_pass(owner, rows, [])
     monkeypatch.setenv('CONVERSATIONS_V3_SKIP_UNCHANGED_WRITES', 'off')
+    confirmed_paths.clear()
+    projection_pass(owner, rows, [])
+    assert 'conversations/card-0' in confirmed_paths
+    assert 'conversations/card-1' in confirmed_paths
+    assert 'episode_links/card-0' not in confirmed_paths
+    assert 'episode_links/card-1' not in confirmed_paths
+    assert user.collection('episode_links').document('card-0').get().to_dict()['home_dirty'] is True
+    assert user.collection('episode_links').document('card-1').get().to_dict()['home_dirty'] is True
+    monkeypatch.setenv('HOME_RECEIPT_KNOWN_DIRTY_SKIP', 'false')
     confirmed_paths.clear()
     projection_pass(owner, rows, [])
     assert 'conversations/card-0' in confirmed_paths
@@ -383,6 +401,7 @@ def test_reconcile_rewrites_display_that_cannot_be_elided(owner, confirmed_paths
     stored = plaintext if legacy_plaintext else encrypt(' ' * 7000 + plaintext, user.id)
     assert reveal_display(user.id, stored) == (display if legacy_plaintext else None)
     card.update({DISPLAY: stored})
+    _mark_home_prepared(user, 'card-0')
     control = user.collection('episode_links').document(CONTROL)
     control.set({'ready': True}, merge=True)
     generation = control.get().to_dict()['generation']

@@ -1,0 +1,170 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-07T21:38:49Z",
+    "firestore": {
+      "users/uid-test-conversation-write/conversations/note": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          },
+          "data_protection_level": {
+            "stringValue": "standard"
+          },
+          "finished_at": {
+            "nullValue": null
+          },
+          "id": {
+            "stringValue": "note"
+          },
+          "source": {
+            "stringValue": "omi"
+          },
+          "started_at": {
+            "nullValue": null
+          },
+          "status": {
+            "stringValue": "completed"
+          },
+          "structured": {
+            "mapValue": {
+              "fields": {
+                "events": {
+                  "arrayValue": {
+                    "values": [
+                      {
+                        "mapValue": {
+                          "fields": {
+                            "created": {
+                              "booleanValue": false
+                            },
+                            "description": {
+                              "stringValue": ""
+                            },
+                            "duration": {
+                              "integerValue": "30"
+                            },
+                            "start": {
+                              "timestampValue": "2026-12-02T10:00:00Z"
+                            },
+                            "title": {
+                              "stringValue": "Planning"
+                            }
+                          }
+                        }
+                      }
+                    ]
+                  }
+                },
+                "title": {
+                  "stringValue": "Original"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "redis": {}
+  },
+  "id": "conversations-write-cw-events-types",
+  "normalize": [],
+  "python": {
+    "commit": "02637f6a4fbacc33597a29a1c79ba411db2ab759",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "R5"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": [
+        {
+          "input": "1.5",
+          "loc": [
+            "body",
+            "events_idx",
+            4
+          ],
+          "msg": "Input should be a valid integer, unable to parse string as an integer",
+          "type": "int_parsing"
+        },
+        {
+          "input": "x",
+          "loc": [
+            "body",
+            "events_idx",
+            5
+          ],
+          "msg": "Input should be a valid integer, unable to parse string as an integer",
+          "type": "int_parsing"
+        },
+        {
+          "input": 2,
+          "loc": [
+            "body",
+            "values",
+            4
+          ],
+          "msg": "Input should be a valid boolean, unable to interpret input",
+          "type": "bool_parsing"
+        },
+        {
+          "input": 1.5,
+          "loc": [
+            "body",
+            "values",
+            5
+          ],
+          "msg": "Input should be a valid boolean",
+          "type": "bool_type"
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 422
+  },
+  "unit": "conversations-write",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-conversation-write"
+      ]
+    ],
+    "json": {
+      "events_idx": [
+        " 0.0 ",
+        "1_0",
+        true,
+        false,
+        "1.5",
+        "x"
+      ],
+      "values": [
+        1,
+        0,
+        "On",
+        "n",
+        2,
+        1.5
+      ]
+    },
+    "method": "PATCH",
+    "path": "/v1/conversations/note/events",
+    "query": []
+  }
+}

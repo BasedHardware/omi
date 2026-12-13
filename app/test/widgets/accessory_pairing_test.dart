@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show SemanticsFlag;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -10,6 +11,7 @@ import 'package:omi/pages/capture/accessory_connect_panel.dart';
 import 'package:omi/pages/onboarding/variants/pocket/accessory_pairing_step.dart';
 import 'package:omi/services/devices/accessory_setup.dart';
 import 'package:omi/services/devices/discovery/device_locator.dart';
+import 'package:omi/services/devices/models.dart';
 import 'package:omi/ui/ui.dart';
 
 Widget _host(Widget child) => MaterialApp(
@@ -30,6 +32,12 @@ AccessoryPick _picked(String id) => AccessoryPick(
 
 final _l10n = AppLocalizationsEn();
 
+const _closedChecklistLines = [
+  'No light? Press the button once to turn it on.',
+  'Still no light? Charge it for a few minutes.',
+  'Hold your device next to your phone, then try again.',
+];
+
 void main() {
   group('AccessoryPairingStep (onboarding, iOS 18+)', () {
     testWidgets('closing the sheet offers Try again, Having trouble and Not now, never the scan list', (tester) async {
@@ -49,11 +57,11 @@ void main() {
       await tester.pump();
 
       expect(find.text(_l10n.pairingPickerClosed), findsOneWidget);
-      // What to check before trying again: the light, the charge, the distance.
-      expect(find.byKey(const Key('pairing_accessory_closed_checklist')), findsOneWidget);
-      expect(find.text(_l10n.pairingClosedCheckLight), findsOneWidget);
-      expect(find.text(_l10n.pairingClosedCheckCharge), findsOneWidget);
-      expect(find.text(_l10n.pairingClosedCheckNear), findsOneWidget);
+      final checklist = find.byKey(const Key('pairing_accessory_closed_checklist'));
+      expect(checklist, findsOneWidget);
+      for (final line in _closedChecklistLines) {
+        expect(find.descendant(of: checklist, matching: find.text(line)), findsOneWidget);
+      }
       expect(find.byKey(const Key('pairing_accessory_try_again')), findsOneWidget);
       expect(find.byKey(const Key('pairing_accessory_trouble')), findsOneWidget);
       expect(find.byKey(const Key('pairing_accessory_not_now')), findsOneWidget);
@@ -68,6 +76,32 @@ void main() {
       expect(find.byKey(const Key('pairing_accessory_closed_checklist')), findsNothing);
       await tester.pump(const Duration(seconds: 1));
       expect(done, isTrue);
+    });
+
+    testWidgets('closing the picker updates one live region with the status and checklist', (tester) async {
+      final pending = Completer<AccessoryPick>();
+      await tester.pumpWidget(_host(AccessoryPairingStep(
+        onConnected: () {},
+        onSkip: () {},
+        pick: () => pending.future,
+        connect: (_) async => true,
+      )));
+      await tester.pump();
+      await tester.pump();
+
+      final pickingRegion = tester.getSemantics(find.bySemanticsLabel(_l10n.pairingLookingForOmi));
+      final pickingRegionId = pickingRegion.id;
+
+      pending.complete(const AccessoryPick(AccessoryPickOutcome.cancelled));
+      await tester.pump();
+      await tester.pump();
+
+      final announcement = ['The pairing window was closed.', ..._closedChecklistLines].join('\n');
+      final liveRegion = find.bySemanticsLabel(announcement);
+      expect(liveRegion, findsOneWidget);
+      final closedRegion = tester.getSemantics(liveRegion);
+      expect(closedRegion.id, pickingRegionId);
+      expect(closedRegion.getSemanticsData().hasFlag(SemanticsFlag.isLiveRegion), isTrue);
     });
 
     testWidgets('a pick that does not connect explains it and offers Try again', (tester) async {
@@ -194,7 +228,93 @@ void main() {
     });
   });
 
+  testWidgets('onboarding with devices set up: the hint says they are not in the sheet, and closing it keeps the list',
+      (tester) async {
+    const id = 'A1B2C3D4-0000-4000-8000-00000000BEEF';
+    final calls = <String>[];
+    final previous = AccessorySetup.instance;
+    AccessorySetup.instance = AccessorySetup(
+      isIOS: true,
+      debugLog: (_) {},
+      invoke: (method, [args]) async {
+        calls.add(method);
+        return switch (method) {
+          'isSupported' => true,
+          'status' => {
+              'active': true,
+              'accessories': [
+                {'bluetoothId': id, 'state': 'authorized', 'name': 'Omi', 'serviceUuid': omiServiceUuid},
+              ],
+            },
+          'nearby' => <String, int>{},
+          'pick' => {'outcome': 'cancelled'},
+          _ => null,
+        };
+      },
+    );
+    addTearDown(() => AccessorySetup.instance = previous);
+    await tester.pumpWidget(_host(AccessoryPairingStep(onConnected: () {}, onSkip: () {}, connect: (_) async => true)));
+    for (var i = 0; i < 4; i++) {
+      await tester.pump();
+    }
+    expect(find.text(_l10n.pairingYourDevices), findsOneWidget);
+    expect(find.byKey(const Key('pairing_accessory_new_hint')), findsOneWidget);
+    expect(find.text(_l10n.pairingNewDeviceHint), findsOneWidget);
+    expect(calls.where((c) => c == 'pick'), isEmpty, reason: 'set-up devices are listed, the sheet stays closed');
+    final statusCalls = calls.where((c) => c == 'status').length;
+
+    await tester.tap(find.byKey(const Key('pairing_accessory_pair_new')));
+    for (var i = 0; i < 4; i++) {
+      await tester.pump();
+    }
+    expect(calls.where((c) => c == 'pick'), hasLength(1));
+    expect(calls.where((c) => c == 'status').length, greaterThan(statusCalls),
+        reason: 'a closed sheet rechecks what is set up and nearby');
+    expect(find.text(_l10n.pairingYourDevices), findsOneWidget, reason: 'the list stays after the sheet closes');
+    expect(find.text('Omi · BEEF'), findsOneWidget);
+    expect(find.byKey(const Key('pairing_accessory_pair_new')), findsOneWidget);
+    expect(find.byKey(const Key('pairing_accessory_new_hint')), findsOneWidget);
+  });
+
   group('AccessoryConnectPanel (Home Connect page, iOS 18+)', () {
+    testWidgets('closing the sheet from Pair a New Device rechecks the list and keeps it, under the hint',
+        (tester) async {
+      BtDevice device(String id) =>
+          BtDevice(name: 'Omi', id: id, type: DeviceType.omi, rssi: 0, locator: DeviceLocator.bluetooth(deviceId: id));
+      var loads = 0;
+      var picks = 0;
+      await tester.pumpWidget(_host(AccessoryConnectPanel(
+        onConnected: () {},
+        pick: (_) async {
+          picks++;
+          return const AccessoryPick(AccessoryPickOutcome.cancelled);
+        },
+        connect: (_) async => true,
+        devices: () async {
+          loads++;
+          return [device('AAAA-0001')];
+        },
+        nearby: (_) async => loads > 1 ? {'AAAA-0001': -50} : const {},
+      )));
+      for (var i = 0; i < 3; i++) {
+        await tester.pump();
+      }
+      expect(find.byKey(const Key('connect_accessory_new_hint')), findsOneWidget);
+      expect(find.text(_l10n.pairingNewDeviceHint), findsOneWidget);
+      expect(find.text(_l10n.pairingDeviceNearby), findsNothing);
+      final before = loads;
+
+      await tester.tap(find.byKey(const Key('connect_accessory_add_device')));
+      for (var i = 0; i < 3; i++) {
+        await tester.pump();
+      }
+      expect(picks, 1);
+      expect(loads, before + 1, reason: 'a closed sheet rechecks what is set up and nearby');
+      expect(find.text(_l10n.pairingYourDevices), findsOneWidget);
+      expect(find.text(_l10n.pairingDeviceNearby), findsOneWidget, reason: 'the device in hand now shows as nearby');
+      expect(find.byKey(const Key('connect_accessory_new_hint')), findsOneWidget);
+    });
+
     testWidgets('Add Device opens the sheet only when tapped, then connects the pick', (tester) async {
       final pending = Completer<AccessoryPick>();
       var picks = 0;

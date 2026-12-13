@@ -8,7 +8,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
 	"github.com/BasedHardware/omi/backend-go/internal/finalization/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
-	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
 
 func TestF23MergeAdmissionIsAllOrNothingAndSealRechecksOwnership(t *testing.T) {
@@ -16,7 +16,7 @@ func TestF23MergeAdmissionIsAllOrNothingAndSealRechecksOwnership(t *testing.T) {
 	store, bench, req := setup(t)
 	owner := req.Ref.Owner
 	base := "users/" + owner + "/conversations/"
-	a := queue.AdmittingForTest(t, owner)
+	a := queuetest.Admitting(t, owner)
 	for _, id := range []string{"a", "b", "c"} {
 		put(t, bench, base+id, document{"status": "completed"})
 	}
@@ -81,7 +81,7 @@ func testMergeRecovery(t *testing.T, sealed bool) {
 	store, bench, req := setup(t)
 	owner := req.Ref.Owner
 	base := "users/" + owner + "/conversations/"
-	a := queue.AdmittingForTest(t, owner)
+	a := queuetest.Admitting(t, owner)
 	for _, id := range []string{"a", "b"} {
 		put(t, bench, base+id, document{"status": "completed"})
 	}
