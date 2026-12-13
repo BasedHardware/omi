@@ -163,7 +163,7 @@ int main(void) {
 """
         self.compile_run(prefix + safe[start:end] + suffix, {})
 
-    def test_recovery_wire_layout_and_safe_service_without_bonds(self):
+    def test_recovery_wire_layout_and_safe_service_loads_only_bt_settings(self):
         transport = (SRC / "lib/core/transport.c").read_text()
         uuid_start = transport.index("static struct bt_uuid_128 diagnostics_service_uuid")
         cache_start = transport.index("/* One snapshot per connection.", uuid_start)
@@ -172,7 +172,7 @@ int main(void) {
         identity_start = transport.index("static int ensure_local_ble_identity(void)")
         identity_end = transport.index("//\n// Ring Buffer", identity_start)
         name_start = transport.index("#define SHORT_UNIT_ID_LEN")
-        name_end = transport.index("static struct k_spinlock adv_name_lock;", name_start)
+        name_end = transport.index("/* The scan response carries the hardware-derived default name", name_start)
         safe_start = transport.index("int transport_start_safe(void)")
         safe_end = transport.index("// periodic advertising", safe_start)
         headers = {"zephyr/sys/byteorder.h": """#include <stdint.h>
@@ -237,17 +237,28 @@ struct bt_gatt_service { struct bt_gatt_attr *attrs; size_t count; };
 #define BT_GATT_PRIMARY_SERVICE(u) { &(u)->uuid, NULL }
 #define BT_GATT_CHARACTERISTIC(u, properties, permissions, callback, w, data) {u, NULL}, {u, callback}
 #define BT_GATT_SERVICE(a) {a, ARRAY_SIZE(a)}
-static bool safe_active = true, advertising_started;
+static bool safe_active = true, advertising_started, fallback_active;
 static unsigned settings_reads, identities, registrations;
-static int enable_error, register_error;
+static int enable_error, register_error, load_error;
 static struct bt_gatt_service *registered;
 bool safe_mode_active(void) { return safe_active; }
-int settings_load(void) { ++settings_reads; return 0; }
+bool settings_fallback_active(void) { return fallback_active; }
+/* SAFE and normal mode load the Bluetooth subtree only: never app settings. */
+int bond_store_load_subtree(const char *subtree) { assert(strcmp(subtree, "bt") == 0); ++settings_reads; return load_error; }
+int settings_load_subtree(const char *subtree) { return bond_store_load_subtree(subtree); }
+static int rejected_records;
+int bond_store_rejected(void) { return rejected_records; }
 typedef int bt_addr_le_t;
 static void bt_id_get(bt_addr_le_t *a, size_t *n) { (void)a; *n = 0; }
 static int bt_id_create(void *a, void *b) { (void)a; (void)b; ++identities; return 0; }
 static int bt_enable(void *cb) { (void)cb; return enable_error; }
 static void log_local_ble_addresses(void) {}
+/* The recovery pairing policy and the SMP opening live outside the extracted SAFE seam. */
+static unsigned policy_registrations, channel_opens, bt_settings_ends;
+static int policy_error, channel_error;
+static int register_recovery_pairing_policy(void) { ++policy_registrations; return policy_error; }
+static int open_recovery_update_channel(void) { ++channel_opens; return channel_error; }
+void safe_mode_bt_settings_end(void) { ++bt_settings_ends; }
 static int bt_gatt_service_register(struct bt_gatt_service *service) {
     ++registrations; registered = service; return register_error;
 }
@@ -259,12 +270,13 @@ struct bt_data { unsigned type; const void *data; size_t size; };
 #define BT_DATA_BYTES(t, ...) {t, NULL, 0}
 #define BT_DATA(t, p, n) {t, p, n}
 #define BT_LE_ADV_OPT_CONNECTABLE 1
+#define BT_LE_ADV_OPT_USE_IDENTITY 4
 struct adv_param { unsigned options, min, max; };
 #define BT_LE_ADV_PARAM(o, a, b, p) (&(struct adv_param){o, a, b})
 static const struct bt_data bt_ad[] = {{0, NULL, 0}};
 static int bt_le_adv_start(const struct adv_param *p, const struct bt_data *ad, size_t an,
                           const struct bt_data *sd, size_t sn) {
-    assert(p->options == 1 && p->min == 1600 && p->max == 3200);
+    assert(p->options == (BT_LE_ADV_OPT_CONNECTABLE | BT_LE_ADV_OPT_USE_IDENTITY) && p->min == 1600 && p->max == 3200);
     assert(ad == bt_ad && an == 1 && sn == 2);
     assert(sd[1].type == BT_DATA_NAME_COMPLETE && sd[1].size == 8);
     assert(memcmp(sd[1].data, "Omi 0BEE", 8) == 0);
@@ -332,18 +344,38 @@ int main(void) {
     assert(recovery_diagnostics_read(&conn, NULL, packet, 16, 96) == 0);
     assert(recovery_diagnostics_read(&conn, NULL, packet, 16, 97) == -7);
     assert(transport_start_safe() == 0 && advertising_started && boot_identity_prepares == 1);
+    /* SAFE refuses pairing and opens its update channel before it advertises. */
+    assert(policy_registrations == 1 && channel_opens == 1);
+    /* The SAFE settings guard is released only once the Bluetooth load returned. */
+    assert(bt_settings_ends == 1);
     assert(connection_callbacks == &recovery_callbacks);
     connection_callbacks->disconnected(&conn, 0);
     connection_callbacks->connected(&conn, 0);
     assert(recovery_diagnostics_read(&conn, NULL, packet, 4, 20) == 4 && packet[0] == 4);
     assert(registered == &safe_diagnostics_service && registrations == 1);
-    assert(settings_reads == 0 && identities == 1 && serial_writes == 1);
+    assert(settings_reads == 1 && identities == 1 && serial_writes == 1);
     safe_active = false;
-    assert(ensure_local_ble_identity() == 0 && settings_reads == 1);
+    assert(ensure_local_ble_identity() == 0 && settings_reads == 2);
     enable_error = -5;
-    assert(transport_start_safe() == -5 && registrations == 1);
-    enable_error = 0; register_error = -12;
-    assert(transport_start_safe() == -12 && registrations == 2);
+    assert(transport_start_safe() == -5 && registrations == 1 && channel_opens == 1);
+    assert(bt_settings_ends == 1); /* a failed enable keeps the guard armed */
+    enable_error = 0; load_error = -5;
+    assert(transport_start_safe() == -5 && bt_settings_ends == 1); /* failed BT load keeps guard armed */
+    load_error = 0; fallback_active = true;
+    assert(transport_start_safe() == 0 && bt_settings_ends == 1); /* mount fallback keeps guard armed */
+    fallback_active = false; rejected_records = 1;
+    assert(transport_start_safe() == 0 && bt_settings_ends == 1); /* a rejected bond record keeps it armed */
+    rejected_records = 0;
+    /* An SMP service that could not be opened does not stop recovery advertising. */
+    advertising_started = false; channel_error = -2;
+    assert(transport_start_safe() == 0 && advertising_started && registrations == 4);
+    channel_error = 0;
+    /* Without the pairing refusal in place SAFE does not advertise. */
+    advertising_started = false; policy_error = -5;
+    assert(transport_start_safe() == -5 && !advertising_started && registrations == 4);
+    policy_error = 0;
+    register_error = -12;
+    assert(transport_start_safe() == -12 && registrations == 5);
     return 0;
 }
 '''

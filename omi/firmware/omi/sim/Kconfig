@@ -13,6 +13,9 @@ config OMI_SIM_FORCE_SAFE_MODE
 config OMI_SIM_FINISH_DFU
     bool "Deliver synthetic completed-upload callback in safe feed loop"
     default n
+config OMI_SIM_BOND_STORE_READ_FAULT
+    bool "Probe the bond store against an NVS read fault after mount"
+    default n
 
 # BT is disabled; supply only the version string used by app-owned bootstate.
 config BT_DIS_FW_REV_STR

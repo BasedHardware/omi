@@ -29,7 +29,9 @@ final class BleHostApiImpl: BleHostApi {
     }
 
     func requestBond(uuid: String, completion: @escaping (Result<Bool, Error>) -> Void) {
-        // iOS handles bonding automatically at the OS level
+        // iOS bonds at the OS level when an encrypted characteristic is first
+        // used, so this proves nothing about the link: Dart's secure-link gate
+        // awaits a successful encrypted read instead.
         completion(.success(true))
     }
 

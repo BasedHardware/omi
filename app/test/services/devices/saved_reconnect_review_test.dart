@@ -183,7 +183,7 @@ void main() {
     expect(SharedPreferencesUtil().getStringList('manualBleDisconnects'), contains(a));
 
     owner.reconnectPaused = false;
-    owner.requireStaleBondRecovery();
+    owner.requireStaleBondRecovery(a);
     await owner.reconnectSavedDevice('phone_mic_sheet', userInitiated: true);
     expect(calls, isNot(contains('manage:$a')));
     expect(SharedPreferencesUtil().getStringList('manualBleDisconnects'), contains(a));

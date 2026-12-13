@@ -487,9 +487,12 @@ def inv_mute_blocks_capture(boots, outcome):
 
 
 def inv_poweroff_waits_release(boots, outcome):
+    # Armed for release is what the model's own wake uses: the reported wake
+    # polarity, or the power-off log line. The critical-battery startup path
+    # arms on release without logging.
     return [f"boot {b['index']}: System OFF entered with the button held (instant re-wake)"
             for b in boots if b["exit"] == "poweroff" and b["state"].get("button_held_at_poweroff")
-            and WAKE_ON_RELEASE not in b.get("log", "")]
+            and not b["state"].get("button_wake_on_release") and WAKE_ON_RELEASE not in b.get("log", "")]
 
 
 def inv_no_watchdog_in_healthy_boot(boots, outcome):

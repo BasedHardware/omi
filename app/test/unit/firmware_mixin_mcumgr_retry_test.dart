@@ -263,6 +263,22 @@ class _Manager extends Fake implements mcumgr.FirmwareUpdateManager {
     if (errorCode != null) throw PlatformException(code: errorCode!);
   }
 
+  /// The pendant answers SMP: the update may start.
+  @override
+  Future<List<mcumgr.ImageSlot>?> readImageList() async => [
+        mcumgr.ImageSlot(
+          image: 0,
+          slot: 0,
+          version: '3.0.26',
+          hash: Uint8List(32),
+          bootable: true,
+          pending: false,
+          confirmed: true,
+          active: true,
+          permanent: false,
+        ),
+      ];
+
   @override
   Future<void> kill() async {
     expect(hasListeners, isFalse);

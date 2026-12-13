@@ -51,6 +51,27 @@ struct k_work_delayable {
 #define K_WORK_DELAYABLE_DEFINE(name, fn)                                                                              \
     struct k_work_delayable name = {.work = {.handler = (fn)}, .due_ms = -1, .scheduled = false}
 
+#define K_WORK_DEFINE(name, fn) struct k_work name = {.handler = (fn)}
+
+/* The bond-clear workqueue: the test runs submitted work itself. */
+struct k_work_q {
+    int thread;
+};
+#define k_work_queue_init(q) ((void) (q))
+#define k_work_queue_start(q, stack, size, prio, cfg) ((void) (q))
+#define k_thread_name_set(thread, name) ((void) (thread))
+static struct k_work *queued_bond_clear;
+static int k_work_busy_get(const struct k_work *work)
+{
+    return queued_bond_clear == work;
+}
+static int k_work_submit_to_queue(struct k_work_q *queue, struct k_work *work)
+{
+    (void) queue;
+    queued_bond_clear = work;
+    return 1;
+}
+
 struct device z_stub_dev_gpio1 = {.name = "gpio1"};
 struct device z_stub_dev_spi3 = {.name = "spi3"};
 static struct device z_stub_dev_buttons = {.name = "buttons"};
@@ -65,6 +86,10 @@ static int sim_btn_pin;
 static bool sim_charging;
 static bool btn_configured_input;
 static unsigned power_off_requests;
+static unsigned bond_clears;
+static unsigned pairing_taps;
+static bool sim_bonded;
+static bool sim_link_secure = true;
 static unsigned work_reschedules;
 static unsigned notify_count;
 static uint8_t last_notify_code;
@@ -234,6 +259,25 @@ void transport_request_power_off(void)
     power_off_requests++;
 }
 
+bool transport_link_secure(struct bt_conn *conn)
+{
+    ARG_UNUSED(conn);
+    return sim_link_secure;
+}
+
+bool transport_tap_opens_pairing(void)
+{
+    pairing_taps++;
+    return !sim_bonded;
+}
+
+int transport_clear_bonds(void)
+{
+    bond_clears++;
+    sim_bonded = false;
+    return 0;
+}
+
 int transport_off(void)
 {
     return 0;
@@ -246,6 +290,14 @@ uint32_t mic_capture_frame(void)
 
 void mic_off(void) {}
 void led_off(void) {}
+void set_led_blue(bool on)
+{
+    ARG_UNUSED(on);
+}
+void set_led_red(bool on)
+{
+    ARG_UNUSED(on);
+}
 void lsm6dsl_time_prepare_for_system_off(void) {}
 void lsm6dsl_power_off(void) {}
 void watchdog_feed(void) {}
@@ -303,6 +355,12 @@ static void reset_env(int initial_pin, bool charging)
     sim_charging = charging;
     z_stub_now_ms = 0;
     power_off_requests = 0;
+    bond_clears = 0;
+    pairing_taps = 0;
+    sim_bonded = false;
+    sim_link_secure = true;
+    queued_bond_clear = NULL;
+    memset(&unpair_arm, 0, sizeof(unpair_arm));
     work_reschedules = 0;
     notify_count = 0;
     last_notify_code = 0;
@@ -441,12 +499,129 @@ static void test_released_at_boot_long_press_works_immediately(void)
     CHECK(test_conn.refs == 0);
 }
 
+static void press_for(int ticks)
+{
+    sim_btn_pin = 1;
+    for (int i = 0; i < ticks; i++) {
+        step_poll(BUTTON_CHECK_INTERVAL);
+    }
+}
+
+static void release_for(int ticks)
+{
+    sim_btn_pin = 0;
+    for (int i = 0; i < ticks; i++) {
+        step_poll(BUTTON_CHECK_INTERVAL);
+    }
+}
+
+static void double_tap(void)
+{
+    press_for(2);
+    release_for(5);
+    press_for(2);
+    release_for(1);
+}
+
+/* Unpair: a hold that starts within 5 s of a double tap clears the bond off the
+ * button workqueue and does not power off; the next plain hold powers off. */
+static void test_double_tap_then_hold_clears_bond(void)
+{
+    reset_env(0, false);
+    CHECK(button_init() == 0);
+    sim_bonded = true;
+
+    double_tap();
+    CHECK(last_notify_code == DOUBLE_TAP);
+    release_for(20); /* 800 ms later, inside the 5 s arm window */
+    press_for(76);   /* 3040 ms hold */
+    CHECK(power_off_requests == 0);
+    CHECK(bond_clears == 0); /* never on the button workqueue */
+    CHECK(queued_bond_clear != NULL);
+    CHECK(button_work.scheduled); /* the button stays live */
+
+    struct k_work *work = queued_bond_clear;
+    queued_bond_clear = NULL;
+    work->handler(work);
+    CHECK(bond_clears == 1);
+    CHECK(!sim_bonded);
+    CHECK(!button_led_feedback_active());
+
+    release_for(5);
+    press_for(76);
+    CHECK(bond_clears == 1);
+    CHECK(queued_bond_clear == NULL);
+    CHECK(power_off_requests == 1);
+}
+
+/* A hold that starts after the arm window is a plain power-off. */
+static void test_double_tap_then_late_hold_powers_off(void)
+{
+    reset_env(0, false);
+    CHECK(button_init() == 0);
+    sim_bonded = true;
+
+    double_tap();
+    release_for(130); /* 5200 ms */
+    press_for(76);
+    CHECK(queued_bond_clear == NULL);
+    CHECK(bond_clears == 0);
+    CHECK(sim_bonded);
+    CHECK(power_off_requests == 1);
+}
+
+/* A second request while one is queued is dropped, not stacked. */
+static void test_bond_clear_requests_do_not_stack(void)
+{
+    reset_env(0, false);
+    CHECK(button_init() == 0);
+
+    double_tap();
+    press_for(76);
+    struct k_work *first = queued_bond_clear;
+    CHECK(first != NULL);
+    release_for(2);
+    double_tap();
+    press_for(76);
+    CHECK(queued_bond_clear == first);
+    CHECK(power_off_requests == 0);
+}
+
+/* Every single tap asks the transport for a pairing window (it opens one only
+ * with no bond stored), and button events go only to a secure link. */
+static void test_single_tap_asks_for_pairing_and_needs_secure_link(void)
+{
+    reset_env(0, false);
+    CHECK(button_init() == 0);
+    sim_link_secure = false;
+
+    press_for(2);
+    release_for(16);
+    CHECK(pairing_taps == 1);
+    CHECK(notify_count == 0);
+
+    sim_link_secure = true;
+    sim_bonded = true;
+    press_for(2);
+    release_for(16);
+    CHECK(pairing_taps == 2);
+    CHECK(notify_count == 1);
+    CHECK(last_notify_code == SINGLE_TAP);
+    CHECK(power_off_requests == 0);
+    CHECK(bond_clears == 0 && queued_bond_clear == NULL);
+}
+
 int main(void)
 {
     test_init_states_pressed_vs_released();
     test_jammed_boot_hold_then_release_and_gestures(false);
     test_jammed_boot_hold_then_release_and_gestures(true);
     test_released_at_boot_long_press_works_immediately();
-    puts("button.c boot-held init, jammed hold (off/on charger), release and post-release gestures passed");
+    test_double_tap_then_hold_clears_bond();
+    test_double_tap_then_late_hold_powers_off();
+    test_bond_clear_requests_do_not_stack();
+    test_single_tap_asks_for_pairing_and_needs_secure_link();
+    puts(
+        "button.c boot-held init, jammed hold (off/on charger), release, post-release gestures and unpair hold passed");
     return 0;
 }

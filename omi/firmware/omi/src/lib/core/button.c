@@ -15,7 +15,9 @@
 #include <zephyr/sys/reboot.h>
 
 #include "battery.h"
+#include "ble_perm.h"
 #include "button_fsm.h"
+#include "button_gesture.h"
 #include "dock_wake.h"
 #include "end_checkpoint.h"
 #include "haptic.h"
@@ -50,11 +52,11 @@ static struct bt_gatt_attr button_service_attr[] = {
     BT_GATT_PRIMARY_SERVICE(&button_uuid),
     BT_GATT_CHARACTERISTIC(&button_characteristic_data_uuid.uuid,
                            BT_GATT_CHRC_READ | BT_GATT_CHRC_NOTIFY,
-                           BT_GATT_PERM_READ,
+                           OMI_GATT_PERM_READ,
                            button_data_read_characteristic,
                            NULL,
                            NULL),
-    BT_GATT_CCC(button_ccc_config_changed_handler, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),
+    BT_GATT_CCC(button_ccc_config_changed_handler, OMI_GATT_PERM_CCC),
 };
 
 static struct bt_gatt_service button_service = BT_GATT_SERVICE(button_service_attr);
@@ -75,6 +77,7 @@ static const struct gpio_dt_spec usr_btn = GPIO_DT_SPEC_GET_OR(DT_NODELABEL(usr_
 static atomic_t was_pressed = ATOMIC_INIT(0);
 static atomic_t button_initialized = ATOMIC_INIT(0);
 static struct omi_button_fsm button_gesture_fsm;
+static button_unpair_arm_t unpair_arm;
 
 // Using GPIO callback due to the lower priority of the input subsystem vs. storage.c's thread that prevents the
 // callback from working properly.
@@ -96,37 +99,39 @@ static FSM_STATE_T current_button_state = IDLE;
 
 static int final_button_state[2] = {0, 0};
 
+/* Button events reach the phone only over an encrypted link: a bonded phone's
+ * subscription survives reconnects, so it can be live before re-encryption.
+ * Hold a reference across the check and the send, and notify through the
+ * value attribute so the host's own permission check applies too. */
+static void notify_button_state(int state)
+{
+    final_button_state[0] = state;
+    struct bt_conn *conn = get_current_connection_ref();
+    if (conn == NULL) {
+        return;
+    }
+    if (transport_link_secure(conn)) {
+        bt_gatt_notify(conn, &button_service.attrs[2], &final_button_state, sizeof(final_button_state));
+    }
+    bt_conn_unref(conn);
+}
+
 static inline void notify_press()
 {
-    final_button_state[0] = BUTTON_PRESS;
     LOG_INF("Button pressed");
-    struct bt_conn *conn = get_current_connection_ref();
-    if (conn != NULL) {
-        bt_gatt_notify(conn, &button_service.attrs[1], &final_button_state, sizeof(final_button_state));
-        bt_conn_unref(conn);
-    }
+    notify_button_state(BUTTON_PRESS);
 }
 
 static inline void notify_unpress()
 {
-    final_button_state[0] = BUTTON_RELEASE;
     LOG_INF("Button released");
-    struct bt_conn *conn = get_current_connection_ref();
-    if (conn != NULL) {
-        bt_gatt_notify(conn, &button_service.attrs[1], &final_button_state, sizeof(final_button_state));
-        bt_conn_unref(conn);
-    }
+    notify_button_state(BUTTON_RELEASE);
 }
 
 static inline void notify_tap()
 {
-    final_button_state[0] = SINGLE_TAP;
     LOG_INF("Button single tap");
-    struct bt_conn *conn = get_current_connection_ref();
-    if (conn != NULL) {
-        bt_gatt_notify(conn, &button_service.attrs[1], &final_button_state, sizeof(final_button_state));
-        bt_conn_unref(conn);
-    }
+    notify_button_state(SINGLE_TAP);
 }
 
 /* A double tap takes at least four 40-ms button samples. Sixteen slots
@@ -156,12 +161,17 @@ static void send_tap(struct pending_tap *tap, bool ordered)
 {
     uint8_t payload[12] = {DOUBLE_TAP};
     sys_put_le32(tap->marker, payload + 8);
-    int err = bt_gatt_notify(tap->conn, &button_service.attrs[1], payload, sizeof(payload));
-    if (ordered && tap->marker) {
-        /* Try the same short retries as audio while the pusher still owns the order. */
-        for (int attempt = 0; attempt < 2 && notify_can_retry(err); attempt++) {
-            k_sleep(K_MSEC(1));
-            err = bt_gatt_notify(tap->conn, &button_service.attrs[1], payload, sizeof(payload));
+    /* Same rule as notify_button_state(): admitted link, value attribute. A
+     * link that lost its admission since the tap was queued drops the event. */
+    int err = -EACCES;
+    if (transport_link_secure(tap->conn)) {
+        err = bt_gatt_notify(tap->conn, &button_service.attrs[2], payload, sizeof(payload));
+        if (ordered && tap->marker) {
+            /* Try the same short retries as audio while the pusher still owns the order. */
+            for (int attempt = 0; attempt < 2 && notify_can_retry(err); attempt++) {
+                k_sleep(K_MSEC(1));
+                err = bt_gatt_notify(tap->conn, &button_service.attrs[2], payload, sizeof(payload));
+            }
         }
     }
     if (err) {
@@ -249,6 +259,10 @@ static void notify_double_tap(void)
     if (!conn) {
         return;
     }
+    if (!transport_link_secure(conn)) {
+        bt_conn_unref(conn);
+        return;
+    }
     bool streaming = transport_audio_streaming(conn);
     k_spinlock_key_t key = k_spin_lock(&tap_lock);
     uint32_t frame = streaming ? mic_capture_frame() : 0;
@@ -275,13 +289,8 @@ static void notify_double_tap(void)
 
 static inline void notify_long_tap()
 {
-    final_button_state[0] = LONG_TAP; // button press
     LOG_INF("Button long tap");
-    struct bt_conn *conn = get_current_connection_ref();
-    if (conn != NULL) {
-        bt_gatt_notify(conn, &button_service.attrs[1], &final_button_state, sizeof(final_button_state));
-        bt_conn_unref(conn);
-    }
+    notify_button_state(LONG_TAP);
 }
 
 #define TAP_THRESHOLD 300     // 300 ms for single tap
@@ -289,6 +298,80 @@ static inline void notify_long_tap()
 #define LONG_PRESS_TIME 3000  // 3000 ms for long press (power off)
 #define POWEROFF_RELEASE_WAIT_MS 60000
 #define POWEROFF_RELEASE_POLL_MS 50
+
+/* Bond clear feedback owns the LEDs while it runs (see main.c set_led_state). */
+static atomic_t led_feedback_active;
+
+bool button_led_feedback_active(void)
+{
+    return atomic_get(&led_feedback_active) != 0;
+}
+
+static void blink_blue(int times)
+{
+    for (int i = 0; i < times; i++) {
+        set_led_blue(true);
+        k_msleep(200);
+        set_led_blue(false);
+        k_msleep(200);
+    }
+}
+
+static void clear_ble_bonds(void)
+{
+    LOG_INF("User requested BLE bond clear");
+    atomic_set(&led_feedback_active, 1);
+    led_off();
+
+    int err = transport_clear_bonds();
+    if (err) {
+        LOG_ERR("Bond clear failed (err %d)", err);
+        set_led_red(true);
+#ifdef CONFIG_OMI_ENABLE_HAPTIC
+        play_haptic_milli(500);
+#endif
+        k_msleep(1000);
+        led_off();
+    } else {
+#ifdef CONFIG_OMI_ENABLE_HAPTIC
+        play_haptic_milli(100);
+#endif
+        blink_blue(3);
+    }
+
+    atomic_set(&led_feedback_active, 0);
+}
+
+static void clear_ble_bonds_work(struct k_work *work)
+{
+    ARG_UNUSED(work);
+    clear_ble_bonds();
+}
+
+/* transport_clear_bonds() waits for the link to drop and the feedback sleeps,
+ * so run it off the button and system workqueues. */
+K_THREAD_STACK_DEFINE(bond_clear_stack, 2048);
+static struct k_work_q bond_clear_work_q;
+static bool bond_clear_work_q_started;
+static K_WORK_DEFINE(bond_clear_work, clear_ble_bonds_work);
+
+static void schedule_clear_ble_bonds(void)
+{
+    if (!bond_clear_work_q_started) {
+        k_work_queue_init(&bond_clear_work_q);
+        k_work_queue_start(
+            &bond_clear_work_q, bond_clear_stack, K_THREAD_STACK_SIZEOF(bond_clear_stack), K_PRIO_PREEMPT(8), NULL);
+        k_thread_name_set(&bond_clear_work_q.thread, "bond_clear");
+        bond_clear_work_q_started = true;
+    }
+
+    if (k_work_busy_get(&bond_clear_work) != 0) {
+        LOG_WRN("Bond clear already in progress");
+        return;
+    }
+
+    (void) k_work_submit_to_queue(&bond_clear_work_q, &bond_clear_work);
+}
 
 void check_button_level(struct k_work *work_item)
 {
@@ -299,21 +382,32 @@ void check_button_level(struct k_work *work_item)
     bool pressed = (gpio_pin_get_dt(&usr_btn) == 1);
     atomic_set(&was_pressed, pressed ? 1 : 0);
 
-    enum omi_button_fsm_event ev = omi_button_fsm_step(&button_gesture_fsm, pressed, k_uptime_get());
+    int64_t now_ms = k_uptime_get();
+    enum omi_button_fsm_event ev = omi_button_fsm_step(&button_gesture_fsm, pressed, now_ms);
+    bool clear_bonds = button_unpair_step(&unpair_arm, pressed, ev, now_ms);
 
     switch (ev) {
     case OMI_BTN_EV_SINGLE_TAP:
         LOG_INF("single tap detected\n");
+        if (transport_tap_opens_pairing()) {
+            LOG_INF("No bond: tap opened the pairing window");
+        }
         notify_tap();
         break;
     case OMI_BTN_EV_DOUBLE_TAP:
         LOG_INF("double tap detected\n");
         /* Notify only (3.0.21 behaviour). 3.0.23's offline local mute toggle
-         * ignored the app's configured action and had no feedback (3.0.24). */
+         * ignored the app's configured action and had no feedback (3.0.24).
+         * A hold that starts within 5 s of it clears the BLE bond instead of
+         * powering off (button_gesture.h). */
         notify_double_tap();
         break;
     case OMI_BTN_EV_LONG_PRESS:
         LOG_INF("long press detected\n");
+        if (clear_bonds) {
+            schedule_clear_ble_bonds();
+            break;
+        }
         /* Defer blocking shutdown to power_off_thread instead of starving k_sys_work_q. */
         transport_request_power_off();
         return;

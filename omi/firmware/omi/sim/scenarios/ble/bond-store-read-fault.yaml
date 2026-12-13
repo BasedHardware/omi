@@ -1,0 +1,25 @@
+id: ble/bond-store-read-fault
+summary: >
+  A bond record written through the real settings/NVS backend stops reading,
+  then the production boot loads run: the normal application settings load
+  and the Bluetooth subtree load. Neither prunes the record. The Bluetooth load
+  reports the failure; an unreadable record name fails both loads. Once reads
+  recover, the record is intact and the Bluetooth subtree loads.
+tags: [fix]
+build: bond-store-read-fault
+timeline: []
+end: 5000
+expect:
+  boots:
+    - exit: stop
+      log:
+        - "BOND_STORE_PROBE: saved 0"
+        - "BOND_STORE_PROBE: readable 1"
+        - "BOND_STORE_PROBE: unreadable -5"
+        - "BOND_STORE_PROBE: app settings load rc 0"
+        - "BOND_STORE_PROBE: bt load rc -5"
+        - "BOND_STORE_PROBE: after value fault count 1 same 1"
+        - "BOND_STORE_PROBE: unknown record app settings load rc -5"
+        - "BOND_STORE_PROBE: unknown record bt load rc -5"
+        - "BOND_STORE_PROBE: after name fault count 1 same 1"
+        - "BOND_STORE_PROBE: recovered bt load rc 0"

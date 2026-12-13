@@ -25,8 +25,12 @@ def git(*args):
     return subprocess.check_output(['git', '-C', REPO, *args], text=True, timeout=20)
 
 
-def replay_offer(workflow, root, temp, minimum, *, version):
-    """Execute only the checked-in release-body step with local inputs."""
+def replay_offer(workflow, root, temp, minimum, *, version, app_floor=('1.0.74', '438')):
+    """Execute only the checked-in release-body step with local inputs.
+
+    The candidate step also requires the app floors; app_floor=None replays a
+    workflow from before they existed.
+    """
     step = workflow.split('      - name: Generate release body\n', 1)[1].split('\n      - name:', 1)[0]
     command = textwrap.dedent(step.split('        run: |\n', 1)[1])
     temp.mkdir()
@@ -38,6 +42,8 @@ def replay_offer(workflow, root, temp, minimum, *, version):
         VER=version,
         MIN_FW=minimum,
     )
+    if app_floor:
+        env.update(MIN_APP=app_floor[0], MIN_APP_CODE=app_floor[1])
     result = subprocess.run(['bash', '-e', '-c', command], cwd=root, env=env, capture_output=True, text=True, timeout=10)
     body = temp / 'cv1-body.md'
     metadata = body.read_text().splitlines() if body.exists() else []
@@ -56,7 +62,9 @@ def offer_check(temp, candidate_version):
     script = root / BODY_SCRIPT
     script.parent.mkdir(parents=True)
     script.write_text(git('show', f'{BASELINE_SHA}:{BODY_SCRIPT}'))
-    baseline = replay_offer(git('show', f'{BASELINE_SHA}:{WORKFLOW}'), root, temp / 'public', '', version=BASELINE_VERSION)
+    baseline = replay_offer(
+        git('show', f'{BASELINE_SHA}:{WORKFLOW}'), root, temp / 'public', '', version=BASELINE_VERSION, app_floor=None
+    )
     workflow = (REPO / WORKFLOW).read_text()
     blank = replay_offer(workflow, REPO, temp / 'candidate-blank', '', version=candidate_version)
     supplied = replay_offer(workflow, REPO, temp / 'candidate-supplied', '3.0.6', version=candidate_version)

@@ -2,6 +2,30 @@ source "Kconfig.zephyr"
 
 menu "Omi Features Configuration"
 
+config OMI_REQUIRE_BLE_ENCRYPTION
+    bool "Require an encrypted, bonded BLE link for user data and device control"
+    depends on BT_SMP
+    default y
+    help
+        "Mark every characteristic that carries user content (microphone audio,
+         stored recordings, button and accelerometer events) or changes device
+         state (mic gain, LED dim ratio, capture mute, power control, device
+         name, RTC/time sync, haptics, speaker) as encryption-required, gate
+         notifications on an encrypted link, and ask the phone to raise the
+         link to BT_SECURITY_L2 as soon as it connects. Device Information,
+         Battery, the Omi features bitmap and the read-only diagnostics service
+         stay readable without pairing.
+
+         Omi has no display and no keypad, so its SMP IO capability is
+         NoInputNoOutput and pairing is Just Works: LE Secure Connections
+         without MITM protection, i.e. Security Level 2. Do not enable
+         CONFIG_BT_SMP_SC_ONLY or require BT_SECURITY_L4: Level 4 needs an
+         authenticated key, which this hardware cannot produce, so every
+         pairing attempt would fail.
+
+         Disabling this restores plain permissions on those characteristics.
+         It exists only for bench staging and must stay 'y' in omi.conf."
+
 config OMI_CODEC_OPUS
     bool "Opus Audio Codec"
     help

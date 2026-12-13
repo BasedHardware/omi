@@ -76,8 +76,9 @@ enum OmiBleConnectionPolicy {
         guard let error else { return false }
         let nsError = error as NSError
         guard nsError.domain == CBATTErrorDomain else { return false }
+        // Insufficient authorization is not a lost key: CV1 firmware answers it on an
+        // encrypted link it has not admitted yet (bond still being verified).
         return nsError.code == CBATTError.insufficientAuthentication.rawValue
-            || nsError.code == CBATTError.insufficientAuthorization.rawValue
             || nsError.code == CBATTError.insufficientEncryptionKeySize.rawValue
             || nsError.code == CBATTError.insufficientEncryption.rawValue
     }

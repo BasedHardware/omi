@@ -26,6 +26,53 @@ gesture deliberate:
   button latch, button press during the indicator, crash/pin/POR reset, or
   pending recovery/DFU state promotes immediately to normal boot arbitration.
 
+**3.0.27 changes (needs David's ruling).** Normal mode serves protected
+traffic and SMP only on an encrypted link with a bond proven in flash (see
+[gatt-map.md](gatt-map.md), "Link security"). SAFE keeps the 3.0.26 decision:
+the recovery update channel stays open, so a pendant in SAFE can always take a
+signed image from any phone, with or without a bond.
+
+- **Update channel.** The image is built with
+  `CONFIG_MCUMGR_TRANSPORT_BT_PERM_RW_ENCRYPT`, which is what normal mode
+  serves. `transport_start_safe()` lifts that requirement at run time on the
+  SMP service only (`open_recovery_update_channel()`): the SMP attributes are
+  registered at run time (`CONFIG_MCUMGR_TRANSPORT_BT_DYNAMIC_SVC_REGISTRATION`,
+  pinned and build-asserted), so their permissions live in RAM and reset with
+  every boot. Nothing in normal mode calls it. MCUboot still validates the
+  signature of whatever is staged, and SAFE refuses network-core uploads.
+- **No pairing in SAFE.** SAFE registers the pairing hook and never opens a
+  pairing window, so every new pairing is refused. SAFE installs no GATT
+  authorization callback and runs no admission: it never drops a link because
+  a bond cannot be proven, and it never writes or clears a bond.
+- **The owner's bonded phone (automatic SAFE: crash loop or fault).** A phone
+  that holds a bond encrypts on reconnect whether the pendant asks or not, and
+  fails the connection when the pendant has no key for it. Automatic SAFE
+  therefore mounts the settings partition and loads the Bluetooth subtree
+  (identity, IRK and the single bond), so that phone connects as usual and
+  updates. The mount and load run once per SAFE session: a retained guard
+  (`GUARD_BT_SETTINGS`, `safe_mode_bt_settings_begin()`) is armed before them
+  and released only when the partition mounted and the subtree loaded cleanly,
+  so a boot after one that hung (watchdog), failed to mount, or failed to load
+  runs on RAM keys instead of trying again. This is the one deviation from
+  "SAFE loads no identities or bonds"; the alternative is no keys in SAFE,
+  where the owner's phone must forget the pendant before it can recover it.
+- **Charger hold, or a settings partition that does not load.** The charger
+  hold never touches the settings partition: main samples the hold before any
+  settings access (a held boot leaves an outstanding pending-DFU boot-state
+  read, with its retry budget, to a later boot), and `src/settings_fallback.c`
+  starts Bluetooth on an in-RAM store whether the partition would mount, fail
+  or hang. SAFE then holds no bond. Any phone without a bond for the pendant
+  can update it. The owner's bonded phone must first forget the pendant in the
+  phone's Bluetooth settings, or the owner uses another phone. The stored bond
+  is neither read nor changed.
+
+Normal mode keeps the real settings backend and its error, so application
+settings fail closed. After a recovery update the pendant boots in normal mode
+with its stored bond intact: the owner's phone reconnects with its existing
+key. If that phone had to forget the pendant, pair again in normal mode with
+the reset gesture (double tap, then a 3 s hold), which clears the old bond and
+opens a pairing window.
+
 The scenario suite in `omi/sim` (README "Scenario suite") encodes each of
 these, with the 3.0.23 behavior recorded as `baseline_bug` and reproduced on
 the 3.0.23 sources. Older candidate notes below are kept where still accurate.
@@ -55,9 +102,9 @@ hang therefore counts until the fourth boot selects SAFE and bypasses that
 init. Recovery still depends on the eager kernel/devices and network core.
 
 Main decides from CRC-validated retained RAM **before** `app_settings_init()`.
-A valid latch enters SAFE without loading application settings, identities or
-bonds. Unencrypted SMP is intentional (David's decision); recovery can create
-an ephemeral BLE identity and accept a fresh unbonded central. A cold
+A valid latch enters SAFE without loading application settings. Through 3.0.26
+it also skipped identities and bonds; 3.0.27 loads the Bluetooth subtree in
+automatic SAFE and keeps SMP open there (see the change note above). A cold
 boot never restores SAFE from `omi/bootstate` (3.0.24). An interrupted DFU
 transaction has the narrow TRIAL check described below. A 10-second P0.26
 hold at power-on while charging also latches recovery (reason 2).
@@ -122,7 +169,7 @@ PWM is kept for the recovery LED, and SPI3/NOR must remain ready for DFU; no
 required driver was deferred. NVS/backend access can also hang: cold/invalid
 RAM needs one restore attempt; a warm valid latch skips it. After advertising, a separate CRC-covered telemetry
 access guard permits one isolated telemetry load/save per boot; if it hangs,
-subsequent warm SAFE boots skip it. It never loads application or bond settings.
+subsequent warm SAFE boots skip it. It never loads application settings.
 See [gatt-map.md](gatt-map.md) for the record, persistence cadence and limits.
 3.0.24 writes no SAFE state to `omi/bootstate`; after advertising, SAFE only
 opens boot telemetry under the CRC-covered attempt bit above. Completion may
@@ -352,17 +399,18 @@ procedure. Never substitute release HEX into the archived two-core flasher.
    using a temporary local breakpoint/spin in that driver, keeping it deferred.
    The settings variant spins unconditionally inside `app_settings_init()`:
    `FAULT_INJECT: app settings init hang`. The fourth boot must select SAFE
-   without that line, application settings loading or bond loading. Test a
-   fresh unbonded central for both variants. The starvation
+   without that line or application settings loading. Test the bonded central,
+   and a fresh central after clearing the bond, for both variants. The starvation
    variant prints `FAULT_INJECT: watchdog starvation` at uptime 30 seconds,
    then resets by the watchdog about 30 seconds later. After three failed
    boots, require the recovery banner/feed-loop line and `omi/bootstate=SAFE`.
    The normal application path is skipped in latched recovery. Read retained words with J-Link across
    resets; count must rise, never be clobbered by the loader. Diagnostics
    must report `active=1`, `latched=1`, reason 1, count >= 4 and reset cause.
-   Verify 1–2 second advertising, DIS and SMP availability under the existing
-   permission policy; record all `CONFIG_MCUMGR_TRANSPORT_BT_PERM_*` values.
-   Exercise disconnect/reconnect and a fresh unbonded central as well.
+   Verify 1–2 second advertising, DIS and SMP availability over the bonded,
+   encrypted link; record all `CONFIG_MCUMGR_TRANSPORT_BT_PERM_*` values and
+   confirm an unbonded central gets ATT Insufficient Authentication on SMP while
+   a bond exists. Exercise disconnect/reconnect as well.
 3. **Retained corruption, manual and false-latch checks.** Before testing
    corruption, recover/clear durable SAFE so it cannot mask the result. Halt
    after the early hook has sealed the record, flip one bit in count, reset
@@ -442,7 +490,7 @@ its behavior is preserved, with a separate successful-advertising witness for
 GOOD. The approved text's DFU-finished event is named DFU_PENDING in NCS 2.9.0.
 Recovery needs an explicit TRIAL NVS write (in addition to SAFE/GOOD) for
 same-version cold-reset escape. Latch persistence is unavailable if backend initialization/writing fails;
-recovery advertises without loading bonds. No firmware or map claim in
+recovery still advertises (it loads only the Bluetooth subtree). No firmware or map claim in
 this document substitutes for the remaining real-board qualification.
 
 The RTT claim also differs from code: `startup_replay.decode_snapshot()` checks
@@ -459,8 +507,9 @@ No RTT backend, sizing or address configuration is changed here.
 
 The scoping claim about default authenticated SMP also needs correction: the
 pinned Nordic sample supplies a `MCUMGR_TRANSPORT_BT_PERM_RW` choice default,
-whereas Zephyr's transport supplies an authenticated default. This change
-preserves the existing permission choice; inspect the final generated config
-rather than promising authentication from the upstream default alone. Bonds
-are loaded only in normal mode. Notification hooks and image status hooks are both explicitly
+whereas Zephyr's transport supplies an authenticated default. 3.0.27 selects
+`CONFIG_MCUMGR_TRANSPORT_BT_PERM_RW_ENCRYPT` explicitly (Just Works pairing
+cannot reach the authenticated level); inspect the final generated config
+rather than trusting either default. SAFE lifts it at run time on the SMP
+service only. Bonds load in normal mode and in automatic SAFE. Notification hooks and image status hooks are both explicitly
 enabled for the completed-upload callback; the build checks those dependencies.
