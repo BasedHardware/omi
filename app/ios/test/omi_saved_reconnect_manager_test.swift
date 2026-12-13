@@ -219,6 +219,11 @@ final class ManagerHarness {
     func completeDeviceReady(_ peripheral: TestPeripheral, uuid: String, bleServices: [Int], source: String) {}
     func discoverServices(for peripheral: TestPeripheral, uuid: String) {}
     func captureSession(_ uuid: String) -> TestCaptureSession { TestCaptureSession() }
+    var beeLinks: Set<String> = []
+    func isBeeLink(_ uuid: String) -> Bool { beeLinks.contains(uuid) }
+    func markBeeLink(_ uuid: String, services: [CBUUID]) {
+        if OmiBeeLinkPolicy.isBee(services: services) { beeLinks.insert(uuid) }
+    }
     // Production methods are inserted here by the Ruby runner.
 }
 
@@ -231,6 +236,43 @@ final class ManagerHarness {
         manager.dartConnectionTargets.insert(uuid)
         manager.reconnectIntent.configure(uuid, enabled: true)
         return (manager, peripheral, uuid)
+    }
+    /// A Bee (Bee service advertised, never a name) reconnects 2 s after a drop and never backs off
+    /// exponentially; any other saved pendant keeps the shared policy.
+    static func testBeeLinks() {
+        let beeAdvert: [String: Any] = [CBAdvertisementDataServiceUUIDsKey: [CBUUID(string: "D5C4")]]
+        do {
+            let (manager, peripheral, uuid) = fixture()
+            peripheral.name = "Bee"
+            manager.centralManager(manager.testCentral, didDiscover: peripheral, advertisementData: beeAdvert, rssi: -50)
+            precondition(manager.isBeeLink(uuid), "16-bit Bee advertisement not recognized")
+            precondition(manager.testCentral.startDelays.last == 0, "a Bee scan result must connect at once")
+            peripheral.state = .disconnected
+            manager.centralManager(manager.testCentral, didDisconnectPeripheral: peripheral, error: nil)
+            precondition(manager.testCentral.startDelays.last == OmiBeeLinkPolicy.reconnectDelay, "Bee drop must wait 2 s")
+            for _ in 1...5 {
+                manager.centralManager(manager.testCentral, didFailToConnect: peripheral, error: nil)
+                precondition(manager.testCentral.startDelays.last == OmiBeeLinkPolicy.reconnectDelay, "Bee must not back off")
+            }
+        }
+        do {
+            // Name alone never makes a Bee; an Omi service always wins.
+            let (manager, peripheral, uuid) = fixture()
+            peripheral.name = "Omi BEEF"
+            let omiAdvert: [String: Any] = [CBAdvertisementDataServiceUUIDsKey: [
+                CBUUID(string: "19B10000-E8F2-537E-4F6C-D104768A1214"), CBUUID(string: "D5C4")]]
+            manager.centralManager(manager.testCentral, didDiscover: peripheral, advertisementData: omiAdvert, rssi: -50)
+            manager.centralManager(manager.testCentral, didDiscover: peripheral, advertisementData: [:], rssi: -50)
+            precondition(!manager.isBeeLink(uuid), "an Omi device was taken for a Bee")
+            peripheral.state = .disconnected
+            manager.centralManager(manager.testCentral, didDisconnectPeripheral: peripheral, error: nil)
+            precondition(manager.testCentral.startDelays.last == 0, "non-Bee drop delay changed")
+            for failure in 1...3 {
+                manager.centralManager(manager.testCentral, didFailToConnect: peripheral, error: nil)
+                precondition(manager.testCentral.startDelays.last == OmiBleConnectionPolicy.savedRetryDelay(attempt: failure),
+                             "non-Bee backoff changed")
+            }
+        }
     }
     /// Apple's accessory picker refuses to open over a live central while the app-wide Bluetooth
     /// permission from before the picker is answered (omi#27486). The central steps aside for the
@@ -587,6 +629,7 @@ final class ManagerHarness {
             manager.queue.advance(120)
             precondition(!manager.testCentral.scanning, "retired scan resurrected")
         }
+        testBeeLinks()
         testAccessoryPickerCentral()
         print("saved reconnect manager paths passed")
     }

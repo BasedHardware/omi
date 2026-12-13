@@ -279,8 +279,37 @@ class NativeBleTransport extends DeviceTransport implements CaptureSubscriptionE
       }
       Logger.debug('[NativeBleTransport] Failed to subscribe $serviceUuid:$characteristicUuid: $e');
     } finally {
-      if (_pendingSubscriptions[key] == generation) _pendingSubscriptions.remove(key);
+      if (_pendingSubscriptions[key] == generation) {
+        _pendingSubscriptions.remove(key);
+        for (final waiter in _subscriptionWaiters.remove(key) ?? const <Completer<void>>[]) {
+          if (!waiter.isCompleted) waiter.complete();
+        }
+      }
     }
+  }
+
+  /// Callers of [ensureNotifying] waiting on a subscription already in flight. Only those callers
+  /// register here, so a transport nobody asks to wait behaves exactly as before.
+  final Map<String, List<Completer<void>>> _subscriptionWaiters = {};
+
+  /// Subscribes to [characteristicUuid] and completes once native has confirmed (or failed to
+  /// confirm) the notification state on the current link, so a request written next cannot race the
+  /// descriptor write and lose its reply. Returns whether notifications are on. Opt-in: only the Bee
+  /// connection calls it, before each control request.
+  Future<bool> ensureNotifying(String serviceUuid, String characteristicUuid) async {
+    final key = '${serviceUuid.toLowerCase()}:${characteristicUuid.toLowerCase()}';
+    getCharacteristicStream(serviceUuid, characteristicUuid);
+    if (_state != DeviceTransportState.connected) return false;
+    if (_subscribedSubscriptionKeys.contains(key)) return true;
+    if (_pendingSubscriptions[key] == _subscriptionGeneration) {
+      final waiter = Completer<void>();
+      (_subscriptionWaiters[key] ??= []).add(waiter);
+      // Bounded: a link torn down mid-subscription never strands the caller.
+      await waiter.future.timeout(subscriptionTimeout + const Duration(seconds: 1), onTimeout: () {});
+    } else {
+      await _subscribeCharacteristic(serviceUuid, characteristicUuid);
+    }
+    return _subscribedSubscriptionKeys.contains(key);
   }
 
   bool _hasCharacteristic(String serviceUuid, String characteristicUuid) {

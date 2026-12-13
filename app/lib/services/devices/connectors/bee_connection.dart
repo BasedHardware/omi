@@ -9,6 +9,7 @@ import 'package:omi/services/devices/connectors/bee_cloud_api.dart';
 import 'package:omi/services/devices/connectors/bee_protocol.dart';
 import 'package:omi/services/devices/connectors/custom_connection.dart';
 import 'package:omi/services/devices/models.dart';
+import 'package:omi/services/devices/transports/native_ble_transport.dart';
 import 'package:omi/utils/logger.dart';
 
 const int beeCmdGetFirmwareVersion = 0xC005;
@@ -72,6 +73,8 @@ class BeeDeviceConnection extends CustomDeviceConnection {
   /// firmware version query, so a slow link while the phone is busy doesn't
   /// fail the handshake.
   static const Duration handshakeReplyTimeout = Duration(seconds: 5);
+  static const Duration secureIdsRetryInterval = Duration(seconds: 3);
+  static const int secureIdsAttempts = 4;
 
   // Encrypted firmware (0.6.1 and later).
   bool _encrypted = false;
@@ -427,7 +430,13 @@ class BeeDeviceConnection extends CustomDeviceConnection {
     }
     if (!_stillConnected(epoch)) return;
 
-    final idsReply = await _request(beeCmdGetSecureIds, const []);
+    // Ask again every 3 s, up to four asks in all, if the secure IDs don't come back (a bracelet
+    // that just woke can miss the first request).
+    BeeControlMessage? idsReply;
+    for (var attempt = 0; attempt < secureIdsAttempts && idsReply == null; attempt++) {
+      if (!_stillConnected(epoch)) return;
+      idsReply = await _request(beeCmdGetSecureIds, const [], epoch: epoch, timeout: secureIdsRetryInterval);
+    }
     final ids =
         (idsReply != null && idsReply.answers == beeCmdGetSecureIds) ? BeeSecureIds.parse(idsReply.payload) : null;
     if (ids == null) {
@@ -461,7 +470,7 @@ class BeeDeviceConnection extends CustomDeviceConnection {
         return;
       }
       if (!_stillConnected(epoch)) return;
-      final reply = await _request(beeCmdSetEncryptionKey, material.bytes);
+      final reply = await _request(beeCmdSetEncryptionKey, material.bytes, epoch: epoch);
       if (reply == null) {
         _report(id, BeeEncryptionStatus.installNoReply);
         return;
@@ -478,7 +487,7 @@ class BeeDeviceConnection extends CustomDeviceConnection {
     }
 
     if (!_stillConnected(epoch)) return;
-    final nonceReply = await _request(beeCmdGetSessionNonce, const []);
+    final nonceReply = await _request(beeCmdGetSessionNonce, const [], epoch: epoch);
     final nonce = (nonceReply != null && nonceReply.answers == beeCmdGetSessionNonce)
         ? beeParseSessionNonce(nonceReply.payload)
         : null;
@@ -488,7 +497,7 @@ class BeeDeviceConnection extends CustomDeviceConnection {
     }
 
     if (!_stillConnected(epoch)) return;
-    final stateReply = await _request(beeCmdGetDeviceState, const []);
+    final stateReply = await _request(beeCmdGetDeviceState, const [], epoch: epoch);
     final codec = (stateReply != null && stateReply.answers == beeCmdGetDeviceState)
         ? beeParseDeviceStateCodec(stateReply.payload)
         : null;
@@ -499,12 +508,24 @@ class BeeDeviceConnection extends CustomDeviceConnection {
     _report(id, codec == BeeCodec.opus ? BeeEncryptionStatus.opusNotSupported : BeeEncryptionStatus.ready);
   }
 
+  /// The bracelet answers on the control characteristic, so the first command after a connect is
+  /// written only once native has confirmed notifications there; written earlier, its reply can be
+  /// lost before the descriptor write lands.
+  Future<void> _awaitControlNotifying() async {
+    final link = transport;
+    if (link is NativeBleTransport) {
+      if (!await link.ensureNotifying(serviceUuid, controlCharacteristicUuid)) {
+        Logger.debug('[Bee] control notifications not confirmed; writing anyway');
+      }
+    }
+  }
+
   /// Sends one control command and waits for the reply that answers it. Error
   /// replies (0x8001 to 0x8003) and "key already set" (0x8004) carry no command
   /// id, so they count as the answer to whatever is pending; the handshake sends
   /// one command at a time.
   Future<BeeControlMessage?> _request(int command, List<int> payload,
-      {Duration timeout = handshakeReplyTimeout}) async {
+      {required int epoch, Duration timeout = handshakeReplyTimeout}) async {
     final completer = Completer<BeeControlMessage>();
     final sub = transport.getCharacteristicStream(serviceUuid, controlCharacteristicUuid).listen((data) {
       if (completer.isCompleted) return;
@@ -515,6 +536,11 @@ class BeeDeviceConnection extends CustomDeviceConnection {
       }
     });
     try {
+      if (transport is NativeBleTransport) {
+        await _awaitControlNotifying();
+        // The wait can outlast the link; never write a stale handshake step onto a new one.
+        if (!_stillConnected(epoch)) return null;
+      }
       await transport.writeCharacteristic(serviceUuid, controlCharacteristicUuid, encodeCommand(command, payload));
       return await completer.future.timeout(timeout);
     } on TimeoutException {
@@ -553,6 +579,7 @@ class BeeDeviceConnection extends CustomDeviceConnection {
 
     try {
       final command = encodeCommand(beeCmdGetFirmwareVersion, []);
+      if (transport is NativeBleTransport) await _awaitControlNotifying();
       await transport.writeCharacteristic(serviceUuid, controlCharacteristicUuid, command);
       return await completer.future.timeout(const Duration(seconds: 5));
     } on TimeoutException {
