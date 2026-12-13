@@ -19,6 +19,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/firebaseauth"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/silero"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/stream/listen/rules"
 )
 
 const (
@@ -132,9 +133,8 @@ func newServer(cfg config, drain <-chan struct{}) (*server, *prometheus.Registry
 	s.refusedControl = prometheus.NewCounter(prometheus.CounterOpts{
 		Name: "omi_listend_refused_controls_total", Help: "Python edge controls refused by the relay.",
 	})
-	s.closeErrors = prometheus.NewCounter(prometheus.CounterOpts{
-		Name: "omi_listend_socket_close_errors_total", Help: "Failures while closing either side of a listen relay.",
-	})
+	s.closeErrors = prometheus.NewCounter(prometheus.CounterOpts{Name: "omi_listend_socket_close_errors_total",
+		Help: "Failures while closing either side of a listen relay."})
 	registry.MustRegister(s.active, s.refusedControl, s.closeErrors, collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 
 	if cfg.project != "" {
@@ -160,5 +160,10 @@ func newServer(cfg config, drain <-chan struct{}) (*server, *prometheus.Registry
 			return nil, nil, err
 		}
 	}
+	// An idle replica must expose zero sessions so a missing scrape still blocks teardown.
+	for _, admission := range rules.Admissions() {
+		s.active.WithLabelValues(admission.String()).Set(0)
+	}
+	s.active.WithLabelValues("edge_refused").Set(0)
 	return s, registry, nil
 }
