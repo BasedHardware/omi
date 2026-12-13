@@ -387,7 +387,10 @@ async def run(
             actual_remaining, _ = funded_processing.capacity(current)
             if actual_remaining is not None and job.get('rolled_into') == job['period'] and not job.get('trial_grant'):
                 # Consent carried from an earlier month never spends a finite allowance: the owner
-                # moved to a finite plan after the roll, so the choice waits for a new tap.
+                # moved to a finite plan after the roll, so the choice waits for a new tap. A scope
+                # skip earlier in this pass must not turn finish() into a rewind and another visit.
+                if not await save({'scope_skipped': False}):
+                    return False
                 return await finish()
             if actual_remaining is not None:
                 # Cap-hold units handed to batch are debited only at projection; their open

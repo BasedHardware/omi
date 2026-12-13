@@ -327,3 +327,50 @@ def test_under_the_release_kill_switch_an_earlier_upgrade_release_offers_the_pro
     )
     assert result.state == 'waiting_choice'
     assert backlog.rolls(october(), None) is True  # a tap is not gated by the release kill switch
+
+
+@pytest.mark.parametrize('newer_out_of_scope', [False, True])
+async def test_a_rolled_choice_on_a_finite_plan_ends_even_after_a_scope_skip(summary, monkeypatch, newer_out_of_scope):
+    # Real store: a newer out-of-scope hold sets scope_skipped before the older in-scope one stops the choice.
+    client = summary(october(period='2026-11', token='november', cutoff=NOW, rolled_into='2026-11', automatic=False))
+    monkeypatch.setattr(store, 'read', lambda uid: deepcopy(client.rows[SUMMARY]))
+    monkeypatch.setattr(worker.time, 'time', lambda: NOW)
+    monkeypatch.setenv('STT_CAP_DISPATCH_ENFORCEMENT', 'true')
+    monkeypatch.setattr(funded, 'period_id', lambda: '2026-11')
+    monkeypatch.setattr(funded, 'enabled', lambda uid, lane=None: True)
+    monkeypatch.setattr(funded, 'paid_owner', lambda uid: True)
+    monkeypatch.setattr(funded, 'allowance', lambda uid: SimpleNamespace(managed=True))
+    monkeypatch.setattr(funded, 'capacity', lambda allowance: (100.0, 1000.0))  # moved to Plus after the roll
+    monkeypatch.setattr(worker, 'account_deletion_blocks_user_work', lambda uid: False)
+    monkeypatch.setattr(worker.cap_hold, 'recovery_cooldown', lambda uid: True)
+    monkeypatch.setattr(worker.cap_hold, 'remaining_seconds', lambda row: 60)
+    monkeypatch.setattr(worker.cap_hold_reservations, 'open_units', lambda *a, **kw: 0.0)
+
+    async def immediate(pool, fn, *args, **kwargs):
+        return fn(*args, **kwargs)
+
+    monkeypatch.setattr(worker, 'run_blocking', immediate)
+
+    def hold(name, listed_at):
+        return SimpleNamespace(
+            id=name, to_dict=lambda: {'listed_at': listed_at, 'created_at': NOW - 3600, 'state': 'held'}
+        )
+
+    holds = [('audio', hold('excluded', 20))] if newer_out_of_scope else []
+    monkeypatch.setattr(
+        worker, '_page', lambda uid, kind, cursor: holds + [('audio', hold('selected', 10))] if kind == 'audio' else []
+    )
+
+    async def selected(uid, item):
+        return item['id'] != 'excluded'
+
+    monkeypatch.setattr(worker, '_selected', selected)
+    processed = []
+
+    async def process(uid, item):
+        processed.append(item['id'])
+        return worker.AttemptOutcome.COMPLETE
+
+    monkeypatch.setattr(worker, '_process', process)
+    await worker.run(UID)
+    assert processed == [] and client.rows[SUMMARY]['state'] == 'waiting_choice'
