@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/speech"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
@@ -108,7 +109,7 @@ func TestVendorReceiptSurvivesRelease(t *testing.T) {
 	for _, recovery := range []string{"expiry", "replay"} {
 		t.Run(recovery, func(t *testing.T) {
 			ctx := t.Context()
-			store, _, pool, q := openSessionHTTPTestStores(t)
+			store, privacy, pool, q := openSessionHTTPTestStores(t)
 			gpu := sessionGPU{store: store, queue: q}
 			vendor := &refusedVendor{}
 			err := q.Tenant(ctx, "owner", func(sc *queue.Scope) error {
@@ -155,6 +156,17 @@ func TestVendorReceiptSurvivesRelease(t *testing.T) {
 				if replayErr := gpu.vendorPass(ctx, session.Soniox, vendor); replayErr != nil || vendor.calls != 0 {
 					t.Fatalf("replay sent %d vendor calls: %v", vendor.calls, replayErr)
 				}
+				var removed int
+				worked, purgeErr := privacy.Purge(ctx, func(_ context.Context, uid, key string) error {
+					if uid != c.UID || key != string(c.Key) {
+						t.Fatalf("wrong staging scope: %q %q", uid, key)
+					}
+					removed++
+					return nil
+				}, nil)
+				if purgeErr != nil || !worked || removed != 1 {
+					t.Fatalf("staging purge: worked=%t removed=%d err=%v", worked, removed, purgeErr)
+				}
 				var calls, revision int
 				var seconds float64
 				err = pool.QueryRow(ctx, `SELECT paid_calls,speech_seconds,revision FROM owner_usage JOIN sessions USING(uid)
@@ -168,5 +180,42 @@ func TestVendorReceiptSurvivesRelease(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+func TestVendorReceiptRefusalReleasesSoniox(t *testing.T) {
+	ctx := t.Context()
+	store, privacy, _, q := openSessionHTTPTestStores(t)
+	gpu := sessionGPU{store: store, queue: q}
+	err := q.Tenant(ctx, "owner", func(sc *queue.Scope) error {
+		a := sc.Admitting()
+		c := admitPrivacyTestChunk(t, store, a, 100, session.Soniox)
+		leases, claimErr := gpu.claimVendor(ctx, session.Soniox)
+		if claimErr != nil || len(leases) != 1 {
+			t.Fatalf("claim: %v %v", leases, claimErr)
+		}
+		if granted, err := store.Authorize(ctx, a, c.Key, leases[0].Reservation()); err != nil || !granted {
+			t.Fatalf("authorize: %t %v", granted, err)
+		}
+		if err := privacy.Apply(ctx, sessionprivacy.Notice{UID: c.UID, Revision: time.Unix(1234, 0), Refused: true}); err != nil {
+			return err
+		}
+		var releases int
+		transcript := speech.Transcript{
+			Utterances: []speech.Utterance{{Text: "refused", Start: .1, End: .5}},
+			Release:    func() { releases++ },
+		}
+		finishErr := gpu.finishVendor(ctx, a, leases[0], transcript, .75, []session.SpeechSpan{{End: .75}})
+		if !errors.Is(finishErr, session.ErrLease) || releases != 1 {
+			t.Fatalf("revoked receipt: released %d times, %v", releases, finishErr)
+		}
+		row, err := store.Lookup(ctx, a, c.Key)
+		if err != nil || row.State != session.Failed || !row.Paid || row.Result != nil {
+			t.Fatalf("refused chunk: %+v %v", row, err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }

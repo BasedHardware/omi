@@ -79,7 +79,7 @@ func (s sessionGPU) finishVendor(ctx context.Context, a queue.Admitting, held se
 	result, err := vendorResult(transcript, c.CaptureEnd-c.CaptureStart, speechSeconds, spans, string(c.Route))
 	if err != nil {
 		_, settleErr := s.store.Settle(ctx, a, c.Key, token, session.Result{Paid: true, Failed: true})
-		if settleErr == nil && transcript.Release != nil {
+		if transcript.Release != nil {
 			transcript.Release()
 		}
 		return errors.Join(err, settleErr)
@@ -87,14 +87,28 @@ func (s sessionGPU) finishVendor(ctx context.Context, a queue.Admitting, held se
 	// A shutdown after the paid reply must still leave a replayable receipt.
 	write, cancel := pg.Cleanup(ctx, 5*time.Second)
 	defer cancel()
-	if err := s.store.RecordVendorReceipt(write, a, c.Key, token, result); err != nil {
-		return err
+	receiptErr := s.store.RecordVendorReceipt(write, a, c.Key, token, result)
+	if receiptErr != nil && !errors.Is(receiptErr, session.ErrLease) {
+		// Resolve an ambiguous write with the same token and result.
+		// Settlement also commits the full receipt.
+		retry, stop := pg.Cleanup(ctx, 5*time.Second)
+		defer stop()
+		if _, settleErr := s.store.Settle(retry, a, c.Key, token, result); settleErr != nil {
+			return errors.Join(receiptErr, settleErr)
+		}
 	}
+	// A privacy refusal retires the grant with a terminal paid mark.
+	// Discard the vendor copy even though the transcript was refused.
 	if transcript.Release != nil {
 		transcript.Release()
 	}
-	if _, err := s.store.Settle(ctx, a, c.Key, token, result); err != nil {
-		return err
+	if errors.Is(receiptErr, session.ErrLease) {
+		return receiptErr
+	}
+	if receiptErr == nil {
+		if _, err := s.store.Settle(ctx, a, c.Key, token, result); err != nil {
+			return err
+		}
 	}
 	return s.objects.Delete(ctx, a, c.Key, c.Object)
 }

@@ -51,6 +51,13 @@ func (s *Store) ReplayVendorReceipt(ctx context.Context, route session.Route) (b
 			return err
 		}
 		changed, err = settle(ctx, tx, uid, key, token, result)
+		if err != nil || !changed {
+			return err
+		}
+		// The original worker may never reach its staging delete. Commit
+		// the owner-scoped purge obligation with the recovered result.
+		_, err = tx.Exec(ctx, `UPDATE session_chunks SET staging_purge_at=statement_timestamp()
+			WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND object_uri IS NOT NULL`, uid, key, token)
 		return err
 	})
 	if changed && err == nil && s.ObserveCompleted != nil {
