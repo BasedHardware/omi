@@ -8003,6 +8003,133 @@
         "onboarding-trial-paywall-placement"
       ],
       "correlation": null
+    },
+    {
+      "id": "onboardingGuidedFirstMemoryQuestionsFinished",
+      "wire_name": "Onboarding Guided First Memory Questions Finished",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "answeredCount": {
+          "type": "int",
+          "wire_name": "answered_count"
+        },
+        "skippedCount": {
+          "type": "int",
+          "wire_name": "skipped_count"
+        },
+        "helpTasks": {
+          "type": "bool",
+          "wire_name": "help_tasks"
+        },
+        "helpPlans": {
+          "type": "bool",
+          "wire_name": "help_plans"
+        },
+        "helpRemember": {
+          "type": "bool",
+          "wire_name": "help_remember"
+        },
+        "helpGoals": {
+          "type": "bool",
+          "wire_name": "help_goals"
+        },
+        "heardAnything": {
+          "type": "bool",
+          "wire_name": "heard_anything"
+        }
+      },
+      "consumers": [
+        "onboarding-guided-first-memory"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "onboardingGuidedFirstMemorySaveShown",
+      "wire_name": "Onboarding Guided First Memory Save Shown",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "result": {
+          "type": "enum",
+          "wire_name": "result",
+          "values": [
+            "found",
+            "still_writing",
+            "couldnt_load",
+            "nothing_heard",
+            "nothing_kept"
+          ]
+        },
+        "memoryCount": {
+          "type": "int",
+          "wire_name": "memory_count"
+        },
+        "seconds": {
+          "type": "int",
+          "wire_name": "seconds"
+        }
+      },
+      "consumers": [
+        "onboarding-guided-first-memory"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "onboardingGuidedFirstMemoryLeft",
+      "wire_name": "Onboarding Guided First Memory Left",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "exit": {
+          "type": "enum",
+          "wire_name": "exit",
+          "values": [
+            "done",
+            "continued",
+            "not_now"
+          ]
+        },
+        "screen": {
+          "type": "enum",
+          "wire_name": "screen",
+          "values": [
+            "welcome",
+            "saving",
+            "found",
+            "still_writing",
+            "couldnt_load",
+            "nothing_heard",
+            "nothing_kept"
+          ]
+        },
+        "memoriesShown": {
+          "type": "int",
+          "wire_name": "memories_shown"
+        },
+        "memoriesKept": {
+          "type": "int",
+          "wire_name": "memories_kept"
+        },
+        "editsOpened": {
+          "type": "int",
+          "wire_name": "edits_opened"
+        },
+        "seconds": {
+          "type": "int",
+          "wire_name": "seconds"
+        }
+      },
+      "consumers": [
+        "onboarding-guided-first-memory"
+      ],
+      "correlation": null
     }
   ],
   "transport_dispositions": {

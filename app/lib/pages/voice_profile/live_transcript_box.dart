@@ -35,7 +35,8 @@ class LiveTranscriptBox extends StatelessWidget {
             children: [
               _SoundMeter(level: level, live: listening),
               const SizedBox(width: OmiSpacing.xs),
-              Text(source, style: OmiType.caption.copyWith(color: OmiColors.textTertiary)),
+              // Wraps at the largest text sizes instead of running past the box.
+              Flexible(child: Text(source, style: OmiType.caption.copyWith(color: OmiColors.textTertiary))),
             ],
           ),
           const SizedBox(height: OmiSpacing.xs),

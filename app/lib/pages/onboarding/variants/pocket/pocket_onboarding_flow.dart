@@ -10,6 +10,7 @@ import 'package:omi/pages/onboarding/ai_tools/ai_tools_step.dart';
 import 'package:omi/pages/onboarding/widgets/onboarding_step_layout.dart';
 import 'package:omi/pages/onboarding/first_memory/first_memory_step.dart';
 import 'package:omi/pages/onboarding/found_omi/found_omi_widget.dart';
+import 'package:omi/pages/onboarding/guided_first_memory/guided_first_memory_events.dart';
 import 'package:omi/pages/onboarding/guided_first_memory/guided_first_memory_step.dart';
 import 'package:omi/pages/onboarding/interactive_device_onboarding/interactive_device_onboarding_wrapper.dart';
 import 'package:omi/pages/onboarding/name/name_widget.dart';
@@ -155,6 +156,9 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
     final guided =
         GuidedFirstMemoryGate.shouldShow(pendantConnected: _deviceConnected || DemoActivationCapture.enabled);
     SharedPreferencesUtil().saveString(key, guided ? 'guided' : 'today');
+    // The experiment's exposure, in both groups, once, when the choice is made: only for a reader
+    // with a pendant whom the rule reaches (an unanswered or absent rule is not the control group).
+    if (_deviceConnected && GuidedFirstMemoryGate.inTest) GuidedFirstMemoryEvents.current.exposure(guided: guided);
     return guided;
   }
 

@@ -9,6 +9,7 @@ import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/onboarding/first_memory/first_memory_step.dart';
 import 'package:omi/pages/onboarding/found_omi/found_omi_widget.dart';
+import 'package:omi/pages/onboarding/guided_first_memory/guided_first_memory_events.dart';
 import 'package:omi/pages/onboarding/guided_first_memory/guided_first_memory_step.dart';
 import 'package:omi/pages/onboarding/variants/pocket/pocket_onboarding_flow.dart';
 import 'package:omi/providers/capture_provider.dart';
@@ -51,6 +52,14 @@ class _IdleCapture extends ChangeNotifier implements CaptureProvider {
   dynamic noSuchMethod(Invocation invocation) => null;
 }
 
+/// Keeps the experiment exposures the flow reports.
+class _Events extends GuidedFirstMemoryEvents {
+  final exposures = <bool>[];
+
+  @override
+  void exposure({required bool guided}) => exposures.add(guided);
+}
+
 class _OfflineHomeProvider extends HomeProvider {
   @override
   Future setupHasSpeakerProfile() async {}
@@ -64,7 +73,7 @@ class _NoConversations extends ChangeNotifier implements ConversationProvider {
 /// Opens the flow at the first-memory step. [relaunch] keeps what is on disk, as when the app is
 /// killed mid-step and opened again (the flag is unknown again until it is asked).
 Future<void> _openFirstMemory(WidgetTester tester,
-    {required bool flag, required bool pendant, bool relaunch = false}) async {
+    {required bool flag, required bool pendant, bool relaunch = false, bool inTest = true}) async {
   // Wide, as Omi's own flow tests use: today's step's labels overflow a phone width in the test font.
   tester.view.physicalSize = const Size(2400, 2556);
   tester.view.devicePixelRatio = 3;
@@ -80,7 +89,7 @@ Future<void> _openFirstMemory(WidgetTester tester,
     SharedPreferencesUtil().givenName = 'Sam';
     await SharedPreferencesUtil().saveInt('onboarding/pocket/v3/resumeStep/$_uid', _firstMemoryStep);
   }
-  GuidedFirstMemoryGate.debugSetFlag(flag);
+  GuidedFirstMemoryGate.debugSetFlag(flag, inTest: inTest);
   addTearDown(GuidedFirstMemoryGate.debugReset);
   final devices = DeviceProvider();
   if (pendant) {
@@ -202,5 +211,41 @@ void main() {
     expect(find.byType(GuidedFirstMemoryStep), findsOneWidget);
     expect(find.text(l10n.guidedFirstMemoryNameQuestion), findsWidgets);
     await _close(tester);
+  });
+
+  group('who saw the test (exposure)', () {
+    late _Events events;
+    setUp(() {
+      events = _Events();
+      GuidedFirstMemoryEvents.debugUse(events);
+    });
+    tearDown(() => GuidedFirstMemoryEvents.debugUse(null));
+
+    testWidgets('guided group: one exposure when the step first opens, not again after a relaunch', (tester) async {
+      await _openFirstMemory(tester, flag: true, pendant: true);
+      expect(events.exposures, [true]);
+      await _close(tester);
+      await _openFirstMemory(tester, flag: true, pendant: true, relaunch: true);
+      expect(events.exposures, [true]);
+      await _close(tester);
+    });
+
+    testWidgets('control group: the rule reaches the reader with off, counted as control', (tester) async {
+      await _openFirstMemory(tester, flag: false, pendant: true);
+      expect(events.exposures, [false]);
+      await _close(tester);
+    });
+
+    testWidgets('no rule, or no answer yet: not counted (not the control group)', (tester) async {
+      await _openFirstMemory(tester, flag: false, pendant: true, inTest: false);
+      expect(events.exposures, isEmpty);
+      await _close(tester);
+    });
+
+    testWidgets('no pendant: not counted', (tester) async {
+      await _openFirstMemory(tester, flag: true, pendant: false);
+      expect(events.exposures, isEmpty);
+      await _close(tester);
+    });
   });
 }

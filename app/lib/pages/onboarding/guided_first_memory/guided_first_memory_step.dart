@@ -1,18 +1,23 @@
 import 'dart:async';
 
+import 'package:clock/clock.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/onboarding/first_memory/first_memory_step.dart';
 import 'package:omi/pages/onboarding/guided_first_memory/first_memory_results.dart';
+import 'package:omi/pages/onboarding/guided_first_memory/guided_first_memory_events.dart';
 import 'package:omi/pages/onboarding/guided_first_memory/guided_save_views.dart';
 import 'package:omi/pages/onboarding/widgets/onboarding_card.dart';
 import 'package:omi/pages/voice_profile/activation_capture.dart';
 import 'package:omi/pages/voice_profile/live_transcript_box.dart';
 import 'package:omi/pages/voice_profile/teach_voice_view.dart';
+import 'package:omi/providers/memories_provider.dart';
 import 'package:omi/ui/ui.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
 /// What the reader can ask Omi to help with on the second question. The first one picked chooses the
@@ -127,6 +132,11 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
   bool _showContinue = false;
   bool _done = false;
 
+  // For the step's events: when the questions ended, save results already reported, edits opened.
+  DateTime? _finishedAt;
+  final Set<OnboardingGuidedFirstMemorySaveShownResult> _reported = {};
+  int _editsOpened = 0;
+
   @override
   void initState() {
     super.initState();
@@ -138,6 +148,7 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
     _capture.liveText.removeListener(_onWords);
     _voiceTimer?.cancel();
     _continueTimer?.cancel();
+    _saveWatcher?.removeListener(_onSaveState);
     _saveWatcher?.dispose();
     _questionWords.dispose();
     _questionVoice.dispose();
@@ -222,6 +233,14 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
     if (_left) return;
     _left = true;
     OmiHaptics.selection();
+    GuidedFirstMemoryEvents.current.emit(const OnboardingGuidedFirstMemoryLeft(
+      exit: OnboardingGuidedFirstMemoryLeftExit.notNow,
+      screen: OnboardingGuidedFirstMemoryLeftScreen.welcome,
+      memoriesShown: 0,
+      memoriesKept: 0,
+      editsOpened: 0,
+      seconds: 0,
+    ));
     widget.onDone(made: false);
   }
 
@@ -286,6 +305,16 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
       skipped: Set.unmodifiable(_skipped),
       heardAnything: heard,
     );
+    _finishedAt = clock.now();
+    GuidedFirstMemoryEvents.current.emit(OnboardingGuidedFirstMemoryQuestionsFinished(
+      answeredCount: _answered.length,
+      skippedCount: _skipped.length,
+      helpTasks: _help.contains(GuidedHelp.tasks),
+      helpPlans: _help.contains(GuidedHelp.plans),
+      helpRemember: _help.contains(GuidedHelp.remember),
+      helpGoals: _help.contains(GuidedHelp.goals),
+      heardAnything: heard,
+    ));
     if (heard) {
       final watcher = GuidedSaveWatcher(
         source: widget.memorySource ?? defaultGuidedMemorySource(),
@@ -293,6 +322,7 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
       );
       // Closes the recording now so it is summarized, as today's step does; the watcher then asks for
       // its memories.
+      watcher.addListener(_onSaveState);
       watcher.start(_capture.finish(timeout: GuidedFirstMemoryStep.saveWindow));
       _saveWatcher = watcher;
       _continueTimer = Timer(GuidedFirstMemoryStep.continueAfter, () {
@@ -300,12 +330,59 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
       });
     } else {
       unawaited(_capture.cancel());
+      _reportSave(OnboardingGuidedFirstMemorySaveShownResult.nothingHeard, 0);
     }
     setState(() => _screen = _Screen.save);
   }
 
+  /// Each save result once, as the reader first sees it (a late arrival after "still writing" too).
+  void _onSaveState() {
+    final watcher = _saveWatcher;
+    if (watcher == null) return;
+    final result = switch (watcher.state) {
+      GuidedSaveState.saving => null,
+      GuidedSaveState.found => OnboardingGuidedFirstMemorySaveShownResult.found,
+      GuidedSaveState.stillWriting => OnboardingGuidedFirstMemorySaveShownResult.stillWriting,
+      GuidedSaveState.failed => OnboardingGuidedFirstMemorySaveShownResult.couldntLoad,
+      GuidedSaveState.nothingSaved => OnboardingGuidedFirstMemorySaveShownResult.nothingKept,
+    };
+    if (result != null) _reportSave(result, watcher.memories.length);
+  }
+
+  void _reportSave(OnboardingGuidedFirstMemorySaveShownResult result, int count) {
+    if (_done || !_reported.add(result)) return;
+    GuidedFirstMemoryEvents.current.emit(
+        OnboardingGuidedFirstMemorySaveShown(result: result, memoryCount: count, seconds: _secondsSinceQuestions()));
+  }
+
+  int _secondsSinceQuestions() {
+    final at = _finishedAt;
+    return at == null ? 0 : clock.now().difference(at).inSeconds;
+  }
+
   void _finish({required bool made}) {
     if (_done) return;
+    final watcher = _saveWatcher;
+    final screen = switch (watcher?.state) {
+      null => OnboardingGuidedFirstMemoryLeftScreen.nothingHeard,
+      GuidedSaveState.saving => OnboardingGuidedFirstMemoryLeftScreen.saving,
+      GuidedSaveState.found => OnboardingGuidedFirstMemoryLeftScreen.found,
+      GuidedSaveState.stillWriting => OnboardingGuidedFirstMemoryLeftScreen.stillWriting,
+      GuidedSaveState.failed => OnboardingGuidedFirstMemoryLeftScreen.couldntLoad,
+      GuidedSaveState.nothingSaved => OnboardingGuidedFirstMemoryLeftScreen.nothingKept,
+    };
+    final shown = watcher?.memories ?? const [];
+    final memories = context.read<MemoriesProvider>();
+    GuidedFirstMemoryEvents.current.emit(OnboardingGuidedFirstMemoryLeft(
+      exit: screen == OnboardingGuidedFirstMemoryLeftScreen.found
+          ? OnboardingGuidedFirstMemoryLeftExit.done
+          : OnboardingGuidedFirstMemoryLeftExit.continued,
+      screen: screen,
+      memoriesShown: shown.length,
+      memoriesKept: shown.where((m) => memories.isMemoryVisible(m.id)).length,
+      editsOpened: _editsOpened,
+      seconds: _secondsSinceQuestions(),
+    ));
     _done = true;
     _continueTimer?.cancel();
     OmiHaptics.selection();
@@ -324,6 +401,7 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
         heard: _capture.heardText.value.trim(),
         helpLabels: [for (final help in _answers?.help ?? const <GuidedHelp>[]) _helpLabel(context.l10n, help)],
         showContinue: _showContinue,
+        onEditOpened: () => _editsOpened++,
         onDone: _finish,
       );
     }

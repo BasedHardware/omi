@@ -69,4 +69,44 @@ void main() {
     expect(GuidedFirstMemoryGate.resolve(flagOn: false, pendantConnected: false, localOverride: true), isFalse);
     expect(GuidedFirstMemoryGate.resolve(flagOn: false, pendantConnected: true), isFalse);
   });
+
+  test('in the test only when the answer names the rule: on is guided, off is control', () async {
+    expect(GuidedFirstMemoryGate.inTest, isFalse, reason: 'no answer yet');
+    for (final (r, inTest, on) in [
+      (_rule(true), true, true),
+      (_rule(false), true, false),
+      (_noRule, false, false),
+      (_failed, false, false)
+    ]) {
+      GuidedFirstMemoryGate.debugReset();
+      reply = r;
+      GuidedFirstMemoryGate.debugConfigure(
+        session: () => session,
+        isCurrent: (s) => session != null && session!.ownerUid == s.ownerUid && session!.generation == s.generation,
+        fetch: () async => reply,
+        sessionChanges: () => const Stream<int>.empty(),
+      );
+      await ask();
+      expect(GuidedFirstMemoryGate.inTest, inTest, reason: '$r');
+      expect(GuidedFirstMemoryGate.enabled, on, reason: '$r');
+    }
+  });
+
+  test('a session that ends drops it from the test', () async {
+    final changes = StreamController<int>();
+    addTearDown(changes.close);
+    GuidedFirstMemoryGate.debugReset();
+    reply = _rule(false);
+    GuidedFirstMemoryGate.debugConfigure(
+      session: () => session,
+      isCurrent: (s) => session != null && session!.ownerUid == s.ownerUid && session!.generation == s.generation,
+      fetch: () async => reply,
+      sessionChanges: () => changes.stream,
+    );
+    await ask();
+    expect(GuidedFirstMemoryGate.inTest, isTrue);
+    changes.add(2);
+    await pumpEventQueue();
+    expect(GuidedFirstMemoryGate.inTest, isFalse);
+  });
 }

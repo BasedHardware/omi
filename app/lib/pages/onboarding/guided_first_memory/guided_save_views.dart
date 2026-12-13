@@ -21,6 +21,7 @@ class GuidedSaveCard extends StatelessWidget {
     required this.helpLabels,
     required this.showContinue,
     required this.onDone,
+    this.onEditOpened,
   });
 
   final GuidedSaveWatcher? watcher;
@@ -39,6 +40,9 @@ class GuidedSaveCard extends StatelessWidget {
 
   /// [made] is true when the talk was handed over to become a conversation.
   final void Function({required bool made}) onDone;
+
+  /// The reader opened Edit on a memory (for the step's events).
+  final VoidCallback? onEditOpened;
 
   @override
   Widget build(BuildContext context) {
@@ -86,7 +90,7 @@ class GuidedSaveCard extends StatelessWidget {
             // Every row deleted: say what happens next instead of showing an empty list.
             _hint(shown.isEmpty ? l10n.guidedFirstMemoryNothingBody : l10n.guidedFirstMemorySavedBody),
             const SizedBox(height: OmiSpacing.md),
-            for (final memory in shown) _MemoryRow(memory: memory, onEdited: watcher!.refresh),
+            for (final memory in shown) _MemoryRow(memory: memory, onEdited: watcher!.refresh, onOpened: onEditOpened),
             if (helpLabels.isNotEmpty) _hint(l10n.guidedFirstMemoryHelpWith(helpLabels.join(', '))),
           ],
           [_primary(l10n.done, () => onDone(made: true))],
@@ -189,12 +193,14 @@ class GuidedSaveCard extends StatelessWidget {
 /// One saved memory: its words, where it came from, and Edit (Omi's own edit sheet, with Delete
 /// and Undo inside).
 class _MemoryRow extends StatelessWidget {
-  const _MemoryRow({required this.memory, required this.onEdited});
+  const _MemoryRow({required this.memory, required this.onEdited, this.onOpened});
 
   final Memory memory;
   final Future<void> Function() onEdited;
+  final VoidCallback? onOpened;
 
   Future<void> _edit(BuildContext context) async {
+    onOpened?.call();
     await showMemoryQuickEditSheet(context, memory, context.read<MemoriesProvider>());
     await onEdited();
   }

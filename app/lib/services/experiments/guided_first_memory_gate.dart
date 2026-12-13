@@ -25,6 +25,10 @@ abstract final class GuidedFirstMemoryGate {
   /// The flag alone; [shouldShow] also needs a pendant.
   static bool get enabled => _request.enabled;
 
+  /// The signed-in session's flag answer named this flag: the reader is in the test (guided when
+  /// [enabled], control when not). False before any answer, and when no rule exists.
+  static bool get inTest => _request.listed;
+
   /// Onboarding could show the guided step soon (the reader is pairing a pendant).
   static void refreshIfDue() => _request.refreshIfDue();
 
@@ -37,7 +41,7 @@ abstract final class GuidedFirstMemoryGate {
       pendantConnected && (flagOn || localOverride);
 
   @visibleForTesting
-  static void debugSetFlag(bool flag) => _request.debugSetFlag(flag);
+  static void debugSetFlag(bool flag, {bool inTest = true}) => _request.debugSetFlag(flag, listed: inTest);
 
   @visibleForTesting
   static void debugConfigure({

@@ -82,9 +82,17 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadFonts);
 
-  for (final brightness in [Brightness.dark, Brightness.light]) {
-    for (final stop in _Stop.values) {
-      testWidgets('guided first memory: ${stop.name} (${brightness.name})', (tester) async {
+  // Dark and light at the default phone; then the save screens at the largest text on the smallest
+  // phone (iPhone SE, 2x text), where nothing may overflow.
+  final runs = [
+    for (final brightness in [Brightness.dark, Brightness.light])
+      for (final stop in _Stop.values) (brightness, stop, false),
+    for (final stop in _afterQuestions) (Brightness.dark, stop, true),
+  ];
+  for (final (brightness, stop, large) in runs) {
+    {
+      final name = 'guided-${stop.name}-${large ? 'large-text' : brightness.name}';
+      testWidgets('guided first memory: $name', (tester) async {
         SharedPreferences.setMockInitialValues({});
         await SharedPreferencesUtil.init();
         SharedPreferencesUtil().uid = 'render-uid';
@@ -100,15 +108,24 @@ void main() {
           _Stop.couldntLoad => const GuidedMemoryLookup(ok: false),
           _ => const GuidedMemoryLookup(ok: true),
         });
+        final step = GuidedFirstMemoryStep(
+          deviceConnected: true,
+          onDone: ({required bool made}) {},
+          capture: capture,
+          memorySource: source,
+        );
         await pumpOnboardingShell(
           tester,
-          GuidedFirstMemoryStep(
-            deviceConnected: true,
-            onDone: ({required bool made}) {},
-            capture: capture,
-            memorySource: source,
-          ),
+          large
+              ? Builder(
+                  builder: (context) => MediaQuery(
+                    data: MediaQuery.of(context).copyWith(textScaler: const TextScaler.linear(2)),
+                    child: step,
+                  ),
+                )
+              : step,
           brightness: brightness,
+          viewport: large ? const Size(375, 667) : defaultRenderViewport,
           providers: [ChangeNotifierProvider<MemoriesProvider>.value(value: memories)],
         );
         Future<void> tap(String key) async {
@@ -141,7 +158,7 @@ void main() {
             _ => const Duration(milliseconds: 100),
           });
           await tester.pump(const Duration(milliseconds: 400));
-          await captureRenderFrame(tester, 'guided-${stop.name}-${brightness.name}');
+          await captureRenderFrame(tester, name);
           await tester.pumpWidget(const SizedBox());
           return;
         }
@@ -177,7 +194,7 @@ void main() {
           }
         }
         await tester.pumpAndSettle();
-        await captureRenderFrame(tester, 'guided-${stop.name}-${brightness.name}');
+        await captureRenderFrame(tester, name);
       });
     }
   }

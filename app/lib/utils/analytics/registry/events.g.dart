@@ -5081,3 +5081,73 @@ final class OnboardingSecondPaywallAnswered extends RegisteredEvent {
   @override
   Map<String, Object> get properties => {"outcome": outcome.wireName};
 }
+
+final class OnboardingGuidedFirstMemoryQuestionsFinished extends RegisteredEvent {
+  const OnboardingGuidedFirstMemoryQuestionsFinished({required this.answeredCount, required this.skippedCount, required this.helpTasks, required this.helpPlans, required this.helpRemember, required this.helpGoals, required this.heardAnything});
+  final int answeredCount;
+  final int skippedCount;
+  final bool helpTasks;
+  final bool helpPlans;
+  final bool helpRemember;
+  final bool helpGoals;
+  final bool heardAnything;
+  @override
+  String get wireName => "Onboarding Guided First Memory Questions Finished";
+  @override
+  Map<String, Object> get properties => {"answered_count": answeredCount, "skipped_count": skippedCount, "help_tasks": helpTasks, "help_plans": helpPlans, "help_remember": helpRemember, "help_goals": helpGoals, "heard_anything": heardAnything};
+}
+
+enum OnboardingGuidedFirstMemorySaveShownResult {
+  found("found"),
+  stillWriting("still_writing"),
+  couldntLoad("couldnt_load"),
+  nothingHeard("nothing_heard"),
+  nothingKept("nothing_kept");
+  const OnboardingGuidedFirstMemorySaveShownResult(this.wireName);
+  final String wireName;
+}
+
+final class OnboardingGuidedFirstMemorySaveShown extends RegisteredEvent {
+  const OnboardingGuidedFirstMemorySaveShown({required this.result, required this.memoryCount, required this.seconds});
+  final OnboardingGuidedFirstMemorySaveShownResult result;
+  final int memoryCount;
+  final int seconds;
+  @override
+  String get wireName => "Onboarding Guided First Memory Save Shown";
+  @override
+  Map<String, Object> get properties => {"result": result.wireName, "memory_count": memoryCount, "seconds": seconds};
+}
+
+enum OnboardingGuidedFirstMemoryLeftExit {
+  done("done"),
+  continued("continued"),
+  notNow("not_now");
+  const OnboardingGuidedFirstMemoryLeftExit(this.wireName);
+  final String wireName;
+}
+
+enum OnboardingGuidedFirstMemoryLeftScreen {
+  welcome("welcome"),
+  saving("saving"),
+  found("found"),
+  stillWriting("still_writing"),
+  couldntLoad("couldnt_load"),
+  nothingHeard("nothing_heard"),
+  nothingKept("nothing_kept");
+  const OnboardingGuidedFirstMemoryLeftScreen(this.wireName);
+  final String wireName;
+}
+
+final class OnboardingGuidedFirstMemoryLeft extends RegisteredEvent {
+  const OnboardingGuidedFirstMemoryLeft({required this.exit, required this.screen, required this.memoriesShown, required this.memoriesKept, required this.editsOpened, required this.seconds});
+  final OnboardingGuidedFirstMemoryLeftExit exit;
+  final OnboardingGuidedFirstMemoryLeftScreen screen;
+  final int memoriesShown;
+  final int memoriesKept;
+  final int editsOpened;
+  final int seconds;
+  @override
+  String get wireName => "Onboarding Guided First Memory Left";
+  @override
+  Map<String, Object> get properties => {"exit": exit.wireName, "screen": screen.wireName, "memories_shown": memoriesShown, "memories_kept": memoriesKept, "edits_opened": editsOpened, "seconds": seconds};
+}

@@ -12,9 +12,13 @@ import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/onboarding/first_memory/first_memory_step.dart';
 import 'package:omi/pages/memories/widgets/memory_edit_sheet.dart';
 import 'package:omi/pages/onboarding/guided_first_memory/first_memory_results.dart';
+import 'package:omi/pages/onboarding/guided_first_memory/guided_first_memory_events.dart';
 import 'package:omi/pages/onboarding/guided_first_memory/guided_first_memory_step.dart';
 import 'package:omi/pages/voice_profile/activation_capture.dart';
 import 'package:omi/providers/memories_provider.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
+
+import '../../helpers/render_shells.dart';
 import 'package:omi/ui/components/omi_button.dart';
 import 'package:omi/ui/components/omi_filter_chip.dart';
 
@@ -54,6 +58,18 @@ class _Capture implements ActivationCapture {
   Future<void> cancel() async {
     cancels++;
   }
+}
+
+/// Keeps what the step reports instead of sending it.
+class _Events extends GuidedFirstMemoryEvents {
+  final sent = <RegisteredEvent>[];
+
+  @override
+  void emit(RegisteredEvent event) => sent.add(event);
+
+  List<String> get names => [for (final e in sent) e.wireName];
+
+  Map<String, Object> only(String name) => sent.singleWhere((e) => e.wireName == name).properties;
 }
 
 /// Answers each ask with the next scripted lookup; the last one repeats.
@@ -99,26 +115,33 @@ Widget _app(Widget child) => ChangeNotifierProvider<MemoriesProvider>.value(
       ),
     );
 
+/// Scrolls [finder] into view first, as a reader would at large text sizes, then taps it.
+Future<void> _tapVisible(WidgetTester tester, Finder finder) async {
+  await tester.ensureVisible(finder);
+  await tester.pump();
+  await tester.tap(finder);
+}
+
 /// Answers Q1 and Q3 out loud (tasks chip) and taps Done: the step moves to saving.
 Future<void> _answerAll(WidgetTester tester, _Capture capture, {bool pickChip = true}) async {
   final l10n = AppLocalizations.of(tester.element(find.byType(GuidedFirstMemoryStep)));
-  await tester.tap(find.text(l10n.guidedFirstMemoryLetsGo));
+  await _tapVisible(tester, find.text(l10n.guidedFirstMemoryLetsGo));
   await tester.pump();
   capture.live.value = 'You can call me Sam.';
   await tester.pump();
-  await tester.tap(find.byKey(const Key('guided_first_memory_next')));
+  await _tapVisible(tester, find.byKey(const Key('guided_first_memory_next')));
   await tester.pump();
   if (pickChip) {
-    await tester.tap(find.byKey(const Key('guided_first_memory_help_tasks')));
+    await _tapVisible(tester, find.byKey(const Key('guided_first_memory_help_tasks')));
     await tester.pump();
-    await tester.tap(find.byKey(const Key('guided_first_memory_next')));
+    await _tapVisible(tester, find.byKey(const Key('guided_first_memory_next')));
   } else {
-    await tester.tap(find.byKey(const Key('guided_first_memory_skip')));
+    await _tapVisible(tester, find.byKey(const Key('guided_first_memory_skip')));
   }
   await tester.pump();
   capture.live.value = 'You can call me Sam. I need to call the plumber.';
   await tester.pump();
-  await tester.tap(find.byKey(const Key('guided_first_memory_next')));
+  await _tapVisible(tester, find.byKey(const Key('guided_first_memory_next')));
   await tester.pump();
 }
 
@@ -656,6 +679,208 @@ void main() {
       await _memories!.restoreLastDeletedMemory(id: 'm1');
       await tester.pump();
       expect(find.text('You like to be called Sam'), findsOneWidget);
+      await _leave(tester);
+    });
+  });
+
+  group('events (counts and choices only, never words)', () {
+    late _Events events;
+    setUp(() {
+      events = _Events();
+      GuidedFirstMemoryEvents.debugUse(events);
+    });
+    tearDown(() => GuidedFirstMemoryEvents.debugUse(null));
+
+    const finished = 'Onboarding Guided First Memory Questions Finished';
+    const shown = 'Onboarding Guided First Memory Save Shown';
+    const left = 'Onboarding Guided First Memory Left';
+
+    Future<void> pumpStep(WidgetTester tester, List<GuidedMemoryLookup Function()> script, {_Capture? capture}) async {
+      final c = capture ?? _Capture(conversationId: 'conv-1');
+      await tester.pumpWidget(_app(GuidedFirstMemoryStep(
+        deviceConnected: true,
+        capture: c,
+        onDone: ({required bool made}) {},
+        memorySource: _Source(script),
+      )));
+      await _answerAll(tester, c);
+    }
+
+    void expectNoWords() {
+      for (final e in events.sent) {
+        for (final value in e.properties.values) {
+          expect(value is String && value.contains(' '), isFalse, reason: '${e.wireName} carried text: $value');
+          expect(value.toString().toLowerCase().contains('sam'), isFalse, reason: '${e.wireName}: $value');
+          expect(value.toString().contains('plumber'), isFalse, reason: '${e.wireName}: $value');
+        }
+      }
+    }
+
+    testWidgets('memories found: questions finished, found after 3 s, then Done with what was kept', (tester) async {
+      await pumpStep(tester, [_none, _found]);
+      expect(events.only(finished), {
+        'answered_count': 3,
+        'skipped_count': 0,
+        'help_tasks': true,
+        'help_plans': false,
+        'help_remember': false,
+        'help_goals': false,
+        'heard_anything': true,
+      });
+      await tester.pump(const Duration(seconds: 3));
+      expect(events.only(shown), {'result': 'found', 'memory_count': 2, 'seconds': 3});
+      await tester.tap(find.byKey(const ValueKey('guided_first_memory_edit_m1')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      Navigator.of(tester.element(find.byType(MemoryEditSheet))).pop();
+      await tester.pump(const Duration(milliseconds: 400));
+      unawaited(_memories!.deleteMemory(_saved.last));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('guided_first_memory_primary')));
+      await tester.pump();
+      final out = events.only(left);
+      expect(out['exit'], 'done');
+      expect(out['screen'], 'found');
+      expect(out['memories_shown'], 2);
+      expect(out['memories_kept'], 1, reason: 'one delete waits on Undo');
+      expect(out['edits_opened'], 1);
+      expect(events.names, [finished, shown, left]);
+      expectNoWords();
+      await tester.pump(const Duration(seconds: 10)); // the delete's Undo window ends
+      await _leave(tester);
+    });
+
+    testWidgets('still writing, then a late arrival: both results, each once', (tester) async {
+      var ready = false;
+      await pumpStep(tester, [() => ready ? _found() : _none()]);
+      await tester.pump(GuidedFirstMemoryStep.saveWindow);
+      ready = true;
+      await tester.pump(const Duration(seconds: 10));
+      final results = [
+        for (final e in events.sent)
+          if (e.wireName == shown) e.properties['result']
+      ];
+      expect(results, ['still_writing', 'found']);
+      await _leave(tester);
+    });
+
+    testWidgets('loading fails: couldnt_load, and Continue leaves from that screen', (tester) async {
+      await pumpStep(tester, [_fail]);
+      await tester.pump(GuidedFirstMemoryStep.saveWindow);
+      expect(events.only(shown)['result'], 'couldnt_load');
+      await tester.tap(find.byKey(const Key('guided_first_memory_continue')));
+      await tester.pump();
+      expect(events.only(left)['exit'], 'continued');
+      expect(events.only(left)['screen'], 'couldnt_load');
+      await _leave(tester);
+    });
+
+    testWidgets('Continue during Saving leaves from saving', (tester) async {
+      await pumpStep(tester, [_none]);
+      await tester.pump(GuidedFirstMemoryStep.continueAfter);
+      await tester.tap(find.byKey(const Key('guided_first_memory_primary')));
+      await tester.pump();
+      expect(events.only(left), containsPair('screen', 'saving'));
+      expect(events.only(left)['seconds'], 15);
+      expect(events.names.where((n) => n == shown), isEmpty, reason: 'no result yet');
+      await _leave(tester);
+    });
+
+    testWidgets('Omi kept nothing: nothing_kept', (tester) async {
+      await pumpStep(tester, [_found], capture: _Capture(conversationId: 'conv-1', discarded: true));
+      await tester.pump();
+      expect(events.only(shown)['result'], 'nothing_kept');
+      await _leave(tester);
+    });
+
+    testWidgets('nothing heard: heard_anything false, nothing_heard, then Continue', (tester) async {
+      final capture = _Capture();
+      await tester.pumpWidget(_app(GuidedFirstMemoryStep(
+        deviceConnected: true,
+        capture: capture,
+        onDone: ({required bool made}) {},
+      )));
+      await tester.tap(find.byKey(const Key('guided_first_memory_start')));
+      await tester.pump();
+      for (var i = 0; i < 4; i++) {
+        await tester.tap(find.byKey(const Key('guided_first_memory_skip')));
+        await tester.pump();
+      }
+      expect(events.only(finished)['heard_anything'], isFalse);
+      expect(events.only(finished)['skipped_count'], 4);
+      expect(events.only(shown), {'result': 'nothing_heard', 'memory_count': 0, 'seconds': 0});
+      await tester.tap(find.byKey(const Key('guided_first_memory_primary')));
+      await tester.pump();
+      expect(events.only(left), containsPair('screen', 'nothing_heard'));
+    });
+
+    testWidgets('Not Now on the welcome: one Left event, nothing else', (tester) async {
+      await tester.pumpWidget(_app(GuidedFirstMemoryStep(
+        deviceConnected: true,
+        capture: _Capture(),
+        onDone: ({required bool made}) {},
+      )));
+      final l10n = AppLocalizations.of(tester.element(find.byType(GuidedFirstMemoryStep)));
+      await tester.tap(find.text(l10n.notNow));
+      await tester.pump();
+      expect(events.names, [left]);
+      expect(events.only(left), containsPair('exit', 'not_now'));
+      expect(events.only(left), containsPair('screen', 'welcome'));
+    });
+  });
+
+  group('accessibility', () {
+    // Real fonts: the test font's square glyphs are far wider than any real text.
+    setUpAll(loadFonts);
+
+    Future<void> pumpSaved(WidgetTester tester, {double textScale = 1, Size size = const Size(393, 852)}) async {
+      tester.view.physicalSize = size * 3;
+      tester.view.devicePixelRatio = 3;
+      addTearDown(tester.view.reset);
+      final c = _Capture(conversationId: 'conv-1');
+      SharedPreferencesUtil().givenName = 'Sam';
+      await tester.pumpWidget(_app(MediaQuery(
+        data: MediaQueryData(size: size, textScaler: TextScaler.linear(textScale)),
+        child: GuidedFirstMemoryStep(
+          deviceConnected: true,
+          capture: c,
+          onDone: ({required bool made}) {},
+          memorySource: _Source([_found]),
+        ),
+      )));
+      await _answerAll(tester, c);
+      await tester.pump();
+    }
+
+    testWidgets('every Edit is a 44pt target and is read with its memory', (tester) async {
+      final handle = tester.ensureSemantics();
+      await pumpSaved(tester);
+      final l10n = AppLocalizations.of(tester.element(find.byType(GuidedFirstMemoryStep)));
+      for (final memory in _saved) {
+        final edit = find.byKey(ValueKey('guided_first_memory_edit_${memory.id}'));
+        expect(tester.getSize(edit).height, greaterThanOrEqualTo(44));
+        expect(tester.getSize(edit).width, greaterThanOrEqualTo(44));
+        expect(find.bySemanticsLabel(l10n.guidedFirstMemoryEditMemory(memory.content)), findsOneWidget);
+      }
+      expect(
+        tester.getSemantics(find.text(l10n.guidedFirstMemoryGotItName('Sam'))),
+        matchesSemantics(label: l10n.guidedFirstMemoryGotItName('Sam'), isHeader: true),
+      );
+      handle.dispose();
+      await _leave(tester);
+    });
+
+    testWidgets('largest text on the smallest phone: nothing overflows and the last Edit scrolls into reach',
+        (tester) async {
+      await pumpSaved(tester, textScale: 2, size: const Size(375, 667));
+      expect(tester.takeException(), isNull);
+      final last = find.byKey(ValueKey('guided_first_memory_edit_${_saved.last.id}'));
+      await tester.ensureVisible(last);
+      await tester.pump();
+      await tester.tap(last);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byType(MemoryEditSheet), findsOneWidget);
       await _leave(tester);
     });
   });

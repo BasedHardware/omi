@@ -10,7 +10,7 @@
 
 **Control.** Today's first-memory step, unchanged.
 
-**Variant.** The proposed guided first recording followed by a “What Omi saved” screen. This registration does not authorize enrollment or change the app flow.
+**Variant.** The proposed guided first recording followed by a “What Omi saved” screen. Shown only with the flag on; the rule stays absent or at 0% until the owner approves enrollment.
 
 **Primary metric.** Day-7 retention, compared by assigned group. Omi owns the exact retention definition and read window.
 
@@ -18,7 +18,9 @@
 
 **Guardrails.** Onboarding completion; time in setup; successful voice-profile creation; paywall results unchanged.
 
-**Exposure.** When the experiment is wired into onboarding, count both groups when the first-memory step opens, with the control reported as `control`. This gate-only change emits no exposure event because it is not yet used by a flow.
+**Exposure.** `$feature_flag_called` for `onboarding-guided-first-memory`, response `guided` or `control`, once per identity, when the first-memory step first opens for a reader with a connected pendant whose flag answer names the rule. A reader without an answer, or with no rule, is not counted (not the control group). The choice is kept on the phone until onboarding finishes, so a relaunch never swaps the version.
+
+**Events.** Guided group only, counts and choices, no text (`contracts/analytics/consumers/onboarding-guided-first-memory.json`): Onboarding Guided First Memory Questions Finished, Save Shown and Left.
 
 **Rollback.** Deactivate the Omi flag rule or set its rollout to 0%. The control remains today's behavior.
 

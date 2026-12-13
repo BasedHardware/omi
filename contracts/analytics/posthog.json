@@ -3940,6 +3940,33 @@
     "contracts/analytics/consumers/onboarding-trial-paywall-placement.sql"
    ]
   },
+  "Onboarding Guided First Memory Questions Finished": {
+   "est_events_per_day": 40,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/onboarding-guided-first-memory.sql"
+   ],
+   "note": "Mobile onboarding, guided first memory (experiment onboarding-guided-first-memory), guided group only; no text. Kept by the onboard name rule. Pre-launch estimate: Onboarding Step Found Omi Completed (155 a day) halved for pendant owners and halved for the guided group, once per reader who finishes the questions. Replace with a 7-day count once a release carries it."
+  },
+  "Onboarding Guided First Memory Save Shown": {
+   "est_events_per_day": 60,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/onboarding-guided-first-memory.sql"
+   ],
+   "note": "Mobile onboarding, guided first memory (experiment onboarding-guided-first-memory), guided group only; no text. Kept by the onboard name rule. Pre-launch estimate: Onboarding Step Found Omi Completed (155 a day) halved for pendant owners and halved for the guided group, up to twice per reader (a late arrival after still writing). Replace with a 7-day count once a release carries it."
+  },
+  "Onboarding Guided First Memory Left": {
+   "est_events_per_day": 40,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/onboarding-guided-first-memory.sql"
+   ],
+   "note": "Mobile onboarding, guided first memory (experiment onboarding-guided-first-memory), guided group only; no text. Kept by the onboard name rule. Pre-launch estimate: Onboarding Step Found Omi Completed (155 a day) halved for pendant owners and halved for the guided group, once per reader who leaves the step by a button. Replace with a 7-day count once a release carries it."
+  },
   "Superwall Paywall Shown": {
    "est_events_per_day": 150,
    "identified": true,
