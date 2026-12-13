@@ -1,3 +1,5 @@
+"""Serve referral links, claims, campaign status, and checkout events."""
+
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
 import firebase_admin.auth

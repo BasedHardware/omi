@@ -1,3 +1,5 @@
+"""Sign and validate referral links and build referral claim fields."""
+
 from __future__ import annotations
 
 import base64

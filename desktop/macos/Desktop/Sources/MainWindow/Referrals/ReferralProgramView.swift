@@ -1,3 +1,5 @@
+// Presents the Refer a Friend offer and its referral link.
+// Loads the link and lets the user copy it.
 import AppKit
 import OmiTheme
 import SwiftUI
