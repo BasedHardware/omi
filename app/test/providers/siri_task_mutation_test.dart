@@ -87,7 +87,7 @@ void main() {
       deleteActionItemRequest: (id) async => deleteSucceeds,
       bulkDeleteActionItemsRequest: (ids) async => bulkDeleted ?? ids,
       createActionItemRequest: (
-              {required description, dueAt, conversationId, completed = false, idempotencyKey}) async =>
+              {required description, dueAt, conversationId, completed = false, idempotencyKey, workstreamId}) async =>
           _item('created', title: description, completed: completed, dueAt: dueAt),
       updateActionItemRequest: (id, {description, completed, dueAt}) async => _item(id,
           title: description ?? rows.first.description,
@@ -254,7 +254,8 @@ void main() {
               dueStartDate,
               dueEndDate}) async =>
           const ActionItemsResponse(actionItems: []),
-      createActionItemRequest: ({required description, dueAt, conversationId, completed = false, idempotencyKey}) =>
+      createActionItemRequest: (
+              {required description, dueAt, conversationId, completed = false, idempotencyKey, workstreamId}) =>
           created.future,
     );
     addTearDown(provider.dispose);

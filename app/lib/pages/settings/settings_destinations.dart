@@ -57,7 +57,7 @@ Future<void> openSettingsDestination(BuildContext context, SettingsDestination d
       await routeToPage(context, const ProfilePage());
     case SettingsDestination.deviceGroup:
       PlatformManager.instance.analytics.settingsPageOpened(pageName: 'device');
-      await routeToPage(context, const DeviceGroupPage());
+      await routeToPage(context, const DeviceSettings());
     case SettingsDestination.recordingGroup:
       PlatformManager.instance.analytics.settingsPageOpened(pageName: 'recording_and_transcription');
       await routeToPage(context, const RecordingGroupPage());
