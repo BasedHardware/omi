@@ -15,13 +15,15 @@ import textwrap
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / ".github/scripts"))
+
+from git_bash import bash_executable  # noqa: E402
+
 WORKFLOW = ROOT / ".github/workflows/backend-unit-tests.yml"
 
 
 class NativeAudioTests(unittest.TestCase):
     def run_setup(self, *, cached=False, replay_fails=False, download_failures=0, exhaust=False):
-        if os.name == "nt":
-            self.skipTest("Ubuntu apt shell fixture requires POSIX process and timer semantics")
         text = WORKFLOW.read_text(encoding="utf-8")
         step = text.split("      - name: Install native audio replay dependencies\n", 1)[1]
         script = textwrap.dedent(step.split("        run: |\n", 1)[1].split("\n      # Seed before tests", 1)[0])
@@ -48,15 +50,14 @@ sudo() {
                 cache = root / ".cache/native-audio-apt"
                 cache.mkdir(parents=True)
                 (cache / "closure.deb").touch()
-            # The fakes run with HOME pointed at the temp directory, so they must not
-            # resolve `python3` through PATH: a HOME-relative interpreter shim (as on
-            # agent macOS hosts) would then miss and the fake would never record a call.
-            shebang = f"#!{sys.executable}\n"
+            # Git Bash cannot use a native Python path as a shebang. A short LF-only
+            # wrapper also handles interpreter paths with spaces and a synthetic HOME.
             fake_sudo = binaries / "sudo"
-            fake_sudo.write_text(shebang + textwrap.dedent('''\
+            fake_sudo.write_bytes(b'#!/bin/sh\nexec "$FIXTURE_PYTHON" ./fake_sudo.py "$@"\n')
+            (root / "fake_sudo.py").write_text(textwrap.dedent('''\
                 import json, os, pathlib, sys
                 args = sys.argv[1:]
-                root = pathlib.Path(os.environ["HOME"])
+                root = pathlib.Path.cwd()
                 with (root / "calls").open("a") as log:
                     log.write(json.dumps(args) + "\\n")
                 if args[:2] == ["dpkg", "-i"] and os.environ["REPLAY_FAILS"] == "1":
@@ -83,19 +84,29 @@ sudo() {
                         if attempt < int(os.environ["DOWNLOAD_FAILURES"]):
                             sys.exit(124)
                 sys.exit(0)
-                '''))
+                '''), encoding="utf-8")
             fake_sudo.chmod(0o755)
+            # Keep the apt option relative to the isolated cwd: MSYS converts
+            # absolute path arguments when starting a native Windows executable.
             fake_mktemp = binaries / "mktemp"
-            fake_mktemp.write_text(
-                shebang + 'import tempfile\nprint(tempfile.mkstemp(suffix=".sources")[1])\n'
-            )
+            fake_mktemp.write_bytes(b"#!/bin/sh\necho ./audio.sources\n")
             fake_mktemp.chmod(0o755)
             env = dict(os.environ, HOME=directory, TMPDIR=directory,
-                       PATH=f"{binaries}:{os.environ['PATH']}",
+                       FIXTURE_PYTHON=Path(sys.executable).as_posix(),
                        REPLAY_FAILS=str(int(replay_fails)), DOWNLOAD_FAILURES=str(download_failures),
                        EXHAUST=str(int(exhaust)))
-            result = subprocess.run(["bash", "-e", "-o", "pipefail"], input=script,
-                                    text=True, capture_output=True, env=env, timeout=10)
+            # Git Bash prepends its own tools at startup. Select the fakes inside
+            # the shell and fail before running the workflow if either is shadowed.
+            script = '''export PATH="$PWD/bin:$PATH"
+for tool in sudo mktemp; do
+  [[ "$(command -v "$tool")" == "$PWD/bin/$tool" ]] || exit 1
+done
+''' + script
+            # Text-mode stdin would convert the workflow's LF to CRLF on Windows.
+            result = subprocess.run([bash_executable(), "-e", "-o", "pipefail"],
+                                    input=script.encode("utf-8"), cwd=root,
+                                    capture_output=True, env=env, timeout=10)
+            self.assertTrue((root / "calls").exists(), result.stderr)
             calls = [json.loads(line) for line in (root / "calls").read_text().splitlines()]
             sources = (root / "sources").read_text() if (root / "sources").exists() else ""
             return result, calls, sources
