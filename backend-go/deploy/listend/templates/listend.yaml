@@ -8,7 +8,7 @@
   {{- if or (lt (int .Values.replicaCount) 1) (not .Values.negName) (not .Values.firebaseProject) (not (regexMatch "^gcr[.]io/based-hardware/listend@sha256:[0-9a-f]{64}$" .Values.image)) }}
     {{- fail "a canary requires live replicas, a NEG, Firebase project and pinned relay image" }}
   {{- end }}
-  {{- if or (not (regexMatch "^[a-z]([-a-z0-9]{0,61}[a-z0-9])?$" $route.backendService)) (ne .Values.upstream "ws://prod-omi-backend-listen:8080") }}
+  {{- if or (not (has "listend" (splitList "-" $route.backendService))) (not (regexMatch "^[a-z]([-a-z0-9]{0,61}[a-z0-9])?$" $route.backendService)) (ne .Values.upstream "ws://prod-omi-backend-listen:8080") }}
     {{- fail "a canary requires the private receiver and a backend service name" }}
   {{- end }}
   {{- if or (not (kindIs "slice" $route.podCIDRs)) (empty $route.podCIDRs) (not (deepEqual $route.podCIDRs $route.receiverTrustedCIDRs)) }}

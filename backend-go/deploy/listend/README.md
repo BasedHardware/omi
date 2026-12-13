@@ -9,7 +9,7 @@ This chart never writes a URL map. No external writer or activation is enabled h
 
 1. Save the deployed Helm revision and image, then prepare the candidate with a
    pinned relay digest, positive replicas, the private production upstream, Firebase
-   project, NEG name and a dedicated backend service. Verify the service points at
+   project, NEG name and a dedicated backend service with a `listend` name segment. Verify the service points at
    that NEG and the ready pods run the approved image. Keep the incumbent healthy.
    The relay's `edgePercent` controls LEP1 **within** relay sessions. A separate
    `route.canaryPercent` is the intended external share of new /v4/listen sockets.
@@ -28,9 +28,13 @@ This chart never writes a URL map. No external writer or activation is enabled h
    It requires the precise expected post-install map and a fresh fingerprint.
    Apply through the same protected writer. On drift, stop and reconcile.
 5. Keep the relay up for established sockets. With the restored map under
-   `restored`, the full list of relay pod names under `pods`, and fresh per-pod
-   sums of `omi_listend_active_sessions` under `active`, run with
-   `--drained evidence.json`. Missing samples or active sockets block removal.
+   `restored`, capture the relay Deployment as `deployment` and the complete
+   non-paginated relay PodList as `pods`. Record UTC Unix seconds for the route
+   readback (`restoredAt`) and subsequent inventory (`inventoryAt`). Under
+   `active`, map every pod UID to `{"at": <scrape Unix seconds>, "count": <sum>}`
+   for `omi_listend_active_sessions`. Run with `--drained evidence.json` within
+   two scrape intervals (30s) of readback. Repeat the readback if needed.
+   Missing, stale or nonzero samples block removal.
    After success restore the saved Helm revision and verify readiness, image,
    route and replica count. Never use a timer as proof that sockets are gone.
 

@@ -14,7 +14,7 @@ CHART = Path(__file__).resolve().parents[3] / 'backend-go/deploy/listend'
 CIDRS = ['10.4.0.0/24', 'fd00::/64']
 ROUTE = {
     'canaryPercent': 1,
-    'backendService': 'relay-test',
+    'backendService': 'listend-test',
     'podCIDRs': CIDRS,
     'receiverTrustedCIDRs': CIDRS,
 }
@@ -46,7 +46,7 @@ def test_inverse_restores_exact_rule_and_refuses_drift():
     assert new['paths'] == ['/v4/listen']
     assert new['routeAction']['weightedBackendServices'] == [
         {'backendService': INCUMBENT, 'weight': 99},
-        {'backendService': BACKEND_ROOT + 'relay-test', 'weight': 1},
+        {'backendService': BACKEND_ROOT + 'listend-test', 'weight': 1},
     ]
     live = {**BEFORE, **patch, 'fingerprint': 'installed'}
     restore = inverse(BEFORE, ROUTE, RECEIVER, live)
@@ -112,12 +112,44 @@ def test_render_dark_and_canary():
 
 
 def test_teardown_requires_route_readback_and_every_pod_idle():
-    restored = {**BEFORE, 'fingerprint': 'restored'}
-    pods = ['relay-1', 'relay-2']
-    idle = dict.fromkeys(pods, 0)
-    assert drained(BEFORE, restored, pods, idle)['drained']
-    for counts in ({}, {'relay-1': 0}, {**idle, 'relay-1': 1}, {**idle, 'relay-1': False}):
+    labels = {'app.kubernetes.io/instance': 'prod-omi-listend', 'app.kubernetes.io/name': 'listend'}
+    evidence = {
+        'restored': {**BEFORE, 'fingerprint': 'restored'},
+        'restoredAt': 100,
+        'inventoryAt': 102,
+        'deployment': {
+            'metadata': {'name': 'prod-omi-listend', 'namespace': 'prod-omi-backend', 'generation': 3},
+            'spec': {'replicas': 2},
+            'status': {'observedGeneration': 3, 'replicas': 2, 'updatedReplicas': 2},
+        },
+        'pods': {
+            'metadata': {'resourceVersion': '123'},
+            'items': [
+                {'metadata': {'uid': uid, 'namespace': 'prod-omi-backend', 'labels': labels}}
+                for uid in ('relay-1', 'relay-2')
+            ],
+        },
+        'active': {uid: {'count': 0, 'at': 105} for uid in ('relay-1', 'relay-2')},
+    }
+    assert drained(BEFORE, evidence, 110)['drained']
+    for sample in ({'count': 1}, {'count': False}, {'at': 99}, {'at': 111}):
+        changed = deepcopy(evidence)
+        changed['active']['relay-1'].update(sample)
         with pytest.raises(ValueError):
-            drained(BEFORE, restored, pods, counts)
+            drained(BEFORE, changed, 110)
     with pytest.raises(ValueError):
-        drained(BEFORE, {**restored, **install(BEFORE, ROUTE, RECEIVER)}, pods, idle)
+        drained(BEFORE, evidence, 131)
+    with pytest.raises(ValueError):
+        drained(BEFORE, {**evidence, 'restored': {**BEFORE, **install(BEFORE, ROUTE, RECEIVER)}}, 110)
+    incomplete = deepcopy(evidence)
+    del incomplete['active']['relay-2']
+    with pytest.raises(ValueError):
+        drained(BEFORE, incomplete, 110)
+    incomplete['pods']['items'].pop()
+    with pytest.raises(ValueError):
+        drained(BEFORE, incomplete, 110)
+
+
+def test_unrelated_backend_is_not_a_relay():
+    with pytest.raises(ValueError):
+        install(BEFORE, {**ROUTE, 'backendService': 'backend-sync'}, RECEIVER)

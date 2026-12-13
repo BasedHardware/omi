@@ -6,6 +6,7 @@ from ipaddress import ip_network
 import json
 from pathlib import Path
 import re
+import time
 
 from scripts.listen_canary_routes import BACKEND_ROOT, INCUMBENT, SECOND_SLOT, active_backend, listen_rule
 
@@ -27,9 +28,14 @@ def install(before: dict, route: dict, receiver: dict) -> dict:
     if type(share) is not int or not 1 <= share <= 100:
         raise ValueError('a dark chart cannot authorize a route')
     backend = route['backendService']
-    if not re.fullmatch(r'[a-z]([-a-z0-9]{0,61}[a-z0-9])?', backend) or BACKEND_ROOT + backend in (
-        INCUMBENT,
-        SECOND_SLOT,
+    if (
+        'listend' not in backend.split('-')
+        or not re.fullmatch(r'[a-z]([-a-z0-9]{0,61}[a-z0-9])?', backend)
+        or BACKEND_ROOT + backend
+        in (
+            INCUMBENT,
+            SECOND_SLOT,
+        )
     ):
         raise ValueError('expected a distinct relay backend')
     trusted = receiver['LISTEN_EDGE_TRUSTED_CIDRS'].replace(',', ' ').split()
@@ -70,21 +76,65 @@ def inverse(before: dict, route: dict, receiver: dict, live: dict) -> dict:
     return {'fingerprint': live['fingerprint'], 'pathMatchers': before['pathMatchers']}
 
 
-def drained(before: dict, restored: dict, pods: list[str], active: dict[str, int]) -> dict:
-    """Only permit teardown after the route readback and a complete zero-session scrape."""
+def drained(before: dict, evidence: dict, now: int) -> dict:
+    """Require the restored route, a complete relay inventory and fresh post-restore scrapes."""
+    restored = evidence['restored']
     if (
         any(restored[key] != before[key] for key in ('name', 'hostRules', 'pathMatchers'))
         or not isinstance(restored['fingerprint'], str)
         or not restored['fingerprint']
         or restored['fingerprint'] == before['fingerprint']
-        or not isinstance(pods, list)
-        or not pods
-        or not all(isinstance(pod, str) and pod for pod in pods)
-        or set(pods) != set(active)
-        or any(type(count) is not int or count != 0 for count in active.values())
     ):
-        raise ValueError('route or session drain is unverified')
-    return {'drained': True, 'fingerprint': restored['fingerprint']}
+        raise ValueError('route restoration is unverified')
+
+    # Two 15s PodMonitoring intervals. Reject future, partial and pre-restore observations.
+    readback, observed = evidence['restoredAt'], evidence['inventoryAt']
+    if type(readback) is not int or type(observed) is not int or not now - 30 <= readback <= observed <= now:
+        raise ValueError('stale route or pod inventory')
+    deployment, pods = evidence['deployment'], evidence['pods']
+    meta, status = deployment['metadata'], deployment['status']
+    release = 'prod-omi-listend'
+    namespace = 'prod-omi-backend'
+    if (
+        meta['name'] != release
+        or meta['namespace'] != namespace
+        or meta['generation'] != status['observedGeneration']
+        or not pods['metadata']['resourceVersion']
+        or pods['metadata'].get('continue')
+        or not pods['items']
+        or len(pods['items']) != status['replicas']
+        or status['replicas'] != deployment['spec']['replicas']
+        or status['replicas'] != status['updatedReplicas']
+    ):
+        raise ValueError('incomplete or changing relay inventory')
+    uids = set()
+    for pod in pods['items']:
+        metadata = pod['metadata']
+        if (
+            metadata['namespace'] != namespace
+            or metadata['labels']['app.kubernetes.io/instance'] != release
+            or metadata['labels']['app.kubernetes.io/name'] != 'listend'
+            or not metadata['uid']
+            or metadata['uid'] in uids
+            or metadata.get('deletionTimestamp')
+        ):
+            raise ValueError('unexpected relay pod')
+        uids.add(metadata['uid'])
+    if set(evidence['active']) != uids:
+        raise ValueError('incomplete relay scrape')
+    for sample in evidence['active'].values():
+        if (
+            type(sample['at']) is not int
+            or not observed <= sample['at'] <= now
+            or type(sample['count']) is not int
+            or sample['count'] != 0
+        ):
+            raise ValueError('stale or active session sample')
+    return {
+        'drained': True,
+        'fingerprint': restored['fingerprint'],
+        'podResourceVersion': pods['metadata']['resourceVersion'],
+    }
 
 
 def main() -> None:
@@ -99,7 +149,7 @@ def main() -> None:
         inputs = saved['before'], saved['route'], saved['receiver']
         if args.drained:
             evidence = json.loads(args.drained.read_text())
-            patch = drained(saved['before'], evidence['restored'], evidence['pods'], evidence['active'])
+            patch = drained(saved['before'], evidence, int(time.time()))
         elif args.inverse:
             patch = inverse(*inputs, json.loads(args.inverse.read_text()))
         else:
