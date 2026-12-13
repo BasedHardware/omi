@@ -410,6 +410,57 @@ def test_worker_sampler_renews_lease_during_a_slow_refresh(monkeypatch):
     asyncio.run(check())
 
 
+def test_supervise_renews_sampler_lease_between_samples_and_releases_on_shutdown(monkeypatch):
+    from tests.unit.test_batch_pipeline_scheduler import MemoryStore
+
+    monkeypatch.delenv('BATCH_PIPELINE_LEADER_LEASE_ENABLED', raising=False)
+    monkeypatch.delenv('FIRESTORE_READ_LEVERS', raising=False)
+    monkeypatch.setattr(runtime, 'METRICS_SAMPLE_SECONDS', 10.0)
+
+    async def check():
+        clock = [100.0]
+        renewed = asyncio.Event()
+        released_claimable = []
+        loop = asyncio.get_running_loop()
+        stop = asyncio.Event()
+        store = MemoryStore()
+        holder, follower = (
+            runtime.LeaderLease(store, runtime.WORKER_QUEUE_METRICS, ttl_seconds=0.3, clock=lambda: clock[0])
+            for _ in range(2)
+        )
+        acquire = holder.acquire
+
+        def signal_renewal():
+            result = acquire()
+            loop.call_soon_threadsafe(renewed.set)
+            return result
+
+        class Pump:
+            metrics = SimpleNamespace(claimable=SimpleNamespace(release=lambda: released_claimable.append(True)))
+
+            async def sample_metrics(self):
+                assert acquire()
+                # Sample finishes immediately; lease must still renew while sample() sleeps.
+                clock[0] = 100.2
+
+            async def run(self, signal):
+                await renewed.wait()
+                clock[0] = 100.31
+                assert not follower.acquire()
+                stop.set()
+                await signal.wait()
+
+        monkeypatch.setattr(holder, 'acquire', signal_renewal)
+        await asyncio.wait_for(
+            runtime.supervise(Pump(), runtime.RuntimeState(), stop, worker_sampler_lease=holder), timeout=5
+        )
+        assert released_claimable == [True]
+        # Graceful shutdown released the lease immediately without waiting for TTL expiry.
+        assert follower.acquire()
+
+    asyncio.run(check())
+
+
 @pytest.mark.parametrize('message', ['CUDA illegal memory access', 'CUDA out of memory', 'CUBLAS_STATUS_ALLOC_FAILED'])
 def test_fatal_cuda_requests_restart_after_quiescence(message):
     calls = []
@@ -536,7 +587,7 @@ def test_process_composes_a_pump_with_fresh_dedicated_capacity(monkeypatch, capl
     assert not state.ready and captured['batch_size'] == 4
     assert captured['flights'] == 2
     assert captured['metrics'].worker_sampler_leader.role == runtime.WORKER_QUEUE_METRICS
-    assert captured['metrics'].worker_sampler_leader.ttl_seconds == 90
+    assert captured['metrics'].worker_sampler_leader.ttl_seconds == 30
     assert captured['metrics'].live_ready_leader is captured['leader']
     shadow = captured['metrics'].claimable
     assert shadow.leader.role == runtime.CLAIMABLE_CENSUS

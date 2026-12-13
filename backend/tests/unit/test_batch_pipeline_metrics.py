@@ -1237,3 +1237,46 @@ def test_claimable_growth_above_saturated_cap_and_inflight_renewal(monkeypatch, 
     assert registry.get_sample_value(ready, labels) == 984
     clock[0] += 1
     assert registry.get_sample_value(ready, labels) is None
+
+
+def test_crashed_worker_sampler_hands_over_within_adapter_freshness_window(monkeypatch):
+    from tests.unit.test_batch_pipeline_scheduler import MemoryStore
+    from utils.batch_pipeline import metrics as module
+    from utils.batch_pipeline.leader import LeaderLease, WORKER_QUEUE_METRICS
+
+    clock = [1000.0]
+    monkeypatch.setattr(module.time, 'monotonic', lambda: clock[0])
+    monkeypatch.setattr(module.time, 'time', lambda: clock[0])
+    monkeypatch.delenv('BATCH_PIPELINE_LEADER_LEASE_ENABLED', raising=False)
+    monkeypatch.delenv('FIRESTORE_READ_LEVERS', raising=False)
+    lease_store = MemoryStore()
+    leases = [LeaderLease(lease_store, WORKER_QUEUE_METRICS, ttl_seconds=30, clock=lambda: clock[0]) for _ in range(2)]
+    registries = [CollectorRegistry(), CollectorRegistry()]
+    samplers = [
+        QueueMetrics(reg, capacity_sampling=True, worker_sampler_leader=lease, oldest_min_refresh_seconds=45)
+        for reg, lease in zip(registries, leases)
+    ]
+    store = Mock(spec=module.FirestoreStore)
+    store.oldest.return_value = store.oldest_retry.return_value = None
+    store.ready_for_capacity.return_value = 5
+    for sampler in samplers:
+        monkeypatch.setattr(sampler, '_refresh_live_ready', Mock())
+        monkeypatch.setattr(sampler, '_refresh_vendor_held', Mock())
+        monkeypatch.setattr(sampler, 'refresh_timeliness', Mock())
+        monkeypatch.setattr(sampler, 'refresh_projection', Mock())
+
+    scope = {'worker_release': 'unscoped', 'namespace': 'unscoped'}
+    samplers[0]._refresh(store, clock[0])
+    assert registries[0].get_sample_value('omi_batch_pipeline_capacity_refreshed_at_seconds', scope) == 1000.0
+    # Holder 0 crashes without calling release(); follower 1 ticks every 15 s.
+    samplers[1]._refresh(store, clock[0])
+    assert registries[1].get_sample_value('omi_batch_pipeline_capacity_refreshed_at_seconds', scope) is None
+    for tick in (1015.0, 1030.0, 1045.0):
+        clock[0] = tick
+        samplers[1]._refresh(store, clock[0])
+        refreshed = registries[1].get_sample_value('omi_batch_pipeline_capacity_refreshed_at_seconds', scope)
+        if refreshed is not None:
+            assert tick - 1000.0 < module.QUEUE_SAMPLE_FRESH_SECONDS
+            break
+    else:
+        raise AssertionError('surviving follower did not take over within adapter freshness window')
