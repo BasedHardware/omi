@@ -40,26 +40,19 @@ export function DashboardSidebar() {
   const { access, error: accessError } = useAdminAccess();
   const [isCollapsed, setIsCollapsed] = useState(false);
 
-  // A phone should always start with room for the page. Opening its menu
-  // does not overwrite the desktop preference.
+  // Load collapsed state from localStorage on mount
   useEffect(() => {
-    const narrow = window.matchMedia?.("(max-width: 767px)");
-    const sync = () => {
-      setIsCollapsed(
-        narrow?.matches || localStorage.getItem("sidebarCollapsed") === "true"
-      );
-    };
-    sync();
-    narrow?.addEventListener?.("change", sync);
-    return () => narrow?.removeEventListener?.("change", sync);
+    const savedState = localStorage.getItem("sidebarCollapsed");
+    if (savedState !== null) {
+      setIsCollapsed(savedState === "true");
+    }
   }, []);
 
+  // Save collapsed state to localStorage
   const toggleCollapse = () => {
     const newState = !isCollapsed;
     setIsCollapsed(newState);
-    if (!window.matchMedia?.("(max-width: 767px)").matches) {
-      localStorage.setItem("sidebarCollapsed", String(newState));
-    }
+    localStorage.setItem("sidebarCollapsed", String(newState));
   };
 
   const navItems = [
@@ -228,7 +221,7 @@ export function DashboardSidebar() {
           )}
         </Button>
       </div>
-      <div className="flex min-h-0 flex-1 flex-col justify-between overflow-y-auto py-6">
+      <div className="flex flex-1 flex-col justify-between py-6">
         <nav className="space-y-1 px-2">
           {visibleItems.map((item) => (
             <Link
