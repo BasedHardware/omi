@@ -5181,6 +5181,8 @@
     "phoneOnlySavePreparing": "Menyiapkan {done} dari {total}",
     "phoneOnlySavePartial": "{saved} dari {total} file disimpan. {failed} tidak dapat dibaca.",
     "phoneOnlySaveNoSpace": "Ruang kosong tidak cukup. Menyimpan audio ini membutuhkan sekitar {gigabytes} GB.",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{1 rekaman tidak dapat dicocokkan dengan akun Anda} other{{count} rekaman tidak dapat dicocokkan dengan akun Anda}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{Rekaman ini mungkin berasal dari akun lain yang pernah digunakan di ponsel ini.} other{Rekaman ini mungkin berasal dari akun lain yang pernah digunakan di ponsel ini.}}",
     "phoneOnlyDownloadAll": "Unduh semua",
     "captureCheckSttKey": "Periksa kunci API",
     "captureSttAudioRefused": "Sebagian audio tidak ditranskripsi",

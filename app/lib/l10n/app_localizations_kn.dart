@@ -17271,6 +17271,28 @@ class AppLocalizationsKn extends AppLocalizations {
   }
 
   @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count ರೆಕಾರ್ಡಿಂಗ್‌ಗಳನ್ನು ನಿಮ್ಮ ಖಾತೆಗೆ ಹೊಂದಿಸಲು ಸಾಧ್ಯವಿಲ್ಲ',
+      one: '1 ರೆಕಾರ್ಡಿಂಗ್ ಅನ್ನು ನಿಮ್ಮ ಖಾತೆಗೆ ಹೊಂದಿಸಲು ಸಾಧ್ಯವಿಲ್ಲ',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'ಇವು ಈ ಫೋನ್‌ನಲ್ಲಿ ಬಳಸಿದ ಬೇರೆ ಖಾತೆಯವಾಗಿರಬಹುದು.',
+      one: 'ಇದು ಈ ಫೋನ್‌ನಲ್ಲಿ ಬಳಸಿದ ಬೇರೆ ಖಾತೆಯದ್ದಾಗಿರಬಹುದು.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get phoneOnlyDownloadAll => 'ಎಲ್ಲವನ್ನೂ ಡೌನ್‌ಲೋಡ್ ಮಾಡಿ';
 
   @override

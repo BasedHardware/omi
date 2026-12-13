@@ -17211,6 +17211,28 @@ class AppLocalizationsDa extends AppLocalizations {
   }
 
   @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count optagelser kan ikke knyttes til din konto',
+      one: '1 optagelse kan ikke knyttes til din konto',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'De kan stamme fra en anden konto, der er brugt på denne telefon.',
+      one: 'Den kan stamme fra en anden konto, der er brugt på denne telefon.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get phoneOnlyDownloadAll => 'Download alle';
 
   @override

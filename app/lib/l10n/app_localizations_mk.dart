@@ -17286,6 +17286,28 @@ class AppLocalizationsMk extends AppLocalizations {
   }
 
   @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count снимки не можат да се поврзат со вашата сметка',
+      one: '1 снимка не може да се поврзе со вашата сметка',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Можеби се од друга сметка користена на овој телефон.',
+      one: 'Можеби е од друга сметка користена на овој телефон.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get phoneOnlyDownloadAll => 'Преземи сè';
 
   @override

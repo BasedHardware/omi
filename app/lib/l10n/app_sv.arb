@@ -5146,6 +5146,8 @@
     "phoneOnlySavePreparing": "Förbereder {done} av {total}",
     "phoneOnlySavePartial": "{saved} av {total} filer sparades. {failed} kunde inte läsas.",
     "phoneOnlySaveNoSpace": "Inte tillräckligt med ledigt utrymme. Att spara det här ljudet kräver cirka {gigabytes} GB.",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{1 inspelning kan inte kopplas till ditt konto} other{{count} inspelningar kan inte kopplas till ditt konto}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{Den kan komma från ett annat konto som använts på den här telefonen.} other{De kan komma från ett annat konto som använts på den här telefonen.}}",
     "phoneOnlyDownloadAll": "Ladda ner alla",
     "captureCheckSttKey": "Kontrollera API-nyckeln",
     "captureSttAudioRefused": "En del ljud har inte transkriberats",

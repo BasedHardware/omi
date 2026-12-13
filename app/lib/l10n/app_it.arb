@@ -5146,6 +5146,8 @@
     "phoneOnlySavePreparing": "Preparazione {done} di {total}",
     "phoneOnlySavePartial": "Salvati {saved} di {total} file. Non leggibili: {failed}.",
     "phoneOnlySaveNoSpace": "Spazio libero insufficiente. Per salvare questo audio servono circa {gigabytes} GB.",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{1 registrazione non può essere associata al tuo account} other{{count} registrazioni non possono essere associate al tuo account}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{Potrebbe provenire da un altro account usato su questo telefono.} other{Potrebbero provenire da un altro account usato su questo telefono.}}",
     "phoneOnlyDownloadAll": "Scarica tutto",
     "captureCheckSttKey": "Verifica chiave API",
     "captureSttAudioRefused": "Parte dell'audio non trascritta",

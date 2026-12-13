@@ -17268,6 +17268,28 @@ class AppLocalizationsPl extends AppLocalizations {
   }
 
   @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Nagrania niepowiązane z Twoim kontem: $count',
+      one: '1 nagranie nie jest powiązane z Twoim kontem',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Mogą pochodzić z innego konta używanego na tym telefonie.',
+      one: 'Może pochodzić z innego konta używanego na tym telefonie.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get phoneOnlyDownloadAll => 'Pobierz wszystkie';
 
   @override

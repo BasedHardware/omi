@@ -17276,6 +17276,28 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count felvétel nem társítható a fiókodhoz',
+      one: '1 felvétel nem társítható a fiókodhoz',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Lehet, hogy egy másik fióktól származnak, amelyet ezen a telefonon használtak.',
+      one: 'Lehet, hogy egy másik fióktól származik, amelyet ezen a telefonon használtak.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get phoneOnlyDownloadAll => 'Összes letöltése';
 
   @override

@@ -17231,6 +17231,28 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count kayıt hesabınızla eşleştirilemiyor',
+      one: '1 kayıt hesabınızla eşleştirilemiyor',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Bu telefonda kullanılan başka bir hesaba ait olabilirler.',
+      one: 'Bu telefonda kullanılan başka bir hesaba ait olabilir.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get phoneOnlyDownloadAll => 'Tümünü indir';
 
   @override

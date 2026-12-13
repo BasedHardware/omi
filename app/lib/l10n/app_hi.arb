@@ -5146,6 +5146,8 @@
     "phoneOnlySavePreparing": "तैयार हो रहा है {done}/{total}",
     "phoneOnlySavePartial": "सेव की गईं: {saved}/{total} फ़ाइलें। पढ़ी नहीं जा सकीं: {failed}।",
     "phoneOnlySaveNoSpace": "पर्याप्त खाली जगह नहीं है। इस ऑडियो को सेव करने के लिए लगभग {gigabytes} GB खाली जगह चाहिए।",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{1 रिकॉर्डिंग आपके खाते से मेल नहीं खाती} other{{count} रिकॉर्डिंग आपके खाते से मेल नहीं खातीं}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{यह इस फ़ोन पर इस्तेमाल हुए किसी दूसरे खाते की हो सकती है।} other{ये इस फ़ोन पर इस्तेमाल हुए किसी दूसरे खाते की हो सकती हैं।}}",
     "phoneOnlyDownloadAll": "सभी डाउनलोड करें",
     "captureCheckSttKey": "API कुंजी जांचें",
     "captureSttAudioRefused": "कुछ ऑडियो का प्रतिलेख नहीं बना",

@@ -12620,6 +12620,8 @@
     "phoneOnlySavePreparing": "در حال آماده‌سازی {done} از {total}",
     "phoneOnlySavePartial": "{saved} از {total} فایل ذخیره شد. {failed} فایل خوانده نشد.",
     "phoneOnlySaveNoSpace": "فضای خالی کافی نیست. ذخیره این صدا حدود {gigabytes} گیگابایت فضای خالی لازم دارد.",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{۱ ضبط را نمی‌توان با حساب شما مطابقت داد} other{{count} ضبط را نمی‌توان با حساب شما مطابقت داد}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{ممکن است از حساب دیگری باشد که در این تلفن استفاده شده است.} other{ممکن است از حساب دیگری باشند که در این تلفن استفاده شده است.}}",
     "phoneOnlyDownloadAll": "دانلود همه",
     "captureCheckSttKey": "بررسی کلید API",
     "captureSttAudioRefused": "بخشی از صدا رونویسی نشد",

@@ -17,18 +17,21 @@ import 'package:omi/utils/batch_recording.dart';
 import 'package:omi/utils/logger.dart';
 
 /// One file with no recording row to export: its absolute path, what its name says about the
-/// audio, and its size when the census read it.
+/// audio, its size when the census read it, and whether a record on this phone names the
+/// signed-in account for it. Unmatched files are saved only after the reader confirms.
 class OrphanAudioExportFile {
-  const OrphanAudioExportFile({required this.path, required this.info, this.bytes});
+  const OrphanAudioExportFile({required this.path, required this.info, this.bytes, this.matchesAccount = false});
 
   final String path;
   final BatchRecordingInfo info;
   final int? bytes;
+  final bool matchesAccount;
 }
 
 /// The owner_unknown files on this phone, finished native batch recordings nothing adopted, and
 /// audio only a quarantined (damaged) WAL index lists, unless that index names another account for
-/// it, oldest first. Empty when no one is signed in, when the
+/// it, oldest first. Only the last can match the signed-in account: no record names an owner for
+/// the others, and audio file names carry none. Empty when no one is signed in, when the
 /// census is incomplete (an incomplete census cannot tell owner_unknown from audio still being
 /// written), or when it fails: the export then saves the attributed recordings alone.
 Future<List<OrphanAudioExportFile>> ownerUnknownAudioForExport(
@@ -80,7 +83,10 @@ Future<List<OrphanAudioExportFile>> ownerUnknownAudioForExport(
     for (final file in census.quarantinedIndexAudio) {
       if (file.namesAnotherAccount) continue;
       final info = BatchRecordingInfo.fromFileName(p.basename(file.filePath));
-      if (info != null) files.add(OrphanAudioExportFile(path: file.filePath, info: info, bytes: file.bytes));
+      if (info != null) {
+        files.add(OrphanAudioExportFile(
+            path: file.filePath, info: info, bytes: file.bytes, matchesAccount: file.namesThisAccount));
+      }
     }
     return files..sort((a, b) => a.info.timerStart.compareTo(b.info.timerStart));
   } catch (e) {

@@ -17250,6 +17250,28 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Ieraksti, kurus nevar sasaistīt ar jūsu kontu: $count',
+      one: 'Ierakstu nevar sasaistīt ar jūsu kontu',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Tie var būt no cita konta, kas izmantots šajā tālrunī.',
+      one: 'Tas var būt no cita konta, kas izmantots šajā tālrunī.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get phoneOnlyDownloadAll => 'Lejupielādēt visu';
 
   @override

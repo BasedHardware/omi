@@ -12620,6 +12620,8 @@
     "phoneOnlySavePreparing": "Падрыхтоўка {done} з {total}",
     "phoneOnlySavePartial": "Захавана: {saved} з {total} файлаў. Не ўдалося прачытаць: {failed}.",
     "phoneOnlySaveNoSpace": "Недастаткова вольнага месца. Каб захаваць гэта аўдыя, патрэбна каля {gigabytes} ГБ.",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{1 запіс немагчыма звязаць з вашым акаўнтам} other{Запісы, якія немагчыма звязаць з вашым акаўнтам: {count}}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{Ён можа быць з іншага акаўнта, які выкарыстоўваўся на гэтым тэлефоне.} other{Яны могуць быць з іншага акаўнта, які выкарыстоўваўся на гэтым тэлефоне.}}",
     "phoneOnlyDownloadAll": "Загрузіць усё",
     "captureCheckSttKey": "Праверка API-ключа",
     "captureSttAudioRefused": "Частка аўдыё без транскрыпцыі",

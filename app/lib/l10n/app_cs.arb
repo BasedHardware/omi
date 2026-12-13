@@ -5146,6 +5146,8 @@
     "phoneOnlySavePreparing": "Příprava {done} z {total}",
     "phoneOnlySavePartial": "Uloženo: {saved} z {total} souborů. Nepodařilo se přečíst: {failed}.",
     "phoneOnlySaveNoSpace": "Nedostatek volného místa. K uložení tohoto zvuku je potřeba asi {gigabytes} GB.",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{1 nahrávku nelze přiřadit k vašemu účtu} other{Nahrávky, které nelze přiřadit k vašemu účtu: {count}}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{Může pocházet z jiného účtu používaného v tomto telefonu.} other{Mohou pocházet z jiného účtu používaného v tomto telefonu.}}",
     "phoneOnlyDownloadAll": "Stáhnout vše",
     "captureCheckSttKey": "Zkontrolovat klíč API",
     "captureSttAudioRefused": "Část zvuku bez přepisu",

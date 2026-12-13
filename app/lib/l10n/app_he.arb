@@ -12620,6 +12620,8 @@
     "phoneOnlySavePreparing": "מכין {done} מתוך {total}",
     "phoneOnlySavePartial": "נשמרו {saved} מתוך {total} קבצים. לא ניתן היה לקרוא {failed}.",
     "phoneOnlySaveNoSpace": "אין מספיק מקום פנוי. שמירת השמע הזה דורשת כ-{gigabytes} GB פנויים.",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{לא ניתן לשייך הקלטה אחת לחשבון שלך} other{לא ניתן לשייך {count} הקלטות לחשבון שלך}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{ייתכן שהיא שייכת לחשבון אחר שהיה בשימוש בטלפון הזה.} other{ייתכן שהן שייכות לחשבון אחר שהיה בשימוש בטלפון הזה.}}",
     "phoneOnlyDownloadAll": "הורד הכול",
     "captureCheckSttKey": "בדוק מפתח API",
     "captureSttAudioRefused": "חלק מהאודיו לא מתומלל",

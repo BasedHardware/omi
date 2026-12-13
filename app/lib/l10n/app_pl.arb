@@ -5181,6 +5181,8 @@
     "phoneOnlySavePreparing": "Przygotowywanie {done} z {total}",
     "phoneOnlySavePartial": "Zapisano: {saved} z {total} plików. Nie udało się odczytać: {failed}.",
     "phoneOnlySaveNoSpace": "Za mało wolnego miejsca. Zapisanie tego dźwięku wymaga około {gigabytes} GB.",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{1 nagranie nie jest powiązane z Twoim kontem} other{Nagrania niepowiązane z Twoim kontem: {count}}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{Może pochodzić z innego konta używanego na tym telefonie.} other{Mogą pochodzić z innego konta używanego na tym telefonie.}}",
     "phoneOnlyDownloadAll": "Pobierz wszystkie",
     "captureCheckSttKey": "Sprawdź klucz API",
     "captureSttAudioRefused": "Część audio bez transkrypcji",

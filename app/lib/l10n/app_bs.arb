@@ -12620,6 +12620,8 @@
     "phoneOnlySavePreparing": "Priprema {done} od {total}",
     "phoneOnlySavePartial": "Sačuvano: {saved} od {total} datoteka. Nije moguće pročitati: {failed}.",
     "phoneOnlySaveNoSpace": "Nema dovoljno slobodnog prostora. Za čuvanje ovog zvuka potrebno je oko {gigabytes} GB.",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{1 snimku nije moguće povezati s vašim računom} other{Snimci koje nije moguće povezati s vašim računom: {count}}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{Možda potiče s drugog računa koji je korišten na ovom telefonu.} other{Možda potiču s drugog računa koji je korišten na ovom telefonu.}}",
     "phoneOnlyDownloadAll": "Preuzmi sve",
     "captureCheckSttKey": "Provjerite API ključ",
     "captureSttAudioRefused": "Dio audija nije prepisan",

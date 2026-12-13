@@ -5146,6 +5146,8 @@
     "phoneOnlySavePreparing": "Ettevalmistamine {done}/{total}",
     "phoneOnlySavePartial": "Salvestatud {saved}/{total} faili. Lugeda ei õnnestunud: {failed}.",
     "phoneOnlySaveNoSpace": "Vaba ruumi pole piisavalt. Selle heli salvestamiseks on vaja umbes {gigabytes} GB.",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{1 salvestist ei saa sinu kontoga siduda} other{{count} salvestist ei saa sinu kontoga siduda}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{See võib pärineda teiselt kontolt, mida selles telefonis kasutati.} other{Need võivad pärineda teiselt kontolt, mida selles telefonis kasutati.}}",
     "phoneOnlyDownloadAll": "Laadi kõik alla",
     "captureCheckSttKey": "Kontrolli API-võtit",
     "captureSttAudioRefused": "Osa helist jäi transkriptsioonita",

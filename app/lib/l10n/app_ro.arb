@@ -5146,6 +5146,8 @@
     "phoneOnlySavePreparing": "Se pregătesc {done} din {total}",
     "phoneOnlySavePartial": "Salvate: {saved} din {total} fișiere. Nu s-au putut citi: {failed}.",
     "phoneOnlySaveNoSpace": "Spațiu liber insuficient. Salvarea acestui audio necesită aproximativ {gigabytes} GB liberi.",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{1 înregistrare nu poate fi asociată contului tău} other{Înregistrări care nu pot fi asociate contului tău: {count}}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{Poate proveni de la alt cont folosit pe acest telefon.} other{Pot proveni de la alt cont folosit pe acest telefon.}}",
     "phoneOnlyDownloadAll": "Descarcă tot",
     "captureCheckSttKey": "Verifică cheia API",
     "captureSttAudioRefused": "O parte din audio nu a fost transcris",

@@ -12620,6 +12620,8 @@
     "phoneOnlySavePreparing": "تیار ہو رہا ہے {done}/{total}",
     "phoneOnlySavePartial": "محفوظ کی گئیں: {saved}/{total} فائلیں۔ نہیں پڑھی جا سکیں: {failed}۔",
     "phoneOnlySaveNoSpace": "کافی خالی جگہ نہیں ہے۔ اس آڈیو کو محفوظ کرنے کے لیے تقریباً {gigabytes} GB خالی جگہ درکار ہے۔",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{1 ریکارڈنگ آپ کے اکاؤنٹ سے میل نہیں کھاتی} other{{count} ریکارڈنگز آپ کے اکاؤنٹ سے میل نہیں کھاتیں}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{یہ اس فون پر استعمال ہونے والے کسی دوسرے اکاؤنٹ کی ہو سکتی ہے۔} other{یہ اس فون پر استعمال ہونے والے کسی دوسرے اکاؤنٹ کی ہو سکتی ہیں۔}}",
     "phoneOnlyDownloadAll": "تمام ڈاؤن لوڈ کریں",
     "captureCheckSttKey": "API کی چیک کریں",
     "captureSttAudioRefused": "کچھ آڈیو ٹرانسکرپٹ نہیں ہوئی",

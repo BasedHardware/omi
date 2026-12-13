@@ -5146,6 +5146,8 @@
     "phoneOnlySavePreparing": "Προετοιμασία {done} από {total}",
     "phoneOnlySavePartial": "Αποθηκεύτηκαν: {saved} από {total} αρχεία. Δεν ήταν δυνατή η ανάγνωση: {failed}.",
     "phoneOnlySaveNoSpace": "Δεν υπάρχει αρκετός ελεύθερος χώρος. Η αποθήκευση αυτού του ήχου χρειάζεται περίπου {gigabytes} GB.",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{1 ηχογράφηση δεν μπορεί να αντιστοιχιστεί στον λογαριασμό σας} other{{count} ηχογραφήσεις δεν μπορούν να αντιστοιχιστούν στον λογαριασμό σας}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{Μπορεί να προέρχεται από άλλον λογαριασμό που χρησιμοποιήθηκε σε αυτό το τηλέφωνο.} other{Μπορεί να προέρχονται από άλλον λογαριασμό που χρησιμοποιήθηκε σε αυτό το τηλέφωνο.}}",
     "phoneOnlyDownloadAll": "Λήψη όλων",
     "captureCheckSttKey": "Έλεγχος κλειδιού API",
     "captureSttAudioRefused": "Μέρος του ήχου δεν απομαγνητοφωνήθηκε",

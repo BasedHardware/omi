@@ -5146,6 +5146,8 @@
     "phoneOnlySavePreparing": "Voorbereiden {done} van {total}",
     "phoneOnlySavePartial": "{saved} van {total} bestanden opgeslagen. {failed} konden niet worden gelezen.",
     "phoneOnlySaveNoSpace": "Niet genoeg vrije ruimte. Voor het opslaan van deze audio is ongeveer {gigabytes} GB nodig.",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{1 opname kan niet aan je account worden gekoppeld} other{{count} opnamen kunnen niet aan je account worden gekoppeld}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{Deze komt mogelijk van een ander account dat op deze telefoon is gebruikt.} other{Deze komen mogelijk van een ander account dat op deze telefoon is gebruikt.}}",
     "phoneOnlyDownloadAll": "Alles downloaden",
     "captureCheckSttKey": "API-sleutel controleren",
     "captureSttAudioRefused": "Deel van de audio niet getranscribeerd",

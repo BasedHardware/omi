@@ -5146,6 +5146,8 @@
     "phoneOnlySavePreparing": "Ruošiama {done} iš {total}",
     "phoneOnlySavePartial": "Išsaugota: {saved} iš {total} failų. Nepavyko perskaityti: {failed}.",
     "phoneOnlySaveNoSpace": "Nepakanka laisvos vietos. Šiam garsui išsaugoti reikia apie {gigabytes} GB.",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{Įrašo nepavyksta susieti su jūsų paskyra} other{Įrašai, kurių nepavyksta susieti su jūsų paskyra: {count}}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{Jis gali būti iš kitos paskyros, naudotos šiame telefone.} other{Jie gali būti iš kitos paskyros, naudotos šiame telefone.}}",
     "phoneOnlyDownloadAll": "Atsisiųsti viską",
     "captureCheckSttKey": "Patikrinkite API raktą",
     "captureSttAudioRefused": "Dalis įrašo netranskribuota",

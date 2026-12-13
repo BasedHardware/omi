@@ -5146,6 +5146,8 @@
     "phoneOnlySavePreparing": "準備中 {done}/{total}",
     "phoneOnlySavePartial": "保存したファイル: {saved}/{total} 件。読み取れなかったファイル: {failed} 件。",
     "phoneOnlySaveNoSpace": "空き容量が足りません。この音声を保存するには約 {gigabytes} GB の空き容量が必要です。",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{1件の録音をあなたのアカウントに関連付けられません} other{{count}件の録音をあなたのアカウントに関連付けられません}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{この端末で使われていた別のアカウントの録音である可能性があります。} other{この端末で使われていた別のアカウントの録音である可能性があります。}}",
     "phoneOnlyDownloadAll": "すべてダウンロード",
     "captureCheckSttKey": "APIキーを確認してください",
     "captureSttAudioRefused": "一部の音声が文字起こしされていません",
