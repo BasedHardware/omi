@@ -101,7 +101,7 @@ func TestLifecycleOwnerViews(t *testing.T) {
 					t.Errorf("failure %v", r)
 				}
 			case "aged":
-				if r["home_step"] != "noise" || r["summary_retryable"] != false {
+				if r["home_step"] != "failed" || r["summary_retryable"] != true {
 					t.Errorf("aged %v", r)
 				}
 			case "curated":

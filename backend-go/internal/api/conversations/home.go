@@ -15,14 +15,7 @@ func renderPage(row Detail, now time.Time) map[string]any {
 	case "completed":
 		body["home_step"] = "ready"
 		if row.SummaryFailed {
-			if now.Sub(anchor) <= 7*24*time.Hour {
-				body["home_step"] = "failed"
-			} else {
-				body["summary_retryable"] = false
-				if len(row.Segments) == 0 && strings.TrimSpace(row.Title) == "" && strings.TrimSpace(row.Overview) == "" {
-					body["home_step"] = "noise"
-				}
-			}
+			body["home_step"] = "failed"
 		}
 	case "processing", "merging":
 		switch {
