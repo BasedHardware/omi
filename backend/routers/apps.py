@@ -1994,17 +1994,17 @@ async def verify_twitter_ownership_tweet(
         handle = handle[1:]
     if username.startswith('@'):
         username = username[1:]
-    persona = None
     res = await verify_latest_tweet(username, handle)
     if res['verified']:
         if not ('google.com' in provider_data or 'apple.com' in provider_data):
             persona = await upsert_persona_from_twitter_profile(username, handle, uid)
-        else:
-            if persona_id:
-                persona = await add_twitter_to_persona(handle, persona_id)
-
-    if persona:
-        res['persona_id'] = persona['id']
+            if persona is None:
+                raise HTTPException(status_code=404, detail='Persona not found')
+            res['persona_id'] = persona['id']
+        elif persona_id:
+            if not await add_twitter_to_persona(handle, persona_id, uid):
+                raise HTTPException(status_code=404, detail='Persona not found')
+            res['persona_id'] = persona_id
 
     return res
 

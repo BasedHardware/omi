@@ -654,6 +654,33 @@ def get_persona_by_id_db(persona_id: str) -> Optional[Dict[str, Any]]:
     return None
 
 
+def save_verified_twitter_persona(uid: str, persona_id: str, fields: Dict[str, Any], *, create: bool = False) -> bool:
+    """Bind the profile only if the authenticated user still owns this persona."""
+    client = get_firestore_client()
+    ref = client.collection(apps_collection).document(persona_id)
+
+    @transactional
+    def link(transaction):
+        snapshot = ref.get(transaction=transaction)
+        if create:
+            if snapshot.exists or not uid or fields.get('uid') != uid:
+                return False
+            transaction.create(ref, fields)
+            return True
+        persona = _typed_doc(snapshot)
+        if not uid or persona.get('uid') != uid:
+            return False
+        if persona.get('category') != 'personality-emulation' and 'persona' not in (persona.get('capabilities') or []):
+            return False
+        accounts = persona.get('connected_accounts') or []
+        if 'twitter' not in accounts:
+            accounts = [*accounts, 'twitter']
+        transaction.update(ref, {**fields, 'connected_accounts': accounts})
+        return True
+
+    return link(client.transaction())
+
+
 def get_persona_by_uid_db(uid: str) -> Optional[Dict[str, Any]]:
     filters = [FieldFilter('uid', '==', uid), FieldFilter('capabilities', 'array_contains', 'persona')]
     persona_ref = db.collection(apps_collection).where(filter=BaseCompositeFilter(_AND_OP, filters)).limit(1)
@@ -708,7 +735,7 @@ def get_persona_by_username_twitter_handle_db(username: str, handle: str) -> Opt
     doc = next(iter(docs), None)
     if not doc:
         return None
-    return {'id': doc.id, **_typed_doc(doc)}
+    return {**_typed_doc(doc), 'id': doc.id}
 
 
 def get_omi_personas_by_uid_db(uid: str) -> List[Dict[str, Any]]:
