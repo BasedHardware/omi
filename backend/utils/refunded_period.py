@@ -52,8 +52,8 @@ def period_refunded(stripe_sub, invoice) -> bool:
     if amount_paid <= 0 or not ended_early(stripe_sub):
         return False
     charge = invoice.get('charge')
-    if isinstance(charge, str) and charge:
-        charge = stripe.Charge.retrieve(charge)
-    refunded = (charge.get('amount_refunded') or 0) if charge is not None and hasattr(charge, 'get') else 0
+    if isinstance(charge, str):
+        charge = stripe.Charge.retrieve(charge) if charge else None
+    refunded = (charge.get('amount_refunded') or 0) if charge is not None else 0
     returned = max(refunded, invoice.get('post_payment_credit_notes_amount') or 0)
     return returned_covers_unused(stripe_sub, amount_paid, returned)
