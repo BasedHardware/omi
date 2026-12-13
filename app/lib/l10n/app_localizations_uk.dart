@@ -17528,10 +17528,6 @@ class AppLocalizationsUk extends AppLocalizations {
   String get guidedFirstMemoryWelcomeTitle => 'Подивімося, як Omi вас запам’ятає.';
 
   @override
-  String get guidedFirstMemoryWelcomeBody =>
-      '3 короткі запитання: два вголос вашому Omi, одне дотиком. Потім подивіться, що зберіг Omi.';
-
-  @override
   String get guidedFirstMemoryListHelp => 'З чим допомагати Omi?';
 
   @override
@@ -17634,9 +17630,6 @@ class AppLocalizationsUk extends AppLocalizations {
   String guidedFirstMemoryEditMemory(String memory) {
     return 'Редагувати: $memory';
   }
-
-  @override
-  String get guidedFirstMemoryFromYourAnswer => 'З вашої відповіді';
 
   @override
   String get guidedFirstMemoryGotIt => 'Зрозуміло.';

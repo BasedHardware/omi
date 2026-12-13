@@ -17490,10 +17490,6 @@ class AppLocalizationsVi extends AppLocalizations {
   String get guidedFirstMemoryWelcomeTitle => 'Hãy xem Omi ghi nhớ bạn nhé.';
 
   @override
-  String get guidedFirstMemoryWelcomeBody =>
-      '3 câu hỏi nhanh: hai câu nói to với Omi, một câu chạm để chọn. Sau đó xem Omi đã lưu gì.';
-
-  @override
   String get guidedFirstMemoryListHelp => 'Omi nên giúp gì?';
 
   @override
@@ -17596,9 +17592,6 @@ class AppLocalizationsVi extends AppLocalizations {
   String guidedFirstMemoryEditMemory(String memory) {
     return 'Chỉnh sửa: $memory';
   }
-
-  @override
-  String get guidedFirstMemoryFromYourAnswer => 'Từ câu trả lời của bạn';
 
   @override
   String get guidedFirstMemoryGotIt => 'Đã hiểu.';

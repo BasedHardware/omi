@@ -413,6 +413,35 @@ void main() {
     expect(capture.starts, 1);
   });
 
+  testWidgets('a visible Back shows on questions 2 and 3 only, and steps back one question', (tester) async {
+    final capture = _Capture();
+    await tester.pumpWidget(_app(GuidedFirstMemoryStep(
+      deviceConnected: true,
+      capture: capture,
+      onDone: ({required bool made}) {},
+    )));
+    final l10n = AppLocalizations.of(tester.element(find.byType(GuidedFirstMemoryStep)));
+    const back = Key('onboarding_back');
+    expect(find.byKey(back), findsNothing); // welcome
+    await tester.tap(find.text(l10n.guidedFirstMemoryLetsGo));
+    await tester.pump();
+    expect(find.byKey(back), findsNothing); // question 1: its back is the flow's
+    await tester.tap(find.text(l10n.skip));
+    await tester.pump();
+    expect(find.byKey(back), findsOneWidget); // question 2
+    await tester.tap(find.text(l10n.skip));
+    await tester.pump();
+    expect(find.byKey(back), findsOneWidget); // question 3
+    await tester.tap(find.byKey(back));
+    await tester.pump();
+    expect(find.text(l10n.guidedFirstMemoryHelpQuestion), findsWidgets);
+    await tester.tap(find.byKey(back));
+    await tester.pump();
+    expect(find.text(l10n.guidedFirstMemoryNameQuestion), findsWidgets);
+    expect(capture.starts, 1); // one recording throughout
+    expect(capture.cancels, 0);
+  });
+
   testWidgets('no live words: 1 s of voice turns Next on and keeps the recording', (tester) async {
     final capture = _Capture(conversationId: 'conv-1');
     bool? outcome;
@@ -567,7 +596,6 @@ void main() {
       expect(find.text(l10n.guidedFirstMemoryGotItName('Sam')), findsOneWidget);
       expect(find.text('You like to be called Sam'), findsOneWidget);
       expect(find.text('You need to call the plumber'), findsOneWidget);
-      expect(find.text(l10n.guidedFirstMemoryFromYourAnswer), findsNWidgets(2));
       expect(find.byKey(const ValueKey('guided_first_memory_edit_m1')), findsOneWidget);
       expect(find.text(l10n.guidedFirstMemoryHelpWith(l10n.tasks)), findsOneWidget);
       expect(find.bySemanticsLabel(l10n.guidedFirstMemoryEditMemory('You like to be called Sam')), findsOneWidget);

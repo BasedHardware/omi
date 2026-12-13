@@ -17524,10 +17524,6 @@ class AppLocalizationsLv extends AppLocalizations {
   String get guidedFirstMemoryWelcomeTitle => 'Paskatīsimies, kā Omi tevi atceras.';
 
   @override
-  String get guidedFirstMemoryWelcomeBody =>
-      '3 īsi jautājumi: divi skaļi savam Omi, viens ar pieskārienu. Pēc tam redzēsi, ko Omi saglabāja.';
-
-  @override
   String get guidedFirstMemoryListHelp => 'Kur Omi palīdzēt?';
 
   @override
@@ -17630,9 +17626,6 @@ class AppLocalizationsLv extends AppLocalizations {
   String guidedFirstMemoryEditMemory(String memory) {
     return 'Rediģēt: $memory';
   }
-
-  @override
-  String get guidedFirstMemoryFromYourAnswer => 'No tavas atbildes';
 
   @override
   String get guidedFirstMemoryGotIt => 'Skaidrs.';

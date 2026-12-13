@@ -12,6 +12,7 @@ import 'package:omi/pages/onboarding/guided_first_memory/first_memory_results.da
 import 'package:omi/pages/onboarding/guided_first_memory/guided_first_memory_events.dart';
 import 'package:omi/pages/onboarding/guided_first_memory/guided_save_views.dart';
 import 'package:omi/pages/onboarding/widgets/onboarding_card.dart';
+import 'package:omi/pages/onboarding/widgets/onboarding_step_layout.dart';
 import 'package:omi/pages/voice_profile/activation_capture.dart';
 import 'package:omi/pages/voice_profile/live_transcript_box.dart';
 import 'package:omi/pages/voice_profile/teach_voice_view.dart';
@@ -428,7 +429,7 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
       _Screen.oneThing => _oneThing(context),
       _Screen.save => throw StateError('the save screen is built above'),
     };
-    return OnboardingStep(
+    final step = OnboardingStep(
       card: OnboardingCard(
         key: ValueKey('guided_first_memory_${_screen.name}${_food ? '_food' : ''}'),
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -436,6 +437,10 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
         footer: footer,
       ),
     );
+    // A visible Back on questions 2 and 3, so a Next tapped by mistake can be undone (iPhones have no
+    // back key). The recording keeps going; going back only reopens the question.
+    final canStepBack = _screen == _Screen.help || _screen == _Screen.oneThing;
+    return OnboardingStepLayout(reserveHeader: false, onBack: canStepBack ? goBack : null, child: step);
   }
 
   (List<Widget>, List<Widget>) _welcome(BuildContext context) {
@@ -446,10 +451,7 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
         const SizedBox(height: OmiSpacing.xs),
         Semantics(header: true, child: Text(l10n.guidedFirstMemoryWelcomeTitle, style: OmiType.title1)),
         const SizedBox(height: OmiSpacing.xs),
-        _hint(l10n.guidedFirstMemoryWelcomeBody),
-        const SizedBox(height: OmiSpacing.xs),
-        _hint(l10n.guidedFirstMemoryStartsListening),
-        const SizedBox(height: OmiSpacing.lg),
+        const SizedBox(height: OmiSpacing.md),
         _ListItem(number: 1, text: l10n.guidedFirstMemoryNameQuestion, tag: l10n.guidedFirstMemoryTagSay),
         _ListItem(number: 2, text: l10n.guidedFirstMemoryListHelp, tag: l10n.guidedFirstMemoryTagTap),
         _ListItem(number: 3, text: l10n.guidedFirstMemoryListRemember, tag: l10n.guidedFirstMemoryTagSay),
@@ -462,6 +464,13 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
           expand: true,
           isLoading: _starting,
           onPressed: _starting ? null : _start,
+        ),
+        const SizedBox(height: OmiSpacing.xs),
+        // Said where the reader decides: tapping Let's Go starts the recording.
+        Text(
+          l10n.guidedFirstMemoryStartsListening,
+          textAlign: TextAlign.center,
+          style: OmiType.footnote.copyWith(color: OmiColors.textSecondary),
         ),
         const SizedBox(height: OmiSpacing.xxs),
         OmiButton.tertiary(

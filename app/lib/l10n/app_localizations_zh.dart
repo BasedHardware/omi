@@ -17203,9 +17203,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get guidedFirstMemoryWelcomeTitle => '来看看 Omi 如何记住你。';
 
   @override
-  String get guidedFirstMemoryWelcomeBody => '3 个小问题：两个对你的 Omi 说出来，一个点一下。然后看看 Omi 保存了什么。';
-
-  @override
   String get guidedFirstMemoryListHelp => 'Omi 该帮你做什么？';
 
   @override
@@ -17308,9 +17305,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String guidedFirstMemoryEditMemory(String memory) {
     return '编辑: $memory';
   }
-
-  @override
-  String get guidedFirstMemoryFromYourAnswer => '来自你的回答';
 
   @override
   String get guidedFirstMemoryGotIt => '好的。';

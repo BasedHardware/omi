@@ -30513,12 +30513,6 @@ abstract class AppLocalizations {
   /// **'Let’s see Omi remember you.'**
   String get guidedFirstMemoryWelcomeTitle;
 
-  /// Welcome body: two questions are answered by speaking to the Omi pendant, one by tapping
-  ///
-  /// In en, this message translates to:
-  /// **'3 quick questions: two out loud to your Omi, one tap. Then see what Omi saved.'**
-  String get guidedFirstMemoryWelcomeBody;
-
   /// Welcome list item 2 (short form of the chips question)
   ///
   /// In en, this message translates to:
@@ -30543,7 +30537,7 @@ abstract class AppLocalizations {
   /// **'Tap'**
   String get guidedFirstMemoryTagTap;
 
-  /// Welcome note; 'Let’s Go' must match the translation of guidedFirstMemoryLetsGo
+  /// Small note under the Let’s Go button on the welcome screen; 'Let’s Go' must match the translation of guidedFirstMemoryLetsGo
   ///
   /// In en, this message translates to:
   /// **'Omi starts listening when you tap Let’s Go.'**
@@ -30710,12 +30704,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Edit: {memory}'**
   String guidedFirstMemoryEditMemory(String memory);
-
-  /// Caption under one saved memory: it came from what the person just said
-  ///
-  /// In en, this message translates to:
-  /// **'From your answer'**
-  String get guidedFirstMemoryFromYourAnswer;
 
   /// What Omi saved: title when there is no name
   ///

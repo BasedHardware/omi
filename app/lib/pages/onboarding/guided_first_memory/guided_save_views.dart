@@ -208,21 +208,14 @@ class _MemoryRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: OmiSpacing.md),
+    // Each memory in its own soft card: the saved memories are the payoff, so they read as things kept.
+    return Container(
+      margin: const EdgeInsets.only(bottom: OmiSpacing.sm),
+      padding: const EdgeInsets.only(left: OmiSpacing.md, top: OmiSpacing.xs, bottom: OmiSpacing.xs),
+      decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.mdAll),
       child: Row(
         children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(memory.content, style: OmiType.body),
-                const SizedBox(height: OmiSpacing.xxs),
-                Text(l10n.guidedFirstMemoryFromYourAnswer,
-                    style: OmiType.footnote.copyWith(color: OmiColors.textSecondary)),
-              ],
-            ),
-          ),
+          Expanded(child: Text(memory.content, style: OmiType.headline)),
           const SizedBox(width: OmiSpacing.sm),
           // "Edit: <memory>", so a screen reader knows which memory each Edit opens.
           Semantics(

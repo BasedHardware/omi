@@ -17535,10 +17535,6 @@ class AppLocalizationsMs extends AppLocalizations {
   String get guidedFirstMemoryWelcomeTitle => 'Mari lihat Omi mengingati anda.';
 
   @override
-  String get guidedFirstMemoryWelcomeBody =>
-      '3 soalan ringkas: dua disebut kepada Omi anda, satu dengan ketik. Kemudian lihat apa yang disimpan Omi.';
-
-  @override
   String get guidedFirstMemoryListHelp => 'Omi patut bantu apa?';
 
   @override
@@ -17644,9 +17640,6 @@ class AppLocalizationsMs extends AppLocalizations {
   String guidedFirstMemoryEditMemory(String memory) {
     return 'Sunting: $memory';
   }
-
-  @override
-  String get guidedFirstMemoryFromYourAnswer => 'Daripada jawapan anda';
 
   @override
   String get guidedFirstMemoryGotIt => 'Baiklah.';

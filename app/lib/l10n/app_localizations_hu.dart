@@ -17552,10 +17552,6 @@ class AppLocalizationsHu extends AppLocalizations {
   String get guidedFirstMemoryWelcomeTitle => 'Nézzük, hogyan emlékszik rád az Omi.';
 
   @override
-  String get guidedFirstMemoryWelcomeBody =>
-      '3 gyors kérdés: kettő hangosan az Omidnak, egy koppintással. Aztán nézd meg, mit mentett az Omi.';
-
-  @override
   String get guidedFirstMemoryListHelp => 'Miben segítsen az Omi?';
 
   @override
@@ -17658,9 +17654,6 @@ class AppLocalizationsHu extends AppLocalizations {
   String guidedFirstMemoryEditMemory(String memory) {
     return 'Szerkesztés: $memory';
   }
-
-  @override
-  String get guidedFirstMemoryFromYourAnswer => 'A válaszodból';
 
   @override
   String get guidedFirstMemoryGotIt => 'Rendben.';

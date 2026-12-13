@@ -21783,10 +21783,6 @@
     "@guidedFirstMemoryWelcomeTitle": {
         "description": "Welcome title of the guided first memory in onboarding; Omi is the product name"
     },
-    "guidedFirstMemoryWelcomeBody": "3 quick questions: two out loud to your Omi, one tap. Then see what Omi saved.",
-    "@guidedFirstMemoryWelcomeBody": {
-        "description": "Welcome body: two questions are answered by speaking to the Omi pendant, one by tapping"
-    },
     "guidedFirstMemoryListHelp": "What should Omi help with?",
     "@guidedFirstMemoryListHelp": {
         "description": "Welcome list item 2 (short form of the chips question)"
@@ -21805,7 +21801,7 @@
     },
     "guidedFirstMemoryStartsListening": "Omi starts listening when you tap Let’s Go.",
     "@guidedFirstMemoryStartsListening": {
-        "description": "Welcome note; 'Let’s Go' must match the translation of guidedFirstMemoryLetsGo"
+        "description": "Small note under the Let’s Go button on the welcome screen; 'Let’s Go' must match the translation of guidedFirstMemoryLetsGo"
     },
     "guidedFirstMemoryLetsGo": "Let’s Go",
     "@guidedFirstMemoryLetsGo": {
@@ -21937,10 +21933,6 @@
                 "type": "String"
             }
         }
-    },
-    "guidedFirstMemoryFromYourAnswer": "From your answer",
-    "@guidedFirstMemoryFromYourAnswer": {
-        "description": "Caption under one saved memory: it came from what the person just said"
     },
     "guidedFirstMemoryGotIt": "Got it.",
     "@guidedFirstMemoryGotIt": {

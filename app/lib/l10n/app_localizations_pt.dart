@@ -17531,10 +17531,6 @@ class AppLocalizationsPt extends AppLocalizations {
   String get guidedFirstMemoryWelcomeTitle => 'Vamos ver o Omi lembrar de você.';
 
   @override
-  String get guidedFirstMemoryWelcomeBody =>
-      '3 perguntas rápidas: duas em voz alta para o seu Omi, uma com um toque. Depois veja o que o Omi salvou.';
-
-  @override
   String get guidedFirstMemoryListHelp => 'Com o que o Omi deve ajudar?';
 
   @override
@@ -17638,9 +17634,6 @@ class AppLocalizationsPt extends AppLocalizations {
   String guidedFirstMemoryEditMemory(String memory) {
     return 'Editar: $memory';
   }
-
-  @override
-  String get guidedFirstMemoryFromYourAnswer => 'Da sua resposta';
 
   @override
   String get guidedFirstMemoryGotIt => 'Entendi.';
