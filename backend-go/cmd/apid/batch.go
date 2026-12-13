@@ -21,6 +21,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/edgestore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/firebaseauth"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/githubreleases"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
@@ -194,11 +195,14 @@ func (b *batch) openQueue(startup context.Context, audio bool) error {
 	if err != nil {
 		return fmt.Errorf("cannot open API queue: %w", err)
 	}
-	if audio {
-		b.audioPool, err = pgxpool.New(startup, url)
+	if !audio {
+		return nil
+	}
+	b.audioPool, err = pgxpool.New(startup, url)
+	if err != nil {
 		return err
 	}
-	return nil
+	return sessionstore.New(b.audioPool, b.jobs).Ready(startup)
 }
 
 func (b *batch) readiness(server *apix.Server) error {
