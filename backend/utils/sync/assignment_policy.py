@@ -4,6 +4,10 @@ from typing import Optional
 
 from config.batch_pipeline import PLACEMENT_RUN_FIELD
 from utils.conversations.relevance_rules import deterministic_relevance
+from utils.conversations.v3.word_floor import MIN_HOME_WORDS, text_word_count
+
+# Home's reason for a conversation under the word minimum (v3 visibility.project); a placed row takes it too.
+BELOW_WORD_MINIMUM = 'below_word_minimum'
 
 
 def needs_fragment_review(segments: list[dict]) -> bool:
@@ -28,7 +32,25 @@ def fragment_rule(segments: list[dict]) -> tuple[Optional[str], str]:
     )
 
 
+def gate_placed_home(result: dict) -> None:
+    """Keep a row missing-target placement created off Home while its transcript is under ``MIN_HOME_WORDS``.
+
+    Rechecked on every assignment write to the row (a placed unit or ordinary speech joining it), so the row is
+    listed once enough of its chain has landed, whatever order its units arrive in. A hide another rule set stays.
+    """
+    if not result.get(PLACEMENT_RUN_FIELD):
+        return
+    if result.get('home_hidden') is True and result.get('home_hidden_reason') != BELOW_WORD_MINIMUM:
+        return
+    text = ' '.join(str(segment.get('text') or '') for segment in result.get('transcript_segments') or ())
+    if text_word_count(text) < MIN_HOME_WORDS:
+        result.update(home_hidden=True, home_hidden_reason=BELOW_WORD_MINIMUM)
+    elif result.get('home_hidden_reason') == BELOW_WORD_MINIMUM:
+        result.update(home_hidden=False, home_hidden_reason=None)
+
+
 def apply_idle_contribution(result: dict, incoming: dict, records: list[dict], survivors: list[dict]) -> None:
+    gate_placed_home(result)
     incoming_marker = incoming.get('_batch_idle_marker')
     result.pop('_batch_idle_marker', None)
     existing_marker = result.get('idle_backlog')

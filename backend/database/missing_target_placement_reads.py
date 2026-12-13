@@ -13,7 +13,8 @@ TOMBSTONE_PAGE = 32
 ROW_PAGE = 64
 # A day of an owner's conversations; more than this in the window holds the unit.
 CREATED_PAGE = 128
-NEIGHBOUR_PAGE = 32
+# Committed units within NEIGHBOUR_REACH_SECONDS on either side of the unit; a full page only shortens its chain.
+NEIGHBOUR_PAGE = 64
 NEIGHBOUR_FIELDS = [
     'segment_id',
     'capture_at',
@@ -31,6 +32,18 @@ ROW_FIELDS = [
     'source',
     'client_device_id',
     'recovery_run_id',
+    # What a user's edit leaves (guard.user_edited): placement never joins such a row, so it is not this run's to grow.
+    'user_title',
+    'starred',
+    'folder_user_set',
+    'sync_relevance_user_kept',
+    'has_photos',
+    'has_transcript_corrections',
+    'manual_speaker_assignments',
+    'title_locked',
+    'visibility',
+    'smart_merge.role',
+    'external_data.merge_metadata',
 ]
 
 
@@ -83,7 +96,8 @@ def rows_touching(client: Any, uid: str, start: datetime, end: datetime) -> list
 def committed_from(client: Any, namespace: str, owner_key: str, start: float, end: float) -> list[dict]:
     """The owner's committed units captured in ``[start, end]`` (epoch seconds), oldest first, one page.
 
-    Callers walk a chain forward from ``start``; a full page only shortens it, so its total stays a lower bound.
+    Callers group the units around one unit into its chain; a full page only shortens it, so its total stays a
+    lower bound.
     """
     query = (
         client.collection(f'{namespace}_jobs')

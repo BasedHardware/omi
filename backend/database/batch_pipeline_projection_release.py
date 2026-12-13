@@ -40,7 +40,6 @@ from config.batch_pipeline import (
     projection_restorable_cap_expiry_enabled,
     missing_target_placement_admits,
 )
-from utils.batch_pipeline import missing_target_placement
 from utils.conversations.fragment_visibility import is_automatic_discard
 
 logger = logging.getLogger(__name__)
@@ -131,8 +130,11 @@ def ghost_class(entry, job, binding, segment_id: str, now: float) -> str:
 class ProjectionReleaseStore:
     """Operator-free reset of one held unit; every assignment fence still applies."""
 
-    def __init__(self, store, *, ghost_budget: int = GHOST_SETTLE_MAX_PER_PASS):
+    def __init__(self, store, *, ghost_budget: int = GHOST_SETTLE_MAX_PER_PASS, placement=None):
         self.store = store
+        # Missing-target placement (utils.batch_pipeline.missing_target_placement), passed in by the scan so this
+        # layer never imports it: ``target_placeable``, ``record`` and ``pull_group``. None places nothing.
+        self.placement = placement
         self.expired = False
         self.ghost_budget = max(0, min(ghost_budget, GHOST_SETTLE_MAX_PER_PASS))
         self.ghost_settled = False
@@ -235,7 +237,7 @@ class ProjectionReleaseStore:
                 and entry.get('held_expired_at') is not None
                 and projection_restorable_cap_expiry_enabled()
             ):
-                if not missing_target_placement_admits(job.get('owner_id')):
+                if self.placement is None or not missing_target_placement_admits(job.get('owner_id')):
                     return False
                 placement_only = True
             binding = normalized_binding(job['projection_binding']) if job.get('projection_binding') else None
@@ -359,8 +361,10 @@ class ProjectionReleaseStore:
             restorable = not placement_only and self._target_restorable(transaction, binding)
             # A target that never persisted (and was never deleted) re-enters projection,
             # where the same rule places the unit by its own time instead of holding it.
-            placed = not restorable and missing_target_placement.target_placeable(
-                transaction, self.store, binding, job, held_receipt, now
+            placed = (
+                not restorable
+                and self.placement is not None
+                and self.placement.target_placeable(transaction, self.store, binding, job, entry, held_receipt, now)
             )
             if not (restorable or placed):
                 if self._expire_assignment(transaction, segment_id, entry, now, expired, attempts) == 'expired':
@@ -426,9 +430,9 @@ class ProjectionReleaseStore:
         self.expired = outcome == 'expired'
         released = outcome is True or outcome == 'placement'
         if outcome == 'placement':
-            missing_target_placement.record('release', 'released')
+            self.placement.record('release', 'released')
             if not self.pulled:
-                missing_target_placement.pull_group(self, segment_id, now)
+                self.placement.pull_group(self, segment_id, now)
         if released or self.expired or self.ghost_settled:
             try:
                 mirror_refresh(
@@ -562,6 +566,7 @@ def release_page_settled(
     deadline: float | None = None,
     assignment_held: bool = False,
     ghost_budget: int = GHOST_SETTLE_MAX_PER_PASS,
+    placement=None,
 ):
     """Return (counts, next_after, settled segment ids)."""
     moment = now if now is not None else time.time()
@@ -584,7 +589,9 @@ def release_page_settled(
     for segment_id in page:
         counts['examined'] += 1
         try:
-            release_store = ProjectionReleaseStore(store, ghost_budget=ghost_budget - counts['ghost_settled'])
+            release_store = ProjectionReleaseStore(
+                store, ghost_budget=ghost_budget - counts['ghost_settled'], placement=placement
+            )
             released = release_store.release(segment_id, moment)
             counts[
                 (
@@ -618,8 +625,11 @@ def release_page(*args, **kwargs):
     return counts, next_after
 
 
-def release_scan_pass_settled(store, *, limit: int, after_id: str | None, now: float, deadline: float | None = None):
-    """Two durable discovery cursors share the existing row and time budgets."""
+def release_scan_pass_settled(
+    store, *, limit: int, after_id: str | None, now: float, deadline: float | None = None, placement=None
+):
+    """Two durable discovery cursors share the existing row and time budgets. ``placement``: the release store's
+    missing-target placement hook (``ProjectionReleaseStore``)."""
     start = after_id if after_id is not None else load_release_cursor(store)['after_id']
     limit = max(1, min(limit, RELEASE_PAGE))
     enabled = projection_hold_recovery_enabled()
@@ -648,6 +658,7 @@ def release_scan_pass_settled(store, *, limit: int, after_id: str | None, now: f
             deadline=page_deadline,
             assignment_held=is_assignment,
             ghost_budget=GHOST_SETTLE_MAX_PER_PASS - counts['ghost_settled'],
+            placement=placement,
         )
         settled.extend(page_settled)
         for key, value in page_counts.items():

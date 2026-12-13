@@ -137,12 +137,12 @@ EXCEPTIONS: dict[str, SelectorException] = {
     ),
     'database.missing_target_placement_reads.committed_from': SelectorException(
         'omi-pipeline',
-        'One owner\'s committed units in the 30 minutes after a held unit: a grouping read, not a due selector',
-        32,
+        'One owner\'s committed units in the 30 minutes either side of a held unit: a grouping read, not a due selector',
+        64,
         'one per missing-target placement decision (forward refusal or release recheck)',
         date(2027, 3, 1),
         'Retire with missing-target placement once the held backlog drains',
-        'f317a834620ddeb165e88d19d5324ddc3af86842d558771cf83a0d88a834392a',
+        '705a3054805d6579cfb3e6d14be66308d6de72d7c2a146e2ab9862b8fa01e06f',
     ),
     'database.batch_pipeline_delivered_share.delivered_share_page': _legacy(
         'Fixed healthy-age audit cohort with explicit truncation',

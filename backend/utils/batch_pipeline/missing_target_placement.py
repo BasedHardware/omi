@@ -13,30 +13,33 @@ Before that, ``missing_target_placement_guard`` keeps the unit held when a delet
 or existing conversation could already hold its speech, or when it would start a
 conversation from a scrap; inside the transaction it lets the plan write only new
 rows or this run's unedited rows, stamped quiet. Everything else, including
-record-origin units and fresh captures, keeps the fence.
+record-origin units and fresh captures, keeps the fence. Release takes this module
+as its placement hook (``ProjectionReleaseStore(placement=...)``), so the database
+layer never imports it.
 """
 
 import logging
 
-from prometheus_client import Counter
-
 from config.batch_pipeline import missing_target_placement_admits, missing_target_placement_run_id
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
+from database.batch_pipeline_projection_protocol import normalized_binding
+from database.batch_pipeline_projection_release import ProjectionReleaseStore
 from utils.batch_pipeline import missing_target_placement_guard as guard
+from utils.batch_pipeline.contracts import WorkItem
+from utils.batch_pipeline.missing_target_placement_metrics import PLACEMENTS
 from utils.batch_pipeline.projection_hold_policy import capture_settled
+from utils.batch_pipeline.projection_park import PARK_REASON_FIELD
 from utils.batch_pipeline.scheduler import owner_key
 from utils.sync.assignment_errors import SyncAssignmentConflict, SyncAssignmentConflictReason, SyncAssignmentSuperseded
 
 logger = logging.getLogger(__name__)
 
 LIVE_TARGET_NOT_PERSISTED = SyncAssignmentConflictReason.LIVE_TARGET_NOT_PERSISTED.value
+SCRAP = SyncAssignmentConflictReason.PLACEMENT_SCRAP.value
+# The stored hold reason of an assignment conflict (projection_disposition.hold_conflict).
+CONFLICT_HOLD = 'conflict'
 # The live-target fence and the release redrive recheck: both refuse a target that is absent.
 FENCE_KEYS = ('_batch_require_live_target', '_batch_redrive_target')
-PLACEMENTS = Counter(
-    'omi_batch_pipeline_missing_target_placement_total',
-    'Held or holding units whose never-persisted live target was dropped for recorded-time placement',
-    ['path', 'outcome'],
-)
 REFUSALS = {
     subtype: subtype.removeprefix('placement_')
     for subtype in SyncAssignmentConflictReason
@@ -45,6 +48,8 @@ REFUSALS = {
 OUTCOMES = {
     'forward': frozenset({'placed', 'superseded', 'privacy', 'conflict', 'error', *REFUSALS.values()}),
     'release': frozenset({'released', *(REFUSALS[subtype] for subtype in guard.RELEASABLE_SUBTYPES)}),
+    # A placed row's title call that failed (historical_minimum); the claim retries it.
+    'title': frozenset({'failed'}),
 }
 
 
@@ -98,7 +103,7 @@ def assign_or_place(assign, binding, job, projector):
             raise _refuse('forward', refused)
         for key in FENCE_KEYS:
             incoming.pop(key, None)
-        guard.quiet(incoming, run, projector.clock())
+        guard.quiet(incoming, run, projector.clock(), owner_id)
         options['validate_plan'] = guard.run_fence(options.get('validate_plan'), client, owner_id, run)
         try:
             assigned = assign(owner_id, incoming, **options)
@@ -122,13 +127,12 @@ def assign_or_place(assign, binding, job, projector):
 
 
 def _member_words(projector, segment_id: str) -> int:
-    """Words a chain member's committed result holds; 0 when it cannot be read (the chain stays a lower bound)."""
-    from utils.batch_pipeline.contracts import WorkItem
-
+    """Words a chain member's committed result holds, while no conversation holds them yet; 0 when it is
+    already placed or cannot be read (the chain stays a lower bound on what a new conversation would hold)."""
     try:
         job, entry, _ = projector.store.read(segment_id)
         result = entry.get('result') or {}
-        if result.get('outcome') != 'success':
+        if result.get('outcome') != 'success' or (entry.get('projection') or {}).get('state') == 'persisted':
             return 0
         item = WorkItem(**{key: job[key] for key in WorkItem.__dataclass_fields__ if key in job})
         return guard.segment_words(projector.load_result(item, result['result_uri']).get('words'))
@@ -139,22 +143,26 @@ def _member_words(projector, segment_id: str) -> int:
         return 0
 
 
-def target_placeable(transaction, store, binding, job, receipt, now) -> bool:
+def target_placeable(transaction, store, binding, job, entry, receipt, now) -> bool:
     """A held unit the forward rule would place: its target was never persisted and never deleted.
 
-    Only a unit whose recorded projection policy requires the live target can have been held by
-    that fence. A stored hold subtype other than ``live_target_not_persisted`` or a rechecked
-    placement refusal names another hold; rows held before the subtype was stored qualify by the
-    policy and the target reads alone. The guard's reads then run as a bounded pre-read; the scrap
-    rule waits for forward projection, which can read the chain's words.
+    Only a unit whose recorded projection policy requires the live target can have been held by that fence,
+    and only a conflict hold qualifies: stored reason ``conflict`` with the live-target subtype or a rechecked
+    placement refusal. A hold stored before reasons were (neither field) qualifies by the policy and the target
+    reads alone; a parked head (``projection_park``) stores no reason either, so its park reason refuses it. The guard's reads then run as a bounded pre-read. Release counts no words, so a held scrap goes
+    back only to join this run's row next to it; forward projection counts the chain for every other hold.
     """
     policy = ((job or {}).get('policy_parts') or {}).get('projection') or {}
-    subtype = (receipt or {}).get('hold_conflict_subtype')
+    stored = (receipt or {}).get('hold_reason'), (receipt or {}).get('hold_conflict_subtype')
     if (
         not admits(binding, job, now)
         or not binding.target_conversation_id
         or policy.get('require_live_target') is not True
-        or subtype not in {None, LIVE_TARGET_NOT_PERSISTED, *guard.RELEASABLE_SUBTYPES}
+        or (entry or {}).get(PARK_REASON_FIELD)
+        or not (
+            stored == (None, None)
+            or (stored[0] == CONFLICT_HOLD and stored[1] in {LIVE_TARGET_NOT_PERSISTED, *guard.RELEASABLE_SUBTYPES})
+        )
     ):
         return False
     user = store.client.collection('users').document(binding.owner_id)
@@ -164,7 +172,8 @@ def target_placeable(transaction, store, binding, job, receipt, now) -> bool:
         or user.collection('deleted_conversations').document(target).get(transaction=transaction).exists
     ):
         return False
-    refused = guard.blocker(store.client, binding, job, missing_target_placement_run_id())
+    words = (lambda: 0) if stored[1] == SCRAP else None
+    refused = guard.blocker(store.client, binding, job, missing_target_placement_run_id(), words=words)
     if refused is not None:
         record('release', REFUSALS[refused])
         return False
@@ -172,13 +181,11 @@ def target_placeable(transaction, store, binding, job, receipt, now) -> bool:
 
 
 def pull_group(release_store, segment_id: str, now: float) -> None:
-    """Release the held units chained after the placed one too, so the chain lands together, not one scrap at a time.
+    """Release the other held units of the placed one's chain too, before and after it, so the chain lands
+    together, not one scrap at a time.
 
     Each takes its own full release and its own forward check; a pulled release never pulls again.
     """
-    from database.batch_pipeline_projection_protocol import normalized_binding
-    from database.batch_pipeline_projection_release import ProjectionReleaseStore
-
     store = release_store.store
     job = store.ref('jobs', segment_id).get().to_dict() or {}
     if not job.get('projection_binding'):
@@ -187,7 +194,7 @@ def pull_group(release_store, segment_id: str, now: float) -> None:
     for member in guard.chain(store.client, store.store.namespace, owner_key(binding.owner_id), binding, job)[1:]:
         if member.get('recovery_state') != 'held':
             continue
-        neighbour = ProjectionReleaseStore(store)
+        neighbour = ProjectionReleaseStore(store, placement=release_store.placement)
         neighbour.pulled = True
         try:
             neighbour.release(member['segment_id'], now)

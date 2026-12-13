@@ -5,6 +5,11 @@ from datetime import datetime
 from google.cloud import firestore
 from models.finalization_owner import python_owns_finalization
 
+# Title calls a marker that keeps the overview (missing-target placement's rows) may claim: each automatic
+# trigger may claim one while the stand-in title is still there, so a failed call or a write the next sync
+# append fenced out is retried, never more than this.
+OVERVIEW_TITLE_ATTEMPTS = 3
+
 
 def _idle_first_open_marker(row, cid):
     marker = row.get('idle_backlog') or {}
@@ -38,15 +43,23 @@ def idle_processing_policy(uid, conversation_id, *, claim_title):
         marker = row.get('idle_backlog') or {}
         if row.get('deleted') or marker.get('conversation_id') != conversation_id:
             return None, False
+        attempts = marker.get('title_attempts') or 0
+        retried = marker.get('overview') is True
         claim = (
             claim_title
             and marker.get('mode') in ('title_emoji', 'title_emoji_full_on_open')
             and not marker.get('opened_at')
-            and not marker.get('title_attempted')
+            and (attempts < OVERVIEW_TITLE_ATTEMPTS if retried else not marker.get('title_attempted'))
             and (row.get('structured') or {}).get('title_provenance') == 'server_minimum'
         )
         if claim:
-            tx.update(ref, {'idle_backlog.title_attempted': True})
+            tx.update(
+                ref,
+                {
+                    'idle_backlog.title_attempted': True,
+                    **({'idle_backlog.title_attempts': attempts + 1} if retried else {}),
+                },
+            )
         return marker, claim
 
     return read(client.transaction())

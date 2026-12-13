@@ -93,6 +93,22 @@ class StrictFirestoreSnapshot:
         return deepcopy(self._data)
 
 
+def _field_mask(data: dict[str, Any], field_paths: list[str]) -> dict[str, Any]:
+    """Firestore's field mask: each listed path, dotted ones nested, and nothing else."""
+    masked: dict[str, Any] = {}
+    for field in field_paths:
+        *parents, leaf = field.split('.')
+        source = data
+        for part in parents:
+            source = source.get(part) if isinstance(source, dict) else None
+        if isinstance(source, dict) and leaf in source:
+            target = masked
+            for part in parents:
+                target = target.setdefault(part, {})
+            target[leaf] = source[leaf]
+    return masked
+
+
 class StrictFirestoreDocument:
     def __init__(self, database: StrictFirestore, path: tuple[str, ...]):
         self._database = database
@@ -280,12 +296,14 @@ class StrictFirestoreDocument:
                     'manual_speaker_assignments',
                     'manual_speaker_assignments_compressed',
                 ],
+                # conversation_idle_policy.idle_processing_policy: the idle title claim.
+                ['idle_backlog', 'structured.title', 'structured.title_provenance', 'deleted'],
             ):
                 raise UnsupportedFirestoreOperationError(
                     "only privacy, folder membership, language, episode visibility and speaker-evidence projections "
                     "are supported"
                 )
-            data = {key: value for key, value in data.items() if key in field_paths}
+            data = _field_mask(data, field_paths)
         return StrictFirestoreSnapshot(data)
 
     def create(self, data: dict[str, Any]) -> None:

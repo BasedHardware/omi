@@ -59,7 +59,7 @@ from utils.batch_pipeline.projection_finish_page import FinishPage
 from utils.batch_pipeline.projection_stock_pace import StockPace
 from utils.batch_pipeline.projection_disposition import persist_disposition, mirror_assignment, settle_deleted
 from utils.batch_pipeline.projection_disposition import hold_conflict
-from utils.batch_pipeline.missing_target_placement import assign_or_place
+from utils.batch_pipeline import missing_target_placement
 from utils.batch_pipeline.projection_park import park_head, park_reason, project_racer_alias
 from utils.batch_pipeline.projection_prefetch import NativeAudioPending
 from utils.batch_pipeline.projection_privacy import PRIVACY_HELD, settle_refusals
@@ -970,6 +970,7 @@ class Projector:
             after_id=self.release_after,
             now=self.clock(),
             deadline=time.monotonic() + RELEASE_TICK_SECONDS if enabled else None,
+            placement=missing_target_placement,
         )
         if settled and kill_switch('BATCH_PIPELINE_PROJECTION_GHOST_SETTLE_WAKE_ENABLED'):
             self.owe_followups(settled)
@@ -1241,8 +1242,7 @@ class Projector:
                         if ends is not None:
                             incoming[v3_manual_cuts.ATTACH_KEY] = ends
                         try:
-                            # Backlog units whose named target never persisted are placed by time (opt-in).
-                            assigned = assign_or_place(
+                            assigned = missing_target_placement.assign_or_place(
                                 self.assign_conversation or conversations_db.assign_sync_conversation,
                                 binding,
                                 job,

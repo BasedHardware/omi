@@ -798,7 +798,7 @@ def entries():
             ),
             reason='bounded release scan delegates queries to both page builders; resets are document transactions',
             expect_observed=False,
-            body_digest='d863e83874910f88595eb18925f58f8129e1665d7b14dbde81179c443a75c632',
+            body_digest='b6b3ad51c2242dbab6496dbda3f0d5cababb5abfdf116d4266783d41ed36fcad',
         ),
         CoveredByEntry(
             'database.batch_pipeline_projection_release.release_scan_pass',
@@ -818,6 +818,6 @@ def entries():
             ),
             reason='two durable cursors share release_page_settled; cursor reads and writes are document operations',
             expect_observed=False,
-            body_digest='0b064975a7115e66ee082bdf546b2b9bcfc75cbdf14bf08e67ccb595027c4de2',
+            body_digest='08c33945746e0c697205cd715c14282c1b91ee73a873910e2f85a3b98c8db651',
         ),
     )

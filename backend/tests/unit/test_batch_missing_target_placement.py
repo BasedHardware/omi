@@ -28,6 +28,7 @@ from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_batch_pipeline_owner_chain_projection import SUCCESS_PAYLOAD
 from utils.batch_pipeline import missing_target_placement, missing_target_placement_guard as guard, projection
 from utils.batch_pipeline.contracts import Priority, ProjectionBinding, WorkItem
+from utils.batch_pipeline.projection_park import PARK_REASON_FIELD
 from utils.batch_pipeline.scheduler import owner_key
 from utils.sync.assignment_errors import SyncAssignmentConflict
 
@@ -241,7 +242,9 @@ def build_lane(monkeypatch, units):
         return client.rows[(namespace + '_results', unit)]
 
     def release(now=None, unit=segment):
-        return ProjectionReleaseStore(projector.store).release(unit, clock['now'] if now is None else now)
+        return ProjectionReleaseStore(projector.store, placement=missing_target_placement).release(
+            unit, clock['now'] if now is None else now
+        )
 
     def held(*units_to_hold):
         """Hold the units with the switch off (today's behavior), then restore the environment."""
@@ -454,20 +457,20 @@ def test_release_resets_an_expired_missing_target_hold(lane, monkeypatch, scan):
     monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_RESTORABLE_CAP_EXPIRY_ENABLED', 'true')
     lane.held()
     deadline = lane.row()['held_deadline_at']
-    release = ProjectionReleaseStore(lane.projector.store)
+    release = ProjectionReleaseStore(lane.projector.store, placement=missing_target_placement)
     assert not release.release('unit', deadline + 1)
     assert release.expired
     assert lane.row()['held_expired_reason'] == 'held_expired'
     # Expired rows stay put for owners the switch does not admit.
     assert not lane.release(deadline + 2)
-    assert not ProjectionReleaseStore(lane.projector.store).release(
+    assert not ProjectionReleaseStore(lane.projector.store, placement=missing_target_placement).release(
         'unit', deadline + 86400 * 2, dead_before=deadline + 86400
     )
     admit(monkeypatch)
     if scan == 'automatic':
         assert lane.release(deadline + 3)
     else:
-        assert ProjectionReleaseStore(lane.projector.store).release(
+        assert ProjectionReleaseStore(lane.projector.store, placement=missing_target_placement).release(
             'unit', deadline + 86400 * 2, dead_before=deadline + 86400
         )
     row = lane.row()
@@ -481,10 +484,45 @@ def test_release_places_a_hold_that_has_not_expired_before_its_deadline_stamps(l
     lane.held()
     deadline = lane.row()['held_deadline_at']
     admit(monkeypatch)
-    release = ProjectionReleaseStore(lane.projector.store)
+    release = ProjectionReleaseStore(lane.projector.store, placement=missing_target_placement)
     assert release.release('unit', deadline + 1)
     assert not release.expired
     assert lane.row().get('held_expired_reason') is None
+
+
+def test_the_projectors_held_scan_places_through_the_placement_hook(lane, monkeypatch):
+    from database import batch_pipeline_projection_release as release_module
+
+    lane.held()
+    admit(monkeypatch)
+    # The strict fake has no held-page queries; the scan's own release and its hook are what run.
+    pages = iter([[lane.segment]])
+    monkeypatch.setattr(release_module, 'held_page_ids', lambda *a, **k: next(pages, []))
+    monkeypatch.setattr(release_module, 'assignment_held_page_ids', lambda *a, **k: next(pages, []))
+    assert lane.projector.release_held_scan()['released'] == 1
+    lane.assign()
+    assert_placed(lane)
+
+
+def test_the_nightly_redrive_places_through_the_placement_hook(monkeypatch):
+    from utils.batch_pipeline import held_dead_letter
+
+    stores = []
+
+    class Release:
+        def __init__(self, store, **options):
+            stores.append(options)
+
+        def release(self, *args, **kwargs):
+            return True
+
+    monkeypatch.setattr(held_dead_letter, 'ProjectionReleaseStore', Release)
+    monkeypatch.setattr(held_dead_letter, 'ProjectionStore', lambda store: store)
+    monkeypatch.setattr(held_dead_letter, 'expired_page_ids', lambda *args: ['held'])
+    transaction = SimpleNamespace(get=lambda *args: {}, put=lambda *args: None)
+    store = SimpleNamespace(run=lambda body: body(transaction), client=None, namespace=NAMESPACE)
+    assert held_dead_letter.ProjectionHeldDeadLetter(store).tick(3 * 86400) == 1
+    assert stores == [{'placement': missing_target_placement}]
 
 
 def unchanged_after_release(lane, now=None):
@@ -527,7 +565,9 @@ def test_release_keeps_the_input_expiring_rule(lane, monkeypatch, operator):
     lane.client.rows[lane.job_key].update(state='dead', dead_letter_reason='input_expiring', input_expiring_leg='gpu')
     admit(monkeypatch)
     before = deepcopy(lane.client.rows)
-    assert not ProjectionReleaseStore(lane.projector.store).release('unit', SETTLED, operator=operator)
+    assert not ProjectionReleaseStore(lane.projector.store, placement=missing_target_placement).release(
+        'unit', SETTLED, operator=operator
+    )
     assert lane.client.rows == before
 
 
@@ -544,7 +584,42 @@ def test_release_leaves_record_origin_and_other_stored_holds_alone(lane, monkeyp
 def test_release_leaves_a_unit_whose_policy_never_required_the_live_target(lane, monkeypatch):
     lane.held()
     lane.client.rows[lane.job_key]['policy_parts'] = {'projection': ProjectionPolicy().to_dict()}
-    lane.client.rows[lane.result_key]['projection'].pop('hold_conflict_subtype', None)
+    for field in ('hold_reason', 'hold_conflict_subtype'):  # held before reasons were stored
+        lane.client.rows[lane.result_key]['projection'].pop(field)
+    admit(monkeypatch)
+    assert not unchanged_after_release(lane)
+
+
+@pytest.mark.parametrize('subtype', [None, 'live_target_not_persisted'])
+@pytest.mark.parametrize('reason', ['poison_head', 'payload_contract', 'ambiguous_generation', 'sibling'])
+def test_release_leaves_holds_that_are_not_assignment_conflicts_alone(lane, monkeypatch, reason, subtype):
+    lane.held()
+    receipt = lane.client.rows[lane.result_key]['projection']
+    receipt['hold_reason'] = reason
+    receipt['hold_conflict_subtype'] = subtype
+    if subtype is None:
+        receipt.pop('hold_conflict_subtype')
+    admit(monkeypatch)
+    assert not unchanged_after_release(lane)
+
+
+def test_release_places_a_hold_stored_before_hold_reasons(lane, monkeypatch):
+    lane.held()
+    for field in ('hold_reason', 'hold_conflict_subtype'):
+        lane.client.rows[lane.result_key]['projection'].pop(field)
+    admit(monkeypatch)
+    assert lane.release()
+    lane.assign()
+    assert_placed(lane)
+
+
+@pytest.mark.parametrize('reason', ['canonical_source_unavailable', 'deleted_target'])
+def test_release_leaves_a_parked_head_alone(lane, monkeypatch, reason):
+    """A parked head stores no hold reason, like a hold from before reasons, but its park reason refuses it."""
+    lane.held()
+    for field in ('hold_reason', 'hold_conflict_subtype'):
+        lane.client.rows[lane.result_key]['projection'].pop(field)
+    lane.client.rows[lane.result_key][PARK_REASON_FIELD] = reason
     admit(monkeypatch)
     assert not unchanged_after_release(lane)
 
@@ -645,23 +720,37 @@ def test_an_overlapping_soft_deleted_conversation_holds_the_unit(lane, monkeypat
     assert_held(lane, 'placement_deleted_nearby')
 
 
-def test_a_full_page_of_conversations_around_the_capture_holds_it(lane, monkeypatch):
+def test_a_full_page_of_conversations_around_the_capture_holds_it_with_its_own_reason(lane, monkeypatch):
     # None is deleted, but past one page the window cannot be read whole.
     for index in range(reads.CREATED_PAGE):
         lane.client.rows[('users', OWNER, 'conversations', f'other-{index}')] = {
             'created_at': moment(CAPTURE_AT - 3 * 3600 - index)
         }
     admit(monkeypatch)
+    forward, release = counted('forward', 'window_full'), counted('release', 'window_full')
     lane.assign()
-    assert_held(lane, 'placement_deleted_nearby')
+    assert_held(lane, 'placement_window_full')
+    assert counted('forward', 'window_full') == forward + 1
+    assert not unchanged_after_release(lane)
+    assert counted('release', 'window_full') == release + 1
 
 
-def test_a_capture_older_than_stored_tombstone_times_stays_held(monkeypatch):
-    early = datetime(2026, 10, 1, tzinfo=timezone.utc).timestamp()
-    lane = build_lane(monkeypatch, [('unit', early, DURATION)])
+def test_tombstone_times_are_trusted_from_12_hours_after_their_first_production_deploy():
+    deployed = datetime(2026, 10, 9, 15, 3, 9, tzinfo=timezone.utc)
+    assert guard.CREATED_AT_TOMBSTONES_DEPLOYED == deployed
+    assert guard.TOMBSTONE_CREATED_AT_SINCE == datetime(2026, 10, 10, 3, 3, 9, tzinfo=timezone.utc)
+
+
+@pytest.mark.parametrize('offset, held', [(-1, True), (0, False)])
+def test_a_capture_older_than_stored_tombstone_times_stays_held(monkeypatch, offset, held):
+    start = guard.TOMBSTONE_CREATED_AT_SINCE.timestamp() + offset
+    lane = build_lane(monkeypatch, [('unit', start, DURATION)])
     admit(monkeypatch)
     lane.assign()
-    assert_held(lane, 'placement_deleted_nearby')
+    if held:
+        assert_held(lane, 'placement_deleted_nearby')
+    else:
+        assert_placed(lane)
 
 
 # Rule 2: speech another conversation already covers keeps the unit held
@@ -774,8 +863,10 @@ def test_a_lone_unit_under_the_home_word_minimum_stays_held(monkeypatch, words, 
         return
     assert_held(lane, 'placement_scrap')
     assert counted('forward', 'scrap') == forward + 1
-    # A scrap is final: release cannot count words, so it never releases one.
+    # Release counts no words: with no row of this run beside it, a scrap stays held.
+    released = counted('release', 'scrap')
     assert not unchanged_after_release(lane)
+    assert counted('release', 'scrap') == released + 1
 
 
 def test_words_not_audio_length_decide_a_scrap(monkeypatch):
@@ -810,6 +901,138 @@ def test_a_chain_member_whose_words_cannot_be_read_counts_nothing(monkeypatch):
     assert_held(lane, 'placement_scrap', unit='first')
 
 
+def words_of(row):
+    return guard.segment_words(
+        conversations.decode_transcript_segments_verified(OWNER, row['transcript_segments'], True)
+    )
+
+
+def listed_on_home(row):
+    """Home's own reader predicate (the default list hides ``home_hidden``) and its indexed bit agree."""
+    listed = conversations.is_visible_conversation(row, presentation=True, hide_home=True)
+    assert row['home_list_visible'] is listed
+    return listed
+
+
+def assert_one_conversation(lane, units):
+    """Every unit of the chain in one conversation of this run, none left held beside it."""
+    ((conversation_id, conversation),) = lane.conversations_of_owner().items()
+    assert conversation[RUN_FIELD] == RUN
+    for unit in units:
+        assert lane.row(unit)['projection']['conversation_id'] == conversation_id
+        assert not lane.client.rows[(NAMESPACE + '_jobs', unit)].get('recovery_state')
+    return conversation
+
+
+def release_alone(lane, unit):
+    """The held scan reaching one unit on its own pass, without pulling its chain."""
+    release = ProjectionReleaseStore(lane.projector.store, placement=missing_target_placement)
+    release.pulled = True
+    return release.release(unit, lane.clock['now'])
+
+
+UNITS = [unit[0] for unit in SCRAPS]
+# The held scan walks results by document name; segment ids are hashes, so its order is not capture order.
+ORDERS = [[*range(5, 12), *range(5)], [11, 0, 6, 3, 9, 1, 10, 4, 7, 2, 8, 5]]
+
+
+def test_a_chain_released_middle_first_lands_as_one_listed_conversation(monkeypatch):
+    lane = build_lane(monkeypatch, SCRAPS)
+    lane.held(*UNITS)
+    admit(monkeypatch)
+    assert lane.release(unit=UNITS[5])
+    # The release pulls the whole chain, before and after the unit; released units project in any order.
+    assert all(lane.row(unit)['projection_state'] == 'pending' for unit in UNITS)
+    for unit in UNITS[5:] + UNITS[:5]:
+        lane.assign(unit)
+    conversation = assert_one_conversation(lane, UNITS)
+    assert words_of(conversation) == 156 and listed_on_home(conversation)
+
+
+@pytest.mark.parametrize('order', ORDERS)
+def test_a_chain_lands_as_one_conversation_whatever_order_its_units_release_in(monkeypatch, order):
+    lane = build_lane(monkeypatch, SCRAPS)
+    lane.held(*UNITS)
+    admit(monkeypatch)
+    for index in order:
+        assert release_alone(lane, UNITS[index])
+        lane.assign(UNITS[index])
+        (row,) = lane.conversations_of_owner().values()
+        # Home lists the row only once it holds the minimum, however far its chain has landed.
+        assert listed_on_home(row) is (words_of(row) >= guard.MIN_HOME_WORDS)
+    conversation = assert_one_conversation(lane, UNITS)
+    assert words_of(conversation) == 156 and listed_on_home(conversation)
+
+
+def test_a_chain_under_the_minimum_stays_held_whatever_order_its_units_release_in(monkeypatch):
+    short = SCRAPS[:11]  # 143 words
+    lane = build_lane(monkeypatch, short)
+    lane.held(*UNITS[:11])
+    admit(monkeypatch)
+    for index in (5, 0, 10, 3, 8, 1, 9, 4, 7, 2, 6):
+        assert release_alone(lane, UNITS[index])
+        lane.assign(UNITS[index])
+        assert_held(lane, 'placement_scrap', unit=UNITS[index])
+    assert not lane.conversations_of_owner()
+
+
+def test_a_placed_conversation_stays_off_home_until_it_holds_the_minimum(monkeypatch):
+    lane = build_lane(monkeypatch, SCRAPS)
+    admit(monkeypatch)
+    for count, unit in enumerate(UNITS, 1):
+        lane.assign(unit)
+        (row,) = lane.conversations_of_owner().values()
+        short = count * 13 < guard.MIN_HOME_WORDS
+        assert row.get('home_hidden') is short
+        assert row.get('home_hidden_reason') == ('below_word_minimum' if short else None)
+        assert listed_on_home(row) is not short
+
+
+@pytest.mark.parametrize('edit', [{'user_title': 'Renamed'}, {'starred': True}])
+def test_a_scrap_beside_a_conversation_the_user_edited_stays_held(monkeypatch, edit):
+    lane = build_lane(monkeypatch, SCRAPS)
+    admit(monkeypatch)
+    for unit in UNITS[:6]:
+        lane.assign(unit)
+    (conversation_id,) = lane.conversations_of_owner()
+    key = ('users', OWNER, 'conversations', conversation_id)
+    lane.client.rows[key].update(edit)
+    edited = deepcopy(lane.client.rows[key])
+    for unit in UNITS[6:]:
+        lane.assign(unit)
+        # Assignment never grows a row the user edited, and the rest of the chain holds 78 words.
+        assert_held(lane, 'placement_scrap', unit=unit)
+    assert set(lane.conversations_of_owner()) == {conversation_id}
+    assert lane.client.rows[key] == edited
+    for unit in UNITS[6:]:
+        assert not release_alone(lane, unit)
+
+
+def test_a_held_scrap_joins_this_runs_row_once_one_lands_beside_it(monkeypatch):
+    lane = build_lane(monkeypatch, SCRAPS)
+    early, late = UNITS[:5], UNITS[5:]
+    for unit in late:  # still being transcribed
+        lane.client.rows[(NAMESPACE + '_jobs', unit)]['state'] = 'running'
+    admit(monkeypatch)
+    for unit in early:
+        lane.assign(unit)
+        assert_held(lane, 'placement_scrap', unit=unit)  # 65 words is all the chain has so far
+    refused = counted('release', 'scrap')
+    assert not release_alone(lane, early[0])
+    assert counted('release', 'scrap') == refused + 1
+    for unit in late:
+        lane.client.rows[(NAMESPACE + '_jobs', unit)]['state'] = 'committed'
+    for unit in late:
+        lane.assign(unit)  # the held scraps count toward the chain: 156 words
+    (row,) = lane.conversations_of_owner().values()
+    assert words_of(row) == 91 and not listed_on_home(row)
+    assert lane.release(unit=early[0])  # this run's row is beside it now; the release pulls the other scraps
+    for unit in early:
+        lane.assign(unit)
+    conversation = assert_one_conversation(lane, UNITS)
+    assert words_of(conversation) == 156 and listed_on_home(conversation)
+
+
 # Rule 4: placement is quiet
 
 
@@ -841,27 +1064,66 @@ def test_placed_rows_are_historical_and_stay_out_of_v3_intake(lane, monkeypatch)
         assert historical_minimum.short_circuits(row, trigger)
 
 
-def test_each_placed_row_gets_one_title_and_summary_and_nothing_else(lane, monkeypatch):
-    """The idle backlog's title_emoji marker: past the 72 h age gate, one title call, its overview kept."""
-    from database import conversation_idle_policy
+def v3_on(lane, monkeypatch):
+    from utils.conversations.v3 import triggers as v3_triggers
+
+    monkeypatch.setattr(v3_triggers, 'conversations_v3_enabled', lambda uid: True)
+    monkeypatch.setattr(v3_triggers, 'v3_intake_held_out', lambda uid: False)
+    lane.client.rows[lane.job_key]['projection_binding']['source'] = 'omi'
+
+
+def process_automatically(lane, monkeypatch, conversation_id):
+    """process_conversation for an automatic trigger on a historical row: the idle policy's real claim
+    transaction, the model-free store and the title step, persisted as the processing write would."""
+    from database import _client
     from models.conversation import Conversation
     from utils import generated_compute
     from utils.conversations import historical_minimum
     from utils.conversations.processing_trigger import ProcessingTrigger
-    from utils.enrichment import age_gate
+
+    monkeypatch.setattr(_client, 'get_firestore_client', lambda: lane.client)
+    monkeypatch.setattr(generated_compute, 'authorize_idle_dispatch', lambda *a, **k: None)
+    key = ('users', OWNER, 'conversations', conversation_id)
+    row = lane.client.rows[key]
+    assert historical_minimum.short_circuits(row, ProcessingTrigger.SYNC_UPDATE)
+    segments = conversations.decode_transcript_segments_verified(OWNER, row['transcript_segments'], True)
+    conversation = Conversation(**{**row, 'transcript_segments': segments, 'user_corrections': []})
+    idle = historical_minimum.idle_policy(OWNER, conversation, ProcessingTrigger.SYNC_UPDATE, None)
+    write = historical_minimum.payload(OWNER, conversation)
+    historical_minimum.apply_idle_minimum(OWNER, conversation, write, idle)
+    # The model-free minimum: no task, memory, app, webhook or push work follows it.
+    assert write['terminal_no_derived_effects'] is True and write['summary_blocked_reason'] == 'idle_backlog'
+    lane.client.rows[key]['structured'] = write['structured']
+    return idle
+
+
+def title_replies(monkeypatch, replies):
+    """The title model's raw replies; generate_title itself parses them."""
     from utils.sync import minimal_redrive
 
+    calls, replies = [], iter(replies)
+    monkeypatch.setattr(
+        minimal_redrive, '_company_title_call', lambda uid, prompt: calls.append(prompt) or next(replies)
+    )
+    return calls
+
+
+@pytest.mark.parametrize('v3', [False, True])
+def test_each_placed_row_gets_one_title_and_summary_and_nothing_else(lane, monkeypatch, v3):
+    """The idle backlog's title_emoji marker: past the 72 h age gate, one title call through the real claim,
+    its overview kept. v3 intake clears the stand-in title the claim needs; placement puts it back."""
+    from utils.enrichment import age_gate
+
+    if v3:
+        v3_on(lane, monkeypatch)
     admit(monkeypatch)
     lane.assign()
     ((conversation_id, row),) = lane.conversations_of_owner().items()
     marker = row['idle_backlog']
-    assert (
-        marker['mode'] == 'title_emoji' and marker['overview'] is True and marker['conversation_id'] == conversation_id
-    )
+    assert marker['mode'] == 'title_emoji' and marker['overview'] is True and marker['run'] == RUN
+    assert marker['conversation_id'] == conversation_id and not marker['opened_at']
     assert row['processing_tier'] == 'historical' and row['summary_blocked_reason'] == 'idle_backlog'
-    # What idle_processing_policy needs to grant the one title claim.
-    assert not marker['opened_at'] and not marker.get('title_attempted')
-    assert row['structured']['title_provenance'] == 'server_minimum'
+    assert row['structured']['title_provenance'] == 'server_minimum' and row['structured']['title']
     # The enrichment age gate dates the row from its projection, not its weeks-old capture.
     snapshot = SimpleNamespace(
         exists=True, to_dict=lambda: {key: row[key] for key in ('created_at', 'idle_backlog') if key in row}
@@ -872,45 +1134,63 @@ def test_each_placed_row_gets_one_title_and_summary_and_nothing_else(lane, monke
     created = age_gate.conversation_created_at({'uid': OWNER, 'conversation_id': conversation_id}, client)
     assert created == lane.clock['now'] and moment(created) > row['created_at']
 
-    claims = iter([True, False])  # the claim stamps title_attempted, so only the first run gets it
-    monkeypatch.setattr(
-        conversation_idle_policy, 'idle_processing_policy', lambda uid, cid, claim_title: (marker, next(claims))
-    )
-    monkeypatch.setattr(generated_compute, 'authorize_idle_dispatch', lambda *a, **k: None)
-    calls = []
-    monkeypatch.setattr(
-        minimal_redrive, 'generate_title', lambda uid, text: calls.append(text) or ('Launch plan', 'They set dates.')
-    )
-    segments = conversations.decode_transcript_segments_verified(OWNER, row['transcript_segments'], True)
-    for attempt in range(2):
-        conversation = Conversation(**{**row, 'transcript_segments': segments, 'user_corrections': []})
-        idle = historical_minimum.idle_policy(OWNER, conversation, ProcessingTrigger.SYNC_UPDATE, None)
-        # process_conversation takes the model-free minimum for this trigger: no task, memory, app or push.
-        assert idle.automatic and idle.overview
-        write = historical_minimum.payload(OWNER, conversation)
-        historical_minimum.apply_idle_minimum(OWNER, conversation, write, idle)
-        assert write['terminal_no_derived_effects'] is True and write['summary_blocked_reason'] == 'idle_backlog'
-        if attempt == 0:
-            assert write['structured']['title'] == 'Launch plan'
-            assert write['structured']['overview'] == 'They set dates.'
+    calls = title_replies(monkeypatch, ['{"title": "Launch plan", "overview": "They set dates."}'])
+    assert process_automatically(lane, monkeypatch, conversation_id).claim_title
+    structured = lane.conversations_of_owner()[conversation_id]['structured']
+    assert (structured['title'], structured['overview']) == ('Launch plan', 'They set dates.')
+    assert structured['title_provenance'] is None
+    # The title landed, so no later trigger claims another call.
+    assert not process_automatically(lane, monkeypatch, conversation_id).claim_title
     assert len(calls) == 1
 
 
-def test_an_ordinary_unit_joining_a_placed_row_keeps_it_quiet():
+@pytest.mark.parametrize('succeeds_on', [2, None])
+def test_a_failed_title_call_is_retried_a_bounded_number_of_times(lane, monkeypatch, succeeds_on):
+    v3_on(lane, monkeypatch)
+    admit(monkeypatch)
+    lane.assign()
+    (conversation_id,) = lane.conversations_of_owner()
+    good = '{"title": "Launch plan", "overview": "They set dates."}'
+    replies = [good if attempt == succeeds_on else '{"title": "No summary"}' for attempt in range(1, 6)]
+    calls = title_replies(monkeypatch, replies)
+    failed = counted('title', 'failed')
+    claims = [process_automatically(lane, monkeypatch, conversation_id).claim_title for _ in range(5)]
+    row = lane.conversations_of_owner()[conversation_id]
+    if succeeds_on:
+        assert claims == [True, True, False, False, False]
+        assert row['structured']['title'] == 'Launch plan' and row['structured']['overview'] == 'They set dates.'
+    else:
+        assert claims == [True, True, True, False, False]  # three attempts, then the stand-in stays
+        assert row['structured']['title_provenance'] == 'server_minimum'
+    assert len(calls) == row['idle_backlog']['title_attempts'] == claims.count(True)
+    assert counted('title', 'failed') == failed + (succeeds_on or 4) - 1
+
+
+@pytest.mark.parametrize('words, listed', [(guard.MIN_HOME_WORDS - 1, False), (guard.MIN_HOME_WORDS, True)])
+def test_an_ordinary_unit_joining_a_placed_row_keeps_it_quiet(words, listed):
     from utils.sync.assignment_policy import apply_idle_contribution
 
-    placed = {
-        'id': 'placed',
+    quiet = {
         RUN_FIELD: RUN,
         'processing_tier': 'historical',
         'terminal_no_derived_effects': True,
         'summary_blocked_reason': 'idle_backlog',
         'idle_backlog': {'mode': 'title_emoji', 'conversation_id': 'placed'},
+    }
+    placed = {
+        'id': 'placed',
+        **quiet,
+        'home_hidden': True,
+        'home_hidden_reason': 'below_word_minimum',
         'transcript_segments': [{'text': 'recovered'}],
     }
-    result = deepcopy(placed)
+    result = {**deepcopy(placed), 'transcript_segments': [{'text': ' '.join(['word'] * words)}]}
     apply_idle_contribution(result, {}, [deepcopy(placed)], [{'text': 'new'}])
-    assert result == placed
+    assert {key: result[key] for key in quiet} == quiet
+    # Home rechecks the minimum on every join; it never lists a placed row under it.
+    assert (result['home_hidden'], result['home_hidden_reason']) == (
+        (False, None) if listed else (True, 'below_word_minimum')
+    )
 
 
 # Rule 5: user edits win

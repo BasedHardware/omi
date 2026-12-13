@@ -27,6 +27,7 @@ class SyncAssignmentConflictReason(StrEnum):
     V3_CUSTODY = 'v3_custody'  # Explicit redirect refused. Enrichment defers with a bounded budget.
     # Missing-target placement refusals (utils/batch_pipeline/missing_target_placement_guard.py): the unit stays held.
     PLACEMENT_DELETED_NEARBY = 'placement_deleted_nearby'
+    PLACEMENT_WINDOW_FULL = 'placement_window_full'
     PLACEMENT_COVERED = 'placement_covered'
     PLACEMENT_PARTLY_COVERED = 'placement_partly_covered'
     PLACEMENT_SCRAP = 'placement_scrap'
@@ -53,6 +54,7 @@ SYNC_ASSIGNMENT_CONFLICT_STRUCTURAL = frozenset(
         SyncAssignmentConflictReason.RECORD_PRIVACY_CHANGED.value,
         SyncAssignmentConflictReason.V3_CUSTODY.value,
         SyncAssignmentConflictReason.PLACEMENT_DELETED_NEARBY.value,
+        SyncAssignmentConflictReason.PLACEMENT_WINDOW_FULL.value,
         SyncAssignmentConflictReason.PLACEMENT_COVERED.value,
         SyncAssignmentConflictReason.PLACEMENT_PARTLY_COVERED.value,
         SyncAssignmentConflictReason.PLACEMENT_SCRAP.value,
