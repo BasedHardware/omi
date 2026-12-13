@@ -958,16 +958,6 @@ class AppLocalizationsEt extends AppLocalizations {
   }
 
   @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '$used/$limit sõna kasutatud sel kuul';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '$used/$limit ülevaadet saadud sel kuul';
-  }
-
-  @override
   String get visibility => 'Nähtavus';
 
   @override
@@ -4581,9 +4571,6 @@ class AppLocalizationsEt extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'Konkreetset andmetele juurdepääsu pole seadistatud.';
 
   @override
-  String get basicPlanDescription => '300 premium minutit + piiramatu seadmes';
-
-  @override
   String get minutes => 'minutit';
 
   @override
@@ -5852,9 +5839,6 @@ class AppLocalizationsEt extends AppLocalizations {
   String get cloudProvider => 'Pilveteenuse pakkuja';
 
   @override
-  String get premiumMinutesInfo => '300 premium-minutit kuus. Piiramatu tasuta transkriptsiooni jaoks vali „Seadmel“.';
-
-  @override
   String get viewUsage => 'Vaata kasutust';
 
   @override
@@ -5931,10 +5915,6 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'Aku tühjenemine suureneb märkimisväärselt.';
-
-  @override
-  String get premiumMinutesMonth =>
-      '300 premium-minutit kuus. Piiramatu tasuta transkriptsiooni jaoks vali „Seadmel“. ';
 
   @override
   String get audioProcessedLocally =>
@@ -15319,12 +15299,7 @@ class AppLocalizationsEt extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'Oled selle kuu $minutes minutit ära kasutanud';
-  }
-
-  @override
-  String get freeCapBody => 'Omi salvestab edasi. Vali, kuidas transkribeerimist jätkata.';
+  String get freeCapBody => 'Omi salvestab edasi.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15337,6 +15312,12 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'Transkribeerib ootel salvestused';
+
+  @override
+  String get planChoiceRowTitle => 'Omi salvestab edasi';
+
+  @override
+  String get planChoiceRowSubtitle => 'Vali, kuidas transkribeerimist jätkata';
 
   @override
   String get freeCapPhoneSubtitle => 'Tasuta. Jääb sisse, kuni lülitad tagasi.';

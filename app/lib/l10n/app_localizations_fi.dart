@@ -956,16 +956,6 @@ class AppLocalizationsFi extends AppLocalizations {
   }
 
   @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '$used/$limit sanaa käytetty tässä kuussa';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '$used/$limit näkemystä saavutettu tässä kuussa';
-  }
-
-  @override
   String get visibility => 'Näkyvyys';
 
   @override
@@ -4587,9 +4577,6 @@ class AppLocalizationsFi extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'Ei määritettyä tietojen käyttöoikeutta.';
 
   @override
-  String get basicPlanDescription => '300 premium-minuuttia + rajoittamaton laitteella';
-
-  @override
   String get minutes => 'minuuttia';
 
   @override
@@ -5856,10 +5843,6 @@ class AppLocalizationsFi extends AppLocalizations {
   String get cloudProvider => 'Pilvipalveluntarjoaja';
 
   @override
-  String get premiumMinutesInfo =>
-      '300 premium-minuuttia kuukaudessa. Valitse ”Laitteella” rajattomaan ilmaiseen litterointiin.';
-
-  @override
   String get viewUsage => 'Näytä käyttö';
 
   @override
@@ -5936,10 +5919,6 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'Akun kulutus kasvaa merkittävästi.';
-
-  @override
-  String get premiumMinutesMonth =>
-      '300 premium-minuuttia kuukaudessa. Valitse ”Laitteella” rajattomaan ilmaiseen litterointiin. ';
 
   @override
   String get audioProcessedLocally =>
@@ -15329,12 +15308,7 @@ class AppLocalizationsFi extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'Olet käyttänyt tämän kuun $minutes minuuttia';
-  }
-
-  @override
-  String get freeCapBody => 'Omi tallentaa yhä. Valitse, miten litterointi jatkuu.';
+  String get freeCapBody => 'Omi tallentaa yhä.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15347,6 +15321,12 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'Litteroi odottavat tallenteesi';
+
+  @override
+  String get planChoiceRowTitle => 'Omi tallentaa yhä';
+
+  @override
+  String get planChoiceRowSubtitle => 'Valitse, miten litterointi jatkuu';
 
   @override
   String get freeCapPhoneSubtitle => 'Ilmainen. Pysyy päällä, kunnes vaihdat takaisin.';

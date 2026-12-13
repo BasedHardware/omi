@@ -111,14 +111,14 @@ A failed attempt clears the lease without a success receipt.
 | Before reservation or during Firestore retry | No provider call. Only a committed lease holder proceeds. |
 | During provider call or after success before Finish | Retry after lease expiry with the same operation key. Provider must recover the earlier outcome. A lease alone cannot guarantee one charge. |
 | Old holder finishes after takeover | Token comparison rejects the stale writer. A completed result replays without another provider call. |
-| Upgrade, cancel, retention, cancel-flow | Subscription and period identify the operation. Upgrades also bind target price and immediate mode. Acceptance re-evaluates terms at the provider (backend/utils/retention_offer.py:144 and cancel_flow_offer.py:382). |
+| Upgrade, cancel, retention, cancel-flow | Subscription and period identify the operation. Cancellation also binds the matching Stripe renewal revision, which changes on reactivation. Upgrades also bind target price and immediate mode. Acceptance re-evaluates terms at the provider (backend/utils/retention_offer.py:144 and cancel_flow_offer.py:382). |
 | Declined annual renewal to monthly | Redis SET NX on the per-owner Python lock plus durable subscription-period identity. Refuse on outage, release only the matching token. Provider must confirm the monthly charge before voiding the annual invoice (backend/utils/monthly_switch.py:308). |
 | Promo or prepaid redemption | Normalized code scoped to owner and, for promo, subscription. The provider must additionally enforce global promotion-ID uniqueness, resume same-owner grants and reject other owners (backend/utils/promotion_redemption.py:125 and prepaid_code_redemption.py:271). |
 | Checkout, portal, refresh | Ephemeral links use call.Operation with the client idempotency key. A new request without that header can create a fresh link. Initial Connect creation uses a stable owner key. App cancellation uses owner, app and subscription. |
 | Claim and attribution | One Firestore referral grant. The campaign authority must atomically consume unlocked milestones and bind one checkout per buyer. |
 | Last call | OIDC sweep scans projected expiries, rechecks the recipient fence and plan, marks paid readers redeemed and marks a due window sent before dispatch. A crash after the mark can lose a reminder. A retry cannot duplicate it. |
 | Play purchase | Token digest is independent of the caller. The provider must verify token/product, bind to one owner, acknowledge and re-read changing payment status. Pending is never cached as final. |
-| Webhook or scheduler redelivery | Signed events replay a durable receipt per provider namespace and verified event ID. RTDN takes a token-checked Redis lease and caches outcomes for seven days in Redis. Play must deduplicate by notification digest even after eviction. Reconcile re-reads due purchases. |
+| Webhook or scheduler redelivery | Signed events replay a durable receipt per provider namespace and verified event ID. RTDN takes a token-checked Redis lease and caches completed outcomes for seven days in Redis. Timeouts, rate limits and server errors release the claim for redelivery. Play must deduplicate by notification digest even after eviction. Reconcile re-reads due purchases. |
 
 ## Webhook boundaries
 

@@ -389,6 +389,13 @@ void main() {
     });
   });
 
+  test('a credit after the plan is spent prepares the model however much of it is left', () {
+    expect(
+        OnDeviceSttPreparer.shouldPrepareFor(
+            const TranscriptionAllowanceSnapshot(mode: 'managed', reason: 'support_credit', remainingSeconds: 172800)),
+        isTrue);
+  });
+
   group('review round 1', () {
     test('transient on_device reasons never prepare a model', () {
       for (final reason in SttModeResolver.transientAllowanceReasons) {
@@ -489,9 +496,7 @@ void main() {
         transcriptionSecondsUsed: 0,
         transcriptionSecondsLimit: 18000,
         wordsTranscribedUsed: 0,
-        wordsTranscribedLimit: 0,
         insightsGainedUsed: 0,
-        insightsGainedLimit: 0,
         transcriptionAllowance: const TranscriptionAllowanceSnapshot(
           mode: 'on_device',
           reason: 'plan_allowance_exhausted',

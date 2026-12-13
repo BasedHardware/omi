@@ -1,0 +1,762 @@
+"""The first-week daily silence push experiment: who is due, each arm's treatment, caps and outcomes."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from datetime import datetime, timedelta, timezone
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+import pytest
+import pytz
+
+import utils.other.first_week_silence_push as push
+import utils.other.silent_device_push as old_push
+from database.notifications import DatedConversation, NewestConversation
+from utils.notification_dispatch import NotificationDispatchOutcome, NotificationDispatchStatus, NotificationKind
+from utils.omi_flags import Resolved
+
+LA = pytz.timezone('America/Los_Angeles')
+# 10:05 in Los Angeles (PST, UTC-8): the first tick of the send hour.
+NOW = datetime(2026, 12, 2, 18, 5, tzinfo=timezone.utc)
+
+
+def _uid_in(arm: str) -> str:
+    return next(f'uid-{n}' for n in range(1000) if push.arm_for(f'uid-{n}') == arm)
+
+
+TEST_UID, CONTROL_UID = _uid_in(push.TEST), _uid_in(push.CONTROL)
+
+
+def _row(
+    ended_at: datetime, source: Optional[str] = 'omi', platform: Optional[str] = 'ios', recordings: Tuple[str, ...] = ()
+) -> DatedConversation:
+    return DatedConversation(ended_at, ended_at, source, platform, recordings)
+
+
+def _local(days_ago: int, hour: int = 9, now: datetime = NOW) -> datetime:
+    """``hour`` o'clock in Los Angeles, ``days_ago`` local days before ``now``."""
+    day = now.astimezone(LA).date() - timedelta(days=days_ago)
+    return LA.localize(datetime(day.year, day.month, day.day, hour)).astimezone(timezone.utc)
+
+
+class World:
+    """The reads and writes the pass makes, with a clock, so several days can be played."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.now = NOW
+        self.users: Dict[str, Dict[str, Any]] = {}
+        self.fresh: Dict[str, Optional[Dict[str, Any]]] = {}
+        self.rows: Dict[str, List[DatedConversation]] = {}
+        self.enrolled: set[str] = set()
+        self.paired: set[str] = set()
+        self.tokens: Dict[str, List[str]] = {}
+        self.deleting: set[str] = set()
+        self.today: Dict[str, datetime] = {}
+        self.account_counts: Dict[str, int] = {}
+        self.dues: Dict[str, Dict[int, str]] = {}
+        self.settled: set[str] = set()
+        self.day_counts: Dict[str, int] = {}
+        self.sent: List[Any] = []
+        self.events: List[Tuple[str, str, Dict[str, Any]]] = []
+        self.flushed = 0
+        self.posthog = True
+        self.delivered = 1
+        self.reads: List[str] = []
+        self.on_fresh_read: Optional[Callable[[], None]] = None
+        self.add(TEST_UID)
+
+        async def run_blocking(_executor: Any, fn: Any, *args: Any) -> Any:
+            return fn(*args)
+
+        def signups(since: datetime, limit: int) -> list:
+            self.reads.append('users')
+            return list(self.users.items())[:limit]
+
+        def conversations_from(uid: str, since: Optional[datetime], limit: int) -> List[DatedConversation]:
+            self.reads.append(f'from:{uid}')
+            rows = sorted(self.rows.get(uid, []), key=lambda row: row.created_at)
+            return [row for row in rows if since is None or row.created_at >= since][:limit]
+
+        def newest(uid: str) -> Optional[NewestConversation]:
+            self.reads.append(f'newest:{uid}')
+            rows = self.rows.get(uid, [])
+            return NewestConversation(*max(rows, key=lambda row: row.created_at)[1:]) if rows else None
+
+        def fresh_user(uid: str) -> Optional[Dict[str, Any]]:
+            if self.on_fresh_read is not None:
+                self.on_fresh_read()
+            return self.fresh[uid] if uid in self.fresh else self.users.get(uid)
+
+        def claim_today(uid: str) -> bool:
+            if claimed_today(uid):
+                return False
+            self.today[uid] = self.now + timedelta(seconds=push.claims.TODAY_TTL_SECONDS)
+            return True
+
+        def claimed_today(uid: str) -> bool:
+            return uid in self.today and self.today[uid] > self.now
+
+        def reserve_account_slot(uid: str, cap: int) -> bool:
+            self.account_counts[uid] = self.account_counts.get(uid, 0) + 1
+            return self.account_counts[uid] <= cap
+
+        def reserve_daily_slot(day: str, cap: int) -> bool:
+            self.day_counts[day] = self.day_counts.get(day, 0) + 1
+            return self.day_counts[day] <= cap
+
+        def settle(uid: str) -> bool:
+            if uid in self.settled:
+                return False
+            self.settled.add(uid)
+            return True
+
+        def dispatch(intent: Any) -> NotificationDispatchOutcome:
+            if intent.before_send is not None and not intent.before_send():
+                return NotificationDispatchOutcome(NotificationDispatchStatus.DISPATCHED, delivered=0)
+            self.sent.append(intent)
+            return NotificationDispatchOutcome(NotificationDispatchStatus.DISPATCHED, delivered=self.delivered)
+
+        def emit(*, uid: str, event: str, properties: Any) -> bool:
+            self.events.append((uid, event, dict(properties)))
+            return True
+
+        class _Client:
+            def flush(_self) -> None:
+                self.flushed += 1
+
+        monkeypatch.setattr(push, 'run_blocking', run_blocking)
+        monkeypatch.setattr(push.summary_db, 'get_recent_signups', signups)
+        monkeypatch.setattr(push.summary_db, 'get_summary_ready_user', fresh_user)
+        monkeypatch.setattr(push.notification_db, 'get_conversations_from', conversations_from)
+        monkeypatch.setattr(push.notification_db, 'get_newest_conversation', newest)
+        monkeypatch.setattr(
+            push.notification_db, 'recording_relayed_by_phone_app', lambda uid, rid: uid in self.paired and bool(rid)
+        )
+        monkeypatch.setattr(push.notification_db, 'get_all_tokens', lambda uid, **_k: list(self.tokens.get(uid, [])))
+        monkeypatch.setattr(push, 'account_deletion_blocks_user_work', lambda uid: uid in self.deleting)
+        monkeypatch.setattr(push.claims, 'claim_today', claim_today)
+        monkeypatch.setattr(push.claims, 'claimed_today', claimed_today)
+        monkeypatch.setattr(push.claims, 'reserve_account_slot', reserve_account_slot)
+        monkeypatch.setattr(push.claims, 'account_count', lambda uid: self.account_counts.get(uid, 0))
+        monkeypatch.setattr(
+            push.claims, 'record_due', lambda uid, epoch, arm: self.dues.setdefault(uid, {}).update({epoch: arm})
+        )
+        monkeypatch.setattr(push.claims, 'pending_dues', lambda uid: dict(self.dues.get(uid, {})))
+        monkeypatch.setattr(
+            push.claims, 'take_due', lambda uid, epoch: self.dues.get(uid, {}).pop(epoch, None) is not None
+        )
+        monkeypatch.setattr(push.claims, 'account_settled', lambda uid: uid in self.settled)
+        monkeypatch.setattr(push.claims, 'settle_account', settle)
+        monkeypatch.setattr(push.claims, 'reserve_daily_slot', reserve_daily_slot)
+        monkeypatch.setattr(push.claims, 'daily_count', lambda day: self.day_counts.get(day, 0))
+        monkeypatch.setattr(push, 'dispatch_notification', dispatch)
+        monkeypatch.setattr(push, 'emit_product_event', emit)
+        monkeypatch.setattr(push, 'get_server_posthog_client', lambda event='': _Client() if self.posthog else None)
+        monkeypatch.setattr(
+            push.omi_flags, 'resolve', lambda key, uid: Resolved(uid in self.enrolled) if key == push.FLAG_KEY else None
+        )
+        monkeypatch.setenv(push.MODE_ENV, 'on')
+
+    def add(self, uid: str, first_days_ago: int = 1, enrolled: bool = True) -> None:
+        """A new owner whose first pendant conversation ended at 09:00 local, that many days ago."""
+        self.users[uid] = {'time_zone': 'America/Los_Angeles', 'fcm_token': 'legacy'}
+        self.rows[uid] = [_row(_local(first_days_ago, now=self.now))]
+        self.tokens[uid] = [f'token-{uid}']
+        if enrolled:
+            self.enrolled.add(uid)
+
+    def run(self, at: Optional[datetime] = None) -> Any:
+        if at is not None:
+            self.now = at
+        return asyncio.run(push.run_first_week_silence_push(self.now))
+
+    def exposures(self) -> List[Tuple[str, str]]:
+        return [(uid, p['$feature_flag_response']) for uid, event, p in self.events if event == push.EXPOSURE_EVENT]
+
+
+@pytest.fixture
+def world(monkeypatch: pytest.MonkeyPatch) -> World:
+    return World(monkeypatch)
+
+
+# ------------------------------------------------------------------ the switch
+
+
+@pytest.mark.parametrize(
+    'value, expected',
+    [(None, 'off'), ('', 'off'), ('off', 'off'), ('true', 'off'), ('1', 'off'), ('dry_run', 'dry_run'), (' ON ', 'on')],
+)
+def test_switch_is_off_unless_it_names_a_mode(monkeypatch: pytest.MonkeyPatch, value: Optional[str], expected: str):
+    if value is None:
+        monkeypatch.delenv(push.MODE_ENV, raising=False)
+    else:
+        monkeypatch.setenv(push.MODE_ENV, value)
+    assert push.mode() == expected
+
+
+def test_off_reads_nothing_and_sends_nothing(world: World, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.delenv(push.MODE_ENV)
+    assert world.run() is None
+    assert world.reads == [] and world.sent == [] and world.events == [] and world.today == {}
+
+
+def test_dry_run_logs_who_would_be_due_and_writes_nothing(world: World, monkeypatch: pytest.MonkeyPatch, caplog):
+    monkeypatch.setenv(push.MODE_ENV, 'dry_run')
+    world.add(CONTROL_UID, enrolled=False)
+    world.enrolled.clear()  # no rule in the flag store: a dry run still sizes everyone
+    with caplog.at_level(logging.INFO):
+        outcomes = world.run()
+    assert outcomes[push.WOULD_SEND] == 2
+    assert world.sent == [] and world.events == [] and world.flushed == 0
+    assert world.today == {} and world.account_counts == {} and world.day_counts == {} and world.dues == {}
+    assert f'first_week_silence_push dry_run would_send uid={TEST_UID} day=1 arm=test enrolled=False' in caplog.text
+    assert (
+        f'first_week_silence_push dry_run would_send uid={CONTROL_UID} day=1 arm=control enrolled=False' in caplog.text
+    )
+    assert 'first_week_silence_push pass mode=dry_run signups=2 in_hour=2 due=2 sent=0' in caplog.text
+
+
+def test_dry_run_counts_an_account_on_the_first_tick_of_its_hour_only(world: World, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv(push.MODE_ENV, 'dry_run')
+    assert world.run(NOW + timedelta(minutes=15))[push.WOULD_SEND_REPEAT] == 1
+
+
+def test_on_without_posthog_runs_nothing(world: World, caplog):
+    world.posthog = False
+    with caplog.at_level(logging.ERROR):
+        outcomes = world.run()
+    assert outcomes == {'posthog_unconfigured': 1}
+    assert world.reads == [] and world.sent == []
+    assert 'first_week_silence_push pass mode=on skipped reason=posthog_unconfigured' in caplog.text
+
+
+# ------------------------------------------------------------------ the arms
+
+
+def test_arms_are_stable_halves():
+    arms = [push.arm_for(f'account-{n}') for n in range(4000)]
+    assert arms == [push.arm_for(f'account-{n}') for n in range(4000)]
+    assert 0.46 < arms.count(push.TEST) / len(arms) < 0.54
+    assert set(arms) == {push.CONTROL, push.TEST}
+
+
+def test_an_account_the_rule_does_not_enroll_is_left_alone(world: World):
+    world.enrolled.clear()
+    assert world.run()['not_enrolled'] == 1
+    assert world.reads == ['users'] and world.sent == [] and world.events == []
+    assert push.arm(TEST_UID) is None
+
+
+def test_test_arm_gets_the_push_that_opens_the_device_page(world: World, caplog):
+    with caplog.at_level(logging.INFO):
+        outcomes = world.run()
+    assert outcomes[push.SENT] == 1
+    (intent,) = world.sent
+    assert intent.user_id == TEST_UID
+    assert intent.title == 'Omi heard nothing yesterday'
+    assert intent.body == "Put it on today. Tap to check it's connected."
+    assert intent.kind is NotificationKind.SILENT_DEVICE
+    assert dict(intent.data) == {'type': 'silent_device', 'navigate_to': '/settings/device'}
+    assert world.exposures() == [(TEST_UID, 'test')]
+    assert world.flushed == 1
+    assert f'first_week_silence_push sent uid={TEST_UID} day=1' in caplog.text
+    assert 'first_week_silence_push pass mode=on signups=1 in_hour=1 due=1 sent=1' in caplog.text
+
+
+def test_control_arm_sends_nothing_but_is_counted(world: World, caplog):
+    world.add(CONTROL_UID)
+    before = push.DUE_TOTAL.labels(arm='control')._value.get()
+    with caplog.at_level(logging.INFO):
+        outcomes = world.run()
+    assert outcomes[push.CONTROL_DUE] == 1 and outcomes[push.SENT] == 1
+    assert [intent.user_id for intent in world.sent] == [TEST_UID]
+    assert sorted(world.exposures()) == sorted([(TEST_UID, 'test'), (CONTROL_UID, 'control')])
+    assert push.DUE_TOTAL.labels(arm='control')._value.get() == before + 1
+    # The same claims as the test arm: its day, its week and the day's cap.
+    assert CONTROL_UID in world.today and world.account_counts[CONTROL_UID] == 1
+    assert world.day_counts == {'2026-12-02': 2}
+    assert f'first_week_silence_push would_send uid={CONTROL_UID} day=1 arm=control' in caplog.text
+    assert 'due=2 sent=1' in caplog.text
+
+
+def test_exposure_names_the_flag_and_the_arm_for_posthog(world: World):
+    world.run()
+    ((uid, event, properties),) = world.events
+    assert (uid, event) == (TEST_UID, '$feature_flag_called')
+    assert properties == {
+        '$feature_flag': 'first-week-daily-silence-push',
+        '$feature_flag_response': 'test',
+        '$feature/first-week-daily-silence-push': 'test',
+        'day': 1,
+    }
+
+
+# ------------------------------------------------------------------ the first week
+
+
+@pytest.mark.parametrize(
+    'first_days_ago, outcome', [(0, 'first_day'), (1, push.SENT), (7, push.SENT), (8, 'after_first_week')]
+)
+def test_only_days_one_to_seven_are_due(world: World, first_days_ago: int, outcome: str):
+    world.add(TEST_UID, first_days_ago=first_days_ago)
+    assert world.run()[outcome] == 1
+    assert len(world.sent) == (1 if outcome == push.SENT else 0)
+
+
+def test_a_day_with_a_conversation_sends_nothing(world: World):
+    world.add(TEST_UID, first_days_ago=3)
+    world.rows[TEST_UID].append(_row(NOW - timedelta(hours=5), source='phone'))
+    assert world.run()['recorded_recently'] == 1
+    assert world.sent == [] and world.events == [] and world.today == {}
+
+
+def test_silence_is_twenty_four_hours_since_the_last_conversation_ended(world: World):
+    world.add(TEST_UID, first_days_ago=3)
+    world.rows[TEST_UID].append(_row(NOW - timedelta(hours=24, minutes=1)))
+    assert world.run()[push.SENT] == 1
+
+
+def test_one_per_local_day(world: World):
+    assert world.run()[push.SENT] == 1
+    assert world.run(NOW + timedelta(minutes=15))['already_today'] == 1
+    assert world.run(NOW + timedelta(minutes=45))['already_today'] == 1
+    assert len(world.sent) == 1 and len(world.exposures()) == 1
+
+
+@pytest.mark.parametrize('uid', [TEST_UID, CONTROL_UID])
+def test_six_at_most_in_the_week_and_none_after_day_seven(world: World, uid: str):
+    world.users.clear()
+    world.add(uid)
+    days = [world.run(NOW + timedelta(days=n)) for n in range(9)]
+    due = push.SENT if uid == TEST_UID else push.CONTROL_DUE
+    assert [day[due] for day in days] == [1, 1, 1, 1, 1, 1, 0, 0, 0]
+    assert days[6]['week_cap'] == 1
+    assert days[7]['after_first_week'] == 1
+    assert len(world.sent) == (6 if uid == TEST_UID else 0)
+    assert len(world.exposures()) == 6
+
+
+def test_the_first_pendant_conversation_starts_the_week_not_an_earlier_phone_one(world: World):
+    world.rows[TEST_UID] = [_row(_local(12), source='phone'), _row(_local(9), source='omi', platform=None)]
+    world.rows[TEST_UID].append(_row(_local(2)))
+    assert world.run()[push.SENT] == 1
+    assert world.events[0][2]['day'] == 2
+
+
+def test_an_account_with_no_proven_pendant_conversation_gets_nothing(world: World):
+    world.rows[TEST_UID] = [_row(_local(2), source='desktop', platform='macos'), _row(_local(2), platform='macos')]
+    assert world.run()['no_pendant_conversation'] == 1
+    # A client that names no source is tagged omi: without the phone app's word it proves nothing.
+    world.rows[TEST_UID] = [_row(_local(2), platform=None, recordings=('rec-1',))]
+    assert world.run()['no_pendant_conversation'] == 1
+    assert world.sent == [] and world.events == []
+
+
+def test_a_server_cut_conversation_is_proven_by_its_recordings(world: World):
+    world.rows[TEST_UID] = [_row(_local(2), platform=None, recordings=('rec-1', 'rec-2'))]
+    world.paired.add(TEST_UID)
+    assert world.run()[push.SENT] == 1
+
+
+# ------------------------------------------------------------------ the safety rules
+
+
+@pytest.mark.parametrize('hour', [0, 7, 9, 11, 21, 22, 23])
+def test_nothing_outside_the_ten_o_clock_hour(world: World, hour: int):
+    at = LA.localize(datetime(2026, 12, 2, hour, 30)).astimezone(timezone.utc)
+    assert world.run(at)['not_send_hour'] == 1
+    assert world.reads == ['users'] and world.sent == []
+
+
+@pytest.mark.parametrize('time_zone', [None, '', 'Mars/Olympus', 5])
+def test_no_usable_time_zone_gets_nothing(world: World, time_zone: Any):
+    world.users[TEST_UID]['time_zone'] = time_zone
+    assert world.run()['time_zone_unknown'] == 1
+    assert world.reads == ['users'] and world.sent == []
+
+
+def test_notifications_off_gets_nothing_and_is_not_exposed(world: World):
+    world.users[TEST_UID]['notifications_enabled'] = False
+    assert world.run()['notifications_off'] == 1
+    assert world.sent == [] and world.events == [] and world.today == {}
+
+
+def test_account_deletion_marker_blocks_it(world: World):
+    world.deleting.add(TEST_UID)
+    assert world.run()['account_deletion'] == 1
+    assert world.sent == [] and world.events == []
+
+
+def test_no_push_token_gets_nothing(world: World):
+    world.tokens[TEST_UID] = []
+    assert world.run()['no_push_token'] == 1
+    assert world.sent == [] and world.events == []
+
+
+def test_the_account_is_read_again_before_the_due_moment(world: World):
+    world.fresh[TEST_UID] = {'time_zone': 'America/Los_Angeles', 'notifications_enabled': False}
+    assert world.run()['notifications_off'] == 1
+    world.fresh[TEST_UID] = {'time_zone': 'Europe/Berlin'}
+    assert world.run()['not_send_hour'] == 1
+    world.fresh[TEST_UID] = None
+    assert world.run()['time_zone_unknown'] == 1
+    assert world.sent == [] and world.events == [] and world.today == {}
+
+
+def test_a_pass_past_its_cutoff_takes_nothing(world: World, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(push._PassClock, 'admission_time', lambda _self: None)
+    assert world.run()[push.PAST_CUTOFF] == 1
+    assert world.sent == [] and world.events == [] and world.today == {}
+
+
+def test_the_daily_cap_counts_both_arms_and_stops_the_pass(world: World, monkeypatch: pytest.MonkeyPatch):
+    world.add(CONTROL_UID)
+    monkeypatch.setattr(push, 'MAX_DUE_PER_DAY', 1)
+    outcomes = world.run()
+    assert outcomes[push.SENT] + outcomes[push.CONTROL_DUE] == 1 and outcomes[push.DAILY_CAP] == 1
+    assert len(world.exposures()) == 1
+    # The day is full: the next tick reads nobody.
+    world.reads.clear()
+    assert world.run(NOW + timedelta(minutes=15)) == {'daily_cap_reached': 1}
+    assert world.reads == []
+
+
+def test_the_cap_starts_at_two_thousand():
+    assert push.MAX_DUE_PER_DAY == 2000 and push.MAX_PER_WEEK == 6
+
+
+def test_a_push_no_device_took_still_spends_the_day(world: World):
+    world.delivered = 0
+    assert world.run()[push.NOT_DELIVERED] == 1
+    assert world.run(NOW + timedelta(minutes=15))['already_today'] == 1
+
+
+def test_one_failing_account_does_not_stop_the_others(world: World, monkeypatch: pytest.MonkeyPatch, caplog):
+    world.add(CONTROL_UID)
+    real = push.notification_db.get_newest_conversation
+
+    def newest(uid: str) -> Any:
+        if uid == CONTROL_UID:
+            raise RuntimeError('firestore down')
+        return real(uid)
+
+    monkeypatch.setattr(push.notification_db, 'get_newest_conversation', newest)
+    with caplog.at_level(logging.ERROR):
+        outcomes = world.run()
+    assert outcomes['error'] == 1 and outcomes[push.SENT] == 1
+    assert f'first_week_silence_push failed uid={CONTROL_UID} error_type=RuntimeError' in caplog.text
+
+
+def test_same_hour_quiet_hours_and_tap_target_as_the_24h_push():
+    assert push.SEND_LOCAL_HOUR == old_push.SEND_LOCAL_HOUR
+    assert (push.QUIET_HOURS_START, push.QUIET_HOURS_END) == (old_push.QUIET_HOURS_START, old_push.QUIET_HOURS_END)
+    assert push.PUSH_DATA == old_push.PUSH_DATA
+    for text in (push.PUSH_TITLE, push.PUSH_BODY):
+        assert '—' not in text and '–' not in text
+
+
+# ------------------------------------------------------------------ never both pushes
+
+
+def test_the_daily_rule_owns_a_test_arm_account_in_its_first_week(world: World, monkeypatch: pytest.MonkeyPatch):
+    zone = 'America/Los_Angeles'
+    assert push.handles(TEST_UID, zone, NOW) is True
+    world.add(CONTROL_UID)
+    assert push.handles(CONTROL_UID, zone, NOW) is False
+    world.add('uid-out', enrolled=False)
+    assert push.handles('uid-out', zone, NOW) is False
+    # After day 7 the 24 to 72 h push applies again.
+    world.add(TEST_UID, first_days_ago=8)
+    assert push.handles(TEST_UID, zone, NOW) is False
+    world.add(TEST_UID, first_days_ago=7)
+    assert push.handles(TEST_UID, zone, NOW) is True
+    # Pushed by this rule today: owned whatever else is read.
+    world.rows[TEST_UID] = []
+    assert push.handles(TEST_UID, zone, NOW) is False
+    world.today[TEST_UID] = NOW + timedelta(hours=1)
+    assert push.handles(TEST_UID, zone, NOW) is True
+    for value in ('dry_run', 'off'):
+        monkeypatch.setenv(push.MODE_ENV, value)
+        assert push.handles(TEST_UID, zone, NOW) is False
+
+
+def test_the_24h_push_skips_an_account_the_daily_rule_owns(world: World, monkeypatch: pytest.MonkeyPatch):
+    """The 24 to 72 h pass, with a paying test-arm owner in its first week who is silent for 30 hours."""
+    sent: List[Any] = []
+    claimed: List[str] = []
+    user = {
+        'subscription': {
+            'plan': 'unlimited_v2',
+            'status': 'active',
+            'current_period_end': int((NOW + timedelta(days=20)).timestamp()),
+        },
+        'time_zone': 'America/Los_Angeles',
+        'fcm_token': 'legacy',
+    }
+
+    async def run_blocking(_executor: Any, fn: Any, *args: Any) -> Any:
+        return fn(*args)
+
+    def dispatch(intent: Any) -> NotificationDispatchOutcome:
+        sent.append(intent)
+        return NotificationDispatchOutcome(NotificationDispatchStatus.DISPATCHED, delivered=1)
+
+    monkeypatch.setattr(old_push, 'run_blocking', run_blocking)
+    monkeypatch.setattr(old_push.notification_db, 'get_paid_plan_users', lambda limit: [(TEST_UID, user)])
+    monkeypatch.setattr(old_push.notification_db, 'get_silent_device_user', lambda uid: user)
+    monkeypatch.setattr(old_push.claims, 'account_claimed', lambda uid: False)
+    monkeypatch.setattr(old_push.claims, 'claim_account', lambda uid, gap: claimed.append(uid) or True)
+    monkeypatch.setattr(old_push.claims, 'reserve_daily_slot', lambda day, cap: True)
+    monkeypatch.setattr(old_push.claims, 'daily_count', lambda day: 0)
+    monkeypatch.setattr(old_push, 'dispatch_notification', dispatch)
+    monkeypatch.setenv(old_push.MODE_ENV, 'on')
+    world.rows[TEST_UID] = [_row(NOW - timedelta(hours=30))]
+
+    outcomes = asyncio.run(old_push.run_silent_device_push(NOW))
+    assert outcomes['first_week_rule'] == 1 and sent == [] and claimed == []
+
+    # The control arm, and everyone while the experiment is not on, keep the 24 to 72 h push.
+    monkeypatch.setenv(push.MODE_ENV, 'dry_run')
+    assert asyncio.run(old_push.run_silent_device_push(NOW))[old_push.SENT] == 1
+    assert [intent.source for intent in sent] == ['silent_device_push']
+
+
+# ------------------------------------------------------------------ outcomes
+
+
+def _events(world: World, name: str) -> List[Dict[str, Any]]:
+    return [properties for _uid, event, properties in world.events if event == name]
+
+
+def test_the_next_day_reports_whether_the_account_recorded_within_24_hours(world: World):
+    world.add(CONTROL_UID)
+    world.run()
+    # The test-arm account puts its Omi on three hours later; the control account does not.
+    world.rows[TEST_UID].append(_row(NOW + timedelta(hours=3)))
+    assert _events(world, push.DAY_RECORDED_EVENT) == []
+    world.run(NOW + timedelta(days=1))
+    reported = {uid: properties for uid, event, properties in world.events if event == push.DAY_RECORDED_EVENT}
+    assert reported[TEST_UID] == {
+        '$feature/first-week-daily-silence-push': 'test',
+        'recorded_within_24h': True,
+        'day': 1,
+    }
+    assert reported[CONTROL_UID]['recorded_within_24h'] is False
+    assert reported[CONTROL_UID]['$feature/first-week-daily-silence-push'] == 'control'
+    # Reported once.
+    world.run(NOW + timedelta(days=2))
+    assert len([1 for uid, event, _p in world.events if uid == TEST_UID and event == push.DAY_RECORDED_EVENT]) == 1
+
+
+def test_a_conversation_later_than_24_hours_does_not_count(world: World):
+    world.run()
+    world.rows[TEST_UID].append(_row(NOW + timedelta(hours=25)))
+    world.run(NOW + timedelta(days=2))
+    assert _events(world, push.DAY_RECORDED_EVENT)[0]['recorded_within_24h'] is False
+
+
+def test_an_outcome_posthog_did_not_take_is_kept_for_the_next_day(world: World, monkeypatch: pytest.MonkeyPatch):
+    world.run()
+    monkeypatch.setattr(push, 'emit_product_event', lambda **_k: False)
+    world.run(NOW + timedelta(days=1))
+    # Day 1's outcome is still owed, next to day 2's own due moment.
+    assert len(world.dues[TEST_UID]) == 2
+
+
+def test_day_fifteen_reports_the_days_with_a_conversation_and_settles_the_account(world: World):
+    world.run()  # day 1: due, so the account is in the experiment
+    first = world.rows[TEST_UID][0]
+    # Conversations on days 2, 2, 5 and 14, one on day 0 and one on day 15: three days count.
+    for days, hour in ((2, 12), (2, 15), (5, 12), (14, 20), (0, 12), (15, 8)):
+        world.rows[TEST_UID].append(_row(first.created_at + timedelta(days=days, hours=hour - 9)))
+    world.run(NOW + timedelta(days=14))
+    (properties,) = _events(world, push.RECORDING_DAYS_EVENT)
+    assert properties == {
+        '$feature/first-week-daily-silence-push': 'test',
+        'days_with_conversation': 3,
+        'rows_truncated': False,
+    }
+    assert TEST_UID in world.settled
+    world.reads.clear()
+    assert world.run(NOW + timedelta(days=15))['settled'] == 1
+    assert world.reads == ['users'] and len(_events(world, push.RECORDING_DAYS_EVENT)) == 1
+
+
+def test_an_account_that_was_never_due_reports_no_day_fourteen_outcome(world: World):
+    world.add(TEST_UID, first_days_ago=15)
+    assert world.run()['past_window'] == 1
+    assert world.events == [] and TEST_UID in world.settled
+
+
+# ------------------------------------------------------------------ the job's entry
+
+
+def test_the_job_entry_needs_the_run_lock(world: World):
+    asyncio.run(push.run_first_week_silence_pass(False))
+    assert world.reads == []
+    asyncio.run(push.run_first_week_silence_pass(True))
+    assert world.reads[0] == 'users'
+
+
+def test_the_job_entry_gives_up_on_a_pass_that_hangs(monkeypatch: pytest.MonkeyPatch, caplog):
+    monkeypatch.setenv(push.MODE_ENV, 'on')
+
+    async def hanging(now: Any = None) -> None:
+        await asyncio.Event().wait()  # never set: only the timeout ends it
+
+    monkeypatch.setattr(push, 'run_first_week_silence_push', hanging)
+    monkeypatch.setattr(push, 'PASS_TIMEOUT_SECONDS', 0.5)
+
+    async def bounded() -> None:
+        await asyncio.wait_for(push.run_first_week_silence_pass(True), timeout=5)
+
+    with caplog.at_level(logging.ERROR):
+        asyncio.run(bounded())
+    assert 'first_week_silence_push pass failed error_type=TimeoutError' in caplog.text
+
+
+def test_a_failing_pass_does_not_escape_the_job_entry(monkeypatch: pytest.MonkeyPatch, caplog):
+    monkeypatch.setenv(push.MODE_ENV, 'dry_run')
+
+    async def failing(now: Any = None) -> None:
+        raise RuntimeError('firestore down')
+
+    monkeypatch.setattr(push, 'run_first_week_silence_push', failing)
+    with caplog.at_level(logging.ERROR):
+        asyncio.run(push.run_first_week_silence_pass(True))
+    assert 'first_week_silence_push pass failed error_type=RuntimeError' in caplog.text
+
+
+# ------------------------------------------------------------------ the Redis claims, on fakeredis
+
+
+@pytest.fixture
+def fake_redis(monkeypatch: pytest.MonkeyPatch) -> Any:
+    import fakeredis
+
+    client = fakeredis.FakeRedis(decode_responses=True)
+    monkeypatch.setattr(push.claims.redis_db, 'r', client)
+    return client
+
+
+def test_the_day_claim_is_taken_once_and_lasts_twenty_hours(fake_redis: Any):
+    claims = push.claims
+    assert not claims.claimed_today('u1')
+    assert [claims.claim_today('u1'), claims.claim_today('u1'), claims.claim_today('u2')] == [True, False, True]
+    assert claims.claimed_today('u1')
+    assert 19.9 * 3600 < fake_redis.ttl('first_week_silence_push:today:u1') <= 20 * 3600
+
+
+def test_an_account_has_at_most_six_due_moments(fake_redis: Any):
+    claims = push.claims
+    assert [claims.reserve_account_slot('u1', 6) for _ in range(8)] == [True] * 6 + [False] * 2
+    assert claims.account_count('u1') == 8 and claims.account_count('u2') == 0
+    assert 29.9 < fake_redis.ttl('first_week_silence_push:account:u1') / 86400 <= 30
+
+
+def test_a_due_moment_waits_for_its_outcome_and_is_taken_once(fake_redis: Any):
+    claims = push.claims
+    claims.record_due('u1', 1764698700, 'test')
+    claims.record_due('u1', 1764785100, 'test')
+    assert claims.pending_dues('u1') == {1764698700: 'test', 1764785100: 'test'}
+    assert [claims.take_due('u1', 1764698700), claims.take_due('u1', 1764698700)] == [True, False]
+    assert claims.pending_dues('u1') == {1764785100: 'test'} and claims.pending_dues('u2') == {}
+    assert 29.9 < fake_redis.ttl('first_week_silence_push:due:u1') / 86400 <= 30
+
+
+def test_an_account_is_settled_once(fake_redis: Any):
+    claims = push.claims
+    assert not claims.account_settled('u1')
+    assert [claims.settle_account('u1'), claims.settle_account('u1')] == [True, False]
+    assert claims.account_settled('u1') and not claims.account_settled('u2')
+
+
+def test_the_daily_cap_refuses_past_it(fake_redis: Any):
+    claims = push.claims
+    assert [claims.reserve_daily_slot('2026-12-02', 2) for _ in range(4)] == [True, True, False, False]
+    assert claims.daily_count('2026-12-02') == 4 and claims.daily_count('2026-12-03') == 0
+    assert 1.9 < fake_redis.ttl('first_week_silence_push:day:2026-12-02') / 86400 <= 2
+
+
+def test_a_redis_error_is_not_a_claim(monkeypatch: pytest.MonkeyPatch):
+    class Broken:
+        def __getattr__(self, name: str) -> Any:
+            raise ConnectionError('redis down')
+
+    monkeypatch.setattr(push.claims.redis_db, 'r', Broken())
+    for call in (
+        lambda: push.claims.claim_today('u1'),
+        lambda: push.claims.reserve_daily_slot('2026-12-02', 1),
+        lambda: push.claims.daily_count('2026-12-02'),
+    ):
+        with pytest.raises(ConnectionError):
+            call()
+
+
+# ------------------------------------------------------------------ the Firestore read
+
+
+class _Doc:
+    def __init__(self, doc_id: str, fields: Dict[str, Any]) -> None:
+        self.id, self._fields = doc_id, fields
+
+    def to_dict(self) -> Dict[str, Any]:
+        return dict(self._fields)
+
+
+class _Conversations:
+    """users/{uid}/conversations as a query that records what was asked of it."""
+
+    def __init__(self, docs: List[_Doc]) -> None:
+        self._docs, self.calls = docs, []  # type: ignore[var-annotated]
+
+    def collection(self, _name: str) -> '_Conversations':
+        return self
+
+    def document(self, _uid: str) -> '_Conversations':
+        return self
+
+    def where(self, *, filter: Any) -> '_Conversations':
+        self.calls.append(('where', filter.field_path, filter.op_string, filter.value))
+        return self
+
+    def order_by(self, field: str) -> '_Conversations':
+        self.calls.append(('order_by', field))
+        return self
+
+    def limit(self, count: int) -> '_Conversations':
+        self.calls.append(('limit', count))
+        return self
+
+    def select(self, fields: List[str]) -> '_Conversations':
+        self.calls.append(('select', tuple(fields)))
+        return self
+
+    def stream(self) -> Any:
+        docs = sorted(self._docs, key=lambda doc: doc._fields['created_at'])
+        for call in self.calls:
+            if call[0] == 'where':
+                docs = [doc for doc in docs if doc._fields['created_at'] >= call[3]]
+            elif call[0] == 'limit':
+                docs = docs[: call[1]]
+        return iter(docs)
+
+
+def test_conversations_are_read_oldest_first_from_a_moment_on():
+    from database.notifications import get_conversations_from
+
+    docs = [
+        _Doc('c', {'created_at': NOW - timedelta(hours=1), 'source': 'omi', 'client_platform': 'ios'}),
+        _Doc('a', {'created_at': NOW - timedelta(hours=3), 'finished_at': NOW - timedelta(hours=2), 'source': 'phone'}),
+        _Doc('b', {'created_at': NOW - timedelta(hours=2)}),
+    ]
+    client = _Conversations(docs)
+    rows = get_conversations_from('u1', None, 2, firestore_client=client)
+    assert [row.created_at for row in rows] == [NOW - timedelta(hours=3), NOW - timedelta(hours=2)]
+    assert rows[0].last_activity_at == NOW - timedelta(hours=2) and rows[0].source == 'phone'
+    assert [call[0] for call in client.calls] == ['order_by', 'limit', 'select']
+    client = _Conversations(docs)
+    rows = get_conversations_from('u1', NOW - timedelta(hours=2), 5, firestore_client=client)
+    assert [row.created_at for row in rows] == [NOW - timedelta(hours=2), NOW - timedelta(hours=1)]
+    assert client.calls[0] == ('where', 'created_at', '>=', NOW - timedelta(hours=2))
