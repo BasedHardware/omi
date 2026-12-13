@@ -4,6 +4,8 @@ Shapes follow live Stripe (API 2024-04-10 events, 2024-11-20 SDK reads): a subsc
 coupon object; the older Shopify year coupon is ``once``, so after the first invoice only that invoice names it.
 """
 
+from datetime import datetime, timezone
+
 import pytest
 
 from utils import cancel_grace
@@ -125,7 +127,7 @@ def test_newer_api_discount_shape_is_read():
     assert kept(_sub(discounts=[newer]), ZERO) == YEAR_END
 
 
-# --- rule 3b: a Shopify term redeemed as a coupon, to the period its first invoice paid for -----------------
+# --- rule 3b: a Shopify term redeemed as a coupon --------------------------------------------------------------
 
 
 def test_old_year_coupon_on_the_first_invoice_keeps_the_paid_period():
@@ -143,66 +145,213 @@ def test_old_year_renewed_with_a_card_is_rule_6():
     assert kept(_sub(), PAID, refunded=True) is None
 
 
-def _amount_off(coupon_id, cents, duration='once'):
-    return _coupon(coupon_id, percent_off=None, amount_off=cents, duration=duration)
+def utc(*parts):
+    return int(datetime(*parts, tzinfo=timezone.utc).timestamp())
 
 
-# Paid on Shopify, redeemed in Stripe as an amount-off coupon (never 100% off, so rule 5 would end them now).
-SHOPIFY_ONCE = {
-    'monthly_first_month': _discount(_amount_off('31HHBoYp', 2999)),
-    'pro_year': _discount(_amount_off('7Yu36kA7', 27000)),
-    'bundle': _discount(_amount_off('OJTiG8hS', 20000)),
-}
+# NOW is 2030-03-17 17:46 UTC. Support's dates (Dec 13 2026): the calendar months the shop sold, from the trial end.
+MONTH_1, MONTHS_3, YEAR = '31HHBoYp', 'B5XN4vco', ('7Yu36kA7', 'OJTiG8hS')
+SHOP_COUPONS = (MONTH_1, MONTHS_3, *YEAR)
+CUSTOM_CENTS = {MONTH_1: 2999, MONTHS_3: 2999, '7Yu36kA7': 27000, 'OJTiG8hS': 20000}
 
 
-@pytest.mark.parametrize('discount', SHOPIFY_ONCE.values(), ids=SHOPIFY_ONCE.keys())
-def test_shopify_once_coupon_keeps_the_paid_period_whatever_the_invoice(discount):
-    term = _sub(current_period_end=NOW + 300 * DAY)
-    for invoice in ({**ZERO, 'discount': discount}, {**ZERO, 'discounts': [discount]}):
-        assert kept(term, invoice) == NOW + 300 * DAY
-        assert kept(term, {**invoice, 'status': 'void'}) == NOW + 300 * DAY
-    assert kept(_trial(discount=discount), ZERO) == TRIAL_END
+def _shop(coupon_id, start=None):
+    coupon = _coupon(coupon_id, percent_off=None, amount_off=CUSTOM_CENTS[coupon_id])
+    return {**_discount(coupon), 'start': start}
+
+
+def _shop_sub(coupon_id, *, start, trial_end=None, period_end, on_invoice=False, interval='month', **fields):
+    """A Shopify-term subscription cancelled now. A once coupon still in its trial sits on the subscription; after the
+    trial only its $0 invoice names it. The repeating 3-month coupon stays on the subscription."""
+    discount = _shop(coupon_id, start)
+    sub = _sub(
+        start_date=start,
+        trial_end=trial_end,
+        current_period_end=period_end,
+        discount=None if on_invoice else discount,
+        items={'data': [{'price': {'id': 'price_pro', 'recurring': {'interval': interval}}}]},
+        **fields,
+    )
+    return sub, {**ZERO, 'discount': discount if on_invoice else None}
+
+
+IN_TRIAL_END = utc(2030, 3, 31, 12)  # a 7-day trial ending on a month's last day
+IN_TRIAL_START = utc(2030, 3, 24, 12)
+
+
+@pytest.mark.parametrize(
+    'coupon_id,expected',
+    [
+        (MONTH_1, utc(2030, 4, 30, 12)),  # + 1 calendar month: Mar 31 -> Apr 30
+        (MONTHS_3, utc(2030, 6, 30, 12)),
+        ('7Yu36kA7', utc(2031, 3, 31, 12)),  # + 1 year, not the trial end Stripe reports as the period end
+        ('OJTiG8hS', utc(2031, 3, 31, 12)),
+    ],
+)
+@pytest.mark.parametrize('interval', ['month', 'year'])
+def test_shop_term_cancelled_in_its_trial_runs_from_the_trial_end(coupon_id, expected, interval):
+    sub, invoice = _shop_sub(
+        coupon_id, start=IN_TRIAL_START, trial_end=IN_TRIAL_END, period_end=IN_TRIAL_END, interval=interval
+    )
+    assert kept(sub, invoice) == expected
+    assert cancel_grace.latest_end(sub) == expected  # a late event still finds the window open
+
+
+def test_first_month_after_the_trial_keeps_the_period_stripe_billed_at_zero():
+    trial_end = utc(2030, 2, 28, 12)
+    sub, invoice = _shop_sub(
+        MONTH_1, start=utc(2030, 2, 21, 12), trial_end=trial_end, period_end=utc(2030, 3, 28, 12), on_invoice=True
+    )
+    assert kept(sub, invoice) == utc(2030, 3, 28, 12)
+    assert kept(sub, {**invoice, 'status': 'void'}) == utc(2030, 3, 28, 12)  # whatever the invoice's status
+    # A period end later than the shop's month (the anchor moved): the period Stripe billed at $0 runs to its end.
+    moved, invoice = _shop_sub(
+        MONTH_1, start=utc(2030, 2, 21, 12), trial_end=trial_end, period_end=utc(2030, 4, 2, 12), on_invoice=True
+    )
+    assert kept(moved, invoice) == utc(2030, 4, 2, 12)
+
+
+def test_first_month_without_a_trial_keeps_the_period_end():
+    sub, invoice = _shop_sub(MONTH_1, start=utc(2030, 3, 10, 8), period_end=utc(2030, 4, 10, 8), on_invoice=True)
+    assert kept(sub, invoice) == utc(2030, 4, 10, 8)
+
+
+def test_first_month_on_a_yearly_plan_after_the_trial_is_rule_6_with_the_shop_month_as_a_floor():
+    trial_end = utc(2030, 3, 1, 12)
+    sub, _ = _shop_sub(MONTH_1, start=utc(2030, 2, 22, 12), trial_end=trial_end, period_end=utc(2031, 3, 1, 12))
+    charged = {**PAID, 'discount': _shop(MONTH_1)}  # Stripe billed the year less the shop's month
+    sub['discount'] = None
+    assert kept(sub, charged) == utc(2031, 3, 1, 12)
+    assert kept(sub, charged, refunded=True) == utc(2030, 4, 1, 12)  # never earlier than the month the shop sold
+
+
+def test_three_months_after_the_trial_run_from_the_trial_end_not_the_discount_end():
+    sub, invoice = _shop_sub(
+        MONTHS_3, start=utc(2030, 2, 21, 12), trial_end=utc(2030, 2, 28, 12), period_end=utc(2030, 3, 28, 12)
+    )
+    sub['discount']['end'] = utc(2030, 5, 21, 12)  # Stripe counts the 3 months from the start, a week early
+    assert kept(sub, invoice) == utc(2030, 5, 28, 12)
+    assert cancel_grace.latest_end(sub) == utc(2030, 5, 28, 12)
+
+
+def test_three_months_without_a_trial_run_from_the_start_month_end_clamped():
+    sub, invoice = _shop_sub(MONTHS_3, start=utc(2030, 1, 31, 9), period_end=utc(2030, 3, 31, 9))
+    assert kept(sub, invoice) == utc(2030, 4, 30, 9)  # Jan 31 + 3 calendar months
+
+
+def test_three_months_with_no_code_start_run_from_the_subscription_start():
+    sub, invoice = _shop_sub(MONTHS_3, start=utc(2030, 2, 10, 9), period_end=utc(2030, 4, 10, 9))
+    sub['discount']['start'] = None
+    assert kept(sub, invoice) == utc(2030, 5, 10, 9)
+
+
+def test_three_months_added_after_the_start_run_from_when_the_code_was_added():
+    sub, invoice = _shop_sub(MONTHS_3, start=utc(2029, 12, 1), period_end=utc(2030, 3, 25))
+    sub['discount']['start'] = utc(2030, 1, 25)
+    assert kept(sub, invoice) == utc(2030, 4, 25)  # never earlier than Support's start + 3 months (Mar 1, past)
+
+
+def test_three_months_over_and_paying_monthly_is_rule_6():
+    # Month 5: Stripe dropped the discount and charges the plan.
+    sub, _ = _shop_sub(MONTHS_3, start=utc(2029, 11, 10), period_end=utc(2030, 4, 10))
+    sub['discount'] = None
+    assert kept(sub, PAID) == utc(2030, 4, 10)
+    assert kept(sub, PAID, refunded=True) is None
+    # A shop date already past never shortens what rule 6 keeps.
+    sub['discount'] = _shop(MONTHS_3, utc(2029, 11, 10))
+    assert kept(sub, PAID) == utc(2030, 4, 10)
+    assert kept(sub, PAID, refunded=True) is None
+
+
+@pytest.mark.parametrize('coupon_id', YEAR)
+def test_shop_year_after_the_trial_or_without_one_keeps_the_period_end(coupon_id):
+    trial, invoice = _shop_sub(
+        coupon_id, start=utc(2029, 6, 1), trial_end=utc(2029, 6, 8), period_end=utc(2030, 6, 8), on_invoice=True
+    )
+    assert kept(trial, invoice) == utc(2030, 6, 8)
+    plain, invoice = _shop_sub(coupon_id, start=utc(2029, 6, 1), period_end=utc(2030, 6, 1), on_invoice=True)
+    assert kept(plain, invoice) == utc(2030, 6, 1)
+
+
+@pytest.mark.parametrize('coupon_id', SHOP_COUPONS)
+def test_marker_ends_a_shop_term_now(coupon_id):
+    sub, invoice = _shop_sub(
+        coupon_id, start=IN_TRIAL_START, trial_end=IN_TRIAL_END, period_end=IN_TRIAL_END, metadata=MARKER
+    )
+    assert kept(sub, invoice) is None
+
+
+# --- rule 3d: the late-shipping free month (once, $29.99 off the next invoice) ----------------------------------
+
+FREE_MONTH = {**_discount(_coupon('J772qq1M', percent_off=None, amount_off=2999, duration='once')), 'start': None}
+
+
+def test_free_month_in_use_keeps_the_period_it_made_free():
+    sub = _sub(current_period_end=utc(2030, 4, 2, 9))
+    assert kept(sub, {**ZERO, 'billing_reason': 'subscription_cycle', 'discount': FREE_MONTH}) == utc(2030, 4, 2, 9)
+
+
+def test_free_month_waiting_in_a_trial_runs_a_month_past_the_trial_end():
+    # Live shape: on the subscription and on its $0 trial invoice.
+    sub = _sub(trial_end=IN_TRIAL_END, current_period_end=IN_TRIAL_END, discount=FREE_MONTH)
+    assert kept(sub, {**ZERO, 'discount': FREE_MONTH}) == utc(2030, 4, 30, 12)
+    assert cancel_grace.latest_end(sub) == utc(2030, 4, 30, 12)
+
+
+def test_free_month_waiting_in_a_paid_period_adds_a_month_to_it():
+    sub = _sub(current_period_end=utc(2030, 3, 31, 6), discount=FREE_MONTH)
+    assert kept(sub, PAID) == utc(2030, 4, 30, 6)
+
+
+def test_free_month_used_on_an_older_invoice_is_rule_6():
+    assert kept(_sub(), PAID) == PERIOD_END  # neither the subscription nor its latest invoice names it any more
+    assert kept(_sub(), PAID, refunded=True) is None
+
+
+def test_free_month_taken_off_a_charged_yearly_invoice_is_rule_6():
+    yearly = _sub(current_period_end=NOW + 300 * DAY)
+    charged = {**PAID, 'billing_reason': 'subscription_cycle', 'discount': FREE_MONTH}
+    assert kept(yearly, charged) == NOW + 300 * DAY
+    assert kept(yearly, charged, refunded=True) is None
+
+
+def test_shop_coupon_in_the_newer_api_discount_shape_is_read():
+    # Newer Stripe API versions put the coupon under ``source``, as an id or as the coupon object.
+    for coupon in ('31HHBoYp', {'id': '31HHBoYp', 'amount_off': 2999}):
+        newer = {'id': 'di_1', 'source': {'type': 'coupon', 'coupon': coupon}, 'start': None}
+        in_trial = _sub(trial_end=IN_TRIAL_END, current_period_end=IN_TRIAL_END, discounts=[newer])
+        assert kept(in_trial, ZERO) == utc(2030, 4, 30, 12)
+        after = _sub(current_period_end=utc(2030, 4, 2, 9))
+        assert kept(after, {**ZERO, 'billing_reason': 'subscription_cycle', 'discounts': [newer]}) == utc(2030, 4, 2, 9)
+
+
+def test_marker_ends_a_free_month_now():
+    sub = _sub(MARKER, trial_end=IN_TRIAL_END, current_period_end=IN_TRIAL_END, discount=FREE_MONTH)
+    assert kept(sub, {**ZERO, 'discount': FREE_MONTH}) is None
+    assert kept(_sub(MARKER), {**ZERO, 'discount': FREE_MONTH}) is None
 
 
 def _on_a_line(discount):
     return {**ZERO, 'discount': None, 'discounts': [], 'lines': {'data': [{'id': 'il_1', 'discounts': [discount]}]}}
 
 
-def test_shopify_once_coupon_on_an_invoice_line_keeps_the_paid_period():
-    assert kept(_sub(), _on_a_line(SHOPIFY_ONCE['bundle'])) == PERIOD_END
+def test_shop_coupon_on_an_invoice_line_keeps_the_paid_period():
+    sub, _ = _shop_sub('OJTiG8hS', start=utc(2029, 6, 1), period_end=utc(2030, 6, 1))
+    sub['discount'] = None
+    assert kept(sub, _on_a_line(_shop('OJTiG8hS'))) == utc(2030, 6, 1)
     # Unexpanded, a line names only the discount's id: no coupon, so the read must expand line discounts.
-    assert kept(_sub(), _on_a_line('di_1')) is None
+    assert kept(sub, _on_a_line('di_1')) is None
 
 
 def test_100_percent_code_on_an_invoice_line_ends_a_trial_now():
     assert kept(_trial(), _on_a_line(CREATOR)) is None
 
 
-FIRST_3_MONTHS = 'B5XN4vco'
-
-
-@pytest.mark.parametrize(
-    'discount_end,period_end,expected',
-    [
-        (NOW + 60 * DAY, PERIOD_END, NOW + 60 * DAY),  # the paid 3 months outlast the month Stripe billed
-        (NOW + 10 * DAY, PERIOD_END, PERIOD_END),  # the period runs past the discount: the later wins
-        (None, PERIOD_END, PERIOD_END),  # no end on the discount: the period end
-        (NOW - DAY, PERIOD_END, PERIOD_END),
-    ],
-)
-def test_first_3_months_keeps_to_the_later_of_discount_end_and_period_end(discount_end, period_end, expected):
-    discount = _discount(_amount_off(FIRST_3_MONTHS, 2999, duration='repeating'), end=discount_end)
-    assert kept(_sub(current_period_end=period_end, discount=discount), ZERO) == expected
-    assert kept(_sub(current_period_end=period_end), {**ZERO, 'discount': discount}) == expected
-
-
-def test_first_3_months_window_stays_open_to_the_discount_end():
-    discount = _discount(_amount_off(FIRST_3_MONTHS, 2999, duration='repeating'), end=NOW + 60 * DAY)
-    assert cancel_grace.latest_end(_sub(current_period_end=NOW - DAY, discount=discount)) == NOW + 60 * DAY
-
-
-def test_first_3_months_over_and_renewed_is_rule_6():
-    assert kept(_sub(), PAID) == PERIOD_END
+def test_calendar_months_stop_at_the_months_end():
+    assert cancel_grace._add_months(utc(2031, 1, 31, 5), 1) == utc(2031, 2, 28, 5)
+    assert cancel_grace._add_months(utc(2032, 1, 31, 5), 1) == utc(2032, 2, 29, 5)
+    assert cancel_grace._add_months(utc(2032, 2, 29), 12) == utc(2033, 2, 28)
+    assert cancel_grace._add_months(utc(2030, 11, 30), 3) == utc(2031, 2, 28)
 
 
 # --- rule 3c: Support's extensions and older grants (shopify_order, no marker), to the trial end -------------
@@ -238,6 +387,30 @@ def test_extension_beats_rule_5():
 def test_code_year_beats_an_extension_on_the_same_subscription():
     both = _sub(EXTENSION, trial_end=NOW + 30 * DAY, current_period_end=NOW + 30 * DAY, discount=CODE_YEAR_DISCOUNT)
     assert kept(both, ZERO) == YEAR_END
+
+
+@pytest.mark.parametrize('coupon_id', ['PchpQw20', *SHOP_COUPONS, 'J772qq1M'])
+def test_code_year_beats_a_shop_term_coupon_on_the_same_subscription(coupon_id):
+    other = {'PchpQw20': OLD_YEAR, 'J772qq1M': FREE_MONTH}.get(coupon_id) or _shop(coupon_id)
+    assert kept(_trial(discount=CODE_YEAR_DISCOUNT), {**ZERO, 'discount': other}) == YEAR_END
+
+
+def test_old_year_coupon_beats_an_extension_on_the_same_subscription():
+    # Live shape (2 subscriptions): the old Shopify year with shopify_order metadata, no trial, $0 paid first invoice.
+    # 3c alone would end it now: no trial end, and a $0 invoice paid for nothing.
+    year = _sub(EXTENSION, start_date=NOW - 35 * DAY, current_period_end=NOW + 330 * DAY)
+    assert kept(year, {**ZERO, 'billing_reason': 'subscription_create', 'discount': OLD_YEAR}) == NOW + 330 * DAY
+
+
+@pytest.mark.parametrize('coupon_id', [*SHOP_COUPONS, 'J772qq1M'])
+def test_shop_term_beats_an_extension_after_its_trial(coupon_id):
+    # 3c alone would end these now: the trial is over and the $0 invoice paid for nothing.
+    discount = FREE_MONTH if coupon_id == 'J772qq1M' else _shop(coupon_id)
+    trial_end = NOW - 10 * DAY
+    period_end = cancel_grace._add_months(trial_end, 12 if coupon_id in YEAR else 1)
+    sub = _sub(EXTENSION, start_date=trial_end - 7 * DAY, trial_end=trial_end, current_period_end=period_end)
+    expected = cancel_grace._add_months(trial_end, 3) if coupon_id == MONTHS_3 else period_end
+    assert kept(sub, {**ZERO, 'billing_reason': 'subscription_cycle', 'discount': discount}) == expected
 
 
 # --- rule 4: an ordinary trial, to the trial end --------------------------------------------------------------

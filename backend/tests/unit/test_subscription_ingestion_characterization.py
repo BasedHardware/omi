@@ -8,6 +8,7 @@ unless Stripe's live state proves the event late (#27851, tests below).
 
 import asyncio
 import json
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -1694,8 +1695,19 @@ CREATOR_DISCOUNT = {'id': 'di-creator', 'coupon': {'id': 'creator', 'percent_off
 FIRST_3_MONTHS_DISCOUNT = {
     'id': 'di-3m',
     'coupon': {'id': 'B5XN4vco', 'amount_off': 2999, 'percent_off': None, 'duration': 'repeating'},
-    'end': NOW + 60 * DAY,
+    'start': NOW - 10 * DAY,
+    'end': NOW + 80 * DAY,  # Stripe's own end is not the shop's date: 3 calendar months from the start
 }
+FIRST_3_MONTHS_END = int(datetime(2030, 6, 7, 17, 46, 40, tzinfo=timezone.utc).timestamp())  # NOW - 10 days + 3 months
+SHOP_YEAR_IN_TRIAL = {
+    'id': 'di-shop-year',
+    'coupon': {'id': '7Yu36kA7', 'amount_off': 27000, 'percent_off': None, 'duration': 'once'},
+    'start': NOW - 2 * DAY,
+}
+SHOP_YEAR_TRIAL_END = int(datetime(2031, 3, 22, 17, 46, 40, tzinfo=timezone.utc).timestamp())  # trial end + 1 year
+FREE_MONTH_DISCOUNT = {'id': 'di-late', 'coupon': {'id': 'J772qq1M', 'amount_off': 2999, 'percent_off': None}}
+FREE_MONTH_END = int(datetime(2030, 4, 22, 17, 46, 40, tzinfo=timezone.utc).timestamp())  # trial end + 1 month
+BUNDLE_YEAR_END = int(datetime(2031, 3, 17, 17, 45, tzinfo=timezone.utc).timestamp())  # NOW - 100 s + 1 year
 DOWNGRADE_CREDIT = {
     'id': 'in-credit',
     'status': 'paid',
@@ -1729,8 +1741,25 @@ def _canceled_now(latest_invoice=ZERO_PAID, metadata=None, **fields):
             ),
             NOW + 700 * DAY,
         ),
-        # 3b. a Shopify term redeemed as an amount-off coupon: the first 3 months, to the discount's end
-        (lambda: _canceled_now(discount=FIRST_3_MONTHS_DISCOUNT), NOW + 60 * DAY),
+        # 3b. a Shopify term redeemed as an amount-off coupon: the first 3 months, from the start
+        (lambda: _canceled_now(discount=FIRST_3_MONTHS_DISCOUNT, start_date=NOW - 10 * DAY), FIRST_3_MONTHS_END),
+        # 3b. a shop year cut inside its trial: a year from the trial end, past Stripe's period end (the trial end)
+        (
+            lambda: _canceled_now(
+                discount=SHOP_YEAR_IN_TRIAL,
+                start_date=NOW - 2 * DAY,
+                trial_end=NOW + 5 * DAY,
+                current_period_end=NOW + 5 * DAY,
+            ),
+            SHOP_YEAR_TRIAL_END,
+        ),
+        # 3d. the late-shipping free month, still waiting in a trial: a month past the trial end
+        (
+            lambda: _canceled_now(
+                discount=FREE_MONTH_DISCOUNT, trial_end=NOW + 5 * DAY, current_period_end=NOW + 5 * DAY
+            ),
+            FREE_MONTH_END,
+        ),
         # 4. ordinary trial
         (lambda: _canceled_now(trial_end=NOW + 100), NOW + 100),
         # 5. a free code
@@ -1745,6 +1774,8 @@ def _canceled_now(latest_invoice=ZERO_PAID, metadata=None, **fields):
         'code_year',
         'extension',
         'first_3_months',
+        'shop_year_in_trial',
+        'free_month_waiting',
         'trial',
         'free_code',
         'free_code_trial',
@@ -1774,11 +1805,12 @@ def test_bundle_coupon_named_only_on_an_invoice_line_keeps_the_paid_period(lane,
         return stripe.Invoice.construct_from({**ZERO_PAID, 'id': invoice_id, 'lines': {'data': lines}}, 'f')
 
     monkeypatch.setattr(payment.stripe.Invoice, 'retrieve', retrieve)
-    lane.event = _deleted(_canceled_now(latest_invoice='in-first'))
+    yearly = _canceled_now(latest_invoice='in-first', start_date=NOW - 100, current_period_end=BUNDLE_YEAR_END)
+    lane.event = _deleted(yearly)
     assert run(lane) == {'status': 'success'}
     assert reads == [('in-first', ['lines.data.discounts'])]
     assert lane.current.plan == PlanType.unlimited_v2
-    assert lane.current.current_period_end == NOW + 100
+    assert lane.current.current_period_end == BUNDLE_YEAR_END
 
 
 def test_code_year_grace_survives_a_refund_or_void_event(lane, monkeypatch):
