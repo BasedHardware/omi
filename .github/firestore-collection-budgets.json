@@ -906,6 +906,30 @@
       "basis": "planning-bound",
       "source": "backend/utils/batch_pipeline/claimable_ready.py: leader-only read-only shadow census shares a hard MAX_POINTS=8192 projected point-read cap per 300s pass (288 passes/day, <= 2,359,296 reads/day) across queue, control, pendant journal and privacy authority snapshots.",
       "reviewed": "2026-12-11"
+    },
+    {
+      "site": "backend/database/missing_target_placement_reads.py",
+      "expression": "f'{namespace}_jobs'",
+      "collection_pattern": "batch_pipeline_*_jobs",
+      "owner": "Goal: Pipeline",
+      "unit": "one missing-target placement decision (a forward refusal or a release recheck of an admitted owner's held unit)",
+      "basis": "planning-bound",
+      "reviewed": "2026-12-13",
+      "reads_per_unit_budget": 32,
+      "reads_per_day_budget": 5898240,
+      "source": "committed_from: one indexed page of at most NEIGHBOUR_PAGE=32 committed units in the 30 minutes after the unit. Only admitted owners' units reach it. Release decisions are bounded by the held scan (128 rows/min, 184,320/day) x 32 = 5,898,240/day at fleet scale; the pilot (<=20 owners) is far below."
+    },
+    {
+      "site": "backend/database/missing_target_placement_reads.py",
+      "expression": "f'{namespace}_results'",
+      "collection_pattern": "batch_pipeline_*_results",
+      "owner": "Goal: Pipeline",
+      "unit": "one missing-target placement decision (a forward refusal or a release recheck of an admitted owner's held unit)",
+      "basis": "planning-bound",
+      "reviewed": "2026-12-13",
+      "reads_per_unit_budget": 32,
+      "reads_per_day_budget": 5898240,
+      "source": "held_speech_seconds: one point read per held chain member until 10 s of speech is reached, at most the 32-member chain page. Release decisions are bounded by the held scan (128 rows/min, 184,320/day) x 32 = 5,898,240/day at fleet scale; most chains stop after a few reads."
     }
   ],
   "exempt": [

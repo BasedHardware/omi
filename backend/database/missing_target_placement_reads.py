@@ -11,7 +11,7 @@ from google.cloud.firestore_v1 import FieldFilter
 
 TOMBSTONE_PAGE = 32
 ROW_PAGE = 64
-NEIGHBOUR_PAGE = 64
+NEIGHBOUR_PAGE = 32
 NEIGHBOUR_FIELDS = [
     'segment_id',
     'capture_at',

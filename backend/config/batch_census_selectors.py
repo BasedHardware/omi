@@ -138,7 +138,7 @@ EXCEPTIONS: dict[str, SelectorException] = {
     'database.missing_target_placement_reads.committed_from': SelectorException(
         'omi-pipeline',
         'One owner\'s committed units in the 30 minutes after a held unit: a grouping read, not a due selector',
-        64,
+        32,
         'one per missing-target placement decision (forward refusal or release recheck)',
         date(2027, 3, 1),
         'Retire with missing-target placement once the held backlog drains',
