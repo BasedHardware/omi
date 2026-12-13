@@ -135,6 +135,21 @@ Long-audio batch qualification uses the same final-pass HTTP client and public
 corpus only; see [the stage C load method and probe commands](../diarizer-batch-stagec-load.md).
 Its wall/RTF scenarios remain unqualified until the lead fills the timing table.
 
+### Protected record custody
+
+While a protected owner admits Go sessions (`to_go` or `go`), the native
+record drain can finish an existing `record_pending` reservation on Python.
+The reservation must match the owner, conversation, privacy generation and
+canonical record identity. The admission transaction checks the current seal
+and claims the content ledger with the jobs. A partial page also checks the
+original record ledger. Under `go`, only native record results can append to
+the Python log. Ordinary sync and WAL admission keep their existing fences.
+
+With `GO_BATCH_NATIVE_RECORD_ROUTE=on`, an eligible listed record may go to
+workerd. Its claim rechecks the owner epoch, reservation and sealed revision
+before writing the Go fence and submit token. Ambiguous replies retain Go
+custody. The reverse seal (`to_python`) and external pins grant no exception.
+
 ### Batch projection summary custody
 
 A completed batch-live projection with a landed transcript and no summary may
