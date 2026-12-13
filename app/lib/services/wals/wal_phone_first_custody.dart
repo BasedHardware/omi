@@ -45,4 +45,51 @@ extension WalPhoneFirstCustody on LocalWalSyncImpl {
     await keepOnPhoneForAllowance(wals, generation);
     return true;
   }
+
+  /// Reclaims uploaded WALs parked behind the monthly allowance (`allowanceHeldUntil > 0`) for
+  /// local on-device transcription when the owner chooses local processing.
+  ///
+  /// Preserves local bytes on disk and saves each WAL's server `jobId` in
+  /// [Wal.reclaimedServerJobId] without cancelling the server job yet: server copies stay intact
+  /// until every sibling WAL of that `jobId` commits a confirmed local transcript. Cross-account
+  /// rows (`_foreignWals`, mismatched `ownerUid`) and linked live safety copies (`conversationId`,
+  /// `keptForTranscriptRecovery`, `recordWaitCopy`) are excluded. Idempotent on repeat calls.
+  Future<int> reclaimAllowanceHeldForOnDevice({int? generation}) async {
+    final gen = generation ?? _sessionGeneration;
+    if (!_isCurrent(gen)) return 0;
+    final owner = _currentWalOwnerUid();
+    final eligible = <Wal>[];
+    for (final wal in _wals) {
+      if (wal.storage != WalStorage.disk) continue;
+      if (wal.status != WalStatus.uploaded) continue;
+      if (wal.allowanceHeldUntil <= 0 || wal.serverHeld || wal.isSyncing) continue;
+      if (wal.onDeviceConversation != null) continue;
+      if (wal.conversationId != null || wal.keptForTranscriptRecovery || wal.recordWaitCopy) continue;
+      if (owner.isNotEmpty && wal.ownerUid != null && wal.ownerUid != 'legacy' && wal.ownerUid != owner) {
+        continue;
+      }
+      eligible.add(wal);
+    }
+    if (eligible.isEmpty) return 0;
+    for (final wal in eligible) {
+      final priorJobId = wal.jobId;
+      if (priorJobId != null && priorJobId.isNotEmpty) {
+        wal.reclaimedServerJobId ??= priorJobId;
+      }
+      wal.status = WalStatus.miss;
+      wal.jobId = null;
+      wal.isSyncing = false;
+      wal.syncStartedAt = null;
+      wal.syncEtaSeconds = null;
+      wal.allowanceHeldUntil = 0;
+      wal.holdForUser = false;
+      wal.onDeviceOnly = true;
+      wal.capturedOnDeviceOnly ??= false;
+      wal.keptForAllowance = true;
+    }
+    DebugLogManager.logEvent('wal_reclaimed_allowance_held_on_device', {'count': eligible.length});
+    await _saveWalsToFile(gen);
+    _notifyUpdated(gen);
+    return eligible.length;
+  }
 }
