@@ -51,10 +51,11 @@ def settle_deleted(session, error):
     """The no-text deletion disposition for a ``conversation_deleted`` refusal.
 
     When no input of the row is deleted, the refusing conversation was an output; the
-    refusal carries it so the head park can recheck that deletion (#28140).
+    refusal carries it, and the row's part count, so the head park can recheck that deletion (#28140).
     """
     try:
         return persist_disposition(session, privacy_deleted=True)
     except DeletedTargetRefused as refused:
         refused.conversation_id = error.conversation_id
+        refused.part_count = getattr(session, 'part_count', 1)
         raise

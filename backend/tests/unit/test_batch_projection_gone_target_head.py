@@ -5,7 +5,7 @@ StrictFirestore. Only the content planner is replaced in the walk test.
 """
 
 from copy import deepcopy
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import datetime, timedelta, timezone
 import logging
 from pathlib import Path
@@ -18,7 +18,8 @@ import yaml
 
 from config.policy import ProjectionPolicy
 from database import batch_pipeline_source_reuse as reuse
-from database.batch_pipeline_privacy import BatchPrivacyBlocked
+from database.batch_pipeline_privacy import PRIVACY_COLLECTION, BatchPrivacyBlocked, privacy_owner_key
+from database.batch_pipeline_projection_release import ProjectionReleaseStore
 from database.batch_pipeline_projection import ProjectionBlocked, ProjectionStore
 from database.batch_pipeline_projection_protocol import DeletedTargetRefused
 from database.batch_pipeline_source_projection import project_alias
@@ -79,11 +80,11 @@ def conversations(client, uid):
 # Shape (a): a racer (own computed result) behind a canonical source result.
 
 
-def racer(*, own='no_recoverable_speech', canonical='no_recoverable_speech', canonical_state='ready'):
+def racer(*, own='no_recoverable_speech', canonical='no_recoverable_speech', canonical_state='ready', receipt=None):
     store, original = setup_store(outcome='success' if canonical == 'no_recoverable_speech' else canonical)
     source = store.ref('results', SOURCE).get().to_dict()
     result = {**source['result'], 'outcome': canonical}
-    receipt = {**source['projection'], 'state': canonical_state}
+    receipt = {**source['projection'], 'state': canonical_state, **(receipt or {})}
     if canonical == 'no_recoverable_speech':
         # An empty canonical never had an output conversation.
         receipt.update(conversation_id=None, created=False, speech_seconds=0.0)
@@ -104,8 +105,12 @@ def read(store, sid):
 
 
 def refusal(store, copy, binding, now):
+    return refusal_with(store, copy, binding, now)
+
+
+def refusal_with(store, copy, binding, now, **kwargs):
     with pytest.raises(CanonicalSourceUnavailable, match='canonical source result not ready') as raised:
-        project_alias(store, copy, binding, now, policy=POLICY)
+        project_alias(store, copy, binding, now, policy=POLICY, **kwargs)
     return raised.value
 
 
@@ -135,9 +140,13 @@ def test_racer_keeps_waiting_when_aliasing_would_drop_its_text_or_switch_is_off(
     assert 'projection' not in store.ref('results', COPY).get().to_dict()
 
 
-def test_racer_behind_stuck_canonical_parks_once_after_the_bound(caplog):
-    # A canonical receipt that never reaches ready (prod: persisted for days with unready parts).
-    store, copy, binding = racer(own='success', canonical='success', canonical_state='persisted')
+def settled_unaliasable():
+    # A settled canonical that current() refuses for good (prod: superseded canonicals).
+    return racer(own='success', canonical='success', receipt={'disposition': 'superseded'})
+
+
+def test_racer_behind_settled_unaliasable_canonical_parks_once_after_the_bound(caplog):
+    store, copy, binding = settled_unaliasable()
     error = refusal(store, copy, binding, NOW)
     job, entry = read(store, COPY)
     rows = deepcopy(store.client.rows)
@@ -188,6 +197,82 @@ def test_racer_whose_canonical_becomes_aliasable_is_not_parked():
     assert parked('canonical_source_unavailable') == counter
     assert project_alias(store, copy, binding, later, policy=POLICY)
     assert store.ref('results', COPY).get().to_dict()['projection']['disposition'] == 'source_alias'
+
+
+@pytest.mark.parametrize('flight', ['receipt_persisted', 'projection_pending', 'upload_incomplete', 'job_running'])
+def test_racer_behind_in_flight_canonical_is_never_parked(flight):
+    # Review of #28383: an old racer refused while its canonical was still finishing parked at once.
+    store, copy, binding = racer(own='success', canonical='success', canonical_state='persisted')
+    if flight != 'receipt_persisted':
+        source = store.ref('results', SOURCE).get().to_dict()
+        patch_document(store, store.ref('results', SOURCE), {'projection': {**source['projection'], 'state': 'ready'}})
+    if flight == 'projection_pending':
+        patch_document(store, store.ref('results', SOURCE), {'projection_state': 'pending', 'projection': {}})
+    elif flight == 'upload_incomplete':
+        patch_document(store, store.ref(reuse.TABLE, reuse.receipt_id(KEY)), {'complete': False})
+    elif flight == 'job_running':
+        patch_document(store, store.ref('jobs', SOURCE), {'state': 'result_ready'})
+    later = NOW + PARK_AGE_SECONDS
+    expires = datetime.fromtimestamp(later, timezone.utc) + timedelta(days=1)
+    patch_document(store, store.ref(reuse.TABLE, reuse.receipt_id(KEY)), {'expires_at': expires})
+    error = refusal(store, copy, binding, later)
+    job, entry = read(store, COPY)
+    rows = deepcopy(store.client.rows)
+    counter = parked('canonical_source_unavailable')
+    assert not park_head(store, COPY, job, entry, binding, error, later)
+    assert store.client.rows == rows
+    assert parked('canonical_source_unavailable') == counter
+    # The canonical finishes: the racer still aliases it on its ordinary path.
+    source = store.ref('results', SOURCE).get().to_dict()
+    patch_document(
+        store,
+        store.ref('results', SOURCE),
+        {'projection_state': 'completed', 'projection': {**source['projection'], 'state': 'ready'}},
+    )
+    patch_document(store, store.ref(reuse.TABLE, reuse.receipt_id(KEY)), {'complete': True})
+    patch_document(store, store.ref('jobs', SOURCE), {'state': 'committed'})
+    assert project_alias(store, copy, binding, later + 1, policy=POLICY)
+    assert store.ref('results', COPY).get().to_dict()['projection']['disposition'] == 'source_alias'
+
+
+def test_empty_racer_without_terminal_evidence_never_aliases_an_empty_canonical():
+    store, copy, binding = racer()
+    error = refusal_with(store, copy, binding, NOW, empty_evidence=False)
+    assert error.empty_evidence is False
+    assert 'projection' not in store.ref('results', COPY).get().to_dict()
+
+
+@pytest.mark.parametrize(
+    ('own', 'version', 'payload', 'expected'),
+    [
+        ('success', None, None, True),
+        ('silence', None, None, True),
+        ('no_recoverable_speech', None, None, False),
+        ('no_recoverable_speech', 1, {'audio_seconds': 99.0}, False),
+        ('no_recoverable_speech', 1, {'audio_seconds': 4.0, 'outcome': 'no_recoverable_speech'}, False),
+    ],
+)
+def test_empty_evidence_follows_the_terminal_empty_projection_rule(own, version, payload, expected):
+    item = SimpleNamespace(duration_seconds=4.0)
+    entry = {'result': {'outcome': own}, **({'recovery_version': version} if version else {})}
+    loads = []
+
+    def load():
+        loads.append(1)
+        return payload
+
+    assert projection_park.empty_evidence(load, item, {}, entry) is expected
+    # The payload is read only for a recorded no_recoverable_speech racer.
+    assert bool(loads) == (version == 1)
+
+
+def test_empty_evidence_accepts_the_recovery_payload_projection_accepts(monkeypatch):
+    monkeypatch.setattr(projection_park, 'result_outcome', lambda payload: 'no_recoverable_speech')
+    item = SimpleNamespace(duration_seconds=4.0)
+    entry = {'result': {'outcome': 'no_recoverable_speech'}, 'recovery_version': 1}
+    assert projection_park.empty_evidence(lambda: {'audio_seconds': 4.05}, item, {}, entry)
+    monkeypatch.setenv(SWITCH, 'false')
+    assert projection_park.empty_evidence(lambda: {}, item, {}, {**entry, 'recovery_version': None})
 
 
 # Shape (b): an own-source row whose planned output (or donor) is a deleted conversation.
@@ -341,12 +426,29 @@ def test_kill_switch_off_keeps_both_heads_waiting(lane, monkeypatch):
     rows = deepcopy(f.client.rows)
     assert not park_head(f.store, 'head', job, entry, f.binding, error, COMMITTED + 10 * PARK_AGE_SECONDS)
     assert f.client.rows == rows
-    store, copy, binding = racer(own='success', canonical='success', canonical_state='persisted')
+    store, copy, binding = settled_unaliasable()
     canonical = refusal(store, copy, binding, NOW)
     job, entry = read(store, COPY)
     rows = deepcopy(store.client.rows)
     assert not park_head(store, COPY, job, entry, binding, canonical, NOW + 10 * PARK_AGE_SECONDS)
     assert store.client.rows == rows
+
+
+def test_multipart_deleted_target_is_never_parked(lane):
+    # One part's deleted output must not hold the other parts' transcripts.
+    f = lane
+    gone(f, 'tombstone')
+    session = f.store.session('head', f.binding, COMMITTED + 1, part_index=0, part_count=2, policy=POLICY)
+    with pytest.raises(DeletedTargetRefused) as raised:
+        try:
+            session.validate_plan(f.client.transaction(), {'id': GONE})
+        except BatchPrivacyBlocked as error:
+            settle_deleted(session, error)
+    assert raised.value.part_count == 2 and raised.value.conversation_id == GONE
+    job, entry = head(f)
+    rows = deepcopy(f.client.rows)
+    assert not park_head(f.store, 'head', job, entry, f.binding, raised.value, COMMITTED + PARK_AGE_SECONDS)
+    assert f.client.rows == rows
 
 
 def test_other_blocks_and_redriven_rows_are_never_parked(lane):
@@ -366,8 +468,12 @@ def test_other_blocks_and_redriven_rows_are_never_parked(lane):
 
 @pytest.fixture
 def chain(lane):
-    f = lane
+    return build_chain(lane)
+
+
+def build_chain(f, plan=None):
     gone(f, 'tombstone')
+    plan = plan or {'id': GONE}
     policy = ProjectionPolicy(async_projection=True)
     bindings = {'head': f.binding}
     for sid, previous in (('next', 'head'), ('tail', 'next')):
@@ -404,7 +510,9 @@ def chain(lane):
             session.persist_empty(superseded=True)
             return
         try:
-            session.validate_plan(f.client.transaction(), {'id': GONE})
+            transaction = f.client.transaction()
+            session.prepare(transaction)
+            session.validate_plan(transaction, plan)
         except BatchPrivacyBlocked as error:
             settle_deleted(session, error)
 
@@ -453,3 +561,27 @@ def test_park_counter_survives_every_cloud_run_scrape_filter(service, reason):
         value = ';'.join(labels.get(label, '') for label in rule['sourceLabels'])
         matched = re.fullmatch(rule['regex'], value) is not None
         assert matched if rule['action'] == 'keep' else not matched, f'{service} drops the park counter'
+
+
+def test_privacy_hold_on_a_released_park_never_rewinds_the_watermark(lane):
+    # Review of #28383: park the head (deleted donor), project the rows behind it, release the head
+    # into its live target, then change the privacy generation. The hold must not rewind the chain.
+    f = lane
+    f.binding = replace(f.binding, target_conversation_id='live')
+    f.user.collection('conversations').document('live').create({'status': 'completed', 'sync_merged_from': [GONE]})
+    patch_document(f.store, f.store.ref('jobs', 'head'), {'projection_binding': asdict(f.binding), 'priority': 1})
+    c = build_chain(f, plan={'id': 'live', 'sync_merged_from': [GONE]})
+    for index, sid in enumerate(['head', 'next', 'tail'], 1):
+        patch_document(c.store, c.store.ref('results', sid), {'log_sequence': index})
+    c.now[0] = COMMITTED + PARK_AGE_SECONDS
+    watermark = lambda: c.store.projection_watermark(owner_key(c.binding.owner_id))  # noqa: E731
+    assert walk(c).advanced == ['head', 'next', 'tail'] and watermark() == 'tail'
+    assert ProjectionReleaseStore(c.store).release('head', c.now[0] + 1)
+    assert watermark() == 'tail'
+    c.client.collection(PRIVACY_COLLECTION).document(privacy_owner_key(c.binding.owner_id)).create({'generation': 1})
+    projector = Projector(c.store.store, Mock(), clock=lambda: c.now[0] + 2)
+    projector.store = c.store
+    projector.apply_outbox_snapshot('head', *c.store.read('head'))
+    held = c.store.ref('results', 'head').get().to_dict()
+    assert held['projection_privacy_refusal']['reason'] == 'privacy_generation_changed'
+    assert watermark() == 'tail'

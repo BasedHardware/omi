@@ -22,10 +22,11 @@ from utils.observability.fallback import record_fallback
 from utils.batch_pipeline import source_reuse
 
 
-def racer_canonical(view, item, job, now):
+def racer_canonical(view, item, job, now, *, empty_evidence=True):
     """The canonical a racer (a job that computed its own result) may alias now, else None.
 
-    A racer with no transcript of its own may alias an equally empty canonical (#28140).
+    A racer with no transcript of its own may alias an equally empty canonical (#28140), only
+    with the terminal-empty evidence its own projection would require (``empty_evidence``).
     """
     return current(
         view,
@@ -35,12 +36,13 @@ def racer_canonical(view, item, job, now):
         # A racer computed its own result; only its chain position waits on the
         # canonical output, never on the canonical upload's other units (SCA-6158).
         settled_ledger=not racer_unsettled_ledger_enabled(),
-        empty_racer=projection_gone_target_head_enabled()
+        empty_racer=empty_evidence
+        and projection_gone_target_head_enabled()
         and (job.get('result') or {}).get('outcome') in EMPTY_OUTCOMES,
     )
 
 
-def project_alias(store, item, binding, now, *, policy):
+def project_alias(store, item, binding, now, *, policy, empty_evidence=True):
     @track_queue_transaction(firestore.transactional)
     def commit(transaction):
         view = FirestoreTransaction(store.client, store.store.namespace, transaction)
@@ -64,7 +66,7 @@ def project_alias(store, item, binding, now, *, policy):
                     require_artifacts=False,
                 )
                 if expected
-                else racer_canonical(view, item, job, now)
+                else racer_canonical(view, item, job, now, empty_evidence=empty_evidence)
             )
         except BatchPrivacyBlocked:
             if not expected:
@@ -91,9 +93,10 @@ def project_alias(store, item, binding, now, *, policy):
             source_reuse.observe('alias_wait')
             # A hint for the follow-up push (``utils.batch_pipeline.followup_push``): which row is awaited.
             source_reuse.note_wait(item.owner_id, row.get('segment_id'))
-            raise (SourceReuseUnavailable if expected else CanonicalSourceUnavailable)(
-                'canonical source result not ready'
-            )
+            if expected:
+                raise SourceReuseUnavailable('canonical source result not ready')
+            # The head park rechecks this refusal with the same evidence verdict.
+            raise CanonicalSourceUnavailable('canonical source result not ready', empty_evidence=empty_evidence)
         if not expected and not source_reuse.enabled():
             source_reuse.observe('alias_refusal')
             raise SourceReuseUnavailable('new source projection aliases are disabled')

@@ -58,7 +58,7 @@ from utils.batch_pipeline.projection_sweep_shadow import SweepShadow
 from utils.batch_pipeline.projection_finish_page import FinishPage
 from utils.batch_pipeline.projection_stock_pace import StockPace
 from utils.batch_pipeline.projection_disposition import persist_disposition, mirror_assignment, settle_deleted
-from utils.batch_pipeline.projection_park import park_head, park_reason
+from utils.batch_pipeline.projection_park import empty_evidence, park_head, park_reason
 from utils.batch_pipeline.projection_prefetch import NativeAudioPending
 from utils.batch_pipeline.projection_privacy import PRIVACY_HELD, settle_refusals
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason
@@ -615,7 +615,8 @@ class Projector:
         if item.source_reuse_key:
             from database.batch_pipeline_source_projection import project_alias
 
-            if project_alias(self.store, item, binding, self.clock(), policy=policy):
+            evidence = empty_evidence(lambda: self._payload(item, entry, hint), item, job, entry)
+            if project_alias(self.store, item, binding, self.clock(), policy=policy, empty_evidence=evidence):
                 return
         session = self.store.session(segment_id, binding, self.clock(), policy=policy)
         if job.get('_projection_privacy_deleted'):

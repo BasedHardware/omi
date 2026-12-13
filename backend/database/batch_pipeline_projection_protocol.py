@@ -29,9 +29,10 @@ class DeletedTargetRefused(ProjectionBlocked):
 
     park_reason = 'deleted_target'
 
-    def __init__(self, *args, conversation_id: str | None = None):
+    def __init__(self, *args, conversation_id: str | None = None, part_count: int = 1):
         super().__init__(*args)
         self.conversation_id = conversation_id
+        self.part_count = part_count
 
 
 class ProjectionReplay(Exception):

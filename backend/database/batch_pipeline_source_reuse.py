@@ -45,6 +45,10 @@ class CanonicalSourceUnavailable(SourceReuseUnavailable):
 
     park_reason = 'canonical_source_unavailable'
 
+    def __init__(self, *args, empty_evidence: bool = True):
+        super().__init__(*args)
+        self.empty_evidence = empty_evidence
+
 
 # Results that carry no transcript. A racer with one of these loses nothing by aliasing an empty canonical.
 EMPTY_OUTCOMES = frozenset({'silence', 'no_recoverable_speech'})

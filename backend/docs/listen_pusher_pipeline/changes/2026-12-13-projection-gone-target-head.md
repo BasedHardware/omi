@@ -24,8 +24,10 @@ stops the owner walk with no bound, so the generic 24 h poison-head rule never s
 - **Empty racer alias (shape a, a real bug).** `current(..., empty_racer=True)` also accepts a
   `no_recoverable_speech` canonical, only for a racer whose own result is `silence` or `no_recoverable_speech`.
   Neither side has a transcript, so the alias receipt is the ordinary no-text `source_alias` receipt and nothing is
-  lost. Counted as `omi_batch_pipeline_source_reuse_total{event="empty_alias"}`. A racer with its own transcript
-  still never aliases an empty canonical.
+  lost. A `no_recoverable_speech` racer must first carry the terminal-empty evidence its own projection requires
+  (`recovery_version` 1, a valid recovery payload, audio seconds within 0.1 s): `projection_park.empty_evidence`.
+  Counted as `omi_batch_pipeline_source_reuse_total{event="empty_alias"}`. A racer with its own transcript still
+  never aliases an empty canonical.
 - **Gone-target park (`utils/batch_pipeline/projection_park.py`).** A walk head refused with
   `CanonicalSourceUnavailable` (a racer only, never an accepted alias) or `DeletedTargetRefused` (output deleted,
   inputs live) takes the existing `quarantine_held` disposition. Three conditions apply. The row was committed at
@@ -34,8 +36,14 @@ stops the owner walk with no bound, so the generic 24 h poison-head rule never s
   redriven and not shadow. The hold transaction reruns `prepare` (binding, ledger owner, input privacy, predecessor)
   and rechecks the refusal itself. For `deleted_target`, the session's own privacy guard must still refuse the
   conversation as `conversation_deleted`. A restored, redirected-live or briefly missing conversation passes the
-  guard, so the row keeps its ordinary wait. For `canonical_source_unavailable`, the source row must still belong to
-  another segment and `current()` must still return nothing. A privacy refusal keeps its own disposition.
+  guard, so the row keeps its ordinary wait. A `deleted_target` refusal from one part of a multipart result never
+  parks: the other parts plan their own outputs. For `canonical_source_unavailable`, the source row must still
+  belong to another segment, the canonical must have settled (upload complete, job `committed`, projection and every
+  receipt neither pending nor persisted) and `current()` must still return nothing. A canonical that is still
+  finishing is waited on, however old the racer is. A privacy refusal keeps its own disposition.
+- **Privacy hold after a release.** A privacy hold on a released row (`projection_redriven_at`) no longer names it
+  as the owner watermark. The release already moved the chain past it, so the old write rewound the watermark
+  behind rows projected since and stalled the walk.
 - **What the park writes.** The quarantined receipt, the owner watermark, job `recovery_state: held`, ledger
   `quarantined_segment_ids`, and `projection_park_reason` (`canonical_source_unavailable` or `deleted_target`) on
   the result row. It writes no conversation and never claims the canonical's source range. The result, its
@@ -48,7 +56,8 @@ stops the owner walk with no bound, so the generic 24 h poison-head rule never s
   `event=batch_projection action=head_park outcome=quarantine_held reason=<reason> age_hours=<n>`. Plus
   `omi_fallback_total{component="sync_dispatch",from_mode="batch",to_mode="held",reason="unavailable",outcome="degraded"}`.
 - **Kill switch.** `BATCH_PIPELINE_PROJECTION_GONE_TARGET_HEAD_ENABLED`, default on. False restores the
-  indefinite wait and the old `current()` outcome set.
+  indefinite wait and the old `current()` outcome set for new heads. It is forward-only: rows already held stay
+  held with their advanced watermark, and existing empty alias receipts stay settled.
 
 ## Not covered
 
@@ -57,5 +66,10 @@ stops the owner walk with no bound, so the generic 24 h poison-head rule never s
 - 3 heads refused with `recording_privacy_changed`, and the 2 racers whose canonical output the user deleted. Both
   stop as `privacy_blocked`, a separate class.
 - Already parked rows are not released by this change. Recovery stays operator-reviewed.
+- The 4 racers behind a canonical `persisted` for days with unready parts: a persisted canonical may still finish,
+  so the racer keeps waiting.
+- A multipart result whose later part plans into a deleted conversation after an earlier part persisted.
+- Merge-side: the fresh-first merge transaction stops at a fresh candidate whose target is tombstoned, before any
+  result row exists. That is a merge stage blocker, not a projection head.
 
 Tests: `tests/unit/test_batch_projection_gone_target_head.py`.

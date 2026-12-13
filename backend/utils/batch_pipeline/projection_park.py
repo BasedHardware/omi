@@ -29,6 +29,7 @@ from database.batch_pipeline_source_reuse import TABLE, receipt_id
 from database.batch_pipeline_store import FirestoreTransaction
 from utils.batch_pipeline.contracts import WorkItem
 from utils.batch_pipeline.projection_disposition import mirror_assignment
+from utils.batch_pipeline.recovery_disposition import RecoveryFailure, result_outcome
 from utils.observability.fallback import record_fallback
 from utils.observability.queue_flow_transaction import track_queue_transaction
 
@@ -38,6 +39,8 @@ logger = logging.getLogger(__name__)
 # from the immutable commit time, so a run of refusing rows drains in one walk instead of one bound each.
 PARK_AGE_SECONDS = 24 * 3600.0
 PARK_REASONS = ('canonical_source_unavailable', 'deleted_target')
+# Canonical projection states (and receipt states) that may still settle into an aliasable canonical.
+IN_FLIGHT = frozenset({None, 'pending', 'persisted'})
 # Bounded token on the held result row; never an identifier.
 PARK_REASON_FIELD = 'projection_park_reason'
 PARKED = Counter(
@@ -75,17 +78,57 @@ def _target_deleted(session, transaction, conversation_id: str) -> bool:
     return False
 
 
-def _canonical_unavailable(store, transaction, session) -> bool:
-    """The racer branch of ``project_alias`` still waits: no alias, no fallback, no own source range."""
+def empty_evidence(load_payload, item, job: dict, entry: dict) -> bool:
+    """A ``no_recoverable_speech`` racer carries the terminal-empty evidence its own projection requires.
+
+    Only then may it alias an empty canonical; other racers are unaffected (always True).
+    """
+    if (
+        job.get('source_alias')
+        or (entry.get('result') or {}).get('outcome') != 'no_recoverable_speech'
+        or not projection_gone_target_head_enabled()
+    ):
+        return True
+    if entry.get('recovery_version') != 1:
+        return False
+    payload = load_payload()
+    seconds = payload.get('audio_seconds')
+    if not isinstance(seconds, (int, float)) or isinstance(seconds, bool) or abs(seconds - item.duration_seconds) > 0.1:
+        return False
+    try:
+        return result_outcome(payload) == 'no_recoverable_speech'
+    except RecoveryFailure:
+        return False
+
+
+def _canonical_settled(view, row: dict) -> bool:
+    """The canonical will not change on its own: its upload is complete and its projection is not in flight.
+
+    A canonical still computing, pending or persisted may become aliasable, so its racer keeps waiting.
+    """
+    if not row.get('complete'):
+        return False
+    job = view.get('jobs', row.get('segment_id'))
+    entry = view.get('results', row.get('segment_id'))
+    receipts = [entry.get('projection') or {}, *(entry.get('projection_parts') or {}).values()]
+    return (
+        job.get('state') == 'committed'
+        and entry.get('projection_state') not in IN_FLIGHT
+        and not any(receipt.get('state') in IN_FLIGHT for receipt in receipts)
+    )
+
+
+def _canonical_unavailable(store, transaction, session, evidence: bool) -> bool:
+    """The racer branch of ``project_alias`` still waits on a settled canonical: no alias, no fallback, no own range."""
     job = session.job
     if not job.get('source_reuse_key') or job.get('source_alias') or job.get('source_alias_fallback'):
         return False
     view = FirestoreTransaction(store.client, store.store.namespace, transaction)
     row = view.get(TABLE, receipt_id(job['source_reuse_key']))
-    if not row or row.get('segment_id') == session.segment_id:
+    if not row or row.get('segment_id') == session.segment_id or not _canonical_settled(view, row):
         return False
     try:
-        return racer_canonical(view, WorkItem.from_dict(job), job, session.now) is None
+        return racer_canonical(view, WorkItem.from_dict(job), job, session.now, empty_evidence=evidence) is None
     except BatchPrivacyBlocked:
         return False  # A privacy refusal keeps its own disposition.
 
@@ -112,6 +155,10 @@ def park_head(
     deleted = raw_deleted if isinstance(raw_deleted, str) else ''
     if reason == 'deleted_target' and not (deleted and '/' not in deleted):
         return False
+    # A multipart result's other parts plan their own outputs; one part's deleted target never holds them.
+    if reason == 'deleted_target' and getattr(error, 'part_count', 1) != 1:
+        return False
+    evidence = getattr(error, 'empty_evidence', True) is not False
     policy = ProjectionPolicy.from_dict(job['policy_parts']['projection'])
     sessions = []
 
@@ -138,7 +185,7 @@ def park_head(
             # Inputs just passed the privacy fence in prepare(); the refusal was an output.
             refused = _target_deleted(session, transaction, deleted)
         else:
-            refused = _canonical_unavailable(store, transaction, session)
+            refused = _canonical_unavailable(store, transaction, session, evidence)
         if not refused:
             return None
         session.persist(transaction, quarantined=True)
