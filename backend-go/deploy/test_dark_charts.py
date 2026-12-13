@@ -47,7 +47,7 @@ def test_private_by_default(name, port, grace):
             "--listen=127.0.0.1:8080",
             "--ops-listen=127.0.0.1:9090",
         ]
-        assert env == {"REDIS_DB_HOST": "redis-dark", "REDIS_DB_PORT": "6379"}
+        assert env == {"REDIS_DB_HOST": "redis-dark", "REDIS_DB_PORT": "6379", "OMI_ENV_STAGE": "dev"}
     else:
         assert env["GATEWAYD_LISTEN_ADDR"] == "127.0.0.1:8081"
         assert env["GATEWAYD_OPS_ADDR"] == "127.0.0.1:9091"

@@ -462,7 +462,7 @@ def test_process_composes_a_pump_with_fresh_dedicated_capacity(monkeypatch, capl
     shadow = captured['metrics'].claimable
     assert shadow.leader.role == runtime.CLAIMABLE_CENSUS
     assert shadow.leader is not captured['leader']
-    assert shadow.leader.ttl_seconds == runtime.claimable_ready.INTERVAL
+    assert shadow.leader.ttl_seconds == runtime.claimable_ready.CENSUS_TTL
     assert ('Go batch compute disabled' in caplog.text) == bool(missing_go_setting)
     # Profiling defaults off outside the dev stage: no histogram is registered.
     assert 'omi_batch_pipeline_stage_seconds' not in [metric.name for metric in registry.collect()]

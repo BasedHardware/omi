@@ -622,6 +622,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     identityEpoch: () => AnalyticsManager.identityEpoch,
     diagnosticsEnabled: () => SharedPreferencesUtil().devLogsToFileEnabled,
   );
+  final ScreenContextObserver _screenContext = ScreenContextObserver();
 
   @override
   void initState() {
@@ -856,7 +857,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
             debugShowCheckedModeBanner: F.env == Environment.dev,
             title: F.title,
             navigatorKey: MyApp.navigatorKey,
-            navigatorObservers: [if (!PhysicalQualification.enabled) _performanceTelemetry],
+            navigatorObservers: [if (!PhysicalQualification.enabled) _performanceTelemetry, _screenContext],
             locale: context.watch<LocaleProvider>().locale,
             localizationsDelegates: const [
               AppLocalizations.delegate,

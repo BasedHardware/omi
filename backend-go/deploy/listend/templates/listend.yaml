@@ -1,3 +1,27 @@
+{{- $route := .Values.route }}
+{{- range $percent := list $route.canaryPercent .Values.edgePercent }}
+  {{- if not (regexMatch "^(0|[1-9][0-9]?|100)$" (toJson $percent)) }}
+    {{- fail "route.canaryPercent and edgePercent must be integer percentages" }}
+  {{- end }}
+{{- end }}
+{{- if gt (int $route.canaryPercent) 0 }}
+  {{- if or (lt (int .Values.replicaCount) 1) (not .Values.negName) (not .Values.firebaseProject) (not (regexMatch "^gcr[.]io/based-hardware/listend@sha256:[0-9a-f]{64}$" .Values.image)) }}
+    {{- fail "a canary requires live replicas, a NEG, Firebase project and pinned relay image" }}
+  {{- end }}
+  {{- if or (not (has "listend" (splitList "-" $route.backendService))) (not (regexMatch "^[a-z]([-a-z0-9]{0,61}[a-z0-9])?$" $route.backendService)) (ne .Values.upstream "ws://prod-omi-backend-listen:8080") }}
+    {{- fail "a canary requires the private receiver and a backend service name" }}
+  {{- end }}
+  {{- if or (not (kindIs "slice" $route.podCIDRs)) (empty $route.podCIDRs) (not (deepEqual $route.podCIDRs $route.receiverTrustedCIDRs)) }}
+    {{- fail "receiverTrustedCIDRs must exactly match non-empty podCIDRs" }}
+  {{- end }}
+  {{- range $cidr := $route.podCIDRs }}
+    {{- if not (regexMatch "^([0-9a-fA-F:.]+)/[1-9][0-9]{0,2}$" $cidr) }}
+      {{- fail "invalid pod CIDR" }}
+    {{- end }}
+  {{- end }}
+{{- else if ne (int .Values.edgePercent) 0 }}
+  {{- fail "dark routes require edgePercent zero" }}
+{{- end }}
 {{- $labels := dict "app.kubernetes.io/name" "listend" "app.kubernetes.io/instance" .Release.Name }}
 apiVersion: apps/v1
 kind: Deployment
@@ -24,6 +48,10 @@ spec:
           image: {{ .Values.image | quote }}
           ports:
             - {name: http, containerPort: 8080}
+          # Native sleep works in the distroless image. SIGTERM starts the 110s drain.
+          lifecycle:
+            preStop:
+              sleep: {seconds: 2}
           readinessProbe:
             httpGet: {path: /readyz, port: http}
           livenessProbe:
@@ -42,8 +70,9 @@ apiVersion: v1
 kind: Service
 metadata:
   name: {{ .Release.Name }}
-  {{- if .Values.negName }}
   annotations:
+    omi.me/listend-route: {{ $route | toJson | quote }}
+  {{- if .Values.negName }}
     cloud.google.com/neg: {{ dict "exposed_ports" (dict "8080" (dict "name" .Values.negName)) | toJson | quote }}
   {{- end }}
 spec:

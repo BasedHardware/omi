@@ -748,6 +748,18 @@
       "reviewed": "2026-12-09"
     },
     {
+      "site": "backend/database/notifications.py",
+      "expression": "collection_name('sync_content_ledger')",
+      "collection_pattern": "sync_content_ledger*",
+      "owner": "notifications job silence pushes (first-week-daily-silence-push, skip-day-silence-push) / MUX",
+      "unit": "one capture_since check for one account at its 10:00 hour due check",
+      "reads_per_unit_budget": 50,
+      "reads_per_day_budget": 400000,
+      "basis": "planning-bound",
+      "source": "Owner-scoped only, newest first: one ledger range query over the last 24 hours (field-masked to created_at, status and the result's conversation lists, limit 20), one over the silence before that (status only, limit 20), one recording_sessions range query on the lease (limit 5) and a batch get of at most 5 of their conversations: at most 50 reads, 3 when nothing is on record. The skip-day pass keeps a refusal for the local day, so a connected account is checked once a day, not on each of the 4 ticks of its 10:00 hour; capture_since itself is under 10,000 reads a day across both rules in the 2026-12-06..12 replay (about 1,200 checks). The day budget covers the skip-day dry run as a whole, measured offline from that replay tick by tick (2026-12-13): about 340,000 reads a day, of which about 260,000 are its index scan (every pendant-source conversation row once, by the conversations_v3_active_legacy_meter collection-group index) and about 80,000 its 10:00 hour reads (user documents, newest conversations, the 30-hour window behind a newer non-pendant row, capture_since, time zones once a day). Once, when the switch is first set: about 2.1M reads to build the index's 8 days and about 0.5M to fill the first-pendant cache (skip_day_silence_push:first:{uid}, 30 days). Before that cache and the kept refusals the same day measured about 1M. Remeasure if either rule's due moments exceed 2,000 a day or pendant rows exceed 400,000 a day.",
+      "reviewed": "2026-12-13"
+    },
+    {
       "site": "backend/utils/support/transcription_credit.py",
       "expression": "f'{namespace}_jobs'",
       "collection_pattern": "batch_pipeline_*_jobs",

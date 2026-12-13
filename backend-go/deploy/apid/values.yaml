@@ -1,4 +1,5 @@
 replicaCount: 0
+envStage: dev
 trafficEnabled: false
 image:
   repository: apid
