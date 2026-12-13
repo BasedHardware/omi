@@ -1,6 +1,6 @@
 from utils.mcp_dates import local_date_window, rest_datetime_window, localize_timestamps
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Sequence, Union
+from typing import Any, Dict, List, Literal, Optional, Sequence, Union
 
 from utils.external_list_reads import ExternalListCacheRoute, cached_external_list, lever_enabled
 from utils.other.list_budget import (
@@ -1136,8 +1136,10 @@ class SimpleChatMessage(BaseModel):
     type: Optional[str] = None
     created_at: Optional[datetime] = None
 
+    input_source: Optional[Literal["voice_upload"]] = None
 
-@router.get("/v1/mcp/chat", response_model=List[SimpleChatMessage], tags=["mcp"])
+
+@router.get("/v1/mcp/chat", response_model=List[SimpleChatMessage], response_model_exclude_unset=True, tags=["mcp"])
 def get_chat_messages(
     response: Response,
     limit: int = 50,

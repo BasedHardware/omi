@@ -407,3 +407,154 @@ def test_held_summary_is_present_with_legacy_dispatch_alone(monkeypatch):
         'synthetic', allowance=SimpleNamespace(managed=False), rows=[{'id': 'held', 'started_at': 100, 'seconds': 60}]
     )
     assert result.seconds == 60 and result.retain_live is True
+
+
+# --- allowance-held batch audio in the same summary -------------------------------------------
+
+
+def _exhausted():
+    return SimpleNamespace(managed=False, reason='plan_allowance_exhausted')
+
+
+def _batch_cache(monkeypatch, cached=None):
+    stored = {}
+    monkeypatch.setattr(summary.redis_db, 'get_generic_cache', lambda key: cached)
+    monkeypatch.setattr(
+        summary.redis_db, 'set_generic_cache', lambda key, value, ttl: stored.update({key: (value, ttl)})
+    )
+    return stored
+
+
+def test_batch_units_group_into_stretches_and_scale_to_the_controller_count():
+    hour = 3600.0
+    units = [
+        {'conversation_id': 'a', 'capture_at': 10 * hour + 1200, 'duration_seconds': 30.0},
+        {'conversation_id': 'b', 'capture_at': 10 * hour + 0.9, 'duration_seconds': 30.0},
+        {'conversation_id': 'c', 'capture_at': 13 * hour, 'duration_seconds': 20.4},
+        {'conversation_id': 'd', 'capture_at': 0, 'duration_seconds': 20.0},
+        {'conversation_id': 'e', 'capture_at': 400.0, 'duration_seconds': True},
+    ]
+    totals = summary.batch_held_totals(units, held_count=6)
+    # Three valid units stand for the six the controller holds; pieces of one stretch are one row.
+    assert totals['seconds'] == summary.whole_seconds(80.4 * 2)
+    assert totals['count'] == 2
+    assert totals['recordings'] == [
+        {'id': 'held-46800', 'started_at': 46800, 'seconds': summary.whole_seconds(20.4 * 2)},
+        {'id': 'held-36000', 'started_at': 36000, 'seconds': 120},
+    ]
+
+
+def test_a_sampled_day_of_short_units_is_a_few_rows_and_a_night_always_splits():
+    hour = 3600.0
+    # 100 sampled units of 1,700: every 5 minutes over an evening, then over the next day.
+    evening = [{'capture_at': 2 * hour + i * 300, 'duration_seconds': 32.0} for i in range(50)]
+    day = [{'capture_at': 13 * hour + i * 600, 'duration_seconds': 32.0} for i in range(50)]
+    totals = summary.batch_held_totals(evening + day, held_count=1700)
+    assert totals['count'] == 2
+    assert [row['started_at'] for row in totals['recordings']] == [13 * 3600, 2 * 3600]
+    assert totals['seconds'] == summary.whole_seconds(100 * 32.0 * 17)
+    assert sum(row['seconds'] for row in totals['recordings']) == totals['seconds']
+    assert summary.batch_held_totals([], held_count=9) == {'seconds': 0, 'count': 0, 'recordings': []}
+
+
+def test_batch_held_audio_is_read_only_at_the_plan_limit(monkeypatch):
+    _batch_cache(monkeypatch)
+    monkeypatch.setattr(summary, '_read_batch_held', lambda uid: (_ for _ in ()).throw(AssertionError('read')))
+    for allowance in (
+        SimpleNamespace(managed=True, reason='plan_within_allowance'),
+        SimpleNamespace(managed=True, reason='support_credit'),
+        SimpleNamespace(managed=False, reason='allowance_unavailable'),
+        SimpleNamespace(managed=False, reason='subscription_inactive'),
+    ):
+        assert summary.batch_held_audio('synthetic', allowance) is None
+    monkeypatch.setenv(summary.BATCH_HELD_SWITCH, 'off')
+    assert summary.batch_held_audio('synthetic', _exhausted()) is None
+
+
+def test_batch_held_audio_reads_once_and_remembers(monkeypatch):
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    stored = _batch_cache(monkeypatch)
+    calls = []
+
+    def count(store, owner_key, *, timeout):
+        calls.append((store.namespace, owner_key))
+        return 4
+
+    monkeypatch.setattr(summary.batch_view, 'read_held_unit_count', count)
+    monkeypatch.setattr(
+        summary.batch_view,
+        'read_held_units',
+        lambda store, uid, *, limit, timeout: [
+            {'conversation_id': 'a', 'capture_at': 100.0, 'duration_seconds': 30.0},
+            {'conversation_id': 'a', 'capture_at': 130.0, 'duration_seconds': 30.0},
+        ],
+    )
+    totals = summary.batch_held_audio('synthetic', _exhausted())
+    assert totals == {'seconds': 120, 'count': 1, 'recordings': [{'id': 'held-100', 'started_at': 100, 'seconds': 120}]}
+    import hashlib
+
+    assert calls == [('batch_pipeline_prod', hashlib.sha256(b'synthetic').hexdigest())]
+    assert stored == {'batch_held_audio_summary:synthetic': (totals, summary.BATCH_HELD_CACHE_SECONDS)}
+    # A remembered answer is served without a read.
+    _batch_cache(monkeypatch, cached=totals)
+    monkeypatch.setattr(summary, '_read_batch_held', lambda uid: (_ for _ in ()).throw(AssertionError('read')))
+    assert summary.batch_held_audio('synthetic', _exhausted()) == totals
+
+
+def test_batch_held_audio_without_parked_units_skips_the_unit_page(monkeypatch):
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    _batch_cache(monkeypatch)
+    monkeypatch.setattr(summary.batch_view, 'read_held_unit_count', lambda store, owner_key, *, timeout: 0)
+    monkeypatch.setattr(summary.batch_view, 'read_held_units', lambda *args, **kwargs: _no_unit_page())
+    assert summary.batch_held_audio('synthetic', _exhausted()) is None
+
+
+def _no_unit_page():
+    raise AssertionError('unit page read')
+
+
+def test_batch_held_audio_read_failure_omits_the_row(monkeypatch):
+    from google.api_core.exceptions import DeadlineExceeded
+
+    stored = _batch_cache(monkeypatch)
+    recorded = []
+    monkeypatch.setattr(summary, 'record_fallback', lambda **labels: recorded.append(labels))
+
+    def fail(uid):
+        raise DeadlineExceeded('slow')
+
+    monkeypatch.setattr(summary, '_read_batch_held', fail)
+    assert summary.batch_held_audio('synthetic', _exhausted()) is None
+    assert stored == {}
+    assert recorded and recorded[0]['from_mode'] == 'batch_held_audio_summary'
+
+
+def test_attach_batch_held_audio_creates_or_extends_the_summary(monkeypatch):
+    totals = {'seconds': 120, 'count': 3, 'recordings': [{'id': 'a', 'started_at': 500, 'seconds': 60}]}
+    monkeypatch.setattr(summary, 'batch_held_audio', lambda uid, allowance: totals)
+    monkeypatch.setattr(summary, 'plan_reset_at', lambda subscription: 1_800_000_000)
+    response = SimpleNamespace(held_audio=None)
+    summary.attach_batch_held_audio(response, 'synthetic', _exhausted())
+    held = response.held_audio
+    assert (held.seconds, held.count, held.retain_live, held.state) == (120, 3, False, 'paused')
+    assert held.reset_at == 1_800_000_000
+    assert [row.id for row in held.recordings] == ['a']
+
+    response = SimpleNamespace(
+        held_audio=HeldAudioSummary(
+            seconds=30,
+            reset_at=7,
+            retain_live=True,
+            count=1,
+            recordings=[{'id': 'sync', 'started_at': 900, 'seconds': 30}],
+        )
+    )
+    summary.attach_batch_held_audio(response, 'synthetic', _exhausted())
+    held = response.held_audio
+    assert (held.seconds, held.count, held.retain_live, held.reset_at) == (150, 4, True, 7)
+    assert [row.id for row in held.recordings] == ['sync', 'a']
+
+    monkeypatch.setattr(summary, 'batch_held_audio', lambda uid, allowance: None)
+    response = SimpleNamespace(held_audio=None)
+    summary.attach_batch_held_audio(response, 'synthetic', _exhausted())
+    assert response.held_audio is None

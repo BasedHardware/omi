@@ -364,7 +364,7 @@ def process_voice_message_segment(
     message = Message(
         id=str(uuid.uuid4()), text=text, created_at=datetime.now(timezone.utc), sender='human', type='text'
     )
-    chat_db.add_message(uid, message.model_dump())
+    chat_db.add_message(uid, message.model_dump(), voice_upload=True)
 
     # not support plugin
     app = None
@@ -533,7 +533,7 @@ async def process_voice_message_segment_stream(
         message.chat_session_id = chat_session.id
         await run_blocking(db_executor, chat_db.add_message_to_chat_session, uid, chat_session.id, message.id)
 
-    await run_blocking(db_executor, chat_db.add_message, uid, message.model_dump())
+    await run_blocking(db_executor, chat_db.add_message, uid, message.model_dump(), voice_upload=True)
 
     from database.voice_chat_wake import publish_voice_message
 
