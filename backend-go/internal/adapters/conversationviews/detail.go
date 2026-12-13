@@ -141,11 +141,8 @@ func (s *Store) readDetail(ctx context.Context, call apix.Call, query conversati
 		if err != nil {
 			return err
 		}
-		if source != nil && *source != "omi" {
-			return conversations.ErrSource
-		}
-		if source != nil && valueOr(row.Source, "") != "omi" {
-			return ErrMissing
+		if err = row.checkSource(source); err != nil {
+			return err
 		}
 		if err = applyVisibility(&row, query.Now, includeDiscarded && !query.DefaultDiscarded); err != nil {
 			return err
@@ -174,6 +171,19 @@ func (s *Store) readDetail(ctx context.Context, call apix.Call, query conversati
 		return Detail{}, err
 	}
 	return detail, nil
+}
+
+func (row storedDetail) checkSource(source *string) error {
+	if source == nil {
+		return nil
+	}
+	if *source != "omi" {
+		return conversations.ErrSource
+	}
+	if valueOr(row.Source, "") != "omi" {
+		return ErrMissing
+	}
+	return nil
 }
 
 func hydrateDetailMultipart(tx docstore.TenantReadTx, id string, row *storedDetail, includeDiscarded bool) error {

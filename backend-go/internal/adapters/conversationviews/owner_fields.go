@@ -44,6 +44,10 @@ func publicCoverage(fields map[string]any) string {
 	return ""
 }
 
+func sameScope(a, b *string) bool {
+	return a == b || a != nil && b != nil && *a == *b
+}
+
 // Python transcript_hash v5 binds attribution and text, excluding timings.
 func boundTranscript(segments []Segment, digest string) bool {
 	h := sha256.New()
@@ -55,7 +59,7 @@ func boundTranscript(segments []Segment, digest string) bool {
 			return false
 		}
 		if !s.IsUser && person == "" {
-			if seen && ((scope == nil) != (s.IDScope == nil) || valueOr(scope, "") != valueOr(s.IDScope, "")) {
+			if seen && !sameScope(scope, s.IDScope) {
 				return false
 			}
 			seen, scope = true, s.IDScope
