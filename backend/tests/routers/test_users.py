@@ -1034,8 +1034,9 @@ def test_subscription_snapshot_survives_a_resolver_that_cannot_read_its_dependen
     }
 
 
-def test_an_expired_paid_subscription_is_downgraded_to_basic_by_the_real_lookup():
+def test_an_expired_paid_subscription_is_downgraded_to_basic_by_the_real_lookup(monkeypatch):
     """An expired paid plan gets Basic and no new cloud seconds."""
+    monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', 'true')
     import importlib.util
     import time
 
@@ -1076,7 +1077,8 @@ def test_an_expired_paid_subscription_is_downgraded_to_basic_by_the_real_lookup(
     assert remaining == 0
 
 
-def test_llm_only_byok_usage_is_for_display_and_does_not_fund_stt():
+def test_llm_only_byok_usage_is_for_display_and_does_not_fund_stt(monkeypatch):
+    monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', 'true')
     import utils.subscription as subscription_module
 
     usage_reads = MagicMock(return_value={'transcription_seconds': 17_000})

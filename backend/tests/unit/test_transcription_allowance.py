@@ -61,6 +61,7 @@ def _situate(
     reviewer: bool = False,
     usage_record: Any = None,
 ) -> None:
+    monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', 'true')
     monkeypatch.setenv('MARKETPLACE_APP_REVIEWERS', 'uid' if reviewer else 'someone-else')
 
     monkeypatch.setattr(sub.users_db, 'is_byok_active', lambda uid: byok_enrolled, raising=False)

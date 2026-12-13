@@ -11,6 +11,7 @@ import os
 import logging
 from typing import Any, Mapping
 
+from config.policy.kill_switches import cloud_admission_enabled
 from config.stt_cap_dispatch import execution_admission_enabled, any_execution_admission_enabled
 from config.stt_cap_dispatch import enabled as legacy_enabled
 
@@ -63,7 +64,11 @@ def allowance(uid: str, *, subscription: Any = _UNSET, usage: Any = _UNSET, fire
             )
             if subscription is not None and not isinstance(plan, str):
                 raise ValueError('Invalid subscription plan')
-            if plan and plan != 'basic' and allocation_limit(plan, 'transcription') is not None:
+            if (
+                plan
+                and (plan != 'basic' or not cloud_admission_enabled())
+                and allocation_limit(plan, 'transcription') is not None
+            ):
                 if usage is _UNSET:
                     launch = datetime.strptime(os.environ['SUBSCRIPTION_LAUNCH_DATE'], '%Y-%m-%d').replace(
                         tzinfo=timezone.utc

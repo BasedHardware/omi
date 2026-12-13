@@ -1773,6 +1773,7 @@ async def test_fresh_admission_daily_ceiling_prevents_staging_or_dispatch(monkey
         module.enqueue_sync_job.assert_not_called()
         module.start_background_task.assert_not_called()
         module.resolve_transcription_allowance.assert_not_called()
+        module.has_transcription_credits.assert_not_called()
     finally:
         sys.modules.pop('routers.sync', None)
         sys.modules.pop('utils.sync.legacy_segment_core', None)

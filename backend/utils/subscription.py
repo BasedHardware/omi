@@ -10,7 +10,9 @@ adaptation keeps released apps decoding the catalog as it evolves
 from config.stt_cap_dispatch import any_legacy_admission_enabled as stt_cap_dispatch_enabled
 from utils.observability.stt_cap_dispatch import CONFIG_ERRORS
 import os
-from database.fsr_read_cache import fresh_reader
+from database.fsr_read_cache import fresh_reader, observe_funding_snapshot
+from config.policy.kill_switches import cloud_admission_enabled
+from utils.observability.stt_cap_dispatch import record_cloud_admission_shadow
 from dataclasses import dataclass
 import time
 from datetime import datetime, timezone
@@ -55,7 +57,7 @@ from config.refactor_modes import default_on as refactor_default_on
 from utils import ladder_v1
 from database import cloud_admission_grace
 from utils import support_credit as credits
-from utils.cloud_admission import AdmitCloud, Facts, FundingReason, Grace, RefuseKeepOnDevice, admit_cloud
+from utils.cloud_admission import Facts, FundingReason, Grace, RefuseKeepOnDevice, admit_cloud
 
 logger = logging.getLogger(__name__)
 
@@ -1442,7 +1444,49 @@ TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS = frozenset({'allowance_unavailable', 
 from utils.marketplace_reviewers import is_marketplace_reviewer
 
 
-def _funding_facts(uid, subscription, limit, usage, ready_usage_only, support_credit, firestore_client, now):
+def _usage_seconds(usage: Any) -> Optional[int]:
+    """Transcription seconds used this month, or ``None`` when the record is not trustworthy."""
+    if not isinstance(usage, dict):
+        return None
+    value = usage.get('transcription_seconds', 0)
+    if value is None:
+        return 0
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return None
+    return value
+
+
+def _shadow_allowance(now, subscription, usage, support_credit, snapshots, result):
+    """Use only facts from the serving lookup. Never add a read or change its answer."""
+    try:
+        if is_paid_plan(subscription.plan):
+            facts = Facts(
+                now,
+                paid=result.managed and result.reason != credits.REASON,
+                trialing=getattr(subscription, 'status', None) == 'trialing',
+                support_seconds=(result.remaining_seconds or 0) if result.reason == credits.REASON else 0,
+                invalid_usage=result.reason == 'usage_invalid',
+                unavailable=result.reason == 'allowance_unavailable',
+            )
+        elif snapshots:
+            data = snapshots[0].to_dict() or {}
+            facts, _ = _funding_facts(
+                None, subscription, result.limit_seconds, usage, False, support_credit, None, now, shadow_data=data
+            )
+        else:
+            # A cache hit or an injected subscription may lack the user-root
+            # grants. Count incomplete samples separately from refusals.
+            record_cloud_admission_shadow('unknown')
+            return
+        decision = admit_cloud(facts)
+        record_cloud_admission_shadow(decision.reason.value if isinstance(decision, RefuseKeepOnDevice) else 'admitted')
+    except Exception:
+        record_cloud_admission_shadow('unknown')
+
+
+def _funding_facts(
+    uid, subscription, limit, usage, ready_usage_only, support_credit, firestore_client, now, *, shadow_data=None
+):
     def seconds_used():
         record = usage
         if record is _UNRESOLVED:
@@ -1472,9 +1516,12 @@ def _funding_facts(uid, subscription, limit, usage, ready_usage_only, support_cr
             support_credit = credits.read_credit(uid, firestore_client=firestore_client)
     else:
         read_credit = credit_enabled and support_credit is credits.UNREAD
-        raw, stored = cloud_admission_grace.read_funding(
-            uid, include_credit=read_credit, firestore_client=firestore_client
-        )
+        if shadow_data is None:
+            raw, stored = cloud_admission_grace.read_funding(
+                uid, include_credit=read_credit, firestore_client=firestore_client
+            )
+        else:
+            raw, stored = shadow_data.get(cloud_admission_grace.FIELD), shadow_data.get(credits.FIELD)
         grace = Grace(**raw) if raw is not None else None
         if grace and grace.live(now):
             return Facts(now, grace=grace), None
@@ -1488,8 +1535,24 @@ def _funding_facts(uid, subscription, limit, usage, ready_usage_only, support_cr
         used = seconds_used()
         if used is None:
             return Facts(now, invalid_usage=True), 0
+    if shadow_data is not None and credits.month_of(grants[0].granted_at) != credits.month_of(now):
+        raise LookupError('Shadow admission never loads prior months')
     balance = credits.balance(uid, grants, used=used, allowance=limit if paid else 0, now=now)
     return Facts(now, support_seconds=balance), balance
+
+
+def _monthly_allowance(uid, limit, usage, support_credit):
+    used = _usage_seconds(usage)
+    if used is None:
+        logger.warning('transcription allowance: untrusted usage record for uid=%s', uid)
+        return _closed('usage_invalid', limit_seconds=limit)
+    remaining = max(0, limit - used)
+    if remaining > 0:
+        return TranscriptionAllowance(
+            TRANSCRIPTION_MODE_MANAGED, remaining, 'plan_within_allowance', limit_seconds=limit
+        )
+    exhausted = TranscriptionAllowance(TRANSCRIPTION_MODE_ON_DEVICE, 0, 'plan_allowance_exhausted', limit_seconds=limit)
+    return credits.after_plan(uid, support_credit, used=used, allowance=limit) or exhausted
 
 
 def resolve_transcription_allowance(
@@ -1505,26 +1568,50 @@ def resolve_transcription_allowance(
     ready_usage_only: bool = False,
     support_credit: Any = credits.UNREAD,
 ) -> TranscriptionAllowance:
-    """Resolve once for every source. Basic's catalog limit is display-only."""
+    """Resolve once for sync, batch and listen. Only the enabled gate retires monthly admission."""
     now = time.time()
     limit = remaining = None
+    enforce = cloud_admission_enabled()
+    snapshots = []
     try:
         if is_marketplace_reviewer(uid):
             return TranscriptionAllowance('managed', None, 'marketplace_reviewer', limit_seconds=None)
         if uid == RELEASE_PROBE_UID:
             return TranscriptionAllowance('managed', None, 'release_probe', limit_seconds=None)
         if not omi_funded and byok_active is _UNRESOLVED:
-            byok_active = users_db.is_byok_active(uid)
+            if enforce:
+                byok_active = users_db.is_byok_active(uid)
+            else:
+                with observe_funding_snapshot(uid) as snapshots:
+                    byok_active = users_db.is_byok_active(uid)
         if not omi_funded and byok_active and get_byok_key('deepgram'):
             facts = Facts(now, byok=True)
         else:
             if subscription is _UNRESOLVED:
                 kwargs = {} if provision_subscription else {'provision': False}
                 subscription = users_db.get_user_valid_subscription(uid, **kwargs)
-            if subscription is None:
+            if subscription is None or (not enforce and not subscription):
                 facts = Facts(now, active=False)
             else:
                 limit = transcription_allowance_seconds(subscription.plan)
+                if not enforce:
+                    if limit is None:
+                        result = TranscriptionAllowance('managed', None, 'plan_unlimited', limit_seconds=None)
+                    else:
+                        lookup = usage is _UNRESOLVED
+                        if lookup:
+                            usage = (
+                                get_monthly_usage_for_subscription(uid, ready_only=True)
+                                if ready_usage_only
+                                else get_monthly_usage_for_subscription(uid)
+                            )
+                        result = (
+                            _closed('allowance_unavailable', limit_seconds=limit)
+                            if lookup and ready_usage_only and usage is None
+                            else _monthly_allowance(uid, limit, usage, support_credit)
+                        )
+                    _shadow_allowance(now, subscription, usage, support_credit, snapshots, result)
+                    return result
                 facts, remaining = _funding_facts(
                     uid, subscription, limit, usage, ready_usage_only, support_credit, firestore_client, now
                 )
@@ -1532,22 +1619,24 @@ def resolve_transcription_allowance(
         logger.warning('transcription allowance unavailable for uid=%s: %s', uid, type(exc).__name__)
         facts = Facts(now, unavailable=True)
 
-    match admit_cloud(facts):
-        case RefuseKeepOnDevice(reason):
-            return _closed(reason.value, limit_seconds=limit or 0)
-        case AdmitCloud(FundingReason.BYOK):
+    decision = admit_cloud(facts)
+    if not enforce:
+        record_cloud_admission_shadow(decision.reason.value if isinstance(decision, RefuseKeepOnDevice) else 'admitted')
+    if isinstance(decision, RefuseKeepOnDevice):
+        return _closed(decision.reason.value, limit_seconds=limit or 0)
+    match decision.reason:
+        case FundingReason.BYOK:
             return TranscriptionAllowance('managed', None, 'byok', limit_seconds=None)
-        case AdmitCloud(FundingReason.SUPPORT_CREDIT):
+        case FundingReason.SUPPORT_CREDIT:
             return TranscriptionAllowance('managed', facts.support_seconds, credits.REASON, limit_seconds=limit)
-        case AdmitCloud(FundingReason.PAID | FundingReason.TRIAL):
+        case FundingReason.PAID | FundingReason.TRIAL:
             reason_code = 'plan_unlimited' if remaining is None else 'plan_within_allowance'
             return TranscriptionAllowance('managed', remaining, reason_code, limit_seconds=limit)
-        case AdmitCloud(FundingReason.ONE_TIME_DECLINED_TRIAL_GRACE):
+        case FundingReason.ONE_TIME_DECLINED_TRIAL_GRACE:
             return TranscriptionAllowance('managed', None, 'trial_charge_declined', limit_seconds=limit)
-        case AdmitCloud(FundingReason.EXPLICIT_USER_CLICK):
+        case FundingReason.EXPLICIT_USER_CLICK:
             raise AssertionError('No explicit click producer')
-        case unexpected:
-            assert_never(unexpected)
+    assert_never(decision.reason)
 
 
 def has_transcription_credits(uid: str, source: Optional[str] = None) -> bool:

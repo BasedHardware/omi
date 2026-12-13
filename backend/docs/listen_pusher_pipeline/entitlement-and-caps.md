@@ -13,11 +13,16 @@ for legacy recovery and telemetry semantics.
 
 ## Cloud admission
 
-The [admission contract](../../utils/ADMISSION_CONTRACT.md) defines funding.
-Free has no recurring seconds. A verified declined first trial charge grants
-48 hours once, independent of notification delivery. Sync returns 202
-`kept_on_device` / `keep_on_device` only with `X-Omi-Phone-First` and
-`CLOUD_ADMISSION_REFUSE_UNENTITLED_ENABLED` (default on). Otherwise the
+`CLOUD_ADMISSION_GATE_ENABLED` defaults to false. Sync uses monthly credits
+and its existing lock policy. Batch admission retains the intake funding
+probe and parking. Listen uses the same monthly credits for transcripts.
+The [admission contract](../../utils/ADMISSION_CONTRACT.md) describes
+`omi_cloud_admission_shadow_total{reason}` and its coverage.
+
+Only explicit `true` enforces the new policy. Basic then has no recurring
+cloud seconds. A verified declined first trial charge grants 48 hours once,
+independent of notification delivery. Sync returns 202 `kept_on_device`
+with reason `keep_on_device` only with `X-Omi-Phone-First: 1`. Otherwise the
 definitive refusal is 429 `cloud_admission_refused` with Retry-After 86400
 and no rate-limit reason header. Unresolved lookups return 503 with
 Retry-After 60. Neither refusal takes custody or parks the upload.

@@ -196,6 +196,8 @@ env:
     value: "false"
   - name: STT_CAP_DISPATCH_COHORT
     value: ""
+  - name: CLOUD_ADMISSION_GATE_ENABLED
+    value: "false"
   - name: STT_CAP_DISPATCH_LANES
     value: "live"
   - name: UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED

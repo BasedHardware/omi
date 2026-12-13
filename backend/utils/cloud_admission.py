@@ -20,6 +20,10 @@ class RefuseReason(Enum):
     INVALID_USAGE = 'usage_invalid'
 
 
+def _valid_invoice_id(value: object) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
 @dataclass(frozen=True)
 class Grace:
     invoice_id: str
@@ -28,11 +32,7 @@ class Grace:
     consumed_at: int | None
 
     def __post_init__(self):
-        if (
-            not isinstance(self.invoice_id, str)
-            or not self.invoice_id.strip()
-            or self.expires_at != self.started_at + 172800
-        ):
+        if not _valid_invoice_id(self.invoice_id) or self.expires_at != self.started_at + 172800:
             raise ValueError('Invalid trial grace')
 
     def live(self, now: float) -> bool:

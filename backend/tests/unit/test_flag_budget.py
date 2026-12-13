@@ -55,7 +55,7 @@ BUDGET_PATH = BACKEND_DIR / 'config' / 'flag_budget.json'
 FEATURE_FLAGS_PATH = BACKEND_DIR.parent / 'config' / 'feature-flags.yaml'
 SEED_BUDGET = 165  # 2026-10-25 seed; lower it when the surface shrinks, never raise it.
 HELPER_KILL_SWITCHES = {
-    'CLOUD_ADMISSION_REFUSE_UNENTITLED_ENABLED',
+    'CLOUD_ADMISSION_GATE_ENABLED',
     'BATCH_RESULT_PROTOCOL_GUARD_ENABLED',
     'MCP_CONVERSATION_FETCH_DEFAULT_MAX_SEGMENTS',
     'BATCH_ORIGINAL_IDENTITY_EVIDENCE_ENABLED',
@@ -340,7 +340,10 @@ def test_helper_kill_switch_budget_entries_match_the_live_registry():
         elif name == 'BATCH_PIPELINE_RETAINED_DIGEST_HOLD_ENABLED':
             assert entry['owner'] == flag['owner'] == 'Goal: Pipeline'
             assert entry['review_by'] == '2026-12-19'
-        elif name in {'BATCH_SOURCE_RACER_UNSETTLED_LEDGER_ENABLED', 'CLOUD_ADMISSION_REFUSE_UNENTITLED_ENABLED'}:
+        elif name == 'CLOUD_ADMISSION_GATE_ENABLED':
+            assert entry['owner'] == flag['owner'] == 'Goal: Pipeline'
+            assert entry['review_by'] == '2026-12-26'
+        elif name == 'BATCH_SOURCE_RACER_UNSETTLED_LEDGER_ENABLED':
             assert entry['owner'] == flag['owner'] == 'Goal: Pipeline'
             assert entry['review_by'] == '2027-01-15'
         elif name == 'BATCH_REALTIME_WEBHOOK_DISPATCH_ENABLED':
@@ -392,6 +395,10 @@ def test_helper_kill_switch_budget_entries_match_the_live_registry():
             assert flag['lifecycle'] == 'config_switch'
             assert flag['fail'] == 'open'
             assert '500' in flag['summary'] and '120' in flag['summary']
+        elif name == 'CLOUD_ADMISSION_GATE_ENABLED':
+            assert flag['lifecycle'] == 'ops_kill'
+            assert flag['fail'] == 'closed'
+            assert flag['summary'].startswith('Default off')
         elif name.startswith('PUSHER_RECORD_CLOSE_NOTIFY_ENABLED'):
             default = (
                 'Default 100'

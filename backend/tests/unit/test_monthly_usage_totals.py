@@ -121,6 +121,8 @@ def test_databases_cannot_share_totals(monkeypatch):
 @pytest.mark.parametrize('plan', [PlanType.basic, PlanType.plus])
 @pytest.mark.parametrize('used', [9, 1_000_000])
 def test_free_and_paid_allowance_remain_identical_through_real_resolver(monkeypatch, plan, used):
+    monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', 'true')
+
     class Clock(datetime):
         @classmethod
         def now(cls, tz=None):

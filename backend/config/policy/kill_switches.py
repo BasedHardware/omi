@@ -10,7 +10,7 @@ import os
 from threading import Lock
 
 KILL_SWITCHES = {
-    'CLOUD_ADMISSION_REFUSE_UNENTITLED_ENABLED': True,
+    'CLOUD_ADMISSION_GATE_ENABLED': False,
     'BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED': True,
     'BATCH_RESULT_PROTOCOL_GUARD_ENABLED': True,
     'BATCH_ALLOWANCE_PARK_ENABLED': True,
@@ -88,8 +88,9 @@ DISABLE_ONLY_SWITCHES = frozenset(
 )
 # Trimmed, case-insensitive true means on; never use the capture-coverage
 # serve-mode parser, which treats an unset default-off switch as on.
-BACKLOG_STATE_MACHINE_SWITCHES = frozenset(
+TRUE_ONLY_SWITCHES = frozenset(
     {
+        'CLOUD_ADMISSION_GATE_ENABLED',
         'CAPTURE_RETRY_CAP_ENFORCED',
         'BATCH_HELD_REDRIVE_COUNTER_ENABLED',
         'BATCH_HELD_REDRIVE_BUDGET_ENABLED',
@@ -119,11 +120,15 @@ def _log_switch(env, policy_id: str, name: str, enabled: bool) -> None:
             logger.info(message + ' changed=%s', policy_id, name, enabled, 'false' if previous is None else 'true')
 
 
+def cloud_admission_enabled() -> bool:
+    return kill_switch('CLOUD_ADMISSION_GATE_ENABLED', log=False)
+
+
 def kill_switch(name: str, *, policy_id: str = 'control', flags=None, log: bool = True) -> bool:
     if name not in KILL_SWITCHES:
         raise ValueError('unregistered live batch switch')
     env = os.environ if flags is None else flags
-    if name in BACKLOG_STATE_MACHINE_SWITCHES:
+    if name in TRUE_ONLY_SWITCHES:
         # Match the other true-only switches: trim and case-fold; unknown
         # values fail closed and unset uses the registered default.
         raw = env.get(name)
@@ -151,7 +156,6 @@ def kill_switch(name: str, *, policy_id: str = 'control', flags=None, log: bool 
         if value in {'false', '0', 'no'}:
             logger.warning("only 'off' disables %s; value '%s' keeps it ON", name, value)
     elif name in {
-        'CLOUD_ADMISSION_REFUSE_UNENTITLED_ENABLED',
         'CONVERSATION_TERMINAL_FAMILY_MODE',
         'BATCH_PIPELINE_FRESH_GUARD_ENABLED',
         'BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED',

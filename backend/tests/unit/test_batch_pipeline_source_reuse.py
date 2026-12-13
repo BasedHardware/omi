@@ -770,7 +770,32 @@ async def test_missing_input_repair_preserves_accepted_file_boundaries_after_off
     assert set(protocol.restore_reupload.call_args.args[3]) == set(snapshots)
 
 
-def test_mixed_bundle_admits_only_the_new_tail_as_paid_work(monkeypatch):
+@pytest.fixture
+def allowance_intake_probe(monkeypatch):
+    from utils import stt_cap_dispatch
+    from utils.batch_pipeline.intake import _probe_upload_allowance
+
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"usage_month_total":100}')
+    monkeypatch.setenv('STT_CAP_OFFLINE_ENFORCEMENT', 'true')
+    monkeypatch.setenv('BATCH_ALLOWANCE_PARK_ENABLED', 'true')
+    monkeypatch.setenv('BATCH_ALLOWANCE_INTAKE_PARK_ENABLED', 'true')
+    allowance = Mock()
+    monkeypatch.setattr(stt_cap_dispatch, 'funded_allowance', allowance)
+    return _probe_upload_allowance, allowance
+
+
+@pytest.mark.parametrize(
+    'gate,reason,expected',
+    [
+        ('false', 'plan_within_allowance', 'ready'),
+        ('false', 'plan_allowance_exhausted', 'allowance_held'),
+        ('true', 'plan_allowance_exhausted', 'ready'),
+    ],
+)
+async def test_mixed_bundle_admits_only_the_new_tail_as_paid_work(
+    monkeypatch, allowance_intake_probe, gate, reason, expected
+):
+    monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', gate)
     from database.batch_pipeline_intake import admit
     from database.batch_pipeline_allowance_hold import OWNERS
     from utils.batch_pipeline.scheduler import Scheduler
@@ -813,6 +838,9 @@ def test_mixed_bundle_admits_only_the_new_tail_as_paid_work(monkeypatch):
     adapter = SimpleNamespace(run=run, namespace=NS)
     policy = replace(BatchUnitPolicy(), batch_enabled=True)
     aliases = {COPY: {'segment_id': SOURCE, 'result_uri': marker}}
+    probe, allowance = allowance_intake_probe
+    allowance.return_value = SimpleNamespace(managed=reason == 'plan_within_allowance', reason=reason)
+    refusal = await probe(adapter, UID, policy, 'fresh', [copy, tail], aliases)
     assert (
         admit(
             adapter,
@@ -824,14 +852,19 @@ def test_mixed_bundle_admits_only_the_new_tail_as_paid_work(monkeypatch):
             policy=policy,
             intake={'lane': 'fresh'},
             source_aliases=aliases,
+            intake_refusal=refusal,
         )['outcome']
         == 'batch'
     )
     assert paid.call_count == 1 and paid.call_args.args[1].segment_id == tail_id
     assert store.ref('jobs', COPY).get().to_dict()['state'] == 'result_ready'
-    assert store.ref('jobs', tail_id).get().to_dict()['state'] == 'ready'
+    assert store.ref('jobs', tail_id).get().to_dict()['state'] == expected
+    if gate == 'true':
+        allowance.assert_not_called()
+    else:
+        allowance.assert_called_once_with(UID, lane='batch', ready_usage_only=True)
     owner = store.ref(OWNERS, owner_key(UID)).get().to_dict() or {}
-    assert owner.get('held_count', 0) == 0
+    assert owner.get('held_count', 0) == int(expected == 'allowance_held')
 
 
 def test_projection_refusal_finishes_after_temporary_canonical_artifacts_expire():

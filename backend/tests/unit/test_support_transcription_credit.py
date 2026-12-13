@@ -194,6 +194,7 @@ def sub():
 
 
 def situate(monkeypatch, sub, *, used: int, credit=None, plan=PlanType.basic, read_error=None):
+    monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', 'true')
     monkeypatch.setenv('MARKETPLACE_APP_REVIEWERS', 'someone-else')
     monkeypatch.delenv('SUPPORT_TRANSCRIPTION_CREDIT_ENABLED', raising=False)
     monkeypatch.setattr(sub.users_db, 'is_byok_active', lambda uid: False, raising=False)
@@ -468,3 +469,44 @@ def test_free_support_credit_spent_below_display_limit_does_not_renew(monkeypatc
     monkeypatch.setattr(sub.time, 'time', lambda: at('2026-12-01T00:00'))
     monkeypatch.setattr(support_credit, 'past_month_used', lambda uid, month: 60)
     assert sub.resolve_transcription_allowance('uid', usage={}).reason == 'plan_allowance_exhausted'
+
+
+@pytest.mark.parametrize('raw', [None, {'bad': 'entry'}])
+def test_default_exhausted_credit_error_keeps_main_parking_answer(monkeypatch, sub, raw):
+    situate(monkeypatch, sub, used=BASIC)
+    monkeypatch.delenv('CLOUD_ADMISSION_GATE_ENABLED', raising=False)
+    read = MagicMock(return_value=raw, side_effect=RuntimeError('synthetic') if raw is None else None)
+    monkeypatch.setattr(support_credit, 'read_credit', read)
+    assert sub.resolve_transcription_allowance('uid').reason == 'plan_allowance_exhausted'
+    read.assert_called_once_with('uid')
+
+
+def test_default_monthly_plan_spends_before_support_credit(monkeypatch, sub):
+    situate(monkeypatch, sub, used=BASIC - 1)
+    monkeypatch.delenv('CLOUD_ADMISSION_GATE_ENABLED', raising=False)
+    credit = {'a': entry('2026-11-27T12:00', seconds=60, baseline=0)}
+    assert sub.resolve_transcription_allowance('uid', support_credit=credit).remaining_seconds == 1
+    assert (
+        sub.resolve_transcription_allowance(
+            'uid', usage={'transcription_seconds': BASIC + 5}, support_credit=credit
+        ).remaining_seconds
+        == 55
+    )
+    monkeypatch.setattr(sub.time, 'time', lambda: at('2026-12-01T00:00'))
+    monkeypatch.setattr(support_credit, 'past_month_used', lambda uid, month: BASIC + 5)
+    assert (
+        sub.resolve_transcription_allowance(
+            'uid', usage={'transcription_seconds': BASIC}, support_credit=credit
+        ).remaining_seconds
+        == 55
+    )
+
+
+@pytest.mark.parametrize('gate,left', [('false', 60), ('true', 0)])
+def test_past_grant_charges_against_the_selected_policy(monkeypatch, gate, left):
+    monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', gate)
+    grants = parse_grants({'a': entry('2026-11-20T00:00', seconds=60, baseline=0)})
+    remaining = remaining_by_grant(
+        grants, now=at('2026-12-02T00:00'), current_used=0, current_allowance=0, month_used=lambda m: 60
+    )
+    assert remaining == {'a': left}

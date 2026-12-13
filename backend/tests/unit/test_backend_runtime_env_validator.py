@@ -229,6 +229,7 @@ def with_memory_env(payload: str) -> str:
         {"name": "HOME_PROCESSING_MAX_AGE_SECONDS", "value": "21600"},
         {"name": "STT_CAP_DISPATCH_ENFORCEMENT", "value": "false"},
         {"name": "STT_CAP_DISPATCH_COHORT", "value": ""},
+        {"name": "CLOUD_ADMISSION_GATE_ENABLED", "value": "false"},
         {"name": "STT_CAP_DISPATCH_LANES", "value": "live"},
         {"name": "UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED", "value": "false"},
         {"name": "UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS", "value": "24"},

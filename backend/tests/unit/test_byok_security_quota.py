@@ -212,6 +212,7 @@ class TestTranscriptionCreditBYOKBypass:
     @patch('utils.subscription.get_monthly_usage_for_subscription', return_value={'transcription_seconds': 10**9})
     @patch('utils.subscription.get_byok_key', return_value=None)
     @patch('utils.subscription.users_db')
+    @patch.dict('os.environ', {'CLOUD_ADMISSION_GATE_ENABLED': 'true'})
     def test_transcription_not_bypassed_when_no_deepgram_header(self, mock_users_db, _mock_get_key, _mock_usage):
         """BYOK active but no x-byok-deepgram header — should NOT bypass.
 

@@ -1,5 +1,6 @@
 """Flagged sync admission. Failures never fall through to the legacy dispatcher."""
 
+import asyncio
 from dataclasses import replace
 from functools import partial
 import hashlib
@@ -35,8 +36,11 @@ from config.firestore_read_levers import lever_enabled
 from config.go_batch import session_log_configured
 from config.prerecorded_language import language_guard_enabled, language_class
 from config.reliability_experiments import enabled as experiment
+from config.policy.kill_switches import cloud_admission_enabled
 from config.request_clock import context_fields
+from config.stt_cap_dispatch import offline_enforcement_enabled
 from config.stt_provider_policy import normalized_stt_language, PARAKEET_SUPPORTED_LANGUAGES_BY_MODEL
+from database import batch_pipeline_allowance_hold as allowance_hold
 from database.batch_engine_pin import EnginePin, requires_python_byok
 from database import record_wal_duplicate as wal_duplicate
 from database import record_wal_handoff as wal_receipts
@@ -103,6 +107,7 @@ from utils.batch_pipeline.scheduler import Scheduler, owner_key
 from utils.executors import db_executor, run_blocking, storage_executor, sync_executor
 from utils.metrics import OMI_PIPELINE_RECORD_WAIT_ANSWERS_TOTAL, OMI_PIPELINE_RECORD_WAIT_MEMO_HITS_TOTAL
 from utils.observability.fallback import record_fallback
+from utils.observability.stt_cap_dispatch import BATCH_ADMISSION_STAGE_SECONDS
 from utils.sync.admission_responses import privacy_blocked_response, sync_content_in_progress_response
 from utils.sync.stage import current_stage
 from utils.sync.capture import chunk_identity
@@ -122,6 +127,7 @@ ALLOWANCE_HELD_REASON_CODE = 'allowance_held'
 
 
 SAMPLE_SCAN_SECONDS = 600  # a sampled upload is held and classified whole up to this much audio; larger stays legacy
+INTAKE_PROBE_SECONDS = 1.0
 
 
 def _speech_windows(wav: bytes) -> list[bytes] | None:
@@ -565,6 +571,51 @@ def _decode_failure_key(uid: str, content_id: str, paths: list[str]) -> str | No
         return None
     payload = f'{uid}\n{content_id}\n{len(paths)}\n{sum(sizes)}'
     return hashlib.sha256(payload.encode()).hexdigest()
+
+
+async def _probe_upload_allowance(
+    store, uid, policy, lane, items, source_aliases
+) -> allowance_hold.IntakeRefusal | None:
+    """Recognize the funded gate's monthly refusal using a verified usage total."""
+    if not (
+        not cloud_admission_enabled()
+        and policy.stt_route == 'parakeet'
+        and policy.provider_reason != 'byok'
+        and lane in {'fresh', 'backfill'}
+        and any(item.requires_compute_admission and item.segment_id not in source_aliases for item in items)
+        and offline_enforcement_enabled('batch')
+        and lever_enabled('usage_month_total', uid)
+    ):
+        return None
+
+    deadline = time.monotonic() + INTAKE_PROBE_SECONDS
+
+    def probe():
+        if time.monotonic() >= deadline or not allowance_hold.intake_enabled():
+            return None
+        from utils import funded_processing
+        from utils.stt_cap_dispatch import funded_allowance
+
+        if time.monotonic() >= deadline or not funded_processing.consent_allows(uid):
+            return None
+        key = owner_key(uid)
+        fence = store.run(lambda tx: allowance_hold.release_fence(tx.get(allowance_hold.OWNERS, key)))
+        if fence is None or time.monotonic() >= deadline:
+            return None
+        observed_at = time.time()
+        # The GPU gate uses the same monthly allowance for both lanes. Sync
+        # upload enforces the independent Unlimited V2 backfill day cap.
+        allowance = funded_allowance(uid, lane='batch', ready_usage_only=True)
+        if time.monotonic() < deadline and not allowance.managed and allowance.reason == 'plan_allowance_exhausted':
+            return allowance_hold.IntakeRefusal(observed_at, fence)
+        return None
+
+    try:
+        with BATCH_ADMISSION_STAGE_SECONDS.labels(stage='intake_funding').time():
+            return await asyncio.wait_for(run_blocking(db_executor, probe), timeout=INTAKE_PROBE_SECONDS)
+    except Exception as error:
+        logger.warning('event=batch_allowance_intake outcome=unevaluated exception_type=%s', type(error).__name__)
+        return None
 
 
 async def _completed_legacy_upload_response(store, uid, content_id, job_id, *, conversation_id, total_files, lane):
@@ -1291,6 +1342,7 @@ async def accept_upload(
         outbox = (
             await run_blocking(db_executor, outbox_for, OutboxKind.PROVIDER_STT) if provider or unit_routes else None
         )
+        intake_refusal = await _probe_upload_allowance(store, uid, policy, lane, items, source_aliases)
         accepted_at = time.time()
         live_receipt_proof = None
         if (
@@ -1378,6 +1430,7 @@ async def accept_upload(
             source_aliases=source_aliases,
             packing_observations=packing_observations,
             **({'live_receipt_proof': live_receipt_proof} if live_receipt_proof is not None else {}),
+            intake_refusal=intake_refusal,
             tail_capture_received_at=(
                 tail_capture_received_at
                 if not any(
