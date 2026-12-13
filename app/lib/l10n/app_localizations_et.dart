@@ -15221,6 +15221,19 @@ class AppLocalizationsEt extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'Sinu aastamakse $yearly ei läinud läbi. $date või hiljem viime su üle kuupaketile hinnaga $monthly kuus. Aastapaketi säilitamiseks uuenda oma kaarti või tühista tellimus: $settings.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'Sul on nüüd kuupakett';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return '$date võeti $price ja pakett uueneb igakuiselt. Tühista: $settings. Tagasimakse saamiseks kirjuta aadressile $email.';
+  }
+
+  @override
   String get trialChargeDeclinedMessage => 'Sinu Omi pakett ei alanud. Uuenda oma kaarti, et see sisse lülitada.';
 
   @override

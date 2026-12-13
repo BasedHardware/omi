@@ -1060,7 +1060,8 @@
    "identified": true,
    "purpose": "product",
    "reader": [
-    "contracts/analytics/consumers/ios-accessory-setup-outcomes.sql"
+    "contracts/analytics/consumers/ios-accessory-setup-outcomes.sql",
+    "contracts/analytics/consumers/ios-accessory-picker-discovery.sql"
    ]
   },
   "Connect Accessory Saved Device": {
@@ -2034,7 +2035,8 @@
    "reader": [
     "contracts/analytics/consumers/device-link-build-health.hogql",
     "contracts/analytics/consumers/capture-stall-prevalence.hogql",
-    "contracts/analytics/consumers/home-discovery-wear.hogql"
+    "contracts/analytics/consumers/home-discovery-wear.hogql",
+    "contracts/analytics/consumers/home-quiet-owner-wear.hogql"
    ],
    "waiver": {
     "by": "David Zhang",

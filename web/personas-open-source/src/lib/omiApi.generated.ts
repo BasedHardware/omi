@@ -4128,6 +4128,12 @@ export interface MobileFeedbackRequest {
   value: "-1" | "1";
 }
 
+export interface MonthlyMove {
+  amount: number;
+  currency: string;
+  moved_at: number;
+}
+
 export interface MonthlySwitchRequest {
   expected_amount: number;
   price_id: string;
@@ -4332,10 +4338,19 @@ export interface PaymentCheckoutSessionResponse {
 }
 
 export interface PaymentIssue {
+  auto_monthly?: PaymentIssueAutoMonthly | null;
   kind?: "renewal_declined" | "trial_charge_declined";
   monthly_switch?: PaymentIssueMonthlySwitch | null;
   plan: PlanType;
   status: "past_due" | "unpaid";
+}
+
+export interface PaymentIssueAutoMonthly {
+  arm: "control" | "auto_monthly";
+  currency?: string | null;
+  monthly_amount?: number | null;
+  move_not_before?: number | null;
+  yearly_amount?: number | null;
 }
 
 export interface PaymentIssueMonthlySwitch {
@@ -4549,6 +4564,7 @@ export interface PlanIdentityUserSubscriptionResponse {
   held_audio?: HeldAudioSummary | null;
   insights_gained_limit: number;
   insights_gained_used: number;
+  monthly_move?: MonthlyMove | null;
   payment_issue?: PaymentIssue | null;
   phone_call_quota?: PhoneCallQuota | null;
   play_billing?: PlayBillingConfig | null;
@@ -6831,6 +6847,7 @@ export interface UserSubscriptionResponse {
   held_audio?: HeldAudioSummary | null;
   insights_gained_limit: number;
   insights_gained_used: number;
+  monthly_move?: MonthlyMove | null;
   payment_issue?: PaymentIssue | null;
   phone_call_quota?: PhoneCallQuota | null;
   play_billing?: PlayBillingConfig | null;
@@ -6881,6 +6898,11 @@ export interface VerifyPhoneNumberResponse {
   status: string;
   validation_code: string;
   verification_sid: string;
+}
+
+export interface VoiceChatWake {
+  cursor: string;
+  message_ids: Array<string>;
 }
 
 export interface VoiceMatch {
@@ -7622,6 +7644,7 @@ export interface OmiApiSchemas {
   "MobileFeedbackReason": MobileFeedbackReason;
   "MobileFeedbackReceipt": MobileFeedbackReceipt;
   "MobileFeedbackRequest": MobileFeedbackRequest;
+  "MonthlyMove": MonthlyMove;
   "MonthlySwitchRequest": MonthlySwitchRequest;
   "MoveConversationRequest": MoveConversationRequest;
   "NewOwnerOfferResponse": NewOwnerOfferResponse;
@@ -7652,6 +7675,7 @@ export interface OmiApiSchemas {
   "PayPalPaymentDetailsResponse": PayPalPaymentDetailsResponse;
   "PaymentCheckoutSessionResponse": PaymentCheckoutSessionResponse;
   "PaymentIssue": PaymentIssue;
+  "PaymentIssueAutoMonthly": PaymentIssueAutoMonthly;
   "PaymentIssueMonthlySwitch": PaymentIssueMonthlySwitch;
   "PaymentMethodStatusResponse": PaymentMethodStatusResponse;
   "PaymentMutationResponse": PaymentMutationResponse;
@@ -7990,6 +8014,7 @@ export interface OmiApiSchemas {
   "ValidationError": ValidationError;
   "VerifyPhoneNumberRequest": VerifyPhoneNumberRequest;
   "VerifyPhoneNumberResponse": VerifyPhoneNumberResponse;
+  "VoiceChatWake": VoiceChatWake;
   "VoiceMatch": VoiceMatch;
   "VoiceMatchesResponse": VoiceMatchesResponse;
   "VoiceMessageTranscriptionResponse": VoiceMessageTranscriptionResponse;
@@ -10909,6 +10934,16 @@ export interface OmiApiPaths {
       operationId: "get_chat_messages_v1_mcp_chat_get";
       responses: {
         "200": Array<SimpleChatMessage>;
+        "401": void;
+        "422": HTTPValidationError;
+      };
+    };
+  };
+  "/v1/mcp/chat/wait": {
+    get: {
+      operationId: "wait_for_voice_chat_messages_v1_mcp_chat_wait_get";
+      responses: {
+        "200": VoiceChatWake;
         "401": void;
         "422": HTTPValidationError;
       };
@@ -19493,6 +19528,24 @@ export async function get_chat_messages_v1_mcp_chat_get(query: { limit?: number,
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
+export async function wait_for_voice_chat_messages_v1_mcp_chat_wait_get(query: { after?: string, wait_seconds?: number }, init?: OmiApiClientInit): Promise<VoiceChatWake> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/mcp/chat/wait`;
+  const _params = query ? Object.entries(query)
+    .filter(([, v]) => v !== undefined && v !== null)
+    .map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`).join('&') : '';
+  const _search = _params ? `?${_params}` : "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "GET",
+    headers: {
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+    },
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
 export async function get_conversations_v1_mcp_conversations_get(query: { start_date?: string | null, end_date?: string | null, categories?: string | null, limit?: number, offset?: number, cursor?: string | null, updated_since?: string | null, timezone?: string | null, include_transcript?: boolean }, init?: OmiApiClientInit): Promise<Array<SimpleConversation>> {
   const _base = init?.baseURL ?? "";
   const _path = `/v1/mcp/conversations`;
@@ -25386,5 +25439,3 @@ export async function get_speech_profile_v4_speech_profile_get(header: { authori
   if (!_res.ok) throw new OmiApiError(_res.status, _res);
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
-
-// Total: 576 client methods generated.

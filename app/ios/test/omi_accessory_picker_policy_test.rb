@@ -186,6 +186,46 @@ class OmiAccessoryPickerPolicyTest < Minitest::Test
     assert_includes clear, 'reconnectIntent.clearAll()'
   end
 
+  # The production catalog, run (omi#27313): a Limitless Pendant found by its name maps to `limitless`, a
+  # find is classified from its advertisement when its descriptor is empty, and both Info plists declare
+  # every descriptor.
+  def test_catalog_and_discovery
+    plugin = File.read(PLUGIN_SOURCE)
+    start = plugin.index('enum OmiAccessoryCatalog {') or raise 'missing OmiAccessoryCatalog'
+    catalog = plugin[start...(plugin.index("\n}\n", start) + 3)]
+    # The host has neither AccessorySetupKit nor Flutter: drop the descriptor wrapper and the image lookup.
+    catalog = catalog.sub(/^    #if canImport\(AccessorySetupKit\)\n.*?^    #endif\n/m, '')
+                     .sub(/^    static func productImage\(.*?\n    }\n/m, '')
+    refute_includes catalog, 'ASDiscoveryDescriptor'
+    refute_includes catalog, 'UIImage'
+    assert_includes catalog, 'static func entry(service: CBUUID?, company: UInt16, name: String?) -> Entry?'
+    assert_match(/static func entry\(matching descriptor: ASDiscoveryDescriptor\) -> Entry\? \{\n\s+entry\(service: descriptor\.bluetoothServiceUUID, company: descriptor\.bluetoothCompanyIdentifier\.rawValue,\n\s+name: descriptor\.bluetoothNameSubstring\)/,
+                 plugin, 'the descriptor wrapper must pass all three filters to the tested matcher')
+    assert_includes plugin, 'if let name = entry.bluetoothName { descriptor.bluetoothNameSubstring = name }'
+    assert_includes plugin, 'result["bluetoothName"] = name', 'Dart maps a picked accessory with its name'
+    core = plugin[plugin.index('private final class OmiAccessorySessionCore')..]
+    pick = core[/func pick\(preferKnownExcluding exclude: \[String\]\?.*?\n    }\n/m]
+    assert_includes pick, 'OmiAccessoryCatalog.offered(filtering: filtering)'
+    refute_includes pick, 'OmiAccessoryCatalog.entries.map', 'every pick goes through `offered`'
+    discovered = plugin[/private func discovered\(_ accessory: ASDiscoveredAccessory\) \{.*?\n    }\n/m]
+    refute_nil discovered
+    assert_includes discovered, 'OmiAccessoryCatalog.entry(advertisedBy: accessory.bluetoothAdvertisementData)'
+    assert_includes discovered, 'let key = id?.uuidString ?? "obj-\\(ObjectIdentifier(accessory).hashValue)"',
+                    'iOS reports each accessory once: one row per accessory, not per descriptor'
+    assert_includes discovered, 'pickDiscovery.record('
+    Dir.mktmpdir('omi-accessory-catalog') do |directory|
+      source = File.join(directory, 'catalog.swift')
+      binary = File.join(directory, 'test')
+      File.write(source, "import CoreBluetooth\nimport Foundation\n\n#{catalog}")
+      harness = File.join(__dir__, 'omi_accessory_catalog_test.swift')
+      stdout, stderr, compile = Open3.capture3('swiftc', '-parse-as-library', POLICY_SOURCE, source, harness, '-o', binary)
+      assert compile.success?, "catalog harness compile failed:\n#{stdout}\n#{stderr}"
+      plists = %w[Info.plist Info-Dev.plist].map { |name| File.join(IOS_ROOT, 'Runner', name) }
+      stdout, stderr, run = Open3.capture3(binary, *plists)
+      assert run.success?, "catalog assertions failed:\n#{stdout}\n#{stderr}"
+    end
+  end
+
   # The session's pick paths, run: production `pick`, `showPicker` and `finishOperation` against the
   # production release/restore of the central, with AccessorySetupKit, the clock and timers faked.
   def test_session_pick_paths

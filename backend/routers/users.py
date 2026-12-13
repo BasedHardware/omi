@@ -77,6 +77,7 @@ from database.users import (
     set_user_transcription_preferences,
 )
 from utils import ai_profile_refresh, billing_recovery, free_minutes_warning, local_currency, screen_vector_entitlements
+from utils import auto_monthly
 from utils.observability.fallback import record_fallback
 from utils.observability.reasons import RetryReason
 from utils.workers.retry import retry_response
@@ -1847,6 +1848,13 @@ async def _user_subscription_response(
             if is_mobile
             and show_subscription_ui
             and billing_recovery.needs_payment_issue_lookup(subscription, stripe_snapshot)
+            else None
+        ),
+        # Test yearly-decline-step-down: the one confirmation after an automatic move to monthly. Read
+        # while the store holds the rule, active or not, so a charged account is told after a kill switch.
+        monthly_move=(
+            await run_blocking(db_executor, auto_monthly.monthly_move, uid)
+            if is_mobile and show_subscription_ui
             else None
         ),
     )

@@ -15006,6 +15006,19 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return '$yearlyの年額のお支払いが完了しませんでした。$date以降、月額$monthlyの月額プランに切り替えます。年額プランを続けるにはカードを更新するか、$settingsでキャンセルしてください。';
+  }
+
+  @override
+  String get monthlyMoveTitle => '月額プランに切り替わりました';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return '$dateに$priceを請求しました。毎月更新されます。キャンセルは$settingsから行えます。返金をご希望の場合は$emailまでご連絡ください。';
+  }
+
+  @override
   String get trialChargeDeclinedMessage => 'Omiのプランは開始されませんでした。カードを更新すると有効になります。';
 
   @override

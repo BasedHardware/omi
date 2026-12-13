@@ -999,10 +999,10 @@ checks:
     reason: "Ray-Ban DAT launch collision requires the Meta and mcumgr SwiftProtobuf copies to remain in mutually exclusive iOS pod graphs"
   - id: ios-bgtask-launch-registration
     command: ["ruby", "app/ios/test/bgtask_launch_registration_test.rb"]
-    triggers: ["app/ios/Runner/AppDelegate.swift", "app/ios/Runner/OnDeviceOverflowPlugin.swift", "app/packages/flutter_background_service_ios/**", "app/pubspec.yaml", "app/ios/test/bgtask_launch_registration_test.rb", ".github/checks-manifest.yaml"]
+    triggers: ["app/ios/Runner/AppDelegate.swift", "app/ios/Runner/OnDeviceOverflowPlugin.swift", "app/ios/Runner.xcodeproj/project.pbxproj", "app/packages/flutter_background_service_ios/**", "app/pubspec.yaml", "app/ios/test/bgtask_launch_registration_test.rb", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     platforms: ["linux", "macos"]
-    reason: "Crashlytics 6c17570d/84b41824: every BGTask launch handler is registered once, from didFinishLaunching, even when the UIScene fallback resends didFinishLaunching to plugins"
+    reason: "Crashlytics 6c17570d/84b41824/3f625542: every BGTask launch handler is registered once, from didFinishLaunching, even when the UIScene fallback resends didFinishLaunching to plugins, and the after-launch OnDeviceParakeet framework carries no second copy of the pods"
   - id: ios-rayban-audio-capture
     command: ["ruby", "app/ios/test/rayban_audio_capture_test.rb"]
     triggers: ["app/ios/Runner/RayBanMeta/RayBanMetaAudioCapture.swift", "app/ios/test/rayban_audio_capture_test.rb", "app/ios/test/rayban_audio_capture_test.swift", "app/ios/test/fixtures/rayban_audio_avfoundation.swift", ".github/checks-manifest.yaml"]
@@ -1129,10 +1129,10 @@ checks:
     reason: "CV1 DFU stale iOS bonds surface as CB error 14; native reconnect must classify pairing_lost reliably"
   - id: ios-accessory-picker-policy
     command: ["ruby", "app/ios/test/omi_accessory_picker_policy_test.rb"]
-    triggers: ["app/ios/Runner/Ble/OmiBlePairingPolicy.swift", "app/ios/Runner/Ble/OmiBleManager.swift", "app/ios/Runner/Ble/OmiAccessorySetupPlugin.swift", "app/ios/test/omi_accessory_picker_policy_test.rb", "app/ios/test/omi_accessory_picker_session_test.swift", ".github/checks-manifest.yaml"]
+    triggers: ["app/ios/Runner/Ble/OmiBlePairingPolicy.swift", "app/ios/Runner/Ble/OmiBleManager.swift", "app/ios/Runner/Ble/OmiAccessorySetupPlugin.swift", "app/ios/Runner/Info.plist", "app/ios/Runner/Info-Dev.plist", "app/ios/test/omi_accessory_picker_policy_test.rb", "app/ios/test/omi_accessory_picker_session_test.swift", "app/ios/test/omi_accessory_catalog_test.swift", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     platforms: ["macos"]
-    reason: "Apple's pairing sheet answers ASErrorDomain 550 while a CBCentralManager is alive and the app-wide Bluetooth permission is answered; the central must be released before the sheet unless a pendant is connected, a scan or queued connect uses it (a saved pendant waiting to reconnect pauses and resumes); migration counts only sheets the person saw"
+    reason: "Apple's pairing sheet answers ASErrorDomain 550 while a CBCentralManager is alive and the app-wide Bluetooth permission is answered; the central must be released before the sheet unless a pendant is connected, a scan or queued connect uses it (a saved pendant waiting to reconnect pauses and resumes); migration counts only sheets the person saw; a Limitless Pendant found by its name maps to limitless, a find iOS hands back with an empty descriptor is classified from its advertisement, and every descriptor is declared in both Info plists (omi#27313)"
   - id: ios-native-probe-compile
     command: ["python3", "app/ios/test/phone_mic_probe/build.py", "--check"]
     triggers: ["app/ios/test/phone_mic_probe/**", "app/ios/test/audio_interruption_driver/**", "app/lib/services/devices/models.dart", ".github/checks-manifest.yaml"]

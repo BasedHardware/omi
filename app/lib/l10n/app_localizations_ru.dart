@@ -15271,6 +15271,19 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'Ваш годовой платёж $yearly не прошёл. $date или позже мы переведём вас на месячный тариф за $monthly в месяц. Обновите карту, чтобы остаться на годовом, или отмените подписку в разделе $settings.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'Теперь у вас месячный тариф';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return '$date списано $price, подписка продлевается ежемесячно. Отменить можно в разделе $settings. Чтобы вернуть деньги, напишите на $email.';
+  }
+
+  @override
   String get trialChargeDeclinedMessage => 'Ваш план Omi не начался. Обновите карту, чтобы включить его.';
 
   @override

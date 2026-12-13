@@ -164,9 +164,26 @@ def test_plan_refuses_unexpected_live_maps(mutate):
         canary.plan(live, 0, 1)
 
 
+@pytest.mark.parametrize("weight", canary.STAGES)
+def test_plan_refuses_drifted_rollback_destination(weight):
+    rules = [canary.rule(weight)] if weight else []
+    other = canary.ROOT + "other"
+    for live in (
+        snapshot(*rules, default=other),
+        snapshot(*rules, {"paths": ["/v2/desktop/*"], "service": other}),
+    ):
+        with pytest.raises(ValueError, match="does not fall through to the backend incumbent"):
+            canary.current_weight(live)
+        with pytest.raises(ValueError, match="does not fall through to the backend incumbent"):
+            canary.plan(live, weight, 0)
+
+
 def test_more_specific_wildcard_to_incumbent_is_accepted():
     live = snapshot({"paths": ["/v2/desktop/*"], "service": canary.INCUMBENT}, default=canary.ROOT + "other")
     assert canary.current_weight(live) == 0
+    active = apply(live, canary.plan(live, 0, 1))
+    assert canary.current_weight(active) == 1
+    assert apply(active, canary.plan(active, 1, 0)) == live
 
 
 # --- SLO gate --------------------------------------------------------------------------------
@@ -174,7 +191,8 @@ def test_more_specific_wildcard_to_incumbent_is_accepted():
 def observation(weight=1, **changes):
     obs = {
         "path": canary.PATH, "weight": weight, "revisions": [REVISION], "window_minutes": 60,
-        "canary": {"requests": 1000, "status_5xx": 0, "p99_ms": 120, "non_get": {"requests": 3, "status_405": 3}},
+        "canary": {"requests": 1000, "status_5xx": 0, "p99_ms": 120,
+                   "non_get": {"requests": 3, "status_405": 3, "options_status_200_or_400": 0}},
         "incumbent": {"requests": 99000, "status_5xx": 10, "p99_ms": 150},
         "parity": {"samples": 50, "body_mismatches": 0, "header_mismatches": 0,
                    "canary_headers": {"Content-Type": "application/json"}},
@@ -223,11 +241,21 @@ def test_gate_refuses_an_empty_baseline():
     ({"parity__body_mismatches": 1}, "parity"),
     ({"parity__header_mismatches": 1}, "parity"),
     ({"parity__canary_headers": {"content-type": "text/html"}}, "header:content-type"),
-    ({"canary__non_get": {"requests": 2, "status_405": 1}}, "method"),
+    ({"canary__non_get": {"requests": 2, "status_405": 1, "options_status_200_or_400": 0}}, "method"),
 ])
 def test_gate_rolls_back_to_zero_on_any_breach(changes, reason):
     result = canary.gate(observation(**changes), REVISION, 1)
     assert result["decision"] == "ROLLBACK" and result["to_weight"] == 0 and reason in result["reasons"]
+
+
+def test_gate_exempts_preflights_from_the_method_check():
+    # One allowed and one refused preflight, alongside three 405s.
+    obs = observation(canary__non_get={"requests": 5, "status_405": 3, "options_status_200_or_400": 2})
+    assert canary.gate(obs, REVISION, 1) == {"decision": "ADVANCE", "to_weight": 10, "reasons": []}
+
+    # A POST or a plain OPTIONS with an unexpected status is still a breach.
+    obs["canary"]["non_get"]["requests"] += 1
+    assert canary.gate(obs, REVISION, 1) == {"decision": "ROLLBACK", "to_weight": 0, "reasons": ["method"]}
 
 
 def test_gate_rolls_back_even_on_thin_data():

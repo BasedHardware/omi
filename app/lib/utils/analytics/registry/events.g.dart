@@ -3943,19 +3943,21 @@ final class SubscriptionPaymentIssueMonthlyFailed extends RegisteredEvent {
 }
 
 final class SubscriptionQuietRowShown extends RegisteredEvent {
-  const SubscriptionQuietRowShown();
+  const SubscriptionQuietRowShown({this.ownerAudience});
+  final int? ownerAudience;
   @override
   String get wireName => "Subscription Quiet Row Shown";
   @override
-  Map<String, Object> get properties => {};
+  Map<String, Object> get properties => {if (ownerAudience != null) "owner_audience": ownerAudience!};
 }
 
 final class SubscriptionQuietRowTapped extends RegisteredEvent {
-  const SubscriptionQuietRowTapped();
+  const SubscriptionQuietRowTapped({this.ownerAudience});
+  final int? ownerAudience;
   @override
   String get wireName => "Subscription Quiet Row Tapped";
   @override
-  Map<String, Object> get properties => {};
+  Map<String, Object> get properties => {if (ownerAudience != null) "owner_audience": ownerAudience!};
 }
 
 final class PlanMinutesWarningShown extends RegisteredEvent {
