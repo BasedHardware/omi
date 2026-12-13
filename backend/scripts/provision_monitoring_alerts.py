@@ -3,6 +3,10 @@
 
 Read-back compares all managed definition fields, including paused state and
 notification timing. Runtime IDs and update timestamps are not configuration.
+
+``--scope`` narrows a production dispatch to one reviewed subset from
+``backend/charts/monitoring/provisioning-scopes.json``. The census scope also
+backs up and pauses its reviewed historical age UIDs after replacement readback.
 """
 
 from __future__ import annotations
@@ -23,16 +27,28 @@ from pathlib import Path
 if __package__ in (None, ''):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from scripts import census_age_retirement  # noqa: E402
 from scripts.redis_pager_route import (  # noqa: E402
     CONTACT_POINTS_PATH,
     POLICIES_PATH,
     REDIS_PAGER_UID,
+    REDIS_CONTACT_UID,
+    PUBLISHER_PATH,
+    QUEUE_CONTACT_UID,
+    QUEUE_PAGE_RECEIVER,
+    QUEUE_PUBLISH_PATH,
+    QUEUE_PAGE_INSTANCES,
+    QUEUE_OWNER_UIDS,
+    queue_contact_error,
     TELEGRAM_RECEIVER as RECEIVER,
     redis_contact_error,
     redis_receiver_scope_error,
     rule_route_error,
     validate_publisher_url,
 )
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import monitoring_scope  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 RULES = ROOT / 'backend/charts/monitoring/alert-rules.json'
@@ -234,7 +250,7 @@ class Grafana:
         return {} if payload == [] else index_rules(payload)
 
 
-def drift(desired: dict[str, dict], live: dict[str, dict]) -> list[str]:
+def drift(desired: dict[str, dict], live: dict[str, dict], *, report_out_of_scope: bool = True) -> list[str]:
     result = []
     for uid, rule in sorted(desired.items()):
         if uid not in live:
@@ -244,8 +260,15 @@ def drift(desired: dict[str, dict], live: dict[str, dict]) -> list[str]:
             keys = [key for key in FIELDS if want.get(key) != have.get(key)]
             if keys:
                 result.append(f'{uid}: divergent fields: {",".join(keys)}')
-    for uid in sorted(live.keys() - desired.keys()):
-        result.append(f'{uid}: live but uncommitted (retained)')
+    if report_out_of_scope:
+        for uid in sorted(live.keys() - desired.keys()):
+            if (
+                uid.startswith('omi-census-age-')
+                and live[uid].get('isPaused')
+                and census_age_retirement.matches(live[uid], comparable)
+            ):
+                continue
+            result.append(f'{uid}: live but uncommitted (retained)')
     return result
 
 
@@ -535,6 +558,7 @@ def reconcile(
     desired: dict[str, dict],
     *,
     backup: Path | None = None,
+    scope: str | None = None,
     source_sha: str = '',
     source_run_id: str = '',
     soniox_alert_only: bool = False,
@@ -542,16 +566,24 @@ def reconcile(
 ) -> list[str]:
     if soniox_alert_only and backup is not None:
         raise ValueError('Soniox writes require prepare, artifact upload, and single-rule apply steps')
+    scoped = scope is not None
     live = api.rules()
     # The Redis phone cutover has its own approval and readback scope.
     bulk_desired = {uid: rule for uid, rule in desired.items() if uid != REDIS_PAGER_UID}
+    retired = census_age_retirement.inspect_rules(live, comparable) if scope == 'census' else {}
     if backup is None:
         observed = (
             {uid: rule for uid, rule in live.items() if uid in bulk_desired}
             if soniox_alert_only
             else {uid: rule for uid, rule in live.items() if uid != REDIS_PAGER_UID}
         )
-        return drift(bulk_desired, observed)
+        return drift(bulk_desired, observed, report_out_of_scope=not scoped) + census_age_retirement.active_rules(
+            retired
+        )
+    if retired:
+        replacements = monitoring_scope.select_uids(monitoring_scope.resolve('census'))
+        if not replacements or any(uid not in bulk_desired or bulk_desired[uid]['isPaused'] for uid in replacements):
+            raise ValueError('census retirement requires every committed replacement rule active')
     needs_canaries = any(rule.get('execErrState') == 'KeepLast' for rule in bulk_desired.values())
     canary_source = canary_rules if canary_rules is not None else desired
     canaries = {uid: canary_source[uid] for uid in CANARY_UIDS if uid in canary_source}
@@ -573,14 +605,65 @@ def reconcile(
         if isinstance(point, dict)
     ):
         raise ValueError('Telegram receiver is missing or resolve notifications disabled')
+    queue_uids = bulk_desired.keys() & (QUEUE_OWNER_UIDS | QUEUE_PAGE_INSTANCES.keys())
+    deferred = set()
+    if (
+        queue_uids
+        and not scoped
+        and not any(
+            isinstance(point, dict)
+            and (point.get('uid') == QUEUE_CONTACT_UID or point.get('name') == QUEUE_PAGE_RECEIVER)
+            for point in contacts
+        )
+    ):
+        deferred = queue_uids
+        for uid in sorted(deferred):
+            del bulk_desired[uid]
+            print(f'DEFERRED {uid}: queue contact not installed')
+    elif queue_uids:
+        # Same reviewed Cloud Run origin as the live Redis pilot; the queue
+        # publisher has its own contact, endpoint, and signing secret.
+        publisher_url = os.environ.get('PAGER_QUEUE_PUBLISHER_URL')
+        if not publisher_url:
+            redis_urls = [
+                (point.get('settings') or {}).get('url')
+                for point in contacts
+                if isinstance(point, dict) and point.get('uid') == REDIS_CONTACT_UID
+            ]
+            if len(redis_urls) != 1 or not isinstance(redis_urls[0], str):
+                raise ValueError('queue publisher requires a reviewed PAGER_QUEUE_PUBLISHER_URL')
+            validate_publisher_url(redis_urls[0])
+            publisher_url = redis_urls[0].removesuffix(PUBLISHER_PATH) + QUEUE_PUBLISH_PATH
+        if error := queue_contact_error(contacts, live, api.request(POLICIES_PATH), publisher_url):
+            raise ValueError(error)
     for folder in sorted({rule['folderUID'] for rule in bulk_desired.values()}):
         api.request('/api/folders/' + urllib.parse.quote(folder, safe=''))
+    if scoped and needs_canaries:
+        # Read-only prerequisite: the installed canaries must already match the
+        # committed definitions, so a broken datasource cannot leave the scoped
+        # KeepLast rules retaining their last state.
+        stale = [
+            uid
+            for uid, rule in sorted(canaries.items())
+            if uid not in live or comparable(live[uid]) != comparable(rule)
+        ]
+        if stale:
+            return [f'{uid}: scoped apply needs the committed datasource canary installed unchanged' for uid in stale]
+        failures = probe_datasources(api, canaries)
+        if failures:
+            return failures
     # Grafana forbids mixing API- and UI-provisioned rules in a group. Preserve
     # each existing group's provenance; new groups are API-managed. File-owned
     # resources require their owning provisioner, never partial API takeover.
+    # A full run keeps checking every live group. Only a scoped run narrows the
+    # scan to the groups it can write, so an unrelated group elsewhere in the
+    # live export cannot block the census dispatch.
+    groups = {(rule['folderUID'], rule['ruleGroup']) for rule in bulk_desired.values()}
     provenance = {}
     for rule in live.values():
         group = (rule.get('folderUID'), rule.get('ruleGroup'))
+        if scoped and group not in groups:
+            continue
         value = rule.get('provenance', '')
         if group in provenance and provenance[group] != value:
             raise ValueError('live rule group has mixed provenance')
@@ -597,12 +680,18 @@ def reconcile(
         if uid in live and target != current:
             raise ValueError(f'{uid}: moving rule across provenance boundaries requires separate migration')
         planned.append((uid, rule, target))
-    # Exclusive creation refuses symlinks/overwrites and preserves the pre-write state.
+    # Exclusive creation refuses symlinks/overwrites and preserves the pre-write
+    # state. A scoped backup holds only the definitions this run can change, so
+    # a rollback restores exactly those and leaves every other rule alone.
+    if soniox_alert_only:
+        snapshot_rules = [live[uid] for uid in bulk_desired if uid in live]
+    elif scoped:
+        snapshot_rules = [live[uid] for uid in sorted(bulk_desired) if uid in live]
+        snapshot_rules.extend(rule for rule in retired.values() if not rule['isPaused'])
+    else:
+        snapshot_rules = list(live.values())
     fd = os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, 'w') as handle:
-        snapshot_rules = (
-            [live[uid] for uid in bulk_desired if uid in live] if soniox_alert_only else list(live.values())
-        )
         snapshot = {
             'schema_version': 1,
             'source_sha': source_sha,
@@ -610,6 +699,8 @@ def reconcile(
             'rules': snapshot_rules,
             'created_uids': sorted(bulk_desired.keys() - live.keys()),
         }
+        if scoped:
+            snapshot['scope'] = scope
         if soniox_alert_only:
             snapshot['soniox_alert_rollback'] = {
                 'uid': SONIOX_DAILY_HOURS_UID,
@@ -626,28 +717,44 @@ def reconcile(
             print(f'UPSERTED {uid}')
 
     # Install and verify replacement pages before any business rule can retain
-    # its last state. A failed probe leaves business definitions untouched.
-    apply_rules(item for item in planned if item[0] in canaries)
-    if canaries:
-        current = api.rules()
-        failures = [
-            f'{uid}: canary readback differs'
-            for uid, rule in canaries.items()
-            if uid not in current or comparable(current[uid]) != comparable(rule)
-        ]
-        if failures:
-            return failures
-        failures = probe_datasources(api, canaries)
-        if failures:
-            return failures
+    # its last state. A failed probe leaves business definitions untouched. A
+    # scoped run never writes the canaries; it verified the installed ones above.
+    if not scoped:
+        apply_rules(item for item in planned if item[0] in canaries)
+        if canaries:
+            current = api.rules()
+            failures = [
+                f'{uid}: canary readback differs'
+                for uid, rule in canaries.items()
+                if uid not in current or comparable(current[uid]) != comparable(rule)
+            ]
+            if failures:
+                return failures
+            failures = probe_datasources(api, canaries)
+            if failures:
+                return failures
     apply_rules(item for item in planned if item[0] not in canaries)
     current = api.rules()
+    if census_age_retirement.active_rules(retired):
+        differences = drift(bulk_desired, current, report_out_of_scope=False)
+        if differences:
+            return differences
+        census_age_retirement.pause(api, API, retired, definition, comparable)
+        current = api.rules()
+    retirement_drift = (
+        census_age_retirement.active_rules(census_age_retirement.inspect_rules(current, comparable))
+        if scope == 'census'
+        else []
+    )
     bulk_live = (
         {uid: current[uid] for uid in bulk_desired if uid in current}
         if soniox_alert_only
-        else {uid: rule for uid, rule in current.items() if uid != REDIS_PAGER_UID}
+        else {uid: rule for uid, rule in current.items() if uid != REDIS_PAGER_UID and uid not in deferred}
     )
-    return drift(bulk_desired, bulk_live)
+    differences = drift(bulk_desired, bulk_live, report_out_of_scope=not scoped) + retirement_drift
+    if not scoped and not differences:
+        print(f'Verified {len(bulk_desired)} bulk-managed alert definitions; no drift')
+    return differences
 
 
 def check_redis_pilot(
@@ -663,6 +770,15 @@ def check_redis_pilot(
     if error := redis_receiver_scope_error(current, api.request(POLICIES_PATH)):
         return [error]
     return drift({REDIS_PAGER_UID: desired}, {uid: rule for uid, rule in current.items() if uid == REDIS_PAGER_UID})
+
+
+def scoped_rules(rules: dict[str, dict], scope: monitoring_scope.Scope) -> dict[str, dict]:
+    """The scope's committed definitions in source order; fail closed on gaps."""
+    uids = monitoring_scope.select_uids(scope)
+    missing = [uid for uid in uids if uid not in rules]
+    if missing:
+        raise ValueError(f'{scope.name}: scope rules absent from the combined export: {",".join(missing)}')
+    return {uid: rules[uid] for uid in uids}
 
 
 def select_rules(rules: dict[str, dict], *, soniox_alert_only: bool) -> dict[str, dict]:
@@ -693,6 +809,10 @@ def main() -> int:
     parser.add_argument('--lint', action='store_true')
     parser.add_argument('--regenerate', action='store_true', help='offline: rebuild combined export from split sources')
     parser.add_argument('--probe-datasources', action='store_true', help='read-only canary queries through Grafana')
+    parser.add_argument(
+        '--scope',
+        help='apply or check only the named reviewed scope from backend/charts/monitoring/provisioning-scopes.json',
+    )
     parser.add_argument('--redis-pilot-url', help='read-only Redis pilot rule and dedicated contact check')
     parser.add_argument('--redis-pilot-alias-host', action='append', default=[], help='reviewed relay ingress alias')
     args = parser.parse_args()
@@ -708,6 +828,7 @@ def main() -> int:
             or args.lint
             or args.regenerate
             or args.redis_pilot_url is not None
+            or args.scope is not None
         ):
             raise ValueError('Soniox prepare/apply requires its scoped mode and --backup-file only')
         if args.redis_pilot_alias_host and args.redis_pilot_url is None:
@@ -719,10 +840,11 @@ def main() -> int:
             or args.lint
             or args.probe_datasources
             or args.soniox_alert_only
+            or args.scope is not None
         ):
             raise ValueError('--redis-pilot-url is a standalone read-only check')
         if args.regenerate:
-            if args.apply or args.backup_file or args.probe_datasources:
+            if args.apply or args.backup_file or args.probe_datasources or args.scope:
                 raise ValueError('regeneration is offline only')
             regenerate_export(args.rules)
             print(f'Regenerated {len(load_rules(args.rules))} combined/split alert definitions')
@@ -762,10 +884,20 @@ def main() -> int:
             )
         ):
             raise ValueError('Soniox-only apply requires a full source SHA and GitHub run ID')
-        if args.probe_datasources and (args.lint or args.apply or args.backup_file):
+        if args.probe_datasources and (args.lint or args.apply or args.backup_file or args.scope is not None):
             raise ValueError('datasource probes are read-only and cannot be combined with other modes')
         if args.lint:
-            print(f'Validated {len(rules)} combined/split production alert definitions')
+            # Offline: every scope must resolve against the real trees and the
+            # full committed export, so a renamed source or stale UID fails CI.
+            # The Soniox-only mode still narrows `rules`, so validate scopes
+            # against the whole export rather than that dispatch's subset.
+            scopes = monitoring_scope.load()
+            for scope in scopes.values():
+                scoped_rules(all_rules, scope)
+            print(
+                f'Validated {len(rules)} combined/split production alert definitions '
+                f'and {len(scopes)} monitoring scope(s)'
+            )
             return 0
         if args.soniox_alert_only and args.apply:
             raise ValueError('Soniox alert writes require --prepare-soniox-alert then --apply-soniox-alert')
@@ -775,6 +907,13 @@ def main() -> int:
         if not token:
             raise ValueError(f'{args.token_env} is empty')
         api = Grafana(args.grafana_url, token)
+        selected = scoped_rules(rules, monitoring_scope.resolve(args.scope)) if args.scope else None
+        desired = selected if selected is not None else rules
+        if selected is not None:
+            print(f'SCOPE {args.scope}: {len(selected)} rule(s): {",".join(selected)}')
+        # A scoped run never writes the datasource canaries, so its prerequisite
+        # check reads the committed export rather than the scope subset.
+        canaries = {uid: rules[uid] for uid in CANARY_UIDS if uid in rules} if selected is not None else None
         if args.redis_pilot_url is not None:
             differences = check_redis_pilot(api, rules, args.redis_pilot_url, tuple(args.redis_pilot_alias_host))
         elif args.probe_datasources:
@@ -782,12 +921,13 @@ def main() -> int:
         else:
             differences = reconcile(
                 api,
-                rules,
+                desired,
                 backup=args.backup_file,
+                scope=args.scope,
                 source_sha=args.source_sha,
                 source_run_id=args.source_run_id,
                 soniox_alert_only=args.soniox_alert_only,
-                canary_rules=all_rules if args.soniox_alert_only else None,
+                canary_rules=canaries if canaries is not None else (all_rules if args.soniox_alert_only else None),
             )
         for difference in differences:
             print('DRIFT ' + difference)
@@ -796,11 +936,12 @@ def main() -> int:
         if args.redis_pilot_url is not None:
             print('Verified Redis pilot rule and dedicated webhook')
             return 0
-        print(
-            'Canary query probes passed'
-            if args.probe_datasources
-            else f'Verified {len(rules) - int(REDIS_PAGER_UID in rules)} bulk-managed alert definitions; no drift'
-        )
+        if args.probe_datasources:
+            print('Canary query probes passed')
+        elif args.scope:
+            print(f'Verified {len(desired)} {args.scope}-scoped production alert definitions; no drift')
+        elif not args.apply:
+            print(f'Verified {len(rules) - int(REDIS_PAGER_UID in rules)} bulk-managed alert definitions; no drift')
         return 0
     except (ValueError, OSError):
         # Do not expose API bodies, credentials, annotations, or local file contents.

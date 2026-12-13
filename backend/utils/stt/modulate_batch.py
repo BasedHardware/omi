@@ -6,6 +6,7 @@ so ``modulate_batch_async`` holds a socket for the transcription, never an execu
 """
 
 from io import BytesIO
+import logging
 import os
 import wave
 from typing import Any, Dict, List, Optional, Tuple, cast
@@ -25,6 +26,8 @@ from utils.stt.vendor_guard import (
     record_vendor_burn,
 )
 
+logger = logging.getLogger(__name__)
+
 MODULATE_TIMEOUT = httpx.Timeout(connect=10.0, read=300.0, write=30.0, pool=10.0)
 
 
@@ -40,6 +43,17 @@ def wav_duration_seconds(audio_bytes: bytes) -> float:
             return source.getnframes() / rate if rate > 0 else 0.0
     except Exception:
         return 0.0
+
+
+def log_prerecorded_error(log: logging.Logger, error: BaseException, attempt: int) -> None:
+    """Log Modulate prerecorded failure with closed exception type and HTTP status (never body/key)."""
+    http_status = getattr(error.response, 'status_code', None) if isinstance(error, httpx.HTTPStatusError) else None
+    log.error(
+        'Modulate prerecorded error exception_type=%s http_status=%s attempt=%s',
+        type(error).__name__,
+        http_status,
+        attempt,
+    )
 
 
 def modulate_budget_refusal(status_code: int, body: str) -> bool:
@@ -69,9 +83,10 @@ class ModulateBatchError(RuntimeError):
     Bodies, audio and keys never reach either field (the provider stage types attempts from them).
     """
 
-    def __init__(self, kind: str = 'error', *, posted: bool = False):
+    def __init__(self, kind: str = 'error', *, posted: bool = False, status_code: Optional[int] = None):
         self.kind = kind if kind in MODULATE_BATCH_ERROR_KINDS else 'error'
         self.posted = posted
+        self.status_code = status_code if type(status_code) is int and 100 <= status_code <= 599 else None
         super().__init__('modulate_batch_failed')
 
 
@@ -124,16 +139,29 @@ async def modulate_batch_async(
     if not 200 <= status < 300:
         record_vendor_burn(ENDPOINT_STT, 'error', burn_seconds)
         budget = modulate_budget_refusal(status, response.text)
-        if budget or status in (401, 403):
-            # Account state, not a transient: the vendor declined before processing.
+        if budget:
+            # Explicit budget refusal (402 or credit-marked 429): trips fleet-wide funds_refusal.
+            logger.warning('event=modulate_batch_failure kind=credit_refusal http_status=%s', status)
             if fail_fast:
-                record_breaker_quota_error(ENDPOINT_STT, budget=budget)
-            raise ModulateBatchError('credit_refusal', posted=True)
+                record_breaker_quota_error(ENDPOINT_STT, budget=True)
+            raise ModulateBatchError('credit_refusal', posted=True, status_code=status)
+        if status in (401, 403):
+            # Auth/WAF refusal (e.g. a single Cloud Run egress IP blocked by edge WAF): open only
+            # this instance's process-local breaker so it fast-fails over without poisoning the
+            # shared fleet-wide funds_refusal breaker (funds_open_count=3). A true fleet-wide
+            # 401/403 still opens the shared breaker via error_open_rate / all_failed_open_count.
+            logger.warning('event=modulate_batch_failure kind=error http_status=%s', status)
+            if fail_fast:
+                record_breaker_quota_error(ENDPOINT_STT, budget=False)
+            raise ModulateBatchError('error', posted=True, status_code=status)
         if fail_fast:
             record_breaker_other_failure(ENDPOINT_STT)
         if status == 429:
-            raise ModulateBatchError('rate_limited', posted=True)
-        raise ModulateBatchError('error_5xx' if status >= 500 else 'error', posted=True)
+            logger.warning('event=modulate_batch_failure kind=rate_limited http_status=%s', status)
+            raise ModulateBatchError('rate_limited', posted=True, status_code=status)
+        kind = 'error_5xx' if status >= 500 else 'error'
+        logger.warning('event=modulate_batch_failure kind=%s http_status=%s', kind, status)
+        raise ModulateBatchError(kind, posted=True, status_code=status)
     if fail_fast:
         record_breaker_success(ENDPOINT_STT)
     record_vendor_burn(ENDPOINT_STT, 'ok', burn_seconds)

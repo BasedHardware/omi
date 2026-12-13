@@ -118,6 +118,7 @@ APP_CLIENT_PREFIXES = (
     '/v1/what-matters-now',
     '/v2/apps',
     '/v2/capture-coverage',
+    '/v2/capture-receipts',
     '/v2/chat-sessions',
     '/v2/chat/materialize-prompts',
     '/v2/files',

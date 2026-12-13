@@ -20,8 +20,9 @@ CaptureProvider? _liveCaptureProvider(BuildContext context) {
   }
 }
 
-/// Two switches that control voice learning: whether Omi asks the user to tag
-/// voices, and whether naming someone saves a short voice sample of them.
+/// The voice settings at the end of People: whether Omi asks the user to tag voices, whether naming
+/// someone saves a short voice sample of them, and the voices marked Not a Person. The setup card at
+/// the top of People turns things on; this is where they are turned off.
 class VoiceProfileSettingsSection extends StatefulWidget {
   const VoiceProfileSettingsSection({super.key});
 
@@ -45,7 +46,7 @@ class _VoiceProfileSettingsSectionState extends State<VoiceProfileSettingsSectio
       builder: (context, provider, _) {
         final enabled = provider.settingsLoaded;
         return OmiSettingsGroup(
-          header: context.l10n.voiceRecognitionSettings,
+          header: context.l10n.settings,
           children: [
             OmiSettingsRow.toggle(
               key: const Key('voice_settings_ask_to_tag_switch'),

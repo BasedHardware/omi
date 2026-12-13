@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
@@ -92,6 +93,24 @@ void main() {
     expect(lines, hasLength(1));
     expect((jsonDecode(lines.single) as Map<String, dynamic>)['message'], 'after-clear');
     await DebugLogManager.clear();
+  });
+
+  test('logError preserves a distinct exception alongside the message', () async {
+    addTearDown(DebugLogManager.clear);
+    final error = PlatformException(code: 'WrongArguments', message: 'Bluetooth is unauthorized');
+    final stack = StackTrace.fromString('synthetic stack');
+    await DebugLogManager.logError(error, stack, 'FlutterError', {'source': 'dfu'});
+    await DebugLogManager.logError(error);
+    await DebugLogManager.logError(error, null, error.toString());
+
+    final lines = await (await DebugLogManager.getLogFile())!.readAsLines();
+    final rows = lines.map((line) => jsonDecode(line) as Map<String, dynamic>).toList();
+    expect(rows.first['message'], 'FlutterError');
+    expect(rows.first['error'], error.toString());
+    expect(rows.first['stack'], 'synthetic stack');
+    expect(rows.first['extra'], {'source': 'dfu'});
+    expect(rows.skip(1).map((row) => row['message']), everyElement(error.toString()));
+    expect(rows.skip(1).map((row) => row.containsKey('error')), everyElement(false));
   });
 
   test('clear deletes native iOS lifecycle logs', () async {

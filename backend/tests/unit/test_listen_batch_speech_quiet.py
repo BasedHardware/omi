@@ -234,6 +234,7 @@ async def _rotation_pass(monkeypatch, row, speech_clock, *, successor='next', cr
         host.recording_session_ids_by_conversation['unbound'] = 'session-2'
         if create_error:
             raise create_error
+        controller._rotation_pointer_confirmed = True
         state.current_conversation_id = successor
 
     async def seal(conversation_id):
@@ -378,6 +379,7 @@ async def test_a_refused_seal_does_not_loop(monkeypatch, rotation_on):
     fresh = _v3_row(5)
 
     async def create(*, rollover=False, supersede=None):
+        controller._rotation_pointer_confirmed = True
         host.state.current_conversation_id = 'next'
         host.persistence.call.return_value = fresh
 

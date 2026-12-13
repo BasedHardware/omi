@@ -135,6 +135,17 @@ def test_duplicate_reservation_and_settlement(store):
     assert store.rows[('users', 'u', ledger.DAYS, '2026-10-03')]['charged_micro_usd'] == 1000
 
 
+def test_settlement_enables_account_deletion_fence(store, monkeypatch):
+    captured = []
+    monkeypatch.setattr(money, 'record_llm_gateway_attempt', lambda _event, **kwargs: captured.append(kwargs) or True)
+    authority = money.BudgetAuthority(firestore_client=store, redis_client=Redis(), clock=lambda: NOW)
+    reservation = reserve(authority, claim(store))
+
+    assert authority.settle(reservation=reservation, event=event(reservation))
+
+    assert captured[0]['fence_account_deletion'] is True
+
+
 def test_unknown_retains_hold_and_stops_item(store):
     authority = money.BudgetAuthority(firestore_client=store, redis_client=Redis(), clock=lambda: NOW)
     item = claim(store, producer='conversation_mentor_v2')

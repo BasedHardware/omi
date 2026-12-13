@@ -10,10 +10,12 @@ from enum import Enum
 from typing import Any
 
 from google.api_core.exceptions import FailedPrecondition, NotFound
+from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from google.cloud import firestore
 
 from database._client import firestore_failure_reason, is_retryable_firestore_transaction_error, run_transactional
 from models.finalization_owner import python_owns_finalization
+from database.enrichment_outbox_schema import summary_receipt_fields
 from utils.conversations.summary_delivery import (
     PROCESS_CONTEXT,
     MAX_EMPTY_REARMS,
@@ -86,7 +88,7 @@ def record_empty_failure(
     """
     outbox = client.collection(collection).document(document_id)
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def commit(transaction: Any) -> EmptyFailureOutcome:
         old = outbox.get(transaction=transaction).to_dict() or {}
         if old.get('owner') != owner or old.get('task_token') != token or old.get('dormant'):
@@ -146,6 +148,13 @@ def record_empty_failure(
                 summary_seen=enriched,
                 summary_blocked_reason=None if enriched else blocked_reason,
             )
+            if enriched:
+                # The conversation already owns the banked summary. Keep the
+                # same content-free coalescing receipt as a normal completion.
+                updates.update(summary_receipt_fields(old, time.time()))
+            stage_queue_rows(transaction, 'enrichment_outbox', 'done' if enriched else 'parked')
+            if not enriched and conversation.get('summary_due_at') is not None:
+                stage_queue_rows(transaction, 'summary_debt', 'parked')
         if conversation_updates:
             transaction.update(reference, conversation_updates)
         transaction.update(outbox, updates)

@@ -24,12 +24,12 @@ from google.cloud import firestore
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from database import rollout_cohorts as store  # noqa: E402
-from scripts.rollout.ramp_controller import DRAINING_PRECONDITIONS, QUALITY_FLOOR  # noqa: E402
+from database.firestore_target import resolve_database_id  # noqa: E402
+from scripts.rollout.ramp_controller import DEFAULT_TARGET, DRAINING_PRECONDITIONS, QUALITY_FLOOR  # noqa: E402
 from utils.rollout.runtime_percent import write_ramp  # noqa: E402
 from scripts.rollout import live_preflight  # noqa: E402
 
 EXPECTED_TIER = {'prod': 'prod-operator', 'staging': 'dev-operator'}
-DEFAULT_TARGET = {'prod': ('based-hardware', '(default)'), 'staging': ('based-hardware-dev', 'staging')}
 CONTROLLER_ACTOR = 'ramp-controller'
 
 
@@ -116,8 +116,13 @@ def plan_change(args: argparse.Namespace, entry: dict[str, Any] | None) -> tuple
 
 def main(argv: Sequence[str] | None = None, *, client_factory: Callable[..., Any] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    project, database = DEFAULT_TARGET[args.env]
-    project, database = args.project or project, args.database or database
+    env_project, default_database = DEFAULT_TARGET[args.env]
+    project = args.project or env_project
+    try:
+        database = resolve_database_id(project, args.database, default=default_database)
+    except ValueError as error:
+        print(str(error), file=sys.stderr)
+        return 2
     client = (client_factory or firestore.Client)(project=project, database=database)
     try:
         document = store.read_ramp(firestore_client=client, timeout=store.OPERATOR_READ_TIMEOUT_SECONDS)

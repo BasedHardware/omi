@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 
 /// A single audio frame ready for WAL ingestion.
@@ -16,6 +18,9 @@ class WalFrame {
   final int? liveFragmentIndex;
   final int? liveOrdinal;
   final int? liveRingId;
+  final Map<String, dynamic>? ringMark;
+  final int? micSampleStart;
+  final String? micEpoch;
 
   WalFrame({
     required this.payload,
@@ -28,6 +33,9 @@ class WalFrame {
     this.liveFragmentIndex,
     this.liveOrdinal,
     this.liveRingId,
+    this.ringMark,
+    this.micSampleStart,
+    this.micEpoch,
   });
 }
 
@@ -39,8 +47,15 @@ class FrameSyncKey {
   FrameSyncKey(this.bytes);
 
   /// BLE sync key from 3-byte firmware header [packet_id_low, packet_id_high, packet_index].
+  ///
+  /// The key is a detached 3-byte buffer. It does not alias [header], so a
+  /// producer that reuses its packet cannot change a frame already in the WAL.
   factory FrameSyncKey.fromBleHeader(List<int> header) {
-    return FrameSyncKey(List<int>.unmodifiable(header.sublist(0, 3)));
+    final bytes = Uint8List(3);
+    bytes[0] = header[0];
+    bytes[1] = header[1];
+    bytes[2] = header[2];
+    return FrameSyncKey(bytes);
   }
 
   /// Phone mic sync key from monotonic frame index (0-255 wrapping).

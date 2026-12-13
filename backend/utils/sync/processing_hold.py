@@ -17,6 +17,7 @@ from typing import Any
 from prometheus_client import Counter, Histogram, REGISTRY
 from config.merge_before_processing import enabled as merge_before_processing_enabled
 from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL
+from utils.conversations.end_checkpoint_receipt import owes_tail
 from utils.observability.reasons import ReasonFamily, SyncProcessingHoldOutcome, reason_label
 
 QUIET_SECONDS = 600
@@ -24,6 +25,7 @@ MIN_QUIET_SECONDS = 120
 MAX_HOLD_SECONDS = 3600
 MAX_LATE_RUNS = 1
 FIELD = 'sync_processing_hold'
+GO_PENDING_FULL_SNAPSHOT = 'go_pending_full_snapshot'
 
 
 class ProcessingDeferred(RuntimeError):
@@ -196,6 +198,10 @@ def admission(
     apply. No answer, or a false one, leaves the quiet rule exactly as it was.
     """
     state = row.get(FIELD) or {}
+    if owes_tail(row) and not state.get('unprocessed_donor'):
+        if (state.get('full_snapshot') or {}).get('digest') == content_snapshot(row)['digest']:
+            return 'unchanged', None
+        return 'ready', None
     first = timestamp(state.get('pending_since')) or float(obligation['first_pending_at'])
     last = max(timestamp(state.get('last_content_at')), timestamp((row.get('smart_merge') or {}).get('last_merged_at')))
     last = last or first
@@ -241,3 +247,20 @@ def completion_patch(
     state.update(full_snapshot=dict(snapshot), pending_since=None, held=False)
     state.pop('unprocessed_donor', None)
     return state
+
+
+def settlement_patch(
+    existing: Mapping[str, Any],
+    snapshot: dict | None,
+    *,
+    automatic: bool = True,
+) -> dict:
+    state = dict(existing.get(FIELD) or {})
+    if snapshot is not None:
+        state = completion_patch(existing, snapshot, automatic=automatic)
+    else:
+        state.update(pending_since=None, held=False, unprocessed_donor=False)
+    # Retired Go admission markers (Wave B2); clear any left on a source.
+    state.pop('go_admission_candidate', None)
+    state.pop(GO_PENDING_FULL_SNAPSHOT, None)
+    return {FIELD: state}

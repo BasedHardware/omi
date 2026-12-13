@@ -25,7 +25,11 @@ class RefactorFlagAdapter
   }
 
   @override
-  Future<String> settleIdentity(String? identity, {required bool reset}) async => identity ?? 'synthetic-owner';
+  Future<String> settleIdentity(
+    String? identity, {
+    required bool reset,
+  }) async =>
+      identity ?? 'synthetic-owner';
   @override
   bool isBooleanFeatureEnabledCached(String key) {
     onCachedRead?.call();
@@ -60,10 +64,18 @@ class RefactorFlagAdapter
   dynamic noSuchMethod(Invocation invocation) => null;
 }
 
-Future<RefactorFlagAdapter> setRefactorFlags(Map<String, bool> flags, {int reloadFailures = 0}) async {
+Future<RefactorFlagAdapter> setRefactorFlags(
+  Map<String, bool> flags, {
+  int reloadFailures = 0,
+}) async {
   AnalyticsManager.resetForTesting();
   PackageInfo.setMockInitialValues(
-      appName: 'Test', packageName: 'test', version: '1', buildNumber: '1', buildSignature: '');
+    appName: 'Test',
+    packageName: 'test',
+    version: '1',
+    buildNumber: '1',
+    buildSignature: '',
+  );
   final adapter = RefactorFlagAdapter(flags)..reloadFailuresRemaining = reloadFailures;
   AnalyticsManager.configure(adapter);
   await AnalyticsManager.init();

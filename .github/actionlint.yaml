@@ -5,3 +5,10 @@ self-hosted-runner:
     - xcode-27
 
 config-variables: null
+
+paths:
+  .github/workflows/mobile-app-checks.yml:
+    ignore:
+      # GitHub.com exposes these immutable reusable-workflow job properties.
+      # Remove when actionlint's job-context schema includes them.
+      - 'property "workflow_(sha|ref)" is not defined in object type'

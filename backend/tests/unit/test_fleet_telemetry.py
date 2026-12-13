@@ -52,7 +52,7 @@ def client(monkeypatch):
 def test_cardinality_and_generated_contract():
     assert json.loads((ROOT / 'fleet_schema.json').read_text()) == schema(registry())
     assert len(registry()['sync_backlog']['builds']) <= 6
-    assert max_series() == 7658
+    assert max_series() == 8906
     assert max_series() < 10_000
     assert not set(registry()['server_observed_events']) & set(registry()['events'])
 

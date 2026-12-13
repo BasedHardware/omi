@@ -14,6 +14,8 @@ from typing import Any
 import httpx
 from fastapi import FastAPI, HTTPException, Request
 
+from tools_auth import require_tool_call
+
 MAX_REQUEST_CHARS = 2_000
 MAX_OUTPUT_CHARS = 8_000
 STOP_TIMEOUT_SECONDS = 5.0
@@ -65,7 +67,7 @@ def _csv_env(name: str) -> frozenset[str]:
 
 
 def _constant_time_member(value: str, allowed: frozenset[str]) -> bool:
-    return any(hmac.compare_digest(value, candidate) for candidate in allowed)
+    return any(hmac.compare_digest(value.encode(), candidate.encode()) for candidate in allowed)
 
 
 def _safe_id(value: str) -> str:
@@ -200,18 +202,12 @@ def tools_manifest() -> dict[str, Any]:
 
 @app.post("/tools/ask_hermes")
 async def ask_hermes(request: Request) -> dict[str, str]:
-    try:
-        payload = await request.json()
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail="invalid_json") from exc
-    if not isinstance(payload, dict):
-        raise HTTPException(status_code=400, detail="invalid_json")
-
+    payload = await require_tool_call(request)
     settings = Settings.from_env()
     try:
         settings.validate()
-        uid = str(payload.get("uid") or "").strip()
-        app_id = str(payload.get("app_id") or "").strip()
+        uid = payload["uid"]
+        app_id = payload["app_id"]
         tool_name = str(payload.get("tool_name") or "").strip()
         question = str(payload.get("request") or "").strip()
         if not _constant_time_member(uid, settings.allowed_uids):

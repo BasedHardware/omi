@@ -8,8 +8,7 @@ header or a `github_tools_token` query parameter, compared in constant time
 against the `GITHUB_TOOLS_SECRET` environment variable.
 
 Fails closed: 503 when the secret is not configured, 401 when it is missing or
-wrong. Mirrors `plugins/omi-shipbob-app/shipbob_tools_auth.py` and
-`plugins/basic/mentor_webhook_auth.py`.
+wrong. Same pattern as `plugins/hume-ai/hume_tools_auth.py`.
 """
 
 import hmac

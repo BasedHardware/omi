@@ -188,7 +188,7 @@ void main() {
     test('removes the wal after the delete command and a readback showing the bytes gone', () async {
       final connection = _FakeConnection(storageList: [0]);
       final sync = SDCardWalSyncImpl(_Listener())
-        ..testDevice = _device
+        ..testDevice = _device.copyWith(firmwareRevision: '3.0.16')
         ..testConnection = connection
         ..testWals = [_sdWal()];
 
@@ -215,7 +215,7 @@ void main() {
       final connection = _FakeConnection();
       final stale = _sdWal(device: 'omi-0');
       final sync = SDCardWalSyncImpl(_Listener())
-        ..testDevice = _device
+        ..testDevice = _device.copyWith(firmwareRevision: '3.0.16')
         ..testConnection = connection
         ..testWals = [stale];
 
@@ -228,7 +228,7 @@ void main() {
     test('keeps the wal when the delete command is not accepted', () async {
       final connection = _FakeConnection(writeResult: (_, __) => false, storageList: [0]);
       final sync = SDCardWalSyncImpl(_Listener())
-        ..testDevice = _device
+        ..testDevice = _device.copyWith(firmwareRevision: '3.0.16')
         ..testConnection = connection
         ..testWals = [_sdWal()];
 
@@ -242,7 +242,7 @@ void main() {
     test('keeps the wal when the readback still shows the recording on the card', () async {
       final connection = _FakeConnection(storageList: [800000]);
       final sync = SDCardWalSyncImpl(_Listener())
-        ..testDevice = _device
+        ..testDevice = _device.copyWith(firmwareRevision: '3.0.16')
         ..testConnection = connection
         ..testWals = [_sdWal()];
 
@@ -256,7 +256,7 @@ void main() {
     test('keeps the wal when the readback is empty (cannot confirm)', () async {
       final connection = _FakeConnection(storageList: []);
       final sync = SDCardWalSyncImpl(_Listener())
-        ..testDevice = _device
+        ..testDevice = _device.copyWith(firmwareRevision: '3.0.16')
         ..testConnection = connection
         ..testWals = [_sdWal()];
 
@@ -270,7 +270,7 @@ void main() {
       final rejected = _sdWal(timerStart: 4000, fileNum: 2);
       final connection = _FakeConnection(writeResult: (numFile, _) => numFile != 2, storageList: [0]);
       final sync = SDCardWalSyncImpl(_Listener())
-        ..testDevice = _device
+        ..testDevice = _device.copyWith(firmwareRevision: '3.0.16')
         ..testConnection = connection
         ..testWals = [confirmed, rejected];
 
@@ -290,7 +290,7 @@ void main() {
         storageList: [0],
       );
       final sync = SDCardWalSyncImpl(_Listener())
-        ..testDevice = _device
+        ..testDevice = _device.copyWith(firmwareRevision: '3.0.16')
         ..testConnection = connection
         ..testWals = [first, second];
 

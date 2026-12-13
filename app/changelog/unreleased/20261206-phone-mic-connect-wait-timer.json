@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Time the phone mic sheet's minimum Connect wait on one timer instead of the wall clock; the wait users see is unchanged."
+}

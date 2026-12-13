@@ -1,0 +1,16 @@
+{
+  "id": "mobile-conversation-manual-end",
+  "kind": "question",
+  "owner": "Mobile product",
+  "question": "How many conversations do people end themselves per day (per person who captured that day), how often does the server accept the End, and how long does the app wait for that answer? One row per End the app showed feedback for, whichever control started it.",
+  "query": "contracts/analytics/consumers/mobile-conversation-manual-end.sql",
+  "events": [
+    "conversationManualEnd"
+  ],
+  "namespace_property": "$app_namespace",
+  "dimensions": [
+    "git_sha",
+    "build_number"
+  ],
+  "zero_policy": "No rows means nobody ended a conversation by hand in this namespace/build; compare with the server counter omi_conversations_v3_manual_end_home_total before inferring an instrumentation failure."
+}

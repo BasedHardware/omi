@@ -191,6 +191,7 @@ class _WebPaywallPageState extends State<WebPaywallPage> {
         plan: offer.tierId,
         interval: price.interval,
         source: widget.source,
+        currency: price.currency,
       );
       if (!mounted) return;
       if (outcome == PaywallCheckoutOutcome.alreadyPaid) {

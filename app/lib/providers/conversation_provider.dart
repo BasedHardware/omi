@@ -9,7 +9,7 @@ import 'package:omi/backend/schema/gen/speaker_tag_prompts_wire.g.dart';
 
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/widgets.dart' show AppLifecycleState, WidgetsBinding;
+import 'package:flutter/widgets.dart' show AppLifecycleState, WidgetsBinding, WidgetsBindingObserver;
 
 import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/http/api/users.dart';
@@ -87,7 +87,7 @@ Map<DateTime, List<ServerConversation>> groupSearchResultsPreservingRank(Iterabl
   return grouped;
 }
 
-class ConversationProvider extends ChangeNotifier {
+class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
   List<ServerConversation> conversations = [];
   List<ServerConversation> searchedConversations = [];
   Map<DateTime, List<ServerConversation>> groupedConversations = {};
@@ -132,6 +132,13 @@ class ConversationProvider extends ChangeNotifier {
   Timer? _refreshDebounceTimer;
   DateTime? _lastRefreshTime;
   static const Duration _refreshCooldown = Duration(seconds: 60); // Minimum time between refreshes
+  bool Function()? _foregroundProbe;
+  bool _pollLifecycleObserved = false;
+  bool _resumeProcessingPoll = false;
+  bool _resumeInitialFetchRetry = false;
+  bool _resumeDebouncedRefresh = false;
+  Future<dynamic>? _listRefreshFlight;
+  String? _listRefreshKey;
 
   List<ServerConversation> processingConversations = [];
   final Set<String> _failedHomeProcessingIds = {};
@@ -259,17 +266,6 @@ class ConversationProvider extends ChangeNotifier {
       List<ServerConversation>.unmodifiable(groupedConversations.values.expand((group) => group));
 
   Map<String, List<ServerConversation>> Function()? heldHomeEpisodes;
-  void Function(String id, bool pendingDelete)? homeCardSourceChanged;
-  // Display-only Home seeds support selection without populating/persisting detail history.
-  Map<String, ServerConversation> _homeCardSelectionSeeds = {};
-  String _homeCardOwner = '';
-  void setHomeCardSelectionSeeds(List<ServerConversation> seeds) {
-    _homeCardOwner = SharedPreferencesUtil().uid;
-    _homeCardSelectionSeeds = {for (final seed in seeds) seed.id: seed};
-  }
-
-  Map<String, ServerConversation> get _currentHomeSeeds =>
-      _homeCardOwner == SharedPreferencesUtil().uid ? _homeCardSelectionSeeds : const {};
   final ConversationListFetcher? _conversationListFetcher;
   final ConversationLifecycleFetcher _conversationLifecycleFetcher;
   final DailySummariesChecker? _dailySummariesChecker;
@@ -305,6 +301,7 @@ class ConversationProvider extends ChangeNotifier {
     ConversationApi? conversationApi,
     ConversationCacheLoader? conversationCacheLoader,
     MergeConversationFetcher? mergeConversationFetcher,
+    bool Function()? foreground,
   })  : _mergeConversationFetcher = mergeConversationFetcher ??
             (conversationApi?.byId ?? (id) => ConversationApi(baseUrl: Env.apiBaseUrl!).byId(id)),
         _conversationListFetcher = conversationListFetcher,
@@ -334,8 +331,13 @@ class ConversationProvider extends ChangeNotifier {
                     );
                   }),
         _isSignedIn = isSignedIn ?? AuthService.instance.isSignedIn,
-        _conversationCacheLoader = conversationCacheLoader ?? (() => SharedPreferencesUtil().loadCachedConversations()),
+        _conversationCacheLoader = conversationCacheLoader ??
+            (() {
+              final prefs = SharedPreferencesUtil();
+              return prefs.loadCachedConversations(expectedOwnerUid: prefs.uid);
+            }),
         _conversationApi = conversationApi {
+    _foregroundProbe = foreground;
     _setupMergeListener();
     _loadSettings();
     _confirmedDeleteSubscription = _confirmedDeletes.stream.listen((id) {
@@ -414,8 +416,6 @@ class ConversationProvider extends ChangeNotifier {
   }
 
   void clearUserData() {
-    _homeCardSelectionSeeds.clear();
-    homeCardSourceChanged?.call('', false);
     for (final watcher in _mergeWatchers.values) {
       watcher.cancel();
     }
@@ -836,9 +836,18 @@ class ConversationProvider extends ChangeNotifier {
 
     // Cancel any pending refresh
     _refreshDebounceTimer?.cancel();
+    _ensurePollLifecycle();
+    if (!_foregroundPollsAllowed) {
+      _resumeDebouncedRefresh = true;
+      return;
+    }
 
     // Set debounce timer
     _refreshDebounceTimer = Timer(const Duration(milliseconds: 500), () {
+      if (!_foregroundPollsAllowed) {
+        _resumeDebouncedRefresh = true;
+        return;
+      }
       _lastRefreshTime = DateTime.now();
       _fetchNewConversations();
     });
@@ -864,7 +873,32 @@ class ConversationProvider extends ChangeNotifier {
     await _fetchNewConversations(restoreMergeWatches: false, since: since);
   }
 
+  /// Identical in-flight list reads share one GET. A second caller used to bump
+  /// [_conversationFetchRevision] and discard the first response after both had already
+  /// woken the radio.
   Future _fetchNewConversations(
+      {bool restoreMergeWatches = true, bool reconcileHeldRecordings = false, DateTime? since}) {
+    final key = '$restoreMergeWatches|$reconcileHeldRecordings|${since?.millisecondsSinceEpoch}';
+    final inflight = _listRefreshFlight;
+    if (inflight != null && _listRefreshKey == key) return inflight;
+    final flight = _fetchNewConversationsBody(
+      restoreMergeWatches: restoreMergeWatches,
+      reconcileHeldRecordings: reconcileHeldRecordings,
+      since: since,
+    );
+    late final Future<dynamic> tracked;
+    tracked = flight.whenComplete(() {
+      if (identical(_listRefreshFlight, tracked)) {
+        _listRefreshFlight = null;
+        _listRefreshKey = null;
+      }
+    });
+    _listRefreshKey = key;
+    _listRefreshFlight = tracked;
+    return tracked;
+  }
+
+  Future _fetchNewConversationsBody(
       {bool restoreMergeWatches = true, bool reconcileHeldRecordings = false, DateTime? since}) async {
     if (!_isSignedIn()) return;
     final olderPage = _loadMoreToSettle();
@@ -1277,6 +1311,14 @@ class ConversationProvider extends ChangeNotifier {
       _cancelInitialFetchRetry();
       return;
     }
+    _ensurePollLifecycle();
+    // Pausing must not burn a backoff step: the shimmer is not on screen.
+    if (!_foregroundPollsAllowed) {
+      _initialFetchRetryTimer?.cancel();
+      _initialFetchRetryTimer = null;
+      _resumeInitialFetchRetry = true;
+      return;
+    }
     _initialFetchRetryTimer?.cancel();
     final int delaySeconds;
     if (_initialFetchRetryCount < _maxInitialFetchRetries) {
@@ -1290,6 +1332,10 @@ class ConversationProvider extends ChangeNotifier {
       delaySeconds = _slowFetchRetryIntervalSeconds;
     }
     _initialFetchRetryTimer = Timer(Duration(seconds: delaySeconds), () {
+      if (!_foregroundPollsAllowed) {
+        _resumeInitialFetchRetry = true;
+        return;
+      }
       if (conversationsLoadFailed && _isSignedIn()) fetchConversations();
     });
   }
@@ -1307,6 +1353,63 @@ class ConversationProvider extends ChangeNotifier {
     final fetched = await fetchConversations();
     if (!fetched || !_isSignedIn()) return;
     if (checkDailySummaries) await checkHasDailySummaries();
+  }
+
+  /// Whether [showCachedConversations] has rows to put up: the empty, unfiltered list of a signed-in
+  /// account that cached some. Known without reading them, so Home can hold its skeleton from its
+  /// first frame on.
+  bool get hasCachedRowsToShow =>
+      _isSignedIn() &&
+      showsDefaultHome &&
+      conversations.isEmpty &&
+      SharedPreferencesUtil().hasCachedConversationsFor(SharedPreferencesUtil().uid);
+
+  /// Puts last session's rows on Home before the first page is read, and reports whether it did.
+  ///
+  /// Only the empty, unfiltered list of a signed-in account takes them, and only rows the current
+  /// account cached. The fences of a failed page's fallback apply (a sign-out, an owner change, a
+  /// newer read), and one more: no fetch may start while the rows are being read. A fetch tells a
+  /// live update from a stale page object by identity against the list it started with, so a row
+  /// that arrived meanwhile would pass for one and shadow the page's own copy. Await this before
+  /// [getInitialConversations]; that page then replaces these rows in place.
+  Future<bool> showCachedConversations() async {
+    if (!hasCachedRowsToShow) return false;
+    final ownerUid = SharedPreferencesUtil().uid;
+    final generation = _sessionGeneration;
+    final fetchRevision = _conversationFetchRevision;
+    final cached = await _conversationCacheLoader();
+    if (generation != _sessionGeneration ||
+        fetchRevision != _conversationFetchRevision ||
+        !_isSignedIn() ||
+        SharedPreferencesUtil().uid != ownerUid ||
+        !SharedPreferencesUtil().hasCachedConversationsFor(ownerUid)) {
+      return false;
+    }
+    // Only rows Home lists: none a confirmed delete or a merge took, none that processing owns.
+    // Rows delivered during the read (a local phone row) win over an older cached object with that ID.
+    final processingIds = processingConversations
+        .where((conversation) => _isActiveProcessingStatus(conversation.status))
+        .map((conversation) => conversation.id)
+        .toSet();
+    bool shown(ServerConversation conversation) =>
+        _isHomeListRow(conversation) &&
+        !processingIds.contains(conversation.id) &&
+        _matchesActiveConversationFilters(conversation);
+    final restored = <String, ServerConversation>{
+      for (final conversation in _filterPendingDeletes(cached))
+        if (shown(conversation)) conversation.id: conversation,
+      for (final conversation in conversations)
+        if (shown(conversation)) conversation.id: conversation,
+      for (final conversation in _phoneOnlyConversations.values)
+        if (shown(conversation)) conversation.id: conversation,
+    };
+    if (restored.isEmpty) return false;
+    conversations = restored.values.map(_restoreHomeProcessingProjection).toList()
+      ..sort((a, b) => (b.startedAt ?? b.createdAt).compareTo(a.startedAt ?? a.createdAt));
+    if (searchedConversations.isEmpty) searchedConversations = conversations;
+    _groupConversationsByDateWithoutNotify();
+    notifyListeners();
+    return true;
   }
 
   List<ServerConversation> _filterOutConvos(List<ServerConversation> convos) {
@@ -1533,6 +1636,7 @@ class ConversationProvider extends ChangeNotifier {
       var storageCount = 0;
       var page = const ConversationPageHeaders();
       final fetched = await getConversationsResult(
+        acceptHomeListTranscriptEvidence: true,
         heldHomeEpisodes: _homeEpisodeAcknowledgements,
         onStorageCount: (count) => storageCount = count,
         onPageHeaders: (headers) => page = headers,
@@ -1621,7 +1725,6 @@ class ConversationProvider extends ChangeNotifier {
   }
 
   Future<void> addConversation(ServerConversation conversation, {bool preserveHomeStep = true}) async {
-    if (conversation.status == ConversationStatus.completed) homeCardSourceChanged?.call(conversation.id, false);
     conversation = _homeReplacement(conversation, preserveHomeStep);
     if (conversation.deleted || conversation.isMergedDonor || _mergedAwayConversationIds.contains(conversation.id)) {
       return;
@@ -1718,7 +1821,6 @@ class ConversationProvider extends ChangeNotifier {
   void _publishConversationChange() => notifyListeners();
 
   void updateConversationInSortedList(ServerConversation conversation) {
-    homeCardSourceChanged?.call(conversation.id, false);
     _updateConversationProjections(conversation);
   }
 
@@ -1752,9 +1854,6 @@ class ConversationProvider extends ChangeNotifier {
   }
 
   void updateConversation(ServerConversation conversation, {int? index, bool preserveHomeStep = true}) {
-    if (conversation.isLocked || conversation.deleted || conversation.isMergedDonor) {
-      homeCardSourceChanged?.call(conversation.id, false);
-    }
     conversation = _homeReplacement(conversation, preserveHomeStep);
     // Observe the row actually applied: it keeps a retained 'failed' Home step.
     TranscriptionPendingConversations.observe(conversation);
@@ -1826,7 +1925,6 @@ class ConversationProvider extends ChangeNotifier {
   /// Hides [conversation] now and deletes it on the server after [pendingDeleteWindow], unless
   /// [undoDeletedConversation] restores it first. The one delete path for list, bulk and detail.
   Future<void> deleteConversationLocally(ServerConversation conversation, {VoidCallback? onFailure}) async {
-    homeCardSourceChanged?.call(conversation.id, true);
     memoriesToDelete[conversation.id] = conversation;
     SiriIntegration.current.queueDelete('conversation', conversation.id);
     _pendingDeletes.remove(conversation.id)?.timer.cancel();
@@ -1953,7 +2051,6 @@ class ConversationProvider extends ChangeNotifier {
   void _clearDeleteTombstone(String conversationId) => memoriesToDelete.remove(conversationId);
 
   bool _removeConfirmedDeleteFromLists(String id) {
-    homeCardSourceChanged?.call(id, false);
     var removed = _phoneOnlyConversations.remove(id) != null;
     List<ServerConversation> withoutDeleted(List<ServerConversation> rows) {
       if (!rows.any((row) => row.id == id)) return rows;
@@ -1992,11 +2089,75 @@ class ConversationProvider extends ChangeNotifier {
     if (pending == null) return;
     pending.timer.cancel();
     await _restoreDeletedConversation(conversation);
-    homeCardSourceChanged?.call(conversation.id, false);
+  }
+
+  /// Foreground-only list maintenance. Null and `resumed` fetch; `inactive` is already
+  /// the locked phone, so a 15s reconcile must not keep the radio up.
+  bool get _foregroundPollsAllowed {
+    final probe = _foregroundProbe;
+    if (probe != null) return probe();
+    final state = WidgetsBinding.instance.lifecycleState;
+    return state == null || state == AppLifecycleState.resumed;
+  }
+
+  void _ensurePollLifecycle() {
+    if (_foregroundProbe != null || _pollLifecycleObserved || _disposedSessionGeneration != null) return;
+    _pollLifecycleObserved = true;
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _applyPollForeground(state == AppLifecycleState.resumed);
+  }
+
+  @visibleForTesting
+  void debugApplyPollForeground() => _applyPollForeground(_foregroundPollsAllowed);
+
+  void _applyPollForeground(bool foreground) {
+    if (_disposedSessionGeneration != null) return;
+    if (!foreground) {
+      if (_processingReconcileTimer != null || processingConversations.isNotEmpty) {
+        _processingReconcileTimer?.cancel();
+        _processingReconcileTimer = null;
+        if (processingConversations.isNotEmpty) _resumeProcessingPoll = true;
+      }
+      if (_initialFetchRetryTimer != null) {
+        _initialFetchRetryTimer?.cancel();
+        _initialFetchRetryTimer = null;
+        if (conversationsLoadFailed) _resumeInitialFetchRetry = true;
+      }
+      if (_refreshDebounceTimer != null) {
+        _refreshDebounceTimer?.cancel();
+        _refreshDebounceTimer = null;
+        _resumeDebouncedRefresh = true;
+      }
+      return;
+    }
+    if (_resumeProcessingPoll || processingConversations.isNotEmpty) {
+      _resumeProcessingPoll = false;
+      unawaited(() async {
+        await _refreshProcessingLifecycle();
+        if (_disposedSessionGeneration != null || !_foregroundPollsAllowed) return;
+        _syncProcessingReconcileTimer();
+      }());
+    }
+    if (_resumeInitialFetchRetry) {
+      _resumeInitialFetchRetry = false;
+      _scheduleInitialFetchRetry();
+    }
+    if (_resumeDebouncedRefresh) {
+      _resumeDebouncedRefresh = false;
+      unawaited(refreshConversations());
+    }
   }
 
   @override
   void dispose() {
+    if (_pollLifecycleObserved) {
+      WidgetsBinding.instance.removeObserver(this);
+      _pollLifecycleObserved = false;
+    }
     _confirmedDeleteSubscription.cancel();
     _cancelProcessingPlaceholderTimers();
     _processingReconcileTimer?.cancel();
@@ -2299,10 +2460,8 @@ class ConversationProvider extends ChangeNotifier {
 
   /// Get selected conversations sorted by creation date (earliest first)
   List<ServerConversation> get selectedConversations {
-    final selected = {..._currentHomeSeeds, for (final c in conversations) c.id: c}
-        .values
-        .where((c) => selectedConversationIds.contains(c.id))
-        .toList();
+    final selected =
+        {for (final c in conversations) c.id: c}.values.where((c) => selectedConversationIds.contains(c.id)).toList();
     selected.sort((a, b) => a.createdAt.compareTo(b.createdAt));
     return selected;
   }
@@ -2316,7 +2475,7 @@ class ConversationProvider extends ChangeNotifier {
   /// No time gap restrictions - user can merge any conversations they want.
   bool isConversationEligibleForMerge(String conversationId) {
     // Find the conversation
-    final convo = conversations.where((c) => c.id == conversationId).firstOrNull ?? _currentHomeSeeds[conversationId];
+    final convo = conversations.where((c) => c.id == conversationId).firstOrNull;
     if (convo == null) return false;
     if (convo.isLocked) return false;
     if (mergingConversationIds.contains(conversationId)) return false;
@@ -2510,9 +2669,6 @@ class ConversationProvider extends ChangeNotifier {
       return;
     }
     final removed = removedConversationIds.where((id) => id != mergedConversationId).toSet();
-    for (final id in removed) {
-      homeCardSourceChanged?.call(id, false);
-    }
     await _queueConversationPersistence(() async {
       if (!current() || _mergedAwayConversationIds.contains(target.id)) return;
       final cached = await _conversationCacheLoader();

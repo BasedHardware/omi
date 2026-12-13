@@ -185,11 +185,25 @@ def test_distance_boundary_remains_strict(original, monkeypatch):
     assert not FINALIZE.accepts(0.50)
 
 
-def test_embedding_attempt_cap_abstains_without_extra_sentence_or_final_pass(original):
+@pytest.mark.parametrize('positive', [True, False])
+def test_embedding_attempt_cap_abstains_without_extra_sentence_or_final_pass(original, monkeypatch, positive):
+    from utils.conversations.admission import owner_absence_conclusive
+
     lane, cache, calls = original
-    assert stage.resolve_speakers_for_processing(UID, lane.conversation, max_embedding_attempts=1)
+    if not positive:
+        monkeypatch.setattr(stage, 'load_voiceprints_for_resolution', lambda *a, **kw: {'user': np.eye(2, 256)[1]})
+    conversation = lane.conversation
+    sid = conversation.transcript_segments[-1].id
+    lane.receipts.update(segments={sid: dict(is_user=False, person_id='manual')})
+    assert stage.resolve_speakers_for_processing(UID, conversation, max_embedding_attempts=1)
     assert len(calls) == 1 and not lane.gpu
-    assert lane.conversation.speaker_resolution.status == 'unavailable'
+    assert conversation.speaker_resolution.status == 'unavailable'
+    assert not conversation.speaker_resolution.owner_profile_compared
+    assert not owner_absence_conclusive(conversation.transcript_segments, conversation.speaker_resolution)
+    assert conversation.transcript_segments[-1].person_id == 'manual'
+    diag = conversation.owner_recognition_diagnostics['current_resolver']
+    assert diag['effective_attempt_cap'] == 1 and diag['qualified_owner_matches'] == int(positive)
+    assert diag['owner_profile_available'] and diag['stop_reason'] == 'max_embeddings'
 
 
 def test_manual_excerpt_stays_authoritative(original):
@@ -259,7 +273,8 @@ def test_terminal_final_pass_snapshot_cannot_certify_late_membership(original):
     )
 
 
-def test_stale_membership_resets_only_typed_speaker_result_when_inference_is_skipped(original):
+@pytest.mark.parametrize('change', ['append', 'timing_only'])
+def test_stale_membership_resets_only_typed_speaker_result_when_inference_is_skipped(original, change):
     lane, cache, calls = original
     later = deepcopy(lane.conversation.transcript_segments[1:])
     lane.conversation.transcript_segments = lane.conversation.transcript_segments[:1]
@@ -267,8 +282,16 @@ def test_stale_membership_resets_only_typed_speaker_result_when_inference_is_ski
     conversation = lane.conversation
     conversation.speaker_resolution.version = 7
     lifecycle_status = conversation.status
-    conversation.transcript_segments.extend(later)
-    assert stage.resolve_speakers_for_processing(UID, conversation, skip_automatic=True)
+    if change == 'append':
+        conversation.transcript_segments.extend(later)
+    else:
+        conversation.transcript_segments[0].start += 1
+        conversation.transcript_segments[0].end += 1
+    assert stage.resolve_speakers_for_processing(UID, conversation, skip_automatic=True, claim_state='stale')
+    diagnostics = conversation.owner_recognition_diagnostics
+    assert diagnostics['current_resolver']['gate'] == 'skip_automatic_non_claimed'
+    assert diagnostics['current_resolver']['claim_state'] == 'stale'
+    assert diagnostics['first_resolver']['qualified_owner_matches'] == 1
     assert conversation.status == lifecycle_status
     assert conversation.speaker_resolution.status == 'unavailable'
     assert conversation.speaker_resolution.version == 7
@@ -277,3 +300,240 @@ def test_stale_membership_resets_only_typed_speaker_result_when_inference_is_ski
         conversation.transcript_segments
     )
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize('units', [22, 65])
+def test_stage_exhaustion_records_elapsed_time(original, monkeypatch, units):
+    from types import SimpleNamespace
+    from utils.conversations import batch_identity_evidence as evidence
+    from utils.batch_pipeline.artifact_reads import ArtifactReadLimit
+
+    lane, cache, calls = original
+    tick = [0.0]
+    source = lane.conversation.transcript_segments[0]
+    segments = []
+    for i in range(units):
+        seg = deepcopy(source)
+        seg.id = f'seg-{i}'
+        seg.speaker_id_scope = f'final:batch:unit-{i}'
+        seg.provider_speaker = {**(seg.provider_speaker or {}), 'scope': seg.speaker_id_scope}
+        segments.append(seg)
+    lane.conversation.transcript_segments = segments
+    monkeypatch.setattr(evidence, 'time', SimpleNamespace(monotonic=lambda: tick[0]))
+
+    def read(store, uid, conversation, scopes, budget, diagnostics, failure):
+        assert len(scopes) == units
+        for scope in scopes:
+            tick[0] += 1
+            if tick[0] >= 45:
+                raise ArtifactReadLimit('deadline')
+        return {}
+
+    def decode(*args, **kwargs):
+        tick[0] = 45.0
+        raise ArtifactReadLimit('deadline')
+        yield  # Decoder does its reads while the caller advances it.
+
+    monkeypatch.setattr(batch, 'decode_unit_evidence', decode)
+    monkeypatch.setattr(batch, 'read_unit_references', read)
+    result = resolve(lane)
+    diag = result.owner_recognition_diagnostics['current_resolver']
+    assert diag['reference_read_s'] == min(units, 45)
+    assert diag['artifact_decode_s'] == max(0, 45 - units)
+    assert diag['stop_stage'] == ('reference_read_s' if units == 65 else 'artifact_decode_s')
+    assert diag['stop_reason'] == 'read_budget'
+    if units == 65:
+        assert diag['reason'] == 'read_budget'
+    assert diag['scopes_count'] == units
+    assert not calls and not cache and not result.speaker_resolution.owner_profile_compared
+
+
+def test_attempt_cap_embeds_the_label_with_the_most_speech_first(original):
+    from utils.batch_pipeline.projection_segments import projection_segments
+
+    lane, _, calls = original
+    # A short backchannel label precedes the long turn in word order.
+    lane.payload['words'] = [dict(word='Yeah.', timestamp=[0.2, 1.4]), dict(word='Long turn.', timestamp=[1.8, 7.8])]
+    lane.payload['diarization'] = {
+        'turns': [dict(start=0, end=1.6, speaker='SPEAKER_00'), dict(start=1.6, end=8, speaker='SPEAKER_01')]
+    }
+    lane.conversation.transcript_segments = [
+        s for item in lane.items.values() for s in projection_segments(item, lane.binding, lane.payload)
+    ]
+    assert stage.resolve_speakers_for_processing(UID, lane.conversation, max_embedding_attempts=1)
+    # One attempt: the 6s label, not the 1.2s backchannel listed first.
+    assert len(calls) == 1 and len(calls[0]) > 5 * 32000
+
+
+def test_service_without_staging_bucket_refuses_before_any_read(original, monkeypatch, caplog):
+    """Pusher has no staging bucket: refuse typed, never raise RuntimeError from artifacts_for (SCA-8151)."""
+    from utils.batch_pipeline import artifact_policy
+
+    lane, cache, calls = original
+    monkeypatch.delenv('BUCKET_BATCH_PIPELINE', raising=False)
+    monkeypatch.setattr(batch, 'artifacts_for', artifact_policy.artifacts_for)
+    monkeypatch.setattr(batch, 'read_unit_references', lambda *a, **kw: pytest.fail('read without a bucket'))
+    result = resolve(lane)
+    assert result.speaker_resolution.status == 'unavailable'
+    assert result.owner_recognition_diagnostics['current_resolver']['reason'] == 'endpoint_unconfigured'
+    assert 'event=batch_identity_evidence' not in caplog.text
+    assert not calls and not cache
+
+
+def test_reserve_scales_with_units_and_never_takes_most_of_the_budget():
+    from utils.conversations import batch_identity_evidence as evidence
+
+    one = evidence.revalidation_reserve(0, [], 45)
+    many = evidence.revalidation_reserve(47, [0.2] * 47, 45)
+    assert one == pytest.approx(3 * 0.5 * 1.5 + 3)
+    assert many == pytest.approx(3 * 6 * 0.2 * 1.5 + 3)
+    assert evidence.revalidation_reserve(300, [1.0] * 300, 45) == pytest.approx(18)
+    assert evidence.revalidation_reserve(0, [], 5) == pytest.approx(2)
+
+
+def test_check_all_runs_concurrently_and_keeps_context():
+    import contextvars
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    from utils.conversations import batch_identity_evidence as evidence
+
+    marker = contextvars.ContextVar('marker', default=None)
+    workers = evidence.batch_identity_revalidation_executor._max_workers
+    checks_per_call = max(2, (workers + 1) // 2)
+    total_checks = checks_per_call * 2
+    barrier = threading.Barrier(min(workers, total_checks), timeout=5)
+    seen = []
+    active = 0
+    max_active = 0
+    lock = threading.Lock()
+
+    def run(value):
+        nonlocal active, max_active
+        marker.set(value)
+
+        def check():
+            nonlocal active, max_active
+            with lock:
+                active += 1
+                max_active = max(max_active, active)
+            barrier.wait()
+            seen.append(marker.get())
+            with lock:
+                active -= 1
+            return True
+
+        return evidence.check_all([check] * checks_per_call)
+
+    with ThreadPoolExecutor(max_workers=2) as callers:
+        futures = [callers.submit(run, value) for value in ('first', 'second')]
+        assert all(future.result(timeout=10) for future in futures)
+    assert max_active == min(workers, total_checks)
+    assert sorted(seen) == sorted(['first'] * checks_per_call + ['second'] * checks_per_call)
+    assert not evidence.check_all([lambda: True, lambda: False])
+
+    def refuse():
+        raise PermissionError('batch evidence changed')
+
+    with pytest.raises(PermissionError):
+        evidence.check_all([lambda: True, refuse])
+
+
+def test_decoding_stops_in_time_for_revalidation(original, monkeypatch):
+    """A long conversation keeps its decoded units instead of failing revalidation past the deadline."""
+    from types import SimpleNamespace
+    from utils.conversations import batch_identity_evidence as evidence
+    from utils.batch_pipeline.artifact_reads import ArtifactReadLimit
+
+    lane, cache, calls = original
+    tick = [0.0]
+    monkeypatch.setattr(evidence, 'time', SimpleNamespace(monotonic=lambda: tick[0]))
+    deadline = 45.0
+    checked = []
+
+    def validate():
+        if tick[0] >= deadline:
+            raise ArtifactReadLimit('artifact read deadline')
+        checked.append(tick[0])
+        return True
+
+    def read(store, uid, conversation, units, budget, diagnostics, failure):
+        return {'u': ('item', 'uri', SimpleNamespace(private_cloud_sync_enabled=True), 'policy')}
+
+    def decode(uid, conversation, references, store, artifacts, budget, deadline_arg, *a, **kw):
+        assert deadline_arg == deadline
+        while True:
+            tick[0] += 2.0  # Each unit costs two seconds of reads.
+            if tick[0] >= budget.deadline:
+                raise ArtifactReadLimit('artifact read deadline')
+            yield SimpleNamespace(segment_id='u', capture_at=0), b'', [], validate
+
+    monkeypatch.setattr(batch, 'read_unit_references', read)
+    monkeypatch.setattr(batch, 'decode_unit_evidence', decode)
+    reasons = []
+    result = evidence.load(
+        UID,
+        lane.conversation,
+        deadline,
+        cache={},
+        clip_seconds={},
+        extract=lambda *a, **kw: pytest.fail('no labels to embed'),
+        max_attempts=10,
+        reason=reasons.append,
+    )
+    assert reasons == ['read_budget']
+    assert tick[0] < deadline
+    result.validate()  # Later revalidation still has time left.
+    assert checked and max(checked) < deadline
+
+
+def test_read_timeout_after_a_unit_keeps_its_partial_vector(original, monkeypatch):
+    from types import SimpleNamespace
+    from utils.conversations import batch_identity_evidence as evidence
+    from utils.batch_pipeline.artifact_reads import ArtifactReadLimit
+
+    lane, _, _ = original
+    segment = lane.conversation.transcript_segments[0]
+    tick = [0.0]
+    monkeypatch.setattr(evidence, 'time', SimpleNamespace(monotonic=lambda: tick[0]))
+    monkeypatch.setattr(
+        evidence.voice_centroids,
+        'extract',
+        lambda wav, turns, capture_at, extractor, **kwargs: (
+            kwargs['measured_windows'].__setitem__('SPEAKER_00', [(0.0, 2.0)])
+            or {'labels': [{'label': 'SPEAKER_00', 'vector': np.eye(1, 256)[0], 'seconds': 2.0}]}
+        ),
+    )
+
+    def read(store, uid, conversation, units, budget, diagnostics, failure):
+        return {'u': ('item', 'uri', SimpleNamespace(private_cloud_sync_enabled=True), 'policy')}
+
+    def decode(uid, conversation, references, store, artifacts, budget, deadline_arg, *a, **kw):
+        kw['identity_turns']['u'] = [{'speaker': 'SPEAKER_00', 'start': 0.0, 'end': 2.0}]
+        yield (
+            SimpleNamespace(segment_id='u', capture_at=0),
+            b'',
+            [
+                {
+                    'segment_id': segment.id,
+                    'projection_speaker': ('projection', 'SPEAKER_00'),
+                    'timestamp': (0.0, 2.0),
+                }
+            ],
+            lambda: True,
+        )
+        raise ArtifactReadLimit('synthetic read deadline after a completed unit')
+
+    monkeypatch.setattr(batch, 'read_unit_references', read)
+    monkeypatch.setattr(batch, 'decode_unit_evidence', decode)
+    result = evidence.load(
+        UID,
+        lane.conversation,
+        45.0,
+        cache={},
+        clip_seconds={},
+        extract=lambda *a, **kw: np.eye(1, 256)[0],
+        max_attempts=10,
+        reason=lambda _: None,
+    )
+    assert segment.id in result.vectors
+    assert result.vectors[segment.id].shape == (256,)

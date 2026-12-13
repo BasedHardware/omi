@@ -42,7 +42,7 @@ String onDeviceModelStatusLabel(AppLocalizations l10n, OnDeviceModelStatus statu
     case OnDeviceModelPhase.unsupported:
       return l10n.onDeviceModelUnsupported;
     case OnDeviceModelPhase.notDownloaded:
-      return l10n.onDeviceModelNotDownloaded;
+      return status.waitingForCharger ? l10n.onDeviceWaitingForCharger : l10n.onDeviceModelNotDownloaded;
     case OnDeviceModelPhase.waitingForWifi:
       return l10n.onDeviceWaitingForWifi;
     case OnDeviceModelPhase.downloading:

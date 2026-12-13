@@ -7,6 +7,7 @@ import time
 import hashlib
 import math
 
+from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from google.cloud import firestore
 
 COLLECTION = 'processing_backlog_items'
@@ -99,6 +100,12 @@ def stage_transition(
         },
         merge=True,
     )
+    if row and not prior:
+        stage_queue_rows(tx, 'processing_backlog', 'parked')
+    elif prior and not row:
+        stage_queue_rows(
+            tx, 'processing_backlog', 'released', accepted_at=prior.get('queued_at'), disposition='released'
+        )
     if row:
         tx.set(ref, row)
     else:
@@ -126,7 +133,7 @@ def start(
         hashlib.sha256(request_key.encode()).hexdigest()
     )
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def commit(tx):
         current = ref.get(transaction=tx).to_dict() or {}
         seen = receipt.get(transaction=tx)
@@ -170,6 +177,8 @@ def start(
             'cursor_audio': None,
             'cursor_text': None,
         }
+        if current.get('state') != 'processing':
+            stage_queue_rows(tx, 'processing_backlog_choices', 'in')
         tx.set(ref, updates, merge=True)
         return {**current, **updates}
 
@@ -232,12 +241,15 @@ def claim(uid: str, token: str, period: str) -> str | None:
     client = get_firestore_client()
     ref = summary_ref(uid)
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def commit(tx):
         row = ref.get(transaction=tx).to_dict() or {}
         if row.get('state') != 'processing' or row.get('token') != token or row.get('period') != period:
+            if row.get('state') == 'processing':
+                stage_queue_rows(tx, 'processing_backlog_choices', 'noop')
             return None
         if row.get('lease_until', 0) > time.time():
+            stage_queue_rows(tx, 'processing_backlog_choices', 'noop')
             return None
         lease = uuid4().hex
         tx.update(ref, {'lease': lease, 'lease_until': time.time() + 1800})
@@ -386,7 +398,7 @@ def finish(uid: str, token: str, lease: str, period: str) -> bool:
     client = get_firestore_client()
     ref = summary_ref(uid)
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def commit(tx):
         row = ref.get(transaction=tx).to_dict() or {}
         if row.get('token') != token or row.get('lease') != lease or row.get('lease_until', 0) <= time.time():
@@ -423,6 +435,8 @@ def finish(uid: str, token: str, lease: str, period: str) -> bool:
             # same-month upgrade above. Only the transaction owns this rewind.
             tx.update(ref, {'cursor_audio': None, 'cursor_text': None, 'scope_skipped': False, 'lease_until': 0})
             return False
+        if row.get('state') == 'processing':
+            stage_queue_rows(tx, 'processing_backlog_choices', 'done')
         tx.update(ref, {'state': 'waiting_choice', 'pending_upgrade': {}, 'lease_until': 0})
         return False
 
@@ -436,7 +450,7 @@ def remove(uid: str, identity: str) -> None:
     client = get_firestore_client()
     staged = False
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def commit(tx):
         nonlocal staged
         staged = stage_transition(tx, uid, identity, {}, {'processing_deferred': False})

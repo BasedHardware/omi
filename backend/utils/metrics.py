@@ -1,8 +1,8 @@
-import os
 import re
 import threading
 from typing import TYPE_CHECKING, Any
 
+from config.backend_sync_workers import sidecar_port, worker_directory
 from database.fsr_cache_telemetry import OMI_FALLBACK_TOTAL as OMI_FALLBACK_TOTAL
 from utils.conversation_relevance_labels import DECISION_TRIGGERS, TERMINAL_METRIC_TRIGGERS, TERMINAL_METRIC_REASONS
 
@@ -25,6 +25,7 @@ from utils.observability import (
     speaker_evidence_erasure as _evidence_erasure,  # pyright: ignore[reportUnusedImport]  # noqa: F401
 )
 from utils.sync import absorption_metrics as _absorption_metrics  # pyright: ignore[reportUnusedImport]  # noqa: F401
+from utils.observability import exception_events as _exception_events
 
 if TYPE_CHECKING:
     from fastapi import Response
@@ -32,6 +33,10 @@ if TYPE_CHECKING:
 # All metrics endpoints import this module. prometheus_client otherwise exports a second _created
 # series for every Counter and Histogram child, including idle zero children.
 disable_created_metrics()
+
+# Count `event=<name> ... exception_type=<Type>` log lines so a loop that fails the same way every
+# pass is alertable (omi-error-loop-repeating, SCA-7910).
+_exception_events.install()
 
 OMI_MCP_OAUTH_TOKEN_TOTAL = Counter(
     'omi_mcp_oauth_token_total',
@@ -954,7 +959,7 @@ FINALIZATION_DEAD_LETTER_CAUSES = (  # closed set; mirror smart_merge._INCOMPLET
 OMI_CONVERSATION_FINALIZATION_DEAD_LETTER_TOTAL = Counter(
     'omi_conversation_finalization_dead_letter_total',
     'Terminal listen finalization jobs by bounded cause class',
-    ['cause'],
+    ['cause', 'engine', 'population'],
 )
 OMI_CONVERSATION_FINALIZATION_BUDGET_REQUEUES_TOTAL = Counter(
     'omi_conversation_finalization_budget_requeues_total',
@@ -962,10 +967,10 @@ OMI_CONVERSATION_FINALIZATION_BUDGET_REQUEUES_TOTAL = Counter(
     ['cause'],
 )
 
-# Zero-initialize the closed cause set so an idle process exports every
-# series, distinguishing no dead-letters yet from a missing scrape target.
+# Pre-create the bounded label combinations so idle scrapes report zero.
 for _cause in FINALIZATION_DEAD_LETTER_CAUSES:
-    OMI_CONVERSATION_FINALIZATION_DEAD_LETTER_TOTAL.labels(cause=_cause)
+    for _population in ('ordinary_sync', 'other'):
+        OMI_CONVERSATION_FINALIZATION_DEAD_LETTER_TOTAL.labels(cause=_cause, engine='python', population=_population)
     OMI_CONVERSATION_FINALIZATION_BUDGET_REQUEUES_TOTAL.labels(cause=_cause)
 
 LISTEN_FINALIZATION_STALE_PROCESSING_RECONCILIATIONS_TOTAL = Counter(
@@ -1102,6 +1107,22 @@ OMI_PIPELINE_RECORD_WAIT_MEMO_HITS_TOTAL = Counter(
     'omi_pipeline_record_wait_memo_hits_total',
     'Registered-record upload wait memo hits by bounded memo kind',
     ['memo'],
+)
+
+OMI_SYNC_COVERAGE_MULTIPART_WAITS_TOTAL = Counter(
+    'omi_sync_coverage_multipart_waits_total',
+    'Multipart uploads answered by a recording audio coverage wait',
+    ['protocol'],
+)
+
+OMI_SYNC_COVERAGE_PRECHECK_DEFERRALS_TOTAL = Counter(
+    'omi_sync_coverage_precheck_deferrals_total',
+    'WAL multipart uploads deferred by an exact coverage precheck',
+)
+
+OMI_SYNC_COVERAGE_PRECHECK_AVOIDED_AUDIO_BYTES_TOTAL = Counter(
+    'omi_sync_coverage_precheck_avoided_audio_bytes_total',
+    'Signed original audio bytes represented by deferred WAL multipart attempts',
 )
 
 OMI_SYNC_RECORDING_AGE_SECONDS = Histogram(
@@ -1268,14 +1289,6 @@ OMI_VAD_GATE_SESSIONS_TOTAL = Counter(
     ['mode'],
 )
 
-# D2 edge shadow mirrors (utils/stt/edge_shadow.py). outcome: completed,
-# queue_full, connect_failed, send_failed, edge_closed.
-OMI_LISTEN_EDGE_SHADOW_SESSIONS_TOTAL = Counter(
-    'omi_listen_edge_shadow_sessions_total',
-    'Listen sessions mirrored to listen-edge by how the mirror ended',
-    ['outcome'],
-)
-
 OMI_LIVE_STT_TERMINAL_TOTAL = Counter(
     'omi_live_stt_terminal_total',
     'Terminal live-STT outcomes for accepted attempts by bounded labels',
@@ -1361,6 +1374,12 @@ OMI_LISTEN_ACCEPTED_TOTAL = Counter(
 OMI_LISTEN_LIVE_NO_AUDIO_SESSIONS = Gauge(
     'omi_listen_live_no_audio_sessions',
     'Open backend-STT sockets awaiting first decoded frame for 300s, or receiving no raw byte frames for 300s afterward',
+)
+
+OMI_LISTEN_RECEIVE_FAILURES_TOTAL = Counter(
+    'omi_listen_receive_failures_total',
+    'Unexpected receive-loop exceptions that set Listen close code 1011, by bounded operation and session state',
+    ['operation', 'category', 'client_platform', 'transcription_source', 'first_audio', 'provider'],
 )
 
 OMI_LISTEN_REALTIME_DEMAND_SECONDS_TOTAL = Counter(
@@ -1680,6 +1699,12 @@ PUSHER_READY.set(1)
 PUSHER_DRAIN_IN_PROGRESS.set(0)
 
 
+OMI_SYNC_SPEECH_DETECTED_NO_TEXT_COMPLETIONS_TOTAL = Counter(
+    'omi_sync_speech_detected_no_text_completions_total',
+    'New completed sync jobs with verified speech and no recovered text in at least one unit',
+    ['protocol', 'lane'],
+)
+
 OMI_SYNC_JOB_POLL_REQUESTS_TOTAL = Counter(
     'omi_sync_job_poll_requests_total',
     'Authenticated GET /v2/sync-local-files/{job_id} requests, including rejected polls',
@@ -1748,7 +1773,14 @@ def metrics_response() -> 'Response':
     # /metrics route needs the web framework.
     from fastapi import Response
 
-    return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)
+    registry = REGISTRY
+    if directory := worker_directory():
+        # Shared metrics imports must stay usable without the Prometheus subpackages
+        # and worker runtime. Only the opted-in scrape needs the group registry.
+        from utils.sync.worker_metrics import worker_group_registry
+
+        registry = worker_group_registry(directory)
+    return Response(content=generate_latest(registry), media_type=CONTENT_TYPE_LATEST)
 
 
 _sidecar_server_lock = threading.Lock()
@@ -1758,15 +1790,8 @@ _sidecar_server_thread: threading.Thread | None = None
 
 def start_metrics_sidecar_server() -> None:
     """Expose the process registry only on loopback for the Cloud Run sidecar."""
-    raw_port = os.environ.get('PROMETHEUS_SIDECAR_PORT', '').strip()
-    if not raw_port:
+    if (port := sidecar_port()) is None:
         return
-    try:
-        port = int(raw_port)
-    except ValueError as exc:
-        raise RuntimeError('PROMETHEUS_SIDECAR_PORT must be an integer') from exc
-    if not 1 <= port <= 65535:
-        raise RuntimeError('PROMETHEUS_SIDECAR_PORT must be between 1 and 65535')
 
     global _sidecar_server, _sidecar_server_thread
     with _sidecar_server_lock:

@@ -525,6 +525,99 @@ def test_finalization_status_distinguishes_success_from_fenced_completion(monkey
     assert status['fanout_status'] == 'fenced'
 
 
+def test_go_finalization_status_uses_workerd_for_current_binding(monkeypatch):
+    from utils.conversations import workerd_finalization_status
+
+    binding = {
+        'finalization_engine': 'go',
+        'finalization_owner_epoch': 2,
+        'finalization_revision': 3,
+    }
+    job = {
+        **binding,
+        'uid': 'uid-1',
+        'conversation_id': 'conversation-1',
+        'processing_trigger': 'sync_update',
+        'status': 'leased',
+        'attempt_count': 0,
+    }
+    monkeypatch.setattr(
+        lifecycle_service.conversations_db,
+        'get_conversation',
+        lambda *_: {**binding, 'finalization_job_id': 'job-1'},
+    )
+    monkeypatch.setattr(lifecycle_service.jobs_db, 'get_finalization_job', lambda _: job)
+    read = MagicMock(return_value={'status': 'queued', 'attempt_count': 2, 'terminal_outcome': 'unknown'})
+    monkeypatch.setattr(workerd_finalization_status, 'read_status', read)
+    status = lifecycle_service.get_finalization_status('uid-1', 'conversation-1')
+    read.assert_called_once_with('uid-1', 'conversation-1', 'job-1', 3)
+    assert status is not None
+    assert (status['status'], status['terminal'], status['retryable'], status['attempt_count']) == (
+        'queued',
+        False,
+        True,
+        2,
+    )
+
+    read.side_effect = workerd_finalization_status.StatusUnavailable()
+    status = lifecycle_service.get_finalization_status('uid-1', 'conversation-1')
+    assert status is not None
+    assert (status['status'], status['terminal'], status['retryable'], status['attempt_count']) == (
+        'leased',
+        False,
+        True,
+        0,
+    )
+
+    read.reset_mock()
+    job['finalization_owner_epoch'] = 1
+    assert lifecycle_service.get_finalization_status('uid-1', 'conversation-1') is None
+    read.assert_not_called()
+
+
+def test_completed_folded_job_status_survives_handback(monkeypatch):
+    from utils.conversations import workerd_finalization_status
+
+    custody = {
+        'generation': 'conversation_v1',
+        'job_id': 'job-1',
+        'uid': 'uid-1',
+        'conversation_id': 'conversation-1',
+        'processing_trigger': 'sync_update',
+        'finalization_engine': 'go',
+        'finalization_owner_epoch': 2,
+        'finalization_revision': 3,
+        'status': 'completed',
+        'terminal_outcome': 'success',
+        'fanout_status': 'completed',
+        'go_fanout_sync_revision': 5,
+        'handed_back_sync_revision': 5,
+    }
+    source = {
+        'finalization_engine': 'python',
+        'finalization_owner_epoch': 3,
+        'finalization_revision': 3,
+        'finalization_job_id': 'job-1',
+        'go_finalization_custody': custody,
+    }
+    monkeypatch.setattr(lifecycle_service.conversations_db, 'get_conversation', lambda *_: source)
+    lookup = MagicMock(return_value=None)
+    read = MagicMock()
+    monkeypatch.setattr(lifecycle_service.jobs_db, 'get_finalization_job', lookup)
+    monkeypatch.setattr(workerd_finalization_status, 'read_status', read)
+
+    status = lifecycle_service.get_finalization_status('uid-1', 'conversation-1')
+    assert status is not None
+    assert status['job_id'] == 'job-1'
+    assert status['status'] == 'completed' and status['terminal'] is True
+    assert status['terminal_outcome'] == 'success' and status['fanout_status'] == 'completed'
+    assert lifecycle_service.get_finalization_status('wrong-user', 'conversation-1') is None
+    source['finalization_owner_epoch'] = 4
+    assert lifecycle_service.get_finalization_status('uid-1', 'conversation-1') is None
+    lookup.assert_not_called()
+    read.assert_not_called()
+
+
 def test_byok_live_session_uses_pusher_even_when_platform_jobs_use_cloud_tasks(monkeypatch):
     intent = {'job_id': 'job-1', 'status': 'blocked_byok', 'dispatch_generation': 1, 'requires_byok': True}
     enqueue = MagicMock()
@@ -2621,7 +2714,9 @@ def _budget_counter(cause):
 
 
 def _dead_letter_counter(cause):
-    return finalization_service.OMI_CONVERSATION_FINALIZATION_DEAD_LETTER_TOTAL.labels(cause=cause)._value.get()
+    return finalization_service.OMI_CONVERSATION_FINALIZATION_DEAD_LETTER_TOTAL.labels(
+        cause=cause, engine='python', population='other'
+    )._value.get()
 
 
 @pytest.mark.anyio
@@ -2998,7 +3093,7 @@ async def test_success_path_is_unchanged_and_never_grants_a_requeue(monkeypatch,
 def test_dead_letter_counters_zero_initialize_the_closed_cause_set():
     causes = set(finalization_service.FINALIZATION_DEAD_LETTER_CAUSES)
     dead_letter_children = {
-        sample.labels['cause']
+        (sample.labels['cause'], sample.labels['engine'], sample.labels['population'])
         for sample in list(finalization_service.OMI_CONVERSATION_FINALIZATION_DEAD_LETTER_TOTAL.collect())[0].samples
     }
     requeue_children = {
@@ -3007,7 +3102,9 @@ def test_dead_letter_counters_zero_initialize_the_closed_cause_set():
             0
         ].samples
     }
-    assert dead_letter_children == causes
+    assert dead_letter_children == {
+        (cause, 'python', population) for cause in causes for population in ('ordinary_sync', 'other')
+    }
     assert requeue_children == causes
     # The normalizer is load-bearing for the reconciler's wider live codes.
     assert finalization_service._normalize_dead_letter_cause('record_owner_contention') == 'unknown'

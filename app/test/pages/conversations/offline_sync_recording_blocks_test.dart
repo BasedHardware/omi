@@ -13,6 +13,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:omi/backend/http/api/sync_job_cancel.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
@@ -22,6 +23,8 @@ import 'package:omi/pages/conversations/auto_sync_page.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/user_provider.dart';
+import 'package:omi/services/wals/local_wal_sync.dart' show PhoneRecordingReview;
+import 'package:omi/services/wals/server_cancel_pause.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/storage_clear.dart';
 import 'package:omi/services/wals/wal_derived_sync_views.dart';
@@ -77,6 +80,14 @@ Future<void> _frame(WidgetTester tester, String name) async {
   });
 }
 
+class _Review extends Fake implements PhoneRecordingReview {
+  @override
+  int get seconds => 60;
+
+  @override
+  int get count => 1;
+}
+
 /// Offline Sync lists recordings, not the 75 s / 3 min files capture writes. A customer's day of
 /// recording read as dozens of identical rows, and ten "too old" files from one afternoon were ten
 /// Delete buttons.
@@ -88,6 +99,22 @@ class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvi
     this.relistOnDiscover = const [],
   });
 
+  PhoneRecordingReview? review;
+  final confirmed = <PhoneRecordingReview>[];
+
+  @override
+  bool get supportsGroupedRecordingDelete => false;
+
+  @override
+  bool get canReviewPhoneRecordings => review != null;
+  @override
+  PhoneRecordingReview? reviewPhoneRecordings() => review;
+  @override
+  Future<bool> confirmPhoneRecordings(PhoneRecordingReview snapshot) async {
+    confirmed.add(snapshot);
+    return true;
+  }
+
   final List<Wal> wals;
   final bool removeOnDelete;
   final List<Wal> relistOnDiscover;
@@ -96,10 +123,21 @@ class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvi
   int retried = 0;
   int discovered = 0;
   String? skipDeleteId;
+  SyncJobCancelResult? serverCancel;
   final manuallyRetried = <Wal>[];
 
   @override
   Future<void> syncWal(Wal wal) async => manuallyRetried.add(wal);
+
+  @override
+  Future<void> refreshWals() async {
+    discovered++;
+    for (final wal in relistOnDiscover) {
+      if (!wals.any((current) => current.id == wal.id && current.storage == wal.storage)) {
+        wals.add(wal);
+      }
+    }
+  }
 
   @override
   bool canPlayOrShareWal(Wal wal) => wal.filePath != null;
@@ -120,7 +158,7 @@ class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvi
   @override
   List<Wal> walsForDisplayFilter(WalDisplayFilter filter) => wals;
   @override
-  Future<void> deleteWal(
+  Future<SyncJobCancelResult?> deleteWal(
     Wal wal, {
     String? firmwareVersion,
     bool refreshDevice = true,
@@ -130,6 +168,7 @@ class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvi
       wals.remove(wal);
     }
     notifyListeners();
+    return serverCancel;
   }
 
   @override
@@ -219,6 +258,9 @@ class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvi
 }
 
 class _Device extends ChangeNotifier implements DeviceProvider {
+  @override
+  bool get havingNewFirmware => false;
+
   @override
   String get currentFirmwareVersion => 'Unknown';
   @override
@@ -365,6 +407,115 @@ void main() {
   });
 
   testWidgets(
+    'phone-only recordings stay on the phone unless the reviewed subset is confirmed',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      final start = DateTime.now().subtract(const Duration(hours: 2)).millisecondsSinceEpoch ~/ 1000;
+      Wal phone(int offset, int seconds) => Wal(
+            timerStart: start + offset,
+            codec: BleAudioCodec.opus,
+            seconds: seconds,
+            status: WalStatus.miss,
+            storage: WalStorage.disk,
+            device: 'phone',
+            filePath: 'fixture-$offset.pcm',
+            onDeviceOnly: true,
+          );
+      final sync = await _pump(
+          tester,
+          [
+            phone(600, 120),
+            phone(0, 60),
+          ],
+          render: true);
+      expect(find.text('All recordings synced'), findsNothing);
+      expect(find.textContaining('3m on this phone'), findsOneWidget);
+      expect(find.text('Waiting to sync'), findsNothing);
+      expect(find.text('Review recordings'), findsNothing);
+
+      final review = _Review();
+      sync.review = review;
+      sync.notifyListeners();
+      await tester.pumpAndSettle();
+      await _frame(tester, 'phone-recordings');
+      await tester.tap(find.text('Review recordings'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Send 1 min of recordings'), findsOneWidget);
+      expect(find.textContaining('This uses cloud minutes.'), findsOneWidget);
+      await _frame(tester, 'phone-recordings-confirm');
+      await tester.tap(find.text('Keep on phone'));
+      await tester.pumpAndSettle();
+      expect(sync.confirmed, isEmpty);
+
+      await tester.tap(find.text('Review recordings'));
+      await tester.pumpAndSettle();
+      sync.review = _Review();
+      await tester.tap(find.text('Send to cloud'));
+      await tester.pumpAndSettle();
+      expect(sync.confirmed.single, same(review));
+      expect(sync.manuallyRetried, isEmpty);
+
+      // Eligibility can change between drawing the row and opening the review.
+      sync.review = null;
+      await tester.tap(find.text('Review recordings'));
+      await tester.pumpAndSettle();
+      final l = AppLocalizations.of(tester.element(find.byType(AutoSyncPage)));
+      expect(find.text(l.syncPhoneReviewFailed), findsOneWidget);
+      expect(find.text('Send to cloud'), findsNothing);
+      expect(sync.confirmed, hasLength(1));
+      debugDefaultTargetPlatformOverride = null;
+    },
+  );
+
+  testWidgets(
+    'Offline Sync shows a single No date group and opens the grouped files',
+    (tester) async {
+      Wal recording(DateTime start, int seconds) => Wal(
+            timerStart: start.millisecondsSinceEpoch ~/ 1000,
+            codec: BleAudioCodec.opus,
+            seconds: seconds,
+            status: WalStatus.miss,
+            storage: WalStorage.disk,
+            device: 'pendant',
+            filePath: 'fixture.pcm',
+          );
+      final future = DateTime(2050, 1, 15, 11, 59);
+      final wals = [
+        recording(future.add(const Duration(seconds: 90)), 90),
+        recording(future, 90),
+        recording(DateTime(2029, 1, 3, 9, 41), 120),
+        recording(DateTime.now().subtract(const Duration(hours: 1)), 60),
+      ];
+      final timestamps = wals.map((wal) => wal.timerStart).toList();
+      final sync = await _pump(tester, wals, render: true, textScale: 1.5);
+      final groupedRow = find.text('3m');
+      await tester.scrollUntilVisible(
+        groupedRow,
+        120,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('No date'), findsOneWidget);
+      expect(find.text('2m'), findsOneWidget);
+      expect(
+        find.textContaining(RegExp(r'2050|2029|11:59|9:41')),
+        findsNothing,
+      );
+      await _frame(tester, '003-mobile-offline-sync-no-date');
+
+      await tester.tap(groupedRow);
+      await tester.pumpAndSettle();
+      expect(find.text('No date · 3m'), findsOneWidget);
+      expect(find.text('No date · 1m 30s'), findsNWidgets(2));
+      expect(find.text('Share Recording'), findsOneWidget);
+      expect(sync.deleted, isEmpty);
+      expect(sync.manuallyRetried, isEmpty);
+      expect(sync.wals.map((wal) => wal.timerStart), timestamps);
+      await _frame(tester, '004-mobile-offline-sync-no-date-files');
+    },
+  );
+
+  testWidgets(
     'one continuous recording is one row with one Delete, not one per file',
     (tester) async {
       await _pump(tester, _tooOldAfternoon());
@@ -452,7 +603,7 @@ void main() {
       // #21177 follow-up: the card offered Sync for these, and Sync skipped them.
       await _pump(tester, _tooOldAfternoon());
 
-      expect(find.textContaining('need attention'), findsWidgets);
+      expect(find.text('Needs attention · 1 recording'), findsOneWidget);
       expect(find.text('Sync'), findsNothing);
       expect(
         find.byKey(const Key('offline_sync_card_retry_attention')),
@@ -527,6 +678,84 @@ void main() {
     },
   );
 
+  List<Wal> uploadedHeld() {
+    final start = DateTime.now().subtract(const Duration(hours: 3)).millisecondsSinceEpoch ~/ 1000;
+    return [
+      Wal(
+        timerStart: start,
+        codec: BleAudioCodec.opus,
+        seconds: 600,
+        status: WalStatus.uploaded,
+        storage: WalStorage.disk,
+        device: 'pendant',
+        filePath: 'held.bin',
+      )..jobId = 'bp_synthetic',
+    ];
+  }
+
+  for (final render in [false, true]) {
+    testWidgets(
+      'swiping an uploaded, untranscribed recording says the server copy is erased too (render $render)',
+      (tester) async {
+        ServerCancelPause.instance.reset();
+        debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+        OmiColors.active = OmiColors.forBrightness(Brightness.dark);
+        final sync = await _pump(tester, uploadedHeld(), render: render);
+        sync.serverCancel = const SyncJobCancelResult(
+          SyncJobCancelOutcome.cancelled,
+        );
+        await tester.drag(
+          find.byType(Dismissible).first,
+          const Offset(-600, 0),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Delete Everywhere?'), findsOneWidget);
+        expect(
+          find.text(
+            "This recording is uploaded but not transcribed yet. Deleting it also permanently erases the copy "
+            "on Omi's servers, so it will never be transcribed. This can't be undone.",
+          ),
+          findsOneWidget,
+        );
+        if (render) await _frame(tester, '003-mobile-ios-delete-everywhere-confirm');
+        await tester.tap(find.text('Delete').last);
+        await tester.pumpAndSettle();
+        expect(sync.deleted, hasLength(1));
+        expect(
+          find.text(
+            'Already transcribed. Delete its conversation to remove it.',
+          ),
+          findsNothing,
+        );
+        debugDefaultTargetPlatformOverride = null;
+      },
+    );
+  }
+
+  testWidgets(
+    'deleting a recording the server already transcribed points to its conversation',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      OmiColors.active = OmiColors.forBrightness(Brightness.dark);
+      final sync = await _pump(tester, uploadedHeld());
+      sync.serverCancel = const SyncJobCancelResult(
+        SyncJobCancelOutcome.alreadyProcessed,
+        conversationIds: ['c1'],
+      );
+      await tester.drag(find.byType(Dismissible).first, const Offset(-600, 0));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete').last);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(
+        find.text('Already transcribed. Delete its conversation to remove it.'),
+        findsOneWidget,
+      );
+      await tester.pumpAndSettle(const Duration(seconds: 5));
+      debugDefaultTargetPlatformOverride = null;
+    },
+  );
+
   testWidgets(
     'swiping a recording whose device delete fails snaps back instead of asserting',
     (tester) async {
@@ -594,98 +823,108 @@ void main() {
       expect(find.text('Failed to delete some items'), findsOneWidget);
     },
   );
-  group('delete confirmation tells the truth about uploaded audio', () {
-    final en = lookupAppLocalizations(const Locale('en'));
-    const uploadedCopy =
-        "This recording is already uploaded and Omi is processing it. Deleting it here removes the phone's copy. If processing fails, Omi can't retry from this phone.";
+  group(
+    'delete confirmation tells the truth about uploaded audio while server cancel is paused',
+    () {
+      // The server's owner-cancel switch was last seen off: the server keeps processing for now.
+      setUp(() => ServerCancelPause.instance.reset(pausedUntil: 4102444800));
+      tearDown(() => ServerCancelPause.instance.reset());
+      final en = lookupAppLocalizations(const Locale('en'));
+      const uploadedCopy =
+          "This recording is already uploaded and Omi is processing it. Deleting it here removes the phone's copy. If processing fails, Omi can't retry from this phone.";
 
-    Wal phoneWal(int ageMinutes, WalStatus status) => Wal(
-          timerStart: DateTime.now().subtract(Duration(minutes: ageMinutes)).millisecondsSinceEpoch ~/ 1000,
-          codec: BleAudioCodec.opus,
-          seconds: 60,
-          status: status,
-          storage: WalStorage.disk,
-          device: 'pendant',
+      Wal phoneWal(int ageMinutes, WalStatus status) => Wal(
+            timerStart: DateTime.now().subtract(Duration(minutes: ageMinutes)).millisecondsSinceEpoch ~/ 1000,
+            codec: BleAudioCodec.opus,
+            seconds: 60,
+            status: status,
+            storage: WalStorage.disk,
+            device: 'pendant',
+          )..jobId = status == WalStatus.uploaded ? 'bp_synthetic' : null;
+
+      Future<void> swipe(WidgetTester tester) async {
+        await tester.drag(
+          find.byType(Dismissible).first,
+          const Offset(-600, 0),
         );
-
-    Future<void> swipe(WidgetTester tester) async {
-      await tester.drag(find.byType(Dismissible).first, const Offset(-600, 0));
-      await tester.pumpAndSettle();
-    }
-
-    test('the uploaded copy is the phone-only message', () {
-      expect(en.deleteWhileProcessingMessage, uploadedCopy);
-    });
-
-    testWidgets(
-      'an uploaded recording says deleting removes the phone copy and a failure cannot be retried',
-      (tester) async {
-        debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
-        OmiColors.active = OmiColors.forBrightness(Brightness.dark);
-        final sync = await _pump(
-            tester,
-            [
-              phoneWal(10, WalStatus.uploaded),
-            ],
-            render: true);
-        await swipe(tester);
-        expect(find.text(en.deleteWhileProcessingTitle), findsOneWidget);
-        expect(find.text(uploadedCopy), findsOneWidget);
-        expect(find.text(en.thisCannotBeUndone), findsNothing);
-        await _frame(tester, '001-mobile-ios-delete-uploaded-phone-copy');
-        await tester.tap(find.text('Delete').last);
         await tester.pumpAndSettle();
-        expect(
-          sync.deleted,
-          hasLength(1),
-          reason: 'copy only: the delete itself is unchanged',
-        );
-        debugDefaultTargetPlatformOverride = null;
-      },
-    );
+      }
 
-    testWidgets(
-      'a recording not yet uploaded keeps the cannot-be-undone warning',
-      (tester) async {
-        debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
-        OmiColors.active = OmiColors.forBrightness(Brightness.dark);
-        await _pump(tester, [phoneWal(10, WalStatus.miss)], render: true);
-        await swipe(tester);
-        expect(find.text(en.deleteRecording), findsOneWidget);
-        expect(find.text(en.thisCannotBeUndone), findsOneWidget);
-        expect(find.text(uploadedCopy), findsNothing);
-        await _frame(tester, '002-mobile-ios-delete-not-uploaded-warning');
-        debugDefaultTargetPlatformOverride = null;
-      },
-    );
+      test('the uploaded copy is the phone-only message', () {
+        expect(en.deleteWhileProcessingMessage, uploadedCopy);
+      });
 
-    testWidgets('a recording with any file not yet uploaded keeps the warning', (
-      tester,
-    ) async {
-      // Two files one minute apart form one recording; one is uploaded, one is still only on the phone.
-      await _pump(tester, [
-        phoneWal(10, WalStatus.uploaded),
-        phoneWal(11, WalStatus.miss),
-      ]);
-      expect(find.byType(Dismissible), findsOneWidget);
-      await swipe(tester);
-      expect(find.text(en.thisCannotBeUndone), findsOneWidget);
-      expect(find.text(uploadedCopy), findsNothing);
-    });
+      testWidgets(
+        'an uploaded recording says deleting removes the phone copy and a failure cannot be retried',
+        (tester) async {
+          debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+          OmiColors.active = OmiColors.forBrightness(Brightness.dark);
+          final sync = await _pump(
+              tester,
+              [
+                phoneWal(10, WalStatus.uploaded),
+              ],
+              render: true);
+          await swipe(tester);
+          expect(find.text(en.deleteWhileProcessingTitle), findsOneWidget);
+          expect(find.text(uploadedCopy), findsOneWidget);
+          expect(find.text(en.thisCannotBeUndone), findsNothing);
+          await _frame(tester, '004-mobile-ios-delete-uploaded-cancel-paused');
+          await tester.tap(find.text('Delete').last);
+          await tester.pumpAndSettle();
+          expect(
+            sync.deleted,
+            hasLength(1),
+            reason: 'copy only: the delete itself is unchanged',
+          );
+          debugDefaultTargetPlatformOverride = null;
+        },
+      );
 
-    testWidgets(
-      'a recording of uploaded and already processed files shows the phone-only message',
-      (tester) async {
-        await _pump(tester, [
-          phoneWal(10, WalStatus.uploaded),
-          phoneWal(11, WalStatus.synced),
-        ]);
-        expect(find.byType(Dismissible), findsOneWidget);
-        await swipe(tester);
-        expect(find.text(uploadedCopy), findsOneWidget);
-      },
-    );
-  });
+      testWidgets(
+        'a recording not yet uploaded keeps the cannot-be-undone warning',
+        (tester) async {
+          debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+          OmiColors.active = OmiColors.forBrightness(Brightness.dark);
+          await _pump(tester, [phoneWal(10, WalStatus.miss)], render: true);
+          await swipe(tester);
+          expect(find.text(en.deleteRecording), findsOneWidget);
+          expect(find.text(en.thisCannotBeUndone), findsOneWidget);
+          expect(find.text(uploadedCopy), findsNothing);
+          await _frame(tester, '002-mobile-ios-delete-not-uploaded-warning');
+          debugDefaultTargetPlatformOverride = null;
+        },
+      );
+
+      testWidgets(
+        'a recording with any file not yet uploaded keeps the warning',
+        (tester) async {
+          // Two files one minute apart form one recording; one is uploaded, one is still only on the phone.
+          await _pump(tester, [
+            phoneWal(10, WalStatus.uploaded),
+            phoneWal(11, WalStatus.miss),
+          ]);
+          expect(find.byType(Dismissible), findsOneWidget);
+          await swipe(tester);
+          expect(find.text(en.thisCannotBeUndone), findsOneWidget);
+          expect(find.text(uploadedCopy), findsNothing);
+        },
+      );
+
+      testWidgets(
+        'a recording of uploaded and already processed files shows the phone-only message',
+        (tester) async {
+          await _pump(tester, [
+            phoneWal(10, WalStatus.uploaded),
+            phoneWal(11, WalStatus.synced),
+          ]);
+          expect(find.byType(Dismissible), findsOneWidget);
+          await swipe(tester);
+          expect(find.text(uploadedCopy), findsOneWidget);
+        },
+      );
+    },
+  );
 
   testWidgets(
     'a partial Delete everything reports what is left and keeps the skipped recording',

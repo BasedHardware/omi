@@ -75,6 +75,13 @@ post_install do |installer|
   sources = [File.join(plugin, 'src/main.cpp'), File.join(plugin, 'ios/Classes/whisper_flutter_new.cpp')]
   raise 'Whisper cleanup patch failed' unless system('python3', patch, *sources)
 
+  if ENV['OMI_RAYBAN_DAT'] != '1' && installer.pod_targets.any? { |target| target.pod_name == 'mcumgr_flutter' }
+    plugin = File.realpath(File.join(__dir__, '.symlinks/plugins/mcumgr_flutter'))
+    patch = File.expand_path('../scripts/patch_mcumgr_ios_init.py', __dir__)
+    source = File.join(plugin, 'ios/Classes/SwiftMcumgrFlutterPlugin.swift')
+    raise 'MCUmgr iOS initialization patch failed' unless system('python3', patch, source)
+  end
+
   installer.pods_project.targets.each do |target|
     flutter_additional_ios_build_settings(target)
     target.build_configurations.each do |config|

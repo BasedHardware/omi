@@ -465,6 +465,10 @@ def get_current_user_uid_no_byok_validation(
     return uid
 
 
+class _WebSocketTokenRejected(WebSocketException):
+    """The auth boundary rejected the supplied credentials."""
+
+
 def _verify_ws_auth(authorization: str) -> str:
     """Common WebSocket auth — verifies token, returns uid.
 
@@ -474,9 +478,9 @@ def _verify_ws_auth(authorization: str) -> str:
     4004 when it should force re-login.
     """
     if not authorization:
-        raise WebSocketException(code=1008, reason="Authorization header not found")
+        raise _WebSocketTokenRejected(code=1008, reason="Authorization header not found")
     elif len(str(authorization).split(' ')) != 2:
-        raise WebSocketException(code=1008, reason="Invalid authorization token")
+        raise _WebSocketTokenRejected(code=1008, reason="Invalid authorization token")
 
     try:
         token = authorization.split(' ')[1]
@@ -485,6 +489,8 @@ def _verify_ws_auth(authorization: str) -> str:
     except (InvalidIdTokenError, CertificateFetchError) as e:
         close_code, reason = _get_ws_auth_close(e)
         _log_ws_auth_rejection(close_code, e)
+        if not isinstance(e, CertificateFetchError):
+            raise _WebSocketTokenRejected(code=close_code, reason=reason) from e
         raise WebSocketException(code=close_code, reason=reason)
     except WebSocketException:
         raise
@@ -562,7 +568,17 @@ async def get_current_user_uid_ws_listen(
         from utils.product_telemetry import bind_websocket_telemetry_context
 
         bind_websocket_telemetry_context(websocket.headers)
-    uid = await run_critical_ws(_verify_ws_auth, authorization)
+    try:
+        uid = await run_critical_ws(_verify_ws_auth, authorization)
+    except _WebSocketTokenRejected as error:
+        if (
+            websocket is not None  # pyright: ignore[reportUnnecessaryComparison]
+            and websocket.url.path == '/v4/listen'
+            and websocket.headers.get('x-omi-edge-auth-shadow') == '1'
+            and 'websocket.http.response' in websocket.scope.get('extensions', {})
+        ):
+            raise HTTPException(status_code=403, headers={'X-Omi-Edge-Auth-Verdict': 'rejected'}) from error
+        raise
     await run_blocking(db_executor, enforce_account_deletion_ws_access, uid)
     if cutover_enforcement_enabled() and websocket is not None:  # pyright: ignore[reportUnnecessaryComparison]
         await run_blocking(
@@ -751,26 +767,34 @@ def rate_limit_dependency(
     return rate_limit
 
 
-def _enforce_rate_limit(key: str, policy_name: str, *, fail_closed: bool = False) -> None:
+def _enforce_rate_limit(
+    key: str, policy_name: str, *, fail_closed: bool = False, refundable: bool = False
+) -> int | None:
     """Shared rate limit enforcement. Raises HTTPException(429) or logs in shadow mode.
 
     One Redis round-trip per call (Lua script). Fail-open on Redis errors.
     """
     max_requests, window = get_effective_limit(policy_name)
+    expires_at_ms = None
     try:
-        allowed, _remaining, retry_after = check_rate_limit(key, policy_name, max_requests, window)
+        if refundable:
+            from database.redis_db import reserve_rate_limit_slot
+
+            allowed, retry_after, expires_at_ms = reserve_rate_limit_slot(key, policy_name, max_requests, window)
+        else:
+            allowed, _remaining, retry_after = check_rate_limit(key, policy_name, max_requests, window)
     except redis_pkg.exceptions.RedisError as e:  # type: ignore[reportAttributeAccessIssue]  # redis pkg exposes exceptions at runtime
         logger.error(f"Rate limit Redis error policy={policy_name} key={key}: {e}")
         if fail_closed:
             raise tag_raise_site(
                 HTTPException(status_code=503, detail="Rate limiter unavailable"), 'rate_limiter_unavailable'
             )
-        return
+        return None
 
     if not allowed:
         if RATE_LIMIT_SHADOW:
             logger.warning(f"[shadow] rate_limit_exceeded policy={policy_name} key={key} retry_after={retry_after}")
-            return
+            return None
         raise HTTPException(
             status_code=429,
             detail=f"Rate limit exceeded. Try again in {retry_after}s.",
@@ -780,6 +804,7 @@ def _enforce_rate_limit(key: str, policy_name: str, *, fail_closed: bool = False
                 "Retry-After": str(retry_after),
             },
         )
+    return expires_at_ms
 
 
 def rate_limit_key_for_context(auth_context: Any) -> str:
@@ -877,6 +902,11 @@ def check_rate_limit_inline(key: str, policy_name: str) -> None:
     Use when auth is not a standard Depends() pattern (e.g., MCP, integration).
     """
     _enforce_rate_limit(key, policy_name)
+
+
+def reserve_rate_limit_inline(key: str, policy_name: str) -> int | None:
+    """Return a refundable bucket expiry only when a slot was reserved."""
+    return _enforce_rate_limit(key, policy_name, refundable=True)
 
 
 F = TypeVar("F", bound=Callable[..., Any])

@@ -1,0 +1,6 @@
+{
+  "description": "vad_from_sample is an unsigned 64-bit integer.",
+  "text": "{\"type\": \"edge_control\", \"version\": 1, \"coalesce_ms\": 200, \"vad\": true, \"vad_from_sample\": -1}",
+  "result": "error",
+  "error": "bad_field"
+}

@@ -25,10 +25,12 @@ classified attempt emits an `http` record. A worker that finishes after HTTP
 exit emits one additional `worker` record with the original HTTP status and
 available stage offsets. Use `http` records for attempt counts and `worker`
 records for late stage timings. Each record contains only a closed client
-kind, the keyed boolean, status, and timing fields. Auth, rate-limit, and
+kind, the keyed boolean, the `continued` cohort boolean (added 2026-12-04, see
+[the SCA-3846 note](2026-12-04-from-segments-continued-cohort-field.md)), status,
+and timing fields. Auth, rate-limit, and
 validation refusals before the parsed key is available use the existing route
 telemetry.
 
 Release owns admission and rollback. SCA-3846 owns the production measurement
 of valid-attempt 503s, a previously cut retry returning 200, and two passing
-health ticks. See the [pipeline contract](../../listen_pusher_pipeline.mdx#continued-ios-from-segments-processing).
+health ticks. See the [pipeline contract](../sync-and-recovery.md#continued-ios-and-macos-from-segments-processing).

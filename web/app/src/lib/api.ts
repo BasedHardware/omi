@@ -35,6 +35,7 @@ import type {
   MergeConversationsResponse,
   CreateConversationResponse,
   ActionItemsResponse,
+  BatchDeleteActionItemsResponse,
   FairUseStatusResponse,
   StoreRecordingPermissionResponse,
   ClientFlagsResponse,
@@ -76,6 +77,8 @@ export class ApiHttpError extends Error {
     public readonly status: number,
     message: string,
     public readonly state?: string,
+    /** The server's own `detail` sentence, when it sent one. */
+    public readonly detail?: string,
   ) {
     super(message);
     this.name = 'ApiHttpError';
@@ -141,10 +144,12 @@ async function fetchWithAuthResponse<T>(
         throw new ApiHttpError(401, 'Unauthorized - please sign in again');
       }
       let state: string | undefined;
+      let detail: string | undefined;
       try {
         const body = JSON.parse(errorText);
         const value = body?.state ?? body?.detail?.state;
         if (typeof value === 'string') state = value;
+        if (typeof body?.detail === 'string') detail = body.detail;
       } catch {
         /* Non-JSON errors retain their HTTP status. */
       }
@@ -152,6 +157,7 @@ async function fetchWithAuthResponse<T>(
         response.status,
         `API error: ${response.status} ${response.statusText}`,
         state,
+        detail,
       );
     }
 
@@ -563,6 +569,38 @@ export async function deleteActionItem(id: string): Promise<void> {
     method: 'DELETE',
   });
   invalidateCache(invalidationPatterns.actionItems);
+}
+
+// Each vector mutation updates the same owner partition. Keep only one batch
+// in flight, bounded to 499 IDs so the server commits all deletes in one
+// Firestore write batch before vector and reminder cleanup.
+export async function deleteActionItemsBatch(ids: string[]): Promise<void> {
+  const unique = [...new Set(ids)];
+  if (!unique.length) return;
+
+  const pageSize = 499;
+  try {
+    for (let start = 0; start < unique.length; start += pageSize) {
+      const batch = unique.slice(start, start + pageSize);
+      const result = await fetchWithAuth<BatchDeleteActionItemsResponse>(
+        '/v1/action-items/batch-delete',
+        { method: 'POST', body: JSON.stringify({ ids: batch }) },
+      );
+      const deleted = new Set(result.deleted_ids);
+      if (
+        result.status !== 'Ok' ||
+        result.deleted_count !== batch.length ||
+        deleted.size !== batch.length ||
+        !batch.every((id) => deleted.has(id))
+      ) {
+        throw new Error('Incomplete batch deletion');
+      }
+    }
+  } finally {
+    // The database delete can commit before vector cleanup fails. Refresh
+    // once even on an ambiguous response, without replaying the mutation.
+    invalidateCache(invalidationPatterns.actionItems);
+  }
 }
 
 // ============================================================================
@@ -2083,6 +2121,16 @@ export async function upgradeSubscription(
 /**
  * Cancel subscription
  */
+const cancelSubscriptionRefusalDetails = new Set([
+  'No active Stripe subscription found.',
+  'Stripe subscription not found.',
+  "Your prepaid plan ends on its own and nothing will be charged. It can't be changed until it ends.",
+  'Your Omi Pro subscription is billed through Google Play. ' +
+    'Manage or cancel it in Google Play: https://play.google.com/store/account/subscriptions',
+]);
+const cancelSubscriptionConflict =
+  'Your subscription changed. Refresh your plan and try again.';
+
 export async function cancelSubscription(): Promise<CancelSubscriptionResponse | null> {
   try {
     const response = await fetchWithAuth<CancelSubscriptionResponse>(
@@ -2094,6 +2142,22 @@ export async function cancelSubscription(): Promise<CancelSubscriptionResponse |
     return response;
   } catch (error) {
     console.error('cancelSubscription error:', error);
+    if (
+      error instanceof ApiHttpError &&
+      error.status === 409 &&
+      error.detail === cancelSubscriptionConflict
+    ) {
+      return { status: 'conflict', message: error.detail };
+    }
+    if (
+      error instanceof ApiHttpError &&
+      error.status >= 400 &&
+      error.status < 500 &&
+      error.detail &&
+      cancelSubscriptionRefusalDetails.has(error.detail)
+    ) {
+      return { status: 'error', message: error.detail };
+    }
     return null;
   }
 }
@@ -2573,16 +2637,20 @@ const INTEGRATION_DEFINITIONS: Array<{
 /**
  * Get individual integration connection status (like mobile app)
  */
-async function getIntegrationStatus(appKey: string): Promise<{ connected: boolean }> {
-  try {
-    const response = await fetchWithAuth<{
-      connected: boolean;
-      app_key: string;
-    }>(`/v1/integrations/${appKey}`);
-    return { connected: response.connected ?? false };
-  } catch {
-    return { connected: false };
-  }
+async function getIntegrationStatus(
+  appKey: string,
+): Promise<{ connected: boolean; available: boolean }> {
+  const response = await fetchWithAuth<{
+    connected: boolean;
+    app_key: string;
+    available?: boolean | null;
+  }>(`/v1/integrations/${appKey}`);
+  // Older servers omit availability; only an explicit false prevents connection.
+  // Failed reads must reach the caller's error state, not invent an available row.
+  return {
+    connected: response.connected ?? false,
+    available: response.available !== false,
+  };
 }
 
 /**
@@ -2599,7 +2667,7 @@ export async function getIntegrations(): Promise<Integration[]> {
       description: def.description,
       icon: def.logo,
       connected: status.connected,
-      coming_soon: def.coming_soon,
+      coming_soon: Boolean(def.coming_soon) || !status.available,
     };
   });
 

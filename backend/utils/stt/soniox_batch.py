@@ -256,10 +256,13 @@ def transcribe(
     diarize=True,
     retry_rate_limits=True,
     takeover_max_seconds=None,
+    until=None,
+    poll_seconds=2.0,
     client_factory=httpx.Client,
     clock=time.monotonic,
     sleep=time.sleep,
 ):
+    """``until`` (a ``clock()`` value) ends the call earlier than DEADLINE_SECONDS; ``poll_seconds`` paces the status reads."""
     headers = authorization(
         duration,
         second_chance=second_chance,
@@ -268,6 +271,8 @@ def transcribe(
     )
     file_id, transcription_id, submitted = None, None, False
     deadline = clock() + DEADLINE_SECONDS
+    if until is not None:
+        deadline = min(deadline, until)
     # The transport has no implicit retries; an accepted paid POST occurs once.
     with client_factory(headers=headers, timeout=20, follow_redirects=False) as client:
 
@@ -318,7 +323,7 @@ def transcribe(
                 remaining = deadline - clock()
                 if remaining <= 0:
                     raise SonioxBatchError('timeout')
-                sleep(min(2, remaining))
+                sleep(min(poll_seconds, remaining))
                 state = request('GET', f'/transcriptions/{transcription_id}')
             raise SonioxBatchError('timeout')
         except Exception as error:

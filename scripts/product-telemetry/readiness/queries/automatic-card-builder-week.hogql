@@ -1,0 +1,6 @@
+SELECT stage AS Measurement, eligible AS Eligible, observed AS Observed,
+    round(100.0 * observed / nullIf(eligible, 0), 1) AS `Percent of eligible`,
+    round(p90_seconds / 60, 2) AS `P90 minutes`,
+    toTimeZone(toDateTime(cutoff_epoch), 'America/New_York') AS `Window ends`
+FROM automatic_card_builder_week
+ORDER BY position

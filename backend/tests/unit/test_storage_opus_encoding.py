@@ -15,9 +15,17 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from utils.other import storage as storage_mod
+from utils.other import audio_opus, storage as storage_mod
 
-requires_native_opus = pytest.mark.skipif(storage_mod.opuslib is None, reason="native libopus is not installed")
+requires_native_opus = pytest.mark.usefixtures('native_opus')
+
+
+@pytest.fixture(scope='module')
+def native_opus():
+    try:
+        audio_opus._get_opuslib()
+    except RuntimeError:
+        pytest.skip('native libopus is not installed')
 
 
 @pytest.fixture(autouse=True)

@@ -127,7 +127,7 @@ async def test_audio_during_the_dial_is_sent_first_then_live_audio(h):
     await until(lambda: h.raw.send.call_count == 3)
     assert [call.args[0] for call in h.raw.send.call_args_list] == [first, second, third]
     # The dial used the language the phone asked for and nothing of a listening session.
-    assert h.dial.call_args.args[1:] == (16000, 'en') and h.dial.call_args.kwargs == {'uid': 'owner'}
+    assert h.dial.call_args.args[1:] == (16000, 'en') and h.dial.call_args.kwargs == {}
     phone.leave()
     await asyncio.wait_for(task, timeout=1)
     h.raw.finish.assert_called_once()
@@ -208,6 +208,29 @@ async def test_a_new_connection_from_the_same_install_replaces_the_old_one(h):
     second.leave()
     other.leave()
     await asyncio.wait_for(asyncio.gather(two, three), timeout=1)
+    assert module._sessions == {}
+
+
+async def test_device_and_platform_changes_share_one_account_limit(h):
+    phones = [Phone(str(i)) for i in range(module.MAX_CONCURRENT_LIVE_WORDS_SESSIONS_PER_UID)]
+    tasks = [start(phone) for phone in phones]
+    try:
+        await until(lambda: h.dial.await_count == len(phones))
+        for i in range(4):
+            extra = Phone(f'new-{i}')
+            extra.headers['x-app-platform'] = f'platform-{i}'
+            await asyncio.wait_for(start(extra), timeout=1)
+            assert extra.closed == (1008, 'session_limit')
+        assert len(module._sessions) == h.dial.await_count == len(phones)
+
+        other = Phone('0')
+        phones.append(other)
+        tasks.append(start(other, uid='other'))
+        await until(lambda: ('other', 'ios_0') in module._sessions)
+    finally:
+        for phone in phones:
+            phone.leave()
+        await asyncio.wait_for(asyncio.gather(*tasks), timeout=1)
     assert module._sessions == {}
 
 

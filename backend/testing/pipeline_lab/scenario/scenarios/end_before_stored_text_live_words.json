@@ -1,0 +1,87 @@
+{
+  "name": "end_before_stored_text_live_words",
+  "description": "Reliability experiment end_open_conversation, with live_words_cascade supplying the End's live words. The owner presses End 10 s into a capture whose audio is still being recorded: no transcript exists and none lands for 150 s (the shape of a production End on 2026-12-01, where stored text took 152 s). The End carries 20 live words. The builder pass that End wakes writes the ended conversation from those words: a visible user-ended row with a title and notes and no transcript, seconds after the End. When the stored transcript lands it joins that same conversation (no second card), and that first landing owes one more notes pass, so the notes and the memory extraction rest on the stored words.",
+  "env": {
+    "OMI_RELIABILITY_EXPERIMENTS": "end_open_conversation,vendor_recognizer_on_opened_app,live_words_cascade"
+  },
+  "origins": [
+    {
+      "id": "O",
+      "source": "omi"
+    }
+  ],
+  "recordings": [
+    {
+      "id": "A",
+      "origin": "O",
+      "session": "S1",
+      "audio": [
+        0,
+        130
+      ],
+      "transcript_at": 160,
+      "speech": [
+        {
+          "fill": [
+            1,
+            9
+          ],
+          "every": 2,
+          "words": 6,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    }
+  ],
+  "end": {
+    "at": 10,
+    "live_words": {
+      "from": 1,
+      "to": 9,
+      "words": 20
+    }
+  },
+  "expect": [
+    {
+      "at": 40,
+      "label": "conversation_written_from_live_words",
+      "conversation_of": "@end",
+      "holders": 1,
+      "visible": true,
+      "manual_end": true,
+      "titled": true,
+      "has_notes": true,
+      "summary_owed": false,
+      "max_words": 0
+    },
+    {
+      "at": 40,
+      "label": "no_other_conversation_yet",
+      "conversation_of": "A",
+      "holders": 0
+    },
+    {
+      "label": "stored_text_joined_the_same_conversation",
+      "conversation_of": "@end",
+      "holders": 1,
+      "recordings": [
+        "A"
+      ],
+      "visible": true,
+      "manual_end": true,
+      "titled": true,
+      "has_notes": true,
+      "summary_owed": false,
+      "min_words": 20,
+      "memory_final": true
+    },
+    {
+      "label": "one_conversation_holds_the_recording",
+      "conversation_of": "A",
+      "holders": 1
+    }
+  ]
+}

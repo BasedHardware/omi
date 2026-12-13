@@ -225,3 +225,39 @@ def test_group_wal_sweep_resumes_and_erases_both_members_and_new_orphans(monkeyp
         assert plane.doc('artifacts', f'a-{n}') is None
         assert plane.doc('artifacts', f'parked-{n}') is None
         assert plane.doc('intakes', f'i-{n}') is None
+
+
+def test_group_purge_trims_shared_intakes_by_the_members_union_like_sequential_purges(monkeypatch):
+    """Shared capture_span intakes: a unit of every member gone, a non-member's unit kept; parity with one-by-one."""
+    client = _Client()
+    plane = BatchPlane(monkeypatch, client)
+    for cid in ('c0', 'c1'):
+        client.collection('users').document(UID).collection('deleted_conversations').document(cid).set({'id': cid})
+    for segment, cid, seconds in (
+        ('m0', 'c0', 10),
+        ('m1', 'c1', 20),
+        ('keep', 'c9', 30),
+        ('n0', 'c0', 5),
+        ('n1', 'c1', 6),
+    ):
+        plane.add('jobs', segment, conversation_id=cid, priority=1, duration_seconds=seconds)
+    plane.add(
+        'intakes',
+        'partly',
+        segment_ids=['m0', 'm1', 'keep'],
+        total_audio_seconds=60,
+        repair_languages={'m0': {}, 'm1': {}, 'keep': {}},
+    )
+    plane.add('intakes', 'wholly', segment_ids=['n0', 'n1'], total_audio_seconds=11)
+    original = {key: dict(value) for key, value in client.docs.items()}
+    members = {'c0': Progress(), 'c1': Progress()}
+    purge.purge_conversations(UID, members, Progress(members), firestore_client=client, delete_uri=lambda *a: None)
+    assert plane.doc('intakes', 'wholly') is None
+    partly = plane.doc('intakes', 'partly')
+    assert partly['segment_ids'] == ['keep'] and partly['total_audio_seconds'] == 30
+    assert partly['repair_languages'] == {'keep': {}}
+    grouped = dict(client.docs)
+    client.docs = original
+    for cid in ('c0', 'c1'):
+        purge.purge_conversation(UID, cid, Progress(), firestore_client=client, delete_uri=lambda *a: None)
+    assert dict(client.docs) == grouped

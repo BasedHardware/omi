@@ -17,7 +17,7 @@ from cachetools import TLRUCache
 from google.api_core.exceptions import NotFound, PreconditionFailed
 from prometheus_client import Counter
 
-from config.record_wal_storage import private_archive_bucket
+from config.record_wal_storage import canonical_regional_bucket, private_archive_bucket
 from utils import encryption
 from config.refactor_modes import default_off, default_on
 from utils.other.audio_raw_read_metrics import CoverageMismatch
@@ -299,7 +299,25 @@ def _manifest(
     return manifest
 
 
+def _regional_frames(bucket, blob, uid, deadline, memo, *, metadata=None, unframed=False):
+    from database.raw_live_routes import receipt_for_path
+
+    receipt = receipt_for_path(uid, blob.name, timeout=io_timeout(deadline))
+    metadata = metadata if metadata is not None else (blob.metadata or {})
+    if (
+        not receipt
+        or receipt['bucket'] != bucket.name
+        or receipt['path'] != blob.name
+        or receipt['generation'] != str(blob.generation)
+        or receipt['sha256'] != metadata.get('sha256')
+    ):
+        raise ValueError('regional raw-live manifest requires a committed route')
+    return receipt_frames(bucket, uid, receipt, deadline=deadline, memo=memo, unframed=unframed)
+
+
 def committed_frames(bucket, blob, uid: str, *, deadline=None, memo=None) -> tuple[list[dict], int]:
+    if (regional := canonical_regional_bucket()) and bucket.name == regional:
+        return _regional_frames(bucket, blob, uid, deadline, memo)
     metadata = blob.metadata or {}
     manifest = _manifest(bucket, uid, metadata['custody_manifest_path'], deadline=deadline, memo=memo)
     if manifest['media'] != {
@@ -411,6 +429,9 @@ def gapped_frames(bucket, blob, uid: str, *, deadline=None, metadata=None, memo=
     directory, so a prefix listing maps a pack to its own manifest. The pack's
     internal gaps require one unambiguous manifest.
     """
+    if (regional := canonical_regional_bucket()) and bucket.name == regional:
+        return _regional_frames(bucket, blob, uid, deadline, memo, metadata=metadata, unframed=True)
+
     prefix = f'audio-outbox/{uid}/{media_name(blob.name, uid)}/'
     # Uniqueness is established once by this operation's scoped inventory.
     # A key hit checks both live versions and media binding again.
@@ -454,8 +475,13 @@ def gapped_frames(bucket, blob, uid: str, *, deadline=None, metadata=None, memo=
     return frames
 
 
-def receipt_frames(bucket, uid: str, receipt: dict, *, deadline=None, memo=None) -> tuple[list[dict], int]:
-    if receipt['bucket'] != bucket.name or not receipt['path'].startswith(f'raw-live/{uid}/'):
+def receipt_frames(
+    bucket, uid: str, receipt: dict, *, deadline=None, memo=None, unframed=False
+) -> tuple[list[dict], int]:
+    from utils.other.raw_live_source import receipt_bucket
+
+    bucket = receipt_bucket(bucket, receipt['bucket'])
+    if not receipt['path'].startswith(f'raw-live/{uid}/'):
         raise ValueError('frame receipt owner mismatch')
     manifest = _manifest(
         bucket,
@@ -465,11 +491,12 @@ def receipt_frames(bucket, uid: str, receipt: dict, *, deadline=None, memo=None)
         receipt['manifest_sha256'],
         deadline=deadline,
         memo=memo,
+        require_frame_schema=not unframed,
     )
     if manifest['media'] != {key: receipt[key] for key in ('bucket', 'path', 'generation', 'sha256')}:
         raise ValueError('frame receipt media mismatch')
     rate = int(receipt['sample_rate'])
-    if validate_frames(manifest['frames'], rate) != receipt['samples']:
+    if validate_frames(manifest['frames'], rate, allow_empty=unframed) != receipt['samples']:
         raise ValueError('frame receipt sample mismatch')
     return manifest['frames'], rate
 

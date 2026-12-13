@@ -1,0 +1,31 @@
+{
+ "python":["llm_gateway.gateway.executor._canary_sample"],
+ "rule":"canary_bucket",
+ "schema":"gateway-policy-vectors/v1",
+ "vectors":[
+  {"id":"syn.canary_25/hello","in":{"messages":[{"content":"hello","role":"user"}],"route_artifact_id":"syn.canary_25"},"out":{"bucket_hundredths":161}},
+  {"id":"syn.canary_25/system_and_user","in":{"messages":[{"content":"Be brief.","role":"system"},{"content":"What is 2+2?","role":"user"}],"route_artifact_id":"syn.canary_25"},"out":{"bucket_hundredths":2922}},
+  {"id":"syn.canary_25/unicode","in":{"messages":[{"content":"caf\u00e9 \u4f60\u597d \ud83d\ude00 <b>&amp;</b> \"quoted\" \\ back","role":"user"}],"route_artifact_id":"syn.canary_25"},"out":{"bucket_hundredths":6852}},
+  {"id":"syn.canary_25/control_chars","in":{"messages":[{"content":"line1\nline2\ttab\r\u0000\u001f\u007f\u2028","role":"user"}],"route_artifact_id":"syn.canary_25"},"out":{"bucket_hundredths":2016}},
+  {"id":"syn.canary_25/parts","in":{"messages":[{"content":[{"text":"part one","type":"text"},{"text":"two","type":"text"}],"role":"user"}],"route_artifact_id":"syn.canary_25"},"out":{"bucket_hundredths":8329}},
+  {"id":"syn.canary_25/numbers","in":{"messages":[{"content":"n","role":"user","weights":[1,1.0,1.5,-0.0,1e+22,1e-07,123456789012345678,0.1]}],"route_artifact_id":"syn.canary_25"},"out":{"bucket_hundredths":2735}},
+  {"id":"syn.canary_25/nested","in":{"messages":[{"content":"","role":"assistant","tool_calls":[{"a":true,"b":null,"id":"c1","z":false}]}],"route_artifact_id":"syn.canary_25"},"out":{"bucket_hundredths":5436}},
+  {"id":"syn.canary_25/key_order","in":{"messages":[{"B":4,"a":2,"content":"ordered","role":"user","z":1,"\u00e9":3}],"route_artifact_id":"syn.canary_25"},"out":{"bucket_hundredths":1768}},
+  {"id":"syn.canary_33_33/hello","in":{"messages":[{"content":"hello","role":"user"}],"route_artifact_id":"syn.canary_33_33"},"out":{"bucket_hundredths":3184}},
+  {"id":"syn.canary_33_33/system_and_user","in":{"messages":[{"content":"Be brief.","role":"system"},{"content":"What is 2+2?","role":"user"}],"route_artifact_id":"syn.canary_33_33"},"out":{"bucket_hundredths":250}},
+  {"id":"syn.canary_33_33/unicode","in":{"messages":[{"content":"caf\u00e9 \u4f60\u597d \ud83d\ude00 <b>&amp;</b> \"quoted\" \\ back","role":"user"}],"route_artifact_id":"syn.canary_33_33"},"out":{"bucket_hundredths":1051}},
+  {"id":"syn.canary_33_33/control_chars","in":{"messages":[{"content":"line1\nline2\ttab\r\u0000\u001f\u007f\u2028","role":"user"}],"route_artifact_id":"syn.canary_33_33"},"out":{"bucket_hundredths":2563}},
+  {"id":"syn.canary_33_33/parts","in":{"messages":[{"content":[{"text":"part one","type":"text"},{"text":"two","type":"text"}],"role":"user"}],"route_artifact_id":"syn.canary_33_33"},"out":{"bucket_hundredths":1391}},
+  {"id":"syn.canary_33_33/numbers","in":{"messages":[{"content":"n","role":"user","weights":[1,1.0,1.5,-0.0,1e+22,1e-07,123456789012345678,0.1]}],"route_artifact_id":"syn.canary_33_33"},"out":{"bucket_hundredths":6695}},
+  {"id":"syn.canary_33_33/nested","in":{"messages":[{"content":"","role":"assistant","tool_calls":[{"a":true,"b":null,"id":"c1","z":false}]}],"route_artifact_id":"syn.canary_33_33"},"out":{"bucket_hundredths":1735}},
+  {"id":"syn.canary_33_33/key_order","in":{"messages":[{"B":4,"a":2,"content":"ordered","role":"user","z":1,"\u00e9":3}],"route_artifact_id":"syn.canary_33_33"},"out":{"bucket_hundredths":2935}},
+  {"id":"syn.canary_0/hello","in":{"messages":[{"content":"hello","role":"user"}],"route_artifact_id":"syn.canary_0"},"out":{"bucket_hundredths":5214}},
+  {"id":"syn.canary_0/system_and_user","in":{"messages":[{"content":"Be brief.","role":"system"},{"content":"What is 2+2?","role":"user"}],"route_artifact_id":"syn.canary_0"},"out":{"bucket_hundredths":4230}},
+  {"id":"syn.canary_0/unicode","in":{"messages":[{"content":"caf\u00e9 \u4f60\u597d \ud83d\ude00 <b>&amp;</b> \"quoted\" \\ back","role":"user"}],"route_artifact_id":"syn.canary_0"},"out":{"bucket_hundredths":1039}},
+  {"id":"syn.canary_0/control_chars","in":{"messages":[{"content":"line1\nline2\ttab\r\u0000\u001f\u007f\u2028","role":"user"}],"route_artifact_id":"syn.canary_0"},"out":{"bucket_hundredths":905}},
+  {"id":"syn.canary_0/parts","in":{"messages":[{"content":[{"text":"part one","type":"text"},{"text":"two","type":"text"}],"role":"user"}],"route_artifact_id":"syn.canary_0"},"out":{"bucket_hundredths":1124}},
+  {"id":"syn.canary_0/numbers","in":{"messages":[{"content":"n","role":"user","weights":[1,1.0,1.5,-0.0,1e+22,1e-07,123456789012345678,0.1]}],"route_artifact_id":"syn.canary_0"},"out":{"bucket_hundredths":5456}},
+  {"id":"syn.canary_0/nested","in":{"messages":[{"content":"","role":"assistant","tool_calls":[{"a":true,"b":null,"id":"c1","z":false}]}],"route_artifact_id":"syn.canary_0"},"out":{"bucket_hundredths":8956}},
+  {"id":"syn.canary_0/key_order","in":{"messages":[{"B":4,"a":2,"content":"ordered","role":"user","z":1,"\u00e9":3}],"route_artifact_id":"syn.canary_0"},"out":{"bucket_hundredths":3962}}
+ ]
+}

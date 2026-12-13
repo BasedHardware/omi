@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from database.conversation_queue_flow import stage_conversation_flow
 from typing import Any
 
 from utils.conversations.v3 import policy
@@ -144,6 +145,7 @@ def permits_native_source(transaction, client, uid, derived, *, repairs=None):
     if not eligible:
         _settle_unavailable_native(transaction, client, uid, derived)
     elif type(revision) is int and revision > 0 and row.get(_NATIVE_REARMED) != revision:
+        stage_conversation_flow(transaction, row, {'v3_pending': True})
         transaction.update(
             source,
             {

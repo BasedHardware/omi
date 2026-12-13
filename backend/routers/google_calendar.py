@@ -213,6 +213,13 @@ async def list_google_calendar_events(
 
     Used by the event picker UI when manually linking a conversation to a calendar event.
     """
+    if time_min and time_min.tzinfo is None:
+        time_min = time_min.replace(tzinfo=timezone.utc)
+    if time_max and time_max.tzinfo is None:
+        time_max = time_max.replace(tzinfo=timezone.utc)
+    if time_min and time_max and time_max <= time_min:
+        raise HTTPException(status_code=400, detail="time_max must be after time_min")
+
     access_token, integration = await run_blocking(db_executor, _get_google_calendar_token, uid)
     telemetry_context = IntegrationTelemetryContext(
         integration_name=GOOGLE_CALENDAR,
@@ -223,11 +230,6 @@ async def list_google_calendar_events(
         app_build=x_app_build,
     )
     emit_sync_attempted(telemetry_context)
-
-    if time_min and time_min.tzinfo is None:
-        time_min = time_min.replace(tzinfo=timezone.utc)
-    if time_max and time_max.tzinfo is None:
-        time_max = time_max.replace(tzinfo=timezone.utc)
 
     try:
         events = await get_google_calendar_events(

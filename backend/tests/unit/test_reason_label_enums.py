@@ -69,6 +69,7 @@ CLOSED_HELPERS = frozenset(
         'utils.stt.stream_close.bounded_stream_close_provider',  # STT_STREAM_CLOSE_PROVIDERS else 'unknown'
         'utils.stt.stream_close.bounded_stream_close_reason',  # STT_STREAM_CLOSE_REASONS else 'connection_lost'
         'utils.sync.wal_audio_coverage_metrics.bounded_reason',  # REASONS else 'other'
+        'utils.sync.upload_response_attribution.bounded_reason',  # REASONS else 'unknown' (SCA-3376)
         'utils.sync.cap_hold_reservations._bounded_outcome',  # lane 8 cap-hold: OUTCOMES else 'unknown'
         'utils.translation_core.metrics._bounded_provider',  # fixed provider set else 'other'
         'utils.translation_core.metrics._bounded_reason',  # fixed skip-reason set else 'other'
@@ -80,6 +81,9 @@ CLOSED_HELPERS = frozenset(
         'utils.batch_pipeline.vendor_health._provider',  # VENDOR_SERVICES else 'unknown'
         'utils.stt.live_metrics.bounded_shape_outcome',  # SHAPE_OUTCOMES else 'error'
         'services.first_week_summary_closeout._bounded_outcome',  # fixed close-out outcomes else 'unknown'
+        'utils.observability.listen_epoch.bounded_reread_reason',  # REREAD_REASONS else 'other'
+        'utils.observability.listen_epoch.bounded_shadow_outcome',  # SHADOW_OUTCOMES else 'other'
+        'database.conversation_list_bookmarks.bounded_outcome',  # OUTCOMES else 'other'
     }
 )
 

@@ -237,7 +237,9 @@ def reconcile_alerts(session, channels, mode, group='all'):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('resource', choices=('job', 'log-metrics', 'batch-projection-log-metrics', 'alerts'))
+    parser.add_argument(
+        'resource', choices=('job', 'log-metrics', 'batch-projection-log-metrics', 'queue-flow-log-metrics', 'alerts')
+    )
     modes = parser.add_mutually_exclusive_group(required=True)
     modes.add_argument('--check', action='store_true')
     modes.add_argument('--validate', action='store_true')
@@ -264,6 +266,10 @@ def main():
         drift = reconcile_job(session, args.image, mode)
     elif args.resource == 'log-metrics':
         drift = reconcile_log_metrics(session, mode)
+    elif args.resource == 'queue-flow-log-metrics':
+        drift = reconcile_log_metrics(
+            session, mode, BATCH_PROJECTION_LOG_METRICS.parents[1] / 'queue-flow/log-metrics.json'
+        )
     elif args.resource == 'batch-projection-log-metrics':
         drift = reconcile_log_metrics(session, mode, BATCH_PROJECTION_LOG_METRICS)
     else:

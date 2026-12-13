@@ -26,7 +26,9 @@ import zlib
 from cachetools import TTLCache
 
 from config import object_lake as config
-from database import _client
+from google.api_core.exceptions import DeadlineExceeded
+
+from database import _client, transcript_multipart
 from database.firestore_transaction_retry import run_with_transaction_contention_retry
 from utils import encryption
 from utils.other import object_lake, space_keys
@@ -40,6 +42,10 @@ class TranscriptPointerError(Exception):
 
 class TranscriptPointerFetchError(TranscriptPointerError):
     """Retryable pointer IO failure; never interpret as empty speech."""
+
+
+class MultipartPointerReadExpired(TranscriptPointerFetchError):
+    """A multipart reader needs a fresh parent snapshot before retrying."""
 
 
 class TranscriptBlobAbsent(TranscriptPointerError):
@@ -73,11 +79,19 @@ MAX_PRELOAD_DOCUMENTS = 32
 MAX_MEMO_DECODED_BYTES = 64 * 1024 * 1024
 
 
+@dataclass(frozen=True)
+class _CachedMultipart:
+    value: list
+    deadline: transcript_multipart.ReadDeadline
+
+
 def _decoded_bytes(value):
     # Account for decoded Python containers and strings, not compressed bytes.
     # Counting shared objects twice is deliberately conservative and avoids an
     # unbounded auxiliary set while measuring adversarial JSON.
     size = sys.getsizeof(value)
+    if isinstance(value, _CachedMultipart):
+        return size + _decoded_bytes(value.value)
     if isinstance(value, dict):
         for key, item in value.items():
             size += _decoded_bytes(key) + _decoded_bytes(item)
@@ -197,6 +211,11 @@ def clear_memo() -> None:
 
 
 def _ref(uid, pointer):
+    if transcript_multipart.is_multipart(pointer):
+        try:
+            return transcript_multipart.Manifest.parse(pointer)
+        except transcript_multipart.InvalidMultipartTranscript as error:
+            raise TranscriptPointerFetchError('Invalid multipart transcript manifest') from error
     ref = object_lake.LakeObjectRef.from_pointer_dict(dict(pointer))
     if ref.key.split('/')[2] != uid or ref.data_class != 'transcript':
         raise object_lake.LakeObjectCorrupt('Transcript pointer owner or class mismatch')
@@ -213,12 +232,41 @@ def _memo_key(uid, ref):
     return uid, ref
 
 
+def _document_key(uid, ref):
+    if isinstance(ref, transcript_multipart.Manifest):
+        return uid, 'firestore', ref.conversation_id
+    return uid, ref.bucket, ref.key.rsplit('/', 1)[0]
+
+
+def _enabled_pointer(uid, pointer):
+    if not transcript_multipart.is_multipart(pointer) and not config.read_enabled():
+        raise TranscriptPointerFetchError('Transcript lake resolution is disabled')
+    return _ref(uid, pointer)
+
+
 def preload_pointer(uid, pointer) -> None:
     if _client.in_transaction_body():
         raise TranscriptPointerUnloaded(uid, pointer)
-    if not config.read_enabled():
-        raise TranscriptPointerFetchError('Transcript lake resolution is disabled')
-    ref = _ref(uid, pointer)
+    ref = _enabled_pointer(uid, pointer)
+    if isinstance(ref, transcript_multipart.Manifest):
+        from utils.conversations.speaker_grouping_storage import MultipartSegments
+
+        deadline = transcript_multipart.current_read_deadline() or transcript_multipart.ReadDeadline.start()
+        try:
+            with transcript_multipart.use_read_deadline(deadline):
+                value = MultipartSegments(ref.decode(uid))
+                deadline.remaining()
+        except DeadlineExceeded as error:
+            if not deadline.expired():
+                raise
+            raise MultipartPointerReadExpired('Multipart transcript read deadline expired') from error
+        except transcript_multipart.MultipartReadExpired as error:
+            raise MultipartPointerReadExpired('Multipart transcript read deadline expired') from error
+        except (ValueError, TypeError, RecursionError, zlib.error) as error:
+            raise TranscriptPointerFetchError('Multipart transcript could not be verified') from error
+        _memo().decoded[_memo_key(uid, ref)] = _CachedMultipart(value, deadline)
+        return
+
     try:
         plaintext = object_lake.get_space_object(ref)
         value = json.loads(plaintext)
@@ -234,10 +282,19 @@ def preload_pointer(uid, pointer) -> None:
     _memo().decoded[_memo_key(uid, ref)] = value
 
 
+def _check_multipart_read_deadline(ref) -> None:
+    if isinstance(ref, transcript_multipart.Manifest):
+        deadline = transcript_multipart.current_read_deadline()
+        if deadline is not None:
+            try:
+                deadline.remaining()
+            except transcript_multipart.MultipartReadExpired as error:
+                raise MultipartPointerReadExpired('Multipart transcript read deadline expired') from error
+
+
 def resolve_pointer(uid: str, pointer: Mapping) -> list:
-    if not config.read_enabled():
-        raise TranscriptPointerFetchError('Transcript lake resolution is disabled')
-    ref = _ref(uid, pointer)
+    ref = _enabled_pointer(uid, pointer)
+    _check_multipart_read_deadline(ref)
     key = _memo_key(uid, ref)
     memo = _memo()
     try:
@@ -255,7 +312,15 @@ def resolve_pointer(uid: str, pointer: Mapping) -> list:
     if isinstance(value, Exception):
         # Cached failures must not accumulate caller tracebacks/plaintext frames.
         raise type(value)(str(value)) from None
-    return copy.deepcopy(value)
+    if isinstance(value, _CachedMultipart) and value.deadline.expired():
+        memo.decoded.pop(key, None)
+        raise MultipartPointerReadExpired('Multipart transcript read deadline expired')
+    resolved = copy.deepcopy(value.value if isinstance(value, _CachedMultipart) else value)
+    if isinstance(value, _CachedMultipart) and value.deadline.expired():
+        memo.decoded.pop(key, None)
+        raise MultipartPointerReadExpired('Multipart transcript read deadline expired')
+    _check_multipart_read_deadline(ref)
+    return resolved
 
 
 def _consent_stamp(uid) -> object_lake.ConsentStamp:
@@ -390,6 +455,7 @@ def _upload_candidate(uid, conversation_id, plaintext, source_digest, *, cache_d
     return ref
 
 
+@transcript_multipart.bounded_read_attempt
 def run_preloaded_operation(operation, *args, **kwargs):
     """Also supports transaction owners (e.g. ledger) with their own runner."""
     if _client.in_transaction_body():
@@ -423,15 +489,11 @@ def run_preloaded_operation(operation, *args, **kwargs):
             except TranscriptPointerUnloaded as error:
                 unloaded = error
                 ref = _ref(error.uid, error.pointer)
-                document = error.uid, ref.bucket, ref.key.rsplit('/', 1)[0]
+                document = _document_key(error.uid, ref)
                 # Undo/merge may intentionally read multiple historical versions
                 # of one document. Keep every version used by this attempt;
                 # only an unused predecessor can be superseded by a new ref.
-                superseded = [
-                    key
-                    for key in preloaded
-                    if (key[0], key[1].bucket, key[1].key.rsplit('/', 1)[0]) == document and key not in memo.resolved
-                ]
+                superseded = [key for key in preloaded if _document_key(*key) == document and key not in memo.resolved]
                 if superseded:
                     content_changes += 1
                     for key in superseded:

@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:omi/widgets/transcript.dart' show TranscriptWidget;
 
 import 'package:flutter_provider_utilities/flutter_provider_utilities.dart' hide NotificationListener;
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
@@ -25,6 +27,7 @@ import 'package:omi/pages/conversation_detail/widgets/outline_menu_icon.dart';
 import 'package:omi/pages/conversation_detail/widgets/transcript_line_menu.dart';
 import 'package:omi/providers/conversations_v3_provider.dart';
 import 'package:omi/providers/capture_provider.dart';
+import 'package:omi/pages/episodes/live_preview_setup_row.dart';
 import 'package:omi/pages/episodes/live_transcript_view.dart' show LivePreviewTail;
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/live_preview/live_preview_coverage.dart';
@@ -80,7 +83,6 @@ import 'widgets/conversation_scrolling_header.dart';
 import 'widgets/detail_search_bar.dart';
 import 'summary_tab_presence.dart';
 import 'widgets/summary_tab.dart';
-import 'widgets/ask_agent_sheet.dart';
 import 'widgets/share_to_contacts_sheet.dart';
 import 'widgets/summarized_apps_sheet.dart';
 import 'widgets/transcript_tab.dart';
@@ -141,6 +143,10 @@ class ConversationDetailPage extends StatefulWidget {
   final double? initialSeekStart;
   final double? initialSeekEnd;
 
+  /// Latest speech on the Home live card that was tapped. Cache evidence is local to that card.
+  final DateTime? homeSpeechEnd;
+  final ({String id, DateTime end, int ageMs})? cachedHomePassage;
+
   const ConversationDetailPage({
     super.key,
     this.isFromOnboarding = false,
@@ -148,6 +154,8 @@ class ConversationDetailPage extends StatefulWidget {
     this.openShareToContactsOnLoad = false,
     this.initialTab,
     this.initialSeekStart,
+    this.homeSpeechEnd,
+    this.cachedHomePassage,
     this.initialSeekEnd,
     this.revealTabs = false,
     this.primed = false,
@@ -205,6 +213,9 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
   final focusTitleField = FocusNode();
   final focusOverviewField = FocusNode();
   final GlobalKey _shareButtonKey = GlobalKey();
+  int _selectionSerial = 0;
+  ({String id, int serial})? _selectRequest;
+  late final GlobalKey _homeTranscriptKey = GlobalKey();
   TabController? _controller;
   ConversationTab selectedTab = ConversationTab.summary;
 
@@ -249,6 +260,10 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
   int _claimedSummaryOpen = 0;
   ServerConversation? _summaryOpenSnapshot;
   bool _liveEndRequested = false;
+
+  /// Reliability experiment fast_end_feedback: End was pressed here and the page stays as the ended
+  /// conversation's page.
+  bool get _endKeepsPage => _liveEndRequested && ReliabilityExperiments.enabled('fast_end_feedback');
   bool _resultViewedRecorded = false;
 
   /// When the summary of this conversation first showed; leaving after [ValueMomentPaywall.summaryDwell]
@@ -676,8 +691,33 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
           (usage == null || ValueMomentPaywall.mayOffer(usage, PaywallMoment.ahaFirstSummary))) {
         _summaryShownAt = DateTime.now();
       }
+      final end = widget.homeSpeechEnd;
+      int? passageMs;
+      int? readyMs;
+      if (end != null && conversation.startedAt != null) {
+        final age = DateTime.now().difference(end).inMilliseconds;
+        final offset = end.difference(conversation.startedAt!).inMicroseconds / Duration.microsecondsPerSecond;
+        // -1 marks a first detail result for which the tapped passage could not be verified.
+        final visibleId = age >= 0 &&
+                offset >= 0 &&
+                selectedTab == ConversationTab.transcript &&
+                !provider.hasRecordingSiblings &&
+                !provider.detailAccessUnavailable &&
+                !conversation.isLocked &&
+                WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed
+            ? TranscriptWidget.visiblePassageEndId(_homeTranscriptKey, offset)
+            : null;
+        passageMs = visibleId == null ? -1 : age;
+        if (visibleId != null) {
+          final cached = widget.cachedHomePassage;
+          readyMs =
+              cached != null && cached.end == end && cached.id == visibleId && cached.ageMs <= age ? cached.ageMs : age;
+        }
+      }
       ProductTelemetry.instance.value(
         ProductValue.resultViewed,
+        homePassageMs: passageMs,
+        homePassageReadyMs: readyMs,
         surface: ProductSurface.conversationDetail,
         objectId: RecordReference.fromId(conversation.id),
       );
@@ -976,8 +1016,9 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
       case 'rename':
         final controller = provider.titleController;
         provider.titleFocusNode?.requestFocus();
-        if (controller != null)
+        if (controller != null) {
           controller.selection = TextSelection(baseOffset: 0, extentOffset: controller.text.length);
+        }
         break;
       case 'move_to_folder':
         await showConversationFolderSheet(context, provider.conversation, source: 'detail_page_menu');
@@ -1264,7 +1305,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
           },
         ),
         PullDownMenuItem(
-          title: l10n.reprocessConversation,
+          title: l10n.reprocessShort,
           iconWidget: outline
               ? const OutlineMenuIcon(OutlineGlyph.reprocess)
               : const FaIcon(FontAwesomeIcons.arrowsRotate, size: 16),
@@ -1317,19 +1358,6 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
     ];
     // Search covers both tabs (summary and transcript), so it stays in the page menu.
     final wordsGroup = <PullDownMenuEntry>[
-      // A locked conversation is refused to connectors until it is unlocked, so it is not offered.
-      if (!conversation.discarded && !conversation.isLocked)
-        PullDownMenuItem(
-          title: l10n.askAboutConversation,
-          iconWidget: const FaIcon(FontAwesomeIcons.message, size: 16),
-          onTap: () {
-            PlatformManager.instance.analytics.conversationThreeDotsMenuActionSelected(
-              conversationId: conversation.id,
-              action: 'ask_agent',
-            );
-            showAskAgentSheet(context, conversation);
-          },
-        ),
       PullDownMenuItem(
         title: l10n.search,
         iconWidget: outline
@@ -1349,6 +1377,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
           HapticFeedback.mediumImpact();
         },
       ),
+      const PullDownMenuDivider.large(),
       PullDownMenuItem(
         title: l10n.copyTranscript,
         iconWidget: const FaIcon(FontAwesomeIcons.copy, size: 16),
@@ -1775,8 +1804,10 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
           capture?.verifiedLiveServerRecordingId,
         ));
     final capture = context.read<CaptureProvider?>();
+    final needsPreviewSetup = context.select<CaptureProvider?, bool>((c) => c?.livePreviewNeedsSetup ?? false);
     context.select<ConversationsV3Provider?, bool>((provider) => provider?.v3 ?? false);
-    if (ReliabilityExperiments.enabled('instant_live_text') ||
+    if (needsPreviewSetup ||
+        ReliabilityExperiments.enabled('instant_live_text') ||
         ReliabilityExperiments.enabled('vendor_recognizer_on_opened_app')) {
       // The device stamp arrives on the live read; rebuild when it does.
       context.select<ConversationsV3Provider?, (String?, String?)>(
@@ -1828,6 +1859,11 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
             // the reader opened this one. Report only this page's own failure, and retry only it.
             final failedId = detailProvider.lastFailedReprocessConversationId;
             if (failedId == null || failedId != detailProvider.conversationOrNull?.id) break;
+            final failure = detailProvider.summaryFailure;
+            if (failure != null && failure.kind == SummaryFailureKind.providerAccount) {
+              OmiFeedback.error(context, failure.providerAccountMessage(context.l10n));
+              break;
+            }
             final appId = detailProvider.lastFailedReprocessAppId;
             OmiFeedback.error(
               context,
@@ -1909,11 +1945,29 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
                 onTap: _closeSearchIfEmpty,
                 child: Builder(builder: (context) {
                   final scrolls = ExperimentalDesign.of(context);
-                  final summaryHidden = scrolls && _hidesSummaryTab(conversation);
+                  final summaryHidden = scrolls && !_endKeepsPage && _hidesSummaryTab(conversation);
                   _followSummaryTab(summaryHidden);
                   final header = <Widget>[
                     // Title and facts, shared by both tabs (#17297), then the tab row (v3).
-                    ConversationDetailHeader(onOpenRecordings: _openRecordings),
+                    ConversationDetailHeader(
+                        onOpenRecordings: _openRecordings,
+                        ended: _endKeepsPage,
+                        onSelectPeople: _isLiveV3(conversation) ||
+                                conversation.isLocked ||
+                                conversation.transcriptSegments.isEmpty ||
+                                conversation.transcriptSegments
+                                    .any((line) => line.sttProvider?.startsWith('on_device:') == true)
+                            ? null
+                            : () {
+                                _hasExplicitTabSelection = true;
+                                setState(() {
+                                  selectedTab = ConversationTab.transcript;
+                                  _selectRequest = (id: conversation.id, serial: ++_selectionSerial);
+                                });
+                                _controller!.animateTo(_transcriptTabIndex);
+                              }),
+                    if (Platform.isIOS && needsPreviewSetup && capture != null && !_endKeepsPage && !_liveEndRequested)
+                      LivePreviewSetupRow(active: _showsOpenConversationThisPhoneFeeds(conversation, capture)),
                     if (conversation.processingDeferred)
                       const Padding(padding: EdgeInsets.all(OmiSpacing.xs), child: ProcessingDeferredMarker()),
                     // Only a page that replaced the Listening layout animates its tabs in; any
@@ -1950,6 +2004,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
                               liveSummaryTick: _liveSummaryTick,
                               claimLiveSummaryOpen: _claimSummaryOpen,
                               isLiveSummaryVisible: _summaryTabIsVisible,
+                              liveSummaryEnding: _endKeepsPage,
                               liveSummaryInterval: _liveSummaryIntervalForDispatch,
                               onOpenSource: (id) {
                                 final segments = detailProvider.conversation.transcriptSegments;
@@ -1981,6 +2036,9 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
                             Padding(
                               padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md),
                               child: TranscriptWidgets(
+                                selectRequest: _selectRequest,
+                                onRequestHandled: () => _selectRequest = null,
+                                transcriptKey: widget.homeSpeechEnd == null ? null : _homeTranscriptKey,
                                 searchQuery: _searchQuery,
                                 currentResultIndex: getCurrentResultIndexForHighlighting(),
                                 onTapWhenSearchEmpty: _closeSearchIfEmpty,
@@ -2027,7 +2085,10 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
               if (MediaQuery.of(context).viewInsets.bottom == 0 && hasBar)
                 _DetailBarBackdrop(
                     barBottom: detailFloatingBarBottom(MediaQuery.viewPaddingOf(context).bottom),
-                    soft: ExperimentalDesign.of(context)),
+                    soft: ExperimentalDesign.of(context),
+                    playback: selectedTab == ConversationTab.transcript && conversation.hasAudio()
+                        ? _playbackController
+                        : null),
               if (MediaQuery.of(context).viewInsets.bottom == 0)
                 Positioned(
                   // Stable key so the body Stack's collection-`if` diff matches
@@ -2067,6 +2128,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
                         _controller!.animateTo(index);
                       }
                     },
+                    liveEndKept: _endKeepsPage,
                     onLiveEndSuppressionChanged: (suppressed) {
                       if (!mounted) return;
                       _liveEndRequested = suppressed;
@@ -2077,7 +2139,16 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
                         context
                             .read<ConversationsV3Provider?>()
                             ?.awaitSummaryAfterEnd(_detailProvider.conversationOrNull?.id);
+                        // fast_end_feedback: the page turns to Summary, where the title and the summary
+                        // land. A hidden tab row is revealed by the next build, and that reveal opens it.
+                        if (_endKeepsPage && _summaryTabHidden) {
+                          _summaryWasDefault = true;
+                          _hasExplicitTabSelection = false;
+                        } else if (_endKeepsPage) {
+                          _openSummaryTab();
+                        }
                       }
+                      setState(() {});
                     },
                     onStopPressed: () {
                       // Empty since we don't show the stop button in detail mode
@@ -2119,7 +2190,12 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
 /// Solid page colour from the screen edge up through the floating bar, fading out above it. Paint
 /// only; a [Stack] child placed before the bar.
 class _DetailBarBackdrop extends StatelessWidget {
-  const _DetailBarBackdrop({required this.barBottom, this.soft = false});
+  const _DetailBarBackdrop({required this.barBottom, this.soft = false, this.playback});
+
+  /// The Transcript tab's player: while audio plays the bar grows to two rows, and the fade reaches
+  /// up past it over the bar's own animation. The solid part stays at the one-row height, so text
+  /// beside the taller bar softens rather than disappearing.
+  final ConversationPlaybackController? playback;
 
   /// Under a glass bar: the text fades out towards the bar over a longer run and is never fully
   /// covered, so the bar has something behind it and no sharp line of text at its edge.
@@ -2133,8 +2209,24 @@ class _DetailBarBackdrop extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final playback = this.playback;
+    if (playback == null) return _backdrop(0);
+    return ListenableBuilder(
+      listenable: playback,
+      builder: (context, _) => TweenAnimationBuilder<double>(
+        tween: Tween<double>(end: playback.playerExpanded ? kDetailPlayerExpandedExtra : 0),
+        duration: OmiMotion.of(context).standard,
+        curve: OmiMotion.standardCurve,
+        builder: (context, raised, _) => _backdrop(raised),
+      ),
+    );
+  }
+
+  Widget _backdrop(double raised) {
     final fade = soft ? 72.0 : _fade;
-    final height = barBottom + _barHeight + fade;
+    final height = barBottom + _barHeight + raised + fade;
+    // The fade spans [raised] too: only the one-row bar's height is solid page colour.
+    final fadeEnd = (fade + raised) / height;
     final page = OmiColors.surface0;
     return Positioned(
       key: const ValueKey('detail_bar_backdrop'),
@@ -2148,7 +2240,7 @@ class _DetailBarBackdrop extends StatelessWidget {
             gradient: LinearGradient(
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
-              stops: [0, fade / height, 1],
+              stops: [0, fadeEnd, 1],
               colors: soft
                   ? [page.withValues(alpha: 0), page.withValues(alpha: 0.7), page.withValues(alpha: 0.9)]
                   : [page.withValues(alpha: 0), page, page],

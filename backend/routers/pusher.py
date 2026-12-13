@@ -9,15 +9,16 @@ owns the wire and finalization contract this file implements.
 """
 
 import hashlib
+import hmac
 import os
 import struct
 import asyncio
 import time
 import uuid
-from contextlib import ExitStack
+from contextlib import ExitStack, asynccontextmanager
 from grpc import StatusCode
 from collections import deque
-from typing import Any, Awaitable, Callable, Deque, Dict, List, Optional, Tuple, cast
+from typing import Any, AsyncIterator, Awaitable, Callable, Deque, Dict, List, Optional, Tuple, cast
 from utils.pusher_audio_window import append_window_run, v2_overlap_conflict, AUDIO_TIMELINE_CONTINUITY_TOLERANCE
 from config.audio_custody import framed_pack
 from config.audio_outbox import enabled as audio_outbox_enabled
@@ -100,6 +101,7 @@ from utils.webhooks import (
     get_audio_bytes_webhook_seconds,
 )
 from utils.other.storage import AudioChunkContentConflict, upload_audio_chunks_batch
+from utils.other.live_privacy_socket import SocketLease
 from utils.other.audio_outbox import AudioReceipt, AudioProjection, commit_pcm_window, read_pcm
 from utils.other.audio_outbox_metrics import BACKPRESSURE, record_failure, record_would_drop
 from utils.journey_metrics_contract import ClientKind, bounded_client_kind
@@ -125,7 +127,15 @@ from config.rollout_cohorts import warm_rollout_cohorts
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter()
+
+@asynccontextmanager
+async def _pusher_lifespan(app: Any) -> AsyncIterator[None]:
+    if not os.getenv('PUSHER_SHARED_SECRET'):
+        logger.warning('PUSHER_SHARED_SECRET is unset or empty; trigger stream verification is disabled')
+    yield
+
+
+router = APIRouter(lifespan=_pusher_lifespan)
 _pcm_commits: set[asyncio.Task[Any]] = set()
 MAX_PCM_WINDOW_FRAMES = 4096
 storage_pcm_budget = StoragePcmBudget(storage_pcm_budget_bytes())
@@ -502,6 +512,8 @@ async def _run_websocket_util_trigger(
     if audio_custody not in (None, 1):
         await websocket.close(code=1008, reason='Unsupported audio custody version')
         return
+    # One allow-only owner-check lease for this socket's storage operations (SCA-3508 L1).
+    privacy_lease = SocketLease(uid)
 
     # Audio-timeline v2 opt-in: only acknowledged connections get v2
     # continuity handling. The acknowledgment is sent before any other frame
@@ -650,7 +662,7 @@ async def _run_websocket_util_trigger(
                     # not capture positions. Preserve the old continuous batch
                     # and its first timestamp; jitter cannot create v2 spans.
                     chunks = [{'data': b''.join(chunk['data'] for chunk in chunks), 'timestamp': refs[0].start}]
-                with observe_work('drain_upload'):
+                with observe_work('drain_upload'), privacy_lease.operation('pusher_upload_batch'):
                     uploaded_paths = await run_blocking(
                         storage_executor,
                         upload_audio_chunks_batch,
@@ -1068,16 +1080,17 @@ async def _run_websocket_util_trigger(
                 reconcile_prefix = conv_id in v2_replay_seen or v2_reconcile_exempt.get(conv_id) != batch_generation
                 if not reconcile_prefix:
                     PUSHER_RECONCILE_LISTS_SKIPPED_TOTAL.inc()
-                uploaded_paths = await run_blocking(
-                    storage_executor,
-                    cast(Any, upload_audio_chunks_batch),
-                    chunks_to_upload,
-                    uid,
-                    conv_id,
-                    cast(str, cached_protection_level),
-                    sample_rate=sample_rate,
-                    reconcile_prefix=reconcile_prefix,
-                )
+                with privacy_lease.operation('pusher_upload_batch'):
+                    uploaded_paths = await run_blocking(
+                        storage_executor,
+                        cast(Any, upload_audio_chunks_batch),
+                        chunks_to_upload,
+                        uid,
+                        conv_id,
+                        cast(str, cached_protection_level),
+                        sample_rate=sample_rate,
+                        reconcile_prefix=reconcile_prefix,
+                    )
                 if uploaded_paths:
                     record_barrier.append_committed(conv_id, observed=late_append)
                 OMI_AUDIO_TIMELINE_CHUNKS_WRITTEN_TOTAL.labels(
@@ -1466,25 +1479,26 @@ async def _run_websocket_util_trigger(
                     return None  # Keep this window and its WAL unacknowledged.
                 late_append = window.conversation_id in record_barrier.late_appends
             try:
-                return await _commit_durable_audio_window(
-                    uid=uid,
-                    payload=bytes(window.payload),
-                    frames=list(window.frames),
-                    conversation_id=window.conversation_id,
-                    start=window.start,
-                    sample_rate=sample_rate,
-                    custody_root=custody_root,
-                    protection_level=cached_protection_level,
-                    audio_custody=audio_custody,
-                    timeline_v2=audio_timeline_v2,
-                    websocket=websocket,
-                    durable_queue=durable_queue,
-                    budget=audio_budget,
-                    queue_wait_timeout=queue_wait_timeout,
-                    on_committed=committed,
-                    framed=framed_audio,
-                    tail=tail,
-                )
+                with privacy_lease.operation('pusher_pcm_window'):
+                    return await _commit_durable_audio_window(
+                        uid=uid,
+                        payload=bytes(window.payload),
+                        frames=list(window.frames),
+                        conversation_id=window.conversation_id,
+                        start=window.start,
+                        sample_rate=sample_rate,
+                        custody_root=custody_root,
+                        protection_level=cached_protection_level,
+                        audio_custody=audio_custody,
+                        timeline_v2=audio_timeline_v2,
+                        websocket=websocket,
+                        durable_queue=durable_queue,
+                        budget=audio_budget,
+                        queue_wait_timeout=queue_wait_timeout,
+                        on_committed=committed,
+                        framed=framed_audio,
+                        tail=tail,
+                    )
             except BaseException as exc:
                 # A failed/cancelled dispatch can have committed remotely. The
                 # shutdown tail must never rerun that unknown storage operation:
@@ -1879,6 +1893,8 @@ async def _run_websocket_util_trigger(
                         _reset_private_cloud_buffer()
                         if len(record_close_requests) < 128:
                             record_close_requests.add(conversation_id)
+                    if res.get('finalization_route') == 'external':
+                        return  # The durable worker has its own dispatch and result path.
                     logger.info(f"Pusher received process_conversation request: {conversation_id} {uid}")
                     # Durable finalization already has a Firestore owner. It
                     # must survive an originating listen socket close after
@@ -2264,6 +2280,13 @@ async def websocket_endpoint_trigger(
     audio_custody: Optional[int] = None,
     record_close_protocol: Optional[int] = None,
 ) -> None:
+    secret = os.getenv('PUSHER_SHARED_SECRET')
+    if secret and not hmac.compare_digest(
+        websocket.headers.get('X-Pusher-Secret', '').encode('latin-1'), secret.encode()
+    ):
+        await websocket.close(code=1008)
+        return
+
     await _websocket_util_trigger(
         websocket, uid, sample_rate, client_kind, audio_timeline, audio_custody, record_close_protocol
     )

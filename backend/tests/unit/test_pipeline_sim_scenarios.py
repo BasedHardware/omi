@@ -199,7 +199,10 @@ def test_without_the_purge_a_fenced_head_blocks_the_owners_ordered_merge(samples
 def test_protected_service_preserves_unpurged_privacy_obligations_without_paid_calls(samples):
     sample = samples['stale_no_purge_protected']
     states = sample['sim']['job_states']
-    assert states.get('privacy_blocked', 0) > 0 and states.get('result_ready', 0) > 0
+    # The protected scheduler revokes the fenced head through quarantine_fenced, which releases the
+    # owner's merge (privacy_blocked is terminal): later rows pass their own fence and commit instead
+    # of waiting behind it with no purge coming (2026-12-03: 65 owners blocked 9-28 days in prod).
+    assert states.get('privacy_blocked', 0) > 0 and states.get('result_ready', 0) == 0
     assert sample['sim']['paid_fallback_calls_after_privacy_fence'] == 0
     assert sample['sim']['paid_fallback_calls_on_excluded_segments'] == 0
 

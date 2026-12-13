@@ -12,8 +12,13 @@ import 'package:omi/utils/l10n_extensions.dart';
 class ChatHeader extends StatelessWidget implements PreferredSizeWidget {
   const ChatHeader({super.key, required this.provider});
   final MessageProvider provider;
+
+  /// The sync line refreshes a transcript that is already showing. With nothing cached the body's
+  /// own loading state says it, so the header does not repeat it.
+  bool get _showSyncLine => provider.isLoadingMessages && provider.hasCachedMessages;
+
   @override
-  Size get preferredSize => Size.fromHeight(kToolbarHeight + (provider.isLoadingMessages ? 32 : 0));
+  Size get preferredSize => Size.fromHeight(kToolbarHeight + (_showSyncLine ? 32 : 0));
 
   @override
   Widget build(BuildContext context) {
@@ -43,7 +48,7 @@ class ChatHeader extends StatelessWidget implements PreferredSizeWidget {
                 ])),
       // Balance the close control so the dismissal handle stays centered without a history button.
       actions: const [SizedBox(width: kToolbarHeight)],
-      bottom: provider.isLoadingMessages
+      bottom: _showSyncLine
           ? PreferredSize(
               preferredSize: const Size.fromHeight(32),
               child: SizedBox(

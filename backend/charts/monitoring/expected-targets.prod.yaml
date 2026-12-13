@@ -52,6 +52,7 @@ scrape_jobs:
   # Presence-gated: absence is legitimate, the rule alerts only on down/empty
   # while targets exist.
   - name: diarizer-batch-metrics
+    job_matcher: 'job=~"(dev-omi-|prod-omi-)?diarizer-batch(-.*)?"'
     mechanism: additionalScrapeConfigs
     auth: null
     namespace: prod-omi-backend
@@ -66,6 +67,7 @@ scrape_jobs:
   # Presence-gated: absence is legitimate, the rule alerts only on down/empty
   # while targets exist.
   - name: batch-pipeline-worker-metrics
+    job_matcher: 'job=~"(dev-omi-|prod-omi-)?batch-pipeline-worker(-.*)?"'
     mechanism: additionalScrapeConfigs
     auth: null
     namespace: prod-omi-backend
@@ -76,6 +78,7 @@ scrape_jobs:
   # Opt-in record-seal release. Presence-gated: absence is legitimate, the rule
   # alerts only on down/empty while targets exist.
   - name: record-seal-worker-metrics
+    job_matcher: 'job=~"(dev-omi-|prod-omi-)?record-seal-worker(-metrics)?"'
     mechanism: additionalScrapeConfigs
     auth: null
     namespace: prod-omi-backend
@@ -84,6 +87,7 @@ scrape_jobs:
     coverage_modes: [down, empty]
 
   - name: backend-listen-metrics
+    job_matcher: 'job=~"(dev-omi-|prod-omi-)?backend-listen(-.*)?"'
     mechanism: additionalScrapeConfigs
     auth: metrics-scrape-token
     coverage_alert: omi-scrape-backend-listen-metrics
@@ -91,6 +95,7 @@ scrape_jobs:
     coverage_modes: [down, absent, empty]
 
   - name: pusher-metrics
+    job_matcher: 'job=~"(dev-omi-|prod-omi-)?pusher(-.*)?"'
     mechanism: additionalScrapeConfigs
     auth: metrics-scrape-token
     coverage_alert: omi-scrape-pusher-metrics
@@ -98,6 +103,12 @@ scrape_jobs:
     coverage_modes: [down, absent, empty]
 
   - name: llm-gateway-metrics
+    job_matcher: 'job=~"(dev-omi-|prod-omi-)?llm-gateway(-.*)?"'
+    # Gateway metrics are not routing metrics (Ship ruling 2026-11-29,
+    # R-20261129-01). Its scrape target is approved separately and must not gate
+    # a routing raise; the alert keeps watching the target once it exists.
+    ramp_coverage: outside
+    ramp_coverage_reason: 'Gateway up/config metrics are not routing evidence'
     mechanism: additionalScrapeConfigs
     auth: metrics-scrape-token
     coverage_alert: omi-scrape-llm-gateway-metrics
@@ -119,6 +130,7 @@ scrape_jobs:
     coverage_modes: [down, absent, empty]
 
   - name: cloud-run-application-metrics
+    job_matcher: 'job=~"(dev-omi-|prod-omi-|omi-)?cloud-run-application-metrics"'
     mechanism: additionalScrapeConfigs
     source: prometheus.googleapis.com/omi_
     auth: null

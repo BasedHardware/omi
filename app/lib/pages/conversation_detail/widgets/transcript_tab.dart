@@ -38,6 +38,7 @@ import 'package:omi/utils/constants.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/utils/reliability_experiments.dart';
+import 'package:omi/widgets/conversation_bottom_bar.dart' show kDetailPlayerExpandedExtra;
 import 'package:omi/widgets/expandable_text.dart';
 import 'package:omi/widgets/transcript.dart';
 import 'package:omi/widgets/speaker_label.dart';
@@ -48,6 +49,9 @@ import 'package:omi/providers/review_provider.dart';
 /// The conversation detail's Transcript tab: the speaker-summary action, then the transcript (or
 /// the imported text of an external conversation), with segment editing and speaker naming.
 class TranscriptWidgets extends StatefulWidget {
+  final ({String id, int serial})? selectRequest;
+  final VoidCallback? onRequestHandled;
+  final Key? transcriptKey;
   final String searchQuery;
   final int currentResultIndex;
   final VoidCallback? onTapWhenSearchEmpty;
@@ -57,6 +61,9 @@ class TranscriptWidgets extends StatefulWidget {
 
   const TranscriptWidgets({
     super.key,
+    this.transcriptKey,
+    this.selectRequest,
+    this.onRequestHandled,
     this.searchQuery = '',
     this.currentResultIndex = -1,
     this.onTapWhenSearchEmpty,
@@ -85,14 +92,34 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
   /// Height of the fade the conversation page paints above its floating bar.
   static const double _barFade = 28;
 
-  /// The last person tagged during a labeling pass. Its outcome card waits for Done instead of
-  /// interrupting every label.
-  ({String personId, String personName, int linesLabeled})? _deferredOutcome;
-
   @override
   void dispose() {
     _ownOutcome?.dispose();
     super.dispose();
+  }
+
+  @override
+  void didUpdateWidget(covariant TranscriptWidgets oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.selectRequest != widget.selectRequest) _handleSelectionRequest();
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _handleSelectionRequest();
+  }
+
+  void _handleSelectionRequest() {
+    final request = widget.selectRequest;
+    if (request == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || request != widget.selectRequest) return;
+      final provider = context.read<ConversationDetailProvider>();
+      if (provider.conversationOrNull?.id != request.id) return;
+      widget.onRequestHandled?.call();
+      _beginSelection(provider);
+    });
   }
 
   /// [first] is the line the reader held to get here: it starts out chosen.
@@ -231,17 +258,29 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
     final conversation = provider.conversation;
     final lines = provider.recordingSegments.where((s) => selection.contains(s.id)).toList();
     if (lines.isEmpty) return;
+    final anchor = lines.first;
+    final voice = provider.voiceSegmentsFor(anchor.id, provider.sourceSpeakerId(anchor.id, anchor.speakerId));
+    final voiceIds = voice.map((line) => line.id).toSet();
+    final sameVoice = voiceIds.containsAll(selection);
     showSpeakerQuickPicker(
       context,
       segments: provider.recordingSegments,
-      onPicked: (personId, personName) {
+      selected: lines,
+      others: sameVoice ? voice.where((line) => !selection.contains(line.id)).toList() : const [],
+      onPicked: (personId, personName, preview) {
+        if (!mounted || provider.conversationOrNull?.id != conversation.id) return false;
+        final current = {for (final line in provider.recordingSegments) line.id: line};
+        if (preview.any((line) => !identical(current[line.id], line))) {
+          OmiFeedback.error(context, context.l10n.speakerSelectionChanged);
+          return false;
+        }
         final assigned = _startSpeakerAssignment(
           provider,
           conversation.id,
           lines.first.speakerId,
           personId,
           personName,
-          [for (final line in lines) line.id],
+          [for (final line in preview) line.id],
           false,
         );
         if (assigned && mounted) setState(() => _selection = null);
@@ -250,20 +289,11 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
     );
   }
 
-  /// Done: one summary update for the whole pass, then the outcome of the last tag.
+  /// Done updates the summary once for the whole pass.
   void _finishLabeling(ConversationDetailProvider provider) {
     OmiHaptics.light();
     setState(() => _selection = null);
     provider.confirmSpeakerLabelingSession();
-    final deferred = _deferredOutcome;
-    _deferredOutcome = null;
-    if (deferred != null) {
-      _outcome.follow(
-        personId: deferred.personId,
-        personName: deferred.personName,
-        linesLabeled: deferred.linesLabeled,
-      );
-    }
   }
 
   Future<void> _undoLabel(ConversationDetailProvider provider) async {
@@ -359,6 +389,12 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
   void _nameSpeaker(ConversationDetailProvider provider, String segmentId, int speakerId) {
     speakerId = provider.sourceSpeakerId(segmentId, speakerId);
     if (!_readyForTranscriptEdit(provider)) return;
+    final conversation = provider.conversation;
+    // The speaker's clips play on this conversation's saved audio: not while it is still being
+    // captured, and only lines on its own clock (not a capture's other recordings).
+    final canPlayClips = widget.playbackController != null &&
+        conversation.hasAudio() &&
+        conversation.v3?.tileState != ConversationTileState.live;
     showNameSpeakerSheet(
       context,
       speakerId: speakerId,
@@ -372,8 +408,9 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
         return provider.voiceSegmentsFor(segmentId, speakerId);
       },
       unresolvedSpeakers: provider.conversation.speakerResolution?.status == 'unavailable',
-      // The name heads a turn; naming it names that voice's lines, which the sheet lists to uncheck.
-      defaultApplyToSpeaker: true,
+      clipPlayback: canPlayClips ? widget.playbackController : null,
+      playableSegmentIds: canPlayClips ? {for (final line in conversation.transcriptSegments) line.id} : null,
+      defaultApplyToSpeaker: false,
       onSpeakerAssigned: (speakerId, personId, personName, segmentIds, applyToSpeaker) async {
         return _startSpeakerAssignment(
           provider,
@@ -521,14 +558,8 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
                     ? context.l10n.speakerLabelLinesLabeled(provider.lastSpeakerAppliedCount)
                     : context.l10n.speakerRecordingCoverage('saved', provider.lastSpeakerAppliedCount));
           }
+          // A label-only correction never starts voice learning or a matching poll.
           PlatformManager.instance.analytics.taggedSegment(resolvedId == 'user' ? 'User' : 'User Person');
-          if (mounted && resolvedId != 'user' && provider.conversationOrNull?.id == conversationId) {
-            if (provider.speakerLabelingSessionActive) {
-              _deferredOutcome = (personId: resolvedId, personName: personName, linesLabeled: linesLabeled);
-            } else {
-              _outcome.follow(personId: resolvedId, personName: personName, linesLabeled: linesLabeled);
-            }
-          }
         }
       }),
     );
@@ -644,9 +675,13 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
         final live = context.select<ConversationsV3Provider?, bool>((v3) => v3?.v3 ?? false) &&
             conversation.v3?.tileState == ConversationTileState.live;
         final followLatest = live && !followPlayback && _selection == null;
-        // What the page's floating bar and the fade above it cover at the foot of the list.
-        final barReach =
-            detailFloatingBarBottom(MediaQuery.viewPaddingOf(context).bottom) + detailFloatingBarHeight + _barFade;
+        // What the page's floating bar and the fade above it cover at the foot of the list. While
+        // audio plays the player is two rows tall, and the foot grows with it.
+        final expandedExtra = controller?.playerExpanded == true ? kDetailPlayerExpandedExtra : 0.0;
+        final barReach = detailFloatingBarBottom(MediaQuery.viewPaddingOf(context).bottom) +
+            detailFloatingBarHeight +
+            expandedExtra +
+            _barFade;
         // Review's "Who said this?" for this conversation sits above the lines it asks about.
         final reviewQuestion = context.watch<ReviewProvider?>()?.speakerQuestionIn(conversation.id);
         playback?.updateSegments(segments);
@@ -657,7 +692,9 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
         final inset = headerInset ? ConversationScrollingHeader.insetOf(context) : 0.0;
         final leading = <(String, Widget)>[
           if (inset > 0) ('page-header-inset', SizedBox(height: inset)),
-          if (provider.isReprocessingOpenConversation || provider.loadingRecordingTranscript)
+          // A reprocess shows in the activity strip under the tabs; this row is only for the recording
+          // transcript load, which has no other indicator.
+          if (provider.loadingRecordingTranscript)
             (
               'speaker-summary-updating',
               const Padding(
@@ -687,6 +724,7 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
           photos,
           null,
           conversationId: conversation.id,
+          transcriptKey: widget.transcriptKey,
           horizontalMargin: false,
           topMargin: false,
           canDisplaySeconds: provider.canDisplaySeconds,
@@ -694,8 +732,9 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
           unresolvedSpeakers: conversation.speakerResolution?.status == 'unavailable',
           // A saved conversation ends with room to spare. One still in progress is read at its end,
           // so its newest line sits just above the bar instead of a third of the way up the screen.
-          bottomMargin:
-              live ? (barReach + OmiSpacing.lg - TranscriptWidget.footerHeight).clamp(0.0, 150.0).toDouble() : 150,
+          bottomMargin: live
+              ? (barReach + OmiSpacing.lg - TranscriptWidget.footerHeight).clamp(0.0, 150.0 + expandedExtra).toDouble()
+              : 150 + expandedExtra,
           searchQuery: widget.searchQuery,
           currentResultIndex: widget.currentResultIndex,
           onTapWhenSearchEmpty: widget.onTapWhenSearchEmpty,

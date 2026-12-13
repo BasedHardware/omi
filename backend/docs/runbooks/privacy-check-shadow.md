@@ -46,11 +46,7 @@ leave the original live result/exception intact.
 Batch memo entries belong to one sync/pump attempt, including inline sync, and
 close on every exit. The pull worker opens its attempt before its first await,
 including preflight/convergence/cleanup; the shared coordinator opens a nested
-attempt for both Cloud Tasks and pull execution. The worker supervisor exposes
-the privacy counter families in [`COUNTERS`](../../utils/sync/worker_privacy_metrics.py)
-at `/metrics`, preserving child counters
-across exit/SIGKILL via Prometheus mmap files and removing each child's files
-only after the process group is reaped. The worker chart enables PodMonitoring
+attempt for both Cloud Tasks and pull execution. The worker supervisor previously exposed privacy counter families (retired in Plan C C11 along with the legacy sync worker) at `/metrics` via Prometheus mmap files. The worker chart enables PodMonitoring
 by default. Include that installed worker target in all-plane coverage before
 satisfying the [evidence gate](#deploy-and-ramp); no 14-day window applies.
 A missing scrape or denominator blocks qualification.
@@ -104,8 +100,10 @@ retired key, including the worker's former 100% value.
 This is independent of `privacy_ttl60` and its Firestore kill document; it never
 touches Redis or seeds an older deletion-marker cache.
 
-Only real NOT_FOUND reads of `account_deletions/{uid}`, per-ID conversation
-tombstones and conversations can seed the process-local 50,000-entry LRU.
+Only real NOT_FOUND reads of per-ID conversation tombstones and conversations
+can seed the process-local 50,000-entry LRU. The live batch privacy walk and
+every authorizing memo check read `account_deletions/{uid}` in their own
+transaction because a legacy marker writer can commit without rotating the token.
 Entries expire at 60 seconds, measured before the authoritative read, and
 carry the client's plane, owner, exact document path and token/server revision.
 Every reuse requires an uncached token read in the same authorizing transaction.
@@ -262,7 +260,7 @@ Shadow window to run before any owner-memo enforcement admission:
   cache is still on or the window is not set.
 - Read cost: the window saves nothing. Sampled uids roughly double their reads
   — a cold owner pays the live walk plus the candidate walk, a warm owner pays
-  the live walk plus one candidate token read, and every sampled check adds
+  the live walk plus the candidate's token and deletion-marker reads, and every sampled check adds
   one observation token read. Snapshot callers add per-new-id reads on
   candidate misses. The unsampled cohort returns to baseline live reads. At
   10% sampling that is about +0.5 read per check across the fleet, plus the

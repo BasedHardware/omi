@@ -89,13 +89,20 @@ def wake_owner_merge(owner_id: str) -> None:
     _owner_drains.request(owner_id)
 
 
+def pump_gpu_overflow(stage) -> None:
+    """After a delivery: move the oldest GPU units past the overflow threshold into free vendor slots."""
+    from utils.batch_pipeline.overflow_pump import maybe_pump
+
+    maybe_pump(stage.protocol.store)
+
+
 async def run_delivery_async(
     row_id: str, wake_token: str, *, consumer: ProviderSttConsumer | None = None, outbox: Outbox | None = None
 ) -> Result:
     """The serving delivery: store/GCS/VAD work on the sync executor, the vendor call awaited on the
     event loop (Velma batch is synchronous-only, so its open request must not hold a thread)."""
     return await run_push_async(
-        consumer or ProviderSttConsumer(settled=wake_owner_merge),
+        consumer or ProviderSttConsumer(settled=wake_owner_merge, pump=pump_gpu_overflow),
         outbox or await _run_sync(outbox_for, OutboxKind.PROVIDER_STT),
         row_id,
         wake_token,

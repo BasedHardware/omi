@@ -28,6 +28,7 @@ from utils import encryption
 from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, ArtifactReadLimit
 from utils.batch_pipeline.record_wal_alignment import CLOCK_RATE, Packet, index_live, overlap, tick
 from utils.executors import db_executor, run_blocking, storage_executor, sync_executor
+from utils.wal_source_positions import live_fields
 from utils.other.audio_frame_table import MAX_MANIFEST_BYTES, media_name, validate_frames
 from utils.other.audio_opus import opus_packet_samples
 from utils.other.raw_audio import WAL_FORMAT, filename_provenance, wal_packets
@@ -85,8 +86,18 @@ def _try_process_slot(slot: int) -> bool:
         return True
 
 
+def staged_provenance(path, *, normalize_names=False):
+    info = filename_provenance(str(path))
+    if normalize_names and info.get('codec') is None:
+        # Older drain names can carry the opus_fs320 variant or a clock suffix.
+        fields = Path(path).name.replace('_opus_fs320_', '_opus_', 1).split('_')
+        if len(fields) >= 7:
+            info = filename_provenance('_'.join([*fields[:6], fields[-1]]))
+    return info
+
+
 def read_staged_packets(
-    paths: Sequence[str], budget: ArtifactReadBudget, *, descriptors=None
+    paths: Sequence[str], budget: ArtifactReadBudget, *, descriptors=None, positions=False, normalize_opus_names=False
 ) -> list[tuple[str, int, list[Packet]]]:
     if not 0 < len(paths) <= MAX_FILES:
         raise ArtifactReadLimit('WAL sample file count')
@@ -99,9 +110,10 @@ def read_staged_packets(
         if not 0 < size <= remaining:
             raise ArtifactReadLimit('WAL sample staged bytes')
         remaining -= size
-        info = filename_provenance(str(path))
+        info = staged_provenance(path, normalize_names=positions or normalize_opus_names)
+        pcm = positions and info.get('codec') == 'pcm16'
         packets = []
-        if info.get('format') == WAL_FORMAT and info.get('channels') == 1:
+        if (info.get('format') == WAL_FORMAT or pcm) and info.get('channels') == 1:
             try:
                 with path.open('rb') as stream:
                     raw = stream.read(size)
@@ -111,13 +123,15 @@ def read_staged_packets(
                 rate = info['sample_rate']
                 if rate not in {8000, 12000, 16000, 24000, 48000}:
                     raise ValueError('unsupported sample geometry')
-                cursor = tick(info['capture_start'])
+                cursor = 0 if positions else tick(info['capture_start'])
                 for packet in wal_packets(raw):
                     packet_count += 1
                     if packet_count > MAX_PACKETS:
                         raise ArtifactReadLimit('WAL sample packet count')
                     budget.timeout(2)
-                    samples = opus_packet_samples(packet, rate)
+                    if pcm and len(packet) % 2:
+                        raise ValueError('unaligned PCM frame')
+                    samples = len(packet) // 2 if pcm else opus_packet_samples(packet, rate)
                     if not 0 < samples <= rate * 120 // 1000:
                         raise ValueError('inconsistent WAL packet duration')
                     span = samples * CLOCK_RATE // rate
@@ -126,7 +140,7 @@ def read_staged_packets(
                 if descriptors is not None and packets:
                     frame_size = info.get('frame_size')
                     if (
-                        info.get('codec') == 'opus'
+                        (info.get('codec') == 'opus' or pcm)
                         and frame_size in {80, 160, 320, 480, 640, 960}
                         and all(packet.ticks * rate == frame_size * CLOCK_RATE for packet in packets)
                     ):
@@ -134,7 +148,7 @@ def read_staged_packets(
                             'name': path.name,
                             'sha256': hashlib.sha256(raw).hexdigest(),
                             'size': size,
-                            'codec': 'opus',
+                            'codec': info['codec'],
                             'sample_rate': rate,
                             'channels': 1,
                             'frame_size': frame_size,
@@ -184,9 +198,10 @@ def _is_sha256(value: object) -> bool:
     return isinstance(value, str) and _SHA256.fullmatch(value) is not None
 
 
-def _manifest(bucket, uid, cid, media, listed, budget):
+def _manifest(bucket, uid, cid, media, listed, budget, *, positions=False):
     before = listed.metadata or {}
     live = media.metadata or {}
+    pcm = positions and live.get('codec') == 'pcm16' and live.get('format') == 'pcm16le'
     if (
         not listed.name.startswith(f'audio-outbox/{uid}/{cid}/')
         or before.get('format') != 'audio-custody-manifest-v1'
@@ -200,9 +215,9 @@ def _manifest(bucket, uid, cid, media, listed, budget):
         or listed.metageneration <= 0
         or type(media.generation) is not int
         or media.generation <= 0
-        or live.get('format') != WAL_FORMAT
+        or (not pcm and live.get('format') != WAL_FORMAT)
         or not _is_sha256(live.get('sha256'))
-        or live.get('codec') != 'opus'
+        or (not pcm and live.get('codec') != 'opus')
         or live.get('source_layout') != 'mono'
         or live.get('encrypted') not in {'true', 'false'}
         or live.get('conversation_id') != cid
@@ -242,7 +257,7 @@ def _manifest(bucket, uid, cid, media, listed, budget):
     rate = int(capture['sample_rate'])
     if rate not in {8000, 12000, 16000, 24000, 48000} or rate != int(live['sample_rate']):
         raise ValueError('manifest does not bind capture geometry')
-    if capture['format'] != WAL_FORMAT or int(capture['channels']) != 1 or int(live['channels']) != 1:
+    if capture['format'] != live['format'] or int(capture['channels']) != 1 or int(live['channels']) != 1:
         raise ValueError('unsupported live capture geometry')
     frames = manifest['frames']
     validate_frames(frames, rate)
@@ -252,7 +267,8 @@ def _manifest(bucket, uid, cid, media, listed, budget):
         budget.timeout(2)
         length = frame['bytes']
         digest = frame['sha256']
-        if type(length) is not int or not 4 < length <= 65540 or not _is_sha256(digest):
+        header = 0 if pcm else 4
+        if type(length) is not int or not header < length <= 65536 + header or not _is_sha256(digest):
             raise ValueError('invalid packet proof')
         if frame['byte_offset'] != cursor:
             raise ValueError('invalid packet offset')
@@ -265,13 +281,34 @@ def _manifest(bucket, uid, cid, media, listed, budget):
             if isinstance(position, dict)
             else None
         )
-        result.append(Packet(digest, frame['samples'] * CLOCK_RATE // rate, tick(frame['start']), length - 4, source))
+        if pcm and length != frame['samples'] * 2:
+            raise ValueError('PCM manifest byte length differs from sample count')
+        fields = live_fields(position, source[2]) if positions and source else {}
+        mark = fields.get('ring_mark')
+        witness = (
+            (mark['device'], mark['ring'], mark['seq'], mark['first'], tuple(mark['counts']))
+            if mark and not pcm
+            else None
+        )
+        result.append(
+            Packet(
+                digest,
+                frame['samples'] * CLOCK_RATE // rate,
+                tick(frame['start']),
+                length - header,
+                source,
+                witness,
+                fields.get('mic_sample') if pcm else None,
+                fields.get('mic_epoch') if pcm else None,
+                live['codec'],
+            )
+        )
     if cursor + (32 if live['encrypted'] == 'true' else 0) != media.size:
         raise ValueError('manifest does not cover live object length')
     return result
 
 
-def read_manifest_inventory(uid, cid, check_alternate_sources, budget, *, versions=None):
+def read_manifest_inventory(uid, cid, check_alternate_sources, budget, *, versions=None, positions=False):
     bucket = get_private_cloud_sync_bucket()
     media = _page(bucket, f'raw-live/{uid}/{cid}/', MAX_PACKS, budget)
     if not media:
@@ -286,7 +323,7 @@ def read_manifest_inventory(uid, cid, check_alternate_sources, budget, *, versio
     runs = []
     for item in media:
         manifest = by_name[media_name(item.name, uid)]
-        run = _manifest(bucket, uid, cid, item, manifest, budget)
+        run = _manifest(bucket, uid, cid, item, manifest, budget, positions=positions)
         runs.append(run)
         if versions is not None:
             versions.append((item, manifest, run))
@@ -298,6 +335,52 @@ def read_manifest_inventory(uid, cid, check_alternate_sources, budget, *, versio
         if not alternate and regional and regional != bucket.name:
             alternate = _has_chunks(bucket.client.bucket(regional), prefix, budget)
     return sorted(runs, key=lambda run: run[0].start), not alternate
+
+
+def admitted_positions(slices, ordered, budget):
+    """``(run, packet)`` indexes of live packets inside the record jobs' admitted source slices.
+
+    ``slices`` is the record intake's source attestation (``path``, ``generation``, ``first``,
+    ``count`` in 16 kHz frames); ``ordered`` is the inventory's ``(media, manifest, run)`` in run
+    start order, the order ``read_manifest_inventory`` returns runs in. A packet the record
+    trimmed or never admitted is outside every slice.
+    """
+    spans: dict[tuple[str, int], list[tuple[int, int]]] = {}
+    for entry in slices:
+        spans.setdefault((entry['path'], entry['generation']), []).append(
+            (entry['first'], entry['first'] + entry['count'])
+        )
+    covered = set()
+    for index, (obj, _, run) in enumerate(ordered):
+        if (obj.metadata or {}).get('sample_rate') != '16000':
+            continue
+        # At 16 kHz the admitted PCM offsets count the same samples as the
+        # packet frame table. Other rate/trim conventions stay ineligible.
+        offset = 0
+        for pos, packet in enumerate(run):
+            budget.timeout(2)
+            if packet.ticks % 3:
+                raise ValueError('nonintegral live source coordinate')
+            end = offset + packet.ticks // 3
+            if any(lo <= offset and end <= hi for lo, hi in spans.get((obj.name, obj.generation), ())):
+                covered.add((index, pos))
+            offset = end
+    return covered
+
+
+def recheck_manifest_inventory(versions, budget):
+    bucket = get_private_cloud_sync_bucket()
+    for media, manifest, _ in versions:
+        for obj in (media, manifest):
+            if type(obj.metageneration) is not int or obj.metageneration <= 0:
+                raise ValueError('live object metadata generation missing')
+            budget.begin()
+            bucket.blob(obj.name).reload(
+                if_generation_match=obj.generation,
+                if_metageneration_match=obj.metageneration,
+                timeout=budget.timeout(2),
+                retry=None,
+            )
 
 
 def _same_sealed_capture(row: Mapping[str, Any], current: Mapping[str, Any]) -> bool:

@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "id": "FC-override-drops-package-side-effect",
+  "family": "vendor-platform-behavior",
+  "violated_contract": "An app subclass that overrides a third-party package method to change its presentation must still perform the package state writes that method owned. upgrader's UpgradeAlertState.showTheDialog stamps lastTimeAlerted; Omi's override showed its own sheet and dropped the stamp, so the package's re-prompt snooze never applied and the update prompt returned on every launch.",
+  "canonical_prevention": "update_prompt_schedule_test drives MyUpgradeAlert through the real upgrader state machine with a fake store and asserts that both the shown toast and the shown required sheet stamp lastTimeAlerted, that the stamp keeps the next launch's toast quiet, and that it never hides a required update.",
+  "canonical_prevention_artifact": [
+    "app/test/widgets/update_prompt_schedule_test.dart"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "app/lib/widgets/upgrade_alert.dart"
+  ],
+  "status": "open"
+}

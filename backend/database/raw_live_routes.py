@@ -1,0 +1,34 @@
+"""Read committed live-custody addresses without loading the write and purge paths."""
+
+import hashlib
+
+from google.cloud.firestore_v1.base_query import FieldFilter
+
+from config.record_wal_storage import canonical_regional_bucket
+from database._client import get_firestore_client
+
+
+def route_collection(client, uid):
+    return client.collection('users').document(uid).collection('raw_live_routes')
+
+
+def route_ref(client, uid, path):
+    return route_collection(client, uid).document(hashlib.sha256(path.removesuffix('.enc').encode()).hexdigest())
+
+
+def receipt_for_path(uid, path, *, timeout):
+    if not canonical_regional_bucket():
+        return None
+    row = route_ref(get_firestore_client(), uid, path).get(timeout=timeout, retry=None).to_dict() or {}
+    return row.get('receipt') if row.get('path') == path else None
+
+
+def committed_receipts(uid, cid, *, limit, timeout):
+    return (
+        snapshot.get('receipt')
+        for snapshot in route_collection(get_firestore_client(), uid)
+        .where(filter=FieldFilter('published_for', '==', cid))
+        .select(('receipt',))
+        .limit(limit)
+        .stream(timeout=timeout, retry=None)
+    )

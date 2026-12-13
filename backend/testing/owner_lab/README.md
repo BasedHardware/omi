@@ -202,11 +202,13 @@ means no updates. Expired artifacts and receipts for another
 conversation report `skipped_expired` and `skipped_merged`. Retention starts
 at completed projection, after enrichment is queued; reading never extends it.
 
-An artifact row with `expires_at` and no `uri` is a cleanup tombstone:
-`cleanup_completed_artifacts` first deletes the object, then removes `uri` and
-`cleanup_after` and retains the metadata for 45 days. A future `expires_at`
-describes the receipt's TTL, not usable audio. After ownership, generation and
-erasure checks, these rows report `skipped_expired` with `artifact_cleaned`.
+Since SCA-8001 `cleanup_completed_artifacts` deletes the object and then the
+artifact row. A missing row on a unit whose result carries `expires_at`
+(retention armed) reports `skipped_expired` with `artifact_cleaned`; a missing
+row before that is still `failed_incomplete_coverage`. Rows cleaned before
+SCA-8001 are tombstones with `expires_at` and no `uri` (45-day TTL, not usable
+audio); after ownership, generation and erasure checks they report the same
+`skipped_expired`/`artifact_cleaned`.
 Live rows still require the exact registered base/pinned URI and a live
 `cleanup_after` if present; GCS reads still require the pinned generation.
 Results get 24 hours from projection completion. Native-record audio manifests

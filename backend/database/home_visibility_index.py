@@ -3,9 +3,11 @@
 Every writer stamps ``home_list_visible`` (true iff neither source flag is set) on the rows it
 creates or whose flags it changes. Rows that predate those writers carry no bit, so an index
 query cannot serve an owner's whole history. Instead each admitted owner gets a cutoff ``T``,
-certified once: the newest ``created_at`` across all of the owner's conversations, read after
-the writers were deployed. Every row above ``T`` was created (or moved there) by a stamping
-writer, so Home serves ``created_at > T`` from the index and the rest from the legacy scan.
+certified once: the newest ``created_at`` across all of the owner's conversations, and never
+earlier than the writer fence (the configured time by which every conversation writer serves
+the stamping code). Every row above ``T`` was created (or moved there) by a stamping writer,
+so Home serves ``created_at > T`` from the index and the rest from the legacy scan. With no
+fence configured nothing is certified, and every owner stays on the legacy scan.
 """
 
 import hashlib
@@ -37,6 +39,10 @@ ENABLED_ENV = 'OMI_HOME_VISIBILITY_INDEX_ENABLED'
 OWNERS_ENV = 'OMI_HOME_VISIBILITY_INDEX_OWNERS'
 PERCENT_ENV = 'OMI_HOME_VISIBILITY_INDEX_PERCENT'
 AUDIT_PERCENT_ENV = 'OMI_HOME_VISIBILITY_INDEX_AUDIT_PERCENT'
+# 'beta' also admits owners whose TestFlight app was seen (the v3 beta marker). Default off.
+STAGE_ENV = 'OMI_HOME_VISIBILITY_INDEX_STAGE'
+# ISO-8601 UTC time by which every conversation writer serves the stamping code. Unset: no cutoff.
+WRITER_FENCE_ENV = 'OMI_HOME_VISIBILITY_INDEX_WRITERS_SERVING_AT'
 
 # A newest row further in the future than this is a malformed ordering key, not clock skew.
 _FUTURE_TOLERANCE = timedelta(minutes=5)
@@ -52,7 +58,7 @@ def _counter(name: str, doc: str, labels: tuple) -> Counter:
 
 CUTOFF_OUTCOMES = _counter(
     'omi_home_index_cutoff_total',
-    'Home index cutoff lookups by outcome (cached, stored, certified, refused_future, refused_malformed, error).',
+    'Home index cutoff lookups by outcome (cached, stored, certified, unfenced, refused_future, refused_malformed, error).',
     ('outcome',),
 )
 # A closed vocabulary, bound once with literal labels.
@@ -60,6 +66,7 @@ _CUTOFF = {
     'cached': CUTOFF_OUTCOMES.labels(outcome='cached'),
     'stored': CUTOFF_OUTCOMES.labels(outcome='stored'),
     'certified': CUTOFF_OUTCOMES.labels(outcome='certified'),
+    'unfenced': CUTOFF_OUTCOMES.labels(outcome='unfenced'),
     'refused_future': CUTOFF_OUTCOMES.labels(outcome='refused_future'),
     'refused_malformed': CUTOFF_OUTCOMES.labels(outcome='refused_malformed'),
     'error': CUTOFF_OUTCOMES.labels(outcome='error'),
@@ -121,17 +128,38 @@ def _bucket(uid: str, salt: str) -> float:
     return int.from_bytes(digest[:4], 'big') / 2**32 * 100
 
 
+def _testflight_owner(uid: str) -> bool:
+    if os.getenv(STAGE_ENV, 'off').strip().lower() != 'beta':
+        return False
+    from utils.conversations import beta_client_marker
+
+    return beta_client_marker.client_seen_cached(uid)
+
+
+def writer_fence() -> Optional[datetime]:
+    """The configured writer fence, or None when unset or not an aware ISO-8601 time."""
+    raw = os.getenv(WRITER_FENCE_ENV, '').strip()
+    if not raw:
+        return None
+    try:
+        value = datetime.fromisoformat(raw.replace('Z', '+00:00'))
+    except ValueError:
+        return None
+    return value if value.tzinfo is not None else None
+
+
 def enabled(uid) -> bool:
     """Whether this owner's default v3 Home is served from the index above its cutoff."""
     if not uid or not index_enabled():
         return False
-    return uid in _owners() or _bucket(uid, 'home-index-serve') < _percent(PERCENT_ENV)
+    return uid in _owners() or _bucket(uid, 'home-index-serve') < _percent(PERCENT_ENV) or _testflight_owner(uid)
 
 
 def audit_enabled(uid) -> bool:
     """Whether a legacy-served page checks its rows' stored bits (no extra row reads)."""
-    if not uid or not index_enabled() or enabled(uid):
+    if not uid or not index_enabled():
         return False
+    # Admitted owners count too: an app that does not negotiate the index still reads legacy pages.
     return _bucket(uid, 'home-index-audit') < _percent(AUDIT_PERCENT_ENV)
 
 
@@ -211,12 +239,20 @@ def _certify(user_ref, now: datetime) -> tuple[Optional[datetime], str]:
 def cutoff(uid: str, *, client: Any = None, now: Optional[datetime] = None) -> Optional[datetime]:
     """Return the owner's certified cutoff, certifying and storing it on first use.
 
+    Before the writer fence (unset, malformed or still in the future) it returns None with no
+    reads: a cutoff stored while some writer still skips the bit would hide that writer's rows.
+
     Costs nothing when memoized, one document read when stored, and on first use one bounded
     probe read plus one create. Two pods certifying at once keep whichever create lands first:
     any cutoff read after the writer fence is valid, and a stored one never moves, so a paging
     session's cutoff (bound into its cursor) stays the owner's cutoff. Returns None, and the
     caller serves legacy, when the newest key is malformed or in the future, or on any error.
     """
+    now = now or datetime.now(timezone.utc)
+    fence = writer_fence()
+    if fence is None or now < fence:
+        _CUTOFF['unfenced'].inc()
+        return None
     value, refused = _cutoffs.get(uid)
     if value is not None:
         _CUTOFF['cached'].inc()
@@ -231,13 +267,16 @@ def cutoff(uid: str, *, client: Any = None, now: Optional[datetime] = None) -> O
         value = _stored(ref.get())
         if value is not None:
             _CUTOFF['stored'].inc()
+            # A cutoff stored before the fence existed is raised to it; cursors bound to the old one restart.
+            value = max(value, fence)
             _cutoffs.put(uid, value)
             return value
-        value, outcome = _certify(user_ref, now or datetime.now(timezone.utc))
+        value, outcome = _certify(user_ref, now)
         _CUTOFF[outcome].inc()
         if value is None:
             _cutoffs.refuse(uid)
             return None
+        value = max(value, fence)
         try:
             ref.create({'cutoff': value, 'certified_at': firestore.SERVER_TIMESTAMP, 'version': 1})
         except (AlreadyExists, Conflict):
@@ -245,6 +284,7 @@ def cutoff(uid: str, *, client: Any = None, now: Optional[datetime] = None) -> O
             if value is None:
                 _cutoffs.refuse(uid)
                 return None
+            value = max(value, fence)
         _cutoffs.put(uid, value)
         return value
     except Exception as error:  # the legacy read is always correct; never fail Home over the index

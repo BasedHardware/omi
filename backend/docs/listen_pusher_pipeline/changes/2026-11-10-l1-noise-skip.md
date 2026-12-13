@@ -24,7 +24,7 @@ explicit prompt version (`config/llm_input_versions.py`), guarded by a pinned
 prompt-source digest in `tests/unit/test_llm_input_prompt_version.py`. A deploy
 that touches unrelated code no longer voids every stored hash.
 
-Contract: [conversation lifecycle](../../listen_pusher_pipeline.mdx#2-conversation-lifecycle-silence-timeout-path).
+Contract: [conversation lifecycle](../conversation-lifecycle.md#2-conversation-lifecycle-silence-timeout-path).
 Regression coverage: `tests/unit/test_l1_admission.py` and
 `tests/unit/test_llm_input_prompt_version.py`. Audio custody, transcription,
 wire payloads and deployment bindings are unchanged.

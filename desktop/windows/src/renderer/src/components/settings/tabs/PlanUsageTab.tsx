@@ -10,6 +10,7 @@ import { TrialCard } from '../billing/TrialCard'
 import { PlanGrid } from '../billing/PlanGrid'
 import { canonicalPlanId } from '../../../lib/billingPlans'
 import {
+  trackCheckoutOpened,
   trackPaywallOpened,
   trackUpgradeCancelled,
   trackUpgradePlanSelected,
@@ -134,7 +135,8 @@ export function PlanUsageTab(): React.JSX.Element {
     const selected = catalog.find((item) =>
       (item.prices ?? []).some((price) => price.id === priceId)
     )
-    const priceTitle = selected?.prices?.find((price) => price.id === priceId)?.title ?? 'unknown'
+    const price = selected?.prices?.find((price) => price.id === priceId)
+    const priceTitle = price?.title ?? 'unknown'
     const tier = selected?.id ?? 'unknown'
     trackUpgradePlanSelected(tier, priceTitle, 'windows_settings_view')
     try {
@@ -143,7 +145,10 @@ export function PlanUsageTab(): React.JSX.Element {
         {
           createCheckoutSession,
           upgradeSubscription,
-          openCheckout: (url) => window.omi.openCheckout(url),
+          openCheckout: (url) =>
+            window.omi.openCheckout(url, () =>
+              trackCheckoutOpened(tier, priceTitle, 'windows_settings_view')
+            ),
           fetchSubscription,
           wait
         }

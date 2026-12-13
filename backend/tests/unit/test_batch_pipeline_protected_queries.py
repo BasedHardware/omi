@@ -27,7 +27,16 @@ def test_firestore_discovery_has_one_bounded_clock_range_and_cursor(state, maxim
     assert bool(shape.cursors) == (after is not None)
 
 
-def test_postgres_protected_discovery_binds_values_and_bounds_page():
+@pytest.mark.parametrize(
+    'incident_floor,capture_start_floor',
+    [(None, NOW - 4 * 3600), (NOW - 26 * 3600, NOW - 28 * 3600)],
+    ids=['default', 'incident'],
+)
+def test_postgres_protected_discovery_binds_values_and_bounds_page(monkeypatch, incident_floor, capture_start_floor):
+    if incident_floor is None:
+        monkeypatch.delenv('BATCH_PIPELINE_PROTECTED_CAPTURED_SINCE', raising=False)
+    else:
+        monkeypatch.setenv('BATCH_PIPELINE_PROTECTED_CAPTURED_SINCE', str(incident_floor))
     conn = RecordingConnection()
     store = make_store(conn)
     hostile = "id'; DROP TABLE jobs; --"
@@ -35,6 +44,7 @@ def test_postgres_protected_discovery_binds_values_and_bounds_page():
     query, params = conn.calls[-1]
     assert hostile not in query and hostile in params
     assert 'available_at' not in query
+    assert params[2:4] == [capture_start_floor, NOW]
     assert params[-1] == 100
     assert 'capture_at >= %s' in query and 'capture_at <= %s' in query
 

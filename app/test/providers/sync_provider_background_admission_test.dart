@@ -81,7 +81,7 @@ class _Syncs {
     return phone.syncAll(progress: progress);
   }
 
-  Future<SyncLocalFilesResponse?> syncLiveCaptureOnly({IWalSyncProgressListener? progress}) =>
+  Future<SyncLocalFilesResponse?> syncLiveCaptureOnly({IWalSyncProgressListener? progress, Duration? maxCaptureAge}) =>
       syncAll(progress: progress);
   void cancelSync() => phone.cancelSync();
   void clearUserData() {

@@ -28,6 +28,7 @@ class PostHogAnalyticsAdapter
     this.captureLifecycleEvents = false,
     this.debug = false,
     this.omiFlags,
+    this.exposedFlags = const {},
   });
 
   /// Omi is the only flag authority. A failed refresh keeps this account's last
@@ -35,8 +36,29 @@ class PostHogAnalyticsAdapter
   final Future<Map<String, OmiFlag>?> Function()? omiFlags;
   Map<String, OmiFlag> _omi = const {};
 
-  /// Bumped on every identity change so an in-flight answer for account A
-  /// cannot land after B takes over.
+  /// Flag keys whose answer rides on every event as `$feature/<key>`, the property PostHog attaches
+  /// for its own flags. Omi's store answers these flags, so PostHog never learns who has one on;
+  /// with it a product metric can be compared between the accounts a rollout admits and the rest.
+  /// A super property adds no event, so it costs nothing at ingestion. Only listed keys are stamped.
+  final Set<String> exposedFlags;
+
+  void _stampExposure(Map<String, OmiFlag> flags) {
+    if (!_initialized) return;
+    for (final key in exposedFlags) {
+      final flag = flags[key];
+      final property = '\$feature/$key';
+      if (flag == null) {
+        // Also clears an answer the SDK kept from an earlier launch or account.
+        _background(() => Posthog().unregister(property));
+      } else {
+        final Object value = flag.enabled ? (flag.variant ?? true) : false;
+        _background(() => Posthog().register(property, value));
+      }
+    }
+  }
+
+  /// Bumped on every identity change; a reload commits its answer only if the generation it started
+  /// in is still current, so a slow response for account A cannot land after B took over.
   int _identityGeneration = 0;
   int _omiFlagsReloadGeneration = 0;
   int _omiFlagsReloadCommittedGeneration = 0;
@@ -49,6 +71,8 @@ class PostHogAnalyticsAdapter
     _flagIdentity = identity;
     _identityGeneration++;
     _omi = const {};
+    // The next account's answers are not known yet: its events must not carry this account's.
+    _stampExposure(const {});
   }
 
   // Pinned by posthog_adapter_flags_test against pubspec.lock on dependency upgrades.
@@ -94,7 +118,9 @@ class PostHogAnalyticsAdapter
     // idempotent; the bridge still initializes Dart replay and event callbacks.
     // preloadFeatureFlags alone does not suppress identify/reset SDK requests.
     if (PlatformService.isMobile) {
-      await const MethodChannel('com.omi/posthog_setup').invokeMethod<void>('setup', {
+      await const MethodChannel(
+        'com.omi/posthog_setup',
+      ).invokeMethod<void>('setup', {
         'projectToken': apiKey,
         'sdkVersion': flutterSdkVersion,
         'host': host,
@@ -104,8 +130,19 @@ class PostHogAnalyticsAdapter
       });
     }
     await Posthog().setup(config);
+    // The SDK persists super properties across launches. Earlier builds
+    // could save rendered on-screen text in these keys, so start every launch
+    // without them; the next code-defined page name sets `screen` again.
+    for (final key in _interactionContextKeys) {
+      await _serialize(
+        () => Posthog().unregister(key),
+      ).catchError((Object _) {});
+    }
     _initialized = true;
   }
+
+  /// Super properties set only by [setInteractionContext].
+  static const _interactionContextKeys = [r'$screen_name', 'screen', 'target'];
 
   @override
   void identify({required String userId, Map<String, Object>? userProperties}) {
@@ -114,7 +151,9 @@ class PostHogAnalyticsAdapter
     if (userProperties == null) {
       _background(() => Posthog().identify(userId: userId));
     } else {
-      _background(() => Posthog().identify(userId: userId, userProperties: userProperties));
+      _background(
+        () => Posthog().identify(userId: userId, userProperties: userProperties),
+      );
     }
   }
 
@@ -128,14 +167,27 @@ class PostHogAnalyticsAdapter
   void track({required String eventName, Map<String, Object>? properties}) {
     if (!_initialized) return;
     final masked = _captureProperties(properties);
-    _background(() => Posthog().capture(eventName: eventName, properties: _stampAttribution(eventName, masked)));
+    _background(
+      () => Posthog().capture(
+        eventName: eventName,
+        properties: _stampAttribution(eventName, masked),
+      ),
+    );
   }
 
   @override
-  Future<void> deliver({required String eventName, required Map<String, Object> properties}) {
+  Future<void> deliver({
+    required String eventName,
+    required Map<String, Object> properties,
+  }) {
     if (!_initialized) return Future.error(StateError('Analytics SDK not ready'));
     final masked = _captureProperties(properties);
-    return _serialize(() => Posthog().capture(eventName: eventName, properties: _stampAttribution(eventName, masked)));
+    return _serialize(
+      () => Posthog().capture(
+        eventName: eventName,
+        properties: _stampAttribution(eventName, masked),
+      ),
+    );
   }
 
   /// SDK-boundary attribution stamping. Churn/retention analysis needs a
@@ -143,7 +195,10 @@ class PostHogAnalyticsAdapter
   /// on every event reaching PostHog. These carry no user content, so they are
   /// attached here — after the manager's privacy masking — rather than inside
   /// the governed typed-emission boundary (C7 pins that payload exactly).
-  Map<String, Object> _stampAttribution(String eventName, Map<String, Object> properties) {
+  Map<String, Object> _stampAttribution(
+    String eventName,
+    Map<String, Object> properties,
+  ) {
     final stamped = {...properties};
     stamped['platform'] ??= _platformName;
     final explicit = stamped['trigger'];
@@ -179,7 +234,9 @@ class PostHogAnalyticsAdapter
     return 'unknown';
   }
 
-  Map<String, Object> _captureProperties(Map<String, Object>? properties) => {...?properties};
+  Map<String, Object> _captureProperties(Map<String, Object>? properties) => {
+        ...?properties,
+      };
 
   @override
   bool isBooleanFeatureEnabledCached(String key) {
@@ -226,6 +283,8 @@ class PostHogAnalyticsAdapter
         _omiFlagsReloadInFlightIdentityGeneration = null;
       }
       return false;
+    } catch (_) {
+      return false;
     }
   }
 
@@ -242,21 +301,27 @@ class PostHogAnalyticsAdapter
     _omiFlagsReloadInFlight = reload;
     _omiFlagsReloadInFlightIdentityGeneration = identityGeneration;
     final fetchResult = Future<Map<String, OmiFlag>?>.sync(fetch);
-    unawaited(fetchResult.then<void>((flags) {
-      final accepted = flags != null && identityGeneration == _identityGeneration;
-      if (accepted && reloadGeneration > _omiFlagsReloadCommittedGeneration) {
-        _omi = Map.unmodifiable(flags);
-        _omiFlagsReloadCommittedGeneration = reloadGeneration;
-      }
-      completer.complete(accepted);
-    }, onError: (Object _, StackTrace __) {
-      completer.complete(false);
-    }).whenComplete(() {
-      if (identical(_omiFlagsReloadInFlight, reload)) {
-        _omiFlagsReloadInFlight = null;
-        _omiFlagsReloadInFlightIdentityGeneration = null;
-      }
-    }));
+    unawaited(
+      fetchResult.then<void>(
+        (flags) {
+          final accepted = flags != null && identityGeneration == _identityGeneration;
+          if (accepted && reloadGeneration > _omiFlagsReloadCommittedGeneration) {
+            _omi = Map.unmodifiable(flags);
+            _omiFlagsReloadCommittedGeneration = reloadGeneration;
+            _stampExposure(_omi);
+          }
+          completer.complete(accepted);
+        },
+        onError: (Object _, StackTrace __) {
+          completer.complete(false);
+        },
+      ).whenComplete(() {
+        if (identical(_omiFlagsReloadInFlight, reload)) {
+          _omiFlagsReloadInFlight = null;
+          _omiFlagsReloadInFlightIdentityGeneration = null;
+        }
+      }),
+    );
     return reload;
   }
 

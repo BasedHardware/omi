@@ -51,7 +51,8 @@ const _amounts = StorageAmounts(
   uploadedCount: 1,
   phonePendingSeconds: 60,
   devicePendingSeconds: 0,
-  pendingCount: 1,
+  phonePendingCount: 1,
+  devicePendingCount: 0,
   allCount: 2,
   allSeconds: 120,
 );
@@ -77,7 +78,7 @@ Future<void> _run(WidgetTester tester, StorageClearScope scope, _Sync sync, List
   final l = AppLocalizations.of(page);
   final confirm = switch (scope) {
     StorageClearScope.uploaded => l.storageFreeUpSpace,
-    StorageClearScope.notUploaded => l.delete,
+    StorageClearScope.notUploadedPhone || StorageClearScope.notUploadedOmi => l.delete,
     StorageClearScope.all => l.storageDeleteEverything,
   };
   await tester.tap(find.text(confirm).last);
@@ -99,8 +100,8 @@ void main() {
 
   testWidgets('a clear that left audio behind still re-reads storage and says what is left', (tester) async {
     final calls = <String>[];
-    await _run(tester, StorageClearScope.notUploaded, _Sync(calls, failed: true), calls);
-    expect(calls, ['clear notUploaded', 'refresh']);
+    await _run(tester, StorageClearScope.notUploadedPhone, _Sync(calls, failed: true), calls);
+    expect(calls, ['clear notUploadedPhone', 'refresh']);
     expect(find.text("Deleted 1m. 1m couldn't be deleted."), findsOneWidget);
   });
 

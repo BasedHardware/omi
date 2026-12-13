@@ -12,6 +12,7 @@ import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/ring_drain_policy.dart';
 import 'package:omi/services/wals/ring_storage_sync.dart';
+import 'package:omi/services/wals/flash_page_wal_sync.dart';
 import 'package:omi/services/wals/storage_clear.dart';
 import 'package:omi/services/wals/storage_sync.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
@@ -62,6 +63,7 @@ class _Ring extends RingStorageSyncImpl {
   @override
   Future<SyncLocalFilesResponse?> syncAll({
     IWalSyncProgressListener? progress,
+    bool manual = false,
   }) async {
     reads++;
     final read = _read = Completer<void>();
@@ -87,6 +89,13 @@ class _Ring extends RingStorageSyncImpl {
 
 class _Storage extends StorageSyncImpl {
   _Storage() : super(_Listener());
+
+  @override
+  Future<bool> refreshWalsFromDevice() async => true;
+}
+
+class _FlashPage extends FlashPageWalSyncImpl {
+  _FlashPage() : super(_Listener());
 
   @override
   Future<bool> refreshWalsFromDevice() async => true;
@@ -156,7 +165,7 @@ void main() {
   });
 
   test(
-    'deleting not-uploaded audio stops an active pendant read, clears phone and pendant, then resumes',
+    'deleting not-uploaded audio per place stops an active pendant read, clears only that place, then resumes',
     () async {
       if (!ringDrainRecoveryEnabled) return;
       final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
@@ -187,6 +196,7 @@ void main() {
         _Listener(),
         phoneSync: phone,
         storageSync: _Storage(),
+        flashPageSync: _FlashPage(),
         ringSync: ring,
       );
       final pendant = BtDevice(
@@ -196,7 +206,6 @@ void main() {
         rssi: -40,
       );
       syncs.setDevice(pendant, firmwareVersion: '3.0.21');
-      syncs.flashPage.setDevice(pendant);
       syncs.configureRingDrain(() => true);
       await _settle();
       expect(
@@ -220,32 +229,51 @@ void main() {
       expect(provider.storageAmounts.phonePendingSeconds, 120);
 
       final phases = <StorageClearPhase>[];
-      final outcome = await provider.clearStorage(
-        StorageClearScope.notUploaded,
+      final onPhone = await provider.clearStorage(
+        StorageClearScope.notUploadedPhone,
         firmwareVersion: '3.0.21',
         onProgress: (p) => phases.add(p.phase),
       );
 
       expect(
         ring.events,
-        ['clear'],
-        reason: 'the read stopped before the ring clear, so it was not refused',
+        isEmpty,
+        reason: "deleting the phone's audio leaves the pendant's copy alone",
       );
-      expect(outcome.complete, isTrue);
-      expect(outcome.deletedSeconds, 11 * 3600 + 120);
+      expect(onPhone.complete, isTrue);
+      expect(onPhone.deletedSeconds, 120);
       expect(phases.first, StorageClearPhase.stopping);
       expect(phases, contains(StorageClearPhase.deleting));
       expect(phases.last, StorageClearPhase.verifying);
       expect(
         provider.allWals,
-        unorderedEquals([uploaded, accepted]),
-        reason: 'uploaded audio is not part of this scope',
+        unorderedEquals([ring.pending, uploaded, accepted]),
       );
+      expect(provider.storageAmounts.devicePendingSeconds, 11 * 3600);
       expect(
         syncs.transfersHeldForClear,
         isFalse,
         reason: 'the hold is released on the way out',
       );
+
+      final onOmi = await provider.clearStorage(
+        StorageClearScope.notUploadedOmi,
+        firmwareVersion: '3.0.21',
+      );
+
+      expect(onOmi.complete, isTrue);
+      expect(
+        ring.events,
+        ['clear'],
+        reason: 'the read stopped before the ring clear, so it was not refused',
+      );
+      expect(onOmi.deletedSeconds, 11 * 3600);
+      expect(
+        provider.allWals,
+        unorderedEquals([uploaded, accepted]),
+        reason: 'uploaded audio is not part of this scope',
+      );
+      expect(syncs.transfersHeldForClear, isFalse);
 
       final readsBefore = ring.reads;
       ring.pending.status = WalStatus.miss; // the pendant kept recording
@@ -362,10 +390,9 @@ void main() {
       ring.refreshConfirmed = false;
 
       final outcome = await provider.clearStorage(
-        StorageClearScope.notUploaded,
-        firmwareVersion: '3.0.21',
+        StorageClearScope.notUploadedOmi,
+        settleTimeout: const Duration(milliseconds: 200),
       );
-
       expect(outcome.failed, isTrue);
       expect(outcome.deletedSeconds, 0);
       expect(
@@ -411,7 +438,7 @@ void main() {
       await provider.initialized;
 
       final outcome = await provider.clearStorage(
-        StorageClearScope.notUploaded,
+        StorageClearScope.notUploadedOmi,
         firmwareVersion: '3.0.21',
       );
 
@@ -462,7 +489,7 @@ void main() {
       await provider.initialized;
 
       final outcome = await provider.clearStorage(
-        StorageClearScope.notUploaded,
+        StorageClearScope.notUploadedPhone,
         settleTimeout: const Duration(milliseconds: 200),
       );
       expect(outcome.failed, isTrue);
@@ -526,7 +553,7 @@ void main() {
       await provider.initialized;
 
       final outcome = await provider.clearStorage(
-        StorageClearScope.notUploaded,
+        StorageClearScope.notUploadedPhone,
         settleTimeout: const Duration(milliseconds: 300),
       );
 

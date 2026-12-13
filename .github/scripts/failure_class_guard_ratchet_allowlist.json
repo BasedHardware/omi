@@ -5,7 +5,7 @@
     {
       "id": "FC-episode-membership-waits-for-enrichment",
       "declarations_at_baseline": 4,
-      "reason": "SCA-5535 PR4b deleted the Episodes engine and its only guard (test_episodes_service.py); no episode membership exists for a guard to cover. Remove this entry when the class goes dormant through the failure-class retirement lifecycle."
+      "reason": "SCA-5535 PR4b deleted the Episodes engine and its only guard (test_episodes_service.py); no episode membership exists for a guard to cover, and PR6 marked the class dormant. The ratchet counts declarations regardless of status, so remove this entry once its declarations age out of the 90-day window."
     }
   ]
 }

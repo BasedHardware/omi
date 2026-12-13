@@ -49,6 +49,14 @@ final class MeetingDetector {
   private let resumeWindow: TimeInterval
   private let calendarEventIDs: @Sendable () async -> Set<String>
   private var latestCalendarEventIDs: Set<String> = []
+  private let calendarMeetings: @Sendable () async -> [ActiveCalendarMeeting]
+  private var latestCalendarMeetings: [ActiveCalendarMeeting] = []
+  private let calendarScreenConfirmationEnabled: () -> Bool
+  private struct CalendarCall {
+    var meeting: ActiveCalendarMeeting
+  }
+  /// Calendar calls matched on screen. Hiding the call window does not keep capture open.
+  private var calendarCalls: [CalendarCall] = []
   private var calendarTask: Task<Void, Never>?
   private var calendarProbeStartedAt: Date?
   private var calendarProbeGeneration: UInt64 = 0
@@ -111,6 +119,8 @@ final class MeetingDetector {
     noticeDelay: TimeInterval = MeetingDetectionTiming.noticeDelay,
     resumeWindow: TimeInterval = MeetingDetectionTiming.resumeWindow,
     calendarEventIDs: @escaping @Sendable () async -> Set<String> = { [] },
+    calendarMeetings: @escaping @Sendable () async -> [ActiveCalendarMeeting] = { [] },
+    calendarScreenConfirmationEnabled: @escaping () -> Bool = { MeetingCalendarScreenConfirmation.isEnabled },
     now: @escaping () -> Date = { Date() },
     audioLedgerDefaults: UserDefaults = .standard,
     calendar: Calendar = .current,
@@ -161,6 +171,8 @@ final class MeetingDetector {
     self.noticeDelay = noticeDelay
     self.resumeWindow = resumeWindow
     self.calendarEventIDs = calendarEventIDs
+    self.calendarMeetings = calendarMeetings
+    self.calendarScreenConfirmationEnabled = calendarScreenConfirmationEnabled
     self.onConfirmedChange = onConfirmedChange
     self.onNoteTakingNoticeReady = onNoteTakingNoticeReady
     self.onConfirmedEvidence = onConfirmedEvidence
@@ -208,6 +220,7 @@ final class MeetingDetector {
     calendarProbeStartedAt = nil
     calendarProbeGeneration &+= 1
     latestCalendarEventIDs = []
+    latestCalendarMeetings = []
     lastNativeOutputAt = [:]
 
     timer?.invalidate()
@@ -240,7 +253,9 @@ final class MeetingDetector {
           detector.started,
           detector.probeGeneration == generation
         else { return }
-        detector.applySnapshot(shot, calendarEventIDs: detector.latestCalendarEventIDs)
+        detector.applySnapshot(
+          shot, calendarEventIDs: detector.latestCalendarEventIDs,
+          calendarMeetings: detector.latestCalendarMeetings)
       }
     }
   }
@@ -256,6 +271,7 @@ final class MeetingDetector {
       calendarTask = nil
       calendarProbeStartedAt = nil
       latestCalendarEventIDs = []
+      latestCalendarMeetings = []
       log("MeetingDetector: calendar probe timed out; retrying")
     }
     guard calendarTask == nil else { return }
@@ -263,10 +279,13 @@ final class MeetingDetector {
     let generation = calendarProbeGeneration
     calendarProbeStartedAt = now()
     let events = calendarEventIDs
+    let meetings = calendarMeetings
     calendarTask = Task { [weak self] in
       let ids = await events()
+      let active = await meetings()
       guard !Task.isCancelled, let self, self.started, self.calendarProbeGeneration == generation else { return }
       self.latestCalendarEventIDs = ids
+      self.latestCalendarMeetings = active
       self.calendarProbeStartedAt = nil
       self.calendarTask = nil
     }
@@ -286,7 +305,10 @@ final class MeetingDetector {
 
   /// Apply one probe. Updates the mic-session ledger and the poll cadence, then the meeting
   /// state. Exposed for tests; the timer and workspace notifications drive it via `tick()`.
-  func applySnapshot(_ snapshot: CallAudioSnapshot, calendarEventIDs: Set<String> = []) {
+  func applySnapshot(
+    _ snapshot: CallAudioSnapshot, calendarEventIDs: Set<String> = [],
+    calendarMeetings: [ActiveCalendarMeeting] = []
+  ) {
     let timestamp = now()
     emitAudioSummaries(audioLedger.ingest(snapshot, at: timestamp))
     let desired = MeetingCallObservation.pollInterval(
@@ -308,10 +330,14 @@ final class MeetingDetector {
           timestamp.timeIntervalSince($0) < MeetingDetectionTiming.inputOnlySustainPeriod
         } ?? false
       } : []
-    let detected = MeetingCallObservation.isDetected(
+    let signalDetected = MeetingCallObservation.isDetected(
       snapshot: snapshot, mode: mode, processInputAPIAvailable: processInputAPIAvailable,
       sustainingApps: sustainingApps)
-    let callIDs =
+    let calendarResult = calendarScreenDetection(
+      snapshot: snapshot, meetings: calendarMeetings, at: timestamp)
+    let calendarDetected = calendarResult.detected
+    let detected = signalDetected || calendarDetected
+    var callIDs =
       detected
       ? MeetingCallObservation.identities(
         snapshot: snapshot,
@@ -319,8 +345,24 @@ final class MeetingDetector {
         sustainingApps: sustainingApps,
         nativeIdentity: { self.audioLedger.nativeCallIdentity(bundleID: $0) })
       : []
+    let calendarCallIdentities =
+      calendarCalls
+      .filter { calendarResult.eventIDs.contains($0.meeting.calendarEventID) }
+      .compactMap { call -> (eventID: String, meetCode: String)? in
+        guard let code = MeetingCalendarScreenConfirmation.meetCode(in: call.meeting.meetingLink) else {
+          return nil
+        }
+        return (call.meeting.calendarEventID, code)
+      }
+    // Keep meet:<code> when the live title already produced it. Replacing that identity with
+    // calendar-meet:<event>:<code> makes MeetingCallIdentityTracker treat the same call as a new
+    // one and finalizes the conversation mid-call. A named tab has no code identity, so only
+    // then does the calendar identity stand in.
+    let namesOnly = calendarCallIdentities.filter { !callIDs.contains("meet:\($0.meetCode)") }
+    callIDs.formUnion(namesOnly.map { "calendar-meet:\($0.eventID):\($0.meetCode)" })
     latestEvidence = MeetingDetectionEvidence(
-      snapshot: snapshot, mode: mode, processInputAPIAvailable: processInputAPIAvailable)
+      snapshot: snapshot, mode: mode, processInputAPIAvailable: processInputAPIAvailable,
+      calendarScreenMatched: calendarDetected)
     if detected {
       let apps = MeetingCallObservation.nativeApps(snapshot: snapshot, sustainingApps: sustainingApps)
       let flags = apps.sorted().map { app in
@@ -329,9 +371,60 @@ final class MeetingDetector {
           "\(app)(input=\(processes.contains(where: \.isRunningInput)),output=\(processes.contains(where: \.isRunningOutput)))"
       }
       lastPositiveEvidenceDescription =
-        "at=\(timestamp.timeIntervalSince1970) apps=[\(flags.joined(separator: ","))] browserTitle=\(latestEvidence?.titleMatched == true)"
+        "at=\(timestamp.timeIntervalSince1970) apps=[\(flags.joined(separator: ","))] browserTitle=\(latestEvidence?.titleMatched == true) calendarScreen=\(calendarDetected)"
     }
-    applyDetected(detected, callIDs: callIDs, calendarEventIDs: calendarEventIDs)
+    applyDetected(
+      detected, callIDs: callIDs,
+      calendarEventIDs: calendarEventIDs.union(calendarResult.eventIDs))
+  }
+
+  /// Only Meetings: an in-progress calendar meeting confirms when its call window is on screen and
+  /// that window is a joined call (microphone capture, or a recording/share marker on the title).
+  /// Another tab's playback does not confirm it. Once confirmed, the call stays detected only
+  /// while that window remains on screen.
+  private func calendarScreenDetection(
+    snapshot: CallAudioSnapshot, meetings: [ActiveCalendarMeeting], at timestamp: Date
+  ) -> (detected: Bool, eventIDs: Set<String>) {
+    // 14.0-14.3 has no process audio API, so nothing can show the call is live: the rule stays off.
+    guard mode == .onlyMeetings, processInputAPIAvailable, calendarScreenConfirmationEnabled() else {
+      calendarCalls = []
+      return (false, [])
+    }
+    let audible = MeetingCalendarScreenConfirmation.audioActiveBrowserFamilies(snapshot)
+    let inputFamilies = MeetingCalendarScreenConfirmation.audioInputBrowserFamilies(snapshot)
+
+    var matchedEventIDs = Set<String>()
+    for meeting in meetings where MeetingCalendarScreenConfirmation.isInProgress(meeting, at: timestamp) {
+      let windows = MeetingCalendarScreenConfirmation.callWindows(meeting, windows: snapshot.browserWindows)
+      let joined = windows.contains { window in
+        guard let family = MeetingCallObservation.browserFamily(window.bundleID) else { return false }
+        return inputFamilies.contains(family) || MeetingCalendarScreenConfirmation.showsJoinedCall(window.title)
+      }
+      guard joined else { continue }
+      matchedEventIDs.insert(meeting.calendarEventID)
+      if let index = calendarCalls.firstIndex(where: { $0.meeting.calendarEventID == meeting.calendarEventID }) {
+        calendarCalls[index].meeting = meeting
+      } else {
+        calendarCalls.append(CalendarCall(meeting: meeting))
+      }
+    }
+
+    // A call already matched stays detected while its window is still on screen, including after
+    // the user mutes or the event ends. A hidden window does not: family-wide output would keep
+    // recording a podcast in the same browser until the event ended, and would keep the previous
+    // call's identity alive after a different call replaced it.
+    for call in calendarCalls {
+      let stillVisible = MeetingCalendarScreenConfirmation.callWindows(
+        call.meeting, windows: snapshot.browserWindows
+      ).contains { window in
+        guard let family = MeetingCallObservation.browserFamily(window.bundleID) else { return false }
+        return audible.contains(family) || MeetingCalendarScreenConfirmation.showsJoinedCall(window.title)
+      }
+      if stillVisible {
+        matchedEventIDs.insert(call.meeting.calendarEventID)
+      }
+    }
+    return (!matchedEventIDs.isEmpty, matchedEventIDs)
   }
 
   /// Apply a boolean detection result, honoring the off-hysteresis. Exposed for tests; normally
@@ -440,6 +533,7 @@ final class MeetingDetector {
         confirmedSince = nil
         noticeRequested = false
         noticePresented = false
+        calendarCalls = []
       }
       callTracker.reset()
       hasPendingCallChange = false
@@ -470,6 +564,7 @@ final class MeetingDetector {
     confirmedApps = []
     confirmedCallIDs = []
     confirmedCalendarIDs = []
+    calendarCalls = []
     callTracker.reset()
     hasPendingCallChange = false
     onConfirmedChange(false)

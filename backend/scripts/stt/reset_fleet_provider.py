@@ -2,7 +2,8 @@
 """Reset one fleet-wide STT provider bench and recent score after operator repair.
 
 Dry-run is the default. Run in the intended environment with REDIS_DB_HOST,
-REDIS_DB_PORT and REDIS_DB_PASSWORD already supplied; never print credentials.
+REDIS_DB_PORT and REDIS_DB_PASSWORD (plus REDIS_DB_USERNAME where the store uses
+a named user) already supplied; never print credentials.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import redis
 
 from config import live_stt_state
+from database.redis_connection import redis_username_kwargs
 
 PROVIDERS = ('modulate', 'soniox', 'deepgram', 'parakeet')
 MAX_SCORE_KEYS = 1000
@@ -40,6 +42,7 @@ def main() -> int:
         host=os.environ['REDIS_DB_HOST'],
         port=int(os.getenv('REDIS_DB_PORT', '6379')),
         password=os.getenv('REDIS_DB_PASSWORD'),
+        **redis_username_kwargs(),
         socket_connect_timeout=0.075,
         socket_timeout=0.075,
         retry_on_timeout=False,

@@ -19,8 +19,8 @@ deploy summary; rerun the production deploy to retry, and confirm both policies
 and their notification channels in Monitoring.
 
 - **Prod API edge throttling storm:** `loadbalancing.googleapis.com/https/request_count`,
-  `response_code=429`, production project and the three explicit API / sync /
-  listen backend names in `.github/monitoring/api_edge_429_policy.json`.
+  `response_code=429`, production project and the four explicit API / sync /
+  listen / receipt-wait backend names in `.github/monitoring/api_edge_429_policy.json`.
   ALIGN_RATE over 300s, REDUCE_SUM, grouped by backend_target_name. Any backend
   above **2,000/min (33.3333/s) for 1,800s** pages. Backends are never summed together.
 - **Prod sync duplicate upload share:** same metric on

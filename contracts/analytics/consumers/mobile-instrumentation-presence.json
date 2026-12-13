@@ -147,6 +147,10 @@
     "paywallMonthlyFallbackShown",
     "paywallMonthlyFallbackAccepted",
     "paywallMonthlyFallbackDismissed",
+    "paywallProofShown",
+    "superwallPaywallShown",
+    "superwallPaywallAction",
+    "superwallPaywallFallback",
     "onboardingWebviewShown",
     "onboardingWebviewCompleted",
     "onboardingWebviewFallback"

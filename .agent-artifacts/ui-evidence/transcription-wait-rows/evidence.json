@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-legacy-detail-overdue-before-tap.png",
+      "platform": "mobile-ios",
+      "description": "Legacy detail opened on the held detail copy (transcription_wait: overdue) before any tap: date title, Not transcribed yet notice, no Generate Summary or Retry",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-activity-overdue-before-tap.png",
+      "platform": "mobile-ios",
+      "description": "Activity Needs Attention row for the held Home row (transcription_wait: overdue) before any tap: Not transcribed yet, said once, no Try Again",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

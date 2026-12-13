@@ -1,6 +1,6 @@
 // Settings subpages as they were before the UI program, reached from the old Settings sheet and
 // Profile page: developer, plan and usage, account deletion, transcription, language,
-// notifications, integrations, phone calls, people, payments and the guided voice introduction.
+// notifications, integrations, phone calls, people and payments.
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,8 +8,6 @@ import 'package:provider/provider.dart';
 
 import 'package:omi/backend/schema/person.dart';
 import 'package:omi/backend/schema/phone_call.dart';
-import 'package:omi/pages/onboarding/guided_voice_controller.dart';
-import 'package:omi/pages/onboarding/speech_profile_widget.dart';
 import 'package:omi/pages/payments/payments_page.dart';
 import 'package:omi/pages/payments/stripe_connect_setup.dart';
 import 'package:omi/pages/settings/delete_account.dart';
@@ -21,11 +19,9 @@ import 'package:omi/pages/settings/people.dart';
 import 'package:omi/pages/settings/phone_call_settings_page.dart';
 import 'package:omi/pages/settings/transcription_settings_page.dart';
 import 'package:omi/pages/settings/usage_page.dart';
-import 'package:omi/pages/speech_profile/page.dart';
 import 'package:omi/pages/settings/widgets/plans_sheet.dart';
 import 'package:omi/providers/people_provider.dart';
 import 'package:omi/providers/phone_call_provider.dart';
-import 'package:omi/providers/speech_profile_provider.dart';
 
 import '../../../harness.dart';
 
@@ -180,55 +176,7 @@ final settingsPagesScenarios = <AuditScenario>[
       await a.shot('Open the titled country picker sheet', step: 'country-picker');
     },
   ),
-  AuditScenario(
-    id: 'settings-voice-profile',
-    title: 'Voice introduction ("Let Omi get to know you"), first prompt',
-    page: 'lib/pages/onboarding/speech_profile_widget.dart (SpeechProfileWidget)',
-    state: 'Guided voice controller opened from Profile with a no-op microphone and network',
-    run: (a) async {
-      await a.pump(_voiceProfile(GuidedVoiceController(_SilentGuidedVoiceIO(), flowSource: 'settings')),
-          scaffold: false);
-      await a.shot('Open "Let Omi get to know you" from Profile: first prompt, progress and Start');
-    },
-  ),
-  AuditScenario(
-    id: 'settings-voice-profile-review',
-    title: 'Voice introduction ("Let Omi get to know you"), review step',
-    page: 'lib/pages/onboarding/speech_profile_widget.dart (SpeechProfileWidget)',
-    state: 'Guided voice controller past the last prompt holding one answer and one goal',
-    run: (a) async {
-      final flow = GuidedVoiceController(_SilentGuidedVoiceIO(), flowSource: 'settings')
-        ..promptIndex = GuidedVoiceController.promptCount
-        ..answers.addAll([
-          IntroductionAnswer('I live in Austin and work on developer tools.', Uint8List(0), 'answer-1'),
-          IntroductionAnswer('Launch my own studio next year.', Uint8List(0), 'answer-2', isGoal: true),
-        ]);
-      await a.pump(_voiceProfile(flow), scaffold: false);
-      await a.shot('Every prompt answered: the review lists each answer, editable, with Save & Finish');
-    },
-  ),
-  AuditScenario(
-    id: 'settings-voice-profile-legacy',
-    title: 'Speech Profile page (removed later; only the guided introduction remains)',
-    page: 'lib/pages/speech_profile/page.dart (SpeechProfilePage)',
-    state: 'No speech profile recorded yet, primary language set, no device; nothing is recording',
-    prefs: {'hasSetPrimaryLanguage': true},
-    run: (a) async {
-      // .value: SpeechProfileProvider.dispose reaches the uninitialised ServiceManager.
-      await a.pump(const SpeechProfilePage(), providers: [
-        ChangeNotifierProvider<SpeechProfileProvider>.value(value: SpeechProfileProvider()),
-      ]);
-      await a.shot('Open Speech Profile from Profile before recording');
-    },
-  ),
 ];
-
-/// The route lib/pages/settings/profile.dart pushed for "Let Omi get to know you".
-Widget _voiceProfile(GuidedVoiceController flow) => Scaffold(
-      backgroundColor: Colors.black,
-      appBar: AppBar(backgroundColor: Colors.black),
-      body: SpeechProfileWidget(flowSource: 'settings', controller: flow, goNext: () {}, onSkip: () {}),
-    );
 
 class _NoNumbersPhoneCallProvider extends PhoneCallProvider {
   _NoNumbersPhoneCallProvider() : super.forTesting();
@@ -238,28 +186,6 @@ class _NoNumbersPhoneCallProvider extends PhoneCallProvider {
   List<VerifiedPhoneNumber> get verifiedNumbers => const [];
   @override
   Future<void> loadVerifiedNumbers() async {}
-}
-
-/// No microphone, network or on-device transcription behind the guided introduction.
-class _SilentGuidedVoiceIO implements GuidedVoiceIO {
-  @override
-  bool get livePreview => false;
-  @override
-  Future<void> prepare() async {}
-  @override
-  Future<void> start(void Function(Uint8List) onAudio, VoidCallback onInterrupted) async {}
-  @override
-  Future<void> stop() async {}
-  @override
-  Future<String> transcribe(Uint8List pcm) async => '';
-  @override
-  Future<bool> enroll(Uint8List pcm) async => true;
-  @override
-  Future<bool> remember(String text) async => true;
-  @override
-  Future<bool> saveGoal(String text, String idempotencyKey) async => true;
-  @override
-  Future<void> close() async {}
 }
 
 /// PlansSheet borrows its animation controllers from the page that opens it.

@@ -33,6 +33,7 @@ import {
 } from '@/lib/cancelPending';
 import {
   trackPaywallOpened,
+  trackCheckoutOpened,
   trackUpgradePlanSelected,
   trackUpgradeSucceeded,
 } from '@/lib/analytics/subscriptionFunnel';
@@ -44,7 +45,7 @@ interface PlansSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   subscription: UserSubscription | null;
-  onSubscriptionUpdate: () => void;
+  onSubscriptionUpdate: (cancellationConfirmed?: boolean) => void;
   cachedPlans?: PricingOption[] | null;
 }
 
@@ -205,6 +206,7 @@ export function PlansSheet({
             setError(CHECKOUT_POPUP_BLOCKED);
             return;
           }
+          trackCheckoutOpened(tier, interval, 'web_plans');
           onOpenChange(false);
           // Listen for window focus to refresh subscription
           const handleFocus = () => {
@@ -256,11 +258,13 @@ export function PlansSheet({
     setIsCanceling(true);
     try {
       const result = await cancelSubscription();
-      if (result?.status === 'success' || result?.cancel_at_period_end) {
-        onSubscriptionUpdate();
+      // The endpoint answers a recorded cancellation with status "ok".
+      if (result?.status === 'ok') {
+        onSubscriptionUpdate(true);
         setShowCancelConfirm(false);
         onOpenChange(false);
       } else {
+        if (result?.status === 'conflict') onSubscriptionUpdate();
         setError(result?.message || 'Failed to cancel subscription');
       }
     } catch (err) {

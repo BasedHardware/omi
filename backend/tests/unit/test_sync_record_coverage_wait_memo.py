@@ -351,3 +351,35 @@ async def test_a_content_receipt_is_answered_before_the_memo(world):
     # same record must never turn an admitted upload back into a wait.
     assert response.status_code == 200
     assert world.counts['decode'] == 1
+
+
+async def test_shadow_probes_fresh_checks_only_and_writes_no_alias(world, monkeypatch):
+    monkeypatch.setattr(live_upload, 'packet_diff_mode', lambda _: 'shadow')
+    calls = []
+
+    async def evaluate(**kwargs):
+        calls.append(kwargs['mode'])
+        return 'matched'
+
+    monkeypatch.setattr(live_upload.record_wal_packet_diff, 'evaluate', evaluate)
+    original_rows = world.store.rows.copy()
+    assert (await world.upload()).status_code == 503
+    assert (await world.upload()).status_code == 503
+    assert calls == ['shadow']
+    assert world.store.rows == original_rows
+    assert world.counts == {'decode': 1, 'fetch': 1, 'artifacts': 1}
+
+
+async def test_enforce_bypasses_shadow_negative_and_uses_existing_alias(world, monkeypatch):
+    async def evaluate(**_kwargs):
+        return 'matched'
+
+    monkeypatch.setattr(live_upload.record_wal_packet_diff, 'evaluate', evaluate)
+    monkeypatch.setattr(live_upload, 'packet_diff_mode', lambda _: 'shadow')
+    assert (await world.upload()).status_code == 503
+    monkeypatch.setattr(live_upload, 'packet_diff_mode', lambda _: 'enforce')
+    assert (await world.upload()).status_code == 200
+    # The match answered without a second decode or record fetch.
+    assert world.counts == {'decode': 1, 'fetch': 1, 'artifacts': 1}
+    assert (await world.upload()).status_code == 200
+    assert world.counts == {'decode': 1, 'fetch': 1, 'artifacts': 1}

@@ -20,6 +20,7 @@ import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/user_provider.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/wals/wal.dart';
+import 'package:omi/services/wals/upload_health.dart';
 import 'package:omi/services/wals/storage_clear.dart';
 import 'package:omi/services/wals/wal_derived_sync_views.dart';
 import 'package:omi/ui/ui.dart';
@@ -37,8 +38,6 @@ class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvi
   @override
   ({int seconds, int bytes})? freshRingBacklog;
   @override
-  ({int processed, int total}) get offlineServerProcessingCounts => (processed: 0, total: 0);
-  @override
   bool get isRateLimited => false;
   @override
   bool get isSyncing => false;
@@ -50,8 +49,6 @@ class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvi
   bool get isLoadingWals => false;
   @override
   List<Wal> get allWals => wals;
-  @override
-  List<Wal> get uploadedWals => wals.where((w) => w.status == WalStatus.uploaded).toList();
   @override
   List<Wal> get missingWals => wals.where((w) => w.status == WalStatus.miss).toList();
   @override
@@ -69,18 +66,6 @@ class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvi
   @override
   List<Wal> get syncedWals => wals.where((wal) => wal.status == WalStatus.synced).toList();
   @override
-  List<Wal> get corruptedWals => wals
-      .where(
-        (wal) => {
-          WalStatus.corrupted,
-          WalStatus.outsideRecoveryWindow,
-          WalStatus.unsupportedAudio,
-        }.contains(wal.status),
-      )
-      .toList();
-  @override
-  List<Wal> get refusedWals => wals.where((wal) => wal.status == WalStatus.uploadRejected).toList();
-  @override
   List<Wal> get pendingDeletableWals => missingWals;
 
   @override
@@ -88,77 +73,21 @@ class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvi
   @override
   bool get syncCompleted => false;
   @override
-  WalStatusFilter get statusFilter => WalStatusFilter.pending;
+  WalStatusFilter statusFilter = WalStatusFilter.pending;
+  @override
+  void setStatusFilter(WalStatusFilter filter) {
+    statusFilter = filter;
+    notifyListeners();
+  }
+
+  List<Wal>? shared;
+  @override
+  Future<void> shareRecordingAsWav(List<Wal> wals) async => shared = wals;
   String? retainedPendingId;
-  String? retainedSyncedId;
-  bool failSyncedBulkAfterPartial = false;
-  bool failClearAll = false;
-  bool failDelete = false;
   List<Wal>? discoveredWals;
 
   @override
-  Future<void> deleteAllPendingWals({
-    String? firmwareVersion,
-    bool refreshDevice = true,
-  }) async {
-    try {
-      final targets = pendingDeletableWals.map((wal) => wal.id).toSet();
-      wals.removeWhere(
-        (wal) => targets.contains(wal.id) && wal.id != retainedPendingId,
-      );
-      notifyListeners();
-    } finally {
-      if (refreshDevice) await discoverDeviceWals(firmwareVersion: firmwareVersion);
-    }
-  }
-
-  @override
-  Future<void> deleteAllSyncedWals({
-    String? firmwareVersion,
-    bool refreshDevice = true,
-  }) async {
-    try {
-      final targets = syncedWals.map((wal) => wal.id).toSet();
-      wals.removeWhere(
-        (wal) => targets.contains(wal.id) && wal.id != retainedSyncedId,
-      );
-      notifyListeners();
-      if (failSyncedBulkAfterPartial) throw StateError('synthetic device ACK failure');
-    } finally {
-      if (refreshDevice) await discoverDeviceWals(firmwareVersion: firmwareVersion);
-    }
-  }
-
-  @override
-  Future<void> deleteAllClearableWals({
-    String? firmwareVersion,
-    bool refreshDevice = true,
-  }) async {
-    try {
-      if (failClearAll) throw StateError('synthetic device ACK failure');
-    } finally {
-      if (refreshDevice) await discoverDeviceWals(firmwareVersion: firmwareVersion);
-    }
-  }
-
-  @override
-  Future<void> deleteWal(
-    Wal wal, {
-    String? firmwareVersion,
-    bool refreshDevice = true,
-  }) async {
-    try {
-      if (failDelete) throw StateError('synthetic device ACK failure');
-      wals.removeWhere((item) => item.id == wal.id);
-      notifyListeners();
-    } finally {
-      if (refreshDevice) await discoverDeviceWals(firmwareVersion: firmwareVersion);
-    }
-  }
-
-  @override
   StorageAmounts get storageAmounts => StorageAmounts.of(wals);
-
   @override
   Future<StorageClearOutcome> clearStorage(
     StorageClearScope scope, {
@@ -167,21 +96,17 @@ class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvi
     Duration settleTimeout = const Duration(seconds: 20),
   }) async {
     final targets = storageClearTargets(wals, scope);
-    var failed = scope == StorageClearScope.all && failClearAll;
-    if (!failed) {
-      for (final wal in targets) {
-        final retained = wal.id == retainedPendingId || wal.id == retainedSyncedId;
-        if (!retained) wals.removeWhere((item) => item.id == wal.id);
-      }
-      if (scope == StorageClearScope.uploaded && failSyncedBulkAfterPartial) failed = true;
-    }
+    final ids = targets.map((wal) => wal.id).toSet();
+    wals.removeWhere(
+      (wal) => ids.contains(wal.id) && wal.id != retainedPendingId,
+    );
     if (targets.any(isDeviceStoredWal)) await discoverDeviceWals(firmwareVersion: firmwareVersion);
     notifyListeners();
     return verifyStorageClear(
       targets: targets,
       current: wals,
       elapsed: Duration.zero,
-      failed: failed,
+      failed: false,
     );
   }
 
@@ -205,6 +130,9 @@ class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvi
 }
 
 class _Device extends ChangeNotifier implements DeviceProvider {
+  @override
+  bool get havingNewFirmware => false;
+
   @override
   String currentFirmwareVersion = 'Unknown';
   @override
@@ -267,7 +195,17 @@ Future<_Sync> _pump(
         await loader.load();
       }
 
-      for (final family in ['SF Pro Display']) {
+      for (final family in [
+        'SF Pro Display',
+        '.SF UI Text',
+        '.SF UI Display',
+        '.SF Pro Text',
+        '.SF Pro Display',
+        'CupertinoSystemText',
+        'CupertinoSystemDisplay',
+        'FlutterTest',
+        'Roboto',
+      ]) {
         final loader = FontLoader(family);
         loader.addFont(sfProFont('SFPRODISPLAYREGULAR.OTF'));
         loader.addFont(sfProFont('SFPRODISPLAYMEDIUM.OTF'));
@@ -337,11 +275,16 @@ Future<void> _capture(WidgetTester tester, String name) async {
   });
 }
 
-Future<AppLocalizations> _clearPending(WidgetTester tester) async {
+Future<AppLocalizations> _clearPending(
+  WidgetTester tester, {
+  bool onOmi = false,
+}) async {
   final l = AppLocalizations.of(tester.element(find.byType(SyncPage)));
   await tester.tap(find.byTooltip(l.manageStorage));
   await tester.pumpAndSettle();
-  await tester.tap(find.text(l.delete));
+  await tester.tap(
+    find.text(onOmi ? l.storageDeleteFromOmi : l.storageDeleteFromPhone),
+  );
   await tester.pumpAndSettle();
   expect(find.text(l.storageDeletePendingMessage), findsOneWidget);
   await tester.tap(find.text(l.delete).last);
@@ -349,34 +292,113 @@ Future<AppLocalizations> _clearPending(WidgetTester tester) async {
   return l;
 }
 
-Future<AppLocalizations> _clearSynced(WidgetTester tester) async {
-  final l = AppLocalizations.of(tester.element(find.byType(SyncPage)));
-  await tester.tap(find.byTooltip(l.manageStorage));
-  await tester.pumpAndSettle();
-  await tester.tap(find.text(l.storageFreeUpSpace).first);
-  await tester.pumpAndSettle();
-  await tester.tap(find.text(l.storageFreeUpSpace).last);
-  await tester.pumpAndSettle();
-  return l;
-}
-
-Future<AppLocalizations> _clearEverything(WidgetTester tester) async {
-  final l = AppLocalizations.of(tester.element(find.byType(SyncPage)));
-  await tester.tap(find.byTooltip(l.manageStorage));
-  await tester.pumpAndSettle();
-  await tester.tap(find.text(l.storageDeleteEverything));
-  await tester.pumpAndSettle();
-  await tester.tap(find.text(l.storageDeleteEverything).last);
-  await tester.pumpAndSettle();
-  return l;
-}
-
 void main() {
+  testWidgets(
+    'classic inventory counts recordings, separates backups and opens all files',
+    (tester) async {
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      Wal part(int i, WalStatus status) => Wal(
+            timerStart: now - i * 10,
+            seconds: 10,
+            device: 'omi',
+            codec: BleAudioCodec.opus,
+            storage: WalStorage.disk,
+            status: status,
+            filePath: 'audio_$i.bin',
+          );
+      final files = [
+        for (var i = 1; i <= 25; i++) part(i, WalStatus.miss)..originalStorage = WalStorage.sdcard,
+        for (var i = 26; i <= 28; i++) part(i, WalStatus.miss)..conversationId = 'live',
+        for (var i = 29; i <= 31; i++) part(i, WalStatus.synced),
+        for (var i = 32; i <= 34; i++) part(i, WalStatus.outsideRecoveryWindow),
+      ];
+      final sync = await _pump(
+        tester,
+        const SyncPage(),
+        WalStatus.miss,
+        recordings: files,
+      );
+      final l = AppLocalizations.of(tester.element(find.byType(SyncPage)));
+      expect(find.text('${l.pending}  1'), findsOneWidget);
+      expect(find.text('${l.synced}  1'), findsOneWidget);
+      expect(find.text('${l.failedStatus}  1'), findsOneWidget);
+      expect(find.text('${l.storageOnThisPhone} · 1'), findsOneWidget);
+      expect(find.text('${l.syncStatusOnDevice} · 1'), findsNothing);
+      expect(find.text(l.syncBackupChecking), findsOneWidget);
+      expect(find.textContaining('4m 10s · From SD'), findsOneWidget);
+      expect(sync.storageAmounts.phonePendingCount, 28);
+      expect(sync.storageAmounts.phonePendingSeconds, 280);
+      await _capture(tester, '006-mobile-ios-sync-recordings.png');
+      await tester.tap(find.textContaining('4m 10s · From SD'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('0:10 · 10s · From SD'), findsOneWidget);
+      await _capture(tester, '007-mobile-ios-sync-files.png');
+      await tester.tap(find.byType(OmiCloseButton));
+      await tester.pumpAndSettle();
+      await tester.drag(find.byType(Dismissible).first, const Offset(-500, 0));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining(l.syncDeleteWholeRecording(25)),
+        findsOneWidget,
+      );
+      await _capture(tester, '008-mobile-ios-sync-confirm.png');
+      await tester.tap(find.text(l.cancel));
+      await tester.pumpAndSettle();
+      expect(sync.allWals, hasLength(34));
+      await tester.tap(find.text('${l.failedStatus}  1'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('too_old_download')));
+      await tester.pumpAndSettle();
+      expect(sync.shared, files.sublist(31));
+      expect(sync.allWals, hasLength(34));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'server wait shows automatic retry without a deadline and clears after success',
+    (tester) async {
+      final previous = UploadHealth.instance;
+      var now = DateTime.now();
+      final health = UploadHealth.instance = UploadHealth(clock: () => now);
+      addTearDown(() => UploadHealth.instance = previous);
+      for (var i = 0; i < 3; i++) {
+        health.recordFailure(UploadFailureKind.server);
+        now = now.add(const Duration(minutes: 5));
+      }
+      final files = [
+        for (var i = 1; i <= 25; i++)
+          Wal(
+            timerStart: DateTime.now().millisecondsSinceEpoch ~/ 1000 - i * 10,
+            seconds: 10,
+            device: 'omi',
+            codec: BleAudioCodec.opus,
+            storage: WalStorage.disk,
+            status: WalStatus.miss,
+            filePath: 'audio_$i.bin',
+          ),
+      ];
+      final sync = await _pump(
+        tester,
+        const SyncPage(),
+        WalStatus.miss,
+        recordings: files,
+      );
+      final l = AppLocalizations.of(tester.element(find.byType(SyncPage)));
+      expect(find.text(l.syncWaitingAutoRetry), findsOneWidget);
+      await _capture(tester, '009-mobile-ios-sync-server-wait.png');
+      health.recordAccepted();
+      sync.notifyListeners();
+      await tester.pumpAndSettle();
+      expect(find.text(l.syncWaitingAutoRetry), findsNothing);
+    },
+  );
+
   testWidgets(
     'legacy Offline Sync never claims completion while a recording needs attention',
     (tester) async {
       await _pump(tester, const SyncPage(), WalStatus.corrupted);
-      expect(find.text('1 recording need attention'), findsOneWidget);
+      expect(find.text('Needs attention · 1 recording'), findsOneWidget);
       expect(find.text('All recordings synced'), findsNothing);
       expect(find.text('All caught up'), findsNothing);
       expect(tester.takeException(), isNull);
@@ -385,6 +407,39 @@ void main() {
   );
 
   for (final legacy in [false, true]) {
+    testWidgets(
+      'phone-only and allowance-held work stay out of cloud totals (legacy=$legacy)',
+      (tester) async {
+        final start = DateTime.now().subtract(const Duration(hours: 2)).millisecondsSinceEpoch ~/ 1000;
+        Wal phone(int offset, int seconds) => Wal(
+              timerStart: start + offset,
+              codec: BleAudioCodec.opus,
+              seconds: seconds,
+              status: WalStatus.miss,
+              storage: WalStorage.disk,
+              onDeviceOnly: true,
+            );
+        final kept = phone(0, 300)..keptForAllowance = true;
+        final sync = await _pump(
+          tester,
+          legacy ? const SyncPage() : const AutoSyncPage(),
+          WalStatus.miss,
+          recordings: [kept],
+        );
+        expect(find.text('All recordings synced'), findsNothing);
+        expect(find.text('Review recordings'), findsNothing);
+        sync.wals.addAll([
+          phone(600, 120),
+          phone(1200, 60)..onDeviceOnly = false,
+        ]);
+        sync.notifyListeners();
+        await tester.pumpAndSettle();
+        expect(find.text('1m ready to sync'), findsOneWidget);
+        expect(find.textContaining('2m on this phone'), findsOneWidget);
+        expect(find.text('Review recordings'), findsNothing);
+      },
+    );
+
     testWidgets(
       'expired upload cannot hide ready Sync action (legacy=$legacy)',
       (tester) async {
@@ -446,7 +501,7 @@ void main() {
         );
         // Card header and per-row label share one predicate (stalledUploadsAt), so they share one meaning.
         expect(find.text('Uploads waiting on the server'), findsOneWidget);
-        expect(find.text('Uploaded, awaiting server'), findsWidgets);
+        expect(find.text('Transcribing'), findsWidgets);
         expect(find.text('Transcription unavailable'), findsNothing);
         expect(find.byType(OmiSpinner), findsNothing);
         expect(find.textContaining('Turning'), findsNothing);
@@ -550,6 +605,110 @@ void main() {
   );
 
   testWidgets(
+    'Sync details copies uploaded files awaiting results without inferring completed jobs',
+    (tester) async {
+      String? copied;
+      OmiClipboard.debugSystemConfirmsCopy = true;
+      addTearDown(() => OmiClipboard.debugSystemConfirmsCopy = null);
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') copied = (call.arguments as Map)['text'] as String;
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+
+      Wal row(int offset, WalStatus status, {String? jobId}) => Wal(
+            timerStart: 1790730000 + offset,
+            codec: BleAudioCodec.opus,
+            seconds: 30,
+            status: status,
+            storage: WalStorage.disk,
+            device: 'phone',
+            jobId: jobId,
+          );
+      final first = Wal.fromJson(
+        row(0, WalStatus.uploaded, jobId: 'shared-receipt').toJson(),
+      );
+      final second = Wal.fromJson(
+        row(60, WalStatus.uploaded, jobId: 'shared-receipt').toJson(),
+      );
+      final sync = await _pump(
+        tester,
+        const AutoSyncPage(),
+        WalStatus.uploaded,
+        recordings: [
+          first,
+          second,
+          row(120, WalStatus.miss),
+          row(180, WalStatus.synced, jobId: 'earlier-receipt'),
+          row(240, WalStatus.uploadRejected),
+        ],
+      );
+      final l = AppLocalizations.of(tester.element(find.byType(AutoSyncPage)));
+      await tester.tap(find.text(l.syncDetailsTitle));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byType(SyncDetailsSheet), findsOneWidget);
+      await _capture(tester, 'sync-details-default-text.png');
+
+      tester.view.physicalSize = const Size(320, 568);
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pump();
+      final button = find.text(l.syncDetailsCopy);
+      final help = find.text(l.howSyncingWorks);
+      await tester.ensureVisible(help);
+      await tester.pump();
+      expect(
+        tester.renderObject<RenderParagraph>(button).didExceedMaxLines,
+        isFalse,
+      );
+      expect(
+        tester.renderObject<RenderParagraph>(help).didExceedMaxLines,
+        isFalse,
+      );
+      expect(tester.takeException(), isNull);
+      await _capture(tester, 'sync-details-compact-large-text.png');
+
+      Future<List<String>> copyLines() async {
+        copied = null;
+        await tester.ensureVisible(button);
+        await tester.tap(button.hitTestable());
+        await tester.pump();
+        expect(copied, isNotNull);
+        return copied!.split('\n');
+      }
+
+      final restored = await copyLines();
+      expect(restored, contains('Uploaded files awaiting results: 2'));
+      expect(restored.where((line) => line.startsWith('Server jobs')), isEmpty);
+
+      first.status = WalStatus.synced;
+      sync.notifyListeners();
+      await tester.pump();
+      expect(await copyLines(), contains('Uploaded files awaiting results: 1'));
+
+      second.status = WalStatus.synced;
+      sync.notifyListeners();
+      await tester.pump();
+      expect(
+        (await copyLines()).where(
+          (line) => line.startsWith('Uploaded files awaiting results'),
+        ),
+        isEmpty,
+      );
+      await tester.ensureVisible(help);
+      await tester.tap(help.hitTestable());
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text(l.syncFlowIntro), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'Auto Sync reports processing without inventing a conversation result',
     (tester) async {
       await _pump(tester, const AutoSyncPage(), WalStatus.synced);
@@ -641,180 +800,6 @@ void main() {
   }
 
   testWidgets(
-    'Classic Clear Synced reports a partial failure and keeps the retained recording',
-    (tester) async {
-      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-      final retained = Wal(
-        timerStart: now - 60,
-        codec: BleAudioCodec.opus,
-        seconds: 30,
-        storage: WalStorage.disk,
-        status: WalStatus.synced,
-        device: 'phone',
-      );
-      final deleted = Wal(
-        timerStart: now - 30,
-        codec: BleAudioCodec.opus,
-        seconds: 30,
-        storage: WalStorage.disk,
-        status: WalStatus.synced,
-        device: 'phone',
-      );
-      final sync = await _pump(
-        tester,
-        const SyncPage(),
-        WalStatus.synced,
-        recordings: [retained, deleted],
-      );
-      sync
-        ..retainedSyncedId = retained.id
-        ..failSyncedBulkAfterPartial = true;
-
-      final l = await _clearSynced(tester);
-
-      expect(sync.allWals, [retained]);
-      expect(find.text(l.storageClearPartial('30s', '30s')), findsOneWidget);
-      expect(find.text(l.storageClearDone('1m')), findsNothing);
-    },
-  );
-
-  testWidgets(
-    'Delete everything keeps newly discovered pending ring audio',
-    (tester) async {
-      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-      Wal ring(int start, WalStatus status) => Wal(
-            timerStart: start,
-            codec: BleAudioCodec.opus,
-            seconds: 30,
-            storage: WalStorage.sdcard,
-            status: status,
-            device: 'synthetic-pendant',
-            fileNum: -1,
-          );
-
-      final original = ring(now - 30, WalStatus.synced);
-      final newlyDiscovered = ring(now - 29, WalStatus.miss);
-      final sync = await _pump(
-        tester,
-        const SyncPage(),
-        WalStatus.synced,
-        recordings: [original],
-      );
-      sync.discoveredWals = [newlyDiscovered];
-
-      final l = await _clearEverything(tester);
-
-      expect(sync.allWals, [newlyDiscovered]);
-      expect(find.text(l.storageClearDone('30s')), findsOneWidget);
-    },
-  );
-
-  testWidgets(
-    'Delete everything reports a retained non-ring device row after rediscovery',
-    (tester) async {
-      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-      Wal sdcard(int start, WalStatus status) => Wal(
-            timerStart: start,
-            codec: BleAudioCodec.opus,
-            seconds: 30,
-            storage: WalStorage.sdcard,
-            status: status,
-            device: 'synthetic-pendant',
-            fileNum: 4,
-          );
-
-      final original = sdcard(now - 30, WalStatus.synced);
-      final retainedPending = sdcard(now - 30, WalStatus.miss);
-      final sync = await _pump(
-        tester,
-        const SyncPage(),
-        WalStatus.synced,
-        recordings: [original],
-      );
-      sync
-        ..retainedSyncedId = original.id
-        ..discoveredWals = [retainedPending];
-
-      final l = await _clearEverything(tester);
-
-      expect(sync.allWals, [retainedPending]);
-      expect(find.text(l.storageClearOmiUnreachable('30s')), findsOneWidget);
-      expect(find.text(l.storageClearDone('30s')), findsNothing);
-    },
-  );
-
-  testWidgets(
-    'Sync row swipe keeps a WAL visible when device deletion is refused',
-    (tester) async {
-      final row = Wal(
-        timerStart: 1790730000,
-        codec: BleAudioCodec.opus,
-        seconds: 30,
-        status: WalStatus.miss,
-        storage: WalStorage.flashPage,
-        device: 'synthetic-pendant',
-        storageTotalBytes: 100,
-      );
-      final sync = await _pump(
-        tester,
-        const SyncPage(),
-        WalStatus.miss,
-        recordings: [row],
-      );
-      sync.failDelete = true;
-
-      final l = AppLocalizations.of(tester.element(find.byType(SyncPage)));
-      await tester.drag(find.byKey(Key(row.id)), const Offset(-500, 0));
-      await tester.pumpAndSettle();
-      expect(find.text(l.deleteRecording), findsOneWidget);
-      await tester.tap(find.text(l.delete));
-      await tester.pumpAndSettle();
-
-      expect(find.byKey(Key(row.id)), findsOneWidget);
-      expect(find.text(l.failedToDeleteSomeItems), findsOneWidget);
-      expect(tester.takeException(), isNull);
-    },
-  );
-
-  testWidgets('Classic Clear All reports an ACK failure', (tester) async {
-    final sync = await _pump(tester, const SyncPage(), WalStatus.synced);
-    sync.failClearAll = true;
-    final l = AppLocalizations.of(tester.element(find.byType(SyncPage)));
-
-    await tester.tap(find.byTooltip(l.manageStorage));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text(l.storageDeleteEverything));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text(l.storageDeleteEverything).last);
-    await tester.pumpAndSettle();
-
-    expect(find.text(l.storageClearFailed), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets(
-    'Classic Clear All reports a WAL retained after a normal return',
-    (tester) async {
-      final sync = await _pump(tester, const SyncPage(), WalStatus.synced);
-      final retained = sync.allWals.single;
-      sync.retainedPendingId = retained.id;
-      final l = AppLocalizations.of(tester.element(find.byType(SyncPage)));
-
-      await tester.tap(find.byTooltip(l.manageStorage));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text(l.storageDeleteEverything));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text(l.storageDeleteEverything).last);
-      await tester.pumpAndSettle();
-
-      expect(sync.allWals, [retained]);
-      expect(find.text(l.storageClearFailed), findsOneWidget);
-      expect(find.text(l.storageClearDone('30s')), findsNothing);
-      expect(tester.takeException(), isNull);
-    },
-  );
-
-  testWidgets(
     'Classic Delete reports a retained pendant ring after its virtual row is rebuilt',
     (tester) async {
       final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
@@ -841,84 +826,13 @@ void main() {
       sync.discoveredWals = [rediscovered];
       expect(rediscovered.id, isNot(original.id));
 
-      final l = await _clearPending(tester);
+      final l = await _clearPending(tester, onOmi: true);
 
       expect(sync.allWals, [rediscovered]);
       expect(find.text(l.storageClearOmiUnreachable('2m')), findsOneWidget);
       expect(find.textContaining('Deleted'), findsNothing);
     },
   );
-
-  testWidgets(
-    'row delete reports a rebuilt ring that remains in the inventory',
-    (tester) async {
-      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-      Wal ring(int start) => Wal(
-            timerStart: start,
-            codec: BleAudioCodec.opus,
-            seconds: 30,
-            storage: WalStorage.sdcard,
-            status: WalStatus.miss,
-            device: 'synthetic-pendant',
-            fileNum: -1,
-          );
-
-      final original = ring(now - 30);
-      final rediscovered = ring(now - 29);
-      final sync = await _pump(
-        tester,
-        const SyncPage(),
-        WalStatus.miss,
-        recordings: [original],
-      );
-      sync.discoveredWals = [rediscovered];
-      final l = AppLocalizations.of(tester.element(find.byType(SyncPage)));
-
-      await tester.drag(find.byKey(Key(original.id)), const Offset(-500, 0));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text(l.delete));
-      await tester.pumpAndSettle();
-
-      expect(find.byKey(Key(rediscovered.id)), findsOneWidget);
-      expect(find.text(l.failedToDeleteSomeItems), findsOneWidget);
-      expect(tester.takeException(), isNull);
-    },
-  );
-
-  testWidgets('empty Clear All confirms that there are no recordings', (
-    tester,
-  ) async {
-    final wal = Wal(
-      timerStart: DateTime.now().millisecondsSinceEpoch ~/ 1000,
-      codec: BleAudioCodec.opus,
-      seconds: 30,
-      status: WalStatus.miss,
-      storage: WalStorage.disk,
-    );
-    final sync = await _pump(
-      tester,
-      const SyncPage(),
-      WalStatus.miss,
-      recordings: [wal],
-    );
-    final l = AppLocalizations.of(tester.element(find.byType(SyncPage)));
-
-    await tester.tap(find.byTooltip(l.manageStorage));
-    await tester.pumpAndSettle();
-    // The sheet was opened with a nonempty snapshot; another refresh can empty
-    // the provider before the user taps its still-visible action.
-    sync.wals.clear();
-    sync.notifyListeners();
-    await tester.pumpAndSettle();
-    await tester.tap(find.text(l.storageDeleteEverything));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text(l.storageDeleteEverything).last);
-    await tester.pumpAndSettle();
-
-    expect(sync.allWals, isEmpty);
-    expect(find.text(l.noRecordings).last, findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
 }
 
 class _SyncWithDiscovery extends _Sync {

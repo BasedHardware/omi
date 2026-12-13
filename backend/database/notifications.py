@@ -19,13 +19,15 @@ from google.cloud.firestore_v1.base_query import FieldFilter
 from google.cloud import firestore
 from google.cloud.firestore import DELETE_FIELD
 from config.daily_summary_depth import VALID_DAILY_SUMMARY_DEPTHS, normalize_daily_summary_depth
+from config.plan_catalog import PAID_PLAN_IDS
 from ._client import db, get_firestore_client
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from .cache import get_memory_cache
 from .firestore_index_registry import DAILY_SUMMARY_RECIPIENTS_QUERY
 from .firestore_transaction_retry import run_with_transaction_contention_retry
 import logging
-from typing import Any, Dict, List, Mapping, Optional, Tuple, Union, cast
+from datetime import datetime
+from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Tuple, Union, cast
 from utils.other.daily_summary_budget import DeferredTokens
 from utils.other.list_budget import ListReadBudget, budgeted_document_get
 
@@ -185,7 +187,7 @@ def resolve_user_timezone(uid: str) -> str:
     return "UTC"
 
 
-def sync_user_time_zone_from_client(uid: str, request_tz: Optional[str]) -> str:
+def sync_user_time_zone_from_client(uid: str, request_tz: Optional[str], *, strict: bool = False) -> str:
     """Persist a client-reported IANA timezone when it changes and return the resolved zone."""
     if not request_tz:
         return resolve_user_timezone(uid)
@@ -201,6 +203,9 @@ def sync_user_time_zone_from_client(uid: str, request_tz: Optional[str]) -> str:
                 "sync_user_time_zone_from_client - failed to persist time_zone uid=%s",
                 uid,
             )
+            # The time-zone route reports the failure so the phone retries; chat keeps going.
+            if strict:
+                raise
     return request_tz
 
 
@@ -517,6 +522,152 @@ def get_users_for_daily_summary_indexed(
             query_count,
             complete,
         )
+
+
+# The silent-device push (utils/other/silent_device_push.py). Its reads are served by automatic
+# single-field indexes, and none of them writes.
+_SILENT_DEVICE_USER_FIELDS = ['subscription', 'time_zone', 'notifications_enabled', 'fcm_token']
+
+# Conversation sources an Omi pendant writes ('friend' is its earlier name).
+OMI_DEVICE_SOURCES = ('omi', 'friend')
+# The phone app names its platform on every capture it relays. A client that names no source is
+# tagged ``omi`` by default, so the source alone proves no pendant; the phone app saying so does.
+PHONE_APP_PLATFORMS = ('ios', 'android')
+# A card cut from more recordings than this is not proven at all: one read per recording, per account.
+MAX_PROVEN_RECORDINGS = 8
+
+
+class NewestConversation(NamedTuple):
+    """What the silent-device push reads off an account's newest conversation."""
+
+    last_activity_at: datetime  # its end when stored, else its start
+    source: Optional[str]
+    client_platform: Optional[str]
+    recording_ids: Tuple[str, ...]  # the recordings a server-cut conversation came from; empty when too many
+
+
+class DatedConversation(NamedTuple):
+    """One conversation as the first-week silence push reads it: its start and what ``NewestConversation`` holds."""
+
+    created_at: datetime
+    last_activity_at: datetime
+    source: Optional[str]
+    client_platform: Optional[str]
+    recording_ids: Tuple[str, ...]
+
+
+def get_paid_plan_users(limit: int, *, firestore_client: Any = None) -> List[Tuple[str, Dict[str, Any]]]:
+    """Up to ``limit`` accounts whose stored plan is a paid one, as ``(uid, fields)``.
+
+    A past_due or fully cancelled subscription is stored as Basic (utils/subscription_state_machine.py),
+    so those accounts are not read at all.
+    """
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    query = (
+        client.collection('users')
+        .where(filter=FieldFilter('subscription.plan', 'in', sorted(PAID_PLAN_IDS)))
+        .limit(limit)
+        .select(_SILENT_DEVICE_USER_FIELDS)
+    )
+    return [(str(doc.id), _typed_doc(doc)) for doc in query.stream()]
+
+
+def get_silent_device_user(uid: str, *, firestore_client: Any = None) -> Optional[Dict[str, Any]]:
+    """One account's fields as ``get_paid_plan_users`` reads them, fresh; None when it is gone."""
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    doc = client.collection('users').document(uid).get(field_paths=_SILENT_DEVICE_USER_FIELDS)
+    return _typed_doc(doc) if doc.exists else None
+
+
+_CONVERSATION_MARK_FIELDS = [
+    'created_at',
+    'finished_at',
+    'recorded_end',
+    'source',
+    'client_platform',
+    'recording_pieces',
+    'v3_recording_ids',
+]
+
+
+def _newest_conversation(fields: Dict[str, Any]) -> Optional[NewestConversation]:
+    """One conversation row as the silence pushes read it; None when it has no creation time."""
+    created_at = fields.get('created_at')
+    if not isinstance(created_at, datetime):
+        return None
+    ends = [fields.get(name) for name in ('finished_at', 'recorded_end')]
+    source, platform, pieces = fields.get('source'), fields.get('client_platform'), fields.get('recording_pieces')
+    # Every recording the card was cut from: the ones that gave it words (``v3_recording_ids``;
+    # a capture can give words and no audio piece) and the ones that gave it audio. Not the last
+    # in a list: neither list is in time order.
+    worded = fields.get('v3_recording_ids')
+    named = list(worded) if isinstance(worded, list) else []
+    named += [
+        piece.get('recording_id') for piece in (pieces if isinstance(pieces, list) else ()) if isinstance(piece, dict)
+    ]
+    recording_ids = tuple(dict.fromkeys(rid for rid in named if isinstance(rid, str) and rid))
+    return NewestConversation(
+        last_activity_at=max([created_at] + [end for end in ends if isinstance(end, datetime)]),
+        source=source if isinstance(source, str) else None,
+        client_platform=platform if isinstance(platform, str) else None,
+        recording_ids=recording_ids if len(recording_ids) <= MAX_PROVEN_RECORDINGS else (),
+    )
+
+
+def get_conversations_from(
+    uid: str, since: Optional[datetime], limit: int, *, firestore_client: Any = None
+) -> List[DatedConversation]:
+    """Up to ``limit`` of the account's conversations of any source created at or after ``since``
+    (from its first when None), oldest first. Read by the first-week silence push
+    (utils/other/first_week_silence_push.py); served by the automatic single-field index."""
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    query = client.collection('users').document(uid).collection('conversations')
+    if since is not None:
+        query = query.where(filter=FieldFilter('created_at', '>=', since))
+    query = query.order_by('created_at').limit(limit).select(_CONVERSATION_MARK_FIELDS)
+    rows: List[DatedConversation] = []
+    for doc in query.stream():
+        fields = _typed_doc(doc)
+        seen = _newest_conversation(fields)
+        if seen is not None:
+            rows.append(DatedConversation(fields['created_at'], *seen))
+    return rows
+
+
+def get_newest_conversation(uid: str, *, firestore_client: Any = None) -> Optional[NewestConversation]:
+    """The account's newest conversation of any source; None when it has none with a creation time."""
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    query = (
+        client.collection('users')
+        .document(uid)
+        .collection('conversations')
+        .order_by('created_at', direction=firestore.Query.DESCENDING)
+        .limit(1)
+        .select(_CONVERSATION_MARK_FIELDS)
+    )
+    for doc in query.stream():
+        return _newest_conversation(_typed_doc(doc))
+    return None
+
+
+def recording_relayed_by_phone_app(uid: str, recording_id: Optional[str], *, firestore_client: Any = None) -> bool:
+    """Whether the phone app relayed this recording and named it an Omi pendant's.
+
+    The proof behind a conversation the server cut from uploaded audio, which carries no platform
+    itself. The server keeps no pairing record, so this is as close as it gets to a paired Omi.
+    """
+    if not recording_id:
+        return False
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    doc = (
+        client.collection('users')
+        .document(uid)
+        .collection('conversations')
+        .document(recording_id)
+        .get(field_paths=['source', 'client_platform'])
+    )
+    fields = _typed_doc(doc) if doc.exists else {}
+    return fields.get('source') in OMI_DEVICE_SOURCES and fields.get('client_platform') in PHONE_APP_PLATFORMS
 
 
 def _get_users_in_timezones(timezones: list[str], filter: str) -> List[Any]:

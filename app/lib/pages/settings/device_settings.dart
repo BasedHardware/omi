@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:omi/pages/phone_calls/phone_calls_feature.dart';
+import 'package:omi/pages/settings/phone_call_settings_page.dart';
 
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:provider/provider.dart';
@@ -9,6 +11,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/gen/pigeon_communicator.g.dart';
+import 'package:omi/pages/capture/connect.dart';
 import 'package:omi/pages/conversations/on_the_way_page.dart';
 import 'package:omi/pages/settings/device/device_catching_up_card.dart';
 import 'package:omi/services/pending_work/pending_work_store.dart';
@@ -31,6 +34,9 @@ import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
+import 'package:omi/services/wals/wal.dart';
+import 'package:omi/utils/sync/audio_pipeline_status.dart';
+import 'package:omi/services/capture/capture_mute_source.dart';
 import 'package:omi/services/devices.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/connectors/rayban_meta_connection.dart';
@@ -127,7 +133,7 @@ class _DeviceSettingsState extends State<DeviceSettings> {
   Future<void> _loadDeviceFeatures() async {
     final deviceProvider = context.read<DeviceProvider>();
     // BtDevice.empty() (id '') is the nothing-remembered sentinel, not a device to connect to.
-    if (deviceProvider.pairedDevice?.id.isEmpty ?? true) return;
+    if (!deviceProvider.isConnected || (deviceProvider.pairedDevice?.id.isEmpty ?? true)) return;
     final connection = await ServiceManager.instance().device.ensureConnection(deviceProvider.pairedDevice!.id);
     if (connection == null) return;
     final features = await connection.getFeatures();
@@ -318,7 +324,7 @@ class _DeviceSettingsState extends State<DeviceSettings> {
     final String url;
     if (deviceName == 'Omi DevKit 2') {
       url = 'https://www.omi.me/pages/charging-devkit2';
-    } else if (deviceName == 'Omi') {
+    } else if (DeviceUtils.isDefaultOmiName(deviceName)) {
       url = 'https://www.omi.me/pages/charging-omi';
     } else {
       url = 'https://www.omi.me/pages/charging';
@@ -327,6 +333,43 @@ class _DeviceSettingsState extends State<DeviceSettings> {
     if (await canLaunchUrl(uri)) {
       await launchUrl(uri, mode: LaunchMode.externalApplication);
     }
+  }
+
+  /// Drops the link and stops reconnecting to it, but keeps the device set up and saved: for
+  /// someone moving between several devices. Undone by connecting again, so it asks nothing.
+  Future<void> _disconnectDevice(DeviceProvider provider) async {
+    final deviceId = provider.connectedDevice?.id ?? SharedPreferencesUtil().btDevice.id;
+    if (deviceId.isEmpty) return;
+    provider.markDisconnectIntentional(deviceId);
+    try {
+      await ServiceManager.instance().device.disconnectDevice(deviceId, userInitiated: true);
+    } catch (_) {} // omi-ux-allow: silent-catch -- reconnect is already disarmed; the page shows Disconnected
+    provider.setIsConnected(false);
+    provider.updateConnectingStatus(false);
+    if (!mounted) return;
+    OmiFeedback.info(context, context.l10n.disconnected);
+  }
+
+  /// The Connect page: every device set up for this app, nearby first, and Pair a New Device. Back
+  /// here, the (possibly different) device's info and its LED and mic controls are read again.
+  Future<void> _openConnect() async {
+    await routeToPage(context, ConnectDevicePage(onConnected: _leaveConnect));
+    if (!mounted) return;
+    final provider = context.read<DeviceProvider>();
+    if (!provider.isConnected) return;
+    setState(() {
+      _hasDimmingFeature = null;
+      _hasMicGainFeature = null;
+      _isDimRatioLoaded = false;
+      _isMicGainLoaded = false;
+    });
+    await provider.getDeviceInfo(forceRefresh: true);
+    if (!mounted) return;
+    await _loadDeviceFeatures();
+  }
+
+  void _leaveConnect() {
+    if (mounted && Navigator.of(context).canPop()) Navigator.of(context).pop();
   }
 
   // Forget and unpair. Neither can be undone, so both confirm every time (ux-contract §4).
@@ -486,8 +529,7 @@ class _DeviceSettingsState extends State<DeviceSettings> {
       children: [
         // The interactive tutorial teaches CV1 button behaviour. DevKit, Glass and Neo share
         // DeviceType.omi, so gate on the GATT model as well.
-        if (connected?.type == DeviceType.omi &&
-            DeviceUtils.isOmiCv1(modelNumber: paired?.modelNumber, deviceName: connected?.name))
+        if (provider.supportsInteractiveTutorial)
           OmiSettingsRow(
             leading: const FaIcon(FontAwesomeIcons.graduationCap),
             title: l10n.deviceTutorial,
@@ -526,11 +568,26 @@ class _DeviceSettingsState extends State<DeviceSettings> {
           ),
         OmiSettingsRow(
           leading: const FaIcon(FontAwesomeIcons.sdCard),
+          key: const ValueKey('settings_row_offlineSync'),
           title: l10n.offlineSync,
           trailing: pendingSeconds > 0 ? _PendingSyncChip(seconds: pendingSeconds) : null,
           showChevron: true,
-          onTap: () => openDeviceOfflineSync(context, provider),
+          onTap: () {
+            // Saved phone audio remains accessible even with a separate wearable backlog.
+            final sync = context.read<SyncProvider?>();
+            if (sync != null && sync.allWals.any((w) => w.storage == WalStorage.disk)) {
+              openOfflineSyncDetails(context, sync, phoneLocal: true, multiFileSync: provider.supportsMultiFileSync);
+            } else {
+              openDeviceOfflineSync(context, provider);
+            }
+          },
         ),
+        if (PhoneCallsFeature.visible)
+          OmiSettingsRow(
+              key: const ValueKey('settings_row_phoneCalls'),
+              leading: const FaIcon(FontAwesomeIcons.phone),
+              title: l10n.phoneCalls,
+              onTap: () => routeToPage(context, const PhoneCallSettingsPage())),
         // Language is chosen in one place; the device page links to it.
         OmiSettingsRow(
           key: const Key('device_transcription_language'),
@@ -590,6 +647,22 @@ class _DeviceSettingsState extends State<DeviceSettings> {
     final l10n = context.l10n;
     return OmiSettingsGroup(
       children: [
+        // Disconnect keeps the device for later; Forget removes it from the app.
+        if (provider.isConnected)
+          OmiSettingsRow(
+            key: const Key('disconnect_device_button'),
+            leading: const FaIcon(FontAwesomeIcons.plug),
+            title: l10n.disconnectDevice,
+            showChevron: false,
+            onTap: () => _disconnectDevice(provider),
+          )
+        else
+          OmiSettingsRow(
+            key: const Key('connect_device_button'),
+            leading: const FaIcon(FontAwesomeIcons.bluetooth),
+            title: l10n.connectDevice,
+            onTap: _openConnect,
+          ),
         OmiSettingsRow(
           key: const Key('forget_device_button'),
           leading: const FaIcon(FontAwesomeIcons.linkSlash),
@@ -629,6 +702,7 @@ class _DeviceSettingsState extends State<DeviceSettings> {
     final deviceStreaming = capture != null && deviceSource != null && deviceSource != 'phone';
 
     return Scaffold(
+      key: const ValueKey('settings_page_device'),
       backgroundColor: OmiColors.surface0,
       appBar: AppBar(leading: const OmiBackButton(), title: Text(context.l10n.deviceSettings)),
       body: ListView(
@@ -706,9 +780,15 @@ extension _DeviceLiveSections on _DeviceSettingsState {
       // notify reuses the last snapshot instead of rescanning, and the server
       // flag and status line select on their own.
       final l10n = context.l10n;
-      final local = context.select<SyncProvider?, DeviceCatchUpLocal>(
-        (s) => deviceCatchUpLocal(s?.derivedWals.pendingWork ?? const [], alreadyCollapsed: true),
-      );
+      final online = context.select<ConnectivityProvider?, bool>((c) => c?.isConnected ?? true);
+      // One inventory pass feeds both the tile amounts and the pipeline status.
+      final (local, pipeline) = context.select<SyncProvider?, (DeviceCatchUpLocal, AudioPipelineStatus)>((s) {
+        final rows = s?.derivedWals.pendingWork ?? const <Wal>[];
+        return (
+          deviceCatchUpLocal(rows, alreadyCollapsed: true),
+          s?.pipelineStatus(online: online, rows: rows) ?? AudioPipelineStatus.calm,
+        );
+      });
       final serverProcessing = context.select<SyncProvider?, bool>((s) => s?.syncState.isProcessing ?? false);
       // The status line reads sync state only; whether server jobs exist comes
       // from the memoized snapshot, so a progress tick never rescans the inventory.
@@ -731,10 +811,12 @@ extension _DeviceLiveSections on _DeviceSettingsState {
             builder: (context, _) {
               final catchUp =
                   _catchUp(context, local: local, serverProcessing: serverProcessing, syncStatus: syncStatus);
-              if (!connected && catchUp == null) {
+              // On the Way stays reachable while anything is pending, server work included, but only
+              // pendant-to-phone transfer reads as Catching up.
+              final hasWork = catchUp != null || pipeline.state != AudioPipelineState.calm;
+              if (!connected && !hasWork) {
                 return const SizedBox.shrink();
               }
-              final online = context.select<ConnectivityProvider?, bool>((c) => c?.isConnected ?? true);
               return Column(children: [
                 Builder(
                     builder: (context) => DeviceStatsRow(
@@ -744,12 +826,9 @@ extension _DeviceLiveSections on _DeviceSettingsState {
                           batteryStuck: batteryStuck,
                           heardTodaySeconds: _heardTodaySeconds(context),
                           onDeviceSeconds: local.onDeviceSeconds,
-                          phoneQueueSeconds: local.onPhoneSeconds,
-                          catchUpSeconds: catchUp?.seconds,
-                          checkingSeconds: catchUp?.checkingSeconds ?? 0,
-                          // Uploads need only a connection; that is the one thing it can wait on.
-                          catchUpCaption: online ? l10n.deviceCatchUpOnItsWay : l10n.deviceCatchUpWhenOnline,
-                          onOpenCatchUp: () => routeToPage(context, OnTheWayPage(pendingWork: _pendingWork)),
+                          pipeline: pipeline,
+                          onOpenCatchUp:
+                              hasWork ? () => routeToPage(context, OnTheWayPage(pendingWork: _pendingWork)) : null,
                         )),
                 gap,
               ]);
@@ -882,9 +961,9 @@ extension _DeviceLiveSections on _DeviceSettingsState {
     try {
       OmiHaptics.medium();
       if (capture.isPaused) {
-        await capture.resumeCapture();
+        await capture.resumeCapture(source: CaptureMuteSource.deviceSettings);
       } else {
-        await capture.pauseCapture();
+        await capture.pauseCapture(source: CaptureMuteSource.deviceSettings);
       }
     } catch (_) {
       if (mounted) OmiFeedback.error(context, context.l10n.somethingWentWrong);
@@ -892,7 +971,7 @@ extension _DeviceLiveSections on _DeviceSettingsState {
   }
 }
 
-/// How much recording is waiting on the device to be synced ("4m 10s"), in the warning colour.
+/// How much recording is waiting on the device to be synced ("4m 10s"). Neutral: the audio is safe on the device.
 class _PendingSyncChip extends StatelessWidget {
   const _PendingSyncChip({required this.seconds});
 
@@ -902,10 +981,10 @@ class _PendingSyncChip extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.sm, vertical: 6),
-      decoration: BoxDecoration(color: OmiColors.warning.withValues(alpha: 0.15), borderRadius: OmiRadius.pillAll),
+      decoration: BoxDecoration(color: OmiColors.surface2, borderRadius: OmiRadius.pillAll),
       child: Text(
         OmiDuration.compact(seconds, context.l10n),
-        style: OmiType.footnote.copyWith(color: OmiColors.warning, fontWeight: FontWeight.w500),
+        style: OmiType.footnote.copyWith(color: OmiColors.textSecondary, fontWeight: FontWeight.w500),
       ),
     );
   }

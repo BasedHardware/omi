@@ -16,6 +16,7 @@ from utils.app_integrations import ExternalIntegrationFanoutError
 from utils.conversations.v3 import created, outline, planner, processing, service
 from utils.conversations.v3.finish_stamp import FINALIZATION_FINISH_OBSERVED_AT, FINALIZATION_JOB_PATH
 from utils.conversations.v3.live import FINISH_RECORDING_FIELD, FINISH_STAMP_FIELD, FINISH_WINDOW_FIELD
+from utils.other.request_deadline import RequestDeadlineExceeded
 from tests.unit.test_conversations_v3_review import AT, builder, source  # noqa: F401
 from tests.unit.test_conversations_v3_transactions import strict  # noqa: F401
 
@@ -68,7 +69,7 @@ def delivery(strict, monkeypatch):
         return []
 
     monkeypatch.setattr(created, 'trigger_external_integrations', trigger)
-    monkeypatch.setattr(created, 'enqueue', lambda uid, at=None: wakes.append(at))
+    monkeypatch.setattr(created, 'enqueue', lambda uid, at=None, **_: wakes.append(at))
     return SimpleNamespace(sent=sent, wakes=wakes, failures=failures)
 
 
@@ -440,7 +441,7 @@ def _visible_rebuild(monkeypatch, prior):
         }
 
     monkeypatch.setattr(service.planner, 'build', build)
-    monkeypatch.setattr(service.planner, 'late_rewrite', lambda **kw: False)
+    monkeypatch.setattr(service.late_absorb, 'late_rewrite', lambda **kw: False)
     monkeypatch.setattr(service.visibility, 'hydrate_recognition', lambda *a: None)
 
 
@@ -492,7 +493,7 @@ def test_explicit_retry_settle_wakes_the_owner_to_deliver(monkeypatch):
     settles = []
     monkeypatch.setattr(processing.writers, 'settle_processing', lambda *a, **kw: settles.append(kw) or True)
     wakes = []
-    monkeypatch.setattr(processing, 'enqueue', lambda uid, at=None: wakes.append((uid, at)))
+    monkeypatch.setattr(processing, 'enqueue', lambda uid, at=None, **_: wakes.append((uid, at)))
     conversation = SimpleNamespace(
         id='c',
         is_locked=False,
@@ -512,6 +513,38 @@ def test_explicit_retry_settle_wakes_the_owner_to_deliver(monkeypatch):
     assert processing.run_external(fn, 'u', 'en', conversation) is result
     assert settles[0]['notes'] is True
     assert len(wakes) == 1 and wakes[0][0] == 'u'
+
+
+def test_persisted_summary_deadline_settles_processing_and_preserves_retry(monkeypatch):
+    monkeypatch.setattr(processing.leases, 'acquire', lambda *a: 'token')
+    monkeypatch.setattr(processing.leases, 'keepalive', lambda *a: nullcontext())
+    monkeypatch.setattr(processing.leases, 'release', lambda *a: None)
+    monkeypatch.setattr(processing.fence, 'writer', lambda *a: nullcontext())
+    monkeypatch.setattr(processing.models, 'notes_mode', lambda *a, **kw: nullcontext())
+    monkeypatch.setattr(processing.writers, 'begin_processing', lambda *a, **kw: True)
+    settles = []
+    monkeypatch.setattr(processing.writers, 'settle_processing', lambda *a, **kw: settles.append(kw) or True)
+    monkeypatch.setattr(
+        processing.writers,
+        'fail_processing',
+        lambda *a, **kw: pytest.fail('persisted summary must not be marked failed'),
+    )
+    monkeypatch.setattr(processing, 'enqueue', lambda *a, **kw: None)
+    conversation = SimpleNamespace(
+        id='c',
+        is_locked=False,
+        finished_at=AT,
+        model_dump=lambda: {'id': 'c', 'sync_content_revision': 1},
+    )
+
+    def fn(uid, language, conversation, *, persistence_observer, **kwargs):
+        persistence_observer(True)
+        raise RequestDeadlineExceeded('request budget spent after summary persistence')
+
+    with pytest.raises(RequestDeadlineExceeded, match='after summary persistence'):
+        processing.run_external(fn, 'u', 'en', conversation)
+
+    assert len(settles) == 1 and settles[0]['notes'] is True
 
 
 def test_exhausted_row_settles_as_a_no_op_instead_of_raising(monkeypatch):
@@ -589,7 +622,7 @@ async def test_a_retry_wake_that_cannot_be_scheduled_fails_the_task(strict, deli
     settle(strict)
     delivery.failures.append(ExternalIntegrationFanoutError('1 durable integration deliveries failed'))
 
-    def unavailable(uid, at=None):
+    def unavailable(uid, at=None, **_):
         raise RuntimeError('conversations_v3_task_target_unconfigured')
 
     monkeypatch.setattr(created, 'enqueue', unavailable)
@@ -645,3 +678,46 @@ def test_recording_finish_counts_first_settlement_of_its_derived_window(strict, 
         strict.rows[path]['v3_process_pending'] = True
     counter.labels.assert_called_once_with('settled')
     counter.labels.return_value.inc.assert_called_once_with()
+
+
+@pytest.mark.parametrize('enabled', [False, True])
+def test_finish_to_visible_companion_carries_both_experiment_arms(strict, monkeypatch, enabled):
+    from config import reliability_experiments
+
+    monkeypatch.setenv(reliability_experiments.ENV, 'fast_end_feedback' if enabled else '')
+    requested = datetime.now(timezone.utc) - timedelta(seconds=42)
+    strict.rows[C] = derived(
+        manual_end=True, v3_process_pending=True, **{FINISH_STAMP_FIELD: {'at': requested, 'path': 'tail'}}
+    )
+    legacy = _finish_latency(monkeypatch)
+    by_arm = Mock()
+    monkeypatch.setattr(writers.metrics, 'FINISH_TO_VISIBLE_BY_ARM', by_arm)
+    settle(strict, notes=False)
+    assert [args for args, _ in by_arm.labels.call_args_list] == [
+        ('tail', 'fast_end_feedback', 'on' if enabled else 'off'),
+        ('tail', 'manual_end_landing_wake', 'off'),
+    ]
+    assert by_arm.labels.return_value.observe.call_args_list == [legacy.labels.return_value.observe.call_args] * 2
+
+
+def test_first_on_open_notes_observe_both_clocks_once_after_commit(strict, monkeypatch):
+    from config.conversations_v3 import SPEECH_LANDED_FIELD
+
+    monkeypatch.setattr(store, 'get_firestore_client', lambda: strict)
+    monkeypatch.setattr(writers.conversations, '_prepare_conversation_for_write', lambda row, *a, **kw: {**row})
+    strict.rows[C] = derived(tile_state='failed', v3_process_failed=True, finished_at=AT, **{SPEECH_LANDED_FIELD: AT})
+    token = leases.acquire('synthetic', 'summary-c', firestore_client=strict)
+    events = []
+
+    def observe(name):
+        assert strict.rows[C]['tile_state'] == 'done'
+        assert strict.rows[C]['v3_notes_written']
+        events.append(name)
+
+    monkeypatch.setattr(writers.metrics, 'observe_server_to_summary', lambda *_: observe('stored'))
+    monkeypatch.setattr(writers.metrics, 'observe_end_to_done', lambda _, path: observe(path))
+    for _ in range(2):
+        writers.store_summary(
+            'synthetic', 'c', token, 1, {'title': 'Plan', 'overview': 'Details'}, AT, firestore_client=strict
+        )
+    assert events == ['stored', 'on_open']

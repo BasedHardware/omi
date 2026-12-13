@@ -55,6 +55,8 @@ def _load(name, source, monkeypatch, namespace=None):
     module.capture_evidence_dark_write_enabled = lambda: True
     # Historical snapshot only: the retired Episodes intake attach (SCA-5535) wrote no lineage state.
     source = source.replace('            attach_episode=schedule_synced_intake_attach,\n', '')
+    # Historical snapshot only: the retired prerecorded language-gate cohort (2026-12-01) read cohort_key.
+    source = source.replace('                    cohort_key=uid,\n', '')
     # Historical snapshot only: its retired timer is not a production seam.
     module.schedule_syncing_temporal_file_deletion = lambda _path: None
     exec(compile(source, name, 'exec', flags=0x1000000), module.__dict__)
@@ -187,7 +189,7 @@ def off(monkeypatch, request):
 
 @pytest.fixture
 def frozen(monkeypatch):
-    from utils.sync import pipeline
+    from utils.sync import legacy_segment_core as pipeline
 
     assert callable(pipeline.process_segment)
     return (
@@ -307,7 +309,7 @@ def test_process_segment_saved_rows_results_finish_and_log_bytes_match_main(
 ):
 
     from utils import capture_evidence, metrics
-    from utils.sync import pipeline
+    from utils.sync import legacy_segment_core as pipeline
 
     old_assignment, _ = frozen
     module = _load('frozen_main_process', _source('process_segment'), monkeypatch, pipeline.__dict__)

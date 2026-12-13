@@ -1,0 +1,10 @@
+id: battery/depleted-boot
+summary: A depleted cell returns to System OFF before normal device initialization.
+initial: {battery_mv: 2950}
+timeline: []
+end: 5000
+expect:
+  boot_count: 1
+  final: "off"
+  boots:
+    - {exit: poweroff, vin_arm: 1, log: ["Critical battery at startup", "SIM: IMU rail off"], not_log: ["Haptic driver initialized", "SIM: IMU timekeeping enabled", "Device initialized successfully"]}

@@ -1,0 +1,8 @@
+SELECT if(window_kind = 'last7d', 'Trailing 7 days', 'Today') AS `Window`,
+    if(measurement = 'unit', 'Audio unit', 'Conversation') AS `Unit`, stage_label AS `Stage`,
+    eligible AS `Eligible`, observed AS `Timed`, multiIf(isNull(p50_s), NULL, p50_s = 0, '0 s', p50_s < 1, concat(toString(round(p50_s * 1000)), ' ms'), p50_s < 60, concat(toString(round(p50_s, 2)), ' s'), concat(toString(round(p50_s / 60.0, 2)), ' min')) AS `Median`,
+    multiIf(isNull(p90_s), NULL, p90_s = 0, '0 s', p90_s < 1, concat(toString(round(p90_s * 1000)), ' ms'), p90_s < 60, concat(toString(round(p90_s, 2)), ' s'), concat(toString(round(p90_s / 60.0, 2)), ' min')) AS `P90`,
+    multiIf(isNull(p99_s), NULL, p99_s = 0, '0 s', p99_s < 1, concat(toString(round(p99_s * 1000)), ' ms'), p99_s < 60, concat(toString(round(p99_s, 2)), ' s'), concat(toString(round(p99_s / 60.0, 2)), ' min')) AS `P99`
+FROM conversation_batch_checkpoint_times
+WHERE measurement IN ('interval','unit') AND (window_kind = 'last7d' OR toDate(toTimeZone(toDateTime(start_epoch), 'America/New_York')) = toDate(toTimeZone(toDateTime(cutoff_epoch - 1), 'America/New_York')))
+ORDER BY window_kind, measurement, stage_order LIMIT 24

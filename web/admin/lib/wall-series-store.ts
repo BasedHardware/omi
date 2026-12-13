@@ -22,8 +22,12 @@ export const INSTANCE_ID = `${
   process.env.K_REVISION || "local"
 }:${randomUUID().slice(0, 8)}`;
 
-export const legKey = (leg: string) => `${STORE_PREFIX}:leg:${leg}`;
-export const leaseKey = (leg: string) => `${STORE_PREFIX}:lease:${leg}`;
+// The ledger leg stores an atomic spend, margin and plan-allocation snapshot.
+const persistedLeg = (leg: string) => (leg === "ledger" ? "ledger-v2" : leg);
+export const legKey = (leg: string) =>
+  `${STORE_PREFIX}:leg:${persistedLeg(leg)}`;
+export const leaseKey = (leg: string) =>
+  `${STORE_PREFIX}:lease:${persistedLeg(leg)}`;
 
 export interface StoredRead {
   rows: unknown[][];

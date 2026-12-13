@@ -17,13 +17,16 @@ from fastapi import HTTPException
 
 from database import redis_db
 from utils.llm import conversation_processing, notes_agent_policy
-from utils.other import endpoints
+from utils import executors
+from utils.other import endpoints, request_deadline
 from routers import developer
 from utils.other.raise_site import raise_site_of
 from utils.other.request_deadline import (
     FROM_SEGMENTS_REQUEST_BUDGET_SECONDS,
+    FromSegmentsEnrichmentSaturated,
     MINIMUM_DEADLINE_SECONDS,
     RequestDeadlineExceeded,
+    call_from_segments_enrichment,
     call_within_request_deadline,
     capped_deadline_seconds,
     from_segments_request_deadline,
@@ -42,6 +45,57 @@ def budget():
         yield
     finally:
         reset_request_deadline(token)
+
+
+async def test_stalled_enrichment_cannot_use_the_longer_worker_budget(monkeypatch):
+    entered = threading.Event()
+    release = threading.Event()
+    budgets = []
+
+    def stalled_read():
+        budgets.append(request_deadline_remaining_seconds())
+        entered.set()
+        release.wait(5)
+
+    monkeypatch.setattr(request_deadline, 'FROM_SEGMENTS_REQUEST_BUDGET_SECONDS', 0.5)
+    route_budget = from_segments_request_deadline()
+    await anext(route_budget)
+    worker = set_request_deadline(300.0)
+    try:
+        worker_deadline = request_deadline_absolute()
+        started = time.monotonic()
+        with pytest.raises(RequestDeadlineExceeded):
+            call_from_segments_enrichment(stalled_read)
+        assert entered.is_set()
+        assert 0 < budgets[0] <= 0.5
+        assert time.monotonic() - started < 2.0
+        assert request_deadline_absolute() == worker_deadline
+    finally:
+        release.set()
+        reset_request_deadline(worker)
+        await route_budget.aclose()
+
+
+def test_enrichment_pool_saturation_is_not_reported_as_a_budget_cut(monkeypatch):
+    def saturated(*_args, **_kwargs):
+        raise executors.ExecutorSaturatedError('full')
+
+    monkeypatch.setattr(executors.from_segments_enrichment_executor, 'submit', saturated)
+
+    async def run():
+        route_budget = from_segments_request_deadline()
+        await anext(route_budget)
+        try:
+            with pytest.raises(FromSegmentsEnrichmentSaturated):
+                call_from_segments_enrichment(lambda: None)
+        finally:
+            await route_budget.aclose()
+
+    asyncio.run(run())
+
+
+def test_enrichment_leaves_other_callers_on_their_own_thread(budget):
+    assert call_from_segments_enrichment(threading.get_ident) == threading.get_ident()
 
 
 def test_unset_budget_changes_nothing():
