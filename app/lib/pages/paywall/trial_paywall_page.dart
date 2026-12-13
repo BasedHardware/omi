@@ -871,11 +871,11 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
                             style: _Paper.body(size: 12, color: _Paper.textSecondary),
                           ),
                         ],
-                        // At accessibility sizes the dated timeline scrolls away: the first charge's date stays
-                        // beside the button instead. It is an estimate for a trial started today (same trial
-                        // length as the line above), shown only while the reader can still start the trial.
-                        if (notesScroll &&
-                            terms == _TrialTerms.freeTrial &&
+                        // The dated timeline sits under the carousel, so its charge row is under this footer on
+                        // most phones (and scrolls away at accessibility sizes): the first charge's date stays
+                        // beside the button at every text size. It is an estimate for a trial started today (the
+                        // timeline's own date), shown only while the reader can still start the trial.
+                        if (terms == _TrialTerms.freeTrial &&
                             !playTrialUnknown &&
                             usage.subscription?.trialEligible == true) ...[
                           Text(

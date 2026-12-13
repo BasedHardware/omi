@@ -19,6 +19,12 @@ ROOT = Path(__file__).resolve().parents[1] / 'deploy' / 'messaging'
 BATCH_PROJECTION_LOG_METRICS = (
     Path(__file__).resolve().parents[1] / 'charts/monitoring/batch-projection/log-metrics.json'
 )
+LOG_METRIC_FILES = {
+    'log-metrics': ROOT / 'log-metrics.json',
+    'batch-projection-log-metrics': BATCH_PROJECTION_LOG_METRICS,
+    'queue-flow-log-metrics': BATCH_PROJECTION_LOG_METRICS.parents[1] / 'queue-flow/log-metrics.json',
+    'record-seal-repair-log-metrics': ROOT.parent / 'record-seal-repair/log-metrics.json',
+}
 PROJECT = 'based-hardware'
 CONTEXT_RATE_POLICY = 'Messaging: shaped context degraded above 5%'
 # The job runs `python -m utils.messaging.maintenance`, which only the fat backend
@@ -110,9 +116,27 @@ def desired_alerts(channels, group='all'):
 def normalize_log_metric(value):
     # Proto JSON may omit default false and the STRING=0 label enum.
     value.setdefault('disabled', False)
-    for label in value.get('metricDescriptor', {}).get('labels', []):
+    labels = value.get('metricDescriptor', {}).get('labels', [])
+    # Logging returns labels in its own order, which the declared order cannot predict.
+    labels.sort(key=lambda label: label['key'])
+    for label in labels:
         label.setdefault('valueType', 'STRING')
     return value
+
+
+def validate_log_metric(body):
+    # Logging rejects an extractor on any non-DISTRIBUTION value type (HTTP 400), and
+    # `request` reports only the status, so refuse the file before the first write.
+    if 'valueExtractor' in body and body['metricDescriptor']['valueType'] != 'DISTRIBUTION':
+        raise ValueError('valueExtractor requires valueType DISTRIBUTION: ' + body['name'])
+
+
+def log_metric_matches(current, body):
+    # `contains` compares lists in order; compare labels by key on both sides. An absent
+    # labels list must stay absent: Logging omits the key, and [] is not a match for it.
+    declared = copy.deepcopy(body)
+    declared.get('metricDescriptor', {}).get('labels', []).sort(key=lambda label: label['key'])
+    return contains(current, declared)
 
 
 def normalize_policy(value):
@@ -129,6 +153,8 @@ def reconcile_log_metrics(session, mode, path=ROOT / 'log-metrics.json'):
     if mode == 'validate':
         raise ValueError('Logging has no validateOnly API; use --check to review the diff')
     bodies = json.loads(path.read_text())
+    for body in bodies:
+        validate_log_metric(body)
     url = f'https://logging.googleapis.com/v2/projects/{PROJECT}/metrics/'
     planned = []
     for body in bodies:
@@ -148,7 +174,7 @@ def reconcile_log_metrics(session, mode, path=ROOT / 'log-metrics.json'):
                 for label in descriptor.get('labels', [])
             ):
                 raise RuntimeError('Existing log metric schema differs; refusing incompatible update')
-        if current is not None and contains(current, body):
+        if current is not None and log_metric_matches(current, body):
             print('MATCH ' + body['name'])
         else:
             planned.append(body)
@@ -163,7 +189,7 @@ def reconcile_log_metrics(session, mode, path=ROOT / 'log-metrics.json'):
         if verified is None:
             raise RuntimeError('Log metric missing during verification')
         normalize_log_metric(verified)
-        if not contains(verified, body):
+        if not log_metric_matches(verified, body):
             raise RuntimeError('Log metric verification failed')
         print('VERIFIED ' + body['name'])
     return bool(planned)
@@ -237,9 +263,7 @@ def reconcile_alerts(session, channels, mode, group='all'):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        'resource', choices=('job', 'log-metrics', 'batch-projection-log-metrics', 'queue-flow-log-metrics', 'alerts')
-    )
+    parser.add_argument('resource', choices=('job', *LOG_METRIC_FILES, 'alerts'))
     modes = parser.add_mutually_exclusive_group(required=True)
     modes.add_argument('--check', action='store_true')
     modes.add_argument('--validate', action='store_true')
@@ -264,14 +288,8 @@ def main():
     session = AuthorizedSession(Credentials(token=token.stdout.strip()))
     if args.resource == 'job':
         drift = reconcile_job(session, args.image, mode)
-    elif args.resource == 'log-metrics':
-        drift = reconcile_log_metrics(session, mode)
-    elif args.resource == 'queue-flow-log-metrics':
-        drift = reconcile_log_metrics(
-            session, mode, BATCH_PROJECTION_LOG_METRICS.parents[1] / 'queue-flow/log-metrics.json'
-        )
-    elif args.resource == 'batch-projection-log-metrics':
-        drift = reconcile_log_metrics(session, mode, BATCH_PROJECTION_LOG_METRICS)
+    elif args.resource in LOG_METRIC_FILES:
+        drift = reconcile_log_metrics(session, mode, LOG_METRIC_FILES[args.resource])
     else:
         drift = reconcile_alerts(session, args.notification_channels, mode, args.alert_group)
     return 1 if mode == 'check' and drift else 0

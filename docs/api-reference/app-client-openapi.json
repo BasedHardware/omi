@@ -43015,6 +43015,27 @@
         "title": "VerifyPhoneNumberResponse",
         "type": "object"
       },
+      "VoiceChatWake": {
+        "properties": {
+          "cursor": {
+            "title": "Cursor",
+            "type": "string"
+          },
+          "message_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Message Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "cursor",
+          "message_ids"
+        ],
+        "title": "VoiceChatWake",
+        "type": "object"
+      },
       "VoiceMatch": {
         "properties": {
           "clip_end": {
@@ -70018,6 +70039,71 @@
           }
         ],
         "summary": "Get Chat Messages",
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
+    "/v1/mcp/chat/wait": {
+      "get": {
+        "description": "Wait for recent voice uploads on this account. Read message bodies through GET /v1/mcp/chat.",
+        "operationId": "wait_for_voice_chat_messages_v1_mcp_chat_wait_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "default": "0-1",
+              "pattern": "^[0-9]{1,19}-[0-9]{1,19}$",
+              "title": "After",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "wait_seconds",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Wait Seconds",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceChatWake"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Wait For Voice Chat Messages",
         "tags": [
           "mcp"
         ]
