@@ -10,5 +10,8 @@ Nordic's [mcumgr_flutter](https://github.com/NordicSemiconductor/Flutter-nRF-Con
   silences the attempt's callbacks.
 - A failed update reaches Dart as `McuUpdateFailure`, with the native state it failed in, so the
   app can tell a failure before any image data was sent from a later one.
+- iOS queues the first manager request before the central manager can report its state, accepts a
+  per-accessory Bluetooth grant, and retries a peripheral lookup once (previously patched into the
+  stock plugin at pod install).
 
 Not vendored: the example app, the mock-log asset and its test dependency.

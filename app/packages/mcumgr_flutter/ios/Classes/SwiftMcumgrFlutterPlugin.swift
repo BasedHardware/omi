@@ -121,10 +121,8 @@ public class SwiftMcumgrFlutterPlugin: NSObject, FlutterPlugin {
             try handleUpdateManager(for: peripheral, call: call)
             result(nil)
         } else {
-            centralManager = CBCentralManager()
-            centralManager?.delegate = self
-
             initManagerResultQueue.enqueue((call: call, result: result))
+            centralManager = CBCentralManager(delegate: self, queue: nil)
         }
     }
 
@@ -281,8 +279,7 @@ extension SwiftMcumgrFlutterPlugin: CBCentralManagerDelegate {
             }
         case .unauthorized:
             while let managerRequest = initManagerResultQueue.dequeue() {
-                let error = FlutterError(code: ErrorCode.wrongArguments.rawValue, message: "Bluetooth is unauthorized", details: managerRequest.call.debugDetails)
-                managerRequest.result(error)
+                handlePostponedCall(call: managerRequest.call, result: managerRequest.result, central: central)
             }
         case .poweredOff:
             while let managerRequest = initManagerResultQueue.dequeue() {
@@ -294,10 +291,35 @@ extension SwiftMcumgrFlutterPlugin: CBCentralManagerDelegate {
         }
     }
 
-    private func handlePostponedCall(call: FlutterMethodCall, result: FlutterResult, central: CBCentralManager) {
+    private var supportsAccessoryBluetooth: Bool {
+        guard #available(iOS 18.0, *) else { return false }
+        let transports = Bundle.main.object(forInfoDictionaryKey: "NSAccessorySetupKitSupports") as? [String]
+        return transports?.contains("Bluetooth") == true
+    }
+
+    private func handlePostponedCall(
+        call: FlutterMethodCall,
+        result: @escaping FlutterResult,
+        central: CBCentralManager,
+        retryRetrieval: Bool = true
+    ) {
         guard let uuidString = call.arguments as? String, let uuid = Self.peripheralIdentifier(uuidString) else {
             let error = FlutterError(code: ErrorCode.wrongArguments.rawValue, message: "Can not create UUID from provided arguments", details: call.debugDetails)
             result(error)
+            return
+        }
+        // A per-accessory grant can expose the peripheral even when
+        // CoreBluetooth reports no app-wide Bluetooth authorization.
+        let state = central.state
+        let unavailableMessage: String?
+        switch state {
+        case .poweredOff: unavailableMessage = "Bluetooth is powered off"
+        case .unsupported: unavailableMessage = "Unsupported bluetooth state"
+        case .unauthorized where !supportsAccessoryBluetooth: unavailableMessage = "Bluetooth is unauthorized"
+        default: unavailableMessage = nil
+        }
+        if let message = unavailableMessage {
+            result(FlutterError(code: ErrorCode.wrongArguments.rawValue, message: message, details: call.debugDetails))
             return
         }
         if let peripheral = central.retrievePeripherals(withIdentifiers: [uuid]).first {
@@ -307,9 +329,13 @@ extension SwiftMcumgrFlutterPlugin: CBCentralManagerDelegate {
             } catch {
                 result(error)
             }
+        } else if retryRetrieval {
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(250)) {
+                self.handlePostponedCall(call: call, result: result, central: central, retryRetrieval: false)
+            }
         } else {
-            let error = FlutterError(code: ErrorCode.wrongArguments.rawValue, message: "Can not retreive peripheral to update", details: call.debugDetails)
-            result(error)
+            let message = state == .unauthorized ? "Bluetooth is unauthorized" : "Can not retreive peripheral to update"
+            result(FlutterError(code: ErrorCode.wrongArguments.rawValue, message: message, details: call.debugDetails))
         }
     }
 
