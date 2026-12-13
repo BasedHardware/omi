@@ -1,0 +1,4 @@
+{
+  "change": "When Nearby devices access is off, the pairing screen now offers a button to open Settings",
+  "platforms": ["android"]
+}

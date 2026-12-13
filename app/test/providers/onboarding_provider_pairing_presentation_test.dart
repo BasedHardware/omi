@@ -12,6 +12,7 @@ import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/l10n/app_localizations_en.dart';
 import 'package:omi/pages/onboarding/find_device/pairing_failure_card.dart';
 import 'package:omi/providers/onboarding_provider.dart';
+import 'package:omi/services/bridges/ble_bridge.dart';
 import 'package:omi/services/devices/pairing_failure.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/ui/ui.dart';
@@ -19,6 +20,7 @@ import 'package:omi/utils/analytics/analytics_adapter.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../integration_test/visual_audit/fakes.dart' show AuditDeviceProvider;
@@ -331,6 +333,7 @@ void main() {
     binding.defaultBinaryMessenger.setMockMethodCallHandler(permissions, (call) async {
       // 0 is PermissionStatus.denied.
       if (call.method == 'requestPermissions') return {for (final p in call.arguments as List) p as int: 0};
+      if (call.method == 'shouldShowRequestPermissionRationale') return true;
       return 0;
     });
     addTearDown(() => binding.defaultBinaryMessenger.setMockMethodCallHandler(permissions, null));
@@ -342,7 +345,10 @@ void main() {
     const permissions = MethodChannel('flutter.baseflow.com/permissions/methods');
     // What both the status read and the request answer: 0 denied, 1 granted, 4 permanently denied.
     late int status;
+    // Android's rationale: true while it would still show its dialog for a denied permission.
+    late bool rationale;
     late List<String> calls;
+    late List<List<int>> requests;
     int count(String method) => calls.where((call) => call == method).length;
     Future<void> backInApp(WidgetTester tester) async {
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
@@ -353,10 +359,16 @@ void main() {
 
     setUp(() {
       status = 4;
+      rationale = true;
       calls = [];
+      requests = [];
       binding.defaultBinaryMessenger.setMockMethodCallHandler(permissions, (call) async {
         calls.add(call.method);
-        if (call.method == 'requestPermissions') return {for (final p in call.arguments as List) p as int: status};
+        if (call.method == 'requestPermissions') {
+          requests.add([for (final p in call.arguments as List) p as int]);
+          return {for (final p in call.arguments as List) p as int: status};
+        }
+        if (call.method == 'shouldShowRequestPermissionRationale') return rationale;
         if (call.method == 'openAppSettings') return true;
         return status;
       });
@@ -415,6 +427,51 @@ void main() {
       expect(find.byKey(const Key('pairing_failure_open_settings')), findsNothing);
       expect(
           tester.widget<OmiButton>(find.byKey(const Key('pairing_failure_retry'))).variant, OmiButtonVariant.primary);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('Android: a Nearby devices denial it will not ask about again leads with Open Settings',
+        (tester) async {
+      // What Android 12+ answers once "Don't allow" has locked Nearby devices: plain denied (permission_handler
+      // reports permanently denied only after seeing the first denial itself) and no rationale.
+      status = 0;
+      rationale = false;
+      await pumpConnect(tester, platform: TargetPlatform.android);
+      BleBridge.instance.onScanBlocked('nearby_devices_denied');
+      await tester.pump();
+      expect(provider.pairingFailureReason, Reason.nearbyDevicesDenied);
+      expect(provider.pairingBlockNeedsSettings, isTrue);
+      final openSettings = find.byKey(const Key('pairing_failure_open_settings'));
+      expect(tester.widget<OmiButton>(openSettings).variant, OmiButtonVariant.primary);
+      expect(
+          tester.widget<OmiButton>(find.byKey(const Key('pairing_failure_retry'))).variant, OmiButtonVariant.secondary);
+      await tester.ensureVisible(openSettings);
+      await tester.tap(openSettings);
+      await tester.pump();
+      expect(count('openAppSettings'), 1);
+      await AnalyticsManager.flushPending(force: true);
+      expect(adapter.props['Device Pairing Settings Opened'],
+          allOf(containsPair('failure_reason', 'nearby_devices_denied'), containsPair('platform', 'android')));
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('Android: a denial it can still ask about keeps Try Again first, and Try Again asks again',
+        (tester) async {
+      status = 0;
+      rationale = true;
+      await pumpConnect(tester, platform: TargetPlatform.android);
+      expect(provider.pairingBlockNeedsSettings, isFalse);
+      expect(find.byKey(const Key('pairing_failure_open_settings')), findsNothing);
+      // Both Nearby devices permissions in one request, so Android shows one dialog, not two in a row.
+      final both = unorderedEquals([Permission.bluetoothScan.value, Permission.bluetoothConnect.value]);
+      expect(requests, [both]);
+      final retry = find.byKey(const Key('pairing_failure_retry'));
+      await tester.ensureVisible(retry);
+      await tester.tap(retry);
+      await tester.pump();
+      await tester.pump();
+      expect(requests, [both, both]);
+      expect(find.byKey(const Key('pairing_failure_open_settings')), findsNothing);
       await tester.pumpWidget(const SizedBox());
     });
   });

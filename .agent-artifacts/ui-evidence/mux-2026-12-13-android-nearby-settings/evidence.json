@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-android-connect-nearby-before-after.png",
+      "platform": "mobile-android",
+      "description": "Connect with Nearby devices denied for good. Main offers only Try Again; this branch leads with Open Settings, and coming back allowed searches again.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "002-mobile-android-connect-nearby-dark-largest-text.png",
+      "platform": "mobile-android",
+      "description": "The same card before and after in dark mode and at the largest text size.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "003-mobile-android-try-again-asks-again.png",
+      "platform": "mobile-android",
+      "description": "Main: after the first visit Try Again gets no dialog. Branch: one Don't allow keeps Try Again first, and Try Again shows Android's dialog again.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}
