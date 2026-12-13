@@ -1,0 +1,5 @@
+{
+  "changes": [
+    "Rewind now skips saving frames when the window title contains common Simplified or Traditional Chinese terms for sign-in, passwords, verification codes, two-step verification or private browsing."
+  ]
+}
