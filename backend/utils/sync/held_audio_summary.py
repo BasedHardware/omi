@@ -200,7 +200,8 @@ def batch_held_totals(units: list[dict], held_count: int | None = None) -> dict:
     return {'seconds': total, 'count': len(rows), 'recordings': rows[:LIST_LIMIT]}
 
 
-def _read_batch_held(uid: str) -> dict:
+def _read_batch_held(uid: str) -> dict | None:
+    """Exact non-overlapping totals on proven exhaustion, or None when incomplete/above cap."""
     stage = current_stage()
     if stage not in {'prod', 'dev'}:
         return {'seconds': 0, 'count': 0, 'recordings': []}
@@ -212,6 +213,16 @@ def _read_batch_held(uid: str) -> dict:
     held_count = batch_view.read_held_unit_count(store, owner_key, timeout=BATCH_HELD_READ_SECONDS)
     if held_count <= 0:
         return {'seconds': 0, 'count': 0, 'recordings': []}
+    if held_count > BATCH_HELD_MAX_PAGES * BATCH_HELD_PAGE_LIMIT:
+        record_fallback(
+            component='firestore_read',
+            from_mode='batch_held_audio_summary',
+            to_mode='omitted',
+            reason='quota',
+            outcome='degraded',
+            log=logger,
+        )
+        return None
     units: list[dict[str, Any]] = []
     after: tuple[float, str] | None = None
     for _ in range(BATCH_HELD_MAX_PAGES):
@@ -223,20 +234,45 @@ def _read_batch_held(uid: str) -> dict:
             after=after,
         )
         if not page:
-            break
+            return batch_held_totals(units)
         units.extend(page)
         if len(page) < BATCH_HELD_PAGE_LIMIT:
-            break
+            return batch_held_totals(units)
         last = page[-1]
         capture_at = _positive(last.get('capture_at'))
         segment_id = last.get('segment_id')
         if capture_at is None or not isinstance(segment_id, str) or not segment_id:
-            break
+            record_fallback(
+                component='firestore_read',
+                from_mode='batch_held_audio_summary',
+                to_mode='omitted',
+                reason='malformed',
+                outcome='degraded',
+                log=logger,
+            )
+            return None
         next_after = (capture_at, segment_id)
         if next_after == after:
-            break
+            record_fallback(
+                component='firestore_read',
+                from_mode='batch_held_audio_summary',
+                to_mode='omitted',
+                reason='malformed',
+                outcome='degraded',
+                log=logger,
+            )
+            return None
         after = next_after
-    return batch_held_totals(units)
+    # Loop exhausted BATCH_HELD_MAX_PAGES full pages without proving exhaustion: never publish partial totals.
+    record_fallback(
+        component='firestore_read',
+        from_mode='batch_held_audio_summary',
+        to_mode='omitted',
+        reason='quota',
+        outcome='degraded',
+        log=logger,
+    )
+    return None
 
 
 def _claim_batch_held_refresh(uid: str) -> bool:
@@ -271,6 +307,8 @@ def _refresh_batch_held_audio(uid: str) -> dict | None:
         return None
     finally:
         request_read_budget.reset(token)
+    if totals is None:
+        return None
     redis_db.set_generic_cache(f'batch_held_audio_summary:{uid}', totals, BATCH_HELD_CACHE_SECONDS)
     return totals
 

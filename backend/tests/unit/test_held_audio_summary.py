@@ -556,6 +556,86 @@ def test_batch_held_audio_without_parked_units_skips_the_unit_page(monkeypatch):
     assert summary.batch_held_audio('synthetic', _exhausted()) is None
 
 
+def test_batch_held_audio_omits_and_does_not_cache_above_cap(monkeypatch):
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    stored = _batch_cache(monkeypatch)
+    recorded = []
+    monkeypatch.setattr(summary, 'record_fallback', lambda **labels: recorded.append(labels))
+    monkeypatch.setattr(summary, 'BATCH_HELD_PAGE_LIMIT', 2)
+    monkeypatch.setattr(summary, 'BATCH_HELD_MAX_PAGES', 2)
+
+    # Case 1: held_count exceeds cap (4) — skips unit page reads entirely and publishes nothing.
+    monkeypatch.setattr(summary.batch_view, 'read_held_unit_count', lambda store, owner_key, *, timeout: 5)
+    monkeypatch.setattr(summary.batch_view, 'read_held_units', lambda *args, **kwargs: _no_unit_page())
+    assert summary._refresh_batch_held_audio('synthetic') is None
+    assert stored == {}
+    assert recorded and recorded[-1]['reason'] == 'quota'
+
+    # Case 2: held_count looks within cap (stale), but pagination fills all max pages without
+    # proving exhaustion — must omit and never cache partial totals.
+    recorded.clear()
+    monkeypatch.setattr(summary.batch_view, 'read_held_unit_count', lambda store, owner_key, *, timeout: 4)
+    pages = [
+        [
+            {'segment_id': 's1', 'capture_at': 100.0, 'duration_seconds': 30.0},
+            {'segment_id': 's2', 'capture_at': 130.0, 'duration_seconds': 30.0},
+        ],
+        [
+            {'segment_id': 's3', 'capture_at': 160.0, 'duration_seconds': 30.0},
+            {'segment_id': 's4', 'capture_at': 190.0, 'duration_seconds': 30.0},
+        ],
+    ]
+    calls = {'n': 0}
+
+    def full_pages(store, owner_key, *, limit, timeout, after=None):
+        idx = calls['n']
+        calls['n'] += 1
+        return pages[idx]
+
+    monkeypatch.setattr(summary.batch_view, 'read_held_units', full_pages)
+    assert summary._refresh_batch_held_audio('synthetic') is None
+    assert calls['n'] == 2
+    assert stored == {}
+    assert recorded and recorded[-1]['reason'] == 'quota'
+
+
+def test_batch_held_audio_omits_and_does_not_cache_on_invalid_or_stalled_cursor(monkeypatch):
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    stored = _batch_cache(monkeypatch)
+    recorded = []
+    monkeypatch.setattr(summary, 'record_fallback', lambda **labels: recorded.append(labels))
+    monkeypatch.setattr(summary, 'BATCH_HELD_PAGE_LIMIT', 2)
+    monkeypatch.setattr(summary, 'BATCH_HELD_MAX_PAGES', 5)
+    monkeypatch.setattr(summary.batch_view, 'read_held_unit_count', lambda store, owner_key, *, timeout: 4)
+
+    # Case 1: full page whose last row lacks a valid segment_id cursor.
+    monkeypatch.setattr(
+        summary.batch_view,
+        'read_held_units',
+        lambda store, owner_key, *, limit, timeout, after=None: [
+            {'segment_id': 's1', 'capture_at': 100.0, 'duration_seconds': 30.0},
+            {'segment_id': '', 'capture_at': 130.0, 'duration_seconds': 30.0},
+        ],
+    )
+    assert summary._refresh_batch_held_audio('synthetic') is None
+    assert stored == {}
+    assert recorded and recorded[-1]['reason'] == 'malformed'
+
+    # Case 2: stalled cursor (second page repeats the same cursor as the first page).
+    recorded.clear()
+    monkeypatch.setattr(
+        summary.batch_view,
+        'read_held_units',
+        lambda store, owner_key, *, limit, timeout, after=None: [
+            {'segment_id': 's1', 'capture_at': 100.0, 'duration_seconds': 30.0},
+            {'segment_id': 's2', 'capture_at': 130.0, 'duration_seconds': 30.0},
+        ],
+    )
+    assert summary._refresh_batch_held_audio('synthetic') is None
+    assert stored == {}
+    assert recorded and recorded[-1]['reason'] == 'malformed'
+
+
 def _no_unit_page():
     raise AssertionError('unit page read')
 
