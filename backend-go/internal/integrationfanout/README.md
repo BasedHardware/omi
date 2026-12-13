@@ -32,6 +32,7 @@ Use `queue.FromError` to handle a delivery error. After committing finalization,
 | Rule | Test |
 | --- | --- |
 | A destination needs an enabled owner setting, created-conversation trigger, active webhook and URL. | `TestOnlyEnabledCreatedTargetsAreEligible` |
+| A worker crash before or after a developer receipt commit retries only unrecorded deliveries with stable keys and recovers the original pending attempts. | `TestFanoutCrashAtDeveloperReceipt` |
 | Only unsettled receivers retry. An exhausted destination is dropped and the job can finish. | `TestFanoutRetriesOnlyUnsettledReceiversAndIsRevisionScoped`, `TestFanoutDropsTransientDeliveryOnFinalAttempt` |
 | Locked or discarded conversations are skipped. The Firestore fence pauses deleting owners and is rechecked between outbound calls. | `TestFanoutSkipsLockedAndDiscardedConversationsAndHoldsDeletingOwner`, `TestFanoutReportsTransientAttemptAndRechecksDeletionBeforeNextSend` |
 | Attempt reports carry health data, marketplace usage eligibility, app messages and developer DLQ eligibility. The next claim respects an operational disablement. | `TestFanoutReportsAttemptsForHealthUsageMessagesAndDeveloperDLQ` |

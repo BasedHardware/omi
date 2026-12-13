@@ -963,16 +963,6 @@ class AppLocalizationsEl extends AppLocalizations {
   }
 
   @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '$used από $limit λέξεις χρησιμοποιήθηκαν αυτόν τον μήνα';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '$used από $limit πληροφορίες αποκτήθηκαν αυτόν τον μήνα';
-  }
-
-  @override
   String get visibility => 'Ορατότητα';
 
   @override
@@ -4621,9 +4611,6 @@ class AppLocalizationsEl extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'Δεν έχει ρυθμιστεί συγκεκριμένη πρόσβαση δεδομένων.';
 
   @override
-  String get basicPlanDescription => '300 premium λεπτά + απεριόριστα στη συσκευή';
-
-  @override
   String get minutes => 'λεπτά';
 
   @override
@@ -5898,10 +5885,6 @@ class AppLocalizationsEl extends AppLocalizations {
   String get cloudProvider => 'Πάροχος Cloud';
 
   @override
-  String get premiumMinutesInfo =>
-      '300 premium λεπτά τον μήνα. Επιλέξτε «Στη Συσκευή» για απεριόριστη δωρεάν μεταγραφή.';
-
-  @override
   String get viewUsage => 'Προβολή χρήσης';
 
   @override
@@ -5978,10 +5961,6 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'Η κατανάλωση μπαταρίας θα αυξηθεί σημαντικά.';
-
-  @override
-  String get premiumMinutesMonth =>
-      '300 premium λεπτά τον μήνα. Επιλέξτε «Στη Συσκευή» για απεριόριστη δωρεάν μεταγραφή. ';
 
   @override
   String get audioProcessedLocally =>
@@ -15426,12 +15405,7 @@ class AppLocalizationsEl extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'Χρησιμοποιήσατε τα $minutes λεπτά αυτού του μήνα';
-  }
-
-  @override
-  String get freeCapBody => 'Το Omi συνεχίζει την εγγραφή. Επιλέξτε πώς θα συνεχιστεί η μεταγραφή.';
+  String get freeCapBody => 'Το Omi συνεχίζει την εγγραφή.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15444,6 +15418,12 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'Μεταγράφει τις εγγραφές σας σε αναμονή';
+
+  @override
+  String get planChoiceRowTitle => 'Το Omi συνεχίζει την εγγραφή';
+
+  @override
+  String get planChoiceRowSubtitle => 'Επιλέξτε πώς θα συνεχιστεί η μεταγραφή';
 
   @override
   String get freeCapPhoneSubtitle => 'Δωρεάν. Παραμένει ενεργό μέχρι να επιστρέψετε.';

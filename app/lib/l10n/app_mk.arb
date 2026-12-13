@@ -1095,28 +1095,6 @@
             }
         }
     },
-    "wordsUsedThisMonth": "{used} од {limit} зборови користени овој месец",
-    "@wordsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
-            }
-        }
-    },
-    "insightsUsedThisMonth": "{used} од {limit} увиди добиени овој месец",
-    "@insightsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
-            }
-        }
-    },
     "visibility": "Видливост",
     "visibilitySubtitle": "Контролирај кои разговори се појавуваат во твоја листа",
     "showShortConversations": "Покажи кратки разговори",
@@ -5295,10 +5273,6 @@
     "@noSpecificDataAccessConfigured": {
         "description": "Message shown when app has no specific data access"
     },
-    "basicPlanDescription": "300 премиум минути + неограничено на уред",
-    "@basicPlanDescription": {
-        "description": "Description of basic plan features in usage page"
-    },
     "minutes": "минути",
     "@minutes": {
         "description": "Unit label for minutes"
@@ -7042,10 +7016,6 @@
     "@cloudProvider": {
         "description": "Tab label for cloud provider option"
     },
-    "premiumMinutesInfo": "300 премиум минути месечно. Изберете „На уред“ за неограничена бесплатна транскрипција.",
-    "@premiumMinutesInfo": {
-        "description": "Info about premium minutes"
-    },
     "viewUsage": "Преглед на користење",
     "@viewUsage": {
         "description": "Link to view usage"
@@ -7152,10 +7122,6 @@
     "batteryDrainSignificantly": "Потрошувачката на батеријата ќе се зголеми значајно.",
     "@batteryDrainSignificantly": {
         "description": "Warning about battery drain"
-    },
-    "premiumMinutesMonth": "300 премиум минути месечно. Изберете „На уред“ за неограничена бесплатна транскрипција. ",
-    "@premiumMinutesMonth": {
-        "description": "Description of premium minutes quota"
     },
     "audioProcessedLocally": "Аудиото се обработува локално. Работи без интернет, поприватно, но користи повеќе батеријата.",
     "@audioProcessedLocally": {
@@ -12128,12 +12094,13 @@
     "syncTooOldExplanation": "This recording is older than Omi's sync window, so Omi can't transcribe it. Download the audio to keep it, then delete it here.",
     "freeMinutesUsedTitle": "Искористени {used} од {limit, plural, one{{limit} бесплатна минута} other{{limit} бесплатни минути}}",
     "freeMinutesResets": "Се обновува на {date}",
-    "freeCapTitle": "Ги искористивте {minutes} минути за овој месец",
-    "freeCapBody": "Omi сè уште снима. Изберете како да продолжи транскрипцијата.",
+    "freeCapBody": "Omi сè уште снима.",
     "omiProPlanName": "Omi Pro",
     "freeCapProUnlimited": "Неограничена транскрипција во облак",
     "freeCapProAccuracy": "Најдобра точност",
     "freeCapProWaiting": "Ги транскрибира вашите снимки што чекаат",
+    "planChoiceRowTitle": "Omi сè уште снима",
+    "planChoiceRowSubtitle": "Изберете како да продолжи транскрипцијата",
     "freeCapPhoneSubtitle": "Бесплатно. Останува вклучено додека не се вратите.",
     "transcribingOnThisPhone": "Транскрипција на овој телефон",
     "getPro": "Земете Pro",

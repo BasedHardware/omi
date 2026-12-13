@@ -959,16 +959,6 @@ class AppLocalizationsId extends AppLocalizations {
   }
 
   @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '$used dari $limit kata terpakai bulan ini';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '$used dari $limit wawasan diperoleh bulan ini';
-  }
-
-  @override
   String get visibility => 'Visibilitas';
 
   @override
@@ -4590,9 +4580,6 @@ class AppLocalizationsId extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'Tidak ada akses data spesifik yang dikonfigurasi.';
 
   @override
-  String get basicPlanDescription => '300 menit premium + tak terbatas di perangkat';
-
-  @override
   String get minutes => 'menit';
 
   @override
@@ -5863,10 +5850,6 @@ class AppLocalizationsId extends AppLocalizations {
   String get cloudProvider => 'Penyedia Cloud';
 
   @override
-  String get premiumMinutesInfo =>
-      '300 menit premium per bulan. Pilih Di Perangkat untuk transkripsi gratis tanpa batas.';
-
-  @override
   String get viewUsage => 'Lihat penggunaan';
 
   @override
@@ -5943,10 +5926,6 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'Pengurasan baterai akan meningkat secara signifikan.';
-
-  @override
-  String get premiumMinutesMonth =>
-      '300 menit premium per bulan. Pilih Di Perangkat untuk transkripsi gratis tanpa batas. ';
 
   @override
   String get audioProcessedLocally =>
@@ -15339,12 +15318,7 @@ class AppLocalizationsId extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'Anda sudah memakai $minutes menit bulan ini';
-  }
-
-  @override
-  String get freeCapBody => 'Omi masih merekam. Pilih cara melanjutkan transkripsi.';
+  String get freeCapBody => 'Omi masih merekam.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15357,6 +15331,12 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'Mentranskripsi rekaman Anda yang menunggu';
+
+  @override
+  String get planChoiceRowTitle => 'Omi masih merekam';
+
+  @override
+  String get planChoiceRowSubtitle => 'Pilih cara melanjutkan transkripsi';
 
   @override
   String get freeCapPhoneSubtitle => 'Gratis. Tetap aktif sampai Anda beralih kembali.';

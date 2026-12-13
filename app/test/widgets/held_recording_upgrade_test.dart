@@ -38,9 +38,7 @@ UsageProvider _usage(PlanType plan, {TranscriptionAllowanceSnapshot? allowance =
       transcriptionSecondsUsed: 19200,
       transcriptionSecondsLimit: 18000,
       wordsTranscribedUsed: 0,
-      wordsTranscribedLimit: 0,
       insightsGainedUsed: 0,
-      insightsGainedLimit: 0,
       transcriptionAllowance: allowance));
 
 ServerConversation _recording({String? admission = 'allowance_held', String homeStep = 'failed', String? title}) =>

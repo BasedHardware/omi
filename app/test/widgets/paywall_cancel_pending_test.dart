@@ -45,9 +45,7 @@ _Usage _plusPending({String currentPriceId = 'price_plus_m', bool includeCurrent
       transcriptionSecondsUsed: 0,
       transcriptionSecondsLimit: 0,
       wordsTranscribedUsed: 0,
-      wordsTranscribedLimit: 0,
       insightsGainedUsed: 0,
-      insightsGainedLimit: 0,
     ),
   );
   usage.debugSetAvailablePlans({

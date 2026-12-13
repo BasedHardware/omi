@@ -329,7 +329,7 @@ func TestCombinedHTTP(t *testing.T) {
 			if mode == "all" {
 				checkActionItemAdmission(t, client, base)
 				metrics := apidRequest(t, client, "GET", "http://"+ops.String()+"/metrics", "", 200)
-				if !bytes.Contains(metrics, []byte("apid_emulator_activity_total 1\n")) {
+				if !bytes.Contains(metrics, []byte("omi_apid_emulator_activity_total 1\n")) {
 					t.Fatal("expected one activity admission")
 				}
 			}

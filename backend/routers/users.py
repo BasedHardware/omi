@@ -84,7 +84,7 @@ from config import play_billing as play_billing_config
 from config import prepaid_code_redeem as prepaid_code_config
 import database.play_subscriptions as play_subscriptions_db
 from config.daily_summary_depth import DEFAULT_DAILY_SUMMARY_DEPTH, DailySummaryDepth
-from utils.sync.held_audio_summary import attach_subscription_held_audio
+from utils.sync.held_audio_summary import attach_batch_held_audio, attach_subscription_held_audio
 from config.stt_cap_dispatch import any_execution_admission_enabled as funded_processing_enabled
 from utils.generated_compute import require_generated_compute, generated_compute_configured
 from models.users import PlayBillingConfig, ProcessingBacklog
@@ -1371,23 +1371,13 @@ def deactivate_byok_endpoint(uid: str = Depends(auth.get_current_user_uid_no_byo
     return {"active": False}
 
 
-def _byok_unlimited_subscription(
-    transcription_seconds: Optional[int] = None, words_transcribed: Optional[int] = None
-) -> Subscription:
-    """BYOK free plan: unlimited limits, marked with the `byok` feature flag.
-
-    LLM-only requests pass the free-tier transcription/words allowances so the
-    snapshot stays metered where Omi still pays for STT; unlimited stays `None`.
-    """
+def _byok_unlimited_subscription(transcription_seconds: Optional[int] = None) -> Subscription:
+    """Preserve BYOK feature access while Omi-funded transcription stays metered."""
     return Subscription(
         plan=PlanType.unlimited,
         status=SubscriptionStatus.active,
         features=["byok"],
-        limits=PlanLimits(
-            transcription_seconds=transcription_seconds,
-            words_transcribed=words_transcribed,
-            insights_gained=None,
-        ),
+        limits=PlanLimits(transcription_seconds=transcription_seconds),
     )
 
 
@@ -1502,9 +1492,7 @@ def _attach_subscription_allowance(
     if allowance.remaining_seconds is None or (allowance.limit_seconds is not None and allowance.limit_seconds > 0):
         response.transcription_seconds_limit = allowance.limit_seconds or 0
         response.subscription.limits.transcription_seconds = allowance.limit_seconds
-    # Dispatch off: leave held_audio unset so the response omits the field.
-    # On: reuse this allowance, kick recovery without waiting, and read the
-    # running summary (plus a short newest-first page when the count is positive).
+    # Dispatch off omits held_audio. On: reuse this allowance, kick recovery, read the running summary.
     attach_subscription_held_audio(response, uid, funded, already_read.get('subscription'))
     if funded_processing_enabled(uid):
         from utils import processing_backlog
@@ -1512,6 +1500,7 @@ def _attach_subscription_allowance(
         held = response.held_audio
         audio = {'count': held.count, 'seconds': held.seconds} if held else {'count': 0, 'seconds': 0}
         response.processing_backlog = processing_backlog.snapshot(uid, allowance=funded, audio=audio)
+    attach_batch_held_audio(response, uid, allowance, already_read.get('subscription'))
     if uses_play := play_billing_config.client_uses_play(x_app_platform, x_app_build, uid):
         response.play_billing = PlayBillingConfig.model_validate(play_billing_config.client_config_payload(uid))
         try:
@@ -1657,16 +1646,11 @@ async def _user_subscription_response(
         usage = await read_billing_db(_read_usage_with_period, uid, already_read)
         basic_limits = get_basic_plan_limits()
         return UserSubscriptionResponse(
-            subscription=_byok_unlimited_subscription(
-                transcription_seconds=basic_limits.transcription_seconds,
-                words_transcribed=basic_limits.words_transcribed,
-            ),
+            subscription=_byok_unlimited_subscription(basic_limits.transcription_seconds),
             transcription_seconds_used=usage.get('transcription_seconds', 0),
-            # Wire convention (see WIRE BRIDGE below): unlimited remains 0; a
-            # finite allowance must be the real positive limit.
             transcription_seconds_limit=basic_limits.transcription_seconds or 0,
             words_transcribed_used=usage.get('words_transcribed', 0),
-            words_transcribed_limit=basic_limits.words_transcribed or 0,
+            words_transcribed_limit=0,
             insights_gained_used=0,
             insights_gained_limit=0,
             available_plans=[],
@@ -1678,11 +1662,7 @@ async def _user_subscription_response(
         unlimited_sub = Subscription(
             plan=PlanType.unlimited,
             status=SubscriptionStatus.active,
-            limits=PlanLimits(
-                transcription_seconds=None,
-                words_transcribed=None,
-                insights_gained=None,
-            ),
+            limits=PlanLimits(),
         )
         return UserSubscriptionResponse(
             subscription=unlimited_sub,
@@ -1755,26 +1735,8 @@ async def _user_subscription_response(
     words_transcribed_used = usage.get('words_transcribed', 0)
     insights_gained_used = usage.get('insights_gained', 0)
 
-    # WIRE BRIDGE: the backend has retired the `0 == unlimited` sentinel — the catalog
-    # represents unlimited as typed `{"kind": "unlimited"}`, projected as `None`. The wire
-    # has NOT been migrated: shipped clients still read `0` as unlimited (e.g. web
-    # SettingsPage `limit <= 0`, macOS `decodeIfPresent(...) ?? 0`), so `None -> 0` here is
-    # deliberate and load-bearing, not a leftover coercion.
-    #
-    # Retiring the wire sentinel is a breaking client change and belongs to work item W1
-    # in .github/agent-docs/plan-source-of-truth.md, gated on released tolerant decoders. Do not
-    # "fix" this to emit None/-1 without that sequence: it silently reinterprets every
-    # unlimited plan as a zero allowance on clients already in the field.
-    #
-    # The inverse hazard, for whoever does W1: `or 0` also launders a *finite zero* into
-    # the unlimited sentinel. No plan declares a finite-zero transcription/words/insights
-    # allowance today (phone-call zero travels a separate has_access=False path), so this
-    # is latent rather than live -- but a catalog that ever declares one would silently
-    # grant unlimited to a plan entitled to nothing. W1 must distinguish the two zeros,
-    # not just move the sentinel.
+    # Released clients require integer limits and read zero as unlimited.
     transcription_seconds_limit = subscription.limits.transcription_seconds or 0
-    words_transcribed_limit = subscription.limits.words_transcribed or 0
-    insights_gained_limit = subscription.limits.insights_gained or 0
 
     # Version-adapt identities, then filter retired plans from the purchase catalog.
     all_definitions = get_paid_plan_definitions()
@@ -1867,9 +1829,9 @@ async def _user_subscription_response(
         transcription_seconds_used=transcription_seconds_used,
         transcription_seconds_limit=transcription_seconds_limit,
         words_transcribed_used=words_transcribed_used,
-        words_transcribed_limit=words_transcribed_limit,
+        words_transcribed_limit=0,
         insights_gained_used=insights_gained_used,
-        insights_gained_limit=insights_gained_limit,
+        insights_gained_limit=0,
         available_plans=available_plans,
         show_subscription_ui=show_subscription_ui,
         trial_eligible=trial_eligible,
