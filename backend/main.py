@@ -176,6 +176,7 @@ methods_timeout = {
 
 # Keep the in-request Cloud Tasks pipeline cap below its 1800s lock TTL so no lock expires under live work.
 paths_timeout = {
+    "/v1/mcp/chat/wait": 60,  # Allow a 50s authenticated wake plus connection and authorization checks.
     "/v2/cap-hold-recovery/sweep": 1710,  # Await bounded redrive under Scheduler's 1740s deadline.
     "/v2/batch-pipeline/recover-quarantine": 1500,  # Await paid STT and durable settlement within the task request.
     "/v2/pipeline-ledger/census": 60,  # Bounded owner window read; fail closed rather than hold the request.

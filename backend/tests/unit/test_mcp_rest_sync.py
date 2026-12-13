@@ -1398,3 +1398,24 @@ def test_transcript_speaker_lookup_uses_shared_budget_and_resumes(monkeypatch, c
     )
     assert second.status_code == 200 and 'X-Omi-List-Truncated' not in second.headers
     assert [card['id'] for card in second.json()] == ['c2', 'c1']
+
+
+def test_chat_wait_honors_scope_after_wait(client, monkeypatch):
+    from unittest.mock import AsyncMock
+    from database import voice_chat_wake
+    import dependencies
+
+    outcome = AsyncMock(return_value=('99-0', ['voice-id']))
+    monkeypatch.setattr(voice_chat_wake, 'wait_for_voice', outcome)
+    reread = AsyncMock(return_value=SimpleNamespace(uid=UID, scopes=['chat.read']))
+    monkeypatch.setattr(dependencies, 'get_mcp_api_key_auth', reread)
+    response = client.get('/v1/mcp/chat/wait?after=4-0&wait_seconds=50')
+    assert response.json() == {'cursor': '99-0', 'message_ids': ['voice-id']}
+    assert response.headers['cache-control'] == 'private, no-store'
+    outcome.assert_awaited_once_with(UID, '4-0', 50)
+    for uid, scopes in [('different-account', ['chat.read']), (UID, ['conversations.read'])]:
+        reread.return_value = SimpleNamespace(uid=uid, scopes=scopes)
+        assert client.get('/v1/mcp/chat/wait').status_code == 403
+    outcome.return_value = ('99-0', [])
+    assert client.get('/v1/mcp/chat/wait').json()['message_ids'] == []
+    assert client.get('/v1/mcp/chat/wait?after=other-account').status_code == 422

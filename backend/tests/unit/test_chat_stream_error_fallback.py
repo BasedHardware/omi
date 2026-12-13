@@ -303,6 +303,8 @@ def test_voice_stream_emits_fallback_done_frame_on_pipeline_error(chat_environme
         chat_utils.emit_stream_error_fallback = spy_emit
 
         frames = _collect_voice_frames(chat_utils)
+        human = next(call.args[1] for call in chat_db.add_message.call_args_list if call.args[1]['sender'] == 'human')
+        sys.modules['database.voice_chat_wake'].publish_voice_message.assert_awaited_once_with('test-uid', human['id'])
 
         # Prove the error path actually ran -- a stale patch can never go green.
         assert stub_calls, 'failing_graph_stream was never called (binding was stale)'
