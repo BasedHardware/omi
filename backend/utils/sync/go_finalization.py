@@ -1,20 +1,20 @@
-"""Pin fresh ordinary sync and deliver its durable pending admission to workerd."""
+"""Readers and release for durable Go finalization fence state.
+
+Ordinary-sync admission was retired in Wave B2 (SCA-3883 pause 2026-12-09T03:19Z).
+"""
 
 from collections.abc import Callable
-from functools import cache
 import os
 from contextlib import nullcontext
-from datetime import datetime, timedelta, timezone
-from typing import Any, Literal
+from typing import Any
 from urllib.parse import urlsplit
 
 from google.auth.exceptions import GoogleAuthError
 from google.cloud import firestore
 import httpx
 
-from database import users as users_db
+from database.firestore_workload import classify_python_sync_workload
 from database._client import get_data_plane_firestore_client
-from database.batch_account_authority_schema import PRIVACY_COLLECTION, data_protection_denies
 from database.conversation_effect_fence import require_active_account
 from models.finalization_owner import (
     CUSTODY_FIELD,
@@ -22,11 +22,8 @@ from models.finalization_owner import (
     EPOCH_FIELD,
     PIN_AUTHORITY_FIELD,
     completed_go_handback,
-    eligible_new_source,
     python_owns_finalization,
 )
-from utils.byok import has_byok_keys
-from utils.rollout.go_finalization_admission import Engine, Reason, go_finalization_decision, record_admission
 from utils.sync import processing_hold
 from utils.sync.worker_client import identity_token
 
@@ -55,173 +52,6 @@ def _control_endpoint() -> tuple[str, str] | None:
     except ValueError:
         pass
     return None
-
-
-def new_source_decision(uid: str) -> tuple[Engine, Reason] | None:
-    if _control_endpoint() is None or has_byok_keys():
-        return None
-    return go_finalization_decision(uid)
-
-
-def select_new_source(uid: str) -> bool:
-    decision = new_source_decision(uid)
-    return decision is not None and decision[0] == 'go'
-
-
-def new_source_byok_check(uid: str) -> Callable[[], bool]:
-    """Delay the lookup until an eligible pin, sharing it across transaction retries."""
-
-    @cache
-    def can_pin() -> bool:
-        return not users_db.is_byok_active(uid)
-
-    return can_pin
-
-
-def allow_new_source(uid: str, *, user_snapshot: firestore.DocumentSnapshot | None = None) -> bool:
-    if not select_new_source(uid):
-        return False
-    if user_snapshot is not None:
-        user_ref = get_data_plane_firestore_client().collection('users').document(uid)
-        if user_snapshot.reference == user_ref:
-            return not users_db.is_byok_active(uid, user_data=user_snapshot.to_dict() or {})
-    return not users_db.is_byok_active(uid)
-
-
-def pin_authority(
-    transaction: firestore.Transaction,
-    client: firestore.Client,
-    uid: str,
-    *,
-    user_snapshot: firestore.DocumentSnapshot | None = None,
-    generation: int | None = None,
-) -> dict | None:
-    """Capture the protection choice and purge generation in the pin transaction."""
-    from database.batch_pipeline_privacy import privacy_owner_key
-
-    read_started_at = datetime.now(timezone.utc)
-    if user_snapshot is None:
-        user_snapshot = client.collection('users').document(uid).get(transaction=transaction)
-    if user_snapshot is None:
-        return None
-    read_at = user_snapshot.read_time
-    if isinstance(read_at, datetime):
-        read_started_at = min(read_started_at, read_at)
-    user = user_snapshot.to_dict() or {}
-    if data_protection_denies(user):
-        return None
-    if generation is None:
-        privacy_ref = client.collection(PRIVACY_COLLECTION).document(privacy_owner_key(uid))
-        privacy = privacy_ref.get(transaction=transaction).to_dict() or {}
-        if privacy.get('blocked', False) is not False or privacy.get('purging', False) is not False:
-            return None
-        generation = privacy.get('generation', 0)
-    if type(generation) is not int or generation < 0:
-        return None
-    return {
-        'generation': generation,
-        'protection': user.get('data_protection_level', 'enhanced'),
-        'expires_at': read_started_at + timedelta(minutes=5),
-    }
-
-
-def eligible_held_source(row: dict) -> bool:
-    hold = row.get(processing_hold.FIELD)
-    return (
-        isinstance(hold, dict)
-        and hold.get(processing_hold.GO_CANDIDATE) is True
-        and hold.get('held') is True
-        and not hold.get('full_snapshot')
-        and all(key not in row for key in (ENGINE_FIELD, EPOCH_FIELD, CUSTODY_FIELD))
-        and not any(
-            row.get(key)
-            for key in (
-                'is_deleted',
-                'finalization_job_id',
-                'summary_completed_at',
-                'summary_output_present',
-                'summary_processing_owner',
-                'smart_merge',
-                'sync_merged_from',
-            )
-        )
-        and eligible_new_source(row)
-    )
-
-
-def admit_ready_hold(uid: str, conversation_id: str, row: dict) -> None:
-    """Handoff an eligible hold after the callback's existing readiness check."""
-    from utils.conversations.summary_delivery import PROCESS_CONTEXT
-
-    context = PROCESS_CONTEXT.get()
-    if not eligible_held_source(row) or (context and context.get('held_go_pin') is False) or not allow_new_source(uid):
-        return
-    from database import conversations
-    from utils.enrichment.retry_reason import FirstSummaryCallbackPending
-
-    if not conversations.complete_sync_processing_hold(
-        uid,
-        conversation_id,
-        row.get('sync_content_revision'),
-        processing_hold.content_snapshot(row),
-        go_hold=row[processing_hold.FIELD],
-        go_source=row,
-    ):
-        raise FirstSummaryCallbackPending('Go hold completion snapshot changed')
-    record_admission('go', 'admitted')
-    release_for_python(uid, conversation_id, {**row, ENGINE_FIELD: 'pending', EPOCH_FIELD: 1})
-    # A definitive refusal released the pin. Retry using the new Python epoch.
-    raise FirstSummaryCallbackPending('Go hold admission declined')
-
-
-def stage_ready_hold(
-    transaction: firestore.Transaction,
-    obligation: dict,
-    source: firestore.DocumentSnapshot,
-    *,
-    now: float,
-    client: firestore.Client,
-    user_snapshot: firestore.DocumentSnapshot | None,
-    generation: int | None = None,
-) -> dict | Literal[False] | None:
-    """Stage a fresh pin under the claim's live fences, then POST after commit."""
-    from config.firestore_read_levers import lever_enabled
-    from database import conversations
-
-    uid, conversation_id = obligation['uid'], obligation['conversation_id']
-    raw = source.to_dict() or {}
-    revision = raw.get('sync_content_revision')
-    if (
-        not processing_hold.enabled_for(obligation)
-        or raw.get('id') != conversation_id
-        or raw.get('owner_uid', uid) != uid
-        or raw.get('has_photos') is True
-        or isinstance(raw.get('transcript_segments'), dict)
-        or type(revision) is not int
-        or revision <= 0
-        # A pin needs the tombstone in this transaction's live conflict set.
-        or lever_enabled('privacy_negative_lookup_cache', uid)
-    ):
-        return None
-    row = conversations.get_conversation(
-        uid, conversation_id, include_transcript_decode_status=True, source_snapshot=source, defer_home_title=True
-    )
-    if not row or row.get('_recovery_transcript_decoded') is not True or not eligible_held_source(row):
-        return None
-    outcome, due = processing_hold.admission(row, obligation, now=now)
-    if due is not None or outcome not in ('ready', 'max_hold'):
-        return None
-    if not allow_new_source(uid, user_snapshot=user_snapshot):
-        return False
-    authority = pin_authority(transaction, client, uid, user_snapshot=user_snapshot, generation=generation)
-    if authority is None:
-        return False
-    updates = processing_hold.settlement_patch(
-        raw, processing_hold.content_snapshot(row), for_go=True, accepted=obligation['first_pending_at']
-    )
-    updates[PIN_AUTHORITY_FIELD] = authority
-    transaction.update(source.reference, updates)
-    return {ENGINE_FIELD: 'pending', EPOCH_FIELD: 1, 'sync_content_revision': revision, 'hold_outcome': outcome}
 
 
 def _post(origin: str, audience: str, body: dict) -> int:
@@ -292,11 +122,13 @@ def hold_source(
 ) -> tuple[dict[str, Any] | None, bool, Callable[[dict[str, Any]], dict[str, Any]]]:
     """Read the callback source and defer its display title during scheduling."""
     from utils.conversations.home_titles import neutralize_minimum_title, user_zone_provider
-    from utils.conversations.summary_delivery import PROCESS_CONTEXT
+    from utils.conversations.summary_delivery import PROCESS_CONTEXT, python_ordinary_sync_source
 
     context = PROCESS_CONTEXT.get()
     defer_title = not force and bool(context and context.get('sync_hold'))
     row, completed = callback_source(uid, conversation_id, force=force, defer_home_title=defer_title)
+    if not force and not completed and row and python_ordinary_sync_source(row, status='completed'):
+        classify_python_sync_workload()
 
     def render_title(current: dict[str, Any]) -> dict[str, Any]:
         # A redirected or bridged source is hydrated by its own reader.

@@ -28,6 +28,7 @@ from config.batch_pipeline import (
     recovery_policy_refresh_enabled,
     second_multilingual_enabled,
 )
+from database.batch_pipeline_staging import ResultReservationUnavailable
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_policy import load_stage_policy, refresh_disabled_recovery
 from config.policy import kill_switch
@@ -419,9 +420,9 @@ class QuarantineRecovery:
         """Adopt a predecessor upload that finished after its missing-object probe."""
         for entry in job['recovery'].get('missing_result_history', []):
             previous = entry['token']
-            uri = self.artifacts.find_recovery_result(item, previous)
-            if uri:
-                payload = self.artifacts.load_result(item, uri)
+            recovered = self.artifacts.recover_result(item, previous)
+            if recovered is not None:
+                uri, payload = recovered
                 outcome = result_outcome(payload)
                 measured = result_vad_evidence(payload)
                 floor_limit = speech_floor_limit_seconds(payload)
@@ -430,18 +431,21 @@ class QuarantineRecovery:
                     job, outcome, measured, independent=independent, floor_limit_seconds=floor_limit
                 ):
                     continue
-                changed = self.protocol.settle(
-                    item.segment_id,
-                    token,
-                    self.clock(),
-                    uri,
-                    outcome=outcome,
-                    measured_held_vad_speech_seconds=measured,
-                    independent_silence=independent,
-                    speech_floor_limit_seconds=floor_limit,
-                    previous_token=previous,
-                )
-                return 'reconciled' if changed else 'held'
+                try:
+                    changed = self.protocol.settle(
+                        item.segment_id,
+                        token,
+                        self.clock(),
+                        uri,
+                        outcome=outcome,
+                        measured_held_vad_speech_seconds=measured,
+                        independent_silence=independent,
+                        speech_floor_limit_seconds=floor_limit,
+                        previous_token=previous,
+                    )
+                    return 'reconciled' if changed else 'held'
+                except ResultReservationUnavailable:
+                    continue
         return None
 
     def _fetch_recovery_audio(self, segment_id: str, token: str, item: WorkItem) -> tuple[bytes, str | None]:
@@ -508,9 +512,9 @@ class QuarantineRecovery:
             item = WorkItem(**{field.name: job[field.name] for field in fields(WorkItem) if field.name in job})
             token = job['recovery']['token']
             if job['recovery_state'] == 'running':
-                uri = self.artifacts.find_recovery_result(item, token)
-                if uri:
-                    payload = self.artifacts.load_result(item, uri)
+                recovered = self.artifacts.recover_result(item, token)
+                if recovered is not None:
+                    uri, payload = recovered
                     outcome = result_outcome(payload)
                     measured = result_vad_evidence(payload)
                     floor_limit = speech_floor_limit_seconds(payload)
@@ -530,20 +534,23 @@ class QuarantineRecovery:
                             )
                             else 'held'
                         )
-                    return (
-                        'reconciled'
-                        if self.protocol.settle(
-                            segment_id,
-                            token,
-                            self.clock(),
-                            uri,
-                            outcome=outcome,
-                            measured_held_vad_speech_seconds=measured,
-                            independent_silence=independent,
-                            speech_floor_limit_seconds=floor_limit,
+                    try:
+                        return (
+                            'reconciled'
+                            if self.protocol.settle(
+                                segment_id,
+                                token,
+                                self.clock(),
+                                uri,
+                                outcome=outcome,
+                                measured_held_vad_speech_seconds=measured,
+                                independent_silence=independent,
+                                speech_floor_limit_seconds=floor_limit,
+                            )
+                            else 'held'
                         )
-                        else 'held'
-                    )
+                    except ResultReservationUnavailable:
+                        pass
                 # Receipts contain counts, not the transcript. Requeue once
                 # under a new token; the normal task path rechecks funding and
                 # privacy before another call. Never run STT in this scan.

@@ -1,9 +1,5 @@
 """Atomic sync intake and conservative, speaker-independent relevance policy.
-
-The assignment index contains only interval metadata, never transcript text.
-Firestore retries the whole read/append/write operation on contention. There is
-no expiring lock that lets a late worker overwrite a newer transcript.
-"""
+Index holds interval metadata only; Firestore retries on contention with no expiring lock."""
 
 from copy import deepcopy
 from dataclasses import dataclass
@@ -13,7 +9,6 @@ from config.record_wal_duplicate import has_retained_custody
 from config.recorded_time import late_audio_intake_enabled
 from config.conversations_v3 import SPEECH_LANDED_FIELD
 from models.conversation_continuity import DEFAULT_GAP_SECONDS
-from models.finalization_owner import PIN_AUTHORITY_FIELD, eligible_new_source
 import time
 
 import logging
@@ -26,6 +21,7 @@ from config.sync_live_dedupe import sync_live_dedupe_active_for
 from config.sync_safety_wal import sync_safety_wal_enabled
 from config.sync_lineage import sync_lineage_resolve_enabled
 from database import transcript_pointer
+from database.home_feed_writer import note_stored_conversation
 from database._client import firestore_document_kind, firestore_error_document_path, is_document_size_limit_error
 from database.batch_privacy_attempt import omit_unchanged_conversation_authority
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason, STRUCTURAL_REASONS
@@ -110,10 +106,6 @@ _T = TypeVar('_T')
 
 class SyncAssignmentDiscoveryRequired(Exception):
     """Restart read-only target rerouting with bounded live metadata hints."""
-
-
-class SyncAssignmentCreateRequiresLookup(Exception):
-    """The speculative create needs the normal source lookup."""
 
 
 # Firestore rejects any write that leaves a document above 1 MiB
@@ -238,8 +230,6 @@ def assign_in_transaction(
     discover_on_reroute: bool = False,
     record_obligations: Callable[[], tuple[dict, ...]] | None = None,
     absorb_contained_processed_donor: bool = False,
-    go_pin_authority: Callable[[], dict | None] | None = None,
-    try_source_create: bool = False,
 ) -> tuple[dict, bool, list[dict]]:
     """Production transaction body; injected codecs preserve encryption in adapters.
 
@@ -277,13 +267,12 @@ def assign_in_transaction(
     end_cuts = incoming.pop(END_CUTS_KEY, None)
     collection = user_ref.collection('conversations')
     read: dict[str, dict | None] = {}
-    if try_source_create:
-        # Commit must use create on this exact key to prove the assumption.
-        read[incoming['id']] = None
 
     def load(cid: str) -> dict | None:
         if cid not in read:
-            row = collection.document(cid).get(transaction=transaction).to_dict()
+            ref = collection.document(cid)
+            row = ref.get(transaction=transaction).to_dict()
+            note_stored_conversation(transaction, ref, row)
             if row and not row.get('deleted') and isinstance(row.get('transcript_segments'), dict):
                 try:
                     # Validate before canonical/candidate admission; later merge
@@ -623,8 +612,6 @@ def assign_in_transaction(
                 ids = {isolated_id}
             else:
                 ids = {row['id'] for row in index.read(extent) if interval_matches(row, extent)}
-                if try_source_create and ids - {incoming['id']}:
-                    raise SyncAssignmentCreateRequiresLookup()
                 ids.update(cid for cid in (candidate_id, incoming['id'], own_id, target_hint) if cid)
             ids -= excluded
             before = len(matched)
@@ -1049,13 +1036,6 @@ def assign_in_transaction(
             if any((row.get('data_protection_level') or 'enhanced') == 'enhanced' for row in [incoming, *records])
             else incoming['data_protection_level']
         )
-        if go_pin_authority is not None and created and not records and eligible_new_source(result):
-            if processing_hold.FIELD in result:
-                result[processing_hold.FIELD][processing_hold.GO_CANDIDATE] = True
-            elif (authority := go_pin_authority()) is not None:
-                result['finalization_engine'] = 'pending'
-                result['finalization_owner_epoch'] = 1
-                result[PIN_AUTHORITY_FIELD] = authority
         ancestor_updates: dict[str, dict] = {}
         flatten_donors = (
             {cid: raw for cid, raw in matched.items() if cid != canonical} if flatten and smart_live_target else {}
@@ -1503,14 +1483,6 @@ def assign_in_transaction(
         chosen.created,
         chosen.survivors,
     )
-    if try_source_create and (
-        not created
-        or canonical != incoming['id']
-        or matched
-        or extra_plans
-        or (result.get(processing_hold.FIELD) or {}).get(processing_hold.GO_CANDIDATE) is not True
-    ):
-        raise SyncAssignmentCreateRequiresLookup()
     if redrive_target and any(
         (row := accepted.matched.get(accepted.canonical) or {}).get('discarded')
         and (record_span is None or not is_automatic_discard(row))
@@ -1534,11 +1506,7 @@ def assign_in_transaction(
             invalidate(clears)
             for field in clears:
                 payload.pop(field, None)
-            reference = collection.document(accepted.canonical)
-            if try_source_create:
-                transaction.create(reference, payload)
-            else:
-                transaction.set(reference, payload)
+            transaction.set(collection.document(accepted.canonical), payload)
         else:
             invalidate(payload)
             transaction.update(collection.document(accepted.canonical), payload)

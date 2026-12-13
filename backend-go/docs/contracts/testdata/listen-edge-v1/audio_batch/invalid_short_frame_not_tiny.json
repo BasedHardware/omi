@@ -1,0 +1,5 @@
+{
+  "description": "A frame of 2 bytes or fewer must travel as a tiny batch.",
+  "hex": "4c4550310100000000000100803e0000000030718db17f18020002000000000001020500",
+  "error": "length_mismatch"
+}

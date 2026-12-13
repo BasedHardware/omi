@@ -21,3 +21,16 @@ erase:
   tlsSecret: ""
   audience: ""
   callerSubject: ""
+intake:
+  enabled: false
+  loadBalancerIP: ""
+  tlsSecret: ""
+  edgeSecret: ""
+  bucket: ""
+  namespace: ""
+  computeAudience: ""
+  computeSubject: ""
+  privacySubject: ""
+  summaryQueue: ""
+  summaryHandler: ""
+  summaryInvoker: ""

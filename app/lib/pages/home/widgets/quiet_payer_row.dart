@@ -37,7 +37,7 @@ typedef MonthlyPayerLoader = Future<bool?> Function();
 /// The yearly-switch answer (backend `utils/yearly_switch.py` `refusal`) checks trial, discount, a
 /// renewing status and a paid price before it checks the interval, so these answers all mean a paid,
 /// undiscounted, non-trial monthly price. Any other answer, or none, is not proof.
-const _paidMonthlyAnswers = {'eligible', 'currency', 'not_offered', 'no_yearly_price', 'no_savings'};
+const _paidMonthlyAnswers = {'eligible', 'holdout', 'currency', 'not_offered', 'no_yearly_price', 'no_savings'};
 
 /// True for a paid monthly price, false for anything else (yearly, trial, discounted, free), null unread.
 bool? paidMonthlyFromYearlySwitch(wire.GeneratedYearlySwitchResponse? offer) =>

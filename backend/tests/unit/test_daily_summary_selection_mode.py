@@ -102,6 +102,8 @@ def _loaded_notifications() -> Iterator[Tuple[ModuleType, ModuleType, ModuleType
             send_notification_result=lambda *_a, **_k: 1,
         ),
         'utils.webhooks': _module('utils.webhooks', day_summary_webhook=no_async_work),
+        # The first-week silence pass reads its experiment rule there; the real module loads the Firestore SDK.
+        'utils.omi_flags': _module('utils.omi_flags', resolve=lambda *_a: None, rollout_hash=lambda *_a: 0.0),
         'database.daily_summaries': _module(
             'database.daily_summaries',
             get_daily_summary_by_date=lambda *_args: None,
@@ -115,6 +117,7 @@ def _loaded_notifications() -> Iterator[Tuple[ModuleType, ModuleType, ModuleType
             'utils.other.notifications',
             str(BACKEND_DIR / 'utils' / 'other' / 'notifications.py'),
         )
+        notifications._RUN_LOCK_RETRY_DELAY_SECONDS = 0
         yield notifications, notification_db, redis_db
 
 
@@ -176,8 +179,8 @@ def _install_send_spies(notifications: ModuleType) -> list[str]:
     async def fake_daily() -> None:
         calls.append('daily')
 
-    async def fake_summary() -> Any:
-        calls.append('summary')
+    async def fake_summary(*, run_locked: bool) -> Any:
+        calls.append('summary' if run_locked else 'summary_unlocked')
         return notifications.DailySummaryCronOutcome(ok=True)
 
     notifications.send_daily_notification = fake_daily
@@ -224,8 +227,10 @@ def test_start_cron_job_runs_and_releases_same_token() -> None:
 
 def test_start_cron_job_fails_open_when_acquire_raises(caplog) -> None:
     with _loaded_notifications() as (notifications, _db, redis_db):
+        attempts: list[str] = []
 
-        def acquire(_token: str, ttl: int = 55 * 60) -> bool:
+        def acquire(token: str, ttl: int = 55 * 60) -> bool:
+            attempts.append(token)
             raise RuntimeError('redis down')
 
         released: list[str] = []
@@ -236,10 +241,68 @@ def test_start_cron_job_fails_open_when_acquire_raises(caplog) -> None:
         with caplog.at_level(logging.WARNING):
             asyncio.run(notifications.start_cron_job())
 
-        assert calls == ['summary']
-        assert released == []
+        assert len(attempts) == 2
+        assert calls == ['summary_unlocked']
+        assert released == [attempts[0]]
         assert 'notifications_job_run_lock_acquire_failed' in caplog.text
         assert 'redis down' in caplog.text
+
+
+def test_start_cron_job_fails_open_and_releases_lock_after_lost_acquire_reply(caplog) -> None:
+    with _loaded_notifications() as (notifications, _db, redis_db):
+        attempts: list[str] = []
+        owner: str | None = None
+
+        def acquire(token: str) -> bool:
+            nonlocal owner
+            attempts.append(token)
+            if owner is not None:
+                return False
+            owner = token
+            raise TimeoutError('Redis applied SET but the reply was lost')
+
+        def release(token: str) -> None:
+            nonlocal owner
+            if owner == token:
+                owner = None
+
+        redis_db.try_acquire_notifications_job_run_lock = acquire
+        redis_db.release_notifications_job_run_lock = release
+        calls = _install_send_spies(notifications)
+
+        with caplog.at_level(logging.WARNING):
+            asyncio.run(notifications.start_cron_job())
+
+        assert len(attempts) == 2 and attempts[0] == attempts[1]
+        assert calls == ['summary_unlocked']
+        assert owner is None
+        assert 'notifications_job_run_lock_acquire_failed' in caplog.text
+
+
+def test_start_cron_job_retries_acquire_once_and_runs_locked(caplog) -> None:
+    """#27749: a rollout's Redis client spike must not cost the tick its run lock."""
+    with _loaded_notifications() as (notifications, _db, redis_db):
+        attempts: list[str] = []
+
+        def acquire(token: str, ttl: int = 55 * 60) -> bool:
+            attempts.append(token)
+            if len(attempts) == 1:
+                raise RuntimeError('max number of clients reached')
+            return True
+
+        released: list[str] = []
+        redis_db.try_acquire_notifications_job_run_lock = acquire
+        redis_db.release_notifications_job_run_lock = lambda token: released.append(token)
+        calls = _install_send_spies(notifications)
+
+        with caplog.at_level(logging.WARNING):
+            asyncio.run(notifications.start_cron_job())
+
+        assert len(attempts) == 2 and attempts[0] == attempts[1]
+        assert calls == ['daily', 'summary']
+        assert released == [attempts[0]]
+        assert 'notifications_job_run_lock_acquire_retry' in caplog.text
+        assert 'notifications_job_run_lock_acquire_failed' not in caplog.text
 
 
 def test_silent_device_pass_failure_keeps_the_recap(caplog) -> None:
@@ -289,7 +352,7 @@ def test_the_recap_runs_beside_the_silent_device_pass_not_after_it() -> None:
             calls.append('daily')
             events.update(pass_started=asyncio.Event(), recap_done=asyncio.Event())
 
-        async def slow_recap() -> Any:
+        async def slow_recap(*, run_locked: bool) -> Any:
             calls.append('recap_started')
             await asyncio.wait_for(events['pass_started'].wait(), 5)  # the pass starts while the recap is in flight
             calls.append('recap_done')
@@ -318,7 +381,7 @@ def test_a_recap_that_raises_still_waits_for_the_silent_device_pass() -> None:
         redis_db.release_notifications_job_run_lock = lambda token: released.append(token)
         calls = _install_send_spies(notifications)
 
-        async def failing_recap() -> Any:
+        async def failing_recap(*, run_locked: bool) -> Any:
             raise RuntimeError('recap failed')
 
         async def the_pass() -> None:
@@ -370,7 +433,7 @@ def test_silent_device_pass_is_skipped_without_the_run_lock() -> None:
         notifications.run_silent_device_push = spy_pass
         asyncio.run(notifications.start_cron_job())
 
-        assert calls == ['summary']
+        assert calls == ['summary_unlocked']
 
 
 def test_trial_decline_pass_runs_after_the_silent_device_pass_in_the_same_task() -> None:
@@ -402,7 +465,7 @@ def test_the_recap_starts_at_the_same_point_with_the_trial_decline_pass_on_or_of
         async def fake_daily() -> None:
             calls.append('daily')
 
-        async def recap() -> Any:
+        async def recap(*, run_locked: bool) -> Any:
             calls.append('recap_started')
             await asyncio.sleep(0)
             return notifications.DailySummaryCronOutcome(ok=True)
@@ -441,7 +504,7 @@ def test_trial_decline_pass_is_skipped_without_the_run_lock() -> None:
         notifications.trial_decline_push_mode = lambda: 'on'
         asyncio.run(notifications.start_cron_job())
 
-        assert calls == ['summary']
+        assert calls == ['summary_unlocked']
 
 
 def test_a_failing_silent_pass_still_runs_the_trial_decline_pass_and_its_failure_keeps_the_recap(caplog) -> None:
@@ -593,7 +656,7 @@ def test_recap_starts_and_ends_the_same_with_the_summary_ready_pass_on_or_off(mo
             calls.append('daily')
             events.update(silent_started=asyncio.Event(), recap_done=asyncio.Event())
 
-        async def recap() -> Any:
+        async def recap(*, run_locked: bool) -> Any:
             calls.append('recap_started')
             await asyncio.wait_for(events['silent_started'].wait(), 5)
             calls.append('recap_done')
@@ -656,7 +719,7 @@ def test_summary_ready_pass_is_skipped_without_the_run_lock(monkeypatch) -> None
         monkeypatch.setattr(summary_ready, 'run_summary_ready_push', spy_pass)
         asyncio.run(notifications.start_cron_job())
 
-        assert calls == ['summary']
+        assert calls == ['summary_unlocked']
 
 
 @pytest.mark.parametrize('value', [None, '', 'off', 'onn', 'true'])
@@ -711,3 +774,90 @@ def test_all_three_passes_run_in_order_and_only_the_trial_pass_skips_after_a_sil
 
         passes = ['silent_device'] + ([] if silent_hangs else ['trial_decline']) + ['summary_ready']
         assert calls == ['daily', 'summary'] + passes
+
+
+@pytest.mark.parametrize('mode, ran', [('off', False), ('dry_run', True), ('on', True)])
+def test_first_week_silence_pass_runs_last_and_only_when_switched_on(monkeypatch, mode, ran) -> None:
+    import utils.other.first_week_silence_push as first_week
+    import utils.other.summary_ready_push as summary_ready
+
+    monkeypatch.setenv(summary_ready.MODE_ENV, 'on')
+    monkeypatch.setenv(first_week.MODE_ENV, mode)
+    with _loaded_notifications() as (notifications, _db, _redis):
+        calls = _install_send_spies(notifications)
+
+        async def summary_pass(now=None) -> None:
+            calls.append('summary_ready')
+
+        async def first_week_pass(now=None) -> None:
+            calls.append('first_week_silence')
+            raise RuntimeError('firestore down')  # a failure costs neither the recap nor the job
+
+        monkeypatch.setattr(summary_ready, 'run_summary_ready_push', summary_pass)
+        monkeypatch.setattr(first_week, 'run_first_week_silence_push', first_week_pass)
+
+        asyncio.run(notifications.start_cron_job())
+
+        assert calls == ['daily', 'summary', 'summary_ready'] + (['first_week_silence'] if ran else [])
+
+
+@pytest.mark.parametrize('mode, ran', [('off', False), ('dry_run', True), ('on', True)])
+def test_skip_day_silence_pass_runs_after_the_first_week_pass_and_only_when_switched_on(monkeypatch, mode, ran) -> None:
+    import utils.other.first_week_silence_push as first_week
+    import utils.other.skip_day_silence_push as skip_day
+    import utils.other.summary_ready_push as summary_ready
+
+    monkeypatch.setenv(summary_ready.MODE_ENV, 'on')
+    monkeypatch.setenv(first_week.MODE_ENV, 'dry_run')
+    monkeypatch.setenv(skip_day.MODE_ENV, mode)
+    with _loaded_notifications() as (notifications, _db, _redis):
+        calls = _install_send_spies(notifications)
+
+        async def summary_pass(now=None) -> None:
+            calls.append('summary_ready')
+
+        async def first_week_pass(now=None) -> None:
+            calls.append('first_week_silence')
+            raise RuntimeError('firestore down')  # costs the next pass nothing
+
+        async def skip_day_pass(now=None) -> None:
+            calls.append('skip_day_silence')
+            raise RuntimeError('redis down')  # a failure costs neither the recap nor the job
+
+        monkeypatch.setattr(summary_ready, 'run_summary_ready_push', summary_pass)
+        monkeypatch.setattr(first_week, 'run_first_week_silence_push', first_week_pass)
+        monkeypatch.setattr(skip_day, 'run_skip_day_silence_push', skip_day_pass)
+
+        asyncio.run(notifications.start_cron_job())
+
+        passes = ['summary_ready', 'first_week_silence'] + (['skip_day_silence'] if ran else [])
+        assert calls == ['daily', 'summary'] + passes
+
+
+def test_a_first_week_pass_that_timed_out_skips_the_skip_day_pass(monkeypatch, caplog) -> None:
+    """The timed-out first-week pass may still hold its workers; the skip-day pass must not add more."""
+    import utils.other.first_week_silence_push as first_week
+    import utils.other.skip_day_silence_push as skip_day
+
+    monkeypatch.setenv(first_week.MODE_ENV, 'dry_run')
+    monkeypatch.setenv(skip_day.MODE_ENV, 'dry_run')
+    monkeypatch.setattr(first_week, 'PASS_TIMEOUT_SECONDS', 0.5)
+    with _loaded_notifications() as (notifications, _db, _redis):
+        calls = _install_send_spies(notifications)
+
+        async def hanging_first_week(now=None) -> None:
+            calls.append('first_week_silence')
+            await asyncio.Event().wait()  # never set: only the pass's timeout ends it
+
+        async def skip_day_pass(now=None) -> None:
+            calls.append('skip_day_silence')
+
+        monkeypatch.setattr(first_week, 'run_first_week_silence_push', hanging_first_week)
+        monkeypatch.setattr(skip_day, 'run_skip_day_silence_push', skip_day_pass)
+
+        with caplog.at_level(logging.WARNING):
+            asyncio.run(notifications.start_cron_job())
+
+        assert calls == ['daily', 'summary', 'first_week_silence']
+        assert 'first_week_silence_push pass failed error_type=TimeoutError' in caplog.text
+        assert 'skip_day_silence_push pass skipped reason=first_week_pass_timed_out' in caplog.text

@@ -85,6 +85,7 @@ def conversation_row(row: Mapping[str, Any], label_of, words: int, lines: Option
         'notes_digest': notes_digest(row),
         'handle': str(row.get('id') or '')[:8],
         'recordings': [label_of(str(r)) for r in row.get('v3_recording_ids') or []],
+        'piece_sources': sorted({label_of(p['recording_id']) for p in row.get('recording_pieces') or []}),
         'words': words,
         'lines': len(row.get('transcript_segments') or []) if lines is None else lines,
         'visible': bool(
@@ -157,6 +158,9 @@ def _matches(conv: Mapping[str, Any], fields: Mapping[str, Any]) -> list[str]:
         elif key == 'recordings_include':
             ok = set(want) <= set(conv['recordings'])
             have = conv['recordings']
+        elif key == 'passage_counts':
+            have = {phrase: conv.get(key, {}).get(phrase) for phrase in want}
+            ok = have == want
         elif key == 'min_words':
             ok = conv['words'] >= want
             have = conv['words']
@@ -216,6 +220,7 @@ def _recording_facts(check: Check, facts: Mapping[str, Any]) -> dict[str, Any]:
     route = (facts.get('stt_routes') or {}).get(check.recording) or {}
     known = {
         'fast_finish': (facts.get('fast_finish') or {}).get(check.recording, 'none'),
+        'claims': (facts.get('claims') or {}).get(check.recording),
         'route': route.get('route'),
         'route_reason': route.get('reason'),
         'lid_probes': route.get('lid_probes'),

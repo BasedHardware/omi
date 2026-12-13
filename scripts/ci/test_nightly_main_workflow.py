@@ -54,12 +54,30 @@ PR_EVENT_ONLY_WORKFLOWS = {"pr-metadata.yml"}
 NIGHTLY_ONLY_WORKFLOWS = {"backend-slow-timing-tests.yml"}
 # Repo Checks' metadata job moved to the event-only workflow above; it must not
 # run from the pinned nightly reusable call that has no PR body or labels.
-REMOVED_NIGHTLY_JOBS = {"repo-checks.yml": {"metadata-preflight"}}
+REMOVED_NIGHTLY_JOBS = {
+    "repo-checks.yml": {"metadata-preflight"},
+    "backend-hermetic-e2e.yml": {"replay-harness-phase0a-gauntlet"},
+}
 ADDED_NIGHTLY_JOBS = {"repo-checks.yml": {"main-push-manifest"}}
 
 MOBILE_PR_RUNNER = "${{ needs.admit.outputs.priority == 'true' && 'omi-pr-priority-2core' || 'ubuntu-latest' }}"
 
+# 2026-12-10 CI queue: two shell-only gates moved to the one-CPU ubuntu-slim
+# label, whose jobs started in 0.9 min (p50) while ubuntu-latest jobs queued 21.
+SLIM_RUNNER = "${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}"
+
 INTENTIONAL_BUDGET_CHANGES = {
+    ("backend-checks.yml", "changes", "runs-on"): SLIM_RUNNER,
+    ("backend-hermetic-e2e.yml", "scope", "runs-on"): SLIM_RUNNER,
+    ("backend-unit-tests.yml", "ci-tier", "runs-on"): SLIM_RUNNER,
+    ("backend-unit-tests.yml", "backend-unit-suite", "runs-on"): SLIM_RUNNER,
+    ("desktop-checks.yml", "changes", "runs-on"): SLIM_RUNNER,
+    ("desktop-swift-ci.yml", "changes", "runs-on"): SLIM_RUNNER,
+    ("repo-checks.yml", "changes", "runs-on"): SLIM_RUNNER,
+    ("web-checks.yml", "changes", "runs-on"): SLIM_RUNNER,
+    ("backend-hermetic-e2e.yml", "merge-gate", "runs-on"): SLIM_RUNNER,
+    ("desktop-swift-ci.yml", "desktop-swift", "runs-on"): SLIM_RUNNER,
+    ("desktop-swift-ci.yml", "desktop-swift", "timeout-minutes"): "5",
     ("mobile-app-checks.yml", "admit", "runs-on"): "ubuntu-slim",
     ("mobile-app-checks.yml", "admit", "timeout-minutes"): "3",
     ("mobile-app-checks.yml", "changes", "runs-on"): MOBILE_PR_RUNNER,
@@ -67,7 +85,7 @@ INTENTIONAL_BUDGET_CHANGES = {
     # #26303 adds the advisory Pipeline Lab Scenarios job to the hermetic workflow: the committed lab
     # scenarios twice each on a local emulator and a Redis service. Budgeted in ci-budget.yaml (p50 7).
     ("backend-hermetic-e2e.yml", "pipeline-lab-scenarios", "runs-on"): "ubuntu-latest",
-    ("backend-hermetic-e2e.yml", "pipeline-lab-scenarios", "timeout-minutes"): "25",
+    ("backend-hermetic-e2e.yml", "pipeline-lab-scenarios", "timeout-minutes"): "30",
     # Lane 8 adds a port-map job to the reusable workflow. It is skipped on
     # the pinned nightly, and its PR and main-push budget is fixed here.
     ("backend-go-checks.yml", "port-tasks", "runs-on"): "ubuntu-latest",
@@ -76,6 +94,10 @@ INTENTIONAL_BUDGET_CHANGES = {
     ("backend-go-checks.yml", "port-task-tests", "timeout-minutes"): "15",
     # #25814 adds locked Python setup and an emulator replay to the Go check.
     ("backend-go-checks.yml", "check", "timeout-minutes"): "30",
+    # SCA-8664 adds the always-reporting "Backend Go gate" job: a few seconds
+    # of shell on pull requests and merge groups, skipped on the pinned nightly.
+    ("backend-go-checks.yml", "gate", "runs-on"): SLIM_RUNNER,
+    ("backend-go-checks.yml", "gate", "timeout-minutes"): "2",
     # iOS Compile Check: the 40-min ceiling sat below the measured cold path
     # (39:25 real steps + ~1 min post-job Post Setup Flutter cache save, run
     # 39634604539 attempt 1), cancelling a healthy cold job after every real
@@ -119,8 +141,14 @@ INTENTIONAL_BUDGET_CHANGES = {
     # checkout + 90s toolchain + 420s apt, leaving 318s for cache save and
     # post-actions. The weighted eight-shard rebalance (#23767) later kept
     # the 720s step line and scaled the p50 forecast to 6; the 900s budget
-    # still bounds every shard with headroom.
-    ("backend-unit-tests.yml", "backend-unit-shard", "timeout-minutes"): "30",
+    # still bounds every shard with headroom. 2026-12-08: the budget rose
+    # 900s -> 1200s because the gate sat inside the wall distribution — run
+    # 48172584347 started eight shards for the same 3254-file selection in one
+    # minute and measured 505-909s, and shard 4's identical re-run passed at
+    # 623s (see the workflow's env comment). The ceiling rises with it: 35m
+    # holds 1200s tests + 72s checkout + 90s toolchain + 420s apt, leaving the
+    # same 318s for cache save and post-actions.
+    ("backend-unit-tests.yml", "backend-unit-shard", "timeout-minutes"): "35",
     # SCA-3508: job 142419256104 hit the 20m ceiling after 18m57s of proofs.
     # Give the shared PR/nightly job five more minutes with the same proof list.
     # SCA-4852 (#27077): the proofs were cancelled twice at 25m; raised to 45m.
@@ -129,19 +157,27 @@ INTENTIONAL_BUDGET_CHANGES = {
     # fetch exceeded 300s without tripping Git's low-speed retry. Increase the
     # four test jobs' checkout caps 5->10 minutes and preserve test headroom
     # with exactly five extra job minutes; unit shard hang caps are pinned
-    # above at 30.
-    ("backend-hermetic-e2e.yml", "hermetic-e2e", "timeout-minutes"): "20",
-    ("backend-hermetic-e2e.yml", "listen-pusher-stack-gauntlet", "timeout-minutes"): "25",
-    ("backend-hermetic-e2e.yml", "sync-cloud-tasks-stack-gauntlet", "timeout-minutes"): "25",
-    ("backend-hermetic-e2e.yml", "replay-harness-phase0a-gauntlet", "timeout-minutes"): "25",
+    # above at 35.
+    # 2026-12-10 truncated lazy blob pack (run 48612694343 attempt 1, job
+    # 149401504096: "fatal: early EOF" / "could not fetch a599ea2... from
+    # promisor remote", green on attempt 2): each blobless checkout keeps the
+    # job alive and retries its hydration in a 5-minute recovery step, so every
+    # ceiling here also carries those five minutes. Five more keeps the
+    # pre-recovery work budget intact and out of the job ceiling: a job killed
+    # by its own timeout reports as `cancelled`, which the PR merge gate reads
+    # as superseded work rather than a failure.
+    ("backend-hermetic-e2e.yml", "scope", "timeout-minutes"): "15",
+    ("backend-hermetic-e2e.yml", "hermetic-e2e", "timeout-minutes"): "25",
+    ("backend-hermetic-e2e.yml", "listen-pusher-stack-gauntlet", "timeout-minutes"): "30",
+    ("backend-hermetic-e2e.yml", "sync-cloud-tasks-stack-gauntlet", "timeout-minutes"): "30",
     # These merge-group-only lanes self-scope so the queue path skips the
     # separate detector runner. They are excluded from the pinned nightly graph.
     ("backend-hermetic-e2e.yml", "hermetic-e2e-merge-group", "runs-on"): "ubuntu-latest",
-    ("backend-hermetic-e2e.yml", "hermetic-e2e-merge-group", "timeout-minutes"): "20",
+    ("backend-hermetic-e2e.yml", "hermetic-e2e-merge-group", "timeout-minutes"): "25",
     ("backend-hermetic-e2e.yml", "listen-pusher-stack-gauntlet-merge-group", "runs-on"): "ubuntu-latest",
-    ("backend-hermetic-e2e.yml", "listen-pusher-stack-gauntlet-merge-group", "timeout-minutes"): "25",
+    ("backend-hermetic-e2e.yml", "listen-pusher-stack-gauntlet-merge-group", "timeout-minutes"): "30",
     ("backend-hermetic-e2e.yml", "sync-cloud-tasks-stack-gauntlet-merge-group", "runs-on"): "ubuntu-latest",
-    ("backend-hermetic-e2e.yml", "sync-cloud-tasks-stack-gauntlet-merge-group", "timeout-minutes"): "25",
+    ("backend-hermetic-e2e.yml", "sync-cloud-tasks-stack-gauntlet-merge-group", "timeout-minutes"): "30",
     # Mobile merge-group lanes use their own scope resolution after checkout.
     ("mobile-app-checks.yml", "generated-files-merge-group", "runs-on"): "ubuntu-latest",
     ("mobile-app-checks.yml", "generated-files-merge-group", "timeout-minutes"): "20",

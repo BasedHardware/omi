@@ -422,7 +422,7 @@ def test_v3_dense_artifact_trims_pieces_and_neighbour_speech(monkeypatch):
 
     monkeypatch.setattr(playback, 'AudioSegment', CaptureSegment)
     pcm = b''.join(bytes([i]) * 32000 for i in range(10))
-    monkeypatch.setattr(playback, '_merge_playback_sources', lambda *a: pcm)
+    monkeypatch.setattr(playback, '_merge_playback_sources', lambda *a, **kw: pcm)
     snapshot = audio.playback_snapshot('u', row)
     _, spans = audio.build_artifact('u', snapshot)
     assert captured == [pcm[32000:96000] + pcm[192000:256000]]
@@ -476,7 +476,7 @@ def test_v3_missing_recording_piece_does_not_hide_playable_piece(monkeypatch):
     audio, row, _ = _v3_fixture(monkeypatch)
     row['recording_pieces'].append({'recording_id': 'gone', 'audio_file_id': 'gone', 'start': 0, 'end': 2})
     monkeypatch.setattr(playback, 'AudioSegment', _FakeAudioSegment)
-    monkeypatch.setattr(playback, '_merge_playback_sources', lambda *a: b'\0' * 320000)
+    monkeypatch.setattr(playback, '_merge_playback_sources', lambda *a, **kw: b'\0' * 320000)
     _, spans = audio.build_artifact('u', audio.playback_snapshot('u', row))
     assert sum(s['len'] for s in spans) == 4
 
@@ -606,7 +606,7 @@ def test_v3_temporarily_missing_piece_never_exports_partial_artifact(monkeypatch
     monkeypatch.setattr(playback, 'AudioSegment', _FakeAudioSegment)
     ready = False
 
-    def pcm(uid, rid, timestamps, *args):
+    def pcm(uid, rid, timestamps, *args, **kwargs):
         if timestamps == [1010.0] and not ready:
             if missing == 'chunks':
                 raise FileNotFoundError('not ready')
@@ -630,7 +630,7 @@ def test_v3_artifact_wall_clock_uses_normalized_playback_start(monkeypatch):
     audio, row, recording = _v3_fixture(monkeypatch)
     recording['audio_files'][0].update(chunk_timestamps=[1171.0], playback_start=1000.0)
     monkeypatch.setattr(playback, 'AudioSegment', _FakeAudioSegment)
-    monkeypatch.setattr(playback, '_merge_playback_sources', lambda *a: b'\0' * 320000)
+    monkeypatch.setattr(playback, '_merge_playback_sources', lambda *a, **kw: b'\0' * 320000)
     _, spans = audio.build_artifact('u', audio.playback_snapshot('u', row))
     assert [s['wall_offset'] for s in spans] == [1.0, 6.0]
 
@@ -641,7 +641,7 @@ def test_v3_fully_deleted_piece_needs_no_source_download(monkeypatch):
     snapshot['_v3_playback_parts'][0]['intervals'] = []
     snapshot['_v3_playback_parts'][0]['source'] = {'id': 'gone', 'chunk_timestamps': [999.0]}
 
-    def merge(uid, rid, timestamps, *args):
+    def merge(uid, rid, timestamps, *args, **kwargs):
         assert timestamps != [999.0], 'fully deleted piece must not require source bytes'
         return b'\0' * 320000
 
@@ -660,7 +660,7 @@ def test_v3_merged_legacy_audio_without_alias_stays_playable(monkeypatch):
     )
     row['recording_pieces'].append({'recording_id': 'c', 'audio_file_id': 'legacy', 'start': 0, 'end': 2})
     monkeypatch.setattr(playback, 'AudioSegment', _FakeAudioSegment)
-    monkeypatch.setattr(playback, '_merge_playback_sources', lambda *a: b'\0' * 320000)
+    monkeypatch.setattr(playback, '_merge_playback_sources', lambda *a, **kw: b'\0' * 320000)
     snapshot = audio.playback_snapshot('u', row)
     assert all('source' in part for part in snapshot['_v3_playback_parts'])
     _, spans = audio.build_artifact('u', snapshot)

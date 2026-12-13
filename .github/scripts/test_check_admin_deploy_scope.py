@@ -443,6 +443,7 @@ class AdminProductionWorkflowAuthorizationTests(unittest.TestCase):
         for token, overrides in (
             (self.authorization(self.CANDIDATE, self.expires - 600), {}),
             (self.authorization(self.CANDIDATE), {"ADMIN_DEPLOY_PUBLIC_KEY": ""}),
+            (self.authorization(self.CANDIDATE), {"ADMIN_DEPLOY_PRODUCT_SOURCE": self.PRIOR_CANDIDATE}),
             (self.authorization(self.CANDIDATE), {"GITHUB_RUN_ATTEMPT": "2"}),
             (self.authorization(self.CANDIDATE), {"GITHUB_EVENT_NAME": "push"}),
         ):

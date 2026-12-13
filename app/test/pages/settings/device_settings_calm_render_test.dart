@@ -29,7 +29,7 @@ import 'package:omi/services/connectivity_service.dart';
 import 'package:omi/services/pending_work/pending_work_store.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/services/wals/wal.dart';
-import 'package:omi/services/wals/wal_derived_views.dart';
+import 'package:omi/services/wals/wal_derived_sync_views.dart';
 import 'package:omi/ui/ui.dart';
 
 import '../../helpers/sfpro_font_fixtures.dart';
@@ -138,56 +138,21 @@ class _Capture extends ChangeNotifier implements CaptureProvider {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-class _Sync extends ChangeNotifier implements SyncProvider {
+class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvider {
   _Sync(this.wals);
 
   final List<Wal> wals;
-
-  late final _views = WalDerivedViews(wals);
-  @override
-  WalDerivedViews get derivedWals {
-    _views.refresh();
-    return _views;
-  }
-
-  @override
-  void dispose() {
-    _views.dispose();
-    super.dispose();
-  }
 
   @override
   SyncState get syncState => const SyncState();
   @override
   bool get isSyncing => false;
   @override
-  bool get isPendantTransferActive => false;
-  @override
-  bool get uploadsFailing => false;
-  @override
-  int get readyRingSeconds => 0;
-  @override
   bool get isRateLimited => false;
   @override
   int get missingWalsInSeconds => 0;
   @override
   List<Wal> get allWals => wals;
-  @override
-  List<Wal> get uploadedWals => derivedWals.uploaded;
-  @override
-  List<Wal> get pendingSyncWals => derivedWals.syncing;
-  @override
-  List<Wal> get attentionWals => derivedWals.attention;
-  @override
-  List<Wal> get refusedWals => derivedWals.refused;
-  @override
-  List<Wal> get pendingWorkWals => derivedWals.pendingWork;
-  @override
-  int get needsAttentionWalsCount => attentionWals.length;
-  @override
-  int get terminallyFailedWalsCount => refusedWals.length;
-  @override
-  WalRefusalSummary get refusalSummary => derivedWals.refusalSummary();
   @override
   List<Wal> get displaySortedWals => [...wals]..sort((a, b) => b.timerStart.compareTo(a.timerStart));
   @override

@@ -466,14 +466,6 @@ INVENTORY: dict[str, Writer] = {
         'Status completed and discarded True (stuck_backfill.py:108-113) on a stuck row with no status fence beyond _fences (:47-83); likely in_progress. Txn fn; the only runner is close_noise',
         'backend/database/stuck_backfill.py::close_noise',
     ),
-    'backend/database/sync_dead_letters.py::confirm_dead_letter': _writer(
-        NOT_LIVE,
-        '(1) sync dead-letters doc (sync_dead_letters.py:68,158)',
-    ),
-    'backend/database/sync_dead_letters.py::record_dead_letter_pending': _writer(
-        NOT_LIVE,
-        '(1) sync dead-letters doc (sync_dead_letters.py:68,123)',
-    ),
     'backend/database/sync_jobs.py::create_sync_job': _writer(
         NOT_LIVE,
         '(1) Redis job JSON (sync_jobs.py:253)',
@@ -497,10 +489,6 @@ INVENTORY: dict[str, Writer] = {
     'backend/routers/action_items.py::_batch_mutation_response': _writer(
         NOT_LIVE,
         'Builds an HTTP response dict (action_items.py:89). Nothing is written.',
-    ),
-    'backend/routers/action_items.py::delete_conversation_action_items': _writer(
-        NOT_LIVE,
-        "Deletes action_items docs (database/action_items.py:1071). 'status'/'deleted' appear only in a read guard (:1012) and the response (:1025).",
     ),
     'backend/routers/apps.py::refresh_app_manifest': _writer(
         NOT_LIVE,
@@ -554,10 +542,6 @@ INVENTORY: dict[str, Writer] = {
     'backend/routers/speaker_tag_prompts.py::restore_ignored_voice': _writer(
         NOT_LIVE,
         'The transaction writes only manual_speaker_assignments on the row (database/voice_profiles.py:449) plus the voice-profile state doc.',
-    ),
-    'backend/routers/sync.py::run_sync_job': _writer(
-        NOT_LIVE,
-        "Writes sync_job docs (sync.py:2807 dispatch_mode) and sequencer leases. 'status' is only in job reads and JSONResponse bodies.",
     ),
     'backend/utils/batch_pipeline/intake.py::durable_status': _writer(
         NOT_LIVE,
@@ -704,13 +688,9 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         'Builds the hold and custody patch in memory. The held source and its wake are written by the caller.',
     ),
-    'backend/utils/sync/pipeline.py::_reprocess_conversation_after_update': _writer(
+    'backend/utils/sync/legacy_segment_core.py::_reprocess_conversation_after_update': _writer(
         NOT_LIVE,
-        "Duplicate of enrich_conversation. 'discarded' goes only into PROCESS_CONTEXT (pipeline.py:1110,1200). Rule-discard requires status=='completed' (:1178). The process_conversation call at :1256 is covered by persist_processing_result_with_lifecycle.",
-    ),
-    'backend/utils/sync/pipeline.py::run_full_pipeline_background_async': _writer(
-        NOT_LIVE,
-        "'is_locked' appears only in a capture_partition argument (pipeline.py:2934). Row writes are delegated to process_segment (:3425), which goes through sync assignment.",
+        "Duplicate of enrich_conversation. 'discarded' goes only into PROCESS_CONTEXT. Rule-discard requires status=='completed'. The process_conversation call is covered by persist_processing_result_with_lifecycle.",
     ),
 }
 

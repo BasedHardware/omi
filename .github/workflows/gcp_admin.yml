@@ -27,6 +27,11 @@ on:
         description: 'Signed authorization from omi-deployer for prod. Enter development for a manual development deploy.'
         required: true
         type: string
+      product_source:
+        description: 'Optional full product SHA. Production requires the signed workflow revision.'
+        required: false
+        default: ''
+        type: string
 
 concurrency:
   group: deploy-cloud-run-omi-admin-dashboard-${{ inputs.environment || 'development' }}
@@ -60,6 +65,7 @@ jobs:
         id: authorization
         env:
           ADMIN_DEPLOY_ENVIRONMENT: ${{ inputs.environment || 'development' }}
+          ADMIN_DEPLOY_PRODUCT_SOURCE: ${{ inputs.product_source }}
           ADMIN_DEPLOY_AUTHORIZATION: ${{ inputs.deployer_authorization }}
           ADMIN_DEPLOY_PUBLIC_KEY: ${{ vars.OMI_ADMIN_DEPLOY_PUBLIC_KEY }}
         run: python3 .github/scripts/check_admin_deploy_authorization.py
@@ -92,11 +98,30 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          fetch-depth: ${{ inputs.product_source != '' && '0' || '1' }}
+
+      - name: Materialize immutable Admin product source
+        if: inputs.product_source != ''
+        id: product
+        env:
+          REQUESTED_SOURCE: ${{ inputs.product_source }}
+        run: |
+          set -euo pipefail
+          [[ "$REQUESTED_SOURCE" =~ ^[a-f0-9]{40}$ ]]
+          git merge-base --is-ancestor "$REQUESTED_SOURCE" "$GITHUB_SHA"
+          product_dir="$RUNNER_TEMP/admin-product-$GITHUB_RUN_ID"
+          mkdir -p "$product_dir"
+          git archive "$REQUESTED_SOURCE" web/admin | tar -x -C "$product_dir"
+          echo "sha=$REQUESTED_SOURCE" >> "$GITHUB_OUTPUT"
+          echo "context=$product_dir" >> "$GITHUB_OUTPUT"
 
       - name: Deploy checked public-build candidate
         uses: ./.github/actions/deploy-public-build
         with:
           target: admin
+          product_source: ${{ steps.product.outputs.sha || github.sha }}
+          product_context: ${{ steps.product.outputs.context }}
           environment: ${{ env.DEPLOY_ENVIRONMENT }}
           project_id: ${{ vars.GCP_PROJECT_ID }}
           # Prod: GitHub WIF (omi-gha-deploy-prod, pinned to this file on main +

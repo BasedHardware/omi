@@ -25,10 +25,12 @@ gate any further expansion; see [cohort stages](../../docs/diarizer-batch-cohort
 
 GMP `PodMonitoring` is disabled for this overlay: the live adapter does not query
 GMP. The production Prometheus values add a direct `diarizer-batch-metrics` pod
-scrape with namespace and pod labels. The custom adapter rule exports
-`omi_diarization_v2_queue_depth` per pod, using max by the requested resource
-labels; HPA consumes it as a Pods/AverageValue=1 metric. It counts running plus
-admitted waiting/upload work. Missing samples remain missing, never fabricated zero.
+scrape with namespace and pod labels. The custom adapter still exports
+`omi_diarization_v2_queue_depth` per pod; the batch HPA uses the external
+`omi_diarization_v2_queue_depth_max` metric, which takes the maximum queue depth
+across ready batch pods. Its target is 1.5, so depth 2 triggers scale-up before
+the admission capacity of 3. It counts running plus admitted waiting/upload work.
+Missing samples remain missing, never fabricated zero.
 
 Lead: reconcile the monitoring releases at their observed chart versions, including
 all existing rules/values. First run the owning adapter drift review tool,
@@ -48,6 +50,9 @@ helm --kube-context gke_based-hardware_us-central1_prod-omi-gke \
   prometheus-community/prometheus-adapter --version 4.14.2 \
   -f backend/charts/monitoring/prometheus-adapter/prod_omi_prometheus_adapter.yaml \
   --atomic --wait --timeout 10m
+kubectl --context gke_based-hardware_us-central1_prod-omi-gke get --raw \
+  /apis/external.metrics.k8s.io/v1beta1/namespaces/prod-omi-backend/omi_diarization_v2_queue_depth_max \
+  --request-timeout=30s | jq -e '.items | length > 0'
 ```
 
 ## Image and serving prerequisites
@@ -89,22 +94,81 @@ synthetic PCM contract and reachability from GKE pusher and actual Cloud Run VPC
 Do not create a batch hostname or substitute ClusterIP DNS for Cloud Run callers.
 Keep legacy embedding addresses untouched until its separate caller migration.
 
-The chart supports a validated digest, which takes precedence over tag. Pin the
-successful image build's published `sha256:<64 lowercase hex>` digest:
+### Existing-release warm-fallback retirement
+
+If the current batch release has a serving warm fallback, do not apply steady
+values directly: deleting it can interrupt an in-flight 900-second request. The
+helper qualifies the external HPA metric and switches the HPA while both Services
+still route through the fallback, then retires it in stages:
+
+1. Set `gateway.connectionDrainingSeconds=900` with `--reuse-values` and wait
+   for the regional Gateway backend service to report the effective 900-second
+   timeout. A stale `Attached=True` policy condition alone does not pass.
+2. Before changing Service selectors, require a nonempty
+   `omi_diarization_v2_queue_depth_max` response, install the HPA-only overlay,
+   and wait for the HPA to report that external metric in `status.currentMetrics`
+   with `ScalingActive=True` and `minReplicas=1`.
+3. Render the drain overlay against live Helm values and reject any fallback
+   pod-template change before applying it. The drain upgrade applies only the
+   routing overlay over `--reuse-values`; it does not reapply base or steady
+   pod-template values. Confirm both fallback images and the live template
+   remain present while both Services select only the primary.
+4. Poll current fallback pod IPs against the zonal NEG endpoint lists and require
+   zero per-pod `omi_diarization_v2_queue_depth` samples for every primary and
+   fallback pod. Start the 900-second timer only after NEG detachment, recheck
+   membership throughout the drain, and reset the timer on any reattachment.
+   Recheck the external HPA metric and `ScalingActive=True` before retirement.
+5. If queue, NEG, or HPA checks fail after detachment, restore the shared Service
+   selectors and wait for fallback endpoints to return in both Services and the
+   Gateway NEG. Only a completed drain reaches the final image/steady-values
+   upgrade that removes the fallback. If the runner is interrupted after
+   detachment, rerun the helper; it restores and verifies shared routing before
+   qualifying the HPA and starting a fresh full drain.
+
+The standard production workflow runs these stages automatically. Every manual
+batch install or upgrade must use the same helper from the merged checkout,
+including when no serving fallback currently exists. Do not split the policy,
+HPA qualification, Service detach, NEG wait, queue wait, and final image upgrade
+into separate Helm commands.
 
 ```bash
-# Set BATCH_IMAGE_DIGEST to the successful GitHub run's published image digest.
+set -euo pipefail
+context=gke_based-hardware_us-central1_prod-omi-gke
+test "$(kubectl config current-context)" = "$context"
+test "$(gcloud config get project)" = "based-hardware"
 : "${BATCH_IMAGE_DIGEST:?required published sha256 digest}"
-helm --kube-context gke_based-hardware_us-central1_prod-omi-gke \
-  -n prod-omi-backend upgrade --install prod-omi-diarizer-batch backend/charts/diarizer \
-  -f backend/charts/diarizer/prod_omi_diarizer_values.yaml \
-  -f backend/charts/diarizer/prod_omi_diarizer_batch_values.yaml \
-  --set-string image.tag= --set-string image.digest="$BATCH_IMAGE_DIGEST" --atomic --wait --timeout 15m
-kubectl --context gke_based-hardware_us-central1_prod-omi-gke -n prod-omi-backend \
-  rollout status deployment/prod-omi-diarizer-batch --timeout=900s
-kubectl --context gke_based-hardware_us-central1_prod-omi-gke get --raw \
-  '/apis/custom.metrics.k8s.io/v1beta1/namespaces/prod-omi-backend/pods/*/omi_diarization_v2_queue_depth?labelSelector=app.kubernetes.io%2Finstance%3Dprod-omi-diarizer-batch'
+python3 .github/scripts/deploy_diarizer_batch.py --release prod-omi-diarizer-batch --namespace prod-omi-backend --chart ./backend/charts/diarizer --base-values ./backend/charts/diarizer/prod_omi_diarizer_values.yaml --steady-values ./backend/charts/diarizer/prod_omi_diarizer_batch_values.yaml --drain-values ./backend/charts/diarizer/prod_omi_diarizer_batch_drain_values.yaml --hpa-values ./backend/charts/diarizer/prod_omi_diarizer_batch_hpa_values.yaml --shared-values ./backend/charts/diarizer/prod_omi_diarizer_batch_shared_values.yaml --image-digest "$BATCH_IMAGE_DIGEST"
+echo "The helper succeeded; following HPA, fallback, and Service reads are diagnostic only."
+kubectl --context "$context" -n prod-omi-backend get hpa/prod-omi-diarizer-batch -o yaml || true
+kubectl --context "$context" -n prod-omi-backend get deployment/prod-omi-diarizer-batch-fallback --ignore-not-found -o yaml || true
+for service in prod-omi-diarizer-batch prod-omi-diarizer-batch-gw; do
+  kubectl --context "$context" -n prod-omi-backend get service "$service" -o yaml || true
+done
 ```
+
+The helper returns success only after the HPA reports the one-replica floor and
+external metric in `status.currentMetrics`, the external sample is available,
+`ScalingActive` is true, and the fallback is retired. It detects and recovers an
+interrupted retirement before a fresh drain. Before detachment it persists the
+routed Helm revision in a namespaced checkpoint ConfigMap, then records the
+detached Helm revision before starting the final image upgrade. If that upgrade
+is interrupted, recovery restores the checkpointed images while routing remains
+detached, verifies image parity, and only then restores shared routing. The
+checkpoint is refreshed to that verified routed revision after recovery, so a
+retry with an unavailable HPA metric leaves routing in place without replaying
+rollback. If the runner stops before that refresh is saved, the next run
+recognizes a no-pending, image-matched fallback already Ready in both Services
+and the Gateway NEG, then refreshes the checkpoint without another Helm change.
+The checkpoint is removed only after final HPA qualification and fallback
+retirement succeed. A timeout,
+missing metric sample, unattached Gateway policy, or unavailable NEG/backend-service
+read fails the command and restores the shared fallback route if detach had
+begun and live image parity still holds. If the images differ, it refuses to
+reattach the fallback.
+The chart supports a validated digest, which takes precedence over tag. Use the
+successful image build's published `sha256:<64 lowercase hex>` digest with the
+helper above for new installs and steady releases as well; its no-fallback path
+performs the steady install while retaining checkpoint and HPA qualification.
 
 Before cohort enablement require: one Ready pod on the dedicated pool; the programmed
 shared Gateway address equals its reservation; adapter values describe that pod with a fresh

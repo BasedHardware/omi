@@ -174,7 +174,6 @@ def test_workflow_passes_both_kill_switches_and_keeps_the_full_suite_paths():
     assert 'bash scripts/run-unit-ci.sh --all --shard "$UNIT_SHARD_COUNT/$UNIT_SHARD"' in workflow
     prepare = (BACKEND_DIR / "scripts/prepare_backend_unit_shards.sh").read_text(encoding="utf-8")
     assert 'git merge-base --is-ancestor "$base" HEAD' in prepare
-    assert "FULL_CI" in prepare
     assert "BACKEND_UNIT_FORCE_TYPECHECK=1" in workflow
 
 

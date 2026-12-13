@@ -7,7 +7,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
-	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
 
 func TestFoldedEmptyDiscardSettlesJobWithConversation(t *testing.T) {
@@ -21,12 +21,12 @@ func TestFoldedEmptyDiscardSettlesJobWithConversation(t *testing.T) {
 		"status": completed, "data_protection_level": "standard", "sync_content_revision": int64(1),
 		pinAuthorityField: initialPinAuthority(), "finalization_engine": "pending", "finalization_owner_epoch": int64(1),
 	})
-	scope := queue.AdmittingForTest(t, req.Ref.Owner)
+	scope := queuetest.Admitting(t, req.Ref.Owner)
 	intent, err := store.AdmitFoldedSync(t.Context(), scope, req, acceptFoldedReservation)
 	if err != nil {
 		t.Fatal(err)
 	}
-	guard := queue.GuardedForTest(t, req.Ref.Owner, intent.JobID)
+	guard := queuetest.Guarded(t, req.Ref.Owner, intent.JobID)
 	claim := finalization.Claim{Intent: intent, Epoch: 1}
 	if _, _, beginErr := store.BeginSync(t.Context(), guard, claim); beginErr != nil {
 		t.Fatal(beginErr)
@@ -84,12 +84,12 @@ func TestFoldedLedgerUsesTheSnapshotBeforeTheReceiptWrite(t *testing.T) {
 				"status": completed, "data_protection_level": "standard", "sync_content_revision": int64(1),
 				pinAuthorityField: initialPinAuthority(), "finalization_engine": "pending", "finalization_owner_epoch": int64(1),
 			})
-			scope := queue.AdmittingForTest(t, req.Ref.Owner)
+			scope := queuetest.Admitting(t, req.Ref.Owner)
 			intent, err := store.AdmitFoldedSync(t.Context(), scope, req, acceptFoldedReservation)
 			if err != nil {
 				t.Fatal(err)
 			}
-			guard := queue.GuardedForTest(t, req.Ref.Owner, intent.JobID)
+			guard := queuetest.Guarded(t, req.Ref.Owner, intent.JobID)
 			claim := finalization.Claim{Intent: intent, Epoch: 1}
 			if _, _, beginErr := store.BeginSync(t.Context(), guard, claim); beginErr != nil {
 				t.Fatal(beginErr)
@@ -175,12 +175,12 @@ func testFoldedLedgerReconciliation(t *testing.T, discard, committedFanout bool)
 		"status": completed, "data_protection_level": "standard", "sync_content_revision": int64(1),
 		pinAuthorityField: initialPinAuthority(), "finalization_engine": "pending", "finalization_owner_epoch": int64(1),
 	})
-	scope := queue.AdmittingForTest(t, req.Ref.Owner)
+	scope := queuetest.Admitting(t, req.Ref.Owner)
 	intent, err := store.AdmitFoldedSync(t.Context(), scope, req, acceptFoldedReservation)
 	if err != nil {
 		t.Fatal(err)
 	}
-	guard := queue.GuardedForTest(t, req.Ref.Owner, intent.JobID)
+	guard := queuetest.Guarded(t, req.Ref.Owner, intent.JobID)
 	claim := finalization.Claim{Intent: intent, Epoch: 1}
 	if _, _, err := store.BeginSync(t.Context(), guard, claim); err != nil {
 		t.Fatal(err)
@@ -341,11 +341,11 @@ func TestFoldedRichSummaryObservesHomeBeforeFanout(t *testing.T) {
 		"status": completed, "data_protection_level": "standard", "sync_content_revision": int64(1),
 		pinAuthorityField: initialPinAuthority(), "finalization_engine": "pending", "finalization_owner_epoch": int64(1),
 	})
-	intent, err := store.AdmitFoldedSync(t.Context(), queue.AdmittingForTest(t, req.Ref.Owner), req, acceptFoldedReservation)
+	intent, err := store.AdmitFoldedSync(t.Context(), queuetest.Admitting(t, req.Ref.Owner), req, acceptFoldedReservation)
 	if err != nil {
 		t.Fatal(err)
 	}
-	guard := queue.GuardedForTest(t, req.Ref.Owner, intent.JobID)
+	guard := queuetest.Guarded(t, req.Ref.Owner, intent.JobID)
 	claim := finalization.Claim{Intent: intent, Epoch: 1}
 	if _, _, beginErr := store.BeginSync(t.Context(), guard, claim); beginErr != nil {
 		t.Fatal(beginErr)

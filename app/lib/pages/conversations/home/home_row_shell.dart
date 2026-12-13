@@ -32,6 +32,7 @@ class HomeRowShell extends StatelessWidget {
     this.actionTrailing = false,
     this.margin = homeMargin,
     this.titleMaxLines = 1,
+    this.alignContentToTop = false,
     this.subtitleMaxLines = 1,
     this.onDismiss,
     this.dismissLabel,
@@ -70,6 +71,9 @@ class HomeRowShell extends StatelessWidget {
 
   /// A prompt whose title is its whole message may wrap to two lines; list rows keep one. Null: no cap.
   final int? titleMaxLines;
+
+  /// Aligns the tile and text at the top so the tile sits beside the first title line.
+  final bool alignContentToTop;
 
   /// A prompt whose subtitle says what to do may wrap to two lines; list rows keep one.
   final int subtitleMaxLines;
@@ -136,6 +140,7 @@ class HomeRowShell extends StatelessWidget {
               child: ConstrainedBox(
                 constraints: const BoxConstraints(minHeight: contentExtent),
                 child: Row(
+                  crossAxisAlignment: alignContentToTop ? CrossAxisAlignment.start : CrossAxisAlignment.center,
                   children: [
                     tile,
                     const SizedBox(width: 12),

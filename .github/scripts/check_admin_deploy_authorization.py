@@ -23,6 +23,9 @@ def admitted(env):
             or env.get("GITHUB_RUN_ATTEMPT") != "1"):
         return False
     sha = env.get("GITHUB_SHA", "")
+    # The deployer v1 receipt binds the product to the dispatched main revision.
+    if env.get("ADMIN_DEPLOY_PRODUCT_SOURCE", "") not in ("", sha):
+        return False
     token = TOKEN.fullmatch(env.get("ADMIN_DEPLOY_AUTHORIZATION", ""))
     public_key = env.get("ADMIN_DEPLOY_PUBLIC_KEY")
     if not re.fullmatch(r"[0-9a-f]{40}", sha) or not token or not public_key:

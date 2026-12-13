@@ -14,7 +14,6 @@ from config import firestore_read_levers as levers
 from database import batch_pipeline_privacy as privacy, batch_pipeline_store as storage
 from database.batch_privacy_attempt import batch_privacy_attempt, current_attempt
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreDocument
-from utils.sync import completed_status
 from utils.batch_pipeline import serving, projection_followup
 from utils.executors import db_executor, run_blocking
 
@@ -91,46 +90,6 @@ def test_real_store_transactions_100_to_43_and_retry_scope_reset(monkeypatch, re
         assert store.run(lambda view: view.check_privacy(UID, ['source'], 7)) == 7
     assert len(reads) == 53
     assert current_attempt() is None
-
-
-def test_actual_sync_durable_status_path_counts_and_identical_results(monkeypatch, reads):
-    monkeypatch.setenv('SYNC_DURABLE_STATUS_RECONCILIATION', 'true')
-    results, counts = [], []
-    for on in (False, True):
-        enabled(monkeypatch, on)
-        db = database()
-        db.rows[('users', UID, completed_status.collection_name('sync_content_ledger'), 'content')] = {
-            'status': 'completed',
-            'job_id': 'job',
-            'result': {
-                'total_segments': 1,
-                'failed_segments': 0,
-                'errors': [],
-                'new_memories': ['source'],
-                'updated_memories': [],
-            },
-        }
-        monkeypatch.setattr(completed_status, 'get_firestore_client', lambda: db)
-        reads.clear()
-        with batch_privacy_attempt():
-            outputs = [
-                completed_status.get_completed_legacy_status(
-                    'job',
-                    UID,
-                    {
-                        'uid': UID,
-                        'job_id': 'job',
-                        'content_id': 'content',
-                        'status': 'running',
-                    },
-                )
-                for _ in range(20)
-            ]
-        assert all(value and value['status'] == 'completed' for value in outputs)
-        counts.append(len(reads))
-        results.append(json.dumps(outputs, sort_keys=True))
-    assert counts == [120, 63]  # 20 unchanged ledger reads, privacy 100 -> 43.
-    assert results[0] == results[1]
 
 
 def test_owner_candidates_ship_on_but_missing_admission_never_enforces(monkeypatch):

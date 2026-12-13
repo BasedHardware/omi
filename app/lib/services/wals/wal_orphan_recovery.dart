@@ -310,8 +310,9 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
         }
         // Native intake can register while the budget write awaits; recheck all in-memory
         // buckets, ownership and pressure at commit. No await from stat to add.
+        // Same owner rule as the census: only another account's row blocks (SCA-7373).
         final buckets = recordingInventorySnapshot.values.expand((r) => r).toList();
-        if (buckets.any((r) => r.owner != uid)) {
+        if (buckets.any((r) => ownerIsAnotherAccount(r.owner, uid))) {
           result = 'sources_changed';
           return;
         }

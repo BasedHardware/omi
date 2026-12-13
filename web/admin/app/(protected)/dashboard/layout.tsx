@@ -11,7 +11,7 @@ import { SCOPE_LABELS, pageScope, pageWriteScope } from "@/lib/admin-access";
 /** Shown instead of a page whose scope the viewer's role does not include. */
 function NoAccess({ scope }: { scope: keyof typeof SCOPE_LABELS }) {
   return (
-    <div className="mx-auto mt-16 max-w-md rounded-lg border p-6 text-center">
+    <div className="mx-auto mt-16 max-w-md rounded-lg border bg-card p-6 text-center">
       <h2 className="text-lg font-semibold">
         Your role does not include this page
       </h2>
@@ -35,8 +35,12 @@ function ReadOnlyNotice({ scope }: { scope: keyof typeof SCOPE_LABELS }) {
 
 // Simple loading component (Consider moving to a shared UI folder)
 const LoadingScreen = () => (
-  <div className="flex min-h-screen items-center justify-center">
-    <div>Loading...</div>
+  <div
+    className="admin-workspace flex min-h-screen items-center justify-center gap-3 bg-background text-sm text-muted-foreground"
+    role="status"
+  >
+    <span className="h-4 w-4 rounded-full border-2 border-muted-foreground/40 border-t-foreground motion-safe:animate-spin" />
+    Loading...
   </div>
 );
 
@@ -145,21 +149,30 @@ export default function DashboardLayout({
   // If user is authenticated and is an admin, render the dashboard layout
   if (user && isAdmin) {
     return (
-      <div className="flex min-h-screen bg-background">
+      <div className="admin-workspace flex h-[100dvh] overflow-hidden bg-background text-foreground">
         <DashboardSidebar />
-        <div className="flex min-h-screen flex-1 flex-col">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <DashboardHeader />
-          <main ref={mainRef} className="flex-1 overflow-y-auto p-4 md:p-6">
-            {blockedScope ? (
-              <NoAccess scope={blockedScope} />
-            ) : (
-              <>
-                {readOnlyScope ? (
-                  <ReadOnlyNotice scope={readOnlyScope} />
-                ) : null}
-                {children}
-              </>
-            )}
+          <main
+            ref={mainRef}
+            className="min-h-0 flex-1 overflow-auto p-4 md:p-6"
+          >
+            <div
+              className={
+                pathname === "/dashboard" ? "h-full" : "mx-auto max-w-[1680px]"
+              }
+            >
+              {blockedScope ? (
+                <NoAccess scope={blockedScope} />
+              ) : (
+                <>
+                  {readOnlyScope ? (
+                    <ReadOnlyNotice scope={readOnlyScope} />
+                  ) : null}
+                  {children}
+                </>
+              )}
+            </div>
           </main>
         </div>
       </div>

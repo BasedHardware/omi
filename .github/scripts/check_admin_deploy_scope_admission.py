@@ -208,6 +208,7 @@ def validate_workflow(text: str) -> list[str]:
         "        id: authorization",
         f"        run: python3 {AUTHORIZATION_PATH}",
         f"          ADMIN_DEPLOY_ENVIRONMENT: {REQUESTED_ENVIRONMENT}",
+        "          ADMIN_DEPLOY_PRODUCT_SOURCE: ${{ inputs.product_source }}",
         "          ADMIN_DEPLOY_AUTHORIZATION: ${{ inputs.deployer_authorization }}",
         "          ADMIN_DEPLOY_PUBLIC_KEY: ${{ vars.OMI_ADMIN_DEPLOY_PUBLIC_KEY }}",
     ):

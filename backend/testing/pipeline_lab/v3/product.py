@@ -184,7 +184,7 @@ class ProductV3Ops:
     def _wake(uid: str, cid: str, manual_end: bool) -> None:
         from utils.conversations.v3 import triggers
 
-        triggers.changed(uid, cid, manual_end=manual_end)
+        triggers.changed(uid, cid, source='manual_end' if manual_end else 'speech_write', manual_end=manual_end)
 
     async def arrive(self, uid: str, arrival: Arrival) -> dict[str, Any]:
         if arrival.partial:

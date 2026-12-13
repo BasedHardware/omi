@@ -1267,6 +1267,7 @@ def test_persisted_batch_authority_survives_rollbacks_and_mixed_live_segments(mo
     before = [s.model_dump() for s in conv.transcript_segments]
     assert stage.resolve_speakers_for_processing('synthetic', conv)
     assert [s.model_dump() for s in conv.transcript_segments] == before
+    assert conv.owner_recognition_diagnostics['current_resolver']['gate'] == 'batch_authoritative'
     assert conv.speaker_resolution.status == ('unavailable' if mixed else 'capture')
     resolver.assert_not_called()
 
@@ -1526,6 +1527,8 @@ def test_serve_refuses_only_windows_touching_an_inventory_dispute(
 
 def test_serve_with_nothing_reconciled_still_refuses_the_recording(monkeypatch):
     monkeypatch.setenv('SPEAKER_EVIDENCE_MODE', 'serve')
+    metadata = {}
+    monkeypatch.setattr(stage.owner_diagnostics, 'resolver_counts', lambda **fields: metadata.update(fields))
     reasons = []
     monkeypatch.setattr(stage, 'resolver_reason', reasons.append)
     seen = []
@@ -1537,10 +1540,13 @@ def test_serve_with_nothing_reconciled_still_refuses_the_recording(monkeypatch):
     )
     assert session is None and seen == []
     assert reasons == ['inventory_pair_mismatch']
+    assert metadata['inventory_mode'] == 'per_window' and metadata['inventory_predicate'] == 'unreconciled_extent'
 
 
 def test_outside_the_serve_cohort_a_count_mismatch_refuses_globally(monkeypatch):
     monkeypatch.setenv('SPEAKER_EVIDENCE_MODE', 'shadow')
+    metadata = {}
+    monkeypatch.setattr(stage.owner_diagnostics, 'resolver_counts', lambda **fields: metadata.update(fields))
     reasons = []
     monkeypatch.setattr(stage, 'resolver_reason', reasons.append)
     seen = []
@@ -1556,6 +1562,7 @@ def test_outside_the_serve_cohort_a_count_mismatch_refuses_globally(monkeypatch)
     )
     assert session is None and seen == []
     assert reasons == ['inventory_count_mismatch']
+    assert metadata['inventory_mode'] == 'strict' and (metadata['expected_count'], metadata['actual_count']) == (2, 1)
 
 
 @pytest.mark.parametrize('mode,widened', [('serve', True), ('shadow', False)])
@@ -1646,3 +1653,222 @@ def test_owner_comparison_receipt_abstains_on_incompatible_owner_dimension_and_n
         )
         is True
     )
+
+
+def test_strict_inventory_reports_first_failed_pair_predicate(monkeypatch):
+    monkeypatch.setenv('SPEAKER_EVIDENCE_MODE', 'shadow')
+    metadata = {}
+    monkeypatch.setattr(stage.owner_diagnostics, 'resolver_counts', lambda **fields: metadata.update(fields))
+    _per_window_session(monkeypatch, [_span_chunk('a', 100.0, 10)], [])
+    pending, placements = _windows((101.0, 104.0))
+    manifest = _manifest((200.0, 10))
+    manifest[0]['recording_id'] = 'other'
+    assert (
+        stage._verified_read_session(
+            'u1', SimpleNamespace(id='c1', transcript_segments=[]), manifest, pending, placements, float('inf')
+        )
+        is None
+    )
+    assert metadata['inventory_predicate'] == 'timestamp_diff'
+    assert metadata['recording_id_mismatch'] == 1
+
+
+def test_final_record_bypass_is_distinct_from_global_disable(monkeypatch):
+    monkeypatch.setattr(stage, 'authoritative_for', lambda _: True)
+    conversation = _conversation([0], scopes=['final:session'])
+    stage.resolve_speakers_for_processing('synthetic', conversation, final_pass_runner=lambda *a, **kw: None)
+    assert conversation.owner_recognition_diagnostics['current_resolver']['gate'] == 'final_record_bypass'
+
+
+# --- H03a: longest speech first once the budget cannot embed every pending segment ---
+
+
+def _paced_fixture(monkeypatch, durations, *, latency, gap=0.5):
+    """Contiguous stored audio, a fake clock that advances only inside embed calls."""
+    from utils.conversations import speaker_embed_order
+
+    clock = [0.0]
+    fake_time = types.SimpleNamespace(monotonic=lambda: clock[0])
+    monkeypatch.setattr(stage, 'time', fake_time)
+    monkeypatch.setattr(speaker_embed_order, 'time', fake_time)
+    segments, start = [], 0.0
+    for i, seconds in enumerate(durations):
+        segments.append(
+            TranscriptSegment(
+                id=f's{i}',
+                text='hi',
+                speaker='SPEAKER_0',
+                speaker_id=0,
+                is_user=False,
+                start=start,
+                end=start + seconds,
+            )
+        )
+        start += seconds + gap
+    conversation = Conversation(
+        id='c1',
+        created_at=STARTED,
+        started_at=STARTED,
+        finished_at=STARTED,
+        structured=Structured(),
+        transcript_segments=segments,
+        private_cloud_sync_enabled=True,
+    )
+    samples = np.full(int((start + 20) * SR), 1000, dtype=np.int16).tobytes()
+    session = AudioChunkReadSession('u1', 'c1', SR)
+    session._chunks = []  # pyright: ignore[reportPrivateUsage]
+    for offset in range(0, int(start + 20), 20):
+        path = f'chunk-{offset}'
+        pcm = samples[offset * SR * 2 : (offset + 20) * SR * 2]
+        origin = STARTED.timestamp() + offset
+        session._chunks.append(  # pyright: ignore[reportPrivateUsage]
+            dict(
+                path=path,
+                generation=1,
+                timestamp=origin,
+                span=dict(start=origin, samples=len(pcm) // 2, sample_rate=SR),
+            )
+        )
+        session.cache[path] = (pcm, 'none')
+    calls = []
+
+    def embed(wav, filename='audio.wav', *, client=None, timeout=None):
+        clock[0] += latency
+        calls.append(len(wav))
+        return (np.arange(64, dtype=np.float32) + len(calls)).reshape(1, -1)
+
+    monkeypatch.setattr(stage, 'extract_embedding_from_bytes', embed)
+    return conversation, session, calls
+
+
+def _run_paced(monkeypatch, durations, *, latency, chronological):
+    from utils.conversations import speaker_embed_order
+
+    if chronological:  # The pre-H03a order: never switch.
+        monkeypatch.setattr(speaker_embed_order.EmbedPacer, 'exhausts', lambda *a: False)
+    conversation, session, calls = _paced_fixture(monkeypatch, durations, latency=latency)
+    cache, windows, seconds = {}, {}, {}
+    diagnostics = stage.EmbeddingDiagnostics()
+    embedded, stop = stage._embed_missing(  # pyright: ignore[reportPrivateUsage]
+        'u1',
+        conversation,
+        list(conversation.transcript_segments),
+        cache,
+        BUDGET_SECONDS,
+        session=session,
+        diagnostics=diagnostics,
+        evidence_seconds=seconds,
+        measured_windows=windows,
+    )
+    resolution = stage.resolve_conversation_speakers(
+        conversation.transcript_segments, {key: vector for key, (_, vector) in cache.items()}
+    )
+    coverage = resolution.coverage if resolution else 0.0
+    return SimpleNamespace(
+        embedded=embedded,
+        stop=stop,
+        calls=list(calls),
+        cache={k: (d, v.tolist()) for k, (d, v) in cache.items()},
+        windows=windows,
+        seconds=seconds,
+        diagnostics=diagnostics,
+        coverage=coverage,
+        outcome='resolved' if coverage >= stage.MIN_RESOLVED_COVERAGE else f'partial_{stop}',
+    )
+
+
+BUDGET_SECONDS = 45.0
+# Short backchannels open the card; the long turns carrying most speech come later.
+LONG_CARD = [2.0] * 30 + [25.0] * 8
+
+
+def test_long_card_reaches_resolved_inside_the_same_budget_when_longest_speech_goes_first(monkeypatch):
+    with monkeypatch.context() as patched:
+        before = _run_paced(patched, LONG_CARD, latency=1.5, chronological=True)
+    after = _run_paced(monkeypatch, LONG_CARD, latency=1.5, chronological=False)
+    print(
+        f"H03a bench: chronological coverage={before.coverage:.3f} outcome={before.outcome} "
+        f"calls={len(before.calls)}; longest-first coverage={after.coverage:.3f} "
+        f"outcome={after.outcome} calls={len(after.calls)}"
+    )
+    assert stage._budget_seconds() == BUDGET_SECONDS  # pyright: ignore[reportPrivateUsage]
+    assert stage.MIN_RESOLVED_COVERAGE == 0.9
+    assert before.stop == 'budget' and before.outcome == 'partial_budget' and before.coverage < 0.6
+    assert after.outcome == 'resolved' and after.coverage >= 0.9
+    assert len(after.calls) <= len(before.calls)
+    # Every long turn was embedded, each from its own placement window and cache key.
+    assert {f's{i}' for i in range(30, 38)} <= set(after.cache)
+    for key, (duration, _) in after.cache.items():
+        assert duration == LONG_CARD[int(key[1:])]
+
+
+@pytest.mark.parametrize('word_seconds', [None, 6.0])
+def test_last_embed_prefers_dense_speech_over_a_long_pause(monkeypatch, word_seconds):
+    conversation, session, calls = _paced_fixture(monkeypatch, [2.0, 20.0, 8.0], latency=2.0)
+    # The long segment runs from 2.5s to 22.5s. Its speech is at the edges,
+    # outside the centered [5s, 20s] candidate clip.
+    path = 'chunk-0'
+    pcm, _ = session.cache[path]
+    assert pcm is not None
+    session.cache[path] = (pcm[: 5 * SR * 2] + bytes(15 * SR * 2), 'none')
+    conversation.transcript_segments[1].speaker_word_seconds = word_seconds
+    cache = {}
+
+    embedded, stop = stage._embed_missing(  # pyright: ignore[reportPrivateUsage]
+        'u1', conversation, list(conversation.transcript_segments), cache, 3.0, session=session
+    )
+
+    assert (embedded, stop) == (2, 'budget')
+    assert list(cache) == ['s0', 's2']
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize('durations', [[3.0] * 12, [2.0] * 6 + [20.0] * 2 + [1.5] * 4])
+def test_card_that_fits_the_budget_embeds_identically_to_chronological_order(monkeypatch, durations):
+    with monkeypatch.context() as patched:
+        before = _run_paced(patched, durations, latency=1.0, chronological=True)
+    after = _run_paced(monkeypatch, durations, latency=1.0, chronological=False)
+    assert after.stop == before.stop == 'complete'
+    # Call order is encoded in each vector, so equal caches prove equal order.
+    for field in ('embedded', 'calls', 'cache', 'windows', 'seconds', 'diagnostics', 'coverage'):
+        assert getattr(after, field) == getattr(before, field), field
+
+
+def test_stage_resolution_is_unchanged_when_every_segment_fits(env, monkeypatch):
+    from utils.conversations import speaker_embed_order
+
+    store, _ = env
+    plan = [0, 1, 2, 0, 1, 0] * 4
+    monkeypatch.setattr(stage.users_db, 'get_user_speaker_embedding', lambda uid: list(VOICES[0]))
+
+    def run():
+        _install_audio(monkeypatch, plan)
+        store.clear()
+        conversation = _conversation(plan)
+        conversation.transcript_segments[1].is_user = True
+        stage.resolve_speakers_for_processing('u1', conversation)
+        cache = {k: (d, v.tolist()) for k, (d, v) in stage.decode_cache(store['c1']).items()}
+        segments = [
+            (s.id, s.speaker_id, s.is_user, s.person_id, s.speaker_identity_status, s.speaker_match_source)
+            for s in conversation.transcript_segments
+        ]
+        assert conversation.speaker_resolution is not None
+        return conversation.speaker_resolution.model_dump(), segments, cache
+
+    after = run()
+    with monkeypatch.context() as patched:
+        patched.setattr(speaker_embed_order.EmbedPacer, 'exhausts', lambda *a: False)
+        before = run()
+    assert after[0]['status'] == 'resolved'
+    assert after == before
+
+
+def test_pacer_and_order_are_pure_scheduling():
+    from utils.conversations.speaker_embed_order import EmbedPacer, longest_first
+
+    pacer = EmbedPacer()
+    assert not pacer.exhausts(100, 1.0)  # Nothing observed: keep chronological order.
+    pacer.observe(2.0)
+    assert not pacer.exhausts(1, 0.0) and not pacer.exhausts(5, 10.0) and pacer.exhausts(6, 10.0)
+    ordered = longest_first([('a', 1.0), ('b', 5.0), ('c', 1.0), ('d', 5.0)], lambda item: item[1])
+    assert [name for name, _ in ordered] == ['b', 'd', 'a', 'c']

@@ -133,7 +133,7 @@ def test_on_request_end_records_the_instant_and_wakes_the_builder(on, monkeypatc
     monkeypatch.setattr(manual_cuts, 'conversations_v3_enabled', lambda uid: True)
     assert manual_cuts.request_end('u', now=NOW) is True
     record.assert_called_once_with('u', NOW)
-    enqueue.assert_called_once_with('u', manual_end_id='cut-1')
+    enqueue.assert_called_once_with('u', source='manual_end', manual_end_id='cut-1')
 
 
 def test_on_request_end_skips_an_owner_outside_v3(on, monkeypatch):
@@ -204,7 +204,7 @@ def test_on_request_end_records_the_phones_end_time(on, monkeypatch):
     assert manual_cuts.request_end('u', ended_at=pressed, now=NOW) is True
     record.assert_called_once_with('u', pressed)
     # The builder is woken at once whatever the listening session's recording is doing.
-    enqueue.assert_called_once_with('u', manual_end_id='cut-1')
+    enqueue.assert_called_once_with('u', source='manual_end', manual_end_id='cut-1')
 
 
 def test_ending_cut_is_the_first_cut_after_the_last_speech_while_the_stretch_is_open():
@@ -336,7 +336,7 @@ def test_record_end_stores_without_waking_and_wake_is_separate(on, monkeypatch):
     enqueue.assert_not_called()
 
     assert manual_cuts.wake('u', 'cut-1') is True
-    enqueue.assert_called_once_with('u', manual_end_id='cut-1')
+    enqueue.assert_called_once_with('u', source='manual_end', manual_end_id='cut-1')
     # Nothing stored (off, not admitted, a fault): nothing to wake for.
     assert manual_cuts.wake('u', None) is False
     assert enqueue.call_count == 1

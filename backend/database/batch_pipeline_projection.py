@@ -10,6 +10,7 @@ from database.batch_pipeline_upload_metrics import observe_completion
 from contextlib import nullcontext
 from datetime import datetime, timezone
 import logging
+from math import isfinite
 from time import time
 from typing import Any
 
@@ -51,6 +52,7 @@ from database.batch_pipeline_projection_finish import (
     projection_finish_state_fields,
     count_hold_field_changes,
     record_hold_field_changes,
+    stored_matches,
 )
 from database.batch_pipeline_privacy import assert_batch_write_allowed, BatchPrivacyBlocked, BatchPrivacyReason
 from database.batch_pipeline_projection_privacy import HOLD_REASONS
@@ -64,6 +66,7 @@ from database.sync_ledger import (
     is_valid_completed_sync_content_result,
 )
 from utils.batch_pipeline.correctness_metrics import record as record_correctness
+from utils.metrics import OMI_SYNC_SPEECH_DETECTED_NO_TEXT_COMPLETIONS_TOTAL
 from utils.batch_pipeline.contracts import ProjectionBinding
 from utils.batch_pipeline.projection_hold_observability import log_projection_hold
 from utils.batch_pipeline.scheduler import owner_key
@@ -92,6 +95,9 @@ from utils.conversations.v3.policy import native_manual_binding
 from database.batch_pipeline_projection_session import ProjectionSession as ProjectionSession, SOURCE_DELETED_JOBS
 
 logger = logging.getLogger(__name__)
+
+# Phone copy retention policy. Vendor recovery may tune its admission floor independently.
+_PHONE_RETENTION_MIN_SPEECH_SECONDS = 2.0
 
 
 class ProjectionStore:
@@ -412,13 +418,11 @@ class ProjectionStore:
             # Retire the due entry in the same write. An in-flight dispatcher settles its own token.
             if session.entry.get(outbox.TOKEN_FIELD) is None and outbox.due_obligation(segment_id, session.entry):
                 completion.update(outbox.metadata(None, None, 'completed'))
-            transaction.update(session.result_ref, completion)
-            # The delivered-share sampler reads jobs, not results: a unit whose
-            # projection never completes still has an admission row there.
-            transaction.update(
-                session.job_ref,
-                {'delivered_at': delivered_at, 'delivered_in_target': delivered_in_target},
-            )
+            if not stored_matches(session.entry, completion):
+                transaction.update(session.result_ref, completion)
+            delivery = {'delivered_at': delivered_at, 'delivered_in_target': delivered_in_target}
+            if not stored_matches(session.job, delivery):
+                transaction.update(session.job_ref, delivery)
 
         self.run(commit, policy=policy)
         self._mirror(binding)
@@ -950,6 +954,7 @@ class ProjectionStore:
             erased_count = 0
             captured_seconds = 0.0
             terminal_empty_count = 0
+            speech_detected_no_text = False
             target = binding.target_conversation_id
             upload_revision = native_finish.upload_revision(session.job)
             sealed_at = session.job.get('record_sealed_at')
@@ -1012,6 +1017,12 @@ class ProjectionStore:
                     silent_count += 1
                 if entry.get('result', {}).get('outcome') == 'no_recoverable_speech':
                     terminal_empty_count += 1
+                    measured_speech = job.get('measured_held_vad_speech_seconds')
+                    speech_detected_no_text |= (
+                        isinstance(measured_speech, (int, float))
+                        and isfinite(measured_speech)
+                        and measured_speech >= _PHONE_RETENTION_MIN_SPEECH_SECONDS
+                    )
                 live_siblings.append(sibling)
                 sibling_policies[sibling] = ProjectionPolicy.from_dict(
                     (job.get('policy_parts') or {}).get('projection') or {}
@@ -1098,6 +1109,8 @@ class ProjectionStore:
             }
             if terminal_empty_count:
                 result['no_recoverable_speech_segments'] = terminal_empty_count
+            if speech_detected_no_text and not source_deleted:
+                result['speech_detected_no_text'] = True
             if superseded_count:
                 result['superseded_segments'] = superseded_count
             if deleted_output_count:
@@ -1470,7 +1483,7 @@ class ProjectionStore:
             recording_id, outcome = finish_resolution[0]
             v3_metrics.FINISH_NO_POINTER.labels(outcome).inc()
             if outcome == 'whole_record_consumed':
-                v3_triggers.enqueue_pending(binding.owner_id, manual_end_id=recording_id)
+                v3_triggers.enqueue_pending(binding.owner_id, source='manual_end', manual_end_id=recording_id)
         if changed:
             # Before any notes wake: the woken callback's seal proof reads this stage.
             self._observe_transcription(binding, now, completion_accounting, result)
@@ -1493,6 +1506,9 @@ class ProjectionStore:
             if result.get('reason_code') == 'source_deleted':
                 SOURCE_DELETED_JOBS.inc()
                 logger.info('event=batch_projection action=completion outcome=source_deleted')
+            if result.get('speech_detected_no_text') is True:
+                lane = 'backfill' if completion_upload.get('lane') == 'backfill' else 'fresh'
+                OMI_SYNC_SPEECH_DETECTED_NO_TEXT_COMPLETIONS_TOTAL.labels('batch', lane).inc()
             record_correctness('projection_completed', seconds=seconds)
         return result
 

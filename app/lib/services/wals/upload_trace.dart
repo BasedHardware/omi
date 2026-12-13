@@ -4,6 +4,8 @@ typedef UploadTraceSnapshot = ({
   String trace,
   String? holdState,
   int? holdSealedAtMs,
+  int? holdDurationMs,
+  int? holdReleasedAtMs,
   int? sealedAtMs,
   bool recovered,
   WalJournalRecovery? journalRecovery,
@@ -46,6 +48,7 @@ class UploadTrace {
 
   /// An upload pass was held back for [gate]. Unknown labels become `other`.
   void noteGate(String gate) {
+    if (gate == 'in_flight') return; // Overlap is supplied by the WAL becoming ready.
     _lastGate = gates.contains(gate) ? gate : 'other';
     _lastGateAt = _now();
   }
@@ -58,6 +61,9 @@ class UploadTrace {
     required int sealedAtSeconds,
     String? holdState,
     int? holdSealedAtMs,
+    int? holdReleaseSealedAtMs,
+    int? holdReleasedAtMs,
+    int? overlapAtMs,
     int? sealedAtMs,
     bool recovered = false,
     WalJournalRecovery? journalRecovery,
@@ -72,12 +78,19 @@ class UploadTrace {
     // Only a gate that closed after this file was sealed can have held it.
     final gateAt = _lastGateAt;
     final held = gateAt != null && gateAt.millisecondsSinceEpoch ~/ 1000 >= sealedAtSeconds;
-    final gate = held ? (_lastGate ?? 'none') : 'none';
+    final overlap = overlapAtMs != null &&
+        overlapAtMs >= sealedAtSeconds * 1000 &&
+        (!held || overlapAtMs >= gateAt.millisecondsSinceEpoch);
+    final gate = overlap ? 'in_flight' : (held ? (_lastGate ?? 'none') : 'none');
     if (_pending.length >= _maxTracked) _pending.remove(_pending.keys.first);
     _pending[firstFilePath] = (
       trace: 'sealed=$sealedAtSeconds;first=${entry.first};gate=$gate;attempts=${entry.attempts}',
       holdState: holdState,
       holdSealedAtMs: holdSealedAtMs,
+      holdDurationMs: holdReleasedAtMs == null || holdReleaseSealedAtMs == null
+          ? null
+          : (holdReleasedAtMs - holdReleaseSealedAtMs).clamp(0, _maxAgeMs),
+      holdReleasedAtMs: holdReleasedAtMs,
       sealedAtMs: sealedAtMs,
       recovered: recovered,
       journalRecovery: journalRecovery,
@@ -122,6 +135,18 @@ class UploadTrace {
         'X-Omi-Upload-Hold-Age-Ms': (now - holdSealedAtMs).clamp(0, _maxAgeMs).toString(),
       if (matchesHoldState && sealAge != null && sealAge <= _maxAgeMs)
         'X-Omi-Upload-Wal-Seal-Age-Ms': sealAge.toString(),
+    };
+  }
+
+  /// Release is process-local. Recovered WALs retain their legacy hold age.
+  Map<String, String> holdSplitHeadersAtSend(UploadTraceSnapshot? upload, {required bool holdEnabled}) {
+    final duration = upload?.holdDurationMs;
+    final releasedAt = upload?.holdReleasedAtMs;
+    final state = upload?.holdState;
+    if (!holdEnabled || state == null || state == 'none' || duration == null || releasedAt == null) return const {};
+    return {
+      'X-Omi-Upload-Hold-Duration-Ms': duration.toString(),
+      'X-Omi-Upload-Post-Release-Wait-Ms': (_now().millisecondsSinceEpoch - releasedAt).clamp(0, _maxAgeMs).toString(),
     };
   }
 

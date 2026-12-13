@@ -154,6 +154,10 @@ def visits(registry, mode):
 @pytest.mark.parametrize('drain', [False, True])
 def test_shadow_makes_no_extra_reads_and_changes_no_behaviour(monkeypatch, sketches, drain):
     monkeypatch.setenv('BATCH_PIPELINE_OWNER_DRAIN_ENABLED', 'true' if drain else 'false')
+    # Read-ahead runs speculative chain loads on the storage pool, so whether an
+    # abandoned one still reaches the store depends on scheduling. That is not
+    # this comparison: pin it off so the two runs' reads are call for call.
+    monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_PREFETCH', '0')
     _, registry = sketches
     runs = {}
     for shadow in (False, True):

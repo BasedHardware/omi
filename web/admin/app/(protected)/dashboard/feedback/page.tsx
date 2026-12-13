@@ -1,5 +1,6 @@
 "use client";
 
+import { AdminPageHeader } from "@/components/dashboard/admin-page-header";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -10,6 +11,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { useLatestRequest } from "@/hooks/useLatestRequest";
 import { useAuthFetch } from "@/hooks/useAuthToken";
 
 // Daily thumbs-down report. The list of entries is pointers only — the report
@@ -117,7 +119,7 @@ function CountRow({
   const entries = Object.entries(counts).sort((a, b) => b[1] - a[1]);
   return (
     <div>
-      <div className="mb-1 text-xs uppercase tracking-wide text-muted-foreground">
+      <div className="mb-2 text-sm font-medium text-muted-foreground">
         {title}
       </div>
       {entries.length === 0 ? (
@@ -125,7 +127,11 @@ function CountRow({
       ) : (
         <div className="flex flex-wrap gap-2">
           {entries.map(([key, count]) => (
-            <Badge key={key} variant="secondary">
+            <Badge
+              key={key}
+              variant="secondary"
+              className="max-w-full whitespace-normal tabular-nums [overflow-wrap:anywhere]"
+            >
               {labels?.[key] ?? key}: {count}
             </Badge>
           ))}
@@ -206,7 +212,7 @@ function EntryCard({
   }, [expanded, context, loading, event.id, reportDate, fetchWithAuth]);
 
   return (
-    <Card>
+    <Card className="[overflow-wrap:anywhere]">
       <CardHeader className="pb-3">
         <div className="flex flex-wrap items-center gap-2">
           <Badge>{SURFACE_LABELS[event.surface] ?? event.surface}</Badge>
@@ -227,7 +233,7 @@ function EntryCard({
           </span>
         </div>
         {event.comment && (
-          <CardDescription className="pt-2 italic">
+          <CardDescription className="pt-2 text-base leading-relaxed text-foreground">
             “{event.comment}”
           </CardDescription>
         )}
@@ -244,7 +250,12 @@ function EntryCard({
         </div>
       </CardHeader>
       <CardContent>
-        <Button variant="outline" size="sm" onClick={toggle}>
+        <Button
+          variant="outline"
+          size="sm"
+          aria-expanded={expanded}
+          onClick={toggle}
+        >
           {expanded ? "Hide conversation" : "Show conversation"}
         </Button>
 
@@ -272,7 +283,7 @@ function EntryCard({
                     : "rounded border-l-4 border-transparent p-2"
                 }
               >
-                <div className="mb-1 flex items-center gap-2 text-xs text-muted-foreground">
+                <div className="mb-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                   <span className="font-medium">
                     {turn.sender === "human" ? "User" : "Omi"}
                   </span>
@@ -291,7 +302,9 @@ function EntryCard({
                     </Badge>
                   )}
                 </div>
-                <div className="whitespace-pre-wrap text-sm">{turn.text}</div>
+                <div className="whitespace-pre-wrap text-sm leading-relaxed">
+                  {turn.text}
+                </div>
               </div>
             ))}
             {context.unavailable.length > 0 && (
@@ -311,27 +324,45 @@ export default function FeedbackPage() {
   const { fetchWithAuth, token } = useAuthFetch();
   const [date, setDate] = useState(yesterdayUtc());
   const [report, setReport] = useState<Report | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [generating, setGenerating] = useState(false);
+  const [pending, setPending] = useState<"load" | "generate" | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // Which date the newest in-flight load is for. A day with hundreds of
-  // entries can still be in flight when the user picks another date; without
-  // this the slower response wins the race and paints the previous day's
-  // report under the newly selected date, with nothing on screen saying so.
-  const latestRequest = useRef(0);
+  const beginReport = useLatestRequest();
+  const generations = useRef(new Map<string, Promise<void>>());
 
   const load = useCallback(
-    async (target: string) => {
-      const requestId = ++latestRequest.current;
-      const isCurrent = () => latestRequest.current === requestId;
-
-      setLoading(true);
+    async (target: string, regenerate = false) => {
+      // Regeneration and its follow-up GET share ownership of one date.
+      const isCurrent = beginReport();
+      setReport(null);
       setError(null);
+      if (!target) {
+        setPending(null);
+        return;
+      }
+      let generation = generations.current.get(target);
+      setPending(regenerate || generation ? "generate" : "load");
+      const url = `/api/omi/feedback/reports/${encodeURIComponent(target)}`;
       try {
-        const res = await fetchWithAuth(
-          `/api/omi/feedback/reports/${encodeURIComponent(target)}`
-        );
+        // A date change or renewed token retires the view, but the server
+        // keeps writing. A new reader for that date must wait for the write.
+        if (regenerate && !generation) {
+          generation = fetchWithAuth(url, { method: "POST" })
+            .then(async (result) => {
+              if (result.ok) return;
+              const body = await result.json().catch(() => ({}));
+              throw new Error(
+                body?.error || `Failed to generate (${result.status})`
+              );
+            })
+            .finally(() => generations.current.delete(target));
+          generations.current.set(target, generation);
+        }
+        if (generation) {
+          await generation;
+          if (!isCurrent()) return;
+        }
+        const res = await fetchWithAuth(url);
         if (!isCurrent()) return;
         if (res.status === 404) {
           setReport(null);
@@ -348,75 +379,68 @@ export default function FeedbackPage() {
         }
         const body = await res.json();
         if (!isCurrent()) return;
+        if (body.date !== target)
+          throw new Error("Report date does not match the selection.");
         setReport(body);
       } catch (e) {
         if (!isCurrent()) return;
         setReport(null);
         setError(e instanceof Error ? e.message : "Failed to load report");
       } finally {
-        if (isCurrent()) setLoading(false);
+        if (isCurrent()) setPending(null);
       }
     },
-    [fetchWithAuth]
+    [fetchWithAuth, beginReport]
   );
 
   useEffect(() => {
     if (token) void load(date);
   }, [token, date, load]);
 
-  const generate = useCallback(async () => {
-    setGenerating(true);
-    setError(null);
-    try {
-      const res = await fetchWithAuth(
-        `/api/omi/feedback/reports/${encodeURIComponent(date)}`,
-        { method: "POST" }
-      );
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body?.error || `Failed to generate (${res.status})`);
-      }
-      await load(date);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to generate report");
-    } finally {
-      setGenerating(false);
-    }
-  }, [date, fetchWithAuth, load]);
-
   return (
-    <div className="space-y-4 p-6">
-      <div>
-        <h1 className="text-2xl font-semibold">Negative feedback</h1>
-        <p className="text-sm text-muted-foreground">
-          Every thumbs-down of a UTC day, with the conversation around it. The
-          report stores pointers only; conversation text is decrypted per
-          request when you expand an entry, and each read is logged.
-        </p>
-      </div>
+    <div className="space-y-6">
+      <AdminPageHeader
+        title="Negative feedback"
+        description="Review daily thumbs-down reports in UTC. Reports store references only. Opening a conversation decrypts its text and logs the read."
+        actions={
+          <>
+            <input
+              type="date"
+              aria-label="UTC report date"
+              value={date}
+              onChange={(e) => {
+                beginReport();
+                setDate(e.target.value);
+              }}
+              className="h-10 min-w-0 rounded-md border bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:[color-scheme:dark]"
+            />
+            <Button
+              variant="outline"
+              onClick={() => void load(date)}
+              disabled={!date || pending !== null}
+            >
+              {pending === "load" ? "Loading…" : "Reload"}
+            </Button>
+            <Button
+              onClick={() => void load(date, true)}
+              disabled={!date || pending !== null}
+            >
+              {pending === "generate" ? "Generating…" : "Regenerate"}
+            </Button>
+          </>
+        }
+      />
 
-      <div className="flex flex-wrap items-center gap-2">
-        <input
-          type="date"
-          value={date}
-          onChange={(e) => setDate(e.target.value)}
-          className="h-9 rounded-md border bg-background px-3 text-sm"
-        />
-        <Button
-          variant="outline"
-          onClick={() => void load(date)}
-          disabled={loading}
+      {error && (
+        <div
+          role="alert"
+          className="rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive"
         >
-          {loading ? "Loading…" : "Reload"}
-        </Button>
-        <Button onClick={() => void generate()} disabled={generating}>
-          {generating ? "Generating…" : "Regenerate"}
-        </Button>
-      </div>
+          {error}
+        </div>
+      )}
 
-      {error && <div className="text-sm text-destructive">{error}</div>}
-
-      {report && (
+      {report && report.date === date && (
         <>
           <Card>
             <CardHeader>
@@ -428,7 +452,7 @@ export default function FeedbackPage() {
                 {report.truncated && " · report capped, more events exist"}
               </CardDescription>
             </CardHeader>
-            <CardContent className="grid gap-4 md:grid-cols-3">
+            <CardContent className="grid grid-cols-1 gap-4 lg:grid-cols-3">
               <CountRow
                 title="Surface"
                 counts={report.counts_by_surface}

@@ -1,6 +1,7 @@
 environment: prod
 # SCA-6184 cutover: the finalization docstore database. Rollback: "" ((default) nam5).
 firestoreDatabaseId: "omi-uc1"
+firestoreServiceAccount: workerd-runtime@based-hardware.iam.gserviceaccount.com
 image:
   digest: ""
 replicaCount: 2

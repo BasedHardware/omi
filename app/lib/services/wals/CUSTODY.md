@@ -149,6 +149,9 @@ retention applies (ruling David 2026-11-29):
   play, and then only for rows the age rule keeps. Deletes run in one batch: one reference census,
   concurrent batches of 32 with a yield between them, one list rebuild and one index save. 20k rows
   take a few seconds of file I/O (`local_audio_retention_test`).
+- **Uploads with speech and no recovered text** keep their synced phone audio for 60 days after
+  server confirmation under either age policy. A positive job verdict protects all member WALs.
+  Under the recent-audio cap or low disk, those copies are evicted after other eligible copies.
 - **Playback copies** age out after 7 days under every policy, "Always" and the kill switch
   included. A copy whose file is missing is dropped at the next sweep.
 
@@ -523,9 +526,13 @@ production admission window (`serverSyncLookbackSeconds`, mirroring
 server adopts 30–58-day orphans that the server then refuses; the row stays held
 as `outsideRecoveryWindow` and its audio is retained, so that mismatch only costs
 a refused request. Older audio
-stays on disk. Unknown, missing or foreign owners in any custody source, including legacy
-pending-file/job preferences, prevent
+stays on disk. A different account's owner in any custody source prevents
 single-owner proof; at least one index/memory row must prove the current owner.
+Rows with no recorded account (unstamped or the anonymous `legacy` marker,
+including legacy pending-file/job preferences and ownerless ring refs) are no
+evidence either way and do not block adoption (David, 2026-12-09, SCA-7373).
+A phone whose earlier account left only ownerless traces therefore adopts that
+audio into the signed-in account; this risk is accepted.
 A capture journal's owner hash must match the current UID. No inference from
 filenames or the currently signed-in account overrides historical ownership.
 
@@ -601,7 +608,7 @@ drain. Normal server confirmation and retention govern uploaded copies.
 
 PostHog `orphan_audio_recovery_off` is a kill switch: only true stops recovery;
 unknown/false keeps it on. This is safe to default on because adoption preserves
-all bytes, owner uncertainty retains, local-only history/choices preserve a
+all bytes, a foreign-account trace retains, local-only history/choices preserve a
 hold, and held rows cannot automatically upload. Local caps bound the backlog;
 existing server backfill pacing bounds processed-speech cost. This stage makes no storage
 reclamation or duplicate-processing outcome claim. `Orphan Audio Recovery` is
@@ -630,8 +637,12 @@ Unreadable index quarantine is custody evidence, not disposable diagnostics.
 It intentionally prevents adoption until repaired; do not prune it merely to
 make a census complete. More than 640 sources or five directories defers the
 bounded commit.
-Unknown-owner files are retained, not assigned to the current account or
+Files classified `owner_unknown` are retained, not assigned to the current account or
 surfaced as its held rows; `owner_unknown` remains an aggregate diagnostic.
+Save All, the phone's one audio export, also saves them as WAV files (David's 2026-12-08
+decision for REQ-004, SCA-8066). `orphan_audio_export.dart` takes its own read-only census:
+it adopts nothing, spends no recovery budget, writes no dry-run report, reclaim journal or
+frame cache, and the files stay where they are with their custody unchanged.
 
 ## Stranded orphan reclaim
 
@@ -699,6 +710,43 @@ not zero deletions. Device timing, actual reclaimed space and ramp outcomes requ
 physical-device acceptance. Guard: `test/unit/wal_orphan_reclaim_test.dart`.
 
 
+## Changing transcription modes
+
+The preference chooses a provider for future frames. The allowance describes
+what the account can use. Neither changes the custody of existing audio.
+`wal_processing.dart` derives each row's next step from its existing ledger
+fields. Upload, local processing and manual review take separate decisions.
+The derived state never grants retention or deletion authority.
+
+| Original audio | Automatic work | Cloud handoff |
+| --- | --- | --- |
+| Phone capture without a result | Local runner with overflow enabled | Review eligible originals, then confirm the displayed duration |
+| Live copy linked to a conversation | Wait for exact transcript coverage | Excluded from review and repeat recognition |
+| Drained device audio | Local runner with drain-time consent | Confirmed pendant Sync |
+| Kept for allowance | Local runner | Use This Month's Minutes |
+| User hold, prepared transcript, local result, server receipt | Existing hold, recovery or receipt owner | Excluded from review |
+
+At a local/cloud preference boundary, capture seals the current cut and waits
+for its bytes and index before saving the choice. On failure the old choice
+remains. Frames admitted during the write retain the previous route. The first
+frame with a different route splits that tail synchronously. The usual crash
+window for frames still in memory remains. An old socket cannot take new-route
+frames even if the settings notification runs late.
+
+Review takes a single-use snapshot bound to the ledger, account, generation,
+route revision and recording identities. New arrivals are excluded. Confirmation
+rechecks the files, claims, consent and evidence before modifying any row. The
+existing index stores the authorized change to `onDeviceOnly`, preserving
+`capturedOnDeviceOnly`. The automatic uploader and runner cannot claim a row
+during that save. A failed write restores phone-only custody. A durable success
+uses the existing coordinator and upload identity, including after restart.
+Aggregate diagnostics distinguish phone work from an empty upload queue.
+
+Run `flutter test test/unit/wal_processing_test.dart test/unit/phone_recording_review_test.dart
+test/unit/local_wal_durability_seam_test.dart test/providers/sync_provider_needs_attention_retry_test.dart`
+from the app directory for the state matrix, review races, disk cuts and a
+real provider-to-ledger upload with synthetic transport.
+
 ## Drained pendant audio under on-device transcription (SCA-5264)
 
 Ruling David 2026-11-27 (anx `ev-87eac038a79c0e03e470`). With on-device STT selected
@@ -722,7 +770,7 @@ later mode switch never rewrites custody.
   `SyncProvider.syncWalsAfterConfirmation`. Whatever mode is selected now, it returns drained device
   audio that is still waiting (no on-device conversation, no prepared upload, not claimed by the
   runner) to the ordinary upload path, and for 15 minutes chunks drained by that Sync are persisted
-  uploadable. A cancelled warning releases nothing. Phone-captured on-device audio is never
+  uploadable for the same account and provider revision. A cancelled warning releases nothing. Phone-captured on-device audio is never
   released there.
 - The runner claims the WALs it is transcribing (`claimForOnDevice`), and re-checks custody before
   posting, so a manual Sync and the runner never both process the same audio.

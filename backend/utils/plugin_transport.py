@@ -32,7 +32,14 @@ from .plugin_transport_wire import (
 
 BACKUP_AUDIO = 'backup_audio'
 ZAPIER_CONNECTION = 'zapier_connection'
-CAPABILITIES = frozenset((BACKUP_AUDIO, ZAPIER_CONNECTION))
+VOICE_ORIGIN = 'voice_origin'
+CAPABILITIES = frozenset((BACKUP_AUDIO, ZAPIER_CONNECTION, VOICE_ORIGIN))
+# Chat-tool fields carrying the stored id of the message that started the turn (VOICE_ORIGIN apps only).
+# A turn carries exactly one: the voice field on a voice turn, the typed field on a typed Ask Omi turn.
+VOICE_MESSAGE_FIELD = '_omi_voice_message_id'
+TYPED_MESSAGE_FIELD = '_omi_typed_message_id'
+# A VOICE_ORIGIN tool response sets this to true when it holds a receipt for this exact turn.
+TURN_HANDLED_FIELD = 'omi_turn_handled'
 
 
 @lru_cache(maxsize=2)

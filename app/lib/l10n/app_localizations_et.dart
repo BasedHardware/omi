@@ -477,7 +477,7 @@ class AppLocalizationsEt extends AppLocalizations {
   String get integrations => 'Integratsioonid';
 
   @override
-  String get feedbackBug => 'Tagasiside / viga';
+  String get suggestFeature => 'Soovita funktsiooni';
 
   @override
   String get helpCenter => 'Abikeskus';
@@ -955,16 +955,6 @@ class AppLocalizationsEt extends AppLocalizations {
   @override
   String minsUsedThisMonth(String used, int limit) {
     return '$used/$limit min kasutatud sel kuul';
-  }
-
-  @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '$used/$limit sõna kasutatud sel kuul';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '$used/$limit ülevaadet saadud sel kuul';
   }
 
   @override
@@ -4581,9 +4571,6 @@ class AppLocalizationsEt extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'Konkreetset andmetele juurdepääsu pole seadistatud.';
 
   @override
-  String get basicPlanDescription => '300 premium minutit + piiramatu seadmes';
-
-  @override
   String get minutes => 'minutit';
 
   @override
@@ -5852,9 +5839,6 @@ class AppLocalizationsEt extends AppLocalizations {
   String get cloudProvider => 'Pilveteenuse pakkuja';
 
   @override
-  String get premiumMinutesInfo => '300 premium-minutit kuus. Piiramatu tasuta transkriptsiooni jaoks vali „Seadmel“.';
-
-  @override
   String get viewUsage => 'Vaata kasutust';
 
   @override
@@ -5931,10 +5915,6 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'Aku tühjenemine suureneb märkimisväärselt.';
-
-  @override
-  String get premiumMinutesMonth =>
-      '300 premium-minutit kuus. Piiramatu tasuta transkriptsiooni jaoks vali „Seadmel“. ';
 
   @override
   String get audioProcessedLocally =>
@@ -10174,6 +10154,17 @@ class AppLocalizationsEt extends AppLocalizations {
       locale: localeName,
       other: '$count ülesannet',
       one: '1 ülesanne',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String homeUnresolvedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Sul on $count lõpetamata ülesannet',
+      one: 'Sul on 1 lõpetamata ülesanne',
     );
     return '$_temp0';
   }
@@ -14613,6 +14604,16 @@ class AppLocalizationsEt extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Aastane: $monthly/kuu esimesel aastal';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Arveldatakse kord aastas: esimene aasta $price, seejärel $yearly aastas';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Sama pakett, makse kord aastas';
 
   @override
@@ -14624,10 +14625,23 @@ class AppLocalizationsEt extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'Esimene aasta';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/kuu, $price aastas';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'Tasuda täna';
 
   @override
   String get yearlySwitchRenews => 'Uueneb';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date hinnaga $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Sisaldab krediiti selle kuu ülejäänud aja eest.';
@@ -15296,12 +15310,7 @@ class AppLocalizationsEt extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'Oled selle kuu $minutes minutit ära kasutanud';
-  }
-
-  @override
-  String get freeCapBody => 'Omi salvestab edasi. Vali, kuidas transkribeerimist jätkata.';
+  String get freeCapBody => 'Omi salvestab edasi.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15314,6 +15323,12 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'Transkribeerib ootel salvestused';
+
+  @override
+  String get planChoiceRowTitle => 'Omi salvestab edasi';
+
+  @override
+  String get planChoiceRowSubtitle => 'Vali, kuidas transkribeerimist jätkata';
 
   @override
   String get freeCapPhoneSubtitle => 'Tasuta. Jääb sisse, kuni lülitad tagasi.';
@@ -15589,6 +15604,12 @@ class AppLocalizationsEt extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Tellimus on esitatud. Kinnituse leiad oma e-postist.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Lunasta ettemakstud kood';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Siin saab lunastada ainult täielikult ettemakstud koode.';
+
+  @override
   String get prepaidCodeEntry => 'Kas sul on kood?';
 
   @override
@@ -15834,7 +15855,7 @@ class AppLocalizationsEt extends AppLocalizations {
   String get pairingClosedCheckCharge => 'Ikka tuld pole? Lae seda paar minutit.';
 
   @override
-  String get pairingClosedCheckNear => 'Hoia Omit telefoni kõrval ja proovi uuesti.';
+  String get pairingClosedCheckNear => 'Hoia seadet telefoni kõrval ja proovi uuesti.';
 
   @override
   String get pairingPickerClosed => 'Sidumisaken suleti.';
@@ -16020,7 +16041,7 @@ class AppLocalizationsEt extends AppLocalizations {
   String get homeLockedSubtitle => 'Turvaliselt hoitud · ava lugemiseks';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Turvaliselt hoitud kuni sinu kasutuslimiit lähtestub';
+  String get homeLockedSubtitleNoPlans => 'Turvaliselt talletatud · mine üle kõrgemale paketile töötlemiseks';
 
   @override
   String get homeTakingLonger => 'Võtab tavapärasest rohkem aega';
@@ -16249,7 +16270,7 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Seadet pole loendis? Lülitage see sisse, hoidke telefoni lähedal ja siduge see uue seadmena.';
+      'Sellel telefonil juba seadistatud seadmed on loetletud ülalpool ega ilmu, kui sidute uue seadme. Kas seade pole loendis? Lülitage see sisse, hoidke seda oma telefoni lähedal ja siduge see.';
 
   @override
   String get voiceSetupTitle => 'Õpeta Omit hääli ära tundma';
@@ -16423,6 +16444,18 @@ class AppLocalizationsEt extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'Ootab töötlemist';
+
+  @override
+  String get heldAudioWaitingStatus => 'Ootab töötlemist';
+
+  @override
+  String get heldAudioKeptNotice => 'Salvestatud teie telefonis. Meie serverid säilitavad seda 60 päeva.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Uuendage plaani, et kohe töödelda';
+
+  @override
   String get cloudHeldAudioBody => 'Kohe töötlemine kasutab selle kuu minuteid, alustades uusimatest.';
 
   @override
@@ -16445,16 +16478,8 @@ class AppLocalizationsEt extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Töötlemist ootavaid salvestisi pole';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Ootab sinu minutite uuenemist';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Töödeldakse tasuta pärast sinu minutite uuenemist $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Töödeldakse tasuta pärast $date';
   }
 
   @override
@@ -17141,4 +17166,251 @@ class AppLocalizationsEt extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'Selge. Reedel kell 10 on vaba. Helistage kolmapäevaks ja hoiame selle teile.';
+
+  @override
+  String get phoneOnlyDownloadAll => 'Laadi kõik alla';
+
+  @override
+  String get captureCheckSttKey => 'Kontrolli API-võtit';
+
+  @override
+  String get captureSttAudioRefused => 'Osa helist jäi transkriptsioonita';
+
+  @override
+  String get capturePhoneWarm => 'Telefon on soe, paus';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'Saa $days päeva juurde tasuta. Sinu prooviperiood kestab nüüd kuni $date.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'Saa $days päeva juurde tasuta';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'Valmis. Sinu tasuta prooviperiood kestab nüüd kuni $date.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '$price/kuu esimesel aastal';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '$price/kuu järgmisel aastal';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'Arveldus kord aastas: $amount kuupäeval $date, seejärel $renewal aastas. Täna ei võeta midagi.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'Sinu plaan muutub aastaseks. Arveldus kord aastas: $amount kuupäeval $date, seejärel $renewal aastas. Täna ei võeta midagi.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return 'Jää hinnaga $price/kuu';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'Valmis. Sinult võetakse $amount kuupäeval $date.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount arveldatakse $date';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'See on $price/kuu aasta jooksul, seejärel $renewal aastas. Täna ei võeta midagi.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'Sinu plaan muutub aastaseks. See on $price/kuu aasta jooksul, seejärel $renewal aastas. Täna ei võeta midagi.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'Säilita minu plaan';
+
+  @override
+  String get deviceCalendarTitle => 'Seadme kalender';
+
+  @override
+  String get deviceCalendarConnectBody => 'Sünkroonige selle seadme kalendrid koosolekumärkmete ja vestluste jaoks.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Kalendri juurdepääs on välja lülitatud. Lülitage see seadetes sisse.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Selles seadmes pole kalendreid.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'Selles seadmes';
+
+  @override
+  String get deviceCalendarSynced => 'Kalender sünkronitud';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Tasuta prooviaega pole';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, võetakse täna';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Mida Omi Pro sulle annab.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'Teie heli on salvestatud selles telefonis. Omi püüab seda jätkuvalt automaatselt üles laadida.';
+
+  @override
+  String get syncBackupChecking => 'Omi kontrollib, kas server sai kõik otse salvestatud helid kätte.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'See kustutab selle salvestise kõik $count helifaili.';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration selles telefonis ilma kinnitatud transkriptsioonita';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Vaata salvestisi üle';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Kas saata $duration salvestisi sellest telefonist Omile transkripteerimiseks? See kasutab pilveminuteid.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Saada pilve';
+
+  @override
+  String get syncKeepOnPhone => 'Hoia telefonis';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Need salvestised pole praegu pilvetranskriptsiooniks saadaval. Palun proovige hiljem uuesti.';
+
+  @override
+  String get checkingRecording => 'Salvestust kontrollitakse…';
+
+  @override
+  String get noFailedRecordings => 'Nurjunud salvestisi pole';
+
+  @override
+  String get reprocessShort => 'Töötle uuesti';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count allikat',
+      one: '1 allikas',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'Projektid';
+
+  @override
+  String get taskProjectUnknown => 'Projekt pole saadaval';
+
+  @override
+  String get taskProjectNew => 'Uus projekt';
+
+  @override
+  String get taskProjectRename => 'Nimeta projekt ümber';
+
+  @override
+  String get taskProjectArchive => 'Arhiveeri projekt';
+
+  @override
+  String get taskProjectRestore => 'Taasta projekt';
+
+  @override
+  String get taskProjectAnchor => 'Valige määramata ülesanne selle projekti alustamiseks.';
+
+  @override
+  String get taskProjectName => 'Projekti nimi';
+
+  @override
+  String get taskProjectMove => 'Teisalda projekti';
+
+  @override
+  String get taskProjectError => 'Projekti uuendamine ebaõnnestus. Proovige uuesti.';
+
+  @override
+  String get taskProjectLoadError => 'Projektide laadimine ebaõnnestus.';
+
+  @override
+  String get taskProjectPartial =>
+      'Mõnda ülesannet ei saanud teisaldada. Kontrollige, kas projekt ja ülesanded kuuluvad sama eesmärgi alla.';
+
+  @override
+  String get taskProjectArchived => 'Arhiveeritud';
+
+  @override
+  String get taskProjectMismatch => 'Valige sama eesmärgiga avatud projekt.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'Lisati projekti $name';
+  }
+
+  @override
+  String get taskProjectCreateFailed =>
+      'Uue projekti loomine ebaõnnestus. Võimalik, et sellel ülesandel on juba projekt.';
+
+  @override
+  String get projectCreateAction => 'Looge projekt';
+
+  @override
+  String get projectFirstTask => 'Esimene ülesanne';
+
+  @override
+  String get projectChooseTask => 'Valige olemasolev ülesanne';
+
+  @override
+  String get projectNoProjects => 'Projekte pole veel';
+
+  @override
+  String get projectEmptyHint => 'Rühmitage seotud ülesanded projekti, et hoida need koos.';
+
+  @override
+  String get projectAlreadyExists => 'Selle nimega projekt on juba olemas.';
+
+  @override
+  String get projectArchivedHint => 'Taastage see projekt enne ülesannete lisamist.';
+
+  @override
+  String get projectSavedTaskRetry => 'Ülesanne on salvestatud. Proovige uuesti, et projekti loomine lõpetada.';
+
+  @override
+  String get projectUseTask => 'Kasutage seda ülesannet';
+
+  @override
+  String get projectChooseTitle => 'Valige ülesanne';
+
+  @override
+  String get projectCreatedFeedback => 'Projekt loodi';
+
+  @override
+  String get taskProjectPickerTitle => 'Projekt';
 }

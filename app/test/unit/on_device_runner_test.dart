@@ -14,12 +14,14 @@ import 'package:omi/services/on_device/asr_model_catalog.dart';
 import 'package:omi/services/on_device/on_device_engine.dart';
 import 'package:omi/services/on_device/on_device_model.dart';
 import 'package:omi/services/on_device/on_device_runner.dart';
+import 'package:omi/services/on_device/on_device_schedule_policy.dart';
 import 'package:omi/services/on_device/on_device_projection.dart';
 import 'package:omi/services/on_device/on_device_provenance.dart';
 import 'package:omi/services/on_device/on_device_settings.dart';
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
 import 'package:omi/services/on_device/phone_power_source.dart';
 import 'package:omi/services/on_device/sherpa_on_device_model.dart';
+import 'package:omi/services/wals/backlog_pacing.dart';
 import 'package:omi/services/wals/live_wal_receipt.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/wal.dart';
@@ -39,12 +41,13 @@ class _Listener implements IWalSyncListener {
 /// Reports charging; runs [onRead] first, so a test can act between the runner's model check and
 /// the group's model open (the controller reads power in between).
 class _PowerHook implements PhonePowerSource {
-  _PowerHook(this.onRead);
+  _PowerHook(this.onRead, [this.state]);
   final void Function() onRead;
+  final PhonePowerState Function()? state;
   @override
   Future<PhonePowerState> read() async {
     onRead();
-    return const PhonePowerState(isCharging: true, batteryPercent: 90);
+    return state?.call() ?? const PhonePowerState(isCharging: true, batteryPercent: 90);
   }
 }
 
@@ -542,6 +545,46 @@ void main() {
       expect(rows, isEmpty);
       expect(wal.onDeviceConversation, isNull);
       expect(sync.testWals.single.status, WalStatus.miss);
+    });
+
+    test('a hot phone leaves the queue alone on a charger, and a run stops once the phone gets hot', () async {
+      SharedPreferencesUtil().userPrimaryLanguage = 'en';
+      final (:model, root: _) = await parakeetInstalled();
+      await model.refresh();
+      final wal = await pendingWal();
+      final sync = LocalWalSyncImpl(_Listener(), persistWals: (_) async {});
+      sync.testWals = [wal];
+      const cool = PhonePowerState(isCharging: true, batteryPercent: 90);
+      const hot = PhonePowerState(isCharging: true, batteryPercent: 90, thermal: PhoneThermalLevel.serious);
+      final power = FakePhonePowerSource(hot);
+      final controller = OnDeviceTranscriptionController(model: model, power: power);
+      controller.debugActivate(settings: const OnDeviceSettings(enabled: true, keepEverythingOnDevice: true));
+      final rows = <ServerConversation>[];
+      final runner = OnDeviceRunner(sync: sync, controller: controller, publish: rows.add);
+      addTearDown(runner.dispose);
+      addTearDown(controller.dispose);
+
+      await runner.run();
+      expect(controller.decision?.reason, OnDeviceRunReason.phoneTooHot);
+      expect(controller.isTranscribing, isFalse);
+
+      // Cool when the schedule is checked, hot by the time the first recording would be opened.
+      var reads = 0;
+      final warming =
+          OnDeviceTranscriptionController(model: model, power: _PowerHook(() => reads++, () => reads > 1 ? hot : cool));
+      warming.debugActivate(settings: const OnDeviceSettings(enabled: true, keepEverythingOnDevice: true));
+      final second = OnDeviceRunner(sync: sync, controller: warming, publish: rows.add);
+      addTearDown(second.dispose);
+      addTearDown(warming.dispose);
+
+      await second.run();
+      expect(reads, 2, reason: 'the run asks again before each recording');
+      expect(second.lastError, isNull);
+      expect(warming.isTranscribing, isFalse);
+      expect(rows, isEmpty);
+      expect(wal.onDeviceConversation, isNull);
+      expect(sync.testWals.single.status, WalStatus.miss);
+      expect(File('${directory.path}/synthetic.bin').existsSync(), isTrue);
     });
   });
 }

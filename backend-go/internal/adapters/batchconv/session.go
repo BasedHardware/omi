@@ -338,8 +338,9 @@ func (s SessionWriter) sessionFields(row session.Session, spans []rules.SessionS
 	fields := map[string]any{
 		"transcript_segments": wireSegments, "started_at": clockOrigin, "finished_at": finish,
 		"has_content": len(segments) > 0, "sync_batch_session_revision": row.Revision,
-		"sync_content_revision": value[int64](stored, "sync_content_revision") + 1,
-		"data_protection_level": value[string](stored, "data_protection_level"),
+		"sync_content_revision":     value[int64](stored, "sync_content_revision") + 1,
+		"go_batch_last_accepted_at": row.LastChunkAt,
+		"data_protection_level":     value[string](stored, "data_protection_level"),
 	}
 	r := encoder{codec: s.Codec, owner: row.UID, now: s.Clock.Now(), summaryLane: "batch"}
 	remove, err := r.protect(fields, stored)

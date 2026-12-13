@@ -47,6 +47,12 @@ func workerdHandlers(family *finalization.Service) map[string]queue.Handler {
 		family.Targets == nil || family.Integrations == nil {
 		return nil
 	}
+	// Serving prompts can select inline fanout, including on replay.
+	if family.NotesPrompt != nil || family.Folded != nil {
+		if _, err := finalization.RequireAtomicFanout(family.Documents); err != nil {
+			return nil
+		}
+	}
 	return map[string]queue.Handler{finalization.Kind: family}
 }
 
@@ -61,7 +67,7 @@ type finalizationRuntime struct {
 	gateway   llmgateway.Replayable
 }
 
-func openFinalizationRuntime(ctx, startup context.Context, cfg config, q *queue.Store, logger *slog.Logger) (finalizationRuntime, error) {
+func openFinalizationRuntime(ctx, startup context.Context, cfg config, q *queue.Store, logger *slog.Logger, accounting ...docstore.Accounting) (finalizationRuntime, error) {
 	if !cfg.quietRecovery && !cfg.summaryRepair && cfg.privateArchive == "" && cfg.retractionOrigin == "" && cfg.objectBucket == "" &&
 		cfg.gateway.BaseURL == "" {
 		if cfg.statusAudience != "" {
@@ -69,7 +75,7 @@ func openFinalizationRuntime(ctx, startup context.Context, cfg config, q *queue.
 		}
 		return finalizationRuntime{}, nil
 	}
-	docs, err := docstore.Open(startup, docstore.Config{Project: cfg.firestoreProject, Database: cfg.firestoreDatabase})
+	docs, err := docstore.Open(startup, docstore.Config{Project: cfg.firestoreProject, Database: cfg.firestoreDatabase}, accounting...)
 	if err != nil {
 		return finalizationRuntime{}, errors.New("could not open finalization document store")
 	}

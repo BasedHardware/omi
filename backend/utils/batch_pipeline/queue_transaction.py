@@ -42,6 +42,16 @@ def unlink_ready_in_transaction(tx: Transaction, job: dict) -> bool:
     return True
 
 
+def probe_queue_head(tx, job: dict) -> None:
+    """The pre-policy privacy and journal fences shared by pulls and their read-only shadow."""
+    tx.probe_write_privacy(
+        job['owner_id'],
+        (job['conversation_id'],) if job.get('conversation_id') else (),
+        job.get('privacy_generation'),
+    )
+    tx.check_journal(job['owner_id'], job.get('journal_generation'))
+
+
 class PullTransaction:
     """A pull transaction whose index queries see the jobs it already wrote.
 
@@ -58,6 +68,12 @@ class PullTransaction:
 
     def get(self, table: str, key: str) -> dict:
         return self._tx.get(table, key)
+
+    def check_journal(self, uid: str, generation: int | None) -> None:
+        """Probe a journal job's generation before staging it; stores without the flush fence skip it."""
+        check = getattr(self._tx, '_check_journal_generation', None)
+        if generation is not None and check is not None:
+            check(uid, generation)
 
     def get_existing(self, table: str, key: str) -> dict | None:
         return self._tx.get_existing(table, key)
@@ -80,8 +96,10 @@ class PullTransaction:
     def first_pending(self, owner_key: str) -> dict | None:
         return self._own(self._tx.first_pending(owner_key))
 
-    def pending_page(self, owner_key: str, limit: int) -> list[dict]:
-        return [own for job in self._tx.pending_page(owner_key, limit) if (own := self._own(job)) is not None]
+    def pending_page(self, owner_key: str, limit: int, *, after=None) -> list[dict]:
+        return [
+            own for job in self._tx.pending_page(owner_key, limit, after=after) if (own := self._own(job)) is not None
+        ]
 
     def first_ready_pending(self, owner_key: str) -> dict | None:
         return self._own(self._tx.first_ready_pending(owner_key))

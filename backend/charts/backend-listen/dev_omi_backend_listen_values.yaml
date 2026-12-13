@@ -582,6 +582,8 @@ env:
     value: "false"
   - name: STT_LIVE_DEMAND_PERCENT
     value: "0"
+  - name: LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT
+    value: "0"
   - name: STT_LIVE_DEMAND_UID_ALLOWLIST
     value: ""
   - name: STT_LIVE_DEMAND_MIN_DWELL_SECONDS

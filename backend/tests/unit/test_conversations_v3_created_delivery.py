@@ -69,7 +69,7 @@ def delivery(strict, monkeypatch):
         return []
 
     monkeypatch.setattr(created, 'trigger_external_integrations', trigger)
-    monkeypatch.setattr(created, 'enqueue', lambda uid, at=None: wakes.append(at))
+    monkeypatch.setattr(created, 'enqueue', lambda uid, at=None, **_: wakes.append(at))
     return SimpleNamespace(sent=sent, wakes=wakes, failures=failures)
 
 
@@ -441,7 +441,7 @@ def _visible_rebuild(monkeypatch, prior):
         }
 
     monkeypatch.setattr(service.planner, 'build', build)
-    monkeypatch.setattr(service.planner, 'late_rewrite', lambda **kw: False)
+    monkeypatch.setattr(service.late_absorb, 'late_rewrite', lambda **kw: False)
     monkeypatch.setattr(service.visibility, 'hydrate_recognition', lambda *a: None)
 
 
@@ -493,7 +493,7 @@ def test_explicit_retry_settle_wakes_the_owner_to_deliver(monkeypatch):
     settles = []
     monkeypatch.setattr(processing.writers, 'settle_processing', lambda *a, **kw: settles.append(kw) or True)
     wakes = []
-    monkeypatch.setattr(processing, 'enqueue', lambda uid, at=None: wakes.append((uid, at)))
+    monkeypatch.setattr(processing, 'enqueue', lambda uid, at=None, **_: wakes.append((uid, at)))
     conversation = SimpleNamespace(
         id='c',
         is_locked=False,
@@ -622,7 +622,7 @@ async def test_a_retry_wake_that_cannot_be_scheduled_fails_the_task(strict, deli
     settle(strict)
     delivery.failures.append(ExternalIntegrationFanoutError('1 durable integration deliveries failed'))
 
-    def unavailable(uid, at=None):
+    def unavailable(uid, at=None, **_):
         raise RuntimeError('conversations_v3_task_target_unconfigured')
 
     monkeypatch.setattr(created, 'enqueue', unavailable)

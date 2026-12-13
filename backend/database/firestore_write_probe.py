@@ -62,6 +62,7 @@ from prometheus_client import Counter
 
 from database.firestore_document_probe import call_site, collection_pattern
 from database.firestore_read_origin import current_read_origin
+from database.firestore_workload import Workload, current_workload
 from database.plane_leak_probe import record_plane_leak
 
 logger = logging.getLogger(__name__)
@@ -73,7 +74,10 @@ __all__ = [
     'FIRESTORE_BILLED_WRITES_BY_ORIGIN',
     'FIRESTORE_NOOP_WRITES_BY_CALLER',
     'FIRESTORE_WRITE_CALLER_LABEL_OVERFLOW',
+    'DeliveryWrites',
+    'count_delivery_writes',
     'install_document_write_probe',
+    'lease_bookkeeping',
     'probe_installed',
     'write_op',
 ]
@@ -91,7 +95,7 @@ FIRESTORE_BILLED_WRITES_BY_CALLER = Counter(
     'omi_firestore_billed_writes_by_caller_total',
     'Billed-equivalent Firestore writes by collection, op, and bounded call site. '
     'caller is module:function or other; overflow increments omi_firestore_write_caller_label_overflow_total.',
-    ['collection', 'op', 'caller'],
+    ['collection', 'op', 'caller', 'engine', 'population'],
 )
 
 
@@ -145,6 +149,8 @@ _WRITE_PLUMBING_MODULES = frozenset(
         # retry helper would otherwise be the first frame for every caller of it
         # (~50% of Cloud Run writes on 2026-11-01).
         'database.firestore_transaction_retry',
+        # Queue-flow tracking also wraps the SDK transaction through commit.
+        'utils.observability.queue_flow_transaction',
         # bind_firestore_client swaps the shared client's API methods for `bounded`,
         # so it was the first frame for ~42M writes/day (most of backend-sync) on 2026-11-25.
         'database.rpc_deadline',
@@ -179,8 +185,8 @@ _PROBE_MARK = '_omi_write_probe'
 _ATTRIBUTION_OPS = {'merge': 'set', 'transform': 'update'}
 
 
-WriteAttribution = tuple[str, str]
-UNATTRIBUTED_WRITE = (_OTHER, 'unset')
+WriteAttribution = tuple[str, str, Workload]
+UNATTRIBUTED_WRITE = (_OTHER, 'unset', Workload.OTHER)
 bulk_write_attribution: ContextVar[dict[tuple[str, ...], WriteAttribution] | None] = ContextVar(
     'firestore_bulk_write_attribution', default=None
 )
@@ -258,7 +264,7 @@ def _record(writes: Iterable[Any], caller: str) -> None:
                 origin = current_read_origin()
             except Exception:
                 origin = 'unset'
-            fallback = (caller, origin)
+            fallback = (caller, origin, current_workload())
         else:
             # Commit-boundary patches can append companion writes. Attribute
             # those to a common submitter when the entire batch has one.
@@ -273,14 +279,14 @@ def _record(writes: Iterable[Any], caller: str) -> None:
             tally[key] = tally.get(key, 0) + 1
     except Exception:
         return
-    for (collection, op, database, (write_caller, origin)), amount in tally.items():
+    for (collection, op, database, (write_caller, origin, workload)), amount in tally.items():
         try:
             FIRESTORE_BILLED_WRITES.labels(collection=collection, op=op, database=database).inc(amount)
         except Exception:
             _warn_record_failure()
         attribution_op = _ATTRIBUTION_OPS.get(op, op)
         try:
-            FIRESTORE_BILLED_WRITES_BY_CALLER.labels(collection=collection, op=attribution_op, caller=write_caller).inc(
+            FIRESTORE_BILLED_WRITES_BY_CALLER.labels(collection, attribution_op, write_caller, *workload.value).inc(
                 amount
             )
         except Exception:
@@ -395,6 +401,81 @@ def suspend_committed_write_count():
         _committed_writes.reset(token)
 
 
+class DeliveryWrites:
+    """Every write one task delivery committed, and how many of them were lease bookkeeping.
+
+    Unlike ``CommittedWrites`` it is not paused by ``suspend_committed_write_count``: a summary the
+    delivery wrote after its builder chain is still work this delivery did. Shared by the executor
+    threads in one request context (``run_blocking`` copies the context)."""
+
+    def __init__(self):
+        self._total = 0
+        self._lease = 0
+        self.incomplete = False
+        self._lock = Lock()
+
+    def add(self, count, lease):
+        with self._lock:
+            self._total += count
+            self._lease += lease
+
+    @property
+    def total(self):
+        with self._lock:
+            if self.incomplete:
+                raise RuntimeError('Firestore delivery write tally incomplete')
+            return self._total
+
+    @property
+    def lease(self):
+        with self._lock:
+            if self.incomplete:
+                raise RuntimeError('Firestore delivery write tally incomplete')
+            return self._lease
+
+
+_delivery_writes: ContextVar[DeliveryWrites | None] = ContextVar('firestore_delivery_writes', default=None)
+# The collection whose documents the current call writes only as lease bookkeeping (claim, renew, release).
+_lease_bookkeeping: ContextVar[str | None] = ContextVar('firestore_lease_bookkeeping', default=None)
+
+
+@contextmanager
+def count_delivery_writes():
+    """Tally the writes of one task delivery; yields None when the probe cannot see writes."""
+    if not (probe_enabled() and probe_installed()):
+        yield None
+        return
+    tally = DeliveryWrites()
+    token = _delivery_writes.set(tally)
+    try:
+        yield tally
+    finally:
+        _delivery_writes.reset(token)
+
+
+@contextmanager
+def lease_bookkeeping(collection: str):
+    """Writes committed inside this block to a document of ``collection`` are lease bookkeeping. Writes
+    to any other document in the same commit stay work. Observation only: changes no write."""
+    token = _lease_bookkeeping.set(collection)
+    try:
+        yield
+    finally:
+        _lease_bookkeeping.reset(token)
+
+
+def _lease_writes(writes: list) -> int:
+    collection = _lease_bookkeeping.get()
+    if collection is None:
+        return 0
+    lease = 0
+    for write in writes:
+        parts = write_op(write)[2]
+        if len(parts) >= 2 and len(parts) % 2 == 0 and parts[-2] == collection:
+            lease += 1
+    return lease
+
+
 def _after(writes: list, response: Any, partial: bool) -> None:
     if partial:
         writes = _applied(writes, response)
@@ -408,6 +489,12 @@ def _after(writes: list, response: Any, partial: bool) -> None:
             # The RPC succeeded. Leave its result and the global counters alone;
             # the guarded per-reconcile observer must not publish a partial total.
             count.incomplete = True
+    delivery = _delivery_writes.get()
+    if delivery is not None:
+        try:
+            delivery.add(len(writes), _lease_writes(writes))
+        except Exception:
+            delivery.incomplete = True
     caller = write_caller() if bulk_write_attribution.get() is None else _OTHER
     _record(writes, caller)
     if not partial:

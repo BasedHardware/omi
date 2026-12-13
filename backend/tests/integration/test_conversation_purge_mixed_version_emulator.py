@@ -235,8 +235,8 @@ def test_switch_off_mid_group_hands_journals_back_before_legacy(monkeypatch, wor
     query = purge.queries.owner_documents
     before = {}
 
-    def interrupt(client, ns, table, key, **kwargs):
-        rows = query(client, ns, table, key, **kwargs)
+    def interrupt(client, ns, table, key, page=None, **kwargs):
+        rows = query(client, ns, table, key, **kwargs) if page is None else page
         if table == 'artifacts' and not before:
             for job in (leader, follower):
                 before[job] = (
@@ -247,8 +247,16 @@ def test_switch_off_mid_group_hands_journals_back_before_legacy(monkeypatch, wor
             monkeypatch.setenv(scans.SWITCH, 'false')
         return rows
 
+    union_query = purge.queries.owner_artifacts
+
+    def interrupt_union(client, ns, key, uid, **kwargs):
+        rows = union_query(client, ns, key, uid, **kwargs)
+        interrupt(client, ns, 'artifacts', key, page=rows)
+        return rows
+
     with monkeypatch.context() as scoped:
         scoped.setattr(purge.queries, 'owner_documents', interrupt)
+        scoped.setattr(purge.queries, 'owner_artifacts', interrupt_union)
         assert _run(world, leader, generation) == 'superseded'
     for job, (position, segments) in before.items():
         row = _row(world, job)

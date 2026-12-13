@@ -2,6 +2,7 @@
 
 import copy
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -57,6 +58,93 @@ def test_reviewed_definition_refuses_a_later_edit(retry_cap, setup):
     _, desired, _, _, _ = setup
     with pytest.raises(ValueError, match=retry_cap.SOURCE_COMMIT):
         retry_cap.reviewed_rule({retry_cap.UID: desired | {'for': '2h'}})
+
+
+@pytest.mark.parametrize(
+    'dispatch_rules',
+    [{}, {'omi-capture-retry-cap-shadow-7d': None}, 'retitled'],
+)
+def test_dispatch_definition_check_requires_the_same_rule_record(retry_cap, setup, dispatch_rules):
+    _, desired, _, _, _ = setup
+    if dispatch_rules == 'retitled':
+        dispatch_rules = {retry_cap.UID: desired | {'title': 'Changed on main after the pin'}}
+    retry_cap.check_dispatch_definition(desired, {retry_cap.UID: desired, 'unrelated': {'uid': 'unrelated'}})
+    with pytest.raises(ValueError, match='pinned definition differs from the dispatch commit definition'):
+        retry_cap.check_dispatch_definition(desired, dispatch_rules)
+
+
+def copy_rule_tree(retry_cap, root):
+    """Copy the combined export and its split sources under root."""
+    monitoring = root / 'backend/charts/monitoring'
+    monitoring.mkdir(parents=True)
+    shutil.copytree(retry_cap.RULES.parent / 'alerts', monitoring / 'alerts')
+    shutil.copyfile(retry_cap.RULES, monitoring / 'alert-rules.json')
+    return monitoring / 'alert-rules.json'
+
+
+def retitle_retry_cap(rules_file, title):
+    """Change the UID in the combined export and its split source, so the tree still loads."""
+    for path in (rules_file, *sorted((rules_file.parent / 'alerts').glob('*.json'))):
+        rules = json.loads(path.read_text())
+        for rule in rules:
+            if rule.get('uid') == 'omi-capture-retry-cap-shadow-7d':
+                rule['title'] = title
+        path.write_text(json.dumps(rules, indent=2) + '\n')
+
+
+def test_dry_run_refuses_a_pinned_definition_the_dispatch_commit_changed(retry_cap, tmp_path, monkeypatch, capsys):
+    pinned = copy_rule_tree(retry_cap, tmp_path / 'pinned')
+    changed = copy_rule_tree(retry_cap, tmp_path / 'changed')
+    retitle_retry_cap(changed, 'Changed on main after the pin')
+
+    def dry_run(dispatch_rules_file):
+        monkeypatch.setattr(
+            'sys.argv',
+            [
+                'provision_retry_cap_alert.py',
+                'dry-run',
+                '--rules-file',
+                str(pinned),
+                '--dispatch-rules-file',
+                str(dispatch_rules_file),
+            ],
+        )
+        return retry_cap.main()
+
+    # The pin still passes the merged definition gate; only main's copy of the rule moved.
+    assert dry_run(changed) == 1
+    output = capsys.readouterr()
+    assert 'Selected alert UID:' not in output.out
+    assert (
+        f'Retry-cap alert dry-run stopped: {retry_cap.UID}: pinned definition differs '
+        'from the dispatch commit definition' in output.err
+    )
+    assert dry_run(copy_rule_tree(retry_cap, tmp_path / 'unchanged')) == 0
+    assert capsys.readouterr().out.strip() == 'Selected alert UID: omi-capture-retry-cap-shadow-7d'
+
+
+def test_dispatch_rules_file_is_a_dry_run_check_only(retry_cap, monkeypatch, capsys):
+    monkeypatch.setattr(
+        'sys.argv',
+        [
+            'provision_retry_cap_alert.py',
+            'prepare',
+            '--rules-file',
+            'pinned.json',
+            '--dispatch-rules-file',
+            'dispatch.json',
+            '--backup-file',
+            'backup.json',
+            '--source-sha',
+            'a' * 40,
+            '--source-run-id',
+            '123',
+        ],
+    )
+    with pytest.raises(SystemExit) as stop:
+        retry_cap.main()
+    assert stop.value.code == 2
+    assert '--dispatch-rules-file is checked by dry-run only' in capsys.readouterr().err
 
 
 @pytest.mark.parametrize('provenance', ['', 'api'])

@@ -13,6 +13,7 @@ extension _CaptureFrameRouting on CaptureController {
     int? fragmentIndex,
     bool microphone = false,
   }) {
+    _syncCaptureRoute();
     if (journalEligible) _captureFrameListeners.emit(payload, null);
     _checkLocalPreviewGate(codec);
 
@@ -22,7 +23,8 @@ extension _CaptureFrameRouting on CaptureController {
       final batched = _mobileStandardBatch!.route(
         payload,
         codec: codec,
-        realtimeConsumer: OnDeviceTranscriptionController.instance.shouldKeepAudioLocal ||
+        realtimeConsumer: LocalSttCustody.keepsPhoneAudio ||
+            OnDeviceTranscriptionController.instance.shouldKeepAudioLocal ||
             // Command audio is already copied into _commandBytes above; a
             // local-preview session keeps journaling it like any frame.
             (_voiceCommandSession != null && !_localPreview.admitted) ||
@@ -96,7 +98,8 @@ extension _CaptureFrameRouting on CaptureController {
     if (microphone && !walAccepted) throw StateError('Microphone audio could not be journaled');
 
     // Send WS. A local-preview socket may hold the frame until its verdict.
-    if (_socket?.state == SocketServiceState.connected &&
+    if (_socketRouteCurrent &&
+        _socket?.state == SocketServiceState.connected &&
         !OnDeviceTranscriptionController.instance.shouldKeepAudioLocal) {
       _localPreview.routePendant(
         HeldPendantFrame(payload, positionedFrame, walAccepted, _now(), packetIndex),

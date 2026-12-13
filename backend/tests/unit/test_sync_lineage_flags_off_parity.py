@@ -189,7 +189,7 @@ def off(monkeypatch, request):
 
 @pytest.fixture
 def frozen(monkeypatch):
-    from utils.sync import pipeline
+    from utils.sync import legacy_segment_core as pipeline
 
     assert callable(pipeline.process_segment)
     return (
@@ -309,7 +309,7 @@ def test_process_segment_saved_rows_results_finish_and_log_bytes_match_main(
 ):
 
     from utils import capture_evidence, metrics
-    from utils.sync import pipeline
+    from utils.sync import legacy_segment_core as pipeline
 
     old_assignment, _ = frozen
     module = _load('frozen_main_process', _source('process_segment'), monkeypatch, pipeline.__dict__)
