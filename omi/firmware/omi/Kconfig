@@ -122,7 +122,8 @@ config OMI_AAD_FALSE_WAKE_RETRY_MIN
     depends on OMI_ENABLE_T5838_AAD
     help
         "After this long, AAD gets one more try. Another false wake turns it
-         off again; a real wake brings it back for good."
+         off again; an entry with WAKE low, or detected voice, resets the
+         streak so AAD stays on. Voice does not end a pause early."
 
 config OMI_WATCHDOG_TIMEOUT_MS
     int "Watchdog timeout (ms)"
