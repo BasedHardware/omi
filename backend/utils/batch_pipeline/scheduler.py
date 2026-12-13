@@ -11,6 +11,11 @@ from threading import Lock
 import uuid
 from time import monotonic, time as wall_time
 
+from database.batch_pipeline_staging import (
+    result_attach_retirement_enabled,
+    retire_attached_result,
+    run_result_attach,
+)
 from database.batch_engine_pin import require_python_admission
 from utils.observability.queue_flow import record_queue_rows
 from database.batch_pipeline_store import Store, Transaction, pull_operation
@@ -36,6 +41,7 @@ from utils.batch_pipeline.correctness_metrics import record as record_correctnes
 from utils.batch_pipeline.contracts import LeasedWork, Priority, WorkItem, WorkResult, PoolCapacity, attach_held_vad
 from utils.batch_pipeline.queue_transaction import (
     PullTransaction as _OwnWrites,
+    probe_queue_head,
     unlink_ready_in_transaction as unlink_ready_in_transaction,
 )
 from utils.batch_pipeline.capacity import within_unit_ceiling
@@ -174,6 +180,9 @@ def _prefer_merge_head(
                 (linked['conversation_id'],) if linked.get('conversation_id') else (),
                 linked.get('privacy_generation'),
             )
+            check_journal = getattr(tx, 'check_journal', None)  # PullTransaction; see check_unit_privacy
+            if check_journal is not None:
+                check_journal(linked['owner_id'], linked.get('journal_generation'))
     except BatchPrivacyBlocked:
         return job
     if not stage_in_transaction(tx, head, 'scheduler', observations=observations, candidates=candidates).head_priority:
@@ -767,11 +776,7 @@ class Scheduler:
                 job.setdefault('unit_kind', 'conversation')
                 if queue_key not in eligible_queues and queue_key not in blocked:
                     try:
-                        tx.probe_write_privacy(
-                            job['owner_id'],
-                            (job['conversation_id'],) if job.get('conversation_id') else (),
-                            job.get('privacy_generation'),
-                        )
+                        probe_queue_head(tx, job)
                     except BatchPrivacyBlocked:
                         blocked.add(queue_key)
                         observations.append(('parked_privacy', None))
@@ -795,11 +800,7 @@ class Scheduler:
                         park = None
                         try:
                             if job['segment_id'] != privacy_checked_segment:
-                                tx.probe_write_privacy(
-                                    job['owner_id'],
-                                    (job['conversation_id'],) if job.get('conversation_id') else (),
-                                    job.get('privacy_generation'),
-                                )
+                                probe_queue_head(tx, job)
                             stage_in_transaction(tx, job, 'scheduler', candidates=candidates)
                             allowed = _pool_allows(job, max_seconds)
                         except BatchPrivacyBlocked:
@@ -937,6 +938,8 @@ class Scheduler:
         return self.store.run(commit)
 
     def complete(self, result: WorkResult, token: str, now: float) -> bool:
+        retirement = bool(result.result_uri) and result_attach_retirement_enabled()
+
         def commit(tx):
             job = tx.get('jobs', result.segment_id)
             if job.get('state') in {'result_ready', 'committed'}:
@@ -945,6 +948,7 @@ class Scheduler:
                 return False, False, 0, {}
             if job.get('requires_compute_admission') and job.get('compute_admission_token') != token:
                 return False, False, 0, {}
+            retire_attached_result(tx, job, result.segment_id, result.result_uri, enabled=retirement)
             packing = job_observation(job)
             job.update(state='result_ready', result=result.to_dict(), ready_at=now)
             job.pop('retry_started_at', None)
@@ -953,7 +957,9 @@ class Scheduler:
             tx.put('jobs', result.segment_id, job)
             return True, True, job['duration_seconds'], packing
 
-        accepted, changed, seconds, packing = self.store.run(commit)
+        accepted, changed, seconds, packing = run_result_attach(
+            self.store.run, commit, result.result_uri, enabled=retirement
+        )
         if changed and self.metrics:
             self.metrics.record('completed')
             try:
@@ -1199,9 +1205,12 @@ class Scheduler:
                     self.store.due(state, now, size), lambda segment_id: recover_one(segment_id, state, protected_ids)
                 ).read
             return scan.run(
-                lambda after, limit: page(state, now, min(limit, size), after),
+                lambda after, limit: page(state, now, limit, after),
                 lambda row: recover_one(row[0], state, protected_ids),
                 key=lambda row: (row[1], row[0]),
+                # The protected retry share fetches fewer ordinary rows (75 of 100): a full short page is
+                # not the end of the due rows.
+                page_size=min(size, scan.page_size),
             ).read
 
         for state in ('leased', 'retry'):

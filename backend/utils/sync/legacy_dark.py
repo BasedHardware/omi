@@ -44,11 +44,6 @@ LEGACY_TRANSCRIPTION_QUEUES = ('sync-jobs', 'sync-backfill', 'sync-backfill-fres
 # this module stays importable without a Firestore client.
 CLAIM_STALE_SECONDS = 2 * 24 * 60 * 60
 DARK_RETRY_AFTER_SECONDS = 60
-# A legacy job is created only on a mode read at most this old; an older read is
-# taken again first. With the 30s ramp cache that bounds how long after a flip a
-# stale 'on' can still create a legacy job, which is what final_pass_rehome's
-# flip grace relies on (it must exceed this plus the cache TTL).
-ADMISSION_REVALIDATE_SECONDS = 60
 
 
 class LegacySyncMode(StrEnum):
@@ -89,6 +84,7 @@ class LegacyDarkReason(StrEnum):
     SEQUENCER_REGISTRATION_SKIPPED = 'sequencer_registration_skipped'
     SEQUENCER_OWNS_JOB = 'sequencer_owns_job'
     SEQUENCER_OWNER_ACTIVE = 'sequencer_owner_active'
+    LEGACY_RETIRED = 'legacy_retired'
 
 
 class LegacyOwnership(StrEnum):
@@ -128,7 +124,7 @@ OMI_LEGACY_SYNC_MODE = Gauge(
 )
 OMI_LEGACY_SYNC_MODE_READ_TOTAL = Counter(
     'omi_legacy_sync_mode_read_total',
-    'Legacy sync mode reads that fell back to on, by bounded source',
+    'Legacy sync mode reads that fell back to dark, by bounded source',
     ['source'],
 )
 
@@ -153,15 +149,20 @@ def _fallback(source: str) -> LegacySyncMode:
         OMI_LEGACY_SYNC_MODE_READ_TOTAL.labels(source=source).inc()
     except Exception:
         pass
-    _publish_mode(LegacySyncMode.ON)
-    return LegacySyncMode.ON
+    _publish_mode(LegacySyncMode.DARK)
+    return LegacySyncMode.DARK
 
 
 def current_mode(uid: str | None = None) -> LegacySyncMode:
-    """The served mode. Never raises; every failure serves ``on``."""
+    """The served mode. Never raises and never serves ``on``.
+
+    Legacy sync transcription is deleted (plan C C11), so no legacy job can run: a
+    stored ``on`` and every read failure serve ``dark``, the mode prod already runs.
+    Serving ``on`` would let callers claim content for a legacy owner that never runs.
+    """
     try:
         # Imported per call (a cached module lookup): router test harnesses replace
-        # ``utils`` wholesale, and a missing reader must serve ``on``, not fail import.
+        # ``utils`` wholesale, and a missing reader must serve ``dark``, not fail import.
         from utils.rollout import runtime_percent
     except Exception:  # ImportError, or a harness's stub package without __spec__
         return _fallback('absent')
@@ -178,6 +179,9 @@ def current_mode(uid: str | None = None) -> LegacySyncMode:
     except ValueError:
         logger.error('event=legacy_dark action=mode_read outcome=malformed')
         return _fallback('malformed')
+    if mode is LegacySyncMode.ON:
+        logger.warning('event=legacy_dark action=mode_read outcome=on_retired')
+        return _fallback('on_retired')
     _publish_mode(mode)
     return mode
 
@@ -209,16 +213,6 @@ def mode_age_seconds(now: Optional[datetime] = None) -> Optional[float]:
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=timezone.utc)
     return ((now or datetime.now(timezone.utc)) - parsed).total_seconds()
-
-
-def sequencer_registration_allowed(mode: Optional[LegacySyncMode] = None, *, uid: str | None = None) -> bool:
-    """New sequencer owners and the pre-sequencer migration branch exist only in ``on``."""
-    return (mode or current_mode(uid)) is LegacySyncMode.ON
-
-
-def sequencer_dispatch_allowed(mode: Optional[LegacySyncMode] = None, *, uid: str | None = None) -> bool:
-    """``draining`` still dispatches accepted ``sync_backfill_pending`` entries; ``dark`` does not."""
-    return (mode or current_mode(uid)) is not LegacySyncMode.DARK
 
 
 def record_legacy_admission(reason: LegacyAdmissionReason | str, mode: Optional[LegacySyncMode] = None) -> None:
@@ -467,12 +461,6 @@ def admission_refused_response() -> JSONResponse:
             'poll_after_ms': DARK_RETRY_AFTER_SECONDS * 1000,
         },
     )
-
-
-def sequencer_dark_response() -> JSONResponse:
-    """``dark`` sweep and wake: consumed (200) without claiming (h, Sequencer column)."""
-    record_dark_ack(LegacyDarkReason.SEQUENCER_DARK)
-    return JSONResponse(status_code=200, content={'status': 'legacy_dark', 'outcomes': {'legacy_dark': 1}})
 
 
 # --- Drain census (h, ``dark`` entry precondition and soak checks 2, 3, 5) ---

@@ -17,10 +17,14 @@ typedef struct {
     static void (*name)(void *, void *, void *) = fn;                                                                  \
     static const bool name##_starts_suspended = (delay == SYS_FOREVER_MS)
 static jmp_buf finished;
-static unsigned gives, delays, shutdowns;
+static unsigned gives, delays, shutdowns, critical_shutdowns;
 static int atomic_get(int *v)
 {
     return *v;
+}
+static void atomic_set(int *v, int newval)
+{
+    *v = newval;
 }
 static bool atomic_cas(int *v, int old, int newval)
 {
@@ -50,6 +54,10 @@ static void turnoff_all(void)
 {
     shutdowns++;
 }
+static void turnoff_critical(void)
+{
+    critical_shutdowns++;
+}
 #include "power_off.inc"
 int main(void)
 {
@@ -60,6 +68,13 @@ int main(void)
     assert(power_control_off_pending());
     if (setjmp(finished) == 0)
         power_off_thread(NULL, NULL, NULL);
-    assert(delays == 1 && shutdowns == 1);
-    puts("production shutdown worker queues once, defers, and calls orderly shutdown passed");
+    assert(delays == 1 && shutdowns == 1 && critical_shutdowns == 0);
+    /* Critical battery shutdown bypasses the 50 ms ATT delay and calls turnoff_critical(). */
+    atomic_set(&power_off_pending, 0);
+    atomic_set(&power_off_critical, 1);
+    assert(power_control_schedule_off() == 0);
+    if (setjmp(finished) == 0)
+        power_off_thread(NULL, NULL, NULL);
+    assert(delays == 1 && shutdowns == 1 && critical_shutdowns == 1);
+    puts("production shutdown worker queues once, defers, and calls orderly/critical shutdown passed");
 }

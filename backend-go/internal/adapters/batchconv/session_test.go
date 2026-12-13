@@ -9,7 +9,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
-	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
@@ -42,7 +42,7 @@ func TestSessionPublicationCountsAndDeletionFence(t *testing.T) {
 	}
 	ops := map[string]int{}
 	writer := testSessionWriter(t, db, ops)
-	a := queue.AdmittingForTest(t, testSessionOwner)
+	a := queuetest.Admitting(t, testSessionOwner)
 	row := session.Session{UID: testSessionOwner, ID: "session", CaptureStart: 100, CaptureEnd: 101, Revision: 1}
 	target, setupErr := writer.Initialize(ctx, a, row)
 	if setupErr != nil || target.ID != row.ID || target.Live {
@@ -119,7 +119,7 @@ func TestSessionLiveReplaceKeepsTextAndSpeakerEdits(t *testing.T) {
 	}
 	ops := map[string]int{}
 	writer := testSessionWriter(t, db, ops)
-	a := queue.AdmittingForTest(t, testSessionOwner)
+	a := queuetest.Admitting(t, testSessionOwner)
 	row := session.Session{UID: testSessionOwner, ID: "session", CaptureStart: 100, CaptureEnd: 101, Revision: 1}
 	target, setupErr := writer.Initialize(ctx, a, row)
 	if setupErr != nil || target.ID != "live" || !target.Live {

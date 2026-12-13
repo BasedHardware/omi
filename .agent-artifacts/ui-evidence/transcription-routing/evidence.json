@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-grant-before.png",
+      "platform": "mobile-ios",
+      "description": "Before, Plan and Usage shows the monthly meter over its limit despite available minutes.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-cloud-balance.png",
+      "platform": "mobile-ios",
+      "description": "The same synthetic free account shows 125 cloud minutes available.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-phone-recordings.png",
+      "platform": "mobile-ios",
+      "description": "Offline Sync separates unfinished phone audio from the empty cloud queue.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-ios-confirm-cloud-upload.png",
+      "platform": "mobile-ios",
+      "description": "Review shows the eligible duration and asks before using cloud minutes.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "005-mobile-ios-cloud-after-switch.png",
+      "platform": "mobile-ios",
+      "description": "The switch from This phone to Omi cloud leaves review as a separate choice.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

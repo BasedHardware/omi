@@ -18,6 +18,13 @@ from services.users import account_deletion
 LOOP = 'account_deletion_reconcile'
 
 
+@pytest.fixture(autouse=True)
+def _fresh_lane_cursors():
+    users_db._RECONCILE_LANE_CURSORS.clear()
+    yield
+    users_db._RECONCILE_LANE_CURSORS.clear()
+
+
 def test_the_guard_and_the_kill_switch_share_one_loop_name():
     assert account_deletion.DELETION_RECONCILE_SCAN.loop == users_db.DELETION_RECONCILE_LOOP == LOOP
 
@@ -32,27 +39,54 @@ class _Doc:
 
 
 class _Store:
-    """Markers keyed by uid; ``where(wipe_status == x).stream()`` yields them in document-id order."""
+    """Markers keyed by uid; ``where(wipe_status == x)`` streams them in document-id order. Every stream
+    records the shape it was asked for and how many documents it yielded (the reads it billed)."""
 
     def __init__(self, markers):
         self.markers = markers
         self.queried: list[str] = []
+        self.streams: list[dict] = []
 
     def where(self, field, op, value):
         assert (field, op) == ('wipe_status', '==')
         self.queried.append(value)
         return _Query(self, value)
 
+    def document(self, uid):
+        return _Doc(uid, {})
+
+    def reads(self, status=None):
+        return [shape['yielded'] for shape in self.streams if status in (None, shape['status'])]
+
 
 class _Query:
-    def __init__(self, store, status):
+    def __init__(self, store, status, ordered=False, after=None, limit=None):
         self._store, self._status = store, status
+        self._ordered, self._after, self._limit = ordered, after, limit
+
+    def order_by(self, field):
+        assert field == '__name__'
+        return _Query(self._store, self._status, True, self._after, self._limit)
+
+    def start_after(self, cursor):
+        return _Query(self._store, self._status, self._ordered, cursor['__name__'].id, self._limit)
+
+    def limit(self, count):
+        return _Query(self._store, self._status, self._ordered, self._after, count)
 
     def stream(self):
-        for uid in sorted(self._store.markers):
+        shape = {'status': self._status, 'ordered': self._ordered, 'after': self._after, 'limit': self._limit}
+        shape['yielded'] = 0
+        self._store.streams.append(shape)
+        uids = [uid for uid in sorted(self._store.markers) if self._after is None or uid > self._after]
+        for uid in uids:
             data = self._store.markers[uid]
-            if data.get('wipe_status') == self._status:
-                yield _Doc(uid, data)
+            if data.get('wipe_status') != self._status:
+                continue
+            if self._limit is not None and shape['yielded'] >= self._limit:
+                return
+            shape['yielded'] += 1
+            yield _Doc(uid, data)
 
 
 def _flood_store(now):
@@ -163,6 +197,11 @@ def test_kill_switch_restores_the_status_order_selection(flood, monkeypatch):
     selected = [row['uid'] for row in users_db.get_pending_deletion_wipes(limit=100)]
     assert selected == [f'a-failed-{i:03d}' for i in range(100)]
     assert store.queried == ['failed']
+    # The legacy path streams the status unordered and unbounded, exactly as before (no cursor, no page).
+    assert [{k: v for k, v in shape.items() if k != 'yielded'} for shape in store.streams] == [
+        {'status': 'failed', 'ordered': False, 'after': None, 'limit': None}
+    ]
+    assert users_db._RECONCILE_LANE_CURSORS == {}
 
     result = account_deletion.reconcile_pending_deletion_wipes(limit=100)
     assert enqueued == []
@@ -198,3 +237,99 @@ def test_grace_action_retry_backoff():
     assert grace_db.grace_actions_retry_due(reset, now)
     assert grace_db.grace_reconcile_lane(twice | {'grace_actions_complete': False}, now) is None
     assert grace_db.grace_reconcile_lane({'grace_actions_complete': True, 'wipe_due_at': now}, now) == 'due'
+
+
+def test_a_full_lane_of_records_that_keep_failing_rotates_to_the_records_behind_it(monkeypatch):
+    """Panel F2: more than ``limit`` failed markers whose claim keeps raising must not pin the rest."""
+    store = _Store({f'a-failed-{i:03d}': {'wipe_status': 'failed', 'wipe_attempts': 1} for i in range(150)})
+    monkeypatch.delenv(guarded_scan.LEGACY_ENV, raising=False)
+    monkeypatch.setattr(users_db, 'account_deletion_collection', lambda **_kwargs: store)
+
+    first = [row['uid'] for row in users_db.get_pending_deletion_wipes(limit=100)]
+    second = [row['uid'] for row in users_db.get_pending_deletion_wipes(limit=100)]
+    third = [row['uid'] for row in users_db.get_pending_deletion_wipes(limit=100)]
+
+    assert first == [f'a-failed-{i:03d}' for i in range(100)]
+    assert second == [f'a-failed-{i:03d}' for i in range(100, 150)]  # The end of the status: wrap.
+    assert third == [f'a-failed-{i:03d}' for i in range(100)]
+
+
+def test_a_lane_that_fits_keeps_no_cursor(flood, monkeypatch):
+    store, _ = flood
+    for uid in [uid for uid in store.markers if uid.startswith(('a-', 'b-', 'c-grace-'))]:
+        del store.markers[uid]
+    users_db.get_pending_deletion_wipes(limit=100)
+    assert users_db._RECONCILE_LANE_CURSORS == {}
+
+
+def _fresh_pending(now, count, *, prefix='p-fresh'):
+    return {
+        f'{prefix}-{i:04d}': {'wipe_status': 'pending', 'wipe_queued_at': now - timedelta(seconds=30)}
+        for i in range(count)
+    }
+
+
+def test_a_stale_marker_behind_full_pages_of_fresh_markers_is_reached_with_bounded_reads(monkeypatch):
+    """Panel F3: a status of 450 fresh markers and one stale marker behind them. Each pass reads at most
+    one page of that status; the cursor carries the scan on, so the stale marker comes back on pass 3."""
+    now = datetime.now(timezone.utc)
+    page = users_db.RECONCILE_MARKER_READS_PER_STATUS
+    markers = _fresh_pending(now, 2 * page + 50)
+    markers['p-stale'] = {'wipe_status': 'pending', 'wipe_queued_at': now - timedelta(minutes=15)}
+    store = _Store(markers)
+    monkeypatch.delenv(guarded_scan.LEGACY_ENV, raising=False)
+    monkeypatch.setattr(users_db, 'account_deletion_collection', lambda **_kwargs: store)
+
+    passes = [[row['uid'] for row in users_db.get_pending_deletion_wipes(limit=100)] for _ in range(3)]
+
+    assert passes == [[], [], ['p-stale']]
+    assert store.reads('pending') == [page, page, 51]
+    assert max(store.reads()) <= page
+    # Every page is the equality index in document-id order; only the first starts at the head.
+    pending = [shape for shape in store.streams if shape['status'] == 'pending']
+    assert all(shape['ordered'] and shape['limit'] == page for shape in pending)
+    assert [shape['after'] for shape in pending] == [None, 'p-fresh-0199', 'p-fresh-0399']
+    # The end of the status sends the next pass back to the head, where the stale marker stays due.
+    assert 'pending' not in users_db._RECONCILE_LANE_CURSORS
+    assert [row['uid'] for row in users_db.get_pending_deletion_wipes(limit=100)] == []
+    assert users_db._RECONCILE_LANE_CURSORS['pending'] == 'p-fresh-0199'
+
+
+def test_reads_per_pass_never_exceed_the_page_in_any_status(flood):
+    store, _ = flood
+    store.markers.update(_fresh_pending(datetime.now(timezone.utc), 700))
+    for _ in range(5):
+        store.streams.clear()
+        users_db.get_pending_deletion_wipes(limit=100)
+        assert store.streams and max(store.reads()) <= users_db.RECONCILE_MARKER_READS_PER_STATUS
+        assert sum(store.reads()) <= 8 * users_db.RECONCILE_MARKER_READS_PER_STATUS
+
+
+def test_a_status_with_fewer_markers_than_the_page_returns_everything_in_one_pass(monkeypatch):
+    now = datetime.now(timezone.utc)
+    markers = _fresh_pending(now, 60)
+    markers.update(
+        {
+            f'p-stale-{i:03d}': {'wipe_status': 'pending', 'wipe_queued_at': now - timedelta(minutes=15)}
+            for i in range(120)
+        }
+    )
+    store = _Store(markers)
+    monkeypatch.delenv(guarded_scan.LEGACY_ENV, raising=False)
+    monkeypatch.setattr(users_db, 'account_deletion_collection', lambda **_kwargs: store)
+
+    selected = [row['uid'] for row in users_db.get_pending_deletion_wipes(limit=150)]
+
+    assert selected == [f'p-stale-{i:03d}' for i in range(120)]
+    assert store.reads('pending') == [180]
+    assert users_db._RECONCILE_LANE_CURSORS == {}
+
+
+def test_a_restart_starts_every_status_at_the_head(monkeypatch):
+    store = _Store(_fresh_pending(datetime.now(timezone.utc), 300))
+    monkeypatch.delenv(guarded_scan.LEGACY_ENV, raising=False)
+    monkeypatch.setattr(users_db, 'account_deletion_collection', lambda **_kwargs: store)
+    users_db.get_pending_deletion_wipes(limit=100)
+    assert users_db._RECONCILE_LANE_CURSORS == {'pending': 'p-fresh-0199'}
+    guarded_scan.reset_all_cursors()  # The integration fixture's reset, and what a new process starts with.
+    assert users_db._RECONCILE_LANE_CURSORS == {}

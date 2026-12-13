@@ -35,13 +35,13 @@ SETTLEMENT_DEADLINE: str = 'settlement_deadline'
 
 
 class ReconcileRequest(BaseModel):
-    """A builder task. ``stage``, ``cid`` and ``lane`` are set only for an account whose stages run on
-    their own queues (utils/conversations/v3/handoff.py). ``finish_landed_at`` marks a held End's
-    post-commit wake and carries its triggering speech timestamp."""
+    """A builder task. ``stage`` and ``cid`` can target one summary or outline recovery. ``lane`` routes
+    split-queue accounts (utils/conversations/v3/handoff.py). ``finish_landed_at`` carries the
+    speech timestamp for a held End's post-commit wake."""
 
     uid: str = Field(min_length=1, max_length=128, pattern=r'^[^/]+$')
     trigger: Literal['native_manual_ready'] | None = None
-    stage: Literal['summary'] | None = None
+    stage: Literal['summary', 'outline_open'] | None = None
     cid: str | None = Field(default=None, min_length=1, max_length=128, pattern=r'^[^/]+$')
     lane: Literal['user'] | None = None
     finish_landed_at: AwareDatetime | None = None
@@ -59,7 +59,13 @@ class ReconcileRequest(BaseModel):
 
 async def _builder_task(body: ReconcileRequest, seen: dict | None = None):
     seen = {} if seen is None else seen
-    if body.stage == handoff.SUMMARY and body.cid:
+    if body.stage == 'outline_open':
+        if not body.cid:
+            raise HTTPException(422, 'Missing outline recovery conversation ID')
+        outcome = await service.reconcile(
+            body.uid, on_open=True, promote_llm=True, outline_retry=True, conversation_id=body.cid
+        )
+    elif body.stage == handoff.SUMMARY and body.cid:
         # One conversation's summary, handed off by the task that grouped the account.
         outcome = await service.run_summary_task(body.uid, body.cid)
     elif body.finish_landed_at is not None:
@@ -88,14 +94,19 @@ async def _builder_task(body: ReconcileRequest, seen: dict | None = None):
 
 @router.post('/v1/conversations-v3/reconcile', include_in_schema=False)
 async def reconcile(body: ReconcileRequest, request: Request, _retry: int = Depends(verify_cloud_tasks_oidc)):
-    # SCA-6050 Phase 0: count each delivery by its task-name class, how it was answered, and whether it
+    # SCA-6050 Phase 0: count each delivery by its class, how it was answered, and whether it
     # committed no write, only lease bookkeeping, or work. Observation only; the answer is unchanged.
     seen = {'outcome': 'error'}
     with count_delivery_writes() as writes:
         try:
             return await _reconcile(body, request, _retry, seen)
         finally:
-            wake_attribution.delivered(request.headers.get('x-cloudtasks-taskname'), seen['outcome'], writes)
+            wake_attribution.delivered(
+                request.headers.get('x-cloudtasks-taskname'),
+                seen['outcome'],
+                writes,
+                outline_open=body.stage == 'outline_open',
+            )
 
 
 async def _reconcile(body: ReconcileRequest, request: Request, _retry: int, seen: dict):

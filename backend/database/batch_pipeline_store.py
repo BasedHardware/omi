@@ -48,6 +48,7 @@ from database import batch_privacy_write_audit as write_audit
 from database.batch_privacy_write_authority import authorize_buffered_writes, check_cached_write
 from database.batch_pipeline_transaction_attempt import note_direct_reads as _note_direct_reads, prepare_transaction
 from database.batch_pipeline_recovery import defer_privacy_blocked_record, quarantine_fenced
+from database.batch_pipeline_recovery import defer_privacy_blocked_overflow
 from database.guarded_scan import GuardedScan
 from database.firestore_transaction_retry import (
     FirestoreContentionExhausted,
@@ -100,7 +101,9 @@ class Store(Protocol):
     def protected_retries(self, now: float, limit: int, *, after=None) -> list[dict]: ...
     def oldest(self, priority: int, *, ready_only: bool) -> float | None: ...
     def oldest_retry(self, priority: int) -> float | None: ...
-    def ready_for_capacity(self, priority: int, now: float, *, cap: int | None = None) -> int: ...
+    def ready_for_capacity(
+        self, priority: int, now: float, *, cap: int | None = None, since: float | None = None
+    ) -> int: ...
     def control_candidate(
         self, priority: int, pool: str, now: float, *, worker_id: str = '', exclude=()
     ) -> str | None: ...
@@ -110,8 +113,8 @@ class Store(Protocol):
     def acquire_pull_claim(self, shard: str, token: str, now: float, ttl: float) -> bool: ...
     def quarantine_fenced(self, segment_id: str, now: float) -> bool: ...
     def cancel_fenced_recovery(self, segment_id: str) -> bool: ...
-
     def defer_privacy_blocked_record(self, segment_id: str, until: float, now: float) -> bool: ...
+    def defer_privacy_blocked_overflow(self, segment_id: str, until: float, now: float) -> bool: ...
     def longest_ready_pending(self, owner_key: str) -> dict | None: ...
     def packing_candidates(self, owner_key: str) -> list[dict]: ...
     def fresh_pending(self, owner_key: str, limit: int) -> list[dict]: ...
@@ -263,6 +266,15 @@ class FirestoreTransaction:
 
     def check_privacy(self, uid: str, conversation_ids=(), expected_generation: int | None = None) -> int:
         return self._check_privacy(uid, conversation_ids, expected_generation)
+
+    def _check_journal_generation(self, uid: str, generation: int | None) -> None:
+        """Refuse a journal job whose generation was revoked, as authorize_buffered_writes does at flush."""
+        if generation is None:
+            return
+        from database.pendant_journal_intake import check_journal_generation
+
+        self.direct_reads.add('pendant_journal_owner')
+        check_journal_generation(self.client, self.transaction, uid, generation)
 
     def _probe_write_privacy(self, uid: str, conversation_ids=(), expected_generation: int | None = None) -> int:
         self.direct_reads.add('privacy')
@@ -457,8 +469,10 @@ class FirestoreStore:
     def oldest(self, priority: int, *, ready_only: bool = False) -> float | None:
         return oldest(self.client, self.namespace, priority, ready_only=ready_only)
 
-    def ready_for_capacity(self, priority: int, now: float, *, cap: int | None = None) -> int:
-        return ready_for_capacity(self.client, self.namespace, priority, now, cap=cap)
+    def ready_for_capacity(
+        self, priority: int, now: float, *, cap: int | None = None, since: float | None = None
+    ) -> int:
+        return ready_for_capacity(self.client, self.namespace, priority, now, cap=cap, since=since)
 
     def oldest_admissible_ready(self, priority: int, now: float) -> float | None:
         return oldest_admissible_ready(self.client, self.namespace, priority, now)
@@ -524,6 +538,11 @@ class FirestoreStore:
                     conversation_ids=ids,
                     expected_generation=binding.privacy_generation,
                 )
+                # A revoked journal generation leaves the account privacy row unchanged.
+                if job.get('journal_generation') is not None:
+                    from database.pendant_journal_intake import check_journal_generation
+
+                    check_journal_generation(self.client, transaction, binding.owner_id, job['journal_generation'])
             except BatchPrivacyBlocked:
                 batch_pipeline_queue_flow.stage_job(transaction, job, {**job, 'recovery_state': 'cancelled'})
                 transaction.update(ref, {'recovery_state': 'cancelled'})
@@ -539,6 +558,9 @@ class FirestoreStore:
 
     def defer_privacy_blocked_record(self, segment_id: str, until: float, now: float) -> bool:
         return defer_privacy_blocked_record(self.client, self.namespace, segment_id, until, now)
+
+    def defer_privacy_blocked_overflow(self, segment_id: str, until: float, now: float) -> bool:
+        return defer_privacy_blocked_overflow(self.client, self.namespace, segment_id, until, now)
 
     def longest_ready_pending(self, owner_key: str) -> dict | None:
         # A hint read outside any transaction; the bypass transaction re-verifies it.
@@ -984,11 +1006,10 @@ def promote_record_recoveries(client: Any, namespace: str, now: float, limit: in
         return bool(record_recovery_gate.promote(client, namespace, row[0], now))
 
     return PROMOTE_SCAN.run(
-        lambda after, size: due_page(
-            client, namespace, record_recovery_gate.WAITING_STATE, now, min(size, limit), after
-        ),
+        lambda after, size: due_page(client, namespace, record_recovery_gate.WAITING_STATE, now, size, after),
         promote,
         key=lambda row: (row[1], row[0]),
+        page_size=min(limit, PROMOTE_SCAN.page_size),
     ).progressed
 
 
@@ -1085,7 +1106,9 @@ def is_policy_hold(job: dict[str, Any], now: float | None = None) -> bool:
     )
 
 
-def ready_for_capacity(client: Any, namespace: str, priority: int, now: float, *, cap: int | None = None) -> int:
+def ready_for_capacity(
+    client: Any, namespace: str, priority: int, now: float, *, cap: int | None = None, since: float | None = None
+) -> int:
     """Count work awaiting a first/re-authorized attempt, never held legacy debt.
 
     New admission explicitly records unattempted; existing workers already
@@ -1098,6 +1121,8 @@ def ready_for_capacity(client: Any, namespace: str, priority: int, now: float, *
     ``min(true count, cap)`` and bills at most ``ceil(cap / 1000)`` reads. Callers pass a cap
     strictly above their decision threshold (``config.batch_ready_count_cap.above``).
     ``BATCH_READY_COUNT_CAP_ENABLED=false`` ignores it.
+
+    ``since`` counts only rows that came due after it, on the same index.
     """
     limit = ready_count_cap(cap)
     query = (
@@ -1108,6 +1133,8 @@ def ready_for_capacity(client: Any, namespace: str, priority: int, now: float, *
         .where('compute_decision.outcome', 'in', ['unattempted', 'allowed'])
         .where('available_at', '<=', now)
     )
+    if since is not None:
+        query = query.where('available_at', '>', since)
     if limit is not None:
         query = query.limit(limit)
     count = query.count().get()[0][0].value

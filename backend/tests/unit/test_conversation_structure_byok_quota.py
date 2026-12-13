@@ -72,6 +72,7 @@ from fastapi import HTTPException  # noqa: E402
 import anthropic  # noqa: E402
 import openai  # noqa: E402
 
+from tests.unit.fixtures.gemini_errors import gemini_permission_denied  # noqa: E402
 from utils.byok import set_byok_uid, set_validated_byok_keys  # noqa: E402
 from utils.llm.gateway_error_contract import (  # noqa: E402
     BYOK_INVALID_KEY_ERROR_DETAIL,
@@ -79,6 +80,7 @@ from utils.llm.gateway_error_contract import (  # noqa: E402
     BYOK_RATE_LIMIT_ERROR_DETAIL,
     GENERIC_CONVERSATION_PROCESSING_ERROR_DETAIL,
     byok_failure_class_of,
+    classify_byok_provider_failure,
     conversation_processing_http_exception,
     is_byok_account_state_http_exception,
     is_byok_quota_error,
@@ -306,6 +308,16 @@ def test_direct_gemini_prepayment_depleted_maps_to_typed_429(byok_gemini_key):
     assert "prepayment" not in str(mapped.detail["message"])
 
 
+def test_gemini_free_tier_unavailable_is_invalid_key(byok_gemini_key):
+    error = gemini_permission_denied()
+    assert classify_byok_provider_failure(error) == ('byok_invalid_key', 'gemini')
+    assert classify_byok_provider_failure(gemini_permission_denied('Project access denied')) is None
+
+    mapped = conversation_processing_http_exception(error)
+    assert mapped.status_code == 429
+    assert mapped.detail == BYOK_INVALID_KEY_ERROR_DETAIL
+
+
 def test_openrouter_rate_limit_metadata_maps_to_typed_429(byok_openrouter_key):
     error = _openrouter_error(
         {"error": {"message": "Rate limit exceeded", "code": 429, "metadata": {"limit_source": "requester_rates"}}},
@@ -355,8 +367,8 @@ def test_server_paid_provider_failures_stay_loud_500(caplog):
     credit_error = _anthropic_error(_ANTHROPIC_CREDIT_BODY)
     openrouter_error = _openrouter_error(_OPENROUTER_CREDIT_BODY)
 
-    for error in (credit_error, openrouter_error):
-        assert not is_byok_quota_error(error)
+    for error in (credit_error, openrouter_error, gemini_permission_denied()):
+        assert classify_byok_provider_failure(error) is None
         mapped = conversation_processing_http_exception(error)
         assert mapped.status_code == 500
         assert mapped.detail == GENERIC_CONVERSATION_PROCESSING_ERROR_DETAIL

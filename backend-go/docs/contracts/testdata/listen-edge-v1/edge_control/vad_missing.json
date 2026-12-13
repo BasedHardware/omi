@@ -1,0 +1,6 @@
+{
+  "description": "vad is required.",
+  "text": "{\"type\": \"edge_control\", \"version\": 1, \"coalesce_ms\": 200}",
+  "result": "error",
+  "error": "missing_field"
+}

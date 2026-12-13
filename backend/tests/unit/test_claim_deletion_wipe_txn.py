@@ -613,6 +613,13 @@ def test_claim_txn_skips_running_marker_near_stale_boundary():
 # ---------------------------------------------------------------------------
 
 
+@pytest.fixture(autouse=True)
+def _reconcile_cursors_start_at_the_head():
+    users_db._RECONCILE_LANE_CURSORS.clear()
+    yield
+    users_db._RECONCILE_LANE_CURSORS.clear()
+
+
 class _FakeDocSnapshot:
     def __init__(self, data):
         self._data = data
@@ -633,16 +640,32 @@ class _FakeCollection:
     def where(self, field, op, value):
         # Only equality filters are used in get_pending_deletion_wipes.
         assert op == '=='
-        self._status = value
+        self._status, self._ordered, self._after, self._limit = value, False, None, None
         return self
 
+    def order_by(self, field):
+        # Document-id order on the equality index (SCA-7909): a bounded page per status.
+        assert field == '__name__'
+        self._ordered = True
+        return self
+
+    def start_after(self, cursor):
+        self._after = cursor['__name__'].id
+        return self
+
+    def document(self, uid):
+        return types.SimpleNamespace(id=uid)
+
     def limit(self, n):
-        # Should no longer be called for age-filtered queries after the fix.
-        # Record it but still return all docs so the test is robust.
+        self._limit = n
         return self
 
     def stream(self):
-        for data in self._docs_by_status.get(self._status, []):
+        docs = self._docs_by_status.get(self._status, [])
+        if self._ordered:
+            docs = sorted(docs, key=lambda data: data['uid'])
+        docs = [data for data in docs if self._after is None or data['uid'] > self._after]
+        for data in docs[: self._limit]:
             yield _FakeDocSnapshot(data)
 
 
@@ -883,6 +906,10 @@ class _StatusEqualityCollection:
         matched = _StatusEqualityCollection([d for d in self._docs if d.get('wipe_status') == value])
         matched.queried = self.queried
         return matched
+
+    def order_by(self, field):
+        assert field == '__name__'
+        return self
 
     def limit(self, n):
         return self

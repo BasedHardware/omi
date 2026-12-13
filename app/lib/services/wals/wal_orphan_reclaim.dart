@@ -36,6 +36,7 @@ extension LocalOrphanReclaim on LocalWalSyncImpl {
       if (_headlessIndexLoad) return 'headless';
       if (_initialIndexAdmissionPending || !_walReady.isCompleted) return 'admission_pending';
       if (!_orphanForeground) return 'background';
+      if (_audioExportHolds > 0) return 'export_active';
       return null;
     }
 

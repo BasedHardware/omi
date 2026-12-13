@@ -17,7 +17,7 @@ recording it came from. Now:
 Windows with `_keep_unmatched_together` are unchanged. No field, query, wake, model call or metric is added, and there
 is no switch: it is a planning rule of every live builder, re-derive and backfill pass.
 
-Contract: [Recording-derived conversations v3](../../listen_pusher_pipeline.mdx#recording-derived-conversations-v3).
+Contract: [Recording-derived conversations v3](../conversations-v3.md#recording-derived-conversations-v3).
 
 ## Why
 

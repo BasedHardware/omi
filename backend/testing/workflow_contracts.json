@@ -206,7 +206,6 @@
       "sources": [
         "backend/utils/memory/legacy_backfill.py",
         "backend/utils/memory/legacy_backfill_support.py",
-        "backend/utils/memory/legacy_backfill_inventory.py",
         "backend/scripts/backfill_legacy_memories.py"
       ],
       "tests": [
@@ -233,8 +232,7 @@
         "backend/utils/memory/canonical_memory_adapter.py"
       ],
       "tests": [
-        "tests/unit/test_ws_j_delete_privacy.py",
-        "tests/unit/test_canonical_kg_promotion.py"
+        "tests/unit/test_ws_j_delete_privacy.py"
       ],
       "checks": [
         "no_large_tuple_results"
@@ -332,7 +330,7 @@
       "risk": "high",
       "sources": [
         "backend/routers/sync.py",
-        "backend/utils/sync/pipeline.py",
+        "backend/utils/sync/legacy_segment_core.py",
         "backend/database/sync_jobs.py",
         "backend/utils/sync/*.py",
         "backend/testing/sync_cloud_tasks_stack/**",
@@ -354,7 +352,7 @@
         "segment failures cannot be reported as completed work",
         "status reads cannot bypass run ownership or overwrite a concurrent terminal result; abandoned Cloud Tasks still recover through the lease-owning finalizer",
         "enqueued jobs retain staged blobs until handler completion",
-        "fresh v2 Sync admission runs a credential-free local Firestore, Redis, storage, and separate Cloud Tasks-worker stack gauntlet in blocking PR CI"
+        "fresh v2 Sync admission runs a credential-free local Firestore, Redis, storage, and separate batch serving and worker stack gauntlet in blocking PR CI"
       ]
     },
     {
@@ -566,7 +564,7 @@
         "backend/routers/conversations.py",
         "backend/routers/sync.py",
         "backend/routers/developer.py",
-        "backend/utils/sync/pipeline.py",
+        "backend/utils/sync/legacy_segment_core.py",
         "backend/utils/conversations/process_conversation.py",
         "backend/config/notes_short_clip.py",
         "backend/utils/llm/notes_short_clip.py",
@@ -729,7 +727,6 @@
       "risk": "high",
       "sources": [
         ".github/actions/deploy-backend-stack/**",
-        ".github/actions/deploy-projection-pump/**",
         ".github/actions/sync-backfill-lifecycle/**",
         ".github/actions/transcription-release-candidate-probe/**",
         ".github/workflows/gcp_backend*.yml",
@@ -738,14 +735,11 @@
         ".github/workflows/gcp_x_connector_sync_job.yml",
         ".github/workflows/sync_ledger_fence_cutover.yml",
         "backend/deploy/runtime_env.yaml",
-        "backend/deploy/cloud_run_gmp_projection_pump.yaml",
         "backend/scripts/preflight-cloud-run-deploy.py",
         "backend/scripts/check_cloud_run_env_drift.py",
         "backend/scripts/resolve_cloud_run_tagged_url.py",
         "backend/scripts/sync_ledger_fence_cutover.py",
         "backend/scripts/verify_backend_release_vector.py",
-        "backend/scripts/verify_projection_pump_shape.py",
-        "backend/scripts/verify_projection_pump_inverse.py",
         "backend/scripts/verify_sync_ledger_fence_transition.py",
         "backend/scripts/verify-llm-gateway-serving.py",
         "backend/scripts/probe-llm-gateway-from-cloud-run.sh",
@@ -791,9 +785,7 @@
         "tests/unit/test_transcription_capability_probe.py",
         "tests/unit/test_validate_x_connector_sync_scheduler.py",
         "tests/unit/test_scheduler_reconcile.py",
-        "tests/unit/test_verify_sync_ledger_fence_transition.py",
-        "tests/unit/test_projection_pump_deploy_target.py",
-        "tests/unit/test_cloud_run_gmp_projection_pump_profile.py"
+        "tests/unit/test_verify_sync_ledger_fence_transition.py"
       ],
       "checks": [],
       "invariants": [
@@ -998,6 +990,7 @@
         "backend/scripts/restore_soniox_alert.py",
         "backend/scripts/provision_page_alarms.py",
         "backend/scripts/provision_retry_cap_alert.py",
+        "backend/scripts/provision_batch_idle_backlog.py",
         "backend/scripts/verify_gmp_frontend_render.py",
         "backend/charts/monitoring/gmp/**",
         "backend/scripts/monitoring_gmp_shadow.py",
@@ -1012,6 +1005,7 @@
         "tests/unit/test_restore_soniox_alert.py",
         "tests/unit/test_provision_page_alarms.py",
         "tests/unit/test_provision_retry_cap_alert.py",
+        "tests/unit/test_provision_batch_idle_backlog.py",
         "tests/unit/test_grafana_soniox_workflow.py",
         "tests/unit/test_provision_sca6845_alerts.py",
         "tests/unit/test_monitoring_gmp_frontend.py",
@@ -1025,6 +1019,7 @@
         "soniox-alert dispatch skips every dashboard step, writes only omi-batch-soniox-daily-hours after read-only receiver and canary checks, and captures a source-bound inverse that verifies restored definition or absence",
         "capture-retry-cap-shadow apply requires a full source SHA reachable from the main dispatch commit; dry run, preimage and single-rule apply execute code from the dispatch commit and read alert definitions from the pinned source, validation refuses a pinned definition that differs from the dispatch commit's, and the merged definition gate, pre-write artifact and zero-non-target-change readback still apply",
         "capture-retry-cap-shadow restore verifies a completed main dispatch and binds the preimage to that run ID and the pinned source SHA recorded by the original apply",
+        "batch-idle-backlog applies exactly two reviewed rules from a qualified pinned source after recording previews and preimages, restores only the captured run, and verifies both targets and the non-target baseline at prepare for apply and at the start of restore for rollback",
         "alert upserts retain unknown live rules, preserve provenance, back up before writes, and verify complete definitions",
         "dashboard imports preserve folders and authenticated requests never follow redirects",
         "GMP addition preserves local sources, HPA routing, recording rules and the history warmup pin",
@@ -1245,7 +1240,6 @@
         ".github/workflows/desktop_backend_prod.yml",
         ".github/workflows/desktop_backend_auto_dev.yml",
         ".github/actions/deploy-backend-stack/action.yml",
-        ".github/actions/deploy-projection-pump/action.yml",
         ".github/workflows/gcp_backend_pusher_auto_deploy.yml",
         ".github/workflows/gcp_backend_pusher.yml",
         ".github/workflows/grafana_dashboard_provisioning.yml",
@@ -1260,6 +1254,52 @@
         "every Cloud Run service GMP sidecar attachment uses --config-env rather than minting Secret Manager versions",
         "non-prod Cloud Run deploy paths preserve request-based CPU throttling",
         "active workflows do not target retired dev monitoring host monitor.omiapi.com"
+      ]
+    },
+    {
+      "id": "flutter_rest_client_inventory",
+      "risk": "high",
+      "sources": [
+        "app/lib/backend/http/**",
+        "docs/api-reference/app-client-openapi.json",
+        "backend/docs/api/dream-openapi.json"
+      ],
+      "tests": [
+        "tests/unit/test_flutter_rest_inventory.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "a Flutter REST call site under app/lib/backend/http is checked against the app-client OpenAPI spec in pull-request CI, before merge-queue entry (#27946 poisoned the queue when only the merge group ran this inventory)"
+      ]
+    },
+    {
+      "id": "macos_rest_client_inventory",
+      "risk": "high",
+      "sources": [
+        "desktop/macos/Desktop/Sources/**",
+        "docs/api-reference/app-client-openapi.json"
+      ],
+      "tests": [
+        "tests/unit/test_desktop_rest_inventory.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "a macOS APIClient call site is checked against the app-client OpenAPI spec in pull-request CI, before merge-queue entry"
+      ]
+    },
+    {
+      "id": "windows_rest_client_inventory",
+      "risk": "high",
+      "sources": [
+        "desktop/windows/src/**",
+        "docs/api-reference/app-client-openapi.json"
+      ],
+      "tests": [
+        "tests/unit/test_windows_rest_inventory.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "a Windows desktop REST call site is checked against the app-client OpenAPI spec in pull-request CI, before merge-queue entry"
       ]
     }
   ]

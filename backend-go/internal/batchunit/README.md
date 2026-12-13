@@ -30,6 +30,7 @@ Postgres through `internal/queue/queuetest`, in `service_test.go`.
 | Only a complete receipt counts as done; `{}` and a half receipt do not | `TestStoredOnlyAcceptsACompleteReceipt`, `TestCheckpointRefusesAnIncompleteReceipt` |
 | Every step and cause the handler uses is declared | `TestDeclarationListsEveryStepAndCause` |
 | A unit is charged once, its result stored, and the row holds a receipt and no transcript text | `TestUnitIsTranscribedStoredAndChargedOnce` |
+| A receipt from another operation parks the job without a charge | `TestForeignReceiptCannotCompleteUnit` |
 | A retry sends the same operation and is not charged again | `TestALostVendorResponseIsRetriedWithTheSameOperationAndChargedOnce` |
 | A result that was paid for is recovered after the attempt budget runs out, not parked | `TestAPaidResultIsRecoveredWhenTheLastAttemptCouldNotRecordIt` |
 | With nothing committed at the vendor, an exhausted unit parks with its cause | `TestAUnitTheVendorNeverCommittedParksWithItsCause` |

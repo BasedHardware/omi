@@ -15,7 +15,7 @@ import 'package:omi/pages/paywall/paywall_pacing.dart';
 import 'package:omi/pages/settings/widgets/cancel_subscription_sheet.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/models/plan_storefront.dart';
-import 'package:omi/backend/http/api/payment.dart' show paymentRefusalMessage, useGooglePlayCode;
+import 'package:omi/backend/http/api/payment.dart' show PrepaidCodeRedemption, paymentRefusalMessage, useGooglePlayCode;
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/http/plan_storefront_api.dart';
 import 'package:omi/pages/settings/widgets/plans/storefront_plans_content.dart';
@@ -104,6 +104,7 @@ class _PlansSheetState extends State<PlansSheet> {
   final _promoCodeController = TextEditingController();
   String? _promoCodeError;
   bool _isRedeemingCode = false;
+  ({int generation, PrepaidCodeRedemption receipt})? _storefrontPrepaidReceipt;
   bool _promoCodeApplied = false;
   // A discount code typed into "Have a code?" lands here, in today's promo field, for checkout.
   bool _showPromoField = false;
@@ -158,7 +159,10 @@ class _PlansSheetState extends State<PlansSheet> {
   }
 
   Future<void> _selectStorefrontPrice(StorefrontTier tier, StorefrontPrice price) async {
-    if (_isUpgrading || _isRedeemingCode || !context.read<UsageProvider>().showSubscriptionUI) return;
+    final provider = context.read<UsageProvider>();
+    if (_isUpgrading || _isRedeemingCode || _acceptedPrepaidCode(provider) != null || !provider.showSubscriptionUI) {
+      return;
+    }
     if (_storefrontDecision(tier, price) == StorefrontCheckoutDecision.refuse) return;
     setState(() => _isUpgrading = true);
     selectedTierId = tier.planId;
@@ -173,6 +177,32 @@ class _PlansSheetState extends State<PlansSheet> {
           if (mounted) setState(() => _isUpgrading = false);
         }
       }
+    }
+  }
+
+  PrepaidCodeRedemption? _acceptedPrepaidCode(UsageProvider provider) {
+    final receipt = _storefrontPrepaidReceipt;
+    return receipt?.generation == provider.accountSessionGeneration ? receipt?.receipt : null;
+  }
+
+  Future<ApiResult<PrepaidCodeRedemption>> _redeemStorefrontCode(String code, PrepaidCodeRedeem redeem) async {
+    final provider = context.read<UsageProvider>();
+    if (_isUpgrading || _isRedeemingCode || _acceptedPrepaidCode(provider) != null || !provider.canRedeemPrepaidCode) {
+      return const ApiFailure(ApiProblem(ApiProblemKind.rejected, detail: 'not_eligible'));
+    }
+    final generation = provider.accountSessionGeneration;
+    setState(() => _isRedeemingCode = true);
+    try {
+      final result = await redeem(code);
+      if (generation != provider.accountSessionGeneration) {
+        return const ApiFailure(ApiProblem(ApiProblemKind.authTerminal));
+      }
+      if (mounted && result is ApiSuccess<PrepaidCodeRedemption>) {
+        _storefrontPrepaidReceipt = (generation: generation, receipt: result.data);
+      }
+      return result;
+    } finally {
+      if (mounted) setState(() => _isRedeemingCode = false);
     }
   }
 
@@ -202,6 +232,8 @@ class _PlansSheetState extends State<PlansSheet> {
   Future<void> _handleCancelSubscription() async {
     if (_isRedeemingCode) return;
     await CancelSubscriptionFlow.show(context);
+    // A cancel or an accepted offer makes the Resubscribe message's date wrong.
+    if (mounted && _renewalConfirmation != null) setState(() => _renewalConfirmation = null);
   }
 
   Map<String, dynamic>? _getCurrentPlanDetails() {
@@ -606,7 +638,6 @@ class _PlansSheetState extends State<PlansSheet> {
           // The server now sells this client through Google Play: read the plan again so the sheet shows Play.
           if (sessionData['code'] == useGooglePlayCode) await provider.fetchSubscription(fresh: true);
         } else if (sessionData != null) {
-          // Check if this was a reactivation
           if (sessionData.containsKey('status') && sessionData['status'] == 'reactivated') {
             final planName = currentPlanDisplayName(context, provider.subscription);
             final date = billingDateLabel(context, sessionData['next_billing_date']) ??
@@ -627,9 +658,7 @@ class _PlansSheetState extends State<PlansSheet> {
             );
             await provider.fetchSubscription(fresh: true);
             await provider.loadAvailablePlans();
-          }
-          // Otherwise, this is a new subscription requiring checkout
-          else if (sessionData.containsKey('url') && sessionData['url'] != null && !provider.buysThroughPlay) {
+          } else if (sessionData.containsKey('url') && sessionData['url'] != null && !provider.buysThroughPlay) {
             final checkoutResult = await routeToPage(
                 context,
                 PaymentWebViewPage(
@@ -999,25 +1028,31 @@ class _PlansSheetState extends State<PlansSheet> {
           return PlayPlansContent(analyticsSource: widget.analyticsSource);
         }
         final current = provider.subscription?.subscription;
+        final acceptedPrepaidCode = _acceptedPrepaidCode(provider);
         if (provider.buysThroughPlay && current != null && current.plan.isPaid && current.prepaid != true) {
           return _stripePlanOnPlayBuild(provider, current);
         }
 
-        // A Play build never shows Stripe's storefront: only a prepaid plan reaches here, for its own body.
-        if (_storefrontEnabled && !provider.buysThroughPlay) {
+        // Play buyers are handled above. An active prepaid plan uses the end-date view below.
+        if (_storefrontEnabled &&
+            !provider.buysThroughPlay &&
+            current?.prepaid != true &&
+            acceptedPrepaidCode == null) {
           return StorefrontPlansContent(
             storefront: _storefront,
             loading: _storefrontLoading,
             failed: _storefrontFailed,
-            busy: _isUpgrading,
-            livePlan: provider.subscription?.subscription.plan,
-            cancelScheduled: provider.subscription?.subscription.cancelAtPeriodEnd ?? false,
+            busy: _isUpgrading || _isRedeemingCode,
+            livePlan: current?.plan,
+            cancelScheduled: current?.cancelAtPeriodEnd ?? false,
+            prepaidCodeEntry: provider.canRedeemPrepaidCode && !_isUpgrading && !_isRedeemingCode
+                ? PrepaidCodeEntry(redeem: _redeemStorefrontCode, prepaidOnly: true)
+                : null,
             onRetry: _loadStorefront,
             onSelect: _selectStorefrontPrice,
             onManage: _openPaymentPortal,
           );
         }
-
         final l10n = context.l10n;
         final sub = provider.subscription?.subscription;
         final isPaidPlan = sub?.plan.isPaid ?? false;
@@ -1039,25 +1074,27 @@ class _PlansSheetState extends State<PlansSheet> {
         final knownFutureEnd = periodEndAt != null && periodEndAt.isAfter(DateTime.now());
         final secondary = OmiType.subhead.copyWith(color: OmiColors.textSecondary);
 
-        // A prepaid no-card plan ends on its own: show when, and nothing to resubscribe, upgrade or cancel.
-        if (isPaidPlan && sub?.prepaid == true) {
-          final planName = currentPlanDisplayName(context, provider.subscription);
+        final isPrepaid = isPaidPlan && sub?.prepaid == true;
+        if (isPrepaid || acceptedPrepaidCode != null) {
+          final planName =
+              isPrepaid ? currentPlanDisplayName(context, provider.subscription) : acceptedPrepaidCode!.plan;
+          final endDate = isPrepaid ? renewalDate : OmiDateFormat.of(context).date(acceptedPrepaidCode!.endsAt);
           return DecoratedBox(
             key: const ValueKey('plans_sheet_prepaid'),
             decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.sheetTop),
-            child: SizedBox(
-              height: MediaQuery.sizeOf(context).height * 0.85,
-              child: ListView(
-                padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.xl),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(OmiSpacing.xl),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const SizedBox(height: OmiSpacing.xl),
                   Semantics(
                     header: true,
                     child: Text(planName, style: OmiType.title3, textAlign: TextAlign.center),
                   ),
                   const SizedBox(height: OmiSpacing.xs),
                   Text(
-                    l10n.yourPlanEndsOn(planName, renewalDate),
+                    l10n.yourPlanEndsOn(planName, endDate),
                     key: const ValueKey('plans_sheet_prepaid_ends'),
                     textAlign: TextAlign.center,
                     style: secondary,

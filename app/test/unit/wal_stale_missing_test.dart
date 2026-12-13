@@ -47,6 +47,7 @@ void main() {
     expect(events.single, containsPair('pending_wal_count', 2));
     expect(events.single, containsPair('exhausted_retry_count', 1));
     expect(events.single, containsPair('on_device_only_count', 1));
+    expect(events.single['processing'], {'cloud': 1, 'phoneCapture': 1});
     expect(stuck.status, WalStatus.miss);
     expect(stuck.retryCount, walMaxAutoRetries);
     expect(sync.testWals, hasLength(7));

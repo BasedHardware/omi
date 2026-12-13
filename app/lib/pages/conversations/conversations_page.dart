@@ -12,6 +12,8 @@ import 'dart:async';
 
 import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
+import 'package:omi/providers/device_provider.dart';
+import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:flutter/services.dart';
 
 import 'package:provider/provider.dart';
@@ -820,6 +822,10 @@ class _ConversationsPageState extends State<ConversationsPage>
               c.livePreview,
             ));
     final streaming = source != null;
+    final checking = context.select<DeviceProvider?, bool>(
+            (d) => d?.isConnected == true && d?.connectedDevice?.type == DeviceType.omi) &&
+        !streaming &&
+        !SharedPreferencesUtil().batchModeEnabled;
     // Under vendor_recognizer_on_opened_app the watched lines are the merged ones: the phone's own
     // recogniser's, and the vendor's where it returned nothing.
     if (ReliabilityExperiments.enabled('instant_live_text') ||
@@ -831,6 +837,20 @@ class _ConversationsPageState extends State<ConversationsPage>
     // list; it is not a filter, so the live row and saved recordings stay.
     final defaultView = convoProvider.showsPendingFinishOnHome;
     final live = v3?.live;
+    // A cached account-wide live row can outlive a reconnect or a recording
+    // rotation. A new pendant must earn its own status and transcript.
+    final useLocal = context.select<CaptureProvider, bool>((capture) {
+      if (source == 'phone' || checking) return true;
+      if (source == null) return false;
+      if (!capture.pendantCaptureVerified || capture.isPaused || capture.pendantCaptureActionRequired) return true;
+      final verified = capture.verifiedLiveServerRecordingId;
+      final ids = live?.v3?.recordingIds ?? const <String>[];
+      // The successor can be visible before Listen rotates its ID. A closed
+      // verification cannot veto a fresh server window.
+      if (ids.isEmpty) return false;
+      if (ids.every(capture.hasClosedServerRecording)) return true;
+      return verified != null && !capture.hasClosedServerRecording(verified) && !ids.contains(verified);
+    });
     final liveRemoved = live != null &&
         (live.discarded ||
             convoProvider.memoriesToDelete.containsKey(live.id) ||
@@ -883,8 +903,8 @@ class _ConversationsPageState extends State<ConversationsPage>
       defaultView: defaultView,
       live: liveRemoved ? null : live,
       // The owner deleted the conversation in progress: nothing stands in for it.
-      streaming: streaming && (!liveRemoved || source == 'phone'),
-      preferLocalCapture: source == 'phone',
+      streaming: (streaming || checking) && (!liveRemoved || source == 'phone'),
+      preferLocalCapture: useLocal,
       callActive: callActive,
       listeningSuppressed: v3?.suppressListeningAfterFinish(captureId) ?? false,
       finishing: showFinish ? manualFinish : null,
@@ -999,7 +1019,8 @@ class _ConversationsPageState extends State<ConversationsPage>
     // An Omi capture row is all Home shows: nothing listed, no call, finish, filter or explanation.
     // Whether that capture is listening right now is the hint's own select (HomeListeningHint).
     final liveRow = model.rows.length == 1 ? model.rows.single : null;
-    final omiCaptureOnly = !hasListRows &&
+    final omiCaptureOnly = streaming &&
+        !hasListRows &&
         defaultView &&
         !callActive &&
         !convoProvider.hasActiveHomeFilter &&

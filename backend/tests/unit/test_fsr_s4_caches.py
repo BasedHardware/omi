@@ -25,6 +25,9 @@ from database import fsr_read_cache as cache
 from utils import subscription
 from tests.unit.fixtures.shadow_usage_firestore import Transaction
 
+# The cache sends scripts by SHA; doubles that intercept a script map the SHA back to its source.
+_SCRIPT_BY_SHA = {sha: script for script, sha in cache._SHAS.items()}
+
 
 class Snapshot:
     def __init__(self, path, data):
@@ -488,6 +491,8 @@ def test_redis_down_falls_back_to_firestore(env, monkeypatch, family):
         def eval(self, *args):
             raise ConnectionError('unavailable')
 
+        evalsha = eval
+
     monkeypatch.setattr(cache, '_redis', Down)
     for _ in range(2):
         if family == 'subscription_cache':
@@ -793,6 +798,12 @@ def test_failed_writer_end_leaves_persistent_fence(env, monkeypatch):
                 raise ConnectionError('end unavailable')
             return real.eval(script, *args)
 
+        def evalsha(self, sha, *args):
+            return self.eval(_SCRIPT_BY_SHA[sha], *args)
+
+        def time(self):
+            return real.time()
+
     monkeypatch.setattr(cache, '_redis', EndUnavailable)
     users.get_user_subscription('u')
     users.update_user_subscription('u', {'plan': 'operator', 'status': 'active'})
@@ -925,6 +936,12 @@ def test_both_invalidations_fail_staleness_expires_at_bound(env, monkeypatch, fa
                 raise ConnectionError('invalidation unavailable')
             return real.eval(script, *args)
 
+        def evalsha(self, sha, *args):
+            return self.eval(_SCRIPT_BY_SHA[sha], *args)
+
+        def time(self):
+            return real.time()
+
     monkeypatch.setattr(cache, '_redis', InvalidationsUnavailable)
     with cache.writing(family, 'u'):
         durable[0] = 1
@@ -988,6 +1005,12 @@ def test_delayed_publication_cannot_extend_deletion_bound(env, monkeypatch, dela
             if script == cache._PUBLISH:
                 clock[0] += delay
             return real.eval(script, *args)
+
+        def evalsha(self, sha, *args):
+            return self.eval(_SCRIPT_BY_SHA[sha], *args)
+
+        def time(self):
+            return real.time()
 
     monkeypatch.setattr(cache, '_redis', DelayedPublish)
     assert deletion.get_user_deletion_wipe_status('u') is None
@@ -1139,6 +1162,8 @@ def test_deletion_found_status_redis_error_reads_firestore(env, monkeypatch):
     class Down:
         def eval(self, *args):
             raise ConnectionError('unavailable')
+
+        evalsha = eval
 
     monkeypatch.setattr(cache, '_redis', Down)
     for _ in range(3):

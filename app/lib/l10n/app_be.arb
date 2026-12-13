@@ -563,10 +563,7 @@
     "@integrations": {
         "description": "Integrations menu item"
     },
-    "feedbackBug": "Адзнагадзенне / Памылка",
-    "@feedbackBug": {
-        "description": "Feedback menu item"
-    },
+    "suggestFeature": "Прапанаваць функцыю",
     "helpCenter": "Центр дапамогі",
     "@helpCenter": {
         "description": "Help center menu item"
@@ -1095,28 +1092,6 @@
             },
             "limit": {
                 "type": "int"
-            }
-        }
-    },
-    "wordsUsedThisMonth": "{used} з {limit} слоў выкарыстана гэты месяц",
-    "@wordsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
-            }
-        }
-    },
-    "insightsUsedThisMonth": "{used} з {limit} ўсвідомленняў атрыманы гэты месяц",
-    "@insightsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
             }
         }
     },
@@ -5298,10 +5273,6 @@
     "@noSpecificDataAccessConfigured": {
         "description": "Message shown when app has no specific data access"
     },
-    "basicPlanDescription": "300 прэміум мін + неабмежавана на прыладзе",
-    "@basicPlanDescription": {
-        "description": "Description of basic plan features in usage page"
-    },
     "minutes": "хвіліны",
     "@minutes": {
         "description": "Unit label for minutes"
@@ -7045,10 +7016,6 @@
     "@cloudProvider": {
         "description": "Tab label for cloud provider option"
     },
-    "premiumMinutesInfo": "300 прэміум-хвілін у месяц. Выберыце «На прыладзе» для неабмежаванай бясплатнай расшыфроўкі.",
-    "@premiumMinutesInfo": {
-        "description": "Info about premium minutes"
-    },
     "viewUsage": "Прагляд выкарыстання",
     "@viewUsage": {
         "description": "Link to view usage"
@@ -7155,10 +7122,6 @@
     "batteryDrainSignificantly": "Дранаж батарэі значна павеліцца.",
     "@batteryDrainSignificantly": {
         "description": "Warning about battery drain"
-    },
-    "premiumMinutesMonth": "300 прэміум-хвілін у месяц. Выберыце «На прыладзе» для неабмежаванай бясплатнай расшыфроўкі. ",
-    "@premiumMinutesMonth": {
-        "description": "Description of premium minutes quota"
     },
     "audioProcessedLocally": "Аудыё апрацоўваецца лакальна. Працуе аўтаномна, больш прыватна, але выкарыстоўвае больш батарэі.",
     "@audioProcessedLocally": {
@@ -10620,6 +10583,7 @@
     "noPeopleYet": "Пакуль няма людзей",
     "deleteTasksTitle": "{count, plural, =1{Выдаліць 1 задачу?} other{Выдаліць задачы: {count}?}}",
     "tasksCountLabel": "{count, plural, =1{1 задача} other{Задач: {count}}}",
+    "homeUnresolvedTasks": "{count, plural, =1{У вас 1 нявыкананае заданне} other{Нявыкананыя заданні: {count}}}",
     "sharedTasksAdded": "{count, plural, =1{Дададзена 1 задача ў ваш спіс} other{Дададзена задач у ваш спіс: {count}}}",
     "sharedTasksAddButton": "{count, plural, =1{Дадаць 1 задачу} other{Дадаць задачы: {count}}}",
     "sharedTasksTitle": "{name} падзяліўся(-лася) {count, plural, =1{1 задачай} other{задачамі: {count}}}",
@@ -11821,11 +11785,16 @@
     "yearlySwitchTitle": "Перайсці на гадавы",
     "yearlySwitchRowSavings": "Зэканомце {amount} за год",
     "yearlySwitchHomeTitle": "Зэканомце {amount} за год з гадавой аплатай",
+    "yearlySwitchFirstYearHeadline": "Штогод: {monthly}/мес у першы год",
+    "yearlySwitchFirstYearBilled": "Аплата раз у год: {price} за першы год, потым {yearly} у год",
     "yearlySwitchHomeSubtitle": "Той жа план, аплата раз на год",
     "yearlySwitchPlanLabel": "План",
     "yearlySwitchPlanValue": "{plan}, {price} за год",
+    "yearlySwitchFirstYearLabel": "Першы год",
+    "yearlySwitchFirstYearValue": "{monthly}/мес, {price} раз у год",
     "yearlySwitchDueToday": "Да аплаты сёння",
     "yearlySwitchRenews": "Падаўжэнне",
+    "yearlySwitchRenewsAt": "{date} за {price}",
     "yearlySwitchCreditNote": "Уключае крэдыт за астатак гэтага месяца.",
     "yearlySwitchDeclined": "Аплата адхілена. Вы застаяцеся на штомесячнай аплаце.",
     "yearlySwitchFailed": "Не ўдалося перайсці. Вы застаяцеся на штомесячнай аплаце.",
@@ -12106,6 +12075,9 @@
     "referralClaimShort": "Атрымаць",
     "paymentDeclinedTitle": "Вашу картку адхілілі",
     "paymentDeclinedMonthlyMessage": "Абнавіце картку або вярніце {plan} за {price} у месяц",
+    "paymentDeclinedAutoMonthlyMessage": "Ваш гадавы плацеж {yearly} не прайшоў. {date} ці пазней мы пераведзём вас на месячны тарыф за {monthly} у месяц. Абнавіце картку, каб застацца на гадавым, або скасуйце ў {settings}.",
+    "monthlyMoveTitle": "Цяпер у вас месячны тарыф",
+    "monthlyMoveMessage": "{date} спісана {price}, падпіска працягваецца штомесяц. Скасаваць можна ў {settings}. Каб вярнуць грошы, напішыце на {email}.",
     "trialChargeDeclinedMessage": "Ваш план Omi не пачаўся. Абнавіце картку, каб уключыць яго.",
     "paymentDeclinedMessage": "Абнавіце картку, каб вярнуць {plan}",
     "hasLinkedTasksLabel": "Ёсць звязаныя задачы",
@@ -12126,12 +12098,13 @@
     "syncTooOldExplanation": "This recording is older than Omi's sync window, so Omi can't transcribe it. Download the audio to keep it, then delete it here.",
     "freeMinutesUsedTitle": "Выкарыстана {used} з {limit, plural, one{{limit} бясплатнай хвіліны} other{{limit} бясплатных хвілін}}",
     "freeMinutesResets": "Скід: {date}",
-    "freeCapTitle": "Вы выкарысталі {minutes} хвілін гэтага месяца",
-    "freeCapBody": "Omi працягвае запіс. Выберыце, як працягнуць транскрыпцыю.",
+    "freeCapBody": "Omi працягвае запіс.",
     "omiProPlanName": "Omi Pro",
     "freeCapProUnlimited": "Неабмежаваная воблачная транскрыпцыя",
     "freeCapProAccuracy": "Найлепшая дакладнасць",
     "freeCapProWaiting": "Транскрыбуе вашы запісы, якія чакаюць",
+    "planChoiceRowTitle": "Omi працягвае запіс",
+    "planChoiceRowSubtitle": "Выберыце, як працягнуць транскрыпцыю",
     "freeCapPhoneSubtitle": "Бясплатна. Застаецца ўключаным, пакуль не пераключыце назад.",
     "transcribingOnThisPhone": "Транскрыпцыя на гэтым тэлефоне",
     "getPro": "Атрымаць Pro",
@@ -12216,6 +12189,8 @@
     "playPaidAppUnavailable": "Недаступна на Android",
     "pageNotAvailableInApp": "Гэтая старонка недаступная ў праграме.",
     "shopOrderPlacedCheckEmail": "Заказ аформлены. Пацвярджэнне прыйдзе на вашу пошту.",
+    "prepaidCodeOnlyEntry": "Актываваць перадаплачаны код",
+    "prepaidCodeOnlyDiscountError": "Тут можна актываваць толькі цалкам перадаплачаныя коды.",
     "prepaidCodeEntry": "Ёсць код?",
     "prepaidCodeTitle": "Актываваць код",
     "prepaidCodeFieldHint": "Увядзіце ваш код",
@@ -12263,7 +12238,7 @@
     "syncDetailsBeingChecked": "Рэзервовыя копіі захаваных размоў",
     "homeLockedTitle": "{count, plural, =1{1 запіс чакае} other{{count} запісаў чакаюць}}",
     "homeLockedSubtitle": "Надзейна захавана · разблакуйце, каб прачытаць",
-    "homeLockedSubtitleNoPlans": "Надзейна захавана, пакуль не абновіцца ваш ліміт",
+    "homeLockedSubtitleNoPlans": "Захавана бяспечна · абнавіце для апрацоўкі",
     "homeTakingLonger": "Займае больш часу, чым звычайна",
     "homeFinishingOpensWhenReady": "Адкрыецца, як толькі будзе гатовая",
     "activityOnThisPhone": "На гэтым тэлефоне",
@@ -12400,7 +12375,7 @@
     "pairingRemoveDevice": "Выдаліць з Omi",
     "pairingRemoveDeviceFailed": "Не ўдалося выдаліць гэту прыладу. Паспрабуйце яшчэ раз або выдаліце яе ў Параметрах > Omi > Аксесуары.",
     "pairingPairNewDevice": "Спалучыць новую прыладу",
-    "pairingNewDeviceHint": "Не бачыце ў спісе? Уключыце яе, паднясіце бліжэй да тэлефона, а потым спалучыце як новую прыладу.",
+    "pairingNewDeviceHint": "Прылады, ужо наладжаныя на гэтым тэлефоне, пералічаны вышэй і не з'явяцца пры спалучэнні новай прылады. Няма ў спісе? Уключыце яе, трымайце побач з тэлефонам, а потым спалучыце.",
     "voiceSetupTitle": "Навучыце Omi распазнаваць галасы",
     "voiceSetupProgress": "Выканана: {done}/{total}",
     "voiceSetupReadyTitle": "Распазнаванне голасу ўключана",
@@ -12642,8 +12617,75 @@
     "homeSampleConversationLine1": "Добры дзень, гэта стаматалогія. Нам трэба перанесці вашу чыстку ў чацвер.",
     "homeSampleConversationLine2": "Пятніца можа падысці. Я праверу і ператэлефаную.",
     "homeSampleConversationLine3": "Добра. У пятніцу а 10 ёсць час. Патэлефануйце да серады, і мы яго пакінем.",
+    "phoneOnlyDownloadAll": "Загрузіць усё",
+    "captureCheckSttKey": "Праверка API-ключа",
+    "captureSttAudioRefused": "Частка аўдыё без транскрыпцыі",
+    "capturePhoneWarm": "Тэлефон нагрэўся, паўза",
     "heldAudioWaitingTitle": "Чакае апрацоўкі",
     "heldAudioWaitingStatus": "Чакае апрацоўкі",
     "heldAudioKeptNotice": "Захавана на вашым тэлефоне. Нашы серверы трымаюць яго 60 дзён.",
-    "heldAudioUpgradeToProcess": "Абнавіце, каб апрацаваць зараз"
+    "heldAudioUpgradeToProcess": "Абнавіце, каб апрацаваць зараз",
+    "cancelOfferMoreDaysBody": "Атрымайце яшчэ {days} дзён бясплатна. Цяпер ваш пробны перыяд доўжыцца да {date}.",
+    "cancelOfferMoreDaysAccept": "Атрымаць яшчэ {days} дзён бясплатна",
+    "cancelOfferMoreDaysApplied": "Гатова. Цяпер ваш бясплатны пробны перыяд доўжыцца да {date}.",
+    "cancelOfferPerMonthFirstYear": "{price}/мес. у першы год",
+    "cancelOfferPerMonthNextYear": "{price}/мес. у наступны год",
+    "cancelOfferBilledYearly": "Аплата раз на год: {amount} {date}, потым {renewal} у год. Сёння нічога не спісваецца.",
+    "cancelOfferSwitchToYearly": "Ваш план пераходзіць на гадавую аплату. Аплата раз на год: {amount} {date}, потым {renewal} у год. Сёння нічога не спісваецца.",
+    "cancelOfferStayPerMonth": "Застацца за {price}/мес.",
+    "cancelOfferBilledApplied": "Гатова. Сума {amount} будзе спісана {date}.",
+    "cancelOfferConfirmTitle": "{amount} будзе спісана {date}",
+    "cancelOfferConfirmBody": "Гэта {price}/мес. на год, потым {renewal} у год. Сёння нічога не спісваецца.",
+    "cancelOfferConfirmSwitchBody": "Ваш план пераходзіць на гадавую аплату. Гэта {price}/мес. на год, потым {renewal} у год. Сёння нічога не спісваецца.",
+    "cancelOfferConfirmKeep": "Захаваць мой план",
+    "deviceCalendarTitle": "Каляндар прылады",
+    "deviceCalendarConnectBody": "Сінхранізуйце календары з гэтай прылады для нататак паседжанняў і чату.",
+    "deviceCalendarAccessOff": "Доступ да календара выключаны. Уключыце яго ў Параметрах.",
+    "deviceCalendarNoCalendars": "На гэтай прыладзе няма календароў.",
+    "deviceCalendarOnThisDevice": "На гэтай прыладзе",
+    "deviceCalendarSynced": "Каляндар сінхранізаваны",
+    "paywallTrialMonthlyNoTrial": "Без бясплатнага пробнага перыяду",
+    "paywallTrialChargedToday": "{price}, спісваецца сёння",
+    "paywallPlanHeadline": "Вось што вы атрымліваеце з Omi Pro.",
+    "syncWaitingAutoRetry": "Ваша аўдыё захавана на гэтым тэлефоне. Omi будзе працягваць спрабаваць загрузіць яго аўтаматычна.",
+    "syncBackupChecking": "Omi правярае, ці атрымаў сервер увесь аўдыё, запісаны ў рэальным часе.",
+    "syncDeleteWholeRecording": "Гэта выдаліць усе аўдыёфайлы ў гэтым запісе ({count}).",
+    "syncPhonePending": "{duration} на гэтым тэлефоне без пацверджанай транскрыпцыі",
+    "syncReviewRecordings": "Прагледзець запісы",
+    "syncPhoneReviewBody": "Даслаць {duration} запісаў з гэтага тэлефона ў Omi для транскрыпцыі? Гэта будзе выкарыстоўваць хмарныя хвіліны.",
+    "syncSendToCloud": "Даслаць у воблака",
+    "syncKeepOnPhone": "Пакінуць на тэлефоне",
+    "syncPhoneReviewFailed": "Гэтыя запісы зараз недаступныя для хмарнай транскрыпцыі. Спрабуйце яшчэ раз пазней.",
+    "checkingRecording": "Праверка запісу…",
+    "noFailedRecordings": "Няма няўдалых запісаў",
+    "reprocessShort": "Перапрацаваць",
+    "chatSourcesCount": "{count, plural, =1{1 крыніца} other{Крыніцы: {count}}}",
+    "taskProjects": "Праекты",
+    "taskProjectUnknown": "Праект недаступны",
+    "taskProjectNew": "Новы праект",
+    "taskProjectRename": "Перайменаваць праект",
+    "taskProjectArchive": "Архіваваць праект",
+    "taskProjectRestore": "Аднавіць праект",
+    "taskProjectAnchor": "Выберыце задачу без прызначэння, каб пачаць гэты праект.",
+    "taskProjectName": "Назва праекта",
+    "taskProjectMove": "Перамясціць у праект",
+    "taskProjectError": "Не атрымалася абнавіць праект. Паспрабуйце яшчэ раз.",
+    "taskProjectLoadError": "Не атрымалася загрузіць праекты.",
+    "taskProjectPartial": "Некаторыя задачы не ўдалося перамясціць. Праверце, ці адносяцца праект і задачы да адной мэты.",
+    "taskProjectArchived": "Архівавана",
+    "taskProjectMismatch": "Выберыце адкрыты праект з той самай мэтай.",
+    "taskProjectAuto": "Дададзена ў {name}",
+    "taskProjectCreateFailed": "Не атрымалася стварыць новы праект. Магчыма, гэтая задача ўжо мае праект.",
+    "projectCreateAction": "Стварыць праект",
+    "projectFirstTask": "Першая задача",
+    "projectChooseTask": "Выбраць наяўную задачу",
+    "projectNoProjects": "Пакуль няма праектаў",
+    "projectEmptyHint": "Групуйце звязаныя задачы ў праекце, каб трымаць іх разам.",
+    "projectAlreadyExists": "Праект з такой назвай ужо існуе.",
+    "projectArchivedHint": "Аднавіце гэты праект, перш чым дадаваць задачы.",
+    "projectSavedTaskRetry": "Задачу захавана. Паспрабуйце яшчэ раз, каб завяршыць стварэнне праекта.",
+    "projectUseTask": "Выкарыстаць гэту задачу",
+    "projectChooseTitle": "Выберыце задачу",
+    "projectCreatedFeedback": "Праект створаны",
+    "taskProjectPickerTitle": "Праект"
 }

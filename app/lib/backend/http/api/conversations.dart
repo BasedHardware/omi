@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:omi/utils/reliability_experiments.dart';
 import 'package:omi/utils/analytics/lag_work_registry.dart';
 import 'sync_upload_refusal.dart';
+export 'sync_upload_refusal.dart' show SyncUploadHttpException;
 import 'wal_retry_manifest.dart';
 import 'package:omi/services/wals/wal_coverage_waits.dart';
 import 'package:omi/backend/preferences.dart';
@@ -1154,27 +1155,6 @@ class UploadFilesResult {
   bool get isQueued => jobId != null;
 }
 
-class SyncUploadHttpException implements Exception {
-  final int statusCode;
-  final String message;
-  final String? reasonCode;
-
-  /// The server's `Retry-After` (delta-seconds) on a 5xx, when provided. The
-  /// sync dispatch and ledger-fence refusals carry one so the client pauses
-  /// instead of failing every remaining batch on the same gate; null when the
-  /// server gave no pacing guidance (e.g. platform-generated 503s).
-  final int? retryAfterSeconds;
-
-  /// Body pacing for one recording's wait; never an account cooldown.
-  final int? recordingWaitSeconds;
-
-  const SyncUploadHttpException(this.statusCode, this.message,
-      {this.retryAfterSeconds, this.reasonCode, this.recordingWaitSeconds});
-
-  @override
-  String toString() => 'SyncUploadHttpException(status=$statusCode): $message';
-}
-
 /// Server-provided classification for a sync upload HTTP 429.
 ///
 /// Fair use is deliberately opt-in: an unknown, proxy-generated, or platform
@@ -1403,14 +1383,6 @@ SyncLocalFilesResponse requireCompleteSyncUpload(SyncLocalFilesResponse response
   return response;
 }
 
-/// Parse a Retry-After header expressed in delta-seconds. Returns null for an
-/// absent or non-integer (HTTP-date) value; the caller falls back to a default.
-int? _parseRetryAfterSeconds(http.Response response) {
-  final raw = response.headers['retry-after'];
-  if (raw == null) return null;
-  return int.tryParse(raw.trim());
-}
-
 /// Classifies a sync 429 without relying on human-readable error text.
 ///
 /// The application-generated restriction response carries this bounded header.
@@ -1481,7 +1453,7 @@ UploadFilesResult? syncContentInProgressResult(http.Response response) {
   if (id == null || id.trim().isEmpty) return null;
   final pollAfterMs = body.pollAfterMs ?? 20000;
   return UploadFilesResult.queued(id,
-      pollAfterMs: max(20000, max(pollAfterMs, (_parseRetryAfterSeconds(response) ?? 10) * 1000)));
+      pollAfterMs: max(20000, max(pollAfterMs, (syncRetryAfterSeconds(response) ?? 10) * 1000)));
 }
 
 String get _syncFilesEndpoint => '${Env.apiBaseUrl}v2/sync-local-files';
@@ -1660,6 +1632,7 @@ Future<UploadFilesResult> uploadLocalFilesV2(
         response.statusCode,
         'Audio file could not be processed by server',
         reasonCode: refusal.reasonCode,
+        serverCode: refusal.serverCode,
       );
     } else if (response.statusCode == 401 || response.statusCode == 403) {
       throw SyncUploadHttpException(response.statusCode, 'Upload authentication failed');
@@ -1670,13 +1643,13 @@ Future<UploadFilesResult> uploadLocalFilesV2(
       if (existingJob != null) return existingJob;
       throw SyncRateLimitedException(
         kind: SyncRateLimitKind.edgeThrottle,
-        retryAfterSeconds: max(60, _parseRetryAfterSeconds(response) ?? 60),
+        retryAfterSeconds: max(60, syncRetryAfterSeconds(response) ?? 60),
         reasonCode: 'sync_content_in_progress',
       );
     } else if (isSyncUploadRateLimitResponse(response)) {
       throw SyncRateLimitedException(
         kind: syncRateLimitKindForResponse(response),
-        retryAfterSeconds: _parseRetryAfterSeconds(response),
+        retryAfterSeconds: syncRetryAfterSeconds(response),
         reasonCode: syncRateLimitReasonCode(response),
         statusCode: response.statusCode,
       );
@@ -1686,15 +1659,13 @@ Future<UploadFilesResult> uploadLocalFilesV2(
       }
       throw const SyncRecoveryWindowExceededException();
     } else if (response.statusCode >= 500) {
-      throw SyncUploadHttpException(
-        response.statusCode,
-        'Server is temporarily unavailable',
-        retryAfterSeconds: _parseRetryAfterSeconds(response),
-        reasonCode: syncUploadServerWaitReasonCode(response),
-        recordingWaitSeconds: syncUploadServerWaitSeconds(response),
-      );
+      throw SyncUploadHttpException.server(response);
     }
-    throw SyncUploadHttpException(response.statusCode, 'Upload failed unexpectedly');
+    throw SyncUploadHttpException(
+      response.statusCode,
+      'Upload failed unexpectedly',
+      serverCode: syncUploadRefusalServerCode(response),
+    );
   } finally {
     lagWork.end(work);
   }
@@ -1743,7 +1714,7 @@ Future<SyncJobFetch> fetchSyncJobStatus(String jobId) async {
     if (outcome == SyncJobFetchOutcome.throttled) {
       return SyncJobFetch.throttled(SyncRateLimitedException(
         kind: syncRateLimitKindForResponse(response),
-        retryAfterSeconds: _parseRetryAfterSeconds(response),
+        retryAfterSeconds: syncRetryAfterSeconds(response),
         reasonCode: syncRateLimitReasonCode(response),
       ));
     }
@@ -1797,7 +1768,7 @@ Future<SyncReceiptBatch> waitForSyncReceipts(List<String> jobs, Future<void> abo
   final response = await http.Response.fromStream(stream).timeout(const Duration(seconds: 5));
   if (response.statusCode == 429) {
     throw SyncRateLimitedException(
-        kind: syncRateLimitKindForResponse(response), retryAfterSeconds: _parseRetryAfterSeconds(response));
+        kind: syncRateLimitKindForResponse(response), retryAfterSeconds: syncRetryAfterSeconds(response));
   }
   if (response.statusCode != 200) throw HttpException('Receipt wait HTTP ${response.statusCode}');
   // omi-perf-allow: history-json-on-ui -- receipts of at most the job ids asked for, independent of history size

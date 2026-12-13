@@ -944,6 +944,30 @@ def test_trial_decline_push_respects_the_account_deletion_block(monkeypatch):
     assert sent == []
 
 
+@pytest.mark.parametrize('hour, sent', [(14, True), (23, False)])
+def test_trial_decline_push_acts_before_stripe_dates_the_first_retry(trial_lane, monkeypatch, hour, sent):
+    # Real order: the past_due subscription event lands while the invoice is at attempt 1 with no
+    # retry date; Stripe sets next_payment_attempt in a later invoice.updated that re-triggers nothing.
+    monkeypatch.setenv('TRIAL_DECLINE_PUSH_MODE', 'on')
+    trial_lane.invoice.update(attempt_count=1, collection_method='charge_automatically', next_payment_attempt=None)
+    trial_lane.hour = hour
+    pending = []
+    monkeypatch.setattr(payment.trial_decline_store, 'add_pending', lambda *args: pending.append(args[:2]))
+
+    async def run():
+        tasks = BackgroundTasks()
+        await payment._handle_stripe_event(_trial_decline_event(), tasks)
+        await tasks()
+        if sent:
+            assert trial_lane.notifications == [TRIAL_PUSH]
+            assert pending == []
+        else:
+            assert trial_lane.notifications == []
+            assert pending == [('user-fixture', 'in-recovery')]
+
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize('status, next_attempt', [('past_due', None), ('unpaid', 1758900000)])
 def test_trial_decline_push_requires_past_due_with_a_retry(trial_lane, monkeypatch, status, next_attempt):
     monkeypatch.setenv('TRIAL_DECLINE_PUSH_MODE', 'on')
@@ -1107,6 +1131,25 @@ def test_switch_off_still_records_while_markers_written_before_it_wait(trial_lan
     asyncio.run(run())
     assert [state[2:5] for state in trial_lane.owner_states] == [('past_due', True, None)]
     assert trial_lane.markers == []
+
+
+@pytest.mark.parametrize('rule_active, waiting, recorded', [(True, True, 1), (True, False, 0), (False, True, 0)])
+def test_switch_off_records_while_an_automatic_move_push_waits(trial_lane, monkeypatch, rule_active, waiting, recorded):
+    """Test yearly-decline-step-down: its 10:00 pass checks the same state. No rule, no extra read."""
+    monkeypatch.setenv('TRIAL_DECLINE_PUSH_MODE', 'off')
+    reads = []
+    monkeypatch.setattr(payment.auto_monthly_runner, 'rule_active', lambda: rule_active)
+    monkeypatch.setattr(payment.auto_monthly_store, 'pushes_exist', lambda: reads.append(1) or waiting)
+    event = _recovery_event(status='past_due', previous_status='past_due')
+
+    async def run():
+        tasks = BackgroundTasks()
+        await payment._handle_stripe_event(event, tasks)
+        await tasks()
+
+    asyncio.run(run())
+    assert len(trial_lane.owner_states) == recorded
+    assert len(reads) == (1 if rule_active else 0)
 
 
 def test_switch_off_with_redis_down_does_not_fail_the_webhook(trial_lane, monkeypatch, caplog):

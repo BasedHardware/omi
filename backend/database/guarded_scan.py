@@ -43,6 +43,7 @@ import logging
 import os
 import threading
 import time
+import weakref
 from typing import Any, Callable, Generic, Hashable, Iterable, TypeVar
 
 from prometheus_client import Counter, Gauge
@@ -83,6 +84,24 @@ class Outcome(enum.Enum):
     PROGRESSED = 'progressed'
     STAYED = 'stayed'
     HELD = 'held'  # Stayed, and the next pass starts no later than this row.
+
+
+# Every scan in this process, so tests can start each one at the head (cursors are process-local).
+_SCANS: 'weakref.WeakSet[GuardedScan]' = weakref.WeakSet()
+# Other process-local scan cursors (a loop that pages outside ``GuardedScan.run``) register their reset here.
+_OTHER_RESETS: list[Callable[[], None]] = []
+
+
+def on_reset_all(reset: Callable[[], None]) -> None:
+    _OTHER_RESETS.append(reset)
+
+
+def reset_all_cursors() -> None:
+    """Start every scan in this process at the head. For tests that run one loop against several stores."""
+    for scan in list(_SCANS):
+        scan.reset()
+    for reset in _OTHER_RESETS:
+        reset()
 
 
 def legacy(loop: str) -> bool:
@@ -140,14 +159,19 @@ class GuardedScan(Generic[Row]):
             raise ValueError('page_size and max_pages must be positive')
         self.loop = loop
         SATURATED.labels(loop=loop)  # Exported at zero from the first scrape, so increase() sees the first pass.
+        # Panel F4: the no-progress rule joins on this series, so a loop that never progresses after a start
+        # must still export it. Starting at construction gives a fresh process one alert window of grace.
+        LAST_PROGRESS.labels(loop=loop).set(time.time())
         self.page_size = page_size
         self.max_pages = max_pages
-        self.progress_budget = page_size if progress_budget is None else max(1, progress_budget)
+        # None: one page of progressed rows ends a pass (the page actually fetched, see ``run``).
+        self.progress_budget = None if progress_budget is None else max(1, progress_budget)
         self.deadline_seconds = deadline_seconds
         self.min_interval_seconds = min_interval_seconds
         self._cursor: Any = None
         self._last_started: float | None = None
         self._lock = threading.Lock()
+        _SCANS.add(self)
 
     def reset(self) -> None:
         with self._lock:
@@ -175,12 +199,25 @@ class GuardedScan(Generic[Row]):
         extra: Tally | None = None,
         clock: Callable[[], float] = time.monotonic,
         log: bool = True,
+        page_size: int | None = None,
+        max_pages: int | None = None,
+        progress_budget: int | None = None,
     ) -> ScanPass:
         """Run one pass. ``fetch(after, limit)`` returns due rows after ``after`` (``None``: the head),
         oldest first; ``key(row)`` is the value the next page starts after. A handler that returns a
         bool means progressed (True) or stayed (False/None). A row error of a ``catch`` type is counted
         and the scan moves on; ``propagate`` types, anything outside ``catch`` and errors from ``fetch``
-        (a failed page read is the caller's existing retry path) end the pass."""
+        (a failed page read is the caller's existing retry path) end the pass. ``page_size`` overrides the
+        configured page for this pass; a caller whose fetch returns fewer rows than the configured page
+        must pass it, or a full short fetch reads as the end of the due rows. ``max_pages`` and
+        ``progress_budget`` override the configured bounds for this pass, for a caller that reads its
+        bounds at pass time."""
+        size = self.page_size if page_size is None else max(1, page_size)
+        pages_cap = self.max_pages if max_pages is None else max(1, max_pages)
+        if progress_budget is not None:
+            budget = max(1, progress_budget)
+        else:
+            budget = size if self.progress_budget is None else self.progress_budget
         result = ScanPass(self.loop, extra=extra if extra is not None else Tally())
         is_legacy = legacy(self.loop)
         started = clock()
@@ -203,8 +240,8 @@ class GuardedScan(Generic[Row]):
         prev = start
         ended_early = False
         try:
-            while result.pages < (1 if is_legacy else self.max_pages):
-                rows = list(fetch(after, self.page_size))
+            while result.pages < (1 if is_legacy else pages_cap):
+                rows = list(fetch(after, size))
                 result.pages += 1
                 result.read += len(rows)
                 for row in rows:
@@ -218,16 +255,16 @@ class GuardedScan(Generic[Row]):
                     prev = key(row)
                 if ended_early:
                     break
-                if len(rows) < self.page_size:
+                if len(rows) < size:
                     result.complete = True
                     break
-                if result.progressed >= self.progress_budget:
+                if result.progressed >= budget:
                     break
                 after = prev
         finally:
             if not is_legacy:
                 with self._lock:
-                    if held and (hold != start or (result.pages < self.max_pages and not result.complete)):
+                    if held and (hold != start or (result.pages < pages_cap and not result.complete)):
                         # Held rows go first next pass: at a row past this pass's start (the scan still
                         # advances), or at the start when the pass stopped early. When the first held row
                         # is this pass's start and the pass read every page it may, or reached the end,
@@ -261,6 +298,10 @@ class GuardedScan(Generic[Row]):
         finally:
             self._export(result, log)
         return result
+
+    def export(self, result: ScanPass, *, log: bool = True) -> None:
+        """Export a pass a caller drove itself (its own paging or fan-out) as this loop's pass."""
+        self._export(result, log)
 
     def _past_deadline(self, started: float, clock: Callable[[], float]) -> bool:
         return self.deadline_seconds is not None and clock() - started >= self.deadline_seconds

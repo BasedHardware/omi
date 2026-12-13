@@ -1,0 +1,259 @@
+package updatesstore
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/api/updates"
+	"github.com/BasedHardware/omi/backend-go/internal/api/updates/rules"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
+)
+
+// feedPath is the cache path Python uses for a feed.
+func feedPath(f updates.Feed) string {
+	switch f {
+	case updates.FeedFirmware:
+		return "github_releases_omi"
+	case updates.FeedDesktop:
+		return "github_releases_desktop"
+	}
+	return "github_releases_unknown"
+}
+
+// feedKeeps is the tag filter of a feed.
+func feedKeeps(f updates.Feed) func(tag string) bool {
+	switch f {
+	case updates.FeedFirmware:
+		return rules.FirmwareTag
+	case updates.FeedDesktop:
+		return rules.DesktopTag
+	}
+	return func(string) bool { return false }
+}
+
+// Event is something worth counting about a load. The set is closed, so it is safe as a
+// metric label.
+type Event string
+
+// The events.
+const (
+	// EventCacheReadFailed: Redis did not answer a read; the load went on as a miss.
+	EventCacheReadFailed Event = "cache_read_failed"
+	// EventCacheWriteFailed: Redis did not accept a write; the answer is unaffected.
+	EventCacheWriteFailed Event = "cache_write_failed"
+	// EventCacheCorrupt: a cached value was not a release list.
+	EventCacheCorrupt Event = "cache_corrupt"
+	// EventReleaseSkipped: a cached item was not shaped like a release and was left out.
+	EventReleaseSkipped Event = "release_skipped"
+	// EventLastGoodServed: the refresh did not produce a list and the last good one was served.
+	EventLastGoodServed Event = "lkg_served"
+	// EventLastGoodAgeUnknown: the served last good list has no recorded time.
+	EventLastGoodAgeUnknown Event = "lkg_age_unknown"
+	// EventCapped: the refresh stopped at the page cap; older releases were not read.
+	EventCapped Event = "release_list_capped"
+	// EventUnavailable: no refresh and no last good list.
+	EventUnavailable Event = "releases_unavailable"
+)
+
+// Events lists every Event value.
+func Events() []Event {
+	return []Event{
+		EventCacheReadFailed, EventCacheWriteFailed, EventCacheCorrupt, EventReleaseSkipped, EventLastGoodServed,
+		EventLastGoodAgeUnknown, EventCapped, EventUnavailable,
+	}
+}
+
+// Lister refreshes a release list from GitHub. internal/adapters/githubreleases implements it.
+type Lister interface {
+	List(ctx context.Context, live interface{ Err() error }, keep func(tag string) bool) rules.Refresh
+}
+
+// ReleaseLists serves release lists from the cache shared with Python, refreshing from
+// GitHub on a miss. It is safe for concurrent use.
+type ReleaseLists struct {
+	cache   cache
+	github  Lister
+	clock   clock.Clock
+	observe func(updates.Feed, Event)
+}
+
+// NewReleaseLists returns the store. observe is called for each Event; it may be nil.
+// namespace must be empty outside tests.
+func NewReleaseLists(redis *redisx.Client, github Lister, c clock.Clock, namespace string, observe func(updates.Feed, Event)) (*ReleaseLists, error) {
+	if redis == nil || github == nil || c == nil {
+		return nil, errors.New("updatesstore: redis, a lister and a clock are required")
+	}
+	if observe == nil {
+		observe = func(updates.Feed, Event) {}
+	}
+	return &ReleaseLists{cache: cache{redis: redis, namespace: namespace}, github: github, clock: c, observe: observe}, nil
+}
+
+// Loaded is a release list and where it came from.
+type Loaded struct {
+	Releases []rules.Release
+	// Source is ListFresh (the live cache or a refresh), ListLastGood or ListEmpty. It is
+	// never ListUnavailable: that is updates.ErrReleasesUnavailable.
+	Source rules.ListSource
+	// LastGoodAge is how old a served last-known-good list is; AgeKnown is false when its
+	// time was never recorded.
+	LastGoodAge time.Duration
+	AgeKnown    bool
+	// Cause is why the refresh failed, when Source is ListLastGood.
+	Cause rules.FetchCause
+}
+
+// Load implements updates.Releases.
+func (s *ReleaseLists) Load(ctx context.Context, call apix.Call, feed updates.Feed) (updates.ReleaseList, error) {
+	loaded, err := s.Read(ctx, call, feed)
+	return updates.ReleaseList{Releases: loaded.Releases, Source: loaded.Source}, err
+}
+
+// Read returns the feed's releases and where they came from. A cached list is served as it
+// is. On a miss the list is refreshed; only a complete refresh is recorded as good, and a
+// failed one serves the last good list or returns updates.ErrReleasesUnavailable.
+//
+// live is the request's apix.Call; only its Err is used.
+func (s *ReleaseLists) Read(ctx context.Context, live interface{ Err() error }, feed updates.Feed) (Loaded, error) {
+	if err := live.Err(); err != nil {
+		return Loaded{}, err
+	}
+	if raw, ok := s.read(ctx, feed, feedPath(feed)); ok {
+		return s.loaded(feed, raw, rules.ListFresh), nil
+	}
+	refresh := s.github.List(ctx, live, feedKeeps(feed))
+	if refresh.Outcome == rules.FetchCapped {
+		s.observe(feed, EventCapped)
+	}
+	lastGood, hasLastGood := []json.RawMessage(nil), false
+	if refresh.Outcome == rules.FetchEmpty || refresh.Outcome == rules.FetchFailed {
+		lastGood, hasLastGood = s.read(ctx, feed, feedPath(feed)+":lkg")
+		hasLastGood = hasLastGood && len(lastGood) > 0
+	}
+	plan := rules.PlanReleaseList(refresh.Outcome, hasLastGood)
+	switch plan.Serve {
+	case rules.ListFresh:
+		s.write(ctx, feed, feedPath(feed), refresh.Raw, plan.LiveTTL)
+		if plan.StoreLastGood {
+			s.recordLastGood(ctx, feed, refresh.Raw)
+		}
+		return s.loaded(feed, refresh.Raw, rules.ListFresh), nil
+	case rules.ListLastGood:
+		s.write(ctx, feed, feedPath(feed), lastGood, plan.LiveTTL)
+		s.observe(feed, EventLastGoodServed)
+		loaded := s.loaded(feed, lastGood, rules.ListLastGood)
+		loaded.Cause = refresh.Cause
+		loaded.LastGoodAge, loaded.AgeKnown = s.lastGoodAge(ctx, feed)
+		return loaded, nil
+	case rules.ListEmpty:
+		s.write(ctx, feed, feedPath(feed), nil, plan.LiveTTL)
+		return Loaded{Source: rules.ListEmpty}, nil
+	case rules.ListUnavailable:
+	}
+	s.observe(feed, EventUnavailable)
+	return Loaded{Cause: refresh.Cause}, updates.ErrReleasesUnavailable
+}
+
+func (s *ReleaseLists) loaded(feed updates.Feed, raw []json.RawMessage, source rules.ListSource) Loaded {
+	releases, skipped := decodeReleases(raw)
+	for range skipped {
+		s.observe(feed, EventReleaseSkipped)
+	}
+	if len(releases) == 0 && source == rules.ListFresh {
+		source = rules.ListEmpty
+	}
+	return Loaded{Releases: releases, Source: source}
+}
+
+// read returns a cached list. A Redis failure or a value that is not a list is a miss.
+func (s *ReleaseLists) read(ctx context.Context, feed updates.Feed, path string) ([]json.RawMessage, bool) {
+	payload, ok, err := s.cache.get(ctx, path)
+	if err != nil {
+		s.observe(feed, EventCacheReadFailed)
+		return nil, false
+	}
+	if !ok {
+		return nil, false
+	}
+	raw, ok := decodeList(payload)
+	if !ok {
+		s.observe(feed, EventCacheCorrupt)
+	}
+	return raw, ok
+}
+
+func (s *ReleaseLists) write(ctx context.Context, feed updates.Feed, path string, raw []json.RawMessage, ttl time.Duration) {
+	payload, err := encodeList(raw)
+	if err == nil {
+		err = s.cache.set(ctx, path, payload, ttl)
+	}
+	if err != nil {
+		s.observe(feed, EventCacheWriteFailed)
+	}
+}
+
+// recordLastGood stores the list and the time it was fetched. The time lives in its own key
+// because the list's value is shared with Python, which expects a bare list there.
+func (s *ReleaseLists) recordLastGood(ctx context.Context, feed updates.Feed, raw []json.RawMessage) {
+	s.write(ctx, feed, feedPath(feed)+":lkg", raw, rules.ReleaseListLastGoodTTL)
+	stamp, err := json.Marshal(s.clock.Now().UTC().Format(time.RFC3339Nano))
+	if err == nil {
+		err = s.cache.set(ctx, feedPath(feed)+":lkg:at", string(stamp), rules.ReleaseListLastGoodTTL)
+	}
+	if err != nil {
+		s.observe(feed, EventCacheWriteFailed)
+	}
+}
+
+func (s *ReleaseLists) lastGoodAge(ctx context.Context, feed updates.Feed) (time.Duration, bool) {
+	payload, ok, err := s.cache.get(ctx, feedPath(feed)+":lkg:at")
+	var recorded string
+	if err != nil || !ok || json.Unmarshal([]byte(payload), &recorded) != nil {
+		s.observe(feed, EventLastGoodAgeUnknown)
+		return 0, false
+	}
+	age, known := rules.LastGoodAge(recorded, s.clock.Now())
+	if !known {
+		s.observe(feed, EventLastGoodAgeUnknown)
+	}
+	return age, known
+}
+
+// wireRelease is a GitHub release as the rules read it.
+type wireRelease struct {
+	Tag         string      `json:"tag_name"`
+	Draft       bool        `json:"draft"`
+	Prerelease  bool        `json:"prerelease"`
+	PublishedAt string      `json:"published_at"`
+	Body        string      `json:"body"`
+	Assets      []wireAsset `json:"assets"`
+}
+
+type wireAsset struct {
+	Name string `json:"name"`
+	URL  string `json:"browser_download_url"`
+}
+
+// decodeReleases turns raw releases into the values the rules read. An item that is not
+// shaped like a release is left out and counted: it cannot be offered to anyone.
+func decodeReleases(raw []json.RawMessage) (releases []rules.Release, skipped int) {
+	for _, item := range raw {
+		var wire wireRelease
+		if err := json.Unmarshal(item, &wire); err != nil {
+			skipped++
+			continue
+		}
+		release := rules.Release{
+			Tag: wire.Tag, Draft: wire.Draft, Prerelease: wire.Prerelease, PublishedAt: wire.PublishedAt, Body: wire.Body,
+		}
+		for _, asset := range wire.Assets {
+			release.Assets = append(release.Assets, rules.Asset{Name: asset.Name, URL: asset.URL})
+		}
+		releases = append(releases, release)
+	}
+	return releases, skipped
+}
