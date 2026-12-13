@@ -91,10 +91,11 @@ abstract final class NewOwnerCloseOffer {
 /// charge and renewal terms beside it (App Store 3.1.2). Built from the app theme (surfaces, type
 /// scale, pill button), so it follows light and dark like every other sheet.
 class NewOwnerOfferSheet extends StatelessWidget {
-  const NewOwnerOfferSheet({super.key, required this.offer, this.claimEnabled = true});
+  const NewOwnerOfferSheet({super.key, required this.offer, this.claimEnabled = true, this.claimPending = false});
 
   final NewOwnerOffer offer;
   final bool claimEnabled;
+  final bool claimPending;
 
   /// "US$199.00" reads as "US$199" on the card when it has no cents; the terms keep the exact amount.
   static String _whole(int amountMinor, String currency) {
@@ -171,6 +172,7 @@ class NewOwnerOfferSheet extends StatelessWidget {
           OmiButton(
             key: const Key('new_owner_offer_accept'),
             label: l10n.newOwnerOfferCta,
+            isLoading: claimPending,
             onPressed: claimEnabled ? () => Navigator.of(context).pop(true) : null,
             expand: true,
             pill: true,

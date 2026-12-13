@@ -36,9 +36,9 @@ const _offer = PaywallOffer(
 
 final _now = DateTime(2026, 12, 9, 10);
 
-NewOwnerOffer _window(NewOwnerOfferState state) => NewOwnerOffer(
+NewOwnerOffer _window(NewOwnerOfferState state, {DateTime? expiresAt}) => NewOwnerOffer(
       state: state,
-      expiresAt: DateTime(2026, 12, 16, 10),
+      expiresAt: expiresAt ?? DateTime(2026, 12, 16, 10),
       regularAmountMinor: 26991,
       offerAmountMinor: 19900,
       currency: 'usd',
@@ -120,6 +120,7 @@ Future<_Run> _open(
   Future<PaywallDeclineOffer?>? pendingAnswer,
   Future<NewOwnerOffer?> Function()? confirmShown,
   PaywallDeclineOffer? recoveredAnswer,
+  Clock? offerClock,
   PaywallCheckoutOutcome after = PaywallCheckoutOutcome.purchased,
   Brightness brightness = Brightness.light,
 }) async {
@@ -138,7 +139,7 @@ Future<_Run> _open(
                     source: 'settings',
                     offer: _offer,
                     now: _now,
-                    clock: Clock.fixed(_now),
+                    clock: offerClock ?? Clock.fixed(_now),
                     declineOffer: () async {
                       if (++run.asked > 1) return recoveredAnswer;
                       if (pendingAnswer != null) return pendingAnswer;
@@ -176,10 +177,12 @@ Future<_Run> _open(
   await tester.tap(find.text('open'));
   await tester.pumpAndSettle();
   await tester.tap(find.byKey(const Key('trial_paywall_cta')));
-  if (pendingAnswer == null) {
-    await tester.pumpAndSettle();
-  } else {
+  if (pendingAnswer != null) {
     await tester.pump();
+  } else if (confirmShown != null) {
+    await settleRenderFrames(tester);
+  } else {
+    await tester.pumpAndSettle();
   }
   return run;
 }
@@ -350,6 +353,8 @@ void main() {
     final run = await _open(tester, answer: _firstYear, confirmShown: () => confirmation.future);
     final claim = find.byKey(const Key('new_owner_offer_accept'));
     expect(tester.widget<OmiButton>(claim).onPressed, isNull);
+    expect(tester.widget<OmiButton>(claim).isLoading, isTrue);
+    expect(find.descendant(of: claim, matching: find.byType(OmiSpinner)), findsOneWidget);
     await captureRenderFrame(tester, 'paywall-decline-confirmation-pending');
     await tester.tap(claim);
     expect(run.newOwnerCheckouts, isEmpty);
@@ -386,6 +391,7 @@ void main() {
     expect(run.asked, 2);
     expect(run.confirmed, 1);
     expect(tester.widget<OmiButton>(claim).onPressed, isNotNull);
+    expect(tester.widget<OmiButton>(claim).isLoading, isFalse);
 
     await tester.tap(claim);
     await tester.pumpAndSettle();
@@ -408,6 +414,28 @@ void main() {
     expect(run.newOwnerCheckouts, isEmpty);
     expect(find.byType(NewOwnerOfferSheet), findsNothing);
     expect(find.byKey(const Key('trial_paywall_monthly_offer_accept')), findsNothing);
+  });
+
+  testWidgets('an open first-year window falls back to monthly when it expires on screen', (tester) async {
+    final start = tester.binding.clock.now();
+    final offerClock = Clock(() => _now.add(tester.binding.clock.now().difference(start)));
+    final offer = _window(NewOwnerOfferState.open, expiresAt: _now.add(const Duration(seconds: 5)));
+    final run = await _open(
+      tester,
+      answer: PaywallDeclineOffer(arm: PaywallDeclineArm.firstYear, newOwnerOffer: offer),
+      offerClock: offerClock,
+    );
+    final claim = find.byKey(const Key('new_owner_offer_accept'));
+    expect(tester.widget<OmiButton>(claim).onPressed, isNotNull);
+    expect(tester.widget<OmiButton>(claim).isLoading, isFalse);
+
+    await tester.pump(offer.expiresAt!.difference(offerClock.now()));
+    await tester.pumpAndSettle();
+    expect(find.byType(NewOwnerOfferSheet), findsNothing);
+    expect(find.byKey(const Key('trial_paywall_monthly_offer_accept')), findsOneWidget);
+    expect(run.confirmed, 0);
+    expect(run.asked, 1);
+    expect(run.newOwnerCheckouts, isEmpty);
   });
 
   testWidgets('first year after the window closed: still exposed, the shipped monthly sheet', (tester) async {

@@ -96,6 +96,7 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
   bool _monthlyOffered = false;
   bool _offerReported = false;
   Timer? _dayTimer;
+  Timer? _firstYearExpiryTimer;
 
   OnboardingPaywallArms? _arms;
   bool _readingArms = false;
@@ -187,6 +188,7 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
   @override
   void dispose() {
     _dayTimer?.cancel();
+    _firstYearExpiryTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _slides.dispose();
     super.dispose();
@@ -470,12 +472,15 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
       builder: (sheetContext) {
         if (!scheduled) {
           scheduled = true;
+          final route = ModalRoute.of(sheetContext);
           bool sheetIsCurrent() =>
-              mounted &&
-              !_dismissed &&
-              sheetContext.mounted &&
-              ModalRoute.of(sheetContext)?.isCurrent == true &&
-              SharedPreferencesUtil().uid == uid;
+              mounted && !_dismissed && route?.isCurrent == true && SharedPreferencesUtil().uid == uid;
+          void showMonthlyFallback() {
+            if (!sheetIsCurrent()) return;
+            fallback = true;
+            route?.navigator?.pop();
+          }
+
           WidgetsBinding.instance.addPostFrameCallback((_) async {
             if (!sheetIsCurrent()) {
               confirmation.complete(null);
@@ -489,9 +494,13 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
               offer = await _recoverFirstYearOffer();
             }
             confirmation.complete(offer);
-            if (offer == null && sheetIsCurrent() && sheetContext.mounted) {
-              fallback = true;
-              Navigator.of(sheetContext).pop();
+            if (!sheetIsCurrent()) return;
+
+            final now = _clock.now();
+            if (offer == null || !offer.isOpenAt(now)) {
+              showMonthlyFallback();
+            } else {
+              _firstYearExpiryTimer = Timer(offer.expiresAt!.difference(now), showMonthlyFallback);
             }
           });
         }
@@ -499,11 +508,17 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
           future: confirmation.future,
           builder: (_, snapshot) {
             final offer = snapshot.data ?? preview;
-            return NewOwnerOfferSheet(offer: offer, claimEnabled: offer.isOpenAt(_clock.now()));
+            return NewOwnerOfferSheet(
+              offer: offer,
+              claimEnabled: offer.isOpenAt(_clock.now()),
+              claimPending: preview.canStart && snapshot.connectionState == ConnectionState.waiting,
+            );
           },
         );
       },
     );
+    _firstYearExpiryTimer?.cancel();
+    _firstYearExpiryTimer = null;
     PaywallCheckoutOutcome? outcome;
     if (claimed == true && mounted && !_dismissed && SharedPreferencesUtil().uid == uid) {
       setState(() => _busy = true);
