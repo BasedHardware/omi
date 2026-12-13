@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-activity-held-transcript.png",
+      "platform": "mobile-ios",
+      "description": "Activity shows an uploaded recording with unavailable transcription beside two allowance-held conversations. Rendered by held_audio_pages_render_test.dart with synthetic data.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}
