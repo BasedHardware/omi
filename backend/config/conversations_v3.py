@@ -72,6 +72,17 @@ def bounded_pending_enabled() -> bool:
     return default_on('CONVERSATIONS_V3_BOUNDED_PENDING')
 
 
+WAKE_COALESCE_ENV = 'CONVERSATIONS_V3_WAKE_COALESCE'
+
+
+def wake_coalesce_enabled() -> bool:
+    """Default off (SCA-6050 Phase 1): ``on`` gives fewer builder wakes for the same owed work. Unset or off keeps
+    every wake as on main: a wake per write on an already-owed recording, one per unfinished group, hold and
+    settlement deadline, a lease-token-named continuation per paged pass, and an unprobed ``instant_live_text``
+    follow-up. Read per call, so a change applies at the next wake without a restart."""
+    return default_off(WAKE_COALESCE_ENV)
+
+
 def commit_lease_renewal_enabled() -> bool:
     """Default on: a multi-batch projection commit renews the pass's lease before each later batch."""
     return default_on('CONVERSATIONS_V3_COMMIT_LEASE_RENEWAL')
@@ -112,6 +123,18 @@ def size_quarantine_filters() -> bool:
     """Whether live seeding skips held ids: load filters only on a bounded (UnlockedPage) pass, which needs
     CONVERSATIONS_V3_BOUNDED_PENDING. The sweep and the pass chain skip held ids under exactly this condition."""
     return size_quarantine_enabled() and bounded_pending_enabled()
+
+
+def head_set_aside_enabled() -> bool:
+    """Default off. A pending recording whose own closure keeps overflowing a closure budget, alone in its pass and
+    in time, is set aside like a size-quarantined one so the recordings behind it are placed. The same for one
+    that alone keeps planning a new conversation under a deleted id (target_deleted)."""
+    return default_off('CONVERSATIONS_V3_HEAD_SET_ASIDE')
+
+
+def head_set_aside_filters() -> bool:
+    """Whether such heads are set aside and skipped: the size quarantine's list and skips carry them."""
+    return head_set_aside_enabled() and size_quarantine_filters()
 
 
 def finish_no_pointer_enabled() -> bool:
@@ -198,6 +221,13 @@ def absorb_late_speech_enabled() -> bool:
     or inside it, joins that card (one notes rewrite under ``planner.late_rewrite``) instead of becoming a
     card of its own. Off restores separate late cards."""
     return default_on('CONVERSATIONS_V3_ABSORB_LATE_SPEECH')
+
+
+def pending_capture_hold_enabled() -> bool:
+    """Default on. An automatic stretch does not lock while a capture beside it still owes its transcript
+    (``v3/pending_hold.py``), so its speech joins the card instead of starting one seconds later. Off restores the
+    plain lock delay."""
+    return default_on('CONVERSATIONS_V3_PENDING_CAPTURE_HOLD')
 
 
 def sitdown_at_default_enabled() -> bool:
@@ -320,6 +350,22 @@ def max_window_seconds() -> int:
     except ValueError:
         return DEFAULT_MAX_WINDOW_SECONDS
     return value if value == 0 or 120 <= value <= DEFAULT_MAX_WINDOW_SECONDS else DEFAULT_MAX_WINDOW_SECONDS
+
+
+OUTLINE_POLICIES = ('off', 'key', 'key_np')
+
+
+def outline_policy() -> str:
+    """``OMI_V3_OUTLINE_POLICY``: how the v3 builder stores and finds a stretch's outline.
+
+    ``key`` (default, and any unknown value): the stretch's own messages, including its pinned language rule,
+    and the preceding conversation's title and line. The account background (profile, bound people, the day's
+    earlier titles) is out of the key and is read only for a model call. ``key_np``: ``key``, with the preceding
+    conversation also left out of the key (it stays in the prompt). ``off``: the kill switch, the earlier key
+    over the whole prompt.
+    """
+    value = os.getenv('OMI_V3_OUTLINE_POLICY', 'key').strip().lower()
+    return value if value in OUTLINE_POLICIES else 'key'
 
 
 def backfill_enabled() -> bool:

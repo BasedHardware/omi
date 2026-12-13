@@ -569,6 +569,7 @@
         "google.cloud.firestore_v1.base_query",
         "google.cloud.firestore_v1.base_query.BaseCompositeFilter",
         "google.cloud.firestore_v1.base_query.FieldFilter",
+        "google.cloud.firestore_v1.base_query.Or",
         "google.cloud.firestore_v1.bulk_writer",
         "google.cloud.firestore_v1.bulk_writer.BulkWriter",
         "google.cloud.firestore_v1.bulk_writer.OperationRetry",

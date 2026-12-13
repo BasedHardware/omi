@@ -18,8 +18,8 @@ grants before storing metadata.
 | `OMI_PLUGIN_COOKIE_SECRET` | The nine standalone OAuth plugins | Base64url-encoded 32 random bytes. Use a distinct stable secret per service and share it across that service's replicas. |
 | `OMI_PLUGIN_REPLAY_REDIS_URL` or `OMI_PLUGIN_REPLAY_DB_PATH` | The nine standalone OAuth plugins | Set one. Use shared Redis for replicas or an absolute SQLite path on a persistent volume for a single instance. |
 
-The registry accepts only `backup_audio` and `zapier_connection` as privileged
-capabilities. For example:
+The registry accepts only `backup_audio`, `zapier_connection` and `voice_origin`
+as privileged capabilities. For example:
 
 ```json
 {
@@ -85,6 +85,31 @@ and conversation eligibility. HEAD is metadata-only. GET uses the canonical
 saved-audio playback manifest. pCloud uses HEAD to recheck access before
 provider writes, including transcript-only jobs. It only fetches the audio
 manifest when the account enabled audio backup.
+
+A chat turn carries the stored ID of the message that started it. Chat tools of
+an app with `voice_origin` receive it in the signed payload (the query for GET
+tools) under exactly one field: `_omi_voice_message_id` when a voice message
+started the turn, `_omi_typed_message_id` when the user typed it in Ask Omi.
+Re-entries, messaging-channel turns and stateless reply generation carry
+neither. The backend drops any value the model supplied under either name.
+Other apps and MCP tools never receive them.
+
+A `voice_origin` tool response that is a JSON object may include
+`"omi_turn_handled": true`, but only when the app holds a receipt (routed or
+accepted and pending) for that exact message ID. The backend honors it only on a
+call that carried one of the two IDs. For the rest of that turn, every phone
+device tool (`search_contacts`, `propose_message`, `request_permission`)
+returns this result without reaching the phone:
+
+```json
+{"ok": false, "reason": "handled_by_app", "app_id": "<app id>", "error": "..."}
+```
+
+The model sees the app's `result` (else `message`) and a note to answer from
+the receipt. The state lives in one turn, so other turns of the same or other
+accounts are unaffected. A `voice_origin` app's tool descriptions also tell the
+model to call them before those device tools when the request may be the app's.
+Accounts without such an app see no prompt or tool change.
 
 The Zapier setup page validates its launch URL and binds its forms to the
 grant with a secure, host-only CSRF cookie. Connect and disconnect exchange

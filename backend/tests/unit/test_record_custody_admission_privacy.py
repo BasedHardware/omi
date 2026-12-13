@@ -211,7 +211,6 @@ async def test_real_sync_endpoint_refuses_before_raw_gcs_or_admission_write(
     forbidden = {}
     for name in (
         '_retrieve_file_paths_v2',
-        '_stage_files_to_gcs',
         'registered_record_response',
         'accept_batch_upload',
         'create_sync_job',

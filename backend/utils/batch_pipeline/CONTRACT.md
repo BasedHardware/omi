@@ -163,6 +163,7 @@ each table entry names the function after the alias:
   U = `database/batch_pipeline_projection_release.py`;
   H = `utils/batch_pipeline/held_dead_letter.py`.
 - F = `database/conversation_finalization_jobs.py`;
+- K = `database/batch_pipeline_scan_parking.py` (`BATCH_SCAN_PARKING`, SCA-7495 PR-3: adds optional scheduling-only `parked_until` and `parked_step` fields on `results` rows while backing off existing `projection_finish_due_at` / `projection_followup_due_at` clocks with exact-preimage fencing; cleared on unpark/state moves; never changes `projection_state` or custody ownership).
   C = `utils/conversations/lifecycle.py`; A = `database/record_audio.py`.
 
 `none` means no such current mechanism, not an exemption from future work.

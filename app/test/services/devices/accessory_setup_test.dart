@@ -365,6 +365,90 @@ void main() {
       );
       expect((await setup.pick()).outcome, AccessoryPickOutcome.unavailable);
       expect(await setup.remove('A'), isFalse);
+      expect(await setup.removeAll(), 0);
+    });
+
+    test('debug-log breadcrumbs carry counts and codes, never an identifier or a device name', () async {
+      const id = 'A1B2C3D4-0000-4000-8000-000000000001';
+      final logged = <Map<String, Object?>>[];
+      final setup = AccessorySetup(
+        isIOS: true,
+        debugLog: logged.add,
+        invoke: (method, [args]) async => switch (method) {
+          'isSupported' => true,
+          'status' => {
+              'active': true,
+              'accessories': [
+                {'bluetoothId': id, 'state': 'authorized', 'name': 'Alex’s Omi', 'serviceUuid': omiServiceUuid},
+                {'bluetoothId': 'B1B2C3D4-0000-4000-8000-000000000002', 'state': 'awaitingAuthorization'},
+              ],
+            },
+          'pick' => {
+              'outcome': 'unavailable',
+              'error': 'ASErrorDomain:550',
+              'stage': 'show_picker',
+              'refusal': 'central_alive',
+              'central': 'released',
+              'bluetooth': 'allowed',
+              'retry': 'failed',
+            },
+          'remove' => {'removed': false, 'found': true, 'error': 'ASErrorDomain:$id'},
+          'removeAll' => {'found': 2, 'removed': 1, 'failed': 1, 'reconnectTargets': 3},
+          _ => null,
+        },
+      );
+      expect(await setup.authorizedDevices(savedBluetoothId: id), hasLength(1));
+      await setup.pick();
+      await setup.pick(preferKnownExcluding: [id]);
+      await setup.remove(id);
+      expect(await setup.removeAll(), 1);
+
+      expect(logged[0], {
+        'action': 'status',
+        'active': true,
+        'accessories': 2,
+        'authorized_count': 1,
+        'saved_authorized': true,
+      });
+      expect(logged[1], containsPair('action', 'pick'));
+      expect(logged[1], containsPair('has_exclude', false));
+      expect(logged[1], containsPair('outcome', 'unavailable'));
+      expect(logged[1], containsPair('known', false));
+      expect(logged[1], containsPair('error', 'ASErrorDomain:550'));
+      expect(logged[1], containsPair('stage', 'show_picker'));
+      expect(logged[1], containsPair('picker_refusal', 'central_alive'));
+      expect(logged[1], containsPair('picker_central', 'released'));
+      expect(logged[1], containsPair('bluetooth_permission', 'allowed'));
+      expect(logged[1], containsPair('picker_retry', 'failed'));
+      expect(logged[2], containsPair('has_exclude', true));
+      expect(logged[3], {'action': 'remove', 'removed': false, 'found': true, 'error': 'native_error'});
+      expect(logged[4], {'action': 'remove_all', 'found': 2, 'removed': 1, 'failed': 1, 'reconnect_targets': 3});
+      final text = logged.toString();
+      expect(text, isNot(contains('A1B2C3D4')));
+      expect(text, isNot(contains('B1B2C3D4')));
+      expect(text, isNot(contains('Alex')));
+    });
+
+    test('removeAll reaches native on every iOS version, never off iOS', () async {
+      final calls = <String>[];
+      final ios17 = AccessorySetup(
+        isIOS: true,
+        debugLog: (_) {},
+        invoke: (method, [args]) async {
+          calls.add(method);
+          return switch (method) {
+            'isSupported' => false,
+            'removeAll' => {'found': 0, 'removed': 0, 'failed': 0, 'reconnectTargets': 1},
+            _ => null,
+          };
+        },
+      );
+      expect(await ios17.removeAll(), 0);
+      expect(calls, ['removeAll'], reason: 'saved-reconnect targets exist before iOS 18 too');
+      final android =
+          AccessorySetup(isIOS: false, debugLog: (_) {}, invoke: (method, [args]) async => calls.add(method));
+      expect(await android.removeAll(), 0);
+      expect(calls, ['removeAll']);
     });
   });
 

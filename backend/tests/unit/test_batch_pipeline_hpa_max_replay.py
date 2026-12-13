@@ -134,9 +134,9 @@ def _replay(recommendations, config):
 
 
 def test_max_of_two_dominates_ready_only_and_never_starves_below_capacity_ceiling():
-    # Pin the floor this window last exercised (6): it proves the signal design, and at the
-    # live floor of 12 (2026-12-01) a ready-only fleet never starves in this 1 Nov window, so
-    # the final assertion would have nothing left to detect. The ceiling is the production
+    # Pin the floor this window last exercised (6, the production floor again since
+    # 2026-12-09): it proves the signal design, and at a floor of 12 a ready-only fleet never
+    # starves in this 1 Nov window, so the final assertion would have nothing left to detect. The ceiling is the production
     # value (24, a target of 2026-12-01). It does not bind in this window: the fleet peaks at
     # 15, where the earlier ceiling of 12 clipped it at 12, and no minute's demand is above
     # what either ceiling can serve, so the starvation check below requires zero starved minutes.
@@ -188,3 +188,19 @@ def test_max_of_two_dominates_ready_only_and_never_starves_below_capacity_ceilin
         t for t, replicas in ready_only if replicas * CHAIN_CEILING_PER_WORKER < (_interp(chain, t) or 0)
     ]
     assert ready_only_starved
+
+
+def test_shadow_replay_separates_parked_stock_from_peak_chain_and_unknown_sample():
+    config = dict(_replay_config(), min_replicas=6, max_replicas=24)
+
+    def demand(ready, chain):
+        return max(
+            _recommendation(ready, config['ready_target'], config),
+            _recommendation(chain, config['chain_target'], config),
+        )
+
+    assert demand(11_000, 2) == 24
+    assert demand(41, 2) == 6
+    assert demand(41, 13.4) == 24
+    assert demand(41 * 15, 2) == 15
+    assert _recommendation(None, config['ready_target'], config) is None

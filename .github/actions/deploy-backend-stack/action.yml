@@ -440,12 +440,12 @@ runs:
       run: python3 -m pip install -q pyyaml
 
     - name: Resolve production backend memory
-      if: ${{ inputs.runtime_env == 'prod' && inputs.integration_only != 'true' && (inputs.cloud_run_service == 'all' || inputs.cloud_run_service == 'backend' || inputs.cloud_run_service == 'backend-sync') }}
+      if: ${{ inputs.runtime_env == 'prod' && inputs.integration_only != 'true' && (inputs.cloud_run_service == 'all' || inputs.cloud_run_service == 'backend' || inputs.cloud_run_service == 'backend-sync' || inputs.cloud_run_service == 'backend-integration') }}
       id: ops-memory
       shell: bash
       run: |
         set -euo pipefail
-        for service in backend backend-sync; do
+        for service in backend backend-sync backend-integration; do
           memory="$(python3 "$DEPLOY_CONTROL_SCRIPTS/ops_train.py" render-memory --env prod --service "$service")"
           echo "${service//-/_}=$memory" >> "$GITHUB_OUTPUT"
         done
@@ -1411,7 +1411,7 @@ runs:
           ${{ steps.runtime-env.outputs.backend_integration_identity_flags }}
           ${{ steps.runtime-env.outputs.backend_integration_flags }}
           --cpu=2
-          --memory=${{ inputs.runtime_env == 'prod' && '4Gi' || '2Gi' }}
+          --memory=${{ inputs.runtime_env == 'prod' && steps.ops-memory.outputs.backend_integration || '2Gi' }}
           --concurrency=${{ inputs.runtime_env == 'prod' && '80' || '40' }}
           --min-instances=${{ inputs.runtime_env == 'prod' && '3' || '0' }}
           --max-instances=${{ steps.live-integration-max-scale.outputs.max_scale }}

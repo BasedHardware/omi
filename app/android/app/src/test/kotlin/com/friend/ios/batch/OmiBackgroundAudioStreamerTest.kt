@@ -510,4 +510,68 @@ class OmiBackgroundAudioStreamerTest {
         assertEquals(listOf(1, 2, 3), h.sockets.single().values())
         assertEquals(1, h.renewals.size)
     }
+
+    @Test fun `slow early renewal of a still valid token holds the socket for 2 seconds only`() {
+        val h = Harness()
+        val valid = jwt(h.time + 4 * 60_000)
+        h.prefs.values["nativeAuthToken"] = valid
+        h.frame(1)
+        h.time += 1_999
+        h.frame(2)
+        assertTrue(h.sockets.isEmpty())
+        h.time += 1
+        h.frame(3)
+        assertEquals("Bearer $valid", h.sockets.single().request().header("Authorization"))
+        h.sockets.single().open()
+        assertEquals(listOf(1, 2, 3), h.sockets.single().values())
+        assertEquals(1, h.renewals.size)
+    }
+
+    @Test fun `handshake refused after a slow early renewal renews once more and holds the socket`() {
+        val h = Harness()
+        h.prefs.values["nativeAuthToken"] = jwt(h.time + 4 * 60_000)
+        h.frame(1)
+        h.time += 2_000
+        h.frame(2)
+        h.sockets.single().refuse(401)
+        assertEquals(2, h.renewals.size)
+        // Held behind the refusal's renewal, not reopened with the rejected token.
+        h.time += 14_999
+        h.frame(3)
+        assertEquals(1, h.sockets.size)
+        h.renewed("token-b")
+        h.frame(4)
+        assertEquals("Bearer token-b", h.sockets.last().request().header("Authorization"))
+        h.sockets.last().open()
+        assertEquals(listOf(1, 2, 3, 4), h.sockets.last().values())
+        // A second refusal inside the interval does not renew again.
+        h.sockets.last().refuse(401)
+        assertEquals(2, h.renewals.size)
+    }
+
+    @Test fun `refused token that still looks valid waits the full renewal timeout`() {
+        val h = Harness()
+        h.prefs.values["nativeAuthToken"] = jwt(h.time + 6 * 60_000)
+        h.frame(1)
+        h.sockets.single().refuse(403)
+        assertEquals(1, h.renewals.size)
+        h.time += 14_999
+        h.frame(2)
+        assertEquals(1, h.sockets.size)
+        h.time += 1
+        h.frame(3)
+        assertEquals(2, h.sockets.size)
+    }
+
+    @Test fun `streamer restarted after stop renews an expired token at once`() {
+        val h = Harness()
+        h.prefs.values["nativeAuthToken"] = jwt(h.time - 60_000)
+        h.frame(1)
+        assertEquals(1, h.renewals.size)
+        h.streamer.stop("service_destroyed")
+        h.time += 1_000
+        h.frame(2)
+        assertEquals(2, h.renewals.size)
+        assertTrue(h.sockets.isEmpty())
+    }
 }

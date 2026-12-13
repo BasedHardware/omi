@@ -3,6 +3,7 @@
 from dataclasses import replace
 from functools import partial
 import hashlib
+import logging
 import time
 
 from prometheus_client import Counter
@@ -41,9 +42,10 @@ from utils.executors import db_executor, run_blocking, sync_executor
 from utils.sync.admission_responses import sync_content_in_progress_response
 from utils.sync.legacy_dark import LegacySyncMode
 
-STEP0_DAILY_ATTEMPTS = 500
+STEP0_DAILY_ATTEMPTS = 20000
 DAY_SECONDS = 24 * 60 * 60
 PYTHON_PIN = EnginePin()
+logger = logging.getLogger(__name__)
 GO_HANDBACK = Counter(
     'omi_batch_pipeline_go_handback_total',
     'External Go Batch handback attempts, by observed result',
@@ -51,6 +53,13 @@ GO_HANDBACK = Counter(
 )
 GO_HANDBACK.labels('complete')
 GO_HANDBACK.labels('pending')
+GO_STEP0_REFUSALS = Counter(
+    'omi_batch_pipeline_go_step0_refusals_total',
+    'Step 0 Go Batch admission refusals before the Firestore pin read',
+    ['reason'],
+)
+GO_STEP0_REFUSALS.labels('daily_attempt_limit')
+GO_STEP0_REFUSALS.labels('counter_unavailable')
 
 
 def _default_pin_store():
@@ -81,8 +90,15 @@ def _reserve_step0_attempt(uid):
                 f'{day}:{owner}', 'batch-session-step0', STEP0_DAILY_ATTEMPTS, DAY_SECONDS
             )
     except RedisError as error:
+        GO_STEP0_REFUSALS.labels('counter_unavailable').inc()
+        logger.warning('event=go_session_step0_admission outcome=unavailable reason=counter_unavailable')
         raise GoAdmissionUnavailable('Go Batch Step 0 attempt counter unavailable') from error
     if not allowed:
+        GO_STEP0_REFUSALS.labels('daily_attempt_limit').inc()
+        logger.warning(
+            'event=go_session_step0_admission outcome=refused reason=daily_attempt_limit limit=%d',
+            STEP0_DAILY_ATTEMPTS,
+        )
         raise GoAdmissionUnavailable('Go Batch Step 0 daily attempt limit reached')
 
 
@@ -105,8 +121,10 @@ async def admission_pin(uid, store=None):
     try:
         pin = await _continue_handback(uid, store, pin)
     except GoCohortRefused as error:
+        logger.warning('event=go_session_admission outcome=unavailable reason=owner_draining')
         raise GoAdmissionUnavailable('Go Batch owner is draining') from error
     if pin.engine == 'to_python':
+        logger.warning('event=go_session_admission outcome=unavailable reason=owner_draining')
         raise GoAdmissionUnavailable('Go Batch owner is draining')
     return pin
 

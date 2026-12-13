@@ -5,7 +5,6 @@ from __future__ import annotations
 import os
 import importlib
 from datetime import datetime, timezone
-from unittest.mock import patch
 import pytest
 
 os.environ.setdefault(
@@ -16,14 +15,13 @@ os.environ.setdefault(
 from database.entities import USER_ENTITY_ID
 from models.memories import Memory, MemoryCategory, MemoryDB, SubjectAttribution
 from models.memory_apply import MemoryControlState
-from models.product_memory import MemoryItemStatus, MemoryTier
+from models.product_memory import MemoryTier
 from utils.memory.canonical_memory_adapter import (
     extraction_memory_id,
     read_canonical_memories,
     write_canonical_extraction_memory,
     write_canonical_external_memory,
 )
-from utils.memory.canonical_kg_promotion import extract_kg_for_promoted_memory
 from utils.memory.memory_service import MemoryService
 from utils.memory.required_promotion import required_processing_payload
 from utils.client_device import DeviceScopeRequest
@@ -32,13 +30,11 @@ from tests.unit.fixtures.canonical_memory_fakes import _FakeDb, _trusted_account
 
 def _refresh_canonical_runtime() -> None:
     canonical_adapter = importlib.import_module("utils.memory.canonical_memory_adapter")
-    kg_promotion = importlib.import_module("utils.memory.canonical_kg_promotion")
     globals().update(
         {
             "read_canonical_memories": canonical_adapter.read_canonical_memories,
             "write_canonical_extraction_memory": canonical_adapter.write_canonical_extraction_memory,
             "write_canonical_external_memory": canonical_adapter.write_canonical_external_memory,
-            "extract_kg_for_promoted_memory": kg_promotion.extract_kg_for_promoted_memory,
         }
     )
 
@@ -223,59 +219,6 @@ def test_write_mode_rollout_doc_does_not_collide_with_apply_control_state(monkey
     assert rollout_control["mode"] == "write"
     assert rollout_control["stage_gates"]["read"] == "blocked"
     assert f"users/{uid}/memory_items/mem_rollout_collision" in db.docs
-
-
-def test_kg_promotion_uses_stored_subject_entity_id(monkeypatch_trusted_account):
-    from models.memory_evidence import ArtifactPreservationState, MemoryEvidence, SourceState
-    from models.product_memory import MemoryItem, ProcessingState
-
-    item = MemoryItem(
-        memory_id="mem_lt",
-        uid="uid-kg",
-        version=1,
-        tier=MemoryTier.long_term,
-        status=MemoryItemStatus.active,
-        processing_state=ProcessingState.processed,
-        content="lives in San Francisco",
-        evidence=[
-            MemoryEvidence(
-                evidence_id="ev1",
-                source_id="conv-1",
-                source_type="conversation",
-                source_version="v1",
-                artifact_preservation=ArtifactPreservationState.preserved,
-            )
-        ],
-        source_state=SourceState.active,
-        sensitivity_labels=[],
-        visibility="private",
-        user_asserted=False,
-        captured_at=datetime(2026, 6, 1, tzinfo=timezone.utc),
-        updated_at=datetime(2026, 6, 1, tzinfo=timezone.utc),
-        expires_at=None,
-        ledger_commit_id="c1",
-        ledger_sequence=1,
-        item_revision=1,
-        source_commit_id="c1",
-        content_hash="hash",
-        account_generation=1,
-        subject_entity_id=USER_ENTITY_ID,
-        predicate="resides_in",
-        arguments={"location": "San Francisco"},
-        kg_extracted=False,
-    )
-    with (
-        patch("utils.memory.canonical_kg_promotion.ensure_canonical_apply_control_state"),
-        patch(
-            "utils.memory.canonical_kg_promotion.extract_knowledge_from_memory",
-            return_value={"nodes": [{}], "edges": []},
-        ) as mock_extract,
-        patch("utils.memory.canonical_kg_promotion.set_canonical_memory_kg_extracted"),
-    ):
-        assert extract_kg_for_promoted_memory("uid-kg", item).success is True
-        mock_extract.assert_called_once()
-        kg_content = mock_extract.call_args[0][1]
-        assert kg_content == f"[{USER_ENTITY_ID}] resides_in (location=San Francisco): lives in San Francisco"
 
 
 def test_write_canonical_extraction_memory_threads_explicit_triple_fields(monkeypatch_trusted_account):

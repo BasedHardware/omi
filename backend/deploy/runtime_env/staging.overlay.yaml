@@ -63,6 +63,11 @@ cloud_run:
     # The production Batch intake is private to prod. Staging has no edge or cohort secret binding.
     GO_BATCH_WORKERD_URL: ''
     GO_BATCH_WORKERD_AUDIENCE: ''
+    # The production workerd erase listener and recovery queue are private to prod.
+    GO_QUEUE_ERASE_URL: ''
+    GO_QUEUE_ERASE_AUDIENCE: ''
+    GO_QUEUE_ERASE_RECOVERY_SCHEMA: ''
+    GO_QUEUE_ERASE_RECOVERY_QUEUE_ID: ''
     OMI_ENV_STAGE: prod
     GOOGLE_CLOUD_PROJECT: based-hardware-dev
     OMI_CUSTOMER_DATA_PROJECT: based-hardware-dev

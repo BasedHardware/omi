@@ -25,24 +25,18 @@ const (
 	batchComputeTimeout = 4 * time.Second
 )
 
-// The claim transaction applies the duration limit, including frame tolerance.
-type batchComputeClaims interface {
-	LeaseExternalWithin(ctx context.Context, kinds []string, limit int, maxSeconds float64) ([]queue.Leased, error)
-}
-
 // The compute adapter owns tenant scopes and reservation checks.
 type batchGPUCompute interface {
-	Delivered(context.Context, queue.Leased) (batch.ComputeLease, error)
+	Pull(context.Context, batch.PullRequest) ([]batchLeaseWire, error)
 	Heartbeat(context.Context, batch.ExternalLease) (batch.ExternalLease, error)
 	Authorize(context.Context, batch.ExternalLease) (batch.ComputeGrant, error)
+	Recheck(context.Context, batch.ExternalLease) (batch.ComputeGrant, error)
 	Settle(context.Context, batch.Settlement) (batch.SettlementReceipt, error)
 }
 
 type batchComputeEndpoint struct {
-	queue      batchComputeClaims
-	compute    batchGPUCompute
-	caller     func(context.Context, string) int
-	pullChunks func(context.Context, batch.PullRequest) ([]batchLeaseWire, error)
+	compute batchGPUCompute
+	caller  func(context.Context, string) int
 }
 
 func authorizeBatchCompute(validate func(context.Context, string, string) (*idtoken.Payload, error), audience, serviceAccountSubject string) func(context.Context, string) int {
@@ -69,7 +63,8 @@ func (e batchComputeEndpoint) routes() *http.ServeMux {
 	}
 	add("pull", batchRequest(e.pull))
 	add("heartbeat", batchRequest(e.heartbeat))
-	add("authorize", batchRequest(e.authorizeLeases))
+	add("authorize", e.batchGrantHandler(batchGPUCompute.Authorize))
+	add("recheck", e.batchGrantHandler(batchGPUCompute.Recheck))
 	add("complete", batchRequest(e.complete))
 	add("fail", batchRequest(e.fail))
 	add("defer", batchRequest(e.deferWork))
@@ -129,6 +124,7 @@ func writeBatchCompute(w http.ResponseWriter, status int, value any) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Omi-Batch-Recheck", "1")
 	w.WriteHeader(status)
 	if _, err := w.Write(body); err != nil {
 		return
@@ -250,14 +246,14 @@ func (e batchComputeEndpoint) pull(w http.ResponseWriter, r *http.Request, body 
 
 func (e batchComputeEndpoint) poll(ctx context.Context, request batch.PullRequest) ([]batchLeaseWire, error) {
 	if request.Wait == 0 {
-		return e.claimPass(ctx, request)
+		return e.compute.Pull(ctx, request)
 	}
 	wait, cancel := context.WithTimeout(ctx, request.Wait)
 	defer cancel()
 	ticker := time.NewTicker(batchComputeRecheck)
 	defer ticker.Stop()
 	for wait.Err() == nil {
-		leases, err := e.claimPass(wait, request)
+		leases, err := e.compute.Pull(wait, request)
 		if len(leases) != 0 || (err != nil && wait.Err() == nil) {
 			return leases, err
 		}
@@ -268,43 +264,6 @@ func (e batchComputeEndpoint) poll(ctx context.Context, request batch.PullReques
 		}
 	}
 	return []batchLeaseWire{}, ctx.Err()
-}
-
-func (e batchComputeEndpoint) claimPass(ctx context.Context, request batch.PullRequest) ([]batchLeaseWire, error) {
-	if e.pullChunks != nil {
-		return e.pullChunks(ctx, request)
-	}
-	leases := make([]batchLeaseWire, 0, request.Limit)
-	for _, kind := range []batch.Kind{batch.KindComputeFresh, batch.KindComputeRecent, batch.KindComputeDeep} {
-		limit := request.Limit - len(leases)
-		if kind != batch.KindComputeFresh {
-			limit = min(limit, request.BackfillSlots)
-		}
-		if limit == 0 {
-			break
-		}
-		claims, claimErr := e.queue.LeaseExternalWithin(ctx, []string{string(kind)}, limit, request.MaxItemSeconds+0.5/16000)
-		if kind != batch.KindComputeFresh {
-			request.BackfillSlots -= len(claims)
-		}
-		for _, claim := range claims {
-			lease, err := e.compute.Delivered(ctx, claim)
-			switch {
-			case err == nil:
-				leases = append(leases, wireBatchLease(lease))
-			case errors.Is(err, queue.ErrLease), errors.Is(err, queue.ErrErased):
-			default:
-				claimErr = errors.Join(claimErr, err)
-			}
-		}
-		if claimErr != nil {
-			if len(leases) > 0 {
-				return leases, nil // Deliver claims already acquired and validated.
-			}
-			return nil, claimErr
-		}
-	}
-	return leases, nil
 }
 
 type batchHeartbeatWire struct {
@@ -331,32 +290,34 @@ type batchAuthorizeWire struct {
 	Leases []batchIdentityWire `json:"leases"`
 }
 
-func (e batchComputeEndpoint) authorizeLeases(w http.ResponseWriter, r *http.Request, body *batchAuthorizeWire) {
-	leases, ok := body.identities()
-	if !ok {
-		batchComputeError(w, http.StatusBadRequest)
-		return
-	}
-	ctx := r.Context()
-	allowed, retry, held := []string{}, map[string]float64{}, map[string]string{}
-	for _, lease := range leases {
-		grant, err := e.compute.Authorize(ctx, lease)
-		if err != nil {
-			continue // Missing decisions fail closed. Preserve grants already sealed.
+func (e batchComputeEndpoint) batchGrantHandler(check func(batchGPUCompute, context.Context, batch.ExternalLease) (batch.ComputeGrant, error)) http.HandlerFunc {
+	return batchRequest(func(w http.ResponseWriter, r *http.Request, body *batchAuthorizeWire) {
+		leases, ok := body.identities()
+		if !ok {
+			batchComputeError(w, http.StatusBadRequest)
+			return
 		}
-		segment := lease.Key.SegmentID
-		if grant.Allowed {
-			allowed = append(allowed, segment)
-			continue
+		ctx := r.Context()
+		allowed, retry, held := []string{}, map[string]float64{}, map[string]string{}
+		for _, lease := range leases {
+			grant, err := check(e.compute, ctx, lease)
+			if err != nil {
+				continue // Missing decisions fail closed. Preserve grants already sealed.
+			}
+			segment := lease.Key.SegmentID
+			if grant.Allowed {
+				allowed = append(allowed, segment)
+				continue
+			}
+			if grant.RetryAfter > 0 {
+				retry[segment] = grant.RetryAfter.Seconds()
+			}
+			if grant.Reason != "" {
+				held[segment] = grant.Reason
+			}
 		}
-		if grant.RetryAfter > 0 {
-			retry[segment] = grant.RetryAfter.Seconds()
-		}
-		if grant.Reason != "" {
-			held[segment] = grant.Reason
-		}
-	}
-	writeBatchCompute(w, http.StatusOK, map[string]any{"version": batchComputeVersion, "allowed": allowed, "retry_after": retry, "held_reason": held})
+		writeBatchCompute(w, http.StatusOK, map[string]any{"version": batchComputeVersion, "allowed": allowed, "retry_after": retry, "held_reason": held})
+	})
 }
 
 func (w batchAuthorizeWire) identities() ([]batch.ExternalLease, bool) {
@@ -427,10 +388,19 @@ func (e batchComputeEndpoint) complete(w http.ResponseWriter, r *http.Request, b
 }
 
 func (e batchComputeEndpoint) fail(w http.ResponseWriter, r *http.Request, body *batchFailWire) {
-	e.settleReport(w, r, body.batchIdentityWire, batch.Settlement{Action: rules.ComputeFail, Evidence: rules.ComputeEvidence{
+	evidence := rules.ComputeEvidence{
 		Quarantine: body.Quarantine, PaddedRetry: body.Padded, WorkerFailure: body.Failure,
 		SpeechSeconds: body.Speech, VAD: (*rules.VADReceipt)(body.VAD),
-	}})
+	}
+	// RawMessage retains JSON null, which would otherwise force quarantine.
+	if string(evidence.WorkerFailure) == "null" {
+		evidence.WorkerFailure = nil
+	}
+	if !rules.ValidFailureEvidence(evidence) {
+		batchComputeError(w, http.StatusUnprocessableEntity)
+		return
+	}
+	e.settleReport(w, r, body.batchIdentityWire, batch.Settlement{Action: rules.ComputeFail, Evidence: evidence})
 }
 
 func (e batchComputeEndpoint) deferWork(w http.ResponseWriter, r *http.Request, body *batchDeferWire) {

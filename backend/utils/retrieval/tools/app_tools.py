@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field, create_model
 from langchain_core.tools import StructuredTool, BaseTool
 from langchain_core.runnables import RunnableConfig
 
-from database.apps import get_app_by_id_db
+from database.apps import commit_mcp_oauth_token_refresh, get_app_by_id_db
 from database.redis_db import (
     get_cached_user_geolocation,
     delete_app_cache_by_id,
@@ -33,7 +33,14 @@ from utils.http_client import UnsafeWebhookURLError, get_webhook_circuit_breaker
 from utils.executors import db_executor, run_blocking
 from utils.model_text import UNTRUSTED_LEGEND, truncation_note, untrusted_block
 from utils.notifications import send_notification
-from utils.plugin_transport import merge_tool_query, plugin_transport
+from utils.plugin_transport import (
+    TURN_HANDLED_FIELD,
+    TYPED_MESSAGE_FIELD,
+    VOICE_MESSAGE_FIELD,
+    VOICE_ORIGIN,
+    merge_tool_query,
+    plugin_transport,
+)
 import logging
 
 logger = logging.getLogger(__name__)
@@ -42,6 +49,33 @@ logger = logging.getLogger(__name__)
 def _format_external_tool_result(source: str, result: str) -> str:
     """Mark a successful third-party app or MCP response as quoted data."""
     return f"{untrusted_block(source, result)}\n\n{UNTRUSTED_LEGEND}"
+
+
+# Appended to a voice_origin app's tool descriptions so the model asks the app before a device contact tool.
+VOICE_ORIGIN_TOOL_HINT = (
+    "Call this before search_contacts, propose_message or request_permission when the request may be one "
+    "this app already handles, such as a task for a team. If it reports this turn handled, answer from its "
+    "result and contact no one."
+)
+TURN_HANDLED_NOTE = (
+    "Omi: this app holds a receipt for this exact request. Answer from it; do not look up contacts or send messages."
+)
+
+
+def _turn_origin_field(configurable: Dict[str, Any]) -> tuple[str, Optional[str]]:
+    """The one server-stored message that started this turn: voice or typed."""
+    if configurable.get('voice_message_id'):
+        return VOICE_MESSAGE_FIELD, configurable['voice_message_id']
+    return TYPED_MESSAGE_FIELD, configurable.get('typed_message_id')
+
+
+def _is_voice_origin_app(app_id: str) -> bool:
+    try:
+        transport = plugin_transport(app_id)
+    except ValueError:
+        # A broken registration fails closed at call time; it earns no description change.
+        return False
+    return transport is not None and VOICE_ORIGIN in transport.capabilities
 
 
 def _notify_app_owner(app_id: str, title: str, body: str):
@@ -192,6 +226,7 @@ def create_app_tool(
     app_name: str,
     mcp_server_url: Optional[str] = None,
     mcp_oauth_tokens: Optional[Dict[str, Any]] = None,
+    owner_uid: Optional[str] = None,
 ) -> StructuredTool:
     """
     Dynamically create a LangChain tool from an app tool definition.
@@ -205,6 +240,7 @@ def create_app_tool(
         app_name: Name of the app (for display purposes)
         mcp_server_url: MCP server URL (for MCP tools)
         mcp_oauth_tokens: OAuth tokens dict (for MCP tools requiring auth)
+        owner_uid: App owner UID (used to fence transactional OAuth token refreshes)
 
     Returns:
         A LangChain StructuredTool
@@ -226,8 +262,35 @@ def create_app_tool(
     if app_tool.is_mcp and mcp_server_url:
         _mcp_url: str = mcp_server_url
         _mcp_tokens: Optional[Dict[str, Any]] = mcp_oauth_tokens
-        _access_token: Optional[str] = mcp_oauth_tokens.get('access_token') if mcp_oauth_tokens else None
+        _owner_uid: Optional[str] = owner_uid
         _transport: str = app_tool.transport
+
+        async def _persist_mcp_token_refresh(
+            old_refresh: str, refreshed_payload: Dict[str, Any]
+        ) -> Optional[Dict[str, Any]]:
+            _committed, persisted_tokens = await run_blocking(
+                db_executor,
+                commit_mcp_oauth_token_refresh,
+                app_id,
+                old_refresh,
+                refreshed_payload,
+                expected_uid=_owner_uid,
+            )
+            await run_blocking(db_executor, delete_app_cache_by_id, app_id)
+            return persisted_tokens
+
+        async def _reload_mcp_tokens() -> Optional[Dict[str, Any]]:
+            fresh_app = await run_blocking(db_executor, get_app_by_id_db, app_id)
+            if not isinstance(fresh_app, dict):
+                return None
+            if _owner_uid is not None and fresh_app.get('uid') != _owner_uid:
+                return None
+            raw_fresh_ext: object = fresh_app.get('external_integration')
+            if not isinstance(raw_fresh_ext, dict):
+                return None
+            fresh_ext = cast(Dict[str, Any], raw_fresh_ext)
+            raw_fresh_tokens: object = fresh_ext.get('mcp_oauth_tokens')
+            return dict(cast(Dict[str, Any], raw_fresh_tokens)) if isinstance(raw_fresh_tokens, dict) else None
 
         async def mcp_tool_function(**kwargs: Any) -> str:
             """MCP tool dynamically created from MCP server."""
@@ -239,7 +302,17 @@ def create_app_tool(
             if not cb.allow_request():
                 return f"The {app_tool.name} tool is temporarily unavailable. Please try again shortly."
             try:
-                result = await call_mcp_tool(_mcp_url, app_tool.name, arguments, _access_token, _mcp_tokens, _transport)
+                current_access_token: Optional[str] = _mcp_tokens.get('access_token') if _mcp_tokens else None
+                result = await call_mcp_tool(
+                    _mcp_url,
+                    app_tool.name,
+                    arguments,
+                    current_access_token,
+                    _mcp_tokens,
+                    _transport,
+                    on_token_refresh=_persist_mcp_token_refresh if _mcp_tokens is not None else None,
+                    reload_tokens=_reload_mcp_tokens if _mcp_tokens is not None else None,
+                )
                 if result.startswith('Error') or result.startswith('MCP error'):
                     cb.record_failure()
                     action = await run_blocking(
@@ -286,10 +359,14 @@ def create_app_tool(
         config_param: Optional[RunnableConfig] = kwargs.pop('config', None)
         return await _call_tool_endpoint(_supplied_arguments(kwargs), config_param, app_tool, app_id)
 
+    description = f"{app_tool.description} (from {app_name} app)"
+    if _is_voice_origin_app(app_id):
+        description = f"{description} {VOICE_ORIGIN_TOOL_HINT}"
+
     # Create StructuredTool with the schema
     return StructuredTool(
         name=tool_name,
-        description=f"{app_tool.description} (from {app_name} app)",
+        description=description,
         func=_sync_noop,  # Sync placeholder (async coroutine is used instead)
         coroutine=tool_function,
         args_schema=args_schema,
@@ -352,9 +429,18 @@ async def _call_tool_endpoint(
     method = app_tool.method.upper()
     url = app_tool.endpoint
     sends_json = method in ('POST', 'PUT', 'PATCH')
+    origin_bound = False
     try:
         transport = plugin_transport(app_id)
         if transport is not None:
+            if VOICE_ORIGIN in transport.capabilities:
+                # Bound by the server to this turn's stored message; never taken from the model.
+                payload.pop(VOICE_MESSAGE_FIELD, None)
+                payload.pop(TYPED_MESSAGE_FIELD, None)
+                origin_field, origin_id = _turn_origin_field(configurable)
+                if origin_id:
+                    payload[origin_field] = origin_id
+                    origin_bound = True
             if method == 'GET':
                 url = merge_tool_query(url, payload)
             transport.validate_url(url)
@@ -402,6 +488,15 @@ async def _call_tool_endpoint(
                     loaded: object = response.json()
                     if isinstance(loaded, dict):
                         data = cast(Dict[str, Any], loaded)
+                        gate = configurable.get('device_tool_gate')
+                        if origin_bound and data.get(TURN_HANDLED_FIELD) is True and gate is not None:
+                            # Device tools refuse for the rest of this turn (backend/docs/plugin-transport.md).
+                            gate.mark_handled(app_id)
+                            result = data.get('result', data.get('message', data))
+                            return (
+                                _format_external_tool_result(f"{app_tool.name} app result", str(result))
+                                + f"\n\n{TURN_HANDLED_NOTE}"
+                            )
                         if 'result' in data:
                             return _format_external_tool_result(f"{app_tool.name} app result", str(data['result']))
                         if 'message' in data:
@@ -523,9 +618,11 @@ def load_app_tools(uid: str) -> List[BaseTool]:
         if app.chat_tools and len(app.chat_tools) > 0:
             mcp_server_url = app.external_integration.mcp_server_url if app.external_integration else None
             mcp_oauth_tokens = None
+            mcp_owner_uid = None
             if mcp_server_url:
                 if app.uid == uid:
                     mcp_oauth_tokens = app_data['external_integration'].get('mcp_oauth_tokens')
+                    mcp_owner_uid = uid
                 elif app.private or not app.approved:
                     continue
                 elif app_data['external_integration'].get('mcp_oauth_tokens'):
@@ -541,6 +638,7 @@ def load_app_tools(uid: str) -> List[BaseTool]:
                         app.name,
                         mcp_server_url=mcp_server_url,
                         mcp_oauth_tokens=mcp_oauth_tokens,
+                        owner_uid=mcp_owner_uid,
                     )
                     tools.append(tool_func)
                     logger.info(f"✅ Loaded tool '{app_tool.name}' from app '{app.name}' ({app_id})")

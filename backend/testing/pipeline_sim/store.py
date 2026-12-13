@@ -46,6 +46,7 @@ from database.batch_pipeline_privacy import (
     privacy_owner_key,
 )
 
+from database.batch_pipeline_recovery import overflow_defer_due, overflow_privacy_defer_update
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from database.batch_pipeline_store import (
     ADMISSIBLE_READY_SCAN_LIMIT,
@@ -307,6 +308,18 @@ class SimStore:
         candidates.sort()
         return [segment_id for _, segment_id in candidates[: max(1, min(limit, 100))]]
 
+    def due_page(self, state: str, now: float, limit: int = 100, after=None) -> list[tuple[str, Any]]:
+        if state not in _DUE_FIELDS:
+            raise ValueError('only recoverable states may be scanned')
+        field = _DUE_FIELDS[state]
+        candidates = []
+        for segment_id in self._by_state.get(state, ()):
+            value = self.rows[('jobs', segment_id)].get(field)
+            if value is not None and value <= now and (after is None or (value, segment_id) > tuple(after)):
+                candidates.append((value, segment_id))
+        candidates.sort()
+        return [(segment_id, value) for value, segment_id in candidates[: max(1, min(limit, 100))]]
+
     def protected_retries(self, now, limit, *, after=None):
         return protected_page(self.rows, 'retry', now, min(100, limit), after=after)
 
@@ -329,7 +342,9 @@ class SimStore:
                 return enqueued_at
         return float('nan') if len(rows) > OLDEST_POLICY_HOLD_SCAN_LIMIT else None
 
-    def ready_for_capacity(self, priority: int, now: float, *, cap: int | None = None) -> int:
+    def ready_for_capacity(
+        self, priority: int, now: float, *, cap: int | None = None, since: float | None = None
+    ) -> int:
         """Mirrors database.batch_pipeline_store.ready_for_capacity."""
         limit = ready_count_cap(cap)
         count = sum(
@@ -339,6 +354,7 @@ class SimStore:
             and row.get('merge_pending') is True
             and (row.get('compute_decision') or {}).get('outcome') in {'unattempted', 'allowed'}
             and row.get('available_at', float('inf')) <= now
+            and (since is None or row['available_at'] > since)
         )
         return count if limit is None else min(count, limit)
 
@@ -463,6 +479,20 @@ class SimStore:
         ):
             return False
         self.apply(('jobs', segment_id), {**job, 'available_at': float(until)})
+        return True
+
+    def defer_privacy_blocked_overflow(self, segment_id: str, until: float, now: float) -> bool:
+        """Model of database/batch_pipeline_recovery.defer_privacy_blocked_overflow (overflow_due_at only)."""
+        job = self.rows.get(('jobs', segment_id))
+        if not job or not overflow_defer_due(job, now):
+            return False
+        if not self.customer.blocked(
+            job['owner_id'],
+            (job['conversation_id'],) if job.get('conversation_id') else (),
+            job.get('privacy_generation'),
+        ):
+            return False
+        self.apply(('jobs', segment_id), {**job, **overflow_privacy_defer_update(until)})
         return True
 
     # -- Query helpers --------------------------------------------------

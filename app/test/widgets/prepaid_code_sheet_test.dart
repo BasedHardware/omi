@@ -23,9 +23,7 @@ UserSubscriptionResponse _response({required bool switchOn, PlanType plan = Plan
       transcriptionSecondsUsed: 0,
       transcriptionSecondsLimit: 18000,
       wordsTranscribedUsed: 0,
-      wordsTranscribedLimit: 0,
       insightsGainedUsed: 0,
-      insightsGainedLimit: 0,
       prepaidCodeRedeem: switchOn,
     );
 
@@ -154,6 +152,26 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Redeem a code'), findsOneWidget);
     expect(find.byKey(const ValueKey('prepaid_code_field')), findsOneWidget);
+  });
+
+  testWidgets('legacy entry still hands discount codes to its existing checkout field', (tester) async {
+    final handedOff = <String>[];
+    prepaidCodeRedeemer = (_) async => _refused(400, 'not_prepaid');
+    addTearDown(() => prepaidCodeRedeemer = redeemPrepaidCode);
+    await tester.pumpWidget(ChangeNotifierProvider<UsageProvider>(
+      create: (_) => _Usage(_response(switchOn: true)),
+      child: _app(PrepaidCodeEntry(onDiscountCode: handedOff.add)),
+    ));
+    expect(find.text('Have a code?'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('prepaid_code_entry')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('prepaid_code_field')), 'OMI-DISCOUNT-FIXTURE');
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('prepaid_code_redeem')));
+    await tester.pumpAndSettle();
+    expect(handedOff, ['OMI-DISCOUNT-FIXTURE']);
+    expect(find.byType(PrepaidCodeSheet), findsNothing);
+    expect(find.text('Only fully prepaid codes can be redeemed here.'), findsNothing);
   });
 
   group('trial paywall', () {

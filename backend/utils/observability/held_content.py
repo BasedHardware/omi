@@ -5,9 +5,11 @@ are NaN until the redrive scheduler publishes one snapshot. Read each gauge
 from the replica whose snapshot timestamp is newest. Do not sum() them, and do
 not max() the gauge itself: a previous replica can still export an older value.
 
-When pending holds exist and none has a positive listed_at, oldest age is the
-sentinel -1 and omi_held_content_undated_pending_count carries the count. Age 0
-is an empty population, or a dated hold listed at the snapshot clock.
+Pending stock is the census count, not a fleet gauge here:
+``omi_batch_pipeline_census_state_units{machine="cap_hold",state="held"}``
+(ruling: reuse the census COUNT). When pending holds exist and none has a
+positive listed_at, oldest age is the sentinel -1. Age 0 is an empty
+population, or a dated hold listed at the snapshot clock.
 """
 
 import logging
@@ -83,17 +85,6 @@ OLDEST_AGE = Gauge(
     'Age 0 is an empty population or a hold listed at the snapshot clock. Read the replica '
     'whose omi_held_content_fleet_snapshot_timestamp_seconds is newest; do not sum() or max() this gauge',
 )
-PENDING_COUNT = Gauge(
-    'omi_held_content_pending_count',
-    'Pending held items in the redrive fleet snapshot. Read the replica whose '
-    'omi_held_content_fleet_snapshot_timestamp_seconds is newest; do not sum() or max() this gauge',
-)
-UNDATED_PENDING = Gauge(
-    'omi_held_content_undated_pending_count',
-    'Pending holds with no positive listed_at in the redrive fleet snapshot. '
-    'Zero when every pending hold is dated, or when the population is empty. Read the replica whose '
-    'omi_held_content_fleet_snapshot_timestamp_seconds is newest; do not sum() or max() this gauge',
-)
 RECOVERY = Counter('omi_held_content_recovery', 'Held recovery attempts and completions', ['result'])
 RECOVERY_SKIPPED = Counter(
     'omi_held_content_recovery_skipped',
@@ -144,10 +135,36 @@ FLEET_SNAPSHOT_TIMESTAMP = Gauge(
     'Unix time of the latest held-content fleet snapshot on this process. '
     'Select sibling gauges from the replica where this equals the max',
 )
+# The fleet oldest age above includes parked and free stock, so it cannot page on
+# a paid hold. This pair is the age of the oldest held item the redrive actually
+# examined for an eligible paid owner in its latest sweep: a moving sample over
+# the owners the sweep can serve, never the parked stock. 0 means the sweep
+# examined paid owners and found nothing older. PromQL must use max_over_time
+# because each sweep republishes this over its own small owner rotation.
+PAID_OLDEST_AGE = Gauge(
+    'omi_held_content_paid_oldest_age_seconds',
+    'Oldest held item examined for an eligible paid owner in the latest redrive sweep; 0 when the '
+    'sweep examined none. Read with max_over_time: the sample rotates across owners',
+)
+PAID_OBSERVED_AT = Gauge(
+    'omi_held_content_paid_observed_at_seconds',
+    'Unix time the paid oldest-age sample was taken. Gate the age on this clock so a stale replica '
+    'cannot page for an old hold it has since drained',
+)
+OWNER_RESULTS = ('eligible', 'not_paid', 'out_of_scope', 'invalid', 'visited')
+OWNERS = Counter(
+    'omi_cap_hold_redrive_owners',
+    'Owners the paid-first discovery examined, counted once per result class. eligible owners are the '
+    'ones that took a work slot; visited owners reached a worker run; a successful handoff is a '
+    'separate counter. Labels are a closed set and never identify a person',
+    ['result'],
+)
 # A replica without a successful sweep has no measurement. PromQL consumers
 # select values using the successful-snapshot timestamp.
-for _fleet_gauge in (PENDING_COUNT, OLDEST_AGE, UNDATED_PENDING, BACKLOG):
+for _fleet_gauge in (OLDEST_AGE, BACKLOG, PAID_OLDEST_AGE, PAID_OBSERVED_AT):
     _fleet_gauge.set(float('nan'))
+for _result in OWNER_RESULTS:
+    OWNERS.labels(result=_result)
 
 ERASURE = Counter('omi_held_content_erasure', 'Held erasure failures and post-delete publication', ['outcome'])
 PUBLICATION_RETRY = Counter(
@@ -302,31 +319,59 @@ def _is_count(value: object) -> TypeGuard[int]:
     return type(value) is int and value >= 0
 
 
+def record_owner_result(result: str, count: int = 1) -> None:
+    if result in OWNER_RESULTS and count > 0:
+        try:
+            OWNERS.labels(result=result).inc(count)
+        except Exception:
+            logger.warning('event=held_content_metric outcome=dropped')
+
+
+def publish_paid_oldest(listed_at: float | None, *, now: float | None = None) -> None:
+    """Publish the oldest held item the latest sweep examined for a paid owner.
+
+    ``None`` means the sweep examined no held audio for an eligible paid owner,
+    which is a real zero for this sample, not a missing one: the rotation covers
+    every paid choice well inside an hour, so a stale batch does not hide a hold.
+    """
+    moment = time.time() if now is None else now
+    if listed_at is None:
+        age = 0.0
+    elif listed_at <= 0:
+        age = UNDATED_OLDEST_AGE_SENTINEL
+    else:
+        age = max(0.0, moment - float(listed_at))
+    try:
+        PAID_OLDEST_AGE.set(age)
+        PAID_OBSERVED_AT.set(moment)
+    except Exception:
+        logger.warning('event=held_content_metric outcome=dropped')
+
+
 def publish_fleet(snapshot: dict, *, now: float | None = None) -> None:
     """Publish one scheduler snapshot.
 
-    An empty population clears every fleet gauge, including undated pending, to 0.
-    When pending holds remain and none has a positive ``listed_at``, oldest age
-    is ``UNDATED_OLDEST_AGE_SENTINEL`` (-1), never 0. A dated hold listed at or
-    after ``now`` is a real age of 0.
+    An empty population reports age 0. When pending holds remain and none has a
+    positive ``listed_at``, oldest age is ``UNDATED_OLDEST_AGE_SENTINEL`` (-1),
+    never 0. A dated hold listed at or after ``now`` is a real age of 0. The
+    pending count is the census stock, not this snapshot.
     """
     moment = time.time() if now is None else now
     body = snapshot or {}
-    pending_count = body.get('pending_count')
     backlog = body.get('backlog_items')
-    undated = body.get('undated_pending')
-    if not (_is_count(pending_count) and _is_count(backlog) and _is_count(undated)):
+    has_pending = body.get('has_pending')
+    if not (_is_count(backlog) and type(has_pending) is bool):
         logger.warning('event=held_content_metric outcome=invalid_snapshot')
         return
     listed = body.get('oldest_listed_at')
-    if isinstance(listed, bool) or not isinstance(listed, (int, float)) or listed <= 0:
-        age = UNDATED_OLDEST_AGE_SENTINEL if pending_count > 0 else 0.0
+    if not has_pending:
+        age = 0.0
+    elif isinstance(listed, bool) or not isinstance(listed, (int, float)) or listed <= 0:
+        age = UNDATED_OLDEST_AGE_SENTINEL
     else:
-        age = max(0.0, moment - float(listed)) if pending_count > 0 else 0.0
+        age = max(0.0, moment - float(listed))
     try:
         OLDEST_AGE.set(age)
-        PENDING_COUNT.set(pending_count)
-        UNDATED_PENDING.set(undated)
         BACKLOG.set(backlog)
         FLEET_SNAPSHOT_TIMESTAMP.set(moment)
     except Exception:

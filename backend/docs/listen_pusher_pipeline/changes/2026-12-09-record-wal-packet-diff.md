@@ -29,7 +29,7 @@
   restricted backend-sync scrape profile (`deploy/cloud_run_gmp_sync.yaml`, `deploy/cloud_run_gmp_backend_sync.yaml`)
   already keeps `omi_record_wal_handoff_.*`, so no scrape change is needed.
 
-Contract: [native record WAL packet-hash diff](../../listen_pusher_pipeline.mdx#native-record-wal-packet-hash-diff).
+Contract: [native record WAL packet-hash diff](../record-seal-and-scheduling.md#native-record-wal-packet-hash-diff).
 
 ## Why
 

@@ -7,7 +7,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
 	"github.com/BasedHardware/omi/backend-go/internal/finalization/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
-	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
 
 func TestPL158QuietDiscoveryAndAdmissionShareSpeechClock(t *testing.T) {
@@ -25,7 +25,7 @@ func TestPL158QuietDiscoveryAndAdmissionShareSpeechClock(t *testing.T) {
 				put(t, bench, conversationPath, row)
 			}
 			setRecordingLease(t, bench, ref, deadline)
-			a := queue.AdmittingForTest(t, ref.Owner)
+			a := queuetest.Admitting(t, ref.Owner)
 			armed, err := store.ArmQuiet(t.Context(), a, ref, timeout.Seconds(), false)
 			if err != nil || !armed.Due.Equal(deadline) {
 				t.Fatalf("quiet deadline: %+v, %v", armed, err)

@@ -9,13 +9,16 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/http/httptrace"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
 
 func TestRequestNotSentIsDialDNSOrHandshake(t *testing.T) {
@@ -131,7 +134,7 @@ func TestModulateDialFailureIsRetryableAndPostsAgain(t *testing.T) {
 		EncryptionSecret: "synthetic test secret to encrypt replies",
 	})
 	t.Cleanup(client.Close)
-	g := queue.GuardedForTest(t, "owner", "dial-job")
+	g := queuetest.Guarded(t, "owner", "dial-job")
 	in := Request{Audio: []byte("RIFF synthetic audio")}
 	_, err := client.Transcribe(t.Context(), g, "speech", in)
 	if queue.FromError(err, "fallback") != queue.Retry(CauseNotSent, 0) {
@@ -173,7 +176,7 @@ func TestModulateCancelDuringDoDoesNotFailOrRepost(t *testing.T) {
 	t.Cleanup(stop)
 	client := newClient(t, cfg)
 	t.Cleanup(client.Close)
-	g := queue.GuardedForTest(t, "owner", "cancel-job")
+	g := queuetest.Guarded(t, "owner", "cancel-job")
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() {
@@ -206,5 +209,78 @@ func TestModulateCancelDuringDoDoesNotFailOrRepost(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("second transcribe did not return")
+	}
+}
+
+type closeFailure struct {
+	io.Reader
+	closed bool
+}
+
+func (b *closeFailure) Close() error {
+	b.closed = true
+	return errors.New("late close error")
+}
+
+func TestCompleteSpeechReplySurvivesCloseFailure(t *testing.T) {
+	t.Parallel()
+	const reply = "{\"utterances\":[{\"text\":\"hello\"}]}"
+	body := &closeFailure{Reader: strings.NewReader(reply)}
+	got, large, err := readReply(&http.Response{StatusCode: http.StatusOK, Body: body})
+	if err != nil || large || string(got) != reply || !body.closed {
+		t.Fatalf("closed=%v large=%v err=%v", body.closed, large, err)
+	}
+}
+
+func TestSpeechContextFailure(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if retry, err := classifyUploadTransport(ctx, io.EOF, true); retry || !errors.Is(err, context.Canceled) {
+		t.Errorf("canceled dial = %v", err)
+	}
+	if err := storeFailure(context.DeadlineExceeded); !errors.Is(err, context.DeadlineExceeded) || queue.FromError(err, "fallback") != queue.Retry(CauseStoreUnavailable, 0) {
+		t.Errorf("store deadline = %v", err)
+	}
+	for _, call := range []context.Context{ctx, expiredContext(t)} {
+		a := queuetest.Admitting(t, "owner")
+		in := Request{Audio: []byte("audio")}
+		_, modErr := NewReservedModulate("key").SendReserved(call, a, in)
+		_, sonErr := NewReservedSoniox("key", clock.System{}, nil).SendReserved(call, a, in)
+		for _, err := range []error{modErr, sonErr} {
+			if !errors.Is(err, call.Err()) || ReservedSendMayBePaid(err) {
+				t.Errorf("pre-dispatch %v: %v", call.Err(), err)
+			}
+		}
+	}
+}
+
+func expiredContext(t *testing.T) context.Context {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 0)
+	t.Cleanup(cancel)
+	return ctx
+}
+
+func TestReservedCancellationAfterDispatchMayBePaid(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, err := io.Copy(io.Discard, r.Body); err != nil {
+			t.Error(err)
+		}
+		w.WriteHeader(http.StatusOK)
+		if err := http.NewResponseController(w).Flush(); err != nil {
+			t.Error(err)
+		}
+		cancel()
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+	m := &Modulate{endpoint: server.URL, key: "key", http: server.Client()}
+	_, err := m.SendReserved(ctx, queuetest.Admitting(t, "owner"), Request{Audio: []byte("audio")})
+	if !errors.Is(err, context.Canceled) || !ReservedSendMayBePaid(err) {
+		t.Fatalf("canceled upload = %v", err)
 	}
 }
