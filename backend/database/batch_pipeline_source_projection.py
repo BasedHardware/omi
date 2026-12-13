@@ -22,7 +22,7 @@ from utils.observability.fallback import record_fallback
 from utils.batch_pipeline import source_reuse
 
 
-def racer_canonical(view, item, job, now, *, empty_evidence=True):
+def racer_canonical(view, item, job, now, *, empty_evidence: bool | None = True):
     """The canonical a racer (a job that computed its own result) may alias now, else None.
 
     A racer with no transcript of its own may alias an equally empty canonical (#28140), only
@@ -42,7 +42,7 @@ def racer_canonical(view, item, job, now, *, empty_evidence=True):
     )
 
 
-def project_alias(store, item, binding, now, *, policy, empty_evidence=True, record_wait=True):
+def project_alias(store, item, binding, now, *, policy, empty_evidence: bool | None = True, record_wait=True):
     @track_queue_transaction(firestore.transactional)
     def commit(transaction):
         view = FirestoreTransaction(store.client, store.store.namespace, transaction)
