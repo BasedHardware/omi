@@ -31,7 +31,11 @@ except ImportError:
 
 from utils.byok import get_byok_key, get_byok_uid
 from utils.executors import storage_executor, submit_with_context
-from utils.llm.gateway_error_contract import is_gemini_byok_invalid_key_error
+from utils.llm.gateway_error_contract import (
+    BYOK_ROUTE_UNAVAILABLE_FAILURE_CLASS,
+    classify_byok_provider_failure,
+    is_gemini_byok_invalid_key_error,
+)
 from utils.log_sanitizer import sanitize
 
 logger = logging.getLogger(__name__)
@@ -62,6 +66,10 @@ def get_llm_error_source(provider: Optional[str]) -> str:
 def classify_byok_llm_error(error: Exception) -> Optional[str]:
     """Classify user-actionable BYOK failures for structured logging."""
     status_code = _get_status_code(error)
+    if status_code == 404:
+        failure = classify_byok_provider_failure(error)
+        if failure and failure.failure_class == BYOK_ROUTE_UNAVAILABLE_FAILURE_CLASS:
+            return 'route_unavailable'
     error_name = type(error).__name__
     raw_error_text = str(error)[:2000].lower()
     error_text = sanitize(raw_error_text)
@@ -99,6 +107,13 @@ def handle_llm_error(
     """Log LLM failures with source context."""
     source = get_llm_error_source(provider)
     reason = classify_byok_llm_error(error) if source == 'byok' else None
+    if reason == 'route_unavailable':
+        logger.warning(
+            'byok provider route unavailable: byok=true failure_class=%s provider=openrouter route=llm/%s',
+            BYOK_ROUTE_UNAVAILABLE_FAILURE_CLASS,
+            feature or 'unknown',
+        )
+        return
     uid = get_byok_uid()
     status_code = _get_status_code(error)
     # App execution passes its failure to the request boundary, which logs a

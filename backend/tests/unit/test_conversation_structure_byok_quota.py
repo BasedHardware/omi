@@ -78,6 +78,7 @@ from utils.llm.gateway_error_contract import (  # noqa: E402
     BYOK_INVALID_KEY_ERROR_DETAIL,
     BYOK_QUOTA_ERROR_DETAIL,
     BYOK_RATE_LIMIT_ERROR_DETAIL,
+    BYOK_ROUTE_UNAVAILABLE_ERROR_DETAIL,
     GENERIC_CONVERSATION_PROCESSING_ERROR_DETAIL,
     byok_failure_class_of,
     classify_byok_provider_failure,
@@ -397,6 +398,64 @@ def test_other_402_responses_keep_the_generic_500(byok_openrouter_key):
     assert (
         conversation_processing_http_exception(gemini_unrelated).detail == GENERIC_CONVERSATION_PROCESSING_ERROR_DETAIL
     )
+
+
+@pytest.mark.parametrize(
+    'provider_detail',
+    [
+        *[
+            {'metadata': {'ineligibility_reasons': [{'reason': reason, 'endpoint_count': 1}]}}
+            for reason in ('zdr-violation-by-account', 'model-ignored-by-guardrail', 'endpoint-policy-excluded')
+        ],
+        {'message': 'Model blocked by guardrail: model-ignored-by-guardrail'},
+        {
+            'message': 'No endpoints found that can be served by your own provider keys. '
+            'This workspace is restricted to BYOK capacity.'
+        },
+    ],
+)
+def test_openrouter_route_unavailable_is_typed_account_state(byok_openrouter_key, provider_detail, caplog):
+    from utils.llm import byok_errors
+
+    error = _openrouter_error({'error': provider_detail}, status_code=404)
+    assert byok_errors.classify_byok_llm_error(error) == 'route_unavailable'
+    byok_errors.handle_llm_error(error, 'openrouter', feature='conv_structure')
+    mapped = conversation_processing_http_exception(error)
+
+    assert mapped.status_code == 429
+    assert mapped.detail == BYOK_ROUTE_UNAVAILABLE_ERROR_DETAIL
+    assert is_byok_account_state_http_exception(mapped)
+    assert byok_failure_class_of(mapped) == 'byok_route_unavailable'
+    assert [(record.levelno, record.exc_info) for record in caplog.records] == [(logging.WARNING, None)] * 2
+    assert 'failure_class=byok_route_unavailable provider=openrouter route=conversation_processing' in caplog.text
+    assert 'uid=' not in caplog.text
+
+
+def test_route_unavailable_requires_a_validated_openrouter_key():
+    error = _openrouter_error(
+        {'error': {'message': 'Model blocked by guardrail: model-ignored-by-guardrail'}}, status_code=404
+    )
+    assert conversation_processing_http_exception(error).status_code == 500
+
+
+def test_unrelated_404s_keep_the_generic_500(byok_openrouter_key):
+    missing_model = _openrouter_error({'error': {'message': 'Model not found'}}, status_code=404)
+    other_provider = _gemini_error(
+        {'error': {'message': 'Model blocked by guardrail: model-ignored-by-guardrail'}}, status_code=404
+    )
+    for error in (missing_model, other_provider):
+        assert conversation_processing_http_exception(error).status_code == 500
+
+
+def test_route_unavailable_switch_restores_generic_500(byok_openrouter_key, monkeypatch):
+    monkeypatch.setenv('OMI_BYOK_ROUTE_TYPED_ERRORS', '0')
+    error = _openrouter_error(
+        {'error': {'message': 'Model blocked by guardrail: model-ignored-by-guardrail'}}, status_code=404
+    )
+    mapped = conversation_processing_http_exception(error)
+    assert mapped.status_code == 500
+    assert mapped.detail == GENERIC_CONVERSATION_PROCESSING_ERROR_DETAIL
+    assert conversation_processing_http_exception(_openrouter_error(_OPENROUTER_CREDIT_BODY)).status_code == 429
 
 
 def test_other_provider_bad_requests_keep_the_generic_500(byok_anthropic_key):
