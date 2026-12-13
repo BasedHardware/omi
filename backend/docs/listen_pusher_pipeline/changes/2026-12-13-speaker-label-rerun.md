@@ -3,10 +3,15 @@
 ## What changed
 
 - When the resolver of a user's End or a v3 summary stops on its time limit at 45 s or less without resolving (it
-  reached its limit, or recorded a time or read budget stop), `speaker_label_rerun.offer` queues one named Cloud
+  reached its limit, or recorded `budget`, `placement_deadline`, or a `read_budget` stop at its own deadline),
+  `speaker_label_rerun.offer` queues one named Cloud
   Task per conversation and transcript version (`slr-` + a hash of owner, conversation and
   `transcript_membership`). It goes on backend-sync's own `sync-jobs` queue and `/v2/sync-jobs/run`, 300 s later.
-  Other paths (finalization jobs, backlog, auto-retry, backfill) are not offered.
+  Other paths (finalization jobs, backlog, auto-retry, backfill) are not offered. The synchronous End
+  (`process_in_progress_conversation`: dispatch off or the owner's own keys) now runs on path `end` too.
+- A `read_budget` stop records `read_stop`: `deadline` when the read stopped at the resolver's own deadline, `cap`
+  when a fixed cap stopped it first (the 30 s read cap, object or byte caps, the attempt cap, a failed listing).
+  Only `deadline` is offered: more time does not lift a cap.
 - On the resolver's thread the offer does only in-memory checks. The Redis count and the enqueue (5 s timeout, no
   retry) run on the bounded `speaker_label_offer` executor; a full queue drops the offer.
 - The task reads the stored row and runs the resolver again with the full ceiling (`speaker_budget` path `labels`,

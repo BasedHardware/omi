@@ -473,16 +473,24 @@ def _verified_read_session(
         inventory_mode='per_window' if per_window else 'strict', audio_store='conversation_id'
     )
     session = AudioChunkReadSession(uid, conversation.id, SAMPLE_RATE)
+    read_cap = session.deadline  # the fixed read cap; a stop before the resolver's deadline is not out of time
+
+    def read_stop():
+        owner_diagnostics.read_stop(session.deadline if session.deadline < read_cap else float('inf'), time.monotonic())
+
     session.deadline = min(session.deadline, deadline)
     if per_window:
         session.max_downloads = PER_WINDOW_MAX_DOWNLOADS
         session.max_pcm_bytes = PER_WINDOW_MAX_PCM_BYTES
     if not session.in_budget():
         resolver_reason('read_budget')
+        read_stop()
         return None
     chunks = session.chunks
     if session.limit_hit or len(chunks) > MAX_ADVISORY_PLACEMENTS:
         resolver_reason('read_budget' if session.limit_hit else 'listing_limit')
+        if session.limit_hit:
+            read_stop()
         return None
     for chunk in chunks:
         generation = chunk.get('generation')
@@ -568,6 +576,8 @@ def _verified_read_session(
                             'download_failed': 'blob_read_failed',
                         }.get(session.reason, 'blob_decode_failed')
                     )
+                    if session.limit_hit:
+                        read_stop()
                     break
                 duration = len(pcm) / (SAMPLE_RATE * 2)
                 if isinstance(chunk.get('span'), Mapping):

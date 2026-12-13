@@ -32,11 +32,16 @@ from prometheus_client import Counter, Histogram
 from config import speaker_label_rerun as config
 from utils.conversations import speaker_budget
 from utils.conversations.final_pass_split import derived_piece_ids
+from utils.executor_marks import no_provider_call
 from utils.executors import ExecutorSaturatedError, speaker_label_offer_executor, submit_with_context
 from utils.observability import owner_recognition_diagnostics as owner_diagnostics
 from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
+
+# Imports inside functions are on purpose: speaker_resolution imports this module (the reverse import would
+# cycle), and images that load the resolver without serving these runs (the batch worker) must not load Cloud
+# Tasks, Redis or the conversations database through it.
 
 KIND = 'speaker_label_rerun'
 OUTCOMES = Counter(
@@ -145,11 +150,15 @@ def _enqueue(uid: str, conversation_id: str, membership: str, *, now: float, sta
         timeout=ENQUEUE_TIMEOUT_SECONDS,
     )
     if not created:
-        _return_daily_slot('offers', now)  # A duplicate runs nothing, so it uses no slot.
+        try:
+            _return_daily_slot('offers', now)  # A duplicate runs nothing, so it uses no slot.
+        except Exception:
+            return 'duplicate_slot_kept'  # Redis failed after a duplicate: the count stays one high, nothing ran.
         return 'duplicate'
     return 'enqueued'
 
 
+@no_provider_call  # Redis and Cloud Tasks only: never holds a privacy permit's drain.
 def _offer_in_background(uid: str, conversation_id: str, membership: str, now: float) -> None:
     try:
         outcome = _enqueue(uid, conversation_id, membership, now=now)
@@ -353,11 +362,7 @@ def _stored_timed_out(diagnostics: Mapping[str, Any]) -> bool:
         return False
     if path is not None and path not in OFFER_PATHS:
         return False  # Older rows carry no path and are kept.
-    return (
-        elapsed >= limit - TIMEOUT_MARGIN_SECONDS
-        or diagnostics.get('reason') in owner_diagnostics.OUT_OF_TIME_REASONS
-        or diagnostics.get('stop_reason') in owner_diagnostics.OUT_OF_TIME_REASONS
-    )
+    return elapsed >= limit - TIMEOUT_MARGIN_SECONDS or owner_diagnostics.ran_out_of_time(diagnostics)
 
 
 def offer_past(uid: str, conversation_ids: Iterable[str], *, execute: bool = False) -> dict:

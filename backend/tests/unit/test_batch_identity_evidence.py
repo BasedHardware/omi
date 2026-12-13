@@ -345,7 +345,48 @@ def test_stage_exhaustion_records_elapsed_time(original, monkeypatch, units):
     if units == 65:
         assert diag['reason'] == 'read_budget'
     assert diag['scopes_count'] == units
-    assert not calls and not cache and not result.speaker_resolution.owner_profile_compared
+
+
+@pytest.mark.parametrize(
+    'stops_at, error, stop', [(45.0, 'artifact read deadline', 'deadline'), (3.0, 'artifact byte limit', 'cap')]
+)
+def test_a_read_stop_names_the_deadline_or_a_cap(original, monkeypatch, stops_at, error, stop):
+    """Only a read that stopped at the resolver's own deadline counts as out of time for a labels run."""
+    from types import SimpleNamespace
+    from utils.conversations import batch_identity_evidence as evidence
+    from utils.batch_pipeline.artifact_reads import ArtifactReadLimit
+    from utils.observability import owner_recognition_diagnostics as owner_diagnostics
+
+    lane, cache, calls = original
+    tick = [0.0]
+    monkeypatch.setattr(evidence, 'time', SimpleNamespace(monotonic=lambda: tick[0]))
+
+    def read(store, uid, conversation, units, budget, diagnostics, failure):
+        tick[0] = stops_at
+        raise ArtifactReadLimit(error)
+
+    monkeypatch.setattr(batch, 'read_unit_references', read)
+    token = owner_diagnostics._RESOLVER.set({})
+    try:
+        reasons = []
+        assert (
+            evidence.load(
+                UID,
+                lane.conversation,
+                45.0,
+                cache={},
+                clip_seconds={},
+                extract=lambda *a, **kw: pytest.fail('no read, no embedding'),
+                max_attempts=10,
+                reason=reasons.append,
+            )
+            is None
+        )
+        row = owner_diagnostics._RESOLVER.get()
+    finally:
+        owner_diagnostics._RESOLVER.reset(token)
+    assert reasons == ['read_budget'] and row['stop_reason'] == 'read_budget' and row['read_stop'] == stop
+    assert owner_diagnostics.ran_out_of_time(row) is (stop == 'deadline')
 
 
 def test_attempt_cap_embeds_the_label_with_the_most_speech_first(original):

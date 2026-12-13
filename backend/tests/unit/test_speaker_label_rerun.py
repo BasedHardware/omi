@@ -168,26 +168,35 @@ def test_a_full_offer_queue_drops_the_offer_without_failing_the_pass(on, monkeyp
         raise ExecutorSaturatedError('full')
 
     monkeypatch.setattr(labels, 'submit_with_context', full)
+    saturated = labels.OUTCOMES.labels(stage='offer', outcome='saturated')
+    failed = labels.OUTCOMES.labels(stage='offer', outcome='failed')
+    before = saturated._value.get(), failed._value.get()
     conversation, kwargs = _timed_out()
     _offer(UID, conversation, **kwargs)
     assert on == []
+    assert (saturated._value.get(), failed._value.get()) == (before[0] + 1, before[1])
 
 
 @pytest.mark.parametrize(
-    'elapsed, reason, offered',
+    'elapsed, row, offered',
     [
-        (44.6, None, True),
-        (43.0, None, False),
-        (43.0, 'budget', True),
-        (12.0, 'read_budget', True),
-        (43.0, 'partial', False),
+        (44.6, {}, True),
+        (43.0, {}, False),
+        (43.0, {'reason': 'budget'}, True),
+        (43.0, {'stop_reason': 'placement_deadline'}, True),
+        (12.0, {'reason': 'read_budget', 'read_stop': 'deadline'}, True),
+        (12.0, {'stop_reason': 'read_budget', 'read_stop': 'deadline'}, True),
+        # A fixed read cap (30 s, objects, bytes, attempts, a failed listing) is not lifted by more time.
+        (12.0, {'reason': 'read_budget', 'read_stop': 'cap'}, False),
+        (12.0, {'stop_reason': 'read_budget'}, False),
+        (43.0, {'reason': 'partial'}, False),
     ],
 )
-def test_out_of_time_is_the_limit_reached_or_a_recorded_time_stop(on, elapsed, reason, offered):
+def test_out_of_time_is_the_limit_reached_or_a_recorded_time_stop(on, elapsed, row, offered):
     from utils.observability import owner_recognition_diagnostics as owner_diagnostics
 
     conversation, kwargs = _timed_out(elapsed=elapsed)
-    token = owner_diagnostics._RESOLVER.set({'reason': reason} if reason else {})
+    token = owner_diagnostics._RESOLVER.set(dict(row))
     try:
         _offer(UID, conversation, **kwargs)
     finally:
@@ -541,6 +550,115 @@ def test_the_last_busy_attempt_is_counted_as_dropped(stored, monkeypatch):
     assert last.status_code == 200 and last.json() == {'status': 'dropped_busy'} and dropped.call_count == 1
 
 
+def test_a_busy_attempt_before_the_last_is_retried(stored, monkeypatch):
+    membership = transcript_membership(stored.rows['c1']['transcript_segments'])
+    body = {'kind': 'speaker_label_rerun', 'uid': UID, 'conversation_id': 'c1', 'membership': membership}
+    monkeypatch.setattr(labels, '_SLOTS', None)
+    monkeypatch.setenv('SPEAKER_LABEL_RERUN_CONCURRENCY', '1')
+    dropped = Mock()
+    monkeypatch.setattr(labels, 'count_dropped_busy', dropped)
+    with _client(monkeypatch, retry_count=3) as client:  # attempt 4 of 5: one more is coming
+        assert labels.try_slot()
+        try:
+            busy = client.post('/v2/sync-jobs/run', json=body)
+        finally:
+            labels.release_slot()
+    assert busy.status_code == 409 and busy.json() == {'status': 'retry'} and dropped.call_count == 0
+
+
+def test_a_run_waits_out_a_cutover_standby(stored, monkeypatch):
+    from database.sync_jobs import SyncLedgerFenceMode
+
+    membership = transcript_membership(stored.rows['c1']['transcript_segments'])
+    body = {'kind': 'speaker_label_rerun', 'uid': UID, 'conversation_id': 'c1', 'membership': membership}
+    ran = Mock()
+    monkeypatch.setattr(labels, 'run', ran)
+    with _client(monkeypatch) as client:
+        monkeypatch.setattr(sync, 'get_sync_ledger_fence_mode', lambda: SyncLedgerFenceMode.STANDBY)
+        response = client.post('/v2/sync-jobs/run', json=body)
+    assert response.status_code == 503 and response.json() == {'status': 'cutover_standby'}
+    assert ran.call_count == 0 and stored.writes == []
+
+
+def test_a_bounded_enqueue_passes_its_timeout_and_no_retry(monkeypatch):
+    from utils import cloud_tasks
+
+    calls = []
+
+    class Client:
+        def queue_path(self, *parts):
+            return '/'.join(parts)
+
+        def task_path(self, *parts):
+            return '/'.join(parts)
+
+        def create_task(self, **kwargs):
+            calls.append({key: value for key, value in kwargs.items() if key not in ('parent', 'task')})
+
+    monkeypatch.setenv('SYNC_TASKS_PROJECT', 'p')
+    monkeypatch.setenv('SYNC_TASKS_LOCATION', 'l')
+    monkeypatch.setattr(cloud_tasks, '_get_tasks_client', lambda: Client())
+    common = dict(audience='https://a', invoker_sa='sa@x')
+    assert cloud_tasks.enqueue_named_task('q', 'https://h', 't1', {}, timeout=5.0, **common)
+    assert cloud_tasks.enqueue_named_task('q', 'https://h', 't2', {}, **common)
+    assert calls == [{'timeout': 5.0, 'retry': None}, {}]
+
+
+def test_a_failed_slot_return_after_a_duplicate_is_its_own_outcome(on, monkeypatch):
+    monkeypatch.setattr(labels, '_binding', lambda: {'queue': 'q', 'handler': 'h', 'audience': 'a', 'invoker_sa': 's'})
+    monkeypatch.setattr(labels, '_take_daily_slot', lambda counter, now: True)
+
+    def broken(counter, now):
+        raise RuntimeError('redis down')
+
+    monkeypatch.setattr(labels, '_return_daily_slot', broken)
+    import utils.cloud_tasks as cloud_tasks
+
+    monkeypatch.setattr(cloud_tasks, 'enqueue_named_task', lambda *args, **kwargs: False)
+    assert labels._enqueue(UID, 'c1', 'm', now=1_800_000_000) == 'duplicate_slot_kept'
+
+
+@pytest.mark.parametrize(
+    'now, deadline, stop',
+    [(100.0, 100.5, 'deadline'), (100.0, 99.0, 'deadline'), (100.0, 110.0, 'cap'), (100.0, float('inf'), 'cap')],
+)
+def test_a_read_stop_is_a_deadline_only_at_the_deadline_it_was_given(monkeypatch, now, deadline, stop):
+    from utils.observability import owner_recognition_diagnostics as owner_diagnostics
+
+    token = owner_diagnostics._RESOLVER.set({})
+    try:
+        owner_diagnostics.read_stop(deadline, now)
+        assert owner_diagnostics._RESOLVER.get()['read_stop'] == stop
+    finally:
+        owner_diagnostics._RESOLVER.reset(token)
+
+
+@pytest.mark.parametrize('cap_left, resolver_left, stop', [(30.0, -0.1, 'deadline'), (-0.1, 100.0, 'cap')])
+def test_the_audio_read_names_its_stop(monkeypatch, cap_left, resolver_left, stop):
+    """A read session that ends at the resolver's deadline is out of time; at its own 30 s cap it is not."""
+    from utils.conversations import speaker_resolution as stage
+    from utils.observability import owner_recognition_diagnostics as owner_diagnostics
+
+    class Session:
+        def __init__(self, *args):
+            self.deadline = time.monotonic() + cap_left
+            self.limit_hit = True
+
+        def in_budget(self):
+            return False
+
+    monkeypatch.setattr(stage, 'AudioChunkReadSession', Session)
+    monkeypatch.setattr(stage, 'per_window_evidence', lambda *args: False)
+    conversation = SimpleNamespace(id='c1', transcript_segments=[])
+    token = owner_diagnostics._RESOLVER.set({})
+    try:
+        assert stage._verified_read_session(UID, conversation, [], [], {}, time.monotonic() + resolver_left) is None
+        row = owner_diagnostics._RESOLVER.get()
+        assert row['reason'] == 'read_budget' and row['read_stop'] == stop
+    finally:
+        owner_diagnostics._RESOLVER.reset(token)
+
+
 # Past conversations (built, not scheduled)
 
 
@@ -558,7 +676,11 @@ def test_past_conversations_are_only_counted_unless_executed(stored):
     'resolver, timed_out',
     [
         ({'elapsed_seconds': 47.0, 'limit_s': 45, 'path': 'summary'}, True),
-        ({'elapsed_seconds': 12.0, 'limit_s': 45, 'stop_reason': 'read_budget'}, True),
+        ({'elapsed_seconds': 12.0, 'limit_s': 45, 'stop_reason': 'read_budget', 'read_stop': 'deadline'}, True),
+        ({'elapsed_seconds': 12.0, 'limit_s': 45, 'stop_reason': 'read_budget', 'read_stop': 'cap'}, False),
+        ({'elapsed_seconds': 12.0, 'limit_s': 45, 'stop_reason': 'read_budget'}, False),
+        ({'elapsed_seconds': 20.0, 'limit_s': 45, 'reason': 'budget'}, True),
+        ({'elapsed_seconds': 20.0, 'limit_s': 45, 'stop_reason': 'placement_deadline'}, True),
         ({'elapsed_seconds': 5.2, 'limit_s': 5}, False),
         ({'elapsed_seconds': 121.0, 'limit_s': 120}, False),
         ({'elapsed_seconds': 47.0, 'limit_s': 45, 'path': 'backfill'}, False),
