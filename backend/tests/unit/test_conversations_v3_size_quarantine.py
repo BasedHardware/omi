@@ -139,6 +139,9 @@ def test_with_the_switch_off_a_size_park_reads_only_its_lease(lease, monkeypatch
     assert store.record_blocked('u', 'token', 'document_too_large', quarantine=('b',))
     # Off: the park transaction's own lease read and nothing else, as before the quarantine shipped.
     expected = [('builder', False), ('a', False), ('builder', True)] if enabled else [('builder', True)]
+    if enabled:
+        item_id, transactional = reads.pop()
+        assert item_id.startswith('v3-size:') and transactional
     assert reads == expected
     # Off: no prune read and no quarantine write (the settled id stays as stored); on: pruned and replaced.
     assert lease.rows[LEASE][store.SIZE_QUARANTINE_FIELD] == (['b'] if enabled else ['a'])
@@ -759,7 +762,10 @@ async def test_size_quarantine_keeps_owner_attention_until_the_recording_lands(o
     monkeypatch.setattr(service, 'python_owns_finalization', lambda row: True)
     assert await service.reconcile('u') == 'blocked'
     assert await service.reconcile('u') == 'committed'
+    counter = service.metrics.QUARANTINED_PENDING
+    before = counter._value.get()
     assert await service.sweep() == 0
+    assert counter._value.get() == before + 2
     owner.rows[C + 'a']['structured'] = {'overview': 'Earlier summary', 'title': 'Private recording'}
     items = processing_attention.list_items('u', firestore_client=owner.client)
     assert {item['conversation_id'] for item in items} == {'a', 'b'}

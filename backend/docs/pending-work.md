@@ -21,6 +21,16 @@ items return 404 and non-retryable/stale items return 409 with
 `state: failed`. Existing reprocess retains its Conversation response and
 deduplicates only active work; it does not use attention's keyed replay policy.
 
+Retry All reserves a batch before executing any claims. The reserving request
+updates the receipt with its results. Concurrent replays can see in-progress
+claims and completed replays return the stored results without repeating work.
+
+An oversized v3 source gets one non-retryable `v3_size_quarantine` attention
+item in the same transaction as its hold. A summary retry cannot repair an
+oversized projection. Activity reads only timing, deletion and pending fields
+from this source and retires the item when the recording lands or is removed.
+A repeat hold preserves the owner's seen or dismissed choice.
+
 Conversation dead-letter, conversation terminal state and deterministic
 attention item creation share the existing fenced Firestore transaction.
 Attention id hashes finalization revision, sync content revision and job id;
@@ -56,9 +66,9 @@ stale completed debt alone never triggers an unbounded history walk. Supplementa
 queries use the default single-field index order (earliest due first).
 No composite index or collection-group query is needed.
 
-The attention projection reads at most 100 active documents after resolution/expiry filtering, plus at most two direct reads per unresolved
-attention item and transactional item and claim reads for an expiry candidate. It streams active attention
-documents until that many survive or the set ends, so filtered documents do not consume the window. GET attention-items reads the full active set.
+The badge scans at most 100 candidates from the active-item page and reads
+at most two related documents per candidate, plus transactional reads for
+expiry. GET attention-items reads the full active set.
 Live capture, discarded/deleted, completed and dead-letter rows are excluded.
 These queries use Firestore's default collection single-field indexes on
 `conversations.status` and `processing_attention_items.active`; no composite

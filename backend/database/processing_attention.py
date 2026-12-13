@@ -20,6 +20,7 @@ from database._client import db, get_firestore_client, run_transactional
 from database import summary_auto_retry_arm
 
 LIMIT = 100
+SIZE_QUARANTINE = 'v3_size_quarantine'
 # Expiry cleanup runs inside the read path, so each query is bounded to
 # SCAN_LIMIT rows. A full read pages internally on the last scanned document,
 # not the last returned one, so filtering cannot truncate the active set.
@@ -151,6 +152,32 @@ def create_in_transaction(
     )
 
 
+def record_size_quarantine(transaction, owner_ref, recording_ids, now):
+    """One owner-only disposition per source. A repeat park preserves seen and dismissed items."""
+    items = owner_ref.collection('processing_attention_items')
+    pending = []
+    for rid in recording_ids:
+        ref = items.document('v3-size:' + hashlib.sha256(rid.encode()).hexdigest())
+        prior = ref.get(transaction=transaction).to_dict() or {}
+        if not prior.get('active') and not prior.get('dismissed'):
+            pending.append((rid, ref))
+    for rid, ref in pending:
+        transaction.set(
+            ref,
+            {
+                'id': ref.id,
+                'kind': 'conversation_summary_failed',
+                'conversation_id': rid,
+                'failure_code': SIZE_QUARANTINE,
+                'retryable': False,
+                'created_at': now,
+                'seen': False,
+                'active': True,
+                'retry': {'state': 'none', 'operation_id': None},
+            },
+        )
+
+
 def unresolved(row: dict[str, Any] | None) -> bool:
     if not row or row.get('deleted') or row.get('is_deleted'):
         return False
@@ -195,6 +222,17 @@ def list_items(
         conv_ref = (
             client.collection('users').document(uid).collection('conversations').document(item['conversation_id'])
         )
+        if item.get('failure_code') == SIZE_QUARANTINE:
+            # Raw recordings are private sources. Only read timing and the outstanding obligation.
+            fields = ['v3_pending', 'deleted', 'is_deleted', 'started_at', 'finished_at', 'created_at']
+            source = conv_ref.get(field_paths=fields).to_dict() or {}
+            if not source.get('v3_pending') or source.get('deleted') or source.get('is_deleted'):
+                snapshot.reference.update({'active': False, 'resolved_at': now})
+                continue
+            result.append({**item, **timing(source), 'title': None})
+            if limit is not None and len(result) >= limit:
+                return result
+            continue
         conv = conv_ref.get()
         row = conv.to_dict() if conv.exists else None
         if not unresolved(row):
