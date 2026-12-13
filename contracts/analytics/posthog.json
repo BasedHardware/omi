@@ -456,6 +456,17 @@
      "NyQ5Gcsz"
     ],
     "note": "Daily view gcp_billing_export.gcp_cost_daily (day x service, ~28 rows/day since 2026-04). Created by David and synced daily since 2026-11-24."
+   },
+   {
+    "source_id": "01a0e93a-9038-0000-3fd4-1e9fe80ccaaf",
+    "schema_id": "01a0e93a-906a-0000-baf1-ffab9f4f3f93",
+    "name": "metaads_ad_images",
+    "should_sync": false,
+    "sync_type": "full_refresh",
+    "est_rows_per_run": 6416,
+    "runs_per_month": 30,
+    "reader": [],
+    "note": "SCA-3665: Dec 5 audit found no direct or indirect readers. Stop the daily full refresh after Release rechecks live dependencies and saves the before-state."
    }
   ],
   "unmanaged": {
@@ -467,8 +478,8 @@
     "Shopify",
     "Stripe"
    ],
-   "est_rows_per_month": 1900000,
-   "note": "Marketing and finance sources, not managed by apply.py."
+   "est_rows_per_month": 7239085,
+   "note": "Residual from six reported Dec 6–11 vendor usage days: 1,531,313 synced rows x 5 for a 30-day month, less 225,000 rows already modeled under gcp_cost_daily and 192,480 rows avoided by stopping metaads_ad_images. Dec 12 had no reported usage at the Dec 13 checkpoint and is excluded."
   }
  },
  "events": {
