@@ -9,7 +9,8 @@ from config.batch_pipeline_coverage_wait import coverage_recovery_enabled
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.record_custody_append import resolve_target
 from database.sync_record_wait_cache import first_recovery_wait
-from utils.batch_pipeline.intake import get_durable_job_status, privacy_blocked_response
+from utils.batch_pipeline.intake import get_durable_job_status
+from utils.sync.admission_responses import privacy_blocked_response
 from utils.executors import db_executor, run_blocking
 from utils.sync import legacy_dark
 from utils.sync.capture_clock import is_early_capture_time
@@ -39,8 +40,8 @@ def accepted_wal_receipt(uid: str, claims: list[dict]) -> Response:
         return Response(status_code=204)
     try:
         status = get_durable_job_status(job_id, uid, artifact_retry=True)
-    except BatchPrivacyBlocked:
-        return privacy_blocked_response()
+    except BatchPrivacyBlocked as error:
+        return privacy_blocked_response(error)
     except HTTPException as error:
         if error.status_code == 404:
             return Response(status_code=204)

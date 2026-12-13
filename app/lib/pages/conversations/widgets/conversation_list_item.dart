@@ -61,7 +61,7 @@ String conversationRowTitle(BuildContext context, ServerConversation conversatio
   if (conversation.homeStep == 'failed' &&
       !conversation.isAdmittedForTranscription &&
       !conversation.isTranscriptionAllowanceHeld) {
-    if (!TranscriptionPendingConversations.contains(conversation.id)) {
+    if (!TranscriptionPendingConversations.shows(conversation)) {
       return l10n.summaryTemplateFailedTitle(l10n.omiAppName);
     }
     if (TranscriptionPendingConversations.replacesTitle(conversation)) return l10n.summaryTranscriptionPendingTitle;
@@ -231,7 +231,7 @@ class _ConversationListItemState extends State<ConversationListItem> {
 
   /// Title and retry area follow the not-transcribed set, including marks made on other surfaces.
   void _onPendingChanged() {
-    final pending = TranscriptionPendingConversations.contains(widget.conversation.id);
+    final pending = TranscriptionPendingConversations.shows(widget.conversation);
     if (pending != _pendingShown && mounted) setState(() {});
   }
 
@@ -406,7 +406,7 @@ class _ConversationListItemState extends State<ConversationListItem> {
 
   @override
   Widget build(BuildContext context) {
-    _pendingShown = TranscriptionPendingConversations.contains(widget.conversation.id);
+    _pendingShown = TranscriptionPendingConversations.shows(widget.conversation);
     bool? linked = widget.hasLinkedTasks;
     if (!widget.conversation.isLocked && linked == null) {
       context.read<ConversationTaskPresenceProvider?>()?.request(widget.conversation.id);
@@ -739,20 +739,28 @@ class _ConversationListItemState extends State<ConversationListItem> {
     // One subtitle style for every Home row and state, so a row never changes size as it moves on.
     final style = HomeRowShell.subtitleStyle;
     if (widget.conversation.isTranscriptionAllowanceHeld) {
-      // SCA-6157 C (contract v5): held audio processes free after its capture month closes.
       final c = widget.conversation;
-      return Text(
-          heldRecordingStatus(l10n, OmiDateFormat.of(context).localeName, c.startedAt ?? c.createdAt, clock.now()),
-          style: style,
-          maxLines: 1);
+      return Text(heldRecordingStatus(l10n, c.startedAt ?? c.createdAt, clock.now()), style: style, maxLines: 1);
     }
     final Widget child = switch (state) {
       ConversationTileState.live => Builder(
           key: const ValueKey('conversation_row_status_live'),
           builder: (context) {
             Widget line(BuildContext context, String duration) {
-              // Keyed like the meta row's live length: the row's one live length, found the same way.
-              // An untitled live row already reads "Listening" as its title: the line under it says Live.
+              final conversation = widget.conversation;
+              if (widget.fromHomeLiveSlot && !conversation.isLocked) {
+                final latest = conversation.transcriptSegments.reversed
+                    .map((segment) => segment.text.trim())
+                    .where((text) => text.isNotEmpty)
+                    .firstOrNull;
+                if (latest != null) {
+                  return Text([if (duration.isNotEmpty) duration, latest].join(' · '),
+                      key: const Key('conversation_row_live_length'),
+                      style: style,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis);
+                }
+              }
               if (awaitsLiveTitle(widget.conversation, title: widget.conversation.structured.title.decodeString)) {
                 return Text([l10n.live, if (duration.isNotEmpty) duration].join(' · '),
                     key: const Key('conversation_row_live_length'), style: style, maxLines: 1);
@@ -761,7 +769,7 @@ class _ConversationListItemState extends State<ConversationListItem> {
                   key: const Key('conversation_row_live_length'), style: style, maxLines: 1);
             }
 
-            if (ExperimentalDesign.of(context)) {
+            if (widget.fromHomeLiveSlot || ExperimentalDesign.of(context)) {
               return LiveRunningLength.forConversation(
                 context,
                 conversation: widget.conversation,

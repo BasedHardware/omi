@@ -21,7 +21,7 @@ import stripe
 
 from utils.billing_reads import read_billing_db, read_billing_stripe, stripe_read
 from database.firestore_read_scope import request_read_budget
-from utils import screen_vector_entitlements
+from utils import screen_vector_entitlements, stripe_uid_heal
 
 import database.users as users_db
 import database.user_usage as user_usage_db
@@ -663,85 +663,14 @@ def validate_stripe_price_ids():
                 )
 
 
-_basic_tier_seconds_raw = allocation_limit(PlanType.basic, 'transcription')
-if _basic_tier_seconds_raw is None:
-    # allocation_limit returns None for an unlimited allocation. Free is metered by
-    # design, so an unlimited basic transcription allowance is a catalog authoring
-    # mistake, not a configuration choice. Fail with a sentence that says what is
-    # wrong rather than letting `None // 60` raise TypeError at import time.
-    raise ValueError(
-        'basic.transcription must declare a finite allowance; an unlimited free tier '
-        'would make transcription spend unbounded per user'
-    )
-
-# Narrowed above, so the rest of the module (and pyright) can treat it as a plain int.
-_BASIC_TIER_SECONDS_DEFAULT: int = _basic_tier_seconds_raw
+def transcription_allowance_seconds(plan: PlanType) -> Optional[int]:
+    """Monthly plan seconds shared by display and admission. None means unlimited."""
+    return allocation_limit(plan, 'transcription')
 
 
-def _legacy_overlay(env_name: str) -> Tuple[bool, Optional[int]]:
-    """Read a pre-catalog quota overlay, honoring the sentinel it was written under.
+if transcription_allowance_seconds(PlanType.basic) is None:
+    raise ValueError('basic.transcription must declare a finite allowance')
 
-    These env vars predate the catalog and were authored when ``0`` meant
-    *unlimited* -- production sets BASIC_TIER_WORDS_TRANSCRIBED_LIMIT_PER_MONTH and
-    BASIC_TIER_INSIGHTS_GAINED_LIMIT_PER_MONTH to exactly ``0`` on that meaning.
-    The catalog retires the sentinel, but retiring it must not silently
-    *reinterpret configuration that is already deployed*: reading those zeros as a
-    finite zero would hand every Free user a zero words/insights allowance and
-    advertise "0 words transcribed per month".
-
-    So the sentinel is honored where the legacy value is read, and only there. The
-    catalog's own values use the typed representation and are untouched. D2 deletes
-    these overlays, and this bridge goes with them.
-
-    Returns ``(present, value)``; ``value`` is ``None`` for a legacy unlimited zero.
-    """
-    raw = os.getenv(env_name)
-    if raw is None:
-        return False, None
-    parsed = int(raw)
-    return True, (None if parsed == 0 else parsed)
-
-
-def _basic_transcription_overlay() -> Tuple[int, Optional[int]]:
-    """Resolve ``(minutes, seconds)`` for Free transcription.
-
-    ``seconds`` is ``None`` when the allowance is unlimited. Charts currently set
-    300, so the legacy-zero branch is latent -- but reading a deployed ``0`` as a
-    finite zero would make ``has_transcription_credits`` return False for every Free
-    user, which is the same inversion as words/insights with worse consequences.
-    """
-    present, value = _legacy_overlay('BASIC_TIER_MINUTES_LIMIT_PER_MONTH')
-    if not present:
-        return _BASIC_TIER_SECONDS_DEFAULT // 60, _BASIC_TIER_SECONDS_DEFAULT
-    if value is None:
-        return 0, None
-    return value, value * 60
-
-
-BASIC_TIER_MINUTES_LIMIT_PER_MONTH, BASIC_TIER_MONTHLY_SECONDS_LIMIT = _basic_transcription_overlay()
-
-
-def _catalog_or_legacy_basic_limit(allocation: str) -> Optional[int]:
-    """Return a catalog limit, preserving the temporary Basic env overlays.
-
-    D2 removes these per-service plan quota overlays. Until then, the catalog
-    remains the default and a configured overlay remains effective at runtime.
-    ``None`` is the only unlimited representation; zero is a finite zero.
-    """
-    catalog_value = allocation_limit(PlanType.basic, allocation)
-    legacy_env_names = {
-        'words_transcribed': 'BASIC_TIER_WORDS_TRANSCRIBED_LIMIT_PER_MONTH',
-        'insights_gained': 'BASIC_TIER_INSIGHTS_GAINED_LIMIT_PER_MONTH',
-    }
-    env_name = legacy_env_names.get(allocation)
-    if env_name is None:
-        return catalog_value
-    present, overlay = _legacy_overlay(env_name)
-    return overlay if present else catalog_value
-
-
-BASIC_TIER_WORDS_TRANSCRIBED_LIMIT_PER_MONTH = _catalog_or_legacy_basic_limit('words_transcribed')
-BASIC_TIER_INSIGHTS_GAINED_LIMIT_PER_MONTH = _catalog_or_legacy_basic_limit('insights_gained')
 
 # Fixed non-human UID the desktop-backend release probe signs in as
 # (`PROBE_UID` in backend/scripts/firebase_release_probe_token.py). Its chat turns
@@ -749,19 +678,6 @@ BASIC_TIER_INSIGHTS_GAINED_LIMIT_PER_MONTH = _catalog_or_legacy_basic_limit('ins
 # against a plan cap — otherwise the gate blocks itself once the probe's own turns
 # exhaust the Free allowance and every desktop-backend deploy fails with 402.
 RELEASE_PROBE_UID = 'omi-release-probe'
-
-
-def _effective_plan_limit(plan: PlanType, allocation: str) -> Optional[int]:
-    """Resolve a typed allocation from the catalog plus temporary legacy overlays."""
-    catalog_value = allocation_limit(plan, allocation)
-    if plan == PlanType.basic:
-        if allocation == 'transcription':
-            return BASIC_TIER_MONTHLY_SECONDS_LIMIT
-        return _catalog_or_legacy_basic_limit(allocation)
-    if plan == PlanType.plus and allocation == 'transcription':
-        raw_minutes = os.getenv('PLUS_TIER_MINUTES_LIMIT_PER_MONTH')
-        return int(raw_minutes) * 60 if raw_minutes is not None else catalog_value
-    return catalog_value
 
 
 def _legacy_chat_env_name(plan: PlanType, unit: str) -> str:
@@ -814,7 +730,7 @@ def _chat_allowance_text(plan: PlanType) -> str:
 
 
 def _transcription_allowance_text(plan: PlanType) -> str:
-    limit = _effective_plan_limit(plan, 'transcription')
+    limit = transcription_allowance_seconds(plan)
     if limit is None:
         return 'Unlimited transcription'
     return f'{limit // 60:,} minutes of transcription per month'
@@ -828,10 +744,6 @@ NEO_CHAT_QUESTIONS_PER_MONTH = _effective_chat_limit(PlanType.unlimited)
 OPERATOR_CHAT_QUESTIONS_PER_MONTH = _effective_chat_limit(PlanType.operator)
 _architect_chat_cents = _effective_chat_limit(PlanType.architect)
 ARCHITECT_CHAT_COST_USD_PER_MONTH = None if _architect_chat_cents is None else _architect_chat_cents / 100.0
-PLUS_TIER_MONTHLY_SECONDS_LIMIT = _effective_plan_limit(PlanType.plus, 'transcription')
-PLUS_TIER_MINUTES_LIMIT_PER_MONTH = (
-    None if PLUS_TIER_MONTHLY_SECONDS_LIMIT is None else PLUS_TIER_MONTHLY_SECONDS_LIMIT // 60
-)
 PLUS_CHAT_QUESTIONS_PER_MONTH = _effective_chat_limit(PlanType.plus)
 UNLIMITED_V2_CHAT_QUESTIONS_PER_MONTH = _effective_chat_limit(PlanType.unlimited_v2)
 
@@ -1045,9 +957,7 @@ def get_plan_limits(plan: PlanType) -> PlanLimits:
         raise ValueError(f'{plan.value}.chat has unsupported catalog unit {chat_allocation["unit"]!r}')
 
     return PlanLimits(
-        transcription_seconds=_effective_plan_limit(plan, 'transcription'),
-        words_transcribed=_effective_plan_limit(plan, 'words_transcribed'),
-        insights_gained=_effective_plan_limit(plan, 'insights_gained'),
+        transcription_seconds=transcription_allowance_seconds(plan),
         chat_questions_per_month=chat_questions,
         chat_cost_usd_per_month=chat_cost_usd,
     )
@@ -1095,22 +1005,11 @@ def get_plan_features(plan: PlanType, simplified: bool = False) -> List[str]:
         ]
 
     if plan == PlanType.basic:
-        limits = get_plan_limits(plan)
-        transcription_limit = limits.transcription_seconds
-        words_limit = limits.words_transcribed
-        insights_limit = limits.insights_gained
+        seconds = transcription_allowance_seconds(plan)
         return [
-            (
-                f'{transcription_limit // 60:,} minutes of listening per month'
-                if transcription_limit is not None
-                else 'Unlimited listening'
-            ),
-            (
-                f'{words_limit:,} words transcribed per month'
-                if words_limit is not None
-                else 'Unlimited words transcribed'
-            ),
-            (f'{insights_limit:,} insights per month' if insights_limit is not None else 'Unlimited insights'),
+            f'{seconds // 60:,} minutes of listening per month' if seconds is not None else 'Unlimited listening',
+            'Unlimited words transcribed',
+            'Unlimited insights',
             'Unlimited memories',
         ]
 
@@ -1183,8 +1082,24 @@ def _find_active_paid_subscription_for_customer(uid: str, customer_id: str | Non
             raise
         logger.error(f"[find_active_paid_subscription_for_user] Stripe lookup failed for uid={uid}: {e}")
         return None
+    found = _first_active_paid(uid, subs.data)
+    return found[0] if found else None
 
-    for sub in subs.data:
+
+def _find_active_paid_subscription_by_uid(uid: str) -> Optional[Tuple[Subscription, Any]]:
+    """An active or trialing paid subscription on any Stripe customer, with that customer (#27876)."""
+    try:
+        subs = stripe_uid_heal.search_active(uid)
+    except Exception as e:
+        if request_read_budget.get() is not None:
+            raise
+        logger.error(f"[find_active_paid_subscription_by_uid] Stripe search failed: {type(e).__name__}")
+        return None
+    return _first_active_paid(uid, subs)
+
+
+def _first_active_paid(uid: str, subs: List[Any]) -> Optional[Tuple[Subscription, Any]]:
+    for sub in subs:
         d: Dict[str, Any] = sub.to_dict()  # type: ignore[reportDeprecated]  # stripe public serialization API
         sub_uid = d.get('metadata', {}).get('uid')
         if sub_uid and sub_uid != uid:
@@ -1199,7 +1114,7 @@ def _find_active_paid_subscription_for_customer(uid: str, customer_id: str | Non
             continue
         if not is_paid_plan(plan):
             continue
-        return Subscription(
+        subscription = Subscription(
             plan=plan,
             status=SubscriptionStatus.active,
             stripe_subscription_id=d.get('id'),
@@ -1210,6 +1125,7 @@ def _find_active_paid_subscription_for_customer(uid: str, customer_id: str | Non
             prepaid=True if prepaid_code_redeem.prepaid_end(d) is not None else None,
             limits=get_plan_limits(plan),
         )
+        return subscription, d.get('customer')
     return None
 
 
@@ -1540,19 +1456,6 @@ def _closed(reason: str, *, limit_seconds: Optional[int] = 0) -> TranscriptionAl
 # nothing) but wrong for a decision written durably to storage, since nothing
 # routinely re-checks it later (#15232 — see should_lock in routers/sync.py).
 TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS = frozenset({'allowance_unavailable', 'usage_invalid'})
-
-
-def transcription_allowance_seconds(plan: PlanType) -> Optional[int]:
-    """The plan's managed transcription allowance, from the catalog alone.
-
-    ``None`` is unlimited. Deliberately not ``get_plan_limits``: that path lets
-    the ``BASIC_TIER_MINUTES_LIMIT_PER_MONTH`` / ``PLUS_TIER_MINUTES_LIMIT_PER_MONTH``
-    environment overlays outrank the catalog, and no plan quota may be read
-    from the environment (NOW.md item 4). Production's overlay equals the
-    catalog today (basic 300 min, plus 1,500 min), so this changes no served
-    number there; only a divergent overlay (dev's) stops applying.
-    """
-    return allocation_limit(plan, 'transcription')
 
 
 def _usage_seconds(usage: Any) -> Optional[int]:
@@ -1945,6 +1848,12 @@ async def reconcile_basic_plan_with_stripe(
         if active:
             await read_billing_db(_persist_reconciled_subscription, uid, active)
             return active
+        # The owner may pay on another Stripe customer; adopt that subscription and its customer (#27876).
+        claimed = await read_billing_db(stripe_uid_heal.claim, uid)
+        elsewhere = await read_billing_stripe(_find_active_paid_subscription_by_uid, uid) if claimed else None
+        if elsewhere:
+            await read_billing_db(_persist_reconciled_subscription, uid, elsewhere[0], elsewhere[1])
+            return elsewhere[0]
 
     except Exception as e:
         if request_read_budget.get() is not None:

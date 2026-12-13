@@ -15,8 +15,9 @@ import (
 )
 
 type replayClaim struct {
-	lease sessionstore.Lease
-	until time.Duration
+	lease    sessionstore.Lease
+	until    time.Duration
+	reported bool
 }
 
 type replayCompletion struct {
@@ -136,7 +137,7 @@ func (r *sessionReplay) claimStep(ctx context.Context, who string, hold bool) (b
 	}
 	lease := leases[0]
 	if hold || r.crash == "after_lease" || r.crash == "before_provider_submit" {
-		r.claims[who] = replayClaim{lease, r.Elapsed() + replayLease}
+		r.claims[who] = replayClaim{lease: lease, until: r.Elapsed() + replayLease}
 		r.crash = ""
 		return true, nil
 	}
@@ -150,8 +151,12 @@ func (r *sessionReplay) reportClaim(ctx context.Context, step batchstub.Step) er
 	}
 	lease := claim.lease
 	if step.Do == "complete" {
-		if !r.reported[step.Who] {
-			r.reported[step.Who] = true
+		if !claim.reported {
+			if step.Override != "" {
+				return errors.New("cannot override an unreported receipt")
+			}
+			claim.reported = true
+			r.claims[step.Who] = claim
 			return r.startCompute(ctx, lease)
 		}
 		// Replays exercise the persisted reservation. A changed result body

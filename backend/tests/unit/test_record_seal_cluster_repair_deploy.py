@@ -312,7 +312,10 @@ def test_projection_debt_kill_switch_reaches_cron_without_disabling_seal_repair(
 def test_projection_jobs_pin_customer_project_only_for_named_firestore_database():
     for database in ('', 'omi-uc1'):
         docs = documents(
-            '--set', 'recordProjectionRebuild.sweepEnabled=true', '--set-string', f'firestoreDatabaseId={database}'
+            '--set',
+            'recordProjectionRebuild.enabled=true,recordProjectionRebuild.sweepEnabled=true',
+            '--set-string',
+            f'firestoreDatabaseId={database}',
         )
         for name in ('record-projection-consume', 'record-projection-census', 'record-projection-sweep'):
             pod = docs[('CronJob', name)]['spec']['jobTemplate']['spec']['template']['spec']

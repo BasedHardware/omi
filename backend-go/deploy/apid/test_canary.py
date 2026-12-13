@@ -1,0 +1,277 @@
+"""Run with pytest from backend-go. Requires Helm and PyYAML.
+
+The update-policy canary: dark by default, one GET route, one-stage steps, instant inverse.
+"""
+
+from copy import deepcopy
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+import pytest
+import yaml
+
+HERE = Path(__file__).parent
+sys.path.insert(0, str(HERE))
+import canary  # noqa: E402
+
+DIGEST = "sha256:" + "a" * 64
+REVISION = "a" * 40
+ENABLED = [
+    "--set", f"replicaCount=2,image.repository=example.invalid/apid,image.digest={DIGEST}",
+    "--set", "canary.enabled=true,canary.negName=prod-apid-neg,canary.serviceAccountName=apid",
+    "--set", "canary.firestoreProject=based-hardware,canary.firestoreDatabase=omi-uc1",
+    "--set", "canary.flagsFirestoreProject=based-hardware,canary.flagsFirestoreDatabase=omi-flags",
+]
+
+
+def render(*options):
+    data = subprocess.check_output(["helm", "template", "dark", HERE, *options])
+    return {o["kind"]: o for o in yaml.safe_load_all(data) if o}
+
+
+def refuses(*options):
+    return subprocess.run(["helm", "template", "dark", HERE, *options], capture_output=True).returncode != 0
+
+
+def test_default_is_dark_at_weight_zero():
+    subprocess.run(["helm", "lint", HERE], check=True)
+    values = yaml.safe_load((HERE / "values.yaml").read_text())["canary"]
+    assert values["enabled"] is False and values["weight"] == 0
+    assert values["method"] == "GET" and values["path"] == canary.PATH
+    objects = render()
+    assert set(objects) == {"Deployment", "Service"}
+    assert "selector" not in objects["Service"]["spec"] and "annotations" not in objects["Service"]["metadata"]
+    args = objects["Deployment"]["spec"]["template"]["spec"]["containers"][0]["args"]
+    assert "--listen=127.0.0.1:8080" in args and "--allowlist=desktop" in args
+    # Scaling up alone still publishes nothing.
+    scaled = render("--set", f"replicaCount=2,image.digest={DIGEST}")
+    assert "selector" not in scaled["Service"]["spec"] and "ConfigMap" not in scaled
+
+
+@pytest.mark.parametrize("weight", [0, 1, 10, 50, 100])
+def test_enabled_publishes_only_the_neg_and_declares_the_stage(weight):
+    objects = render(*ENABLED, "--set", f"canary.weight={weight}")
+    assert set(objects) == {"Deployment", "Service", "PodDisruptionBudget", "ConfigMap"}
+    service = objects["Service"]
+    assert service["spec"]["type"] == "ClusterIP"
+    assert service["spec"]["selector"] == objects["Deployment"]["spec"]["selector"]["matchLabels"]
+    assert json.loads(service["metadata"]["annotations"]["cloud.google.com/neg"]) == {
+        "exposed_ports": {"8080": {"name": "prod-apid-neg"}}
+    }
+    pod = objects["Deployment"]["spec"]["template"]["spec"]
+    (container,) = pod["containers"]
+    assert container["args"] == [
+        "--mode=read-only", "--allowlist=desktop,updates", "--listen=0.0.0.0:8080", "--ops-listen=127.0.0.1:9090",
+    ]
+    assert pod["serviceAccountName"] == "apid" and pod["automountServiceAccountToken"] is False
+    env = {v["name"]: v["value"] for v in container["env"]}
+    assert env == {
+        "OMI_ENV_STAGE": "dev", "REDIS_DB_HOST": "redis-dark", "REDIS_DB_PORT": "6379",
+        "FIRESTORE_PROJECT": "based-hardware", "FIRESTORE_DATABASE_ID": "omi-uc1",
+        # The maintenance_notice overlay reads the flag store; without it the body loses parity.
+        "OMI_FLAGS_FIRESTORE_PROJECT": "based-hardware", "OMI_FLAGS_FIRESTORE_DATABASE": "omi-flags",
+    }
+    route = json.loads(objects["ConfigMap"]["data"]["route.json"])
+    assert route == {"method": "GET", "path": canary.PATH, "weight": weight, "neg": "prod-apid-neg",
+                     "revision": REVISION, "inverse": {"weight": 0}}
+
+
+@pytest.mark.parametrize("option", [
+    "canary.weight=1",  # positive weight while disabled
+    "canary.weight=5", "canary.weight=-1", "canary.weight=101", "canary.weight=1.5",
+    "canary.method=POST", "canary.method=HEAD", "canary.method=get",
+    "canary.path=/v2/desktop/update-policy/", "canary.path=/v2/desktop/*",
+    "canary.enabled=yes", "trafficEnabled=true",
+])
+def test_refuses_invalid_route_or_weight(option):
+    assert refuses("--set", option)
+    if option.startswith(("canary.weight=5", "canary.weight=-", "canary.weight=101", "canary.weight=1.5", "canary.method", "canary.path")):
+        assert refuses(*ENABLED, "--set", option)
+
+
+@pytest.mark.parametrize("option", [
+    "replicaCount=1", "canary.negName=", "canary.negName=Bad_Name", "canary.serviceAccountName=", "canary.firestoreProject=",
+    "canary.firestoreDatabase=", "canary.flagsFirestoreProject=", "canary.flagsFirestoreDatabase=",
+])
+def test_enabled_canary_requires_every_prerequisite(option):
+    assert refuses(*ENABLED, "--set", option)
+    assert refuses(*ENABLED, "--set-string", "canary.weight=1")
+
+
+def test_enabled_canary_requires_a_pinned_digest():
+    assert refuses("--set", "replicaCount=2,canary.enabled=true,canary.negName=n,canary.serviceAccountName=a,canary.firestoreProject=p")
+
+
+# --- URL-map plan ----------------------------------------------------------------------------
+
+def snapshot(*rules, default=canary.INCUMBENT):
+    other = {"paths": ["/v2/sync-local-files"], "service": canary.ROOT + "sync-be"}
+    return {
+        "name": "custom-domains-49a4", "fingerprint": "fp",
+        "hostRules": [{"hosts": ["api.omi.me"], "pathMatcher": "api"}],
+        "pathMatchers": [{"name": "api", "defaultService": default, "pathRules": [other, *rules]}],
+    }
+
+
+def apply(snap, patch):
+    return {**snap, "pathMatchers": patch["pathMatchers"]}
+
+
+def test_plan_walks_every_stage_and_back_to_zero():
+    live = snapshot()
+    assert canary.current_weight(live) == 0
+    for before, after in zip(canary.STAGES, canary.STAGES[1:]):
+        patch = canary.plan(live, before, after)
+        assert patch["fingerprint"] == "fp"
+        live = apply(live, patch)
+        assert canary.current_weight(live) == after
+        # The inverse is available from every stage and restores the original map exactly.
+        assert apply(live, canary.plan(live, after, 0)) == snapshot()
+    assert live["pathMatchers"][0]["pathRules"][-1] == {"paths": [canary.PATH], "service": canary.TARGET}
+
+
+def test_weighted_rule_splits_between_incumbent_and_apid():
+    weights = canary.rule(10)["routeAction"]["weightedBackendServices"]
+    assert weights == [{"backendService": canary.INCUMBENT, "weight": 90}, {"backendService": canary.TARGET, "weight": 10}]
+
+
+@pytest.mark.parametrize(("start", "frm", "to"), [
+    (0, 0, 10), (0, 0, 100), (1, 1, 50),  # skipping a stage
+    (10, 10, 1),  # backward but not to the inverse
+    (0, 1, 10),  # live stage differs from the declared one
+    (0, 0, 5),
+])
+def test_plan_refuses_unreviewed_moves(start, frm, to):
+    live = snapshot(canary.rule(start)) if start else snapshot()
+    with pytest.raises(ValueError):
+        canary.plan(live, frm, to)
+
+
+@pytest.mark.parametrize("mutate", [
+    lambda s: s.update(fingerprint=""),
+    lambda s: s.update(name="other"),
+    lambda s: s["pathMatchers"][0].update(routeRules=[{}]),
+    lambda s: s["pathMatchers"][0].update(defaultService=canary.ROOT + "other"),
+    lambda s: s["pathMatchers"][0]["pathRules"].append({"paths": ["/v2/desktop/*"], "service": canary.ROOT + "other"}),
+    lambda s: s["pathMatchers"][0]["pathRules"].append({"paths": [canary.PATH], "service": canary.ROOT + "other"}),
+])
+def test_plan_refuses_unexpected_live_maps(mutate):
+    live = snapshot()
+    mutate(live)
+    with pytest.raises(ValueError):
+        canary.plan(live, 0, 1)
+
+
+def test_more_specific_wildcard_to_incumbent_is_accepted():
+    live = snapshot({"paths": ["/v2/desktop/*"], "service": canary.INCUMBENT}, default=canary.ROOT + "other")
+    assert canary.current_weight(live) == 0
+
+
+# --- SLO gate --------------------------------------------------------------------------------
+
+def observation(weight=1, **changes):
+    obs = {
+        "path": canary.PATH, "weight": weight, "revisions": [REVISION], "window_minutes": 60,
+        "canary": {"requests": 1000, "status_5xx": 0, "p99_ms": 120, "non_get": {"requests": 3, "status_405": 3}},
+        "incumbent": {"requests": 99000, "status_5xx": 10, "p99_ms": 150},
+        "parity": {"samples": 50, "body_mismatches": 0, "header_mismatches": 0,
+                   "canary_headers": {"Content-Type": "application/json"}},
+    }
+    for key, value in changes.items():
+        section, _, field = key.partition("__")
+        if field:
+            obs[section][field] = value
+        else:
+            obs[section] = value
+    return obs
+
+
+@pytest.mark.parametrize(("weight", "decision", "to"), [(1, "ADVANCE", 10), (10, "ADVANCE", 50), (50, "ADVANCE", 100)])
+def test_gate_advances_one_stage_on_a_clean_window(weight, decision, to):
+    assert canary.gate(observation(weight), REVISION, weight) == {"decision": decision, "to_weight": to, "reasons": []}
+
+
+EMPTY = {"requests": 0, "status_5xx": 0, "p99_ms": 0}
+BASELINE = {"requests": 50000, "status_5xx": 5, "p99_ms": 150}
+
+
+def test_full_stage_compares_against_the_carried_baseline():
+    # At 100% the incumbent arm is empty: a healthy canary must not roll back against p99 0.
+    obs = observation(100, incumbent=EMPTY, baseline=BASELINE)
+    assert canary.gate(obs, REVISION, 100) == {"decision": "SERVING", "to_weight": 100, "reasons": []}
+    slow = observation(100, incumbent=EMPTY, baseline=BASELINE, canary__p99_ms=400)
+    assert canary.gate(slow, REVISION, 100)["decision"] == "ROLLBACK"
+
+
+def test_full_stage_without_a_baseline_holds_but_absolute_limits_still_roll_back():
+    assert canary.gate(observation(100, incumbent=EMPTY), REVISION, 100) == {"decision": "HOLD", "to_weight": 100, "reasons": ["baseline"]}
+    for change in ({"canary__p99_ms": 1500}, {"canary__status_5xx": 5}):
+        assert canary.gate(observation(100, incumbent=EMPTY, **change), REVISION, 100)["decision"] == "ROLLBACK"
+
+
+def test_gate_refuses_an_empty_baseline():
+    with pytest.raises(ValueError):
+        canary.gate(observation(100, incumbent=EMPTY, baseline=EMPTY), REVISION, 100)
+
+
+@pytest.mark.parametrize(("changes", "reason"), [
+    ({"canary__status_5xx": 2}, "5xx"),
+    ({"canary__p99_ms": 400}, "p99"),
+    ({"canary__p99_ms": 1001, "incumbent__p99_ms": 2000}, "p99"),
+    ({"parity__body_mismatches": 1}, "parity"),
+    ({"parity__header_mismatches": 1}, "parity"),
+    ({"parity__canary_headers": {"content-type": "text/html"}}, "header:content-type"),
+    ({"canary__non_get": {"requests": 2, "status_405": 1}}, "method"),
+])
+def test_gate_rolls_back_to_zero_on_any_breach(changes, reason):
+    result = canary.gate(observation(**changes), REVISION, 1)
+    assert result["decision"] == "ROLLBACK" and result["to_weight"] == 0 and reason in result["reasons"]
+
+
+def test_gate_rolls_back_even_on_thin_data():
+    obs = observation(canary__requests=10, canary__status_5xx=1, window_minutes=5)
+    assert canary.gate(obs, REVISION, 1)["decision"] == "ROLLBACK"
+
+
+@pytest.mark.parametrize(("changes", "reason"), [
+    ({"window_minutes": 30}, "window"), ({"canary__requests": 100}, "requests"), ({"parity__samples": 0}, "parity"),
+])
+def test_gate_holds_on_thin_data(changes, reason):
+    assert canary.gate(observation(**changes), REVISION, 1) == {"decision": "HOLD", "to_weight": 1, "reasons": [reason]}
+
+
+@pytest.mark.parametrize(("obs", "revision", "weight"), [
+    (observation(revisions=[REVISION, "b" * 40]), REVISION, 1),
+    (observation(revisions=["b" * 40]), REVISION, 1),
+    (observation(), "latest", 1),
+    (observation(), REVISION, 0),
+    (observation(weight=10), REVISION, 1),
+    (observation(path="/v2/desktop/update-feed/windows"), REVISION, 1),
+    (observation(canary__status_5xx=2000), REVISION, 1),
+    (observation(canary__requests=-1), REVISION, 1),
+    (observation(canary__p99_ms=float("nan")), REVISION, 1),
+])
+def test_gate_refuses_unattributable_observations(obs, revision, weight):
+    with pytest.raises(ValueError):
+        canary.gate(obs, revision, weight)
+
+
+def test_cli_plan_and_gate(tmp_path):
+    (tmp_path / "map.json").write_text(json.dumps(snapshot()))
+    (tmp_path / "obs.json").write_text(json.dumps(observation()))
+    run = lambda *a: json.loads(subprocess.check_output([sys.executable, HERE / "canary.py", *a]))
+    assert canary.current_weight(apply(snapshot(), run("plan", tmp_path / "map.json", "--from-weight", "0", "--to-weight", "1"))) == 1
+    assert run("gate", tmp_path / "obs.json", "--revision", REVISION, "--weight", "1")["decision"] == "ADVANCE"
+    assert subprocess.run([sys.executable, HERE / "canary.py", "plan", tmp_path / "map.json", "--from-weight", "0", "--to-weight", "10"],
+                          capture_output=True).returncode == 2
+
+
+def test_contract_names_the_python_handler_it_replaces():
+    contract = json.loads((HERE / "canary.json").read_text())
+    assert contract["method"] == "GET" and contract["inverseWeight"] == 0 and contract["stages"][0] == 0
+    router = (HERE.parents[2] / "backend/routers/updates.py").read_text()
+    assert '@router.get("/v2/desktop/update-policy", response_model=DesktopUpdatePolicyResponse)' in router
+    assert "def get_desktop_update_policy_endpoint(" in router
+    assert "get_desktop_update_policy_endpoint" in (HERE / "README.md").read_text()

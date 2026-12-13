@@ -145,7 +145,7 @@ class CappedStore:
         self.caps = []
         self.honour_cap = honour_cap
 
-    def ready_for_capacity(self, priority, now, cap=None):
+    def ready_for_capacity(self, priority, now, cap=None, since=None):
         self.caps.append((priority, cap))
         true_count = self.counts.get(int(priority), 0)
         return capped(true_count, cap) if self.honour_cap else true_count

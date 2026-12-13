@@ -478,7 +478,7 @@ class AppLocalizationsTr extends AppLocalizations {
   String get integrations => 'Entegrasyonlar';
 
   @override
-  String get feedbackBug => 'Geri Bildirim / Hata';
+  String get suggestFeature => 'Özellik öner';
 
   @override
   String get helpCenter => 'Yardım Merkezi';
@@ -957,16 +957,6 @@ class AppLocalizationsTr extends AppLocalizations {
   @override
   String minsUsedThisMonth(String used, int limit) {
     return 'Bu ay $limit dakikadan $used kullanıldı';
-  }
-
-  @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return 'Bu ay $limit kelimeden $used kullanıldı';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return 'Bu ay $limit içgörüden $used elde edildi';
   }
 
   @override
@@ -4594,9 +4584,6 @@ class AppLocalizationsTr extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'Belirli veri erişimi yapılandırılmamış.';
 
   @override
-  String get basicPlanDescription => '300 premium dakika + cihazda sınırsız';
-
-  @override
   String get minutes => 'dakika';
 
   @override
@@ -5866,9 +5853,6 @@ class AppLocalizationsTr extends AppLocalizations {
   String get cloudProvider => 'Bulut Sağlayıcı';
 
   @override
-  String get premiumMinutesInfo => 'Ayda 300 premium dakika. Sınırsız ücretsiz transkripsiyon için Cihazda\'yı seçin.';
-
-  @override
   String get viewUsage => 'Kullanımı görüntüle';
 
   @override
@@ -5944,10 +5928,6 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'Pil tüketimi önemli ölçüde artacaktır.';
-
-  @override
-  String get premiumMinutesMonth =>
-      'Ayda 300 premium dakika. Sınırsız ücretsiz transkripsiyon için Cihazda\'yı seçin. ';
 
   @override
   String get audioProcessedLocally =>
@@ -10193,6 +10173,17 @@ class AppLocalizationsTr extends AppLocalizations {
       locale: localeName,
       other: '$count görev',
       one: '1 görev',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String homeUnresolvedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Tamamlanmamış $count görevin var',
+      one: 'Tamamlanmamış 1 görevin var',
     );
     return '$_temp0';
   }
@@ -14634,6 +14625,16 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Yıllık: ilk yıl aylık $monthly';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Yıllık faturalanır: ilk yıl $price, sonra yılda $yearly';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Aynı plan, yılda bir kez ödenir';
 
   @override
@@ -14645,10 +14646,23 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'İlk yıl';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return 'aylık $monthly, yıllık $price';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'Bugün ödenecek';
 
   @override
   String get yearlySwitchRenews => 'Yenilenme';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date, $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Bu ayın kalan kısmı için kredi içerir.';
@@ -15317,12 +15331,7 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'Bu ayın $minutes dakikasını kullandınız';
-  }
-
-  @override
-  String get freeCapBody => 'Omi kayda devam ediyor. Transkripsiyona nasıl devam edileceğini seçin.';
+  String get freeCapBody => 'Omi kayda devam ediyor.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15335,6 +15344,12 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'Bekleyen kayıtlarınızı yazıya döker';
+
+  @override
+  String get planChoiceRowTitle => 'Omi kayda devam ediyor';
+
+  @override
+  String get planChoiceRowSubtitle => 'Transkripsiyona nasıl devam edileceğini seçin';
 
   @override
   String get freeCapPhoneSubtitle => 'Ücretsiz. Geri dönene kadar açık kalır.';
@@ -15608,6 +15623,12 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get shopOrderPlacedCheckEmail => 'Sipariş verildi. Onay için e-postanızı kontrol edin.';
+
+  @override
+  String get prepaidCodeOnlyEntry => 'Ön ödemeli kod kullan';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Burada yalnızca tamamı önceden ödenmiş kodlar kullanılabilir.';
 
   @override
   String get prepaidCodeEntry => 'Kodunuz var mı?';
@@ -16038,7 +16059,7 @@ class AppLocalizationsTr extends AppLocalizations {
   String get homeLockedSubtitle => 'Güvenle saklandı · okumak için kilidini açın';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Kotanız yenilenene kadar güvenle saklandı';
+  String get homeLockedSubtitleNoPlans => 'Güvenle saklandı · İşlemek için yükseltin';
 
   @override
   String get homeTakingLonger => 'Normalden daha uzun sürüyor';
@@ -16267,7 +16288,7 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Listede yok mu? Cihazı açın, telefonunuza yaklaştırın ve yeni bir cihaz olarak eşleştirin.';
+      'Bu telefonda zaten kurulu cihazlar yukarıda listelenir ve yeni bir cihaz eşleştirdiğinizde görünmez. Listede yok mu? Cihazı açın, telefonunuza yakın tutun ve ardından eşleştirin.';
 
   @override
   String get voiceSetupTitle => 'Omi’ye sesleri tanımayı öğretin';
@@ -16441,6 +16462,18 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'İşlenmeyi bekliyor';
+
+  @override
+  String get heldAudioWaitingStatus => 'İşlenmeyi bekliyor';
+
+  @override
+  String get heldAudioKeptNotice => 'Telefonunuza kaydedildi. Sunucularımız bunu 60 gün saklar.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Şimdi işlemek için yükseltin';
+
+  @override
   String get cloudHeldAudioBody => 'Şimdi İşle, bu ayın dakikalarını kullanır; önce en yeniler işlenir.';
 
   @override
@@ -16463,16 +16496,8 @@ class AppLocalizationsTr extends AppLocalizations {
   String get heldProcessNothingWaiting => 'İşlenecek bekleyen kayıt yok';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Dakikalarınızın yenilenmesi bekleniyor';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Dakikalarınız $date tarihinde yenilendikten sonra ücretsiz işlenir';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return '$date sonrasında ücretsiz işlenir';
   }
 
   @override
@@ -17161,4 +17186,250 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'Tabii. Cuma saat 10 boş. Çarşambaya kadar ararsanız sizin için tutarız.';
+
+  @override
+  String get phoneOnlyDownloadAll => 'Tümünü indir';
+
+  @override
+  String get captureCheckSttKey => 'API anahtarını kontrol edin';
+
+  @override
+  String get captureSttAudioRefused => 'Sesin bir kısmı metne dökülmedi';
+
+  @override
+  String get capturePhoneWarm => 'Telefon ısındı, duraklatılıyor';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return '$days gün daha ücretsiz kullan. Deneme süren artık $date tarihine kadar sürüyor.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return '$days gün daha ücretsiz al';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'Tamam. Ücretsiz deneme süren artık $date tarihine kadar sürüyor.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return 'İlk yılın için $price/ay';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return 'Sonraki yılın için $price/ay';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'Yılda bir kez faturalandırılır: $amount ($date tarihinde), ardından yılda $renewal. Bugün hiçbir ücret alınmaz.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'Planın yıllığa geçiyor. Yılda bir kez faturalandırılır: $amount ($date tarihinde), ardından yılda $renewal. Bugün hiçbir ücret alınmaz.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return '$price/ay ile kal';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'Tamam. $amount tutarı $date tarihinde tahsil edilecek.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount ($date tarihinde tahsil edilir)';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'Bu, bir yıl boyunca $price/ay demek, ardından yılda $renewal. Bugün hiçbir ücret alınmaz.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'Planın yıllığa geçiyor. Bu, bir yıl boyunca $price/ay demek, ardından yılda $renewal. Bugün hiçbir ücret alınmaz.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'Planımı koru';
+
+  @override
+  String get deviceCalendarTitle => 'Cihaz Takvimi';
+
+  @override
+  String get deviceCalendarConnectBody => 'Toplantı notları ve sohbet için bu cihazdaki takvimleri senkronize edin.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Takvim erişimi kapalı. Ayarlar\'dan açın.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Bu cihazda takvim yok.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'Bu cihazda';
+
+  @override
+  String get deviceCalendarSynced => 'Takvim senkronize edildi';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Ücretsiz deneme yok';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, bugün tahsil edilir';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Omi Pro ile elde ettikleriniz.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'Sesiniz bu telefona kaydedildi. Omi bunu otomatik olarak yüklemeyi denemeye devam edecek.';
+
+  @override
+  String get syncBackupChecking => 'Omi, sunucunun canlı kaydedilen tüm sesleri alıp almadığını kontrol ediyor.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'Bu işlem, bu kayıttaki $count ses dosyasının tamamını silecektir.';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return 'Bu telefonda transkripsiyonu onaylanmamış $duration';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Kayıtları incele';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Bu telefondaki $duration kayıt transkripsiyon için Omi\'ye gönderilsin mi? Bu işlem bulut dakikası kullanacaktır.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Buluta gönder';
+
+  @override
+  String get syncKeepOnPhone => 'Telefonda tut';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Bu kayıtlar şu anda bulut transkripsiyonu için kullanılamıyor. Lütfen daha sonra tekrar deneyin.';
+
+  @override
+  String get checkingRecording => 'Kayıt kontrol ediliyor…';
+
+  @override
+  String get noFailedRecordings => 'Başarısız kayıt yok';
+
+  @override
+  String get reprocessShort => 'Yeniden İşle';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count kaynak',
+      one: '1 kaynak',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'Projeler';
+
+  @override
+  String get taskProjectUnknown => 'Proje kullanılamıyor';
+
+  @override
+  String get taskProjectNew => 'Yeni Proje';
+
+  @override
+  String get taskProjectRename => 'Projeyi Yeniden Adlandır';
+
+  @override
+  String get taskProjectArchive => 'Projeyi Arşivle';
+
+  @override
+  String get taskProjectRestore => 'Projeyi Geri Yükle';
+
+  @override
+  String get taskProjectAnchor => 'Bu projeyi başlatmak için atanmamış bir görev seçin.';
+
+  @override
+  String get taskProjectName => 'Proje adı';
+
+  @override
+  String get taskProjectMove => 'Projeye Taşı';
+
+  @override
+  String get taskProjectError => 'Proje güncellenemedi. Tekrar deneyin.';
+
+  @override
+  String get taskProjectLoadError => 'Projeler yüklenemedi.';
+
+  @override
+  String get taskProjectPartial =>
+      'Bazı görevler taşınamadı. Proje ve görevlerin aynı hedefi paylaştığını kontrol edin.';
+
+  @override
+  String get taskProjectArchived => 'Arşivlendi';
+
+  @override
+  String get taskProjectMismatch => 'Aynı hedefe sahip açık bir proje seçin.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return '$name projesine eklendi';
+  }
+
+  @override
+  String get taskProjectCreateFailed => 'Yeni proje oluşturulamadı. Bu görevin zaten bir projesi olabilir.';
+
+  @override
+  String get projectCreateAction => 'Proje Oluştur';
+
+  @override
+  String get projectFirstTask => 'İlk görev';
+
+  @override
+  String get projectChooseTask => 'Mevcut bir görev seç';
+
+  @override
+  String get projectNoProjects => 'Henüz proje yok';
+
+  @override
+  String get projectEmptyHint => 'İlgili görevleri bir projede gruplayarak bir arada tutun.';
+
+  @override
+  String get projectAlreadyExists => 'Bu ada sahip bir proje zaten var.';
+
+  @override
+  String get projectArchivedHint => 'Görev eklemeden önce bu projeyi geri yükleyin.';
+
+  @override
+  String get projectSavedTaskRetry => 'Görev kaydedildi. Projeyi oluşturmayı tamamlamak için tekrar deneyin.';
+
+  @override
+  String get projectUseTask => 'Bu görevi kullan';
+
+  @override
+  String get projectChooseTitle => 'Görev Seçin';
+
+  @override
+  String get projectCreatedFeedback => 'Proje oluşturuldu';
+
+  @override
+  String get taskProjectPickerTitle => 'Proje';
 }

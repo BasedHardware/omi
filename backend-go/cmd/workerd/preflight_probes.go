@@ -4,9 +4,13 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"net"
+	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -54,13 +58,32 @@ func classifyTransient(err error) (checkCause, bool) {
 	if network, ok := errors.AsType[net.Error](err); ok && network.Timeout() {
 		return causeTimeout, true
 	}
+	if droppedConnection(err) {
+		return causeUnavailable, true
+	}
 	return causeNone, false
+}
+
+// droppedConnection reports a connection that was reset or closed under the probe. That
+// says nothing about the wiring. A Postgres dial that fails is a ConnectError and a
+// credentials fault keeps its own cause: both are wiring.
+func droppedConnection(err error) bool {
+	if _, connecting := errors.AsType[*pgconn.ConnectError](err); connecting || errors.Is(err, errProbeCredentials) {
+		return false
+	}
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return true
+	}
+	_, network := errors.AsType[*net.OpError](err)
+	return network
 }
 
 func classifyFailure(err error) checkCause {
 	switch {
 	case errors.Is(err, errProbePermission), errors.Is(err, fs.ErrPermission):
 		return causePermissionDenied
+	case errors.Is(err, errProbeNoGrant):
+		return causeNoGrant
 	case errors.Is(err, errProbeMissing), errors.Is(err, fs.ErrNotExist):
 		return causeMissing
 	case errors.Is(err, errProbeInvalid):
@@ -92,8 +115,15 @@ func transientHTTP(code int) bool {
 	return code == 408 || code == 429 || code >= 500
 }
 
+// transientSQLState is a connection exception, too many connections, or a server that is
+// shutting down, restarting or still starting (57P01 admin, 57P02 crash, 57P03 cannot
+// connect now).
 func transientSQLState(code string) bool {
-	return strings.HasPrefix(code, "08") || code == "53300" || code == "57P03"
+	switch code {
+	case "53300", "57P01", "57P02", "57P03":
+		return true
+	}
+	return strings.HasPrefix(code, "08")
 }
 
 func docstoreCause(code string) checkCause {
@@ -159,11 +189,12 @@ func probeSessionSchema(ctx context.Context, databaseURL string) error {
 	return nil
 }
 
-// sessionSchemaError marks a missing or changed session table as drift. A connection,
-// credential or privilege fault keeps its own cause.
+// sessionSchemaError marks a missing or changed session table as drift. A transient fault
+// (timeout, dropped connection, server restart) and a connection, credential or privilege
+// fault keep their own cause.
 func sessionSchemaError(err error) error {
 	_, connecting := errors.AsType[*pgconn.ConnectError](err)
-	if connecting || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+	if _, transient := classifyTransient(err); transient || connecting {
 		return err
 	}
 	if pg, ok := errors.AsType[*pgconn.PgError](err); ok && (pg.Code == "42501" || !strings.HasPrefix(pg.Code, "42")) {
@@ -208,7 +239,7 @@ func readProbeMarker(ctx context.Context, markers deletionMarkerReader) error {
 }
 
 // probeStaging lists at most one staging object name (not returned: only the page token
-// field is requested) and asks the bucket which object permissions this identity holds.
+// field is requested), checks object permissions and verifies abandoned upload cleanup.
 func probeStaging(ctx context.Context, bucket, prefix string, opts ...option.ClientOption) error {
 	service, err := gcs.NewService(ctx, opts...)
 	if err != nil {
@@ -221,7 +252,72 @@ func probeStaging(ctx context.Context, bucket, prefix string, opts ...option.Cli
 	if err != nil {
 		return err
 	}
-	return requireGranted(stagingPermissions, granted.Permissions)
+	if grantErr := requireGranted(stagingPermissions, granted.Permissions); grantErr != nil {
+		return grantErr
+	}
+	client, _, err := transport.NewHTTPClient(ctx, append([]option.ClientOption{option.WithScopes(gcs.DevstorageReadOnlyScope)}, opts...)...)
+	if err != nil {
+		return errors.Join(errProbeCredentials, err)
+	}
+	return checkStagingLifecycle(ctx, client, service.BasePath+"b/"+url.PathEscape(bucket)+"?fields=lifecycle,softDeletePolicy,retentionPolicy,defaultEventBasedHold", strings.TrimSuffix(prefix, "owners/"))
+}
+
+// The generated GCS condition type loses the distinction between absent
+// filters and zero-valued ones such as daysSinceCustomTime: 0. Keep the
+// original fields so even those restrictions disqualify a rule.
+func checkStagingLifecycle(ctx context.Context, client *http.Client, endpoint, prefix string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	return errors.Join(validateStagingLifecycle(resp, prefix), resp.Body.Close())
+}
+
+func validateStagingLifecycle(resp *http.Response, prefix string) error {
+	if err := googleapi.CheckResponse(resp); err != nil {
+		return err
+	}
+	var bucket struct {
+		SoftDeletePolicy struct {
+			Duration json.Number `json:"retentionDurationSeconds"`
+		} `json:"softDeletePolicy"`
+		RetentionPolicy struct {
+			Period json.Number `json:"retentionPeriod"`
+			Locked bool        `json:"isLocked"`
+		} `json:"retentionPolicy"`
+		DefaultEventBasedHold bool `json:"defaultEventBasedHold"`
+		Lifecycle             struct {
+			Rules []struct {
+				Action    gcs.BucketLifecycleRuleAction `json:"action"`
+				Condition map[string]json.RawMessage    `json:"condition"`
+			} `json:"rule"`
+		} `json:"lifecycle"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&bucket); err != nil {
+		return err
+	}
+	// GCS encodes durations as decimal strings. Only absent or zero is safe.
+	for _, duration := range []json.Number{bucket.SoftDeletePolicy.Duration, bucket.RetentionPolicy.Period} {
+		if duration != "" && duration != "0" {
+			return errProbeInvalid
+		}
+	}
+	if bucket.RetentionPolicy.Locked || bucket.DefaultEventBasedHold {
+		return errProbeInvalid
+	}
+	for _, rule := range bucket.Lifecycle.Rules {
+		var prefixes []string
+		if rule.Action.Type == "Delete" && len(rule.Condition) == 2 &&
+			string(rule.Condition["age"]) == "7" &&
+			json.Unmarshal(rule.Condition["matchesPrefix"], &prefixes) == nil && slices.Contains(prefixes, prefix) {
+			return nil
+		}
+	}
+	return errProbeInvalid
 }
 
 func probeSummaryQueue(ctx context.Context, name string, opts ...option.ClientOption) error {
@@ -233,6 +329,12 @@ func probeSummaryQueue(ctx context.Context, name string, opts ...option.ClientOp
 	granted, err := service.Projects.Locations.Queues.TestIamPermissions(name, request).Context(ctx).Do()
 	if err != nil {
 		return err
+	}
+	if len(granted.Permissions) == 0 {
+		// Cloud Tasks answers testIamPermissions on a queue that does not exist with 200 and
+		// no permissions, never 404. Telling that from a missing grant takes queues.get, which
+		// the enqueue-only identity does not hold, so the cause names both.
+		return errProbeNoGrant
 	}
 	return requireGranted(summaryQueuePermissions, granted.Permissions)
 }

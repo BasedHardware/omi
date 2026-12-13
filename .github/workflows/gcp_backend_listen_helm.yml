@@ -1,5 +1,5 @@
 name: Upgrade Backend Listen Helm Chart
-run-name: ${{ inputs.mode == 'evidence' && format('listen-evidence {0}', inputs.evidence_request_id) || inputs.mode == 'canary-permissions' && 'Read production Listen canary permissions' || 'Upgrade Backend Listen Helm Chart' }}
+run-name: ${{ inputs.mode == 'evidence' && format('listen-evidence {0}', inputs.evidence_request_id) || inputs.mode == 'canary-permissions' && 'Read production Listen canary permissions' || startsWith(inputs.mode, 'listend-dark-') && format('{0} (prod control={1})', inputs.mode, inputs.expected_sha) || 'Upgrade Backend Listen Helm Chart' }}
 
 on:
   # Auto-apply when chart values or templates change on main, so new secret
@@ -45,6 +45,24 @@ on:
           - image-only
           - private-env-migrate
           - canary-permissions
+          - listend-dark-apply
+          - listend-dark-rollback
+      listend_source_sha:
+        description: 'Dark apply only: admitted main SHA for both pinned images'
+        required: false
+        type: string
+      listend_image:
+        description: 'Dark apply only: gcr.io/based-hardware/listend@sha256 digest reference'
+        required: false
+        type: string
+      listend_receiver_image:
+        description: 'Dark apply only: paired gcr.io/based-hardware/backend@sha256 digest reference (evidence only)'
+        required: false
+        type: string
+      listend_install_run:
+        description: 'Dark rollback only: GitHub Actions run ID of the initial dark install'
+        required: false
+        type: string
       evidence_request_id:
         description: 'Single-use Release evidence request ID; evidence mode only'
         required: false
@@ -193,7 +211,7 @@ jobs:
           exit "$code"
 
   helm-upgrade:
-    if: ${{ inputs.mode != 'canary-permissions' }}
+    if: ${{ inputs.mode != 'canary-permissions' && !startsWith(inputs.mode, 'listend-dark-') }}
     outputs:
       checked_out_sha: ${{ steps.admit-deploy-source.outputs.checked_out_sha }}
       neg_coverage_exporter_image_digest: ${{ steps.resolve-listen-image.outputs.neg_coverage_exporter_image_digest }}
@@ -220,14 +238,30 @@ jobs:
           # Validate the raw dispatch before any checkout, auth or fromJSON expression.
           jq -e --arg mode "$DISPATCH_MODE" --arg env "$DISPATCH_ENVIRONMENT"             '.inputs | .mode == $mode and .environment == $env' "$GITHUB_EVENT_PATH" >/dev/null 2>&1
           if [[ "$DISPATCH_MODE" == evidence ]]; then
-            [[ "$GITHUB_REF" == refs/heads/main && "$GITHUB_RUN_ATTEMPT" == 1 ]]
-            jq -e '.inputs | .environment == "prod" and .branch == "main"
-              and (.expected_sha | test("^[0-9a-f]{40}$") and . != ("0" * 40))
-              and (.evidence_request_id | test("^[0-9a-f]{32}$"))
-              and (.control_sha // "") == "" and .helm_revision == ""
-              and .listen_edge_image_digest == "" and .break_glass_lock == "false"
-              and (.evidence_request | fromjson | type == "object" and
-                (if has("image_only") then .overlay_state == "references" else true end))' "$GITHUB_EVENT_PATH" >/dev/null 2>&1
+            if [[ "$GITHUB_REF" != refs/heads/main || "$GITHUB_RUN_ATTEMPT" != 1 ]]; then
+              echo "::error::Listen evidence requires refs/heads/main and run attempt 1."
+              exit 1
+            fi
+            invalid_field=$(jq -r 'def blank: . == null or . == ""; .inputs |
+              if .environment != "prod" then "environment"
+              elif .branch != "main" then "branch"
+              elif (try (.expected_sha | test("^[0-9a-f]{40}$") and . != ("0" * 40)) catch false | not) then "expected_sha"
+              elif (try (.evidence_request_id | test("^[0-9a-f]{32}$")) catch false | not) then "evidence_request_id"
+              elif (.control_sha | blank | not) then "control_sha"
+              elif (.helm_revision | blank | not) then "helm_revision"
+              elif (.listen_edge_image_digest | blank | not) then "listen_edge_image_digest"
+              elif (.break_glass_lock | tostring) != "false" then "break_glass_lock"
+              elif (try (.evidence_request | fromjson | type == "object" and
+                (if has("image_only") then .overlay_state == "references" else true end)) catch false | not)
+                then "evidence_request"
+              else empty end' "$GITHUB_EVENT_PATH" 2>/dev/null) || {
+              echo "::error::Could not read the Listen evidence dispatch inputs."
+              exit 1
+            }
+            if [[ -n "$invalid_field" ]]; then
+              echo "::error::Invalid Listen evidence dispatch input: $invalid_field."
+              exit 1
+            fi
           fi
           # image_reference names one immutable Listen image and never rides with image_tag, so a
           # tag-bound evidence request leaves it blank. A deploy admits its source after checkout;
@@ -235,11 +269,11 @@ jobs:
           # private-env-migrate take none. Prod only: a later chart-only run keeps a serving digest
           # in prod alone, so a development digest would block those runs.
           IMAGE_REFERENCE="${DISPATCH_IMAGE_REFERENCE:-}"
-          jq -e --arg ref "$IMAGE_REFERENCE" '.inputs | (.image_reference // "") == $ref' "$GITHUB_EVENT_PATH" >/dev/null 2>&1
+          jq -e --arg ref "$IMAGE_REFERENCE" '.inputs.image_reference | (if . == null then "" else . end) == $ref' "$GITHUB_EVENT_PATH" >/dev/null 2>&1
           if [[ -n "$IMAGE_REFERENCE" ]]; then
             [[ "$DISPATCH_ENVIRONMENT" == prod ]] || exit 1
             [[ "$IMAGE_REFERENCE" =~ ^gcr\.io/[a-z][a-z0-9-]+/backend@sha256:[0-9a-f]{64}$ ]] || exit 1
-            jq -e '.inputs | (.image_tag // "") == ""' "$GITHUB_EVENT_PATH" >/dev/null 2>&1
+            jq -e '.inputs.image_tag | . == null or . == ""' "$GITHUB_EVENT_PATH" >/dev/null 2>&1
             case "$DISPATCH_MODE" in
               deploy) ;;
               evidence|image-only)
@@ -277,13 +311,13 @@ jobs:
           [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main &&
              "$GITHUB_RUN_ATTEMPT" == 1 && "$DEPLOY_ENV" == prod &&
              "$GITHUB_SHA" == "$(git rev-parse HEAD)" ]]
-          jq -e --arg control "$GITHUB_SHA" '.inputs | .branch == "main" and .image_tag == ""
-              and ((.image_reference // "") as $ref | $ref == "" or (.evidence_request | fromjson | .image == $ref))
-              and (.expected_sha | test("^[0-9a-f]{40}$")) and .break_glass_lock == "false"
-              and .helm_revision == "" and .listen_edge_image_digest == "" and .evidence_request_id == ""
+          jq -e --arg control "$GITHUB_SHA" 'def blank: . == null or . == ""; .inputs | .branch == "main" and (.image_tag | blank)
+              and ((.image_reference | if . == null then "" else . end) as $ref | $ref == "" or (.evidence_request | fromjson | .image == $ref))
+              and (.expected_sha | test("^[0-9a-f]{40}$")) and (.break_glass_lock | tostring) == "false"
+              and (.helm_revision | blank) and (.listen_edge_image_digest | blank) and (.evidence_request_id | blank)
               and .gateway_feature_mode == "chart-default" and .chat_agent_route == "chart-default"
-              and .allow_direct_model_exception == "chart-default" and .stt_service_models == ""
-              and .translation_service_models == "" and (.control_sha // "") == ""
+              and .allow_direct_model_exception == "chart-default" and (.stt_service_models | blank)
+              and (.translation_service_models | blank) and (.control_sha | blank)
               and (.evidence_request | fromjson | .control_sha == $control
                   and (.operation == "deploy" or .operation == "rollback"))' "$GITHUB_EVENT_PATH" >/dev/null
 
@@ -383,7 +417,7 @@ jobs:
         run: |
           set -euo pipefail
           # Pin: git ls-tree HEAD -- $listen_scripts | git hash-object --stdin. Re-pin only when one of these changes.
-          reviewed_listen_scripts=624d778fa07058fce68daa5f56d116615ff6a4bc
+          reviewed_listen_scripts=481fe1dae3f331d9569e3fc45821313af6d2e609
           listen_scripts='.github/scripts/listen_helm_env_overrides.py .github/scripts/listen_overlay_evidence.py .github/scripts/listen_runtime.py .github/scripts/listen_runtime_manifest.json'
           test "$(git rev-parse HEAD)" = "$GITHUB_WORKFLOW_SHA"
           test "$(git ls-tree HEAD -- $listen_scripts | git hash-object --stdin)" = "$reviewed_listen_scripts"
@@ -1087,3 +1121,70 @@ jobs:
             echo "- Image: gcr.io/${{ vars.GCP_PROJECT_ID }}/backend@${IMAGE_DIGEST}"
             echo "- Backend-listen rollout completed successfully in the preceding job."
           } >> "$GITHUB_STEP_SUMMARY"
+
+  admit-listend-dark:
+    if: ${{ github.event_name == 'workflow_dispatch' && startsWith(inputs.mode, 'listend-dark-') }}
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require a manual main dispatch before checkout
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == refs/heads/main && "$GITHUB_RUN_ATTEMPT" == 1 ]]
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Admit only the exact dark Helm request
+        env:
+          SOURCE_SHA: ${{ inputs.listend_source_sha }}
+        run: |
+          set -euo pipefail
+          bash .github/scripts/admit-listend-dark.sh
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          if [[ -n "$SOURCE_SHA" ]]; then
+            git merge-base --is-ancestor "$SOURCE_SHA" "$GITHUB_SHA"
+          fi
+
+  apply-listend-dark:
+    needs: admit-listend-dark
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.environment == 'prod' && (inputs.mode == 'listend-dark-apply' || inputs.mode == 'listend-dark-rollback') }}
+    environment: prod
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Install Helm
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5
+        with:
+          version: v3.19.0
+      - name: Google Auth (prod WIF)
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
+          service_account: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
+      - name: Get production GKE credentials
+        uses: google-github-actions/get-gke-credentials@3da1e46a907576cefaa90c484278bb5b259dd395 # v3
+        with:
+          cluster_name: ${{ vars.GKE_CLUSTER }}
+          location: us-central1
+          project_id: based-hardware
+      - name: Apply or roll back only the dark listend release
+        env:
+          MODE: ${{ inputs.mode }}
+          IMAGE: ${{ inputs.listend_image }}
+          RECEIVER: ${{ inputs.listend_receiver_image }}
+          SOURCE_SHA: ${{ inputs.listend_source_sha }}
+          INSTALL_RUN: ${{ inputs.listend_install_run }}
+        run: bash .github/scripts/run-listend-dark-helm.sh "$MODE" "$IMAGE" "$RECEIVER" "$SOURCE_SHA" "$INSTALL_RUN"

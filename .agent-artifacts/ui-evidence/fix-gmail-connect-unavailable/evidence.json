@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-android-gmail-coming-soon.png",
+      "platform": "mobile-android",
+      "description": "Integrations page with Gmail shown as Coming Soon (Flutter widget-test render with a faked status reply)",
+      "captured_by": "agent",
+      "source": "manual"
+    }
+  ]
+}

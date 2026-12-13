@@ -865,21 +865,6 @@ def serving_tick_seconds() -> float:
     return _serving_effective_tick(serving_sweep_page_rows(), requested_tick)
 
 
-def projection_pump_enabled() -> bool:
-    """Process-role opt-in: only ``true`` starts the otherwise inert pump."""
-    from config.policy import kill_switch
-
-    return kill_switch('BATCH_PIPELINE_PROJECTION_PUMP_ENABLED')
-
-
-def projection_pump_tick_seconds() -> int:
-    return _pump_bound(os.getenv('BATCH_PIPELINE_PUMP_TICK_SECONDS', '20'), 20, 60, 2)
-
-
-def projection_pump_sweep_pages() -> int:
-    return _pump_bound(os.getenv('BATCH_PIPELINE_PUMP_SWEEP_PAGES', '1'), 1, 4)
-
-
 def max_owner_drains() -> int:
     return _pump_bound(os.getenv('BATCH_PIPELINE_MAX_OWNER_DRAINS', '8'), 8, 16)
 
@@ -1045,6 +1030,18 @@ def projection_followup_backoff_seconds() -> float:
     if not math.isfinite(value) or not 0 <= value <= PROJECTION_FOLLOWUP_BACKOFF_MAX:
         return PROJECTION_FOLLOWUP_BACKOFF_DEFAULT
     return value
+
+
+def scan_parking_enabled() -> bool:
+    """Ship-on fixed-scan cut (SCA-7495 PR-3); only ``off`` restores today's scans.
+
+    On: unchanged blocked/incomplete finish and follow-up rows park on their discovery clocks
+    (``database.batch_pipeline_scan_parking``), the serving projection sweep runs on the
+    maintenance leader only, and the upload-coalescing drain polls every 60 s while it finds nothing
+    due. ``off`` (after trimming and lowercasing) restores every page and cadence; rows already
+    parked return within one parking bound (3600 s). Any other value keeps it on.
+    """
+    return os.getenv('BATCH_SCAN_PARKING', 'on').strip().lower() != 'off'
 
 
 WORKER_PIPELINE_DEPTH_DEFAULT = 2

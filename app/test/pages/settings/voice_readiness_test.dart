@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -35,6 +37,7 @@ class _Settings {
     this.rememberVoices = true,
     this.loaded = true,
     this.ownVoiceRead = true,
+    this.saveCloudAudio,
   });
 
   /// Whether the owner's voice profile was read from the server (false: the startup read failed).
@@ -45,11 +48,13 @@ class _Settings {
   bool rememberVoices;
   final bool loaded;
   int cloudWrites = 0;
+  final Future<bool> Function(bool value)? saveCloudAudio;
 
   late final user = UserProvider(
     privateCloudSyncFetcher: () async => loaded ? cloudAudio : null,
     privateCloudSyncSetter: (value) async {
       cloudWrites++;
+      if (saveCloudAudio != null && !await saveCloudAudio!(value)) return false;
       cloudAudio = value;
       return true;
     },
@@ -139,6 +144,21 @@ void main() {
   });
 
   group('VoiceSetupCard', () {
+    testWidgets('retires cloud audio confirmation when its account is cleared', (tester) async {
+      final settings = _Settings(cloudAudio: false);
+      await _pump(tester, settings, VoiceSetupCard(people: [_person('Peter')]));
+
+      await tester.tap(find.byKey(const Key('voice_setup_fix_cloudAudio')));
+      await tester.pumpAndSettle();
+      expect(find.text('Enable'), findsOneWidget);
+
+      settings.user.clearUserData();
+      await tester.tap(find.text('Enable'));
+      await tester.pumpAndSettle();
+
+      expect(settings.cloudWrites, 0);
+    });
+
     testWidgets('lists the open step with its button and turns cloud audio on after asking', (tester) async {
       final settings = _Settings(cloudAudio: false);
       await _pump(tester, settings, VoiceSetupCard(people: [_person('Peter')]));
@@ -185,6 +205,52 @@ void main() {
       expect(find.byKey(const Key('voice_setup_ready')), findsNothing);
     });
   });
+
+  for (final entryPoint in ['setup card', 'blocker line']) {
+    testWidgets('$entryPoint shows a competing cloud save and allows retry after it fails', (tester) async {
+      final save = Completer<bool>();
+      var attempts = 0;
+      final settings = _Settings(
+        cloudAudio: false,
+        saveCloudAudio: (_) => ++attempts == 1 ? save.future : Future.value(true),
+      );
+      final isCard = entryPoint == 'setup card';
+      await _pump(
+        tester,
+        settings,
+        isCard
+            ? VoiceSetupCard(people: [_person('Peter')])
+            : const VoiceBlockerLine(blocker: VoiceBlocker.cloudAudioOff, name: 'Peter'),
+      );
+      final button = find.byKey(Key(isCard ? 'voice_setup_fix_cloudAudio' : 'voice_blocker_fix_cloudAudioOff'));
+
+      // A save started on another page remains owned by the shared provider after navigating here.
+      final failedSave = expectLater(settings.user.setPrivateCloudSync(true), throwsException);
+      await tester.pump();
+      expect(tester.widget<OmiButton>(button).isLoading, isTrue);
+      expect(tester.widget<OmiButton>(button).onPressed, isNull);
+      await tester.tap(button);
+      await tester.tap(button);
+      await tester.pump();
+      expect(settings.cloudWrites, 1);
+      expect(find.byType(OmiAlertDialog), findsNothing);
+
+      save.complete(false);
+      await failedSave;
+      await tester.pumpAndSettle();
+      expect(settings.user.privateCloudSyncEnabled, isFalse);
+      expect(tester.widget<OmiButton>(button).isLoading, isFalse);
+      expect(tester.widget<OmiButton>(button).onPressed, isNotNull);
+
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(settings.cloudWrites, 1, reason: 'the new attempt still requires consent');
+      await tester.tap(find.text('Enable'));
+      await tester.pumpAndSettle();
+      expect(settings.cloudWrites, 2);
+      expect(settings.user.privateCloudSyncEnabled, isTrue);
+    });
+  }
 
   group('SpeakerTagOutcomeCard', () {
     SpeakerTagOutcome settled(String state) =>

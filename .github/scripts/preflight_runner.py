@@ -26,6 +26,8 @@ FORWARDED_SIGNAL_NAMES = ("SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK")
 FINGERPRINT_ENV_NAMES = (
     "GITHUB_HEAD_REF",
     "OMI_PR_BODY_FILE",
+    # Fast and full pre-push runs of the same SHA check different things.
+    "OMI_PREPUSH_FULL",
     "PATH",
     "PYTHON",
     "PYTHONPATH",

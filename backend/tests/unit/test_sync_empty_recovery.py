@@ -3,7 +3,7 @@
 import io
 import wave
 import pytest
-from utils.sync import empty_recovery as recovery
+from utils.sync import empty_success_guard as recovery
 
 
 @pytest.mark.parametrize('rate,width', [(16000, 2), (8000, 1), (48000, 2)])

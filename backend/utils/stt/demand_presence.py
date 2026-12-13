@@ -14,7 +14,7 @@ import time
 from typing import Any, NamedTuple
 
 import redis.asyncio as aioredis
-from database.redis_connection import create_async_redis_client, create_bounded_redis_client
+from database.redis_connection import create_async_redis_client, create_bounded_redis_client, redis_username_kwargs
 
 from config.live_stt_state import stage
 from utils.observability.fallback import record_fallback
@@ -124,6 +124,7 @@ async def update_presence(uid: str, socket_id: str, state: str) -> PresenceSnaps
                 host=os.getenv('REDIS_DB_HOST') or 'localhost',
                 port=int(os.getenv('REDIS_DB_PORT', '6379')),
                 password=os.getenv('REDIS_DB_PASSWORD'),
+                **redis_username_kwargs(),
                 socket_connect_timeout=0.1,
                 socket_timeout=0.1,
                 retry_on_timeout=False,

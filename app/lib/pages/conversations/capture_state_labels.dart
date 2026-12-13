@@ -1,4 +1,5 @@
 import 'package:omi/l10n/app_localizations.dart';
+import 'package:omi/services/sockets/pure_polling.dart' show SttBufferingReason;
 
 /// What a live or just-finished capture is doing, as the reader should see it (hub audit #25).
 ///
@@ -16,6 +17,9 @@ import 'package:omi/l10n/app_localizations.dart';
 /// | [noAudio]                    | No audio from pendant        | the pendant is connected but its audio never arrived and recovery is exhausted |
 /// | [reconnecting]               | Reconnecting…                | the transcription connection dropped and is being restored |
 /// | [bufferingOffline]           | Offline, buffering (· 3m)    | a custom speech endpoint is unreachable; audio is kept locally |
+/// | [checkSttKey]                | Check API key                | a custom speech endpoint turned down its key or address; audio is kept locally |
+/// | [sttAudioRefused]            | Some audio not transcribed   | a custom speech endpoint refused a piece of audio, which is not sent again |
+/// | [phoneWarm]                  | Phone warm, pausing          | on-device transcription is waiting for the phone to cool; audio is kept |
 /// | [transcriptionUnavailable]   | Not transcribing             | the server said live transcription cannot run; the WAL keeps recording regardless — the recovery banner carries the full outage sentence |
 /// | [processing]                 | Processing                   | capture ended; the conversation is being made  |
 ///
@@ -31,6 +35,9 @@ enum CaptureDisplayState {
   noAudio,
   reconnecting,
   bufferingOffline,
+  checkSttKey,
+  sttAudioRefused,
+  phoneWarm,
   transcriptionUnavailable,
   processing,
 }
@@ -64,6 +71,12 @@ String captureStateLabel(
     case CaptureDisplayState.bufferingOffline:
       final minutes = bufferingFor?.inMinutes ?? 0;
       return minutes < 1 ? l10n.captureOfflineBuffering : l10n.captureOfflineBufferingFor(minutes);
+    case CaptureDisplayState.checkSttKey:
+      return l10n.captureCheckSttKey;
+    case CaptureDisplayState.sttAudioRefused:
+      return l10n.captureSttAudioRefused;
+    case CaptureDisplayState.phoneWarm:
+      return l10n.capturePhoneWarm;
     case CaptureDisplayState.transcriptionUnavailable:
       return l10n.captureNotTranscribing;
     case CaptureDisplayState.processing:
@@ -129,6 +142,12 @@ CaptureCardCopy captureCardCopy(
     case CaptureDisplayState.bufferingOffline:
       return CaptureCardCopy(l10n.offline,
           detail: l10n.captureAudioSavedTranscribesLater, explanation: l10n.captureCustomSttUnreachableDetail);
+    case CaptureDisplayState.checkSttKey:
+      return CaptureCardCopy(l10n.captureCheckSttKey, detail: l10n.captureAudioSavedTranscribesLater);
+    case CaptureDisplayState.sttAudioRefused:
+      return CaptureCardCopy(l10n.captureSttAudioRefused, detail: l10n.captureStillRecording);
+    case CaptureDisplayState.phoneWarm:
+      return CaptureCardCopy(l10n.capturePhoneWarm, detail: l10n.captureAudioSavedTranscribesLater);
     case CaptureDisplayState.transcriptionUnavailable:
       return CaptureCardCopy(l10n.captureNotTranscribing,
           detail: l10n.captureAudioSavedTranscribesLater, explanation: l10n.transcriptionUnavailableRecordingContinues);
@@ -140,7 +159,8 @@ CaptureCardCopy captureCardCopy(
 /// Resolves the state of a live capture from the capture provider's signals, in priority order:
 /// an interruption or pause, then a pendant whose audio is not arriving (a failure) or still
 /// being verified (a wait), then a server-side transcription failure, then offline buffering,
-/// then a dropped transcription connection, then live.
+/// then a dropped transcription connection, then live. [bufferingReason] names why audio is
+/// buffering; without one, buffering reads as offline.
 CaptureDisplayState liveCaptureDisplayState({
   bool audioInterrupted = false,
   bool paused = false,
@@ -149,6 +169,7 @@ CaptureDisplayState liveCaptureDisplayState({
   bool pendantUnverified = false,
   bool transcriptionUnavailable = false,
   Duration? bufferingFor,
+  SttBufferingReason? bufferingReason,
   bool reconnecting = false,
   bool capturingPhotos = false,
 }) {
@@ -159,7 +180,14 @@ CaptureDisplayState liveCaptureDisplayState({
   if (pendantNoAudio) return CaptureDisplayState.noAudio;
   if (pendantUnverified) return CaptureDisplayState.connecting;
   if (transcriptionUnavailable) return CaptureDisplayState.transcriptionUnavailable;
-  if (bufferingFor != null) return CaptureDisplayState.bufferingOffline;
+  if (bufferingFor != null) {
+    return switch (bufferingReason) {
+      SttBufferingReason.checkKey => CaptureDisplayState.checkSttKey,
+      SttBufferingReason.refused => CaptureDisplayState.sttAudioRefused,
+      SttBufferingReason.phoneWarm => CaptureDisplayState.phoneWarm,
+      SttBufferingReason.unreachable || null => CaptureDisplayState.bufferingOffline,
+    };
+  }
   if (reconnecting) return CaptureDisplayState.reconnecting;
   return capturingPhotos ? CaptureDisplayState.capturing : CaptureDisplayState.listening;
 }

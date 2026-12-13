@@ -2,7 +2,7 @@
 
 Sync-off batch speaker resolution can read temporary voice centroids for a conversations-v3 row when the
 projection receipts name one of its source recordings. The previous direct-receipt rule required the
-receipts to name the conversation itself. See the [sync-off speaker evidence contract](../../listen_pusher_pipeline.mdx#sync-off-batch-speaker-evidence).
+receipts to name the conversation itself. See the [sync-off speaker evidence contract](../speakers.md#sync-off-batch-speaker-evidence).
 
 ## Eligibility
 

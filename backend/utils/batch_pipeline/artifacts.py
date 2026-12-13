@@ -11,21 +11,31 @@ import hashlib
 import json
 import os
 import re
+import threading
 import time
 from typing import Any, Callable
 from urllib.parse import urlsplit
 from uuid import uuid4
 
+from cachetools import TTLCache
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from google.cloud.storage.retry import DEFAULT_RETRY
-from google.api_core.exceptions import NotFound, PreconditionFailed
+from google.api_core.exceptions import DeadlineExceeded, NotFound, PreconditionFailed
 
 from utils.batch_pipeline.contracts import WorkItem
 from utils.batch_pipeline import leaf_timings
 from utils.batch_pipeline import voice_centroids
+from utils.batch_pipeline.artifact_reads import ArtifactReadLimit
 from utils.batch_pipeline.source_audio import MAGIC as RECORD_MAGIC, materialize, read_reference
 from config.record_wal_storage import canonical_regional_bucket
+from database.storage_transport_errors import TIMEOUT_ERRORS as STORAGE_TIMEOUT_ERRORS
 from config.refactor_modes import default_on
+from database.batch_pipeline_staging import (
+    RESULT_RESERVATION_METADATA,
+    ResultReservationUnavailable,
+    StagedResultURI,
+    result_attach_retirement_enabled,
+)
 from utils.other.gcs_read_reuse import ReadMemo, REPLACEMENT_CALLS, WAVE1_EVENTS, avoided
 from utils.batch_pipeline.upload_policy import (
     UPLOAD_CHUNK_BYTES,
@@ -55,6 +65,28 @@ class ProtectionContext:
             raise ValueError('invalid privacy generation')
 
 
+# ArtifactStore instances can be short lived. Share only the immutable size
+# observation within this process, never bytes, clients, authorization or URIs.
+# The digest includes the bucket, namespace, owner prefix, kind, segment, unique
+# object name and generation. A miss (including another worker) always reloads.
+_upload_sizes: TTLCache[tuple[bytes, ProtectionContext], tuple[int, int]] = TTLCache(maxsize=4096, ttl=600)
+_upload_sizes_lock = threading.Lock()
+
+
+def _remember_upload_size(uri: str, context: ProtectionContext, blob, size: int) -> None:
+    try:
+        if type(blob.generation) is not int or blob.generation <= 0:
+            return
+        observed_size = getattr(blob, 'size', None)
+        meta = getattr(blob, 'metageneration', None)
+        if type(observed_size) is int and observed_size == size and type(meta) is int and meta > 0:
+            with _upload_sizes_lock:
+                _upload_sizes[hashlib.sha256(uri.encode()).digest(), context] = (size, meta)
+    except Exception:
+        # Optional SDK response metadata must never invalidate a committed upload.
+        return
+
+
 @dataclass
 class RecoveryObservation:
     """Fresh metadata owned by a single staged recovery call."""
@@ -74,6 +106,7 @@ class ArtifactStore:
         register_artifact: Callable[..., None],
         shadow_result: Callable | None = None,
         authorize_read: Callable | None = None,
+        bind_result_generation: Callable[[WorkItem, str, str], None] | None = None,
     ) -> None:
         if not re.fullmatch(r'[a-z0-9][a-z0-9._-]{1,220}[a-z0-9]', bucket):
             raise ValueError('explicit staging bucket required')
@@ -87,6 +120,7 @@ class ArtifactStore:
         self.authorize_read = authorize_read
         self.key_for_owner = key_for_owner
         self.register_artifact = register_artifact
+        self.bind_result_generation = bind_result_generation
         self.shadow_result = shadow_result
 
     def owner_prefix(self, owner_id: str) -> str:
@@ -154,6 +188,8 @@ class ArtifactStore:
         if not re.fullmatch(r'[0-9a-f]{32}', key):
             raise ValueError('bounded artifact identity required')
         name = f'{self.owner_prefix(item.owner_id)}{kind}/{item.segment_id}/{key}.enc'
+        bind = self.bind_result_generation
+        reservation_id = uuid4().hex if bind and kind == 'results' and result_attach_retirement_enabled() else None
         # Durable deletion outbox precedes cloud IO, including uncertain uploads.
         # Reserved random names are create-only and are never reused. The outbox
         # may erase this unique name before the provider returns its generation.
@@ -167,6 +203,7 @@ class ArtifactStore:
             context,
             **({'record_origin': record_origin} if record_origin is not None else {}),
             **({'record_lane_owner': record_lane_owner} if record_lane_owner is not None else {}),
+            **({'result_reservation_id': reservation_id} if reservation_id else {}),
         )
         self._unchanged(item, context)
         if kind == 'voice_evidence':
@@ -174,6 +211,8 @@ class ArtifactStore:
         if time.monotonic() - registered_at > 30:
             raise TimeoutError('artifact registration too old to begin upload')
         blob = self.bucket.blob(name)
+        if reservation_id:
+            blob.metadata = {RESULT_RESERVATION_METADATA: reservation_id}
         blob.chunk_size = UPLOAD_CHUNK_BYTES
         # Omitting size forces the SDK's resumable path even for short captures.
         # SDK retries reuse this stream/session and the one registered name.
@@ -187,6 +226,7 @@ class ArtifactStore:
             timeout=UPLOAD_TIMEOUT,
             retry=UPLOAD_RETRY,
         )
+        uploaded_at = time.monotonic()
         # An upload may succeed while deletion races it. Never return its URI
         # after revocation. Delete that exact version, never a newer object.
         generation = int(blob.generation)
@@ -199,7 +239,16 @@ class ArtifactStore:
             raise
         if generation <= 0:
             raise ValueError('storage did not return an immutable generation')
-        return f'gs://{self.bucket_name}/{name}#{generation}'
+        uri = f'gs://{self.bucket_name}/{name}#{generation}'
+        if bind and reservation_id:
+            bind(item, uri, reservation_id)
+        if (
+            kind in {'audio', 'results'}
+            and result_key is None
+            and default_on('BATCH_STAGING_VERIFIED_SIZE_REUSE_ENABLED')
+        ):
+            _remember_upload_size(uri, context, blob, len(sealed))
+        return StagedResultURI(uri, uploaded_at) if bind and kind == 'results' else uri
 
     def _reference(self, item: WorkItem, uri: str, kind: str) -> tuple[str, int]:
         parsed = urlsplit(uri)
@@ -259,13 +308,26 @@ class ArtifactStore:
         if read_budget is not None:
             read_budget.begin()
 
+        def budgeted_read(read):
+            try:
+                return read()
+            except (DeadlineExceeded, *STORAGE_TIMEOUT_ERRORS, TimeoutError) as exc:
+                if read_budget is not None:
+                    try:
+                        read_budget.timeout(1)
+                    except ArtifactReadLimit as limit:
+                        raise limit from exc
+                raise
+
         def reload_size():
-            leaf_timings.call(
-                'download_metadata',
-                blob.reload,
-                if_generation_match=generation,
-                timeout=read_budget.timeout(30) if read_budget is not None else 30,
-                retry=None,
+            budgeted_read(
+                lambda: leaf_timings.call(
+                    'download_metadata',
+                    blob.reload,
+                    if_generation_match=generation,
+                    timeout=read_budget.timeout(30) if read_budget is not None else 30,
+                    retry=None,
+                )
             )
             if observed is not None:
                 observed.blob = blob
@@ -276,17 +338,21 @@ class ArtifactStore:
                 raise ValueError('stored batch artifact exceeds bounded payload size')
             if read_budget is not None:
                 read_budget.reserve(size)
-            return leaf_timings.call(
-                'download',
-                blob.download_as_bytes,
-                if_generation_match=generation,
-                **({'if_metageneration_match': metageneration} if metageneration else {}),
-                timeout=read_budget.timeout(60) if read_budget is not None else 60,
-                retry=None,
+            return budgeted_read(
+                lambda: leaf_timings.call(
+                    'download',
+                    blob.download_as_bytes,
+                    if_generation_match=generation,
+                    **({'if_metageneration_match': metageneration} if metageneration else {}),
+                    timeout=read_budget.timeout(60) if read_budget is not None else 60,
+                    retry=None,
+                )
             )
 
         listed = observed.blob if observed is not None else None
         metageneration = getattr(listed, 'metageneration', None)
+        proof = None
+        upload_key = None
         if (
             default_on('BATCH_ARTIFACT_METADATA_REUSE_ENABLED')
             and listed is not None
@@ -296,9 +362,24 @@ class ArtifactStore:
             and listed.generation == generation
             and listed.size is not None
         ):
+            proof = (listed.size, metageneration)
+        elif (
+            observed is None
+            and kind in {'audio', 'results'}
+            and default_on('BATCH_STAGING_VERIFIED_SIZE_REUSE_ENABLED')
+        ):
+            # _reference and current privacy authorization must precede this lookup.
+            upload_key = (hashlib.sha256(uri.encode()).digest(), context)
+            with _upload_sizes_lock:
+                proof = _upload_sizes.get(upload_key)
+            reuse_change = 'staging_upload_size'
+        if proof is not None:
             try:
-                sealed = download(listed.size, metageneration)
+                sealed = download(*proof)
             except PreconditionFailed:
+                if upload_key is not None:
+                    with _upload_sizes_lock:
+                        _upload_sizes.pop(upload_key, None)
                 WAVE1_EVENTS.labels(reuse_change, 'retry').inc()
                 WAVE1_EVENTS.labels(reuse_change, 'fallback').inc()
                 REPLACEMENT_CALLS.labels(reuse_change, 'metadata').inc()
@@ -470,16 +551,31 @@ class ArtifactStore:
         except NotFound:
             return None
         uri = f'gs://{self.bucket_name}/{name}#{int(blob.generation)}'
+        bind = self.bind_result_generation
+        reservation_id = (
+            (blob.metadata or {}).get(RESULT_RESERVATION_METADATA)
+            if bind and result_attach_retirement_enabled()
+            else None
+        )
         # Authenticate the owner, admitted clocks, generation and encrypted body
         # before acknowledging an upload whose successful reply was lost.
         observed = RecoveryObservation(blob)
-        self.load_result(item, uri, _observed=observed)
-        if default_on('BATCH_STAGING_RECOVERY_METADATA_REUSE_ENABLED'):
-            # The consumer still reads and authorizes its own payload. Reuse
-            # only the size/version observation made by this recovery lookup.
-            payload = self.load_result(item, uri, _observed=observed, _reuse_change='staging_recovery_metadata')
-        else:
-            payload = self.load_result(item, uri)
+        try:
+            self.load_result(item, uri, _observed=observed)
+            if default_on('BATCH_STAGING_RECOVERY_METADATA_REUSE_ENABLED'):
+                # The consumer still reads and authorizes its own payload. Reuse
+                # only the size/version observation made by this recovery lookup.
+                payload = self.load_result(item, uri, _observed=observed, _reuse_change='staging_recovery_metadata')
+            else:
+                payload = self.load_result(item, uri)
+            if bind and reservation_id:
+                bind(item, uri, reservation_id)
+        except ResultReservationUnavailable:
+            return None
+        except NotFound:
+            if not reservation_id:
+                raise
+            return None  # Reaping can delete a generation between the metadata read and download.
         return uri, payload
 
     def load_result(
