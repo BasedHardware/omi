@@ -11,9 +11,12 @@ due every minute, fill those passes, and hold up every other retry.
 What stays the same: the wait still uses no processing attempt, and an open
 archive alone never dead-letters the conversation, so no audio is given up.
 
-Trade-off: neither a late audio commit nor the archive close wakes the job. A
-conversation whose socket was silent for more than an hour can therefore get its
-summary up to an hour after its audio arrives.
+Trade-off: nothing wakes the job early. Not a late audio commit, not the archive
+close, and not a second Finish. A conversation whose socket was silent for more
+than an hour can therefore get its summary up to an hour after its audio arrives.
+
+Known from #28445 and unchanged here: such a job never ends on its own, so the
+`omi-capture-oldest-nonterminal` alert counts its age and keeps firing.
 
 No flag. The Go worker keeps its own archive retry policy.
 
