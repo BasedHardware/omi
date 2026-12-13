@@ -196,7 +196,7 @@ def _segment_dedupe_key(segment: dict[str, Any]) -> tuple[float, float, str]:
     return (start, end, text)
 
 
-def dedupe_and_merge_segments(existing: list[dict[str, Any]], incoming: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def dedupe_and_merge_segments(existing: list[Any], incoming: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Deterministically merge and deduplicate transcript segments in chronological order."""
     seen: set[tuple[float, float, str]] = set()
     merged: list[dict[str, Any]] = []
@@ -269,7 +269,8 @@ def default_persist_rejoin(
         raise HeldUnitNotFound('target_conversation_not_found')
 
     existing_units = set(conv.get('local_replay_unit_ids') or [])
-    existing_segments = conv.get('transcript_segments') if isinstance(conv.get('transcript_segments'), list) else []
+    raw_segments = conv.get('transcript_segments')
+    existing_segments: list[Any] = raw_segments if isinstance(raw_segments, list) else []
     merged_segments = dedupe_and_merge_segments(existing_segments, incoming_segments)
 
     structured = dict(conv.get('structured') or {})
@@ -402,7 +403,7 @@ def commit_held_local_transcript(
 
     Preserves server bytes if conversation write fails. Repeat commits are idempotent.
     """
-    unique_ids = tuple(dict.fromkeys(seg_id for seg_id in segment_ids if isinstance(seg_id, str) and seg_id))
+    unique_ids = tuple(dict.fromkeys(seg_id for seg_id in segment_ids if seg_id))
     if not unique_ids or len(unique_ids) > MAX_COMMIT_UNITS:
         raise HeldUnitValidationError('invalid_segment_ids', '1..100 segment_ids required')
     if not client_session_id or len(client_session_id) > 128:
