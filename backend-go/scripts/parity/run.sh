@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Run from a checkout with backend/.venv and the cached Firestore emulator.
+# --maintenance-notice repeats cohort 1 with a synthetic macOS banner rule.
+# The default run leaves the flag store unconfigured and exercises the inactive policy.
 set -eo pipefail
 cd "$(dirname "$0")/../.."
 source ~/.local/omi-env.sh
@@ -11,12 +13,16 @@ case ${1:---all} in
             ./scripts/parity/run.sh --cohort "$cohort" || status=$?
         done
         exit "$status" ;;
+    --maintenance-notice)
+        export PARITY_MAINTENANCE_NOTICE=1
+        exec ./scripts/parity/run.sh --cohort 1 ;;
     --cohort)
         [[ ${2:-} =~ ^[123]$ ]] || exit 2
         exec env -i HOME="$HOME" PATH="$PATH" LC_ALL=C.UTF-8 COHORT="$2" REVIEW_SURFACE_MODE="${REVIEW_SURFACE_MODE:-off}" \
+            PARITY_MAINTENANCE_NOTICE="${PARITY_MAINTENANCE_NOTICE:-0}" \
             ./scripts/with-postgres.sh ./scripts/with-redis.sh ./scripts/parity/run.sh --stores-ready ;;
     --stores-ready) ;;
-    *) echo "Usage: $0 [--all | --cohort 1|2|3]" >&2; exit 2 ;;
+    *) echo "Usage: $0 [--all | --cohort 1|2|3 | --maintenance-notice]" >&2; exit 2 ;;
 esac
 [[ $REDIS_TEST_ADDR == 127.0.0.1:* && $TEST_DATABASE_URL == postgres://postgres@127.0.0.1:* ]]
 out=$(mktemp -d "${TMPDIR:-/tmp}/parity-$COHORT.XXXXXXXX")
@@ -45,6 +51,9 @@ go build -tags apidfixture -o "$out/" ./cmd/apid
 export PARITY_DIR="$out" ADMIN_KEY=demo-admin-parity-only STT_SERVICE_MODELS=parakeet
 export GATEWAYD_LISTEN_ADDR=127.0.0.1:18104 GATEWAYD_OPS_ADDR=127.0.0.1:18105
 export FIRESTORE_EMULATOR_HOST=127.0.0.1:18085 FIRESTORE_PROJECT=demo-parity
+if [[ ${PARITY_MAINTENANCE_NOTICE:-0} == 1 ]]; then
+    export OMI_FLAGS_FIRESTORE_PROJECT="$FIRESTORE_PROJECT" OMI_FLAGS_FIRESTORE_DATABASE=parity-flags
+fi
 export GOOGLE_CLOUD_PROJECT=demo-parity GCLOUD_PROJECT=demo-parity FIREBASE_PROJECT_ID=demo-parity
 export FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:19099 OMI_HARNESS_INSTANCE=parity
 export GCE_METADATA_HOST=127.0.0.1:1 GCE_METADATA_IP=127.0.0.1:1
