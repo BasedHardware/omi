@@ -790,7 +790,7 @@ heads; rows already held stay held. [Change note](changes/2026-12-13-projection-
 Under `require_live_target`, a unit whose named target conversation does not exist raises
 `live_target_not_persisted`. On the backfill lane that is held at once, and release needs the target to exist, so the
 hold can only expire. With `BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_ENABLED=true` and the owner in
-`BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_OWNERS` (uids or `*`; empty admits nobody), a non-record unit whose capture
+`BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_OWNERS` (owner tags `sha256(uid)[:12]` or `*`; empty admits nobody), a non-record unit whose capture
 ended at least 6 h ago (the backfill writer-wait threshold) retries assignment once without the fence. It takes the
 ordinary missing-target path: a tombstone or privacy fence still supersedes, else recorded-time placement. Release
 (the automatic scan, `held_expired` rows included, and the nightly redrive) resets such a hold to `pending` when the

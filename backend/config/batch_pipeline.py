@@ -89,13 +89,16 @@ MISSING_TARGET_PLACEMENT_OWNERS_ENV = 'BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_O
 def missing_target_placement_admits(owner_id: object) -> bool:
     """Default off: whether backlog units of this owner whose named live target never persisted are placed by time.
 
-    Needs the switch and the owner in the comma-separated owner list; ``*`` admits every owner and an
-    empty list admits nobody. Read per call.
+    Needs the switch and the owner's tag (sha256(uid)[:12]) in the comma-separated owner list; ``*``
+    admits every owner and an empty list admits nobody. Read per call.
     """
     if os.getenv(MISSING_TARGET_PLACEMENT_ENABLED_ENV, 'false').strip().lower() != 'true':
         return False
-    owners = {value.strip() for value in os.getenv(MISSING_TARGET_PLACEMENT_OWNERS_ENV, '').split(',')}
-    return isinstance(owner_id, str) and bool(owner_id) and ('*' in owners or owner_id in owners)
+    owners = {value.strip().lower() for value in os.getenv(MISSING_TARGET_PLACEMENT_OWNERS_ENV, '').split(',')}
+    owners.discard('')
+    if not isinstance(owner_id, str) or not owner_id:
+        return False
+    return '*' in owners or hashlib.sha256(owner_id.encode()).hexdigest()[:12] in owners
 
 
 T = TypeVar('T')

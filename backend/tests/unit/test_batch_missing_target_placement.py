@@ -4,6 +4,8 @@ Every case runs the real projector, assignment transaction, receipt session and 
 strict Firestore fake.
 """
 
+import hashlib
+
 from copy import deepcopy
 from dataclasses import asdict, replace
 from pathlib import Path
@@ -42,9 +44,13 @@ def counted(path, outcome):
     return sample or 0.0
 
 
-def admit(monkeypatch, owners=OWNER, enabled='true'):
+def tag(uid):
+    return hashlib.sha256(uid.encode()).hexdigest()[:12]
+
+
+def admit(monkeypatch, owners=None, enabled='true'):
     monkeypatch.setenv(ENABLED, enabled)
-    monkeypatch.setenv(OWNERS, owners)
+    monkeypatch.setenv(OWNERS, tag(OWNER) if owners is None else owners)
 
 
 @pytest.fixture
@@ -156,7 +162,7 @@ def assert_held(lane):
 # Forward path
 
 
-@pytest.mark.parametrize('owners', [OWNER, '*', f'someone-else, {OWNER}'])
+@pytest.mark.parametrize('owners', [tag(OWNER), '*', f'someone-else, {tag(OWNER).upper()}'])
 def test_admitted_backlog_unit_is_placed_by_its_own_time(lane, monkeypatch, owners):
     admit(monkeypatch, owners)
     before = counted('forward', 'placed')
@@ -177,6 +183,7 @@ def test_admitted_backlog_unit_is_placed_by_its_own_time(lane, monkeypatch, owne
         {'owners': ''},
         {'owners': 'someone-else'},
         {'owners': ' , '},
+        {'owners': OWNER},  # a raw uid is not a tag
     ],
 )
 def test_switch_off_or_owner_not_admitted_keeps_the_hold(lane, monkeypatch, scope):

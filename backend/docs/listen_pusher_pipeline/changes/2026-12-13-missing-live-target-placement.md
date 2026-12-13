@@ -18,7 +18,7 @@ persisted its row. About 535 new holds were written in the last day.
 ## What changes
 
 All of it is behind `BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_ENABLED` (default off) and
-`BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_OWNERS` (comma-separated uids or `*`; empty admits nobody).
+`BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_OWNERS` (comma-separated owner tags `sha256(uid)[:12]` or `*`; empty admits nobody).
 
 - **Forward.** When assignment raises `live_target_not_persisted` for a non-record unit of an admitted owner whose
   capture ended at least `AWAITING_WRITER_AGE_SECONDS` (6 h) ago, the projector retries the assignment once without
@@ -53,13 +53,15 @@ already reached `_target_restorable`. Both now reach the placement check for adm
 
 ## Pilot
 
-1. Bind `_OWNERS` as a secret on the batch serving role (uids never go in Git). Set the switch on for one paid owner
-   with expired desktop holds. Watch `path=release,outcome=released`, then `path=forward,outcome=placed`. On that
-   owner's results, `projection_state` should move from `quarantine_held` to `ready`, and new conversations should
-   appear at the capture times with no twin of a live row.
-2. Widen to a handful of owners (pendant and desktop), then `*`. Watch `outcome=conflict|privacy|error` and the
-   `omi_batch_held_expired_units` stock.
-3. Complete this before the 59-day `input_expiring` mark (earliest about 2027-01-04 for November releases). After
+The chief of staff sets the order and approves each step. Not before the deletion-coverage, duplicate-coverage,
+scrap-grouping, quiet-recovery and run-id rules are in.
+
+1. The QA account. Set the switch on and its tag in `_OWNERS` (tags only, never uids). Watch
+   `path=release,outcome=released`, then `path=forward,outcome=placed`.
+2. One owner, checked through the API by counts and times only.
+3. About 20 accounts across cap-hold releases, pendant capture and desktop, then `*`. Watch
+   `outcome=conflict|privacy|error` and the `omi_batch_held_expired_units` stock.
+4. Complete this before the 59-day `input_expiring` mark (earliest about 2027-01-04 for November releases). After
    that mark only an operator release on the assignment leg can move a row.
 
 Off stops both paths at the next unit. Units already reset to `pending` take today's fence and are held again.
