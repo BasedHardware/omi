@@ -425,23 +425,35 @@ def _batch_cache(monkeypatch, cached=None):
     return stored
 
 
-def test_batch_units_group_by_conversation_and_scale_to_the_controller_count():
+def test_batch_units_group_into_stretches_and_scale_to_the_controller_count():
+    hour = 3600.0
     units = [
-        {'conversation_id': 'a', 'capture_at': 200.0, 'duration_seconds': 30.0},
-        {'conversation_id': 'a', 'capture_at': 100.9, 'duration_seconds': 30.0},
-        {'conversation_id': 'b', 'capture_at': 300.0, 'duration_seconds': 20.4},
-        {'conversation_id': 'b', 'capture_at': 0, 'duration_seconds': 20.0},
-        {'conversation_id': '', 'capture_at': 400.0, 'duration_seconds': 20.0},
-        {'conversation_id': 'c', 'capture_at': 500.0, 'duration_seconds': True},
+        {'conversation_id': 'a', 'capture_at': 10 * hour + 1200, 'duration_seconds': 30.0},
+        {'conversation_id': 'b', 'capture_at': 10 * hour + 0.9, 'duration_seconds': 30.0},
+        {'conversation_id': 'c', 'capture_at': 13 * hour, 'duration_seconds': 20.4},
+        {'conversation_id': 'd', 'capture_at': 0, 'duration_seconds': 20.0},
+        {'conversation_id': 'e', 'capture_at': 400.0, 'duration_seconds': True},
     ]
     totals = summary.batch_held_totals(units, held_count=6)
-    # Three valid units stand for the six the controller holds.
+    # Three valid units stand for the six the controller holds; pieces of one stretch are one row.
     assert totals['seconds'] == summary.whole_seconds(80.4 * 2)
     assert totals['count'] == 2
     assert totals['recordings'] == [
-        {'id': 'b', 'started_at': 300, 'seconds': summary.whole_seconds(20.4)},
-        {'id': 'a', 'started_at': 100, 'seconds': 60},
+        {'id': 'held-46800', 'started_at': 46800, 'seconds': summary.whole_seconds(20.4 * 2)},
+        {'id': 'held-36000', 'started_at': 36000, 'seconds': 120},
     ]
+
+
+def test_a_sampled_day_of_short_units_is_a_few_rows_and_a_night_always_splits():
+    hour = 3600.0
+    # 100 sampled units of 1,700: every 5 minutes over an evening, then over the next day.
+    evening = [{'capture_at': 2 * hour + i * 300, 'duration_seconds': 32.0} for i in range(50)]
+    day = [{'capture_at': 13 * hour + i * 600, 'duration_seconds': 32.0} for i in range(50)]
+    totals = summary.batch_held_totals(evening + day, held_count=1700)
+    assert totals['count'] == 2
+    assert [row['started_at'] for row in totals['recordings']] == [13 * 3600, 2 * 3600]
+    assert totals['seconds'] == summary.whole_seconds(100 * 32.0 * 17)
+    assert sum(row['seconds'] for row in totals['recordings']) == totals['seconds']
     assert summary.batch_held_totals([], held_count=9) == {'seconds': 0, 'count': 0, 'recordings': []}
 
 
@@ -478,7 +490,7 @@ def test_batch_held_audio_reads_once_and_remembers(monkeypatch):
         ],
     )
     totals = summary.batch_held_audio('synthetic', _exhausted())
-    assert totals == {'seconds': 120, 'count': 1, 'recordings': [{'id': 'a', 'started_at': 100, 'seconds': 60}]}
+    assert totals == {'seconds': 120, 'count': 1, 'recordings': [{'id': 'held-100', 'started_at': 100, 'seconds': 120}]}
     import hashlib
 
     assert calls == [('batch_pipeline_prod', hashlib.sha256(b'synthetic').hexdigest())]

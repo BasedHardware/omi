@@ -29,6 +29,9 @@ BATCH_HELD_SWITCH = 'BATCH_ALLOWANCE_HELD_SUMMARY_ENABLED'
 BATCH_HELD_EXHAUSTED = 'plan_allowance_exhausted'
 # One bounded page per owner, remembered so app opens do not repeat it.
 BATCH_HELD_UNIT_LIMIT = 100
+# Units this close are one stretch of recording in the waiting rows.
+BATCH_HELD_GAP_SECONDS = 30 * 60
+BATCH_HELD_MAX_GAP_SECONDS = 4 * 3600
 BATCH_HELD_READ_SECONDS = 0.8
 BATCH_HELD_CACHE_SECONDS = 900
 
@@ -151,31 +154,38 @@ def _positive(value: Any) -> float | None:
 
 
 def batch_held_totals(units: list[dict], held_count: int) -> dict:
-    """One recording per conversation from a page of held units: ``{seconds, count, recordings}``.
+    """Stretches of recording from a page of held units: ``{seconds, count, recordings}``.
 
-    The page is bounded and unordered, so a long backlog is sampled. The total is scaled to the
-    controller's exact unit count; each recording keeps only the seconds this page saw of it, and
-    ``count`` is the conversations seen (a lower bound past the page).
+    A unit is a short piece of speech (about half a minute), and a day of recording parks hundreds
+    of them, so one row per unit would bury Home. Units closer than ``BATCH_HELD_GAP_SECONDS`` are
+    one stretch. The page is bounded and unordered, so a long backlog is sampled: the gap widens
+    with the share not seen (up to ``BATCH_HELD_MAX_GAP_SECONDS``, so a night always splits), and
+    every duration is scaled to the controller's exact unit count.
     """
-    grouped: dict[str, dict] = {}
-    seen, valid = 0.0, 0
+    spans = []
     for unit in units:
-        cid = unit.get('conversation_id')
         start, seconds = _positive(unit.get('capture_at')), _positive(unit.get('duration_seconds'))
-        if not isinstance(cid, str) or not cid or start is None or seconds is None:
-            continue
-        row = grouped.setdefault(cid, {'id': cid, 'started_at': start, 'seconds': 0.0})
-        row['started_at'] = min(row['started_at'], start)
-        row['seconds'] += seconds
-        seen += seconds
-        valid += 1
+        if start is not None and seconds is not None:
+            spans.append((start, seconds))
+    if not spans:
+        return {'seconds': 0, 'count': 0, 'recordings': []}
+    spans.sort()
+    scale = max(1.0, held_count / len(spans))
+    gap = min(BATCH_HELD_GAP_SECONDS * scale, BATCH_HELD_MAX_GAP_SECONDS)
+    stretches: list[list[float]] = []  # [started_at, ends_at, seconds seen]
+    for start, seconds in spans:
+        if stretches and start - stretches[-1][1] <= gap:
+            stretches[-1][1] = max(stretches[-1][1], start + seconds)
+            stretches[-1][2] += seconds
+        else:
+            stretches.append([start, start + seconds, seconds])
+    sized = [(int(start), whole_seconds(seen * scale)) for start, _, seen in stretches]
     rows = [
-        {'id': row['id'], 'started_at': int(row['started_at']), 'seconds': whole_seconds(row['seconds'])}
-        for row in grouped.values()
+        {'id': f'held-{start}', 'started_at': start, 'seconds': seconds}
+        for start, seconds in sorted(sized, reverse=True)
+        if seconds > 0
     ]
-    rows = [row for row in rows if row['seconds'] > 0]
-    rows.sort(key=lambda row: row['started_at'], reverse=True)
-    total = seen * max(1.0, held_count / valid) if valid else 0.0
+    total = sum(seconds for _, seconds in spans) * scale
     return {'seconds': whole_seconds(total), 'count': len(rows), 'recordings': rows[:LIST_LIMIT]}
 
 
