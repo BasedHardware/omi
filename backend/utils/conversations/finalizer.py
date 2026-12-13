@@ -323,9 +323,7 @@ async def _finalize_admitted_conversation(
                 count_attempt=False,
             )
             return (
-                ConversationFinalizationDisposition.deferred
-                if yielded
-                else ConversationFinalizationDisposition.fenced
+                ConversationFinalizationDisposition.deferred if yielded else ConversationFinalizationDisposition.fenced
             )
         if not server_batch_has_audio(conversation_data):
             if not conversation_data.get('server_batch_audio_closed'):

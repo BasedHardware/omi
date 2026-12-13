@@ -276,7 +276,9 @@ async def test_worker_defers_an_uncommitted_finish_and_replays_without_spending_
 @pytest.mark.asyncio
 async def test_each_redelivery_inside_the_bound_defers_again(monkeypatch):
     db, job_path, clock, _deltas, deliver = _route(monkeypatch)
-    db.rows[job_path]['live_archive_wait_started_at'] = NOW - jobs.LIVE_ARCHIVE_FAST_RECHECK_WINDOW + timedelta(seconds=1)
+    db.rows[job_path]['live_archive_wait_started_at'] = (
+        NOW - jobs.LIVE_ARCHIVE_FAST_RECHECK_WINDOW + timedelta(seconds=1)
+    )
     _worker(monkeypatch, db.rows[ROW], [])
 
     response = await deliver(1)
