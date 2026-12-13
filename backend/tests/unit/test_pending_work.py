@@ -739,6 +739,31 @@ def test_retry_all_claims_a_bounded_batch_and_counts_the_rest(database, http_cli
     assert body == {'operations': [], 'remaining': total - routes.RETRY_ALL_LIMIT}
 
 
+def test_retry_all_reaches_rows_behind_ones_that_keep_failing(database, http_client, monkeypatch):
+    failed = {'state': 'failed', 'operation_id': 'op'}
+    items = [{'id': f'f{n}', 'conversation_id': f'f{n}', 'retryable': True, 'retry': failed} for n in range(3)]
+    items += [{'id': f'u{n}', 'conversation_id': f'u{n}', 'retryable': True} for n in range(3)]
+    monkeypatch.setattr(store, 'list_items', lambda uid, **kwargs: items)
+    claimed = []
+
+    def claim(transaction, conv_ref, uid, item_ref, **kwargs):
+        claimed.append(item_ref.id)
+        raise store.ClaimRejected('not_retryable')
+
+    monkeypatch.setattr(store, 'claim_in_transaction', claim)
+    http_client.post('/v1/attention-items/retry-all', json={'idempotency_key': 'tap-1'})
+    assert sorted(claimed) == ['u0', 'u1', 'u2']
+    # Only rows already tried, more than one batch: new taps' keys rotate every row into a batch.
+    items[:] = [{'id': f'f{n}', 'conversation_id': f'f{n}', 'retryable': True, 'retry': failed} for n in range(5)]
+    reached = set()
+    for n in range(12):
+        claimed.clear()
+        http_client.post('/v1/attention-items/retry-all', json={'idempotency_key': f'tap-r{n}'})
+        assert len(claimed) == routes.RETRY_ALL_LIMIT
+        reached.update(claimed)
+    assert reached == {f'f{n}' for n in range(5)}
+
+
 def test_claimed_retry_runs_under_the_reprocess_deadline(monkeypatch):
     from routers import conversations as conversation_routes
     from utils.other import request_deadline

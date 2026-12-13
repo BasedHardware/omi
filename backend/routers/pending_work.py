@@ -154,6 +154,12 @@ def retry_all(
 ):
     listed = store.list_items(uid, limit=store.LIMIT, scan_limit=store.SCAN_LIMIT)
     retryable = [item for item in listed if item['retryable']]
+    # Never-tried rows first, the rest rotated by the tap's key: rows that keep failing cannot hold the
+    # front of the list, so `remaining` rows reach a later tap. A replayed key picks the same rows.
+    if retryable:
+        offset = int(hashlib.sha256(request.idempotency_key.encode()).hexdigest(), 16) % len(retryable)
+        retryable = retryable[offset:] + retryable[:offset]
+        retryable.sort(key=lambda item: bool(item.get('retry')))
     items, deferred = retryable[:RETRY_ALL_LIMIT], retryable[RETRY_ALL_LIMIT:]
     request_ref = (
         db.collection('users')
