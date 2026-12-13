@@ -38,3 +38,18 @@ Subscription metrics use `lib/stripe-subscriptions.ts`; never list subscriptions
 - Marketplace apps are excluded by `metadata.app_id`, stamped by the backend on app checkout.
 - MRR includes `active` and `past_due`; report `trialing` separately.
 - Normalize amounts with each price's `interval` and `interval_count`; never assume monthly or annual pricing.
+
+## Affiliate payout review
+
+The two affiliate tabs share a provider in the authenticated page. It coalesces identical in-flight reads per token and shares the GoAffPro pause across lookup, search, refresh and confirmation. When the countdown ends, the operator chooses whether to retry. The dashboard makes one GoAffPro pending-list request and still verifies linked accounts with Stripe. It fetches order attribution only on demand, using a sample of up to 50 approved orders.
+
+The server requires finance:read for lists and finance:write for transfers. Before calling Stripe, it checks the current affiliate, destination, pending amount and unpaid USD transaction IDs against the reviewed payout. A failed check stops the transfer. After Stripe responds, GoAffPro must acknowledge the payment against those IDs. A failed acknowledgement returns the Stripe transfer ID for reconciliation. A missing transfer response leaves the result unknown. In either case check both providers before paying again.
+
+Session limits matter. Switching tabs and refreshing the list keep submitted rows out of the queue. Leaving or reloading the page clears this in-memory protection. The existing Stripe idempotency key uses the affiliate, amount and UTC date. It does not establish cross-day or changed-amount reconciliation.
+
+### Verification checklist
+
+- [ ] Check read-only and paying roles. Confirm that one pending list makes no per-row order calls and that an unavailable order count is not zero.
+- [ ] Simulate a rate limit on each tab, before Stripe and after Stripe. Verify the shared countdown, manual recovery and retained receipts after a stale refresh.
+- [ ] Check desktop and mobile confirmation, cancel, changed amount and changed destination. A repeated click must submit once.
+- [ ] Before release, verify provider payloads on an isolated GoAffPro store with Stripe Connect in test mode. Include the date cutoff, transaction amounts and currencies, accepted acknowledgement, failed acknowledgement and reconciliation after a lost response. Never test transfers with production funds.
