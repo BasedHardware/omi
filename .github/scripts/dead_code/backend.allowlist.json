@@ -1,6 +1,10 @@
 {
   "entries": [
     {
+      "path": "backend/utils/batch_pipeline/record_pushd_rollback.py",
+      "reason": "pushd custody rollback gate (SCA-8598 rev 3/5, SCA-8610) ships ahead of its caller: the hourly pushd token inventory runner lands with C2, the first writer that can mint a pushd token. Behavior is pinned by backend/tests/unit/test_record_pushd_rollback.py."
+    },
+    {
       "path": "backend/utils/external_oauth/admission.py",
       "reason": "External OAuth control-plane scaffold is intentionally unwired: activation requires an explicit owner admission decision against config/external_oauth_admission.json (fail-closed by design). Contract behavior is exercised by backend/tests/unit/external_oauth/*; see docs/integrations/oauth-control-plane.md"
     },

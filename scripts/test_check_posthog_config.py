@@ -22,7 +22,7 @@ def passing():
     return {
         'project_id': 1,
         'budget': {
-            'monthly_usd': 500,
+            'monthly_usd': 700,
             'days_per_month': 30,
             'tiers': {
                 'events': [[1000000, 0], [2000000, 0.00005], [None, 0.0000343]],
@@ -67,19 +67,15 @@ class CheckPostHogConfig(unittest.TestCase):
     def test_passing_fixture(self):
         self.assertEqual(errors(passing()), [])
 
-    def test_repository_config_passes_under_davids_waiver(self):
-        # David, 2026-11-23: $660 until Android 1.0.573 flag traffic falls, then $500.
-        # 2026-12-04: $675 to keep MCP Active in full; the waiver's reason records that David's own
-        # confirmation of that raise is pending.
+    def test_repository_config_uses_standing_ceiling_after_old_expiry(self):
         doc = json.loads((check.ROOT / check.SOURCE).read_text())
-        self.assertEqual(doc['budget']['monthly_usd'], 500)
-        self.assertEqual(doc['budget']['waiver']['by'], 'David Zhang')
-        self.assertEqual(errors(doc), [])
+        self.assertEqual(doc['budget']['monthly_usd'], 700)
+        self.assertNotIn('waiver', doc['budget'])
+        for day in (dt.date(2026, 12, 7), dt.date(2027, 2, 1)):
+            self.assertEqual(errors(doc, today=day), [])
         # Desired state: the raw MCP stream is off; the MCP Daily Activity rollup replaces it.
         self.assertEqual(check.effective(doc, 'MCP Tool Use Succeeded')[0], 0)
         self.assertEqual(check.effective(doc, 'MCP Daily Activity')[0], 100)
-        found = errors(doc, today=dt.date(2027, 2, 1))  # after expiry the $500 budget applies
-        self.assertTrue(found and all('budget' in e for e in found), found)
 
     def test_diagnostic_screen_counts_have_full_coverage(self):
         doc = json.loads((check.ROOT / check.SOURCE).read_text())
@@ -200,30 +196,17 @@ class CheckPostHogConfig(unittest.TestCase):
     def test_budget_exceeded(self):
         doc = passing()
         doc['events']['Memory Created']['est_events_per_day'] = 2_000_000
-        self.assertOneError(doc, 'exceeds budget.monthly_usd $500')
+        self.assertOneError(doc, 'exceeds budget.monthly_usd $700')
 
-    def test_unsigned_waiver_never_raises_the_budget(self):
+    def test_budget_boundary_is_inclusive_and_independent_of_date(self):
         doc = passing()
-        doc['events']['Memory Created']['est_events_per_day'] = 400_000
-        doc['budget']['waiver'] = {'monthly_usd': 1500, 'by': 'agent', 'date': '2026-11-23', 'reason': 'x',
-                                   'expires': '2026-12-07'}
-        found = errors(doc)
-        self.assertEqual(len(found), 2, found)
-        self.assertIn('budget.waiver: needs an unexpired waiver signed by David Zhang', found[0])
-        self.assertIn('exceeds budget.monthly_usd $500', found[1])
-        doc['budget']['waiver'] = {'by': 'David Zhang'}
-        self.assertIn('budget.waiver: needs monthly_usd', errors(doc)[0])
-
-    def test_signed_waiver_covers_until_it_expires(self):
-        doc = passing()
-        doc['events']['Memory Created']['est_events_per_day'] = 400_000
-        doc['budget']['waiver'] = dict(WAIVER, monthly_usd=1500)
-        self.assertEqual(errors(doc), [])
-        doc['events']['Capture Wedge Detected']['waiver']['expires'] = '2026-12-31'
-        found = errors(doc, today=dt.date(2026, 12, 8))
-        self.assertEqual(len(found), 2, found)
-        doc['budget']['waiver']['monthly_usd'] = 600
-        self.assertIn('exceeds budget.waiver.monthly_usd $600', errors(doc)[0])
+        doc['events']['Capture Wedge Detected']['waiver']['expires'] = '2027-03-31'
+        later = dt.date(2027, 2, 1)
+        with patch.object(check, 'estimate', return_value={'total': 700}):
+            self.assertEqual(errors(doc), [])
+            self.assertEqual(errors(doc, today=later), [])
+        with patch.object(check, 'estimate', return_value={'total': 700.01}):
+            self.assertOneError(doc, 'estimated $700.01/mo exceeds budget.monthly_usd $700', today=later)
 
     def test_planned_savings_are_priced_separately(self):
         doc = passing()

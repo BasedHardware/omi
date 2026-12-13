@@ -1,0 +1,361 @@
+package conversationviews
+
+import (
+	"context"
+	"errors"
+	"path"
+	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/api/conversations"
+	"github.com/BasedHardware/omi/backend-go/internal/api/folders"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+)
+
+var _ folders.Views = (*Store)(nil)
+
+// One renders the current owner view for a folder move.
+func (s *Store) One(ctx context.Context, call apix.Call, id string) (folders.View, error) {
+	row, err := s.ReadDetail(ctx, call, id, true)
+	switch {
+	case errors.Is(err, ErrMissing), errors.Is(err, ErrUnsupported), errors.Is(err, crypt.ErrUnreadable):
+		return folders.View{}, &folders.ConversationNotFoundError{ID: id}
+	case errors.Is(err, ErrLocked):
+		return folders.View{}, folders.ErrConversationLocked
+	case err != nil:
+		return folders.View{}, err
+	default:
+		return folders.View{Body: conversations.Render(row)}, nil
+	}
+}
+
+// InFolder reads one bounded folder window.
+func (s *Store) InFolder(ctx context.Context, call apix.Call, folderID string, page folders.Page) ([]folders.View, error) {
+	if page.Limit < 1 || page.Limit > 1000 || page.Offset < 0 {
+		return nil, folders.ErrViewsUnported
+	}
+	scan := conversationScan(page.Limit, page.Offset)
+	scan.Filters = []docstore.Filter{{Field: "folder_id", Operator: "==", Value: folderID}}
+	if !page.IncludeDiscarded {
+		scan.Filters = append(scan.Filters, docstore.Filter{Field: "discarded", Operator: "==", Value: false})
+	}
+	result, err := s.readPage(ctx, call, scan, pageOptions{folder: true, archive: page.IncludeDiscarded})
+	if err != nil {
+		return nil, err
+	}
+	views := make([]folders.View, 0, len(result.Rows))
+	for _, row := range result.Rows {
+		views = append(views, folders.View{Body: conversations.Render(row)})
+	}
+	return views, nil
+}
+
+func conversationScan(limit, offset int) docstore.GroupScan {
+	return docstore.GroupScan{
+		Collection: "conversations", Fields: []string{"created_at"},
+		Orders: []docstore.ScanOrder{{Field: "created_at", Descending: true}},
+		Limit:  limit, Offset: offset, DocumentIDDescending: true,
+	}
+}
+
+func pageScan(scan docstore.GroupScan) docstore.GroupScan {
+	scan.Fields = []string{
+		"id", "created_at", "updated_at", "arrival_at", "recorded_start", "recorded_end", "clock",
+		"language", "apps_results", "has_photos", "record_lane_owner", "deferred", "started_at", "finished_at", "folder_id", "source", "status",
+		"sync_relevance_user_kept", "folder_user_set", "photos", "home_hidden", "dream_duplicate_of", "v3_derived", "sync_merged_into", "deleted", "recording", "starred",
+		"visibility", "is_locked", "discarded", "data_protection_level", "structured",
+		"user_title", "transcript_segments", "transcript_segments_compressed",
+		"sync_bridge_pending", "relevance_decision", "home_transcription_deadline_at",
+		"episode_transcription_deadline_at",
+	}
+	return scan
+}
+
+type pageOptions struct {
+	now                                 time.Time
+	archive, hideHome, captures, folder bool
+}
+
+func (s *Store) readPage(ctx context.Context, call apix.Call, scan docstore.GroupScan, opts pageOptions) (conversations.Page, error) {
+	owner := call.Tenant()
+	var result conversations.Page
+	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
+		result = conversations.Page{Rows: make([]Detail, 0, scan.Limit)}
+		return s.fillPage(tx, owner, pageScan(scan), opts, &result)
+	})
+	if err != nil {
+		return conversations.Page{}, err
+	}
+	return result, nil
+}
+
+// Archive offsets count visible rows. Home advances over hidden storage rows,
+// while folders retain their fixed storage window. Resume tied timestamps by ID.
+func (s *Store) fillPage(tx docstore.TenantReadTx, owner string, scan docstore.GroupScan, opts pageOptions, page *conversations.Page) error {
+	limit := scan.Limit
+	visibleOffset := opts.archive && !opts.folder
+	skip := 0
+	if visibleOffset || scan.Offset > 500 {
+		skip, scan.Offset = scan.Offset, 0
+	}
+	check := true
+	scan.Limit = min(500, limit+min(skip, 500))
+	for {
+		rows, err := tx.ScanChildren(nil, scan)
+		if err != nil {
+			return err
+		}
+		if scan.AfterPath == "" {
+			check, err = pageNeedsTombstoneChecks(tx, len(rows))
+			if err != nil {
+				return err
+			}
+		}
+		done, err := s.consumeWindow(tx, owner, rows, opts, check, &skip, page, limit)
+		if err != nil || done {
+			return err
+		}
+		if len(rows) < scan.Limit {
+			return nil
+		}
+		scan, err = scan.AfterRow(rows[len(rows)-1])
+		if err != nil {
+			return err
+		}
+		scan.Limit = min(500, max(2*scan.Limit, limit-len(page.Rows)))
+	}
+}
+
+func (s *Store) consumeWindow(tx docstore.TenantReadTx, owner string, rows []docstore.ScanRow, opts pageOptions, check bool, skip *int, page *conversations.Page, limit int) (bool, error) {
+	visibleOffset := opts.archive && !opts.folder
+	for _, candidate := range rows {
+		if !visibleOffset && *skip > 0 {
+			*skip--
+			continue
+		}
+		err := visibleCandidate(tx, candidate, opts, check)
+		if err == nil && *skip > 0 {
+			*skip--
+			continue
+		}
+		if err == nil {
+			err = s.appendCandidate(tx, owner, candidate, opts, page)
+		}
+		if err != nil && !errors.Is(err, ErrMissing) {
+			return false, err
+		}
+		if err == nil || !visibleOffset {
+			page.Scanned++
+		}
+		if opts.done(page, limit) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// An empty tombstone collection in this snapshot rules out every marker on the page.
+// Limit the probe to one document so an owner with tombstones adds at most one read.
+func pageNeedsTombstoneChecks(tx docstore.TenantReadTx, scanned int) (bool, error) {
+	if scanned < 2 {
+		return true, nil
+	}
+	rows, err := tx.ScanChildren(nil, docstore.GroupScan{
+		Collection: "deleted_conversations", Fields: []string{"__name__"}, Limit: 1,
+	})
+	return len(rows) != 0, err
+}
+
+func (opts pageOptions) done(page *conversations.Page, limit int) bool {
+	if opts.folder {
+		return page.Scanned == limit
+	}
+	const hiddenLimit = 512 // Python _HIDDEN_ROW_PAGE_SKIP_CAP
+	page.More = len(page.Rows) == limit || page.Scanned-len(page.Rows) >= hiddenLimit
+	return page.More
+}
+
+func dreamDuplicate(fields map[string]any) bool {
+	id, ok := fields["dream_duplicate_of"].(string)
+	return ok && id != ""
+}
+
+func (opts pageOptions) hidden(fields map[string]any) bool {
+	if fields["status"] == "failed" || opts.hideHome && fields["home_hidden"] == true ||
+		opts.captures && fields["v3_derived"] == true || !opts.captures && fields["recording"] == true {
+		return true
+	}
+	if opts.archive {
+		return false
+	}
+	row := visibilityFields(fields)
+	return dreamDuplicate(fields) || row.pending(opts.now) || row.ruleDiscard()
+}
+
+func visibleCandidate(tx docstore.TenantReadTx, candidate docstore.ScanRow, opts pageOptions, check bool) error {
+	fields := candidate.Fields
+	merged, ok := fields["sync_merged_into"].(string)
+	if fields["deleted"] == true || ok && merged != "" {
+		return ErrMissing
+	}
+	if !opts.folder && opts.hidden(fields) {
+		return ErrMissing
+	}
+	if check {
+		deleted, err := hasTombstone(tx, path.Base(candidate.Path))
+		if err != nil {
+			return err
+		}
+		if deleted {
+			return ErrMissing
+		}
+	}
+	return nil
+}
+
+func (s *Store) appendCandidate(tx docstore.TenantReadTx, owner string, candidate docstore.ScanRow, opts pageOptions, page *conversations.Page) error {
+	detail, err := s.listCandidate(tx, owner, candidate, opts)
+	switch {
+	case opts.folder && (errors.Is(err, ErrUnsupported) || errors.Is(err, crypt.ErrUnreadable)):
+		// The folder route skips invalid rows within its original window.
+		return ErrMissing
+	case errors.Is(err, crypt.ErrUnreadable):
+		return ErrUnsupported
+	case err != nil:
+		return err
+	}
+	page.Rows = append(page.Rows, detail)
+	return nil
+}
+
+func (s *Store) listCandidate(tx docstore.TenantReadTx, owner string, candidate docstore.ScanRow, opts pageOptions) (Detail, error) {
+	id := path.Base(candidate.Path)
+	fields := candidate.Fields
+	if !opts.folder {
+		// Python replaces the stored revision before validating the model.
+		fields["updated_at"] = candidate.UpdateTime
+	}
+	row, err := storedProjection(fields)
+	if err != nil {
+		return Detail{}, err
+	}
+	if row.MergedInto != "" {
+		return Detail{}, ErrMissing
+	}
+	row.ID = id
+	if opts.folder {
+		return s.decodeFolderRow(owner, row, opts.archive)
+	}
+	if candidate.UpdateTime.IsZero() {
+		return Detail{}, ErrUnsupported
+	}
+	// Visibility was checked before counting this row against the offset.
+	if visibilityFields(fields).ruleDiscard() {
+		row.Discarded = true
+	}
+	row.BridgePending, row.RelevanceDecision = nil, nil
+	if !row.Locked {
+		if err := hydrateDetailMultipart(tx, id, &row, opts.archive); err != nil {
+			return Detail{}, err
+		}
+	}
+	return s.decodeListRow(owner, row, candidate.UpdateTime, opts.archive)
+}
+
+func (s *Store) decodeFolderRow(owner string, row storedDetail, includeDiscarded bool) (Detail, error) {
+	if row.Compressed && !row.Locked {
+		return Detail{}, crypt.ErrUnreadable
+	}
+	userTitle := row.UserTitle
+	row.UserTitle = ""
+	detail, err := s.decodeListRow(owner, row, row.UpdatedAt, includeDiscarded)
+	if err != nil {
+		return Detail{}, err
+	}
+	row.UserTitle = userTitle
+	applyHoldTitle(&detail, row)
+	detail.StoredTiming = &conversations.Timing{Arrival: row.Arrival, Start: row.RecordedStart, End: row.RecordedEnd, Clock: row.Clock}
+	return detail, nil
+}
+
+func storedProjection(fields map[string]any) (storedDetail, error) {
+	valid := true
+	str := func(key string) *string { return projectedField[string](fields, key, &valid) }
+	flag := func(key string) bool {
+		value := projectedField[bool](fields, key, &valid)
+		return value != nil && *value
+	}
+	stamp := func(key string) *time.Time { return projectedField[time.Time](fields, key, &valid) }
+	object := func(key string) map[string]any {
+		value := projectedField[map[string]any](fields, key, &valid)
+		if value == nil {
+			return nil
+		}
+		return *value
+	}
+	row := storedDetail{
+		ID: valueOr(str("id"), ""), Language: str("language"), HasPhotos: flag("has_photos"),
+		Arrival: stamp("arrival_at"), RecordedStart: stamp("recorded_start"), RecordedEnd: stamp("recorded_end"), Clock: str("clock"),
+		Deferred: flag("deferred"), RecordLaneOwner: valueOr(str("record_lane_owner"), ""),
+		StartedAt: stamp("started_at"), FinishedAt: stamp("finished_at"), FolderID: str("folder_id"),
+		Source: str("source"), Status: str("status"),
+		HomeHidden: projectedField[bool](fields, "home_hidden", &valid),
+		Derived:    projectedField[bool](fields, "v3_derived", &valid), Duplicate: valueOr(str("dream_duplicate_of"), ""),
+		MergedInto: valueOr(str("sync_merged_into"), ""), Deleted: flag("deleted"),
+		Recording: projectedField[bool](fields, "recording", &valid), Starred: flag("starred"), Visibility: str("visibility"),
+		Locked: flag("is_locked"), Discarded: flag("discarded"),
+		Protection: valueOr(str("data_protection_level"), ""), UserTitle: valueOr(str("user_title"), ""),
+		Transcript: fields["transcript_segments"], Compressed: flag("transcript_segments_compressed"),
+		BridgePending: object("sync_bridge_pending"), RelevanceDecision: object("relevance_decision"),
+		TranscriptionDue: stamp("home_transcription_deadline_at"), EpisodeTranscriptDue: stamp("episode_transcription_deadline_at"),
+	}
+	if updated := stamp("updated_at"); updated != nil {
+		row.UpdatedAt = *updated
+	}
+	if created := stamp("created_at"); created != nil {
+		row.CreatedAt = *created
+	}
+	if note := object("structured"); note != nil {
+		row.Structured = &storedNote{
+			Emoji:    projectedField[string](note, "emoji", &valid),
+			Category: note["category"],
+			Gist:     valueOr(projectedField[string](note, "gist", &valid), ""),
+			Sections: noteArray(note, "sections", &valid), Events: noteArray(note, "events", &valid),
+			ActionItems: noteArray(note, "action_items", &valid),
+			Title:       valueOr(projectedField[string](note, "title", &valid), ""),
+			Overview:    valueOr(projectedField[string](note, "overview", &valid), ""),
+		}
+	}
+	if !valid {
+		return storedDetail{}, ErrUnsupported
+	}
+	if !row.Locked {
+		var err error
+		row.AppResults, err = appResults(fields["apps_results"])
+		if err != nil {
+			return storedDetail{}, err
+		}
+	}
+	return row, nil
+}
+
+func noteArray(note map[string]any, key string, valid *bool) []any {
+	if items := projectedField[[]any](note, key, valid); items != nil {
+		return *items
+	}
+	return nil
+}
+
+func projectedField[T any](fields map[string]any, key string, valid *bool) *T {
+	raw := fields[key]
+	if raw == nil {
+		return nil
+	}
+	value, ok := raw.(T)
+	if !ok {
+		*valid = false
+		return nil
+	}
+	return &value
+}

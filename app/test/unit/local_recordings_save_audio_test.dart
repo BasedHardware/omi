@@ -112,16 +112,27 @@ void main() {
         reason: 'nothing is adopted into the WAL index');
   });
 
-  test('Save All with only owner_unknown files saves them; with nothing at all it refuses', () async {
+  test('Availability and Save All find owner_unknown audio with no held recordings', () async {
     final ledger = await custodyLedger();
-    final orphan = File('${dir.path}/${name(1710000000)}.copy')..writeAsBytesSync([4, 0, 0, 0, 3, 3, 4, 4]);
-    var files = [OrphanAudioExportFile(path: orphan.path, info: BatchRecordingInfo.fromFileName(name(1710000000))!)];
-    final view = LocalRecordingsProvider(ledger: ledger, initialize: false, ownerUnknownAudio: () async => files);
+    final orphan = File('${dir.path}/audio_pendant_pcm16_16000_1_fs160_1710000000.bin');
+    final bytes = [4, 0, 0, 0, 3, 3, 4, 4];
+    await orphan.writeAsBytes(bytes);
+    // Evidence of a foreign account prevents the classifier from inferring an owner.
+    await File('${dir.path}/capture_committed_foreign.json').writeAsString('[]');
+    final view = LocalRecordingsProvider(ledger: ledger, initialize: false);
     addTearDown(view.dispose);
+    await view.refreshExportAvailability();
 
+    expect(view.hasOwnerUnknownAudio, isTrue);
+    expect(view.recordings, isEmpty);
     expect((await view.saveAllAudio(const [])).saved, 1);
-    files = [];
+    expect(await orphan.readAsBytes(), bytes);
+    expect(await ledger.getAllWals(), isEmpty);
+
+    await orphan.delete();
     await expectLater(view.saveAllAudio(const []), throwsStateError);
+    await view.refreshExportAvailability();
+    expect(view.hasOwnerUnknownAudio, isFalse);
     expect(shares, hasLength(1));
   });
 

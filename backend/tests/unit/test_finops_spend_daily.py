@@ -70,10 +70,9 @@ def test_projection_flags_cover_entire_taxonomy_and_match_embedded_classes(modul
 
 def test_pull_gcp_margin_class_sql_includes_variable_cloud_run_services():
     pull_gcp = load('pull_gcp')
-    assert (
-        "IFNULL(resource.name, '') IN ('backend', 'backend-integration', 'backend-sync', "
-        "'desktop-backend', 'backend-projection-pump')"
-    ) in pull_gcp.MARGIN_CLASS_SQL
+    services = "('backend', 'backend-integration', 'backend-sync', 'desktop-backend')"
+    assert f"IFNULL(resource.name, '') IN {services}" in pull_gcp.MARGIN_CLASS_SQL
+    assert "backend-projection-pump" not in pull_gcp.MARGIN_CLASS_SQL
 
 
 @pytest.mark.parametrize(
@@ -103,6 +102,7 @@ def test_memo_lines_are_exactly_the_ruled_ones(modules):
     assert memo == {
         'gcp_vertex_provisioned_throughput',  # (a)
         'gcp_dev',
+        'gcp_one_time',  # one_time_events.json: dated one-off prod GCP charges
         'saas_anthropic_seats',  # (b)
         'saas_coding_plans',  # SCA-5477
         'xai',  # (c)
@@ -188,6 +188,255 @@ def test_gcp_usage_split_is_required_and_must_reconcile(modules, tmp_path):
     write(raw / 'gcp_day_margin_class.json', rows)
     with pytest.raises(ValueError, match='usage split 2026-11-04'):
         modules.assemble.assemble(raw, tmp_path / 'out', DAY, DAY, DAY)
+
+
+ONE_TIME_EVENTS = {
+    'events': [
+        {
+            'component': 'one_time_synthetic_backfill',
+            'date_from': '2026-11-03',
+            'date_to': '2026-11-04',
+            'service': 'App Engine',
+            'sku_like': 'Cloud Firestore Read Ops%',
+            'resource_like': '%/databases/synthetic-migration%',
+        },
+        {
+            'component': 'one_time_synthetic_restore',
+            'date_from': '2026-11-04',
+            'date_to': '2026-11-04',
+            'sku_like': '%Restore%',
+        },
+    ]
+}
+
+
+def _local_sql(expr):
+    """Make the one-time rule SQL runnable in sqlite (it uses only DATE, LIKE, IFNULL, =)."""
+    for bq_name, local in (
+        ('sku.description', 'sku'),
+        ('service.description', 'service'),
+        ('resource.global_name', 'resource_global_name'),
+        ('resource.name', 'resource_name'),
+    ):
+        expr = expr.replace(bq_name, local)
+    return expr
+
+
+def test_pull_gcp_one_time_predicate_matches_exactly_the_classifier_one_time_branches(tmp_path):
+    pull_gcp = load('pull_gcp')
+    events = tmp_path / 'one_time_events.json'
+    write(events, ONE_TIME_EVENTS)
+    predicate = _local_sql(pull_gcp.one_time_predicate(events))
+    case = _local_sql(pull_gcp.one_time_case(events))
+    samples = [
+        # (usage_start_time, service, sku, resource_global_name, resource_name)
+        ('2026-11-04 10:00:00', 'App Engine', 'Cloud Firestore Read Ops', '//x/databases/synthetic-migration', None),
+        (
+            '2026-11-03 00:00:00',
+            'App Engine',
+            'Cloud Firestore Read Ops (named databases)',
+            None,
+            '//x/databases/synthetic-migration-2',
+        ),
+        ('2026-11-05 00:00:00', 'App Engine', 'Cloud Firestore Read Ops', '//x/databases/synthetic-migration', None),
+        ('2026-11-04 10:00:00', 'App Engine', 'Cloud Firestore Read Ops', '//x/databases/(default)', None),
+        ('2026-11-04 10:00:00', 'App Engine', 'Cloud Firestore Backup Restore', None, None),
+        ('2026-11-04 10:00:00', 'Compute Engine', 'Synthetic Disk Restore', None, None),
+        ('2026-11-02 10:00:00', 'App Engine', 'Cloud Firestore Backup Restore', None, None),
+    ]
+    with closing(sqlite3.connect(':memory:')) as db:
+        db.execute('PRAGMA case_sensitive_like = ON')  # BigQuery LIKE is case-sensitive
+        db.execute('CREATE TABLE t (usage_start_time, service, sku, resource_global_name, resource_name)')
+        db.executemany('INSERT INTO t VALUES (?, ?, ?, ?, ?)', samples)
+        got = db.execute(f'SELECT {predicate}, CASE {case} ELSE NULL END FROM t ORDER BY rowid').fetchall()
+    assert [bool(flag) for flag, _ in got] == [True, True, False, False, True, True, False]
+    assert all(bool(flag) == (component is not None) for flag, component in got)  # same rules, same rows
+
+
+def test_pull_gcp_spend_inputs_carry_is_one_time_and_default_to_false(tmp_path):
+    pull_gcp = load('pull_gcp')
+    missing = tmp_path / 'absent.json'
+    assert pull_gcp.one_time_predicate(missing) == 'FALSE'
+    write(tmp_path / 'empty.json', {'events': []})
+    assert pull_gcp.one_time_predicate(tmp_path / 'empty.json') == 'FALSE'
+    events = tmp_path / 'one_time_events.json'
+    write(events, ONE_TIME_EVENTS)
+    predicate = pull_gcp.one_time_predicate(events)
+    for render in (pull_gcp.service_sku_sql, pull_gcp.margin_class_sql):
+        sql = render('t', 'WHERE TRUE', 'cost', events)
+        assert '%s AS is_one_time' % predicate in sql
+        assert '{' not in sql
+        assert pull_gcp.one_time_predicate(missing) + ' AS is_one_time' in render('t', 'WHERE TRUE', 'cost', missing)
+    assert 'GROUP BY 1,2,3,4,5 ' in pull_gcp.service_sku_sql('t', 'WHERE TRUE', 'cost', events)
+    assert 'GROUP BY 1, 2, 3, 4, 5, 6 ' in pull_gcp.margin_class_sql('t', 'WHERE TRUE', 'cost', events)
+
+
+def _one_time_raw(tmp_path, sku_rows=(), class_rows=(), split=None):
+    """The replay fixture plus one-time rows. `split` moves part of an existing row to one-time."""
+    raw = tmp_path / 'raw'
+    shutil.copytree(FIXTURE, raw)
+    sku = json.loads((FIXTURE / 'gcp_day_service_sku.json').read_text())
+    margin = json.loads((FIXTURE / 'gcp_day_margin_class.json').read_text())
+    if split:
+        sku_index, class_index, usd = split
+        for rows, index in ((sku, sku_index), (margin, class_index)):
+            moved = dict(rows[index], net=str(usd), is_one_time=True)
+            rows[index] = dict(rows[index], net=str(float(rows[index]['net']) - usd), is_one_time=False)
+            rows.append(moved)
+    write(raw / 'gcp_day_service_sku.json', sku + list(sku_rows))
+    write(raw / 'gcp_day_margin_class.json', margin + list(class_rows))
+    return raw
+
+
+def _view_totals(rows):
+    """margin_daily's sums (load_bigquery.MARGIN_DAILY_VIEW) over one day's rows."""
+    return dict(
+        variable=sum(r['usd'] for r in rows if r['in_margin_basis']),
+        all_in=sum(r['usd'] for r in rows if r['in_all_in']),
+        fixed_cloud=sum(
+            r['usd'] for r in rows if r['in_all_in'] and not r['in_margin_basis'] and not r['line'].startswith('saas_')
+        ),
+        memo=sum(r['usd'] for r in rows if r['basis_class'] == 'memo'),
+    )
+
+
+def test_one_time_variable_sku_moves_to_memo_and_out_of_usage_and_fixed(modules, tmp_path):
+    baseline = [r for r in replay(modules, tmp_path / 'base')['rows'] if r['date'] == DAY]
+    # 30 of the 100 prod Firestore Read Ops dollars are a dated one-off backfill.
+    raw = _one_time_raw(tmp_path, split=(0, 0, 30.0))
+    artifact = modules.assemble.assemble(raw, tmp_path / 'out', DAY, DAY, DAY)
+    rows = [r for r in artifact['rows'] if r['date'] == DAY]
+    by_line = {r['line']: r for r in rows}
+    assert by_line['gcp:firestore:usage']['usd'] == pytest.approx(90.0)
+    assert by_line['gcp:app_engine']['usd'] == pytest.approx(0.0)
+    one_time = by_line['gcp_one_time']
+    assert one_time['usd'] == pytest.approx(30.0)
+    assert (one_time['in_all_in'], one_time['in_margin_basis'], one_time['basis_class']) == (False, False, 'memo')
+    assert one_time['source'] == 'billing_export' and one_time['status'] == 'billed'
+    before, after = _view_totals(baseline), _view_totals(rows)
+    assert after['variable'] == pytest.approx(before['variable'] - 30.0)
+    assert after['all_in'] == pytest.approx(before['all_in'] - 30.0)
+    assert after['fixed_cloud'] == pytest.approx(before['fixed_cloud'])
+    assert after['memo'] == pytest.approx(before['memo'] + 30.0)
+    # Every prod dollar is still in exactly one line.
+    gcp_prod = [r for r in rows if r['source'] == 'billing_export' and r['line'] != 'gcp_dev']
+    assert sum(r['usd'] for r in gcp_prod) == pytest.approx(490.0)
+    detail = json.loads((tmp_path / 'out' / 'spend_daily_gcp_sku.json').read_text())
+    assert sum(r['usd_net'] for r in detail) == pytest.approx(491.0)  # the SKU detail is unchanged
+
+
+def test_one_time_fixed_and_vertex_skus_move_to_memo_and_out_of_all_in(modules, tmp_path):
+    baseline = [r for r in replay(modules, tmp_path / 'base')['rows'] if r['date'] == DAY]
+    restore = dict(usage_day=DAY, project_id='based-hardware', service='App Engine', is_one_time=True)
+    sku_rows = [
+        dict(restore, sku='Cloud Firestore Backup Restore', net='40.0'),
+        dict(restore, service='Vertex AI', sku='Synthetic Restore Job', net='7.0'),
+    ]
+    class_rows = [
+        dict(
+            usage_day=DAY,
+            project_class='prod',
+            service='App Engine',
+            margin_group='firestore',
+            usage_variable=False,
+            is_one_time='true',
+            net='40.0',
+        ),
+        dict(
+            usage_day=DAY,
+            project_class='prod',
+            service='Vertex AI',
+            margin_group='other',
+            usage_variable=False,
+            is_one_time='true',
+            net='7.0',
+        ),
+    ]
+    raw = _one_time_raw(tmp_path, sku_rows, class_rows)
+    rows = [r for r in modules.assemble.assemble(raw, tmp_path / 'out', DAY, DAY, DAY)['rows'] if r['date'] == DAY]
+    by_line = {r['line']: r['usd'] for r in rows}
+    assert by_line['gcp_one_time'] == pytest.approx(47.0)
+    assert by_line['gcp:app_engine'] == pytest.approx(0.0)
+    assert by_line['gcp:firestore:usage'] == pytest.approx(120.0)
+    assert by_line['gcp_vertex_ai'] == pytest.approx(15.0)
+    before, after = _view_totals(baseline), _view_totals(rows)
+    assert {k: after[k] for k in ('variable', 'all_in', 'fixed_cloud')} == pytest.approx(
+        {k: before[k] for k in ('variable', 'all_in', 'fixed_cloud')}
+    )
+    assert after['memo'] == pytest.approx(before['memo'] + 47.0)
+
+
+def test_one_time_match_on_a_dev_row_stays_gcp_dev(modules, tmp_path):
+    dev = dict(
+        usage_day=DAY,
+        project_id='based-hardware-dev',
+        service='App Engine',
+        sku='Cloud Firestore Backup Restore',
+        net='4.0',
+        is_one_time=True,
+    )
+    dev_class = dict(
+        usage_day=DAY,
+        project_class='dev',
+        service='App Engine',
+        margin_group='firestore',
+        usage_variable=False,
+        is_one_time=True,
+        net='4.0',
+    )
+    raw = _one_time_raw(tmp_path, [dev], [dev_class])
+    rows = {
+        r['line']: r['usd']
+        for r in modules.assemble.assemble(raw, tmp_path / 'out', DAY, DAY, DAY)['rows']
+        if r['date'] == DAY
+    }
+    assert rows['gcp_dev'] == pytest.approx(5.0)
+    assert 'gcp_one_time' not in rows  # dev is already memo; never counted twice
+
+
+def test_spend_inputs_without_one_time_flags_replay_unchanged(modules, tmp_path):
+    baseline = replay(modules, tmp_path / 'base')['rows']
+    assert not any(r['line'] == 'gcp_one_time' for r in baseline)  # artifacts pulled before the flag
+    raw = tmp_path / 'raw'
+    shutil.copytree(FIXTURE, raw)
+    for name in ('gcp_day_service_sku.json', 'gcp_day_margin_class.json'):
+        rows = json.loads((FIXTURE / name).read_text())
+        write(raw / name, [dict(r, is_one_time='false') for r in rows])  # rules matched nothing
+    flagged = modules.assemble.assemble(raw, tmp_path / 'out', DAY, DAY, DAY)['rows']
+    assert [(r['line'], r['usd']) for r in flagged] == [(r['line'], r['usd']) for r in baseline]
+
+
+def test_a_basis_projected_before_gcp_one_time_still_writes_it_as_memo(modules, tmp_path):
+    basis = json.loads(modules.assemble.basis_path().read_text())
+    del basis['lines']['gcp_one_time']
+    raw = _one_time_raw(tmp_path, split=(0, 0, 30.0))
+    rows = modules.assemble.assemble(raw, tmp_path / 'out', DAY, DAY, DAY, basis=basis)['rows']
+    one_time = next(r for r in rows if r['line'] == 'gcp_one_time')
+    assert (one_time['usd'], one_time['in_all_in'], one_time['in_margin_basis'], one_time['basis_class']) == (
+        pytest.approx(30.0),
+        False,
+        False,
+        'memo',
+    )
+    with pytest.raises(KeyError):  # any other unknown line still fails loudly
+        modules.assemble.rule_key(basis, 'gcp_unknown_line')
+
+
+def test_one_time_flags_must_agree_across_both_spend_inputs(modules, tmp_path):
+    raw = _one_time_raw(tmp_path, split=(0, 0, 30.0))
+    margin = json.loads((raw / 'gcp_day_margin_class.json').read_text())
+    write(raw / 'gcp_day_margin_class.json', [{k: v for k, v in r.items() if k != 'is_one_time'} for r in margin])
+    with pytest.raises(ValueError, match='one-time split 2026-11-04'):
+        modules.assemble.assemble(raw, tmp_path / 'out', DAY, DAY, DAY)
+
+
+def test_margin_daily_sums_memo_by_basis_class_not_by_line_name(modules):
+    loader = modules.loader
+    ddl = loader.MARGIN_DAILY_VIEW.format(
+        p=loader.PROJECT, ds=loader.DATASET, v=loader.MARGIN_BASIS_VERSION, dpm=loader.MARGIN_DAYS_PER_MONTH
+    )
+    assert "SUM(IF(basis_class = 'memo', usd, 0)), NULL) AS memo_usd" in ddl
+    assert 'gcp_one_time' not in ddl and 'gcp_dev' not in ddl  # flags decide, so no view change
 
 
 @pytest.mark.parametrize(

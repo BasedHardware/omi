@@ -478,7 +478,7 @@ class AppLocalizationsLv extends AppLocalizations {
   String get integrations => 'Integrācijas';
 
   @override
-  String get feedbackBug => 'Atsauksmes / Kļūda';
+  String get suggestFeature => 'Ieteikt funkciju';
 
   @override
   String get helpCenter => 'Palīdzības centrs';
@@ -956,16 +956,6 @@ class AppLocalizationsLv extends AppLocalizations {
   @override
   String minsUsedThisMonth(String used, int limit) {
     return '$used no $limit min izmantots šomēnes';
-  }
-
-  @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '$used no $limit vārdiem izmantots šomēnes';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '$used no $limit ieskatiem iegūts šomēnes';
   }
 
   @override
@@ -4594,9 +4584,6 @@ class AppLocalizationsLv extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'Nav konfigurēta specifiska datu piekļuve.';
 
   @override
-  String get basicPlanDescription => '300 premium minūtes + neierobežots ierīcē';
-
-  @override
   String get minutes => 'minūtes';
 
   @override
@@ -5867,10 +5854,6 @@ class AppLocalizationsLv extends AppLocalizations {
   String get cloudProvider => 'Mākoņa nodrošinātājs';
 
   @override
-  String get premiumMinutesInfo =>
-      '300 premium minūtes mēnesī. Neierobežotai bezmaksas transkripcijai izvēlieties “Ierīcē”.';
-
-  @override
   String get viewUsage => 'Skatīt lietojumu';
 
   @override
@@ -5947,10 +5930,6 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'Akumulatora izlāde ievērojami palielināsies.';
-
-  @override
-  String get premiumMinutesMonth =>
-      '300 premium minūtes mēnesī. Neierobežotai bezmaksas transkripcijai izvēlieties “Ierīcē”. ';
 
   @override
   String get audioProcessedLocally =>
@@ -15359,12 +15338,7 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'Esat izmantojis šī mēneša $minutes minūtes';
-  }
-
-  @override
-  String get freeCapBody => 'Omi joprojām ieraksta. Izvēlieties, kā turpināt transkribēšanu.';
+  String get freeCapBody => 'Omi joprojām ieraksta.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15377,6 +15351,12 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'Transkribē jūsu gaidošos ierakstus';
+
+  @override
+  String get planChoiceRowTitle => 'Omi joprojām ieraksta';
+
+  @override
+  String get planChoiceRowSubtitle => 'Izvēlieties, kā turpināt transkribēšanu';
 
   @override
   String get freeCapPhoneSubtitle => 'Bez maksas. Paliek ieslēgts, līdz pārslēdzat atpakaļ.';
@@ -16318,7 +16298,7 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Ierīce nav sarakstā? Ieslēdziet to, turiet tālruņa tuvumā un savienojiet pārī kā jaunu ierīci.';
+      'Šajā tālrunī jau iestatītās ierīces ir norādītas augstāk esošajā sarakstā un neparādīsies, kad savienosiet jaunu ierīci pārī. Nav sarakstā? Ieslēdziet to, turiet to netālu no sava telefona un pēc tam savienojiet pārī.';
 
   @override
   String get voiceSetupTitle => 'Iemāciet Omi atpazīt balsis';
@@ -17216,7 +17196,7 @@ class AppLocalizationsLv extends AppLocalizations {
       'Labi. Piektdien plkst. 10 ir brīvs. Piezvaniet līdz trešdienai, un mēs to paturēsim.';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => 'Lejupielādēt visu';
 
   @override
   String get captureCheckSttKey => 'Pārbaudiet API atslēgu';
@@ -17226,4 +17206,131 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'Tālrunis sakarsts, pauzē';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'Saņemiet vēl $days dienas bez maksas. Jūsu izmēģinājums tagad ilgst līdz $date.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'Saņemt vēl $days dienas bez maksas';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'Gatavs. Jūsu bezmaksas izmēģinājums tagad ilgst līdz $date.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '$price/mēn. pirmajā gadā';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '$price/mēn. nākamajā gadā';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'Maksa reizi gadā: $amount $date, pēc tam $renewal gadā. Šodien nekas netiek iekasēts.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'Jūsu plāns tiek mainīts uz gada plānu. Maksa reizi gadā: $amount $date, pēc tam $renewal gadā. Šodien nekas netiek iekasēts.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return 'Palikt par $price/mēn.';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'Gatavs. $amount jums tiks iekasēti $date.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount tiks iekasēts $date';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'Tas ir $price/mēn. gada laikā, pēc tam $renewal gadā. Šodien nekas netiek iekasēts.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'Jūsu plāns tiek mainīts uz gada plānu. Tas ir $price/mēn. gada laikā, pēc tam $renewal gadā. Šodien nekas netiek iekasēts.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'Paturēt manu plānu';
+
+  @override
+  String get deviceCalendarTitle => 'Ierīces kalendārs';
+
+  @override
+  String get deviceCalendarConnectBody => 'Sinhronizējiet šīs ierīces kalendārus sanāksmju piezīmēm un tērzēšanai.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Piekļuve kalendāram ir izslēgta. Ieslēdziet to Iestatījumos.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Šajā ierīcē nav kalendāru.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'Šajā ierīcē';
+
+  @override
+  String get deviceCalendarSynced => 'Kalendārs sinhronizēts';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Bez bezmaksas izmēģinājuma';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, maksa tiek iekasēta šodien';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Lūk, ko jūs iegūstat ar Omi Pro.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'Jūsu audio ir saglabāts šajā tālrunī. Omi turpinās mēģināt to augšupielādēt automātiski.';
+
+  @override
+  String get syncBackupChecking => 'Omi pārbauda, vai serveris ir saņēmis visu tiešraidē ierakstīto audio.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'Tas izdzēsīs visus $count šī ieraksta audio failus.';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration šajā telefonā bez apstiprinātas transkripcijas';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Pārskatīt ierakstus';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Vai nosūtīt $duration ierakstus no šī telefona uz Omi transkribēšanai? Tiks izmantotas mākoņa minūtes.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Nosūtīt uz mākoni';
+
+  @override
+  String get syncKeepOnPhone => 'Paturēt telefonā';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Šie ieraksti pašlaik nav pieejami mākoņa transkribēšanai. Lūdzu, mēģiniet vēlreiz vēlāk.';
 }

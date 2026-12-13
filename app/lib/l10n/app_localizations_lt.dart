@@ -478,7 +478,7 @@ class AppLocalizationsLt extends AppLocalizations {
   String get integrations => 'Integracijos';
 
   @override
-  String get feedbackBug => 'Atsiliepimai / Klaida';
+  String get suggestFeature => 'Pasiūlyti funkciją';
 
   @override
   String get helpCenter => 'Pagalbos centras';
@@ -956,16 +956,6 @@ class AppLocalizationsLt extends AppLocalizations {
   @override
   String minsUsedThisMonth(String used, int limit) {
     return 'Šį mėnesį panaudota $used iš $limit min.';
-  }
-
-  @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return 'Šį mėnesį panaudota $used iš $limit žodžių';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return 'Šį mėnesį gauta $used iš $limit įžvalgų';
   }
 
   @override
@@ -4583,9 +4573,6 @@ class AppLocalizationsLt extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'Nenustatyta konkreti prieiga prie duomenų.';
 
   @override
-  String get basicPlanDescription => '300 premium minučių + neribota įrenginyje';
-
-  @override
   String get minutes => 'minučių';
 
   @override
@@ -5855,10 +5842,6 @@ class AppLocalizationsLt extends AppLocalizations {
   String get cloudProvider => 'Debesies tiekėjas';
 
   @override
-  String get premiumMinutesInfo =>
-      '300 premium minučių per mėnesį. Neribotai nemokamai transkripcijai pasirinkite „Įrenginyje“.';
-
-  @override
   String get viewUsage => 'Peržiūrėti naudojimą';
 
   @override
@@ -5935,10 +5918,6 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'Baterijos išsikrovimas žymiai padidės.';
-
-  @override
-  String get premiumMinutesMonth =>
-      '300 premium minučių per mėnesį. Neribotai nemokamai transkripcijai pasirinkite „Įrenginyje“. ';
 
   @override
   String get audioProcessedLocally =>
@@ -15346,12 +15325,7 @@ class AppLocalizationsLt extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'Išnaudojote šio mėnesio $minutes min.';
-  }
-
-  @override
-  String get freeCapBody => 'Omi vis dar įrašinėja. Pasirinkite, kaip tęsti transkribavimą.';
+  String get freeCapBody => 'Omi vis dar įrašinėja.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15364,6 +15338,12 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'Transkribuoja laukiančius įrašus';
+
+  @override
+  String get planChoiceRowTitle => 'Omi vis dar įrašinėja';
+
+  @override
+  String get planChoiceRowSubtitle => 'Pasirinkite, kaip tęsti transkribavimą';
 
   @override
   String get freeCapPhoneSubtitle => 'Nemokama. Lieka įjungta, kol perjungsite atgal.';
@@ -16309,7 +16289,7 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Nerandate sąraše? Įjunkite įrenginį, laikykite jį šalia telefono ir susiekite kaip naują įrenginį.';
+      'Šiame telefone jau nustatyti įrenginiai yra aukščiau pateiktame sąraše ir neatsiras, kai susiesite naują įrenginį. Jo sąraše nėra? Įjunkite jį, laikykite arti savo telefono ir tada susiekite.';
 
   @override
   String get voiceSetupTitle => 'Išmokykite Omi atpažinti balsus';
@@ -17207,7 +17187,7 @@ class AppLocalizationsLt extends AppLocalizations {
       'Gerai. Penktadienį 10 val. laisva. Paskambinkite iki trečiadienio ir palaikysime.';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => 'Atsisiųsti viską';
 
   @override
   String get captureCheckSttKey => 'Patikrinkite API raktą';
@@ -17217,4 +17197,131 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'Telefonas įkaitęs, pristabdoma';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'Gaukite dar $days dienų nemokamai. Jūsų bandomasis laikotarpis dabar tęsiasi iki $date.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'Gauti dar $days dienų nemokamai';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'Atlikta. Jūsų nemokamas bandomasis laikotarpis dabar tęsiasi iki $date.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '$price/mėn. pirmaisiais metais';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '$price/mėn. kitais metais';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'Mokama kartą per metus: $amount $date, vėliau $renewal per metus. Šiandien nieko nenuskaičiuojama.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'Jūsų planas keičiamas į metinį. Mokama kartą per metus: $amount $date, vėliau $renewal per metus. Šiandien nieko nenuskaičiuojama.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return 'Likti už $price/mėn.';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'Atlikta. $amount bus nuskaičiuota $date.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount bus nuskaičiuota $date';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'Tai $price/mėn. metus, vėliau $renewal per metus. Šiandien nieko nenuskaičiuojama.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'Jūsų planas keičiamas į metinį. Tai $price/mėn. metus, vėliau $renewal per metus. Šiandien nieko nenuskaičiuojama.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'Palikti mano planą';
+
+  @override
+  String get deviceCalendarTitle => 'Įrenginio kalendorius';
+
+  @override
+  String get deviceCalendarConnectBody =>
+      'Sinchronizuokite šio įrenginio kalendorius susitikimų užrašams ir pokalbiams.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Prieiga prie kalendoriaus išjungta. Įjunkite ją Nustatymuose.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Šiame įrenginyje nėra kalendorių.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'Šiame įrenginyje';
+
+  @override
+  String get deviceCalendarSynced => 'Kalendorius sinchronizuotas';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Be nemokamo bandomojo laikotarpio';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, nuskaitoma šiandien';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Štai ką gaunate su Omi Pro.';
+
+  @override
+  String get syncWaitingAutoRetry => 'Jūsų garsas išsaugotas šiame telefone. Omi toliau bandys jį įkelti automatiškai.';
+
+  @override
+  String get syncBackupChecking => 'Omi tikrina, ar serveris gavo visus tiesiogiai įrašytus garso įrašus.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'Tai ištrins visus $count šio įrašo garso failus.';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration šiame telefone be patvirtintos transkripcijos';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Peržiūrėti įrašus';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Siųsti $duration įrašus iš šio telefono į Omi transkribavimui? Tai naudoja debesies minutes.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Siųsti į debesį';
+
+  @override
+  String get syncKeepOnPhone => 'Palikti telefone';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Šie įrašai šiuo metu neprieinami transkribavimui debesyje. Bandykite dar kartą vėliau.';
 }

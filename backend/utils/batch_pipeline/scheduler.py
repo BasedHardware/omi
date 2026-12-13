@@ -11,6 +11,11 @@ from threading import Lock
 import uuid
 from time import monotonic, time as wall_time
 
+from database.batch_pipeline_staging import (
+    result_attach_retirement_enabled,
+    retire_attached_result,
+    run_result_attach,
+)
 from database.batch_engine_pin import require_python_admission
 from utils.observability.queue_flow import record_queue_rows
 from database.batch_pipeline_store import Store, Transaction, pull_operation
@@ -36,6 +41,7 @@ from utils.batch_pipeline.correctness_metrics import record as record_correctnes
 from utils.batch_pipeline.contracts import LeasedWork, Priority, WorkItem, WorkResult, PoolCapacity, attach_held_vad
 from utils.batch_pipeline.queue_transaction import (
     PullTransaction as _OwnWrites,
+    probe_queue_head,
     unlink_ready_in_transaction as unlink_ready_in_transaction,
 )
 from utils.batch_pipeline.capacity import within_unit_ceiling
@@ -49,6 +55,7 @@ from config.backlog_state_machine import MAX_HELD_REDRIVES, held_redrive_budget_
 from database import batch_pipeline_allowance_hold as allowance_hold
 from database.batch_pipeline_legacy_period import legacy_period, stamped_period
 from database.batch_pipeline_recovery_discovery import RecoveryCaller, RecoveryQuery
+from database.guarded_scan import GuardedScan
 
 QUANTUM_SECONDS = 30.0
 LEASE_SECONDS = 120.0
@@ -61,6 +68,11 @@ PULL_WRITE_HEADROOM = 300
 BACKLOG_PULL_LIMIT = 8
 HEAD_OWNER_BUDGET = 64
 CONTENTION_BACKOFF_CAP_SECONDS = 30.0
+# Recovery scans (SCA-7909): a due row whose recovery raises or is refused never blocks the rows behind
+# it. Retry rows are paged past and resumed after on the next pass; lease discovery is a bounded hint
+# list, so its rows are guarded one by one.
+RETRY_RECOVERY_SCAN = GuardedScan('batch_retry_recovery', page_size=100, max_pages=2)
+LEASE_RECOVERY_SCAN = GuardedScan('batch_lease_recovery', page_size=100, max_pages=1)
 PULL_CLAIM_SECONDS = 30.0
 logger = logging.getLogger(__name__)
 
@@ -168,6 +180,9 @@ def _prefer_merge_head(
                 (linked['conversation_id'],) if linked.get('conversation_id') else (),
                 linked.get('privacy_generation'),
             )
+            check_journal = getattr(tx, 'check_journal', None)  # PullTransaction; see check_unit_privacy
+            if check_journal is not None:
+                check_journal(linked['owner_id'], linked.get('journal_generation'))
     except BatchPrivacyBlocked:
         return job
     if not stage_in_transaction(tx, head, 'scheduler', observations=observations, candidates=candidates).head_priority:
@@ -761,11 +776,7 @@ class Scheduler:
                 job.setdefault('unit_kind', 'conversation')
                 if queue_key not in eligible_queues and queue_key not in blocked:
                     try:
-                        tx.probe_write_privacy(
-                            job['owner_id'],
-                            (job['conversation_id'],) if job.get('conversation_id') else (),
-                            job.get('privacy_generation'),
-                        )
+                        probe_queue_head(tx, job)
                     except BatchPrivacyBlocked:
                         blocked.add(queue_key)
                         observations.append(('parked_privacy', None))
@@ -789,11 +800,7 @@ class Scheduler:
                         park = None
                         try:
                             if job['segment_id'] != privacy_checked_segment:
-                                tx.probe_write_privacy(
-                                    job['owner_id'],
-                                    (job['conversation_id'],) if job.get('conversation_id') else (),
-                                    job.get('privacy_generation'),
-                                )
+                                probe_queue_head(tx, job)
                             stage_in_transaction(tx, job, 'scheduler', candidates=candidates)
                             allowed = _pool_allows(job, max_seconds)
                         except BatchPrivacyBlocked:
@@ -931,6 +938,8 @@ class Scheduler:
         return self.store.run(commit)
 
     def complete(self, result: WorkResult, token: str, now: float) -> bool:
+        retirement = bool(result.result_uri) and result_attach_retirement_enabled()
+
         def commit(tx):
             job = tx.get('jobs', result.segment_id)
             if job.get('state') in {'result_ready', 'committed'}:
@@ -939,6 +948,7 @@ class Scheduler:
                 return False, False, 0, {}
             if job.get('requires_compute_admission') and job.get('compute_admission_token') != token:
                 return False, False, 0, {}
+            retire_attached_result(tx, job, result.segment_id, result.result_uri, enabled=retirement)
             packing = job_observation(job)
             job.update(state='result_ready', result=result.to_dict(), ready_at=now)
             job.pop('retry_started_at', None)
@@ -947,7 +957,9 @@ class Scheduler:
             tx.put('jobs', result.segment_id, job)
             return True, True, job['duration_seconds'], packing
 
-        accepted, changed, seconds, packing = self.store.run(commit)
+        accepted, changed, seconds, packing = run_result_attach(
+            self.store.run, commit, result.result_uri, enabled=retirement
+        )
         if changed and self.metrics:
             self.metrics.record('completed')
             try:
@@ -1128,71 +1140,103 @@ class Scheduler:
         recovered = 0
         candidates, observations = {}, []
         protected = protected_share.enabled()
+        offered: set[str] = set()
 
-        def recover_page(segments, discovery=None):
+        def recover_one(segment_id: str, state: str, protected_ids: set, discovery=None) -> bool:
+            """True when the row left its due scan: recovered, or quarantined behind the privacy fence."""
             nonlocal recovered
-            for segment_id in segments:
+            offered.add(segment_id)
 
-                def commit(tx: Transaction):
-                    observations.clear()
-                    job = tx.get('jobs', segment_id)
-                    if state == 'leased' and job.get('state') == 'leased' and job['lease_until'] <= now:
-                        outcome = expire_lease(
-                            tx,
-                            job,
-                            now,
-                            stage_policy=stage_in_transaction,
-                            candidates=candidates,
-                            observations=observations,
-                            defer=_defer,
-                        )
-                    elif state == 'retry' and job.get('state') == 'retry' and job['available_at'] <= now:
-                        if segment_id in protected_ids and not protected_share.eligible(job, now):
-                            return None
-                        return (requeue_due_retry(tx, job, now), 0, None)
-                    else:
+            def commit(tx: Transaction):
+                observations.clear()
+                job = tx.get('jobs', segment_id)
+                if state == 'leased' and job.get('state') == 'leased' and job['lease_until'] <= now:
+                    outcome = expire_lease(
+                        tx,
+                        job,
+                        now,
+                        stage_policy=stage_in_transaction,
+                        candidates=candidates,
+                        observations=observations,
+                        defer=_defer,
+                    )
+                elif state == 'retry' and job.get('state') == 'retry' and job['available_at'] <= now:
+                    if segment_id in protected_ids and not protected_share.eligible(job, now):
                         return None
-                    tx.put('jobs', segment_id, job)
-                    return outcome
+                    return (requeue_due_retry(tx, job, now), 0, None)
+                else:
+                    return None
+                tx.put('jobs', segment_id, job)
+                return outcome
 
-                try:
-                    outcome = self.store.run(commit)
-                    record_policy_observations(observations)
-                except BatchPrivacyBlocked:
-                    self.store.quarantine_fenced(segment_id, now)
-                    if discovery is not None:
-                        discovery.candidate(False)
-                    continue
+            try:
+                outcome = self.store.run(commit)
+                record_policy_observations(observations)
+            except BatchPrivacyBlocked:
+                # The fence-exempt path: the row leaves the due scan without an ordinary job write.
                 if discovery is not None:
-                    discovery.candidate(bool(outcome))
-                if outcome:
-                    recovered += 1
-                    observe_recovery(outcome, self.metrics)
+                    discovery.candidate(False)
+                return bool(self.store.quarantine_fenced(segment_id, now))
+            except Exception:
+                # Discovery needs feedback for every hinted row, or the whole recovery call fails on exit.
+                if discovery is not None:
+                    discovery.candidate(False)
+                raise
+            if discovery is not None:
+                discovery.candidate(bool(outcome))
+            if outcome:
+                recovered += 1
+                observe_recovery(outcome, self.metrics)
+                return True
+            return False
+
+        def recover_hinted(segments, discovery=None):
+            # Discovery hints are already bounded and rotate on their own; guard each row.
+            LEASE_RECOVERY_SCAN.run_rows(
+                segments, lambda segment_id: recover_one(segment_id, 'leased', set(), discovery)
+            )
+
+        def recover_due(state: str, size: int, protected_ids: set) -> int:
+            """The oldest due rows of ``state``; rows that stay never block the rows behind them."""
+            page = getattr(self.store, 'due_page', None)
+            scan = LEASE_RECOVERY_SCAN if state == 'leased' else RETRY_RECOVERY_SCAN
+            if page is None:  # A store without a cursor (tests, legacy adapters): one guarded page.
+                return scan.run_rows(
+                    self.store.due(state, now, size), lambda segment_id: recover_one(segment_id, state, protected_ids)
+                ).read
+            return scan.run(
+                lambda after, limit: page(state, now, limit, after),
+                lambda row: recover_one(row[0], state, protected_ids),
+                key=lambda row: (row[1], row[0]),
+                # The protected retry share fetches fewer ordinary rows (75 of 100): a full short page is
+                # not the end of the due rows.
+                page_size=min(size, scan.page_size),
+            ).read
 
         for state in ('leased', 'retry'):
-            protected_ids = set()
             if state == 'leased':
-                recover_page(query.discover(), query)
+                recover_hinted(query.discover(), query)
                 if query.needs_primary():
-                    recover_page(query.primary('hint_ineligible'), query)
+                    recover_hinted(query.primary('hint_ineligible'), query)
             elif protected:
                 size = max(1, min(limit, protected_share.RETRY_PAGE_SIZE))
                 reserved = max(1, size * protected_share.retry_reserve_percent() // 100)
-                # Preserve at least one oldest-due discovery, even for limit=1.
-                ordinary = self.store.due(state, now, max(1, size - reserved))
                 with self._share_lock:
                     page = self.store.protected_retries(now, reserved, after=self._protected_retry_after)
                     self._protected_retry_after = [page[-1]['capture_at'], page[-1]['segment_id']] if page else None
                 protected_ids = {row['segment_id'] for row in page if protected_share.eligible(row, now)}
-                segments = list(dict.fromkeys([*ordinary, *sorted(protected_ids)]))
+                # Preserve at least one oldest-due discovery, even for limit=1.
+                ordinary = recover_due(state, max(1, size - reserved), protected_ids)
                 if self.metrics:
                     try:
-                        self.metrics.record_discovery('retry', max(1, len(ordinary)) + max(1, len(page)))
+                        self.metrics.record_discovery('retry', max(1, ordinary) + max(1, len(page)))
                     except Exception:
                         pass
-                recover_page(segments)
+                RETRY_RECOVERY_SCAN.run_rows(
+                    sorted(protected_ids - offered), lambda segment_id: recover_one(segment_id, state, protected_ids)
+                )
             else:
-                recover_page(self.store.due(state, now, limit))
+                recover_due(state, limit, set())
         return recovered
 
     @staticmethod

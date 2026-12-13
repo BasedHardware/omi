@@ -417,8 +417,18 @@ class Pump:
             await self.sample_metrics()
             self._last_metrics = sampled_at
 
+    @property
+    def recheck_compute(self):
+        return self.authorize_compute
+
     def _authorize_call(
-        self, leases: list[LeasedWork], expired: threading.Event | None = None, observed=None, waits=None
+        self,
+        leases: list[LeasedWork],
+        expired: threading.Event | None = None,
+        observed=None,
+        waits=None,
+        *,
+        recheck=False,
     ) -> dict:
         """One fail-closed HTTP leaf; serialize shared owners across all flights."""
         waiting = waits.begin('lock') if waits is not None else None
@@ -438,7 +448,7 @@ class Pump:
                 if expired is not None and expired.is_set():
                     return {}
                 try:
-                    authorize = self.authorize_compute
+                    authorize = self.recheck_compute if recheck else self.authorize_compute
                     asking = waits.begin('http') if waits is not None else None
                     try:
                         part = (authorize(leases) or {}) if authorize else {}
@@ -558,7 +568,7 @@ class Pump:
                 return result
             return self._merge_admission(
                 [
-                    self._authorize_call(leases[start : start + ADMISSION_LEASES_PER_CALL], waits=waits)
+                    self._authorize_call(leases[start : start + ADMISSION_LEASES_PER_CALL], waits=waits, recheck=True)
                     for start in range(0, len(leases), ADMISSION_LEASES_PER_CALL)
                 ]
             )
@@ -570,7 +580,7 @@ class Pump:
         expired = threading.Event()
         observed: dict[str, float] = {}
         pending = asyncio.run_coroutine_threadsafe(
-            self._authorize_flight(leases, expired, observed if candidate else None, waits), loop
+            self._authorize_flight(leases, expired, observed if candidate else None, waits, recheck=True), loop
         )
         try:
             run_vad = getattr(self.worker, 'run_prepared_vad', None)
@@ -602,7 +612,13 @@ class Pump:
             return await self._authorize_flight(leases, observed=observed)
 
     async def _authorize_flight(
-        self, leases: list[LeasedWork], expired: threading.Event | None = None, observed=None, waits=None
+        self,
+        leases: list[LeasedWork],
+        expired: threading.Event | None = None,
+        observed=None,
+        waits=None,
+        *,
+        recheck=False,
     ) -> dict:
         """Pack first-seen owners; run only owner-disjoint calls together.
 
@@ -612,16 +628,28 @@ class Pump:
         """
 
         parallel = admission_parallel_calls_enabled()
+        cap = ADMISSION_LEASES_PER_CALL
         ordered = leases
         if parallel:
             groups: dict[str, list[LeasedWork]] = {}
             for lease in leases:
                 groups.setdefault(lease.item.owner_id, []).append(lease)
             ordered = [lease for group in groups.values() for lease in group]
-        pending = [
-            ordered[start : start + ADMISSION_LEASES_PER_CALL]
-            for start in range(0, len(ordered), ADMISSION_LEASES_PER_CALL)
-        ]
+        # Spend unused space in the last call at earlier owner boundaries.
+        # E.g. AAA|BB can overlap, whereas AAAB|B must wait for B twice.
+        slack = -len(ordered) % cap if parallel else 0
+        pending = []
+        start = 0
+        while start < len(ordered):
+            end = min(start + cap, len(ordered))
+            if end < len(ordered):
+                for cut in range(end, end - slack - 1, -1):
+                    if ordered[cut - 1].item.owner_id != ordered[cut].item.owner_id:
+                        slack -= end - cut
+                        end = cut
+                        break
+            pending.append(ordered[start:end])
+            start = end
         parts = []
         while pending and not (expired is not None and expired.is_set()):
             wave, remaining, owners = [], [], set()
@@ -629,13 +657,17 @@ class Pump:
                 call_owners = {v.item.owner_id for v in call}
                 if len(wave) < (4 if parallel else 1) and owners.isdisjoint(call_owners):
                     wave.append(call)
-                    owners.update(call_owners)
                 else:
                     remaining.append(call)
+                # A later call must not overtake an earlier, blocked call
+                # for the same owner, even when it could join this wave.
+                owners.update(call_owners)
             parts.extend(
                 await asyncio.gather(
                     *(
-                        run_blocking(admission_executor, self._authorize_call, call, expired, observed, waits)
+                        run_blocking(
+                            admission_executor, self._authorize_call, call, expired, observed, waits, recheck=recheck
+                        )
                         for call in wave
                     )
                 )
@@ -1046,7 +1078,7 @@ class Pump:
                 await self._run_blocking(
                     'publication',
                     db_executor,
-                    self.scheduler.defer,
+                    getattr(self.scheduler, 'defer_authorized', self.scheduler.defer),
                     segment,
                     lease.token,
                     time.time(),

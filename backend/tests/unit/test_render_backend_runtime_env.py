@@ -574,10 +574,10 @@ def test_backend_integration_deploy_pins_mcp_serving_capacity():
     integration_min = "--min-instances=${{ inputs.runtime_env == 'prod' && '3' || '0' }}"
     # 2026-11-01 packing: enrichment (/v2/enrichment/run) holds LLM-bound requests at ~27% CPU,
     # so concurrency 40 scaled integration 3 -> 8.3 instances. 80 per instance with 64 postprocess
-    # threads (prod overlay) and 4Gi packs them; 80 x 35 also widens MCP's slot ceiling. Dev keeps
+    # threads (prod overlay) and ops-owned memory packs them; 80 x 35 also widens MCP's slot ceiling. Dev keeps
     # 40/2Gi with the default 24 threads.
     for flag in (
-        "--memory=${{ inputs.runtime_env == 'prod' && '4Gi' || '2Gi' }}",
+        "--memory=${{ inputs.runtime_env == 'prod' && steps.ops-memory.outputs.backend_integration || '2Gi' }}",
         "--concurrency=${{ inputs.runtime_env == 'prod' && '80' || '40' }}",
         integration_min,
         # 2026-11-20: the cap is live-resolved (prod fresh-service default 35) so a capacity
@@ -985,7 +985,6 @@ def test_prod_cloud_run_secret_refs_match_approved_bindings():
         | {'GOOGLE_MAPS_API_KEY', 'DREAM_AGENT_FEEDBACK_SALT', 'TYPESENSE_HOST', 'TYPESENSE_API_KEY'},
         'backend-sync-backfill': common | plugin_transport,
         'backend-integration': common | plugin_transport | {'POSTHOG_EVENTS_API_KEY'},
-        'backend-projection-pump': common | plugin_transport | {'POSTHOG_EVENTS_API_KEY'},
     }
     job_baseline = {
         'notifications-job': {
@@ -1017,10 +1016,10 @@ def test_prod_cloud_run_secret_refs_match_approved_bindings():
     # Version-pinned, single-role bindings. David 2026-11-20 (SCA-3063): the internal TestFlight
     # live-recap cohort mounts version 1 on the conversation API role only; other roles must not bind it.
     # Nik 2026-12-01 (#26771): the settle-older owner list (his own owner tag only) mounts version 1 on every
-    # builder runner; the projection pump inherits it from integration.
+    # builder runner.
     settle_older = ('CONVERSATIONS_V3_SETTLE_OLDER_OWNERS', 'CONVERSATIONS_V3_SETTLE_OLDER_OWNERS', '1')
     # David 2026-12-09 (#27655, SCA-2918): the locked-closure owner list mounts version 2 (the first measured owner)
-    # on every closure loader; the projection pump inherits it from integration.
+    # on every closure loader.
     locked_owners = ('CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS', 'CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS', '2')
     recovery_dsn = ('GO_QUEUE_ERASE_RECOVERY_DATABASE_URL', 'GO_QUEUE_ERASE_RECOVERY_DATABASE_URL', '2')
     # SCA-4373: Step 0 mounts both versioned secrets on the four managed API/sync roles.
@@ -1040,7 +1039,6 @@ def test_prod_cloud_run_secret_refs_match_approved_bindings():
             ('services', name): {settle_older, locked_owners, recovery_dsn} | batch_step0
             for name in ('backend-sync', 'backend-sync-backfill', 'backend-integration')
         },
-        ('services', 'backend-projection-pump'): {settle_older, locked_owners},
     }
     prod = _MANIFEST['environments']['prod']
     for kind, baseline in (('services', service_baseline), ('jobs', job_baseline)):
@@ -1562,7 +1560,7 @@ def test_firestore_cut_switches_preserve_operator_next_roll_policy(environment):
         assert not retired.intersection(env)
         assert not retired.intersection(service.get('secrets', {}))
         assert retired.intersection(service.get('forbidden_env', [])) == (retired if environment == 'prod' else set())
-        if environment == 'prod' and name in ('backend-sync', 'backend-integration', 'backend-projection-pump'):
+        if environment == 'prod' and name in ('backend-sync', 'backend-integration'):
             assert env['BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED'] == {'value': 'true', 'category': 'ops_kill'}
         else:
             assert 'BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED' not in env
@@ -1573,9 +1571,7 @@ def test_firestore_train_preserves_monthly_reader_scope_and_cloud_run_overrides(
     """A base edit must neither enable unqualified readers nor miss CR overrides."""
     config = _MANIFEST['environments'][environment]
     cloud_run = config['cloud_run']['services']
-    assert set(cloud_run) == {'backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration'} | (
-        {'backend-projection-pump'} if environment == 'prod' else set()
-    )
+    assert set(cloud_run) == {'backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration'}
     expected = {
         'action_items_page': 100,
         'action_items_ttl120': 100,
@@ -1640,12 +1636,11 @@ def test_firestore_train_preserves_monthly_reader_scope_and_cloud_run_overrides(
                     lifecycle_record_pending_head=100,
                     batch_timeliness_leader=100,
                 )
-            if name in {'cloud_run/backend', 'cloud_run/backend-integration', 'cloud_run/backend-projection-pump'}:
+            if name in {'cloud_run/backend', 'cloud_run/backend-integration'}:
                 # SCA-6364: count-verified list bookmarks serve on the list-serving API roles; shadow off.
                 wanted.update(conversation_list_bookmark=100, conversation_list_bookmark_shadow=0)
         if environment == 'prod' and (enabled or name == 'gke/backend-listen'):
-            # SCA-6348: the late-erasure owner share on every reconciler and purge-consumer host.
-            wanted['bpp_late_erasure_execute'] = 10
+            assert env['BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS']['value'] == 'account_deleted', name
         assert json.loads(literal['value']) == wanted, name
         monkeypatch.setenv('FIRESTORE_READ_LEVERS', literal['value'])
         # SCA-1750: prod listen/pusher read the same monthly doc as the Cloud Run billing
@@ -1667,10 +1662,9 @@ def test_firestore_train_preserves_monthly_reader_scope_and_cloud_run_overrides(
         values_path = _SCRIPT.parents[1] / 'charts' / chart / f'{environment}_omi_{chart.replace("-", "_")}_values.yaml'
         values = yaml.safe_load(values_path.read_text())
         chart_env = {entry['name']: entry.get('value') for entry in values['env']}
-        chart_wanted = {**expected}
         if environment == 'prod' and chart == 'backend-listen':
-            chart_wanted['bpp_late_erasure_execute'] = 10  # SCA-6348 owner share
-        assert json.loads(chart_env['FIRESTORE_READ_LEVERS']) == chart_wanted
+            assert chart_env['BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS'] == 'account_deleted'
+        assert json.loads(chart_env['FIRESTORE_READ_LEVERS']) == expected
         monkeypatch.setenv('FIRESTORE_READ_LEVERS', chart_env['FIRESTORE_READ_LEVERS'])
         assert chart_env['FSR_USAGE_MONTH_TOTAL_EPOCH'] == ('c2fs_20261026_r1' if environment == 'prod' else 'v1')
 
@@ -1868,7 +1862,7 @@ def test_record_close_notify_renders_on_every_cloud_run_listener(environment, se
         assert [(name, value) for name, value in rendered if name == key] == [(key, expected)]
 
 
-def test_prod_silence_read_skip_respects_backend_backfill_pump_and_listen_pins():
+def test_prod_silence_read_skip_respects_backend_backfill_and_listen_pins():
     key = 'BATCH_PIPELINE_SILENCE_READ_SKIP_ENABLED'
     prod = _MANIFEST['environments']['prod']
     for name in ('backend-sync', 'backend-integration'):
@@ -1879,11 +1873,6 @@ def test_prod_silence_read_skip_respects_backend_backfill_pump_and_listen_pins()
     }
     # SCA-3555: keep live backend behavior until the SCA-1824 guard covers first traffic.
     assert prod['cloud_run']['services']['backend']['env'][key] == {'value': 'false', 'category': 'ops_kill'}
-    # SCA-3318: the pump's one-key activation keeps its dark successor's false; widening it is a later change.
-    assert prod['cloud_run']['services']['backend-projection-pump']['env'][key] == {
-        'value': 'false',
-        'category': 'ops_kill',
-    }
     # SCA-3516: the listen roll preserves live listen behaviour; listen activation is its own one-key step.
     assert prod['gke']['backend-listen']['env'][key] == {'value': 'false', 'category': 'ops_kill'}
     chart = Path(__file__).resolve().parents[2] / 'charts/backend-listen/prod_omi_backend_listen_values.yaml'
@@ -1913,8 +1902,6 @@ def test_prod_logging_reductions_render_only_on_backend_integration(monkeypatch)
         rendered = dict(_MODULE['_parse_deploy_cloud_run_env_vars'](_MODULE['_render_env_vars'](service['env'])))
         actual = {key: rendered[key] for key in expected if key in rendered}
         assert actual == (expected if name == 'backend-integration' else {}), name
-    pump = prod['cloud_run']['services']['backend-projection-pump']
-    assert set(expected) <= set(pump['forbidden_env'])
 
 
 def test_prod_backfill_renders_sibling_skip_preservation_pin(monkeypatch):

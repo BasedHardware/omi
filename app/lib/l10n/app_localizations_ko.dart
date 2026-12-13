@@ -471,7 +471,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get integrations => '연동';
 
   @override
-  String get feedbackBug => '피드백 / 버그';
+  String get suggestFeature => '기능 제안하기';
 
   @override
   String get helpCenter => '고객센터';
@@ -945,16 +945,6 @@ class AppLocalizationsKo extends AppLocalizations {
   @override
   String minsUsedThisMonth(String used, int limit) {
     return '이번 달 $limit분 중 $used분 사용';
-  }
-
-  @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '이번 달 $limit단어 중 $used단어 사용';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '이번 달 $limit개 중 $used개의 인사이트 획득';
   }
 
   @override
@@ -4516,9 +4506,6 @@ class AppLocalizationsKo extends AppLocalizations {
   String get noSpecificDataAccessConfigured => '특정 데이터 액세스가 구성되지 않았습니다.';
 
   @override
-  String get basicPlanDescription => '300 프리미엄 분 + 무제한 온디바이스';
-
-  @override
   String get minutes => '분';
 
   @override
@@ -5770,9 +5757,6 @@ class AppLocalizationsKo extends AppLocalizations {
   String get cloudProvider => '클라우드 제공자';
 
   @override
-  String get premiumMinutesInfo => '매월 300분의 프리미엄 시간. 무제한 무료 전사를 원하면 \'기기에서\'를 선택하세요.';
-
-  @override
   String get viewUsage => '사용량 보기';
 
   @override
@@ -5846,9 +5830,6 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => '배터리 소모가 크게 증가합니다.';
-
-  @override
-  String get premiumMinutesMonth => '매월 300분의 프리미엄 시간. 무제한 무료 전사를 원하면 \'기기에서\'를 선택하세요. ';
 
   @override
   String get audioProcessedLocally => '오디오가 로컬에서 처리됩니다. 오프라인 작동, 더 프라이빗하지만 배터리 사용량이 더 많습니다.';
@@ -15109,12 +15090,7 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return '이번 달 $minutes분을 모두 사용했습니다';
-  }
-
-  @override
-  String get freeCapBody => 'Omi는 계속 녹음 중입니다. 전사를 이어갈 방법을 선택하세요.';
+  String get freeCapBody => 'Omi는 계속 녹음 중입니다.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15127,6 +15103,12 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => '대기 중인 녹음을 전사합니다';
+
+  @override
+  String get planChoiceRowTitle => 'Omi는 계속 녹음 중입니다';
+
+  @override
+  String get planChoiceRowSubtitle => '전사를 이어갈 방법을 선택하세요';
 
   @override
   String get freeCapPhoneSubtitle => '무료. 다시 전환할 때까지 유지됩니다.';
@@ -16047,7 +16029,8 @@ class AppLocalizationsKo extends AppLocalizations {
   String get pairingPairNewDevice => '새 기기 페어링';
 
   @override
-  String get pairingNewDeviceHint => '목록에 없나요? 기기를 켜고 휴대전화 가까이에 둔 다음 새 기기로 페어링하세요.';
+  String get pairingNewDeviceHint =>
+      '이 휴대전화에서 이미 설정된 기기는 위 목록에 표시되지만, 새 기기를 페어링할 때는 표시되지 않습니다. 목록에 없나요? 기기를 켜고 휴대전화 가까이에 둔 후 페어링하세요.';
 
   @override
   String get voiceSetupTitle => 'Omi가 목소리를 알아보도록 가르치기';
@@ -16932,7 +16915,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get homeSampleConversationLine3 => '네. 금요일 10시가 비어 있어요. 수요일까지 전화 주시면 잡아 둘게요.';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => '모두 다운로드';
 
   @override
   String get captureCheckSttKey => 'API 키 확인';
@@ -16942,4 +16925,129 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => '휴대전화가 뜨거워 일시 중지';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return '$days일을 더 무료로 받으세요. 이제 체험 기간은 $date까지입니다.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return '$days일 더 무료로 받기';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return '완료되었습니다. 이제 무료 체험은 $date까지입니다.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '첫 1년간 $price/월';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '다음 1년간 $price/월';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return '연간 결제: $amount($date 청구), 이후 매년 $renewal. 오늘은 요금이 청구되지 않습니다.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return '플랜이 연간 결제로 바뀝니다. 연간 결제: $amount($date 청구), 이후 매년 $renewal. 오늘은 요금이 청구되지 않습니다.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return '$price/월로 계속 이용';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return '완료되었습니다. $amount이(가) $date에 청구됩니다.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount($date 청구)';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return '1년간 $price/월에 해당하며, 이후 매년 $renewal입니다. 오늘은 요금이 청구되지 않습니다.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return '플랜이 연간 결제로 바뀝니다. 1년간 $price/월에 해당하며, 이후 매년 $renewal입니다. 오늘은 요금이 청구되지 않습니다.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => '플랜 유지하기';
+
+  @override
+  String get deviceCalendarTitle => '기기 캘린더';
+
+  @override
+  String get deviceCalendarConnectBody => '회의 노트와 채팅을 위해 이 기기의 캘린더를 동기화합니다.';
+
+  @override
+  String get deviceCalendarAccessOff => '캘린더 접근이 꺼져 있습니다. 설정에서 켜 주세요.';
+
+  @override
+  String get deviceCalendarNoCalendars => '이 기기에 캘린더가 없습니다.';
+
+  @override
+  String get deviceCalendarOnThisDevice => '이 기기';
+
+  @override
+  String get deviceCalendarSynced => '캘린더 동기화 완료';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => '무료 체험 없음';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, 오늘 결제';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Omi Pro로 누리는 혜택입니다.';
+
+  @override
+  String get syncWaitingAutoRetry => '오디오는 이 휴대전화에 저장되어 있습니다. Omi가 자동으로 업로드를 계속 시도합니다.';
+
+  @override
+  String get syncBackupChecking => 'Omi가 서버가 라이브로 녹음된 모든 오디오를 수신했는지 확인하고 있습니다.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return '이 녹음의 오디오 파일 $count개가 모두 삭제됩니다.';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration 동안 이 휴대전화에서 확정된 텍스트 변환 없음';
+  }
+
+  @override
+  String get syncReviewRecordings => '녹음 검토';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return '이 휴대전화의 $duration 녹음을 Omi로 보내 텍스트 변환할까요? 클라우드 시간이 사용됩니다.';
+  }
+
+  @override
+  String get syncSendToCloud => '클라우드로 보내기';
+
+  @override
+  String get syncKeepOnPhone => '휴대전화에 보관';
+
+  @override
+  String get syncPhoneReviewFailed => '현재 이 녹음은 클라우드 텍스트 변환에 사용할 수 없습니다. 나중에 다시 시도해 주세요.';
 }

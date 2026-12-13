@@ -1,0 +1,58 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-01T12:00:00Z",
+    "firestore": {
+      "users/uid-test-1": {
+        "fields": {
+          "default_task_integration": {
+            "stringValue": "unlinked"
+          }
+        }
+      }
+    },
+    "id_seed": 38015,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "task-integrations-default-unlinked",
+  "normalize": [],
+  "python": {
+    "commit": "d757bc0be5b0ccdaa69d4be961b102379375c0ad",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "default-unlinked"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "default_app": "unlinked"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "task-integrations",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/task-integrations/default",
+    "query": []
+  }
+}

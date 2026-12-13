@@ -31,6 +31,8 @@ persisted. Fee semantics follow the documented contract (see `fee_minor`).
 For subscription charges the pull reaches back a further RECOGNITION_HISTORY_DAYS
 (366) so `subscription_fee_recognized_usd` can spread each fee over the billing
 period it paid for (David 2026-12-04); those earlier rows never enter the cash columns.
+A monthly Stripe Billing fee (posted on the 1st for the month before) is spread over a
+cycle of the same length from its posting day, so it never lands on one day.
 
 A restricted key without balance-transaction read scope gets 401/403 here. That is
 an UNAVAILABLE state, never a guess: the artifact is written with
@@ -50,6 +52,7 @@ import hashlib
 import json
 import os
 import pathlib
+import re
 import sys
 import urllib.error
 import urllib.parse
@@ -86,7 +89,16 @@ RECOGNITION_HISTORY_DAYS = 366
 # them as well would count them twice in any sum across the boundary. The rollout's
 # spend backfill must start on or before this day (panel F1, 2026-12-04).
 RECOGNITION_FROM = "2026-10-15"
+# Standalone monthly Stripe Billing fees posted before this UTC day keep cash timing:
+# their posting days (e.g. 2026-12-01) already settled full cash in spend_daily, so
+# spreading them forward on a daily run would double-count them over the next cycle.
+BILLING_RECOGNITION_FROM = "2027-01-01"
 MAX_PERIOD_DAYS = 400  # longer than any plan interval: a wider period is booked on its charge day
+# Stripe Billing bills its own usage fee once per cycle (monthly), as a standalone
+# `stripe_fee` row posted after the cycle closes (on the 1st for a calendar month), whose
+# description names the cycle. A cycle longer than this is not the monthly Billing fee:
+# it stays on its posting day.
+BILLING_FEE_MAX_PERIOD_DAYS = 31
 SCOPE_HINT = (
     "Stripe fee line unavailable: the restricted key lacks read access to balance "
     "transactions. Grant Read on the 'Balance' category (GET /v1/balance_transactions) "
@@ -354,6 +366,54 @@ def subscription_fee(txn: dict, charges: dict | set[str] | None) -> bool:
     return False
 
 
+_ISO_DAY = r"(\d{4}-\d{2}-\d{2})"
+# "(2026-11-01 - 2026-11-30)", "(2026-11-01 to 2026-11-30)": an inclusive date range.
+_BILLING_RANGE = re.compile(r"\(\s*%s\s*(?:-|\u2013|\u2014|to)\s*%s\s*\)" % (_ISO_DAY, _ISO_DAY), re.IGNORECASE)
+# "(2026-11)": a calendar month.
+_BILLING_MONTH = re.compile(r"\(\s*(\d{4})-(\d{2})\s*\)")
+
+
+def billing_cycle_days(description: str) -> int | None:
+    """Days in the billing cycle a Stripe Billing fee's description names, or None.
+
+    Accepts an inclusive date range "(YYYY-MM-DD - YYYY-MM-DD)" or a calendar month
+    "(YYYY-MM)". Anything else (no period, a malformed or reversed date, a cycle longer
+    than BILLING_FEE_MAX_PERIOD_DAYS) is None: the fee is never spread on a guess.
+    """
+    try:
+        match = _BILLING_RANGE.search(description)
+        if match:
+            first, last = (dt.date.fromisoformat(part) for part in match.groups())
+            days = (last - first).days + 1
+        else:
+            match = _BILLING_MONTH.search(description)
+            if not match:
+                return None
+            year, month = int(match.group(1)), int(match.group(2))
+            first = dt.date(year, month, 1)
+            days = ((first.replace(day=28) + dt.timedelta(days=4)).replace(day=1) - first).days
+    except ValueError:
+        return None
+    return days if 1 <= days <= BILLING_FEE_MAX_PERIOD_DAYS else None
+
+
+def billing_fee_period(txn: dict, day: str) -> tuple[str, int] | None:
+    """The recognition period of a standalone Stripe Billing fee: from its posting day,
+    over as many days as the cycle it bills.
+
+    The fee posts after its cycle closes (November's on December 1). Spreading it back
+    over the cycle itself would land every slice on days the daily ledger has already
+    assembled, and the fee would drop out of it; so it is recognized over the next cycle
+    of the same length instead, a one-cycle lag that keeps the monthly fee off a single
+    day without restating past days. A fee whose description names no usable cycle
+    stays on its posting day.
+    """
+    if txn.get("type") != "stripe_fee" or "billing" not in str(txn.get("description") or "").lower():
+        return None
+    days = billing_cycle_days(str(txn.get("description") or ""))
+    return (day, days) if days and days > 1 else None
+
+
 def charge_period(txn: dict, charges: dict | None) -> tuple[str, int] | None:
     """The billing period a subscription charge paid for, when the invoice list gave one."""
     if not isinstance(charges, dict) or txn.get("type") not in ("charge", "payment"):
@@ -381,7 +441,11 @@ def aggregate_fees(
     carries `subscription_fee_recognized_usd`: each subscription charge's fee
     spread evenly over the days of the period it paid for (an annual plan over
     its year, a monthly plan over its month), the basis MRR uses (David
-    2026-12-04). Billing fees and charges without a period stay on their day.
+    2026-12-04). A standalone Stripe Billing fee posted on or after
+    BILLING_RECOGNITION_FROM whose description names its monthly cycle is spread
+    over a cycle of that length from its posting day (`billing_fee_period`); earlier
+    Billing fees, other Billing fees and charges without a period stay on their day.
+    Charge rows posted before RECOGNITION_FROM always stay on their day.
     `history_days` reaches back before the window so periods that began earlier
     still land their slices in it; those earlier rows feed only the recognized
     figure, never the cash columns.
@@ -394,6 +458,7 @@ def aggregate_fees(
         day: {"fee": 0, "subscription_fee": 0, "recognized": 0.0, "volume": 0, "count": 0, "foreign": 0}
         for day in window
     }
+    billing = collections.Counter()  # Billing fees spread vs kept on their day: counts only
     starting = None
     for _ in range(FEE_MAX_PAGES):
         params = {
@@ -423,7 +488,13 @@ def aggregate_fees(
                 fee = fee_minor(txn) or standalone_fee_minor(txn)
                 is_sub = split and subscription_fee(txn, charges)
                 if recognize and is_sub:
-                    period = charge_period(txn, charges) if day >= RECOGNITION_FROM else None
+                    period = None
+                    if day >= RECOGNITION_FROM:
+                        period = charge_period(txn, charges)
+                    if period is None and day >= BILLING_RECOGNITION_FROM:
+                        period = billing_fee_period(txn, day)
+                    if txn.get("type") == "stripe_fee" and day >= BILLING_RECOGNITION_FROM:
+                        billing["spread" if period else "on_day"] += 1
                     if period is None:
                         if bucket is not None:
                             bucket["recognized"] += fee
@@ -452,6 +523,11 @@ def aggregate_fees(
             raise FeeUnavailable("invalid stripe balance-transaction response") from None
     else:
         raise FeeUnavailable("stripe fee pagination did not terminate")
+    if billing:
+        sys.stderr.write(
+            "Stripe Billing fees: %d spread over their cycle, %d on their posting day (no cycle in description)\n"
+            % (billing["spread"], billing["on_day"])
+        )
     return [
         {
             "date": day,

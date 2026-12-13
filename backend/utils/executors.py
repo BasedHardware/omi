@@ -55,6 +55,7 @@ from typing import Any, Callable, Coroutine, Dict, List, ParamSpec, TypeVar, cas
 from prometheus_client import REGISTRY, Gauge
 from config.backend_sync_workers import worker_budget, worker_directory
 from config.occasion_conversations import LIFECYCLE_V2_MODE_ENV
+from utils.executor_marks import holds_provider_permit
 from config.refactor_modes import serving_for
 
 logger = logging.getLogger(__name__)
@@ -383,6 +384,16 @@ cleanup_executor = MonitoredThreadPoolExecutor(name="cleanup", max_workers=4, th
 # front of account wipes on cleanup's four workers.
 erasure_executor = MonitoredThreadPoolExecutor(name="erasure", max_workers=20, thread_name_prefix="erasure")
 storage_executor = MonitoredThreadPoolExecutor(name="storage", max_workers=128, thread_name_prefix="storage")
+# Revalidation is the bounded fan-out after batch identity decoding. Keep it
+# shared across conversations so concurrent passes cannot each create a pool.
+BATCH_IDENTITY_REVALIDATION_WORKERS = 8
+batch_identity_revalidation_executor = MonitoredThreadPoolExecutor(
+    name="batch_identity_revalidation",
+    max_workers=BATCH_IDENTITY_REVALIDATION_WORKERS,
+    max_queue_size=64,
+    wait_on_saturation=True,
+    thread_name_prefix="batch-identity-revalidation",
+)
 # Optional playback discovery cannot consume mandatory custody/readback workers.
 # Its process coordinator admits at most two calls; this pool has no queue.
 playback_metadata_executor = MonitoredThreadPoolExecutor(
@@ -446,6 +457,7 @@ _ALL_EXECUTORS = [
     cleanup_executor,
     erasure_executor,
     storage_executor,
+    batch_identity_revalidation_executor,
     playback_metadata_executor,
     playback_debt_executor,
     speaker_tag_verify_executor,
@@ -775,15 +787,16 @@ def _classify_byok_halt_in_context(fn: Callable[P, T]) -> Callable[P, T]:
     return run
 
 
-def bind_privacy_worker(ctx: contextvars.Context) -> Any:
+def bind_privacy_worker(ctx: contextvars.Context, *, hold: bool = True) -> Any:
     """SCA-3508: bind a copied context to the running privacy permit, if any.
 
     A permit scope can exist only once ``database.batch_privacy_cert`` is loaded,
     so an unloaded module means no scope and nothing is imported here (no cycle,
-    no extra closure for runtimes that never load it).
+    no extra closure for runtimes that never load it). ``hold=False`` binds a task
+    that makes no provider call: it keeps no hold and its requests walk live.
     """
     cert = sys.modules.get('database.batch_privacy_cert')
-    return cert.bind_worker(ctx) if cert is not None else None
+    return cert.bind_worker(ctx, hold=hold) if cert is not None else None
 
 
 def submit_with_context(
@@ -795,10 +808,11 @@ def submit_with_context(
     be retained on it and never surface. The done callback logs it instead; callers
     that do read the Future keep their own handling. Inside a privacy pre-call
     permit scope the Future is tracked, so the permit's drain count outlives a
-    caller that stops waiting (SCA-3508).
+    caller that stops waiting (SCA-3508), unless *fn* is marked
+    ``utils.executor_marks.no_provider_call``.
     """
     ctx = contextvars.copy_context()
-    worker = bind_privacy_worker(ctx)
+    worker = bind_privacy_worker(ctx, hold=holds_provider_permit(fn))
     future = executor.submit(ctx.run, _classify_byok_halt_in_context(fn), *args, **kwargs)
     if worker is not None:
         worker.track(future)
@@ -811,7 +825,7 @@ def submit_with_context_retry(
 ) -> Future[T]:
     """Sync fire-and-forget admission with a bounded retry queue on saturation."""
     ctx = contextvars.copy_context()
-    worker = bind_privacy_worker(ctx)
+    worker = bind_privacy_worker(ctx, hold=holds_provider_permit(fn))
     future = cast(Future[T], executor.submit_when_available(ctx.run, fn, *args, **kwargs))
     if worker is not None:
         worker.track(future)

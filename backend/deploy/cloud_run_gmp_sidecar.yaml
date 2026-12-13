@@ -20,6 +20,10 @@ spec:
             - __name__
           # Pin the suppression readout explicitly as well as the broad application keep.
           regex: omi_.*|omi_listen_server_batch_suppression_total|listen_quiet_check_.*|conversation_llm_input_dedupe_.*|privacy_(checks|check_calls|check_reads|decision_mismatch|decision_comparison|owner_comparison|owner_shadow_error|shadow_checks|memo_requests|memo_ineligible|ttl_cache|ttl_cache_switch_reads|negative_lookup)_total|privacy_ttl_cache_disabled|bpp_(check|full_walk_reads)_total|bpp_full_walk_docs_(bucket|count|sum)|bpp_cert_(decision|fallback|hit|mint|global_epoch_fetch|precall_observed|precall_dispatch)_total|bpp_cert_(global_epoch_state|mode|inflight)|bpp_global_epoch_seen
+        # Diagnostic distributions and ignored deaths remain on local Prometheus.
+        - action: drop
+          sourceLabels: [__name__]
+          regex: 'privacy_session_cycle_operations(_(bucket|sum|count|created))?|omi_stt_cost_routing_ignored_deaths_(total|created)|omi_batch_pipeline_inter_upload_gap_seconds(_(bucket|sum|count|created))?'
   targetLabels:
     metadata:
       - service

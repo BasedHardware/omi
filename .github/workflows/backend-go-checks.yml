@@ -20,14 +20,21 @@ on:
         type: string
         required: false
         default: ''
+  # Every pull request starts this workflow so the "Backend Go gate" check
+  # always reports: an absent required check blocks admission as surely as a
+  # failing one (#27478, SCA-6392). port-task-tests scopes the change in the
+  # job, so a pull request outside Go scope costs one short scope job and
+  # `make check` stays skipped. This also covers a pull request into a
+  # program integration branch: the scope reads the pull request's own base.
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    paths:
-      - "backend-go/**"
-      - "backend/**/*.py"
-      - ".github/scripts/go_port_tasks.py"
-      - ".github/scripts/test_go_port_tasks.py"
-      - ".github/workflows/backend-go-checks.yml"
+  # merge_group takes no path filter either: port-task-tests scopes the group
+  # by everything it adds to the base branch. "Backend Go gate" is the context
+  # a ruleset requires, so a group that breaks `make check` is ejected instead
+  # of merging: 47 groups in a row merged red on 2026-12-12 (SCA-8664) while
+  # this workflow only signalled.
+  merge_group:
+    types: [checks_requested]
 permissions:
   contents: read
 
@@ -140,8 +147,7 @@ jobs:
   port-task-tests:
     if: >-
       ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
-          (github.event_name == 'pull_request')
-      }}
+          (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -151,12 +157,18 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      go_changed: ${{ steps.scope.outputs.go_changed }}
+      go_changed: ${{ steps.scope.outputs.go_changed || steps.merge-group-scope.outputs.go_changed }}
+      group_base: ${{ steps.merge-group-scope.outputs.group_base }}
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+          # Both scopes need the merge base with the base branch, so fetch
+          # full history without blobs. The depth must be the string '0': a
+          # bare 0 is falsy in expressions.
+          fetch-depth: '0'
+          filter: blob:none
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
@@ -164,19 +176,23 @@ jobs:
         run: python -m pip install PyYAML==6.0.3
       - name: Scope the PR to Go behavior
         id: scope
+        if: github.event_name == 'pull_request'
         env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          changed_count=$(gh api "repos/$REPO/pulls/$PR_NUMBER" --jq .changed_files)
-          gh api --paginate --slurp "repos/$REPO/pulls/$PR_NUMBER/files?per_page=100" | jq 'add' > "$RUNNER_TEMP/pr-files.json"
-          go_changed=$(python .github/scripts/go_port_tasks.py --scope-only --changed-files "$changed_count" < "$RUNNER_TEMP/pr-files.json")
-          if [[ "$go_changed" == true ]]; then
-            echo "go_changed=true" >> "$GITHUB_OUTPUT"
-          fi
-          mapped=$(python .github/scripts/go_port_tasks.py --mapped-only --changed-files "$changed_count" < "$RUNNER_TEMP/pr-files.json")
+          # The pull request's own change set against a live base ref, read from
+          # Git: this job runs on every pull request, so it spends no API quota,
+          # and a pull request into an integration branch scopes against that
+          # branch. A failed read fails the job, and the gate with it.
+          git fetch --no-tags --filter=blob:none origin "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF"
+          scripts/changed-files --null "origin/$BASE_REF...$HEAD_SHA" > "$RUNNER_TEMP/pr-paths.nul"
+          jq -Rs 'split("\u0000") | map(select(length > 0) | {filename: .})' \
+            < "$RUNNER_TEMP/pr-paths.nul" > "$RUNNER_TEMP/pr-files.json"
+          go_changed=$(python .github/scripts/go_port_tasks.py --scope-only < "$RUNNER_TEMP/pr-files.json")
+          echo "go_changed=$go_changed" >> "$GITHUB_OUTPUT"
+          mapped=$(python .github/scripts/go_port_tasks.py --mapped-only < "$RUNNER_TEMP/pr-files.json")
           if jq -e 'length > 0' <<< "$mapped" > /dev/null; then
             jq -r 'to_entries[] | .key as $family | .value[] | "::warning file=\(.),title=Go-mapped (\($family))::backend-go mirrors this file. Port the behavior in this PR or say in the PR body why Go needs no change."' <<< "$mapped"
             {
@@ -187,7 +203,24 @@ jobs:
               jq -r 'to_entries[] | .key as $family | .value[] | "- `\(.)` (\($family))"' <<< "$mapped"
             } >> "$GITHUB_STEP_SUMMARY"
           fi
+      - name: Scope the merge group to Go behavior
+        id: merge-group-scope
+        if: github.event_name == 'merge_group'
+        env:
+          MERGE_GROUP_BASE_REF: ${{ github.event.merge_group.base_ref }}
+          MERGE_GROUP_HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+        run: |
+          set -euo pipefail
+          # Every path the group adds to the base branch: merge_group.base_sha
+          # is the previous queue entry and would list the last entry only.
+          bash .github/actions/ci-tier/merge_group_changed_files.sh "$RUNNER_TEMP/group-paths.nul"
+          go_changed=$(
+            jq -Rs 'split("\u0000") | map(select(length > 0) | {filename: .})' < "$RUNNER_TEMP/group-paths.nul" |
+              python .github/scripts/go_port_tasks.py --scope-only
+          )
+          echo "go_changed=$go_changed" >> "$GITHUB_OUTPUT"
       - name: Test the port generator and mapped paths
+        if: steps.scope.outputs.go_changed == 'true' || steps.merge-group-scope.outputs.go_changed == 'true'
         run: python -m unittest discover -s .github/scripts -p test_go_port_tasks.py -v
 
   check:
@@ -197,7 +230,9 @@ jobs:
           !cancelled() && (
             github.event_name == 'workflow_call' ||
             (github.event_name == 'push' && needs.port-tasks.outputs.go_changed == 'true') ||
-            (github.event_name == 'pull_request' && needs.port-task-tests.outputs.go_changed == 'true')
+            (github.event_name == 'pull_request' && needs.port-task-tests.outputs.go_changed == 'true') ||
+            (github.event_name == 'merge_group' && needs.port-task-tests.outputs.go_changed != 'false') ||
+            (github.event_name == 'merge_group' && needs.port-task-tests.result != 'success')
           ) }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -217,6 +252,12 @@ jobs:
           --health-timeout 5s
           --health-retries 12
     steps:
+      - name: Require a successful merge-group scope
+        if: github.event_name == 'merge_group' && needs.port-task-tests.result != 'success'
+        run: |
+          echo "::error::Backend Go merge-group scope did not succeed"
+          exit 1
+        working-directory: .
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
@@ -234,12 +275,53 @@ jobs:
       - name: Install firebase-tools
         run: npm install -g firebase-tools@15
       - name: Applied migrations are not edited
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ needs.port-task-tests.outputs.group_base || github.event.pull_request.base.sha }}
         run: ./scripts/migrations-frozen.sh "$BASE_SHA"
       - name: make check
         env:
           TEST_DATABASE_URL: postgres://postgres:test@127.0.0.1:5432/postgres?sslmode=disable
           TEST_FIRESTORE_REQUIRED: "1"
         run: make check
+
+  # The one context a ruleset requires (see the triggers above). It reports on
+  # every non-draft pull request and every merge group, and it never runs the
+  # checks itself: it passes when `make check` passed, or when the scope job
+  # succeeded and put the change outside Go scope, and fails on anything else.
+  gate:
+    name: Backend Go gate
+    needs: [port-task-tests, check]
+    # Still reject failed or cancelled merge-group work after the run is
+    # cancelled. Draft pull requests defer this gate; a superseded pull-request
+    # run leaves it neutral.
+    if: >-
+      ${{ always() &&
+          (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+          (github.event_name == 'merge_group' ||
+            (github.event_name == 'pull_request' && !cancelled())) }}
+    # A few seconds of shell with no checkout (see backend-hermetic-e2e.yml merge-gate).
+    # Kill switch: repository variable OMI_CI_SLIM_DISABLED=true.
+    runs-on: ${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}
+    timeout-minutes: 2
+    steps:
+      - name: Require the Go scope and make check
+        env:
+          SCOPE_RESULT: ${{ needs.port-task-tests.result }}
+          GO_CHANGED: ${{ needs.port-task-tests.outputs.go_changed }}
+          CHECK_RESULT: ${{ needs.check.result }}
+        run: |
+          set -euo pipefail
+          if [[ "$SCOPE_RESULT" != success ]]; then
+            echo "::error::Backend Go scope job ended $SCOPE_RESULT, so the change's Go scope is unknown"
+            exit 1
+          fi
+          case "$CHECK_RESULT/$GO_CHANGED" in
+            success/*)
+              echo "make check passed." ;;
+            skipped/false)
+              echo "Outside Go scope: make check does not apply." ;;
+            *)
+              echo "::error::make check ended $CHECK_RESULT with go_changed=${GO_CHANGED:-unset}"
+              exit 1 ;;
+          esac

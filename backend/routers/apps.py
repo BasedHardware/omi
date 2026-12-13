@@ -56,6 +56,7 @@ from utils.plugin_transport import (
 from utils.plugin_transport_wire import nonce_key, nonce_ttl, single_header
 from utils.plugin_backup_audio import backup_audio_manifest
 from utils.mcp_client import (
+    McpAuthenticationRequired,
     discover_oauth_metadata,
     register_oauth_client,
     build_authorization_url,
@@ -2235,6 +2236,8 @@ async def add_mcp_server(data: McpServerRequest, uid: str = Depends(auth.get_cur
         # No OAuth — discover tools directly
         try:
             tools = await discover_mcp_tools(server_url)
+        except McpAuthenticationRequired as e:
+            raise HTTPException(status_code=422, detail='MCP server requires authentication') from e
         except HTTPException:
             raise
         except Exception as e:

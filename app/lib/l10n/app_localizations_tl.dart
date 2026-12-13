@@ -479,7 +479,7 @@ class AppLocalizationsTl extends AppLocalizations {
   String get integrations => 'Mga Integration';
 
   @override
-  String get feedbackBug => 'Feedback / Bug';
+  String get suggestFeature => 'Magmungkahi ng feature';
 
   @override
   String get helpCenter => 'Help Center';
@@ -960,16 +960,6 @@ class AppLocalizationsTl extends AppLocalizations {
   @override
   String minsUsedThisMonth(String used, int limit) {
     return '$used ng $limit min na ginamit sa buwan na ito';
-  }
-
-  @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '$used ng $limit salita na ginamit sa buwan na ito';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '$used ng $limit insights na nakuha sa buwan na ito';
   }
 
   @override
@@ -4623,9 +4613,6 @@ class AppLocalizationsTl extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'Walang specific data access na na-configure.';
 
   @override
-  String get basicPlanDescription => '300 premium mins + unlimited on-device';
-
-  @override
   String get minutes => 'minutes';
 
   @override
@@ -5904,10 +5891,6 @@ class AppLocalizationsTl extends AppLocalizations {
   String get cloudProvider => 'Cloud Provider';
 
   @override
-  String get premiumMinutesInfo =>
-      '300 premium minuto bawat buwan. Piliin ang On Device para sa walang limitasyong libreng transcription.';
-
-  @override
   String get viewUsage => 'Tingnan ang paggamit';
 
   @override
@@ -5985,10 +5968,6 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'Ang battery drain ay tataas ng malaki.';
-
-  @override
-  String get premiumMinutesMonth =>
-      '300 premium minuto bawat buwan. Piliin ang On Device para sa walang limitasyong libreng transcription. ';
 
   @override
   String get audioProcessedLocally =>
@@ -15447,12 +15426,7 @@ class AppLocalizationsTl extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'Nagamit mo na ang $minutes minuto ngayong buwan';
-  }
-
-  @override
-  String get freeCapBody => 'Nagre-record pa rin ang Omi. Piliin kung paano magpapatuloy ang transcription.';
+  String get freeCapBody => 'Nagre-record pa rin ang Omi.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15465,6 +15439,12 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'Itina-transcribe ang mga naghihintay mong recording';
+
+  @override
+  String get planChoiceRowTitle => 'Nagre-record pa rin ang Omi';
+
+  @override
+  String get planChoiceRowSubtitle => 'Piliin kung paano magpapatuloy ang transcription';
 
   @override
   String get freeCapPhoneSubtitle => 'Libre. Mananatiling naka-on hanggang ibalik mo.';
@@ -16417,7 +16397,7 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Wala sa listahan? I-on ito, ilapit sa iyong phone, at ipares bilang bagong device.';
+      'Ang mga device na naka-set up na sa teleponong ito ay nakalista sa itaas at hindi lalabas kapag magpa-pair ka ng bago. Wala sa listahan? I-on ito, hawakan nang malapit sa iyong telepono, tapos i-pair.';
 
   @override
   String get voiceSetupTitle => 'Turuan si Omi na kumilala ng mga boses';
@@ -17327,7 +17307,7 @@ class AppLocalizationsTl extends AppLocalizations {
       'Sige po. Bakante ang Biyernes ng 10. Tumawag po kayo bago mag-Miyerkules at itatabi namin.';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => 'I-download lahat';
 
   @override
   String get captureCheckSttKey => 'Suriin ang API key';
@@ -17337,4 +17317,133 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'Mainit ang phone, pina-pause';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'Makakuha ng $days pang araw nang libre. Tatagal na ngayon ang iyong trial hanggang $date.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'Kumuha ng $days Pang Araw nang Libre';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'Tapos na. Tatagal na ngayon ang iyong libreng trial hanggang $date.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '$price/buwan sa unang taon mo';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '$price/buwan sa susunod na taon mo';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'Sinisingil isang beses kada taon: $amount sa $date, pagkatapos $renewal kada taon. Walang sisingilin ngayong araw.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'Magiging taunan ang iyong plan. Sinisingil isang beses kada taon: $amount sa $date, pagkatapos $renewal kada taon. Walang sisingilin ngayong araw.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return 'Manatili sa $price/buwan';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'Tapos na. Sisingilin ka ng $amount sa $date.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount na sisingilin sa $date';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'Katumbas ito ng $price/buwan sa loob ng isang taon, pagkatapos $renewal kada taon. Walang sisingilin ngayong araw.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'Magiging taunan ang iyong plan. Katumbas ito ng $price/buwan sa loob ng isang taon, pagkatapos $renewal kada taon. Walang sisingilin ngayong araw.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'Panatilihin ang Plan Ko';
+
+  @override
+  String get deviceCalendarTitle => 'Calendar sa Device';
+
+  @override
+  String get deviceCalendarConnectBody =>
+      'I-sync ang mga calendar mula sa device na ito para sa meeting notes at chat.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Naka-off ang access sa calendar. I-on ito sa Mga Setting.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Walang mga calendar sa device na ito.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'Sa device na ito';
+
+  @override
+  String get deviceCalendarSynced => 'Na-sync na ang calendar';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Walang libreng trial';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, sisingilin ngayon';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Ito ang makukuha mo sa Omi Pro.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'Naka-save ang iyong audio sa teleponong ito. Patuloy na susubukan ng Omi na i-upload ito nang awtomatiko.';
+
+  @override
+  String get syncBackupChecking =>
+      'Sinusuri ng Omi kung natanggap ng server ang lahat ng audio na na-record nang live.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'Tatanggalin nito ang lahat ng $count audio file sa recording na ito.';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration sa teleponong ito na walang nakumpirmang transcription';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Suriin ang mga recording';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Ipadala ang $duration ng mga recording mula sa teleponong ito sa Omi para sa transcription? Gumagamit ito ng cloud minutes.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Ipadala sa cloud';
+
+  @override
+  String get syncKeepOnPhone => 'Iwanan sa telepono';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Hindi magagamit ang mga recording na ito para sa cloud transcription sa ngayon. Subukan ulit mamaya.';
 }

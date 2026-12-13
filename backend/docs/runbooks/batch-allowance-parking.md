@@ -328,6 +328,9 @@ decides whether that sweep remains an activation gate.
 
 Pre-activation evidence (switch `off`, from GMP):
 
+Verify the serving Integration revision has the [GMP keep rule](../listen_pusher_pipeline/changes/2026-12-11-gmp-allowance-and-diagnostics.md)
+for the generation counter. An absent series cannot establish zero releases.
+
 - Every reader role serves a revision containing this change.
 - `sum by (outcome)(increase(omi_batch_allowance_generation_changes_total[24h]))`
   is non-empty. This shows the controller is visiting owners. With the switch
@@ -423,7 +426,6 @@ allowance check for every unit. It is read per decision on these roles:
 
 - backend-sync: the GPU admission RPC (`/v2/batch-pipeline/authorize-compute`, the workers' `BATCH_PIPELINE_API_URL`).
 - backend-integration: provider STT (`PROVIDER_STT_TASKS_HANDLER_URL`), quarantine recovery, the allowance-hold release and projection.
-- backend-projection-pump: derives integration's env.
 
 backend and backend-sync-backfill mount the same routers. The GPU workers, record-seal jobs and listen never call a reader. Operator scripts (speech redrive, projection repair, held disposition, terminal-empty, the release below) read their own process env.
 

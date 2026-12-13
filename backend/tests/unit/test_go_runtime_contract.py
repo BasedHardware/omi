@@ -164,15 +164,16 @@ def test_unmounted_vendor_key_is_a_violation(repo):
 
 
 def test_new_vendor_route_key_must_be_mounted(repo):
-    runtime = _read(repo, contract.SESSION_RUNTIME).replace(
-        '\treturn vendors\n}',
-        '\tif k, _ := lookup("ACME_API_KEY"); k != "" { vendors[session.Acme] = speech.NewReservedAcme(k) }\n'
-        '\treturn vendors\n}',
-        1,
-    )
-    sources = _with(repo, **{contract.SESSION_RUNTIME: runtime})
+    config = _read(repo, contract.SESSION_CONFIG) + '\ns.acmeKey, _ = lookup("ACME_API_KEY")\n'
+    runtime = _read(repo, contract.SESSION_RUNTIME) + '\nvendors[session.Acme] = speech.NewReservedAcme(s.acmeKey)\n'
+    sources = _with(repo, **{contract.SESSION_CONFIG: config, contract.SESSION_RUNTIME: runtime})
     assert contract.vendor_route_keys(sources)['ACME_API_KEY'] == 'acme'
     assert 'workerd-vendor-key-unmounted|prod|ACME_API_KEY' in contract.check(sources).unexpected
+
+
+def test_vendor_scan_rejects_one_unresolved_key(repo):
+    sources = _replace(repo, contract.SESSION_CONFIG, 's.sonioxKey, _', 's.otherKey, _')
+    assert 'workerd-vendor-scan|prod|sessionVendors' in contract.check(sources).unexpected
 
 
 def test_vendor_scan_cannot_pass_vacuously(repo):

@@ -479,7 +479,7 @@ class AppLocalizationsRo extends AppLocalizations {
   String get integrations => 'Integrări';
 
   @override
-  String get feedbackBug => 'Feedback / Eroare';
+  String get suggestFeature => 'Sugerează o funcție';
 
   @override
   String get helpCenter => 'Centru de asistență';
@@ -959,16 +959,6 @@ class AppLocalizationsRo extends AppLocalizations {
   @override
   String minsUsedThisMonth(String used, int limit) {
     return '$used din $limit minute utilizate luna aceasta';
-  }
-
-  @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '$used din $limit cuvinte utilizate luna aceasta';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '$used din $limit perspective obținute luna aceasta';
   }
 
   @override
@@ -4607,9 +4597,6 @@ class AppLocalizationsRo extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'Niciun acces specific la date configurat.';
 
   @override
-  String get basicPlanDescription => '300 minute premium + nelimitat pe dispozitiv';
-
-  @override
   String get minutes => 'minute';
 
   @override
@@ -5883,10 +5870,6 @@ class AppLocalizationsRo extends AppLocalizations {
   String get cloudProvider => 'Furnizor cloud';
 
   @override
-  String get premiumMinutesInfo =>
-      '300 de minute premium pe lună. Alege „Pe dispozitiv” pentru transcriere gratuită nelimitată.';
-
-  @override
   String get viewUsage => 'Vizualizați utilizarea';
 
   @override
@@ -5964,10 +5947,6 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'Descărcarea bateriei va crește semnificativ.';
-
-  @override
-  String get premiumMinutesMonth =>
-      '300 de minute premium pe lună. Alege „Pe dispozitiv” pentru transcriere gratuită nelimitată. ';
 
   @override
   String get audioProcessedLocally =>
@@ -15388,12 +15367,7 @@ class AppLocalizationsRo extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'Ai folosit cele $minutes minute din această lună';
-  }
-
-  @override
-  String get freeCapBody => 'Omi înregistrează în continuare. Alege cum continui transcrierea.';
+  String get freeCapBody => 'Omi înregistrează în continuare.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15406,6 +15380,12 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'Transcrie înregistrările în așteptare';
+
+  @override
+  String get planChoiceRowTitle => 'Omi înregistrează în continuare';
+
+  @override
+  String get planChoiceRowSubtitle => 'Alege cum continui transcrierea';
 
   @override
   String get freeCapPhoneSubtitle => 'Gratuit. Rămâne activ până revii.';
@@ -16354,7 +16334,7 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Nu apare în listă? Pornește-l, ține-l aproape de telefon, apoi asociază-l ca dispozitiv nou.';
+      'Dispozitivele deja configurate pe acest telefon sunt enumerate mai sus și nu vor apărea când asociezi unul nou. Nu apare în listă? Pornește-l, ține-l aproape de telefon, apoi asociază-l.';
 
   @override
   String get voiceSetupTitle => 'Învață-o pe Omi să recunoască vocile';
@@ -17256,7 +17236,7 @@ class AppLocalizationsRo extends AppLocalizations {
   String get homeSampleConversationLine3 => 'Sigur. Vineri la 10 e liber. Sunați-ne până miercuri și vi-l păstrăm.';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => 'Descarcă tot';
 
   @override
   String get captureCheckSttKey => 'Verifică cheia API';
@@ -17266,4 +17246,132 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'Telefon cald, pauză';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'Primește încă $days zile gratuite. Perioada ta de probă durează acum până pe $date.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'Primește încă $days zile gratuite';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'Gata. Perioada ta de probă gratuită durează acum până pe $date.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '$price/lună în primul an';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '$price/lună în anul următor';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'Facturare anuală: $amount pe $date, apoi $renewal pe an. Astăzi nu se percepe nimic.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'Planul tău trece la facturare anuală. Facturare anuală: $amount pe $date, apoi $renewal pe an. Astăzi nu se percepe nimic.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return 'Rămâi pentru $price/lună';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'Gata. Vei fi taxat cu $amount pe $date.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount, facturat pe $date';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'Înseamnă $price/lună timp de un an, apoi $renewal pe an. Astăzi nu se percepe nimic.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'Planul tău trece la facturare anuală. Înseamnă $price/lună timp de un an, apoi $renewal pe an. Astăzi nu se percepe nimic.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'Păstrează planul meu';
+
+  @override
+  String get deviceCalendarTitle => 'Calendarul dispozitivului';
+
+  @override
+  String get deviceCalendarConnectBody =>
+      'Sincronizează calendarele de pe acest dispozitiv pentru note de ședință și chat.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Accesul la calendar este dezactivat. Activează-l în Setări.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Nu există calendare pe acest dispozitiv.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'Pe acest dispozitiv';
+
+  @override
+  String get deviceCalendarSynced => 'Calendar sincronizat';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Fără perioadă de probă gratuită';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, se încasează azi';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Iată ce primești cu Omi Pro.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'Audio-ul tău este salvat pe acest telefon. Omi va continua să încerce să îl încarce automat.';
+
+  @override
+  String get syncBackupChecking => 'Omi verifică dacă serverul a primit tot audio-ul înregistrat live.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'Aceasta șterge toate cele $count fișiere audio din această înregistrare.';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration pe acest telefon fără transcriere confirmată';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Revizuiește înregistrările';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Trimite $duration de înregistrări de pe acest telefon către Omi pentru transcriere? Aceasta folosește minute de cloud.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Trimite în cloud';
+
+  @override
+  String get syncKeepOnPhone => 'Păstrează pe telefon';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Aceste înregistrări nu sunt disponibile momentan pentru transcriere în cloud. Te rugăm să încerci din nou mai târziu.';
 }

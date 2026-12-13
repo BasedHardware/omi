@@ -1,7 +1,7 @@
 # Capacity-evicted recording producers attest stoppage
 
 lead2 rulings `88ba4d` and fast follow-up `8fea2c`: pusher train only. See the
-[closed-drain contract](../../listen_pusher_pipeline.mdx#8-websocket-task-supervision).
+[closed-drain contract](../live-listen.md#8-websocket-task-supervision).
 
 A cancelled closed worker previously left a live-process producer token pending
 until pod death. An admitted capacity eviction now forgets its recovery hint, waits for the

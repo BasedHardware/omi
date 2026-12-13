@@ -20,6 +20,7 @@ from utils.llm.meeting_notes_rich_prompts import NotesFrameImage
 from utils.llm.notes_agent import langchain_complete, record_decision, record_run, run_notes_agent
 from config.refactor_modes import serving_for
 from utils.llm.notes_packet import select_notes_packet
+from utils.llm.output_language import normalize_language
 from utils.llm.notes_identity import notes_identity, screen_speaker_bindings
 from utils.llm.notes_agent_policy import NotesAgentDecision, bounded_budget, plan_notes_agent
 from utils.llm.notes_lengths import length_guide
@@ -158,7 +159,9 @@ def agentic_notes_steps(
             started_at=started_at,
             finished_at=finished_at,
             timezone_name=kwargs.get('tz') or '',
-            response_language=kwargs.get('output_language_code') or kwargs.get('language_code') or 'en',
+            response_language=normalize_language(kwargs.get('output_language_code'))
+            or normalize_language(kwargs.get('language_code'))
+            or 'en',
             length=length_guide(words),
             transcript_words=words,
             account_owner_name=owner_name,

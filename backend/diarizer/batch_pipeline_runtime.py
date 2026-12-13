@@ -28,11 +28,13 @@ from prometheus_client.parser import text_string_to_metric_families
 from prometheus_client.registry import Collector
 
 from config.stt_cap_dispatch import execution_admission_configured as cap_dispatch_enabled, offline_enforcement_enabled
-from utils.other.private_sync_get_metrics import OBJECT_GETS
+from utils.other.private_sync_get_metrics import CALLS, OBJECT_GETS
 from utils.observability.stt_cap_dispatch import AUDIO_SECONDS
 from utils.observability.firestore_probe_export import register_probe_collectors
 from utils.stt.allowance_metrics import COLLECTORS as ALLOWANCE_WATCH_COLLECTORS
 from database.batch_pipeline_upload_metrics import COLLECTORS as UPLOAD_COLLECTORS
+from database.guarded_scan import COLLECTORS as SCAN_LOOP_COLLECTORS
+from database.batch_pipeline_staging import RESULT_RESERVATION_COLLECTORS
 from config.batch_pipeline import worker_pipeline_depth, worker_processes
 from config.go_batch import compute_endpoint
 from diarizer.batch_pipeline_mps import MPS_DIRECTORY_ENV, mps_daemon
@@ -66,7 +68,8 @@ from utils.batch_pipeline.gpu_skip_metrics import register_on as register_gpu_sk
 from utils.batch_pipeline.worker_metrics import COLLECTORS as WORKER_IO_COLLECTORS, commit_wake as commit_wake_count
 from utils.batch_pipeline.errors import FatalGpuError
 from utils.batch_pipeline.merge_wait import COLLECTORS as MERGE_WAIT_COLLECTORS
-from utils.batch_pipeline.leader import PUMP_RECOVERY, LeaderLease
+from utils.batch_pipeline import claimable_ready
+from utils.batch_pipeline.leader import CLAIMABLE_CENSUS, PUMP_RECOVERY, LeaderLease
 from utils.batch_pipeline.pump import Pump
 from utils.batch_pipeline.result_protocol import REFUSED as RESULT_PROTOCOL_REFUSED
 from utils.batch_pipeline.scheduler import Scheduler
@@ -179,6 +182,7 @@ def health_server(
     register_probe_collectors(registry)  # Every child exports before the pod's merge_metrics.
     registry.register(FIRESTORE_BILLED_READS_BY_ORIGIN)
     registry.register(OBJECT_GETS)
+    registry.register(CALLS)
     registry.register(LANGUAGE_ROUTES)
     registry.register(RESULT_PROTOCOL_REFUSED)
     for collector in WORKER_IO_COLLECTORS:
@@ -192,6 +196,8 @@ def health_server(
     for collector in ALLOWANCE_WATCH_COLLECTORS:  # batch_gpu observations live in the default registry
         registry.register(collector)
     for collector in UPLOAD_COLLECTORS:
+        registry.register(collector)
+    for collector in RESULT_RESERVATION_COLLECTORS:
         registry.register(collector)
     registry.register(TRANSITIONS)
     registry.register(DURATION)
@@ -214,6 +220,8 @@ def health_server(
     ):
         registry.register(collector)
     register_gpu_skip_counters(registry)  # diarization decisions + per-unit FP32-parity counters
+    for collector in SCAN_LOOP_COLLECTORS:  # Lease/retry recovery under the PUMP_RECOVERY lease (SCA-7909).
+        registry.register(collector)
     for collector in shadow_parity_collectors():  # Caller denominator/freshness also export in primary-only mode.
         registry.register(collector)
 
@@ -319,6 +327,7 @@ async def run_process(store: Any, artifacts: Any, registry: CollectorRegistry, s
             namespace=os.environ.get('POD_NAMESPACE', 'unscoped'),
             capacity_sampling=True,
             live_ready_leader=pump_leader,
+            claimable_leader=LeaderLease(store, CLAIMABLE_CENSUS, ttl_seconds=claimable_ready.INTERVAL),
             # SCA-6363: one pod (the pump leader) takes the 300 s uncapped ready count for dashboards.
             uncapped_leader=pump_leader,
             # The sampler heartbeat gates per-pod GPU busy-time in the adapter;

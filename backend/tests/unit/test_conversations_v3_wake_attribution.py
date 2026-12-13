@@ -505,6 +505,29 @@ async def test_route_counts_a_lease_only_delivery(monkeypatch, probe_on):
 
 
 @pytest.mark.asyncio
+async def test_route_counts_outline_open_separately_from_builder_wakes(monkeypatch, probe_on, tasks):
+    async def busy(uid, **kwargs):
+        return 'busy'
+
+    monkeypatch.setattr(service, 'reconcile', busy)
+    triggers.enqueue('u', source='outline_open', outline_open_id='c')
+    triggers.enqueue('u', source='self_race', wake_key='race')
+    outline_name, wake_name = tasks.created
+    assert wake_attribution.name_class(outline_name) == wake_attribution.name_class(wake_name) == 'wake'
+    before_outline = deliveries('outline_open', 'busy', '0')
+    before_wake = deliveries('wake', 'busy', '0')
+
+    outline = await route.reconcile(
+        route.ReconcileRequest(uid='u', stage='outline_open', cid='c'), task_request(outline_name), _retry=0
+    )
+    assert outline.status_code == 409
+    ordinary = await route.reconcile(route.ReconcileRequest(uid='u'), task_request(wake_name), _retry=0)
+    assert ordinary == {'outcome': 'busy'}
+    assert deliveries('outline_open', 'busy', '0') == before_outline + 1
+    assert deliveries('wake', 'busy', '0') == before_wake + 1
+
+
+@pytest.mark.asyncio
 async def test_route_counts_busy_and_errors_without_changing_the_answer(monkeypatch, probe_on):
     async def busy(uid, *, background):
         return 'busy'

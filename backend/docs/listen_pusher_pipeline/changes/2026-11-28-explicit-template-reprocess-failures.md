@@ -41,7 +41,7 @@ switch defaults to on. Off restores the generic 500 for transient provider
 failures, so those responses no longer trigger the typed-503 client retry or
 the hourly-slot refund. The typed BYOK 429 and empty-result 502 still apply.
 Reverting the implementation restores the previous explicit-template behavior
-without a migration. See the [conversation lifecycle pipeline](../../listen_pusher_pipeline.mdx#2-conversation-lifecycle-silence-timeout-path).
+without a migration. See the [conversation lifecycle pipeline](../conversation-lifecycle.md#2-conversation-lifecycle-silence-timeout-path).
 
 ## Verification
 

@@ -150,6 +150,7 @@ def enqueue(
     finish_wake=None,
     owed_since=None,
     continuation=None,
+    outline_open_id=None,
 ):
     """``source`` names the call site that asks for the wake (``wake_attribution.WAKE_SOURCES``). Each
     create attempt is counted once in ``omi_conversations_v3_wakes_total``; it changes nothing else.
@@ -193,6 +194,10 @@ def enqueue(
         if continuation not in COALESCED_CONTINUATIONS:
             raise ValueError('unknown_continuation')
         task_id = f'{prefix}-{minute}-unvisited' if continuation == 'unvisited' else f'{prefix}-backoff-{scheduled}'
+    if outline_open_id is not None:
+        # A completed fallback has no pending recording marker. Keep the explicit open's target on retry.
+        payload.update(stage='outline_open', cid=outline_open_id)
+        wake_key = f'outline-open:{outline_open_id}'
     if wake_key:
         # A builder continuation: an earlier same-minute wake may run (busy) under this pass's lease.
         task_id += '-wake-' + hashlib.sha256(wake_key.encode()).hexdigest()[:32]

@@ -1,6 +1,6 @@
 # V3 reconcile retries and processing declines
 
-SCA-2918. The [reconcile HTTP contract](../../listen_pusher_pipeline.mdx#recording-derived-conversations-v3)
+SCA-2918. The [reconcile HTTP contract](../conversations-v3.md#recording-derived-conversations-v3)
 covers the Cloud Tasks target on backend-sync.
 
 Each affected Firestore transaction can start up to three fresh attempts with jitter. A 45-second

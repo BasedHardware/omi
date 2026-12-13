@@ -1,7 +1,7 @@
 package main
 
 import (
-	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"io"
 	"os"
@@ -42,13 +42,10 @@ func readFinal(path string) (state batchcompare.FinalState, err error) {
 		return state, err
 	}
 	defer func() { err = errors.Join(err, file.Close()) }()
-	decoder := json.NewDecoder(file)
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&state); err != nil {
-		return state, err
+	limited := &io.LimitedReader{R: file, N: maxInputBytes + 1}
+	err = jsonv2.UnmarshalRead(limited, &state, jsonv2.RejectUnknownMembers(true))
+	if limited.N == 0 {
+		return state, errors.New("final state too large")
 	}
-	if decoder.Decode(new(json.RawMessage)) != io.EOF {
-		return state, batchcompare.ErrInvalidRecord
-	}
-	return state, nil
+	return state, err
 }
