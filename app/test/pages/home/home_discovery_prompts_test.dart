@@ -218,8 +218,10 @@ void main() {
     await mount(tester,
         arm: 'control', tasks: tasks, home: home, recordExposure: (prompt, arm) => exposures.add(prompt));
     expect(exposures, isEmpty);
-    home.setIndex(HomeProvider.homeTab);
-    await tester.pumpAndSettle();
+    await withClock(Clock.fixed(_today), () async {
+      home.setIndex(HomeProvider.homeTab);
+      await tester.pumpAndSettle();
+    });
     expect(exposures, contains(HomeDiscoveryPrompt.tasks));
     expect(find.text('You have 6 unresolved tasks'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
