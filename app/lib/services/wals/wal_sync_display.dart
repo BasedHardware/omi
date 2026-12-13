@@ -8,6 +8,7 @@ part of 'wal.dart';
 ///
 /// - [syncing]    — actively uploading right now
 /// - [uploaded]   — uploaded; processing on Omi's servers (will finish in the background)
+/// - [transcriptionUnavailable] — uploaded, but some speech could not be transcribed
 /// - [synced]     — safely backed up to the cloud
 /// - [waiting]    — recorded, never attempted yet (will sync automatically)
 /// - [retrying]   — a sync attempt failed; will be retried automatically
@@ -61,7 +62,7 @@ WalSyncDisplayState? worstSessionSyncState(Iterable<Wal> wals) {
 bool isRetryableSyncState(WalSyncDisplayState state) => state == WalSyncDisplayState.failed;
 
 /// Whether the state is one the sync pages file under needs attention: the
-/// server refused it, retries are exhausted, or audio is unreadable/too old.
+/// transcription is incomplete, retries are exhausted, or audio is unreadable/too old.
 /// Terminal for automatic uploads; SyncPendingWork.needsAttention and every
 /// row/bulk action read this one set so they cannot drift apart.
 bool isAttentionSyncState(WalSyncDisplayState state) =>
