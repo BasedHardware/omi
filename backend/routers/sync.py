@@ -2091,7 +2091,7 @@ async def run_sync_job(request: Request, task_retry_count: int = Depends(verify_
     except Exception:
         payload = None
     kind = payload.get('kind') if isinstance(payload, dict) else None
-    if kind in ('batch_final_pass', 'sync_reprocess'):
+    if kind in ('batch_final_pass', 'sync_reprocess', 'speaker_label_rerun'):
         try:
             async with asyncio.timeout_at(route_deadline):
                 fence_mode = await run_blocking(db_executor, get_sync_ledger_fence_mode)
@@ -2110,6 +2110,18 @@ async def run_sync_job(request: Request, task_retry_count: int = Depends(verify_
         return JSONResponse(
             status_code=200, content=await run_blocking(postprocess_executor, consume_speaker_pass, *task)
         )
+    if kind == 'speaker_label_rerun':
+        from utils.conversations import speaker_label_rerun as labels
+
+        rerun = labels.parse_task(payload)
+        if rerun is None:
+            return JSONResponse(status_code=400, content={'status': 'invalid_speaker_task'})
+        if not labels.try_slot():
+            return JSONResponse(status_code=429, content={'status': 'busy'})  # Cloud Tasks retries it later.
+        try:
+            return JSONResponse(status_code=200, content=await run_blocking(postprocess_executor, labels.run, *rerun))
+        finally:
+            labels.release_slot()
     if kind == 'sync_reprocess':
         if isinstance(payload.get('uid'), str):
             try:

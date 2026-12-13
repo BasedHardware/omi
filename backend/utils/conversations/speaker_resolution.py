@@ -18,7 +18,7 @@ from utils.conversations.speaker_clips import verified_speech_seconds
 from utils.conversations.speaker_embed_order import paced_clips
 from utils.conversations.speaker_sync_store import in_store, single_store_placements
 from utils.conversations.speaker_window_cohort import per_window_evidence
-from utils.conversations import speaker_budget
+from utils.conversations import speaker_budget, speaker_label_rerun
 from utils.speakers import processing as speaker_evidence
 
 import bisect
@@ -936,6 +936,9 @@ def resolve_speakers_for_processing(
                 max_embedding_attempts=max_embedding_attempts,
                 allow_owner_audio_repair=allow_owner_audio_repair,
                 deadline=began + limit,
+            )
+            speaker_label_rerun.offer(
+                uid, conversation, elapsed=time.monotonic() - began, limit=limit, budget_seconds=budget_seconds
             )
     except Exception as error:
         resolver_reason('other')

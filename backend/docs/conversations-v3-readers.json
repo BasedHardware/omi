@@ -827,6 +827,10 @@
     "policy": "both",
     "reason": "Explicit recording-layer pipeline/finalization/recovery exception. Reads persisted ownership; recording processing exits before model calls."
   },
+  "backend/utils/conversations/speaker_label_rerun.py:get_conversation": {
+    "policy": "both",
+    "reason": "Explicit recording-layer pipeline/finalization/recovery exception. Reads persisted ownership; the labels-only run never calls a model for notes and writes only speaker fields."
+  },
   "backend/utils/conversations/speaker_resolution.py:get_conversation": {
     "policy": "both",
     "reason": "Explicit recording-layer pipeline/finalization/recovery exception. Reads persisted ownership; recording processing exits before model calls."

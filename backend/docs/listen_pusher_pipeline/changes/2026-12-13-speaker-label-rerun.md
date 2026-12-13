@@ -1,0 +1,41 @@
+# A background labels-only speaker run after a resolver that ran out of time (off by default)
+
+## What changed
+
+- When a resolver run stops on its time limit at 45 s or less without resolving, `speaker_label_rerun.offer`
+  queues one named Cloud Task per conversation and transcript version (`slr-` + a hash of owner, conversation and
+  `transcript_membership`). It goes on backend-sync's own `sync-jobs` queue and `/v2/sync-jobs/run`, 300 s later.
+- The task reads the stored row and runs the resolver again with the full ceiling (`speaker_budget` path `labels`,
+  120 s on backend-sync, with no notes reserve). It runs without the final pass and without owner-profile repair.
+- It writes only a resolved result, and only speaker fields, through `persist_speaker_resolution_if_current`: any
+  write meanwhile refuses it, and the person's own names are applied on top. No summary, tasks, memories, pushes,
+  mail or webhooks.
+- It skips a row that is not completed, is deleted, discarded or locked, is a desktop or phone recording, has
+  private cloud off, was split by the final pass, is already resolved, or whose transcript changed since the offer.
+- Limits:
+  - `SPEAKER_LABEL_RERUN_DAILY_CAP`: 14,000 queued runs a UTC day, counted in Redis, failing closed. That keeps
+    the cost under about $40 a day.
+  - `SPEAKER_LABEL_RERUN_CONCURRENCY`: 2 runs per instance at once. Past that the handler answers 429 and Cloud
+    Tasks retries, so End passes keep the shared postprocess threads.
+- Admission: `SPEAKER_LABEL_RERUN_ENABLED` and an owner on `SPEAKER_LABEL_RERUN_OWNERS` (owner tags or `*`, from
+  Secret Manager) or inside `SPEAKER_LABEL_RERUN_PERCENT`. Nothing is set in prod by this change, so it runs dark.
+- `offer_past` queues the same run for an owner's earlier timed-out conversations. Nothing calls it yet.
+- Metrics: `omi_speaker_label_rerun_total{stage,outcome}`, `omi_speaker_label_rerun_run_seconds`,
+  `omi_speaker_label_rerun_queue_age_seconds`. Log `event=speaker_label_rerun` carries an owner tag, never an id.
+
+Contract: [speaker resolution in sync-and-recovery](../sync-and-recovery.md).
+
+## Why
+
+At 45 s, about 14,000 conversations a day end with a timed-out resolver on backend-sync. 149 of 150 sampled ones
+are stored without resolved speakers, against 140 of 150 for runs that resolved (Dec 13). Nearly all of them are
+v3 passes, which keep 45 s so their notes keep their time. The batch final pass is switched off on every service,
+so the resolver is the only thing that names speakers.
+
+## Rollout
+
+Ships dark in the same backend-sync release as #28444. Switching it on needs a Secret Manager secret
+`SPEAKER_LABEL_RERUN_OWNERS` (version 1 `none`, accessor for the backend runtime account) and two overlay entries on
+backend-sync. Order: a QA account with a long recording, Nik's account, about 20 accounts, 10%, then everyone.
+After the 20: labels before and after, time to labels, refused or lost renames, queue age, and cost per 1,000 runs.
+Rollback: `SPEAKER_LABEL_RERUN_ENABLED=false`. Queued tasks then end as `skipped_off`.
