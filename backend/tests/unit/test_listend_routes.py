@@ -132,6 +132,8 @@ def test_teardown_requires_route_readback_and_every_pod_idle():
         'active': {uid: {'count': 0, 'at': 105} for uid in ('relay-1', 'relay-2')},
     }
     assert drained(BEFORE, evidence, 110)['drained']
+    # Restoring identical contents can restore the same hash. The fresh live read establishes recency.
+    assert drained(BEFORE, {**evidence, 'restored': BEFORE}, 110)['drained']
     for sample in ({'count': 1}, {'count': False}, {'at': 99}, {'at': 111}):
         changed = deepcopy(evidence)
         changed['active']['relay-1'].update(sample)

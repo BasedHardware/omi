@@ -86,7 +86,6 @@ def drained(before: dict, evidence: dict, now: int) -> dict:
         any(restored[key] != before[key] for key in ('name', 'hostRules', 'pathMatchers'))
         or not isinstance(restored['fingerprint'], str)
         or not restored['fingerprint']
-        or restored['fingerprint'] == before['fingerprint']
     ):
         raise ValueError('route restoration is unverified')
 
