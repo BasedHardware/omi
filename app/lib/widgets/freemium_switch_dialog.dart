@@ -13,6 +13,8 @@ import 'package:provider/provider.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/models/subscription.dart';
+import 'package:omi/pages/home/widgets/payment_issue_row.dart';
+import 'package:omi/pages/home/widgets/plan_choice_row.dart';
 import 'package:omi/pages/on_device/free_cap_sheet.dart';
 import 'package:omi/pages/on_device/on_device_at_cap_sheet.dart';
 import 'package:omi/pages/on_device/on_device_queue_banner.dart';
@@ -32,6 +34,8 @@ import 'package:omi/services/experiments/free_tier_on_device_stt_gate.dart';
 import 'package:omi/services/experiments/on_device_overflow_gate.dart';
 import 'package:omi/services/freemium_transcription_service.dart';
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
+import 'package:omi/services/services.dart';
+import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/analytics/registry/typed_events.dart';
@@ -154,14 +158,12 @@ class FreemiumSwitchHandler {
 
   /// The free-cap sheet and what its choice opens, for the at-cap prompt and a held recording's Upgrade.
   static Future<void> _showFreeCapSheet(BuildContext context, UsageProvider usage, {required String source}) async {
-    final limit = usage.subscription?.transcriptionSecondsLimit ?? 0;
     PaywallPacing.markShown();
     PlatformManager.instance.analytics
         .paywallOpened(source, currentPlan: usage.subscription?.subscription.plan.wireName ?? 'unknown');
     // The offer under Upgrade comes from the same prices the paywall it opens reads.
     loadFreeCapPrices(usage);
-    final choice = await showFreeCapSheet(context,
-        capMinutes: (limit / 60).round(), subscription: usage.subscription, usage: usage);
+    final choice = await showFreeCapSheet(context, subscription: usage.subscription, usage: usage);
     const TypedEvents().emit(FreeCapSheetChoice(
       choice: switch (choice) {
         FreeCapChoice.upgrade => FreeCapSheetChoiceChoice.upgrade,
@@ -172,13 +174,36 @@ class FreemiumSwitchHandler {
     if (!context.mounted || choice == null) return;
     switch (choice) {
       case FreeCapChoice.upgrade:
+        // A declined first charge is fixed with the card, not with a second purchase.
+        final declined = usage.subscription?.paymentIssue;
+        if (declined != null && declined.isTrialChargeDeclined) {
+          await openPaymentIssuePortal(context, trialChargeDeclined: 1);
+          return;
+        }
         // The sheet already counted this open; the plans it hands off to don't count it again.
         if (await PaywallRouter.openVariant(context, source: source, trackOpen: false)) return;
         if (!context.mounted) return;
         await showPlansSheetPrompt(context, source: source, trackOpen: false);
       case FreeCapChoice.transcribeOnPhone:
         await routeToPage(context, const TranscriptionSettingsPage(choosePhone: true));
+        // The reader's own choice answers Home's plan-choice row for good.
+        if (PhoneTranscriptionChoice.isPinned(SharedPreferencesUtil())) await PlanChoice.markMade();
     }
+  }
+
+  /// Home's plan-choice row: the free-cap sheet (Omi Pro first, this phone second) whenever the phone
+  /// option exists, also while a credit still pays for the cloud. Otherwise the paywall.
+  static Future<void> openPlanChoice(BuildContext context, {required String source}) async {
+    final usage = context.read<UsageProvider>();
+    if (!usage.showSubscriptionUI) return;
+    if (FreeTierOnDeviceSttFlag.isEnabled() && !await FreeTierOnDeviceSttFlag.killed()) {
+      if (context.mounted) await _showFreeCapSheet(context, usage, source: source);
+      return;
+    }
+    if (!context.mounted) return;
+    if (await PaywallRouter.openVariant(context, source: source)) return;
+    if (!context.mounted) return;
+    await showPlansSheetPrompt(context, source: source);
   }
 
   /// Upgrade on a recording held by the free plan's monthly allowance. The reader asked, so no
@@ -253,6 +278,13 @@ class FreemiumSwitchHandler {
     switch (choice) {
       case OnDeviceAtCapChoice.transcribeOnPhone:
         await controller.updateSettings(controller.settings.copyWith(enabled: true));
+        if (ServiceManager.isInitialized) {
+          final phoneSync = ServiceManager.instance().wal.getSyncs().phone;
+          if (phoneSync is LocalWalSyncImpl) {
+            final reclaimed = await phoneSync.reclaimAllowanceHeldForOnDevice();
+            if (reclaimed > 0) unawaited(controller.runPending?.call(false));
+          }
+        }
         if (context.mounted && !controller.model.status.isInstalled) {
           await openOnDeviceSetup(context);
         }

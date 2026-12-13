@@ -3943,19 +3943,21 @@ final class SubscriptionPaymentIssueMonthlyFailed extends RegisteredEvent {
 }
 
 final class SubscriptionQuietRowShown extends RegisteredEvent {
-  const SubscriptionQuietRowShown();
+  const SubscriptionQuietRowShown({this.ownerAudience});
+  final int? ownerAudience;
   @override
   String get wireName => "Subscription Quiet Row Shown";
   @override
-  Map<String, Object> get properties => {};
+  Map<String, Object> get properties => {if (ownerAudience != null) "owner_audience": ownerAudience!};
 }
 
 final class SubscriptionQuietRowTapped extends RegisteredEvent {
-  const SubscriptionQuietRowTapped();
+  const SubscriptionQuietRowTapped({this.ownerAudience});
+  final int? ownerAudience;
   @override
   String get wireName => "Subscription Quiet Row Tapped";
   @override
-  Map<String, Object> get properties => {};
+  Map<String, Object> get properties => {if (ownerAudience != null) "owner_audience": ownerAudience!};
 }
 
 final class PlanMinutesWarningShown extends RegisteredEvent {
@@ -4805,6 +4807,64 @@ final class HomeAgentCardDismissed extends RegisteredEvent {
   const HomeAgentCardDismissed();
   @override
   String get wireName => "Home Agent Card Dismissed";
+  @override
+  Map<String, Object> get properties => {};
+}
+
+final class HomeMacCardShown extends RegisteredEvent {
+  const HomeMacCardShown();
+  @override
+  String get wireName => "Home Mac Card Shown";
+  @override
+  Map<String, Object> get properties => {};
+}
+
+final class HomeMacCardTapped extends RegisteredEvent {
+  const HomeMacCardTapped();
+  @override
+  String get wireName => "Home Mac Card Tapped";
+  @override
+  Map<String, Object> get properties => {};
+}
+
+final class HomeMacCardDismissed extends RegisteredEvent {
+  const HomeMacCardDismissed();
+  @override
+  String get wireName => "Home Mac Card Dismissed";
+  @override
+  Map<String, Object> get properties => {};
+}
+
+final class HomeTasksCardShown extends RegisteredEvent {
+  const HomeTasksCardShown({required this.count});
+  final int count;
+  @override
+  String get wireName => "Home Tasks Card Shown";
+  @override
+  Map<String, Object> get properties => {"count": count};
+}
+
+final class HomeTasksCardTapped extends RegisteredEvent {
+  const HomeTasksCardTapped({required this.count});
+  final int count;
+  @override
+  String get wireName => "Home Tasks Card Tapped";
+  @override
+  Map<String, Object> get properties => {"count": count};
+}
+
+final class HomeTasksCardDismissed extends RegisteredEvent {
+  const HomeTasksCardDismissed();
+  @override
+  String get wireName => "Home Tasks Card Dismissed";
+  @override
+  Map<String, Object> get properties => {};
+}
+
+final class SettingsGetMacTapped extends RegisteredEvent {
+  const SettingsGetMacTapped();
+  @override
+  String get wireName => "Settings Get Mac Tapped";
   @override
   Map<String, Object> get properties => {};
 }

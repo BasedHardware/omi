@@ -76,6 +76,7 @@ from database.users import (
     set_user_transcription_preferences,
 )
 from utils import ai_profile_refresh, billing_recovery, local_currency, screen_vector_entitlements
+from utils import auto_monthly
 from utils.observability.fallback import record_fallback
 from utils.observability.reasons import RetryReason
 from utils.workers.retry import retry_response
@@ -83,7 +84,7 @@ from config import play_billing as play_billing_config
 from config import prepaid_code_redeem as prepaid_code_config
 import database.play_subscriptions as play_subscriptions_db
 from config.daily_summary_depth import DEFAULT_DAILY_SUMMARY_DEPTH, DailySummaryDepth
-from utils.sync.held_audio_summary import attach_subscription_held_audio
+from utils.sync.held_audio_summary import attach_subscription_batch_held_audio, attach_subscription_held_audio
 from config.stt_cap_dispatch import any_execution_admission_enabled as funded_processing_enabled
 from utils.generated_compute import require_generated_compute, generated_compute_configured
 from models.users import PlayBillingConfig, ProcessingBacklog
@@ -1407,6 +1408,7 @@ async def get_user_subscription_endpoint(
         on_exhaustion=lambda: None,
         fallback_mode='unknown',
     )
+    await attach_subscription_batch_held_audio(response, uid, already_read, budget)
     if response.subscription.plan != PlanType.basic or not response.available_plans:
         return response
 
@@ -1476,9 +1478,7 @@ def _attach_subscription_allowance(
     if allowance.remaining_seconds is None or (allowance.limit_seconds is not None and allowance.limit_seconds > 0):
         response.transcription_seconds_limit = allowance.limit_seconds or 0
         response.subscription.limits.transcription_seconds = allowance.limit_seconds
-    # Dispatch off: leave held_audio unset so the response omits the field.
-    # On: reuse this allowance, kick recovery without waiting, and read the
-    # running summary (plus a short newest-first page when the count is positive).
+    already_read['allowance'] = allowance
     attach_subscription_held_audio(response, uid, funded, already_read.get('subscription'))
     if funded_processing_enabled(uid):
         from utils import processing_backlog
@@ -1830,6 +1830,13 @@ async def _user_subscription_response(
             if is_mobile
             and show_subscription_ui
             and billing_recovery.needs_payment_issue_lookup(subscription, stripe_snapshot)
+            else None
+        ),
+        # Test yearly-decline-step-down: the one confirmation after an automatic move to monthly. Read
+        # while the store holds the rule, active or not, so a charged account is told after a kill switch.
+        monthly_move=(
+            await run_blocking(db_executor, auto_monthly.monthly_move, uid)
+            if is_mobile and show_subscription_ui
             else None
         ),
     )

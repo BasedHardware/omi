@@ -4585,9 +4585,6 @@ class AppLocalizationsRu extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'Конкретный доступ к данным не настроен.';
 
   @override
-  String get basicPlanDescription => '300 премиум минут + неограниченно на устройстве';
-
-  @override
   String get minutes => 'минут';
 
   @override
@@ -5859,10 +5856,6 @@ class AppLocalizationsRu extends AppLocalizations {
   String get cloudProvider => 'Облачный провайдер';
 
   @override
-  String get premiumMinutesInfo =>
-      '300 премиум-минут в месяц. Выберите «На устройстве» для неограниченной бесплатной транскрипции.';
-
-  @override
   String get viewUsage => 'Посмотреть использование';
 
   @override
@@ -5940,10 +5933,6 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'Расход батареи значительно увеличится.';
-
-  @override
-  String get premiumMinutesMonth =>
-      '300 премиум-минут в месяц. Выберите «На устройстве» для неограниченной бесплатной транскрипции. ';
 
   @override
   String get audioProcessedLocally =>
@@ -10209,6 +10198,17 @@ class AppLocalizationsRu extends AppLocalizations {
       locale: localeName,
       other: 'Задач: $count',
       one: '1 задача',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String homeUnresolvedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Незавершённые задачи: $count',
+      one: 'У вас 1 незавершённая задача',
     );
     return '$_temp0';
   }
@@ -15271,6 +15271,19 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'Ваш годовой платёж $yearly не прошёл. $date или позже мы переведём вас на месячный тариф за $monthly в месяц. Обновите карту, чтобы остаться на годовом, или отмените подписку в разделе $settings.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'Теперь у вас месячный тариф';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return '$date списано $price, подписка продлевается ежемесячно. Отменить можно в разделе $settings. Чтобы вернуть деньги, напишите на $email.';
+  }
+
+  @override
   String get trialChargeDeclinedMessage => 'Ваш план Omi не начался. Обновите карту, чтобы включить его.';
 
   @override
@@ -15360,12 +15373,7 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'Вы использовали $minutes минут этого месяца';
-  }
-
-  @override
-  String get freeCapBody => 'Omi продолжает запись. Выберите, как продолжить расшифровку.';
+  String get freeCapBody => 'Omi продолжает запись.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15378,6 +15386,12 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'Расшифровывает ожидающие записи';
+
+  @override
+  String get planChoiceRowTitle => 'Omi продолжает запись';
+
+  @override
+  String get planChoiceRowSubtitle => 'Выберите, как продолжить расшифровку';
 
   @override
   String get freeCapPhoneSubtitle => 'Бесплатно. Остаётся включённым, пока вы не переключитесь обратно.';
@@ -17360,4 +17374,111 @@ class AppLocalizationsRu extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'Эти записи сейчас недоступны для облачной транскрипции. Пожалуйста, попробуйте позже.';
+
+  @override
+  String get checkingRecording => 'Проверка записи…';
+
+  @override
+  String get noFailedRecordings => 'Нет неудачных записей';
+
+  @override
+  String get reprocessShort => 'Переобработать';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count источников',
+      one: '1 источник',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'Проекты';
+
+  @override
+  String get taskProjectUnknown => 'Проект недоступен';
+
+  @override
+  String get taskProjectNew => 'Новый проект';
+
+  @override
+  String get taskProjectRename => 'Переименовать проект';
+
+  @override
+  String get taskProjectArchive => 'Архивировать проект';
+
+  @override
+  String get taskProjectRestore => 'Восстановить проект';
+
+  @override
+  String get taskProjectAnchor => 'Выберите неназначенную задачу, чтобы начать этот проект.';
+
+  @override
+  String get taskProjectName => 'Название проекта';
+
+  @override
+  String get taskProjectMove => 'Переместить в проект';
+
+  @override
+  String get taskProjectError => 'Не удалось обновить проект. Попробуйте снова.';
+
+  @override
+  String get taskProjectLoadError => 'Не удалось загрузить проекты.';
+
+  @override
+  String get taskProjectPartial =>
+      'Некоторые задачи не удалось переместить. Убедитесь, что проект и задачи относятся к одной цели.';
+
+  @override
+  String get taskProjectArchived => 'Архивирован';
+
+  @override
+  String get taskProjectMismatch => 'Выберите открытый проект с той же целью.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'Добавлена в $name';
+  }
+
+  @override
+  String get taskProjectCreateFailed => 'Не удалось создать новый проект. Возможно, у этой задачи уже есть проект.';
+
+  @override
+  String get projectCreateAction => 'Создать проект';
+
+  @override
+  String get projectFirstTask => 'Первая задача';
+
+  @override
+  String get projectChooseTask => 'Выбрать существующую задачу';
+
+  @override
+  String get projectNoProjects => 'Пока нет проектов';
+
+  @override
+  String get projectEmptyHint => 'Группируйте связанные задачи в проекте, чтобы они были вместе.';
+
+  @override
+  String get projectAlreadyExists => 'Проект с таким названием уже существует.';
+
+  @override
+  String get projectArchivedHint => 'Восстановите этот проект, прежде чем добавлять задачи.';
+
+  @override
+  String get projectSavedTaskRetry => 'Задача сохранена. Попробуйте снова, чтобы завершить создание проекта.';
+
+  @override
+  String get projectUseTask => 'Использовать эту задачу';
+
+  @override
+  String get projectChooseTitle => 'Выбрать задачу';
+
+  @override
+  String get projectCreatedFeedback => 'Проект создан';
+
+  @override
+  String get taskProjectPickerTitle => 'Проект';
 }

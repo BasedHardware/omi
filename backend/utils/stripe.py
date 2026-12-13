@@ -1,5 +1,6 @@
 import os
 import re
+import time
 from collections.abc import Mapping
 from typing import Any, Dict, Optional, cast
 from urllib.parse import urljoin
@@ -7,6 +8,7 @@ from urllib.parse import urljoin
 import pycountry
 import stripe
 
+from config import prepaid_year
 from database import redis_db
 from utils import local_currency
 from utils.trial_reminder import checkout_trial_terms
@@ -345,17 +347,21 @@ class CancellationUnconfirmed(Exception):
 def cancellation_confirmed(subscription) -> bool:
     status = subscription.get('status')
     return bool(status) and (
-        status in TERMINAL_SUBSCRIPTION_STATUSES or subscription.get('cancel_at_period_end') is True
+        status in TERMINAL_SUBSCRIPTION_STATUSES
+        or subscription.get('cancel_at_period_end') is True
+        or prepaid_year.kept_end(subscription) is not None
     )
 
 
-def cancel_subscription(subscription_id: str) -> stripe.Subscription:
-    """Schedule cancellation or reread Stripe when the subscription ends during the update."""
+def cancel_subscription(subscription_id: str, keep_until: Optional[int] = None) -> stripe.Subscription:
+    """Schedule cancellation or reread Stripe when the subscription ends during the update.
+
+    ``keep_until`` (``prepaid_year.cancel_end``) ends a prepaid year at the year's end instead of the period end."""
+    params: Dict[str, Any] = (
+        {'cancel_at': keep_until, 'proration_behavior': 'none'} if keep_until else {'cancel_at_period_end': True}
+    )
     try:
-        subscription = stripe.Subscription.modify(
-            subscription_id,
-            cancel_at_period_end=True,
-        )
+        subscription = stripe.Subscription.modify(subscription_id, **params)
     except stripe.InvalidRequestError as error:
         if (error.user_message or '').rstrip('.') == (
             'A canceled subscription can only update its cancellation_details and metadata'
@@ -366,6 +372,19 @@ def cancel_subscription(subscription_id: str) -> stripe.Subscription:
     if not cancellation_confirmed(subscription):
         raise CancellationUnconfirmed
     return subscription
+
+
+def keep_prepaid_year(subscription_id: str, now: Optional[int] = None) -> Optional[Dict[str, Any]]:
+    """Move a period-end cancel made outside the app (customer portal, Support, Dashboard) of a prepaid year to the
+    year's end. Reads Stripe first, so a late event never reschedules a subscription that changed since. None when
+    there is nothing to move; a cancel that ends the subscription now, or a schedule's plan, is never touched."""
+    live = stripe.Subscription.retrieve(subscription_id)
+    now = int(time.time()) if now is None else now
+    if not prepaid_year.cut_short(live, now) or live.get('schedule'):
+        return None
+    kept = cancel_subscription(subscription_id, keep_until=prepaid_year.cancel_end(live, now))
+    logger.info(f"Prepaid year cancel moved to the year's end: {subscription_id}")
+    return kept.to_dict() if hasattr(kept, 'to_dict') else dict(kept)
 
 
 # Stripe statuses in which a subscription can no longer bill the customer. Stripe rejects

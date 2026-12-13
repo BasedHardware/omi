@@ -239,6 +239,7 @@ def test_helper_kill_switch_budget_entries_match_the_live_registry():
         rollout_name,
         'BATCH_PIPELINE_SERVING_PROJECTION_SWEEP',
         'BATCH_PIPELINE_PROJECTION_GHOST_SETTLE_ENABLED',
+        'BATCH_PIPELINE_PROJECTION_GONE_TARGET_HEAD_ENABLED',
         'BATCH_PIPELINE_PROJECTION_HOLD_LOG_ENABLED',
         'BATCH_TIMELINESS_ALL_TIME_COUNTS_ENABLED',
         'BATCH_PIPELINE_PROJECTION_RESTORABLE_CAP_EXPIRY_ENABLED',
@@ -396,7 +397,8 @@ def test_helper_kill_switch_budget_entries_match_the_live_registry():
             assert flag['fail'] == 'open'
             assert '500' in flag['summary'] and '120' in flag['summary']
         elif name == 'CLOUD_ADMISSION_GATE_ENABLED':
-            assert flag['lifecycle'] == 'ops_kill'
+            assert flag['lifecycle'] == 'rollout'
+            assert flag['review_by'] == flag['ramp']['done_by'] == entry['review_by']
             assert flag['fail'] == 'closed'
             assert flag['summary'].startswith('Default off')
         elif name.startswith('PUSHER_RECORD_CLOSE_NOTIFY_ENABLED'):

@@ -4571,9 +4571,6 @@ class AppLocalizationsEt extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'Konkreetset andmetele juurdepääsu pole seadistatud.';
 
   @override
-  String get basicPlanDescription => '300 premium minutit + piiramatu seadmes';
-
-  @override
   String get minutes => 'minutit';
 
   @override
@@ -5842,9 +5839,6 @@ class AppLocalizationsEt extends AppLocalizations {
   String get cloudProvider => 'Pilveteenuse pakkuja';
 
   @override
-  String get premiumMinutesInfo => '300 premium-minutit kuus. Piiramatu tasuta transkriptsiooni jaoks vali „Seadmel“.';
-
-  @override
   String get viewUsage => 'Vaata kasutust';
 
   @override
@@ -5921,10 +5915,6 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'Aku tühjenemine suureneb märkimisväärselt.';
-
-  @override
-  String get premiumMinutesMonth =>
-      '300 premium-minutit kuus. Piiramatu tasuta transkriptsiooni jaoks vali „Seadmel“. ';
 
   @override
   String get audioProcessedLocally =>
@@ -10164,6 +10154,17 @@ class AppLocalizationsEt extends AppLocalizations {
       locale: localeName,
       other: '$count ülesannet',
       one: '1 ülesanne',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String homeUnresolvedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Sul on $count lõpetamata ülesannet',
+      one: 'Sul on 1 lõpetamata ülesanne',
     );
     return '$_temp0';
   }
@@ -15220,6 +15221,19 @@ class AppLocalizationsEt extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'Sinu aastamakse $yearly ei läinud läbi. $date või hiljem viime su üle kuupaketile hinnaga $monthly kuus. Aastapaketi säilitamiseks uuenda oma kaarti või tühista tellimus: $settings.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'Sul on nüüd kuupakett';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return '$date võeti $price ja pakett uueneb igakuiselt. Tühista: $settings. Tagasimakse saamiseks kirjuta aadressile $email.';
+  }
+
+  @override
   String get trialChargeDeclinedMessage => 'Sinu Omi pakett ei alanud. Uuenda oma kaarti, et see sisse lülitada.';
 
   @override
@@ -15309,12 +15323,7 @@ class AppLocalizationsEt extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'Oled selle kuu $minutes minutit ära kasutanud';
-  }
-
-  @override
-  String get freeCapBody => 'Omi salvestab edasi. Vali, kuidas transkribeerimist jätkata.';
+  String get freeCapBody => 'Omi salvestab edasi.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15327,6 +15336,12 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'Transkribeerib ootel salvestused';
+
+  @override
+  String get planChoiceRowTitle => 'Omi salvestab edasi';
+
+  @override
+  String get planChoiceRowSubtitle => 'Vali, kuidas transkribeerimist jätkata';
 
   @override
   String get freeCapPhoneSubtitle => 'Tasuta. Jääb sisse, kuni lülitad tagasi.';
@@ -17303,4 +17318,112 @@ class AppLocalizationsEt extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'Need salvestised pole praegu pilvetranskriptsiooniks saadaval. Palun proovige hiljem uuesti.';
+
+  @override
+  String get checkingRecording => 'Salvestust kontrollitakse…';
+
+  @override
+  String get noFailedRecordings => 'Nurjunud salvestisi pole';
+
+  @override
+  String get reprocessShort => 'Töötle uuesti';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count allikat',
+      one: '1 allikas',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'Projektid';
+
+  @override
+  String get taskProjectUnknown => 'Projekt pole saadaval';
+
+  @override
+  String get taskProjectNew => 'Uus projekt';
+
+  @override
+  String get taskProjectRename => 'Nimeta projekt ümber';
+
+  @override
+  String get taskProjectArchive => 'Arhiveeri projekt';
+
+  @override
+  String get taskProjectRestore => 'Taasta projekt';
+
+  @override
+  String get taskProjectAnchor => 'Valige määramata ülesanne selle projekti alustamiseks.';
+
+  @override
+  String get taskProjectName => 'Projekti nimi';
+
+  @override
+  String get taskProjectMove => 'Teisalda projekti';
+
+  @override
+  String get taskProjectError => 'Projekti uuendamine ebaõnnestus. Proovige uuesti.';
+
+  @override
+  String get taskProjectLoadError => 'Projektide laadimine ebaõnnestus.';
+
+  @override
+  String get taskProjectPartial =>
+      'Mõnda ülesannet ei saanud teisaldada. Kontrollige, kas projekt ja ülesanded kuuluvad sama eesmärgi alla.';
+
+  @override
+  String get taskProjectArchived => 'Arhiveeritud';
+
+  @override
+  String get taskProjectMismatch => 'Valige sama eesmärgiga avatud projekt.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'Lisati projekti $name';
+  }
+
+  @override
+  String get taskProjectCreateFailed =>
+      'Uue projekti loomine ebaõnnestus. Võimalik, et sellel ülesandel on juba projekt.';
+
+  @override
+  String get projectCreateAction => 'Looge projekt';
+
+  @override
+  String get projectFirstTask => 'Esimene ülesanne';
+
+  @override
+  String get projectChooseTask => 'Valige olemasolev ülesanne';
+
+  @override
+  String get projectNoProjects => 'Projekte pole veel';
+
+  @override
+  String get projectEmptyHint => 'Rühmitage seotud ülesanded projekti, et hoida need koos.';
+
+  @override
+  String get projectAlreadyExists => 'Selle nimega projekt on juba olemas.';
+
+  @override
+  String get projectArchivedHint => 'Taastage see projekt enne ülesannete lisamist.';
+
+  @override
+  String get projectSavedTaskRetry => 'Ülesanne on salvestatud. Proovige uuesti, et projekti loomine lõpetada.';
+
+  @override
+  String get projectUseTask => 'Kasutage seda ülesannet';
+
+  @override
+  String get projectChooseTitle => 'Valige ülesanne';
+
+  @override
+  String get projectCreatedFeedback => 'Projekt loodi';
+
+  @override
+  String get taskProjectPickerTitle => 'Projekt';
 }

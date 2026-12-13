@@ -178,7 +178,7 @@ Future<void> _capture(WidgetTester tester, String name) async {
 }
 
 Widget _sheetHost() => Builder(builder: (context) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => showFreeCapSheet(context, capMinutes: 300));
+      WidgetsBinding.instance.addPostFrameCallback((_) => showFreeCapSheet(context));
       return _background();
     });
 

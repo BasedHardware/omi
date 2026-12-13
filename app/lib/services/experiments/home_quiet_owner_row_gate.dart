@@ -1,0 +1,28 @@
+// Resolves the Omi store gate for the quiet-Omi Home row shown to owners who are not paying monthly,
+// and splits each enrolled account independently for PostHog. PostHog records exposures only.
+import 'package:flutter/foundation.dart';
+
+import 'package:omi/services/experiments/home_discovery_prompt_gate.dart';
+import 'package:omi/utils/analytics/analytics_manager.dart';
+
+abstract final class HomeQuietOwnerRowGate {
+  static const enabledFlag = 'mobile-home-quiet-owner-row';
+  static const _debugForced = String.fromEnvironment('OMI_HOME_QUIET_OWNER_ROW') == '1';
+
+  /// True when the rule enrolls this account, false when it is off, null when the read failed or ran late.
+  static Future<bool?> read() async {
+    if (kDebugMode && _debugForced) return true;
+    if (!AnalyticsManager.trackingEnabled) return false;
+    final analytics = AnalyticsManager();
+    try {
+      if (!await analytics.reloadFeatureFlags().timeout(const Duration(seconds: 5))) return null;
+      return analytics.isBooleanFeatureEnabledCached(enabledFlag);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static String arm(String uid) => kDebugMode && _debugForced ? 'test' : HomeDiscoveryPromptGate.arm(enabledFlag, uid);
+
+  static void record(String arm) => AnalyticsManager().recordFeatureFlagExposure(enabledFlag, arm);
+}

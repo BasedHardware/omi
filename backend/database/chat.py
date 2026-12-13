@@ -155,8 +155,14 @@ def decrypt_message_payload(message_data: Dict[str, Any], uid: str) -> Dict[str,
 
 @set_data_protection_level(data_arg_name='message_data')
 @prepare_for_write(data_arg_name='message_data', prepare_func=_prepare_data_for_write)
-def add_message(uid: str, message_data: Dict[str, Any], *, document_id: Optional[str] = None) -> Dict[str, Any]:
+def add_message(
+    uid: str, message_data: Dict[str, Any], *, document_id: Optional[str] = None, voice_upload: bool = False
+) -> Dict[str, Any]:
     del message_data['memories']
+    # Only the server's transcription path supplies this keyword.
+    message_data.pop('server_input_source', None)
+    if voice_upload and message_data.get('sender') == 'human' and not message_data.get('from_external_integration'):
+        message_data['server_input_source'] = 'voice_upload'
     user_ref = db.collection('users').document(uid)
     messages = user_ref.collection('messages')
     if document_id:

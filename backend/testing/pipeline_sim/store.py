@@ -342,7 +342,9 @@ class SimStore:
                 return enqueued_at
         return float('nan') if len(rows) > OLDEST_POLICY_HOLD_SCAN_LIMIT else None
 
-    def ready_for_capacity(self, priority: int, now: float, *, cap: int | None = None) -> int:
+    def ready_for_capacity(
+        self, priority: int, now: float, *, cap: int | None = None, since: float | None = None
+    ) -> int:
         """Mirrors database.batch_pipeline_store.ready_for_capacity."""
         limit = ready_count_cap(cap)
         count = sum(
@@ -352,6 +354,7 @@ class SimStore:
             and row.get('merge_pending') is True
             and (row.get('compute_decision') or {}).get('outcome') in {'unattempted', 'allowed'}
             and row.get('available_at', float('inf')) <= now
+            and (since is None or row['available_at'] > since)
         )
         return count if limit is None else min(count, limit)
 

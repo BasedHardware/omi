@@ -50,6 +50,7 @@ func Render(row Detail) map[string]any {
 		body["apps_results"] = row.AppResults
 	}
 	body["source"], body["status"], body["visibility"] = row.Source, row.Status, row.Visibility
+	renderLifecycle(body, row)
 	if row.Protection == "" {
 		body["data_protection_level"] = nil
 	} else {
@@ -109,4 +110,25 @@ func wireTime(stamp time.Time) string {
 		return stamp.UTC().Format(time.RFC3339)
 	}
 	return stamp.UTC().Format("2006-01-02T15:04:05.000000Z")
+}
+
+func renderLifecycle(body map[string]any, row Detail) {
+	if row.CaptureCoverage != "" {
+		body["capture_coverage"] = row.CaptureCoverage
+	}
+	if row.ClientProcessing != nil && !row.Locked {
+		body["client_processing"] = row.ClientProcessing
+	}
+	if row.SummaryRetryable != nil {
+		body["summary_retryable"] = *row.SummaryRetryable
+	}
+	if row.Admission != "" {
+		body["transcription_admission"] = string(row.Admission)
+	}
+	if row.Overdue {
+		body["transcription_wait"] = "overdue"
+	}
+	if row.Transcribing || row.Overdue || row.Admission != "" {
+		body["summary_retryable"] = false
+	}
 }

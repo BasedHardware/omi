@@ -48,7 +48,7 @@ LISTEN_EXACT_CONTROL_STEP = """name: Verify exact listen control SHA
           DEPLOY_MODE: ${{ inputs.mode }}
         run: |
           set -euo pipefail
-          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || "$DEPLOY_ENV" != prod || "$DEPLOY_MODE" != deploy ||
+          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || "$DEPLOY_ENV" != prod || ( "$DEPLOY_MODE" != deploy && "$DEPLOY_MODE" != weighted ) ||
                 ! "$CONTROL_SHA" =~ ^[0-9a-f]{40}$ || "$CONTROL_SHA" == 0000000000000000000000000000000000000000 ||
                 "$CONTROL_SHA" != "$GITHUB_SHA" || "$CONTROL_SHA" != "$(git rev-parse HEAD)" ]]; then
             echo "::error title=Listen control mismatch::The production workflow and checkout must match the admitted control SHA."

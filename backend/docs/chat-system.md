@@ -580,3 +580,5 @@ runs the turn, checks the active account link before delivery, and records provi
 receipts. The adapter contract tests and sanitized payload replay suite live under
 `backend/testing/messaging/`. The manual dev harness is separate from CI and uses
 dedicated test accounts. This source integration does not establish live availability.
+
+An MCP client with the user's `chat.read` Developer key can opt into voice-upload notices through `GET /v1/mcp/chat/wait`. Supply `wait_seconds` (1 to 50, default 20) and resume with `after` set to the last returned cursor. The response contains a `cursor` and `message_ids` for persisted human voice uploads on that account. Read their current contents through `GET /v1/mcp/chat`. Disconnects, capacity refusals, and a missed or expired notice are recoverable through the regular chat feed. The wake history holds at most 64 message IDs and expires two minutes after the last wait. Typed messages, AI answers, and ambient audio never enter the wake history.

@@ -4,7 +4,8 @@ A grant (``users/{uid}.support_transcription_credit.<action_id>``) is
 ``{seconds, granted_at, expires_at, baseline_seconds, allowance_seconds}``:
 managed transcription seconds spent only after the plan's monthly allowance,
 written by the support operator CLI (``utils/support/transcription_credit.py``)
-and nowhere else. ``baseline_seconds`` is the month's ``transcription_seconds``
+and, once per account whose charge was declined, by the automatic grace
+(``utils/batch_pipeline/allowance_grace.py``). ``baseline_seconds`` is the month's ``transcription_seconds``
 when the grant was made, so usage before the grant never consumes it;
 ``allowance_seconds`` is the plan allowance then, used for months whose plan
 is no longer known.

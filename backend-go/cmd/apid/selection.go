@@ -78,6 +78,7 @@ func registeredUnits() registry {
 		full((*batch).integrations),
 		full((*batch).sessions),
 		full((*batch).phone),
+		full((*batch).userAudio),
 		full((*batch).pilot),
 		full((*batch).notifications),
 		full((*batch).workstreams),

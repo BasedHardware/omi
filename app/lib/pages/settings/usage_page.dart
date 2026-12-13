@@ -545,7 +545,8 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
             ),
           if (!isPaid) ...[
             const SizedBox(height: OmiSpacing.xxs),
-            Text(context.l10n.basicPlanDescription, style: OmiType.footnote.copyWith(color: OmiColors.textSecondary)),
+            Text(context.l10n.onDeviceTranscribedOnPhone,
+                style: OmiType.footnote.copyWith(color: OmiColors.textSecondary)),
             const SizedBox(height: OmiSpacing.md),
             OmiButton(
               label: context.l10n.upgrade,

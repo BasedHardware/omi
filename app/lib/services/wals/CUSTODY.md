@@ -568,7 +568,12 @@ if the server rejects a later attempt past its lookback, the existing
 failed, and every audio byte remains retained until explicit user deletion.
 
 At most 200 oldest eligible files enter `miss` custody per pass, at most 400 per
-rolling 24 hours, and pending rows across all buckets never rise above 720.
+rolling 24 hours, and rows this phone may still upload (`inProgress`, `miss`,
+`uploadRejected`) across all buckets never rise above 720. `uploaded` rows do not
+count: the server already holds their bytes and owes only a verdict, and a server
+processing backlog must not stop adoption while orphans age out. Terminal rows
+(`corrupted`, `outsideRecoveryWindow`, `unsupportedAudio`) never upload again and
+do not count either.
 Timestamped reservations fsync to a device-local budget file before row admission; a crash/failure may spend budget
 without adoption, conservatively delaying the next pass. A torn budget blocks
 adoption; logout cannot clear this budget with account preferences. Each nonempty pass
