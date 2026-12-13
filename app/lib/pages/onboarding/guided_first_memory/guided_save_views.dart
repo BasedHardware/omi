@@ -190,8 +190,8 @@ class GuidedSaveCard extends StatelessWidget {
       );
 }
 
-/// One saved memory: its words, where it came from, and Edit (Omi's own edit sheet, with Delete
-/// and Undo inside).
+/// One saved memory in a soft card: its words and Edit (Omi's own edit sheet, with Delete and Undo
+/// inside).
 class _MemoryRow extends StatelessWidget {
   const _MemoryRow({required this.memory, required this.onEdited, this.onOpened});
 

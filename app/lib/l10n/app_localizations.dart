@@ -30537,7 +30537,7 @@ abstract class AppLocalizations {
   /// **'Tap'**
   String get guidedFirstMemoryTagTap;
 
-  /// Small note under the Let’s Go button on the welcome screen; 'Let’s Go' must match the translation of guidedFirstMemoryLetsGo
+  /// Small note just above the Let’s Go button on the welcome screen; 'Let’s Go' must match the translation of guidedFirstMemoryLetsGo
   ///
   /// In en, this message translates to:
   /// **'Omi starts listening when you tap Let’s Go.'**

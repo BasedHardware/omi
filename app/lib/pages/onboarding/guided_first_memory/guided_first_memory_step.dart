@@ -455,6 +455,13 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
         _ListItem(number: 1, text: l10n.guidedFirstMemoryNameQuestion, tag: l10n.guidedFirstMemoryTagSay),
         _ListItem(number: 2, text: l10n.guidedFirstMemoryListHelp, tag: l10n.guidedFirstMemoryTagTap),
         _ListItem(number: 3, text: l10n.guidedFirstMemoryListRemember, tag: l10n.guidedFirstMemoryTagSay),
+        // Said right above Let's Go, where the reader decides: tapping it starts the recording. In the
+        // scrolling part, so at the largest text sizes the footer stays just the two buttons.
+        const SizedBox(height: OmiSpacing.md),
+        Text(
+          l10n.guidedFirstMemoryStartsListening,
+          style: OmiType.footnote.copyWith(color: OmiColors.textSecondary),
+        ),
       ],
       [
         const SizedBox(height: OmiSpacing.md),
@@ -464,13 +471,6 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
           expand: true,
           isLoading: _starting,
           onPressed: _starting ? null : _start,
-        ),
-        const SizedBox(height: OmiSpacing.xs),
-        // Said where the reader decides: tapping Let's Go starts the recording.
-        Text(
-          l10n.guidedFirstMemoryStartsListening,
-          textAlign: TextAlign.center,
-          style: OmiType.footnote.copyWith(color: OmiColors.textSecondary),
         ),
         const SizedBox(height: OmiSpacing.xxs),
         OmiButton.tertiary(

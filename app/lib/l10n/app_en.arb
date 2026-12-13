@@ -21801,7 +21801,7 @@
     },
     "guidedFirstMemoryStartsListening": "Omi starts listening when you tap Let’s Go.",
     "@guidedFirstMemoryStartsListening": {
-        "description": "Small note under the Let’s Go button on the welcome screen; 'Let’s Go' must match the translation of guidedFirstMemoryLetsGo"
+        "description": "Small note just above the Let’s Go button on the welcome screen; 'Let’s Go' must match the translation of guidedFirstMemoryLetsGo"
     },
     "guidedFirstMemoryLetsGo": "Let’s Go",
     "@guidedFirstMemoryLetsGo": {
