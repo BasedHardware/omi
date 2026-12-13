@@ -127,8 +127,10 @@ def _parked_protected(tx, job: dict) -> bool:
     """A stored transcript row or an unsettled recovery intent protects a parked unit (as in held_requeue_eligible)."""
     if job.get('state') != 'quarantine_parked':
         return False
-    recovery = job.get('recovery') or {}
-    return bool(tx.get('results', job['segment_id']) or (recovery and not recovery.get('settled_at')))
+    recovery = job.get('recovery')
+    # Any truthy recovery without a settled_at counts as unsettled, a malformed non-dict one included.
+    unsettled = bool(recovery) and not (isinstance(recovery, dict) and recovery.get('settled_at'))
+    return bool(tx.get('results', job['segment_id']) or unsettled)
 
 
 def _unlink(tx, job: dict, removed: dict[str, str | None]) -> None:

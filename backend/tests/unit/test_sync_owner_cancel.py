@@ -370,6 +370,22 @@ def test_parked_unit_with_a_settled_recovery_is_still_cancellable():
     assert ('jobs', 'a') not in store.rows
 
 
+@pytest.mark.parametrize('recovery', ['pending', ['x'], 1, True])
+def test_parked_unit_with_a_non_dict_recovery_fails_closed_to_in_progress(recovery):
+    """A malformed truthy recovery counts as unsettled: a 409, never an exception (a 500)."""
+    store = MemoryStore()
+    admit(store, ['a'])
+    park(store, 'a', recovery=recovery)
+    queue_of(store).update(head='', tail='')
+    before = deepcopy(store.rows)
+    eraser = FakeEraser(store)
+
+    assert cancel(store, eraser).outcome is Outcome.IN_PROGRESS
+
+    assert store.rows == before
+    assert eraser.deleted_uris == [] and eraser.archive_calls == []
+
+
 def test_second_cancel_after_a_parked_cancel_reports_complete_erasure():
     store = MemoryStore()
     admit(store, ['a'])
