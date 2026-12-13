@@ -842,6 +842,7 @@ def resolve_speakers_for_processing(
 ) -> bool:
     """Resolve voices and return whether the manual receipt was read and applied."""
     trace = resolver_trace()
+    owner_diagnostics.resolver_counts(path=speaker_budget.current_path())
     if trace is not None and trace.pass_name == 'first':
         record_retry('first', 'entry', 'candidate')
     if not isinstance(conversation, Conversation) or not conversation.transcript_segments:
@@ -870,7 +871,7 @@ def resolve_speakers_for_processing(
         match_scores.record_failure(logger, reason='malformed_doc')
     began = time.monotonic()
     limit = speaker_budget.limit_seconds(began, budget_seconds)
-    owner_diagnostics.resolver_counts(path=speaker_budget.current_path(), limit_s=limit)
+    owner_diagnostics.resolver_counts(limit_s=round(limit))
     receipt: Mapping[str, Any] = {}
     receipt_read = False
     receipt_applied = False

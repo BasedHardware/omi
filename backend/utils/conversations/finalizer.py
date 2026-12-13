@@ -471,7 +471,7 @@ async def _finalize_admitted_conversation(
         ):
             with background_flex(
                 conversation.finished_at if background_flex_eligible else None, features=frozenset({'conv_structure'})
-            ), speaker_budget.path('finalization'):
+            ), speaker_budget.path('end' if trigger is ProcessingTrigger.CLIENT_FINALIZE else 'finalization'):
                 conversation = await run_blocking(
                     lifecycle_executor(uid),
                     process_conversation,
