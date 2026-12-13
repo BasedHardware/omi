@@ -28,6 +28,8 @@ func main() {
 
 	var err error
 	switch {
+	case flag.NFlag() == 0 && flag.NArg() == 0:
+		err = errors.New("explicit mode (--bench, --mode, --workerd, or WAV inputs) required")
 	case *batchSize < 1 || *batchSize > gpufeed.MaxBatchUnits:
 		err = errors.New("batch size must be in [1,8]")
 	case *mode != "sim" && *mode != "real", *mode == "real" && (*bench || *workers < 1 || *workers > 3), *mode == "sim" && (*remote || *language != ""):
