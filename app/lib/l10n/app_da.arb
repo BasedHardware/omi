@@ -5188,6 +5188,8 @@
     "phoneOnlySavePreparing": "Forbereder {done} af {total}",
     "phoneOnlySavePartial": "Gemte {saved} af {total} filer. {failed} kunne ikke læses.",
     "phoneOnlySaveNoSpace": "Ikke nok ledig plads. Det kræver ca. {gigabytes} GB ledig plads at gemme denne lyd.",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{1 optagelse kan ikke knyttes til din konto} other{{count} optagelser kan ikke knyttes til din konto}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{Den kan stamme fra en anden konto, der er brugt på denne telefon.} other{De kan stamme fra en anden konto, der er brugt på denne telefon.}}",
     "phoneOnlyDownloadAll": "Download alle",
     "captureCheckSttKey": "Tjek API-nøgle",
     "captureSttAudioRefused": "Noget lyd er ikke transskriberet",

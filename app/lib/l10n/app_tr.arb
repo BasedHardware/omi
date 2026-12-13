@@ -5181,6 +5181,8 @@
     "phoneOnlySavePreparing": "Hazırlanıyor: {done}/{total}",
     "phoneOnlySavePartial": "Kaydedilen: {saved}/{total} dosya. Okunamayan: {failed}.",
     "phoneOnlySaveNoSpace": "Yeterli boş alan yok. Bu sesi kaydetmek için yaklaşık {gigabytes} GB boş alan gerekiyor.",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{1 kayıt hesabınızla eşleştirilemiyor} other{{count} kayıt hesabınızla eşleştirilemiyor}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{Bu telefonda kullanılan başka bir hesaba ait olabilir.} other{Bu telefonda kullanılan başka bir hesaba ait olabilirler.}}",
     "phoneOnlyDownloadAll": "Tümünü indir",
     "captureCheckSttKey": "API anahtarını kontrol edin",
     "captureSttAudioRefused": "Sesin bir kısmı metne dökülmedi",

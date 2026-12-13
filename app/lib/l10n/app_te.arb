@@ -12620,6 +12620,8 @@
     "phoneOnlySavePreparing": "సిద్ధమవుతోంది {done}/{total}",
     "phoneOnlySavePartial": "సేవ్ చేసినవి: {saved}/{total} ఫైళ్లు. చదవలేనివి: {failed}.",
     "phoneOnlySaveNoSpace": "తగినంత ఖాళీ స్థలం లేదు. ఈ ఆడియోను సేవ్ చేయడానికి సుమారు {gigabytes} GB ఖాళీ స్థలం కావాలి.",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{1 రికార్డింగ్‌ను మీ ఖాతాతో సరిపోల్చలేకపోయాం} other{{count} రికార్డింగ్‌లను మీ ఖాతాతో సరిపోల్చలేకపోయాం}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{ఇది ఈ ఫోన్‌లో ఉపయోగించిన వేరే ఖాతాకు చెందినది కావచ్చు.} other{ఇవి ఈ ఫోన్‌లో ఉపయోగించిన వేరే ఖాతాకు చెందినవి కావచ్చు.}}",
     "phoneOnlyDownloadAll": "అన్నింటినీ డౌన్‌లోడ్ చేయండి",
     "captureCheckSttKey": "API కీని తనిఖీ చేయండి",
     "captureSttAudioRefused": "కొంత ఆడియో ట్రాన్స్‌క్రైబ్ కాలేదు",

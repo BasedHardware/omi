@@ -12620,6 +12620,8 @@
     "phoneOnlySavePreparing": "Inihahanda ang {done} sa {total}",
     "phoneOnlySavePartial": "Na-save ang {saved} sa {total} file. Hindi nabasa ang {failed}.",
     "phoneOnlySaveNoSpace": "Kulang ang libreng espasyo. Kailangan ng mga {gigabytes} GB na libreng espasyo para i-save ang audio na ito.",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{Hindi maitugma sa account mo ang 1 recording} other{Hindi maitugma sa account mo ang {count} recording}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{Maaaring galing ito sa ibang account na ginamit sa teleponong ito.} other{Maaaring galing ang mga ito sa ibang account na ginamit sa teleponong ito.}}",
     "phoneOnlyDownloadAll": "I-download lahat",
     "captureCheckSttKey": "Suriin ang API key",
     "captureSttAudioRefused": "May audio na hindi na-transcribe",

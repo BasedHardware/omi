@@ -17237,6 +17237,28 @@ class AppLocalizationsId extends AppLocalizations {
   }
 
   @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count rekaman tidak dapat dicocokkan dengan akun Anda',
+      one: '1 rekaman tidak dapat dicocokkan dengan akun Anda',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Rekaman ini mungkin berasal dari akun lain yang pernah digunakan di ponsel ini.',
+      one: 'Rekaman ini mungkin berasal dari akun lain yang pernah digunakan di ponsel ini.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get phoneOnlyDownloadAll => 'Unduh semua';
 
   @override

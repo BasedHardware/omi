@@ -12620,6 +12620,8 @@
     "phoneOnlySavePreparing": "Pripravljanje {done} od {total}",
     "phoneOnlySavePartial": "Shranjeno: {saved} od {total} datotek. Ni bilo mogoče prebrati: {failed}.",
     "phoneOnlySaveNoSpace": "Ni dovolj prostora. Za shranjevanje tega zvoka potrebujete približno {gigabytes} GB.",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{Posnetka ni mogoče povezati z vašim računom} other{Posnetki, ki jih ni mogoče povezati z vašim računom: {count}}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{Morda je iz drugega računa, ki je bil uporabljen v tem telefonu.} other{Morda so iz drugega računa, ki je bil uporabljen v tem telefonu.}}",
     "phoneOnlyDownloadAll": "Prenesite vse",
     "captureCheckSttKey": "Preverite ključ API",
     "captureSttAudioRefused": "Del zvoka ni prepisan",

@@ -17260,6 +17260,28 @@ class AppLocalizationsMs extends AppLocalizations {
   }
 
   @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count rakaman tidak dapat dipadankan dengan akaun anda',
+      one: '1 rakaman tidak dapat dipadankan dengan akaun anda',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Rakaman ini mungkin daripada akaun lain yang pernah digunakan pada telefon ini.',
+      one: 'Rakaman ini mungkin daripada akaun lain yang pernah digunakan pada telefon ini.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get phoneOnlyDownloadAll => 'Muat turun semua';
 
   @override

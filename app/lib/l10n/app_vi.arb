@@ -5146,6 +5146,8 @@
     "phoneOnlySavePreparing": "Đang chuẩn bị {done}/{total}",
     "phoneOnlySavePartial": "Đã lưu {saved}/{total} tệp. Không đọc được {failed} tệp.",
     "phoneOnlySaveNoSpace": "Không đủ dung lượng trống. Cần khoảng {gigabytes} GB trống để lưu âm thanh này.",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{1 bản ghi âm không thể khớp với tài khoản của bạn} other{{count} bản ghi âm không thể khớp với tài khoản của bạn}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{Bản ghi âm này có thể đến từ một tài khoản khác đã dùng trên điện thoại này.} other{Các bản ghi âm này có thể đến từ một tài khoản khác đã dùng trên điện thoại này.}}",
     "phoneOnlyDownloadAll": "Tải xuống tất cả",
     "captureCheckSttKey": "Kiểm tra khóa API",
     "captureSttAudioRefused": "Một phần âm thanh chưa được phiên âm",

@@ -5146,6 +5146,8 @@
     "phoneOnlySavePreparing": "Sagatavo {done} no {total}",
     "phoneOnlySavePartial": "Saglabāti: {saved} no {total} failiem. Neizdevās nolasīt: {failed}.",
     "phoneOnlySaveNoSpace": "Nepietiek brīvas vietas. Lai saglabātu šo audio, nepieciešami aptuveni {gigabytes} GB.",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{Ierakstu nevar sasaistīt ar jūsu kontu} other{Ieraksti, kurus nevar sasaistīt ar jūsu kontu: {count}}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{Tas var būt no cita konta, kas izmantots šajā tālrunī.} other{Tie var būt no cita konta, kas izmantots šajā tālrunī.}}",
     "phoneOnlyDownloadAll": "Lejupielādēt visu",
     "captureCheckSttKey": "Pārbaudiet API atslēgu",
     "captureSttAudioRefused": "Daļa audio netranskribēta",

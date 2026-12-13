@@ -17280,6 +17280,28 @@ class AppLocalizationsTe extends AppLocalizations {
   }
 
   @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count రికార్డింగ్‌లను మీ ఖాతాతో సరిపోల్చలేకపోయాం',
+      one: '1 రికార్డింగ్‌ను మీ ఖాతాతో సరిపోల్చలేకపోయాం',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'ఇవి ఈ ఫోన్‌లో ఉపయోగించిన వేరే ఖాతాకు చెందినవి కావచ్చు.',
+      one: 'ఇది ఈ ఫోన్‌లో ఉపయోగించిన వేరే ఖాతాకు చెందినది కావచ్చు.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get phoneOnlyDownloadAll => 'అన్నింటినీ డౌన్‌లోడ్ చేయండి';
 
   @override

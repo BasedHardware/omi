@@ -17290,6 +17290,28 @@ class AppLocalizationsRo extends AppLocalizations {
   }
 
   @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Înregistrări care nu pot fi asociate contului tău: $count',
+      one: '1 înregistrare nu poate fi asociată contului tău',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Pot proveni de la alt cont folosit pe acest telefon.',
+      one: 'Poate proveni de la alt cont folosit pe acest telefon.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get phoneOnlyDownloadAll => 'Descarcă tot';
 
   @override

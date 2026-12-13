@@ -17211,6 +17211,28 @@ class AppLocalizationsCs extends AppLocalizations {
   }
 
   @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Nahrávky, které nelze přiřadit k vašemu účtu: $count',
+      one: '1 nahrávku nelze přiřadit k vašemu účtu',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Mohou pocházet z jiného účtu používaného v tomto telefonu.',
+      one: 'Může pocházet z jiného účtu používaného v tomto telefonu.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get phoneOnlyDownloadAll => 'Stáhnout vše';
 
   @override

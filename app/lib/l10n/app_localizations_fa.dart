@@ -17210,6 +17210,28 @@ class AppLocalizationsFa extends AppLocalizations {
   }
 
   @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count ضبط را نمی‌توان با حساب شما مطابقت داد',
+      one: '۱ ضبط را نمی‌توان با حساب شما مطابقت داد',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'ممکن است از حساب دیگری باشند که در این تلفن استفاده شده است.',
+      one: 'ممکن است از حساب دیگری باشد که در این تلفن استفاده شده است.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get phoneOnlyDownloadAll => 'دانلود همه';
 
   @override

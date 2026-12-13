@@ -17277,6 +17277,28 @@ class AppLocalizationsBg extends AppLocalizations {
   }
 
   @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count записа не могат да бъдат свързани с профила ви',
+      one: '1 запис не може да бъде свързан с профила ви',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Може да са от друг профил, използван на този телефон.',
+      one: 'Може да е от друг профил, използван на този телефон.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get phoneOnlyDownloadAll => 'Изтегли всички';
 
   @override

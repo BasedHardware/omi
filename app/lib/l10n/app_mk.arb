@@ -12620,6 +12620,8 @@
     "phoneOnlySavePreparing": "Подготовка {done} од {total}",
     "phoneOnlySavePartial": "Зачувани: {saved} од {total} датотеки. Не можеа да се прочитаат: {failed}.",
     "phoneOnlySaveNoSpace": "Нема доволно слободен простор. За зачувување на овој звук потребни се околу {gigabytes} GB.",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{1 снимка не може да се поврзе со вашата сметка} other{{count} снимки не можат да се поврзат со вашата сметка}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{Можеби е од друга сметка користена на овој телефон.} other{Можеби се од друга сметка користена на овој телефон.}}",
     "phoneOnlyDownloadAll": "Преземи сè",
     "captureCheckSttKey": "Проверете го API клучот",
     "captureSttAudioRefused": "Дел од аудиото не е транскрибиран",

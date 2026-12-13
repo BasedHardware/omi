@@ -647,7 +647,11 @@ surfaced as its held rows; `owner_unknown` remains an aggregate diagnostic.
 Save All, the phone's one audio export, also saves them as WAV files (David's 2026-12-08
 decision for REQ-004, SCA-8066). `orphan_audio_export.dart` takes its own read-only census:
 it adopts nothing, spends no recovery budget, writes no dry-run report, reclaim journal or
-frame cache, and the files stay where they are with their custody unchanged.
+frame cache, and the files stay where they are with their custody unchanged. Audio only a
+quarantined index lists is exported unless that index names another account for it. Only a
+quarantined row naming the signed-in account proves a file is theirs; every other exported
+file (`owner_unknown`, unadopted batch, unowned quarantined row) may be another account's, so
+Save All asks once, with their count, before building any WAV, and Cancel saves nothing.
 
 ## Stranded orphan reclaim
 

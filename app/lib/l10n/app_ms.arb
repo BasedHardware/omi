@@ -5146,6 +5146,8 @@
     "phoneOnlySavePreparing": "Menyediakan {done} daripada {total}",
     "phoneOnlySavePartial": "{saved} daripada {total} fail disimpan. {failed} tidak dapat dibaca.",
     "phoneOnlySaveNoSpace": "Ruang kosong tidak mencukupi. Menyimpan audio ini memerlukan kira-kira {gigabytes} GB.",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{1 rakaman tidak dapat dipadankan dengan akaun anda} other{{count} rakaman tidak dapat dipadankan dengan akaun anda}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{Rakaman ini mungkin daripada akaun lain yang pernah digunakan pada telefon ini.} other{Rakaman ini mungkin daripada akaun lain yang pernah digunakan pada telefon ini.}}",
     "phoneOnlyDownloadAll": "Muat turun semua",
     "captureCheckSttKey": "Semak kunci API",
     "captureSttAudioRefused": "Sebahagian audio tidak ditranskrip",

@@ -12620,6 +12620,8 @@
     "phoneOnlySavePreparing": "தயாராகிறது {done}/{total}",
     "phoneOnlySavePartial": "சேமிக்கப்பட்டவை: {saved}/{total} கோப்புகள். படிக்க முடியாதவை: {failed}.",
     "phoneOnlySaveNoSpace": "போதுமான இடம் இல்லை. இந்த ஆடியோவைச் சேமிக்க சுமார் {gigabytes} GB இடம் தேவை.",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{1 பதிவை உங்கள் கணக்குடன் பொருத்த முடியவில்லை} other{{count} பதிவுகளை உங்கள் கணக்குடன் பொருத்த முடியவில்லை}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{இது இந்த ஃபோனில் பயன்படுத்தப்பட்ட வேறொரு கணக்கிலிருந்து வந்திருக்கலாம்.} other{இவை இந்த ஃபோனில் பயன்படுத்தப்பட்ட வேறொரு கணக்கிலிருந்து வந்திருக்கலாம்.}}",
     "phoneOnlyDownloadAll": "அனைத்தையும் பதிவிறக்கவும்",
     "captureCheckSttKey": "API விசையைச் சரிபார்க்கவும்",
     "captureSttAudioRefused": "சில ஆடியோவுக்கு எழுத்துப்பெயர்ப்பு இல்லை",

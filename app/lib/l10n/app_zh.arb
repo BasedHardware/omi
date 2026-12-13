@@ -5146,6 +5146,8 @@
     "phoneOnlySavePreparing": "正在准备 {done}/{total}",
     "phoneOnlySavePartial": "已保存的文件：{saved}/{total} 个。无法读取：{failed} 个。",
     "phoneOnlySaveNoSpace": "可用空间不足。保存这些音频大约需要 {gigabytes} GB 可用空间。",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{有 1 条录音无法与你的账号匹配} other{有 {count} 条录音无法与你的账号匹配}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{它可能来自这台手机上用过的其他账号。} other{它们可能来自这台手机上用过的其他账号。}}",
     "phoneOnlyDownloadAll": "下载全部",
     "captureCheckSttKey": "请检查 API 密钥",
     "captureSttAudioRefused": "部分音频未转写",

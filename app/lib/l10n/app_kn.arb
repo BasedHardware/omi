@@ -12620,6 +12620,8 @@
     "phoneOnlySavePreparing": "ಸಿದ್ಧಪಡಿಸಲಾಗುತ್ತಿದೆ {done}/{total}",
     "phoneOnlySavePartial": "ಉಳಿಸಲಾಗಿದೆ: {saved}/{total} ಫೈಲ್‌ಗಳು. ಓದಲಾಗದವು: {failed}.",
     "phoneOnlySaveNoSpace": "ಸಾಕಷ್ಟು ಖಾಲಿ ಸ್ಥಳವಿಲ್ಲ. ಈ ಆಡಿಯೊ ಉಳಿಸಲು ಸುಮಾರು {gigabytes} GB ಖಾಲಿ ಸ್ಥಳ ಬೇಕು.",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{1 ರೆಕಾರ್ಡಿಂಗ್ ಅನ್ನು ನಿಮ್ಮ ಖಾತೆಗೆ ಹೊಂದಿಸಲು ಸಾಧ್ಯವಿಲ್ಲ} other{{count} ರೆಕಾರ್ಡಿಂಗ್‌ಗಳನ್ನು ನಿಮ್ಮ ಖಾತೆಗೆ ಹೊಂದಿಸಲು ಸಾಧ್ಯವಿಲ್ಲ}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{ಇದು ಈ ಫೋನ್‌ನಲ್ಲಿ ಬಳಸಿದ ಬೇರೆ ಖಾತೆಯದ್ದಾಗಿರಬಹುದು.} other{ಇವು ಈ ಫೋನ್‌ನಲ್ಲಿ ಬಳಸಿದ ಬೇರೆ ಖಾತೆಯವಾಗಿರಬಹುದು.}}",
     "phoneOnlyDownloadAll": "ಎಲ್ಲವನ್ನೂ ಡೌನ್‌ಲೋಡ್ ಮಾಡಿ",
     "captureCheckSttKey": "API ಕೀ ಪರಿಶೀಲಿಸಿ",
     "captureSttAudioRefused": "ಕೆಲವು ಆಡಿಯೋ ಪ್ರತಿಲಿಪಿಗೊಂಡಿಲ್ಲ",

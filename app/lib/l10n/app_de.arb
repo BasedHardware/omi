@@ -5146,6 +5146,8 @@
     "phoneOnlySavePreparing": "Vorbereitung {done} von {total}",
     "phoneOnlySavePartial": "{saved} von {total} Dateien gespeichert. {failed} konnten nicht gelesen werden.",
     "phoneOnlySaveNoSpace": "Nicht genug freier Speicher. Zum Speichern dieser Audiodateien werden etwa {gigabytes} GB benötigt.",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{1 Aufnahme kann deinem Konto nicht zugeordnet werden} other{{count} Aufnahmen können deinem Konto nicht zugeordnet werden}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{Sie stammt möglicherweise von einem anderen Konto, das auf diesem Telefon verwendet wurde.} other{Sie stammen möglicherweise von einem anderen Konto, das auf diesem Telefon verwendet wurde.}}",
     "phoneOnlyDownloadAll": "Alle herunterladen",
     "captureCheckSttKey": "API-Schlüssel prüfen",
     "captureSttAudioRefused": "Einige Audiodaten nicht transkribiert",

@@ -5146,6 +5146,8 @@
     "phoneOnlySavePreparing": "Підготовка {done} з {total}",
     "phoneOnlySavePartial": "Збережено: {saved} з {total} файлів. Не вдалося прочитати: {failed}.",
     "phoneOnlySaveNoSpace": "Недостатньо вільного місця. Для збереження цього аудіо потрібно близько {gigabytes} ГБ.",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{1 запис не вдається пов'язати з вашим акаунтом} other{Записи, які не вдається пов'язати з вашим акаунтом: {count}}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{Він може бути з іншого акаунта, який використовувався на цьому телефоні.} other{Вони можуть бути з іншого акаунта, який використовувався на цьому телефоні.}}",
     "phoneOnlyDownloadAll": "Завантажити все",
     "captureCheckSttKey": "Перевірте API-ключ",
     "captureSttAudioRefused": "Частину аудіо не транскрибовано",

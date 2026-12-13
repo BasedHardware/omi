@@ -5146,6 +5146,8 @@
     "phoneOnlySavePreparing": "Valmistellaan {done}/{total}",
     "phoneOnlySavePartial": "Tallennettu {saved}/{total} tiedostoa. Ei voitu lukea: {failed}.",
     "phoneOnlySaveNoSpace": "Vapaata tilaa ei ole tarpeeksi. Tämän äänen tallentamiseen tarvitaan noin {gigabytes} Gt.",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{Yhtä tallennetta ei voida yhdistää tiliisi} other{{count} tallennetta ei voida yhdistää tiliisi}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{Se voi olla toiselta tililtä, jota on käytetty tässä puhelimessa.} other{Ne voivat olla toiselta tililtä, jota on käytetty tässä puhelimessa.}}",
     "phoneOnlyDownloadAll": "Lataa kaikki",
     "captureCheckSttKey": "Tarkista API-avain",
     "captureSttAudioRefused": "Osa äänestä litteroimatta",

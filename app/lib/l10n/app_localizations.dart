@@ -30087,6 +30087,18 @@ abstract class AppLocalizations {
   /// **'Not enough free space. Saving this audio needs about {gigabytes} GB free.'**
   String phoneOnlySaveNoSpace(int gigabytes);
 
+  /// Title of the confirm shown before Download all saves audio files that no record on this phone matches to the signed-in account. {count} is how many such files. Buttons: Cancel / Continue.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 recording can\'t be matched to your account} other{{count} recordings can\'t be matched to your account}}'**
+  String phoneOnlySaveUnmatchedTitle(int count);
+
+  /// Body of the same confirm, under phoneOnlySaveUnmatchedTitle: the unmatched recordings may belong to another account that was signed in on this phone. {count} is how many (singular or plural pronoun).
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{It may come from another account used on this phone.} other{They may come from another account used on this phone.}}'**
+  String phoneOnlySaveUnmatchedMessage(int count);
+
   /// Button in Activity > On this phone that downloads every audio recording on the phone as audio files in one share sheet
   ///
   /// In en, this message translates to:
