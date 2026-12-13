@@ -15225,6 +15225,19 @@ class AppLocalizationsFa extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'پرداخت سالانهٔ شما به مبلغ $yearly انجام نشد. در $date یا پس از آن، شما را به طرح ماهانه با $monthly در ماه منتقل می‌کنیم. برای ماندن در طرح سالانه کارت خود را به‌روز کنید یا از $settings لغو کنید.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'اکنون در طرح ماهانه هستید';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return 'در $date مبلغ $price کسر شد و اشتراک هر ماه تمدید می‌شود. از $settings لغو کنید. برای بازپرداخت به $email پیام بدهید.';
+  }
+
+  @override
   String get trialChargeDeclinedMessage => 'طرح Omi شما شروع نشد. برای فعال کردن آن، کارت خود را به‌روز کنید.';
 
   @override

@@ -10,10 +10,16 @@ serviceAccount:
   gcpServiceAccount: neg-coverage-exporter@based-hardware.iam.gserviceaccount.com
 
 project: based-hardware
-backendService: custom-domains-api-omi-me-backend-listen-49a4-be
-negName: prod-backend-listen-neg
 backendNamespace: prod-omi-backend
-podSelector: app.kubernetes.io/instance=prod-omi-backend-listen
+slots:
+  a:
+    backendService: custom-domains-api-omi-me-backend-listen-49a4-be
+    negName: prod-backend-listen-neg
+    podSelector: app.kubernetes.io/instance=prod-omi-backend-listen
+  b:
+    backendService: custom-domains-api-omi-me-backend-listen-slot-b-49a4-be
+    negName: prod-backend-listen-slot-b-neg
+    podSelector: app.kubernetes.io/instance=prod-omi-backend-listen-slot-b
 zones: us-central1-a,us-central1-b,us-central1-c,us-central1-f
 intervalSeconds: 60
 port: 8080

@@ -14981,6 +14981,19 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return '您的年付款项 $yearly 未能扣款成功。自 $date 起，我们会将您转为每月 $monthly 的月付套餐。如需保留年付套餐，请更新您的银行卡，或在 $settings 中取消。';
+  }
+
+  @override
+  String get monthlyMoveTitle => '您现已转为月付套餐';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return '已于 $date 扣款 $price，套餐按月续订。可在 $settings 中取消。如需退款，请发邮件至 $email。';
+  }
+
+  @override
   String get trialChargeDeclinedMessage => '您的 Omi 方案未能开始。更新银行卡即可开启。';
 
   @override

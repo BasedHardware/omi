@@ -15140,6 +15140,19 @@ class AppLocalizationsAr extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'لم تنجح دفعتك السنوية البالغة $yearly. في $date أو بعده سننقلك إلى الخطة الشهرية بسعر $monthly شهريًا. حدّث بطاقتك للبقاء على الخطة السنوية، أو ألغِ من $settings.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'أنت الآن على الخطة الشهرية';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return 'في $date تم خصم $price ويتجدد الاشتراك شهريًا. ألغِ من $settings. لطلب استرداد المبلغ، راسلنا على $email.';
+  }
+
+  @override
   String get trialChargeDeclinedMessage => 'لم تبدأ خطة Omi الخاصة بك. حدّث بطاقتك لتفعيلها.';
 
   @override

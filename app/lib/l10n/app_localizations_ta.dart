@@ -15329,6 +15329,19 @@ class AppLocalizationsTa extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'உங்கள் $yearly ஆண்டுக் கட்டணம் செலுத்தப்படவில்லை. $date அன்று அல்லது அதன் பிறகு, மாதம் $monthly கட்டணத்தில் மாதாந்திரத் திட்டத்திற்கு உங்களை மாற்றுவோம். ஆண்டுத் திட்டத்தில் தொடர உங்கள் கார்டைப் புதுப்பிக்கவும், அல்லது $settings இல் ரத்து செய்யவும்.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'நீங்கள் இப்போது மாதாந்திரத் திட்டத்தில் உள்ளீர்கள்';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return '$date அன்று $price வசூலிக்கப்பட்டது, இது மாதந்தோறும் புதுப்பிக்கப்படும். $settings இல் ரத்து செய்யவும். பணத்தைத் திரும்பப் பெற $email க்கு எழுதவும்.';
+  }
+
+  @override
   String get trialChargeDeclinedMessage =>
       'உங்கள் Omi திட்டம் தொடங்கவில்லை. அதை இயக்க உங்கள் கார்டைப் புதுப்பிக்கவும்.';
 

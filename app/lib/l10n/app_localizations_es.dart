@@ -15270,6 +15270,19 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'Tu pago anual de $yearly no se pudo cobrar. A partir del $date te pasaremos al plan mensual por $monthly al mes. Actualiza tu tarjeta para seguir con el plan anual o cancela en $settings.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'Ahora tienes el plan mensual';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return 'El $date se cobraron $price y el plan se renueva cada mes. Cancela en $settings. Para pedir un reembolso, escribe a $email.';
+  }
+
+  @override
   String get trialChargeDeclinedMessage => 'Tu plan de Omi no empezó. Actualiza tu tarjeta para activarlo.';
 
   @override

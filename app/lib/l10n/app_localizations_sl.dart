@@ -15251,6 +15251,19 @@ class AppLocalizationsSl extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'Vaše letno plačilo $yearly ni uspelo. $date ali pozneje vas bomo prestavili na mesečni paket za $monthly na mesec. Posodobite kartico, če želite ostati pri letnem, ali prekličite v $settings.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'Zdaj imate mesečni paket';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return '$date je bilo zaračunano $price, paket se obnavlja mesečno. Prekličite v $settings. Za vračilo pišite na $email.';
+  }
+
+  @override
   String get trialChargeDeclinedMessage => 'Vaš paket Omi se ni začel. Posodobite kartico, da ga vklopite.';
 
   @override

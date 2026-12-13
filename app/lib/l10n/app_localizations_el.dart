@@ -15326,6 +15326,19 @@ class AppLocalizationsEl extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'Η ετήσια πληρωμή σας των $yearly δεν ολοκληρώθηκε. Στις $date ή αργότερα θα σας μεταφέρουμε στο μηνιαίο πρόγραμμα με $monthly τον μήνα. Ενημερώστε την κάρτα σας για να μείνετε στο ετήσιο ή ακυρώστε από $settings.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'Είστε πλέον στο μηνιαίο πρόγραμμα';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return 'Στις $date χρεώθηκαν $price και το πρόγραμμα ανανεώνεται κάθε μήνα. Ακυρώστε από $settings. Για επιστροφή χρημάτων, γράψτε στο $email.';
+  }
+
+  @override
   String get trialChargeDeclinedMessage =>
       'Το πρόγραμμα Omi δεν ξεκίνησε. Ενημερώστε την κάρτα σας για να το ενεργοποιήσετε.';
 

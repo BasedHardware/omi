@@ -240,7 +240,7 @@ def play_subscription(state: PlayState, now: Optional[int] = None) -> Subscripti
 
 
 def _grant(uid: str, state: PlayState, token_hash: str) -> Subscription:
-    # Same write + side effects as the Stripe upgrade paths (routers/monthly_switch._store).
+    # Same write + side effects as the Stripe upgrade paths (utils/monthly_switch_plan.store).
     subscription = play_subscription(state)
     play_db.set_user_fields(
         uid,

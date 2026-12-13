@@ -35,9 +35,8 @@ notice in the parity cohort. It then:
 
 Enabling sends no traffic. Only the api.omi.me URL map routes requests, and
 only `canary.py plan` changes it, one stage at a time behind the map
-fingerprint. The path rule matches all methods, so the method contract is the
-handler's: apid mounts only GET, and the gate requires every non-GET on the
-canary arm to be a 405, like Python.
+fingerprint. The path rule matches all methods. apid mounts only GET and
+handles CORS preflights before routing.
 
 ### Prerequisites, each separately approved
 
@@ -63,16 +62,27 @@ the canary and incumbent arms by backend service:
 | 5xx share | ≤ 0.1%, and ≤ incumbent + 0.05 points |
 | p99 latency | ≤ 1000 ms and ≤ max(1.25 × incumbent, incumbent + 50 ms) |
 | Parity (body and headers against Python, `scripts/parity`) | 0 mismatches; `Content-Type: application/json` |
-| Non-GET on the canary arm | every one a 405 |
+| Non-GET on the canary arm | 405, with an exception for OPTIONS at 200 or 400 |
 | Data | ≥ 60 min, ≥ 300 canary requests, ≥ 1 parity sample, else HOLD |
+
+From that same load-balancer window, supply
+`canary.non_get` as `{"requests": 5, "status_405": 3, "options_status_200_or_400": 2}`.
+Count every non-GET request in `requests` and every non-GET 405 in `status_405`.
+For `options_status_200_or_400`, count only entries with
+`httpRequest.requestMethod = "OPTIONS"` and `httpRequest.status` equal to 200
+or 400. Include the field with a zero count when there are no such entries.
+The gate uses this count for preflights. Plain OPTIONS reaching the router
+must return 405. The arm-wide request, 5xx and latency measurements still
+include preflights.
 
 At 100% the incumbent arm is empty, so the observation carries `baseline`: the
 incumbent's 5xx count, requests and p99 from the last 50% window. Without one,
 relative checks cannot run and the gate HOLDs; absolute limits still roll back.
 `ADVANCE` names the next stage, `SERVING` means 100% passed. Any breach returns
 `ROLLBACK` to weight 0, even on thin data. The inverse from any stage is
-`plan --to-weight 0`, which removes the rule; requests fall back to `backend`
-at once. `canary.enabled=false` afterwards removes the NEG endpoints.
+`plan --to-weight 0`, which removes the rule so requests fall back to `backend`
+at once. The planner verifies that destination at every stage.
+`canary.enabled=false` afterwards removes the NEG endpoints.
 
 ### Python handler deletion readiness
 
