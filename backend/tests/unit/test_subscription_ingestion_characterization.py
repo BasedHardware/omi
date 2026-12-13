@@ -1131,7 +1131,9 @@ def test_schedule_currently_overwrites_different_valid_paid_subscription(lane, s
         },
     }
     run(lane)
-    assert lane.current.plan == PlanType.basic
+    # Known residual: schedule_transition runs no different-id shield, so the old sub still overwrites the
+    # stored row. Since SCA-8944 its paid, still-running period keeps the old sub's paid-through grace.
+    assert lane.current.plan == PlanType.plus
     assert lane.current.stripe_subscription_id == 'sub-old'
 
 
