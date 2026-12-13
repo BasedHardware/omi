@@ -154,22 +154,7 @@ extension AppState {
 
       if sttSession.useLocalSTT {
         log("Transcription: ON-DEVICE Parakeet mode (OMI_LOCAL_STT) — no cloud STT")
-        // Segments are delivered on the main actor by the service, so no Task hop here.
-        let onLocalSegments: LocalTranscriptionService.SegmentsHandler = { [weak self] segments in
-          self?.handleBackendSegments(segments)
-        }
-        // If the on-device model can't load, fall back to cloud STT instead of recording
-        // into a void (the failure is otherwise silent — a blank transcript).
-        let onModelLoadFailed: @MainActor () -> Void = { [weak self] in
-          self?.handleLocalSTTModelLoadFailure()
-        }
-        // Mic = the user; system audio = another speaker. Transcribed separately for diarization.
-        let mic = LocalTranscriptionService(language: languageSelection, isUser: true)
-        mic.start(onSegments: onLocalSegments, onModelLoadFailed: onModelLoadFailed)
-        localMicService = mic
-        let system = LocalTranscriptionService(language: languageSelection, isUser: false)
-        system.start(onSegments: onLocalSegments, onModelLoadFailed: onModelLoadFailed)
-        localSystemService = system
+        startLocalTranscription(languageSelection)
       } else {
         // Always streaming via Python backend /v4/listen
         transcriptionService = try TranscriptionService(
@@ -989,6 +974,26 @@ extension AppState {
     return nil
   }
 
+  private func startLocalTranscription(_ language: STTLanguageCapability.Selection) {
+    var reportedGap = false
+    let onGap: @MainActor (Range<Double>) -> Void = { _ in
+      guard !reportedGap else { return }
+      reportedGap = true
+      OmiToastCenter.shared.notice(
+        "Part of this recording couldn't be transcribed on this Mac.", systemImage: "exclamationmark.triangle")
+    }
+    func start(isUser: Bool) -> LocalTranscriptionService {
+      let service = LocalTranscriptionService(language: language, isUser: isUser, onWindowGap: onGap)
+      service.start(
+        onSegments: { [weak self] in self?.handleBackendSegments($0) },
+        onModelLoadFailed: { [weak self] in self?.handleLocalSTTModelLoadFailure() }
+      )
+      return service
+    }
+    localMicService = start(isUser: true)
+    localSystemService = start(isUser: false)
+  }
+
   /// On-device Parakeet failed to load — fall back to cloud STT instead of silently recording a
   /// blank transcript. Cleanly stops the dead on-device session and restarts the SAME recording in
   /// cloud mode (no fragile mid-stream audio rerouting). Sticky for the app run so we don't retry a
@@ -1245,25 +1250,7 @@ extension AppState {
     do {
       let languageSelection = AssistantSettings.shared.transcriptionLanguageSelection
       if sttSession.useLocalSTT {
-        // On-device mode: re-arm fresh local Parakeet instances (mic + system) for the next
-        // conversation — do NOT reconnect the cloud WebSocket. Stopping the old ones flushes
-        // their final tails; the source-routed capture callbacks feed the new instances.
-        let onLocalSegments: LocalTranscriptionService.SegmentsHandler = { [weak self] segments in
-          self?.handleBackendSegments(segments)
-        }
-        // Mirror startTranscription: wire onModelLoadFailed so a Parakeet model
-        // load failure on the re-armed instances falls back to cloud instead of
-        // recording into a void (a silent blank transcript). Without this, every
-        // conversation after the first in a session loses that protection.
-        let onModelLoadFailed: @MainActor () -> Void = { [weak self] in
-          self?.handleLocalSTTModelLoadFailure()
-        }
-        let mic = LocalTranscriptionService(language: languageSelection, isUser: true)
-        mic.start(onSegments: onLocalSegments, onModelLoadFailed: onModelLoadFailed)
-        localMicService = mic
-        let system = LocalTranscriptionService(language: languageSelection, isUser: false)
-        system.start(onSegments: onLocalSegments, onModelLoadFailed: onModelLoadFailed)
-        localSystemService = system
+        startLocalTranscription(languageSelection)
         // CoreAudio callbacks capture their local transcription sinks when the
         // tap starts. Rebuild them so audio reaches these fresh services rather
         // than the retired instances whose tails were just flushed.
