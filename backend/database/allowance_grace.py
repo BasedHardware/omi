@@ -1,6 +1,5 @@
 """The automatic grace grant: the account fields it is decided on and its one users-root write."""
 
-from collections.abc import Mapping
 from typing import Any
 
 from google.cloud import firestore
@@ -17,18 +16,8 @@ def read_account(uid: str, *, firestore_client: Any = None) -> dict | None:
     return (snapshot.to_dict() or {}) if snapshot.exists else None
 
 
-def open_to_grant(record: Any, grant_id: str, ended_by: int) -> bool:
-    """No credit on record, or only an earlier grace that ended at or before ``ended_by``."""
-    if not record:
-        return True
-    if not isinstance(record, Mapping) or set(record) != {grant_id} or not isinstance(record[grant_id], Mapping):
-        return False
-    expires_at = record[grant_id].get('expires_at')
-    return type(expires_at) is int and expires_at <= ended_by
-
-
-def write_grant(uid: str, grant_id: str, entry: dict[str, int], *, ended_by: int, firestore_client: Any = None) -> bool:
-    """Store the grant unless the account is being deleted or is not open to one (``open_to_grant``).
+def write_grant(uid: str, grant_id: str, entry: dict[str, int], *, firestore_client: Any = None) -> bool:
+    """Store the grant unless the account is being deleted or already has a credit on record.
 
     An update, never a merge: an erased users root is not restored.
     """
@@ -40,7 +29,7 @@ def write_grant(uid: str, grant_id: str, entry: dict[str, int], *, ended_by: int
     @firestore.transactional
     def write(transaction) -> bool:
         snapshot = ref.get([FIELD], transaction=transaction)
-        if not snapshot.exists or not open_to_grant((snapshot.to_dict() or {}).get(FIELD), grant_id, ended_by):
+        if not snapshot.exists or (snapshot.to_dict() or {}).get(FIELD):
             return False
         transaction.update(ref, {FIELD: {grant_id: entry}})
         return True

@@ -1,4 +1,4 @@
-"""The automatic grace credit of a free owner with parked audio, written at the owner check."""
+"""One automatic grace credit per free owner with parked audio, written at the owner check."""
 
 from types import SimpleNamespace
 
@@ -25,9 +25,8 @@ def world(monkeypatch):
     monkeypatch.setattr(grace.grace_db, 'read_account', lambda uid: state.account)
     monkeypatch.setattr(grace, '_spent', lambda uid: state.spent)
 
-    def write(uid, grant_id, entry, *, ended_by):
+    def write(uid, grant_id, entry):
         state.writes.append((uid, grant_id, entry))
-        state.ended_by = ended_by
         return state.written
 
     monkeypatch.setattr(grace.grace_db, 'write_grant', write)
@@ -38,53 +37,29 @@ def owner(held=40):
     return {'owner_id': 'synthetic-owner', 'held_count': held}
 
 
-def test_free_owner_out_of_minutes_gets_one_three_day_grant(world):
+def test_free_owner_out_of_minutes_gets_one_two_day_grant(world):
     assert grace.AutoGrace(clock=lambda: NOW).offer(owner(), NOW) is True
     ((uid, grant_id, entry),) = world.writes
     assert (uid, grant_id) == ('synthetic-owner', policy.GRANT_ID)
     assert entry == {
-        'seconds': 3 * 24 * 3600,
+        'seconds': 2 * 24 * 3600,
         'granted_at': int(NOW),
-        'expires_at': int(NOW) + 3 * 86400,
+        'expires_at': int(NOW) + 2 * 86400,
         'baseline_seconds': 18_400,
         'allowance_seconds': 18_000,
     }
     # The stored shape is a support credit admission already understands.
     (parsed,) = support_credit.parse_grants({grant_id: entry})
     assert parsed.seconds == policy.SECONDS
-    assert world.ended_by == int(NOW) - policy.REST_DAYS * 86400
-
-
-RESTED = int(NOW) - policy.REST_DAYS * 86400
 
 
 @pytest.mark.parametrize(
-    'account',
-    [
-        None,
-        # A grace that is running, or ended less than the rest ago.
-        {FIELD: {policy.GRANT_ID: {'expires_at': int(NOW) + 60}}},
-        {FIELD: {policy.GRANT_ID: {'expires_at': RESTED + 1}}},
-        # Unreadable, or a credit from support (alone or next to an old grace).
-        {FIELD: {policy.GRANT_ID: {'seconds': 1}}},
-        {FIELD: {policy.GRANT_ID: {'expires_at': True}}},
-        {FIELD: {'support-1': {'expires_at': 1}}},
-        {FIELD: {policy.GRANT_ID: {'expires_at': 1}, 'support-1': {'expires_at': 1}}},
-        {FIELD: 'broken'},
-    ],
+    'account', [None, {FIELD: {policy.GRANT_ID: {'seconds': 1}}}, {FIELD: {'support-1': {'seconds': 1}}}]
 )
-def test_missing_credited_or_resting_accounts_are_not_offered(world, account):
+def test_missing_or_already_credited_accounts_are_not_offered(world, account):
     world.account = account
     assert grace.AutoGrace(clock=lambda: NOW).offer(owner(), NOW) is False
     assert world.writes == []
-
-
-def test_audio_parked_again_gets_the_next_grace_once_the_rest_has_passed(world):
-    # The phone could not take over (or a pendant synced stored audio): nothing stays parked for good.
-    world.account = {FIELD: {policy.GRANT_ID: {'expires_at': RESTED}}}
-    assert grace.AutoGrace(clock=lambda: NOW).offer(owner(), NOW) is True
-    ((_, grant_id, entry),) = world.writes
-    assert grant_id == policy.GRANT_ID and entry['granted_at'] == int(NOW)
 
 
 def test_paid_owner_or_one_with_minutes_left_is_not_offered(world):
@@ -128,7 +103,7 @@ def test_refused_or_failed_write_returns_the_units(world):
     assert auto.offer(owner(1000), NOW) is False
     assert auto.budget.debt == 0
 
-    def explode(uid, grant_id, entry, *, ended_by):
+    def explode(uid, grant_id, entry):
         raise RuntimeError('firestore')
 
     grace.grace_db.write_grant = explode
@@ -181,7 +156,7 @@ def test_owner_check_offers_the_grace_before_reading_entitlement(monkeypatch):
     assert order == [('grace', 3), ('entitlement', 'synthetic-owner')]
 
 
-def test_grant_write_refuses_a_deleting_credited_or_resting_account(monkeypatch):
+def test_grant_write_refuses_a_deleting_or_already_credited_account(monkeypatch):
     from database import allowance_grace as grace_db
 
     stored = {'exists': True, 'data': {}}
@@ -207,23 +182,13 @@ def test_grant_write_refuses_a_deleting_credited_or_resting_account(monkeypatch)
         'account_deletion_document',
         lambda uid, firestore_client: SimpleNamespace(get=lambda: SimpleNamespace(exists=deleting['exists'])),
     )
-    entry = {'seconds': 1, 'expires_at': 500}
-
-    def write():
-        return grace_db.write_grant('synthetic-owner', 'auto_grace', entry, ended_by=400, firestore_client=client)
-
-    assert write() is True
+    entry = {'seconds': 1}
+    assert grace_db.write_grant('synthetic-owner', 'auto_grace', entry, firestore_client=client) is True
     assert updates == [{FIELD: {'auto_grace': entry}}]
-    # Still inside its rest: refused. Past it: the one grant is replaced, not added to.
     stored['data'] = {FIELD: {'auto_grace': entry}}
-    assert write() is False
-    stored['data'] = {FIELD: {'auto_grace': {'expires_at': 400}}}
-    assert write() is True
-    assert updates[-1] == {FIELD: {'auto_grace': entry}}
-    stored['data'] = {FIELD: {'auto_grace': {'expires_at': 400}, 'support-1': {'expires_at': 1}}}
-    assert write() is False
+    assert grace_db.write_grant('synthetic-owner', 'auto_grace', entry, firestore_client=client) is False
     stored.update(exists=False, data={})
-    assert write() is False
+    assert grace_db.write_grant('synthetic-owner', 'auto_grace', entry, firestore_client=client) is False
     stored['exists'], deleting['exists'] = True, True
-    assert write() is False
-    assert len(updates) == 2
+    assert grace_db.write_grant('synthetic-owner', 'auto_grace', entry, firestore_client=client) is False
+    assert len(updates) == 1

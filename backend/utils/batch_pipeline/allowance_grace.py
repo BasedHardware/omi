@@ -9,12 +9,8 @@ The grace is one support-credit grant (``config.allowance_grace.GRANT_ID``),
 written here at the allowance-hold controller's owner check and nowhere else.
 Nothing else is new: the grant changes the owner's generation, so the same
 check re-offers the parked units to admission, and admission meters the credit
-like any support credit. Only while the plan in effect is free: a paid or
-promoted owner, or one support already credited, is never offered one.
-
-A grace is not the plan: when it ends the app moves the owner to the phone. Audio
-that still reaches the server after that is parked for ``REST_DAYS`` at most and
-then gets the next grace, so no recording stays parked for good.
+like any support credit. One grace per account, and only while the plan in
+effect is free: a paid, promoted or already credited owner is never offered one.
 """
 
 import logging
@@ -113,9 +109,8 @@ class AutoGrace:
         if not policy.enabled() or not uid or type(held) is not int or held <= 0 or not support_credit.enabled():
             return None
         account = grace_db.read_account(uid)
-        # A credit from support, or a grace that is running or ended less than REST_DAYS ago, ends the offer.
-        ended_by = int(self.clock()) - policy.REST_DAYS * 86400
-        if account is None or not grace_db.open_to_grant(account.get(FIELD), policy.GRANT_ID, ended_by):
+        # Any credit on record, support's or an earlier grace, ends the offer.
+        if account is None or account.get(FIELD):
             return None
         spent = _spent(uid)
         if spent is None:
@@ -135,7 +130,7 @@ class AutoGrace:
             )
         )
         try:
-            written = grace_db.write_grant(uid, policy.GRANT_ID, entry, ended_by=ended_by)
+            written = grace_db.write_grant(uid, policy.GRANT_ID, entry)
         except Exception:
             self.budget.give_back(held)
             raise
