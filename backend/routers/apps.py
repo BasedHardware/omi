@@ -244,9 +244,17 @@ def _prepare_catalog_tool_review(app: dict, updates: dict) -> None:
 def _invalidate_catalog_update(app: dict, updates: dict) -> None:
     if app.get('approved') and not app.get('private'):
         invalidate_approved_apps_cache()
-    if app.get('is_popular') and ('approved' in updates or ('private' in updates and has_mcp_integration(app))):
+    if app.get('is_popular') and (
+        'approved' in updates or 'is_popular' in updates or ('private' in updates and has_mcp_integration(app))
+    ):
         invalidate_popular_apps_cache()
     delete_app_cache_by_id(updates['id'])
+
+
+def _unlist_private_popular(app: dict, updates: dict) -> None:
+    """A popular app that becomes private leaves the popular list."""
+    if updates.get('private') is True and app.get('is_popular'):
+        updates['is_popular'] = False
 
 
 async def _apply_discovered_tools(app_data: dict, update_dict: dict) -> None:
@@ -1295,6 +1303,7 @@ def update_app(
         update_dict.setdefault('disabled_failure_duration_hours', 0)
 
     _prepare_catalog_tool_review(app, update_dict)
+    _unlist_private_popular(app, update_dict)
     update_app_in_db(update_dict)
     try:
         upsert_app_payment_link(
@@ -1363,6 +1372,19 @@ def delete_app(app_id: str, uid: str = Depends(auth.get_current_user_uid)):
     return {'status': 'ok'}
 
 
+# Fields only the app owner may read; other viewers get None.
+_OWNER_ONLY_APP_FIELDS = (
+    'email',
+    'persona_prompt',
+    'chat_prompt',
+    'memory_prompt',
+    'money_made',
+    'payment_product_id',
+    'payment_price_id',
+    'payment_link_id',
+)
+
+
 @router.get('/v1/apps/{app_id}', tags=['v1'], response_model=App)
 def get_app_details(
     app_id: str,
@@ -1378,6 +1400,9 @@ def get_app_details(
     if app.private is not None:
         if app.private and app.uid != uid:
             raise HTTPException(status_code=403, detail='You are not authorized to view this app')
+    if app.uid != uid:
+        for field in _OWNER_ONLY_APP_FIELDS:
+            setattr(app, field, None)
 
     # is user paid
     app.is_user_paid = get_is_user_paid_app(app.id, uid)
@@ -1619,6 +1644,8 @@ def change_app_visibility(app_id: str, private: bool, uid: str = Depends(auth.ge
         # Older registrations marked private connections approved. Submit those
         # connections for review in the same write that changes their visibility.
         update_app_in_db({'id': app_id, 'private': False, **_PUBLICATION_REVIEW})
+    elif private and app.is_popular:
+        update_app_in_db({'id': app_id, 'private': True, 'is_popular': False})
     else:
         update_app_visibility_in_db(app_id, private)
     # Toggling visibility of an approved app changes whether it appears in the public marketplace
@@ -1627,7 +1654,7 @@ def change_app_visibility(app_id: str, private: bool, uid: str = Depends(auth.ge
     # (issue #3783).
     if app.approved:
         invalidate_approved_apps_cache()
-    if app.is_popular and app_data and has_mcp_integration(app_data):
+    if app.is_popular and (private or (app_data and has_mcp_integration(app_data))):
         invalidate_popular_apps_cache()
     delete_app_cache_by_id(app_id)
     return {'status': 'ok'}
@@ -1991,6 +2018,11 @@ async def verify_twitter_ownership_tweet(
             persona = await upsert_persona_from_twitter_profile(username, handle, uid)
         else:
             if persona_id:
+                existing = await run_blocking(db_executor, get_persona_by_id_db, persona_id)
+                if not existing:
+                    raise HTTPException(status_code=404, detail='Persona not found')
+                if existing.get('uid') != uid:
+                    raise HTTPException(status_code=403, detail='You are not authorized to perform this action')
                 persona = await add_twitter_to_persona(handle, persona_id)
 
     if persona:

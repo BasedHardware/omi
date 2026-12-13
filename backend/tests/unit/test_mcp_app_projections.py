@@ -466,3 +466,120 @@ def test_moderation_refreshes_catalog_caches(marketplace, app_doc, monkeypatch, 
     approved.assert_called_once_with()
     popular.assert_called_once_with()
     detail.assert_called_once_with('app-1')
+
+
+_OWNER_ONLY = {
+    'email': 'owner@example.test',
+    'persona_prompt': 'persona prompt',
+    'chat_prompt': 'chat prompt',
+    'memory_prompt': 'memory prompt',
+    'money_made': 12.5,
+    'payment_product_id': 'prod_fixture',
+    'payment_price_id': 'price_fixture',
+    'payment_link_id': 'plink_fixture',
+}
+
+
+@pytest.mark.parametrize('viewer', ['owner', 'other'])
+def test_app_details_returns_owner_only_fields_to_the_owner_alone(marketplace, app_doc, monkeypatch, viewer):
+    client, _, _ = marketplace
+    app_doc.update(_OWNER_ONLY, payment_link='https://pay.example.test/x', twitter={'username': 'calendar'})
+    monkeypatch.setattr(apps_router, 'get_available_app_by_id_with_reviews', lambda app_id, uid: copy.deepcopy(app_doc))
+    client.app.dependency_overrides[apps_router.auth.get_current_user_uid] = lambda: viewer
+
+    data = client.get('/v1/apps/app-1').json()
+
+    if viewer == 'owner':
+        assert {field: data[field] for field in _OWNER_ONLY} == _OWNER_ONLY
+    else:
+        assert all(data.get(field) is None for field in _OWNER_ONLY)
+    assert data['payment_link'].startswith('https://pay.example.test/x')
+    assert data['twitter'] == {'username': 'calendar'}
+
+
+@pytest.mark.parametrize(
+    'flags',
+    [{}, {'private': True}, {'deleted': True}, {'disabled': True}],
+    ids=['listed', 'private', 'deleted', 'disabled'],
+)
+def test_popular_apps_skip_private_deleted_and_disabled_apps(app_doc, monkeypatch, flags):
+    app_doc.update(is_popular=True, **flags)
+    hidden = {**app_doc, 'id': 'app-2', 'private': True}
+    query = SimpleNamespace(
+        stream=lambda: [SimpleNamespace(to_dict=lambda d=d: copy.deepcopy(d)) for d in (app_doc, hidden)]
+    )
+    collection = SimpleNamespace(where=lambda filter: query)
+    monkeypatch.setattr(apps_db, 'db', SimpleNamespace(collection=lambda name: collection))
+
+    ids = [app['id'] for app in apps_db.get_popular_apps_db()]
+
+    assert ids == ([] if flags else ['app-1'])
+
+
+def test_making_a_popular_app_private_removes_it_from_the_popular_list(marketplace, app_doc, monkeypatch):
+    client, _, _ = marketplace
+    app_doc.update(is_popular=True)
+    write, visibility, popular = Mock(side_effect=app_doc.update), Mock(), Mock()
+    monkeypatch.setattr(apps_router, 'update_app_in_db', write)
+    monkeypatch.setattr(apps_router, 'update_app_visibility_in_db', visibility)
+    monkeypatch.setattr(apps_router, 'invalidate_popular_apps_cache', popular)
+    monkeypatch.setattr(apps_router, 'invalidate_approved_apps_cache', lambda: None)
+    monkeypatch.setattr(apps_router, 'delete_app_cache_by_id', lambda app_id: None)
+    monkeypatch.setattr(apps_router, 'get_available_app_by_id', lambda *a: copy.deepcopy(app_doc))
+
+    assert client.patch('/v1/apps/app-1/change-visibility', params={'private': 'true'}).status_code == 200
+
+    write.assert_called_once_with({'id': 'app-1', 'private': True, 'is_popular': False})
+    visibility.assert_not_called()
+    popular.assert_called_once_with()
+    assert app_doc['is_popular'] is False
+
+
+def test_owner_edit_to_private_removes_a_popular_app_from_the_popular_list(marketplace, app_doc, monkeypatch):
+    client, _, _ = marketplace
+    app_doc.update(is_popular=True)
+    write, popular = Mock(), Mock()
+    monkeypatch.setattr(apps_router, 'update_app_in_db', write)
+    monkeypatch.setattr(apps_router, 'invalidate_popular_apps_cache', popular)
+    monkeypatch.setattr(apps_router, 'invalidate_approved_apps_cache', lambda: None)
+    monkeypatch.setattr(apps_router, 'upsert_app_payment_link', lambda *args, **kwargs: None)
+    monkeypatch.setattr(apps_router, 'delete_app_cache_by_id', lambda app_id: None)
+    monkeypatch.setattr(apps_router, 'get_available_app_by_id', lambda *a: copy.deepcopy(app_doc))
+
+    response = client.patch('/v1/apps/app-1', data={'app_data': json.dumps({'private': True})})
+
+    assert response.status_code == 200
+    assert write.call_args.args[0]['is_popular'] is False
+    popular.assert_called_once_with()
+
+
+@pytest.mark.parametrize('persona_owner, status', [('owner', 200), ('other', 403), (None, 404)])
+def test_twitter_verification_only_links_the_callers_persona(monkeypatch, persona_owner, status):
+    persona = {'id': 'persona-1', 'uid': persona_owner} if persona_owner else None
+    add = AsyncMock(return_value={'id': 'persona-1'})
+    monkeypatch.setattr(apps_router, 'get_user_from_uid', lambda uid: {'uid': uid})
+    monkeypatch.setattr(
+        apps_router.auth,
+        'get_user',
+        lambda uid: SimpleNamespace(provider_data=[SimpleNamespace(provider_id='google.com')]),
+    )
+    monkeypatch.setattr(
+        apps_router, 'verify_latest_tweet', AsyncMock(return_value={'tweet': 'fixture', 'verified': True})
+    )
+    monkeypatch.setattr(apps_router, 'get_persona_by_id_db', lambda persona_id: persona)
+    monkeypatch.setattr(apps_router, 'add_twitter_to_persona', add)
+    api = FastAPI()
+    api.include_router(apps_router.router)
+    api.dependency_overrides[apps_router.auth.get_current_user_uid] = lambda: 'owner'
+
+    response = TestClient(api).get(
+        '/v1/personas/twitter/verify-ownership',
+        params={'username': 'calendar', 'handle': '@calendar', 'persona_id': 'persona-1'},
+    )
+
+    assert response.status_code == status
+    if status == 200:
+        assert response.json()['persona_id'] == 'persona-1'
+        add.assert_awaited_once_with('calendar', 'persona-1')
+    else:
+        add.assert_not_awaited()
