@@ -90,7 +90,9 @@ def _canonical_unavailable(store, transaction, session) -> bool:
         return False  # A privacy refusal keeps its own disposition.
 
 
-def park_head(store, segment_id: str, job: dict, entry: dict, binding, error: BaseException, now: float) -> bool:
+def park_head(
+    store, segment_id: str, job: dict | None, entry: dict | None, binding, error: BaseException, now: float
+) -> bool:
     """True only when this call committed the hold; the watermark then names ``segment_id``.
 
     Idempotent: a receipt written by anyone (this hold included) replays as a no-op.
@@ -98,14 +100,17 @@ def park_head(store, segment_id: str, job: dict, entry: dict, binding, error: Ba
     reason = park_reason(error)
     if (
         reason is None
+        or job is None
+        or entry is None
         or not projection_gone_target_head_enabled()
         or job.get('shadow')
         or entry.get('projection_redriven_at')
         or not _old_enough(entry, now)
     ):
         return False
-    deleted = getattr(error, 'conversation_id', None)
-    if reason == 'deleted_target' and not (isinstance(deleted, str) and deleted and '/' not in deleted):
+    raw_deleted = getattr(error, 'conversation_id', None)
+    deleted = raw_deleted if isinstance(raw_deleted, str) else ''
+    if reason == 'deleted_target' and not (deleted and '/' not in deleted):
         return False
     policy = ProjectionPolicy.from_dict(job['policy_parts']['projection'])
     sessions = []
