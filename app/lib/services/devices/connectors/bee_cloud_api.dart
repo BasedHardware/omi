@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
 import 'package:http/http.dart' as http;
+import 'package:http/io_client.dart';
 
 import 'package:omi/services/devices/connectors/bee_protocol.dart';
 
@@ -48,31 +50,48 @@ import 'package:omi/services/devices/connectors/bee_protocol.dart';
 // --------------------------------------------------------------------
 // 1. POST https://auth.beeai-services.com/users/sessions/token with header
 //    x-bee-token and body {}. The reply's "token" field is the ephemeral token.
-// 2. For each API host in [BeeAccountAuth.apiHostCandidates]:
-//    a. GET /encryption/recovery (and the fallback paths in
-//       [BeeAccountAuth.recoveryPaths]) with x-bee-ephemeral-token. The longest
-//       base64 value in the reply is the encrypted recovery blob.
-//    b. Normalize the passphrase (trim, lowercase, single spaces), derive a key
-//       with PBKDF2-HMAC-SHA512 (210000 iterations, salt "bee-mnemonic-seed-v2",
-//       64 bytes) then HKDF-SHA256 (salt "bee-hkdf-salt-v2", info
-//       "bee-aes-key-v2", 32 bytes), and open the blob with AES-256-GCM
-//       ([IV 12][ciphertext][tag 16]). The plaintext is JSON holding
-//       "x-bee-proof" and "x-bee-secret".
-//    c. POST /encryption/verify with the ephemeral token, proof and secret. If
-//       Bee rejects them, move on to the next host.
-//    d. POST /ble/secure-key with the ephemeral token, proof and secret and the
-//       body {"deviceId": "<16 hex chars from GetSecureIds>"}. The reply carries
-//       the 108-byte token as raw bytes or as a hex or base64 JSON field.
-// The proof/secret flow skips 2a to 2c.
+// 2. GET https://auth.beeai-services.com/endpoints with the ephemeral token. The
+//    entry whose "type" is "api" names the account's API host (an
+//    api-N.ce-beeai-services.com host). That host is tried first, then the
+//    fixed fallbacks in [BeeAccountAuth.apiHostCandidates]. A host that isn't
+//    one of Bee's ([BeeAccountAuth.isBeeHost]) is ignored.
+// 3. On the first host that serves it, GET /encryption/recovery (and the
+//    fallback paths in [BeeAccountAuth.recoveryPaths]) with
+//    x-bee-ephemeral-token. The longest base64 value in the reply is the
+//    encrypted recovery blob. Normalize the passphrase (trim, lowercase, single
+//    spaces) and open the blob with AES-256-GCM ([IV 12][ciphertext][tag 16])
+//    under the modern key (PBKDF2-HMAC-SHA512, 210000 iterations, salt
+//    "bee-mnemonic-seed-v2", 64 bytes, then HKDF-SHA256 with salt
+//    "bee-hkdf-salt-v2" and info "bee-aes-key-v2", 32 bytes) or, failing that,
+//    the legacy key (PBKDF2-HMAC-SHA256, 120000 iterations, salt
+//    "bee-mnemonic-seed-v1", 32 bytes). The plaintext is JSON holding
+//    "x-bee-proof" and "x-bee-secret".
+// 4. For each host in the same order: POST /encryption/verify with the
+//    ephemeral token, proof and secret, then POST /ble/secure-key with the same
+//    headers and the body {"device_id": "<16 lowercase hex chars from
+//    GetSecureIds>"}. The reply carries the 108-byte token as raw bytes or as a
+//    hex or base64 JSON field. The first host that returns a token wins. The
+//    recovery blob and the key can be served by different hosts, which is why
+//    step 3 and step 4 each walk the host list.
+// The proof/secret flow skips step 3.
+//
+// TLS
+// ---
+// The api-N.ce-beeai-services.com hosts present certificates from Bee's own
+// certificate authority ("BeeCertificateAuthority" and "Bee Intermediate CA"),
+// which the platform does not trust. [beeHttpClient] adds those two CA
+// certificates to the system roots for Bee requests only, with full chain and
+// hostname checks.
 //
 // Safety
 // ------
-// Requests only ever go to Bee's own hosts ([BeeAccountAuth.allowedHosts]);
-// there is no user-editable host, so the session token, proof and secret cannot
-// be sent anywhere else. Every request has a timeout ([beeRequestTimeout]) and
-// the whole fetch has an overall limit ([beeFetchTimeout]). The PBKDF2 step runs
-// in a background isolate so the UI stays responsive. Fetched tokens are checked
-// to be exactly 108 bytes and issued for the requested bracelet.
+// Requests only ever go to Bee's own hosts ([BeeAccountAuth.isBeeHost]); there
+// is no user-editable host, so the session token, proof and secret cannot be
+// sent anywhere else. Redirects are never followed. Every request has a timeout
+// ([beeRequestTimeout]) and the whole fetch has an overall limit
+// ([beeFetchTimeout]). The PBKDF2 steps run in a background isolate so the UI
+// stays responsive. Fetched tokens are checked to be exactly 108 bytes and
+// issued for the requested bracelet.
 //
 // Reuse
 // -----
@@ -225,7 +244,7 @@ Uint8List? _base64Bytes(String string) {
 /// Normalizes a recovery passphrase before PBKDF2, as the Bee app does: trim,
 /// lowercase, collapse any run of spaces/tabs/newlines to single spaces.
 String beeNormalizePassphrase(String passphrase) =>
-    passphrase.trim().toLowerCase().split(RegExp(r'[ \t\n]+')).where((w) => w.isNotEmpty).join(' ');
+    passphrase.trim().toLowerCase().split(RegExp(r'[ \t\n\r]+')).where((w) => w.isNotEmpty).join(' ');
 
 /// Bee's modern mnemonic derivation: PBKDF2-HMAC-SHA512 (210000 iters, salt
 /// "bee-mnemonic-seed-v2") -> HKDF-SHA256 (salt "bee-hkdf-salt-v2",
@@ -251,6 +270,45 @@ Future<Uint8List> _beeMnemonicAesKey(String normalized) async {
     info: utf8.encode('bee-aes-key-v2'),
   );
   return Uint8List.fromList(await key.extractBytes());
+}
+
+/// Bee's legacy mnemonic derivation: PBKDF2-HMAC-SHA256 (120000 iters, salt
+/// "bee-mnemonic-seed-v1") -> 32-byte AES-256-GCM key, with no HKDF step. Older
+/// accounts' recovery data is sealed with this key. Runs in a background isolate.
+Future<Uint8List> beeLegacyMnemonicAesKey(String passphrase) {
+  final normalized = beeNormalizePassphrase(passphrase);
+  return Isolate.run(() => _beeLegacyMnemonicAesKey(normalized));
+}
+
+Future<Uint8List> _beeLegacyMnemonicAesKey(String normalized) async {
+  final pbkdf2 = Pbkdf2(macAlgorithm: Hmac.sha256(), iterations: 120000, bits: 256);
+  final key = await pbkdf2.deriveKey(
+    secretKey: SecretKey(utf8.encode(normalized)),
+    nonce: utf8.encode('bee-mnemonic-seed-v1'),
+  );
+  return Uint8List.fromList(await key.extractBytes());
+}
+
+/// Opens Bee's recovery data with a passphrase, trying the modern key first and
+/// the legacy key second, and deriving each key at most once however many
+/// blobs it is asked to open.
+class BeeRecoveryOpener {
+  final String passphrase;
+  Uint8List? _modern;
+  Uint8List? _legacy;
+
+  BeeRecoveryOpener(this.passphrase);
+
+  Future<({String proof, String secret})> open(List<int> recoveryBlob) async {
+    _modern ??= await beeMnemonicAesKey(passphrase);
+    try {
+      return await beeOpenProofSecret(aesKey: _modern!, recoveryBlob: recoveryBlob);
+    } on BeeCloudException catch (e) {
+      if (e.reason != BeeFetchFailure.wrongPassphrase) rethrow;
+    }
+    _legacy ??= await beeLegacyMnemonicAesKey(passphrase);
+    return beeOpenProofSecret(aesKey: _legacy!, recoveryBlob: recoveryBlob);
+  }
 }
 
 /// AES-256-GCM: blob = [12-byte IV][ciphertext][16-byte tag].
@@ -279,8 +337,8 @@ Future<Uint8List> beeGcmOpen(List<int> blob, List<int> key) async {
 Future<({String proof, String secret})> beeDeriveProofSecret({
   required String passphrase,
   required List<int> recoveryBlob,
-}) async =>
-    beeOpenProofSecret(aesKey: await beeMnemonicAesKey(passphrase), recoveryBlob: recoveryBlob);
+}) =>
+    BeeRecoveryOpener(passphrase).open(recoveryBlob);
 
 /// Opens the recovery blob with an already derived [aesKey] (see
 /// [beeMnemonicAesKey]). A fetch derives the key once and reuses it for every
@@ -326,30 +384,120 @@ class BeeKeyFetchResult {
   }
 }
 
+/// Bee's own certificate authority, which signs the certificates of the
+/// api-N.ce-beeai-services.com hosts: the self-signed root
+/// "BeeCertificateAuthority" (valid 2025 to 2035) and "Bee Intermediate CA".
+/// Public CA certificates, not secrets.
+const List<String> beeCaCertificatesPem = [
+  '''
+-----BEGIN CERTIFICATE-----
+MIIDfzCCAmegAwIBAgIRANp9rGecKAk6t6XGd3GWVHkwDQYJKoZIhvcNAQELBQAw
+WTELMAkGA1UEBhMCVVMxDDAKBgNVBAoMA0JlZTEaMBgGA1UECwwRVHJ1c3QgYW5k
+IFByaXZhY3kxIDAeBgNVBAMMF0JlZUNlcnRpZmljYXRlQXV0aG9yaXR5MB4XDTI1
+MDgyMTE5MjUyNloXDTM1MDgyMTIwMjUyNlowWTELMAkGA1UEBhMCVVMxDDAKBgNV
+BAoMA0JlZTEaMBgGA1UECwwRVHJ1c3QgYW5kIFByaXZhY3kxIDAeBgNVBAMMF0Jl
+ZUNlcnRpZmljYXRlQXV0aG9yaXR5MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIB
+CgKCAQEA7a4dWfEBlstJGQWx2MG9fInEWw4v5e2Sasiw8D09fW77VbSskLEectYl
+t8XgM8a2O9JAPkCQ3vNJmIO+6etyPj/DEtjwllSPR5/1qcZXGFMbjRGzmDz2Y6Mr
+uPlrGYZZQgSNrnuSSndADCrqSEGLdBzkjXqkuXLXDqdLLTzseNQVfCiN2LDCwFRD
+Ugjw4KuiJzSBZ1CQEdug4qauitcif6NOFEiTViAOkXjSmjAdTjN0GDKQdTmDtQYg
+NfLuhhfmEB9mdiEm3++AUURQ2Cn+MfP2YAy/5gr3t+ydPRx361mbA1UiWnx7lmLU
+xRmZhzeaDmO8vUxxM1jHSXLNxMPMUwIDAQABo0IwQDAPBgNVHRMBAf8EBTADAQH/
+MB0GA1UdDgQWBBRAKKN5ASGNfQOKcsdpaFwNki78xzAOBgNVHQ8BAf8EBAMCAYYw
+DQYJKoZIhvcNAQELBQADggEBADXy/YcenRwuAbCH57sFcwe/akWsdh7bs9ZNb7dq
+g6qzDpitO8yhpEK1DSW2Nmbtxd59rhV5jmnAfFHLEoeOlsSeBLADH3/3uRLV1kIR
+M3kUPKOv1FJq7UkK2VzgabpehyeJ4lfozfT983b3AoDvI6quf3Dl2NrCmmUUewrZ
+6g+RSR6n6Q/PalGUPtoV+W4OT5j9hS1d0PSNO6QbRRFzW+NZ+aQdLwHQPzwjofSh
+vM1JjV7Hz2KOPJwmqHQbCiaayGq5lZIVI3UrqnTIqB/hySEBIJNeyHN3ggORH2JJ
+wzMF+xiaNYUCir9ZzsgYiEsuaxEyiS96ydDImWJboALiWmE=
+-----END CERTIFICATE-----
+''',
+  '''
+-----BEGIN CERTIFICATE-----
+MIID6jCCAtKgAwIBAgIRALHrmuGK83fptFytnWZnJ+0wDQYJKoZIhvcNAQELBQAw
+WTELMAkGA1UEBhMCVVMxDDAKBgNVBAoMA0JlZTEaMBgGA1UECwwRVHJ1c3QgYW5k
+IFByaXZhY3kxIDAeBgNVBAMMF0JlZUNlcnRpZmljYXRlQXV0aG9yaXR5MB4XDTI1
+MTExODAzNDE1M1oXDTM1MDYxOTA0NDE1M1owVTELMAkGA1UEBhMCVVMxDDAKBgNV
+BAoMA0JlZTEaMBgGA1UECwwRVHJ1c3QgYW5kIFByaXZhY3kxHDAaBgNVBAMME0Jl
+ZSBJbnRlcm1lZGlhdGUgQ0EwggEiMA0GCSqGSIb3DQEBAQUAA4IBDwAwggEKAoIB
+AQDPPcMIALGM6yf0Uv4saeCmRBjOGWkAFQsu9Rm3+kyvxJTfnz4Y+QcTdLNdf4TH
+LLL65tsMPUTfN+Fx/B3fvlIjal/v68gnqTaHZNKSXDuJmMU3mxU6QJhHqZy8Ca8E
+wZuyXM7bOQfUGBPyFYHdUj0kGAOOQNdNg+yv5zoV370kSQko//KqZhrZbziYT3LD
+pDiovrKHViya8OJOzxChgOH4MW8fsWrOvmGfSpDohE792Ht3s4WwT8OQIWUqz8z6
+OQlp55cFrScgQXhhvEsBy+H++dAX79Kkwztx38GAPun8nC3NMn4GQVhInkhllHd1
+F2uXV2bFH7u2bjWq0e+LgDB7AgMBAAGjgbAwga0wEgYDVR0TAQH/BAgwBgEB/wIB
+ADAfBgNVHSMEGDAWgBRAKKN5ASGNfQOKcsdpaFwNki78xzAdBgNVHQ4EFgQUyd7e
+d5D+oqLfhQb7WwY0wHXX0TIwDgYDVR0PAQH/BAQDAgGGMEcGCCsGAQUFBwEBBDsw
+OTA3BggrBgEFBQcwAYYraHR0cDovL29jc3AuYWNtLXBjYS51cy1lYXN0LTIuYW1h
+em9uYXdzLmNvbTANBgkqhkiG9w0BAQsFAAOCAQEADmaCGso/Lln694Pm9VKlZ5S9
+WOJypDnTbgTzEC8HkqTl1/Qb+Jt3/o0m/9y7tXY63HVDAf0PqSyk0Oaf51yN6yt8
+l15nDzqlaXSwbOfKKSmC33Vqlds/2tpuK2VVPhOi8MIsIcl7WhW76/qcLOW/KQWm
+tyi5ivFl+v23iW9Oc0xUVy8rhmtpeu9q9EVpLz0IN3KLmWO3XcrjB47BxdcUmpCT
+77eQi1L8A5q0glQkppQ00VsRSz/vsOIOytrxwjWqFYS8qaeUs5sd3LE9dj2eiSXf
+O7DQDauCiADKtu32MihtwqC6dHwZl9B9Ss5rIFNcYZSpNg5KAKq5KDVeoqDf2g==
+-----END CERTIFICATE-----
+''',
+];
+
+/// An HTTP client for Bee's hosts that trusts the system roots plus Bee's own
+/// CA ([beeCaCertificatesPem]), with normal chain and hostname checks. Used
+/// only for requests to Bee ([BeeAccountAuth.isBeeHost]).
+http.Client beeHttpClient() {
+  final context = SecurityContext(withTrustedRoots: true);
+  for (final pem in beeCaCertificatesPem) {
+    try {
+      context.setTrustedCertificatesBytes(utf8.encode(pem));
+    } on TlsException {
+      // Already trusted or unreadable on this platform; the system roots still apply.
+    }
+  }
+  return IOClient(HttpClient(context: context));
+}
+
 /// Reproduces the Bee app's own account auth so the key can be fetched the way
 /// the app does it. Static, so the key page and tests can call it directly.
 class BeeAccountAuth {
   static const String authHost = 'auth.beeai-services.com';
-  // The Bee app sends the encryption, recovery and key calls to
-  // api-3.ce-beeai-services.com; auth.beeai-services.com handles the session
-  // exchange and is kept as a fallback for the rest. Try the API host first.
-  static const List<String> apiHostCandidates = ['api-3.ce-beeai-services.com', 'auth.beeai-services.com'];
+  // The Bee app looks up the account's API host with GET /endpoints. These are
+  // the fallbacks when that lookup gives nothing: the API host seen in the Bee
+  // app's traffic, then the auth host, which also serves the encryption and
+  // key paths.
+  static const List<String> apiHostCandidates = ['api-3.ce-beeai-services.com', authHost];
 
-  /// The only hosts a request may go to.
-  static const Set<String> allowedHosts = {authHost, 'api-3.ce-beeai-services.com'};
+  /// Domains of Bee's compute-edge API hosts.
+  static const List<String> apiHostSuffixes = ['.ce-beeai-services.com', '.ce.bee.amazon.dev'];
+
+  /// Whether [host] is one of Bee's: the auth host or a compute-edge API host.
+  static bool isBeeHost(String host) {
+    final h = host.toLowerCase();
+    if (h == authHost) return true;
+    return apiHostSuffixes.any((suffix) => h.length > suffix.length && h.endsWith(suffix));
+  }
 
   /// Builds a request URL, refusing any host that isn't one of Bee's.
   static Uri beeUri(String host, String path) {
-    if (!allowedHosts.contains(host)) {
+    if (!isBeeHost(host)) {
       throw ArgumentError.value(host, 'host', 'not a Bee host');
     }
-    return Uri(scheme: 'https', host: host, path: path);
+    return Uri(scheme: 'https', host: host.toLowerCase(), path: path);
+  }
+
+  /// The host of an API endpoint URL from GET /endpoints, or null when it isn't
+  /// an https URL on one of Bee's hosts with the default port.
+  static String? apiHostFromEndpointUrl(String raw) {
+    var s = raw.trim();
+    if (s.isEmpty) return null;
+    if (!s.toLowerCase().startsWith('http')) s = 'https://$s';
+    final uri = Uri.tryParse(s);
+    if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) return null;
+    if (uri.hasPort && uri.port != 443) return null;
+    return isBeeHost(uri.host) ? uri.host.toLowerCase() : null;
   }
 
   /// Sends one request to a Bee host with [beeRequestTimeout]. Redirects are
   /// not followed, so the session token, proof and secret headers can never be
   /// carried to another host; a 3xx reply is returned as is and treated as an
-  /// error by the caller. Timeouts and network errors become
+  /// error by the caller. Timeouts and network errors (TLS included) become
   /// [BeeFetchFailure.network].
   static Future<http.Response> _send(
     http.Client client,
@@ -368,6 +516,8 @@ class BeeAccountAuth {
       throw const BeeCloudException(BeeFetchFailure.network, 'request timed out');
     } on http.ClientException catch (e) {
       throw BeeCloudException(BeeFetchFailure.network, e.message);
+    } on IOException catch (e) {
+      throw BeeCloudException(BeeFetchFailure.network, '$e');
     }
   }
 
@@ -384,8 +534,7 @@ class BeeAccountAuth {
   ];
 
   /// The main in-app path. Full chain: durable session token + recovery
-  /// passphrase + device id -> the sealed key token. Self-verifies against Bee's
-  /// /encryption/verify before the final fetch.
+  /// passphrase + device id -> the sealed key token.
   static Future<BeeKeyFetchResult> fetchBraceletKeyWithPassphrase({
     required String sessionToken,
     required String passphrase,
@@ -400,37 +549,43 @@ class BeeAccountAuth {
     String deviceIdHex,
     http.Client? client,
   ) async {
-    final c = client ?? http.Client();
+    final c = client ?? beeHttpClient();
     try {
       final ephemeral = await _mintEphemeral(sessionToken: sessionToken, client: c);
-      // PBKDF2 (210,000 rounds) runs at most once per fetch, however many hosts
-      // are tried, so the whole fetch stays well inside beeFetchTimeout.
-      Uint8List? aesKey;
-      Object lastError = const BeeCloudException(BeeFetchFailure.recoveryNotFound);
-      for (final apiHost in apiHostCandidates) {
+      final hosts = await _apiHosts(ephemeral: ephemeral, client: c);
+
+      // The recovery blob can live on a different host from the key endpoint, so
+      // take proof and secret from the first host whose blob opens, then look for
+      // the key on every host.
+      final opener = BeeRecoveryOpener(passphrase);
+      ({String proof, String secret})? ps;
+      BeeCloudException? openError;
+      BeeCloudException? otherError;
+      for (final apiHost in hosts) {
         try {
           final blob = await _fetchRecoveryBlob(apiHost: apiHost, ephemeral: ephemeral, client: c);
-          aesKey ??= await beeMnemonicAesKey(passphrase);
-          final ps = await beeOpenProofSecret(aesKey: aesKey, recoveryBlob: blob);
-          final ok =
-              await _verify(apiHost: apiHost, ephemeral: ephemeral, proof: ps.proof, secret: ps.secret, client: c);
-          if (!ok) throw const BeeCloudException(BeeFetchFailure.credentialsRejected, 'verify rejected');
-          final token = await _fetchKeyToken(
-            apiHost: apiHost,
-            ephemeral: ephemeral,
-            proof: ps.proof,
-            secret: ps.secret,
-            deviceIdHex: deviceIdHex,
-            client: c,
-          );
-          return BeeKeyFetchResult(token, apiHost);
+          ps = await opener.open(blob);
+          break;
         } on BeeCloudException catch (e) {
-          // A wrong passphrase won't get better on another host.
-          if (e.reason == BeeFetchFailure.wrongPassphrase) rethrow;
-          lastError = e;
+          // A blob that won't open means a wrong passphrase, unless another host's opens.
+          if (e.reason == BeeFetchFailure.wrongPassphrase) {
+            openError = e;
+          } else {
+            otherError = e;
+          }
         }
       }
-      throw lastError;
+      if (ps == null) {
+        throw openError ?? otherError ?? const BeeCloudException(BeeFetchFailure.recoveryNotFound);
+      }
+      return await _fetchKeyOnHosts(
+        hosts: hosts,
+        ephemeral: ephemeral,
+        proof: ps.proof,
+        secret: ps.secret,
+        deviceIdHex: deviceIdHex,
+        client: c,
+      );
     } finally {
       if (client == null) c.close();
     }
@@ -455,29 +610,93 @@ class BeeAccountAuth {
     String deviceIdHex,
     http.Client? client,
   ) async {
-    final c = client ?? http.Client();
+    final c = client ?? beeHttpClient();
     try {
       final ephemeral = await _mintEphemeral(sessionToken: sessionToken, client: c);
-      Object lastError = const BeeCloudException(BeeFetchFailure.serverError, 'secure-key failed');
-      for (final apiHost in apiHostCandidates) {
-        try {
-          final token = await _fetchKeyToken(
-            apiHost: apiHost,
-            ephemeral: ephemeral,
-            proof: proof,
-            secret: secret,
-            deviceIdHex: deviceIdHex,
-            client: c,
-          );
-          return BeeKeyFetchResult(token, apiHost);
-        } on BeeCloudException catch (e) {
-          lastError = e;
-        }
-      }
-      throw lastError;
+      final hosts = await _apiHosts(ephemeral: ephemeral, client: c);
+      return await _fetchKeyOnHosts(
+        hosts: hosts,
+        ephemeral: ephemeral,
+        proof: proof,
+        secret: secret,
+        deviceIdHex: deviceIdHex,
+        client: c,
+      );
     } finally {
       if (client == null) c.close();
     }
+  }
+
+  /// The account's API host from GET /endpoints first, then the fallbacks.
+  static Future<List<String>> _apiHosts({required String ephemeral, required http.Client client}) async {
+    final discovered = await _discoverApiHost(ephemeral: ephemeral, client: client);
+    return [
+      if (discovered != null) discovered,
+      for (final host in apiHostCandidates)
+        if (host != discovered) host,
+    ];
+  }
+
+  /// GET {auth}/endpoints (ephemeral-authed) -> the host of the entry whose
+  /// "type" is "api", or null if there is none or the lookup fails.
+  static Future<String?> _discoverApiHost({required String ephemeral, required http.Client client}) async {
+    final http.Response response;
+    try {
+      response = await _send(
+        client,
+        'GET',
+        beeUri(authHost, '/endpoints'),
+        headers: {'Accept': 'application/json', 'x-bee-ephemeral-token': ephemeral},
+      );
+    } on BeeCloudException {
+      return null;
+    }
+    if (response.statusCode < 200 || response.statusCode >= 300) return null;
+    final endpoints = _tryJsonMap(response.bodyBytes)?['endpoints'];
+    if (endpoints is! List) return null;
+    for (final entry in endpoints) {
+      if (entry is Map && entry['type'] == 'api' && entry['url'] is String) {
+        final host = apiHostFromEndpointUrl(entry['url'] as String);
+        if (host != null) return host;
+      }
+    }
+    return null;
+  }
+
+  /// Verify, then fetch the key, on each host in turn; the first token wins.
+  /// Verify is sent because the Bee app sends it before the key call; its
+  /// answer alone doesn't stop the fetch, since the key call reports a
+  /// rejected proof and secret itself.
+  static Future<BeeKeyFetchResult> _fetchKeyOnHosts({
+    required List<String> hosts,
+    required String ephemeral,
+    required String proof,
+    required String secret,
+    required String deviceIdHex,
+    required http.Client client,
+  }) async {
+    Object lastError = const BeeCloudException(BeeFetchFailure.serverError, 'secure-key failed');
+    for (final apiHost in hosts) {
+      try {
+        await _verify(apiHost: apiHost, ephemeral: ephemeral, proof: proof, secret: secret, client: client);
+      } on BeeCloudException {
+        // Carry on to the key call, which gives the real answer.
+      }
+      try {
+        final token = await _fetchKeyToken(
+          apiHost: apiHost,
+          ephemeral: ephemeral,
+          proof: proof,
+          secret: secret,
+          deviceIdHex: deviceIdHex,
+          client: client,
+        );
+        return BeeKeyFetchResult(token, apiHost);
+      } on BeeCloudException catch (e) {
+        lastError = e;
+      }
+    }
+    throw lastError;
   }
 
   /// POST {auth}/users/sessions/token (header x-bee-token) -> ephemeral token.
@@ -546,7 +765,9 @@ class BeeAccountAuth {
     return response.statusCode >= 200 && response.statusCode < 300;
   }
 
-  /// POST {api}/ble/secure-key with the self-derived account auth headers.
+  /// POST {api}/ble/secure-key with the account auth headers. The body is the
+  /// Bee app's own: a single snake_case device_id, the lowercase hex of the
+  /// first 8 bytes of the GetSecureIds reply.
   static Future<Uint8List> _fetchKeyToken({
     required String apiHost,
     required String ephemeral,
@@ -565,7 +786,7 @@ class BeeAccountAuth {
         'x-bee-proof': proof.trim(),
         'x-bee-secret': secret.trim(),
       },
-      body: jsonEncode({'deviceId': deviceIdHex}),
+      body: jsonEncode({'device_id': deviceIdHex.toLowerCase()}),
     );
     if (response.statusCode == 401 || response.statusCode == 403) {
       throw BeeCloudException(BeeFetchFailure.credentialsRejected, 'secure-key HTTP ${response.statusCode}');

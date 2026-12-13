@@ -20,6 +20,12 @@ const vNormalized = 'abandon ability able able';
 const vAesKeyHex = '552875c7c5a4545607d15b226867ed7f8cc109a3946647bdd131ac7c13229785';
 const vBlobB64 =
     'AAECAwQFBgcICQoLT/EDwR8VfuucDdTpTgpke5I60cp+DTgzR1ZtVI3yKI3WUqifhClc30Dgxi++GsoeoZBD0HyjPEJBZYR5a4tkVGIG3YEjY35HT88lulUU1Chekf40eb3E/cs+eN+aMC+n23fU7A==';
+// Legacy derivation vector, also from Python's `cryptography` package:
+//   PBKDF2-HMAC-SHA256("abandon ability able able", "bee-mnemonic-seed-v1", 120000, 32)
+// and a GCM blob of {"x-bee-proof":"PROOF-legacy1","x-bee-secret":"SECRET-legacy2"}.
+const vLegacyKeyHex = '99d5ac5481ccaedd7bb845d58d10ac2cd3f1258678f89220325f52ef9510c4a3';
+const vLegacyBlobB64 =
+    'AAECAwQFBgcICQoLILI7epmQTxL/SqcOdW+tW4G34JenyB7xLZQbnBiMjmYJzoYAKwt9jTx0TR+vIZe+sT5c7fOGedkgI3PgBVjVMMhgB8NETHFFnd20fsQ1IA==';
 const vProof = 'PROOF-abc123';
 const vSecret = 'SECRET-xyz789';
 
@@ -30,6 +36,7 @@ void main() {
     test('trims, lowercases and collapses whitespace', () {
       expect(beeNormalizePassphrase(vPassphrase), vNormalized);
       expect(beeNormalizePassphrase('  ONE\t two   three\n'), 'one two three');
+      expect(beeNormalizePassphrase('one\r\ntwo'), 'one two');
     });
   });
 
@@ -57,6 +64,16 @@ void main() {
       final ps = await beeDeriveProofSecret(passphrase: vPassphrase, recoveryBlob: base64.decode(vBlobB64));
       expect(ps.proof, vProof);
       expect(ps.secret, vSecret);
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('the legacy key matches the Python vector', () async {
+      expect(await beeLegacyMnemonicAesKey(vPassphrase), _hex(vLegacyKeyHex));
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('recovery data sealed with the legacy key still opens', () async {
+      final ps = await beeDeriveProofSecret(passphrase: vPassphrase, recoveryBlob: base64.decode(vLegacyBlobB64));
+      expect(ps.proof, 'PROOF-legacy1');
+      expect(ps.secret, 'SECRET-legacy2');
     }, timeout: const Timeout(Duration(minutes: 2)));
 
     test('a wrong passphrase throws rather than returning garbage', () async {
@@ -108,7 +125,107 @@ void main() {
       expect(BeeAccountAuth.beeUri('auth.beeai-services.com', '/x').host, 'auth.beeai-services.com');
       expect(() => BeeAccountAuth.beeUri('example.com', '/x'), throwsArgumentError);
       expect(() => BeeAccountAuth.beeUri('auth.beeai-services.com.example.com', '/x'), throwsArgumentError);
+      expect(BeeAccountAuth.beeUri('api-7.ce-beeai-services.com', '/x').host, 'api-7.ce-beeai-services.com');
+      expect(() => BeeAccountAuth.beeUri('ce-beeai-services.com.example.com', '/x'), throwsArgumentError);
+      expect(() => BeeAccountAuth.beeUri('evil-ce-beeai-services.com', '/x'), throwsArgumentError);
     });
+
+    test('an endpoint URL is used only when it is an https Bee host', () {
+      expect(BeeAccountAuth.apiHostFromEndpointUrl('https://api-5.ce-beeai-services.com/v1'),
+          'api-5.ce-beeai-services.com');
+      expect(BeeAccountAuth.apiHostFromEndpointUrl('api-5.ce-beeai-services.com'), 'api-5.ce-beeai-services.com');
+      expect(BeeAccountAuth.apiHostFromEndpointUrl('http://api-5.ce-beeai-services.com'), isNull);
+      expect(BeeAccountAuth.apiHostFromEndpointUrl('https://api-5.ce-beeai-services.com:8443'), isNull);
+      expect(BeeAccountAuth.apiHostFromEndpointUrl('https://example.com'), isNull);
+    });
+
+    test('Bee CA certificates load into a security context', () {
+      expect(beeCaCertificatesPem, hasLength(2));
+      final client = beeHttpClient();
+      client.close();
+    });
+
+    test('the key is fetched from the API host that /endpoints names, with a device_id body', () async {
+      final token = List<int>.generate(108, (i) => i);
+      final calls = <String>[];
+      String? keyBody;
+      final client = MockClient((request) async {
+        calls.add('${request.method} ${request.url.host}${request.url.path}');
+        if (request.url.path == '/users/sessions/token') return http.Response(jsonEncode({'token': 'eph'}), 200);
+        if (request.url.path == '/endpoints') {
+          return http.Response(
+              jsonEncode({
+                'endpoints': [
+                  {'type': 'auth', 'url': 'https://auth.beeai-services.com'},
+                  {'type': 'api', 'url': 'https://api-9.ce-beeai-services.com'},
+                ]
+              }),
+              200);
+        }
+        if (request.url.path == '/encryption/verify') return http.Response('', 200);
+        if (request.url.path == '/ble/secure-key' && request.url.host == 'api-9.ce-beeai-services.com') {
+          expect(request.headers['x-bee-ephemeral-token'], 'eph');
+          keyBody = request.body;
+          return http.Response(jsonEncode({'token': base64.encode(token)}), 200);
+        }
+        return http.Response('', 404);
+      });
+      final result = await BeeAccountAuth.fetchBraceletKeyWithProofSecret(
+          sessionToken: 't', proof: 'p', secret: 's', deviceIdHex: '0405060708090A0B', client: client);
+      expect(result.apiHost, 'api-9.ce-beeai-services.com');
+      expect(result.keyToken, token);
+      expect(jsonDecode(keyBody!), {'device_id': '0405060708090a0b'});
+      expect(calls.first, 'POST auth.beeai-services.com/users/sessions/token');
+      expect(calls[1], 'GET auth.beeai-services.com/endpoints');
+    });
+
+    test('an /endpoints entry that is not a Bee host is ignored', () async {
+      final hosts = <String>{};
+      final client = MockClient((request) async {
+        hosts.add(request.url.host);
+        if (request.url.path == '/users/sessions/token') return http.Response(jsonEncode({'token': 'eph'}), 200);
+        if (request.url.path == '/endpoints') {
+          return http.Response(
+              jsonEncode({
+                'endpoints': [
+                  {'type': 'api', 'url': 'https://example.com'}
+                ]
+              }),
+              200);
+        }
+        return http.Response('', 500);
+      });
+      await expectLater(
+        BeeAccountAuth.fetchBraceletKeyWithProofSecret(
+            sessionToken: 't', proof: 'p', secret: 's', deviceIdHex: '0102030405060708', client: client),
+        throwsA(isA<BeeCloudException>()),
+      );
+      expect(hosts, {'auth.beeai-services.com', 'api-3.ce-beeai-services.com'});
+    });
+
+    test('recovery data on one host and the key on another', () async {
+      final token = List<int>.generate(108, (i) => i);
+      final client = MockClient((request) async {
+        final host = request.url.host;
+        final path = request.url.path;
+        if (path == '/users/sessions/token') return http.Response(jsonEncode({'token': 'eph'}), 200);
+        if (path == '/endpoints') return http.Response('', 404);
+        if (path == '/encryption/recovery' && host == 'auth.beeai-services.com') {
+          return http.Response(jsonEncode({'cipherText': vBlobB64, 'version': 2}), 200);
+        }
+        if (path == '/encryption/verify') return http.Response('', 401);
+        if (path == '/ble/secure-key' && host == 'api-3.ce-beeai-services.com') {
+          expect(request.headers['x-bee-proof'], vProof);
+          expect(request.headers['x-bee-secret'], vSecret);
+          return http.Response(jsonEncode({'token': base64.encode(token)}), 200);
+        }
+        return http.Response('', 404);
+      });
+      final result = await BeeAccountAuth.fetchBraceletKeyWithPassphrase(
+          sessionToken: 't', passphrase: vPassphrase, deviceIdHex: '0405060708090a0b', client: client);
+      expect(result.apiHost, 'api-3.ce-beeai-services.com');
+      expect(result.keyToken, token);
+    }, timeout: const Timeout(Duration(minutes: 2)));
 
     test('a rejected session token is reported as such', () async {
       final client = MockClient((request) async {
@@ -145,7 +262,7 @@ void main() {
       expect(seen, isNotEmpty);
       for (final request in seen) {
         expect(request.followRedirects, isFalse);
-        expect(BeeAccountAuth.allowedHosts, contains(request.url.host));
+        expect(BeeAccountAuth.isBeeHost(request.url.host), isTrue);
       }
     });
 

@@ -68,9 +68,10 @@ class BeeDeviceConnection extends CustomDeviceConnection {
   /// and to check that a stored token belongs to the bracelet.
   static final ValueNotifier<Map<String, String>> secureDeviceIds = ValueNotifier<Map<String, String>>(const {});
 
-  /// How long the handshake waits for each control reply. The bracelet answers
-  /// within a few hundred milliseconds when it is connected.
-  static const Duration handshakeReplyTimeout = Duration(seconds: 2);
+  /// How long the handshake waits for each control reply. The same limit as the
+  /// firmware version query, so a slow link while the phone is busy doesn't
+  /// fail the handshake.
+  static const Duration handshakeReplyTimeout = Duration(seconds: 5);
 
   // Encrypted firmware (0.6.1 and later).
   bool _encrypted = false;
