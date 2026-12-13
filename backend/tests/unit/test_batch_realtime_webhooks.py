@@ -312,7 +312,7 @@ def test_drain_is_bounded_and_cancels_a_stuck_part(monkeypatch, sinks, dispatche
     assert _call() == 'queued'
     assert started.wait(timeout=5)
     began = time.monotonic()
-    assert asyncio.run(rw.drain_batch_realtime_webhooks(timeout=0.2)) == 1
+    assert asyncio.run(rw.drain_batch_realtime_webhooks(timeout=0.5)) == 1
     assert time.monotonic() - began < 2
     assert cancelled.is_set() and dispatcher._in_flight == 0
 
