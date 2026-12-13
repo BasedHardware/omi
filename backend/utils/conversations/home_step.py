@@ -61,6 +61,7 @@ class HomeProcessingAgeReason(StrEnum):
     INVALID_CONFIG = 'invalid_config'
     MISSING_TIMESTAMP = 'missing_timestamp'
     EXPIRED = 'expired'
+    AGED_UNRESOLVED = 'aged_unresolved'
 
 
 PROCESSING_AGE_TOTAL = Counter(

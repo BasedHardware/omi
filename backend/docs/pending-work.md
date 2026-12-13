@@ -21,10 +21,6 @@ items return 404 and non-retryable/stale items return 409 with
 `state: failed`. Existing reprocess retains its Conversation response and
 deduplicates only active work; it does not use attention's keyed replay policy.
 
-Retry All reserves a batch before executing any claims. The reserving request
-updates the receipt with its results. Concurrent replays can see in-progress
-claims and completed replays return the stored results without repeating work.
-
 An oversized v3 source gets one non-retryable `v3_size_quarantine` attention
 item in the same transaction as its hold. A summary retry cannot repair an
 oversized projection. Activity reads only timing, deletion and pending fields
@@ -119,9 +115,10 @@ provide a reliable captured duration. Produced ids come from new_memories and
 updated_memories when the job result is available.
 
 Paid work remains synchronous, matching existing user reprocess behavior.
-Retry-all atomically reserves claims and its immutable response before running
-owned work; replay returns that original response, so its in_progress states
-can outlive actual processing. Read attention items for current states.
+Retry All reserves a batch before executing any claims. The reserving request
+updates the receipt with its results. Concurrent replays can see in-progress
+claims and completed replays return the stored results without repeating work.
+
 Batch workers continue after an individual processing error. Reprocess
 concurrency losers return the currently persisted Conversation without
 starting work or waiting. Once that attempt succeeds or fails, a later explicit
@@ -134,7 +131,7 @@ A generation's ledger holds one current attempt, its monotonically increasing
 attempt counter, attempt history, and per-key mappings. A failed attempt is
 eligible for a new attempt with a new key (or no key). Keys joining an active
 attempt remain pinned to it after failure; replay never starts paid work.
-Retry-all keys similarly replay the immutable batch response. GET attention
+Retry-all keys pin the same set of attempts. GET attention
 reads current attempt status and keeps failed items retryable.
 
 The lease is 1800 seconds (30 minutes), matching the existing sync run lock.

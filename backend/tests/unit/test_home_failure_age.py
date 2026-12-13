@@ -184,3 +184,16 @@ def test_pending_work_keeps_aged_and_recent_failures(monkeypatch):
         'conv:recent': 'failed',
         'conv:live': 'writing_notes',
     }
+
+
+def test_old_failure_cutoff_only_counts_unresolved_attention_since_its_last_failure(monkeypatch):
+    items = [item('old', OLD), item('recent-retry', OLD), item('late-upload', NOW)]
+    claims = {'recent-retry': {'state': 'failed', 'operation_id': 'op', 'completed_at': NOW}}
+    client, _ = attention_client(monkeypatch, items, claims)
+    aged = home_step.PROCESSING_AGE_TOTAL.labels(reason='aged_unresolved')
+    before = aged._value.get()
+    assert len(store.list_items('owner', firestore_client=client)) == 3
+    assert aged._value.get() == before + 1
+    monkeypatch.setenv('HOME_FAILURE_AGE_CUTOFF_ENABLED', 'false')
+    assert len(store.list_items('owner', firestore_client=client)) == 3
+    assert aged._value.get() == before + 1

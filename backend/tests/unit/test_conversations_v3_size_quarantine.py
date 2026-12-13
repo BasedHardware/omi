@@ -770,6 +770,9 @@ async def test_size_quarantine_keeps_owner_attention_until_the_recording_lands(o
     items = processing_attention.list_items('u', firestore_client=owner.client)
     assert {item['conversation_id'] for item in items} == {'a', 'b'}
     for item in items:
+        stored = owner.rows['/users/u/processing_attention_items/' + item['id']]
+        assert stored['generation'] != processing_attention.generation(owner.rows[C + item['conversation_id']])
+        AttentionItem.model_validate(stored)  # Previous revisions expect a complete attention document.
         wire = AttentionItem.model_validate(item)
         assert wire.failure_code == 'v3_size_quarantine'
         assert not wire.retryable and not wire.seen and wire.title is None

@@ -1115,12 +1115,15 @@ Home projection or transcription presentation is on, so expiry needs no write.
 The [change note](changes/2026-11-07-home-processing-age.md)
 records the reader audit and unmeasured acceptance.
 
-### Unresolved failures
+### Home failure age cutoff
 
 Capture age never settles a failure. Home can omit failed rows from its default
 feed, but the list wire preserves the failure, tile state and retry affordance.
 Activity and Retry All include active unresolved items regardless of capture or
 retry date. The pending-work badge still bounds the number of candidates scanned.
+`HOME_FAILURE_AGE_CUTOFF_ENABLED` now controls only the `aged_unresolved` counter
+on attention reads. It measures time since the last failed attempt or item creation,
+independent of the capture date.
 
 ### Failure terminal summary recovery
 

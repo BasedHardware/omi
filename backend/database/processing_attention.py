@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from itertools import islice
 from typing import Any, Callable
 
-from config.home import home_step_projection_enabled
+from config.home import home_failure_age_cutoff_enabled, home_failure_age_cutoff_seconds, home_step_projection_enabled
 from utils.conversations import home_step
 
 from google.cloud import firestore
@@ -168,6 +168,11 @@ def record_size_quarantine(transaction, owner_ref, recording_ids, now):
                 'id': ref.id,
                 'kind': 'conversation_summary_failed',
                 'conversation_id': rid,
+                # Older readers require these fields. This generation can never match a summary claim.
+                'generation': SIZE_QUARANTINE,
+                'title': None,
+                'started_at': None,
+                'duration_seconds': 0,
                 'failure_code': SIZE_QUARANTINE,
                 'retryable': False,
                 'created_at': now,
@@ -216,6 +221,7 @@ def list_items(
     result: list[dict[str, Any]] = []
     expiry_enabled = non_retryable_expiry_enabled()
     now = now_utc()
+    cutoff = home_failure_age_cutoff_seconds() if home_failure_age_cutoff_enabled() else None
     candidates = _scan_pages(uid, start_after, firestore_client=client)
     for snapshot in islice(candidates, scan_limit):
         item = snapshot.to_dict() or {}
@@ -229,6 +235,8 @@ def list_items(
             if not source.get('v3_pending') or source.get('deleted') or source.get('is_deleted'):
                 snapshot.reference.update({'active': False, 'resolved_at': now})
                 continue
+            item.pop('generation', None)
+            item.pop('active', None)
             result.append({**item, **timing(source), 'title': None})
             if limit is not None and len(result) >= limit:
                 return result
@@ -242,14 +250,23 @@ def list_items(
             claim_id(item['conversation_id'], item['generation'])
         )
         claim_snapshot = claim_ref.get()
-        if claim_snapshot.exists:
-            operation = claim_snapshot.to_dict() or {}
+        operation = (claim_snapshot.to_dict() or {}) if claim_snapshot.exists else {}
+        if operation:
             if operation['state'] == 'failed' and item.get('retry', {}).get('state') == 'failed':
                 item['retryable'] = True  # Repair items made permanently non-retryable by the old ledger.
             item['retry'] = {'state': operation['state'], 'operation_id': operation['operation_id']}
         if expiry_enabled and expired_non_retryable(item, now):
             if run_transactional(client, firestore.transactional(expire_in_transaction), snapshot, now):
                 continue
+        if cutoff and (item.get('retry') or {}).get('state') != 'in_progress':
+            moments = (
+                _utc(item.get('created_at')),
+                _utc(operation.get('completed_at')),
+                _utc(operation.get('created_at')),
+            )
+            last_failure = max((moment for moment in moments if moment is not None), default=None)
+            if last_failure and (now - last_failure).total_seconds() >= cutoff:
+                home_step.PROCESSING_AGE_TOTAL.labels(reason=home_step.HomeProcessingAgeReason.AGED_UNRESOLVED).inc()
         item['title'] = (row or {}).get('user_title') or ((row or {}).get('structured') or {}).get('title')
         item.pop('generation', None)
         item.pop('active', None)
