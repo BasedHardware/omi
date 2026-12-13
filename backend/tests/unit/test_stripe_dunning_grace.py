@@ -163,7 +163,9 @@ def test_creator_app_subscription_gets_no_dunning_grace(lane, grace_on):
     assert lane.current is None or lane.current.plan == PlanType.basic
 
 
-def test_unknown_price_retries_instead_of_basic(lane, grace_on):
+def test_unknown_price_retries_instead_of_basic(lane, grace_on, monkeypatch):
+    fallbacks = []
+    monkeypatch.setattr(payment, 'record_fallback', lambda **kwargs: fallbacks.append(kwargs['from_mode']))
     lane.current = _stored_paid()
     lane.event = _past_due()
     lane.event['data']['object']['items']['data'][0]['price']['id'] = 'price_unknown'
@@ -171,6 +173,7 @@ def test_unknown_price_retries_instead_of_basic(lane, grace_on):
     assert isinstance(result, payment.RetryableBillingSkip)
     assert lane.current == _stored_paid()
     assert lane.calls == []
+    assert fallbacks == ['stripe_dunning_grace_price']
 
 
 def test_unpaid_canceled_still_downgrades_with_flag_on(lane, grace_on):

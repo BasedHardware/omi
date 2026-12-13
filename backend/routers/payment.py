@@ -414,6 +414,14 @@ def _build_subscription_from_stripe_object(
             except ValueError:
                 dunning_plan = None
             if dunning_plan is None:
+                record_fallback(
+                    component='other',
+                    from_mode='stripe_dunning_grace_price',
+                    to_mode='skip_subscription_write',
+                    reason='config_incomplete',
+                    outcome='degraded',
+                    log=logger,
+                )
                 logger.error(f"Unresolvable Stripe price {sanitize(str(price_id))} on a dunning-grace subscription")
                 return None
             if is_paid_plan(dunning_plan):
