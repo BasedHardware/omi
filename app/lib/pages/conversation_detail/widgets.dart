@@ -2,8 +2,6 @@ import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:flutter/material.dart';
 
-import 'package:clock/clock.dart';
-
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:provider/provider.dart';
 
@@ -14,7 +12,6 @@ import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/pages/apps/app_detail/app_detail.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
-import 'package:omi/pages/held_audio/held_audio_cards.dart';
 import 'package:omi/pages/held_audio/held_audio_views.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/widgets/freemium_switch_dialog.dart';
@@ -278,16 +275,12 @@ class _SummaryWaitingNotice extends StatelessWidget {
     required this.body,
     this.actionLabel,
     this.onAction,
-    this.secondaryLabel,
-    this.onSecondary,
   });
 
   final String title;
   final String body;
   final String? actionLabel;
   final Future<void> Function()? onAction;
-  final String? secondaryLabel;
-  final Future<void> Function()? onSecondary;
 
   @override
   Widget build(BuildContext context) {
@@ -305,11 +298,6 @@ class _SummaryWaitingNotice extends StatelessWidget {
           if (actionLabel != null && onAction != null) ...[
             const SizedBox(height: OmiSpacing.xl),
             OmiButton.secondary(key: const Key('summary_waiting_action'), label: actionLabel!, onPressed: onAction),
-          ],
-          if (secondaryLabel != null && onSecondary != null) ...[
-            const SizedBox(height: OmiSpacing.sm),
-            OmiButton.tertiary(
-                key: const Key('summary_waiting_secondary'), label: secondaryLabel!, onPressed: onSecondary),
           ],
         ],
       ),
@@ -571,27 +559,7 @@ class GetAppsWidgets extends StatelessWidget {
               final upgradeMinutes = heldRecordingUpgradeLimitMinutes(conversation, usage);
               Future<void> upgrade() =>
                   FreemiumSwitchHandler.openHeldRecordingUpgrade(context, source: 'held_recording_detail');
-              // SCA-6157 C (contract v5): held audio processes free once its capture month has closed;
-              // until then this month's minutes can process this conversation now (§4, by conversation).
-              final capturedAt = conversation.startedAt ?? conversation.createdAt;
-              final started = heldFreeProcessingStarted(capturedAt, clock.now());
-              if (!started && usage != null && usage.hasAllowanceLeft) {
-                final plan = usage.subscription?.subscription.plan;
-                final canUpgrade = upgradeMinutes != null ||
-                    (usage.showSubscriptionUI && plan != null && !plan.isPaid && !plan.isUnknown);
-                return SliverToBoxAdapter(
-                  child: _SummaryWaitingNotice(
-                    key: const Key('conversation_detail_held_recording'),
-                    title: l.heldAudioWaitingTitle,
-                    body: l.heldAudioKeptNotice,
-                    actionLabel: l.processNow,
-                    onAction: () => processHeldAudioWithMinutes(context, conversationId: conversation.id),
-                    secondaryLabel: canUpgrade ? l.upgrade : null,
-                    onSecondary: canUpgrade ? upgrade : null,
-                  ),
-                );
-              }
-              final offersUpgrade = !started && upgradeMinutes != null;
+              final offersUpgrade = upgradeMinutes != null;
               return SliverToBoxAdapter(
                 child: AllowanceBlockObservation(
                   key: ValueKey(conversation.id),
@@ -599,7 +567,7 @@ class GetAppsWidgets extends StatelessWidget {
                   source: AllowanceBlockShownSource.heldRecordingDetail,
                   child: _SummaryWaitingNotice(
                     key: const Key('conversation_detail_held_recording'),
-                    title: started ? l.cloudHeldAudioProcessing : l.heldAudioWaitingTitle,
+                    title: l.heldAudioWaitingTitle,
                     body: l.heldAudioKeptNotice,
                     actionLabel: offersUpgrade ? l.heldAudioUpgradeToProcess : null,
                     onAction: offersUpgrade ? upgrade : null,

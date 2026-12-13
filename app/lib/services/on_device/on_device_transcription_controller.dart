@@ -226,8 +226,6 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
     model.addListener(notifyListeners);
     model.addListener(_onModelChanged);
     await _syncNativeCustody();
-    // The kill gates are evaluated: the subscription read can ask for cloud_held_audio now; uploads
-    // carry the header once the model check below says this phone can run an engine.
     await _syncPhoneFirstCapability();
     await model.refresh();
     await _syncPhoneFirstCapability();

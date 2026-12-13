@@ -36,9 +36,8 @@ from that object after a successful read. No object, an older server or a failed
   `as_of` is the server's clock at the read. The row shows `period_end` as a local day and times
   its end from the read (`period_end - as_of`), not from the phone's date. When it passes, the row
   leaves and one read follows; a failed read shows nothing.
-- The phone adds only what the server cannot know: Google Play telling this phone the trial is
-  used, recordings waiting in the cloud (`cloud_held_audio`), and Omi ownership: an Omi among the
-  wearables saved on this phone, whichever is selected, or a conversation an Omi captured.
+- The phone also checks Google Play trial eligibility and Omi ownership. A saved Omi wearable or
+  a conversation captured with Omi establishes ownership.
 
 Upgrade opens the native plans sheet directly, never an experiment's paywall page, because the
 sheet has a code entry right above its paid button ("Have a code?" with no card where the server

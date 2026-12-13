@@ -620,11 +620,9 @@ def test_model_rest_dto_adapters_hand_read_only_declared_wire_gaps():
     """A model-owned REST DTO adapter counts as generated-backed, so a route
     decoding through it leaves the route-level raw-decode signal. Pin the fields
     the generated wire does not carry yet: adding another hand-read response
-    field must fail here instead of silently widening the adapter. #27005 lands
-    `cloud_held_audio` in the wire; drop this pin when the adapter reads it from
-    the generated DTO."""
+    field must fail here instead of silently widening the adapter."""
     text = (ROOT_DIR / 'app' / 'lib' / 'models' / 'subscription.dart').read_text(encoding='utf-8')
     start = text.index('factory UserSubscriptionResponse.fromJson')
     end = text.index('factory UserSubscriptionResponse.fromGenerated')
     hand_read_fields = set(re.findall(r"json\['([a-z_]+)'\]", text[start:end]))
-    assert hand_read_fields == {'cloud_held_audio'}
+    assert not hand_read_fields

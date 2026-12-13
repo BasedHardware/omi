@@ -739,8 +739,7 @@ class _ConversationListItemState extends State<ConversationListItem> {
     // One subtitle style for every Home row and state, so a row never changes size as it moves on.
     final style = HomeRowShell.subtitleStyle;
     if (widget.conversation.isTranscriptionAllowanceHeld) {
-      final c = widget.conversation;
-      return Text(heldRecordingStatus(l10n, c.startedAt ?? c.createdAt, clock.now()), style: style, maxLines: 1);
+      return Text(l10n.heldAudioWaitingStatus, style: style, maxLines: 1);
     }
     final Widget child = switch (state) {
       ConversationTileState.live => Builder(
