@@ -344,6 +344,39 @@ describe('HomeHub — portaled panel UI does not read as a click-outside', () =>
     return await screen.findByRole('dialog')
   }
 
+  it('dismisses history on Escape before dismissing the chat panel', async () => {
+    const popover = await openHistory()
+    const search = within(popover).getByPlaceholderText('Search chats')
+    search.focus()
+    fireEvent.keyDown(search, { key: 'Escape' })
+
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(mode()).toBe('chat')
+    const trigger = screen.getByTitle('Chat history')
+    await waitFor(() => expect(document.activeElement).toBe(trigger))
+    fireEvent.keyDown(trigger, { key: 'Escape' })
+    expect(mode()).toBe('hub')
+  })
+
+  it('cancels a rename on Escape without saving or leaving history', async () => {
+    const popover = await openHistory()
+    fireEvent.click(within(popover).getByTitle('Rename'))
+    const input = within(popover).getByDisplayValue('Trip planning')
+    fireEvent.change(input, { target: { value: 'Discard this' } })
+    fireEvent.keyDown(input, { key: 'Escape' })
+
+    expect(renameSession).not.toHaveBeenCalled()
+    expect(mode()).toBe('chat')
+    expect(screen.getByRole('dialog')).toBe(popover)
+    expect(within(popover).queryByDisplayValue('Discard this')).toBeNull()
+    expect(within(popover).getByText('Trip planning')).toBeTruthy()
+    const rename = within(popover).getByTitle('Rename')
+    await waitFor(() => expect(document.activeElement).toBe(rename))
+    fireEvent.keyDown(rename, { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(mode()).toBe('chat')
+  })
+
   it('keeps the chat panel open when "+" in the chat-history popover is pressed', async () => {
     const popover = await openHistory()
     const plus = within(popover).getByTitle('New chat')
