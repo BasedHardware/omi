@@ -32,7 +32,10 @@ def on(monkeypatch):
     monkeypatch.setenv('SYNC_TASKS_HANDLER_URL', 'https://backend-sync.example/v2/sync-jobs/run')
     monkeypatch.setenv('SYNC_TASKS_INVOKER_SA', 'invoker@example.iam')
     monkeypatch.setenv('CONVERSATION_SPEAKER_RESOLUTION_BUDGET_SECONDS', '120')
-    monkeypatch.setattr(labels, '_take_daily_slot', lambda now: True)
+    monkeypatch.setattr(labels, '_take_daily_slot', lambda counter, now: True)
+    monkeypatch.setattr(labels, '_return_daily_slot', lambda counter, now: None)
+    # The offer's Redis count and enqueue run on its executor; here they run at once so the tests can read them.
+    monkeypatch.setattr(labels, 'submit_with_context', lambda executor, fn, *args: fn(*args))
     enqueued = []
 
     def enqueue(queue, url, name, payload, **kwargs):
@@ -48,8 +51,14 @@ def on(monkeypatch):
 def _timed_out(**overrides):
     conversation = _conversation([0, 1, 2])
     conversation.speaker_resolution = ConversationSpeakers(status='unavailable', version=1)
+    conversation.private_cloud_sync_enabled = True
     kwargs = {'elapsed': 45.3, 'limit': 45.0, 'budget_seconds': None, **overrides}
     return conversation, kwargs
+
+
+def _offer(uid, conversation, path='summary', **kwargs):
+    with speaker_budget.path(path):
+        labels.offer(uid, conversation, **kwargs)
 
 
 # Admission
@@ -88,9 +97,9 @@ def test_limits_default_and_ignore_bad_values(monkeypatch):
         'SPEAKER_LABEL_RERUN_CONCURRENCY',
     ):
         monkeypatch.setenv(name, 'abc')
-    assert (config.daily_cap(), config.delay_seconds(), config.concurrency()) == (14000, 300, 2)
+    assert (config.daily_cap(), config.delay_seconds(), config.concurrency()) == (5000, 300, 2)
     monkeypatch.setenv('SPEAKER_LABEL_RERUN_DAILY_CAP', '-1')
-    assert config.daily_cap() == 14000
+    assert config.daily_cap() == 5000
 
 
 # The labels path's time limit
@@ -115,10 +124,11 @@ def test_the_labels_path_gets_the_full_ceiling_and_keeps_no_notes_reserve(monkey
 # Offer at the resolver's exit
 
 
-def test_a_timed_out_run_queues_one_named_task_on_the_sync_jobs_queue(on, monkeypatch):
+@pytest.mark.parametrize('path', ['end', 'summary'])
+def test_a_timed_out_end_or_summary_queues_one_named_task_on_the_sync_jobs_queue(on, path):
     conversation, kwargs = _timed_out()
     before = time.time()
-    labels.offer(UID, conversation, **kwargs)
+    _offer(UID, conversation, path, **kwargs)
     assert len(on) == 1
     queue, url, name, payload, options = on[0]
     membership = transcript_membership(conversation.transcript_segments)
@@ -132,16 +142,83 @@ def test_a_timed_out_run_queues_one_named_task_on_the_sync_jobs_queue(on, monkey
         'queued_at': payload['queued_at'],
     }
     assert options['schedule_at'] - payload['queued_at'] == 300 and payload['queued_at'] >= int(before)
+    assert options['timeout'] == labels.ENQUEUE_TIMEOUT_SECONDS
     assert labels.parse_task(payload) == (UID, conversation.id, membership, payload['queued_at'])
+
+
+def test_the_offer_makes_no_network_call_on_the_resolver_thread(on, monkeypatch):
+    submitted, counted = [], []
+    monkeypatch.setattr(
+        labels, 'submit_with_context', lambda executor, fn, *args: submitted.append((executor, fn, args))
+    )
+    monkeypatch.setattr(labels, '_take_daily_slot', lambda counter, now: counted.append(counter) or True)
+    conversation, kwargs = _timed_out()
+    _offer(UID, conversation, **kwargs)
+    assert on == [] and counted == []
+    ((executor, fn, args),) = submitted
+    assert executor is labels.speaker_label_offer_executor
+    fn(*args)
+    assert counted == ['offers'] and len(on) == 1
+
+
+def test_a_full_offer_queue_drops_the_offer_without_failing_the_pass(on, monkeypatch):
+    from utils.executors import ExecutorSaturatedError
+
+    def full(executor, fn, *args):
+        raise ExecutorSaturatedError('full')
+
+    monkeypatch.setattr(labels, 'submit_with_context', full)
+    conversation, kwargs = _timed_out()
+    _offer(UID, conversation, **kwargs)
+    assert on == []
+
+
+@pytest.mark.parametrize(
+    'elapsed, reason, offered',
+    [
+        (44.6, None, True),
+        (43.0, None, False),
+        (43.0, 'budget', True),
+        (12.0, 'read_budget', True),
+        (43.0, 'partial', False),
+    ],
+)
+def test_out_of_time_is_the_limit_reached_or_a_recorded_time_stop(on, elapsed, reason, offered):
+    from utils.observability import owner_recognition_diagnostics as owner_diagnostics
+
+    conversation, kwargs = _timed_out(elapsed=elapsed)
+    token = owner_diagnostics._RESOLVER.set({'reason': reason} if reason else {})
+    try:
+        _offer(UID, conversation, **kwargs)
+    finally:
+        owner_diagnostics._RESOLVER.reset(token)
+    assert len(on) == (1 if offered else 0)
 
 
 @pytest.mark.parametrize(
     'case',
-    ['not_out_of_time', 'had_extra_time', 'identity_retry', 'rerun_itself', 'resolved', 'other_owner', 'switched_off'],
+    [
+        'not_out_of_time',
+        'had_extra_time',
+        'identity_retry',
+        'rerun_itself',
+        'resolved',
+        'other_owner',
+        'switched_off',
+        'finalization',
+        'backfill',
+        'backlog',
+        'untagged',
+        'channel_source',
+        'private_cloud_off',
+        'split_by_final_pass',
+    ],
 )
-def test_no_task_unless_the_run_ran_out_of_time_below_the_ceiling(on, monkeypatch, case):
+def test_no_task_unless_an_end_or_summary_ran_out_of_time_below_the_ceiling(on, monkeypatch, case):
     conversation, kwargs = _timed_out()
-    uid = UID
+    uid, path = UID, 'summary'
+    skipped = Mock()
+    monkeypatch.setattr(labels, '_count', skipped)
     if case == 'not_out_of_time':
         kwargs['elapsed'] = 30.0
     elif case == 'had_extra_time':
@@ -154,19 +231,42 @@ def test_no_task_unless_the_run_ran_out_of_time_below_the_ceiling(on, monkeypatc
         uid = 'someone-else'
     elif case == 'switched_off':
         monkeypatch.setenv('SPEAKER_LABEL_RERUN_ENABLED', 'false')
-    if case == 'rerun_itself':
-        with speaker_budget.path(speaker_budget.LABELS_PATH):
-            labels.offer(uid, conversation, **kwargs)
-    else:
-        labels.offer(uid, conversation, **kwargs)
+    elif case in ('finalization', 'backfill', 'backlog'):
+        path = case
+    elif case == 'untagged':
+        path = 'other'
+    elif case == 'rerun_itself':
+        path = speaker_budget.LABELS_PATH
+    elif case == 'channel_source':
+        conversation.source = 'desktop'
+    elif case == 'private_cloud_off':
+        conversation.private_cloud_sync_enabled = False
+    elif case == 'split_by_final_pass':
+        monkeypatch.setattr(labels, 'derived_piece_ids', lambda segments: {'piece-2'})
+    _offer(uid, conversation, path, **kwargs)
     assert on == []
+    counted = [call.args for call in skipped.call_args_list]
+    if case in ('channel_source', 'private_cloud_off', 'split_by_final_pass'):
+        assert counted == [('offer', 'skipped_' + {'private_cloud_off': 'private_cloud_disabled'}.get(case, case))]
+    else:
+        assert counted == []
 
 
 def test_the_daily_cap_stops_new_tasks(on, monkeypatch):
-    monkeypatch.setattr(labels, '_take_daily_slot', lambda now: False)
+    monkeypatch.setattr(labels, '_take_daily_slot', lambda counter, now: False)
     conversation, kwargs = _timed_out()
-    labels.offer(UID, conversation, **kwargs)
+    _offer(UID, conversation, **kwargs)
     assert on == []
+
+
+def test_a_duplicate_offer_gives_its_slot_back(on, monkeypatch):
+    import utils.cloud_tasks as cloud_tasks
+
+    returned = []
+    monkeypatch.setattr(cloud_tasks, 'enqueue_named_task', lambda *a, **kw: False)
+    monkeypatch.setattr(labels, '_return_daily_slot', lambda counter, now: returned.append(counter))
+    assert labels._enqueue(UID, 'c1', 'a' * 64, now=time.time()) == 'duplicate'
+    assert returned == ['offers']
 
 
 def test_the_daily_cap_counts_per_utc_day_and_fails_closed(monkeypatch):
@@ -186,21 +286,30 @@ def test_the_daily_cap_counts_per_utc_day_and_fails_closed(monkeypatch):
         def expire(self, key, seconds):
             assert seconds == 2 * 86400
 
+        def decr(self, key):
+            counts[key] -= 1
+
     import database.redis_db as redis_db
 
     monkeypatch.setattr(redis_db, 'create_bounded_redis_client', lambda timeout: Client())
     monkeypatch.setenv('SPEAKER_LABEL_RERUN_DAILY_CAP', '2')
     day = datetime(2026, 12, 14, 1, tzinfo=timezone.utc).timestamp()
-    assert [labels._take_daily_slot(day) for _ in range(3)] == [True, True, False]
-    assert labels._take_daily_slot(day + 86400)
-    assert set(counts) == {'speaker-label-rerun:day:20261214', 'speaker-label-rerun:day:20261215'}
+    assert [labels._take_daily_slot('offers', day) for _ in range(3)] == [True, True, False]
+    labels._return_daily_slot('offers', day)
+    assert counts['speaker-label-rerun:offers:20261214'] == 2
+    assert labels._take_daily_slot('runs', day) and labels._take_daily_slot('offers', day + 86400)
+    assert set(counts) == {
+        'speaker-label-rerun:offers:20261214',
+        'speaker-label-rerun:runs:20261214',
+        'speaker-label-rerun:offers:20261215',
+    }
 
     def broken(timeout):
         raise ConnectionError('redis down')
 
     monkeypatch.setattr(redis_db, 'create_bounded_redis_client', broken)
     with pytest.raises(ConnectionError):
-        labels._take_daily_slot(day)
+        labels._take_daily_slot('offers', day)
 
 
 def test_an_offer_never_fails_the_pass(on, monkeypatch):
@@ -210,24 +319,36 @@ def test_an_offer_never_fails_the_pass(on, monkeypatch):
     monkeypatch.setattr(labels, 'record_fallback', fallbacks)
     monkeypatch.setattr(cloud_tasks, 'enqueue_named_task', Mock(side_effect=RuntimeError('tasks down')))
     conversation, kwargs = _timed_out()
-    labels.offer(UID, conversation, **kwargs)
+    _offer(UID, conversation, **kwargs)
     assert fallbacks.call_args.kwargs['reason'] == 'enqueue_failed'
     monkeypatch.delenv('SYNC_TASKS_QUEUE')
-    labels.offer(UID, conversation, **kwargs)
+    _offer(UID, conversation, **kwargs)
     assert fallbacks.call_args.kwargs['reason'] == 'config_incomplete'
 
 
-def test_the_resolver_offers_a_run_with_its_own_time_and_limit(env, monkeypatch):  # noqa: F811
-    offers = []
-    monkeypatch.setattr(stage.speaker_label_rerun, 'offer', lambda *a, **kw: offers.append((a, kw)))
-    monkeypatch.setattr(stage, '_resolve', lambda *a, **kw: None)
+def test_the_resolver_offers_a_run_after_its_own_time_ran_out(env, on, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(stage.speaker_budget, 'limit_seconds', lambda began, budget_seconds=None: 0.6)
+    monkeypatch.setattr(stage, '_resolve', lambda *a, **kw: time.sleep(0.7))
     conversation = _conversation([0, 1, 2])
     conversation.private_cloud_sync_enabled = True
-    stage.resolve_speakers_for_processing(UID, conversation)
-    assert len(offers) == 1
-    (uid, offered), kwargs = offers[0]
-    assert uid == UID and offered is conversation
-    assert kwargs['limit'] == 45 and kwargs['budget_seconds'] is None and 0 <= kwargs['elapsed'] < 5
+    with speaker_budget.path('summary'):
+        stage.resolve_speakers_for_processing(UID, conversation)
+    assert len(on) == 1 and on[0][3]['conversation_id'] == conversation.id
+    monkeypatch.setattr(stage, '_resolve', lambda *a, **kw: None)
+    with speaker_budget.path('summary'):
+        stage.resolve_speakers_for_processing(UID, conversation)
+    assert len(on) == 1  # Finished in time: no second task.
+
+
+def test_the_transcript_version_survives_the_stored_encoding():
+    from database.conversations import decode_transcript_segments_blob, encode_conversation_for_write
+
+    conversation = _conversation([0, 1, 2])
+    data = encode_conversation_for_write(UID, conversation.model_dump(), allow_offload=False)
+    stored = decode_transcript_segments_blob(
+        UID, data['transcript_segments'], bool(data.get('transcript_segments_compressed'))
+    )
+    assert transcript_membership(stored) == transcript_membership(conversation.transcript_segments)
 
 
 def test_two_offers_for_one_transcript_version_share_one_task_name():
@@ -288,7 +409,7 @@ def stored(on, monkeypatch):
         return rows['c1'].get('_receipt', True)
 
     monkeypatch.setattr(stage, 'resolve_speakers_for_processing', resolve)
-    return SimpleNamespace(rows=rows, writes=writes, seen=seen)
+    return SimpleNamespace(rows=rows, writes=writes, seen=seen, enqueued=on)
 
 
 def _run(stored, **row):
@@ -338,6 +459,23 @@ def test_a_row_that_changed_or_is_not_eligible_is_skipped(stored, row, outcome):
     assert stored.writes == [] and stored.seen == {}
 
 
+def test_a_row_with_another_id_is_refused(stored):
+    assert _run(stored, id='c9') == 'skipped_id_mismatch'
+    assert stored.writes == [] and stored.seen == {}
+
+
+def test_the_daily_cap_also_counts_started_runs_and_fails_closed(stored, monkeypatch):
+    monkeypatch.setattr(labels, '_take_daily_slot', lambda counter, now: counter != 'runs')
+    assert _run(stored) == 'skipped_cap'
+
+    def broken(counter, now):
+        raise ConnectionError('redis down')
+
+    monkeypatch.setattr(labels, '_take_daily_slot', broken)
+    assert _run(stored) == 'skipped_cap_unavailable'
+    assert stored.writes == [] and stored.seen == {}
+
+
 def test_a_newer_transcript_version_is_left_to_its_own_pass(stored):
     stale = transcript_membership(stored.rows['c1']['transcript_segments'])
     stored.rows['c1']['transcript_segments'][0]['text'] = 'hello again'
@@ -361,12 +499,12 @@ def test_a_failing_run_reports_failed_and_never_raises(stored, monkeypatch):
 # The task edge
 
 
-def _client(monkeypatch):
+def _client(monkeypatch, retry_count=0):
     monkeypatch.setenv('OMI_ENV_STAGE', 'offline')
     monkeypatch.setenv('SYNC_LEDGER_FENCE_MODE', 'legacy')
     app = FastAPI()
     app.include_router(sync.router)
-    app.dependency_overrides[sync.verify_cloud_tasks_oidc] = lambda: 0
+    app.dependency_overrides[sync.verify_cloud_tasks_oidc] = lambda: retry_count
     return TestClient(app)
 
 
@@ -380,10 +518,27 @@ def test_the_sync_jobs_edge_runs_the_task_and_answers_busy_past_its_slots(stored
         assert response.status_code == 200 and response.json() == {'outcome': 'committed'}
         assert labels.try_slot()
         try:
-            assert client.post('/v2/sync-jobs/run', json=body).status_code == 429
+            busy = client.post('/v2/sync-jobs/run', json=body)
+            assert busy.status_code == 409 and busy.json() == {'status': 'retry'}
         finally:
             labels.release_slot()
         assert client.post('/v2/sync-jobs/run', json={**body, 'membership': 'x'}).status_code == 400
+
+
+def test_the_last_busy_attempt_is_counted_as_dropped(stored, monkeypatch):
+    membership = transcript_membership(stored.rows['c1']['transcript_segments'])
+    body = {'kind': 'speaker_label_rerun', 'uid': UID, 'conversation_id': 'c1', 'membership': membership}
+    monkeypatch.setattr(labels, '_SLOTS', None)
+    monkeypatch.setenv('SPEAKER_LABEL_RERUN_CONCURRENCY', '1')
+    dropped = Mock()
+    monkeypatch.setattr(labels, 'count_dropped_busy', dropped)
+    with _client(monkeypatch, retry_count=4) as client:
+        assert labels.try_slot()
+        try:
+            last = client.post('/v2/sync-jobs/run', json=body)
+        finally:
+            labels.release_slot()
+    assert last.status_code == 200 and last.json() == {'status': 'dropped_busy'} and dropped.call_count == 1
 
 
 # Past conversations (built, not scheduled)
@@ -397,3 +552,28 @@ def test_past_conversations_are_only_counted_unless_executed(stored):
     assert labels.offer_past(UID, ids) == {'would_enqueue': 1, 'not_timed_out': 1, 'missing': 1}
     assert stored.writes == [] and stored.seen == {}
     assert labels.offer_past(UID, ids, execute=True) == {'enqueued': 1, 'not_timed_out': 1, 'missing': 1}
+
+
+@pytest.mark.parametrize(
+    'resolver, timed_out',
+    [
+        ({'elapsed_seconds': 47.0, 'limit_s': 45, 'path': 'summary'}, True),
+        ({'elapsed_seconds': 12.0, 'limit_s': 45, 'stop_reason': 'read_budget'}, True),
+        ({'elapsed_seconds': 5.2, 'limit_s': 5}, False),
+        ({'elapsed_seconds': 121.0, 'limit_s': 120}, False),
+        ({'elapsed_seconds': 47.0, 'limit_s': 45, 'path': 'backfill'}, False),
+        ({'elapsed_seconds': 30.0, 'limit_s': 45, 'reason': 'partial'}, False),
+    ],
+)
+def test_a_past_conversation_counts_only_a_timed_out_end_or_summary(stored, resolver, timed_out):
+    stored.rows['c1']['owner_recognition_diagnostics'] = {'current_resolver': resolver}
+    assert labels.offer_past(UID, ['c1']) == ({'would_enqueue': 1} if timed_out else {'not_timed_out': 1})
+
+
+def test_past_runs_start_a_minute_apart(stored):
+    resolver = {'current_resolver': {'elapsed_seconds': 47.0, 'limit_s': 45}}
+    stored.rows['c1']['owner_recognition_diagnostics'] = resolver
+    stored.rows['c2'] = _stored(id='c2', owner_recognition_diagnostics=resolver)
+    assert labels.offer_past(UID, ['c1', 'c2'], execute=True) == {'enqueued': 2}
+    starts = [payload['queued_at'] for _, _, _, payload, _ in stored.enqueued]
+    assert starts[1] - starts[0] == labels.PAST_SPACING_SECONDS

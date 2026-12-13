@@ -71,6 +71,7 @@ from models.sync_job_status import (
 from routers.enrichment import enrichment_response
 from database import conversations as conversations_db
 from utils.conversations import end_checkpoint
+from utils.conversations import speaker_label_rerun as label_rerun
 from database import record_audio as record_audio_db
 from config import record_seal_rules as record_lease
 from utils.sync import record_token_lease as custody_lease
@@ -2111,17 +2112,21 @@ async def run_sync_job(request: Request, task_retry_count: int = Depends(verify_
             status_code=200, content=await run_blocking(postprocess_executor, consume_speaker_pass, *task)
         )
     if kind == 'speaker_label_rerun':
-        from utils.conversations import speaker_label_rerun as labels
-
-        rerun = labels.parse_task(payload)
+        rerun = label_rerun.parse_task(payload)
         if rerun is None:
             return JSONResponse(status_code=400, content={'status': 'invalid_speaker_task'})
-        if not labels.try_slot():
-            return JSONResponse(status_code=429, content={'status': 'busy'})  # Cloud Tasks retries it later.
+        if not label_rerun.try_slot():
+            # 409 is the task-target retry contract; 429 or 503 would throttle the whole queue (#22371).
+            if task_retry_count >= get_sync_tasks_max_attempts() - 1:
+                label_rerun.count_dropped_busy()
+                return JSONResponse(status_code=200, content={'status': 'dropped_busy'})
+            return JSONResponse(status_code=409, content={'status': 'retry'})
         try:
-            return JSONResponse(status_code=200, content=await run_blocking(postprocess_executor, labels.run, *rerun))
+            return JSONResponse(
+                status_code=200, content=await run_blocking(postprocess_executor, label_rerun.run, *rerun)
+            )
         finally:
-            labels.release_slot()
+            label_rerun.release_slot()
     if kind == 'sync_reprocess':
         if isinstance(payload.get('uid'), str):
             try:

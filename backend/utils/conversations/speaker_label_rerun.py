@@ -1,14 +1,18 @@
 """One background labels-only speaker run after a resolver that ran out of time. Off by default.
 
-A v3 pass or an End keeps the resolver at 45 s, so its notes keep their time. When that run stops on its time limit
-without resolving, ``offer`` queues one named Cloud Task per conversation and transcript version on backend-sync's
-sync-jobs queue. ``run`` reads the stored row after the pass persisted it and resolves again with the full ceiling
-(``speaker_budget`` path ``labels``).
+A v3 summary or an End keeps the resolver at 45 s, so its notes keep their time. When that run stops on its time
+limit without resolving, ``offer`` queues one named Cloud Task per conversation and transcript version on
+backend-sync's sync-jobs queue. ``offer`` does only in-memory checks on the resolver's thread; the Redis count and
+the enqueue run on ``speaker_label_offer_executor``. ``run`` reads the stored row after the pass persisted it and
+resolves again with the full ceiling (``speaker_budget`` path ``labels``).
 
 It writes only when the voices resolve, and only speaker fields, through the row-revision CAS of
 ``persist_speaker_resolution_if_current``: any write meanwhile (a rename, a new pass, a deletion) refuses it, and
 the person's own names are applied on top. No summary, tasks, memories, pushes, mail or webhooks. No final pass
-(``final_pass_runner`` is a no-op) and no owner-profile repair.
+(``final_pass_runner`` is a no-op) and no owner-profile repair. Speaker evidence the resolver stores as a child
+document may be written by a run whose CAS is then refused; it never changes the conversation row.
+
+Cost is bounded per UTC day twice in Redis: queued runs at offer time and started runs (retries included).
 
 ``offer_past`` queues the same run for an owner's earlier conversations. It is built for later and not wired to
 any schedule.
@@ -16,6 +20,7 @@ any schedule.
 
 import hashlib
 import logging
+import os
 import re
 import threading
 import time
@@ -26,6 +31,9 @@ from prometheus_client import Counter, Histogram
 
 from config import speaker_label_rerun as config
 from utils.conversations import speaker_budget
+from utils.conversations.final_pass_split import derived_piece_ids
+from utils.executors import ExecutorSaturatedError, speaker_label_offer_executor, submit_with_context
+from utils.observability import owner_recognition_diagnostics as owner_diagnostics
 from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
@@ -44,8 +52,17 @@ QUEUE_AGE_SECONDS = Histogram(
     'From the planned start to the actual start of a labels-only run',
     buckets=(1, 10, 60, 300, 900, 3600, 4 * 3600, 24 * 3600),
 )
-# A run whose resolver ended within this of its limit ran out of time.
+# The paths whose timed-out resolver gets a rerun: a user's End and v3 summaries.
+OFFER_PATHS = frozenset(('end', 'summary'))
+# A run whose resolver ended within this of its limit ran out of time, even when no stop reason was recorded
+# (a revalidation that failed at the deadline, for example).
 TIMEOUT_MARGIN_SECONDS = 0.5
+# The identity-only retry's own limit; its stored rows are never offered.
+IDENTITY_RETRY_SECONDS = 5.0
+ENQUEUE_TIMEOUT_SECONDS = 5.0
+# Past runs start one a minute, so they never arrive at once and find the slots busy.
+PAST_SPACING_SECONDS = 60
+CHANNEL_SOURCES = ('desktop', 'phone', 'phone_call')
 _SLOTS: Optional[threading.BoundedSemaphore] = None
 _SLOTS_LOCK = threading.Lock()
 
@@ -61,16 +78,20 @@ def _membership(segments) -> str:
 
 
 def task_name(uid: str, conversation_id: str, membership: str) -> str:
-    """One task per conversation and transcript version: Cloud Tasks refuses a second task with this name."""
+    """Cloud Tasks refuses a second task with this name while the first is queued and for about an hour after."""
     digest = hashlib.sha256(f'{uid}\0{conversation_id}\0{membership}'.encode()).hexdigest()
     return f'slr-{digest[:48]}'
 
 
-def _take_daily_slot(now: float) -> bool:
-    """Counts queued runs per UTC day in Redis; refuses past the cap. Fails closed."""
+def _day_key(counter: str, now: float) -> str:
+    return f'speaker-label-rerun:{counter}:' + datetime.fromtimestamp(now, timezone.utc).strftime('%Y%m%d')
+
+
+def _take_daily_slot(counter: str, now: float) -> bool:
+    """Counts ``offers`` or ``runs`` per UTC day in Redis; refuses past the cap. Raises on a Redis error."""
     from database.redis_db import create_bounded_redis_client
 
-    key = 'speaker-label-rerun:day:' + datetime.fromtimestamp(now, timezone.utc).strftime('%Y%m%d')
+    key = _day_key(counter, now)
     with create_bounded_redis_client(0.5) as client:
         count = int(client.incr(key))
         if count == 1:
@@ -78,10 +99,15 @@ def _take_daily_slot(now: float) -> bool:
     return count <= config.daily_cap()
 
 
+def _return_daily_slot(counter: str, now: float) -> None:
+    from database.redis_db import create_bounded_redis_client
+
+    with create_bounded_redis_client(0.5) as client:
+        client.decr(_day_key(counter, now))
+
+
 def _binding() -> Optional[dict]:
     """backend-sync's own sync-jobs queue and handler (the 120 s ceiling is set there), never the enrichment route."""
-    import os
-
     handler = os.getenv('SYNC_TASKS_HANDLER_URL', '').strip()
     binding = {
         'queue': os.getenv('SYNC_TASKS_QUEUE', '').strip(),
@@ -92,15 +118,16 @@ def _binding() -> Optional[dict]:
     return binding if all(binding.values()) else None
 
 
-def _enqueue(uid: str, conversation_id: str, membership: str, *, stage: str, now: float) -> str:
+def _enqueue(uid: str, conversation_id: str, membership: str, *, now: float, start_offset: int = 0) -> str:
+    """Count, then enqueue. Fails closed: a Redis error raises before any task exists."""
     from utils.cloud_tasks import enqueue_named_task
 
     binding = _binding()
     if binding is None:
         return 'unconfigured'
-    if not _take_daily_slot(now):
+    if not _take_daily_slot('offers', now):
         return 'capped'
-    queued_at = int(now)
+    queued_at = int(now) + start_offset
     created = enqueue_named_task(
         binding['queue'],
         binding['handler'],
@@ -115,37 +142,19 @@ def _enqueue(uid: str, conversation_id: str, membership: str, *, stage: str, now
         audience=binding['audience'],
         invoker_sa=binding['invoker_sa'],
         schedule_at=queued_at + config.delay_seconds(),
+        timeout=ENQUEUE_TIMEOUT_SECONDS,
     )
-    return 'enqueued' if created else 'duplicate'
+    if not created:
+        _return_daily_slot('offers', now)  # A duplicate runs nothing, so it uses no slot.
+        return 'duplicate'
+    return 'enqueued'
 
 
-def offer(uid: str, conversation: Any, *, elapsed: float, limit: float, budget_seconds: Optional[float]) -> None:
-    """At a resolver's exit: queue one labels-only run when it ran out of time below the ceiling. Never raises."""
+def _offer_in_background(uid: str, conversation_id: str, membership: str, now: float) -> None:
     try:
-        if budget_seconds is not None or speaker_budget.current_path() == speaker_budget.LABELS_PATH:
-            return  # The 5 s identity retry and the rerun itself never queue another run.
-        if elapsed < limit - TIMEOUT_MARGIN_SECONDS or limit > speaker_budget.DEFAULT_SECONDS:
-            return  # Not out of time, or it already had extra time.
-        resolution = getattr(conversation, 'speaker_resolution', None)
-        if getattr(resolution, 'status', None) == 'resolved' or not getattr(conversation, 'id', None):
-            return
-        if not config.owner_admitted(uid):
-            return
-        outcome = _enqueue(
-            uid, conversation.id, _membership(conversation.transcript_segments), stage='offer', now=time.time()
-        )
-        _count('offer', outcome)
-        if outcome == 'unconfigured':
-            record_fallback(
-                component='other',
-                from_mode='speaker_label_rerun',
-                to_mode='none',
-                reason='config_incomplete',
-                outcome='degraded',
-                log=logger,
-            )
+        outcome = _enqueue(uid, conversation_id, membership, now=now)
     except Exception as error:
-        _count('offer', 'failed')
+        outcome = 'failed'
         record_fallback(
             component='other',
             from_mode='speaker_label_rerun',
@@ -154,6 +163,61 @@ def offer(uid: str, conversation: Any, *, elapsed: float, limit: float, budget_s
             outcome='degraded',
             log=logger,
         )
+        logger.warning('event=speaker_label_rerun stage=offer outcome=failed exception_type=%s', type(error).__name__)
+    _count('offer', outcome)
+    if outcome == 'unconfigured':
+        record_fallback(
+            component='other',
+            from_mode='speaker_label_rerun',
+            to_mode='none',
+            reason='config_incomplete',
+            outcome='degraded',
+            log=logger,
+        )
+
+
+def _ineligible_source(conversation: Any) -> Optional[str]:
+    """The in-memory part of the run's eligibility check, so a run certain to be skipped uses no cap slot."""
+    if getattr(conversation, 'source', None) in CHANNEL_SOURCES:
+        return 'channel_source'
+    if not getattr(conversation, 'private_cloud_sync_enabled', False):
+        return 'private_cloud_disabled'
+    if derived_piece_ids(conversation.transcript_segments or []):
+        return 'split_by_final_pass'
+    return None
+
+
+def _ran_out_of_time(elapsed: float, limit: float) -> bool:
+    return elapsed >= limit - TIMEOUT_MARGIN_SECONDS or owner_diagnostics.resolver_ran_out_of_time()
+
+
+def offer(uid: str, conversation: Any, *, elapsed: float, limit: float, budget_seconds: Optional[float]) -> None:
+    """At a resolver's exit: queue one labels-only run when an End or v3 summary ran out of time. Never raises.
+
+    Only in-memory checks run here; the Redis count and the enqueue run on ``speaker_label_offer_executor``.
+    """
+    try:
+        if budget_seconds is not None or speaker_budget.current_path() not in OFFER_PATHS:
+            return  # The 5 s identity retry, the rerun itself and every other path never queue a run.
+        if limit > speaker_budget.DEFAULT_SECONDS or not _ran_out_of_time(elapsed, limit):
+            return  # It already had extra time, or it did not run out of time.
+        resolution = getattr(conversation, 'speaker_resolution', None)
+        if getattr(resolution, 'status', None) == 'resolved' or not getattr(conversation, 'id', None):
+            return
+        if not config.owner_admitted(uid):
+            return
+        skip = _ineligible_source(conversation)
+        if skip is not None:
+            _count('offer', 'skipped_' + skip)
+            return
+        membership = _membership(conversation.transcript_segments)
+        submit_with_context(
+            speaker_label_offer_executor, _offer_in_background, uid, conversation.id, membership, time.time()
+        )
+    except ExecutorSaturatedError:
+        _count('offer', 'saturated')
+    except Exception as error:
+        _count('offer', 'failed')
         logger.warning('event=speaker_label_rerun stage=offer outcome=failed exception_type=%s', type(error).__name__)
 
 
@@ -180,6 +244,13 @@ def _no_final_pass(*args, **kwargs) -> None:
     return None
 
 
+def _take_run_slot() -> str:
+    try:
+        return 'ok' if _take_daily_slot('runs', time.time()) else 'skipped_cap'
+    except Exception:
+        return 'skipped_cap_unavailable'  # Fails closed: no count, no run.
+
+
 def run(uid: str, conversation_id: str, membership: str, queued_at: Optional[int] = None) -> dict:
     """One labels-only run. Returns ``{'outcome': ...}``; never raises."""
     from database import conversations as conversations_db
@@ -194,6 +265,10 @@ def run(uid: str, conversation_id: str, membership: str, queued_at: Optional[int
     try:
         if not config.owner_admitted(uid):
             outcome = 'skipped_off'
+            return {'outcome': outcome}
+        slot = _take_run_slot()
+        if slot != 'ok':
+            outcome = slot
             return {'outcome': outcome}
         raw = conversations_db.get_conversation(uid, conversation_id)
         skip = skip_reason(raw, conversation_id, membership)
@@ -256,7 +331,7 @@ def parse_task(payload: object) -> Optional[tuple[str, str, str, Optional[int]]]
 
 
 def try_slot() -> bool:
-    """A run slot on this instance. Busy: the handler answers 429 and Cloud Tasks retries later."""
+    """A run slot on this instance. Busy: the handler answers 409 and Cloud Tasks retries later."""
     return _slots().acquire(blocking=False)
 
 
@@ -264,33 +339,53 @@ def release_slot() -> None:
     _slots().release()
 
 
+def count_dropped_busy() -> None:
+    _count('run', 'dropped_busy')
+
+
+def _stored_timed_out(diagnostics: Mapping[str, Any]) -> bool:
+    """The stored ``current_resolver`` row of a past End or v3 summary that ran out of time at 45 s or less."""
+    elapsed, limit = diagnostics.get('elapsed_seconds'), diagnostics.get('limit_s') or speaker_budget.DEFAULT_SECONDS
+    path = diagnostics.get('path')
+    if not isinstance(elapsed, (int, float)) or not isinstance(limit, (int, float)):
+        return False
+    if limit <= IDENTITY_RETRY_SECONDS or limit > speaker_budget.DEFAULT_SECONDS:
+        return False
+    if path is not None and path not in OFFER_PATHS:
+        return False  # Older rows carry no path and are kept.
+    return (
+        elapsed >= limit - TIMEOUT_MARGIN_SECONDS
+        or diagnostics.get('reason') in owner_diagnostics.OUT_OF_TIME_REASONS
+        or diagnostics.get('stop_reason') in owner_diagnostics.OUT_OF_TIME_REASONS
+    )
+
+
 def offer_past(uid: str, conversation_ids: Iterable[str], *, execute: bool = False) -> dict:
     """Queue labels-only runs for an owner's earlier conversations whose last resolver ran out of time.
 
     Built for later; nothing calls it. The caller names the conversations (for example from ``resolver_exit``
     records); each is read by id and must pass the same checks as a fresh offer. ``execute=False`` only counts.
+    Queued runs start ``PAST_SPACING_SECONDS`` apart.
     """
     from database import conversations as conversations_db
 
     counts: dict = {}
+    queued = 0
     for conversation_id in conversation_ids:
         raw = conversations_db.get_conversation(uid, conversation_id)
         diagnostics = ((raw or {}).get('owner_recognition_diagnostics') or {}).get('current_resolver') or {}
-        elapsed, limit = (
-            diagnostics.get('elapsed_seconds'),
-            diagnostics.get('limit_s') or speaker_budget.DEFAULT_SECONDS,
-        )
-        timed_out = isinstance(elapsed, (int, float)) and elapsed >= limit - TIMEOUT_MARGIN_SECONDS
         membership = _membership((raw or {}).get('transcript_segments') or [])
         reason = skip_reason(raw, conversation_id, membership)
-        if reason is None and not timed_out:
+        if reason is None and not _stored_timed_out(diagnostics):
             reason = 'not_timed_out'
         if reason is None:
-            reason = (
-                _enqueue(uid, conversation_id, membership, stage='past', now=time.time())
-                if execute
-                else 'would_enqueue'
-            )
+            if execute:
+                reason = _enqueue(
+                    uid, conversation_id, membership, now=time.time(), start_offset=queued * PAST_SPACING_SECONDS
+                )
+                queued += reason == 'enqueued'
+            else:
+                reason = 'would_enqueue'
             _count('past', reason)
         counts[reason] = counts.get(reason, 0) + 1
     return counts

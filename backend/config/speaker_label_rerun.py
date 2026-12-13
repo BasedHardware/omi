@@ -12,9 +12,10 @@ import os
 from config.policy.batch import cohort_bucket
 
 COHORT_SALT = 'speaker-label-rerun'
-# At most 2 vCPU-busy minutes per run on backend-sync (2 vCPU / 6 GiB, about $0.00288 a run): 14,000 runs a day
-# keep the cost under about $40 a day.
-DEFAULT_DAILY_CAP = 14000
+# Worst case one run holds a whole backend-sync instance (2 vCPU / 6 GiB) for 120 s, about $0.0076; two runs
+# share one at about $0.0038 each. 5,000 runs a day keep the cost under about $40 a day. Counted twice per UTC
+# day: queued runs and started runs (retries included). Raise it only after the 20-owner stage measures the cost.
+DEFAULT_DAILY_CAP = 5000
 # The pass that timed out persists its row after its notes; the rerun reads the stored row after that.
 DEFAULT_DELAY_SECONDS = 300
 # Reruns per backend-sync instance at once, so End jobs keep the shared postprocess threads.

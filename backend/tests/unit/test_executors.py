@@ -237,6 +237,7 @@ def test_get_executor_metrics_returns_all_pools():
         'speaker_tag_verify',
         'cimd',
         'open_loops',
+        'speaker_label_offer',
     }
     assert expected <= names
     assert names == {executor.name for executor in _ALL_EXECUTORS}

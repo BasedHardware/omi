@@ -239,6 +239,18 @@ def resolver_reason(reason):
         row['reason'] = reason if reason in contract.REASONS else 'other'
 
 
+# Recorded reasons that mean the running resolver stopped on its time or read budget.
+OUT_OF_TIME_REASONS = frozenset(('budget', 'placement_deadline', 'read_budget'))
+
+
+def resolver_ran_out_of_time() -> bool:
+    """The running resolver's recorded reason or stop reason is a time or read budget."""
+    row = _RESOLVER.get()
+    return row is not None and (
+        row.get('reason') in OUT_OF_TIME_REASONS or row.get('stop_reason') in OUT_OF_TIME_REASONS
+    )
+
+
 def resolver_counts(**counts):
     row = _RESOLVER.get()
     if row is not None:
