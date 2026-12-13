@@ -1,3 +1,5 @@
+-- Rows with no_link_evidence = true (0 h days with no pendant link) count as reporting days, so on
+-- builds that send them accounts_without_a_daily_report means rows lost, not days unworn.
 WITH exposure AS (
   SELECT
     person_id AS participant,
