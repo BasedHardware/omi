@@ -933,7 +933,8 @@ class OmiBleForegroundService : Service() {
             BleForegroundStart.Result.CONNECTED_DEVICE -> Unit
             BleForegroundStart.Result.STOP_AFTER_FOREGROUND -> {
                 Log.e(TAG, "connectedDevice foreground refused; stopping after a returned startForeground")
-                stopSelf()
+                // startId form: a newer queued startForegroundService keeps its own promotion.
+                stopSelfResult(startId)
                 return START_NOT_STICKY
             }
             BleForegroundStart.Result.NOT_FOREGROUND -> {

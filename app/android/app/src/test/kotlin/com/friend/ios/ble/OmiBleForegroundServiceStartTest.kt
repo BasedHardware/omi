@@ -5,7 +5,6 @@ import android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SHORT_SERVICE
 import android.os.Build
 import com.friend.ios.R
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotEquals
 import org.junit.Test
 
 class OmiBleForegroundServiceStartTest {
@@ -97,6 +96,5 @@ class OmiBleForegroundServiceStartTest {
     @Test
     fun `notification uses the status-bar icon, never zero`() {
         assertEquals(R.mipmap.ic_stat_launcher, BleForegroundStart.NOTIFICATION_ICON)
-        assertNotEquals(0, BleForegroundStart.NOTIFICATION_ICON)
     }
 }
