@@ -540,8 +540,10 @@ the caller's plan read, a rolled choice stops (back to the Process button) if th
 owner later moves to a finite plan (a reservation carried by the roll finishes first, once,
 under its source's idempotent claim), `BACKLOG_RELEASE_ENABLED=false` stops a release
 before it rolls and shows the Process button, and
-`BACKLOG_UPGRADE_RELEASE_ROLLS_ENABLED=false` restores the tap-only rule for upgrade
-releases (holds stay held). New recordings after reset process normally; older held audio
+`BACKLOG_UPGRADE_RELEASE_ROLLS_ENABLED=false` stops new rolls of upgrade releases (holds
+stay held; one already rolled into this month keeps going unless the release kill switch is off).
+Rows rolled before `rolled_into` existed carry no marker, so a manual tap rolled on Dec 1, 2026
+keeps the old behaviour on a finite plan until the next roll. New recordings after reset process normally; older held audio
 and deferred text stay waiting. For every explicitly chosen provider request, current
 funded allowance and the existing hard abuse restrictions must pass again before
 every new recovered provider request. Already persisted receipts can settle at

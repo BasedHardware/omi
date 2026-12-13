@@ -330,7 +330,8 @@ def test_under_the_release_kill_switch_an_earlier_upgrade_release_offers_the_pro
 
 
 @pytest.mark.parametrize(
-    'holds_in_scope', ['older_only', 'newer_excluded', 'all_excluded', 'carried_reservation', 'mid_page_downgrade']
+    'holds_in_scope',
+    ['older_only', 'newer_excluded', 'all_excluded', 'carried_reservation', 'carried_excluded', 'mid_page_downgrade'],
 )
 async def test_a_rolled_choice_on_a_finite_plan_ends_even_after_a_scope_skip(summary, monkeypatch, holds_in_scope):
     # Real store: a newer out-of-scope hold sets scope_skipped before the older in-scope one stops the choice.
@@ -344,7 +345,10 @@ async def test_a_rolled_choice_on_a_finite_plan_ends_even_after_a_scope_skip(sum
             cutoff=NOW,
             rolled_into='2026-11',
             scope_skipped=False,
-            reserved=carried if holds_in_scope == 'carried_reservation' else {},
+            reserved={
+                'carried_reservation': carried,
+                'carried_excluded': {**carried, 'id': 'excluded-carried'},
+            }.get(holds_in_scope, {}),
         )
     )
     plan = {'remaining': None if holds_in_scope == 'mid_page_downgrade' else 100.0}
@@ -376,6 +380,7 @@ async def test_a_rolled_choice_on_a_finite_plan_ends_even_after_a_scope_skip(sum
         'newer_excluded': [('audio', hold('excluded', 20)), ('audio', hold('selected', 10))],
         'all_excluded': [('audio', hold('excluded', 20)), ('audio', hold('excluded-2', 10))],
         'carried_reservation': [('audio', hold('selected', 10))],
+        'carried_excluded': [('audio', hold('selected', 10))],
         'mid_page_downgrade': [('audio', hold('selected', 10))],
     }[holds_in_scope]
 
@@ -389,6 +394,13 @@ async def test_a_rolled_choice_on_a_finite_plan_ends_even_after_a_scope_skip(sum
         return not item['id'].startswith('excluded')
 
     monkeypatch.setattr(worker, '_selected', selected)
+
+    async def release_excluded(uid, token, lease, period, item):
+        updates = {'reserved': {}, 'scope_skipped': True}
+        client.rows[SUMMARY].update(updates)  # the refund transaction's write
+        return updates
+
+    monkeypatch.setattr(worker, '_release_excluded', release_excluded)
     processed = []
 
     async def process(uid, item):

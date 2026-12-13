@@ -32,8 +32,9 @@ def enabled() -> bool:
 def upgrade_release_rolls() -> bool:
     """Off switch: an Unlimited owner's earlier-month upgrade release carries into the new month.
 
-    Off restores the rule that only a manual tap or a trial grant rolls; the release then
-    waits for a new tap and its audio stays held. Reverses bbbeea5330 while on.
+    Off stops new rolls: only a manual tap or a trial grant rolls, and the release then waits
+    for a new tap with its audio held. A release already rolled into this month keeps going;
+    BACKLOG_RELEASE_ENABLED stops that. Reverses bbbeea5330 while on.
     """
     return default_on('BACKLOG_UPGRADE_RELEASE_ROLLS_ENABLED')
 
