@@ -34,6 +34,20 @@
 {{- $_ := required "canary.flagsFirestoreProject is required" $canary.flagsFirestoreProject }}
 {{- $_ := required "canary.flagsFirestoreDatabase is required" $canary.flagsFirestoreDatabase }}
 {{- end }}
+{{- $redisHostRef := .Values.redisHostConfigMap }}
+{{- $redisPasswordRef := .Values.redisPasswordSecret }}
+{{- if and $redisHostRef.name (not $redisHostRef.key) }}
+{{- fail "redisHostConfigMap.key is required with redisHostConfigMap.name" }}
+{{- end }}
+{{- if and $redisPasswordRef.name (not $redisPasswordRef.key) }}
+{{- fail "redisPasswordSecret.key is required with redisPasswordSecret.name" }}
+{{- end }}
+{{- if not (regexMatch "^[1-9][0-9]{0,4}$" (toString .Values.redisPort)) }}
+{{- fail "redisPort must be a TCP port" }}
+{{- end }}
+{{- if and $canary.enabled (not $redisHostRef.name) (eq (toString .Values.redisHost) "redis-dark") }}
+{{- fail "canary.enabled requires a real Redis: set redisHostConfigMap (prod: prod-omi-backend-config) or redisHost" }}
+{{- end }}
 {{- if not (has .Values.envStage (list "dev" "prod")) }}
 {{- fail "envStage must be dev or prod" }}
 {{- end }}
@@ -85,8 +99,19 @@ spec:
           {{- end }}
           env:
             - {name: OMI_ENV_STAGE, value: {{ .Values.envStage | quote }}}
+            {{- if $redisHostRef.name }}
+            - name: REDIS_DB_HOST
+              valueFrom:
+                configMapKeyRef: {name: {{ $redisHostRef.name | quote }}, key: {{ $redisHostRef.key | quote }}}
+            {{- else }}
             - {name: REDIS_DB_HOST, value: {{ required "redisHost is required" .Values.redisHost | quote }}}
-            - {name: REDIS_DB_PORT, value: "6379"}
+            {{- end }}
+            - {name: REDIS_DB_PORT, value: {{ toString .Values.redisPort | quote }}}
+            {{- if $redisPasswordRef.name }}
+            - name: REDIS_DB_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: {{ $redisPasswordRef.name | quote }}, key: {{ $redisPasswordRef.key | quote }}}
+            {{- end }}
             {{- if $canary.enabled }}
             - {name: FIRESTORE_PROJECT, value: {{ $canary.firestoreProject | quote }}}
             - {name: FIRESTORE_DATABASE_ID, value: {{ $canary.firestoreDatabase | quote }}}
