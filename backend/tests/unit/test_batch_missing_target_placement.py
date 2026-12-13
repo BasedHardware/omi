@@ -671,9 +671,10 @@ def test_release_leaves_a_parked_head_alone(lane, monkeypatch, reason):
     [('TimeoutError', False), ('FirestoreContentionExhausted', False), ('SyncAssignmentConflict', True)],
 )
 def test_a_hold_from_before_reasons_whose_head_waited_on_an_error_stays_held(lane, monkeypatch, block_type, placed):
-    """A poison head held after a transient error stores no reason either; releasing it would restart its 24 h
-    retry window in front of the owner's later units. A live-target hold that first waited as a fresh capture
-    carries the conflict's stamp and still goes back."""
+    """Part receipts only: a part held before reasons stored none, and its head may carry a wait's stamp. One that
+    waited on a transient error stays held, since releasing it would restart its 24 h retry window in front of the
+    owner's later units; one that waited on the live-target conflict goes back. The unit receipt a fresh capture's
+    expired wait leaves is ``test_a_fresh_capture_whose_writer_wait_ran_out_is_placed``."""
     lane.held()
     for field in ('hold_reason', 'hold_conflict_subtype'):
         lane.client.rows[lane.result_key]['projection'].pop(field)
@@ -717,7 +718,7 @@ def test_a_unit_hold_from_before_reasons_is_never_taken_or_counted(monkeypatch, 
     lane.held('a')
     job, _, binding = lane.projector.store.read('b')
     if hold == 'poison_head':
-        assert lane.projector._hold_failing_head('b', job, binding)
+        assert lane.projector._hold_failing_head('b', job, binding, RuntimeError('poison'))
     else:
         item = WorkItem(**{key: job[key] for key in WorkItem.__dataclass_fields__ if key in job})
         policy = ProjectionPolicy.from_dict(job['policy_parts']['projection'])
@@ -732,6 +733,50 @@ def test_a_unit_hold_from_before_reasons_is_never_taken_or_counted(monkeypatch, 
     lane.assign('a')
     assert_held(lane, 'placement_scrap', unit='a')
     assert not lane.conversations_of_owner()
+
+
+def expire_head_wait(lane, error=None):
+    """Fail the head, then again past its 24 h retry bound, through ``resolve_failing_head``; switch off."""
+    for attempt in range(2):
+        failure = error
+        if failure is None:
+            with pytest.raises(SyncAssignmentConflict) as raised:
+                lane.assign()
+            failure = raised.value
+        job, entry, binding = lane.projector.store.read(lane.segment)
+        assert lane.projector.resolve_failing_head(lane.segment, job, entry, binding, failure) is bool(attempt)
+        lane.clock['now'] += projection.PROJECTION_HEAD_RETRY_SECONDS + 1
+    return failure
+
+
+@pytest.mark.parametrize('stored', [True, False])
+def test_a_fresh_capture_whose_writer_wait_ran_out_is_placed(lane, monkeypatch, stored):
+    """A fresh capture's live-target wait is held at its 24 h bound on a unit receipt (``_hold_failing_head``). The
+    hold stores the conflict and its subtype, and release places it. A hold from before reasons stored neither, but
+    its head keeps the conflict's stamp, and that admits it."""
+    lane.client.rows[lane.job_key]['fresh_capture'] = True
+    assert expire_head_wait(lane).subtype == 'live_target_not_persisted'
+    assert_held(lane, 'live_target_not_persisted')
+    receipt = lane.row()['projection']
+    assert receipt['hold_reason'] == 'conflict' and 'part_index' not in receipt
+    assert lane.row()['projection_block_type'] == 'SyncAssignmentConflict'
+    if not stored:
+        as_stored_before_reasons(lane, lane.segment)
+    admit(monkeypatch)
+    assert lane.release()
+    lane.assign()
+    assert_placed(lane)
+
+
+def test_a_unit_hold_whose_head_waited_on_another_error_stays_held(lane, monkeypatch):
+    """A head that waited on a transient error and then ran out its bound is a poison head on a unit receipt. Before
+    reasons it stored none, and its stamp names that error, so release leaves it held."""
+    expire_head_wait(lane, TimeoutError())
+    assert lane.row()['projection']['hold_reason'] == 'poison_head'
+    as_stored_before_reasons(lane, lane.segment)
+    assert lane.row()['projection_block_type'] == 'TimeoutError'
+    admit(monkeypatch)
+    assert not unchanged_after_release(lane)
 
 
 def as_stored_before_reasons(lane, unit):
@@ -778,6 +823,91 @@ def test_a_chain_member_its_own_rules_keep_held_counts_no_words(monkeypatch):
     assert not lane.release(unit='b')
     assert lane.row('b')['placement_refusal'] == 'placement_covered'
     assert lane.conversations_of_owner() == {'phone': phone}
+
+
+@pytest.mark.parametrize('order', [('a', 'b'), ('b', 'a')])
+def test_a_member_that_will_not_land_breaks_the_chain(monkeypatch, order):
+    """A and B (80 words each) are joined only through C, which a phone conversation covers, so C stays held.
+    Without C they are 350 s apart: two chains of 80 words, both held as scraps. Counting B's words for A would
+    place A alone, a row that never reaches the minimum."""
+    units = [('a', CAPTURE_AT, 60.0, 80), ('c', CAPTURE_AT + 60, 340.0, 50), ('b', CAPTURE_AT + 410, 60.0, 80)]
+    lane = build_lane(monkeypatch, units)
+    existing(lane, 'phone', CAPTURE_AT + 100, CAPTURE_AT + 400, has_content=True, source='phone')
+    phone = deepcopy(lane.client.rows[('users', OWNER, 'conversations', 'phone')])
+    lane.held('a', 'c', 'b')
+    admit(monkeypatch)
+    for unit in order:
+        assert lane.release(unit=unit)
+        lane.assign(unit)
+        assert_held(lane, 'placement_scrap', unit=unit)
+    assert not lane.release(unit='c')
+    assert lane.row('c')['placement_refusal'] == 'placement_covered'
+    assert lane.conversations_of_owner() == {'phone': phone}
+
+
+@pytest.mark.parametrize('kind', ['tombstone', 'soft_deleted'])
+def test_a_chain_member_deleted_near_counts_no_words(monkeypatch, kind):
+    """A deletion within B's 12 h window but outside A's keeps B held, so A's chain stops at its own 100 words."""
+    lane = build_lane(monkeypatch, [('a', CAPTURE_AT, 100.0, 100), ('b', CAPTURE_AT + 150, 300.0, 100)])
+    created = CAPTURE_AT + 450 + WINDOW - 60
+    if kind == 'tombstone':
+        tombstone(lane, 'deleted-elsewhere', created, created + 60)
+    else:
+        existing(lane, 'deleted-elsewhere', created, created + 30, deleted=True)
+    lane.held('a', 'b')
+    admit(monkeypatch)
+    assert lane.release(unit='a')
+    lane.assign('a')
+    assert_held(lane, 'placement_scrap', unit='a')
+    assert not lane.release(unit='b')
+    assert lane.row('b')['placement_refusal'] == 'placement_deleted_nearby'
+    assert not any(row.get(RUN_FIELD) for row in lane.conversations_of_owner().values())
+
+
+@pytest.mark.parametrize('kind', ['tombstone', 'soft_deleted'])
+def test_a_deletion_near_one_member_leaves_the_others_counted(monkeypatch, kind):
+    """Each member's deletion window is its own: a deletion within 12 h of C only keeps C out, and A lands with B."""
+    units = [('a', CAPTURE_AT, 100.0, 100), ('b', CAPTURE_AT + 150, 300.0, 60), ('c', CAPTURE_AT + 500, 1200.0, 100)]
+    lane = build_lane(monkeypatch, units)
+    created = CAPTURE_AT + 1700 + WINDOW - 60
+    if kind == 'tombstone':
+        tombstone(lane, 'deleted-elsewhere', created, created + 60)
+    else:
+        existing(lane, 'deleted-elsewhere', created, created + 30, deleted=True)
+    admit(monkeypatch)
+    lane.assign('a')
+    assert_placed_beside(lane, 'deleted-elsewhere')
+
+
+@pytest.mark.parametrize('full', ['rows', 'conversations'])
+def test_a_full_page_across_the_chain_lands_no_member(monkeypatch, full):
+    """A full page of rows or of conversations in the chain's window, all beyond A's own, cannot clear B: A's chain
+    stops at its own 100 words."""
+    lane = build_lane(monkeypatch, [('a', CAPTURE_AT, 100.0, 100), ('b', CAPTURE_AT + 150, 300.0, 100)])
+    if full == 'rows':  # empty stubs past B: none covers it, but they fill the chain's row page
+        for index in range(reads.ROW_PAGE):
+            existing(lane, f'stub-{index:02d}', CAPTURE_AT + 500, CAPTURE_AT + 510, has_content=False)
+    else:  # live rows created in B's deletion window, past A's: none is deleted, but they fill the page
+        for index in range(reads.CREATED_PAGE):
+            start = CAPTURE_AT + 450 + WINDOW - 60 + index / 100
+            existing(lane, f'later-{index:03d}', start, start + 0.5, has_content=True)
+    admit(monkeypatch)
+    lane.assign('a')
+    assert_held(lane, 'placement_scrap', unit='a')
+
+
+def test_a_chain_is_checked_with_one_read_of_each_kind(monkeypatch):
+    """However long the chain, its members' deletion and coverage rules run in memory over one deletion read and
+    one row read across the chain's whole window, beside the unit's own reads: no read per member."""
+    lane = build_lane(monkeypatch, SCRAPS)
+    calls = []
+    for name in READS:
+        real = getattr(reads, name)
+        monkeypatch.setattr(reads, name, lambda *args, real=real, name=name: calls.append(name) or real(*args))
+    admit(monkeypatch)
+    lane.assign(UNITS[0])
+    assert lane.row(UNITS[0])['projection']['state'] == 'persisted'
+    assert sorted(calls) == sorted([*READS, *READS[:3]])
 
 
 def test_a_release_takes_back_only_its_own_unit(monkeypatch):
@@ -1101,18 +1231,67 @@ def test_a_scrap_beyond_the_grouping_gap_stays_held(monkeypatch):
     assert lane.row('far')['projection']['state'] == 'persisted'
 
 
-def test_a_chain_member_whose_words_cannot_be_read_counts_nothing(monkeypatch):
-    lane = build_lane(
-        monkeypatch, [('first', CAPTURE_AT, DURATION, 100), ('second', CAPTURE_AT + DURATION + 5, DURATION, 100)]
-    )
-    # The member has not projected yet; its committed result is read all the same, here unsuccessfully.
-    load = lane.projector.load_result.side_effect
-    lane.projector.load_result.side_effect = lambda work, uri: (
-        (_ for _ in ()).throw(TimeoutError()) if uri.endswith('-second') else load(work, uri)
-    )
+@pytest.mark.parametrize('why', ['unreadable', 'held_for_good'])
+def test_a_member_that_cannot_land_never_bridges(monkeypatch, why):
+    """SECOND joins FIRST to THIRD (130 s past FIRST, 115 s past SECOND). When SECOND will not land, because its
+    words cannot be read or it is held for good, it counts nothing and the chain breaks there: FIRST holds 100
+    words alone."""
+    units = [
+        ('first', CAPTURE_AT, 10.0, 100),
+        ('second', CAPTURE_AT + 15, 10.0, 100),
+        ('third', CAPTURE_AT + 140, 10.0, 100),
+    ]
+    lane = build_lane(monkeypatch, units)
+    lane.held('first', 'second', 'third')
+    if why == 'unreadable':  # its committed result is read all the same, here unsuccessfully
+        load = lane.projector.load_result.side_effect
+        lane.projector.load_result.side_effect = lambda work, uri: (
+            (_ for _ in ()).throw(TimeoutError()) if uri.endswith('-second') else load(work, uri)
+        )
+    else:
+        lane.row('second')['projection'].update(hold_reason='poison_head', hold_conflict_subtype=None)
     admit(monkeypatch)
+    assert lane.release(unit='first')
     lane.assign('first')
     assert_held(lane, 'placement_scrap', unit='first')
+
+
+def test_a_member_already_in_a_conversation_never_bridges(monkeypatch):
+    """PLACED (160 words) lands first, as this run's row, 190 s past FIRST. FIRST's chain reaches it through BESIDE,
+    but its words are in that row already and it links nothing: THIRD, 90 s past PLACED, stays out of reach, and
+    FIRST holds 110 words."""
+    units = [
+        ('first', CAPTURE_AT, 10.0, 100),
+        ('beside', CAPTURE_AT + 100, 10.0, 10),
+        ('placed', CAPTURE_AT + 200, 10.0, 160),
+        ('third', CAPTURE_AT + 300, 10.0, 100),
+    ]
+    lane = build_lane(monkeypatch, units)
+    lane.held('first', 'beside', 'placed', 'third')
+    admit(monkeypatch)
+    assert lane.release(unit='placed')
+    lane.assign('placed')
+    (row,) = lane.conversations_of_owner().values()
+    assert row[RUN_FIELD] == RUN and lane.row('placed')['projection']['state'] == 'persisted'
+    assert lane.release(unit='first')
+    lane.assign('first')
+    assert_held(lane, 'placement_scrap', unit='first')
+
+
+def test_a_chain_reaches_back_through_its_members(monkeypatch):
+    """THIRD is 190 s past FIRST but 90 s past SECOND, which is 90 s past FIRST: the chain grows through SECOND to
+    FIRST, and THIRD lands with 160 words."""
+    units = [
+        ('first', CAPTURE_AT, 10.0, 60),
+        ('second', CAPTURE_AT + 100, 10.0, 60),
+        ('third', CAPTURE_AT + 200, 10.0, 40),
+    ]
+    lane = build_lane(monkeypatch, units)
+    lane.held('first', 'second', 'third')
+    admit(monkeypatch)
+    assert lane.release(unit='third')
+    lane.assign('third')
+    assert lane.row('third')['projection']['state'] == 'persisted'
 
 
 def words_of(row):

@@ -70,7 +70,7 @@ def soft_deleted_created_between(client: Any, uid: str, start: datetime, end: da
         .collection('conversations')
         .where(filter=FieldFilter('created_at', '>=', start))
         .where(filter=FieldFilter('created_at', '<=', end))
-        .select(['deleted'])
+        .select(['deleted', 'created_at'])
         .limit(CREATED_PAGE)
     )
     rows = [doc.to_dict() or {} for doc in query.stream()]

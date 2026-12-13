@@ -58,7 +58,7 @@ from utils.batch_pipeline.projection_sweep_shadow import SweepShadow
 from utils.batch_pipeline.projection_finish_page import FinishPage
 from utils.batch_pipeline.projection_stock_pace import StockPace
 from utils.batch_pipeline.projection_disposition import persist_disposition, mirror_assignment, settle_deleted
-from utils.batch_pipeline.projection_disposition import hold_conflict
+from utils.batch_pipeline.projection_disposition import head_hold, hold_conflict
 from utils.batch_pipeline import missing_target_placement
 from utils.batch_pipeline.projection_park import park_head, park_reason, project_racer_alias
 from utils.batch_pipeline.projection_prefetch import NativeAudioPending
@@ -1036,12 +1036,12 @@ class Projector:
                 error_type(note_error),
             )
 
-    def _hold_failing_head(self, segment_id: str, job: dict, binding: ProjectionBinding) -> bool:
-        """Hold a poison head: quarantine_held receipt, audio retained, watermark advanced."""
+    def _hold_failing_head(self, segment_id: str, job: dict, binding: ProjectionBinding, error) -> bool:
+        """Hold a failing head (``head_hold``): quarantine_held receipt, audio retained, watermark advanced."""
         try:
             policy = ProjectionPolicy.from_dict(job['policy_parts']['projection'])
             session = self.store.session(segment_id, binding, self.clock(), policy=policy)
-            persist_disposition(session, quarantined=True, hold_reason='poison_head')
+            persist_disposition(session, quarantined=True, **head_hold(error))
             return True
         except Exception as error:
             logger.error(
@@ -1060,7 +1060,7 @@ class Projector:
         fences keep their own, more precise dispositions and never pass here.
         """
         if head_holds_without_retry(error, job, now=self.clock()) or head_retry_bound_exceeded(entry, self.clock()):
-            return self._hold_failing_head(segment_id, job, binding)
+            return self._hold_failing_head(segment_id, job, binding, error)
         self._note_head_blocked(segment_id, error)
         return False
 

@@ -96,16 +96,12 @@ def assign_or_place(assign, binding, job, projector):
         client = projector.store.client
         namespace = projector.store.store.namespace
 
-        def member_words(member: dict) -> int:
-            # Only a member that could land too counts: one its own deletion or coverage rule keeps held would
-            # leave this row short for good.
-            count = _member_words(projector, member['segment_id'])
-            return count if count and guard.blocker(client, binding, member, run) is None else 0
-
         def words() -> int:
             members = guard.chain(client, namespace, owner_key(owner_id), binding, job)
             own = guard.segment_words(incoming.get('transcript_segments'))
-            return guard.chain_words(members, own, member_words)
+            return guard.chain_words(
+                client, binding, run, members, own, lambda member: _member_words(projector, member['segment_id'])
+            )
 
         refused = guard.blocker(client, binding, job, run, words=words)
         if refused is not None:
@@ -135,54 +131,51 @@ def assign_or_place(assign, binding, job, projector):
     return call
 
 
-def _member_words(projector, segment_id: str) -> int:
-    """Words a chain member's committed result holds, while no conversation holds them yet; 0 when it is
-    already placed, held for good or cannot be read (the chain stays a lower bound on what a new conversation
-    would hold)."""
+def _member_words(projector, segment_id: str) -> int | None:
+    """Words a chain member's committed result holds; None when it will not land beside this unit: already in a
+    conversation, held for good or for no stored reason, or unreadable."""
     try:
         job, entry, _ = projector.store.read(segment_id)
         result = entry.get('result') or {}
         if result.get('outcome') != 'success' or (entry.get('projection') or {}).get('state') == 'persisted':
-            return 0
+            return None
         if job.get('recovery_state') == 'held' and not releasable_hold(
             entry, entry.get('projection') or {}, stored_only=True
         ):
-            return 0  # Held for good, or for no stored reason: nothing shows it will land.
+            return None  # Held for good, or for no stored reason: nothing shows it will land.
         item = WorkItem(**{key: job[key] for key in WorkItem.__dataclass_fields__ if key in job})
         return guard.segment_words(projector.load_result(item, result['result_uri']).get('words'))
     except Exception as error:
         logger.warning(
             'event=batch_missing_target_placement path=forward outcome=words_unread error=%s', type(error).__name__
         )
-        return 0
+        return None
 
 
 def releasable_hold(entry: dict, receipt: dict, *, stored_only: bool = False) -> bool:
     """A hold release may hand to placement: the live-target conflict, or a placement refusal it rechecks.
 
     Every held receipt counts, the summary and each held part, because a summary names only its first held part.
-    A hold stored before reasons were (neither field) qualifies only on positive evidence: assignment conflicts are
-    held per part, so its receipt names a part (``part_index``). A poison head held on a first failure
-    (``_hold_failing_head``) and a payload-contract hold before any part write a unit receipt and never qualify.
-    Neither does a parked head (``projection_park`` stores no reason either) or a head that waited on something
-    other than an assignment conflict: a poison head held after a transient error, whose release would restart
-    its 24 h retry window in front of the owner's later units. ``stored_only`` admits stored reasons alone: a
-    chain member's words count toward a new row only when its hold names a reason release takes back.
+    A hold stored before reasons were (neither field) qualifies only on positive evidence. Assignment conflicts
+    are held per part, so its receipt names a part (``part_index``). A fresh capture's writer wait that ran out
+    was held on a unit receipt (``_hold_failing_head``), and its head keeps the conflict's stamp; that admits it
+    once, since the hold after it stores its reason. Any other unit receipt never qualifies: a poison head held
+    on a first failure, a payload-contract hold before any part. Neither does a parked head (``projection_park``
+    stores no reason either) or a head that waited on something other than an assignment conflict: a poison head
+    held after a transient error, whose release would restart its 24 h retry window in front of the owner's later
+    units. ``stored_only`` admits stored reasons alone: a chain member's words count toward a new row only when
+    its hold names a reason release takes back.
     """
     if entry.get(PARK_REASON_FIELD):
         return False
+    stamp = entry.get(PROJECTION_HEAD_BLOCK_TYPE) if entry.get(PROJECTION_HEAD_BLOCKED_SINCE) is not None else None
     parts = (entry.get('projection_parts') or {}).values()
     for hold in (receipt, *(part for part in parts if part.get('state') == 'quarantined')):
         stored = hold.get('hold_reason'), hold.get('hold_conflict_subtype')
         if stored == (None, None):
-            if (
-                stored_only
-                or hold.get('part_index') is None
-                or (
-                    entry.get(PROJECTION_HEAD_BLOCKED_SINCE) is not None
-                    and entry.get(PROJECTION_HEAD_BLOCK_TYPE) != CONFLICT_BLOCK
-                )
-            ):
+            if stored_only or stamp not in (None, CONFLICT_BLOCK):
+                return False
+            if hold.get('part_index') is None and stamp != CONFLICT_BLOCK:
                 return False
         elif stored[0] != CONFLICT_HOLD or stored[1] not in {LIVE_TARGET_NOT_PERSISTED, *guard.RELEASABLE_SUBTYPES}:
             return False

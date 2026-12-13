@@ -6,7 +6,7 @@ from database.batch_pipeline_projection_protocol import DeletedTargetRefused, Pr
 from utils.observability.fallback import record_fallback
 from utils.batch_pipeline.projection_hold_observability import HoldReason, log_projection_hold
 from utils.batch_pipeline.projection_hold_policy import log_conflict_hold, quarantines_assignment_conflict
-from utils.sync.assignment_errors import bounded_sync_assignment_subtype
+from utils.sync.assignment_errors import SyncAssignmentConflict, bounded_sync_assignment_subtype
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +68,14 @@ def hold_conflict(session, error, job, now):
     if receipt.get('state') == 'quarantined':
         log_conflict_hold(error)
     return receipt
+
+
+def head_hold(error: BaseException) -> dict:
+    """The stored reason of a held chain head: an assignment conflict whose writer wait ran out keeps its
+    conflict and subtype, so release can tell a live-target wait from a poison head."""
+    if isinstance(error, SyncAssignmentConflict):
+        return {'hold_reason': 'conflict', 'conflict_subtype': error.subtype}
+    return {'hold_reason': 'poison_head'}
 
 
 def settle_deleted(session, error):
