@@ -15,14 +15,15 @@ from models.speaker_evidence import OWNER, SpeakerEvidence
 from utils.capture.media import media_playback_signals, screen_time
 from utils.conversations.relevance_rules import has_explicit_keep_instruction, transcript_word_count
 from utils.conversations.relevance_media_metrics import observe
-from utils.conversations.owner_attribution import speaker_role_map
+from utils.conversations.admission import blocks_personal_extraction
+from utils.conversations.user_authority import OWNER_FLOOR_SECONDS
+from utils.conversations.user_authority import protected_from_stored_media as _protected_from_stored_media
 
 MEDIA_NOISE_MODE_ENV = 'MEDIA_NOISE_MODE'
 FLAG = MEDIA_NOISE_MODE_ENV
 # Declare derived cohort names for registry tooling, read only through refactor_modes.
 MEDIA_SERVE_PERCENT_ENV = 'MEDIA_NOISE_MODE_SERVE_PERCENT'
 MEDIA_SERVE_DIGESTS_ENV = 'MEDIA_NOISE_MODE_SERVE_UID_SHA256S'
-OWNER_FLOOR_SECONDS = 2.0
 WORD_FLOOR = 12
 BYSTANDER_MIN_SECONDS = 10 * 60
 logger = logging.getLogger(__name__)
@@ -144,48 +145,15 @@ def classify_content(
     return ContentDecision('conversation', 'speech_content', owner_seconds, words)
 
 
-def _protected_from_stored_media(conversation: Any) -> bool:
-    """Current user authority outranks a pre-correction content-kind snapshot.
-
-    Reuse P2's segment-scoped roles. A manual excerpt contributes only its own
-    duration, matching the classifier's owner floor; it never labels siblings.
-    No evidence IO or classification write belongs on this read boundary.
-    """
-    if (
-        value(conversation, 'sync_relevance_user_kept')
-        or value(conversation, 'has_photos')
-        or value(conversation, 'photos')
-        or value(conversation, 'user_title')
-    ):
-        return True
-    segments = value(conversation, 'transcript_segments', ()) or ()
-    roles = speaker_role_map(segments)
-    seconds = 0.0
-    for segment in segments:
-        if value(segment, 'speaker_label_source') != 'manual':
-            continue
-        role = roles.for_segment(segment).role
-        if role != 'primary_user':
-            if role == 'unknown' and value(segment, 'is_user') and not value(segment, 'person_id'):
-                # Conflicting/unscoped manual anchors cannot grant identity,
-                # but their uncertainty is not proof of owner absence either.
-                return True
-            continue
-        start, end = value(segment, 'start'), value(segment, 'end')
-        if (
-            not isinstance(start, (int, float))
-            or not isinstance(end, (int, float))
-            or not math.isfinite(start)
-            or not math.isfinite(end)
-            or end < start
-        ):
-            return True  # Current owner with unknown coverage is not owner absence.
-        seconds += end - start
-    return seconds > OWNER_FLOOR_SECONDS
-
-
 def exclude_from_derived(uid: str, conversation: Any, *, consumer: str) -> bool:
-    """One check per consumer; both shadow and rollback preserve legacy behavior."""
+    """One check per consumer; both shadow and rollback preserve legacy behavior. Every consumer but notes also
+    asks the R-20261026-02 life-graph gate and, for memories and action items, the zero-owner guard
+    (``utils.conversations.admission``), independent of this mode."""
+    gated = consumer != 'notes' and blocks_personal_extraction(conversation, consumer)
+    return _media_noise_excluded(uid, conversation, consumer=consumer) or gated
+
+
+def _media_noise_excluded(uid: str, conversation: Any, *, consumer: str) -> bool:
     if not shadow_or_serve(FLAG):
         return False
     media = value(conversation, 'content_kind') in ('media', 'noise')

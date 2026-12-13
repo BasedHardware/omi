@@ -1,0 +1,4 @@
+{
+  "change": "When iOS refuses to open the pairing window, Omi asks for it once more",
+  "platforms": ["ios"]
+}

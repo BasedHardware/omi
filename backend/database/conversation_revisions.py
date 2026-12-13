@@ -19,9 +19,12 @@ def firestore_revision_datetime(value: Any) -> Optional[datetime]:
     to_datetime = getattr(value, 'ToDatetime', None)
     if callable(to_datetime):
         try:
-            converted = to_datetime(tzinfo=timezone.utc)
+            try:
+                converted = to_datetime(tzinfo=timezone.utc)
+            except TypeError:
+                converted = to_datetime()
             return ensure_timezone_aware(converted) if isinstance(converted, datetime) else None
-        except (TypeError, ValueError, OverflowError):
+        except Exception:
             return None
 
     try:

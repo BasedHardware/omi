@@ -62,7 +62,7 @@ def test_cost_router_and_explicit_registry_cannot_escape_retirement(retired):
 
 def test_language_probe_window_endpoint_and_idle_failback_do_not_dial_gpu(retired, monkeypatch):
     from config.policy.listen import window_pressure_allocation
-    from config.parakeet_ja import window_endpoint
+    from config.live_stt_gpu_fleet import parakeet_window_endpoint
     from config.live_stt_idle import idle_parakeet_failback_enabled
     from utils.stt import language_gate
 
@@ -71,7 +71,7 @@ def test_language_probe_window_endpoint_and_idle_failback_do_not_dial_gpu(retire
     monkeypatch.setenv('PARAKEET_WINDOW_ALLOCATION_PERCENT', '100')
     monkeypatch.setattr(language_gate.httpx, 'Client', lambda **kw: pytest.fail('retired language probe dialed'))
     assert language_gate.self_detect(b'audio', surface='batch') is None
-    assert window_endpoint('en') == ''
+    assert parakeet_window_endpoint() == ''
     assert not idle_parakeet_failback_enabled()
     assert window_pressure_allocation() == 0
 
@@ -215,9 +215,7 @@ def test_parakeet_guard_retirement_is_scoped_and_batch_keeps_own_replicas(parake
     assert next(o for o in batch if o['kind'] == 'HorizontalPodAutoscaler')['spec']['minReplicas'] == 1
 
 
-@pytest.mark.parametrize(
-    'extra', [(), ('--set', 'autoscaling.enabled=true,maintenanceMode=false,replicaCount=12,ja.enabled=true')]
-)
+@pytest.mark.parametrize('extra', [(), ('--set', 'autoscaling.enabled=true,maintenanceMode=false,replicaCount=12')])
 @pytest.mark.parametrize('chart', ['parakeet'])
 def test_prod_streaming_retirement_wins_over_warm_replica_and_autoscaler_settings(extra, chart):
     objects = resources(chart, *extra)
@@ -245,7 +243,7 @@ def test_bare_chart_defaults_cannot_restore_gpu_capacity(chart):
             'prod-omi-' + chart,
             str(ROOT / 'backend/charts' / chart),
             '--set',
-            'image.tag=test,autoscaling.enabled=true,replicaCount=12,ingress.enabled=true,ja.enabled=true',
+            'image.tag=test,autoscaling.enabled=true,replicaCount=12,ingress.enabled=true',
         ],
         text=True,
     )
@@ -354,7 +352,7 @@ def production_caller_env(source):
     ],
 )
 def test_production_callers_cannot_resolve_retired_endpoints(source, monkeypatch, streaming_module):
-    from config.parakeet_ja import window_endpoint
+    from config.live_stt_gpu_fleet import parakeet_window_endpoint
     from config.prerecorded_stt import providers_for_model_config
     from utils.stt import language_gate, pre_recorded, vad
 
@@ -370,7 +368,6 @@ def test_production_callers_cannot_resolve_retired_endpoints(source, monkeypatch
     # Some endpoints are retained for warm rollback or bound only in live config.
     # Poison both paths to prove the switch wins over those bindings too.
     monkeypatch.setenv('HOSTED_VAD_API_URL', 'http://retired.invalid/v1/vad')
-    monkeypatch.setenv('HOSTED_PARAKEET_JA_API_URL', 'http://retired.invalid')
     dedicated_lid = str(env.get('HOSTED_LID_API_URL') or '').strip().rstrip('/')
 
     class DedicatedLidOnly:
@@ -404,7 +401,7 @@ def test_production_callers_cannot_resolve_retired_endpoints(source, monkeypatch
             streaming_module.get_stt_service_for_language(language, surface=STTServingSurface.PTT)[0]
             == streaming_module.STTService.modulate
         )
-        assert window_endpoint(language) == ''
+    assert parakeet_window_endpoint() == ''
     assert providers_for_model_config(env.get('STT_PRERECORDED_MODEL', '')) == ('modulate',)
     assert pre_recorded.parakeet_prerecorded_from_bytes(b'wav') == ['vendor words']
     assert language_gate.self_detect(b'wav', surface='batch') is None

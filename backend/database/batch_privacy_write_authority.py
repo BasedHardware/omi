@@ -87,7 +87,7 @@ def _read_and_cache_tokenless(
             try:
                 cache.compare_tokenless(site, lookup.decision, snapshot, version, generation)
             except Exception:
-                cache.TOKENLESS_SHADOW.labels(site, 'unavailable').inc()
+                cache.tokenless_shadow_counter(site, 'unavailable').inc()
 
     try:
         reference = client.collection(PRIVACY_COLLECTION).document(privacy_owner_key(uid))
@@ -126,7 +126,7 @@ def _read_and_cache_tokenless(
     except Exception:
         metrics.decision('batch', 'authority_unavailable')
         if shadow and lookup.decision is not None:
-            cache.TOKENLESS_SHADOW.labels(site, 'unavailable').inc()
+            cache.tokenless_shadow_counter(site, 'unavailable').inc()
         raise
     metrics.decision('batch')
     compare(generation)
@@ -324,6 +324,7 @@ def authorize_buffered_writes(view) -> None:
             job.get('conversation_id'),
             job.get('capture_source_conversation_id'),
             job.get('privacy_generation'),
+            job.get('journal_generation'),
         )
         if identity in guarded:
             continue
@@ -336,5 +337,11 @@ def authorize_buffered_writes(view) -> None:
             expected_generation=job.get('privacy_generation'),
             site='lease' if lease_only else None,
         )
+        if job.get('journal_generation') is not None:
+            # A revoked journal generation leaves the account privacy row unchanged.
+            from database.pendant_journal_intake import check_journal_generation
+
+            view.direct_reads.add('pendant_journal_owner')
+            check_journal_generation(view.client, view.transaction, job['owner_id'], job['journal_generation'])
         if table == 'jobs' and value.get('privacy_generation') is None:
             value['privacy_generation'] = generation

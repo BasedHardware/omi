@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter/widgets.dart';
 
 import 'package:flutter_archive/flutter_archive.dart';
@@ -37,8 +38,6 @@ const List<Duration> _defaultMcuSmpRetryDelays = [
   Duration(milliseconds: 1500),
 ];
 const Duration _defaultMcuSmpReadinessTimeout = Duration(seconds: 15);
-
-enum _McuDfuAttemptOutcome { succeeded, retryPreUpload, failed }
 
 /// Attempt numbers for update manager keys ("<device>#<attempt>"): each native
 /// attempt has its own manager and events, unique for the process.
@@ -171,14 +170,20 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
       ? (debugMcuUpdateManagerFactory ?? mcumgr.FirmwareUpdateManagerFactory())
       : null;
   mcumgr.FirmwareUpdateManager? _mcuUpdateManager;
+  final _mcuSubscriptions = <StreamSubscription<dynamic>>[];
+  Future<void>? _mcuCleanup;
   FirmwareUpdateTelemetry? _firmwareTelemetry;
+
+  @visibleForTesting
+  Future<void> waitBeforeMcuRetry() => Future<void>.delayed(const Duration(milliseconds: 300));
+
+  @visibleForTesting
+  FirmwareUpdateTelemetry createFirmwareTelemetry(BtDevice device, String protocol) =>
+      FirmwareUpdateTelemetry.start(device: device, protocol: protocol);
 
   void _startFirmwareTelemetry(BtDevice device, String protocol) {
     final current = Provider.of<DeviceProvider>(context, listen: false).pairedDevice;
-    _firmwareTelemetry = FirmwareUpdateTelemetry.start(
-      device: current?.id == device.id ? current! : device,
-      protocol: protocol,
-    );
+    _firmwareTelemetry = createFirmwareTelemetry(current?.id == device.id ? current! : device, protocol);
   }
 
   /// Process ZIP file and return firmware image list
@@ -236,14 +241,38 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
     return startMCUDfu(btDevice, fileInAssets: fileInAssets, zipFilePath: zipFilePath);
   }
 
-  Future<void> killMcuUpdateManager() async {
+  @visibleForTesting
+  Duration get mcuCleanupTimeout => const Duration(seconds: 5);
+
+  Future<void> _awaitMcuCleanup(String message) => killMcuUpdateManager().timeout(mcuCleanupTimeout, onTimeout: () {
+        Logger.debug(message);
+      });
+
+  Future<void> killMcuUpdateManager() {
     final manager = _mcuUpdateManager;
+    if (manager == null) return _mcuCleanup ?? Future<void>.value();
     _mcuUpdateManager = null;
-    if (manager == null) return;
+    final subscriptions = List.of(_mcuSubscriptions);
+    _mcuSubscriptions.clear();
+    late final Future<void> cleanup;
+    cleanup = _releaseMcuManager(manager, subscriptions).whenComplete(() {
+      if (identical(_mcuCleanup, cleanup)) _mcuCleanup = null;
+    });
+    return _mcuCleanup = cleanup;
+  }
+
+  Future<void> _releaseMcuManager(
+    mcumgr.FirmwareUpdateManager manager,
+    List<StreamSubscription<dynamic>> subscriptions,
+  ) async {
     try {
-      await manager.kill();
+      try {
+        await Future.wait(subscriptions.map((subscription) => subscription.cancel()));
+      } finally {
+        await manager.kill();
+      }
     } catch (e) {
-      Logger.debug('Error killing update manager: $e');
+      Logger.debug('Error releasing update manager: $e');
     }
   }
 
@@ -252,7 +281,9 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
       Logger.debug('MCU firmware updates are unavailable in the Ray-Ban DAT build');
       return;
     }
+    if (!mounted || isInstalling) return;
     _startFirmwareTelemetry(btDevice, 'mcumgr');
+    final telemetry = _firmwareTelemetry!;
     setState(() {
       isInstalling = true;
       isInstalled = false;
@@ -295,159 +326,190 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
 
     final List<mcumgr.Image> images;
     try {
-      // A corrupt download (e.g. a captive-portal page saved as the zip) throws here; it must end in
-      // the failed state, not an installing spinner with back blocked.
+      // Read the archive once, however many attempts follow. A corrupt download (e.g. a
+      // captive-portal page saved as the zip) throws here; it must end in the failed state, not an
+      // installing spinner with back blocked.
       final zipProcessor = debugProcessMcuZipFile;
       images = zipProcessor != null ? await zipProcessor(bytes) : await processZipFile(bytes);
     } catch (e) {
-      _firmwareTelemetry?.failed(failureClass: 'native_dfu_error');
+      telemetry.failed(failureClass: 'native_dfu_error');
       Logger.debug('update preparation failed: $e');
       _fail(FirmwareUpdateFailure.install);
       return;
     }
 
+    await _runMcuDfuAttempts(btDevice, images, configuration, telemetry, firstAttempt: 0);
+  }
+
+  /// Runs update attempts from [firstAttempt]. Returns once an attempt is transferring (its stream
+  /// callbacks then own the outcome, including a retry of a failure before any image data was sent)
+  /// or the update has failed.
+  Future<void> _runMcuDfuAttempts(
+    BtDevice btDevice,
+    List<mcumgr.Image> images,
+    mcumgr.FirmwareUpgradeConfiguration configuration,
+    FirmwareUpdateTelemetry telemetry, {
+    required int firstAttempt,
+    bool missingHandleRetried = false,
+  }) async {
     final retryDelays = debugMcuSmpRetryDelays ?? _defaultMcuSmpRetryDelays;
     final readinessTimeout = debugMcuSmpReadinessTimeout ?? _defaultMcuSmpReadinessTimeout;
     final maxAttempts = retryDelays.length + 1;
 
-    for (var attempt = 0; attempt < maxAttempts; attempt++) {
-      await killMcuUpdateManager();
+    void failPreparation(Object error) {
+      unawaited(killMcuUpdateManager());
       if (!mounted) return;
-      final mcumgr.FirmwareUpdateManager updateManager;
+      telemetry.failed(failureClass: 'native_dfu_error');
+      Logger.debug('update preparation failed: $error');
+      _fail(FirmwareUpdateFailure.install);
+    }
+
+    for (var attempt = firstAttempt; attempt < maxAttempts; attempt++) {
+      await _awaitMcuCleanup('DFU manager cleanup timed out before starting update');
+      if (!mounted) return;
+      final mcumgr.FirmwareUpdateManager manager;
       try {
         // Each attempt gets its own native manager, so nothing an earlier
         // attempt reports reaches this one.
-        updateManager = await managerFactory!.getUpdateManager('${btDevice.id}#${++_mcuAttemptSerial}');
-        _mcuUpdateManager = updateManager;
+        manager = await managerFactory!.getUpdateManager('${btDevice.id}#${++_mcuAttemptSerial}');
+      } catch (e) {
+        failPreparation(e);
+        return;
+      }
+      if (!mounted) {
+        await _releaseMcuManager(manager, []);
+        return;
+      }
+      _mcuUpdateManager = manager;
+      try {
         // The pendant answers SMP on this link only once it is encrypted and
         // admitted: a real image list is the proof, not just a reply.
-        final slots = await updateManager.readImageList().timeout(readinessTimeout);
+        final slots = await manager.readImageList().timeout(readinessTimeout);
         if (slots == null || slots.isEmpty) throw StateError('no image list from the pendant');
       } catch (e) {
         Logger.debug('SMP readiness check attempt ${attempt + 1}/$maxAttempts failed: $e');
-        await killMcuUpdateManager();
         if (attempt + 1 < maxAttempts && mounted) {
+          await _awaitMcuCleanup('DFU manager cleanup timed out before retrying update');
           final delay = retryDelays[attempt];
           if (delay > Duration.zero) await Future.delayed(delay);
           continue;
         }
-        _firmwareTelemetry?.failed(failureClass: 'native_dfu_error');
-        _fail(FirmwareUpdateFailure.install);
+        failPreparation(e);
         return;
       }
-
       if (!mounted) {
         await killMcuUpdateManager();
         return;
       }
 
-      final updateStream = updateManager.setup();
-
       // The stream reports every stage (validate, upload, test, reset, confirm) and ends in success;
       // a failure arrives as a stream error, and a cancel closes the stream without success.
-      final attemptOutcome = Completer<_McuDfuAttemptOutcome>();
-      var attemptFinished = false;
+      var transportFinished = false;
+      var transportAdvanced = false;
       var bytesSent = false;
       var lastState = mcumgr.FirmwareUpgradeState.none;
-      String failureClass(mcumgr.FirmwareUpgradeState state) => state == mcumgr.FirmwareUpgradeState.upload
-          ? 'upload_error'
-          : state == mcumgr.FirmwareUpgradeState.test ||
-                  state == mcumgr.FirmwareUpgradeState.reset ||
-                  state == mcumgr.FirmwareUpgradeState.confirm
-              ? 'mark_error'
-              : 'native_dfu_error';
+      String failureClass(mcumgr.FirmwareUpgradeState state) => switch (state) {
+            mcumgr.FirmwareUpgradeState.upload => 'upload_error',
+            mcumgr.FirmwareUpgradeState.test ||
+            mcumgr.FirmwareUpgradeState.reset ||
+            mcumgr.FirmwareUpgradeState.confirm =>
+              'mark_error',
+            _ => 'native_dfu_error',
+          };
 
-      void finishAttempt(_McuDfuAttemptOutcome result) {
-        if (attemptFinished) return;
-        attemptFinished = true;
-        if (!attemptOutcome.isCompleted) attemptOutcome.complete(result);
-      }
+      bool isActive() => mounted && identical(_mcuUpdateManager, manager) && !transportFinished;
 
-      void fail(String failureClass) {
-        finishAttempt(_McuDfuAttemptOutcome.failed);
-        _firmwareTelemetry?.failed(failureClass: failureClass);
+      void failTransport(String classification, [Object? error]) {
+        if (!isActive()) return;
+        transportFinished = true;
+        if (error != null) Logger.debug('update error (attempt ${attempt + 1}/$maxAttempts): $error');
+        unawaited(killMcuUpdateManager());
+        telemetry.failed(failureClass: classification);
         _fail(FirmwareUpdateFailure.install);
       }
 
-      late final StreamSubscription<mcumgr.FirmwareUpgradeState> stateSub;
-      late final StreamSubscription<mcumgr.ProgressUpdate> progressSub;
-      late final StreamSubscription<mcumgr.McuLogMessage> logSub;
-
-      stateSub = updateStream.listen(
+      _mcuSubscriptions.add(manager.setup().listen(
         (state) {
-          if (attemptFinished) return;
+          if (!isActive()) return;
           lastState = state;
+          transportAdvanced |= state != mcumgr.FirmwareUpgradeState.none;
           Logger.debug('update state: $state');
           if (state == mcumgr.FirmwareUpgradeState.test || state == mcumgr.FirmwareUpgradeState.reset) {
-            _firmwareTelemetry?.uploadFinished();
+            telemetry.uploadFinished();
           }
           // Entering confirm means the test mark and reset stages have completed.
-          if (state == mcumgr.FirmwareUpgradeState.confirm) _firmwareTelemetry?.installRequested();
+          if (state == mcumgr.FirmwareUpgradeState.confirm) telemetry.installRequested();
           if (state != mcumgr.FirmwareUpgradeState.success) return;
-          finishAttempt(_McuDfuAttemptOutcome.succeeded);
-          _firmwareTelemetry?.uploadFinished();
-          _firmwareTelemetry?.installRequested();
+          transportFinished = true;
+          telemetry.uploadFinished();
+          telemetry.installRequested();
           unawaited(_verifyInstallation(btDevice));
         },
         onError: (Object error) {
-          if (attemptFinished) return;
-          Logger.debug('update error (attempt ${attempt + 1}/$maxAttempts, state=$lastState): $error');
-          // Only the native side knows where it failed: retry only when it says
-          // no image data was sent yet.
+          if (!isActive()) return;
+          // Only the native side knows where it failed: retry, on a fresh manager, only when it
+          // says no image data was sent yet.
           final failedIn = error is mcumgr.McuUpdateFailure ? error.state : null;
           final beforeUpload = error is mcumgr.McuUpdateFailure && error.beforeUpload && !bytesSent;
-          if (beforeUpload && attempt + 1 < maxAttempts) {
-            finishAttempt(_McuDfuAttemptOutcome.retryPreUpload);
+          if (!beforeUpload || attempt + 1 >= maxAttempts) {
+            failTransport(failureClass(failedIn ?? lastState), error);
             return;
           }
-          fail(failureClass(failedIn ?? lastState));
+          transportFinished = true;
+          Logger.debug('update error before upload (attempt ${attempt + 1}/$maxAttempts): $error');
+          unawaited(() async {
+            await _awaitMcuCleanup('DFU manager cleanup timed out before retrying update');
+            final delay = retryDelays[attempt];
+            if (delay > Duration.zero) await Future.delayed(delay);
+            if (!mounted || !isInstalling) return;
+            await _runMcuDfuAttempts(
+              btDevice,
+              images,
+              configuration,
+              telemetry,
+              firstAttempt: attempt + 1,
+              missingHandleRetried: missingHandleRetried,
+            );
+          }());
         },
-        onDone: () {
-          if (attemptFinished || !isInstalling) return;
-          if (!mounted) {
-            finishAttempt(_McuDfuAttemptOutcome.failed);
-            return;
-          }
-          fail('native_dfu_error');
-        },
-      );
+        onDone: () => failTransport('native_dfu_error'),
+      ));
 
-      progressSub = updateManager.progressStream.listen((progress) {
-        if (attemptFinished) return;
+      _mcuSubscriptions.add(manager.progressStream.listen((progress) {
+        if (!isActive()) return;
+        transportAdvanced = true;
         if (progress.bytesSent > 0) bytesSent = true;
         Logger.debug('progress: $progress');
-        if (!mounted) return;
         setState(() {
           installProgress = (progress.bytesSent / progress.imageSize * 100).round();
         });
-      });
+      }));
 
-      logSub = updateManager.logger.logMessageStream
-          .where((log) => log.level.rawValue > 1) // Filter debug messages
-          .listen((log) {
-        Logger.debug('dfu log: ${log.message}');
-      });
+      _mcuSubscriptions.add(manager.logger.logMessageStream.where((log) => log.level.rawValue > 1).listen(
+            (log) => Logger.debug('dfu log: ${log.message}'),
+            onError: (Object error) => Logger.debug('dfu log stream error: $error'),
+          ));
 
       try {
-        await updateManager.update(images, configuration: configuration);
-      } catch (e) {
-        Logger.debug('update start failed (attempt ${attempt + 1}/$maxAttempts, state=$lastState): $e');
-        if (!attemptFinished) fail(failureClass(lastState));
-      }
-
-      final result = await attemptOutcome.future;
-      await stateSub.cancel();
-      await progressSub.cancel();
-      await logSub.cancel();
-
-      if (result == _McuDfuAttemptOutcome.retryPreUpload) {
-        await killMcuUpdateManager();
+        await manager.update(images, configuration: configuration);
+        return;
+      } catch (error) {
+        if (!isActive()) return;
+        // The plugin can return a Dart handle after native initialization failed.
+        final canRetry = !missingHandleRetried &&
+            attempt + 1 < maxAttempts &&
+            error is PlatformException &&
+            error.code == 'UpdateManagerDoesNotExist' &&
+            !transportAdvanced;
+        if (!canRetry) {
+          failTransport(failureClass(lastState), error);
+          return;
+        }
+        missingHandleRetried = true;
+        await _awaitMcuCleanup('DFU manager cleanup timed out before retrying update');
         if (!mounted) return;
-        final delay = retryDelays[attempt];
-        if (delay > Duration.zero) await Future.delayed(delay);
-        continue;
+        await waitBeforeMcuRetry();
       }
-      return;
     }
   }
 
@@ -551,9 +613,7 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
       targetVersion: offeredVersion,
     );
     // Killing the DFU owner must not extend the verification deadline.
-    await killMcuUpdateManager().timeout(const Duration(seconds: 5), onTimeout: () {
-      Logger.debug('DFU manager cleanup timed out; resuming reconnect verification');
-    });
+    await _awaitMcuCleanup('DFU manager cleanup timed out; resuming reconnect verification');
     provider.resetFirmwareUpdateState();
     final result = await verification;
     switch (result.outcome) {

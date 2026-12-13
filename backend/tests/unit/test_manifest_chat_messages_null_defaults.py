@@ -15,6 +15,8 @@ Fix: coerce to the declared defaults at parse time, where both write paths consu
 
 import os
 
+import pytest
+
 os.environ.setdefault(
     "ENCRYPTION_SECRET",
     "omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv",
@@ -23,6 +25,8 @@ os.environ.setdefault("OPENAI_API_KEY", "test-openai-key-not-real")
 os.environ.setdefault("PINECONE_API_KEY", "test-pinecone-key-not-real")
 
 import utils.apps as app_utils
+
+pytestmark = pytest.mark.usefixtures('public_dns')
 
 
 class _FakeResponse:
@@ -39,8 +43,8 @@ def _fetch_manifest(monkeypatch, chat_messages):
     monkeypatch.setattr(app_utils, "get_generic_cache", lambda key: None)
     monkeypatch.setattr(app_utils, "set_generic_cache", lambda *args, **kwargs: None)
     monkeypatch.setattr(
-        app_utils.httpx,
-        "get",
+        app_utils,
+        "_pinned_request",
         lambda *args, **kwargs: _FakeResponse({"tools": [], "chat_messages": chat_messages}),
     )
     return app_utils.fetch_app_chat_tools_from_manifest("https://example.com/.well-known/omi-tools.json")

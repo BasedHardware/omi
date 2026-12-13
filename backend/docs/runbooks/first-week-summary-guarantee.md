@@ -33,7 +33,7 @@ never stamp a window; the read is the commercial subscription.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED` | on | Kill switch for the deadline, lane and counter; production manifests explicitly keep it off until activation |
+| `FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED` | on | Kill switch for the deadline, lane and counter; production serves it on `backend-integration` and `backend-sync` (SCA-4790 PR1) and keeps it off everywhere else until activation |
 | `FIRST_WEEK_SUMMARY_DEADLINE_HOURS` | `168` | Stored window length; `0` disables stamping |
 | `ENRICHMENT_FIRST_WEEK_TASKS_QUEUE` | `enrichment-first-week` | Reserved lane; empty falls back to `enrichment-fresh` |
 | `FIRST_WEEK_FORCED_CLOSE_ENABLED` | **off** | Forced attempt for a capacity-refused row before its window closes (SCA-4806) |
@@ -44,7 +44,7 @@ Readers: `config/summary_guarantee.py` (window and stamp),
 `utils/conversations/summary_delivery.py` (stamp, deadline, projection age gate),
 `utils/enrichment/outbox.py` (row copy, deadline, dispatch, sweep promotion),
 `utils/enrichment/age_gate.py`, `utils/enrichment/fresh_demotion.py`,
-`services/first_week_summary_closeout.py`.
+`services/first_week_summary_closeout.py`, `routers/enrichment.py` (scheduled carrier).
 
 ## Lane capacity
 
@@ -59,8 +59,13 @@ demotion skip is what protects them for the rest of the window.
 
 `omi_first_week_summary_outcome_total{outcome,interval}` counts each stamped
 conversation once, at its window close, from the 2-minute `first_week_summary_closeout`
-phase on backend-sync, invoked by the `sync-backfill-uid-sequencer` scheduler. It has its own lease, scan budget and query, so a
-slow or unindexed page fails only this phase and never the repair phases.
+phase in `enrichment-maintenance` (`/v2/enrichment/sweep`, backend-integration;
+Cloud Scheduler job `enrichment-maintenance`). It has its own lease, scan budget
+and query, so a slow or unindexed page fails only this phase and never the repair
+phases. The phase logs one aggregate line per tick
+(`event=enrichment_maintenance phase=first_week_closeout enabled=0|1 scanned=…
+closed=… errors=… lease_busy=… forced=… force_disabled=…`), including while the
+feature flag is off, so a flag-off readback proves the trigger reached the tick.
 
 The first-week stamp preserves the existing 60–120 second first-summary dispatch
 and repair deadline. It changes age-gate and lane-demotion eligibility only;
@@ -92,8 +97,9 @@ not inferred from the summary-empty counter.
 
 ## Forced close (SCA-4806, off)
 
-The only part of the guarantee that overrides a deliberate cost policy. In the
-last `FIRST_WEEK_CLOSE_RESERVE_HOURS` (24) of a stored window, the forced phase
+The only part of the guarantee that overrides a deliberate cost policy. It runs
+in the same 2-minute `enrichment-maintenance` pass as the close-out (SCA-6268).
+In the last `FIRST_WEEK_CLOSE_RESERVE_HOURS` (24) of a stored window, the forced phase
 revives **one** capacity-refused row and admits one attempt from
 `enrichment-first-week`, at most `FIRST_WEEK_REPAIR_ADMISSION_LIMIT` (4) per
 tick. Its admission cap is its own; the repair tick's 8/tick is untouched.
@@ -142,9 +148,10 @@ activation-bounded cohort.
 
 ## Read and generation budget before activation
 
-The code default is on. Production overlays and the `batch-pipeline-worker`
-chart explicitly keep `FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED=false` until the
-approved read-only census and activation gates are complete. The chart binds the
+The code default is on. SCA-4790 PR1 turned it on for `backend-integration`
+and `backend-sync` (2026-12-04). Every other production service and job, and the
+`batch-pipeline-worker` chart, explicitly keep `FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED=false`
+until the approved read-only census and activation gates are complete. The chart binds the
 flag off on the GPU deployment and its record-seal worker, sweeper, and repair
 jobs. While disabled, the added production reads and summary attempts are zero.
 Before enabling, record the

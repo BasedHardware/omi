@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
+from google.api_core.exceptions import NotFound
 from google.cloud import firestore
 
 from database._client import get_data_plane_firestore_client
@@ -32,6 +33,7 @@ from models.frame_request import (
     FrameRequestCleanupState,
     FrameRequestState,
 )
+from utils.observability.queue_flow import record_queue_rows
 from utils.retrieval.frame_request_policy import (
     FRAME_REQUEST_MAX_BATCH,
     FRAME_REQUEST_MAX_BYTES_PER_DEVICE,
@@ -130,6 +132,16 @@ def persist_conversation_frame_deletion_outbox(
         )
 
 
+def _delete_frame_debt(reference) -> None:
+    # An unqualified Firestore delete also succeeds on absence. The existence
+    # precondition preserves idempotent cleanup and proves a real drain without a read.
+    try:
+        reference.delete(option=firestore.ExistsOption(True))
+    except NotFound:
+        return
+    record_queue_rows('frame_deletion_outbox', 'done')
+
+
 def acknowledge_conversation_frame_deletion(
     uid: str,
     conversation_id: str,
@@ -137,9 +149,10 @@ def acknowledge_conversation_frame_deletion(
     *,
     firestore_client: Any | None = None,
 ) -> None:
-    _deletion_outbox_collection(uid, firestore_client=firestore_client).document(
+    ref = _deletion_outbox_collection(uid, firestore_client=firestore_client).document(
         _deletion_receipt_id(conversation_id, storage_id)
-    ).delete()
+    )
+    _delete_frame_debt(ref)
 
 
 def cleanup_conversation_frame_deletion_outbox(
@@ -170,7 +183,7 @@ def cleanup_conversation_frame_deletion_outbox(
         attempts = max(0, int(row.get("cleanup_attempts") or 0))
         processed += 1
         if not isinstance(storage_id, str) or not storage_id or "/" in storage_id or "\\" in storage_id:
-            snapshot.reference.delete()
+            _delete_frame_debt(snapshot.reference)
             return ProcessOutcome.reject("invalid frame storage id", reason="malformed")
         try:
             delete_storage(storage_id)
@@ -182,8 +195,9 @@ def cleanup_conversation_frame_deletion_outbox(
                     "last_error_text": str(exc)[:2000],
                 }
             )
+            record_queue_rows('frame_deletion_outbox', 'noop')
             return ProcessOutcome.retry(str(exc), reason="storage_delete_failed")
-        snapshot.reference.delete()
+        _delete_frame_debt(snapshot.reference)
         cleaned += 1
         return ProcessOutcome.ack()
 

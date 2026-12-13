@@ -54,7 +54,7 @@ func TestF02ConcurrentFirestoreAdmissionCommitsSingleBindingAndProjection(t *tes
 		intent finalization.Intent
 		err    error
 	}
-	a := queue.AdmittingForTest(t, req.Ref.Owner)
+	a := queuetest.Admitting(t, req.Ref.Owner)
 	results := make(chan result, 2)
 	for range 2 {
 		go func() {
@@ -85,7 +85,7 @@ func TestF02ReattachPreservesTheOriginalIntent(t *testing.T) {
 		"uid": req.Ref.Owner, "conversation_id": req.Ref.ID, "finalization_revision": int64(1),
 		"status": blocked, "requires_byok": true, "force_process": true,
 	})
-	intent, err := store.Admit(t.Context(), queue.AdmittingForTest(t, req.Ref.Owner), req, decide)
+	intent, err := store.Admit(t.Context(), queuetest.Admitting(t, req.Ref.Owner), req, decide)
 	if err != nil || intent.JobID != id || !intent.RequiresBYOK || intent.Trigger != rules.ClientFinalize {
 		t.Fatalf("reattach: %+v %v", intent, err)
 	}
@@ -128,7 +128,7 @@ func TestF32DeletionBarrierAndWrongTenantMakeNoWrites(t *testing.T) {
 		{req.Ref.Owner, docstore.ErrOwnerDeleting},
 		{"wrong-owner", docstore.ErrOwnerMismatch},
 	} {
-		_, err := store.Admit(t.Context(), queue.AdmittingForTest(t, tc.owner), req, decide)
+		_, err := store.Admit(t.Context(), queuetest.Admitting(t, tc.owner), req, decide)
 		if !errors.Is(err, tc.want) {
 			t.Fatalf("got %v; want %v", err, tc.want)
 		}

@@ -129,16 +129,16 @@ class TestSyncHttpxMigration:
     """Verify sync pipeline uses httpx, not requests."""
 
     def test_sync_uses_httpx(self):
-        src = _read_source('utils/sync/pipeline.py')
+        src = _read_source('utils/sync/legacy_segment_core.py')
         assert 'import httpx' in src
         assert 'import requests' not in src
 
     def test_download_audio_uses_httpx_get(self):
-        src = _read_source('utils/sync/pipeline.py')
+        src = _read_source('utils/sync/legacy_segment_core.py')
         assert 'httpx.get(' in src
 
     def test_download_audio_has_float_timeout(self):
-        src = _read_source('utils/sync/pipeline.py')
+        src = _read_source('utils/sync/legacy_segment_core.py')
         assert 'timeout=60.0' in src
 
 
@@ -265,7 +265,7 @@ class TestWrappedExecutorMigration:
 
 
 class TestChatUtilsExecutorMigration:
-    """Verify utils/chat.py uses storage_executor for file cleanup."""
+    """Verify utils/chat.py keeps deferred cleanup off executor-sleeping threads."""
 
     def test_no_threading_thread(self):
         src = _read_source('utils/chat.py')

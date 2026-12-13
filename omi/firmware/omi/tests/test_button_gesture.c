@@ -3,9 +3,19 @@
 
 #include "../src/lib/core/button_gesture.h"
 
-/* run_ble_policy_tests.sh passes BUTTON_CHECK_INTERVAL from button.c. */
+/* run_ble_policy_tests.sh passes the poll interval and the gesture times from
+ * button.c, and links the firmware's button state machine (button_fsm.c). */
 #ifndef TICK_MS
 #define TICK_MS 40
+#endif
+#ifndef TAP_MAX_MS
+#define TAP_MAX_MS 300
+#endif
+#ifndef DOUBLE_TAP_WINDOW_MS
+#define DOUBLE_TAP_WINDOW_MS 600
+#endif
+#ifndef LONG_PRESS_MS
+#define LONG_PRESS_MS 3000
 #endif
 
 static int failures = 0;
@@ -20,11 +30,15 @@ static void check(int condition, const char *what)
     }
 }
 
+/* The same two steps, in the same order, as check_button_level() in button.c:
+ * a long press clears the bond when the arm says so, and powers off otherwise. */
 typedef struct {
-    button_gesture_state_t state;
+    struct omi_button_fsm fsm;
+    button_unpair_arm_t arm;
     int64_t uptime_ms;
     bool saw_clear_bonds;
     bool saw_power_off;
+    int long_presses;
     int single_taps;
     int double_taps;
 } harness_t;
@@ -32,24 +46,34 @@ typedef struct {
 static void harness_init(harness_t *h)
 {
     memset(h, 0, sizeof(*h));
-    button_gesture_init(&h->state, TICK_MS);
+    omi_button_fsm_init(&h->fsm,
+                        (struct omi_button_fsm_config){
+                            .tap_max_ms = TAP_MAX_MS,
+                            .double_tap_window_ms = DOUBLE_TAP_WINDOW_MS,
+                            .long_press_ms = LONG_PRESS_MS,
+                        });
 }
 
 static void run_ticks(harness_t *h, bool pressed, int ticks)
 {
     for (int i = 0; i < ticks; i++) {
-        button_gesture_result_t r = button_gesture_step(&h->state, pressed, h->uptime_ms);
+        enum omi_button_fsm_event ev = omi_button_fsm_step(&h->fsm, pressed, h->uptime_ms);
+        bool clear = button_unpair_step(&h->arm, pressed, ev, h->uptime_ms);
         h->uptime_ms += TICK_MS;
-        if (r.clear_bonds) {
-            h->saw_clear_bonds = true;
+        if (ev == OMI_BTN_EV_LONG_PRESS) {
+            h->long_presses++;
+            if (clear) {
+                h->saw_clear_bonds = true;
+            } else {
+                h->saw_power_off = true;
+            }
+        } else if (clear) {
+            check(0, "a bond clear is only ever reported with a long press");
         }
-        if (r.power_off) {
-            h->saw_power_off = true;
-        }
-        if (r.event == BUTTON_GESTURE_SINGLE_TAP) {
+        if (ev == OMI_BTN_EV_SINGLE_TAP) {
             h->single_taps++;
         }
-        if (r.event == BUTTON_GESTURE_DOUBLE_TAP) {
+        if (ev == OMI_BTN_EV_DOUBLE_TAP) {
             h->double_taps++;
         }
     }
@@ -120,10 +144,10 @@ static void test_arm_expires_after_window(void)
 
     tap(&h);
     tap(&h);
-    check(h.state.unpair_armed, "arm set by double tap");
+    check(h.arm.armed, "arm set by double tap");
 
     run_ms(&h, false, BUTTON_GESTURE_UNPAIR_ARM_WINDOW_MS + 300);
-    check(!h.state.unpair_armed, "arm expires after the wall-clock window");
+    check(!h.arm.armed, "arm expires after the wall-clock window");
 
     run_ms(&h, true, 3600);
     run_ms(&h, false, 200);
@@ -139,11 +163,11 @@ static void test_single_tap_disarms(void)
 
     tap(&h);
     tap(&h);
-    check(h.state.unpair_armed, "arm set by double tap");
+    check(h.arm.armed, "arm set by double tap");
 
     tap(&h);
     run_ms(&h, false, 600);
-    check(!h.state.unpair_armed, "a following single tap disarms");
+    check(!h.arm.armed, "a following single tap disarms");
 
     run_ms(&h, true, 3600);
     run_ms(&h, false, 200);
@@ -160,8 +184,8 @@ static void test_press_just_past_window_powers_off(void)
 
     tap(&h);
     tap(&h);
-    check(h.state.unpair_armed, "arm set by double tap");
-    const int64_t armed_at = h.state.unpair_arm_uptime_ms;
+    check(h.arm.armed, "arm set by double tap");
+    const int64_t armed_at = h.arm.arm_uptime_ms;
     while (h.uptime_ms - armed_at < BUTTON_GESTURE_UNPAIR_ARM_WINDOW_MS + 40) {
         run_ticks(&h, false, 1);
     }
@@ -183,7 +207,7 @@ static void test_interrupted_hold_consumes_arm(void)
     tap(&h);
     run_ms(&h, true, 1500);
     run_ms(&h, false, 400);
-    check(!h.state.unpair_armed, "an interrupted hold consumes the arm");
+    check(!h.arm.armed, "an interrupted hold consumes the arm");
 
     run_ms(&h, true, 3600);
     run_ms(&h, false, 200);
@@ -196,16 +220,41 @@ static void test_long_press_fires_once(void)
     harness_t h;
     harness_init(&h);
 
-    int power_off_edges = 0;
-    for (int i = 0; i < 400; i++) {
-        button_gesture_result_t r = button_gesture_step(&h.state, true, h.uptime_ms);
-        h.uptime_ms += TICK_MS;
-        if (r.power_off) {
-            power_off_edges++;
-        }
-    }
+    run_ticks(&h, true, 400);
 
-    check(power_off_edges == 1, "long press emits power off exactly once while held");
+    check(h.long_presses == 1 && h.saw_power_off, "long press emits power off exactly once while held");
+}
+
+/* A double tap whose second press is itself held is a long press of the
+ * second tap, not a hold after a completed double tap: it powers off. */
+static void test_second_tap_held_powers_off(void)
+{
+    harness_t h;
+    harness_init(&h);
+
+    tap(&h);
+    run_ms(&h, true, 3600);
+    run_ms(&h, false, 200);
+
+    check(h.double_taps == 0, "a held second press is not a double tap");
+    check(!h.saw_clear_bonds && h.saw_power_off, "a held second press powers off");
+}
+
+/* A bond clear uses up the gesture: the next plain hold powers off. */
+static void test_hold_after_clear_powers_off(void)
+{
+    harness_t h;
+    harness_init(&h);
+
+    tap(&h);
+    tap(&h);
+    run_ms(&h, true, 3600);
+    run_ms(&h, false, 200);
+    check(h.saw_clear_bonds && !h.saw_power_off, "double-tap-then-hold cleared the bond");
+
+    run_ms(&h, true, 3600);
+    run_ms(&h, false, 200);
+    check(h.saw_power_off, "the next plain hold powers off");
 }
 
 int main(void)
@@ -218,6 +267,8 @@ int main(void)
     test_press_just_past_window_powers_off();
     test_interrupted_hold_consumes_arm();
     test_long_press_fires_once();
+    test_second_tap_held_powers_off();
+    test_hold_after_clear_powers_off();
 
     if (failures) {
         printf("\n%d check(s) failed\n", failures);

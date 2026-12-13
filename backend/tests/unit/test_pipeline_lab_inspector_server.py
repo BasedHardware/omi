@@ -69,6 +69,29 @@ def test_runs_and_overview(lab):
     assert sum(len(g['production']) for g in ov['groups']) == 24
 
 
+def test_run_quality_filters_keys_and_values_and_handles_older_runs(lab):
+    path = lab['reader'].root / 'runs' / RUN / 'quality.json'
+    _, before = get_json(lab, f'/api/runs/{RUN}')
+    assert 'quality' not in before['run']
+    path.write_text(
+        json.dumps(
+            {
+                'zero_owner_shown_cards': 0,
+                'ungrounded_second_person_rate': 0.25,
+                'memory_duplicate_pairs': 'synthetic title',
+                'private_key': 2,
+                'cards_total': True,
+                'owner_word_share': float('nan'),
+            }
+        )
+    )
+    try:
+        _, overview = get_json(lab, f'/api/runs/{RUN}')
+        assert overview['run']['quality'] == {'zero_owner_shown_cards': 0, 'ungrounded_second_person_rate': 0.25}
+    finally:
+        path.unlink()
+
+
 def test_conversation_detail_has_diff_ready_pairs_audio_and_calls(lab):
     _, ov = get_json(lab, f'/api/runs/{RUN}')
     row = next(r for r in ov['conversations'] if r['title'] == 'Packing list for the coastal hike')

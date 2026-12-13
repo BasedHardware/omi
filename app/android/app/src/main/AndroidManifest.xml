@@ -88,7 +88,7 @@
         <service
             android:name="com.pravera.flutter_foreground_task.service.ForegroundService"
             android:exported="false"
-            android:foregroundServiceType="location|shortService"
+            android:foregroundServiceType="location|shortService|microphone"
             android:stopWithTask="true" />
          <service
             android:name="id.flutter.flutter_background_service.BackgroundService"
@@ -205,6 +205,29 @@
 
         <meta-data android:name="com.posthog.posthog.AUTO_INIT" android:value="false" />
 
+        <!-- Klaviyo Push: Dart owns token forwarding under Omi's prod + session fence. -->
+        <meta-data
+            android:name="com.klaviyo.push.automatic_push_token_forwarding"
+            android:value="false" />
+        <meta-data
+            android:name="com.klaviyo.push.default_notification_icon"
+            android:resource="@drawable/icon" />
+
+        <!-- Single authoritative FCM service routing both Omi FCM and Klaviyo pushes. -->
+        <service
+            android:name="com.friend.ios.OmiFirebaseMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+        <service
+            android:name="com.klaviyo.klaviyo_flutter_sdk.KlaviyoFlutterPushService"
+            tools:node="remove" />
+        <service
+            android:name="io.flutter.plugins.firebase.messaging.FlutterFirebaseMessagingService"
+            tools:node="remove" />
+
         <!-- Native BLE Companion Service — receives OS-level device presence events -->
         <service
             android:name="com.friend.ios.ble.BleCompanionService"
@@ -219,13 +242,6 @@
         <service
             android:name="com.friend.ios.ble.OmiBleForegroundService"
             android:foregroundServiceType="connectedDevice"
-            android:stopWithTask="false"
-            android:exported="false" />
-
-        <!-- Native phone-mic foreground service — keeps mic capture alive in background -->
-        <service
-            android:name="com.friend.ios.phonemic.PhoneMicForegroundService"
-            android:foregroundServiceType="microphone"
             android:stopWithTask="false"
             android:exported="false" />
 

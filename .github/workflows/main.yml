@@ -9,12 +9,19 @@ on:
     inputs:
       excludeClosed:
         description: 'Exclude closed issues in the sync.'
-        type: boolean 
+        type: boolean
         default: true
+
+# Untrusted issue authors can trigger this workflow. Grant nothing by default
+# and give the sync job read-only issue access; the project write goes through
+# PROJECT_TOKEN, which only the sync step receives.
+permissions: {}
 
 jobs:
   sync:
     runs-on: ubuntu-latest
+    permissions:
+      issues: read
     steps:
       - name: Sync issues
         uses: paritytech/github-issue-sync@34a24348bf2f2a73924e322f43d6132e0c276b5f

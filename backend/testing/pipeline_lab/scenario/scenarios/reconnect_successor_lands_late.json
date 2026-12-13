@@ -1,0 +1,35 @@
+{
+  "name": "reconnect_successor_lands_late",
+  "description": "Production escape 2026-11-29 (#26749), synthetic. One call on one phone origin. The socket drops at 176 s: recording A (0-176 s) seals at 180 s as the app reconnects into a new session, and B captures 180-820 s. A's batch transcript lands at 210 s; B's only after B seals, at 838 s, eleven minutes after A ended. Main locked A's conversation about five minutes after A landed, wrote its notes, and B's speech became a second conversation. The conversation must stay open with no notes until B lands, then hold A and B.",
+  "origins": [{"id": "O", "source": "phone"}],
+  "recordings": [
+    {
+      "id": "A",
+      "origin": "O",
+      "session": "S1",
+      "audio": [0, 176],
+      "sealed_at": 180,
+      "transcript_at": 210,
+      "speech": [{"fill": [2, 175], "every": 4, "words": 10, "speakers": ["SPEAKER_00", "SPEAKER_01"]}]
+    },
+    {
+      "id": "B",
+      "origin": "O",
+      "session": "S2",
+      "audio": [180, 820],
+      "sealed_at": 821,
+      "transcript_at": 838,
+      "speech": [{"fill": [181, 819], "every": 4, "words": 10, "speakers": ["SPEAKER_00", "SPEAKER_01"]}]
+    }
+  ],
+  "gaps": [{"origin": "O", "between": ["A", "B"], "reason": "reconnect"}],
+  "expect": [
+    {"at": 600, "label": "open_without_notes", "conversation_of": "A", "has_notes": false, "holders": 1},
+    {"label": "one_conversation", "conversation_of": "A", "recordings": ["A", "B"], "visible": true, "has_notes": true, "holders": 1},
+    {"no_hidden_with": "B"}
+  ],
+  "budget": {
+    "reads": 405, "writes": 95, "deletes": 1, "noop_writes": 18, "vendor_calls": {"stt": 0, "llm": 8},
+    "note": "Measured 2026-11-29 at #26749 (367 reads, 85 writes, 1 delete(s), 18 no-op, 0 STT, 7 LLM; caps about +10%). The held stretch re-runs about once a minute until B lands (six passes from 510 s to 810 s). noop_writes=18 is the current count, not a target: every one is database/conversations_v3_leases.py renew (service.reconcile run_blocking renew) rewriting the lease until at the instant it was claimed, a lab-clock repeat as in the other scenarios."
+  }
+}

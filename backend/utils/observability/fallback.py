@@ -219,6 +219,7 @@ ALLOWED_COMPONENTS = frozenset(
         'speaker_assignments',
         'daily_summary',
         'mcp_daily_rollup',
+        'capture_day_mark',
         'feature_flags',
         'play_billing',
         'conversations_v3',

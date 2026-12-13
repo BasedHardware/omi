@@ -474,7 +474,11 @@ def test_canonical_capture_requires_every_grounded_segment_to_resolve_to_one_sub
     assert subject_kind == "unknown"
 
 
-def test_canonical_capture_known_non_user_speaker_overrides_model_about_user(monkeypatch, pc):
+@pytest.mark.parametrize("legacy", [False, True])
+def test_canonical_capture_known_non_user_speaker_overrides_model_about_user(monkeypatch, pc, legacy):
+    monkeypatch.delenv('CONVERSATIONS_V3_MEMORY_HYGIENE', raising=False)
+    if legacy:
+        monkeypatch.setenv('CONVERSATIONS_V3_MEMORY_HYGIENE', 'off')
     from models.conversation import Conversation
     from models.conversation_enums import CategoryEnum, ConversationSource
     from models.structured import Structured
@@ -522,6 +526,10 @@ def test_canonical_capture_known_non_user_speaker_overrides_model_about_user(mon
 
     result = pc._extract_memories_canonical("uid-subject", conversation, db_client=MagicMock())
 
+    if not legacy:
+        assert result.count == 0
+        assert mock_service.replace_conversation_memories.call_args.args[2] == []
+        return
     assert result.count == 1
     replacement_payloads = mock_service.replace_conversation_memories.call_args.args[2]
     assert len(replacement_payloads) == 1
@@ -531,6 +539,7 @@ def test_canonical_capture_known_non_user_speaker_overrides_model_about_user(mon
 
 
 def test_canonical_capture_logs_text_free_regime_and_attribution_decision(monkeypatch, caplog, pc):
+    monkeypatch.setenv('CONVERSATIONS_V3_MEMORY_HYGIENE', 'off')  # Inspect the legacy persisted attribution.
     from models.conversation import Conversation
     from models.conversation_enums import CategoryEnum, ConversationSource
     from models.structured import Structured
@@ -649,6 +658,7 @@ def test_canonical_capture_rejection_feedback_fetch_is_bounded_to_the_orchestrat
 
 
 def test_canonical_capture_maps_rendered_contact_name_back_to_person_id(monkeypatch, pc):
+    monkeypatch.setenv('CONVERSATIONS_V3_MEMORY_HYGIENE', 'off')  # Inspect the legacy persisted attribution.
     from models.conversation import Conversation
     from models.conversation_enums import CategoryEnum, ConversationSource
     from models.structured import Structured
@@ -809,6 +819,7 @@ def test_owner_source_attribution_never_uses_subject_fallback_without_owner_quot
 
 
 def test_canonical_capture_quote_speaker_overrides_hallucinated_user_label(monkeypatch, pc):
+    monkeypatch.setenv('CONVERSATIONS_V3_MEMORY_HYGIENE', 'off')  # Inspect the legacy persisted attribution.
     from models.conversation import Conversation
     from models.conversation_enums import CategoryEnum, ConversationSource
     from models.structured import Structured
@@ -866,6 +877,7 @@ def test_canonical_capture_quote_speaker_overrides_hallucinated_user_label(monke
 
 @pytest.mark.parametrize("about", ["the user", "speaker_1"])
 def test_canonical_capture_source_scopes_unidentified_subject_from_matched_speaker(monkeypatch, about, pc):
+    monkeypatch.setenv('CONVERSATIONS_V3_MEMORY_HYGIENE', 'off')  # Inspect the legacy persisted attribution.
     from models.conversation import Conversation
     from models.conversation_enums import CategoryEnum, ConversationSource
     from models.structured import Structured
@@ -1004,6 +1016,7 @@ def test_canonical_dense_capture_is_bounded_before_atomic_replacement(monkeypatc
 
 
 def test_canonical_capture_deduplicates_unknown_subjects_without_using_quote_authors(monkeypatch, pc):
+    monkeypatch.setenv('CONVERSATIONS_V3_MEMORY_HYGIENE', 'off')  # Inspect the legacy persisted attribution.
     from models.conversation import Conversation
     from models.conversation_enums import CategoryEnum, ConversationSource
     from models.structured import Structured

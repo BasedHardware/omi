@@ -1,4 +1,3 @@
-import 'package:calendar_date_picker2/calendar_date_picker2.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_core_platform_interface/test.dart';
 import 'package:flutter/material.dart';
@@ -11,8 +10,8 @@ import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/schema/gen/speaker_tag_prompts_wire.g.dart';
 import 'package:omi/providers/speaker_tag_prompts_provider.dart';
 import 'package:omi/pages/apps/providers/add_app_provider.dart';
-import 'package:omi/pages/conversations/day_conversations_page.dart';
 import 'package:omi/pages/home/page.dart';
+import 'package:omi/pages/your_days/your_days_page.dart';
 import 'package:omi/providers/action_items_provider.dart';
 import 'package:omi/providers/announcement_provider.dart';
 import 'package:omi/providers/app_provider.dart';
@@ -37,10 +36,12 @@ import '../../integration_test/journeys/support/hermetic_boot.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets('Home shows the calendar button; one picked day opens the day page', (tester) async {
+  testWidgets('Home shows the calendar button; it opens Your days', (tester) async {
     await _pumpHomePage(tester);
     final button = find.byKey(const ValueKey('home_calendar_button'));
     expect(button, findsOneWidget);
+    expect(
+        find.descendant(of: find.byType(AppBar), matching: find.bySemanticsLabel(RegExp(r'^Activity'))), findsNothing);
 
     final provider = Provider.of<ConversationProvider>(tester.element(find.byType(HomePage)), listen: false);
     provider.selectedStartDate = DateTime(2026, 6, 1);
@@ -48,42 +49,31 @@ void main() {
 
     await tester.tap(button);
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 400));
-    expect(find.text('Filter by date'), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(find.byType(YourDaysPage), findsOneWidget);
 
-    tester.widget<CalendarDatePicker2>(find.byType(CalendarDatePicker2)).onValueChanged?.call([DateTime(2026, 7, 10)]);
-    await tester.pump(const Duration(milliseconds: 100));
-    await tester.tap(find.byKey(const Key('date_range_done')));
-    await tester.pump();
-    await tester.pump(const Duration(seconds: 1));
-    expect(find.byType(DayConversationsPage), findsOneWidget);
-
-    expect(provider.selectedStartDate, DateTime(2026, 6, 1), reason: 'a day route never mutates the feed filter');
+    expect(provider.selectedStartDate, DateTime(2026, 6, 1), reason: 'opening Your days never mutates the feed filter');
     expect(provider.selectedEndDate, DateTime(2026, 6, 3));
     await _disposeHomePage(tester);
   });
 
-  testWidgets('a picked range filters the feed and the chip clears it', (tester) async {
+  testWidgets('a range from Your days filters the feed and the chip clears it', (tester) async {
     await _pumpHomePage(tester);
     await tester.tap(find.byKey(const ValueKey('home_calendar_button')));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 600));
 
-    tester
-        .widget<CalendarDatePicker2>(find.byType(CalendarDatePicker2))
-        .onValueChanged
-        ?.call([DateTime(2026, 7, 1), DateTime(2026, 7, 3)]);
-    await tester.pump(const Duration(milliseconds: 100));
-    await tester.tap(find.byKey(const Key('date_range_done')));
+    // See Conversations on a run of days: the page closes, then Home filters its list.
+    final page = tester.widget<YourDaysPage>(find.byType(YourDaysPage));
+    Navigator.of(tester.element(find.byType(YourDaysPage))).pop();
+    page.onShowRange!(DateTime(2026, 7, 1), DateTime(2026, 7, 3));
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
 
     final context = tester.element(find.byType(HomePage));
     final provider = Provider.of<ConversationProvider>(context, listen: false);
-    expect(provider.selectedStartDate, isNotNull);
-    expect(provider.selectedEndDate, isNotNull);
-    expect(provider.selectedStartDate != provider.selectedEndDate, isTrue,
-        reason: 'a two-day pick must become a range filter');
+    expect(provider.selectedStartDate, DateTime(2026, 7, 1));
+    expect(provider.selectedEndDate, DateTime(2026, 7, 3));
 
     final chip = find.byKey(const ValueKey('home_date_filter'));
     expect(chip, findsOneWidget);
@@ -117,7 +107,7 @@ Future<void> _pumpHomePage(WidgetTester tester) async {
   }
   await tester.runAsync(() async {
     await JourneyHermeticBoot.start(
-      extraPrefs: {'onboardingCompleted': true, 'permissionsCompleted': true, 'aiConsentGiven': true},
+      extraPrefs: {'onboardingCompleted': true, 'aiConsentGiven': true},
     );
     try {
       await ServiceManager.init();

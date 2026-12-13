@@ -171,4 +171,34 @@ void main() {
     final atRest = tester.widget<Text>(find.byKey(const Key('conversation_title_at_rest')));
     expect(atRest.data, 'Recording at noon');
   });
+
+  testWidgets('an empty stored title renders its transient preview without saving it', (tester) async {
+    final controller = TextEditingController();
+    final focus = FocusNode();
+    const title = 'Planning the next family visit and the holiday trip together';
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildOmiTheme(),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: SizedBox(
+            width: 240,
+            child: ConversationTitleField(
+              style: const TextStyle(fontSize: 20),
+              controller: controller,
+              focusNode: focus,
+              hintText: 'Writing your summary',
+              displayText: (_) => title,
+            ),
+          ),
+        ),
+      ),
+    );
+    final atRest = find.byKey(const Key('conversation_title_at_rest'));
+    expect(tester.widget<Text>(atRest).data, title);
+    expect(tester.getSize(atRest).height, greaterThan(30));
+    expect(tester.getSize(find.byType(TextField)).height, greaterThanOrEqualTo(tester.getSize(atRest).height));
+    expect(controller.text, isEmpty, reason: 'displaying a draft never changes the editable canonical title');
+  });
 }

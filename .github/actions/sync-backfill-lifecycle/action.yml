@@ -375,28 +375,33 @@ runs:
       env:
         FIRESTORE_PROJECT_ID: ${{ inputs.firestore_project_id != '' && inputs.firestore_project_id || inputs.project_id }}
       run: |
+        set -euo pipefail
+        database='(default)'
+        if [[ "$FIRESTORE_PROJECT_ID" == based-hardware ]]; then
+          database=omi-uc1
+        fi
         gcloud firestore fields ttls update expires_at \
           --collection-group=sync_content_ledger \
-          --database='(default)' \
+          --database="$database" \
           --project="$FIRESTORE_PROJECT_ID" \
           --enable-ttl \
           --quiet
         gcloud firestore fields ttls list \
           --collection-group=sync_content_ledger \
-          --database='(default)' \
+          --database="$database" \
           --project="$FIRESTORE_PROJECT_ID" \
           --format='value(name)' | grep '/fields/expires_at$'
         # The in-flight capture ledger is a sibling collection group. Terminal
         # rows carry a 26h TTL; nonterminal rows carry a refreshed max lifetime.
         gcloud firestore fields ttls update expires_at \
           --collection-group=pipeline_ledger \
-          --database='(default)' \
+          --database="$database" \
           --project="$FIRESTORE_PROJECT_ID" \
           --enable-ttl \
           --quiet
         gcloud firestore fields ttls list \
           --collection-group=pipeline_ledger \
-          --database='(default)' \
+          --database="$database" \
           --project="$FIRESTORE_PROJECT_ID" \
           --format='value(name)' | grep '/fields/expires_at$'
 

@@ -85,6 +85,44 @@ void main() {
       expect(waiter.isWaiting('c'), isFalse);
     });
 
+    test(
+      'a title arriving after writing is applied before the stored summary',
+      () async {
+        ReliabilityExperiments.overrideForTesting({
+          SummaryWaitAfterEnd.experiment,
+        });
+        final summary = Completer<({ConversationByIdResult result, bool settled})>();
+        final titled = _row('writing');
+        titled['structured']['title'] = 'Planning the next visit';
+        final titledRead = (
+          item: ServerConversation.fromJson(titled),
+          ok: true,
+          inaccessible: false,
+        );
+        var answers = 0;
+        final applied = <(String, bool)>[];
+        final waiter = SummaryWaitAfterEnd(
+          summaryAttempts: 4,
+          wait: (_, {untilOutline = false}) async {
+            if (untilOutline) return (result: _read('writing'), settled: false);
+            answers++;
+            if (answers <= 2) return (result: titledRead, settled: false);
+            return summary.future;
+          },
+          apply: (_, result, {required settled}) async => applied.add((result.item!.structured.title, settled)),
+          active: (_) => true,
+        );
+        waiter.start('c');
+        await pumpEventQueue();
+        expect(applied, [('', false), ('Planning the next visit', false)]);
+        expect(waiter.isWaiting('c'), isTrue);
+        summary.complete((result: _read('done'), settled: true));
+        await pumpEventQueue();
+        expect(applied.last, ('Planning the next visit', true));
+        expect(waiter.isWaiting('c'), isFalse);
+      },
+    );
+
     test('on: an outline answer that already carries the stored summary ends the run', () async {
       ReliabilityExperiments.overrideForTesting({SummaryWaitAfterEnd.experiment});
       final asked = <bool>[];

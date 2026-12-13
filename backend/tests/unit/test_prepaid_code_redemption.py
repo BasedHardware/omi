@@ -6,6 +6,8 @@ import os
 import time
 from types import SimpleNamespace
 
+from tests.support.billing_stripe import read_subscription_endpoint
+
 import pytest
 import stripe as real_stripe
 
@@ -445,7 +447,7 @@ def _subscription_body(monkeypatch):
     monkeypatch.setattr(users.play_subscriptions_db, 'remember_account_once', lambda *a: None)
     return (
         users,
-        lambda: users.get_user_subscription_endpoint(
+        lambda: read_subscription_endpoint(
             request=Request({'type': 'http', 'headers': []}),
             uid=UID,
             x_app_platform='android',
@@ -506,6 +508,7 @@ def payment_router(monkeypatch):
         current_period_end=NOW + 30 * DAY,
     )
     monkeypatch.setattr(payment.users_db, 'get_user_subscription', lambda uid, **kwargs: row)
+    monkeypatch.setattr(payment.users_db, 'stripe_renewal_state', lambda uid: {})
     monkeypatch.setattr(payment.users_db, 'set_user_cancellation_feedback', lambda *a: pytest.fail('stored'))
     modified = []
 

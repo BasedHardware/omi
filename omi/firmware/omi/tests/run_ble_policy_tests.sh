@@ -12,17 +12,25 @@ if ! command -v "$cc_bin" >/dev/null 2>&1; then
     exit 1
 fi
 
-# Run the gesture state machine at the firmware's real poll interval.
-interval="$(sed -n 's/^#define BUTTON_CHECK_INTERVAL \([0-9][0-9]*\).*/\1/p' "$here/../src/lib/core/button.c")"
-if [ -z "$interval" ]; then
-    echo "run_ble_policy_tests: BUTTON_CHECK_INTERVAL not found in button.c" >&2
+# Run the gesture state machine at the firmware's real poll interval and times.
+button_define() {
+    sed -n "s/^#define $1 \\([0-9][0-9]*\\).*/\\1/p" "$here/../src/lib/core/button.c"
+}
+interval="$(button_define BUTTON_CHECK_INTERVAL)"
+tap_max="$(button_define TAP_THRESHOLD)"
+double_tap_window="$(button_define DOUBLE_TAP_WINDOW)"
+long_press="$(button_define LONG_PRESS_TIME)"
+if [ -z "$interval" ] || [ -z "$tap_max" ] || [ -z "$double_tap_window" ] || [ -z "$long_press" ]; then
+    echo "run_ble_policy_tests: button timing defines not found in button.c" >&2
     exit 1
 fi
 
 out="$(mktemp -d)"
 trap 'rm -rf "$out"' EXIT
 
-"$cc_bin" -std=c11 -Wall -Wextra -Werror -DTICK_MS="$interval" -o "$out/test_button_gesture" "$here/test_button_gesture.c"
+"$cc_bin" -std=c11 -Wall -Wextra -Werror -DTICK_MS="$interval" -DTAP_MAX_MS="$tap_max" \
+    -DDOUBLE_TAP_WINDOW_MS="$double_tap_window" -DLONG_PRESS_MS="$long_press" -o "$out/test_button_gesture" \
+    "$here/test_button_gesture.c" "$here/../src/lib/core/button_fsm.c"
 "$out/test_button_gesture"
 "$cc_bin" -std=c11 -Wall -Wextra -Werror -o "$out/test_pairing_window" "$here/test_pairing_window.c"
 "$out/test_pairing_window"

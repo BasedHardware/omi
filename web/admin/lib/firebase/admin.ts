@@ -1,4 +1,6 @@
 import * as admin from "firebase-admin";
+import { getFirestore } from "firebase-admin/firestore";
+import { firestoreDatabaseId } from "./database-id";
 import { countFirestoreReads } from "./read-counter";
 
 export type FirebaseAdminCredentialMode =
@@ -85,6 +87,7 @@ function ensureInitialized() {
   try {
     if (plan.mode === "service-account-key") {
       admin.initializeApp({
+        projectId: plan.projectId,
         credential: admin.credential.cert({
           projectId: plan.projectId,
           clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
@@ -111,7 +114,10 @@ function ensureInitialized() {
 
 export function getDb() {
   ensureInitialized();
-  return countFirestoreReads(admin.firestore());
+  const app = admin.app();
+  return countFirestoreReads(
+    getFirestore(app, firestoreDatabaseId(app.options.projectId))
+  );
 }
 
 export function getAdminAuth() {

@@ -12,6 +12,25 @@ const _deviceId = 'omi-test-device';
 const _serviceUuid = '23ba7924-0000-1000-7450-346eac492e92';
 const _characteristicUuid = '23ba7925-0000-1000-7450-346eac492e92';
 
+class _CountingTimer implements Timer {
+  _CountingTimer(this._delegate);
+
+  final Timer _delegate;
+  int cancels = 0;
+
+  @override
+  bool get isActive => _delegate.isActive;
+
+  @override
+  int get tick => _delegate.tick;
+
+  @override
+  void cancel() {
+    cancels++;
+    _delegate.cancel();
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -182,6 +201,53 @@ void main() {
       );
     });
 
+    test('mixed-case audio batches deliver FIFO and reset liveness once', () async {
+      final livenessTimers = <_CountingTimer>[];
+      await runZoned(() async {
+        final transport = await connected();
+        final received = <List<int>>[];
+        final ingressBytes = <int>[];
+        NativeBleTransport.ingressByteObserver = (id, count) {
+          expect(id, _deviceId);
+          ingressBytes.add(count);
+        };
+        addTearDown(() => NativeBleTransport.ingressByteObserver = null);
+        final subscription =
+            transport.getCharacteristicStream(audioServiceUuid, audioCharacteristicUuid).listen(received.add);
+        addTearDown(subscription.cancel);
+        await Future<void>.delayed(Duration.zero);
+        expect(livenessTimers, hasLength(1));
+        expect(livenessTimers.single.cancels, 0);
+
+        BleBridge.instance.onCharacteristicValuesBatched(
+          _deviceId.toUpperCase(),
+          audioServiceUuid.toUpperCase(),
+          audioCharacteristicUuid.toUpperCase(),
+          [
+            Uint8List(0),
+            Uint8List.fromList([1, 2, 3]),
+            Uint8List.fromList([4, 5, 6, 7])
+          ],
+        );
+        await Future<void>.delayed(Duration.zero);
+
+        expect(received, [
+          <int>[],
+          [1, 2, 3],
+          [4, 5, 6, 7],
+        ]);
+        expect(ingressBytes, [3, 4]);
+        expect(livenessTimers, hasLength(1));
+        expect(livenessTimers.single.cancels, 1);
+      }, zoneSpecification: ZoneSpecification(createTimer: (_, parent, zone, duration, callback) {
+        final timer = parent.createTimer(zone, duration, callback);
+        if (duration != const Duration(seconds: 4)) return timer;
+        final tracked = _CountingTimer(timer);
+        livenessTimers.add(tracked);
+        return tracked;
+      }));
+    });
+
     test('audio that arrives after capture cancelled its listener reaches the orphan route', () async {
       final transport = await connected();
       final orphans = <List<int>>[];
@@ -201,6 +267,10 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       await subscription.cancel();
       notify(2);
+      BleBridge.instance.onCharacteristicValuesBatched(_deviceId, audioServiceUuid, audioCharacteristicUuid, [
+        Uint8List.fromList([3, 0, 0, 9]),
+        Uint8List.fromList([4, 0, 0, 9]),
+      ]);
       await Future<void>.delayed(Duration.zero);
 
       expect(received, [
@@ -208,6 +278,8 @@ void main() {
       ]);
       expect(orphans, [
         [2, 0, 0, 9],
+        [3, 0, 0, 9],
+        [4, 0, 0, 9],
       ]);
     });
   });

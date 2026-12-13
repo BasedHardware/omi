@@ -1,7 +1,9 @@
 """Cold WAL admission fence for a registered live record, including rollback.
 
 No frame/segment/pusher path calls this. A named WAL reuses the record result
-only after its PCM is proven covered by that record's pinned raw references.
+only after its PCM is proven covered by that record's pinned raw references,
+or, in ``RECORD_WAL_PACKET_DIFF_MODE=enforce``, after every packet is found by
+hash in the live custody manifests (``record_wal_packet_diff``).
 An unproven/late tail remains client-owned; it never starts a second GPU job.
 """
 
@@ -24,7 +26,9 @@ from config.batch_pipeline import (
 )
 from config.policy import resolve_batch_policy
 from config.record_gap_fill import gap_fill_enabled
-from config.record_wal_duplicate import MERGE_TARGET_FIELD, RECEIPT_FIELD
+from config.batch_pipeline_record_wal_handoff import settle_enabled as record_wal_settle_enabled
+from config.record_wal_duplicate import MERGE_TARGET_FIELD, RECEIPT_FIELD, SOURCE_FIELD
+from config.record_wal_packet_diff import packet_diff_mode
 from config.batch_pipeline_coverage_wait import (
     coverage_wait_memo_enabled,
     coverage_wait_retry_after_seconds,
@@ -34,6 +38,7 @@ from config.batch_pipeline_language import admission_language_exclusion_enabled,
 from database.conversations import claim_record_lane_owner
 from database.batch_pipeline_store import FirestoreStore
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
+from database.record_wal_capacity import CapacityExceeded
 from database.sync_ledger import LEDGER_RETENTION_DAYS
 from database.record_custody_append import resolve_target
 from database.sync_record_wait_cache import (
@@ -52,11 +57,14 @@ from utils.batch_pipeline.language_metrics import record_admission_exclusion
 from utils.batch_pipeline.capture_decode import decode_units
 from utils.capture.batch_coverage import covered_response
 from utils.batch_pipeline import record_gap_fill, record_wal_handoff, record_wal_metrics, record_wal_sample
-from utils.batch_pipeline import record_wal_duplicate
+from utils.batch_pipeline import record_wal_duplicate, record_wal_settle, record_wal_settle_shadow
+from utils.batch_pipeline import record_wal_packet_diff
 from utils.executors import db_executor, storage_executor, run_blocking, sync_executor
 from utils.metrics import OMI_PIPELINE_RECORD_WAIT_ANSWERS_TOTAL, OMI_PIPELINE_RECORD_WAIT_MEMO_HITS_TOTAL
 from utils.observability.reasons import ReasonFamily, reason_label
+from utils.sync import capture_receipt_telemetry, designed_refusal
 from utils.sync.stage import current_stage
+from utils.sync.capture_manifest import RECOVERY_HEADER, verify_coverage_recovery_handle
 from utils.sync.record_token_lease import handoff_committed
 from utils.sync.legacy_dark import LegacySyncMode
 
@@ -87,6 +95,22 @@ class RecordUploadWait(StrEnum):
 
 class _WaitResponse(JSONResponse):
     retry_conversation: str | None = None
+    retry_coverage: tuple[str, str, int] | None = None
+    coverage_wait: bool = False
+    coverage_wait_conversation: str | None = None
+    handoff_held: bool = False
+
+
+# A failed read or write is not an intentional wait, even though it shares the same
+# 503 code and body. Those reasons stay unmarked so the rollout guard counts them.
+_WAIT_FAILURES = frozenset(
+    {
+        RecordUploadWait.ARTIFACT_LOOKUP_FAILED,
+        RecordUploadWait.COVERAGE_CHECK_FAILED,
+        RecordUploadWait.ALIAS_WRITE_FAILED,
+        RecordUploadWait.RECEIPT_STATUS_READ_FAILED,
+    }
+)
 
 
 def _pending(reason: RecordUploadWait, record: str | None = None, *, path: str = '-', memo: str = '-'):
@@ -114,7 +138,7 @@ def _pending(reason: RecordUploadWait, record: str | None = None, *, path: str =
         path,
         memo,
     )
-    return _WaitResponse(
+    response = _WaitResponse(
         status_code=503,
         content={
             'code': 'record_capture_pending',
@@ -126,12 +150,39 @@ def _pending(reason: RecordUploadWait, record: str | None = None, *, path: str =
             ),
         },
     )
+    if reason not in _WAIT_FAILURES:
+        # Designed custody wait: mark the request's own final 503 for the rollout guard,
+        # using the trace bound by the handler. The failure reasons stay unmarked and count.
+        designed_refusal.mark_designed_refusal(f'record_wait_{reason.value}')
+    # Route-scoped attribution for SCA-7276: carry the answer vocabulary on the
+    # response itself. A wrapper that replaces this 503 drops it and the event
+    # reports ``unknown`` instead of a reason that no longer describes the answer.
+    capture_receipt_telemetry.mark(response, reason=reason.value, branch=path, memo=memo)
+    response.coverage_wait = reason is RecordUploadWait.AUDIO_COVERAGE_UNPROVEN
+    return response
 
 
 # Conversation-level waits: any WAL for the conversation gets the same answer
 # until record state changes. Content-level waits (coverage, receipts) are not
 # memoized here, since another WAL of the same conversation may already be provable.
 _MEMOIZED_WAITS = frozenset({RecordUploadWait.RECORD_JOBS_MISSING, RecordUploadWait.RESERVATION_PENDING})
+
+
+def _handoff_failure_branch(error: Exception) -> str:
+    """Name why the exact-original handoff failed, in a closed vocabulary.
+
+    ``record_wal_handoff.handoff`` raises for four distinct conditions, and only
+    the last one is a failed write. Counting capacity, privacy and malformed-WAL
+    refusals as write failures would corrupt the branch mix SCA-7276 uses to
+    choose a custody mitigation, so each gets its own bounded branch.
+    """
+    if isinstance(error, CapacityExceeded):
+        return 'capacity'
+    if isinstance(error, BatchPrivacyBlocked):
+        return 'privacy'
+    if isinstance(error, ValueError):
+        return 'wal_invalid'
+    return 'exact_original_write'
 
 
 async def conversation_pending(reason: RecordUploadWait, uid: str, conversation_id: str | None):
@@ -215,6 +266,20 @@ def _coverage_wait_key(uid, conversation_id, content_id, jobs, upload_identity):
     # different WAL for the same record must never inherit this one's miss.
     payload = json.dumps([uid, conversation_id, content_id, upload_identity, jobs], sort_keys=True, default=str)
     return hashlib.sha256(payload.encode()).hexdigest()
+
+
+def _current_attestation(intake, row):
+    """The intake's admitted-slice attestation, only while it describes this record revision and
+    exactly these units (the duplicate ledger's own test); otherwise None."""
+    attestation = intake.get(SOURCE_FIELD)
+    if (
+        not isinstance(attestation, dict)
+        or intake.get('coalesce_group')
+        or attestation.get('revision') != row.get('record_upload_revision')
+        or intake.get('segment_ids') != attestation.get('units')
+    ):
+        return None
+    return attestation
 
 
 def _covered(paths, jobs, artifacts):
@@ -330,6 +395,7 @@ async def registered_record_response(
     evidence: IntakeRouteEvidence | None = None,
     before_coverage=None,
     capture_claims=None,
+    coverage_recovery_handle: str | None = None,
 ) -> JSONResponse | RecordUploadRoute | None:
     policy = policy or resolve_batch_policy(uid)
     if not conversation_id and not recording_session_id:
@@ -435,13 +501,13 @@ async def registered_record_response(
         tx.check_privacy(uid, (conversation_id,))
         prior = tx.get('content', f'{uid}/{content_id}')
         if prior.get('dispatch_protocol') == 'batch_v1' and prior.get('job_id') == 'bp_' + content:
-            return prior, []
+            return prior, [], None
         intake = tx.get('intakes', 'bp_' + content)
         jobs = [tx.get('jobs', segment) for segment in intake.get('segment_ids', [])]
-        return prior, jobs
+        return prior, jobs, _current_attestation(intake, row)
 
     try:
-        prior, jobs = await run_blocking(db_executor, store.run, read)
+        prior, jobs, attestation = await run_blocking(db_executor, store.run, read)
     except BatchPrivacyBlocked:
         return JSONResponse(
             status_code=409,
@@ -452,22 +518,48 @@ async def registered_record_response(
         )
     claims = capture_claims or {}
     proof_args = (store, uid, conversation_id, source, client_device_id, content_id, recording_session_id)
+    positioned = record_wal_duplicate.has_positions(claims)
+    if positioned:
+        capture_claims = record_wal_duplicate.legacy_claims(claims, len(paths))
     if RECEIPT_FIELD in prior:
         try:
             status = await record_wal_duplicate.replay(*proof_args, claims)
         except Exception:
             return _pending(RecordUploadWait.RECEIPT_STATUS_READ_FAILED, content)
         return start_response(status) if status else _pending(RecordUploadWait.RECEIPT_STATUS_MISSING, content)
+    # Authorize against the same resolved target used for the read and handoff.
+    coverage_recovery = (
+        coverage_recovery_handle is not None
+        and client_device_id
+        and conversation_id
+        and verify_coverage_recovery_handle(
+            coverage_recovery_handle, uid, client_device_id, conversation_id, content_id
+        )
+    )
     if retained_merge:
-        return _pending(RecordUploadWait.AUDIO_COVERAGE_UNPROVEN, content)
-    duplicate_mode, shadow_slot = record_wal_duplicate.select(uid, content_id)
+        response = _pending(RecordUploadWait.AUDIO_COVERAGE_UNPROVEN, content)
+        response.coverage_wait_conversation = conversation_id
+        if coverage_recovery:
+            response.headers[RECOVERY_HEADER] = 'retain'
+        return response
+    position_proof = positioned and record_wal_duplicate.positions_enabled()
+    if position_proof:
+        duplicate_mode = 'settle' if record_wal_duplicate.position_mode(uid) == 'settle' else 'off'
+        shadow_slot = None
+    else:
+        duplicate_mode, shadow_slot = record_wal_duplicate.select(uid, content_id)
+        if positioned:
+            claims = capture_claims
     if duplicate_mode == 'settle' and not prior and jobs and client_device_id and claims:
         try:
-            status = await record_wal_duplicate.evaluate(*proof_args, paths, claims, 'settle')
+            status = await record_wal_duplicate.evaluate(
+                *proof_args, paths, claims, duplicate_mode, positioned=position_proof
+            )
         except Exception:
             return _pending(RecordUploadWait.ALIAS_WRITE_FAILED, content)
         if status is not None:
             return start_response(status)
+    envelope_allowed = _envelope_settlement_allowed(position_proof, duplicate_mode, claims)
     response = await _answer_registered_upload(
         store,
         uid,
@@ -481,9 +573,39 @@ async def registered_record_response(
         prior,
         jobs,
         before_coverage,
+        envelope_allowed=envelope_allowed,
+        attestation=attestation,
     )
-    if duplicate_mode == 'shadow' and response.status_code == 503 and not prior and client_device_id:
-        await record_wal_duplicate.evaluate(*proof_args, paths, claims, 'shadow', shadow_slot)
+    if isinstance(response, _WaitResponse) and response.coverage_wait:
+        response.coverage_wait_conversation = conversation_id
+    handoff_held = getattr(response, 'handoff_held', False)
+    if coverage_recovery and getattr(response, 'coverage_wait', False) and not handoff_held:
+        try:
+            held = await record_wal_handoff.handoff(
+                store=store,
+                uid=uid,
+                cid=conversation_id,
+                paths=paths,
+                source=source,
+                device=client_device_id,
+                admit_recovery=True,
+            )
+        except Exception as error:
+            # Storage and integrity refusals keep the original on the phone
+            # and allow a later paced retry. Only a merged donor parks it.
+            record_wal_metrics.answers.labels('refused').inc()
+            # Keep the coverage wait's reason/memo, but name the handoff exit
+            # (capacity/privacy/wal_invalid/write) apart from a genuine coverage
+            # miss (SCA-7276).
+            capture_receipt_telemetry.rebranch(response, _handoff_failure_branch(error))
+        else:
+            if held is not None:
+                handoff_committed()
+                return start_response(held)
+    if response.status_code == 503 and not prior and not handoff_held:
+        await record_wal_settle_shadow.observe(uid=uid, row=row, paths=paths, jobs=jobs, store=store)
+        if duplicate_mode == 'shadow' and client_device_id:
+            await record_wal_duplicate.evaluate(*proof_args, paths, claims, 'shadow', shadow_slot)
     await record_wal_sample.observe(
         store=store,
         uid=uid,
@@ -499,12 +621,87 @@ async def registered_record_response(
     return response
 
 
+def _envelope_settlement_allowed(position_proof: bool, duplicate_mode: str, claims) -> bool:
+    """Envelope settlement never stands in for a source-position proof (SCA-5807 design review).
+
+    A positioned upload in an active position cohort settles only by its own
+    proof, and any measured position conflict rules the envelope out too.
+    """
+    if not position_proof:
+        return True
+    if duplicate_mode == 'settle':
+        return False
+    measured = getattr(claims, 'measured', None) or {}
+    return not any(outcome == 'conflict' and seconds > 0 for (_, outcome), seconds in measured.items())
+
+
+async def _settlement_outcome(
+    uid, conversation_id, content_id, paths, jobs, store
+) -> tuple[str, float, str, str | None, tuple[int, int] | None]:
+    """v2 proof for a committed hold. Uncovered outcomes are memoized under the
+    coverage-wait key (same bytes, same record units); never raises."""
+    try:
+        identity = _upload_identity(paths) if coverage_wait_memo_enabled() else None
+        key = None
+        if identity is not None:
+            key = 'envelope_v2:' + _coverage_wait_key(uid, conversation_id, content_id, jobs, identity)
+        if key is not None and await run_blocking(db_executor, cached_coverage_wait, key):
+            return 'memo_uncovered', 0.0, 'hit', key, identity
+        outcome, speech = await record_wal_handoff.coverage(paths, jobs, store)
+        if key is not None and outcome in record_wal_settle.UNCOVERED:
+            await run_blocking(db_executor, remember_coverage_wait, key)
+        return outcome, speech, 'miss' if key is not None else 'off', key, identity
+    except Exception as error:
+        logger.warning('event=record_wal_settle outcome=check_failed exception_type=%s', type(error).__name__)
+        return 'check_failed', 0.0, 'off', None, None
+
+
+def _coverage_pending(uid, conversation_id, content, key, identity, *, memo):
+    response = _pending(RecordUploadWait.AUDIO_COVERAGE_UNPROVEN, content, path='coverage', memo=memo)
+    owner = _record_key(uid, conversation_id)
+    if owner is not None and key is not None and identity is not None:
+        response.retry_coverage = (owner, key, identity[1])
+    return response
+
+
 async def _answer_registered_upload(
-    store, uid, conversation_id, content_id, paths, source, client_device_id, row, content, prior, jobs, before_coverage
+    store,
+    uid,
+    conversation_id,
+    content_id,
+    paths,
+    source,
+    client_device_id,
+    row,
+    content,
+    prior,
+    jobs,
+    before_coverage,
+    envelope_allowed=True,
+    attestation=None,
 ) -> JSONResponse:
     # A prior native alias already has a proven disposition. New originals need
     # their own custody/status handle, never that old job's completed status.
-    if not prior and (record_wal_handoff.handoff_enabled() or row.get('record_wal_handoff_present')):
+    hold = not prior and (record_wal_handoff.handoff_enabled() or row.get('record_wal_handoff_present'))
+    settling = hold and record_wal_settle_enabled()
+    if settling and not envelope_allowed:
+        # Only the source-position proof may release this copy; it did not.
+        record_wal_metrics.settlements.labels('position_proof_required').inc()
+        if row.get('record_wal_handoff_present'):
+            return _pending(RecordUploadWait.AUDIO_COVERAGE_UNPROVEN, content, path='settle')
+        hold = False
+    elif settling and (not row.get('record_audio_closed') or any(job.get('state') != 'committed' for job in jobs)):
+        # Phase 2 never settles until the record is closed and every unit has
+        # committed: until then a unit can trail or still fail. A held receipt is
+        # only polled, never re-checked, so keep phone custody with a retry answer
+        # and the phone's retry settles it later.
+        reason = 'deferred_open_record' if not row.get('record_audio_closed') else 'record_jobs_pending'
+        record_wal_metrics.settlements.labels(reason).inc()
+        if row.get('record_wal_handoff_present'):
+            # Handoff owns this record, so the legacy coverage path must not run.
+            return _pending(RecordUploadWait.AUDIO_COVERAGE_UNPROVEN, content, path='settle')
+        hold = False
+    if hold:
         try:
             held = await record_wal_handoff.handoff(
                 store=store,
@@ -514,22 +711,56 @@ async def _answer_registered_upload(
                 source=source,
                 device=client_device_id,
             )
-            if held is not None:
-                handoff_committed()
-                return start_response(held)
-        except Exception:
+        except Exception as error:
             record_wal_metrics.answers.labels('refused').inc()
-            return _pending(RecordUploadWait.AUDIO_COVERAGE_UNPROVEN, content)
+            # The exact-original handoff failed; capacity, privacy and
+            # malformed-WAL refusals are not write failures, so the branch split
+            # keeps them out of the write count (SCA-7276).
+            response = _pending(RecordUploadWait.AUDIO_COVERAGE_UNPROVEN, content)
+            capture_receipt_telemetry.rebranch(response, _handoff_failure_branch(error))
+            return response
+        if held is not None:
+            handoff_committed()
+            if held.get('status') == 'completed':
+                return covered_response()
+            if settling:
+                # The record is closed with every unit committed (checked above).
+                # Contract B29: the exact originals are committed before any
+                # decode, so a failed check below only leaves them held and pending.
+                outcome, speech, memo, key, identity = await _settlement_outcome(
+                    uid, conversation_id, content_id, paths, jobs, store
+                )
+                if await record_wal_handoff.settle(
+                    store=store, uid=uid, held=held, outcome=outcome, speech_seconds=speech
+                ):
+                    return covered_response()
+                if held.get('reason_code') == record_wal_handoff.receipts.PENDING_REASON or (
+                    outcome in record_wal_settle.UNCOVERED or outcome == 'memo_uncovered'
+                ):
+                    # A polling receipt cannot recheck coverage or retry a failed
+                    # check/settlement write. Keep the originals and their
+                    # reservation, and let the phone retry.
+                    response = _coverage_pending(uid, conversation_id, content, key, identity, memo=memo)
+                    response.handoff_held = True
+                    return response
+            return start_response(held)
 
     if before_coverage is not None:
         await before_coverage()
     from utils.batch_pipeline.record_lease_append import rearm_partial, retain_upload
 
-    coverage_key = None
+    coverage_key = identity = None
     if coverage_wait_memo_enabled():
         identity = _upload_identity(paths)
         if identity is not None:
             coverage_key = _coverage_wait_key(uid, conversation_id, content_id, jobs, identity)
+    # A copy only its source-position proof may release (envelope_allowed False) is not
+    # released by packet identity either.
+    packet_mode = packet_diff_mode(uid) if jobs and not prior and client_device_id and envelope_allowed else 'off'
+    if packet_mode == 'enforce' and coverage_key is not None:
+        # A miss memoized before enforcement never ran the packet diff. Still 64 hex:
+        # the coverage-wait ticket embeds the key and only verifies that shape.
+        coverage_key = hashlib.sha256(('packet_diff_v1:' + coverage_key).encode()).hexdigest()
     memo_checked = False
     if coverage_key is not None and record_wait_memo_first_enabled() and not prior and jobs:
         # Fast path: the same bytes were already compared against these same
@@ -541,7 +772,7 @@ async def _answer_registered_upload(
         memo_checked = True
         if await run_blocking(db_executor, cached_coverage_wait, coverage_key):
             await rearm_partial(uid, conversation_id, row, store)
-            return _pending(RecordUploadWait.AUDIO_COVERAGE_UNPROVEN, content, path='coverage', memo='hit')
+            return _coverage_pending(uid, conversation_id, content, coverage_key, identity, memo='hit')
     await retain_upload(uid, conversation_id, row, paths, store)
     if prior.get('dispatch_protocol') == 'batch_v1' and prior.get('job_id') == 'bp_' + content:
         status = await run_blocking(db_executor, durable_status, store, uid, prior['job_id'])
@@ -573,19 +804,38 @@ async def _answer_registered_upload(
     ):
         # Memo disabled at the fast path, or a receipt/jobs branch kept this
         # request below it: the identical check still answers without decoding.
-        return _pending(RecordUploadWait.AUDIO_COVERAGE_UNPROVEN, content, path='coverage', memo='hit')
+        return _coverage_pending(uid, conversation_id, content, coverage_key, identity, memo='hit')
     failure_reason = RecordUploadWait.ARTIFACT_LOOKUP_FAILED
     try:
-        artifacts = await run_blocking(storage_executor, artifacts_for, store)
-        failure_reason = RecordUploadWait.COVERAGE_CHECK_FAILED
-        if not await run_blocking(sync_executor, _covered, paths, jobs, artifacts):
+        packet_state = None
+        if packet_mode != 'off':
+            # Before the PCM check: its decode removes the staged files the diff hashes.
+            packet_state = await record_wal_packet_diff.evaluate(
+                mode=packet_mode,
+                uid=uid,
+                cid=conversation_id,
+                source=source,
+                device=client_device_id,
+                paths=paths,
+                store=store,
+                attestation=attestation,
+            )
+        covered = packet_mode == 'enforce' and packet_state == 'matched'
+        if not covered:
+            artifacts = await run_blocking(storage_executor, artifacts_for, store)
+            failure_reason = RecordUploadWait.COVERAGE_CHECK_FAILED
+            covered = await run_blocking(sync_executor, _covered, paths, jobs, artifacts)
+            if packet_state is not None:
+                record_wal_metrics.packet_diff_pcm.labels(packet_state, 'covered' if covered else 'miss').inc()
+        if not covered:
+            if packet_mode == 'enforce' and packet_state in record_wal_packet_diff.RETRYABLE:
+                # Not a verdict on these bytes. No memo and no coverage ticket, so the
+                # phone's retry uploads and reaches the diff again.
+                coverage_key = None
             if coverage_key is not None:
                 await run_blocking(db_executor, remember_coverage_wait, coverage_key)
-            return _pending(
-                RecordUploadWait.AUDIO_COVERAGE_UNPROVEN,
-                content,
-                path='coverage',
-                memo='miss' if coverage_key is not None else 'off',
+            return _coverage_pending(
+                uid, conversation_id, content, coverage_key, identity, memo='miss' if coverage_key else 'off'
             )
 
         def alias(tx):

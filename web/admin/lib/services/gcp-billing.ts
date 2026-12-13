@@ -14,8 +14,10 @@ import { BigQuery } from "@google-cloud/bigquery";
 // Credentials: GCP_BILLING_SA_JSON (service-account JSON string) or ambient
 // ADC. The Firebase admin SA is NOT assumed to have BigQuery access.
 
-const DEFAULT_BILLING_TABLE =
-  "based-hardware.gcp_billing_export.gcp_billing_export_resource_v1_01B287_9348DC_02D256";
+// The billing-export table is deployment configuration (GCP_BILLING_TABLE,
+// set from the prod GitHub environment variable of the same name in
+// .github/workflows/gcp_admin.yml). Without it the GCP spend series is
+// unavailable rather than read from a hard-coded table.
 
 // Services whose spend is LLM inference (split by the LLM usage mix rather
 // than the general activity mix downstream).
@@ -83,7 +85,7 @@ export function getGcpBillingClient(): BigQuery | null {
 }
 
 export function billingTable(): string {
-  return process.env.GCP_BILLING_TABLE || DEFAULT_BILLING_TABLE;
+  return (process.env.GCP_BILLING_TABLE || "").trim();
 }
 
 // Exported for tests.
@@ -94,6 +96,11 @@ export function isLlmService(service: string): boolean {
 export async function fetchGcpBilling(
   days: number
 ): Promise<GcpBillingSnapshot | null> {
+  const table = billingTable();
+  if (!table) {
+    console.error("GCP billing unavailable: GCP_BILLING_TABLE is not set");
+    return null;
+  }
   const bq = getGcpBillingClient();
   if (!bq) return null;
 
@@ -111,7 +118,7 @@ export async function fetchGcpBilling(
                   cost + IFNULL((SELECT SUM(c.amount) FROM UNNEST(credits) c), 0), 0)), 2) AS reserved_usd,
       ROUND(SUM(IF(project.id = @devProject,
                   cost + IFNULL((SELECT SUM(c.amount) FROM UNNEST(credits) c), 0), 0)), 2) AS dev_net_usd
-    FROM \`${billingTable()}\`
+    FROM \`${table}\`
     WHERE _PARTITIONTIME >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL @scanDays DAY)
       AND usage_start_time >= TIMESTAMP_SUB(TIMESTAMP_TRUNC(CURRENT_TIMESTAMP(), DAY), INTERVAL @windowDays DAY)
       AND usage_start_time < TIMESTAMP_SUB(TIMESTAMP_TRUNC(CURRENT_TIMESTAMP(), DAY), INTERVAL 1 DAY)

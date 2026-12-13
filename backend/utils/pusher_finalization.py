@@ -1,7 +1,7 @@
 import json
 import logging
 import struct
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import datetime, timezone
 from typing import Any, Dict, Literal, Optional
 
@@ -12,6 +12,7 @@ from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL
 from services.conversation_finalization import final_attempt_failed
 from utils.byok import set_validated_byok_keys
 from utils.cloud_tasks import get_listen_finalization_tasks_max_attempts
+from utils.llm.finalization_notes_operation import finalization_notes_operation
 from utils.llm.gateway_error_contract import byok_failure_class_of
 from utils.metrics import LISTEN_FINALIZATION_RETRIES_TOTAL
 from config.conversation_processing_retry import (
@@ -61,12 +62,14 @@ async def process_conversation_task(
     uid: str,
     conversation_id: str,
     language: str,
-    websocket: WebSocket,
+    websocket: WebSocket | None = None,
     byok_keys: Optional[Dict[str, str]] = None,
     finalization_job_id: Optional[str] = None,
     dispatch_generation: Optional[int] = None,
     client_kind: str = 'unknown',
     finalization_result_protocol: int = FINALIZATION_RESULT_PROTOCOL_LEGACY,
+    *,
+    on_result: Callable[[Dict[str, Any]], Awaitable[None]] | None = None,
 ) -> None:
     """Process a leased conversation job and send a minimal result to listen.
 
@@ -86,11 +89,11 @@ async def process_conversation_task(
         close after handing opcode 104 to pusher, so a failed result write must
         never turn an already-completed durable job into a worker failure.
         """
-        data = bytearray()
-        data.extend(struct.pack("I", 201))
-        data.extend(bytes(json.dumps(result), "utf-8"))
         try:
-            await websocket.send_bytes(bytes(data))
+            if on_result is not None:
+                await on_result(result)
+            elif websocket is not None:
+                await websocket.send_bytes(struct.pack("I", 201) + json.dumps(result).encode("utf-8"))
         except Exception:
             logger.info(
                 'pusher finalization result undeliverable after source close uid=%s conversation=%s',
@@ -229,15 +232,16 @@ async def process_conversation_task(
             await send_result({'conversation_id': conversation_id, 'error': 'processing_failed'})
             return
 
-        disposition = await finalize_persisted_conversation(
-            uid,
-            conversation_id,
-            language,
-            finalization_job_id=job_id,
-            dispatch_generation=generation,
-            lease_epoch=lease_epoch,
-            final_attempt=_finalization_attempt_decision(attempt_count, reason='finalization_preflight').terminal,
-        )
+        with finalization_notes_operation(job_id, claim.get('notes_gateway_protocol'), claim.get('created_at')):
+            disposition = await finalize_persisted_conversation(
+                uid,
+                conversation_id,
+                language,
+                finalization_job_id=job_id,
+                dispatch_generation=generation,
+                lease_epoch=lease_epoch,
+                final_attempt=_finalization_attempt_decision(attempt_count, reason='finalization_preflight').terminal,
+            )
 
         if disposition == ConversationFinalizationDisposition.deferred:
             await send_result({'conversation_id': conversation_id, 'error': 'job_queued', 'terminal': False})

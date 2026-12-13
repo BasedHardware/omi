@@ -26,7 +26,16 @@ def apply_user_title(row: dict[str, Any], user_title: str | None) -> None:
 
 # Loaded beside list rows so an owed summary is visible without transcripts. The
 # row-level provenance is the only stand-in marker a batch projection stamps.
-SUMMARY_DEBT_FIELDS = ('summary_due_at', 'summary_completed_at', 'summary_output_present', 'summary_title_provenance')
+# Masked Home reads classify debt, so they also load the clocks and first-week
+# window that decide whether the repair can still admit it.
+SUMMARY_DEBT_FIELDS = (
+    'summary_due_at',
+    'summary_completed_at',
+    'summary_output_present',
+    'summary_title_provenance',
+    'summary_first_pending_at',
+    'first_week_summary',
+)
 
 
 def summary_owed(row: Mapping[str, Any]) -> bool:
@@ -215,13 +224,20 @@ def user_zone_provider(uid: str, *, read_budget: Optional[ListReadBudget] = None
     return provider
 
 
-def project_home(uid: str, row: dict[str, Any], *, firestore_client=None, read_budget=None):
+def project_home(
+    uid: str,
+    row: dict[str, Any],
+    *,
+    firestore_client=None,
+    read_budget: Optional[ListReadBudget] = None,
+    defer_home_title: bool = False,
+) -> dict[str, Any]:
     """Neutral Home titles precede the shared transcript-capability projection."""
     from utils.agent_capabilities.transcripts import project
 
-    return project(
-        uid,
-        neutralize_minimum_title(row, tz_name_provider=user_zone_provider(uid, read_budget=read_budget)),
-        firestore_client=firestore_client,
-        read_budget=read_budget,
-    )
+    # A correction changes the transcript used to recognize a minimum title.
+    # Keep that path's title projection ahead of transcript correction.
+    if defer_home_title and not row.get('has_transcript_corrections'):
+        return row
+    titled = neutralize_minimum_title(row, tz_name_provider=user_zone_provider(uid, read_budget=read_budget))
+    return project(uid, titled, firestore_client=firestore_client, read_budget=read_budget)

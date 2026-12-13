@@ -10,20 +10,72 @@ import yaml
 
 from scripts.diff_prod_adapter import (
     API_SERVICES,
-    NLLB_RULE,
-    DIARIZER_BATCH_RULE,
-    BATCH_PIPELINE_RULE,
-    BATCH_PIPELINE_CAPACITY_RULE,
+    CLAIMABLE_RULE,
     BATCH_PIPELINE_CHAIN_RULE,
-    RECORD_SEAL_RULE,
+    BATCH_PIPELINE_CHAIN_RULE_LIVE,
+    ENGINE_AVG_GPU_UTILIZATION_RULE,
+    ENGINE_TO_API_POD_RATIO_RULE,
+    HELD_BACK_RULE_NAMES,
+    LISTEN_REQUESTS_QUERIES,
+    LISTEN_WS_QUERIES,
     PARAKEET_QUEUE_RULES,
+    RECORD_SEAL_RULE,
     compare,
     expected_config,
+    normalized_config,
 )
 from scripts import select_backend_unit_tests as selector
 
 CHARTS = Path(__file__).resolve().parents[2] / 'charts'
 ADAPTER = CHARTS / 'monitoring/prometheus-adapter/prod_omi_prometheus_adapter.yaml'
+LIVE_CONFIGMAP = Path(__file__).resolve().parent / 'fixtures/prod_adapter_live_configmap_2026-12-10.yaml'
+
+
+def _values_config(environment='prod'):
+    values = yaml.safe_load(
+        (CHARTS / f'monitoring/prometheus-adapter/{environment}_omi_prometheus_adapter.yaml').read_text()
+    )
+    rules = values['rules']
+    return {'rules': rules['custom'], 'externalRules': rules['external']}
+
+
+def _live_config():
+    # The captured pre-upgrade live rules are the diff input; the constants in
+    # diff_prod_adapter describe the rendered/expected side only.
+    configmap = yaml.safe_load(LIVE_CONFIGMAP.read_text())
+    return yaml.safe_load(configmap['data']['config.yaml'])
+
+
+def test_prod_render_adds_only_the_shadow_rule_and_listen_transition():
+    # The reconciliation contract in one assertion: every rule the values file
+    # renders must equal the captured live rule verbatim, except the approved
+    # listen transition and the additive claimable census.
+    assert normalized_config(_values_config()) == expected_config(_live_config())
+
+
+def test_live_capture_carries_the_deployed_listen_query_form():
+    # Guards the fixture itself: a fixture re-saved from the rendered side
+    # would already carry the after form and mask a missing transition.
+    live = _live_config()
+    requests = next(rule for rule in live['externalRules'] if rule['name']['as'] == 'backend_listen_requests_per_pod')
+    assert requests['metricsQuery'] == LISTEN_REQUESTS_QUERIES['metricsQuery'][0]
+
+
+def test_prod_adapter_preserves_live_engine_rules_verbatim():
+    # Retired-Deepgram engine rules still live in the deployed adapter; the
+    # checked-in values must keep them verbatim until a reviewed cleanup.
+    rules = yaml.safe_load(ADAPTER.read_text())['rules']['external']
+    live = _live_config()['externalRules']
+    for constant in (ENGINE_AVG_GPU_UTILIZATION_RULE, ENGINE_TO_API_POD_RATIO_RULE):
+        name = constant['name']['as']
+        assert [rule for rule in rules if rule['name']['as'] == name] == [constant]
+        assert [rule for rule in live if rule['name']['as'] == name] == [constant]
+
+
+def test_held_back_rules_stay_out_of_both_live_and_prod_render():
+    for config in (_values_config(), _live_config()):
+        names = {rule['name']['as'] for section in config.values() for rule in section}
+        assert names.isdisjoint(HELD_BACK_RULE_NAMES)
 
 
 @pytest.mark.parametrize('environment', ['dev', 'prod'])
@@ -32,24 +84,14 @@ def test_queue_rules_live_under_adapter_rules_and_keep_both_lanes(environment):
         (CHARTS / f'monitoring/prometheus-adapter/{environment}_omi_prometheus_adapter.yaml').read_text()
     )
     rules = {rule['name']['as']: rule for rule in values['rules']['custom']}
-    for rule in PARAKEET_QUEUE_RULES:
-        assert rules[rule['name']['as']] == rule
+    if environment == 'dev':
+        for rule in PARAKEET_QUEUE_RULES:
+            assert rules[rule['name']['as']] == rule
+    else:
+        # Held back for the Listen-only render; re-land with the combined rollout.
+        assert all(rule['name']['as'] not in rules for rule in PARAKEET_QUEUE_RULES)
     assert 'parakeet_active_requests_total' in rules
     assert isinstance(values['extraArguments'], list)
-
-
-def test_diff_accepts_only_exact_new_parakeet_queue_rules():
-    rules = yaml.safe_load(ADAPTER.read_text())['rules']
-    live = {'rules': rules['custom'], 'externalRules': rules['external']}
-    old = copy.deepcopy(live)
-    old['rules'] = [r for r in old['rules'] if r['name']['as'] not in {q['name']['as'] for q in PARAKEET_QUEUE_RULES}]
-    assert expected_config(old) == expected_config(live)
-    broken = copy.deepcopy(live)
-    next(r for r in broken['rules'] if r['name']['as'] == 'parakeet_live_queue_age_seconds')[
-        'metricsQuery'
-    ] = 'vector(0)'
-    with pytest.raises(ValueError, match='Unexpected live Parakeet queue rule'):
-        expected_config(broken)
 
 
 @pytest.mark.parametrize(
@@ -107,36 +149,45 @@ def test_prod_hpa_consumed_metrics_have_adapter_rules(service):
             kind = metric['type']
             if kind in available:
                 name = metric[kind.lower()]['metric']['name']
-                assert name in available[kind], f'{service}: {kind} metric {name} missing from prod adapter'
+                # Held-back metrics are deployed-HPA references awaiting the
+                # combined adapter rollout; anything else must have a rule.
+                assert (
+                    name in available[kind] or name in HELD_BACK_RULE_NAMES
+                ), f'{service}: {kind} metric {name} missing from prod adapter'
 
 
-def test_cluster_adapter_keeps_all_parakeet_rules():
+def test_cluster_adapter_mirrors_only_the_deployed_parakeet_rules():
     cluster = yaml.safe_load(ADAPTER.read_text())['rules']
     parakeet = yaml.safe_load((CHARTS / 'parakeet/values.yaml').read_text())['prometheus-adapter']['rules']
+    live = _live_config()
     for key in ('custom', 'external'):
+        live_rules = {rule['name']['as']: rule for rule in live['rules' if key == 'custom' else 'externalRules']}
         indexed = {rule['name']['as']: rule for rule in cluster[key]}
         for rule in parakeet[key]:
-            assert indexed[rule['name']['as']] == rule
+            name = rule['name']['as']
+            if name in live_rules:
+                # The deployed live form wins over the chart's pending revision.
+                assert indexed[name] == live_rules[name]
+            else:
+                assert name not in indexed
 
 
-def test_batch_pipeline_adapter_is_the_scoped_freshness_contract():
+def test_batch_pipeline_adapter_holds_back_only_the_pending_sampler_and_seal_changes():
     rules = yaml.safe_load(ADAPTER.read_text())['rules']['external']
-    actual = [r for r in rules if r['name']['as'] == BATCH_PIPELINE_RULE['name']['as']]
-    assert actual == [BATCH_PIPELINE_RULE]
     supplied = yaml.safe_load((CHARTS / 'batch-pipeline-worker/prometheus-adapter-rules.yaml').read_text())
-    capacity = [r for r in rules if r['name']['as'] == BATCH_PIPELINE_CAPACITY_RULE['name']['as']]
-    chain = [r for r in rules if r['name']['as'] == BATCH_PIPELINE_CHAIN_RULE['name']['as']]
-    seal = [r for r in rules if r['name']['as'] == RECORD_SEAL_RULE['name']['as']]
-    assert seal == [RECORD_SEAL_RULE]
-    assert seal + actual + capacity + chain == supplied['external']
-    assert capacity == [BATCH_PIPELINE_CAPACITY_RULE]
-    query = capacity[0]['metricsQuery']
-    assert 'max by (namespace, worker_release, priority)' in query
-    assert 'count by (namespace, worker_release)' in query and '== 3' in query
-    assert 'capacity_refreshed_at_seconds < 60' in query
-    assert 'or vector(0)' not in query
-    assert chain == [BATCH_PIPELINE_CHAIN_RULE]
-    chain_query = chain[0]['metricsQuery']
+    values_index = {rule['name']['as']: rule for rule in rules}
+    supplied_index = {rule['name']['as']: rule for rule in supplied['external']}
+    live_index = {rule['name']['as']: rule for rule in _live_config()['externalRules']}
+    # Rules already deployed stay verbatim; the supplied file is the pending
+    # post-rollout target for seal and the sampler-clock chain form.
+    for name in ('omi_batch_pipeline_ready_age_seconds', 'omi_batch_pipeline_admissible_ready_units'):
+        assert values_index[name] == live_index[name] == supplied_index[name]
+    assert values_index['omi_batch_pipeline_gpu_chain_busy_seconds'] == BATCH_PIPELINE_CHAIN_RULE_LIVE
+    assert live_index['omi_batch_pipeline_gpu_chain_busy_seconds'] == BATCH_PIPELINE_CHAIN_RULE_LIVE
+    assert supplied_index['omi_batch_pipeline_gpu_chain_busy_seconds'] == BATCH_PIPELINE_CHAIN_RULE
+    assert supplied_index['omi_record_seal_backlog'] == RECORD_SEAL_RULE
+    assert 'omi_record_seal_backlog' not in values_index
+    chain_query = supplied_index['omi_batch_pipeline_gpu_chain_busy_seconds']['metricsQuery']
     assert 'stage="worker_flight"' in chain_query and 'rate(' in chain_query and '[10m])' in chain_query
     # Two scrape jobs read every worker pod: one series per pod, or demand doubles.
     assert 'max by (namespace, pod) (' in chain_query
@@ -149,60 +200,53 @@ def test_batch_pipeline_adapter_is_the_scoped_freshness_contract():
     assert 'worker_release' not in chain_query
     assert 'worker_release' not in BATCH_PIPELINE_CHAIN_RULE['seriesQuery']
     assert 'and on (namespace, pod)' in chain_query
+    capacity_query = supplied_index['omi_batch_pipeline_admissible_ready_units']['metricsQuery']
+    assert 'max by (namespace, worker_release, priority)' in capacity_query
+    assert 'count by (namespace, worker_release)' in capacity_query and '== 3' in capacity_query
+    assert 'capacity_refreshed_at_seconds < 60' in capacity_query
+    assert 'or vector(0)' not in capacity_query
 
 
-def test_diff_accepts_missing_batch_rule_but_rejects_false_zero_or_duplicate():
-    rules = yaml.safe_load(ADAPTER.read_text())['rules']
-    live = {'rules': rules['custom'], 'externalRules': rules['external']}
-    old = copy.deepcopy(live)
-    old['externalRules'].remove(BATCH_PIPELINE_RULE)
-    assert expected_config(old) == expected_config(live)
-    broken = copy.deepcopy(live)
-    next(r for r in broken['externalRules'] if r['name']['as'] == BATCH_PIPELINE_RULE['name']['as'])[
-        'metricsQuery'
-    ] = 'vector(0)'
-    with pytest.raises(ValueError, match='Unexpected live batch pipeline'):
-        expected_config(broken)
-    duplicate = copy.deepcopy(live)
-    duplicate['externalRules'].append(copy.deepcopy(BATCH_PIPELINE_RULE))
-    with pytest.raises(ValueError, match='Unexpected live batch pipeline'):
-        expected_config(duplicate)
+def test_diff_upgrades_the_deployed_listen_query_to_the_approved_form():
+    expected = expected_config(_live_config())
+    requests = next(
+        rule for rule in expected['externalRules'] if rule['name']['as'] == 'backend_listen_requests_per_pod'
+    )
+    assert requests['metricsQuery'] == LISTEN_REQUESTS_QUERIES['metricsQuery'][1]
 
 
-def test_diff_capacity_rule_is_a_closed_reviewed_addition():
-    rules = yaml.safe_load(ADAPTER.read_text())['rules']
-    live = {'rules': rules['custom'], 'externalRules': rules['external']}
-    missing = copy.deepcopy(live)
-    missing['externalRules'].remove(BATCH_PIPELINE_CAPACITY_RULE)
-    assert expected_config(missing) == expected_config(live)
-    for mutation in ('false_zero', 'duplicate'):
-        broken = copy.deepcopy(live)
-        if mutation == 'duplicate':
-            broken['externalRules'].append(copy.deepcopy(BATCH_PIPELINE_CAPACITY_RULE))
-        else:
-            next(r for r in broken['externalRules'] if r['name']['as'] == BATCH_PIPELINE_CAPACITY_RULE['name']['as'])[
-                'metricsQuery'
-            ] = 'vector(0)'
-        with pytest.raises(ValueError, match='Unexpected live batch pipeline capacity'):
-            expected_config(broken)
+def test_diff_rejects_unexpected_live_transition_query():
+    live = _live_config()
+    rule = next(rule for rule in live['externalRules'] if rule['name']['as'] == 'backend_listen_requests_per_pod')
+    rule['metricsQuery'] = 'vector(0)'
+    with pytest.raises(ValueError, match='Unexpected live listen requests'):
+        expected_config(live)
 
 
-def test_diff_chain_rule_is_a_closed_reviewed_addition():
-    rules = yaml.safe_load(ADAPTER.read_text())['rules']
-    live = {'rules': rules['custom'], 'externalRules': rules['external']}
-    missing = copy.deepcopy(live)
-    missing['externalRules'].remove(BATCH_PIPELINE_CHAIN_RULE)
-    assert expected_config(missing) == expected_config(live)
-    for mutation in ('false_zero', 'duplicate'):
-        broken = copy.deepcopy(live)
-        if mutation == 'duplicate':
-            broken['externalRules'].append(copy.deepcopy(BATCH_PIPELINE_CHAIN_RULE))
-        else:
-            next(r for r in broken['externalRules'] if r['name']['as'] == BATCH_PIPELINE_CHAIN_RULE['name']['as'])[
-                'metricsQuery'
-            ] = 'vector(0)'
-        with pytest.raises(ValueError, match='Unexpected live batch pipeline chain'):
-            expected_config(broken)
+def test_diff_flags_the_sampler_chain_form_as_an_unapproved_render_change():
+    # If values re-land the held-back sampler-clock form early, the render
+    # check must report it, not upgrade the fixture to match.
+    live = _live_config()
+    rendered = copy.deepcopy(live)
+    chain = next(
+        rule for rule in rendered['externalRules'] if rule['name']['as'] == 'omi_batch_pipeline_gpu_chain_busy_seconds'
+    )
+    assert chain == BATCH_PIPELINE_CHAIN_RULE_LIVE
+    rendered['externalRules'][rendered['externalRules'].index(chain)] = copy.deepcopy(BATCH_PIPELINE_CHAIN_RULE)
+    assert normalized_config(rendered) != expected_config(live)
+
+
+def test_diff_flags_the_scoped_parakeet_gpu_form_as_an_unapproved_render_change():
+    live = _live_config()
+    gpu = next(rule for rule in live['externalRules'] if rule['name']['as'] == 'parakeet_gpu_utilization')
+    assert gpu['seriesQuery'] == 'DCGM_FI_DEV_GPU_UTIL{namespace!=""}'
+    rendered = copy.deepcopy(live)
+    rendered_gpu = next(rule for rule in rendered['externalRules'] if rule['name']['as'] == 'parakeet_gpu_utilization')
+    rendered_gpu['seriesQuery'] = 'DCGM_FI_DEV_GPU_UTIL{container="parakeet",namespace!=""}'
+    rendered_gpu['metricsQuery'] = (
+        'avg(avg_over_time(DCGM_FI_DEV_GPU_UTIL{container="parakeet",<<.LabelMatchers>>}[1m]))'
+    )
+    assert normalized_config(rendered) != expected_config(live)
 
 
 def _hpa_contract_sources():
@@ -236,19 +280,8 @@ def test_hpa_and_adapter_changes_select_this_contract(path, discoverable_backend
 
 
 def _comparison_inputs():
-    values = yaml.safe_load(ADAPTER.read_text())['rules']
-    config = {'externalRules': values['external'], 'rules': values['custom']}
-    live = copy.deepcopy(config)
-    live['externalRules'].remove(NLLB_RULE)
-    listen = next(
-        rule for rule in live['externalRules'] if rule['name']['as'] == 'backend_listen_active_ws_connections_per_pod'
-    )
-    listen['seriesQuery'] = 'backend_listen_active_ws_connections'
-    listen['metricsQuery'] = 'avg(backend_listen_active_ws_connections{job="backend-listen-metrics"})'
-    # Captured pre-upgrade queries, independent of the candidate values above.
-    gpu = next(rule for rule in live['externalRules'] if rule['name']['as'] == 'parakeet_gpu_utilization')
-    gpu['seriesQuery'] = 'DCGM_FI_DEV_GPU_UTIL{namespace!=""}'
-    gpu['metricsQuery'] = 'avg(avg_over_time(DCGM_FI_DEV_GPU_UTIL{<<.LabelMatchers>>}[1m]))'
+    live = _live_config()
+    config = expected_config(live)
     deployment = {'kind': 'Deployment', 'spec': {'template': {'spec': {'containers': [{'args': ['--config=x']}]}}}}
     api = {
         'kind': 'APIService',
@@ -271,42 +304,20 @@ def _comparison_inputs():
     return rendered, {'data': {'config.yaml': yaml.safe_dump(live)}}, deployment, {'items': live_apis}
 
 
-def test_diff_allows_only_canary_filter_nllb_rule_and_api_port_default():
+def test_diff_allows_only_listen_shadow_and_api_port_default():
     assert compare(*_comparison_inputs())[1] == []
 
 
-def test_diff_accepts_reviewed_unscoped_to_parakeet_gpu_queries():
-    inputs = _comparison_inputs()
-    live = yaml.safe_load(inputs[1]['data']['config.yaml'])
-    gpu = next(rule for rule in live['externalRules'] if rule['name']['as'] == 'parakeet_gpu_utilization')
-    assert gpu['seriesQuery'] == 'DCGM_FI_DEV_GPU_UTIL{namespace!=""}'
-    assert gpu['metricsQuery'] == 'avg(avg_over_time(DCGM_FI_DEV_GPU_UTIL{<<.LabelMatchers>>}[1m]))'
-    assert compare(*inputs)[1] == []
-    # The reviewed upgrade must never be admitted as an exact-live rollback.
-    assert compare(*inputs, allow_reviewed_changes=False)[1]
-
-
-@pytest.mark.parametrize('field', ['seriesQuery', 'metricsQuery'])
-def test_diff_rejects_unreviewed_live_parakeet_gpu_query(field):
-    _, cm, _, _ = _comparison_inputs()
+def test_diff_tolerates_the_landed_canary_transition():
+    rendered, cm, deployment, apis = _comparison_inputs()
     live = yaml.safe_load(cm['data']['config.yaml'])
-    gpu = next(rule for rule in live['externalRules'] if rule['name']['as'] == 'parakeet_gpu_utilization')
-    gpu[field] = 'unreviewed'
-    with pytest.raises(ValueError, match='Unexpected live Parakeet GPU'):
-        expected_config(live)
-
-
-@pytest.mark.parametrize('change', ['missing', 'duplicate'])
-def test_diff_rejects_ambiguous_live_parakeet_gpu_rule(change):
-    _, cm, _, _ = _comparison_inputs()
-    live = yaml.safe_load(cm['data']['config.yaml'])
-    gpu = next(rule for rule in live['externalRules'] if rule['name']['as'] == 'parakeet_gpu_utilization')
-    if change == 'missing':
-        live['externalRules'].remove(gpu)
-    else:
-        live['externalRules'].append(copy.deepcopy(gpu))
-    with pytest.raises(ValueError, match='Unexpected live Parakeet GPU rule count'):
-        expected_config(live)
+    ws = next(
+        rule for rule in live['externalRules'] if rule['name']['as'] == 'backend_listen_active_ws_connections_per_pod'
+    )
+    ws['seriesQuery'] = LISTEN_WS_QUERIES['seriesQuery'][0]
+    ws['metricsQuery'] = LISTEN_WS_QUERIES['metricsQuery'][0]
+    cm['data']['config.yaml'] = yaml.safe_dump(live)
+    assert compare(rendered, cm, deployment, apis)[1] == []
 
 
 def test_diff_accepts_reconciled_live_and_rule_reordering():
@@ -380,40 +391,19 @@ def test_rollback_review_before_live_ownership_adoption():
     assert compare(rendered, live, deployment, apiservices, allow_reviewed_changes=False)[1] == []
 
 
-def test_diff_rejects_modified_nllb_addition():
-    rendered, live, deployment, apiservices = _comparison_inputs()
-    config = yaml.safe_load(rendered[0]['data']['config.yaml'])
-    next(rule for rule in config['externalRules'] if rule['name']['as'] == NLLB_RULE['name']['as'])[
-        'metricsQuery'
-    ] = 'vector(0)'
-    rendered[0]['data']['config.yaml'] = yaml.safe_dump(config)
-    assert compare(rendered, live, deployment, apiservices)[1]
-
-
-def test_diff_rejects_unexpected_live_nllb_query():
-    _, live, _, _ = _comparison_inputs()
-    config = yaml.safe_load(live['data']['config.yaml'])
-    config['externalRules'].append(dict(NLLB_RULE, metricsQuery='vector(0)'))
-    with pytest.raises(ValueError, match='Unexpected live NLLB'):
-        expected_config(config)
-
-
-def test_diff_allows_only_exact_batch_queue_rule_addition():
-    rendered, cm, deployment, apis = _comparison_inputs()
-    live = yaml.safe_load(cm['data']['config.yaml'])
-    live['rules'].remove(DIARIZER_BATCH_RULE)
-    cm['data']['config.yaml'] = yaml.safe_dump(live)
-    assert compare(rendered, cm, deployment, apis)[1] == []
-
-
-@pytest.mark.parametrize('change', ['query', 'duplicate'])
-def test_diff_rejects_unreviewed_live_batch_queue_rule(change):
-    _, cm, _, _ = _comparison_inputs()
-    live = yaml.safe_load(cm['data']['config.yaml'])
-    rule = next(r for r in live['rules'] if r['name']['as'] == DIARIZER_BATCH_RULE['name']['as'])
-    if change == 'query':
-        rule['metricsQuery'] = 'sum(omi_diarization_v2_queue_depth)'
-    else:
-        live['rules'].append(copy.deepcopy(rule))
-    with pytest.raises(ValueError, match='Unexpected live batch queue rule'):
+def test_claimable_adapter_requires_complete_same_scrape_before_deduplication():
+    supplied = yaml.safe_load((CHARTS / 'batch-pipeline-worker/prometheus-adapter-rules.yaml').read_text())
+    for rules in (supplied['external'], _values_config()['externalRules']):
+        assert [rule for rule in rules if rule['name']['as'] == CLAIMABLE_RULE['name']['as']] == [CLAIMABLE_RULE]
+    query = CLAIMABLE_RULE['metricsQuery']
+    assert 'max by (namespace, worker_release)' in query
+    assert 'sum without (priority)' in query and 'count without (priority)' in query and '== 3' in query
+    assert query.count('priority=~"fresh|recent|deep"') == 2
+    assert 'claimable_refreshed_at_seconds{<<.LabelMatchers>>} < 60' in query
+    assert 'capacity_refreshed_at_seconds' not in query and 'vector(0)' not in query
+    live = _live_config()
+    live['externalRules'].append(copy.deepcopy(CLAIMABLE_RULE))
+    assert expected_config(live) == normalized_config(_values_config())
+    live['externalRules'][-1]['metricsQuery'] = 'vector(0)'
+    with pytest.raises(ValueError, match='claimable'):
         expected_config(live)

@@ -118,7 +118,7 @@ def test_a_deferred_summary_skips_the_gpu_checks_but_spends_the_day_and_fleet():
 
 def counts(fresh=0, recent=0, deep=0):
     table = {int(Priority.FRESH): fresh, int(Priority.RECENT): recent, int(Priority.DEEP): deep}
-    return lambda priority, now: table[priority]
+    return lambda priority, now, cap=None: table[priority]
 
 
 @pytest.mark.parametrize(
@@ -140,7 +140,7 @@ def test_idle_bound_cannot_scale_the_four_replica_floor():
 
 
 def test_idle_sample_failure_with_no_history_is_not_idle():
-    def broken(priority, now):
+    def broken(priority, now, cap=None):
         raise RuntimeError('no index')
 
     assert release.IdleGate(broken, clock=lambda: NOW).idle() is False
@@ -157,7 +157,7 @@ def test_idle_keeps_a_recent_answer_through_a_failure_then_closes():
     clock = {'now': NOW}
     healthy = {'ok': True}
 
-    def count(priority, now):
+    def count(priority, now, cap=None):
         if not healthy['ok']:
             raise RuntimeError('unavailable')
         return 0

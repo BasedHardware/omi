@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Sequence
+from unittest.mock import patch
 
 from testing.pipeline_lab.day.outputs import build_day_json, chat_index_readiness, recap_instant, vector_id_checker
 from testing.pipeline_lab.sinks.capture import CaptureSinks, capture_scope
@@ -26,7 +27,13 @@ from testing.pipeline_lab.stack.io import iso, plain, write_json
 
 
 def run_daily_summary(
-    uid: str, day: str, tz_name: str | None, clock: LabClock | None, *, production_at: Any = None
+    uid: str,
+    day: str,
+    tz_name: str | None,
+    clock: LabClock | None,
+    *,
+    production_at: Any = None,
+    observe_inputs: Callable[[Sequence[Any]], None] | None = None,
 ) -> dict[str, Any]:
     from database import daily_summaries as daily_summaries_db
     from database import notifications as notification_db
@@ -37,7 +44,17 @@ def run_daily_summary(
         clock.set(at)
     tokens = notification_db.get_all_tokens(uid)
     recap: dict[str, Any] = {'at': iso(at), 'at_source': source, 'tokens': len(tokens)}
-    with capture_scope(None, 'daily_summary'):
+    original = cron.generate_comprehensive_daily_summary
+
+    def generate(owner, conversations, date_str, *args, **kwargs):
+        if observe_inputs is not None and owner == uid and date_str == day:
+            observe_inputs(conversations)
+        return original(owner, conversations, date_str, *args, **kwargs)
+
+    from contextlib import nullcontext
+
+    observer = patch.object(cron, 'generate_comprehensive_daily_summary', generate) if observe_inputs else nullcontext()
+    with observer, capture_scope(None, 'daily_summary'):
         try:
             pass_request = cron._send_summary_notification((uid, tokens, tz_name, at))
             recap['status'] = 'ok'
@@ -83,9 +100,11 @@ def run_day(
     search_checker: Callable[[str], bool] | None = None,
     production_recap_at: Any = None,
     goals_before: Iterable[Mapping[str, Any]] = (),
+    observe_recap_inputs: Callable[[Sequence[Any]], None] | None = None,
 ) -> dict[str, Any]:
     """Must run inside the chain's lab environment, after the chain has drained."""
-    summary = run_daily_summary(uid, day, tz_name, clock, production_at=production_recap_at)
+    options = {'observe_inputs': observe_recap_inputs} if observe_recap_inputs is not None else {}
+    summary = run_daily_summary(uid, day, tz_name, clock, production_at=production_recap_at, **options)
     goals = read_goals(uid)
     memories_after = read_memories(uid)
     chat = chat_index_readiness(

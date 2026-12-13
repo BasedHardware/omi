@@ -24,6 +24,7 @@ import {
 import { PlanStorefrontGate } from '@/lib/planStorefrontGate';
 import {
   trackPaywallOpened,
+  trackCheckoutOpened,
   trackUpgradePlanSelected,
   trackUpgradeSucceeded,
 } from '@/lib/analytics/subscriptionFunnel';
@@ -101,6 +102,7 @@ async function purchase(
   const result = await createCheckoutSession(price.id);
   if (result?.url) {
     if (!openCheckoutWindow(result.url)) return CHECKOUT_POPUP_BLOCKED;
+    trackCheckoutOpened(tier.planId, price.interval, source);
     const handleFocus = () => {
       onSubscriptionUpdate();
       window.removeEventListener('focus', handleFocus);

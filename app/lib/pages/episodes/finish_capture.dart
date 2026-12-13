@@ -2,26 +2,26 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/pages/conversation_detail/page.dart';
 import 'package:omi/pages/conversations/widgets/live_conversation_end_button.dart';
-import 'package:omi/pages/episodes/episode_presentation.dart';
 import 'package:omi/pages/episodes/finished_capture_page.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/conversations_v3_provider.dart';
 import 'package:omi/providers/episode_provider.dart';
 import 'package:omi/providers/home_provider.dart';
+import 'package:omi/services/audio_sources/microphone_access.dart';
 import 'package:omi/services/capture/finish_outcome.dart';
 import 'package:omi/services/capture/empty_recording_notice.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
+import 'package:omi/utils/reliability_experiments.dart';
 
 /// What the live page showed when Finish was tapped. The page keeps it on screen until the server
 /// has answered, and after a failure, so the reader never watches their transcript vanish before
@@ -33,8 +33,12 @@ HeldCapture? holdCapture(CaptureProvider provider) => provider.segments.isEmpty 
     : (segments: List<TranscriptSegment>.of(provider.segments), photos: List<ConversationPhoto>.of(provider.photos));
 
 /// The account's live window is a valid Finish target only if this device captures it.
-String? ownedLiveFinishId(BuildContext context, CaptureProvider capture) {
-  final live = context.read<ConversationsV3Provider?>()?.live;
+String? ownedLiveFinishId(BuildContext context, CaptureProvider capture) =>
+    ownedLiveConversationId(context.read<ConversationsV3Provider?>(), capture);
+
+/// [ownedLiveFinishId] for a caller that holds the providers rather than a context.
+String? ownedLiveConversationId(ConversationsV3Provider? conversations, CaptureProvider capture) {
+  final live = conversations?.live;
   return live != null &&
           LiveConversationEndButton.phoneCaptures(live, capture,
               currentLiveId: live.id, liveCaptureDeviceId: live.v3?.captureDeviceId)
@@ -49,6 +53,10 @@ String? ownedLiveFinishId(BuildContext context, CaptureProvider capture) {
 /// failed request processed nothing, and the controller already moved its transcript aside.
 ///
 /// A verified [liveConversationId] allows Process Now before any transcript arrives.
+///
+/// A phone-mic capture (SCA-6403) always sends its Finish, heard or not: the Finish is what stops
+/// the phone and seals its audio, so it may never be skipped as "nothing new". It is sent once; a
+/// Finish that made no request is saved for later, and a failed one reports failed.
 Future<FinishOutcome> finishLiveCapture(
   BuildContext context,
   CaptureProvider provider, {
@@ -73,18 +81,15 @@ Future<FinishOutcome> finishLiveCapture(
           ? preview.lines.isNotEmpty
           : preview.totalWordsSeen > baseline.words);
   final hadContent = provider.segments.isNotEmpty || provider.photos.isNotEmpty || heardSinceClose;
-  // The phone's own recording always stops through Process Now (Transcribe Later finalizes its file
-  // instead): the server, not the page, knows whether speech arrived that has no line yet.
-  // A phone recorder still restoring coordinator ownership has no source yet, but is still this phone's.
-  final phoneOwns = provider.liveCaptureSource == ConversationSource.phone.name ||
-      (provider.liveCaptureSource == null && EpisodePresentation.streamingSource(provider) == 'phone');
   final owned = liveConversationId != null;
-  if (hadContent || retry || phoneOwns || owned || (v3Feedback && provider.verifiedLiveServerRecordingId != null)) {
+  final phoneMic = provider.liveCaptureSource == 'phone';
+  if (hadContent || retry || owned || phoneMic || (v3Feedback && provider.verifiedLiveServerRecordingId != null)) {
     final previousFinish = provider.lastClientFinish;
     // Process Now can close a recording before Listen announces its successor: a verified recording
     // the server already closed is the previous window's, not the one this tap finishes.
     final verified = provider.verifiedLiveServerRecordingId;
     final finishingRecording = verified != null && !provider.hasClosedServerRecording(verified) ? verified : null;
+    final reportEnd = retry ? null : provider.beginHomeRowEndTap(conversationId: liveConversationId);
     provider.noteClientFinish();
     final thisFinish = provider.lastClientFinish;
     FinishOutcome outcome;
@@ -104,26 +109,41 @@ Future<FinishOutcome> finishLiveCapture(
         outcome = ours ? FinishProcessing(serverClose.id) : const FinishAwaitingResult();
       } else {
         // A retry re-sends what the page held after a failed Finish.
-        outcome = FinishOutcome.fromProcess(answer, heardSomething: hadContent || retry || owned || v3Feedback);
+        outcome =
+            FinishOutcome.fromProcess(answer, heardSomething: hadContent || retry || owned || phoneMic || v3Feedback);
       }
+    } on MicrophoneCustodyUnconfirmed {
+      outcome = const FinishFailed(FinishFailure.custodyUnconfirmed);
     } on FinishMadeNoRequest {
       outcome = const FinishSavedForLater();
     } catch (_) {
       outcome = const FinishFailed(FinishFailure.exception);
     }
+    reportEnd?.call(outcome is! FinishNothingNew && outcome is! FinishSavedForLater && outcome is! FinishDiscarded);
     // Nothing was processed, so the next Finish must still send it.
     if (outcome is FinishFailed || outcome is FinishNotReceived) provider.lastClientFinish = previousFinish;
     return outcome;
-  }
-  try {
-    if (provider.liveCaptureSource == null) await provider.stopStreamRecording();
-  } catch (_) {
-    return const FinishFailed(FinishFailure.exception);
   }
   if (episodes != null && episodes.enabled) episodes.onLiveFinalized();
   // The server closed it on its own just before the tap: open that one.
   if (closeIsLatest) return FinishProcessing(recentClose.id);
   return const FinishNothingNew();
+}
+
+/// A phone-mic End on the conversation page (SCA-6403): the one Finish, sent once, which stops the
+/// phone, seals its audio and processes it. It never throws: a Finish that made no request is saved
+/// for later, and anything else that failed reports failed.
+Future<FinishOutcome> finishPhoneCapture(CaptureProvider provider, {required String liveConversationId}) async {
+  try {
+    final answer = await provider.finishCaptureWithOutcome(liveConversationId: liveConversationId);
+    return FinishOutcome.fromProcess(answer, heardSomething: true);
+  } on MicrophoneCustodyUnconfirmed {
+    return const FinishFailed(FinishFailure.custodyUnconfirmed);
+  } on FinishMadeNoRequest {
+    return const FinishSavedForLater();
+  } catch (_) {
+    return const FinishFailed(FinishFailure.exception);
+  }
 }
 
 ({String id, DateTime at, int previewWords, int previewSession})? _recentServerClose(CaptureProvider provider) {
@@ -146,6 +166,7 @@ String? finishMessage(BuildContext context, FinishOutcome outcome) {
     FinishNothingNew() => l10n.finishNothingNew,
     FinishDiscarded() => l10n.discardedOnlyRecording,
     FinishNotReceived() => l10n.finishAudioNotReceived,
+    FinishFailed(reason: FinishFailure.custodyUnconfirmed) => l10n.homeRowCouldNotFinishUntitled,
     FinishFailed(reason: FinishFailure.noAnswer) => l10n.finishFailedOffline,
     FinishFailed() => l10n.finishFailed,
     _ => null,
@@ -176,7 +197,8 @@ bool presentFinishOutcome(
       context.read<ConversationProvider?>()?.showsPendingFinishOnHome == true;
   final page = homeShowsProcessing ? null : finishedPageFor(outcome);
   final message = finishMessage(context, outcome);
-  final stays = outcome is FinishFailed || outcome is FinishNotReceived;
+  final custodyUnconfirmed = outcome is FinishFailed && outcome.reason == FinishFailure.custodyUnconfirmed;
+  final stays = (outcome is FinishFailed && !custodyUnconfirmed) || outcome is FinishNotReceived;
   if (outcome is FinishAwaitingResult) {
     unawaited(context.read<ConversationProvider?>()?.resetToDefaultHome());
   }
@@ -189,7 +211,9 @@ bool presentFinishOutcome(
     context.read<HomeProvider?>()?.showNewestOnHome();
   }
   if (message != null) {
-    if (outcome is FinishFailed) {
+    if (custodyUnconfirmed) {
+      OmiFeedback.error(context, message);
+    } else if (outcome is FinishFailed) {
       OmiFeedback.error(context, message, actionLabel: context.l10n.tryAgain, onAction: onRetry);
     } else {
       OmiFeedback.info(context, message);
@@ -206,7 +230,9 @@ bool presentFinishOutcome(
   if (route == null || !route.isCurrent) return false;
   // Experimental design: Finish on the live page closes it and returns to Home, where the ended
   // conversation's row is; it does not slide the conversation's page in over the live one.
-  if (page != null && !ExperimentalDesign.enabled) {
+  // Reliability experiment fast_end_feedback: the conversation's page opens, as without the design:
+  // its title and then its summary land there.
+  if (page != null && (!ExperimentalDesign.enabled || ReliabilityExperiments.enabled('fast_end_feedback'))) {
     unawaited(Navigator.of(context).pushReplacement(omiPageRoute(builder: (_) => page)));
   } else {
     Navigator.of(context).pop();
@@ -223,12 +249,3 @@ Future<void> retryFinishFromHome(BuildContext context, CaptureProvider provider,
       entry: FinishEntry.home,
       onRetry: () => retryFinishFromHome(context, provider, liveConversationId: liveConversationId));
 }
-
-/// The record button with the microphone blocked: say so, and offer the one way to fix it
-/// (ux-contract §15). Every tap answers the same way until it is allowed.
-void showMicBlocked(BuildContext context) => OmiFeedback.error(
-      context,
-      context.l10n.micBlockedCannotRecord,
-      actionLabel: context.l10n.openSettings,
-      onAction: () => unawaited(openAppSettings()),
-    );

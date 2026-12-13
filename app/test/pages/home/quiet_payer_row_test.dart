@@ -26,6 +26,7 @@ import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/enums.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
+import '../../support/surface_render.dart';
 
 import '../../spine/c7_registry_test.dart' show RecordingAdapter;
 
@@ -50,9 +51,7 @@ UserSubscriptionResponse _response({
       transcriptionSecondsUsed: 0,
       transcriptionSecondsLimit: 0,
       wordsTranscribedUsed: 0,
-      wordsTranscribedLimit: 0,
       insightsGainedUsed: 0,
-      insightsGainedLimit: 0,
       showSubscriptionUi: true,
       paymentIssue: issue,
     );
@@ -67,6 +66,9 @@ ServerConversation _conversation(String id, Duration age) => ServerConversation(
 
 /// Only what the row reads; the real provider needs the BLE service stack.
 class _FakeDevice extends ChangeNotifier implements DeviceProvider {
+  @override
+  bool get havingNewFirmware => false;
+
   @override
   BtDevice? connectedDevice;
   @override
@@ -85,9 +87,7 @@ class _FakeCapture extends ChangeNotifier implements CaptureProvider {
   @override
   String? liveCaptureSource;
   @override
-  bool isPhoneMicBatchRecording = false;
-  @override
-  bool get isPhoneMicPaused => false;
+  bool isPendantBatchRecording = false;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -195,6 +195,7 @@ Future<void> _rebuild(WidgetTester tester, void Function() change) async {
 final _row = find.byKey(const ValueKey('quiet_payer_row'));
 
 void main() {
+  setUpAll(loadSurfaceRenderFonts);
   late RecordingAdapter analytics;
   setUp(() async {
     QuietPayerRow.resetSession();
@@ -220,13 +221,20 @@ void main() {
     return analytics.events.map((event) => event.$1).toList();
   }
 
-  testWidgets('a silent monthly payer with a disconnected Omi sees one quiet row with Check', (tester) async {
-    await _pump(tester);
+  testWidgets('a silent monthly payer in the yearly-switch holdout still sees the quiet row', (tester) async {
+    tester.view.physicalSize = const Size(402, 300);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    const holdout = wire.GeneratedYearlySwitchResponse(eligible: false, reason: 'holdout', experimentArm: 'holdout');
+    await _pump(tester, monthly: paidMonthlyFromYearlySwitch(holdout));
 
     expect(_row, findsOneWidget);
     expect(find.text('No recordings in 5 days'), findsOneWidget);
     expect(find.text('Check your Omi.'), findsOneWidget);
-    expect(find.text('Check'), findsOneWidget);
+    // A row like every Home row: the whole card opens the device page, no button.
+    expect(find.byType(OmiButton), findsNothing);
+    expect(find.byIcon(Icons.chevron_right_rounded), findsOneWidget);
+    await writeSurfaceRender(tester, 'home-row-quiet-payer');
   });
 
   testWidgets('Shown is sent once per app session, not per rebuild or remount', (tester) async {
@@ -241,9 +249,9 @@ void main() {
     expect(world.monthlyReads, 1);
   });
 
-  testWidgets('Check opens the device page and sends Tapped', (tester) async {
+  testWidgets('tapping the row opens the device page and sends Tapped', (tester) async {
     await _pump(tester);
-    await tester.tap(find.byKey(const ValueKey('quiet_payer_check')));
+    await tester.tap(_row);
     await tester.pumpAndSettle();
 
     expect(find.text('device page'), findsOneWidget);
@@ -280,7 +288,7 @@ void main() {
     expect(_row, findsOneWidget);
   });
 
-  testWidgets('largest text stacks Check under the copy, on screen', (tester) async {
+  testWidgets('largest text keeps the row on screen', (tester) async {
     tester.view.physicalSize = const Size(402, 874);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -288,17 +296,13 @@ void main() {
     await _pump(tester, textScale: 3.2);
 
     expect(tester.takeException(), isNull);
-    final message = tester.getRect(find.text('Check your Omi.'));
-    final check = tester.getRect(find.byKey(const ValueKey('quiet_payer_check')));
-    expect(check.top, greaterThanOrEqualTo(message.bottom));
-    expect(check.right, lessThanOrEqualTo(402));
+    expect(tester.getRect(_row).right, lessThanOrEqualTo(402));
   });
 
   group('shows nothing while something is being recorded or is on its way', () {
     final signals = <String, void Function(_World)>{
-      'a phone-mic capture is live': (w) => w.capture.recordingState = RecordingState.record,
-      'a pendant or call capture is live': (w) => w.capture.liveCaptureSource = 'call',
-      'a phone-mic batch recording is running': (w) => w.capture.isPhoneMicBatchRecording = true,
+      'a pendant capture is live': (w) => w.capture.liveCaptureSource = 'omi',
+      'a wearable batch recording is running': (w) => w.capture.isPendantBatchRecording = true,
       'a conversation is processing': (w) =>
           w.conversations.processingConversations = [_conversation('processing', const Duration(minutes: 1))],
       'a held recording exists': (w) => w.held.recordings = [_FakeRecording()],
@@ -339,12 +343,6 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await _pump(tester, before: (w) => w.conversations.setLoadingConversations(true));
     expect(_row, findsNothing);
-  });
-
-  testWidgets('Check is a secondary action, not the primary pill', (tester) async {
-    await _pump(tester);
-    final check = tester.widget<OmiButton>(find.byKey(const ValueKey('quiet_payer_check')));
-    expect(check.variant, OmiButtonVariant.secondary);
   });
 
   group('shows nothing', () {
@@ -390,7 +388,7 @@ void main() {
 
     expect(paidMonthlyFromYearlySwitch(null), isNull);
     expect(paidMonthlyFromYearlySwitch(answer('eligible', eligible: true)), isTrue);
-    for (final monthly in ['currency', 'not_offered', 'no_yearly_price', 'no_savings']) {
+    for (final monthly in ['holdout', 'currency', 'not_offered', 'no_yearly_price', 'no_savings']) {
       expect(paidMonthlyFromYearlySwitch(answer(monthly)), isTrue, reason: monthly);
     }
     for (final other in ['not_monthly', 'trial', 'discounted', 'free_price', 'status', 'unavailable']) {

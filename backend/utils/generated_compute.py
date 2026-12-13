@@ -7,6 +7,7 @@ module owns allowance reads/caching and deliberately ignores request BYOK.
 
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from functools import wraps
 from typing import Any, Callable, Concatenate, Iterator, ParamSpec, TypeVar
@@ -19,6 +20,38 @@ from config.stt_cap_dispatch import (
 )
 
 _generation_uid: ContextVar[str | None] = ContextVar('generated_compute_uid', default=None)
+
+
+@dataclass
+class _IdleDispatch:
+    uid: str
+    conversation_id: str | None
+    active: bool = True
+    allow_full: bool = False
+    allow_title: bool = False
+
+
+_idle_dispatch: ContextVar[_IdleDispatch | None] = ContextVar('idle_projection_dispatch', default=None)
+
+
+@contextmanager
+def idle_dispatch_scope(uid, conversation):
+    # A nested conversation gets a new scope. Invalidate copied thread contexts on exit.
+    grant = _IdleDispatch(uid, getattr(conversation, 'id', None))
+    token = _idle_dispatch.set(grant)
+    try:
+        yield
+    finally:
+        grant.active = False
+        _idle_dispatch.reset(token)
+
+
+def authorize_idle_dispatch(uid, conversation_id, *, full, title):
+    grant = _idle_dispatch.get()
+    if grant and grant.active and conversation_id and (uid, conversation_id) == (grant.uid, grant.conversation_id):
+        grant.allow_full = full
+        grant.allow_title = title
+
 
 _P = ParamSpec('_P')
 _T = TypeVar('_T')
@@ -52,6 +85,14 @@ def generated_compute_allowed(
 
     if not funded_processing.consent_allows(uid):
         return False
+    grant = _idle_dispatch.get()
+    if (
+        grant
+        and grant.active
+        and grant.uid == uid
+        and (grant.allow_full or (grant.allow_title and feature == 'sync_redrive_title'))
+    ):
+        return True
     if allow_byok and validated_llm_byok(uid, provider=provider):
         return True
     # Billing/provider imports remain lazy so flag-off clients keep import purity.

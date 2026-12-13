@@ -45,14 +45,15 @@ SAFE registers only `19B10040` with recovery characteristic `19B10042` and loade
 Zephyr's static services (DIS, SMP, configured BAS). Device telemetry `41` and all
 other application services, capture callbacks and workers are absent. A minimal
 connection callback invalidates only the recovery read cache. This avoids normal
-telemetry claiming initialized capture/battery/storage state. SAFE uses the default
-`CONFIG_BT_DEVICE_NAME`, without loading application settings; from 3.0.25 it loads
-the Bluetooth settings subtree (identity, IRK and bond) because SMP requires an
-encrypted link, and advertises the identity address. From 3.0.25 both modes
-advertise and serve the generic product name (`CONFIG_BT_DEVICE_NAME`, fixed:
-`CONFIG_BT_DEVICE_NAME_DYNAMIC=n`); the user-set name stays on the encrypted
-characteristic `14`. Both advertise the existing audio-service UUID, which alone
-does not establish capture availability.
+telemetry claiming initialized capture/battery/storage state. SAFE advertises the
+hardware-derived default `Omi XXXX` and publishes the full hardware ID in DIS,
+without loading application settings; from 3.0.25 it loads the Bluetooth settings
+subtree (identity, IRK and bond) because SMP requires an encrypted link, and
+advertises the identity address. From 3.0.25 normal mode advertises the same
+hardware-derived default and never a persisted name: the GAP Device Name is the
+fixed `CONFIG_BT_DEVICE_NAME` (`CONFIG_BT_DEVICE_NAME_DYNAMIC=n`) and the
+user-set name stays on the encrypted characteristic `14`. Both advertise the
+existing audio-service UUID, which alone does not establish capture availability.
 
 ## Link security (3.0.25)
 
@@ -129,7 +130,7 @@ per-connection snapshot, refreshed at offset zero; split reads stay coherent.
 | 1 | 4 | Zephyr reset-cause flags, captured before early raw-register clearing |
 | 5 | 4 | Uptime seconds |
 | 9 | 2 | Uncorrected battery ADC millivolts; `0xffff` unavailable |
-| 11 | 1 | Charging state; `0xff` unavailable |
+| 11 | 1 | Active charger output (/CHG low = 1); `0xff` unavailable |
 | 12 | 1 | Reserved zero |
 | 13 | 4 | Microphone overrun count |
 | 17 | 4 | BLE TX drop count |
@@ -142,6 +143,11 @@ per-connection snapshot, refreshed at offset zero; split reads stay coherent.
 | 34 | 2 | Negotiated supervision timeout, 10 ms units; `0xffff` unavailable |
 | 36 | 1 | TX PHY: 1 = 1M, 2 = 2M, 4 = Coded; `0xff` unavailable |
 | 37 | 1 | RX PHY, same encoding as TX |
+
+The Settings charging byte and diagnostic charging byte report the active charger
+pin. A powered dock can read 0 after termination. BAS can then report 100 once
+VIN, released /CHG and near-regulation cell voltage agree. The critical cutoff
+and diagnostic mV use measured terminal voltage before display compensation.
 
 Reset cause defaults to `0xffffffff` if unavailable. Counters start at zero.
 The current firmware leaves bytes 25–29 unavailable, preserving their existing
@@ -297,3 +303,21 @@ SMP bootloader mode and application slot hashes remain different concepts.
 Target build and physical read-permission/hash comparison remain required before
 this candidate is considered jig-ready. Approved-loader hashes and qualification
 policy remain in `../bootloader/cv1-bootloader-policy.json`.
+
+
+## Button end checkpoint (`23BA7925`)
+
+Reads and ordinary gesture notifications contain two little-endian int32 words.
+A double-tap notification starts with the original words (2, 0) and appends a
+little-endian uint32. Its value is 0x10000 OR the 16-bit packet index of the
+last fragment of the Opus frame being captured at recognition. Zero means
+there is no usable live marker (including mute, no audio subscription, or a
+dropped target frame). Older firmware sends eight bytes for double tap.
+
+CV1 captures 320 stereo samples per channel in each DMA block. The PDM STARTED
+interrupt identifies the active block even when completed blocks await the mic
+thread. Its ordinal follows the mono frame through the PCM and encoded queues.
+The sender resolves the index after successful submission, including across
+16-bit wrap. A stalled frame falls back to zero after two seconds. A transient
+notification failure retries the same payload on the original connection up
+to three times at 100-ms intervals.

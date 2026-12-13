@@ -388,6 +388,7 @@ class TestNoConversationAsMemory:
             content_date="2026-06-01",
             strict=True,
             known_spellings='',
+            before_model_call=None,
         )
 
         text_arg = mock_text_extractor.call_args[0][1]

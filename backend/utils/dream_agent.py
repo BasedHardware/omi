@@ -41,7 +41,7 @@ from utils.agent_capabilities import tools as dream_tools
 from utils.agent_capabilities import change_view as dream_change_view
 from utils.agent_capabilities import verifiers
 from utils import dream_review_policy, dream_capacity, dream_harness_transport, dream_seed, dream_verify
-from utils import dream_judge, dream_required_intake
+from utils import dream_judge
 from utils.dream_cost import (
     conservative_attempt_micro,
     minute_burndown_tokens,
@@ -212,14 +212,7 @@ async def run_session(
     levers: dict[str, dict[str, Any]] = {}
     session = Session(
         uid,
-        OwnerSearch(
-            uid,
-            required_candidates={
-                ref: row[dream_required_intake.MARKER]
-                for ref, row in records.items()
-                if dream_required_intake.MARKER in row
-            },
-        ),
+        OwnerSearch(uid),
         limits,
         seed,
         authority='dream',
@@ -229,7 +222,6 @@ async def run_session(
         # Dream reviews the owner's day: temporal search defaults to the trailing 24 hours.
         context_window=ContextWindow.trailing_day(label='dream day'),
     )
-    session.counters['search_embedding_token_upper_bound'] += seed.get('required_intake_embedding_tokens', 0)
     stage = 'session'
 
     async def active():
@@ -239,8 +231,6 @@ async def run_session(
             raise ValueError('dream_disabled')
         if lease is not None:
             await run_blocking(db_executor, dream_store.assert_lease, uid, lease['run_id'])
-        if seed.get('required_intake_candidates'):
-            await run_blocking(db_executor, dream_required_intake.assert_owner_active, uid)
         stage = previous
 
     session.check_active = active
@@ -786,10 +776,7 @@ async def run_session(
                     # The default two-verifier path records unverified and does not
                     # enqueue it. A non-default chain's unverified result uses the
                     # same offer path as a split. Disagreement is never offered.
-                    if item.kind == 'resolve_required_memory' and (decision != 'agree' or not auto_allowed):
-                        # A split never spills hidden submissions into Review.
-                        report['outcomes'].append({'key': item.key, 'kind': item.kind, 'status': 'intake_deferred'})
-                    elif decision == 'disagree' or (decision == 'unverified' and default_policy):
+                    if decision == 'disagree' or (decision == 'unverified' and default_policy):
                         report['outcomes'].append(
                             {'key': item.key, 'kind': item.kind, 'status': 'verifier_' + decision}
                         )
@@ -1050,14 +1037,7 @@ async def run_pass(
                 report = {'status': 'not_admitted', 'reason': denied.get('reason', 'unknown')}
                 record_pass(report)
                 return report
-        if not dry_run and not canary:
-            assert lease is not None
-            intake_scope = ACTIVE_RUN.set((uid, lease['run_id']))
-            try:
-                seed, records = await dream_required_intake.prepare(uid, seed, records, limits, OwnerSearch(uid))
-            finally:
-                ACTIVE_RUN.reset(intake_scope)
-        material = len(dirty) + len(seed.get('required_intake_candidates') or [])
+        material = len(dirty)
         if limits.bucket == 'empty' and not seed.get('targets'):
             report: dict[str, Any] = {
                 'status': 'not_admitted',

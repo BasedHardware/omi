@@ -14,6 +14,7 @@ from fastapi import HTTPException
 from google.cloud.firestore_v1.base_query import FieldFilter
 
 from database import action_items, conversations, knowledge_graph, review_queries, review_store as store, users
+from database import transcript_multipart
 from models.entity_pages import ConversationRef, EntityPage, Fact, FactSource, TaskRef
 from models.review import EntityRef, ReviewItem
 from utils.other.list_budget import ListReadBudget, budgeted_document_get
@@ -197,8 +198,9 @@ def _title(conversation: dict) -> str:
     return conversation.get('user_title') or (conversation.get('structured') or {}).get('title') or ''
 
 
+@transcript_multipart.bounded_read_attempt
 def _entity_page_conversation_page(uid: str) -> dict[str, dict]:
-    """Read one bounded, lean conversation page without photo or transcript hydration."""
+    """Read a bounded page with speech for speaker links and without photos."""
     fields = [
         'recording',
         'created_at',

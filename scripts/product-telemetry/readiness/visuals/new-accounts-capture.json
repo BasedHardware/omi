@@ -1,0 +1,49 @@
+{
+  "display": "ActionsLineGraph",
+  "chartSettings": {
+    "xAxis": {
+      "column": "signup_day"
+    },
+    "yAxis": [
+      {
+        "column": "pct_capture_3plus_days",
+        "settings": {
+          "display": {
+            "color": "#2a78d6",
+            "label": "Captured on 3+ days",
+            "displayType": "line"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": "%",
+            "decimalPlaces": 1
+          }
+        }
+      },
+      {
+        "column": "pct_capture_any_day",
+        "settings": {
+          "display": {
+            "color": "#898781",
+            "label": "Captured on at least 1 day",
+            "displayType": "line"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": "%",
+            "decimalPlaces": 1
+          }
+        }
+      }
+    ],
+    "showLegend": true,
+    "xAxisLabel": "Sign-up day (New York)",
+    "showAnnotations": true,
+    "showNullsAsZero": false,
+    "leftYAxisSettings": {
+      "label": "% of new accounts",
+      "startAtZero": true
+    },
+    "showValuesOnSeries": false
+  }
+}

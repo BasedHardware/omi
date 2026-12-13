@@ -4,6 +4,7 @@ from functools import wraps
 from typing import Any, Awaitable, Callable, TypeVar, cast, overload
 
 from prometheus_client import Counter
+from database.firestore_workload import firestore_workload
 from utils.observability.reasons import DeliveryOutcome, ReasonFamily, reason_label, reason_values
 
 DELIVERY_OUTCOME = Counter(
@@ -102,7 +103,10 @@ def observe_sync_failures(function: SyncFunction) -> SyncFunction:
     @wraps(function)
     def counted(*args: Any, **kwargs: Any) -> Any:
         try:
-            return function(*args, **kwargs)
+            # The shared source loader can classify this callback once it has
+            # the row. Mixed intake before that read stays unscoped.
+            with firestore_workload(None):
+                return function(*args, **kwargs)
         except Exception as error:
             outcome = (
                 'deferred'

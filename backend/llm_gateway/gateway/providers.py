@@ -1066,6 +1066,8 @@ def _anthropic_request(request: Mapping[str, Any], provider_ref: ProviderRef) ->
     }
     if system_blocks:
         payload['system'] = '\n\n'.join(str(block) for block in system_blocks if block is not None)
+    if request.get('thinking') == {'type': 'disabled'}:
+        payload['thinking'] = {'type': 'disabled'}
     if 'temperature' in request:
         payload['temperature'] = request['temperature']
     if 'tools' in request:
@@ -1244,6 +1246,12 @@ def _raise_for_status(
     if status_code == 408:
         raise ProviderFailure(
             FailureClass.TIMEOUT_BEFORE_OUTPUT,
+            safe_message=_provider_error_message(status_code, body),
+            upstream_http_status=status_code,
+        )
+    if status_code == 402:
+        raise ProviderFailure(
+            FailureClass.BYOK_QUOTA if byok else FailureClass.PROVIDER_402_OMI_PAID,
             safe_message=_provider_error_message(status_code, body),
             upstream_http_status=status_code,
         )

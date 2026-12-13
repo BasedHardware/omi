@@ -27,6 +27,9 @@ const _pendingDetails = Key('on_the_way_stalled_details');
 const _phoneDetails = Key('phone_local_offline_sync_details');
 
 class _Device extends ChangeNotifier implements DeviceProvider {
+  @override
+  bool get havingNewFirmware => false;
+
   _Device({this.connected = false, this.capability = OfflineStorageCapability.unverified, this.checkedCapability});
 
   final bool connected;

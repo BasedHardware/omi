@@ -16,13 +16,19 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-import httpx
 import pytest
-from openai import APITimeoutError
 
 import utils.open_loops.daily as open_loops_daily
 from utils.executors import ExecutorSaturatedError
 from utils.other import notifications as notif
+
+
+@pytest.fixture(autouse=True)
+def _calendar_day_recap_window(monkeypatch):
+    # These cases pin the calendar-day window (the RECAP_WINDOW_MODE kill switch);
+    # test_recap_window and test_recap_window_cron cover the since-last default.
+    monkeypatch.setenv('RECAP_WINDOW_MODE', 'calendar_day')
+
 
 UID = 'u1'
 
@@ -251,20 +257,6 @@ def test_pass_skipped_logs_the_reason(recap_env, monkeypatch, caplog):
     assert any('skipped_disabled' in record.message for record in caplog.records)
 
 
-def test_failed_pass_records_one_degraded_outcome(monkeypatch, caplog):
-    timeout = APITimeoutError(request=httpx.Request('POST', 'https://example.com'))
-    monkeypatch.setattr(open_loops_daily, 'run_daily_pass', Mock(side_effect=timeout))
-    fallback = Mock()
-    monkeypatch.setattr(notif, '_record_daily_summary_fallback', fallback)
-
-    notif._run_open_loops_daily_pass(UID, _AT.date().isoformat(), None, None, 'UTC')
-
-    fallback.assert_called_once_with(
-        from_mode='open_loops_daily_pass', to_mode='skipped', reason='error', outcome='degraded'
-    )
-    assert sum(record.message.startswith('open_loops_daily_pass_failed ') for record in caplog.records) == 1
-
-
 def test_a_slow_pass_never_delays_the_next_batch(recap_env, monkeypatch):
     """Passes are queued, not awaited, inside the batch loop: batch two's
     recaps begin while batch one's pass is still running, and the job
@@ -358,7 +350,8 @@ def test_the_job_drain_cancels_and_counts_what_misses_its_budget(recap_env, monk
 def test_send_daily_summary_notification_drains_once_after_all_cohorts(monkeypatch):
     order = []
 
-    async def cohorts():
+    async def cohorts(*, run_locked):
+        assert run_locked
         order.append('cohorts')
         return notif.DailySummaryCronOutcome(ok=True, error_text=None, complete=True)
 

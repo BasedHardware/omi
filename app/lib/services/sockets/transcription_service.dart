@@ -16,6 +16,7 @@ import 'package:omi/models/custom_stt_config.dart';
 import 'package:omi/models/stt_provider.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/auth_service.dart';
+import 'package:omi/services/experiments/wal_source_positions.dart';
 import 'package:omi/services/on_device/on_device_usage.dart';
 import 'package:omi/services/sockets/listen_client_state.dart';
 import 'package:omi/services/sockets/on_device_apple_provider.dart';
@@ -26,6 +27,7 @@ import 'package:omi/services/audio_sources/audio_source.dart';
 import 'package:omi/utils/debug_log_manager.dart';
 import 'package:omi/utils/hard_secret_detector.dart';
 import 'package:omi/utils/logger.dart';
+import 'package:omi/utils/reliability_experiments.dart';
 
 export 'package:omi/utils/audio/audio_transcoder.dart';
 export 'package:omi/services/sockets/composite_transcription_socket.dart';
@@ -218,7 +220,10 @@ class TranscriptSegmentSocketService implements IPureSocketListener {
         // Use the same authority check as buildHeaders for runtime overrides.
         // ignore: invalid_use_of_visible_for_testing_member
         (!Env.hasApiBaseUrlOverride || http.shouldAttachOmiCredentials(url));
-    if (audioCustodyEnabled) url += '&audio_custody=1';
+    if (audioCustodyEnabled) {
+      url += '&audio_custody=1';
+      if (ReliabilityExperiments.enabled('shared_capture_receipts')) url += '&capture_receipts=1';
+    }
 
     _socket = PureSocket(
       url,
@@ -338,6 +343,11 @@ class TranscriptSegmentSocketService implements IPureSocketListener {
       'capture_root': root,
       'clock_epoch': epoch,
       'source_frame': ordinal,
+      if (frame.ringMark != null && WalSourcePositions.enabled) 'ring_mark': frame.ringMark,
+      if (frame.micSampleStart != null && WalSourcePositions.enabled) ...{
+        'mic_sample': frame.micSampleStart,
+        'mic_epoch': frame.micEpoch
+      },
       'byte_length': frame.payload.length,
     });
     final socket = _socket;

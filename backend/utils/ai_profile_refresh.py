@@ -197,12 +197,15 @@ def _generate(uid: str, *, effect_source: ConversationEffectSource | None = None
     sources, conversation_inputs = collect_sources(uid, now)
     if sources.total_items() == 0:
         raise RefreshError('ai_profile_insufficient_data')
-    synthesis = profile_llm.synthesize_ai_user_profile(
-        uid,
-        sources,
-        past_profiles=[previous_text] if previous_text else [],
-        latest_past_user_edited=previous.get('source') == SOURCE_USER_EDIT,
-    )
+    try:
+        synthesis = profile_llm.synthesize_ai_user_profile(
+            uid,
+            sources,
+            past_profiles=[previous_text] if previous_text else [],
+            latest_past_user_edited=previous.get('source') == SOURCE_USER_EDIT,
+        )
+    except profile_llm.ProfileSynthesisInsufficientCredits as error:
+        raise RefreshError('ai_profile_synthesis_insufficient_credits') from error
     if synthesis is None:
         raise RefreshError('ai_profile_synthesis_failed')
     stamp = now.isoformat()
@@ -330,6 +333,16 @@ def refresh_if_stale(uid: str, *, effect_source: ConversationEffectSource | None
 def _run_scheduled(uid: str, effect_source: ConversationEffectSource | None = None) -> None:
     try:
         refresh_if_stale(uid, effect_source=effect_source)
+    finally:
+        _automatic_slots.release()
+
+
+def refresh_for_finalization(uid: str, *, effect_source: ConversationEffectSource) -> str:
+    """Run the bounded automatic refresh under the finalization's source fence."""
+    if not _automatic_slots.acquire(blocking=False):
+        return 'busy'
+    try:
+        return refresh_if_stale(uid, effect_source=effect_source)
     finally:
         _automatic_slots.release()
 

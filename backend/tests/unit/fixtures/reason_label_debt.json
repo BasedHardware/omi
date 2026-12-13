@@ -1049,14 +1049,6 @@
       "why": "pre-existing; unreviewed"
     },
     {
-      "path": "utils/stt/edge_shadow.py",
-      "function": "EdgeShadowMirror._finish",
-      "label": "outcome",
-      "shape": "name",
-      "count": 1,
-      "why": "main STT/notes observability via sync 15 (2026-10-21); owner lane 14 to bound"
-    },
-    {
       "path": "utils/stt/live_chain.py",
       "function": "_connect_backoff_event",
       "label": "provider",
@@ -1195,22 +1187,6 @@
     {
       "path": "utils/stt/no_text_rescue.py",
       "function": "NoTextRescue.audio",
-      "label": "provider",
-      "shape": "name",
-      "count": 1,
-      "why": "pre-existing; unreviewed"
-    },
-    {
-      "path": "utils/stt/paid_admission.py",
-      "function": "admit",
-      "label": "outcome",
-      "shape": "name",
-      "count": 1,
-      "why": "pre-existing; unreviewed"
-    },
-    {
-      "path": "utils/stt/paid_admission.py",
-      "function": "admit",
       "label": "provider",
       "shape": "name",
       "count": 1,

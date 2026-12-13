@@ -13,9 +13,10 @@ It checks that
   * omi.conf keeps the bonding, pairing-window, SMP and MCUmgr settings in
     REQUIRED_CONF and none of FORBIDDEN_CONF;
   * the user-set device name never leaves the encrypted name characteristic:
-    advertising data carries only CONFIG_BT_DEVICE_NAME, and nothing calls
-    bt_set_name(), whose value the SDK's Generic Access Device Name
-    characteristic serves with plain read permission;
+    advertising data carries only CONFIG_BT_DEVICE_NAME or the hardware-derived
+    default name (`Omi XXXX`), and nothing calls bt_set_name(), whose value the
+    SDK's Generic Access Device Name characteristic serves with plain read
+    permission;
   * pairing goes through the pairing_accept hook and its physical window, and
     protected reads, writes, CCCs, SMP and notifications need an admitted link
     (the peer's bond verified in flash), not just encryption;
@@ -74,7 +75,13 @@ CONF_RE = re.compile(r"^(CONFIG_\w+)=(\S+)")
 NOT_SET_RE = re.compile(r"^# (CONFIG_\w+) is not set")
 AUDIO_SUBSCRIBED = "bt_gatt_is_subscribed(conn, &audio_service.attrs[1], BT_GATT_CCC_NOTIFY)"
 ADV_NAME_RE = re.compile(r"BT_DATA\(\s*BT_DATA_NAME_\w+\s*,\s*(\w+)")
-BUTTON_NOTIFY = "bt_gatt_notify(conn, &button_service.attrs[2], &final_button_state, sizeof(final_button_state))"
+BUTTON_NOTIFY_RE = re.compile(r"bt_gatt_notify\((?:conn|tap->conn), &button_service\.attrs\[2\], ")
+DEFAULT_NAME = "default_device_name"
+
+
+def function_body(text: str, signature: str) -> str:
+    start = text.find(signature)
+    return text[start : text.find("\n}\n", start)] if start >= 0 else ""
 
 
 def permission_violations(src: Path):
@@ -161,9 +168,31 @@ def name_violations(src: Path):
             generic = name == "CONFIG_BT_DEVICE_NAME" or (
                 name is not None and re.search(rf"#define\s+{name}\s+CONFIG_BT_DEVICE_NAME\b", text)
             )
-            if not generic:
-                found.append(f"{path}:{number}: advertising may carry only CONFIG_BT_DEVICE_NAME")
+            if not generic and not (name == DEFAULT_NAME and default_name_is_hardware_derived(text)):
+                found.append(
+                    f"{path}:{number}: advertising may carry only CONFIG_BT_DEVICE_NAME or the hardware-derived default name"
+                )
     return found
+
+
+def default_name_is_hardware_derived(text: str) -> bool:
+    """default_device_name is CONFIG_BT_DEVICE_NAME plus four hex digits of the
+    hardware ID, written once by prepare_default_device_name() and by nothing else."""
+    body = function_body(text, "static void prepare_default_device_name(void)")
+    writes = [
+        line
+        for line in text.splitlines()
+        if re.search(rf"(?:snprintf|strcpy|strncpy|memcpy|strcat|strlcpy)\(\s*{DEFAULT_NAME}\b", line)
+        or (re.search(rf"\b{DEFAULT_NAME}\[[^\]]*\]\s*=[^=]", line) and "static char" not in line)
+    ]
+    declared = re.search(rf"static char {DEFAULT_NAME}\[[^\]]*\] = CONFIG_BT_DEVICE_NAME;", text)
+    return (
+        declared is not None
+        and len(writes) == 1
+        and writes[0] in body.splitlines()
+        and "unit_id_get(unit_id, sizeof(unit_id))" in body
+        and 'CONFIG_BT_DEVICE_NAME " %.4s"' in body
+    )
 
 
 def pairing_violations(transport: Path):
@@ -199,14 +228,35 @@ def pairing_violations(transport: Path):
 def button_violations(button: Path):
     text = button.read_text(encoding="utf-8")
     found = []
-    notifies = [line for _, line in code_lines(button) if "bt_gatt_notify" in line]
-    if [line.strip() for line in notifies] != [BUTTON_NOTIFY + ";"]:
-        found.append(f"{button}: notify buttons only through {BUTTON_NOTIFY}")
-    start = text.find("static void notify_button_state(int state)")
-    body = text[start : text.find("\n}\n", start)] if start >= 0 else ""
-    for needed in ("get_current_connection_ref()", "transport_link_secure(conn)", "bt_conn_unref(conn)"):
-        if needed not in body:
-            found.append(f"{button}: notify_button_state() must use {needed}")
+    # Two senders, each checking the link itself: the plain state and the
+    # double tap that carries an audio frame marker.
+    senders = {
+        "static void notify_button_state(int state)": (
+            "get_current_connection_ref()",
+            "transport_link_secure(conn)",
+            "bt_conn_unref(conn)",
+        ),
+        "static void send_tap(struct pending_tap *tap, bool ordered)": ("transport_link_secure(tap->conn)",),
+    }
+    allowed_lines = set()
+    for signature, needs in senders.items():
+        body = function_body(text, signature)
+        for needed in needs:
+            if needed not in body:
+                found.append(f"{button}: {signature.split('(')[0].split()[-1]}() must use {needed}")
+        check = body.find("transport_link_secure(")
+        first_notify = body.find("bt_gatt_notify(")
+        if first_notify >= 0 and (check < 0 or check > first_notify):
+            found.append(f"{button}: {signature.split('(')[0].split()[-1]}() must check the link before it notifies")
+        allowed_lines.update(line for line in body.splitlines() if "bt_gatt_notify" in line)
+    for number, line in code_lines(button):
+        if "bt_gatt_notify" not in line:
+            continue
+        if line not in allowed_lines or not BUTTON_NOTIFY_RE.search(line):
+            found.append(
+                f"{button}:{number}: notify buttons only from notify_button_state() or send_tap(), "
+                "through &button_service.attrs[2]"
+            )
     if "get_current_connection()" in text:
         found.append(f"{button}: hold a reference (get_current_connection_ref) instead of borrowing the connection")
     return found

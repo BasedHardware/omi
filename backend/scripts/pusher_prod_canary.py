@@ -19,7 +19,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Sequence
 
+from scripts.listen_canary_routes import INCUMBENT, PROJECT, SECOND_SLOT, URL_MAP, active_backend
+
 DIGEST_RE = re.compile(r"^sha256:[a-f0-9]{64}$")
+LISTEN_RELEASES = {INCUMBENT: "prod-omi-backend-listen", SECOND_SLOT: "prod-omi-backend-listen-slot-b"}
 
 
 class CanaryError(RuntimeError):
@@ -240,9 +243,42 @@ def build_listener_resources(
     return canary_deployment, canary_service, runtime_image
 
 
+def read_active_listen_release() -> str:
+    snapshot = _run_json(
+        ["gcloud", "compute", "url-maps", "describe", URL_MAP, "--project", PROJECT, "--global", "--format=json"]
+    )
+    try:
+        return LISTEN_RELEASES[active_backend(snapshot)]
+    except (AttributeError, KeyError, TypeError, ValueError) as exc:
+        raise CanaryError(f"cannot resolve active Listen slot: {exc}") from exc
+
+
+def read_listener_source(namespace: str) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+    release = read_active_listen_release()
+    read = ["kubectl", "-n", namespace, "get"]
+    deployment = _run_json([*read, "deployment", release, "-o", "json"])
+    service = _run_json([*read, "service", release, "-o", "json"])
+    selector = deployment.get("spec", {}).get("selector", {}).get("matchLabels", {})
+    if not isinstance(selector, dict) or not selector:
+        raise CanaryError("source listener Deployment has no exact selector")
+    selector_arg = ",".join(f"{key}={value}" for key, value in sorted(selector.items()))
+    pods = _run_json([*read, "pods", "-l", selector_arg, "-o", "json"])
+    service_selector = service.get("spec", {}).get("selector")
+    if not service_selector or not any(
+        not pod["metadata"].get("deletionTimestamp")
+        and _selector_matches(pod["metadata"].get("labels", {}), service_selector)
+        and any(
+            condition.get("type") == "Ready" and condition.get("status") == "True"
+            for condition in pod.get("status", {}).get("conditions", [])
+        )
+        for pod in pods.get("items", [])
+    ):
+        raise CanaryError(f"active Listen slot {release} has no ready pod selected by its Service")
+    return deployment, service, pods
+
+
 def create_listener(args: argparse.Namespace) -> dict[str, Any]:
-    deployment = _run_json(["kubectl", "-n", args.namespace, "get", "deployment", args.source_deployment, "-o", "json"])
-    service = _run_json(["kubectl", "-n", args.namespace, "get", "service", args.source_service, "-o", "json"])
+    deployment, service, pods = read_listener_source(args.namespace)
     services = _run_json(["kubectl", "-n", args.namespace, "get", "services", "-o", "json"])
     network_policies = _run_json(["kubectl", "-n", args.namespace, "get", "networkpolicies", "-o", "json"])
     service_items = services.get("items") if isinstance(services.get("items"), list) else []
@@ -252,17 +288,12 @@ def create_listener(args: argparse.Namespace) -> dict[str, Any]:
         or not source_uid
         or not any(
             isinstance(item, dict)
-            and item.get("metadata", {}).get("name") == args.source_service
+            and item.get("metadata", {}).get("name") == service.get("metadata", {}).get("name")
             and item.get("metadata", {}).get("uid") == source_uid
             for item in service_items
         )
     ):
         raise CanaryError("source listener Service is not present with one exact identity in namespace inventory")
-    selector = deployment.get("spec", {}).get("selector", {}).get("matchLabels", {})
-    if not isinstance(selector, dict) or not selector:
-        raise CanaryError("source listener Deployment has no exact selector")
-    selector_arg = ",".join(f"{key}={value}" for key, value in sorted(selector.items()))
-    pods = _run_json(["kubectl", "-n", args.namespace, "get", "pods", "-l", selector_arg, "-o", "json"])
     canary_deployment, canary_service, runtime_image = build_listener_resources(
         deployment,
         service,
@@ -318,6 +349,7 @@ def create_listener(args: argparse.Namespace) -> dict[str, Any]:
         "namespace": args.namespace,
         "deployment_name": args.name,
         "deployment_uid": identity_values["deployment_uid"],
+        "source_deployment_name": deployment["metadata"]["name"],
         "source_deployment_uid": identity_values["source_deployment_uid"],
         "runtime_image": runtime_image,
         "pod_name": identity_values["pod_name"],
@@ -369,6 +401,9 @@ def record_canary(args: argparse.Namespace) -> dict[str, Any]:
         or not DIGEST_RE.fullmatch(listener["service_selector_snapshot_sha256"])
     ):
         raise CanaryError("listener receipt does not prove an isolated digest-pinned clone")
+    active_release = read_active_listen_release()
+    if listener.get("source_deployment_name") != active_release:
+        raise CanaryError(f"active Listen slot changed during qualification; now serving {active_release}")
     return {
         "schema_version": 1,
         "status": "PASS",
@@ -396,10 +431,10 @@ def _write(path: Path, value: dict[str, Any]) -> None:
 def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
+    preflight = commands.add_parser("preflight-listener")
+    preflight.add_argument("--namespace", required=True)
     create = commands.add_parser("create-listener")
     create.add_argument("--namespace", required=True)
-    create.add_argument("--source-deployment", required=True)
-    create.add_argument("--source-service", required=True)
     create.add_argument("--name", required=True)
     create.add_argument("--pusher-url", required=True)
     create.add_argument("--output", type=Path, required=True)
@@ -418,6 +453,10 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
 def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv or __import__("sys").argv[1:])
     try:
+        if args.command == "preflight-listener":
+            deployment, _, _ = read_listener_source(args.namespace)
+            print(f"OK: active Listen slot {deployment['metadata']['name']} has a ready pod")
+            return 0
         result = create_listener(args) if args.command == "create-listener" else record_canary(args)
         _write(args.output, result)
     except (OSError, json.JSONDecodeError, subprocess.CalledProcessError, CanaryError) as exc:

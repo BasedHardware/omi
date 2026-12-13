@@ -1,4 +1,4 @@
-"""Backtest the Grafana stock, inflow and freshness rules with real PromQL."""
+"""Backtest the Grafana stock, inflow and freshness rules and the Release gate with real PromQL."""
 
 import argparse
 import json
@@ -22,6 +22,19 @@ def main():
     tool = parser.parse_args().promtool.resolve()
     backend = Path(__file__).resolve().parents[2]
     rules = json.loads((backend / 'charts/monitoring/alerts/batch-privacy-erasure.json').read_text())
+    runbook = backend / 'docs/listen_pusher_pipeline/changes/2026-11-24-batch-privacy-window.md'
+    _, section = runbook.read_text().split('### Paired zero-stock gate', 1)
+    _, gate, _ = section.split('```', 2)
+    assert gate.startswith('promql\n')
+    gate = gate.removeprefix('promql\n').strip()
+    stock_expr = next(
+        rule['data'][0]['model']['expr'] for rule in rules if rule['uid'] == 'omi-batch-privacy-erasure-dead-stock'
+    )
+    _, gate_stock = gate.rsplit('\nand\n', 1)
+    assert ''.join(gate_stock.split()) == ''.join(
+        f'(({stock_expr}) == 0)'.split()
+    ), 'Release gate stock clause must match the Grafana stock rule'
+
     names = ['BatchPrivacyInflow', 'BatchPrivacyStock', 'BatchPrivacyStale']
     alerts = []
     for name, rule in zip(names, rules, strict=True):
@@ -43,15 +56,23 @@ def main():
             for name in names
         ]
 
+    def gate_at(minute, *, passes):
+        return {
+            'expr': gate,
+            'eval_time': f'{minute}m',
+            'exp_samples': [{'labels': '{}', 'value': 1}] if passes else [],
+        }
+
     rows = [
         _series('s_total', '0 1x60'),  # one dead letter at minute 1
-        _series('_units', '0 1x38 0x20'),  # resolved by minute 40
+        _series('_units', '0 1x38 0x20'),  # 39 positive samples at minutes 1–39
         _series(
             '_observed_at_seconds',
             ' '.join(f'{minute * 60}x4' for minute in range(0, 41, 5)) + ' 2400x15',
         ),
         _series('_units', '9x60', 'old-leader'),
-        _series('_observed_at_seconds', '60x60', 'old-leader'),
+        _series('_observed_at_seconds', '0x37 2280x22', 'old-leader'),
+        _series('_units', '8x60', 'units-only'),
         _series('_observed_at_seconds', '0+60x60', 'timestamp-only'),
     ]
     tests = [
@@ -62,11 +83,21 @@ def main():
             'alert_rule_test': [
                 *at(10, 'BatchPrivacyInflow', 'BatchPrivacyStock'),
                 *at(35, 'BatchPrivacyStock'),
+                *at(39, 'BatchPrivacyStock'),
                 *at(40),
+                *at(41),
                 *at(54),
                 *at(55),
                 *at(59),
                 *at(60, 'BatchPrivacyStale'),
+            ],
+            'promql_expr_test': [
+                gate_at(39, passes=False),
+                gate_at(40, passes=True),
+                gate_at(41, passes=True),
+                gate_at(54, passes=True),
+                gate_at(55, passes=False),
+                gate_at(56, passes=False),
             ],
         },
         {
@@ -74,6 +105,14 @@ def main():
             'interval': '1m',
             'input_series': [],
             'alert_rule_test': [*at(0), *at(4), *at(5, 'BatchPrivacyStale')],
+            'promql_expr_test': [gate_at(0, passes=False), gate_at(5, passes=False)],
+        },
+        {
+            'name': 'only publisher never sampled',
+            'interval': '1m',
+            'input_series': [_series('_units', '0x20'), _series('_observed_at_seconds', '0x20')],
+            'alert_rule_test': [*at(0), *at(4), *at(5, 'BatchPrivacyStale')],
+            'promql_expr_test': [gate_at(0, passes=False), gate_at(4, passes=False), gate_at(5, passes=False)],
         },
         {
             'name': 'publisher replacement starts at zero, then samples within the hold',
@@ -85,6 +124,7 @@ def main():
                 _series('_observed_at_seconds', '0x21 1320x8', 'replacement'),
             ],
             'alert_rule_test': [*at(20), *at(21), *at(22), *at(25)],
+            'promql_expr_test': [gate_at(20, passes=False), gate_at(22, passes=True)],
         },
     ]
     with tempfile.TemporaryDirectory(prefix='batch-privacy-dead-letter-promql-') as directory:

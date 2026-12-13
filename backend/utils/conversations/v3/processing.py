@@ -122,7 +122,7 @@ def run_external(fn, uid, language, conversation, *args, **kwargs):
             # Retry/reprocess settles outside the builder's drain: wake the owner so the drain delivers
             # the conversation-created fanout. A lost wake waits for the owner's next reconcile.
             try:
-                enqueue(uid, at=datetime.now(timezone.utc) + timedelta(minutes=1))
+                enqueue(uid, source='processing_retry', at=datetime.now(timezone.utc) + timedelta(minutes=1))
             except Exception as error:
                 logger.warning('event=v3_created_wake outcome=deferred exception_type=%s', type(error).__name__)
                 record_fallback(

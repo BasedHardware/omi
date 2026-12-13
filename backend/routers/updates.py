@@ -27,6 +27,8 @@ from database.desktop_update_channels import (
 )
 from database.desktop_beta_breakglass import emergency_rollout_beta, rollback_beta
 from database.desktop_update_policy import default_desktop_update_policy, get_desktop_update_policy
+from utils.admin_key import has_valid_admin_key
+from utils.maintenance_notice import overlay_desktop_policy
 from database.redis_db import delete_generic_cache
 from utils.desktop_update_resolver import live_cache_key, resolve_pointer_release
 from utils.executors import db_executor, run_blocking
@@ -1112,17 +1114,8 @@ async def download_immutable_desktop_preview(slug: str, source_sha: str):
     return _preview_landing_response({"manifest": manifest})
 
 
-def _verify_admin_key(secret_key: str) -> None:
-    """Constant-time ADMIN_KEY check for the privileged release/cache routes.
-
-    Fails closed: an empty or unset configured ``ADMIN_KEY`` never authenticates,
-    and an empty presented ``secret_key`` never authenticates — a bare
-    ``secret_key != os.getenv('ADMIN_KEY')`` would pass when both are empty and
-    leaks the key via a non-constant-time ``!=`` comparison.
-    """
-    configured = os.getenv('ADMIN_KEY') or ''
-    # compare_digest raises TypeError on non-ASCII str — encode to bytes so a non-ASCII header 403s rather than 500s.
-    if not configured or not secret_key or not hmac.compare_digest(secret_key.encode(), configured.encode()):
+def _verify_admin_key(secret_key: str | None) -> None:
+    if not has_valid_admin_key(secret_key):
         raise HTTPException(status_code=403, detail='You are not authorized to perform this action')
 
 
@@ -1191,7 +1184,7 @@ def get_desktop_update_policy_endpoint(
     manual-update prompt to future desktop clients.
     """
     try:
-        return get_desktop_update_policy(current_build=current_build, platform=platform)
+        policy = get_desktop_update_policy(current_build=current_build, platform=platform)
     except Exception as exc:
         # The policy only accelerates manual recovery; clients still have the
         # Sparkle appcast and stable manual download path when Firestore is unavailable.
@@ -1204,7 +1197,9 @@ def get_desktop_update_policy_endpoint(
             outcome="recovered",
             log=logger,
         )
-        return default_desktop_update_policy()
+        policy = default_desktop_update_policy()
+    # The maintenance notice does not depend on the customer database (utils/maintenance_notice.py).
+    return overlay_desktop_policy(policy, platform)
 
 
 @router.post("/v2/desktop/clear-cache", response_model=ClearCacheResponse)

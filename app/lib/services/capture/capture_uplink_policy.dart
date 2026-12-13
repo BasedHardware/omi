@@ -6,7 +6,7 @@ extension _CaptureUplinkPolicy on CaptureController {
   /// Socket setup/close may have tried to arm before deviceRecord existed.
   void _reconcileTranscriptionKeepAlive() {
     if (_captureControllerDisposed ||
-        _capture.stagedReadModel.phase != CapturePhase.pendantLive ||
+        (_capture.stagedReadModel.phase != CapturePhase.pendantLive && _microphone == null) ||
         !_shouldReconnectTranscriptionSocket ||
         _transcriptServiceReady ||
         (_keepAliveTimer?.isActive ?? false)) {
@@ -54,6 +54,14 @@ extension _CaptureUplinkPolicy on CaptureController {
     if (silencePaused) {
       final outcome = await _dispatchWithResumeFence(const ResumeSilencePaused());
       outcome.throwIfFailed();
+    }
+    final uid = _preferences.uid;
+    final previous = _preferences.getString(_microphoneRestoreKey(uid));
+    if (uid.isNotEmpty && (previous == 'open' || previous == 'muted')) {
+      final outcome =
+          await _capture.dispatch(LaunchRecovery(markerPending: true, mutedBefore: previous == 'muted', owner: uid));
+      outcome.throwIfFailed();
+      return;
     }
     final pending = _preferences.getBool(CaptureController._phoneRestorePendingKey);
     if (!pending) return;
@@ -108,6 +116,37 @@ extension _CaptureUplinkPolicy on CaptureController {
     return true;
   }
 
+  /// Names the step a pendant audio start stopped at; `Recording Start Failed` reports it.
+  /// [stepsOf] is the recording the attempt began under: null for a check-only entry, and a
+  /// recording that has since ended takes no step from an attempt that outlived it.
+  void _noteStartStep(RecordingStartStep step, String? stepsOf) =>
+      _recordingTelemetry.noteStartStep(step, recordingId: stepsOf);
+
+  bool _audioStartStopped(RecordingStartStep step, String? stepsOf) {
+    _noteStartStep(step, stepsOf);
+    return false;
+  }
+
+  /// The ownership or call state that keeps the pendant from streaming, if any.
+  RecordingStartStep? _pendantStartBlock({bool owner = true, bool omiCall = true}) {
+    final staged = _capture.stagedReadModel;
+    if (_pendantSuspension != null) return RecordingStartStep.pendantSuspended;
+    if (owner && !staged.pendantOwns) return RecordingStartStep.pendantNotOwner;
+    if (staged.callActive || (omiCall && _omiCallActive)) return RecordingStartStep.callActive;
+    return null;
+  }
+
+  /// Why the capture policy, a call or a changed pendant refuses audio now, if anything does.
+  RecordingStartStep? _audioStartBlock(int revision, int? deviceRevision) {
+    if (!_admitsCapture(revision)) {
+      final muted = _preferences.capturePolicy.muted;
+      return muted ? RecordingStartStep.captureMuted : RecordingStartStep.capturePolicyChanged;
+    }
+    if (_omiCallActive) return RecordingStartStep.callActive;
+    if (_deviceIdentityStale(deviceRevision)) return RecordingStartStep.deviceChanged;
+    return null;
+  }
+
   bool get _committedUplinkAdmitted =>
       !_captureControllerDisposed &&
       _capture.readModel.phase == CapturePhase.pendantLive &&
@@ -133,7 +172,12 @@ extension _CaptureUplinkPolicy on CaptureController {
         if (!_committedUplinkAdmitted) continue;
         await _ensureDeviceSocketConnection();
         if (!_committedUplinkAdmitted) continue;
-        if (_bleBytesStream == null) await _initiateDeviceAudioStreaming();
+        if (_bleBytesStream == null) await _initiateDeviceAudioStreaming(activeRecordingId);
+        if (_committedUplinkAdmitted &&
+            recordingState == RecordingState.deviceRecord &&
+            (!_usesNativeIngress || _ingressPort?.supportsIngressHealth == false)) {
+          _markCaptureStarted();
+        }
         _fenceUplinkForSync();
       }
     } catch (error, stack) {
@@ -195,29 +239,145 @@ extension _CaptureUplinkPolicy on CaptureController {
     if (!_admitsCapture(revision)) return;
     await _ensureDeviceSocketConnection();
     if (!_admitsCapture(revision)) return;
-    await _initiateDeviceAudioStreaming();
+    await _initiateDeviceAudioStreaming(activeRecordingId);
     if (!_admitsCapture(revision) || (_bleBytesStream == null && !SyncWakeScope.syncOnly)) return;
     updateRecordingState(RecordingState.deviceRecord);
     _publishCaptureChange();
   }
 
-  Future<void> _abandonTranscriptionSocket({required String reason}) async {
+  Future<void> _abandonTranscriptionSocket({required String reason, bool userStop = false}) async {
     final previousSocket = _socket;
+    _retireEndBarrier();
     _socket = null;
     _transcriptServiceReady = false;
     if (previousSocket != null) _completeWedgeSession(previousSocket, intentional: true);
     try {
-      await previousSocket?.stop(reason: reason);
+      await previousSocket?.stop(reason: reason, userStop: userStop);
     } catch (e, stack) {
       Logger.error('[SttMode] Failed to stop the previous socket after $reason: $e\n$stack');
     }
   }
 
   bool get _shouldReconnectTranscriptionSocket {
+    if (_lockedPark.parked) return false; // locked_uplink_park: no keepalive or recovery reconnects.
     final activeDeviceCapture = _recordingDevice != null && recordingState == RecordingState.deviceRecord && !isPaused;
-    final activePhoneOrSystemCapture = recordingState == RecordingState.record ||
-        recordingState == RecordingState.interrupted ||
-        recordingState == RecordingState.systemAudioRecord;
-    return activeDeviceCapture || activePhoneOrSystemCapture;
+    return _microphone != null || activeDeviceCapture || recordingState == RecordingState.systemAudioRecord;
+  }
+
+  // ---- locked_uplink_park (locked_uplink_park.dart) ---------------------------------------------------
+
+  LockedUplinkPark _newLockedUplinkPark() => LockedUplinkPark(
+        scheduling: _scheduling,
+        now: _now,
+        inputs: _lockedUplinkParkInputs,
+        onPark: _parkLockedUplink,
+        onUnpark: _unparkLockedUplink,
+        sealAndFlush: () async => await _wal.getSyncs().phone.finalizeCurrentSession(),
+        wake: () => RecordingTransferCoordinator.instance.wake(WakeTrigger.mobileBatchReady),
+        burstWake: () {
+          _markLockedUplinkPark('burst');
+          return RecordingTransferCoordinator.instance.wake(WakeTrigger.parkedUplinkBurst);
+        },
+      );
+
+  /// Power Profiler / DevTools receipt for a park transition. Park, unpark and burst each happen at
+  /// most once per [LockedUplinkPark.burstInterval] or lifecycle change, never per frame.
+  void _markLockedUplinkPark(String transition, [String? reason]) {
+    developer.Timeline.instantSync(
+      'locked_uplink_park.$transition',
+      arguments: reason == null ? null : {'reason': reason},
+    );
+  }
+
+  /// The coordinator holds background historical uploads only while this park holds the uplink and
+  /// no retention risk needs the disk freed (locked_uplink_park.dart unparks on that too). The count
+  /// cap refuses no audio, so it keeps the hold: the backlog uploads in the park bursts.
+  bool _parkHoldsHistoricalUploads() {
+    if (_captureControllerDisposed || !_lockedPark.parked) return false;
+    final phone = _wal.getSyncs().phone;
+    return phone is LocalWalSyncImpl && phone.retentionRisk?.refusesAudio != true;
+  }
+
+  bool _pendantDurableRingCustodyActive() {
+    final deviceId = _recordingDevice?.id;
+    if (deviceId == null || deviceId.isEmpty) return false;
+    final custody = PendantRingCustody.shared;
+    final epoch = custody.latestEpoch(deviceId);
+    final ringId = custody.currentRingId(deviceId);
+    return custody.sourceMarks(deviceId, epoch, ringId) != null;
+  }
+
+  LockedUplinkParkInputs _lockedUplinkParkInputs() {
+    final experiment = ReliabilityExperiments.enabled(LockedUplinkPark.experiment);
+    LocalWalSyncImpl? phone;
+    if (experiment) {
+      final sync = _wal.getSyncs().phone;
+      if (sync is LocalWalSyncImpl) phone = sync;
+    }
+    return LockedUplinkParkInputs(
+      experimentEnabled: experiment,
+      transcriptVisible: ListenClientState.instance.value.transcriptVisible,
+      pendantLive: _committedUplinkAdmitted && recordingState == RecordingState.deviceRecord,
+      omiDevice: _recordingDevice?.type == DeviceType.omi,
+      opusCodec: _localPreview.pendantCodec.isOpusSupported(),
+      walSupported: _isWalSupported,
+      pendantRingCustody: experiment && _pendantDurableRingCustodyActive(),
+      lastFrameAccepted: phone?.lastFrameAccepted ?? false,
+      // Only a risk that can refuse audio blocks the park; the count cap is a warning (SCA-7309).
+      retentionRisk: phone?.retentionRisk?.refusesAudio == true,
+      storageBackpressure: phone?.pendantStorageBackpressureActive ?? false,
+      voiceCommand: _voiceCommandSession != null,
+      onboarding: deviceOnboardingProvider?.isOnboardingActive == true,
+      customStt: _preferences.useCustomStt || _socket?.customSttMode == true,
+      callActive: _capture.stagedReadModel.callActive || _omiCallActive,
+      batchMode: _preferences.batchModeEnabled,
+      keepAudioLocal: OnDeviceTranscriptionController.instance.shouldKeepAudioLocal,
+      endPending: _pendingEnd != null,
+      autoSyncOn: _preferences.autoSyncOfflineRecordings,
+    );
+  }
+
+  /// Closes the live socket as an intentional stop (its late close event is fenced by the socket
+  /// generation, so no outage or recovery follows) and stops every reconnect. INV-CAP-1: the BLE
+  /// stream, [_bleBytesStream] and [_isWalSupported] are left alone; frames keep reaching the WAL.
+  void _parkLockedUplink() {
+    _markLockedUplinkPark('parked');
+    RecordingTransferCoordinator.instance.holdsBacklogForParkedUplink = _parkedUplinkBacklogHold;
+    _liveRecovery.kickTimer?.cancel();
+    _liveRecovery.kickTimer = null;
+    _keepAliveTimer?.cancel();
+    _keepAliveTimer = null;
+    final handle = _wedgeSession?.handle;
+    if (handle != null && handle >= 0) _wedgeMonitor.setTranscriptExpected(handle, false);
+    unawaited(_abandonTranscriptionSocket(reason: LockedUplinkPark.experiment));
+    _publishCaptureChange();
+  }
+
+  void _unparkLockedUplink(String reason) {
+    _markLockedUplinkPark('unparked', reason);
+    final coordinator = RecordingTransferCoordinator.instance;
+    if (identical(coordinator.holdsBacklogForParkedUplink, _parkedUplinkBacklogHold)) {
+      coordinator.holdsBacklogForParkedUplink = null;
+    }
+    if (_captureControllerDisposed) return;
+    _publishCaptureChange();
+    _startKeepAliveServices();
+    _kickLiveRecovery('locked_uplink_unpark');
+  }
+
+  /// While parked the uplink returns the moment durable custody stops holding every frame.
+  void _checkParkedCustody(bool walAccepted, List<int> payload) {
+    final phone = _wal.getSyncs().phone;
+    if (!walAccepted) _lockedPark.holdRefusedFrame(payload);
+    final reason = !walAccepted || phone is! LocalWalSyncImpl
+        ? 'wal_refused'
+        : !_pendantDurableRingCustodyActive()
+            ? 'no_durable_custody'
+            : phone.retentionRisk?.refusesAudio == true
+                ? 'retention_risk'
+                : phone.pendantStorageBackpressureActive
+                    ? 'storage_backpressure'
+                    : null;
+    if (reason != null) _lockedPark.unpark(reason);
   }
 }

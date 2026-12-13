@@ -15,7 +15,7 @@ os.environ.setdefault(
 from models.users import PlanType  # noqa: E402
 
 # switch() imports this lazily; preload it before per-test call CPU accounting.
-import utils.billing_recovery as _billing_recovery  # noqa: E402,F401
+import utils.billing_recovery as _billing_recovery  # noqa: E402
 import utils.monthly_switch as ms  # noqa: E402
 
 NOW = 1_793_000_000
@@ -346,6 +346,21 @@ def test_refusals_happen_before_any_charge(monkeypatch, kwargs, expected_amount,
         ms.switch(UID, 'sub_1', NEO_MONTHLY, expected_amount, 'attempt-1')
 
     assert refused.value.reason == reason
+    assert 'modify' not in fake.names() and 'void' not in fake.names() and 'collection' not in fake.names()
+
+
+def test_a_declined_first_charge_after_a_trial_is_never_switched(monkeypatch):
+    trial_first_charge = _sub(trial_end=NOW - 2 * DAY, trial_start=NOW - 367 * DAY)
+    fake = _Stripe(monkeypatch, sub=trial_first_charge, invoice=_invoice(next_payment_attempt=NOW + DAY))
+    assert (
+        _billing_recovery.payment_issue_from_stripe(UID, fake.sub, fake.invoices['in_yearly']).kind
+        == 'trial_charge_declined'
+    )
+
+    with pytest.raises(ms.Refused) as refused:
+        ms.switch(UID, 'sub_1', NEO_MONTHLY, 1999, 'attempt-1')
+
+    assert refused.value.reason == 'no_payment_issue'
     assert 'modify' not in fake.names() and 'void' not in fake.names() and 'collection' not in fake.names()
 
 

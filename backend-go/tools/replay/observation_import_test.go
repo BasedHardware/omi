@@ -97,3 +97,98 @@ func TestImportedObservationsRequireExactCorpus(t *testing.T) {
 		})
 	}
 }
+
+func TestPrivateImportComparesAndRedacts(t *testing.T) {
+	t.Parallel()
+	corpus := []byte(`{"cases":[{"name":"private-first"},{"name":"private-second"}]}`)
+	digest := corpusSHA256(corpus)
+	python := &observation{
+		Status: "private-status", Derived: map[string]any{}, Effects: map[string]any{},
+		Document: map[string]any{"private-field": "private-text"},
+	}
+	candidate := *python
+	candidate.Document = map[string]any{"private-field": "different-private-text"}
+	candidate.Cost.TokenBasis = "private-basis"
+	candidate.Cost.Firestore.DocumentReads = 5
+	candidate.FirestoreOperationSources = map[string]operationSource{"users/private-owner": {Reads: 5}}
+	cases := []replayCase{
+		{Name: "private-second", Errors: map[string]string{"go": "private-error"}},
+		{Name: "private-first", Python: python, Go: &candidate},
+	}
+	raw, err := json.Marshal(map[string]any{"commit_sha": strings.Repeat("a", 40), "corpus_sha256": digest, "cases": cases})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := compareImportedObservations(raw, corpus, strings.Repeat("a", 40), digest, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Failed != 1 || result.Unexplained == 0 || len(result.Cases) != 2 ||
+		result.Cases[0].Name != "case-001" || result.OperationTable[0].GoReads != 5 ||
+		result.CostRows[0].Case != "case-001" || result.Cases[1].Errors["comparison"] != "execution_error" {
+		t.Fatalf("private import lost case results: %+v", result)
+	}
+	payload, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(payload, []byte("private-")) {
+		t.Fatalf("private value in report: %s", payload)
+	}
+
+	for _, invalid := range [][]byte{
+		bytes.ReplaceAll(raw, []byte(strings.Repeat("a", 40)), []byte(strings.Repeat("b", 40))),
+		bytes.ReplaceAll(raw, []byte(digest), []byte(strings.Repeat("0", 64))),
+		bytes.ReplaceAll(raw, []byte("private-first"), []byte("private-second")),
+		bytes.ReplaceAll(raw, []byte("private-first"), []byte("private-unknown")),
+		[]byte(`{"corpus_sha256":"` + digest + `","cases":[]}`),
+	} {
+		if _, err := compareImportedObservations(invalid, corpus, strings.Repeat("a", 40), digest, true); err == nil ||
+			strings.Contains(err.Error(), "private-first") || strings.Contains(err.Error(), "private-unknown") {
+			t.Fatalf("invalid capture must fail without disclosing case names: %v", err)
+		}
+	}
+}
+
+func TestKeyedObservationImportStillRejectsCI(t *testing.T) {
+	t.Setenv("CI", "true")
+	dir := t.TempDir()
+	corpus := filepath.Join(dir, "corpus.json")
+	if err := os.WriteFile(corpus, []byte(`{"cases":[]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	output := filepath.Join(dir, "report.json")
+	args := []string{
+		"-corpus", corpus, "-observations", filepath.Join(dir, "unopened-observations.json"),
+		"-output", output, "-commit", strings.Repeat("a", 40),
+		"-test-key-file", filepath.Join(dir, "unopened-key"),
+	}
+	var stdout, stderr bytes.Buffer
+	if status := run(t.Context(), args, &stdout, &stderr); status != 2 ||
+		!strings.Contains(stderr.String(), "CI may only read reviewed synthetic replay corpora") {
+		t.Fatalf("keyed import did not reach the corpus guard: exit %d, stderr %s", status, &stderr)
+	}
+	if _, err := os.Stat(output); !os.IsNotExist(err) {
+		t.Fatalf("guard rejection produced an output: %v", err)
+	}
+}
+
+func TestPrivateObservationFileRequires0600(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "capture.json")
+	if err := os.WriteFile(path, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadObservationFile(path, true); err == nil {
+		t.Fatal("group-readable capture passed the private input guard")
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := loadObservationFile(path, true); err != nil || string(raw) != "{}" {
+		t.Fatalf("private capture could not be read: %v", err)
+	}
+}

@@ -27,6 +27,7 @@ import time
 import uuid
 from typing import Any, Callable, Mapping
 
+from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from google.cloud import firestore
 
 from config.summary_guarantee import (
@@ -211,7 +212,7 @@ def force_one(
     row_ref = client.collection(outbox.COLLECTION).document(row_id)
     decision: list[tuple[str, dict[str, Any] | None]] = []
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def commit(transaction: Any) -> None:
         decision.clear()
         snapshot = conversation_ref.get(transaction=transaction, field_paths=list(CONVERSATION_FIELDS))
@@ -255,6 +256,10 @@ def force_one(
         if not outbox.valid_dispatch_binding(pending.get('dispatch')):
             decision.append(('unbound', None))
             return
+        pending.pop('expires_at', None)
+        event = outbox.flow_event(outbox.flow_state(row), pending)
+        if event is not None:
+            stage_queue_rows(transaction, 'enrichment_outbox', event)
         transaction.set(row_ref, pending)
         decision.append(('forced', pending))
 

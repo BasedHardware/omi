@@ -188,11 +188,22 @@ def reprocess_refusal(monkeypatch):
 
 def _call_reprocess():
     return conv_router.reprocess_conversation(
-        conversation_id='c', uid='u', response=Response(), background_tasks=BackgroundTasks()
+        conversation_id='c', uid='u', response=Response(), background_tasks=BackgroundTasks(), rate_limit_expiry=42
     )
 
 
-def test_reprocess_answers_the_typed_retryable_contract(reprocess_refusal, monkeypatch):
+@pytest.fixture(autouse=True)
+def released_slots(monkeypatch):
+    releases = []
+
+    def release(uid, policy, *, expires_at_ms):
+        releases.append((uid, policy, expires_at_ms))
+
+    monkeypatch.setattr(conv_router.redis_db, 'release_rate_limit', release)
+    return releases
+
+
+def test_reprocess_answers_the_typed_retryable_contract(reprocess_refusal, monkeypatch, released_slots):
     monkeypatch.delenv(RETRYABLE_PROVIDER_FAILURE_SWITCH, raising=False)
     monkeypatch.setattr(
         conv_router,
@@ -210,6 +221,7 @@ def test_reprocess_answers_the_typed_retryable_contract(reprocess_refusal, monke
     assert raised.value.detail['code'] == RETRYABLE_CONVERSATION_PROCESSING_ERROR_CODE
     assert raised.value.headers['Retry-After'] == '2'
     assert reprocess_refusal == ['failed']
+    assert released_slots == [('u', 'conversations:reprocess', 42)]
 
 
 def test_a_persistence_fence_is_the_same_retryable_refusal(reprocess_refusal, monkeypatch):
@@ -227,7 +239,7 @@ def test_a_persistence_fence_is_the_same_retryable_refusal(reprocess_refusal, mo
     assert raised.value.detail == RETRYABLE_CONVERSATION_PROCESSING_ERROR_DETAIL
 
 
-def test_the_kill_switch_restores_the_generic_500(reprocess_refusal, monkeypatch):
+def test_the_kill_switch_restores_the_generic_500(reprocess_refusal, monkeypatch, released_slots):
     monkeypatch.setenv(RETRYABLE_PROVIDER_FAILURE_SWITCH, 'off')
     monkeypatch.setattr(
         conv_router,
@@ -241,6 +253,7 @@ def test_the_kill_switch_restores_the_generic_500(reprocess_refusal, monkeypatch
     assert raised.value.status_code == 500
     assert raised.value.detail == GENERIC_CONVERSATION_PROCESSING_ERROR_DETAIL
     assert reprocess_refusal == ['failed']
+    assert released_slots == []
 
 
 # ---------------------------------------------------------------------------
@@ -289,7 +302,7 @@ def test_a_successful_reprocess_clears_the_deadline(reprocess_refusal, monkeypat
     assert reprocess_refusal == ['succeeded']
 
 
-def test_the_budget_answer_is_not_gated_by_the_provider_retry_switch(reprocess_refusal, monkeypatch):
+def test_the_budget_answer_is_not_gated_by_the_provider_retry_switch(reprocess_refusal, monkeypatch, released_slots):
     """The request's own deadline is not a provider verdict; answer it either way."""
     monkeypatch.setenv(RETRYABLE_PROVIDER_FAILURE_SWITCH, 'off')
     monkeypatch.setattr(
@@ -304,3 +317,4 @@ def test_the_budget_answer_is_not_gated_by_the_provider_retry_switch(reprocess_r
     assert raised.value.status_code == 503
     assert raised.value.detail == RETRYABLE_CONVERSATION_PROCESSING_ERROR_DETAIL
     assert reprocess_refusal == ['failed']
+    assert released_slots == [('u', 'conversations:reprocess', 42)]

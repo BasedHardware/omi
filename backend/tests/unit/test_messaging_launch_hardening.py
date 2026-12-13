@@ -395,6 +395,27 @@ def test_legacy_event_fences_are_migrated_before_compaction(store):
     assert len(store.events('u', session['id'])) == 40
 
 
+def test_app_event_migration_preserves_a_concurrent_first_append(store, monkeypatch):
+    ref = store.user('u').collection('chat_sessions').document('app')
+    ref.set({'id': 'app'})
+    query_type = type(ref.collection('channel_events').order_by('__name__'))
+    stream = query_type.stream
+    interrupted = False
+
+    def interleaved(query, *args, **kwargs):
+        nonlocal interrupted
+        yield from stream(query, *args, **kwargs)
+        if not interrupted:
+            interrupted = True
+            store.append_event('u', 'app', {'id': 'first'})
+
+    monkeypatch.setattr(query_type, 'stream', interleaved)
+    store.append_event('u', 'app', {'id': 'second'})
+    store.append_event('u', 'app', {'id': 'first'})
+    assert [event['id'] for event in store.events('u', 'app')] == ['first', 'second']
+    assert ref.get().to_dict()['channel_event_sequence'] == 2
+
+
 def test_pending_queries_expired_notice_claim_and_cleanup(store):
     adapter = LoopbackAdapter()
     incoming = message(adapter)

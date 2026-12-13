@@ -114,6 +114,11 @@ def test_early_upload_job_and_context_documents_equal_main(
     baseline.WorkItem = main_module('backend/utils/batch_pipeline/contracts.py', monkeypatch).WorkItem
     records = []
     for module, endpoint in [(baseline, main_endpoint()), (intake, router.sync_local_files_v2)]:
+        # The replay pins the UUID for document parity. Give each service its
+        # own writable filesystem so both requests own a fresh staging directory.
+        service_directory = tmp_path / ('baseline' if module is baseline else 'candidate')
+        service_directory.mkdir()
+        monkeypatch.chdir(service_directory)
         store = MemoryStore()
         store.namespace = 'batch_pipeline_dev'
         contexts = []
@@ -193,15 +198,17 @@ def test_early_upload_job_and_context_documents_equal_main(
                 'ledgers': {key: row for (table, key), row in store.rows.items() if table == 'content'},
             }
         )
-    # Preserve exact parity for every old field; assert the two approved server
-    # measurement fields explicitly instead of discarding them from actual data.
+    # Preserve exact parity for every old field and assert the additive upload
+    # measurements and owner-cancel receipt fields explicitly.
     expected = deepcopy(records[0])
     for context in expected['contexts']:
-        context.update(upload_arrived_at=NOW, upload_entitlement='unknown')
+        context.update(upload_arrived_at=NOW, upload_entitlement='unknown', upload_app_platform='ios')
     for receipt in expected['intakes'].values():
-        receipt.update(upload_arrived_at=NOW, upload_entitlement='unknown')
+        receipt.update(
+            upload_arrived_at=NOW, upload_entitlement='unknown', upload_app_platform='ios', raw_capture_paths=[]
+        )
     for ledger in expected['ledgers'].values():
-        ledger.update(upload_arrived_at=NOW, upload_entitlement='unknown')
+        ledger.update(upload_arrived_at=NOW, upload_entitlement='unknown', upload_app_platform='ios')
     if expected_hold is not None:
         for row in [*expected['contexts'], *expected['intakes'].values(), *expected['ledgers'].values()]:
             row['upload_hold_state'] = expected_hold
@@ -217,12 +224,19 @@ def test_early_upload_job_and_context_documents_equal_main(
         histogram.labels.assert_not_called()
 
 
+def _top_level_functions(text):
+    lines = text.splitlines(keepends=True)
+    return {
+        node.name: ''.join(lines[min([node.lineno] + [d.lineno for d in node.decorator_list]) - 1 : node.end_lineno])
+        for node in ast.parse(text).body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
+
+
 def test_early_placement_and_coverage_implementations_are_main_bytes():
     for path in [
         'backend/utils/batch_pipeline/capture_decode.py',
         'backend/utils/capture/batch_coverage.py',
-        'backend/utils/sync/pipeline.py',
-        'backend/utils/sync/wal_audio_coverage.py',
     ]:
         actual = without_retiring_banner((ROOT / path).read_text())
         if path.endswith('/capture_decode.py'):
@@ -239,64 +253,62 @@ def test_early_placement_and_coverage_implementations_are_main_bytes():
             )
             for fragment in sorted(diagnostic, key=len, reverse=True):
                 actual = actual.replace(fragment, '')
-        baseline = main_source(path)
-        if path.endswith(('/pipeline.py', '/wal_audio_coverage.py')):
-            # Compare the early-placement implementation byte for byte. The
-            # default staging seam is also exercised directly below.
-            def without_unrelated_functions(text):
-                # process_segment lost the backfill day cap (#25677).
-                # The legacy reprocess callback runs after placement and has
-                # its own body parity check in test_enrichment_callback_parity.
-                # Its coordinator also runs after placement. Enrichment route
-                # tests cover the SCA-3874 retry enrollment there.
-                names = (
-                    {'apply_wal_audio_coverage'}
-                    if path.endswith('/wal_audio_coverage.py')
-                    else {
-                        '_retrieve_file_paths_v2',
-                        'process_segment',
-                        '_reprocess_conversation_after_update',
-                        '_reprocess_merged_conversations',
-                    }
-                )
-                lines = text.splitlines(keepends=True)
-                for node in sorted(
-                    (n for n in ast.parse(text).body if isinstance(n, ast.FunctionDef) and n.name in names),
-                    key=lambda n: n.lineno,
-                    reverse=True,
-                ):
-                    start = min([node.lineno] + [d.lineno for d in node.decorator_list])
-                    lines = lines[: start - 1] + lines[node.end_lineno :]
-                return (
-                    ''.join(lines)
-                    .replace('from utils import backfill_hours_cap\n', '')
-                    .replace('from utils.enrichment.admission import require_transcript_decoded\n', '')
-                    # The retired Episodes hooks (SCA-5535) ran after placement.
-                    .replace(
-                        'from utils.conversations.episode_attach_key import should_schedule, process_snapshot\n', ''
-                    )
-                    .replace('from utils.sync.repeat_work_metrics import record_feature\n', '')
-                    .replace('from config.episodes import episodes_enabled_for\n', '')
-                    .replace('from config.episode_attach import noop_schedule_enabled\n', '')
-                    .replace(
-                        'from utils.episodes.finalize import schedule_after_finalization, schedule_synced_intake_attach\n',
-                        '',
-                    )
-                )
+        if path.endswith('/batch_coverage.py'):
+            # Plan C C11 moved the frame-map builder to utils/capture/frame_maps.py.
+            actual = actual.replace(
+                'from utils.capture.frame_maps import build_sync_source_frame_maps',
+                'from utils.sync.wal_audio_coverage import build_sync_source_frame_maps',
+            )
+        assert actual == main_source(path), path
 
+
+@pytest.mark.parametrize(
+    ('baseline_path', 'moved_paths', 'excluded'),
+    [
+        # Plan C C11 deleted pipeline.py; its early-placement helpers moved verbatim.
+        # process_segment lost the backfill day cap (#25677); the reprocess callbacks run
+        # after placement (test_enrichment_callback_parity); _retrieve_file_paths_v2 is
+        # exercised against main's body directly below.
+        (
+            'backend/utils/sync/pipeline.py',
+            (
+                'backend/utils/sync/legacy_segment_core.py',
+                'backend/utils/sync/segment_split.py',
+                'backend/utils/sync/upload_staging.py',
+            ),
+            {
+                '_retrieve_file_paths_v2',
+                'process_segment',
+                '_reprocess_conversation_after_update',
+                '_reprocess_merged_conversations',
+            },
+        ),
+        (
+            'backend/utils/sync/wal_audio_coverage.py',
+            ('backend/utils/sync/wal_audio_coverage.py', 'backend/utils/capture/frame_maps.py'),
+            {'apply_wal_audio_coverage'},
+        ),
+    ],
+)
+def test_moved_early_placement_functions_are_main_bytes(baseline_path, moved_paths, excluded):
+    baseline = _top_level_functions(main_source(baseline_path))
+    compared = 0
+    for path in moved_paths:
+        for name, body in _top_level_functions((ROOT / path).read_text()).items():
+            if name in excluded or name not in baseline:
+                continue
             if path.endswith('/wal_audio_coverage.py'):
-                actual = actual.replace(
+                body = body.replace(
                     '        # This is an already decoded/admitted source. A later admission-switch\n'
                     '        # rollback cannot revoke its clock or its exact source-frame proof.\n',
                     '',
-                )
-                actual = actual.replace(
+                ).replace(
                     'parse_sync_filename_timestamp(wav_path, enforce_window=False)',
                     'parse_sync_filename_timestamp(wav_path)',
                 )
-            else:
-                actual, baseline = without_unrelated_functions(actual), without_unrelated_functions(baseline)
-        assert actual == baseline, path
+            assert body == baseline[name], (path, name)
+            compared += 1
+    assert compared
 
 
 def test_anchor_contention_is_503_before_staging_or_acknowledgement(client, monkeypatch, tmp_path):
@@ -512,7 +524,7 @@ def test_existing_gpu_scheduler_filters_unknown_work_fields_but_retains_full_job
 def test_default_staging_preserves_main_clock_and_bytes(monkeypatch, tmp_path, stamp):
     from datetime import datetime, timezone
     from tests.unit.test_sync_capture_time_skew import _Upload
-    from utils.sync import pipeline
+    from utils.sync import upload_staging as pipeline
     from utils.sync.capture_clock import SyncCaptureTimeRejected
 
     monkeypatch.setenv('SYNC_FUTURE_CAPTURE_CLAMP_ENABLED', 'false')
@@ -521,7 +533,7 @@ def test_default_staging_preserves_main_clock_and_bytes(monkeypatch, tmp_path, s
         fromtimestamp=datetime.fromtimestamp, now=lambda *a: datetime.fromtimestamp(NOW, timezone.utc)
     )
     monkeypatch.setattr(pipeline, 'datetime', clock)
-    tree = ast.parse(main_source('backend/utils/sync/pipeline.py'))
+    tree = ast.parse(main_source('backend/utils/sync/pipeline.py'))  # main's body, before C11 moved it
     fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == '_retrieve_file_paths_v2')
     scope = dict(pipeline.__dict__)
     exec(compile(ast.Module(body=[fn], type_ignores=[]), 'main:stage', 'exec'), scope)

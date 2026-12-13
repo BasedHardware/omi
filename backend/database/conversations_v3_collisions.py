@@ -198,7 +198,12 @@ WRITERS: dict[str, tuple[Family, ...]] = {
         # The title and summary shown while a conversation is still open.
         ('live_title', frozenset({'v3_live_title_state'}), ()),
         ('live_summary', frozenset({'v3_live_summary'}), ()),
-        ('summary', frozenset({'structured', 'title_locked', 'content_word_units'}), ('summary_',)),
+        # v3_first_title_at only rides a write that changes the title in ``structured``.
+        (
+            'summary',
+            frozenset({'structured', 'title_locked', 'content_word_units', 'v3_first_title_at'}),
+            ('summary_',),
+        ),
         (
             'processing',
             frozenset(
@@ -212,6 +217,9 @@ WRITERS: dict[str, tuple[Family, ...]] = {
                     'suggested_summarization_apps',
                     'folder_id',
                     'processing_admitted_at',
+                    # Ride the summary pass's settle write.
+                    'v3_end_requested_at',
+                    'v3_end_tapped_at',
                 }
             ),
             ('v3_process_', 'v3_created_', 'v3_backfill_', 'finalization_'),

@@ -25,6 +25,23 @@ abstract interface class LiveWordsCapture implements Listenable {
   void showLiveWordsInFront(bool value);
 }
 
+extension LiveWordsCapturing on LiveWordsCapture {
+  /// Capture is running for live words: recording from the phone, an Omi or system audio, or
+  /// interrupted mid-recording, and not paused. The one rule for every reason the phone's
+  /// recogniser runs with capture (capture in front, onboarding's screen).
+  bool get capturingForLiveWords {
+    if (isPaused) return false;
+    return switch (recordingState) {
+      RecordingState.deviceRecord ||
+      RecordingState.record ||
+      RecordingState.interrupted ||
+      RecordingState.systemAudioRecord =>
+        true,
+      _ => false,
+    };
+  }
+}
+
 /// Reliability experiment `vendor_recognizer_on_opened_app`: decides when the live-words layer runs.
 ///
 /// While capture is active (not paused, not stopped) and the app is exactly in front
@@ -106,17 +123,7 @@ class LiveWordsCoordinator {
     sync();
   }
 
-  bool get _capturing {
-    if (capture.isPaused) return false;
-    return switch (capture.recordingState) {
-      RecordingState.deviceRecord ||
-      RecordingState.record ||
-      RecordingState.interrupted ||
-      RecordingState.systemAudioRecord =>
-        true,
-      _ => false,
-    };
-  }
+  bool get _capturing => capture.capturingForLiveWords;
 
   /// Called on every capture change and lifecycle change. Cheap when nothing changed.
   void sync() {
@@ -158,7 +165,9 @@ class LiveWordsCoordinator {
   Map<String, Object?>? onEnd(DateTime endedAt) {
     if (!_started || !_enabled() || !_cascade()) return null;
     try {
-      final tail = LiveTail.payload(preview.wordsUntil(endedAt), endedAt: endedAt);
+      // Only the streaming recogniser's words leave the phone with the End: the server writes the ended
+      // conversation and its first summary from them, so the phone's own draft is not part of it.
+      final tail = LiveTail.payload(preview.vendorWordsUntil(endedAt), endedAt: endedAt);
       // Experimental design: the words stay on screen until the server has accepted this End
       // ([onEndAccepted]); an End that fails or never answers hides nothing.
       if (!ExperimentalDesign.enabled) preview.cutAtEnd(endedAt);

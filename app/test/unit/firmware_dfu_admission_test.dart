@@ -181,6 +181,13 @@ class _FakeUpdateManagerFactory extends mcumgr.UpdateManagerFactory {
   }
 }
 
+/// startMCUDfu returns once a transfer is in flight: let the fake manager's
+/// stream events, and any retry on a fresh manager, run to their end.
+Future<void> _settled(Future<void> update) async {
+  await update;
+  await Future<void>.delayed(const Duration(milliseconds: 50));
+}
+
 /// An SMP image list as a pendant answers it.
 final _imageList = [
   mcumgr.ImageSlot(
@@ -387,7 +394,7 @@ void main() {
       final state = key.currentState!;
       final device = cv1Device(version: '3.0.21');
       await tester.runAsync(() async {
-        await state.startMCUDfu(device, zipFilePath: fakeZipFile.path);
+        await _settled(state.startMCUDfu(device, zipFilePath: fakeZipFile.path));
       });
       await tester.pump();
 
@@ -456,7 +463,7 @@ void main() {
       final state = key.currentState!;
       final device = cv1Device(version: '3.0.25');
       await tester.runAsync(() async {
-        await state.startMCUDfu(device, zipFilePath: fakeZipFile.path);
+        await _settled(state.startMCUDfu(device, zipFilePath: fakeZipFile.path));
       });
       await tester.pump();
 
@@ -507,7 +514,7 @@ void main() {
 
       final state = key.currentState!;
       await tester.runAsync(() async {
-        await state.startMCUDfu(cv1Device(version: '3.0.21'), zipFilePath: fakeZipFile.path);
+        await _settled(state.startMCUDfu(cv1Device(version: '3.0.21'), zipFilePath: fakeZipFile.path));
       });
       await tester.pump();
 
@@ -543,7 +550,7 @@ void main() {
 
       final state = key.currentState!;
       await tester.runAsync(() async {
-        await state.startMCUDfu(cv1Device(version: '3.0.21'), zipFilePath: fakeZipFile.path);
+        await _settled(state.startMCUDfu(cv1Device(version: '3.0.21'), zipFilePath: fakeZipFile.path));
       });
       await tester.pump();
 
@@ -592,7 +599,7 @@ void main() {
       final provider = _TestDeviceProvider();
       addTearDown(provider.dispose);
       final state = await pumpHarness(tester, provider);
-      await tester.runAsync(() => state.startMCUDfu(cv1Device(), zipFilePath: fakeZipFile.path));
+      await tester.runAsync(() => _settled(state.startMCUDfu(cv1Device(), zipFilePath: fakeZipFile.path)));
       await tester.pump();
 
       expect(factory.created.length, 3);
@@ -617,7 +624,7 @@ void main() {
       final provider = _TestDeviceProvider();
       addTearDown(provider.dispose);
       final state = await pumpHarness(tester, provider);
-      await tester.runAsync(() => state.startMCUDfu(cv1Device(), zipFilePath: fakeZipFile.path));
+      await tester.runAsync(() => _settled(state.startMCUDfu(cv1Device(), zipFilePath: fakeZipFile.path)));
       await tester.pump();
 
       expect(factory.created.length, 1);
@@ -641,7 +648,7 @@ void main() {
       final provider = _TestDeviceProvider();
       addTearDown(provider.dispose);
       final state = await pumpHarness(tester, provider);
-      await tester.runAsync(() => state.startMCUDfu(cv1Device(), zipFilePath: fakeZipFile.path));
+      await tester.runAsync(() => _settled(state.startMCUDfu(cv1Device(), zipFilePath: fakeZipFile.path)));
       await tester.pump();
 
       expect(factory.created.length, 1);
@@ -750,7 +757,7 @@ void main() {
       };
 
       await tester.runAsync(() async {
-        await firmwareState.startMCUDfu(device, zipFilePath: fakeZipFile.path);
+        await _settled(firmwareState.startMCUDfu(device, zipFilePath: fakeZipFile.path));
       });
       await tester.pump();
 
@@ -829,7 +836,7 @@ void main() {
 
       final firmwareState = tester.state<FirmwareMixin<FirmwareUpdate>>(find.byType(FirmwareUpdate));
       await tester.runAsync(() async {
-        await firmwareState.startMCUDfu(device, zipFilePath: fakeZipFile.path);
+        await _settled(firmwareState.startMCUDfu(device, zipFilePath: fakeZipFile.path));
       });
       await tester.pump();
 

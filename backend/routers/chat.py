@@ -110,7 +110,7 @@ from utils.rate_limit_config import get_effective_limit, RATE_LIMIT_SHADOW
 from utils.llm.gateway_client import CHAT_AGENT_ROUTE_DIRECT, get_chat_agent_route
 from utils.subscription import enforce_chat_quota
 from utils import share_links
-from utils.other import endpoints as auth, storage
+from utils.other import chat_file_thumbnails, endpoints as auth, storage
 from utils.other.chat_file import FileChatTool, UnsupportedChatFileError, safe_file_chats
 from utils.multipart import (
     CHAT_FILE_MAX_PART_SIZE,
@@ -412,7 +412,7 @@ def get_messages(
     # FastAPI validates the response against Message, so one malformed/legacy stored row would
     # 500 the whole page; skip bad rows the same way the send path does.
     return Message.deserialize_many_safe(
-        messages,
+        chat_file_thumbnails.sign_message_chat_thumbnails(uid, messages),
         on_error=lambda record, exc: logger.warning(
             'Skipping malformed chat message %s for uid=%s: %s',
             record.get('id') if isinstance(record, dict) else None,
@@ -1597,11 +1597,10 @@ def upload_file_chat(
     chat_db.add_multi_files(uid, files_chat_dict)
 
     ordered = iter(files_chat)
-    response = [
-        (stored_videos.get(i) or next(ordered)).client_dump() for i in range(len(files_chat) + len(stored_videos))
+    return [
+        chat_file_thumbnails.sign_chat_file_dict(uid, (stored_videos.get(i) or next(ordered)).client_dump())
+        for i in range(len(files_chat) + len(stored_videos))
     ]
-
-    return response
 
 
 # CLEANUP: Remove after new app goes to prod ----------------------------------------------------------
@@ -1671,9 +1670,7 @@ def upload_file_chat_v1(
 
     chat_db.add_multi_files(uid, files_chat_dict)
 
-    response = [fc.model_dump() for fc in files_chat]
-
-    return response
+    return [chat_file_thumbnails.sign_chat_file_dict(uid, fc.model_dump()) for fc in files_chat]
 
 
 @router.post(

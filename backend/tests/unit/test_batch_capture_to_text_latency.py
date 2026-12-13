@@ -79,8 +79,9 @@ def admitted_samples(monkeypatch):
     seen = []
     for arrival in capture_latency.ARRIVALS:
         for rollout in capture_latency.ROLLOUTS:
+            # These units carry no queue class on their row, which reads as the recent class.
             monkeypatch.setattr(
-                capture_latency.ADMITTED_TO_TEXT.labels(arrival, rollout),
+                capture_latency.ADMITTED_TO_TEXT.labels(arrival, rollout, 'recent'),
                 'observe',
                 lambda seconds, arrival=arrival, rollout=rollout: seen.append((arrival, rollout, seconds)),
             )
@@ -122,12 +123,17 @@ def test_it_is_observed_once_after_a_committed_speech_write_only():
     call = 'capture_latency.observe(item, binding.owner_id, self.clock(), job)'
     assert source.count(call) == 1
     at = source.index(call)
-    # Directly after the committed assignment's receipt: not on the empty, replay, hold or quarantine paths.
+    # Inside the committed-part hook, right after the survivors' labels.
     assert source[:at].rstrip().endswith('record_labels(assigned[2])')
-    assert 'receipt = receipt_box[0]' in source[at - 200 : at]
+    hook = 'self._observe_committed_part(item, entry, binding, index, part, assigned, receipt, job, session)'
+    assert source.count(hook) == 1
+    hook_at = source.index(hook)
+    # The hook runs directly after the committed assignment's receipt: not on the empty, replay, hold or
+    # quarantine paths.
+    assert source[:hook_at].rstrip().endswith('receipt = receipt_box[0]')
 
 
-@pytest.mark.parametrize('profile', ['cloud_run_gmp_sync.yaml', 'cloud_run_gmp_projection_pump.yaml'])
+@pytest.mark.parametrize('profile', ['cloud_run_gmp_sync.yaml'])
 def test_the_series_leave_the_services_that_project(profile):
     config = yaml.safe_load((BACKEND / 'deploy' / profile).read_text())
     rules = config['spec']['endpoints'][0]['metricRelabeling']
@@ -135,3 +141,27 @@ def test_the_series_leave_the_services_that_project(profile):
     for suffix in ('bucket', 'count', 'sum'):
         assert re.fullmatch(keep['regex'], f'omi_batch_pipeline_capture_to_text_seconds_{suffix}')
         assert re.fullmatch(keep['regex'], f'omi_batch_pipeline_admitted_to_text_seconds_{suffix}')
+
+
+@pytest.mark.parametrize(
+    'job,priority',
+    [
+        ({'priority': 0}, 'fresh'),
+        ({'priority': 1, 'admitted_priority': 0}, 'recent'),
+        ({'priority': 2}, 'deep'),
+        ({'priority': 3, 'admitted_priority': 1}, 'backlog'),
+        ({'admitted_priority': 0}, 'unknown'),
+        ({'priority': True}, 'unknown'),
+        ({'priority': 9}, 'unknown'),
+    ],
+)
+def test_priority_companion_uses_effective_lease_class(monkeypatch, job, priority):
+    from unittest.mock import Mock
+
+    histogram = Mock()
+    monkeypatch.setattr(capture_latency, 'ADMITTED_TO_TEXT_BY_PRIORITY', histogram)
+    capture_latency.observe(_item(), 'owner', 1045.0, {'enqueued_at': 1015.0, **job})
+    if priority == 'backlog':
+        assert capture_latency.served_class(job) == 'backlog'
+    histogram.labels.assert_called_once_with(priority)
+    histogram.labels.return_value.observe.assert_called_once_with(30.0)

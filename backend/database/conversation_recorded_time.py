@@ -2,6 +2,7 @@
 
 from datetime import datetime, timezone
 
+from utils.observability.queue_flow_transaction import track_queue_transaction
 from google.cloud import firestore
 
 from config.recording_speakers import with_creation_scope_index
@@ -21,7 +22,7 @@ def create_if_absent(uid, payload, *, firestore_client, stage_identity=None):
     root = firestore_client.collection('users').document(uid)
     ref = root.collection('conversations').document(payload['id'])
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def create(transaction):
         if ref.get(transaction=transaction).exists:
             return False, False

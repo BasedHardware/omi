@@ -3,6 +3,7 @@ find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 enable_language(C ASM) # OPUS
 
 project(omi)
+zephyr_ld_options(-Wl,--wrap=nrfx_pdm_init)
 include(cmake/safe-mode-build.cmake)
 zephyr_linker_sources(SECTIONS src/safe_mode.ld)
 
@@ -16,8 +17,11 @@ file(GLOB app_sources
     src/boot_telemetry_logic.c
     src/safe_mode.c
     src/safe_mode_devices.c
+    src/dock_wake.c
     src/mic.c
     src/battery.c
+    src/battery_adc.c
+    src/lib/core/battery_soc.c
     src/led.c
     src/haptic.c
     src/sd_card.c
@@ -25,6 +29,7 @@ file(GLOB app_sources
     src/settings.c
     src/feedback.c
     src/wdog_facade.c
+    src/wdog_supervisor_zephyr.c
     src/rtc.c
     src/imu.c
 )
@@ -53,6 +58,11 @@ file(GLOB core_sources
     src/lib/core/config.h
     src/lib/core/codec.c
     src/lib/core/custody.c
+    src/lib/core/link_tx_fsm.c
+    src/lib/core/sd_power_fsm.c
+    src/lib/core/mic_aad_fsm.c
+    src/lib/core/button_fsm.c
+    src/lib/core/watchdog_supervisor.c
     src/lib/core/transport.c
     src/lib/core/battery_guard.c
     src/lib/core/button.c

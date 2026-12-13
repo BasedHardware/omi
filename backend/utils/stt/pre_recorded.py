@@ -45,7 +45,7 @@ from utils.other.endpoints import timeit
 from utils.stt.prerecorded_deadline import budget_timeout, verification_stt_deadline as verification_stt_deadline
 from utils.stt.prerecorded_deadline import verification_deadline as _verification_deadline
 from utils.stt.outcomes import TranscriptionFailure
-from utils.stt.modulate_batch import MODULATE_TIMEOUT as _MODULATE_TIMEOUT
+from utils.stt.modulate_batch import MODULATE_TIMEOUT as _MODULATE_TIMEOUT, log_prerecorded_error as _log_modulate_err
 from utils.stt.modulate_batch import modulate_budget_refusal as _modulate_budget_refusal
 from utils.stt.modulate_batch import wav_duration_seconds as _wav_duration_seconds
 from utils.stt.allowance_watch import observe_request
@@ -742,7 +742,7 @@ def modulate_prerecorded_from_bytes(
             _modulate_prior_failure.set(True)
         if posted and not post_2xx:
             record_vendor_burn(ENDPOINT_STT, 'error', burn_seconds)
-        logger.error('Modulate prerecorded error exception_type=%s attempt=%s', type(e).__name__, attempts + 1)
+        _log_modulate_err(logger, e, attempts + 1)
         if fail_fast:
             if is_quota_error(e):
                 record_breaker_quota_error(ENDPOINT_STT)
@@ -1570,7 +1570,7 @@ def _retrieve_user_speaker_id(words: List[Dict[str, Any]], skip_n_seconds: int) 
 
 
 def _merge_segments(
-    words: List[Dict[str, Any]], skip_n_seconds: int, user_speaker_id: Optional[str]
+    words: List[Dict[str, Any]], skip_n_seconds: int, user_speaker_id: Optional[str], *, owners=None
 ) -> List[Dict[str, Any]]:
     def split_long_entry(entry: Dict[str, Any]) -> List[Dict[str, Any]]:
         start = float(entry['start'])
@@ -1600,10 +1600,11 @@ def _merge_segments(
         return chunks
 
     segments: List[Dict[str, Any]] = []
-    for word in words:
+    for index, word in enumerate(words):
         if word['start'] < skip_n_seconds:
             continue
-        for entry in split_long_entry(word):
+        entries = split_long_entry(word)
+        for entry in entries:
             entry['is_user'] = entry['speaker'] == user_speaker_id if entry['speaker'] else False
 
             same_prev_speaker = entry['speaker'] == segments[-1]['speaker'] if segments else False
@@ -1622,6 +1623,8 @@ def _merge_segments(
                 segments[-1]['text'] += ' ' + entry['text']
             else:
                 segments.append(entry)
+        if owners is not None and len(entries) == 1 and word['speaker']:
+            owners[index] = len(segments) - 1
     return segments
 
 
@@ -1650,10 +1653,10 @@ def _segments_as_objects(
 
 
 def postprocess_words(
-    words: List[Dict[str, Any]], duration: int, skip_n_seconds: int = 0, *, preserve_timestamps: bool = False
+    words: List[Dict[str, Any]], duration: int, skip_n_seconds: int = 0, *, preserve_timestamps: bool = False, out=None
 ) -> List[TranscriptSegment]:
     cleaned_words = _words_cleaning(words, preserve_timestamps=preserve_timestamps)
     user_speaker_id = _retrieve_user_speaker_id(cleaned_words, skip_n_seconds)
-    segments = _merge_segments(cleaned_words, skip_n_seconds, user_speaker_id)
+    segments = _merge_segments(cleaned_words, skip_n_seconds, user_speaker_id, owners=out)
     segments_objs = _segments_as_objects(segments, preserve_timestamps=preserve_timestamps)
     return segments_objs

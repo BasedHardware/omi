@@ -332,6 +332,150 @@ class TestSourceIdentity(unittest.TestCase):
         dispatch.assert_not_called()
 
 
+class TestGithubAndroidDistribution(unittest.TestCase):
+    def _run(self, run_id, source_sha=ANDROID_SHA, **overrides):
+        return {
+            "id": run_id,
+            "run_attempt": 2,
+            "created_at": f"2026-12-06T00:{run_id:02}:00Z",
+            "display_title": f"Android internal {source_sha}",
+            "head_sha": "c" * 40,
+            "head_branch": "main",
+            "event": "workflow_dispatch",
+            "conclusion": "success",
+            **overrides,
+        }
+
+    def _jobs(self, *, receipt="success", held="skipped", conclusion="success"):
+        return {
+            "jobs": [{
+                "name": "Build and publish Android internal",
+                "conclusion": conclusion,
+                "steps": [
+                    {"name": "Record Android internal distribution", "conclusion": receipt},
+                    {"name": "Announce held Play review", "conclusion": held},
+                ],
+            }],
+        }
+
+    def test_baseline_uses_exact_source_pin_and_receipt_on_current_attempt(self):
+        runs = [
+            self._run(1),
+            self._run(3, IOS_SHA),
+            self._run(4, conclusion="failure"),
+            self._run(5, display_title=f"Android internal {ANDROID_SHA} extra"),
+            self._run(6, head_branch="other"),
+        ]
+        with patch.object(
+            mod, "_github_request",
+            side_effect=[{"workflow_runs": runs}, self._jobs(conclusion="skipped"), self._jobs(held="success")],
+        ) as request:
+            self.assertEqual(mod.last_github_android_build("token"), (ANDROID_SHA, "held"))
+        self.assertIn("/runs/3/attempts/2/jobs", request.call_args_list[1].args[0])
+        self.assertIn("/runs/1/attempts/2/jobs", request.call_args_list[2].args[0])
+
+    def test_successful_job_without_receipt_is_ineligible(self):
+        with patch.object(
+            mod, "_github_request", side_effect=[{"workflow_runs": [self._run(1)]}, self._jobs(receipt="skipped")]
+        ):
+            self.assertEqual(mod.last_github_android_build("token"), (None, None))
+
+    def test_normal_receipt_is_eligible(self):
+        with patch.object(
+            mod, "_github_request", side_effect=[{"workflow_runs": [self._run(1)]}, self._jobs()]
+        ):
+            self.assertEqual(mod.last_github_android_build("token"), (ANDROID_SHA, "normal"))
+
+    def test_workflow_declares_the_receipt_names_consumed_by_the_dispatcher(self):
+        workflow = (REPO_ROOT / ".github/workflows" / mod.GITHUB_ANDROID_WORKFLOW).read_text(encoding="utf-8")
+        self.assertIn(f"run-name: {mod.ANDROID_RUN_TITLE_PREFIX}" + "${{ inputs.source_sha }}", workflow)
+        for name in (mod.ANDROID_BUILD_JOB, mod.ANDROID_RECEIPT_STEP, mod.ANDROID_HELD_STEP):
+            self.assertIn(f"name: {name}\n", workflow)
+
+    def test_dispatch_pins_source_as_input(self):
+        with patch.object(mod, "_github_request", return_value={"workflow_run_id": 123}) as request:
+            self.assertEqual(mod.dispatch_github_android("token", "main", ANDROID_SHA), 123)
+        request.assert_called_once_with(
+            "/workflows/android_internal_build.yml/dispatches", "token", {"ref": "main", "inputs": {"source_sha": ANDROID_SHA}}
+        )
+
+    def test_dispatch_refuses_a_non_main_ref_or_invalid_pin(self):
+        with patch.object(mod, "_github_request") as request:
+            for branch, sha in (("other", ANDROID_SHA), ("main", "main")):
+                with self.subTest(branch=branch, sha=sha), self.assertRaises(mod.DispatchError):
+                    mod.dispatch_github_android("token", branch, sha)
+        request.assert_not_called()
+
+
+class TestProviderRouting(unittest.TestCase):
+    def setUp(self):
+        self.env = patch.dict(
+            mod.os.environ,
+            {"CODEMAGIC_API_TOKEN": "cm-token", "GITHUB_TOKEN": "gh-token", "ANDROID_INTERNAL_BUILD_DIRECT_GHA": "false"},
+        )
+        self.env.start()
+        self.addCleanup(self.env.stop)
+        checkout = patch.object(mod.subprocess, "run", return_value=SimpleNamespace(stdout=ANDROID_SHA + "\n"))
+        checkout.start()
+        self.addCleanup(checkout.stop)
+
+    def _main(self, event):
+        with redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(mod.main(["--event", event, "--app-id", "app", "--source-sha", ANDROID_SHA]), 0)
+        return output.getvalue()
+
+    def test_default_manual_routes_both_platforms_to_codemagic(self):
+        for toggle in (None, "false", "TRUE"):
+            with self.subTest(toggle=toggle):
+                if toggle is None:
+                    mod.os.environ.pop("ANDROID_INTERNAL_BUILD_DIRECT_GHA")
+                else:
+                    mod.os.environ["ANDROID_INTERNAL_BUILD_DIRECT_GHA"] = toggle
+                with patch.object(mod, "dispatch", return_value="cm-run") as cm, patch.object(
+                    mod, "dispatch_github_android"
+                ) as gh:
+                    self._main("workflow_dispatch")
+                self.assertEqual([item.args[1] for item in cm.call_args_list], ["ios-internal-auto", "android-internal-auto"])
+                gh.assert_not_called()
+
+    def test_opt_in_manual_routes_only_android_to_github(self):
+        mod.os.environ["ANDROID_INTERNAL_BUILD_DIRECT_GHA"] = "true"
+        with patch.object(mod, "dispatch", return_value="cm-run") as cm, patch.object(
+            mod, "dispatch_github_android", return_value=123
+        ) as gh:
+            output = self._main("workflow_dispatch")
+        cm.assert_called_once_with("app", "ios-internal-auto", "cm-token", "main", ANDROID_SHA)
+        gh.assert_called_once_with("gh-token", "main", ANDROID_SHA)
+        self.assertIn("run_id=123", output)
+
+    def test_schedule_uses_the_github_receipt_to_skip_the_built_source(self):
+        mod.os.environ["ANDROID_INTERNAL_BUILD_DIRECT_GHA"] = "true"
+        with patch.object(mod, "last_built", return_value=built("x")) as cm, patch.object(
+            mod, "last_github_android_build", return_value=(ANDROID_SHA, "held")
+        ) as gh, patch.object(mod, "app_commits_since", return_value=[]) as pending, patch.object(
+            mod, "dispatch_github_android"
+        ) as dispatch:
+            output = self._main("schedule")
+        cm.assert_called_once_with("app", "ios-internal-auto", "cm-token", platform="ios")
+        gh.assert_called_once_with("gh-token")
+        self.assertEqual([item.args[0] for item in pending.call_args_list], [IOS_SHA, ANDROID_SHA])
+        dispatch.assert_not_called()
+        self.assertIn("dispatch=False", output)
+        self.assertIn("held-changes-mode", output)
+
+    def test_schedule_dispatches_android_only_when_it_has_no_receipt_yet(self):
+        mod.os.environ["ANDROID_INTERNAL_BUILD_DIRECT_GHA"] = "true"
+        with patch.object(mod, "last_built", return_value=built("x")) as cm, patch.object(
+            mod, "last_github_android_build", return_value=(None, None)
+        ), patch.object(mod, "app_commits_since", side_effect=[[], ["HEAD"]]), patch.object(
+            mod, "dispatch", return_value="cm-run"
+        ) as cm_dispatch, patch.object(mod, "dispatch_github_android", return_value=None) as gh_dispatch:
+            self._main("schedule")
+        cm.assert_called_once_with("app", "ios-internal-auto", "cm-token", platform="ios")
+        cm_dispatch.assert_not_called()
+        gh_dispatch.assert_called_once_with("gh-token", "main", ANDROID_SHA)
+
+
 class TestHeldChangesReminder(unittest.TestCase):
     def _android_detail(self, mode, step_status="success"):
         return {

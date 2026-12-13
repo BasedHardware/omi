@@ -1,18 +1,13 @@
-"""The projection finish guard must survive every scrape filter that feeds it.
+"""Check the projection finish guard counters at the Cloud Run GMP scrape.
 
-`OmiBatchProjectionFinishReadsPerCompletion` is the only movable guard on the
-projection finish-backoff lever, and its ratio needs both counters. The
-projection sweep runs on backend-sync and backend-integration, so the counters
-must pass the Cloud Run GMP keep rule and the in-cluster Prometheus bridge
-prefixes. A dropped counter reads as "no data", which is indistinguishable from
-a healthy zero (FC-metric-dropped-by-scrape-allowlist).
+Both producer counters must still pass the GMP keep and drop rules during
+an in-cluster exporter rollback (FC-metric-dropped-by-scrape-allowlist).
 """
 
 import ast
 import json
 import re
-import subprocess
-import sys
+import runpy
 from pathlib import Path
 
 import pytest
@@ -66,23 +61,14 @@ def keep_rule():
     return rules, keep
 
 
-def bridge_prefixes(stage):
-    path = MONITORING / f'prometheus-stackdriver-exporter/{stage}_sync_omi_cloud_run_metrics_exporter.yaml'
-    metrics = yaml.safe_load(path.read_text())['stackdriver']['metrics']
-    assert '"backend-integration"' in ' '.join(metrics['filters'])
-    return metrics['prefixes']
-
-
 def test_producer_registers_each_guard_counter_once():
     names = counter_registrations()
     for name in sorted(GUARD_COUNTERS):
         assert names.count(name) == 1, f'metrics.py registers {name} {names.count(name)} times'
 
 
-@pytest.mark.parametrize('stage', ['dev', 'prod'])
-def test_guard_counters_survive_cloud_run_and_prometheus_bridge(stage):
+def test_guard_counters_survive_cloud_run_gmp():
     rules, keep = keep_rule()
-    prefixes = bridge_prefixes(stage)
     for name in sorted(GUARD_COUNTERS):
         assert re.fullmatch(keep['regex'], name), f'Cloud Run drops {name}'
         labels = {'__name__': name}
@@ -90,9 +76,6 @@ def test_guard_counters_survive_cloud_run_and_prometheus_bridge(stage):
             if rule['action'] == 'drop':
                 value = ';'.join(labels.get(label, '') for label in rule['sourceLabels'])
                 assert not re.fullmatch(rule['regex'], value), f'Cloud Run drops {name}'
-        assert any(
-            f'prometheus.googleapis.com/{name}/'.startswith(prefix) for prefix in prefixes
-        ), f'Prometheus bridge drops {name}'
 
 
 def test_alert_ratio_consumes_both_guard_counters():
@@ -110,6 +93,16 @@ def test_guard_counters_are_declared_in_the_metric_inventory():
         assert name in declared, f'{name} is not declared in the metric inventory'
 
 
+@pytest.fixture(scope='module')
+def selector():
+    # Load the selector in-process: the import-graph parse is paid once and reused
+    # through ``cached_import_graph`` for every case below, instead of a fresh
+    # subprocess parse per case whose wall timeout tracked machine load.
+    loaded = runpy.run_path(str(BACKEND / 'scripts/select_backend_unit_tests.py'))
+    loaded['all_tests'] = loaded['discover_all_tests']()
+    return loaded
+
+
 @pytest.mark.parametrize(
     'source',
     [
@@ -118,16 +111,6 @@ def test_guard_counters_are_declared_in_the_metric_inventory():
         'backend/charts/monitoring/prometheus-stackdriver-exporter/prod_sync_omi_cloud_run_metrics_exporter.yaml',
     ],
 )
-def test_regression_surfaces_select_this_guard(tmp_path, source):
-    changed = tmp_path / 'changed.txt'
-    changed.write_text(source + '\n')
-    result = subprocess.run(
-        [sys.executable, str(BACKEND / 'scripts/select_backend_unit_tests.py'), '--changed-files', str(changed)],
-        cwd=BACKEND,
-        check=True,
-        capture_output=True,
-        text=True,
-        # Cold CI checkouts can slow selector discovery. Three calls get 225s of the 300s file budget.
-        timeout=75,
-    )
-    assert 'tests/unit/test_projection_finish_guard_metrics_are_scraped.py' in result.stdout.splitlines()
+def test_regression_surfaces_select_this_guard(selector, source):
+    selected, _ = selector['tests_for_changed_paths']([source], selector['all_tests'])
+    assert 'tests/unit/test_projection_finish_guard_metrics_are_scraped.py' in selected

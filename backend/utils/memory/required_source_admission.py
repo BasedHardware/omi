@@ -11,7 +11,7 @@ import re
 
 from config.refactor_modes import serving_for, shadow_or_serve, shadow_sampled
 from database.required_intake_fence import assert_account_active
-from database import conversations
+from database import conversations, transcript_multipart
 from database.conversation_revisions import firestore_revision_datetime
 from models.transcript_segment import TranscriptSegment
 from utils.conversations import owner_attribution, relevance_content, relevance_media_metrics
@@ -25,6 +25,7 @@ def _normalized(text):
     return ' '.join(re.sub(r'[^\w]+', ' ', str(text).casefold()).split())
 
 
+@transcript_multipart.bounded_read_attempt
 def source_revisions(uid, item, *, db_client):
     """None withholds; serving policies pin admitted source revisions."""
     assert_account_active(uid, None, db_client)

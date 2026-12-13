@@ -14,9 +14,13 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Any, Literal, Sequence, TypeVar
 
+from config.conversations_v3 import quality_guards_enabled
 from config.refactor_modes import serving_for, shadow_or_serve
+from utils.conversations.admission import NON_OWNER_STATUSES
 from utils.conversations.relevance_content import FLAG, value
 from utils.conversations.relevance_media_metrics import observe
+from utils.conversations.v3.pre_filter import REPEAT_MIN_WORDS
+from utils.conversations.v3.word_floor import text_word_count
 
 logger = logging.getLogger(__name__)
 VERSION = 1
@@ -28,7 +32,14 @@ _CREDITS = re.compile(
     r'subtitl(?:es|ing)\s+(?:and|&)\s+(?:translat(?:ion|ed)|captions?)\s+by)\s+[^.!?。！？]{1,100}[.!?。！？]?$',
     re.I,
 )
+_RECOVERY_CREDIT = re.compile(
+    r'(?:takk for at du så på|(?:thanks|thank you) for watching|ご視聴ありがとうございました|'
+    r'(?:norsk teksting av|subtitles by) [\w-]+(?: [\w-]+){0,3})[.!?。！？]?',
+    re.I,
+)
 _SENTENCES = re.compile(r'[.!?。！？]+')
+# Repeat rules CONVERSATIONS_V3_QUALITY_GUARDS (default on) serves for any script, whatever MEDIA_NOISE_MODE says.
+REPEAT_RULES = frozenset({'repeated_sentence', 'repeated_sentence_run'})
 
 
 @dataclass(frozen=True)
@@ -51,9 +62,26 @@ def hallucination_rule(segment: Any) -> str | None:
         return None
     sentences = [s.strip().casefold() for s in _SENTENCES.split(text) if s.strip()]
     if len(sentences) >= 3 and len(set(sentences)) == 1 and len(sentences[0]) >= 6:
-        if any(c.isalpha() and not c.isascii() for c in sentences[0]):
+        if any(c.isalpha() and not c.isascii() for c in sentences[0]) or _any_script_loop(sentences[0], segment):
             return 'repeated_sentence'
     return None
+
+
+def _quality_guards() -> bool:
+    return quality_guards_enabled()
+
+
+def _positively_not_owner(segment: Any) -> bool:
+    """A speaker identity decision that says "not the owner". ``is_user`` False alone decides nothing: sync sets it
+    on every word before diarization runs, so an unresolved segment may be the owner's own speech."""
+    return str(value(segment, 'speaker_identity_status', '') or '') in NON_OWNER_STATUSES
+
+
+def _any_script_loop(sentence: str, segment: Any) -> bool:
+    """A repeat loop in any script (ASCII too): at least three words, on a segment positively not the owner's,
+    while the quality guards are on. Unresolved speech keeps main's rule (non-ASCII loops only); the v3 card's
+    post-diarization repeat collapse (``v3.pre_filter``) covers the rest."""
+    return text_word_count(sentence) >= REPEAT_MIN_WORDS and _positively_not_owner(segment) and _quality_guards()
 
 
 @dataclass
@@ -73,7 +101,7 @@ class AdmissionState:
             not value(segment, 'is_user', False)
             and len(sentences) == 1
             and len(sentences[0]) >= 6
-            and any(c.isalpha() and not c.isascii() for c in text)
+            and (any(c.isalpha() and not c.isascii() for c in text) or _any_script_loop(sentences[0], segment))
             and isinstance(start, (int, float))
             and isinstance(end, (int, float))
             and math.isfinite(start)
@@ -94,23 +122,51 @@ class AdmissionState:
 
 
 def filter_admission(
-    uid: str, segments: Sequence[T], *, origin: Origin, state: AdmissionState | None = None
+    uid: str,
+    segments: Sequence[T],
+    *,
+    origin: Origin,
+    state: AdmissionState | None = None,
+    projected: bool = False,
+    strict_spans=(),
 ) -> tuple[list[T], list[AdmissionReceipt]]:
-    if not shadow_or_serve(FLAG):
+    media_noise = shadow_or_serve(FLAG)
+    guards = _quality_guards()
+    if not media_noise and not guards:
         return list(segments), []
-    serve = serving_for(FLAG, uid)
+    serve = media_noise and serving_for(FLAG, uid)
     state = state if state is not None else AdmissionState()
     admitted, receipts = [], []
     for segment in segments:
         repeated = state.repeated(segment)
         rule = hallucination_rule(segment) or ('repeated_sentence_run' if repeated else None)
-        if rule is None:
+        guarded = guards and rule in REPEAT_RULES
+        if projected:
+            text = ' '.join(unicodedata.normalize('NFKC', str(value(segment, 'text') or '')).split())
+            credit = rule == 'subtitle_credit' or bool(_RECOVERY_CREDIT.fullmatch(text))
+            if rule == 'subtitle_credit':
+                rule = None  # A projected credit always needs independent acoustic evidence.
+            if credit:
+                start, end = value(segment, 'start'), value(segment, 'end')
+                # True only when the segment lies completely outside every strict-VAD speech span.
+                outside_strict_speech = (
+                    guards
+                    and strict_spans
+                    and not value(segment, 'is_user')
+                    and end > start
+                    and all(end <= span['start'] or start >= span['end'] for span in strict_spans)
+                )
+                rule = 'recovery_subtitle_credit' if outside_strict_speech else None
+                guarded = bool(outside_strict_speech and not media_noise)
+
+        if rule is None or not (media_noise or guarded):
             admitted.append(segment)
             continue
         identity = ':'.join(str(value(segment, name, '')) for name in ('id', 'start', 'end'))
-        receipt = AdmissionReceipt(hashlib.sha256(f'{origin}:{identity}'.encode()).hexdigest(), rule, origin, serve)
+        dropped = serve or guarded
+        receipt = AdmissionReceipt(hashlib.sha256(f'{origin}:{identity}'.encode()).hexdigest(), rule, origin, dropped)
         receipts.append(receipt)
-        if not serve:
+        if not dropped:
             admitted.append(segment)
         else:
             logger.info(
@@ -120,7 +176,8 @@ def filter_admission(
                 rule,
                 receipt.fingerprint,
             )
-    observe(f'admission_{origin}', 'disagree' if receipts else 'agree')
+    if media_noise:
+        observe(f'admission_{origin}', 'disagree' if receipts else 'agree')
     return admitted, receipts
 
 

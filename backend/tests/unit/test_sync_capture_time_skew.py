@@ -14,7 +14,7 @@ from datetime import datetime, timedelta, timezone
 from io import BytesIO
 import hashlib
 from pathlib import Path
-from unittest.mock import MagicMock, Mock, call, patch
+from unittest.mock import MagicMock, Mock, patch
 from prometheus_client import REGISTRY
 
 import pytest
@@ -26,15 +26,13 @@ from routers import sync as router
 from utils.observability.reasons import SyncCaptureTimeReason
 from utils.request_validation import parse_sync_filename_timestamp
 from utils.transcription_allowance import TranscriptionAllowance
-import utils.subscription as subscription
-from utils.sync import capture_clock, lanes, pipeline
+from utils.sync import capture_clock, lanes, legacy_segment_core
 from utils.sync.capture_clock import CaptureTimeWindowError, SyncCaptureTimeRejected, capture_time_rejection
 from utils.sync.clock_run import clock_run_from_path
 from utils.sync.empty_upload import nonempty_manifest_claims
 from utils.sync.files import get_timestamp_from_path
-from utils.sync.pipeline import _retrieve_file_paths_v2
+from utils.sync.upload_staging import _retrieve_file_paths_v2
 from utils.sync.upload_names import canonical_sync_upload_filenames
-from utils.sync.content_id import compute_sync_content_id
 
 
 def _capture_time_counter(outcome: str) -> float:
@@ -133,6 +131,39 @@ def test_retrieve_file_paths_v2_accepts_and_stages_within_tolerance_skew(tmp_pat
     assert _capture_time_counter('accepted_future_skew') == before + 1
 
 
+@pytest.mark.parametrize('failure', ['rejected_filename', 'partial_write'])
+def test_failed_staging_removes_only_this_requests_files(tmp_path, monkeypatch, failure):
+    monkeypatch.chdir(tmp_path)
+    first, second = _filename(-10), _filename(-20)
+    [other_path] = _retrieve_file_paths_v2([_Upload(first)], 'u1', 'other-job')
+    failed_directory = Path('syncing/u1/failed-job')
+    upload = _Upload(second)
+
+    if failure == 'partial_write':
+
+        class PartialRead(BytesIO):
+            def read(self, size=-1):
+                if self.tell():
+                    raise OSError('synthetic read failure')
+                return super().read(1)
+
+        upload.file = PartialRead(b'xx')
+        expected_status = 500
+        expected_detail = 'Unable to stage sync file'
+    else:
+        upload.filename = 'invalid.mp3'
+        expected_status = 400
+        expected_detail = {'code': 'invalid_file', 'message': 'Invalid sync file format'}
+
+    with pytest.raises(HTTPException) as exc_info:
+        _retrieve_file_paths_v2([_Upload(first), upload], 'u1', 'failed-job')
+
+    assert exc_info.value.status_code == expected_status
+    assert exc_info.value.detail == expected_detail
+    assert not failed_directory.exists()
+    assert Path(other_path).read_bytes() == b'\x00' * 32
+
+
 @pytest.mark.parametrize(
     'filename,expected_outcome',
     [
@@ -181,6 +212,20 @@ def client(monkeypatch, tmp_path):
         lambda _: Mock(managed=False, reason='plan_allowance_exhausted'),
     )
     monkeypatch.setattr(router, 'archive_mobile_batch_raw_files', lambda *_a, **_k: [])
+    monkeypatch.setattr(router.legacy_dark, 'read_ledger_row', lambda _uid, _content_id: None)
+    # Legacy sync transcription is deleted (plan C C11): an upload batch declines lands on the
+    # legacy-dark fence. Answer it as content legacy already completed, the old held-claim sink.
+    monkeypatch.setattr(
+        router.legacy_dark,
+        'fence_decision',
+        lambda *_a, **_k: router.legacy_dark.FenceDecision(
+            router.legacy_dark.FenceAction.ACK,
+            router.legacy_dark.LegacyDarkReason.LEGACY_COMPLETED,
+            router.legacy_dark.LegacyOwnership.COMPLETED,
+            'legacy-job',
+            {'total_segments': 0},
+        ),
+    )
     monkeypatch.setattr(router, '_cleanup_files', Mock())
     monkeypatch.setattr(router, 'is_cloud_tasks_dispatch_enabled', lambda: False)
     monkeypatch.setattr(router, 'has_byok_keys', lambda: False)
@@ -224,135 +269,6 @@ def _set_single_resolve_lever(monkeypatch, percentage):
         monkeypatch.setenv('FIRESTORE_READ_LEVERS', f'{{"sync_allowance_single_resolve": {percentage}}}')
 
 
-def _capture_allowance_dispatch(monkeypatch, dispatch):
-    from config.policy import BatchUnitPolicy
-
-    monkeypatch.setattr(router.legacy_dark, 'current_mode', lambda *_: router.legacy_dark.LegacySyncMode.ON)
-    monkeypatch.setattr(router, 'ramp_admission_policy', lambda *_a, **_kw: BatchUnitPolicy())
-    monkeypatch.setattr(router, 'claim_sync_content', lambda *_a: {'outcome': 'owned'})
-
-    async def legacy_route(**_kwargs):
-        return router.RecordUploadRoute.LEGACY
-
-    async def shadow(**_kwargs):
-        return None
-
-    monkeypatch.setattr(router, 'registered_record_response', legacy_route)
-    monkeypatch.setattr(router, '_offer_shadow_upload', shadow)
-
-    dispatched = {}
-    if dispatch == 'cloud_tasks':
-        monkeypatch.setattr(router, 'is_cloud_tasks_dispatch_enabled', lambda: True)
-
-        async def staged(_paths):
-            return None
-
-        def enqueue(payload):
-            dispatched['should_lock'] = payload['should_lock']
-
-        monkeypatch.setattr(router, '_stage_files_to_gcs_with_hold_recheck', staged)
-        monkeypatch.setattr(router, 'enqueue_sync_job', enqueue)
-    else:
-
-        def pipeline(*args, **_kwargs):
-            dispatched['should_lock'] = args[4]
-            return Mock()
-
-        monkeypatch.setattr(router, 'try_acquire_sync_job_run_lock', lambda _: 'inline-token')
-        monkeypatch.setattr(router, 'bind_or_converge_sync_ledger_completion', lambda **_kwargs: None)
-        monkeypatch.setattr(router, 'run_full_pipeline_background_async', pipeline)
-        monkeypatch.setattr(router, 'start_background_task', Mock())
-    return dispatched
-
-
-def _assert_queued_response(response):
-    assert response.status_code == 202, response.text
-    assert {key: value for key, value in response.json().items() if key != 'job_id'} == {
-        'status': 'queued',
-        'total_files': 1,
-        'total_segments': 0,
-        'poll_after_ms': 3000,
-        'lane': 'fresh',
-    }
-
-
-@pytest.mark.parametrize('single_resolve_percentage', [None, 100, 0], ids=['default', 'explicit-on', 'rollback'])
-@pytest.mark.parametrize('dispatch', ['cloud_tasks', 'inline'])
-@pytest.mark.parametrize(
-    'allowance,expected_lock',
-    [
-        pytest.param(
-            TranscriptionAllowance('managed', 600, 'plan_within_allowance', 18_000), False, id='free-available'
-        ),
-        pytest.param(
-            TranscriptionAllowance('managed', 600, 'plan_within_allowance', 90_000), False, id='paid-available'
-        ),
-        pytest.param(
-            TranscriptionAllowance('on_device', 0, 'plan_allowance_exhausted', 18_000), True, id='free-exhausted'
-        ),
-        pytest.param(
-            TranscriptionAllowance('on_device', 0, 'plan_allowance_exhausted', 90_000), True, id='paid-exhausted'
-        ),
-        pytest.param(TranscriptionAllowance('on_device', 0, 'subscription_inactive'), True, id='inactive'),
-        pytest.param(
-            TranscriptionAllowance('on_device', 0, 'usage_budget_exhausted', None), False, id='budget-exhausted'
-        ),
-        *(
-            pytest.param(TranscriptionAllowance('managed', None, reason, None), False, id=reason)
-            for reason in ('plan_unlimited', 'byok', 'marketplace_reviewer', 'release_probe', 'usage_budget_available')
-        ),
-        *(
-            pytest.param(TranscriptionAllowance('on_device', 0, reason), False, id=reason)
-            for reason in sorted(subscription.TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS)
-        ),
-    ],
-)
-def test_v2_one_allowance_drives_lock_and_both_dispatch_paths(
-    client, monkeypatch, dispatch, allowance, expected_lock, single_resolve_percentage
-):
-    """Stable free/paid answers preserve the response and lock; rollback uses the real legacy wrapper."""
-    _set_single_resolve_lever(monkeypatch, single_resolve_percentage)
-    resolver = Mock(return_value=allowance)
-    credits = Mock(wraps=subscription.has_transcription_credits)
-    monkeypatch.setattr(subscription, 'resolve_transcription_allowance', resolver)
-    monkeypatch.setattr(router, 'resolve_transcription_allowance', resolver)
-    monkeypatch.setattr(router, 'has_transcription_credits', credits)
-    dispatched = _capture_allowance_dispatch(monkeypatch, dispatch)
-    fallback = Mock()
-    monkeypatch.setattr(router, 'record_fallback', fallback)
-    attempts_before = (
-        REGISTRY.get_sample_value('omi_sync_dispatch_attempts_total', {'mode': 'inline', 'app_build': 'unknown'}) or 0.0
-    )
-
-    response = _post_sync(client, _filename(0))
-
-    _assert_queued_response(response)
-    assert dispatched['should_lock'] is expected_lock
-    if single_resolve_percentage == 0:
-        credits.assert_called_once_with('synthetic-uid')
-        expected_calls = [call('synthetic-uid', None)]
-        if not allowance.managed:
-            expected_calls.append(call('synthetic-uid'))
-        assert resolver.call_args_list == expected_calls
-    else:
-        credits.assert_not_called()
-        resolver.assert_called_once_with('synthetic-uid')
-    if dispatch == 'inline':
-        fallback.assert_called_once_with(
-            component='sync_dispatch',
-            from_mode='cloud_tasks',
-            to_mode='inline',
-            reason='dispatch_disabled',
-            outcome='recovered',
-        )
-        attempts_after = REGISTRY.get_sample_value(
-            'omi_sync_dispatch_attempts_total', {'mode': 'inline', 'app_build': 'unknown'}
-        )
-        assert attempts_after == attempts_before + 1
-    else:
-        fallback.assert_not_called()
-
-
 def _allowance(managed, reason):
     return TranscriptionAllowance(
         mode='managed' if managed else 'on_device',
@@ -360,89 +276,6 @@ def _allowance(managed, reason):
         reason=reason,
         limit_seconds=60,
     )
-
-
-@pytest.mark.parametrize('single_resolve_percentage', [None, 0], ids=['default', 'rollback'])
-@pytest.mark.parametrize('dispatch', ['cloud_tasks', 'inline'])
-@pytest.mark.parametrize(
-    'first,second,default_lock,rollback_lock',
-    [
-        (
-            _allowance(False, 'plan_allowance_exhausted'),
-            _allowance(False, 'allowance_unavailable'),
-            True,
-            False,
-        ),
-        (
-            _allowance(False, 'allowance_unavailable'),
-            _allowance(False, 'plan_allowance_exhausted'),
-            False,
-            True,
-        ),
-        (
-            _allowance(False, 'allowance_unavailable'),
-            _allowance(True, 'plan_within_allowance'),
-            False,
-            True,
-        ),
-    ],
-    ids=['persistent-then-transient', 'transient-then-persistent', 'nonmanaged-then-managed'],
-)
-def test_v2_allowance_sequence_races_and_rollback(
-    client, monkeypatch, dispatch, first, second, default_lock, rollback_lock, single_resolve_percentage
-):
-    """Real allowance objects distinguish the deliberate single-answer behavior from the legacy race."""
-    _set_single_resolve_lever(monkeypatch, single_resolve_percentage)
-    resolver = Mock(side_effect=[first, second])
-    credits = Mock(wraps=subscription.has_transcription_credits)
-    monkeypatch.setattr(subscription, 'resolve_transcription_allowance', resolver)
-    monkeypatch.setattr(router, 'resolve_transcription_allowance', resolver)
-    monkeypatch.setattr(router, 'has_transcription_credits', credits)
-    dispatched = _capture_allowance_dispatch(monkeypatch, dispatch)
-
-    response = _post_sync(client, _filename(0))
-
-    _assert_queued_response(response)
-    expected_lock = rollback_lock if single_resolve_percentage == 0 else default_lock
-    assert dispatched['should_lock'] is expected_lock
-    if single_resolve_percentage == 0:
-        credits.assert_called_once_with('synthetic-uid')
-        assert resolver.call_args_list == [call('synthetic-uid', None), call('synthetic-uid')]
-    else:
-        credits.assert_not_called()
-        resolver.assert_called_once_with('synthetic-uid')
-
-
-@pytest.mark.parametrize('single_resolve_percentage', [None, 0], ids=['default', 'rollback'])
-def test_v2_resolver_exception_never_durably_locks(client, monkeypatch, single_resolve_percentage):
-    _set_single_resolve_lever(monkeypatch, single_resolve_percentage)
-    answers = []
-    real_resolve = subscription.resolve_transcription_allowance
-
-    def resolve(uid, source=None):
-        answer = real_resolve(uid, source)
-        answers.append(answer)
-        return answer
-
-    resolver = Mock(side_effect=resolve)
-    credits = Mock(wraps=subscription.has_transcription_credits)
-    monkeypatch.setattr(subscription, 'resolve_transcription_allowance', resolver)
-    monkeypatch.setattr(subscription, 'is_marketplace_reviewer', lambda _: False)
-    monkeypatch.setattr(
-        subscription.users_db, 'is_byok_active', Mock(side_effect=RuntimeError('synthetic lookup failure'))
-    )
-    monkeypatch.setattr(router, 'resolve_transcription_allowance', resolver)
-    monkeypatch.setattr(router, 'has_transcription_credits', credits)
-    dispatched = _capture_allowance_dispatch(monkeypatch, 'cloud_tasks')
-
-    response = _post_sync(client, _filename(0))
-
-    _assert_queued_response(response)
-    assert dispatched['should_lock'] is False
-    assert [answer.reason for answer in answers] == ['allowance_unavailable'] * (
-        2 if single_resolve_percentage == 0 else 1
-    )
-    assert all(isinstance(answer, TranscriptionAllowance) for answer in answers)
 
 
 @pytest.mark.parametrize('single_resolve_percentage', [0, 100])
@@ -543,18 +376,6 @@ def test_v2_early_clamp_does_not_admit_malformed_marker(client):
     assert _capture_time_counter('rejected_malformed') == before + 1
 
 
-def test_early_retry_keeps_raw_name_content_identity_and_reuses_receipt(client, monkeypatch):
-    monkeypatch.setattr(router, 'compute_sync_content_id', compute_sync_content_id)
-    claims = Mock(side_effect=[{'outcome': 'held', 'result': {}}, {'outcome': 'completed', 'result': {}}])
-    monkeypatch.setattr(router, 'claim_sync_content', claims)
-    first = _post_sync(client, EARLY_NAME)
-    retry = _post_sync(client, EARLY_NAME)
-    assert first.status_code == retry.status_code == 202
-    assert claims.call_count == 2
-    assert claims.call_args_list[0].args[1] == claims.call_args_list[1].args[1]
-    assert first.json()['status'] == retry.json()['status'] == 'completed'
-
-
 def test_early_request_offset_preserves_capture_order_and_duration():
     receipt = 1800000000.0
     # Distinct reset dates cannot preserve bogus decades of wall-clock gap.
@@ -575,71 +396,40 @@ def test_early_offsets_follow_original_files_when_trimming_reverses_derived_star
     assert 1704067195.0 - offsets['newer'] == receipt - 1
 
 
-@pytest.mark.asyncio
-async def test_vad_segments_inherit_early_source_clock_even_after_crossing_floor(monkeypatch, tmp_path):
-    source = str(tmp_path / 'audio_omi_opus_16000_1_fs160_1704067199.wav')
-    derived = str(tmp_path / '1704067201.0.wav')
-    pipeline.AudioSegment.silent(duration=4000, frame_rate=16000).export(source, format='wav')
+def test_fresh_upload_preserves_checkpoint_target_and_id(client, monkeypatch):
+    from dataclasses import replace
+    from uuid import uuid4
+    from unittest.mock import AsyncMock
+    from utils.conversations import end_checkpoint
 
-    async def inline(_executor, function, *args, **kwargs):
-        return function(*args, **kwargs)
+    end_id = str(uuid4())
+    monkeypatch.setenv('END_CHECKPOINT_ENABLED', 'true')
+    monkeypatch.setattr(end_checkpoint, 'bind_batch_owner', AsyncMock(return_value='ending'))
+    monkeypatch.setattr(router, 'registered_record_response', AsyncMock(return_value=router.RecordUploadRoute.BATCH))
+    admitted = {}
 
-    monkeypatch.setattr(pipeline, 'run_blocking', inline)
-    monkeypatch.setattr(pipeline, 'vad_is_empty', lambda *_a, **_k: [{'start': 2.0, 'end': 4.0}])
-    segments, early = set(), {}
-    errors, _elapsed = await pipeline._run_sync_vad_phase([source], segments, early_segment_times=early)
-    assert not errors and segments == set(early) == {derived}
-    assert early[derived] == 1704067199
-    receipt = 1800000000.0
-    offsets = capture_clock.early_capture_clock_offsets(
-        [(derived, 1704067201.0, 2.0)], now=receipt, source_starts=early
+    async def accept(**kwargs):
+        admitted.update(kwargs)
+        kwargs['evidence'].batch_accepted = True
+        return JSONResponse(status_code=202, content={'job_id': 'batch'})
+
+    monkeypatch.setattr(router, 'accept_batch_upload', accept)
+    # An unbound upload is fresh only through the retired legacy-fresh promotion (plan C C11);
+    # pin a device-bound fresh decision so the checkpoint contract stays under test.
+    classify = router.classify_sync_lane
+    monkeypatch.setattr(
+        router,
+        'classify_sync_lane',
+        lambda *args, **kwargs: replace(classify(*args, **kwargs), lane=router.SyncLane.FRESH),
     )
-    assert 1704067201.0 - offsets[derived] == receipt - 2
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize('retrim', [False, True])
-async def test_coverage_derivatives_keep_original_early_clock_through_vad(monkeypatch, tmp_path, retrim):
-    from utils.sync.wal_audio_coverage import apply_wal_audio_coverage, build_sync_source_frame_maps
-
-    source = str(tmp_path / 'audio_omi_pcm16_16000_1704067199.wav')
-    pipeline.AudioSegment.silent(duration=4000, frame_rate=16000).export(source, format='wav')
-    claim = {
-        'capture_root': '123e4567-e89b-12d3-a456-426614174000',
-        'clock_epoch': 1,
-        'source_frame_start': 0,
-        'frame_count': 4,
-        'rate_hz': 16000,
-        'codec': 'pcm16',
-        'channel': 'mono',
-    }
-    mapping = build_sync_source_frame_maps(
-        {Path(source).name.replace('.wav', '.bin'): claim}, [source], {source: [16000] * 4}
-    )[source]
-    trimmed = apply_wal_audio_coverage(source, claim, [16000] * 4, [(2, 4)], frame_map=mapping)
-    assert trimmed is not None
-    if retrim:
-        [path] = trimmed['wav_paths']
-        mapping = trimmed['frame_maps'][path]
-        trimmed = apply_wal_audio_coverage(path, mapping['claim'], [16000] * 2, [(3, 4)], frame_map=mapping)
-        assert trimmed is not None
-
-    async def inline(_executor, function, *args, **kwargs):
-        return function(*args, **kwargs)
-
-    duration = 1 if retrim else 2
-    monkeypatch.setattr(pipeline, 'run_blocking', inline)
-    monkeypatch.setattr(pipeline, 'vad_is_empty', lambda *_a, **_k: [{'start': 0, 'end': duration}])
-    segments, early = set(), {}
-    errors, _ = await pipeline._run_sync_vad_phase(trimmed['wav_paths'], segments, trimmed['frame_maps'], {}, early)
-    assert not errors and segments == set(early) and len(early) == 1
-    [path] = segments
-    stamp = pipeline.get_timestamp_from_path(path)
-    assert stamp >= capture_clock.EARLIEST_CAPTURE_TIME.timestamp()
-    offsets = capture_clock.early_capture_clock_offsets(
-        [(path, stamp, duration)], now=1800000000.0, source_starts=early
+    response = client.post(
+        '/v2/sync-local-files',
+        params={'end_id': end_id},
+        files=[('files', (_filename(-600), bytes(32), 'application/octet-stream'))],
     )
-    assert stamp - offsets[path] == 1800000000.0 - duration
+    assert response.status_code == 202, response.text
+    assert (admitted['lane'], admitted['conversation_id']) == ('fresh', 'ending')
+    assert admitted['intake_context']['end_id'] == end_id
 
 
 def test_early_clock_does_not_forward_untrusted_client_session_bounds(client, monkeypatch):
@@ -662,6 +452,47 @@ def test_early_clock_does_not_forward_untrusted_client_session_bounds(client, mo
     assert response.status_code == 202, response.text
     assert captured['intake_context']['audio_start_seconds'] is None
     assert captured['intake_context']['audio_end_seconds'] is None
+
+
+@pytest.mark.parametrize(
+    'provenance,eligible',
+    [
+        ('device_bound', True),
+        ('unmatched', False),
+        ('legacy', False),
+        ('estimated', False),
+        ('recovered', False),
+        ('historical', False),
+    ],
+)
+def test_batch_tail_clock_requires_device_proof_and_original_fresh_lane(client, monkeypatch, provenance, eligible):
+    name = _filename(-86400 if provenance == 'historical' else -1800)
+    if provenance == 'estimated':
+        stem, stamp = name.rsplit('_', maxsplit=1)
+        name = f'{stem}_clkeabc123_{stamp}'
+    audio = b'\x01\0\0\0\x42'
+    claims = [{'name': name, 'sha256': hashlib.sha256(audio).hexdigest()}]
+    captured = {}
+
+    async def accept(**kwargs):
+        captured.update(kwargs)
+        return JSONResponse(status_code=202, content={'job_id': 'tail', 'status': 'queued'})
+
+    async def record_route(**_kwargs):
+        return router.RecordUploadRoute.BATCH
+
+    monkeypatch.setattr(router, 'verify_capture_manifest', lambda *_: None if provenance == 'legacy' else claims)
+    # The manifest verifies in 'unmatched', but the capture does not match the server conversation.
+    monkeypatch.setattr(router, '_capture_matches_server_conversation', lambda *_a, **_k: provenance != 'unmatched')
+    monkeypatch.setattr(router, 'registered_record_response', record_route)
+    monkeypatch.setattr(router, 'accept_batch_upload', accept)
+    headers = {'X-App-Platform': 'ios', 'X-Device-Id-Hash': '1234abcd'}
+    if provenance == 'recovered':
+        headers['X-Omi-Upload-Recovered'] = '1'
+
+    response = client.post('/v2/sync-local-files', files=[('files', (name, audio))], headers=headers)
+    assert response.status_code == 202, response.text
+    assert (captured['tail_capture_received_at'] is not None) is eligible
 
 
 @pytest.mark.parametrize('delta', [None, -10, 170], ids=['early', 'normal', 'future-skew'])
@@ -805,10 +636,10 @@ def test_v2_route_shifts_recording_session_bounds_to_server_clock(client, monkey
     assert intake['audio_end_seconds'] <= server_now + 2.0
 
 
-@patch('utils.sync.pipeline.get_syncing_file_temporal_signed_url', return_value='url')
-@patch('utils.sync.pipeline.prerecorded', return_value=(['word'], 'en'))
-@patch('utils.sync.pipeline.postprocess_words')
-@patch('utils.sync.pipeline.get_timestamp_from_path')
+@patch('utils.sync.legacy_segment_core.get_syncing_file_temporal_signed_url', return_value='url')
+@patch('utils.sync.legacy_segment_core.prerecorded', return_value=(['word'], 'en'))
+@patch('utils.sync.legacy_segment_core.postprocess_words')
+@patch('utils.sync.legacy_segment_core.get_timestamp_from_path')
 def _run_skewed_segment(
     raw_start, request_offset, bind_closest, mock_timestamp, mock_postprocess, _mock_prerecorded, _mock_signed_url
 ):
@@ -827,7 +658,6 @@ def _run_skewed_segment(
 
     from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
     from tests.unit.test_sync_cross_job_assignment import chunk, intake
-    from utils.sync import pipeline
 
     now_test = datetime.now(timezone.utc).timestamp()
     mock_timestamp.return_value = raw_start
@@ -848,15 +678,19 @@ def _run_skewed_segment(
 
     response = {'new_memories': set(), 'updated_memories': set()}
     errors: list = []
-    with patch('utils.sync.pipeline.get_closest_conversation_to_timestamps', side_effect=fake_closest), patch(
+    with patch(
+        'utils.sync.legacy_segment_core.get_closest_conversation_to_timestamps', side_effect=fake_closest
+    ), patch(
         'utils.conversations.lifecycle.ingest_sync_conversation',
         side_effect=lambda uid, incoming, **kw: intake(store, incoming, **kw),
-    ), patch('utils.sync.pipeline.identify_speakers_for_segments'), patch(
-        'utils.sync.pipeline.conversations_db.get_manual_speaker_receipt', return_value={}
     ), patch(
-        'utils.sync.pipeline.get_wav_duration', return_value=10
+        'utils.sync.legacy_segment_core.identify_speakers_for_segments'
+    ), patch(
+        'utils.sync.legacy_segment_core.conversations_db.get_manual_speaker_receipt', return_value={}
+    ), patch(
+        'utils.sync.legacy_segment_core.get_wav_duration', return_value=10
     ):
-        result = pipeline.process_segment(
+        result = legacy_segment_core.process_segment(
             'seg_123.wav',
             'u',
             response,
@@ -911,10 +745,10 @@ def test_1995_segment_stores_receipt_clock_pair_without_losing_duration():
     assert closest_seen['start'] == pytest.approx(receipt - 10, abs=0.01)
 
 
-@patch('utils.sync.pipeline.get_syncing_file_temporal_signed_url', return_value='url')
-@patch('utils.sync.pipeline.prerecorded', return_value=(['word'], 'en'))
-@patch('utils.sync.pipeline.postprocess_words')
-@patch('utils.sync.pipeline.get_timestamp_from_path')
+@patch('utils.sync.legacy_segment_core.get_syncing_file_temporal_signed_url', return_value='url')
+@patch('utils.sync.legacy_segment_core.prerecorded', return_value=(['word'], 'en'))
+@patch('utils.sync.legacy_segment_core.postprocess_words')
+@patch('utils.sync.legacy_segment_core.get_timestamp_from_path')
 def test_minimal_redrive_attach_lookup_compares_on_server_clock(
     mock_timestamp, mock_postprocess, _mock_prerecorded, _mock_signed_url
 ):
@@ -923,7 +757,6 @@ def test_minimal_redrive_attach_lookup_compares_on_server_clock(
 
     from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
     from tests.unit.test_sync_cross_job_assignment import conversations, intake
-    from utils.sync import pipeline
 
     now_test = datetime.now(timezone.utc).timestamp()
     mock_timestamp.return_value = now_test + 171
@@ -940,20 +773,20 @@ def test_minimal_redrive_attach_lookup_compares_on_server_clock(
     errors: list = []
     store = StrictFirestore()
     with patch.object(
-        pipeline.minimal_redrive, 'select_service', lambda *a, **k: ('modulate', 'multi', 'velma-2')
-    ), patch.object(pipeline.minimal_redrive, 'attach_target', fake_attach), patch(
+        legacy_segment_core.minimal_redrive, 'select_service', lambda *a, **k: ('modulate', 'multi', 'velma-2')
+    ), patch.object(legacy_segment_core.minimal_redrive, 'attach_target', fake_attach), patch(
         'utils.conversations.lifecycle.ingest_sync_conversation',
         side_effect=lambda uid, incoming, **kw: intake(store, incoming, **kw),
     ), patch(
-        'utils.sync.pipeline.get_closest_conversation_to_timestamps', return_value=None
+        'utils.sync.legacy_segment_core.get_closest_conversation_to_timestamps', return_value=None
     ), patch(
-        'utils.sync.pipeline.identify_speakers_for_segments'
+        'utils.sync.legacy_segment_core.identify_speakers_for_segments'
     ), patch(
-        'utils.sync.pipeline.conversations_db.get_manual_speaker_receipt', return_value={}
+        'utils.sync.legacy_segment_core.conversations_db.get_manual_speaker_receipt', return_value={}
     ), patch(
-        'utils.sync.pipeline.get_wav_duration', return_value=10
+        'utils.sync.legacy_segment_core.get_wav_duration', return_value=10
     ):
-        result = pipeline.process_segment(
+        result = legacy_segment_core.process_segment(
             'seg_123.wav',
             'u',
             response,
@@ -1082,10 +915,10 @@ def test_lineage_planner_binds_skewed_segment_on_server_clock(monkeypatch):
     assert unshifted_reasons['segment.wav'] == 'unbound'
 
 
-@patch('utils.sync.pipeline.get_syncing_file_temporal_signed_url', return_value='url')
-@patch('utils.sync.pipeline.prerecorded', return_value=(['word'], 'en'))
-@patch('utils.sync.pipeline.postprocess_words')
-@patch('utils.sync.pipeline.get_timestamp_from_path')
+@patch('utils.sync.legacy_segment_core.get_syncing_file_temporal_signed_url', return_value='url')
+@patch('utils.sync.legacy_segment_core.prerecorded', return_value=(['word'], 'en'))
+@patch('utils.sync.legacy_segment_core.postprocess_words')
+@patch('utils.sync.legacy_segment_core.get_timestamp_from_path')
 def test_lineage_bound_skewed_segment_never_consults_the_closest_lookup(
     mock_timestamp, mock_postprocess, _mock_prerecorded, _mock_signed_url
 ):
@@ -1094,7 +927,6 @@ def test_lineage_bound_skewed_segment_never_consults_the_closest_lookup(
 
     from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
     from tests.unit.test_sync_cross_job_assignment import chunk, conversations, intake
-    from utils.sync import pipeline
 
     now_test = datetime.now(timezone.utc).timestamp()
     mock_timestamp.return_value = now_test + 171
@@ -1107,15 +939,15 @@ def test_lineage_bound_skewed_segment_never_consults_the_closest_lookup(
     store.rows[('users', 'u', 'conversations', 'live')] = dict(live)
     response = {'new_memories': set(), 'updated_memories': set()}
     errors: list = []
-    with patch('utils.sync.pipeline.get_closest_conversation_to_timestamps') as mock_closest, patch(
+    with patch('utils.sync.legacy_segment_core.get_closest_conversation_to_timestamps') as mock_closest, patch(
         'utils.conversations.lifecycle.ingest_sync_conversation',
         side_effect=lambda uid, incoming, **kw: intake(store, incoming, **kw),
-    ), patch('utils.sync.pipeline.identify_speakers_for_segments'), patch(
-        'utils.sync.pipeline.conversations_db.get_manual_speaker_receipt', return_value={}
+    ), patch('utils.sync.legacy_segment_core.identify_speakers_for_segments'), patch(
+        'utils.sync.legacy_segment_core.conversations_db.get_manual_speaker_receipt', return_value={}
     ), patch(
-        'utils.sync.pipeline.get_wav_duration', return_value=10
+        'utils.sync.legacy_segment_core.get_wav_duration', return_value=10
     ):
-        result = pipeline.process_segment(
+        result = legacy_segment_core.process_segment(
             'seg_123.wav',
             'u',
             response,
@@ -1249,10 +1081,10 @@ def test_store_sync_audio_chunk_passes_playback_start_to_the_upload():
     assert uploaded == [{'timestamp': raw_start, 'playback_start': raw_start - 171, 'bytes': b'\x00' * 3200}]
 
 
-@patch('utils.sync.pipeline.get_syncing_file_temporal_signed_url', return_value='url')
-@patch('utils.sync.pipeline.prerecorded', return_value=(['word'], 'en'))
-@patch('utils.sync.pipeline.postprocess_words')
-@patch('utils.sync.pipeline.get_timestamp_from_path')
+@patch('utils.sync.legacy_segment_core.get_syncing_file_temporal_signed_url', return_value='url')
+@patch('utils.sync.legacy_segment_core.prerecorded', return_value=(['word'], 'en'))
+@patch('utils.sync.legacy_segment_core.postprocess_words')
+@patch('utils.sync.legacy_segment_core.get_timestamp_from_path')
 def test_skewed_private_cloud_chunk_persist_normalized_playback_start(
     mock_timestamp, mock_postprocess, _mock_prerecorded, _mock_signed_url
 ):
@@ -1261,7 +1093,6 @@ def test_skewed_private_cloud_chunk_persist_normalized_playback_start(
 
     from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
     from tests.unit.test_sync_cross_job_assignment import intake
-    from utils.sync import pipeline
 
     now_test = datetime.now(timezone.utc).timestamp()
     mock_timestamp.return_value = now_test + 171
@@ -1276,25 +1107,25 @@ def test_skewed_private_cloud_chunk_persist_normalized_playback_start(
     response = {'new_memories': set(), 'updated_memories': set()}
     errors: list = []
     store = StrictFirestore()
-    with patch('utils.sync.pipeline._store_intake_audio', side_effect=fake_store_intake_audio), patch(
+    with patch('utils.sync.legacy_segment_core._store_intake_audio', side_effect=fake_store_intake_audio), patch(
         # The bridge finalize follows a real private-cloud conversation; the
         # store-chain kwargs under test are already captured by then.
-        'utils.sync.pipeline.finish_sync_segment'
+        'utils.sync.legacy_segment_core.finish_sync_segment'
     ), patch(
         'utils.conversations.lifecycle.ingest_sync_conversation',
         side_effect=lambda uid, incoming, **kw: intake(store, incoming, **kw),
     ), patch(
-        'utils.sync.pipeline.get_closest_conversation_to_timestamps', return_value=None
+        'utils.sync.legacy_segment_core.get_closest_conversation_to_timestamps', return_value=None
     ), patch(
-        'utils.sync.pipeline.identify_speakers_for_segments'
+        'utils.sync.legacy_segment_core.identify_speakers_for_segments'
     ), patch(
-        'utils.sync.pipeline.conversations_db.get_manual_speaker_receipt', return_value={}
+        'utils.sync.legacy_segment_core.conversations_db.get_manual_speaker_receipt', return_value={}
     ), patch(
-        'utils.sync.pipeline.get_wav_duration', return_value=10
+        'utils.sync.legacy_segment_core.get_wav_duration', return_value=10
     ), patch(
-        'utils.sync.pipeline._download_audio_bytes', return_value=b'wav'
+        'utils.sync.legacy_segment_core._download_audio_bytes', return_value=b'wav'
     ):
-        result = pipeline.process_segment(
+        result = legacy_segment_core.process_segment(
             'seg_123.wav',
             'u',
             response,
@@ -1319,18 +1150,6 @@ def test_v2_empty_or_torn_header_is_noop_even_with_invalid_clock(client, payload
     assert response.status_code == 200
     assert response.json() == {'new_memories': [], 'updated_memories': []}
     router.create_sync_job.assert_not_called()
-
-
-def test_v2_mixed_empty_invalid_clock_and_valid_audio_keeps_audio(client):
-    response = client.post(
-        '/v2/sync-local-files',
-        files=[
-            ('files', (_filename(5 * 365 * 86400), b'')),
-            ('files', (_filename(-10), b'\x01\x00\x00\x00\x42')),
-        ],
-    )
-    assert response.status_code == 202
-    router.create_sync_job.assert_called_once()
 
 
 def test_v2_invalid_filename_returns_closed_code_with_legacy_string_detail(client):

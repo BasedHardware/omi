@@ -29,6 +29,7 @@ WebSocket: send raw PCM16 chunks, receive JSON segments in real-time.
 - AGC normalization for quiet BLE microphone audio
 - Built-in speaker diarization
 - Query params: `sample_rate` (default 16000), `vad_threshold`, `hangover_s`
+- Send text `"flush"` to receive final segments followed by `{"type":"flushed"}` and continue on the same clock.
 - Send text `"finalize"` to end session
 - No punctuation (RNNT limitation — lowercase output)
 

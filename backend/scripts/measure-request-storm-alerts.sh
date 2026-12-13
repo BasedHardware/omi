@@ -9,7 +9,7 @@ END="${2:-2026-10-12T04:00:00Z}"
 OUT="${3:-$(mktemp -d -t omi-request-storm)}"
 mkdir -p "$OUT"
 metric='metric.type="loadbalancing.googleapis.com/https/request_count" AND resource.type="https_lb_rule" AND resource.labels.project_id="based-hardware"'
-edge="$metric AND metric.labels.response_code=\"429\" AND (resource.labels.backend_target_name=\"custom-domains-api-omi-me-backend-49a4-be\" OR resource.labels.backend_target_name=\"custom-domains-api-omi-me-backend-sync-49a4-be\" OR resource.labels.backend_target_name=\"custom-domains-api-omi-me-backend-listen-49a4-be\")"
+edge="$metric AND metric.labels.response_code=\"429\" AND (resource.labels.backend_target_name=\"custom-domains-api-omi-me-backend-49a4-be\" OR resource.labels.backend_target_name=\"custom-domains-api-omi-me-backend-sync-49a4-be\" OR resource.labels.backend_target_name=\"custom-domains-api-omi-me-backend-listen-49a4-be\" OR resource.labels.backend_target_name=\"custom-domains-api-omi-me-receipts-49a4-be\")"
 sync="$metric AND resource.labels.backend_target_name=\"custom-domains-api-omi-me-backend-sync-49a4-be\""
 fetch() {
   # Feed Authorization through stdin config: never print tokens or place them in argv.

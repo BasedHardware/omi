@@ -459,7 +459,8 @@ def split_transport():
 
 
 @pytest.fixture
-def interrupted_promotion(tmp_path, monkeypatch):
+def interrupted_promotion(tmp_path, monkeypatch, request):
+    staged_backend = getattr(request, "param", False)
     wire = 'holdback-v1;backend-donor;backend-donor=100;5;7200'
     inverse = {'backend-donor': 100}
     run_id, source, control = 456, 'a' * 40, 'b' * 40
@@ -480,7 +481,7 @@ def interrupted_promotion(tmp_path, monkeypatch):
     writes = []
     crash = True
 
-    def request(method, url, *, timeout, body=None):
+    def cloud_request(method, url, *, timeout, body=None):
         nonlocal crash
         if method == 'GET':
             return doc
@@ -496,7 +497,7 @@ def interrupted_promotion(tmp_path, monkeypatch):
             raise ConnectionError('runner lost after Cloud Run accepted PATCH')
         doc.update(observedGeneration=generation, trafficStatuses=doc['traffic'], reconciling=False)
 
-    transport = canary.CloudRunTraffic('example', 'us-central1', 'backend', request)
+    transport = canary.CloudRunTraffic('example', 'us-central1', 'backend', cloud_request)
     transport.promotion = dict(
         schema=1,
         service='backend',
@@ -510,8 +511,12 @@ def interrupted_promotion(tmp_path, monkeypatch):
         binding=binding,
         candidate='backend-candidate',
     )
+    first_share = 95
+    if staged_backend:
+        transport.promotion['staged_backend'] = True
+        first_share = 10
     with pytest.raises(ConnectionError):
-        transport.replace(transport.read(), {'backend-candidate': 95, 'backend-donor': 5})
+        transport.replace(transport.read(), {'backend-candidate': first_share, 'backend-donor': 100 - first_share})
     assert doc['trafficStatuses'] == [donor, tag]
     assert canary.RECOVERY_ANNOTATION in writes[0]['annotations']
 
@@ -529,7 +534,7 @@ def interrupted_promotion(tmp_path, monkeypatch):
     )
     run_path = tmp_path / 'run.json'
     run_path.write_text(json.dumps(run))
-    monkeypatch.setattr(canary, 'gcloud_json', request)
+    monkeypatch.setattr(canary, 'gcloud_json', cloud_request)
     args = [
         'recover-run',
         '--project',
@@ -546,6 +551,49 @@ def interrupted_promotion(tmp_path, monkeypatch):
     return doc, writes, args, transport
 
 
+@pytest.mark.parametrize(
+    ('settles_after', 'accepted'),
+    [(161, True), (canary.TRAFFIC_SETTLE_SECONDS + 30, False)],
+    ids=['slow-prod-step', 'never-settles'],
+)
+def test_traffic_move_waits_for_cloud_run_to_place_the_receiving_revision(monkeypatch, settles_after, accepted):
+    clock = [0.0]
+    monkeypatch.setattr(canary.time, 'monotonic', lambda: clock[0])
+    monkeypatch.setattr(canary.time, 'sleep', lambda seconds: clock.__setitem__(0, clock[0] + max(seconds, 1)))
+    donor = dict(type=canary.REVISION_TARGET, revision='backend-donor', percent=100)
+    doc = dict(
+        name='projects/example/locations/us-central1/services/backend',
+        uid='service-uid',
+        etag='original',
+        generation='7',
+        observedGeneration='7',
+        traffic=[donor],
+        trafficStatuses=[donor],
+    )
+
+    def cloud_request(method, url, *, timeout, body=None):
+        if method == 'PATCH':
+            doc.update(body, generation='8', etag='etag-8', reconciling=True)
+        elif doc.get('reconciling') and clock[0] >= settles_after:
+            doc.update(observedGeneration='8', trafficStatuses=doc['traffic'], reconciling=False)
+        return doc
+
+    transport = canary.CloudRunTraffic('example', 'us-central1', 'backend', cloud_request)
+    target = {'backend-candidate': 50, 'backend-donor': 50}
+    if accepted:
+        transport.replace(transport.read(), target)
+        assert transport.read().observed == target
+    else:
+        with pytest.raises(RuntimeError, match='traffic_move_not_observed'):
+            transport.replace(transport.read(), target)
+
+
+@pytest.mark.parametrize(
+    'interrupted_promotion',
+    [False, True],
+    indirect=True,
+    ids=['original-holdback', 'scored-backend'],
+)
 def test_recover_run_restores_interrupted_move_without_completed_receipt(interrupted_promotion, monkeypatch):
     doc, writes, args, _ = interrupted_promotion
     floor = Mock(return_value=True)

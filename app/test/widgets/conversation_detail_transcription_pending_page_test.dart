@@ -57,6 +57,8 @@ Future<(ConversationDetailProvider, AppLocalizations)> _pumpPage(
   ConversationsV3Provider? v3,
   bool firstFrameOnly = false,
   Future<ConversationByIdResult> Function(String)? fetchResult,
+  ConversationReprocessCall? reprocess,
+  Locale? locale,
 }) async {
   final conversations = ConversationProvider(isSignedIn: () => false)
     ..conversations = [initial]
@@ -66,7 +68,7 @@ Future<(ConversationDetailProvider, AppLocalizations)> _pumpPage(
     ..conversationDetailsFetcherOverride = (_) async => fetched ?? initial;
   final apps = AppProvider();
   final detail = ConversationDetailProvider(
-    reprocess: heldWireReprocess(409, heldReprocess409Body),
+    reprocess: reprocess ?? heldWireReprocess(409, heldReprocess409Body),
     fetchConversation: (_) async => fetched ?? initial,
     fetchConversationResult: fetchResult,
   )..setProviders(apps, conversations);
@@ -79,6 +81,7 @@ Future<(ConversationDetailProvider, AppLocalizations)> _pumpPage(
       key: _boundary,
       child: MaterialApp(
         debugShowCheckedModeBanner: false,
+        locale: locale,
         theme: buildOmiTheme(brightness: OmiColors.active == OmiPalette.light ? Brightness.light : Brightness.dark),
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
@@ -185,8 +188,6 @@ class _LiveCapture extends ChangeNotifier implements CaptureProvider {
   @override
   Iterable<String> get locallyReceivedSegmentIds => const [];
   @override
-  bool get isPhoneMicBatchRecording => false;
-  @override
   String? get liveCaptureSource => 'omi';
   @override
   String? get activeRecordingId => null;
@@ -196,6 +197,10 @@ class _LiveCapture extends ChangeNotifier implements CaptureProvider {
   bool get localPreviewAdmitted => true;
   @override
   bool get liveWordsShown => true;
+  @override
+  bool get livePreviewNeedsSetup => false;
+  @override
+  DateTime? get liveCaptureStartedAt => null;
   @override
   String? get verifiedLiveServerRecordingId => SharedPreferencesUtil().uid == ownerUid ? recordingId : null;
   @override
@@ -366,7 +371,7 @@ void main() {
     TranscriptionPendingConversations.reset();
   });
 
-  testWidgets('legacy, cached detail copy: Generate Summary gives way to the notice after the 409', (tester) async {
+  testWidgets('legacy, detail copy marked overdue: the notice from the start, no Generate Summary', (tester) async {
     SummaryGenerationV2Gate.debugOverride = false;
     if (_evidence.isNotEmpty) {
       await tester.runAsync(_loadEvidenceFonts);
@@ -379,7 +384,28 @@ void main() {
       addTearDown(() => OmiColors.active = previousPalette);
     }
     final (detail, l10n) = await _pumpPage(tester, heldDetail());
-    // Before any answer the server copy alone offers Generate Summary under its stand-in title.
+    expect(TranscriptionPendingConversations.contains(heldConversationId), isFalse);
+    await expectNoticeOnly(tester, l10n);
+    await _captureEvidence(tester, '001-mobile-ios-legacy-detail-overdue-before-tap');
+    debugDefaultTargetPlatformOverride = null;
+    await _drain(tester);
+  });
+
+  testWidgets('legacy, older server\'s cached detail copy: Generate Summary gives way to the notice after the 409',
+      (tester) async {
+    SummaryGenerationV2Gate.debugOverride = false;
+    if (_evidence.isNotEmpty) {
+      await tester.runAsync(_loadEvidenceFonts);
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      tester.view.physicalSize = const Size(393 * 3, 852 * 3);
+      tester.view.devicePixelRatio = 3;
+      addTearDown(tester.view.reset);
+      final previousPalette = OmiColors.active;
+      OmiColors.active = OmiPalette.dark;
+      addTearDown(() => OmiColors.active = previousPalette);
+    }
+    final (detail, l10n) = await _pumpPage(tester, heldDetailOlderServer());
+    // Without `transcription_wait` the copy alone offers Generate Summary under its stand-in title.
     expect(find.text(l10n.generateSummary), findsOneWidget);
     expect(_shownTitle(TranscriptionPendingConversations.serverHoldTitle), findsOneWidget);
     await tester.tap(find.text(l10n.generateSummary));
@@ -424,4 +450,40 @@ void main() {
     await _drain(tester);
     TranscriptionPendingConversations.reset();
   });
+
+  for (final redesigned in [false, true]) {
+    for (final (code, localizedMessage) in <(String?, String Function(AppLocalizations)?)>[
+      ('byok_quota', (l10n) => l10n.summaryProviderQuota),
+      ('byok_rate_limit', (l10n) => l10n.summaryProviderRateLimit),
+      ('byok_invalid_key', (l10n) => l10n.summaryProviderInvalidKey),
+      ('byok_future_code', null),
+      (null, null),
+    ]) {
+      testWidgets('French provider account message for $code (redesign=$redesigned)', (tester) async {
+        SummaryGenerationV2Gate.debugOverride = redesigned;
+        const rawMessage = 'Raw gateway text';
+        final (detail, l10n) = await _pumpPage(
+          tester,
+          heldDetail(),
+          locale: const Locale('fr'),
+          reprocess: heldWireReprocess(429, {
+            'detail': {if (code != null) 'code': code, 'message': rawMessage},
+          }),
+        );
+
+        expect(await detail.reprocessConversation(appId: 'omi-default-summary'), isFalse);
+        await _settle(tester);
+
+        expect(l10n.localeName, 'fr');
+        if (localizedMessage == null) {
+          expect(find.text(rawMessage), findsOneWidget);
+        } else {
+          expect(localizedMessage(l10n), isNot(localizedMessage(lookupAppLocalizations(const Locale('en')))));
+          expect(find.text(localizedMessage(l10n)), findsOneWidget);
+          expect(find.text(rawMessage), findsNothing);
+        }
+        await _drain(tester);
+      });
+    }
+  }
 }

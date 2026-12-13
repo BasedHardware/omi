@@ -410,7 +410,18 @@ def _make_pass(
             vectors=vectors,
             owner_reserved=bool(final_result.get('owner_reserved')),
         )
-        final_result.update(metadata=metadata, segments=passed)
+        owner_name_decisive = metadata.pop('owner_name_decisive', False)
+        final_result.update(
+            metadata=metadata,
+            segments=passed,
+            owner_profile_compared=(
+                audio_result['coverage'] == 1.0
+                and 'user' in cache
+                and getattr(cache, 'complete', True)
+                and metadata.get('naming_outcome') == 'compatible'
+                and owner_name_decisive
+            ),
+        )
         final_pcm.clear()
         final_words.clear()
     return segments, audio_result
@@ -568,6 +579,7 @@ def _run_shadow(uid: str, conversation_id: str) -> None:
                                     candidate,
                                     expected_updated_at=raw.get('updated_at'),
                                     clock_offset=metadata['comparison']['clock_offset_seconds'],
+                                    owner_profile_compared=final_result.get('owner_profile_compared') is True,
                                 )
                         _store_result(uid, conversation_id, metadata, version='v2')
     except RecordOwnerContention:

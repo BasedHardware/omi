@@ -358,8 +358,6 @@ def _localize(name: str, value: str, topology: Topology) -> str | None:
     local = local_address(value, topology)
     if local is not None:
         return local
-    if name == "EDGE_SHADOW_URL":
-        return ""
     if _is_remote(value) and name not in _NEVER_DIALLED:
         # An address this stack has no stand-in for. Fail closed instead of
         # letting a local process dial a production or staging host.

@@ -4,7 +4,7 @@ import json
 import math
 import uuid
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Tuple, Union, cast
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union, cast
 from config.action_item_reminder_policy import should_schedule_action_item_reminder
 from firebase_admin import messaging, auth
 import database.notifications as notification_db
@@ -255,8 +255,13 @@ def _send_to_user(
     client_displayed: bool = False,
     display_title: Optional[str] = None,
     display_body: Optional[str] = None,
+    before_send: Optional[Callable[[], bool]] = None,
 ) -> int:
-    """Send a message to all user's devices using batch send. Returns count of successful sends."""
+    """Send a message to all user's devices using batch send. Returns count of successful sends.
+
+    ``before_send`` is the sender's last word, asked after every read here and right before FCM:
+    False sends nothing.
+    """
     try:
         if account_deletion_blocks_user_work(user_id):
             logger.info('notification suppressed reason=account_deletion')
@@ -285,6 +290,10 @@ def _send_to_user(
         )
         for token in tokens
     ]
+
+    if before_send is not None and not before_send():
+        logger.info('notification suppressed reason=sender_declined')
+        return 0
 
     try:
         response = _send_messages(messages)
@@ -374,7 +383,12 @@ def send_notification(
 
 
 def send_notification_result(
-    user_id: str, title: str, body: str, data: Optional[Dict[str, Any]] = None, tokens: Optional[List[str]] = None
+    user_id: str,
+    title: str,
+    body: str,
+    data: Optional[Dict[str, Any]] = None,
+    tokens: Optional[List[str]] = None,
+    before_send: Optional[Callable[[], bool]] = None,
 ) -> int:
     """send_notification with the successful-send count returned.
 
@@ -386,7 +400,7 @@ def send_notification_result(
     body = to_plain_text(body)
     tag = _generate_notification_tag(user_id, title, body, data)
     notification = messaging.Notification(title=title, body=body)
-    return _send_to_user(user_id, tag, notification=notification, data=data, tokens=tokens)
+    return _send_to_user(user_id, tag, notification=notification, data=data, tokens=tokens, before_send=before_send)
 
 
 async def send_notification_async(

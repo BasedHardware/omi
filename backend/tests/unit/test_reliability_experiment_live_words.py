@@ -127,7 +127,7 @@ async def test_audio_during_the_dial_is_sent_first_then_live_audio(h):
     await until(lambda: h.raw.send.call_count == 3)
     assert [call.args[0] for call in h.raw.send.call_args_list] == [first, second, third]
     # The dial used the language the phone asked for and nothing of a listening session.
-    assert h.dial.call_args.args[1:] == (16000, 'en') and h.dial.call_args.kwargs == {'uid': 'owner'}
+    assert h.dial.call_args.args[1:] == (16000, 'en') and h.dial.call_args.kwargs == {}
     phone.leave()
     await asyncio.wait_for(task, timeout=1)
     h.raw.finish.assert_called_once()

@@ -17,6 +17,7 @@ from utils.api_key_families import (
 )
 from utils.executors import ExecutorSaturatedError, critical_executor, db_executor, run_blocking
 from utils.ladder_v1 import enforce_daily_cap
+from utils.mcp_key_telemetry import schedule_mcp_key_first_used
 from config import ladder_v1 as ladder_policy
 from utils.log_sanitizer import sanitize
 from utils.observability.api_keys import record_api_key_repairs
@@ -113,6 +114,7 @@ async def get_uid_from_mcp_api_key(
     user_data = auth_result.context
     if not user_data:
         raise HTTPException(status_code=401, detail=unknown_api_key_detail(MCP_FAMILY))
+    schedule_mcp_key_first_used(user_data)
     user_id = user_data["user_id"]
     await _enforce_account_deletion_access(user_id)
     await _enforce_cutover_access(user_id, request)
@@ -158,6 +160,7 @@ async def get_mcp_api_key_auth(
     user_data = auth_result.context
     if not user_data:
         raise HTTPException(status_code=401, detail=unknown_api_key_detail(MCP_FAMILY))
+    schedule_mcp_key_first_used(user_data)
 
     await _enforce_account_deletion_access(user_data["user_id"])
     await _enforce_cutover_access(user_data["user_id"], request)

@@ -19,7 +19,7 @@ import 'package:omi/utils/reliability_experiments.dart';
 /// [outlineAttempts] held requests, and the summary request up to [summaryAttempts].
 ///
 /// It owns no polling and changes nothing on screen by itself. One run per conversation at a time.
-/// Only an answer that carries news is applied: the conversation left live, or its summary is stored.
+/// Only an answer that carries news is applied: the conversation left live, a title arrived, or its summary is stored.
 /// A request that fails, or a server that does not hold the request, ends the run; the app's existing
 /// polls carry on as before, so the baseline behaviour is the fallback. Off, [start] does nothing.
 class SummaryWaitAfterEnd {
@@ -89,11 +89,18 @@ class SummaryWaitAfterEnd {
       await apply(conversationId, outline.result, settled: outline.settled);
       // The outline step already found the summary stored: nothing left to wait for.
       if (outline.settled) return;
+      // A writing row can precede its title. Keep that independent update while notes are pending.
+      var shownTitle = outline.result.item!.structured.title.trim();
       // The summary step.
       for (var attempt = 0; attempt < summaryAttempts; attempt++) {
         final answer = await wait(conversationId, untilOutline: false);
         if (!active(conversationId) || answer.result.item == null) return;
         if (answer.settled) return apply(conversationId, answer.result, settled: true);
+        final title = answer.result.item!.structured.title.trim();
+        if (title.isNotEmpty && title != shownTitle) {
+          await apply(conversationId, answer.result, settled: false);
+          shownTitle = title;
+        }
       }
     } catch (_) {
       // The wait only brings the answer sooner: the app's own polls are the fallback and show the

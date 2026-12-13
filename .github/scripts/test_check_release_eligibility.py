@@ -206,13 +206,13 @@ class WorkflowContractTests(unittest.TestCase):
         cases = (
             (
                 "missing setup",
-                "    - name: Set up uv for canonical checks\n      uses: astral-sh/setup-uv@ecd24dd710f2fb0dca1693a67af11fc4a5c5ec84\n      with:\n        # Exact version resolves locally; an unset version means \"latest\",\n        # which fetches the astral-sh/versions manifest and has hard-failed\n        # CI on that network call. Matches backend/Dockerfile UV_VERSION.\n        version: \"0.11.13\"\n        enable-cache: true\n        cache-dependency-glob: backend/openapi-requirements.txt\n\n",
+                "    - name: Set up uv for canonical checks\n      uses: astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a\n      with:\n        # v7.4 resolves an exact version offline; 7.5 and later fetch the\n        # astral-sh/versions manifest on every install and hard-fail CI when\n        # that single request blips. Matches backend/Dockerfile UV_VERSION.\n        version: \"0.11.13\"\n        enable-cache: true\n        cache-dependency-glob: backend/openapi-requirements.txt\n\n",
                 "",
                 "release eligibility is missing its uv setup step",
             ),
             (
                 "unpinned-or-wrong setup",
-                "uses: astral-sh/setup-uv@ecd24dd710f2fb0dca1693a67af11fc4a5c5ec84",
+                "uses: astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a",
                 "uses: astral-sh/setup-uv@v7",
                 "release eligibility uv setup step must use the pinned setup action",
             ),
@@ -230,7 +230,7 @@ class WorkflowContractTests(unittest.TestCase):
             ),
             (
                 "setup after preflight",
-                "    - name: Set up uv for canonical checks\n      uses: astral-sh/setup-uv@ecd24dd710f2fb0dca1693a67af11fc4a5c5ec84\n      with:\n        # Exact version resolves locally; an unset version means \"latest\",\n        # which fetches the astral-sh/versions manifest and has hard-failed\n        # CI on that network call. Matches backend/Dockerfile UV_VERSION.\n        version: \"0.11.13\"\n        enable-cache: true\n        cache-dependency-glob: backend/openapi-requirements.txt\n\n",
+                "    - name: Set up uv for canonical checks\n      uses: astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a\n      with:\n        # v7.4 resolves an exact version offline; 7.5 and later fetch the\n        # astral-sh/versions manifest on every install and hard-fail CI when\n        # that single request blips. Matches backend/Dockerfile UV_VERSION.\n        version: \"0.11.13\"\n        enable-cache: true\n        cache-dependency-glob: backend/openapi-requirements.txt\n\n",
                 "",
                 "release eligibility must set up uv before the canonical preflight",
             ),
@@ -287,6 +287,51 @@ class WorkflowContractTests(unittest.TestCase):
         text = text.replace(setup, "", 1) + setup
         action.write_text(text, encoding="utf-8")
         self.assertIn("release eligibility must set up Bun before the canonical preflight", CHECKER.validate(root))
+
+    def test_node_setup_is_required_pinned_and_before_canonical_preflight(self) -> None:
+        setup = (
+            "    - name: Set up Node for canonical checks\n"
+            "      uses: actions/setup-node@v7\n"
+            "      with:\n"
+            "        node-version: '22.22.0'\n\n"
+        )
+        cases = (
+            ("missing", setup, "", "release eligibility is missing its Node setup step"),
+            (
+                "unpinned action",
+                "uses: actions/setup-node@v7",
+                "uses: actions/setup-node@v6",
+                "release eligibility Node setup step must use the pinned setup action",
+            ),
+            (
+                "wrong runtime",
+                "node-version: '22.22.0'",
+                "node-version: '24.22.3'",
+                "release eligibility Node setup must pin Node 22.22.0 (ICU 77.1)",
+            ),
+            (
+                "conditional",
+                "    - name: Set up Node for canonical checks\n      uses:",
+                "    - name: Set up Node for canonical checks\n      if: github.ref == 'refs/heads/main'\n      uses:",
+                "release eligibility Node setup step must not be conditionally skipped or tolerated",
+            ),
+        )
+        for name, old, new, expected in cases:
+            with self.subTest(name=name):
+                root = self.fixture_root()
+                action = root / ".github/actions/release-eligibility/action.yml"
+                text = action.read_text(encoding="utf-8")
+                self.assertIn(old, text)
+                action.write_text(text.replace(old, new, 1), encoding="utf-8")
+                self.assertIn(expected, CHECKER.validate(root))
+
+        root = self.fixture_root()
+        action = root / ".github/actions/release-eligibility/action.yml"
+        text = action.read_text(encoding="utf-8")
+        self.assertIn(setup, text)
+        text = text.replace(setup, "", 1) + setup
+        action.write_text(text, encoding="utf-8")
+        self.assertIn("release eligibility must set up Node before the canonical preflight", CHECKER.validate(root))
 
     def test_critical_action_steps_cannot_be_skipped_or_fail_open(self) -> None:
         cases = (

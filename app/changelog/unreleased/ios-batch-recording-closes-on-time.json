@@ -1,0 +1,4 @@
+{
+  "change": "Pendant recordings in batch mode finish and sync right after you stop talking, instead of waiting for the next sound",
+  "platforms": ["ios"]
+}

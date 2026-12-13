@@ -3,6 +3,7 @@
 import logging
 import time
 from datetime import datetime, timezone, timedelta
+from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from google.cloud import firestore
 from database import firestore_transaction_retry
 from database._client import get_firestore_client
@@ -122,7 +123,7 @@ def discover(database, now, *, pages=20, budget_seconds=DISCOVERY_BUDGET_SECONDS
             chunk = rows[start : start + DISCOVERY_TRANSACTION_ROWS]
             final_chunk = start + DISCOVERY_TRANSACTION_ROWS >= len(rows)
 
-            @firestore.transactional
+            @track_queue_transaction(firestore.transactional)
             def initialize(tx):
                 # Every row's dream_due state is consumed: for eligible rows it
                 # is the no-clobber guard against concurrent mark_dirty/finish
@@ -165,8 +166,10 @@ def discover(database, now, *, pages=20, budget_seconds=DISCOVERY_BUDGET_SECONDS
                     if eligible_owners[row.id]:
                         if row.id not in queued:
                             tx.set(target, {'due_at': due_time(states.get(row.id, {}), now)})
+                            stage_queue_rows(tx, 'dream_due', 'in')
                     elif row.id in queued:
                         tx.delete(target)
+                        stage_queue_rows(tx, 'dream_due', 'done')
                 if listed is None and final_chunk:
                     tx.set(cursor, {'after': rows[-1].id})
 

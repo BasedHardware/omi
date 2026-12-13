@@ -12,11 +12,24 @@ import pathlib
 import re
 import sys
 
-from mercury_costs import days, infra_rows, load_map, spend_saas_rows
+from mercury_costs import (
+    CODING_PLAN_VENDORS,
+    classify,
+    coding_plan_rows,
+    days,
+    infra_rows,
+    load_map,
+    spend_saas_rows,
+)
+import finops_config
 import load_mercury
 
 HERE = pathlib.Path(__file__).resolve().parent
-BASIS = HERE / 'spend_basis.json'
+BASIS: pathlib.Path | None = None
+
+
+def basis_path() -> pathlib.Path:
+    return BASIS if BASIS is not None else finops_config.resolve('spend_basis.json')
 
 
 def read(raw: pathlib.Path, filename: str, default=None):
@@ -29,6 +42,25 @@ def amount(value) -> float:
     if not math.isfinite(result):
         raise ValueError('non-finite spend')
     return result
+
+
+# Dated one-off prod GCP charges (one_time_events.json) are a memo, outside both margins:
+# the same rows the unit-cost classifier keeps out of every pool and every run rate.
+ONE_TIME_LINE = 'gcp_one_time'
+# Used only while a spend_basis.json projected before this line existed is still deployed;
+# a basis that names the line decides its flags.
+ONE_TIME_RULE = dict(in_all_in=False, in_margin_basis=False, basis_class='memo', class_rule=None)
+
+
+def is_one_time(row: dict) -> bool:
+    """bq --format=json writes BOOL as 'true'/'false'; artifacts pulled before the flag lack it."""
+    return str(row.get('is_one_time', False)).lower() == 'true'
+
+
+def line_rule(basis: dict, line: str) -> dict:
+    if line == ONE_TIME_LINE and line not in basis['lines']:
+        return ONE_TIME_RULE
+    return basis['lines'][rule_key(basis, line)]
 
 
 def rule_key(basis: dict, line: str) -> str:
@@ -140,6 +172,17 @@ def saas_split(rule: dict, day: str, saas_total: float, posthog_bank: float) -> 
     return out
 
 
+def split_coding_plans(split: dict, day: str, daily: float, coding_one_time: dict) -> None:
+    """Move only the named recurring amount; listed one-time coding charges already sit in memo."""
+    recurring = round(max(0.0, daily - one_time_day(coding_one_time, day)), 2)
+    engineering = split["saas_engineering_tooling"]
+    if recurring > engineering:
+        sys.stderr.write(f"WARNING: SaaS coding-plan classification unavailable for {day}: exceeds engineering split\n")
+        return
+    split["saas_engineering_tooling"] = engineering - recurring
+    split["saas_coding_plans"] = recurring
+
+
 def assemble(
     raw: pathlib.Path,
     out: pathlib.Path,
@@ -149,7 +192,7 @@ def assemble(
     basis: dict | None = None,
     mercury_rates: dict | None = None,
 ) -> dict:
-    basis = basis or json.loads(BASIS.read_text())
+    basis = basis or json.loads(basis_path().read_text())
     dates = [day for day in days(start, end) if day <= settled_through]
     rows, detail = [], []
     scopes = defaultdict(set)
@@ -157,7 +200,7 @@ def assemble(
     def add(day, line, source, status, usd, note='', **flags):
         if day > settled_through:
             return
-        rule = basis['lines'][rule_key(basis, line)]
+        rule = line_rule(basis, line)
         rows.append(
             dict(
                 date=day,
@@ -184,6 +227,7 @@ def assemble(
         totals = defaultdict(float)
         sku_totals = defaultdict(float)
         prod_total = defaultdict(float)
+        one_time_sku = defaultdict(float)
         for r in gcp:
             day = r['usage_day']
             if day not in dates:
@@ -191,7 +235,10 @@ def assemble(
             dev = r['project_id'] != 'based-hardware'
             service, sku = r['service'], r['sku']
             if dev:
-                line = 'gcp_dev'
+                line = 'gcp_dev'  # already a memo; a one-time match never moves it twice
+            elif is_one_time(r):
+                line = ONE_TIME_LINE
+                one_time_sku[day] += amount(r['net'])
             elif service == 'Vertex AI':
                 line = (
                     'gcp_vertex_provisioned_throughput'
@@ -208,14 +255,19 @@ def assemble(
             sku_totals[day, 'dev' if dev else 'prod', service, sku] += amount(r['net'])
         # Move each prod service's usage SKUs into its variable `gcp:<group>:usage` line;
         # the service line keeps the fixed remainder. Both artifacts come from the same
-        # export window, so their prod totals must agree.
+        # export window, so their prod totals must agree. One-time rows already sit in
+        # gcp_one_time (above) and stay out of both the usage and the fixed remainder.
         class_total = defaultdict(float)
+        one_time_class = defaultdict(float)
         for r in usage:
             day = r['usage_day']
             if day not in dates or r['project_class'] != 'prod':
                 continue
             usd = amount(r['net'])
             class_total[day] += usd
+            if is_one_time(r):
+                one_time_class[day] += usd
+                continue
             if str(r['usage_variable']).lower() != 'true':
                 continue
             if r['service'] in ('Vertex AI', 'Gemini API'):
@@ -227,6 +279,14 @@ def assemble(
                 raise ValueError(
                     'GCP usage split %s: %.2f != service total %.2f' % (day, class_total[day], prod_total[day])
                 )
+        # Both artifacts must flag the same one-time rows, or the fixed remainder absorbs
+        # the difference (e.g. one artifact pulled before is_one_time existed).
+        for day in set(one_time_sku) | set(one_time_class):
+            if abs(one_time_sku[day] - one_time_class[day]) > 0.05:
+                raise ValueError(
+                    'GCP one-time split %s: usage split %.2f != service/SKU %.2f'
+                    % (day, one_time_class[day], one_time_sku[day])
+                )
         for (day, line), usd in sorted(totals.items()):
             if line.endswith(':usage'):
                 note = 'usage SKUs (billing export); rule in pull_gcp.MARGIN_CLASS_SQL'
@@ -236,6 +296,8 @@ def assemble(
                 note = 'prepaid 1-yr Provisioned Throughput fee; memo, outside both margins (ruling a)'
             elif line == 'gcp_dev':
                 note = 'development project; memo'
+            elif line == ONE_TIME_LINE:
+                note = 'dated one-off prod charges matched by one_time_events.json; memo, outside both margins'
             else:
                 note = ''
             add(day, line, 'billing_export', 'billed', usd, note)
@@ -314,9 +376,26 @@ def assemble(
         # history. Offline assembly derives the same rates from the raw window alone.
         rates = mercury_rates or {
             'saas': spend_saas_rows(cash['rows'], window, config),
+            'coding_plans': coding_plan_rows(cash['rows'], window, config),
             'infra': infra_rows(cash['rows'], window, config),
         }
         saas_rule = basis['adjustments']['saas_classes']
+        one_time = saas_rule['one_time']
+        coding_one_time = {
+            **one_time,
+            'charges': [
+                charge
+                for charge in one_time['charges']
+                if one_time.get('exclude')
+                and classify({'kind': 'cardPayment', 'counterpartyName': charge['merchant']}, config)[0]
+                in CODING_PLAN_VENDORS
+            ],
+        }
+        coding_rates = {
+            r['date']: amount(r['amount_usd'])
+            for r in rates.get('coding_plans', [])
+            if r['coverage_days'] == 30 and r['inputs_complete']
+        }
         for kind in ('saas', 'infra'):
             for r in rates[kind]:
                 if r['date'] not in window or r['coverage_days'] < 30 or not r['inputs_complete']:
@@ -335,6 +414,8 @@ def assemble(
                 if split is None:
                     sys.stderr.write('WARNING: SaaS class split unavailable for %s (one-time list > run rate)\n' % day)
                     continue
+                if day in coding_rates:
+                    split_coding_plans(split, day, coding_rates[day], coding_one_time)
                 for line, usd in split.items():
                     add(
                         day,
@@ -377,13 +458,19 @@ def assemble(
             r = by_day.get(day)
             if r is None or 'subscription_fee_usd' not in r:
                 continue  # no charge-type split for the day: unavailable, never a guess
+            recognized = r.get('subscription_fee_recognized_usd')
             add(
                 day,
                 'stripe_fees_subscription',
                 'stripe_api',
                 'measured',
-                r['subscription_fee_usd'],
-                'fees on subscription-invoice charges plus Stripe Billing fees (ruling g)',
+                r['subscription_fee_usd'] if recognized is None else recognized,
+                'fees on subscription-invoice charges plus Stripe Billing fees (ruling g), '
+                + (
+                    'on the charge day (invoice periods unavailable)'
+                    if recognized is None
+                    else 'spread over the billing period each charge paid for, the MRR basis (David 2026-12-04)'
+                ),
             )
             add(
                 day,

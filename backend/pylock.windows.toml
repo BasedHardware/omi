@@ -548,9 +548,9 @@ wheels = [{ url = "https://files.pythonhosted.org/packages/33/a0/550eec327e5f5c7
 
 [[packages]]
 name = "httptools"
-version = "0.6.1"
-sdist = { url = "https://files.pythonhosted.org/packages/67/1d/d77686502fced061b3ead1c35a2d70f6b281b5f723c4eff7a2277c04e4a2/httptools-0.6.1.tar.gz", upload-time = 2023-10-16T17:42:36Z, size = 191228, hashes = { sha256 = "c6e26c30455600b95d94b1b836085138e82f177351454ee841c148f93a9bad5a" } }
-wheels = [{ url = "https://files.pythonhosted.org/packages/14/e4/20d28dfe7f5b5603b6b04c33bb88662ad749de51f0c539a561f235f42666/httptools-0.6.1-cp311-cp311-win_amd64.whl", upload-time = 2023-10-16T17:42:01Z, size = 55434, hashes = { sha256 = "5cceac09f164bcba55c0500a18fe3c47df29b62353198e4f37bbcc5d591172c3" } }]
+version = "0.6.3"
+sdist = { url = "https://files.pythonhosted.org/packages/d4/64/51c238277535cb4c544be3ab3ab98997993d9aa279bd23ae61cffe76d9fb/httptools-0.6.3.tar.gz", upload-time = 2024-10-16T19:28:48Z, size = 235600, hashes = { sha256 = "4b1795c69cc851d8654c19f33598e04df347ecbc5c8916a54cb02811687f2ed8" } }
+wheels = [{ url = "https://files.pythonhosted.org/packages/f5/c4/9a3f33140b914caefb64b27276c6742f6f15468d634871a7d31f3551696b/httptools-0.6.3-cp311-cp311-win_amd64.whl", upload-time = 2024-10-16T19:28:09Z, size = 82313, hashes = { sha256 = "49b62ec677b6107f41ba6520c7d91436b7a35cc6696c30e67943c0eebef86821" } }]
 
 [[packages]]
 name = "httpx"
@@ -1610,9 +1610,9 @@ wheels = [{ url = "https://files.pythonhosted.org/packages/75/8b/1e4b51c075eaadd
 
 [[packages]]
 name = "uvicorn"
-version = "0.30.5"
-sdist = { url = "https://files.pythonhosted.org/packages/c3/ad/02b1b412e43605aa6aac8d0392c383ff3f6ae8267b7864e48e3b5f3f601e/uvicorn-0.30.5.tar.gz", upload-time = 2024-08-02T10:22:36Z, size = 42835, hashes = { sha256 = "ac6fdbd4425c5fd17a9fe39daf4d4d075da6fdc80f653e5894cdc2fd98752bee" } }
-wheels = [{ url = "https://files.pythonhosted.org/packages/67/d8/1bcb5e6508d14c6c9912cd964b286f04392298ffb3e4218f4a1292d64e76/uvicorn-0.30.5-py3-none-any.whl", upload-time = 2024-08-02T10:22:32Z, size = 62805, hashes = { sha256 = "b2d86de274726e9878188fa07576c9ceeff90a839e2b6e25c917fe05f5a6c835" } }]
+version = "0.32.1"
+sdist = { url = "https://files.pythonhosted.org/packages/6a/3c/21dba3e7d76138725ef307e3d7ddd29b763119b3aa459d02cc05fefcff75/uvicorn-0.32.1.tar.gz", upload-time = 2024-11-20T19:41:13Z, size = 77630, hashes = { sha256 = "ee9519c246a72b1c084cea8d3b44ed6026e78a4a309cbedae9c37e4cb9fbb175" } }
+wheels = [{ url = "https://files.pythonhosted.org/packages/50/c1/2d27b0a15826c2b71dcf6e2f5402181ef85acf439617bb2f1453125ce1f3/uvicorn-0.32.1-py3-none-any.whl", upload-time = 2024-11-20T19:41:11Z, size = 63828, hashes = { sha256 = "82ad92fd58da0d12af7482ecdb5f2470a04c9c9a53ced65b9bbb4a205377602e" } }]
 
 [[packages]]
 name = "watchdog"

@@ -266,7 +266,19 @@ def _expected_env(values: dict) -> list[dict]:
         {
             "name": "ROLLOUT_POD_TEMPLATE_HASH",
             "valueFrom": {"fieldRef": {"fieldPath": "metadata.labels['pod-template-hash']"}},
-        }
+        },
+        {
+            "name": "LISTEN_ROLLOUT_SLOT",
+            "value": values.get("podLabels", {}).get("listen_rollout_slot", "a"),
+        },
+        {
+            "name": "LISTEN_ROLLOUT_TRACK",
+            "valueFrom": {"fieldRef": {"fieldPath": "metadata.labels['track']"}},
+        },
+        {
+            "name": "LISTEN_ROLLOUT_NAMESPACE",
+            "valueFrom": {"fieldRef": {"fieldPath": "metadata.namespace"}},
+        },
     ]
     for entry in values["env"]:
         if entry["name"] == "GOOGLE_CLOUD_PROJECT":
@@ -578,8 +590,9 @@ def test_secret_reaches_only_the_evidence_and_migrate_steps_via_env():
     assert text.count("secrets.LISTEN_PRIVATE_VALUES_YAML") == 2
     evidence = _step("Produce private-overlay effect receipt without mutation")
     assert evidence["if"] == "${{ inputs.mode == 'evidence' }}"
+    # Guarded: step env is evaluated even when the step is skipped, and fromJSON('') fails the template.
     assert evidence["env"]["LISTEN_PRIVATE_VALUES_YAML"] == (
-        "${{ fromJSON(inputs.evidence_request).overlay_state != 'references' "
+        "${{ inputs.mode == 'evidence' && fromJSON(inputs.evidence_request).overlay_state != 'references' "
         "&& secrets.LISTEN_PRIVATE_VALUES_YAML || '' }}"
     )
     assert "secrets." not in evidence["run"]

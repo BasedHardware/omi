@@ -120,6 +120,7 @@ async def test_frames_in_flight_across_a_rotation_land_in_exactly_one_window(
         db.rows[_key('next')] = _row('next', reconnect)
         if reconnect:
             controller._batch_producer_tokens['next'] = 'token-next'
+        controller._rotation_pointer_confirmed = True
         h.state.current_conversation_id = 'next'
         switched.set()
 

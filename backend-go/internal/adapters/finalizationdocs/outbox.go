@@ -19,6 +19,7 @@ import (
 )
 
 const jobs = "conversation_finalization_jobs"
+const terminalRetention = 90 * 24 * time.Hour
 
 const (
 	queued     = "queued"
@@ -30,11 +31,22 @@ const (
 
 // Store is the fenced Firestore persistence for finalization's ordinary intents.
 type Store struct {
+	IdentityStage   string
 	Docs            *docstore.Store
 	Codec           crypt.Codec
 	Clock           clock.Clock
 	Archive         ClosedArchive
 	MergeRetraction MergeRetraction
+	SyncOnly        bool
+	// SummaryLedgerTTL is the retention for terminal ordinary-sync summary rows.
+	// A zero value disables these observations.
+	SummaryLedgerTTL time.Duration
+	// ObserveSummaryLedgerFailure reports failed best-effort accounting.
+	ObserveSummaryLedgerFailure func()
+	// ObserveFoldedAttempts receives attempt counts per transaction phase.
+	ObserveFoldedAttempts func(phase string, attempts int)
+	// StageSyncBind stages the owner bind and existing Home receipt writes.
+	StageSyncBind func(*docstore.Tx, finalization.Ref, docstore.Ref, map[string]any, time.Time) error
 }
 
 // ErrUnsupported identifies admission paths needing recovery or backfill evidence
@@ -52,7 +64,8 @@ const (
 func classify(err error) error {
 	var fault *docstore.CallError
 	switch {
-	case err == nil, errors.Is(err, queue.ErrLease), errors.Is(err, context.Canceled), errors.Is(err, finalization.ErrStale):
+	case err == nil, errors.Is(err, queue.ErrLease), errors.Is(err, context.Canceled),
+		errors.Is(err, finalization.ErrStale), errors.Is(err, finalization.ErrFoldedUnbound):
 		return err
 	case errors.Is(err, docstore.ErrOwnerDeleting):
 		return queue.Classify(err, queue.Hold(CauseDeleting, time.Minute))
@@ -82,6 +95,10 @@ func field[T any](row document, key string) T {
 // Admit binds an ordinary capture intent and its deterministic job in one
 // transaction. The Firestore job exists before the service attempts SQL enqueue.
 func (s Store) Admit(ctx context.Context, a queue.Admitting, req finalization.AdmissionRequest, decide func(rules.AdmissionFacts) rules.AdmissionAction) (finalization.Intent, error) {
+	if s.SyncOnly {
+		// Producer admission and the handback protocol are wired separately.
+		return finalization.Intent{}, ErrUnsupported
+	}
 	if req.Trigger != rules.CaptureEnd && req.Trigger != rules.ClientFinalize && req.Trigger != rules.ServerRecovery {
 		return finalization.Intent{}, ErrUnsupported
 	}
@@ -106,10 +123,20 @@ func conversationRef(ref finalization.Ref) (docstore.Ref, error) {
 	return docstore.Doc("users", ref.Owner, "conversations", ref.ID)
 }
 
+// A deletion marker can precede removal of the source document. Read both
+// in the transaction so a marker also invalidates an unchanged source version.
+func readConversationVersion(tx *docstore.Tx, ref finalization.Ref, path docstore.Ref, row *document) (time.Time, error) {
+	deleted, err := conversationTombstoned(tx, ref)
+	if err != nil || deleted {
+		return time.Time{}, err
+	}
+	return tx.GetVersion(path, row)
+}
+
 func (s Store) admit(tx *docstore.Tx, ref docstore.Ref, req finalization.AdmissionRequest, now time.Time, decide func(rules.AdmissionFacts) rules.AdmissionAction) (finalization.Intent, error) {
 	var row document
-	found, err := tx.Get(ref, &row)
-	if err != nil || !found {
+	version, err := readConversationVersion(tx, req.Ref, ref, &row)
+	if err != nil || version.IsZero() {
 		return finalization.Intent{}, err
 	}
 	binding := field[string](row, "finalization_job_id")

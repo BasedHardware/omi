@@ -12,6 +12,7 @@ import 'package:omi/pages/settings/person_name_dialog.dart';
 import 'package:omi/pages/settings/widgets/people_list.dart';
 import 'package:omi/pages/settings/widgets/person_avatar.dart';
 import 'package:omi/pages/settings/widgets/person_confidence.dart';
+import 'package:omi/pages/settings/widgets/person_voice_status.dart';
 import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/people_provider.dart';
@@ -19,8 +20,8 @@ import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/other/temp.dart';
 
-/// One person: what Omi knows about them (conversations, talk time, voice samples) and every
-/// conversation they are in, newest first.
+/// One person: what Omi knows about them (conversations, talk time, whether it knows their voice and
+/// what is in the way, voice samples) and every conversation they are in, newest first.
 class PersonDetailPage extends StatefulWidget {
   const PersonDetailPage({super.key, required this.personId});
 
@@ -194,16 +195,14 @@ class _PersonDetailPageState extends State<PersonDetailPage> {
               ],
             ),
             const SizedBox(height: OmiSpacing.xl),
-            OmiSectionHeader(l10n.speechProfile),
+            OmiSectionHeader(l10n.personVoiceSection),
             _Card(
               children: [
-                if (samples.isEmpty)
+                // A legacy person with samples and no learning or readiness state: the samples say it all.
+                if (samples.isEmpty || person.voiceLearningState != 'unknown' || person.voiceReadiness != 'unknown')
                   Padding(
                     padding: const EdgeInsets.all(OmiSpacing.md),
-                    child: Text(
-                      l10n.voiceSettingsSaveOthersSubtitle,
-                      style: OmiType.subhead.copyWith(color: OmiColors.textSecondary),
-                    ),
+                    child: PersonVoiceStatus(person: person),
                   ),
                 for (final (j, sample) in samples.indexed)
                   PersonSampleRow(

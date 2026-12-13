@@ -6,10 +6,24 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
+	"github.com/BasedHardware/omi/backend-go/internal/finalization/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
 func prepareFailure(tx *docstore.Tx, claim finalization.Claim, ref docstore.Ref, row document, req terminalRequest, now time.Time) (func() error, error) {
+	patch := document{"status": completed, "finalization_status": deadLetter}
+	structured, hasStructure := row["structured"].(map[string]any)
+	if !hasStructure {
+		patch["structured"] = document{"title": "", "overview": ""}
+	}
+	// Ordinary sync preserves unreadable ciphertext and its terminal custody.
+	// The Python age-park path leaves no customer attention item.
+	if claim.Intent.Trigger == rules.SyncUpdate && req.cause == finalization.CauseUnreadable && !req.transient {
+		if claim.Intent.FoldedSync() {
+			patch["finalization_job_id"] = docstore.DeleteField
+		}
+		return func() error { return tx.Update(ref, patch) }, nil
+	}
 	generation := fmt.Sprintf("%d:%d:%s", claim.Intent.Revision, field[int64](row, "sync_content_revision"), claim.Intent.JobID)
 	hash := sha256.Sum256([]byte(generation))
 	id := fmt.Sprintf("conv-summary:%s:%x", claim.Intent.Ref.ID, hash[:12])
@@ -21,11 +35,6 @@ func prepareFailure(tx *docstore.Tx, claim finalization.Claim, ref docstore.Ref,
 	found, err := tx.Get(path, &existing)
 	if err != nil {
 		return nil, err
-	}
-	patch := document{"status": completed, "finalization_status": deadLetter}
-	structured, hasStructure := row["structured"].(map[string]any)
-	if !hasStructure {
-		patch["structured"] = document{"title": "", "overview": ""}
 	}
 	visibleSpeech := len(field[[]any](row, "transcript_segments")) > 0
 	retryable := req.transient && visibleSpeech && field[string](structured, "overview") == "" &&

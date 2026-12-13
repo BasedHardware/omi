@@ -12,7 +12,8 @@ const _empty = StorageAmounts(
   uploadedCount: 0,
   phonePendingSeconds: 0,
   devicePendingSeconds: 0,
-  pendingCount: 0,
+  phonePendingCount: 0,
+  devicePendingCount: 0,
   allCount: 0,
   allSeconds: 0,
 );
@@ -24,7 +25,8 @@ const _busy = StorageAmounts(
   uploadedCount: 26589,
   phonePendingSeconds: 71 * 3600,
   devicePendingSeconds: 11 * 3600,
-  pendingCount: 4937,
+  phonePendingCount: 4936,
+  devicePendingCount: 1,
   allCount: 31526,
   allSeconds: 522 * 3600,
 );
@@ -50,7 +52,8 @@ void main() {
             body: OfflineSyncStorageSheet(
           amounts: _empty,
           onFreeUpSpace: () => fail('nothing uploaded must not offer freeing space'),
-          onDeletePending: () => fail('nothing pending must not offer deleting'),
+          onDeletePendingOnPhone: () => fail('nothing pending must not offer deleting'),
+          onDeletePendingOnOmi: () => fail('nothing pending must not offer deleting'),
           onDeleteAll: () => fail('nothing stored must not offer deleting'),
         )),
       ));
@@ -74,7 +77,8 @@ void main() {
         expect(contrast(text.style!.color!, card.color!), greaterThanOrEqualTo(4.5));
       }
       expect(find.text('Free up space'), findsNothing);
-      expect(find.text('Delete'), findsNothing);
+      expect(find.text('Delete from this phone'), findsNothing);
+      expect(find.text('Delete from your Omi'), findsNothing);
       expect(find.text('Delete everything'), findsNothing);
       expect(tester.takeException(), isNull);
     });
@@ -102,7 +106,8 @@ void main() {
           child: OfflineSyncStorageSheet(
             amounts: _busy,
             onFreeUpSpace: () {},
-            onDeletePending: () {},
+            onDeletePendingOnPhone: () {},
+            onDeletePendingOnOmi: () {},
             onDeleteAll: () {},
           ),
         ))),
@@ -112,7 +117,12 @@ void main() {
       final l10n = AppLocalizations.of(context);
       expect(find.text(l10n.storageUploadedTitle), findsOneWidget);
       expect(find.text(l10n.storageNotUploadedTitle), findsOneWidget);
-      for (final label in [l10n.storageFreeUpSpace, l10n.delete, l10n.storageDeleteEverything]) {
+      for (final label in [
+        l10n.storageFreeUpSpace,
+        l10n.storageDeleteFromPhone,
+        l10n.storageDeleteFromOmi,
+        l10n.storageDeleteEverything
+      ]) {
         final element = find.text(label).evaluate().single;
         final text = element.widget as Text;
         final finder = find.ancestor(of: find.byWidget(text), matching: find.byType(InkWell)).first;
@@ -143,7 +153,7 @@ void main() {
       expect(find.byIcon(Icons.forum_rounded), findsOneWidget);
     });
   }
-  testWidgets('rows read as hours of audio and where it waits, never as file counts', (tester) async {
+  testWidgets('rows read as hours of audio, deletable per place, never as file counts', (tester) async {
     final calls = <String>[];
     await tester.pumpWidget(MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -152,35 +162,40 @@ void main() {
           body: OfflineSyncStorageSheet(
         amounts: _busy,
         onFreeUpSpace: () => calls.add('uploaded'),
-        onDeletePending: () => calls.add('notUploaded'),
+        onDeletePendingOnPhone: () => calls.add('notUploadedPhone'),
+        onDeletePendingOnOmi: () => calls.add('notUploadedOmi'),
         onDeleteAll: () => calls.add('all'),
       )),
     ));
     await tester.pumpAndSettle();
     expect(find.text('440h'), findsOneWidget);
     expect(find.text('82h'), findsOneWidget);
-    expect(find.text('On this phone 71h · On your Omi 11h'), findsOneWidget);
+    expect(find.text('71h'), findsOneWidget);
+    expect(find.text('11h'), findsOneWidget);
     expect(find.text('Deleting loses this audio for good.'), findsOneWidget);
     expect(find.text('26589'), findsNothing);
     expect(find.text('4937'), findsNothing);
     await tester.tap(find.text('Free up space'));
-    await tester.tap(find.text('Delete'));
+    await tester.tap(find.text('Delete from this phone'));
+    await tester.tap(find.text('Delete from your Omi'));
     await tester.tap(find.text('Delete everything'));
-    expect(calls, ['uploaded', 'notUploaded', 'all']);
+    expect(calls, ['uploaded', 'notUploadedPhone', 'notUploadedOmi', 'all']);
   });
 
-  testWidgets('pending audio only on the phone or only on the pendant names that place alone', (tester) async {
-    for (final (amounts, where) in [
+  testWidgets('pending audio only on the phone or only on the pendant offers deleting that place alone',
+      (tester) async {
+    for (final (amounts, (offered, absent)) in [
       (
         const StorageAmounts(
             uploadedSeconds: 0,
             uploadedCount: 0,
             phonePendingSeconds: 600,
             devicePendingSeconds: 0,
-            pendingCount: 10,
+            phonePendingCount: 10,
+            devicePendingCount: 0,
             allCount: 10,
             allSeconds: 600),
-        'On this phone'
+        ('Delete from this phone', 'Delete from your Omi')
       ),
       (
         const StorageAmounts(
@@ -188,10 +203,11 @@ void main() {
             uploadedCount: 0,
             phonePendingSeconds: 0,
             devicePendingSeconds: 11 * 3600,
-            pendingCount: 1,
+            phonePendingCount: 0,
+            devicePendingCount: 1,
             allCount: 1,
             allSeconds: 11 * 3600),
-        'On your Omi'
+        ('Delete from your Omi', 'Delete from this phone')
       ),
     ]) {
       await tester.pumpWidget(MaterialApp(
@@ -199,10 +215,15 @@ void main() {
         supportedLocales: const [Locale('en')],
         home: Scaffold(
             body: OfflineSyncStorageSheet(
-                amounts: amounts, onFreeUpSpace: () {}, onDeletePending: () {}, onDeleteAll: () {})),
+                amounts: amounts,
+                onFreeUpSpace: () {},
+                onDeletePendingOnPhone: () {},
+                onDeletePendingOnOmi: () {},
+                onDeleteAll: () {})),
       ));
       await tester.pumpAndSettle();
-      expect(find.text(where), findsOneWidget);
+      expect(find.text(offered), findsOneWidget);
+      expect(find.text(absent), findsNothing);
       expect(find.text('Free up space'), findsNothing, reason: 'nothing uploaded to free');
     }
   });

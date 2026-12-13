@@ -18,7 +18,12 @@ import pytest
 from database import conversation_tombstones as tombstones
 from database import user_data_deletion
 from database.account_deletion_operational_holds import StoragePrefixPurgeBlocked, StoragePrefixPurgeError
-from database.legal_holds import LegalHoldActive
+from database.legal_holds import (
+    DestructiveGateTakeover,
+    DestructiveOperationInProgress,
+    LegalHoldActive,
+    LegalHoldAuthorityUnavailable,
+)
 from google.api_core.exceptions import AlreadyExists
 from testing.import_isolation import stub_modules, AutoMockModule
 from utils.log_sanitizer import sanitize
@@ -35,6 +40,9 @@ class Store:
 
     def batch(self):
         return Batch()
+
+    def get_all(self, refs, *, field_paths):
+        return (ref.get(field_paths=field_paths) for ref in refs)
 
 
 class Transaction:
@@ -75,7 +83,7 @@ class Ref:
 
     def get(self, transaction=None, field_paths=None):
         data = self.store.rows.get(self.path)
-        return SimpleNamespace(exists=data is not None, to_dict=lambda: data)
+        return SimpleNamespace(reference=self, exists=data is not None, to_dict=lambda: data)
 
     def create(self, data):
         if self.path in self.store.rows:
@@ -91,21 +99,22 @@ class Ref:
         return [self.collection(n) for n in names]
 
     def where(self, *, filter):
-        assert filter.field_path == 'uid'
+        assert filter.field_path in {'uid', 'keyed_notes_owner', 'receipt_owner_key'}
         assert filter.op_string == '=='
-        return FinalizationJobsQuery(self, filter.value)
+        return EqualityQuery(self, filter.field_path, filter.value)
 
     def list_documents(self):
         # Firestore lists child references even when only their subcollections survive.
         prefix = self.path + '/'
         document_ids = {path[len(prefix) :].split('/', 1)[0] for path in self.store.rows if path.startswith(prefix)}
-        return [self.document(document_id) for document_id in sorted(document_ids)]
+        return (self.document(document_id) for document_id in sorted(document_ids))
 
 
-class FinalizationJobsQuery:
-    def __init__(self, collection, uid):
+class EqualityQuery:
+    def __init__(self, collection, field, value):
         self.collection = collection
-        self.uid = uid
+        self.field = field
+        self.value = value
 
     def select(self, fields):
         assert fields == []
@@ -119,7 +128,7 @@ class FinalizationJobsQuery:
         matches = (
             ref
             for ref in self.collection.list_documents()
-            if self.collection.store.rows.get(ref.path, {}).get('uid') == self.uid
+            if self.collection.store.rows.get(ref.path, {}).get(self.field) == self.value
         )
         for ref in islice(matches, self.size):
             yield SimpleNamespace(reference=ref)
@@ -268,6 +277,10 @@ def test_user_delete_records_intent_before_retraction_and_cleanup(store, failure
         'MemoryService': lambda **kw: SimpleNamespace(retract_conversation_memories=retract),
         'retraction_can_be_skipped': lambda *a, **kw: False,
         'ConversationReplacementConflictError': Conflict,
+        'DestructiveGateTakeover': DestructiveGateTakeover,
+        'DestructiveOperationInProgress': DestructiveOperationInProgress,
+        'LegalHoldActive': LegalHoldActive,
+        'LegalHoldAuthorityUnavailable': LegalHoldAuthorityUnavailable,
         'HTTPException': HTTPException,
         'delete_conversation_screen_frames': cleanup,
         'delete_conversation_and_frame_evidence': hard_delete,
@@ -335,6 +348,8 @@ def test_account_wipe_enumerates_tombstones_even_without_root(store, monkeypatch
     data_plane.rows['rollout_cohorts/u'] = {'cohorts': {'dev': {'batch-pipeline': True}}}
     monkeypatch.setattr(user_data_deletion, 'search_apps_db', lambda _uid, my_apps: [])
     monkeypatch.setattr(user_data_deletion, 'get_data_plane_firestore_client', lambda: data_plane)
+    data_plane.rows['llm_gateway_attempts/own'] = {'keyed_notes_owner': 'u'}
+    data_plane.rows['llm_gateway_attempts/other'] = {'keyed_notes_owner': 'other'}
     job_path = 'conversation_finalization_jobs'
     store.rows[f'{job_path}/ordinary'] = {'uid': 'u', 'conversation_id': 'c', 'status': 'pending'}
     store.rows[f'{job_path}/quiet'] = {'uid': 'u', 'kind': 'listen_quiet_check'}
@@ -359,7 +374,7 @@ def test_account_wipe_enumerates_tombstones_even_without_root(store, monkeypatch
         },
     )
     assert wipe('u')['status'] == 'ok'
-    assert data_plane.rows == {}
+    assert data_plane.rows == {'llm_gateway_attempts/other': {'keyed_notes_owner': 'other'}}
     assert store.rows == {other_job: {'uid': 'other', 'conversation_id': 'c'}}
     assert not tombstones.is_deleted('u', 'c')
 
@@ -398,7 +413,7 @@ def test_account_job_purge_retries_after_a_later_batch_failure(store, monkeypatc
     assert [ref.id for ref in collection.list_documents()] == ['job-450']
     assert caplog.messages == []
     user_data_deletion.purge_finalization_jobs('u', store)
-    assert collection.list_documents() == []
+    assert list(collection.list_documents()) == []
     user_data_deletion.purge_finalization_jobs('u', store)
     assert caplog.messages == [
         'account_erasure_finalization_jobs_purged deleted=1 remaining=0 revision=backend-test',

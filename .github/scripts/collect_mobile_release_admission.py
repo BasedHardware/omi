@@ -21,6 +21,8 @@ import urllib.request
 from verify_mobile_release_admission import (
     ANDROID_CHECK_NAME,
     EXPECTED_REPOSITORY,
+    MAIN_BRANCH,
+    MAIN_MERGE_GROUP_PREFIX,
     MOBILE_CHECK_NAME,
     MOBILE_WORKFLOW_NAME,
     MOBILE_WORKFLOW_PATH,
@@ -152,8 +154,9 @@ def collect_from_github(get: JsonGetter, *, repository: str, source_sha: str, pl
         label="commit check runs",
     )
     # Authenticate the originating workflow and exact job before choosing a
-    # check. A manual emulator run also emits an aggregate; it must not obscure
-    # the canonical push aggregate needed by every platform.
+    # check. Push, manual re-mint, and main-targeted merge-group runs are all
+    # valid mobile aggregate sources once their event-specific branch identity
+    # has been checked below.
     runs = {}
     run_jobs = {}
 
@@ -179,6 +182,21 @@ def collect_from_github(get: JsonGetter, *, repository: str, source_sha: str, pl
             if run_id not in runs:
                 runs[run_id] = get(f"/repos/{repository}/actions/runs/{run_id}")
             run = runs[run_id]
+            head_repository = run.get("head_repository")
+            head_repository_name = (
+                head_repository.get("full_name") if isinstance(head_repository, dict) else None
+            )
+            if run.get("event") == "merge_group":
+                branch = run.get("head_branch")
+                trusted_branch = (
+                    isinstance(branch, str)
+                    and branch.startswith(MAIN_MERGE_GROUP_PREFIX)
+                    and bool(branch[len(MAIN_MERGE_GROUP_PREFIX) :])
+                )
+                trusted_head_repository = head_repository_name == repository
+            else:
+                trusted_branch = run.get("head_branch") == MAIN_BRANCH
+                trusted_head_repository = head_repository_name in {None, repository}
             if not (
                 run.get("name") == MOBILE_WORKFLOW_NAME
                 and run.get("path") == MOBILE_WORKFLOW_PATH
@@ -186,7 +204,8 @@ def collect_from_github(get: JsonGetter, *, repository: str, source_sha: str, pl
                 and run.get("status") == "completed"
                 and run.get("conclusion") == "success"
                 and run.get("run_attempt") == 1
-                and run.get("head_branch") == "main"
+                and trusted_branch
+                and trusted_head_repository
                 and run.get("head_sha") == source_sha
                 and run.get("repository", {}).get("full_name") == repository
             ):
@@ -213,7 +232,7 @@ def collect_from_github(get: JsonGetter, *, repository: str, source_sha: str, pl
         # this same immutable main source. Reruns never qualify.
         return candidates[0]
 
-    aggregate, mobile_run = authenticated_check(MOBILE_CHECK_NAME, {"push"})
+    aggregate, mobile_run = authenticated_check(MOBILE_CHECK_NAME, {"push", "workflow_dispatch", "merge_group"})
     proof = {
         "schema_version": 1,
         "repository": repository,
@@ -247,8 +266,11 @@ def collect_from_github(get: JsonGetter, *, repository: str, source_sha: str, pl
             "repository": repository,
         },
     }
+    mobile_head_repository = mobile_run.get("head_repository")
+    if isinstance(mobile_head_repository, dict) and isinstance(mobile_head_repository.get("full_name"), str):
+        proof["mobile_aggregate"]["head_repository"] = mobile_head_repository["full_name"]
     if platform == "android":
-        check, run = authenticated_check(ANDROID_CHECK_NAME, {"push", "workflow_dispatch"})
+        check, run = authenticated_check(ANDROID_CHECK_NAME, {"push", "workflow_dispatch", "merge_group"})
         proof["android_acceptance"] = {
             "check_name": check["name"],
             "workflow_name": run["name"],
@@ -261,6 +283,9 @@ def collect_from_github(get: JsonGetter, *, repository: str, source_sha: str, pl
             "head_sha": run["head_sha"],
             "repository": repository,
         }
+        android_head_repository = run.get("head_repository")
+        if isinstance(android_head_repository, dict) and isinstance(android_head_repository.get("full_name"), str):
+            proof["android_acceptance"]["head_repository"] = android_head_repository["full_name"]
     validate_admission(proof, sha=source_sha, repository=repository, platform=platform)
     return proof
 

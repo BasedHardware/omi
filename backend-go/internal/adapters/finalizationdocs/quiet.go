@@ -40,7 +40,7 @@ func getQuietRows(tx *docstore.Tx, ref finalization.Ref) (quietRows, error) {
 		field[string](rows.job, "conversation_id") != ref.ID) {
 		return quietRows{}, finalization.ErrInvalid
 	}
-	rows.written, err = tx.GetVersion(path, &rows.row)
+	rows.written, err = readConversationVersion(tx, ref, path, &rows.row)
 	return rows, err
 }
 
@@ -173,6 +173,7 @@ func retireQuiet(tx *docstore.Tx, path docstore.Ref, job document, now time.Time
 	}
 	delete(job, "reconcile_after_at")
 	job["status"], job["updated_at"] = quietDone, now
+	job["expires_at"] = now.Add(terminalRetention)
 	if reason != "" {
 		job["last_failure_code"] = reason
 	}

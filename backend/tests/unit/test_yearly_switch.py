@@ -340,13 +340,13 @@ def test_endpoint_returns_the_offer_for_the_readers_subscription(monkeypatch):
     monkeypatch.setattr(router.users_db, 'get_user_subscription', lambda uid: stored)
     seen = {}
 
-    def fake_offer(subscription_id, preview=False):
-        seen['args'] = (subscription_id, preview)
+    def fake_offer(subscription_id, preview=False, first_year=False):
+        seen['args'] = (subscription_id, preview, first_year)
         return ys.evaluate(_sub(), YEARLY, NOW)
 
     monkeypatch.setattr(router.yearly_switch, 'get_offer', fake_offer)
     body = router.get_yearly_switch_endpoint(preview=True, uid='u1')
-    assert seen['args'] == ('sub_1', True)
+    assert seen['args'] == ('sub_1', True, False)
     assert body.eligible and body.savings_amount == 8997 and body.price_id == 'price_uy'
 
 

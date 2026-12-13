@@ -39,6 +39,9 @@ class SummaryTab extends StatefulWidget {
   final int liveSummaryTick;
   final bool Function(int)? claimLiveSummaryOpen;
   final bool Function()? isLiveSummaryVisible;
+
+  /// See [LiveSummarySection.ending].
+  final bool liveSummaryEnding;
   final String? Function()? liveSummaryInterval;
   final ValueChanged<String>? onOpenSource;
   final String searchQuery;
@@ -60,6 +63,7 @@ class SummaryTab extends StatefulWidget {
       this.liveSummaryTick = 0,
       this.claimLiveSummaryOpen,
       this.isLiveSummaryVisible,
+      this.liveSummaryEnding = false,
       this.liveSummaryInterval,
       this.onOpenSource,
       this.searchQuery = '',
@@ -177,6 +181,7 @@ class _SummaryTabState extends State<SummaryTab> with AutomaticKeepAliveClientMi
                             detailHydrated: provider.hasHydratedDetail(conversation.id),
                             detailReadFailed: provider.detailLoad == ConversationDetailLoad.failed,
                             isSummaryVisible: widget.isLiveSummaryVisible,
+                            ending: widget.liveSummaryEnding,
                             refresh: provider.refreshConversation,
                             onActiveChanged: (active) {
                               if (mounted && active != _liveSummaryActive) {

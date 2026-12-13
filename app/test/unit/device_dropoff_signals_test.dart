@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/services/wals/legacy_pause_filter.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/analytics/device_dropoff_signals.dart';
 import 'package:omi/utils/analytics/device_health_telemetry.dart';
@@ -79,6 +80,105 @@ void main() {
       expect(DeviceDropoffSignals.cause(rowAt(rssi: -95, age: -1), null), 'unknown');
       expect(DeviceDropoffSignals.cause(rowAt(rssi: -60, age: 30001), null), 'unknown');
       expect(DeviceDropoffSignals.cause(rowAt(reason: 'app_closed'), null), 'phone_side');
+    });
+
+    test('a link the pendant terminated itself is a shutdown, whatever the signal was', () {
+      const terminated = 'remote_device_terminated';
+      // Was unknown: no recent RSSI, or a level between the two thresholds.
+      expect(DeviceDropoffSignals.cause(rowAt(reason: terminated, rssi: -80), null), 'pendant_shutdown');
+      expect(DeviceDropoffSignals.cause(rowAt(reason: terminated, rssi: -60, age: 45000), null), 'pendant_shutdown');
+      // The phone heard the terminate, so neither RSSI guess applies.
+      expect(DeviceDropoffSignals.cause(rowAt(reason: terminated, rssi: -60), null), 'pendant_shutdown');
+      expect(DeviceDropoffSignals.cause(rowAt(reason: terminated, rssi: -92), null), 'pendant_shutdown');
+      expect(DeviceDropoffSignals.cause(rowAt(reason: terminated, trend: 'fading'), null), 'pendant_shutdown');
+      // The rules above it are unchanged: a low uncharged level is still a flat battery, manual still wins.
+      final row = rowAt(reason: terminated);
+      final ts = row['timestamp'] as int;
+      expect(DeviceDropoffSignals.cause(row, battery(ts - 30 * _minute, 4)), 'battery_flat');
+      expect(DeviceDropoffSignals.cause(row, battery(ts - 30 * _minute, 40)), 'pendant_shutdown');
+      expect(DeviceDropoffSignals.cause(disconnect(ts, reason: terminated, manual: true), null), 'manual');
+      // Every other reason keeps its class.
+      expect(DeviceDropoffSignals.cause(rowAt(rssi: -80), null), 'unknown');
+    });
+  });
+
+  test('a shutdown gap is counted under its own cause', () {
+    final result = DeviceDropoffSignals.rollup({
+      'observed_at': nextDay,
+      'disconnect_history_v2': [disconnect(start + 9 * _hour, reason: 'remote_device_terminated', rssi: -80)],
+    }, day);
+    expect(result['long_gaps_by_cause'], {'pendant_shutdown': 1});
+    expect(result['gap_cause'], 'pendant_shutdown');
+  });
+
+  group('capture mute', () {
+    Map<String, dynamic> window(int from, [int? to]) => {'start': from, if (to != null) 'end': to};
+    Map<String, dynamic> muteRollup(Object? windows, {int? coveredFrom, List<Map<String, dynamic>>? history}) =>
+        DeviceDropoffSignals.rollup({
+          'observed_at': nextDay + _hour,
+          'disconnect_history_v2': history ?? [disconnect(start + 6 * _hour, durationMs: 3 * _hour)],
+          if (windows != null) 'capture_mute_windows': windows,
+          if (coveredFrom != null) 'capture_mute_windows_from': coveredFrom,
+        }, day);
+
+    test('counts only muted time inside a link, and reads the state at the day end', () {
+      // Linked 03:00 to 06:00. Muted 04:00 to 05:00, then from 20:00 with no unmute.
+      final result = muteRollup([window(start + 4 * _hour, start + 5 * _hour), window(start + 20 * _hour)]);
+      expect(result['connected_muted_seconds'], 3600);
+      expect(result['muted_at_day_end'], isTrue);
+    });
+
+    test('a mute from the day before covers the link from its start', () {
+      final result = muteRollup([window(start - 2 * _hour, start + 4 * _hour)]);
+      expect(result['connected_muted_seconds'], 3600);
+      expect(result['muted_at_day_end'], isFalse);
+    });
+
+    test('a link still open at the snapshot counts while muted', () {
+      final connectedAt = start + 22 * _hour;
+      final result = DeviceDropoffSignals.rollup({
+        'observed_at': nextDay + _hour,
+        'connected_at': connectedAt,
+        'rssi_samples': [
+          {'ts': connectedAt + _minute, 'rssi': -60}
+        ],
+        'capture_mute_windows': [window(start + 23 * _hour)],
+      }, day);
+      expect(result['connected_muted_seconds'], 3600);
+      expect(result['muted_at_day_end'], isTrue);
+    });
+
+    test('overlapping spans from a backward clock step count once and never exceed the link', () {
+      // Unmuted at 05:00, the clock stepped back to 04:30, muted again until 05:30.
+      final stepped = muteRollup([
+        window(start + 4 * _hour, start + 5 * _hour),
+        window(start + 4 * _hour + 30 * _minute, start + 5 * _hour + 30 * _minute),
+      ]);
+      expect(stepped['connected_muted_seconds'], 90 * 60);
+      // Out of order, nested and repeated spans over the whole link are still the link, 3 h.
+      final repeated = muteRollup([
+        window(start + 2 * _hour, start + 7 * _hour),
+        window(start, start + 8 * _hour),
+        window(start + 3 * _hour, start + 6 * _hour),
+        window(start + 5 * _hour),
+      ]);
+      expect(repeated['connected_muted_seconds'], 3 * 3600);
+      expect(repeated['muted_at_day_end'], isTrue);
+    });
+
+    test('never muted is zero and false, not absent', () {
+      final result = muteRollup(const []);
+      expect(result['connected_muted_seconds'], 0);
+      expect(result['muted_at_day_end'], isFalse);
+    });
+
+    test('unknown is absent: no spans supplied, or spans that no longer reach the day start', () {
+      expect(muteRollup(null).containsKey('connected_muted_seconds'), isFalse);
+      final dropped = muteRollup([window(start + 4 * _hour, start + 5 * _hour)], coveredFrom: start + _hour);
+      expect(dropped.containsKey('connected_muted_seconds'), isFalse);
+      expect(dropped.containsKey('muted_at_day_end'), isFalse);
+      final kept = muteRollup([window(start + 4 * _hour, start + 5 * _hour)], coveredFrom: start - _hour);
+      expect(kept['connected_muted_seconds'], 3600);
     });
   });
 
@@ -489,6 +589,23 @@ void main() {
       expect(off.containsKey('gap_cause'), isFalse);
       final unreadable = await emitOnce('dropoff-unreadable', () async => throw StateError('flags'));
       expect(unreadable['schema_version'], 3);
+    });
+
+    test('the daily row reads the mute spans the phone already keeps, and the kill switch drops them', () async {
+      // The link ran 18:00 to 20:00. Muted 19:00 to 21:00.
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        LegacyPauseWindowStore.windowsPrefsKey,
+        jsonEncode([
+          {'start': (start + 19 * _hour) ~/ 1000, 'end': (start + 21 * _hour) ~/ 1000},
+        ]),
+      );
+      final on = await emitOnce('mute-on', () async => false);
+      expect(on['connected_muted_seconds'], 3600);
+      expect(on['muted_at_day_end'], isFalse);
+      final off = await emitOnce('mute-off', () async => true);
+      expect(off.containsKey('connected_muted_seconds'), isFalse);
+      expect(off.containsKey('muted_at_day_end'), isFalse);
     });
   });
 }

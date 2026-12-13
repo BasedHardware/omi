@@ -22,7 +22,7 @@ def main():
                 fragment = (source / "settings.c").read_text()
             else:
                 transport = (source / "lib/core/transport.c").read_text()
-                start = transport.index("static const struct bt_data bt_sd[]")
+                start = transport.index("#define SHORT_UNIT_ID_LEN 4")
                 end = transport.index("//\n// State and Characteristics", start)
                 fragment = transport[start:end]
             (out / f"{case}.inc").write_text(fragment)

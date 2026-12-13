@@ -90,8 +90,8 @@ class _Recording:
     def first_pending(self, owner_key: str) -> dict | None:
         return self._tx.first_pending(owner_key)
 
-    def pending_page(self, owner_key: str, limit: int) -> list[dict]:
-        return self._tx.pending_page(owner_key, limit)
+    def pending_page(self, owner_key: str, limit: int, *, after=None) -> list[dict]:
+        return self._tx.pending_page(owner_key, limit, after=after)
 
     def fresh_first_pending(self, owner_key: str) -> dict | None:
         return self._tx.fresh_first_pending(owner_key)
@@ -150,6 +150,9 @@ class PgSimStore(SimStore):
     def due(self, state: str, now: float, limit: int = 100) -> list[str]:
         return self.pg.due(state, now, limit)
 
+    def due_page(self, state: str, now: float, limit: int = 100, after=None) -> list[tuple[str, Any]]:
+        return self.pg.due_page(state, now, limit, after)
+
     def protected_retries(self, now, limit, *, after=None):
         return self.pg.protected_retries(now, limit, after=after)
 
@@ -158,6 +161,9 @@ class PgSimStore(SimStore):
 
     def oldest_admissible_ready(self, priority: int, now: float) -> float | None:
         return self.pg.oldest_admissible_ready(priority, now)
+
+    def aged_ready(self, now: float, limit: int, *, after=None) -> list[dict]:
+        return self.pg.aged_ready(now, limit, after=after)
 
     def oldest_retry(self, priority: int) -> float | None:
         return self.pg.oldest_retry(priority)
@@ -182,8 +188,8 @@ class PgSimStore(SimStore):
     def ready_predecessor(self, owner_key: str, priority: int, segment_id: str) -> dict | None:
         return self.pg.run(lambda tx: tx.ready_predecessor(owner_key, priority, segment_id))
 
-    def ready_for_capacity(self, priority: int, now: float) -> int:
-        return self.pg.ready_for_capacity(priority, now)
+    def ready_for_capacity(self, priority: int, now: float, *, cap: int | None = None) -> int:
+        return self.pg.ready_for_capacity(priority, now, cap=cap)
 
     def longest_ready_pending(self, owner_key: str) -> dict | None:
         return self.pg.longest_ready_pending(owner_key)
@@ -222,8 +228,8 @@ class PgSimStore(SimStore):
             followup_due_before=followup_due_before,
         )
 
-    def projection_outbox_page(self, now: float, limit: int):
-        return self.pg.projection_outbox_page(now, limit)
+    def projection_outbox_page(self, now: float, limit: int, *, due_after: float | None = None):
+        return self.pg.projection_outbox_page(now, limit, due_after=due_after)
 
     def projection_page_with_outbox(self, **scope):
         return self.pg.projection_page_with_outbox(**scope)

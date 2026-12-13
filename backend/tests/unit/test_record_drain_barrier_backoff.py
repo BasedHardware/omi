@@ -24,8 +24,9 @@ def drained(monkeypatch):
     monkeypatch.setenv('BATCH_HELD_DEAD_LETTER_ENABLED', 'false')
     monkeypatch.setattr(live.time, 'time', lambda: 100000.0)
 
-    def run(enqueued_at, error, env='on'):
+    def run(enqueued_at, error, env='on', failure_env='on'):
         monkeypatch.setenv('RECORD_DRAIN_BARRIER_BACKOFF', env)
+        monkeypatch.setenv('RECORD_DRAIN_FAILURE_BACKOFF', failure_env)
         store = MemoryStore()
         store.rows['jobs', 's'] = {
             'owner_id': 'synthetic-owner',
@@ -52,10 +53,77 @@ def test_open_barrier_backs_off_by_age(drained, enqueued_ago, delay):
     assert run(100000.0 - enqueued_ago, ValueError(live.BARRIER_NOT_CLOSED)) == delay
 
 
-def test_other_admission_errors_keep_the_flat_retry(drained):
+@pytest.mark.parametrize('age,delay', [(0, 60), (599, 60), (600, 300), (3599, 300), (3600, 900), (9e6, 900)])
+def test_failure_retry_delay_steps_are_capped_at_fifteen_minutes(age, delay):
+    from config.record_drain import failure_retry_delay
+
+    assert failure_retry_delay(age) == delay
+
+
+NOT_READY = 'retained capture tail not durable yet'
+
+
+@pytest.mark.parametrize('enqueued_ago,delay', [(30, 60), (1800, 300), (3 * 3600, 900), (2 * 86400, 900)])
+@pytest.mark.parametrize(
+    'reason',
+    ['retained capture not durable yet', NOT_READY, 'retained capture finish missing', 'invalid retained audio size'],
+)
+def test_not_ready_and_deterministic_refusals_back_off_by_age(drained, enqueued_ago, delay, reason):
     run, _ = drained
-    assert run(100000.0 - 2 * 86400, ValueError('invalid retained audio size')) == 60
-    assert run(100000.0 - 2 * 86400, RuntimeError('store contention')) == 60
+    assert run(100000.0 - enqueued_ago, ValueError(reason)) == delay
+
+
+@pytest.mark.parametrize(
+    'error',
+    [
+        RuntimeError('store contention'),
+        RuntimeError(NOT_READY),  # Only a ValueError carries a refusal.
+        ValueError('audio staging reservation missing or reclaimed'),
+        ValueError('partial continuation changed'),
+        ValueError('some new transient text'),
+    ],
+)
+def test_transient_failures_keep_the_flat_retry(drained, error):
+    run, _ = drained
+    assert run(100000.0 - 2 * 86400, error) == 60
+
+
+def test_backoff_reasons_are_known_admission_refusals():
+    from config.record_drain import FAILURE_BACKOFF_REASONS
+    from utils.batch_pipeline import live
+
+    assert FAILURE_BACKOFF_REASONS <= live._RETRY_REASONS
+    assert live.BARRIER_NOT_CLOSED not in FAILURE_BACKOFF_REASONS
+
+
+def test_failure_kill_switch_restores_the_flat_retry(drained):
+    run, live = drained
+    for off in ('off', 'false', '0', 'no'):
+        assert run(100000.0 - 2 * 86400, ValueError(NOT_READY), failure_env=off) == 60
+    # The two switches are independent in both directions.
+    assert run(100000.0 - 2 * 86400, ValueError(live.BARRIER_NOT_CLOSED), failure_env='off') == 3600
+    assert run(100000.0 - 2 * 86400, ValueError(live.BARRIER_NOT_CLOSED), env='off') == 60
+    assert run(100000.0 - 2 * 86400, ValueError(NOT_READY), env='off') == 900
+
+
+def test_successful_admission_is_not_deferred_by_the_failure_backoff(drained, monkeypatch):
+    run, live = drained
+    store = MemoryStore()
+    store.rows['jobs', 's'] = {
+        'owner_id': 'synthetic-owner',
+        'segment_id': 's',
+        'state': 'record_pending',
+        'available_at': 0,
+        'enqueued_at': 100000.0 - 2 * 86400,
+        'record_content_id': 'c0ffee' * 4,
+    }
+
+    async def admission(store, pending):
+        return None  # A no-op return (for example an unchanged partial poll) is not a failure.
+
+    monkeypatch.setattr(live, 'admit_recording', admission)
+    asyncio.run(live.drain_recordings(store))
+    assert store.rows['jobs', 's']['available_at'] - 100000.0 == 60
 
 
 def test_kill_switch_restores_the_flat_retry(drained):
