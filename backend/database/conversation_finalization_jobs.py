@@ -113,6 +113,10 @@ LIVE_ARCHIVE_UNCOMMITTED = 'live_archive_uncommitted'
 LIVE_ARCHIVE_RECHECK_INTERVAL = timedelta(seconds=10)
 LIVE_ARCHIVE_FAST_RECHECK_WINDOW = timedelta(minutes=10)
 LIVE_ARCHIVE_SLOW_RECHECK_INTERVAL = timedelta(minutes=1)
+# A socket silent for an hour rarely commits. Minutely rechecks of those jobs would fill the
+# reconcile passes and hold up every other due retry.
+LIVE_ARCHIVE_SLOW_RECHECK_WINDOW = timedelta(hours=1)
+LIVE_ARCHIVE_IDLE_RECHECK_INTERVAL = timedelta(hours=1)
 
 
 OWNERSHIP_RECHECK_INTERVAL = timedelta(hours=1)
@@ -1785,11 +1789,12 @@ def _mark_finalization_retryable_txn(
     if park:
         retry_after = OWNERSHIP_RECHECK_INTERVAL
     elif waiting_for_archive:
-        retry_after = (
-            LIVE_ARCHIVE_RECHECK_INTERVAL
-            if now < wait_started + LIVE_ARCHIVE_FAST_RECHECK_WINDOW
-            else LIVE_ARCHIVE_SLOW_RECHECK_INTERVAL
-        )
+        if now < wait_started + LIVE_ARCHIVE_FAST_RECHECK_WINDOW:
+            retry_after = LIVE_ARCHIVE_RECHECK_INTERVAL
+        elif now < wait_started + LIVE_ARCHIVE_SLOW_RECHECK_WINDOW:
+            retry_after = LIVE_ARCHIVE_SLOW_RECHECK_INTERVAL
+        else:
+            retry_after = LIVE_ARCHIVE_IDLE_RECHECK_INTERVAL
     transaction.update(
         job_ref,
         {
