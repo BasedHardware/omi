@@ -1,3 +1,5 @@
+// Loads the memories Omi saved from the guided first memory's conversation, for the save screen.
+// A failed load is reported as failed, never as "nothing saved", so a reader is never told wrongly.
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
