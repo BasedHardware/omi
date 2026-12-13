@@ -789,15 +789,19 @@ heads; rows already held stay held. [Change note](changes/2026-12-13-projection-
 
 Under `require_live_target`, a unit whose named target conversation does not exist raises
 `live_target_not_persisted`. On the backfill lane that is held at once, and release needs the target to exist, so the
-hold can only expire. With `BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_ENABLED=true` and the owner in
-`BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_OWNERS` (owner tags `sha256(uid)[:12]` or `*`; empty admits nobody), a non-record unit whose capture
-ended at least 6 h ago (the backfill writer-wait threshold) retries assignment once without the fence. It takes the
-ordinary missing-target path: a tombstone or privacy fence still supersedes, else recorded-time placement. Release
-(the automatic scan, `held_expired` rows included, and the nightly redrive) resets such a hold to `pending` when the
-recorded policy requires the live target, the target doc and its tombstone are both absent, and any stored hold
-subtype is `live_target_not_persisted`. Every other release fence is unchanged. Held receipts store `hold_reason` and
-`hold_conflict_subtype`. Counter `omi_batch_pipeline_missing_target_placement_total{path,outcome}`.
-[Change note](changes/2026-12-13-missing-live-target-placement.md).
+hold can only expire. Missing-target placement needs `BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_ENABLED=true`, the
+owner's tag `sha256(uid)[:12]` (or `*`) in `BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_OWNERS` and a
+`BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_RUN_ID`. A non-record unit whose capture ended at least 6 h ago then retries
+assignment once without the fence, on the ordinary missing-target path (a tombstone or privacy fence still
+supersedes). Release (scan, `held_expired` rows, nightly redrive) resets such a hold when the policy requires the live
+target and the target doc and its tombstone are both absent. Both paths first run `missing_target_placement_guard`,
+which keeps the unit held (`placement_*` subtype): a tombstone whose conversation began in the day before the capture
+ended and was deleted after it began, another conversation with content overlapping it, or under 10 s of measured
+speech across its chain (same target, gaps under 120 s). In the transaction, a plan may only create rows or change
+this run's unedited rows. Created rows carry `recovery_run_id` and the historical tier, skip v3 intake and daily
+summaries. Held receipts store `hold_reason` and `hold_conflict_subtype`. Counter
+`omi_batch_pipeline_missing_target_placement_total{path,outcome}`. Run listing and undo:
+[change note](changes/2026-12-13-missing-live-target-placement.md).
 
 
 ## Batch empty-ASR custody
