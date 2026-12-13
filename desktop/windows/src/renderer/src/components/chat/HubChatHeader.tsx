@@ -107,8 +107,11 @@ function HubChatHeaderInner(): React.JSX.Element {
         <PopoverContent
           className="p-0"
           onEscapeKeyDown={(e) => {
-            // Radix sees Escape in capture, before the inline editor can cancel the rename.
-            if (e.target instanceof HTMLInputElement && e.target.hasAttribute('data-chat-rename')) {
+            // Radix sees Escape in capture, before the IME or rename editor can handle it.
+            if (
+              e.isComposing ||
+              (e.target instanceof HTMLInputElement && e.target.hasAttribute('data-chat-rename'))
+            ) {
               e.preventDefault()
             }
           }}

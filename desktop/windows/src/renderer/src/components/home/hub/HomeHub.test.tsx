@@ -159,11 +159,13 @@ describe('HomeHub — stage machine', () => {
     expect(mode()).toBe('chat')
   })
 
-  it('returns to the hub on Esc', () => {
+  it('returns to the hub on Esc only after IME composition ends', () => {
     renderHub()
     fireEvent.focus(askBar())
     expect(mode()).toBe('chat')
 
+    fireEvent.keyDown(askBar(), { key: 'Escape', isComposing: true })
+    expect(mode()).toBe('chat')
     fireEvent.keyDown(window, { key: 'Escape' })
     expect(mode()).toBe('hub')
   })
@@ -348,6 +350,9 @@ describe('HomeHub — portaled panel UI does not read as a click-outside', () =>
     const popover = await openHistory()
     const search = within(popover).getByPlaceholderText('Search chats')
     search.focus()
+    fireEvent.keyDown(search, { key: 'Escape', isComposing: true })
+    expect(document.activeElement).toBe(search)
+    expect(screen.getByRole('dialog')).toBe(popover)
     fireEvent.keyDown(search, { key: 'Escape' })
 
     expect(screen.queryByRole('dialog')).toBeNull()
@@ -356,6 +361,23 @@ describe('HomeHub — portaled panel UI does not read as a click-outside', () =>
     await waitFor(() => expect(document.activeElement).toBe(trigger))
     fireEvent.keyDown(trigger, { key: 'Escape' })
     expect(mode()).toBe('hub')
+  })
+
+  it.each(['Enter', 'Escape'])('keeps the rename draft on IME %s', async (key) => {
+    const popover = await openHistory()
+    fireEvent.click(within(popover).getByTitle('Rename'))
+    const input = within(popover).getByDisplayValue('Trip planning')
+    input.focus()
+    fireEvent.change(input, { target: { value: 'Draft' } })
+    fireEvent.keyDown(input, { key, isComposing: true })
+
+    expect(renameSession).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(input)
+    expect(within(popover).getByDisplayValue('Draft')).toBe(input)
+    fireEvent.change(input, { target: { value: 'Final' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(renameSession).toHaveBeenCalledTimes(1)
+    expect(renameSession).toHaveBeenCalledWith('s1', 'Final')
   })
 
   it('cancels a rename on Escape without saving or leaving history', async () => {

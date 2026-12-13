@@ -119,7 +119,9 @@ export function HomeHub(): React.JSX.Element {
     if (!isPanelMode(mode)) return
     const onKey = (e: KeyboardEvent): void => {
       // Radix consumes Escape on document before it reaches this window listener.
-      if (e.key === 'Escape' && !e.defaultPrevented) dispatch({ type: 'dismissed' })
+      if (e.key === 'Escape' && !e.isComposing && !e.defaultPrevented) {
+        dispatch({ type: 'dismissed' })
+      }
     }
     const onDown = (e: MouseEvent): void => {
       const stage = stageRef.current

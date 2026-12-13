@@ -99,6 +99,7 @@ export function HistorySessionRow(props: {
             onChange={(e) => setDraft(e.target.value)}
             onClick={(e) => e.stopPropagation()}
             onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing) return
               if (e.key === 'Enter') commitRename()
               else if (e.key === 'Escape') cancelRename()
             }}
