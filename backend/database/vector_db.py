@@ -3,9 +3,11 @@ from __future__ import annotations
 import json
 import importlib
 import logging
+import math
 import os
 import time
 from collections import defaultdict
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from functools import wraps
@@ -49,6 +51,7 @@ from database.memory_vector_metadata import (
     build_ledger_memory_vector_filter,
     build_memory_vector_metadata,
     canonical_memory_provider_id,
+    is_tombstoned_or_deleted_metadata,
     parse_memory_search_vector_hit,
     strip_null_metadata_values,
 )
@@ -563,6 +566,30 @@ def upsert_memory_vectors_batch(uid: str, items: List[Dict[str, Any]]) -> int:
     return len(payload)
 
 
+def _extract_query_matches(resp: Any) -> List[Any]:
+    if resp is None:
+        return []
+    if isinstance(resp, Mapping):
+        raw_matches = resp.get('matches')
+    elif hasattr(resp, 'matches'):
+        raw_matches = getattr(resp, 'matches', None)
+    elif callable(getattr(resp, 'to_dict', None)):
+        r_dict = resp.to_dict()
+        if not isinstance(r_dict, Mapping):
+            raise TypeError(f"Expected mapping from to_dict(), got {type(r_dict).__name__}")
+        raw_matches = r_dict.get('matches')
+    else:
+        raw_matches = None
+
+    if raw_matches is None:
+        return []
+    if isinstance(raw_matches, (list, tuple)):
+        return list(raw_matches)
+    if hasattr(raw_matches, '__iter__') and not isinstance(raw_matches, (str, bytes, Mapping)):
+        return list(raw_matches)
+    return []
+
+
 def find_similar_memories(
     uid: str,
     content: str,
@@ -613,15 +640,64 @@ def find_similar_memories(
     )
 
     results: List[Dict[str, Any]] = []
-    matches: List[Any] = xc.get('matches', [])
+    matches = _extract_query_matches(xc)
+
     for match in matches:
-        match_metadata: Dict[str, Any] = match['metadata']
-        if match['score'] >= threshold:
+        if match is None:
+            continue
+
+        if isinstance(match, Mapping):
+            raw_metadata = match.get('metadata')
+            raw_score = match.get('score')
+        elif hasattr(match, 'metadata') or hasattr(match, 'score'):
+            raw_metadata = getattr(match, 'metadata', None)
+            raw_score = getattr(match, 'score', None)
+        else:
+            continue
+
+        if raw_metadata is None:
+            continue
+
+        try:
+            if isinstance(raw_metadata, Mapping):
+                match_metadata = raw_metadata
+            elif callable(getattr(raw_metadata, 'to_dict', None)):
+                md = raw_metadata.to_dict()
+                if not isinstance(md, Mapping):
+                    raise TypeError(f"Expected mapping from to_dict(), got {type(md).__name__}")
+                match_metadata = md
+            elif hasattr(raw_metadata, '__dict__'):
+                match_metadata = vars(raw_metadata)
+            elif hasattr(raw_metadata, 'get') and callable(raw_metadata.get):
+                match_metadata = raw_metadata
+            else:
+                continue
+
+            if is_tombstoned_or_deleted_metadata(match_metadata):
+                continue
+        except Exception:
+            logger.warning('find_similar_memories skipping malformed match metadata', exc_info=True)
+            continue
+
+        memory_id = match_metadata.get('memory_id')
+        if not isinstance(memory_id, str) or not memory_id.strip():
+            continue
+
+        if raw_score is None or isinstance(raw_score, bool):
+            continue
+        try:
+            score = float(raw_score)
+            if math.isnan(score) or math.isinf(score):
+                continue
+        except (TypeError, ValueError):
+            continue
+
+        if score >= threshold:
             results.append(
                 {
-                    'memory_id': match_metadata.get('memory_id'),
+                    'memory_id': memory_id.strip(),
                     'category': match_metadata.get('category'),
-                    'score': match['score'],
+                    'score': score,
                 }
             )
 
@@ -868,7 +944,7 @@ def query_memory_vector_candidates(
 
     hits: List[SearchVectorHit] = []
     rejected_count = 0
-    matches: List[Any] = response.get('matches', [])
+    matches: List[Any] = _extract_query_matches(response)
     for match in matches:
         parsed = parse_memory_search_vector_hit(match)
         if parsed.hit is None:
