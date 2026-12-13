@@ -4519,9 +4519,6 @@ class AppLocalizationsJa extends AppLocalizations {
   String get noSpecificDataAccessConfigured => '特定のデータアクセスは設定されていません。';
 
   @override
-  String get basicPlanDescription => '300プレミアム分 + デバイス無制限';
-
-  @override
   String get minutes => '分';
 
   @override
@@ -5773,9 +5770,6 @@ class AppLocalizationsJa extends AppLocalizations {
   String get cloudProvider => 'クラウドプロバイダー';
 
   @override
-  String get premiumMinutesInfo => '月300分のプレミアム枠。無制限の無料文字起こしには「オンデバイス」を選択してください。';
-
-  @override
   String get viewUsage => '使用状況を表示';
 
   @override
@@ -5849,9 +5843,6 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'バッテリー消費が大幅に増加します。';
-
-  @override
-  String get premiumMinutesMonth => '月300分のプレミアム枠。無制限の無料文字起こしには「オンデバイス」を選択してください。 ';
 
   @override
   String get audioProcessedLocally => '音声はローカルで処理されます。オフラインで動作し、よりプライベートですが、バッテリー消費が増えます。';
@@ -15107,12 +15098,7 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return '今月の$minutes分を使い切りました';
-  }
-
-  @override
-  String get freeCapBody => 'Omi は録音を続けています。文字起こしを続ける方法を選んでください。';
+  String get freeCapBody => 'Omi は録音を続けています。';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15125,6 +15111,12 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => '待機中の録音を文字起こし';
+
+  @override
+  String get planChoiceRowTitle => 'Omi は録音を続けています';
+
+  @override
+  String get planChoiceRowSubtitle => '文字起こしを続ける方法を選んでください';
 
   @override
   String get freeCapPhoneSubtitle => '無料。元に戻すまでオンのままです。';

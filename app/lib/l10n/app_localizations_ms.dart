@@ -4603,9 +4603,6 @@ class AppLocalizationsMs extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'Tiada akses data khusus dikonfigurasi.';
 
   @override
-  String get basicPlanDescription => '300 minit premium + tanpa had pada peranti';
-
-  @override
   String get minutes => 'minit';
 
   @override
@@ -5876,9 +5873,6 @@ class AppLocalizationsMs extends AppLocalizations {
   String get cloudProvider => 'Pembekal Awan';
 
   @override
-  String get premiumMinutesInfo => '300 minit premium sebulan. Pilih Pada Peranti untuk transkripsi percuma tanpa had.';
-
-  @override
   String get viewUsage => 'Lihat penggunaan';
 
   @override
@@ -5955,10 +5949,6 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'Pengurasan bateri akan meningkat dengan ketara.';
-
-  @override
-  String get premiumMinutesMonth =>
-      '300 minit premium sebulan. Pilih Pada Peranti untuk transkripsi percuma tanpa had. ';
 
   @override
   String get audioProcessedLocally =>
@@ -15368,12 +15358,7 @@ class AppLocalizationsMs extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'Anda telah menggunakan $minutes minit bulan ini';
-  }
-
-  @override
-  String get freeCapBody => 'Omi masih merakam. Pilih cara untuk terus mentranskripsi.';
+  String get freeCapBody => 'Omi masih merakam.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15386,6 +15371,12 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'Mentranskripsi rakaman anda yang menunggu';
+
+  @override
+  String get planChoiceRowTitle => 'Omi masih merakam';
+
+  @override
+  String get planChoiceRowSubtitle => 'Pilih cara untuk terus mentranskripsi';
 
   @override
   String get freeCapPhoneSubtitle => 'Percuma. Kekal aktif sehingga anda bertukar semula.';

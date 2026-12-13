@@ -55,6 +55,9 @@ func account(r row) paymentstail.Account {
 		PlayHistory:  history(r),
 		Referred:     r["referral"] != nil,
 	}
+	if renewal := field[row](r, "stripe_renewal_state"); a.Subscription != "" && field[string](renewal, "subscription_id") == a.Subscription {
+		a.RenewalRevision = field[string](renewal, "revision")
+	}
 	if pp := field[row](r, "paypal_details"); len(pp) > 0 {
 		a.PayPal = &paymentstail.PayPal{Email: field[string](pp, "email"), URL: field[string](pp, "paypalme_url")}
 	}

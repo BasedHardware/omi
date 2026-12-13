@@ -4593,9 +4593,6 @@ class AppLocalizationsFa extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'هیچ دسترسی داده خاصی تنظیم‌نشده است.';
 
   @override
-  String get basicPlanDescription => '300 دقیقه حرفه‌ای + نامحدود روی‌دستگاه';
-
-  @override
   String get minutes => 'دقیقه';
 
   @override
@@ -5862,9 +5859,6 @@ class AppLocalizationsFa extends AppLocalizations {
   String get cloudProvider => 'ارائه دهنده ابری';
 
   @override
-  String get premiumMinutesInfo => '300 دقیقه ویژه در ماه. برای رونویسی رایگان و نامحدود «روی دستگاه» را انتخاب کنید.';
-
-  @override
   String get viewUsage => 'مشاهده استفاده';
 
   @override
@@ -5940,10 +5934,6 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'تخلیه باتری به طور قابل توجهی افزایش خواهد یافت.';
-
-  @override
-  String get premiumMinutesMonth =>
-      '300 دقیقه ویژه در ماه. برای رونویسی رایگان و نامحدود «روی دستگاه» را انتخاب کنید. ';
 
   @override
   String get audioProcessedLocally =>
@@ -15329,12 +15319,7 @@ class AppLocalizationsFa extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return '$minutes دقیقهٔ این ماه را استفاده کرده‌اید';
-  }
-
-  @override
-  String get freeCapBody => 'Omi همچنان در حال ضبط است. انتخاب کنید رونویسی چگونه ادامه پیدا کند.';
+  String get freeCapBody => 'Omi همچنان در حال ضبط است.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15347,6 +15332,12 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'ضبط‌های در انتظار شما را رونویسی می‌کند';
+
+  @override
+  String get planChoiceRowTitle => 'Omi همچنان در حال ضبط است';
+
+  @override
+  String get planChoiceRowSubtitle => 'انتخاب کنید رونویسی چگونه ادامه پیدا کند';
 
   @override
   String get freeCapPhoneSubtitle => 'رایگان. تا وقتی برنگردید روشن می‌ماند.';

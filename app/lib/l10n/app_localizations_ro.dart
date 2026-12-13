@@ -4613,9 +4613,6 @@ class AppLocalizationsRo extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'Niciun acces specific la date configurat.';
 
   @override
-  String get basicPlanDescription => '300 minute premium + nelimitat pe dispozitiv';
-
-  @override
   String get minutes => 'minute';
 
   @override
@@ -5889,10 +5886,6 @@ class AppLocalizationsRo extends AppLocalizations {
   String get cloudProvider => 'Furnizor cloud';
 
   @override
-  String get premiumMinutesInfo =>
-      '300 de minute premium pe lună. Alege „Pe dispozitiv” pentru transcriere gratuită nelimitată.';
-
-  @override
   String get viewUsage => 'Vizualizați utilizarea';
 
   @override
@@ -5970,10 +5963,6 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'Descărcarea bateriei va crește semnificativ.';
-
-  @override
-  String get premiumMinutesMonth =>
-      '300 de minute premium pe lună. Alege „Pe dispozitiv” pentru transcriere gratuită nelimitată. ';
 
   @override
   String get audioProcessedLocally =>
@@ -15394,12 +15383,7 @@ class AppLocalizationsRo extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'Ai folosit cele $minutes minute din această lună';
-  }
-
-  @override
-  String get freeCapBody => 'Omi înregistrează în continuare. Alege cum continui transcrierea.';
+  String get freeCapBody => 'Omi înregistrează în continuare.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15412,6 +15396,12 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'Transcrie înregistrările în așteptare';
+
+  @override
+  String get planChoiceRowTitle => 'Omi înregistrează în continuare';
+
+  @override
+  String get planChoiceRowSubtitle => 'Alege cum continui transcrierea';
 
   @override
   String get freeCapPhoneSubtitle => 'Gratuit. Rămâne activ până revii.';

@@ -4557,9 +4557,6 @@ class AppLocalizationsHe extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'אין גישת נתונים ספציפית מוגדרת.';
 
   @override
-  String get basicPlanDescription => '300 דקות פרימיום + בלתי מוגבל במכשיר';
-
-  @override
   String get minutes => 'דקות';
 
   @override
@@ -5817,9 +5814,6 @@ class AppLocalizationsHe extends AppLocalizations {
   String get cloudProvider => 'ספק ענן';
 
   @override
-  String get premiumMinutesInfo => '300 דקות פרימיום בחודש. בחר „על המכשיר” לתמלול חינמי ללא הגבלה.';
-
-  @override
   String get viewUsage => 'הצג שימוש';
 
   @override
@@ -5894,9 +5888,6 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'זליגת הסוללה תגדל משמעותית.';
-
-  @override
-  String get premiumMinutesMonth => '300 דקות פרימיום בחודש. בחר „על המכשיר” לתמלול חינמי ללא הגבלה. ';
 
   @override
   String get audioProcessedLocally => 'אודיו מעובד מקומית. עובד במצב לא מקוון, פרטי יותר, אך משתמש בסוללה יותר.';
@@ -15220,12 +15211,7 @@ class AppLocalizationsHe extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'ניצלת את $minutes הדקות של החודש';
-  }
-
-  @override
-  String get freeCapBody => 'Omi ממשיך להקליט. בחרו איך להמשיך בתמלול.';
+  String get freeCapBody => 'Omi ממשיך להקליט.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15238,6 +15224,12 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'מתמלל את ההקלטות הממתינות שלך';
+
+  @override
+  String get planChoiceRowTitle => 'Omi ממשיך להקליט';
+
+  @override
+  String get planChoiceRowSubtitle => 'בחרו איך להמשיך בתמלול';
 
   @override
   String get freeCapPhoneSubtitle => 'חינם. נשאר פעיל עד שתחזרו.';
