@@ -16,7 +16,7 @@ from fastapi.templating import Jinja2Templates
 import pathlib
 import firebase_admin.auth
 from database.referrals import claim_referral_trial
-from database.redis_db import set_auth_session, get_auth_session, set_auth_code, get_auth_code, delete_auth_code
+from database.redis_db import set_auth_session, get_auth_session, set_auth_code, consume_auth_code
 from utils.executors import critical_executor, db_executor, run_blocking
 from utils.http_client import get_auth_client
 from utils.log_sanitizer import sanitize
@@ -325,6 +325,7 @@ async def auth_authorize(
     state: Optional[str] = None,
     code_challenge: Optional[str] = None,
     code_challenge_method: Optional[str] = None,
+    select_account: bool = False,
 ):
     """
     User authentication authorization endpoint for the main Omi app
@@ -418,7 +419,7 @@ async def auth_authorize(
 
     # Redirect to provider OAuth
     if provider == 'google':
-        response = await _google_auth_redirect(session_id)
+        response = await _google_auth_redirect(session_id, select_account=select_account)
     else:
         # provider == 'apple' — only 'google'/'apple' reach here (validated above).
         response = await _apple_auth_redirect(session_id)
@@ -645,8 +646,11 @@ async def auth_token(
         )
         raise HTTPException(status_code=400, detail="Unsupported grant type")
 
-    # Get auth code data from Redis
-    raw_code_data = await run_blocking(critical_executor, get_auth_code, code)
+    # Consume the auth code atomically: it is redeemable exactly once, so the read
+    # and the removal are one operation. A concurrent exchange of the same code
+    # gets None and is rejected here, before any credential or custom-token
+    # issuance. (Same single-use consume as the integrations OAuth state code.)
+    raw_code_data = await run_blocking(critical_executor, consume_auth_code, code)
     if not raw_code_data:
         _log_auth_event(
             provider=provider,
@@ -658,9 +662,6 @@ async def auth_token(
             redirect_scheme=redirect_scheme,
         )
         raise HTTPException(status_code=400, detail="Invalid or expired code")
-
-    # Clean up used code
-    await run_blocking(critical_executor, delete_auth_code, code)
 
     try:
         code_data = json.loads(raw_code_data)
@@ -824,7 +825,7 @@ async def auth_token(
         raise HTTPException(status_code=400, detail="Invalid OAuth credentials")
 
 
-async def _google_auth_redirect(session_id: str):
+async def _google_auth_redirect(session_id: str, *, select_account: bool = False):
     """
     Redirect to Google OAuth for authentication
     """
@@ -847,6 +848,8 @@ async def _google_auth_redirect(session_id: str):
         f"state={quote(session_id)}"
     )
 
+    if select_account:
+        google_auth_url += "&prompt=select_account"
     return RedirectResponse(url=google_auth_url)
 
 

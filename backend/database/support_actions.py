@@ -1,11 +1,13 @@
 """Audit trail for support operator commands: ``support_actions/{action_id}``.
 
-Every ``scripts/support/ops.py`` command, read or write, records one document
+Hold, retention, export and account summary commands record one document
 before it touches customer data and finishes it afterwards. The document holds
 the ticket, the human who asked (``actor``), the agent or operator identity
 that ran it, the command, a digest of its arguments, digests of the state it
 changed, and the outcome. It never holds customer content: results are stored
 as a digest plus a short content-free summary supplied by the command.
+The plan correction records its dry run in the private receipt and creates
+one content-free audit document atomically with each subscription change.
 """
 
 from __future__ import annotations
@@ -93,16 +95,20 @@ def record_action(
     *,
     firestore_client: Any | None = None,
     now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+    attributes: dict[str, Any] | None = None,
 ) -> Iterator[ActionRecord]:
     """Write a ``started`` audit document, run the body, then finish it.
 
     A failure to write the starting document aborts before the body runs. The
     finishing write records ``succeeded`` or ``failed`` with the error type.
+    ``attributes`` are content-free request facts stored in clear on the
+    starting document (for example an approval id or the one conversation a
+    consented read opened); long or structured values are stored as digests.
     """
 
     action_id = f"{now().strftime('%Y%m%dT%H%M%SZ')}-{uuid4().hex[:12]}"
     document = _collection(firestore_client).document(action_id)
-    started = {
+    started: dict[str, Any] = {
         "schema_version": SUPPORT_ACTION_SCHEMA_VERSION,
         "ticket": ctx.ticket,
         "actor": ctx.actor,
@@ -115,6 +121,8 @@ def record_action(
         "outcome": "started",
         "started_at": now(),
     }
+    if attributes:
+        started["attributes"] = _content_free_summary(attributes)
     try:
         document.set(started)
     except Exception as exc:  # noqa: BLE001 - no audit record, no action

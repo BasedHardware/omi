@@ -266,7 +266,19 @@ def _expected_env(values: dict) -> list[dict]:
         {
             "name": "ROLLOUT_POD_TEMPLATE_HASH",
             "valueFrom": {"fieldRef": {"fieldPath": "metadata.labels['pod-template-hash']"}},
-        }
+        },
+        {
+            "name": "LISTEN_ROLLOUT_SLOT",
+            "value": values.get("podLabels", {}).get("listen_rollout_slot", "a"),
+        },
+        {
+            "name": "LISTEN_ROLLOUT_TRACK",
+            "valueFrom": {"fieldRef": {"fieldPath": "metadata.labels['track']"}},
+        },
+        {
+            "name": "LISTEN_ROLLOUT_NAMESPACE",
+            "valueFrom": {"fieldRef": {"fieldPath": "metadata.namespace"}},
+        },
     ]
     for entry in values["env"]:
         if entry["name"] == "GOOGLE_CLOUD_PROJECT":
@@ -578,11 +590,15 @@ def test_secret_reaches_only_the_evidence_and_migrate_steps_via_env():
     assert text.count("secrets.LISTEN_PRIVATE_VALUES_YAML") == 2
     evidence = _step("Produce private-overlay effect receipt without mutation")
     assert evidence["if"] == "${{ inputs.mode == 'evidence' }}"
-    assert evidence["env"]["LISTEN_PRIVATE_VALUES_YAML"] == "${{ secrets.LISTEN_PRIVATE_VALUES_YAML }}"
+    # Guarded: step env is evaluated even when the step is skipped, and fromJSON('') fails the template.
+    assert evidence["env"]["LISTEN_PRIVATE_VALUES_YAML"] == (
+        "${{ inputs.mode == 'evidence' && fromJSON(inputs.evidence_request).overlay_state != 'references' "
+        "&& secrets.LISTEN_PRIVATE_VALUES_YAML || '' }}"
+    )
     assert "secrets." not in evidence["run"]
     step = _step(MIGRATE)
     # Never on the deploy path: a code deploy renders references only.
-    assert step["if"] == "${{ inputs.mode == 'private-env-migrate' }}"
+    assert step["if"] == "${{ inputs.mode != 'evidence' && inputs.mode == 'private-env-migrate' }}"
     assert step["env"] == {"LISTEN_PRIVATE_VALUES_YAML": "${{ secrets.LISTEN_PRIVATE_VALUES_YAML }}"}
     assert "listen_private_env.py migrate" in step["run"]
     assert "umask 077" in step["run"]
@@ -602,9 +618,7 @@ def test_migrate_mode_installs_before_the_secret_and_never_rolls():
     assert install < names.index(MIGRATE) < names.index("Apply the listen private-env ExternalSecret (no roll)")
     assert "pip install" in _step("Install private-env parser before secret injection")["run"]
     assert "prod only" in _step("Install private-env parser before secret injection")["run"]
-    migrate_steps = [
-        s for s in _workflow_steps() if "private-env-migrate" in str(s.get("if")) and "!=" not in str(s.get("if"))
-    ]
+    migrate_steps = [s for s in _workflow_steps() if "inputs.mode == 'private-env-migrate'" in s.get("if", "")]
     assert {s["name"] for s in migrate_steps} == {
         "Install private-env parser before secret injection",
         MIGRATE,
@@ -612,6 +626,7 @@ def test_migrate_mode_installs_before_the_secret_and_never_rolls():
         "Force-sync and verify private listen env against live (no roll)",
     }
     for step in migrate_steps:
+        assert step["if"] == "${{ inputs.mode != 'evidence' && inputs.mode == 'private-env-migrate' }}"
         assert "helm -n" not in (step.get("run") or "") and "rollout" not in (step.get("run") or ""), step["name"]
     apply = _step("Apply the listen private-env ExternalSecret (no roll)")["run"]
     assert '--show-only templates/listen-private-env.yaml | kubectl -n "$namespace" apply -f -' in apply
@@ -622,13 +637,23 @@ def test_migrate_mode_installs_before_the_secret_and_never_rolls():
 
 def test_guard_runs_after_the_secret_sync_and_before_the_listen_upgrade():
     names = [step.get("name") for step in _workflow_steps()]
+    weighted = "Run the protected weighted Listen rollout"
+    upgrade = "Upgrade backend-listen Helm chart"
     assert (
         names.index("Upgrade backend-secrets Helm chart")
         < names.index(GUARD)
-        < names.index("Upgrade backend-listen Helm chart")
+        < min(names.index(weighted), names.index(upgrade))
     )
     guard = _step(GUARD)
-    assert guard["if"] == _step("Upgrade backend-listen Helm chart")["if"]
+    assert (
+        _step(upgrade)["if"]
+        == "${{ inputs.mode != 'evidence' && ((github.event.inputs.mode || 'deploy') == 'deploy') }}"
+    )
+    assert _step(weighted)["if"] == "${{ inputs.mode != 'evidence' && inputs.mode == 'weighted' }}"
+    assert guard["if"] == (
+        "${{ inputs.mode != 'evidence' && "
+        "((github.event.inputs.mode || 'deploy') == 'deploy' || inputs.mode == 'weighted') }}"
+    )
     assert "listen_private_env.py guard" in guard["run"]
 
 

@@ -350,6 +350,10 @@ class TestRun:
         assert any("install -r -t" in c and str(artifact) in c for c in joined), "artifact must be installed"
         backend_port = session["ports"]["backend"]
         assert any(f"reverse tcp:{backend_port}" in c for c in joined), "session ports must be reversed to loopback"
+        stripe_port = session["ports"]["local_stripe"]
+        assert any(
+            f"reverse tcp:{stripe_port} tcp:{stripe_port}" in c for c in joined
+        ), "the hosted checkout page (local-stripe) must be reachable from the device"
         assert any("pm revoke com.friend.ios.dev android.permission.RECORD_AUDIO" in c for c in joined)
         assert any(
             "am start -n com.friend.ios.dev/.MainActivity" in c for c in joined

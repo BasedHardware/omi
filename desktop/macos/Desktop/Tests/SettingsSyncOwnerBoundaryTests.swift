@@ -139,7 +139,7 @@ final class SettingsSyncOwnerBoundaryTests: XCTestCase {
 
     let pending = manager.pushPartialUpdate(AssistantSettingsResponse())
     session.transition(to: "a")
-    await pending.value
+    await pending?.value
 
     let writes = await remote.writes
     XCTAssertTrue(writes.isEmpty)
@@ -153,7 +153,7 @@ final class SettingsSyncOwnerBoundaryTests: XCTestCase {
         remote: remote, captureAuthorization: { session.capture() }, isCurrent: { session.isCurrent($0) })
       let pending = manager.pushPartialUpdate(AssistantSettingsResponse())
       session.transition(to: nextOwner)
-      await pending.value
+      await pending?.value
       let writes = await remote.writes
       XCTAssertTrue(writes.isEmpty)
     }
@@ -168,7 +168,7 @@ final class SettingsSyncOwnerBoundaryTests: XCTestCase {
       localSettings: { AssistantSettingsResponse() })
 
     await manager.syncToServer()
-    await manager.pushPartialUpdate(AssistantSettingsResponse()).value
+    await manager.pushPartialUpdate(AssistantSettingsResponse())?.value
 
     let writes = await remote.writes
     XCTAssertEqual(writes, [original, original])
@@ -183,7 +183,7 @@ final class SettingsSyncOwnerBoundaryTests: XCTestCase {
       applySettings: { _ in publications += 1 }, refreshVoice: {})
     let pull = Task { await manager.syncFromServer() }
     await remote.waitForRead()
-    await manager.pushPartialUpdate(AssistantSettingsResponse()).value
+    await manager.pushPartialUpdate(AssistantSettingsResponse())?.value
     await remote.finishRead()
     await pull.value
     XCTAssertEqual(publications, 0)
@@ -202,8 +202,8 @@ final class SettingsSyncOwnerBoundaryTests: XCTestCase {
         AssistantSettingsResponse(shared: SharedAssistantSettingsResponse(cooldownInterval: value)))
     }
     await remote.finishFirstWrite()
-    await first.value
-    for operation in pending { await operation.value }
+    await first?.value
+    for operation in pending { await operation?.value }
     let values = await remote.appliedValues
     XCTAssertEqual(values, Array(1...20))
   }
@@ -216,10 +216,10 @@ final class SettingsSyncOwnerBoundaryTests: XCTestCase {
     let old = manager.pushPartialUpdate(AssistantSettingsResponse())
     await remote.waitForFirstWrite()
     session.transition(to: "b")
-    await manager.pushPartialUpdate(AssistantSettingsResponse()).value
+    await manager.pushPartialUpdate(AssistantSettingsResponse())?.value
     let writes = await remote.writes
     XCTAssertEqual(writes.map(\.ownerID), ["a", "b"])
     await remote.finishFirstWrite()
-    await old.value
+    await old?.value
   }
 }

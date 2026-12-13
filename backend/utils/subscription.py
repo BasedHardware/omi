@@ -18,10 +18,14 @@ from typing import Any, Dict, List, Literal, Optional, Set, Tuple, overload
 
 from fastapi import HTTPException
 import stripe
-from utils import screen_vector_entitlements
+
+from utils.billing_reads import read_billing_db, read_billing_stripe, stripe_read
+from database.firestore_read_scope import request_read_budget
+from utils import screen_vector_entitlements, stripe_uid_heal
 
 import database.users as users_db
 import database.user_usage as user_usage_db
+import database.play_subscriptions as play_subscriptions_db
 from database._client import get_customer_firestore_client
 from database.announcements import compare_versions
 from config.plan_catalog import (
@@ -46,8 +50,10 @@ from utils.transcription_allowance import TranscriptionAllowance
 from utils.observability.fallback import record_fallback
 import logging
 from config import ladder_v1 as ladder_policy
+from config import prepaid_code_redeem, prepaid_year
 from config.refactor_modes import default_on as refactor_default_on
 from utils import ladder_v1
+from utils.support_credit import UNREAD as SUPPORT_CREDIT_UNREAD, after_plan as support_credit_after_plan
 
 logger = logging.getLogger(__name__)
 
@@ -623,7 +629,14 @@ def is_purchasable_price_id(price_id: str) -> bool:
 
 
 def validate_stripe_price_ids():
-    """Validate configured Stripe price IDs at startup outside the dev environment."""
+    """Check that each configured Stripe price ID resolves, outside the dev environment.
+
+    Operator/test use only. Do not call this at import or startup: every booting container would
+    issue one ``stripe.Price.retrieve`` per configured price, and a fleet-wide Cloud Run rollout
+    exhausts the account's shared Stripe rate limit (429s that also reach user requests). Plan
+    identity comes from the local catalog, and ``/v1/payments/available-plans`` handles Stripe
+    errors per request.
+    """
     if os.getenv('OMI_ENV_STAGE', '').strip().lower() == 'dev':
         record_fallback(
             component='other',
@@ -645,90 +658,19 @@ def validate_stripe_price_ids():
                 stripe.Price.retrieve(price_id)
             except Exception as e:
                 logger.error(
-                    f"STARTUP: Stripe price validation failed for {definition['plan_id']} {interval} "
-                    f"(price_id={price_id}): {sanitize(str(e))} — this plan will be invisible to users"
+                    f"Stripe price validation failed for {definition['plan_id']} {interval} "
+                    f"(price_id={price_id}): {sanitize(str(e))}"
                 )
 
 
-_basic_tier_seconds_raw = allocation_limit(PlanType.basic, 'transcription')
-if _basic_tier_seconds_raw is None:
-    # allocation_limit returns None for an unlimited allocation. Free is metered by
-    # design, so an unlimited basic transcription allowance is a catalog authoring
-    # mistake, not a configuration choice. Fail with a sentence that says what is
-    # wrong rather than letting `None // 60` raise TypeError at import time.
-    raise ValueError(
-        'basic.transcription must declare a finite allowance; an unlimited free tier '
-        'would make transcription spend unbounded per user'
-    )
-
-# Narrowed above, so the rest of the module (and pyright) can treat it as a plain int.
-_BASIC_TIER_SECONDS_DEFAULT: int = _basic_tier_seconds_raw
+def transcription_allowance_seconds(plan: PlanType) -> Optional[int]:
+    """Monthly plan seconds shared by display and admission. None means unlimited."""
+    return allocation_limit(plan, 'transcription')
 
 
-def _legacy_overlay(env_name: str) -> Tuple[bool, Optional[int]]:
-    """Read a pre-catalog quota overlay, honoring the sentinel it was written under.
+if transcription_allowance_seconds(PlanType.basic) is None:
+    raise ValueError('basic.transcription must declare a finite allowance')
 
-    These env vars predate the catalog and were authored when ``0`` meant
-    *unlimited* -- production sets BASIC_TIER_WORDS_TRANSCRIBED_LIMIT_PER_MONTH and
-    BASIC_TIER_INSIGHTS_GAINED_LIMIT_PER_MONTH to exactly ``0`` on that meaning.
-    The catalog retires the sentinel, but retiring it must not silently
-    *reinterpret configuration that is already deployed*: reading those zeros as a
-    finite zero would hand every Free user a zero words/insights allowance and
-    advertise "0 words transcribed per month".
-
-    So the sentinel is honored where the legacy value is read, and only there. The
-    catalog's own values use the typed representation and are untouched. D2 deletes
-    these overlays, and this bridge goes with them.
-
-    Returns ``(present, value)``; ``value`` is ``None`` for a legacy unlimited zero.
-    """
-    raw = os.getenv(env_name)
-    if raw is None:
-        return False, None
-    parsed = int(raw)
-    return True, (None if parsed == 0 else parsed)
-
-
-def _basic_transcription_overlay() -> Tuple[int, Optional[int]]:
-    """Resolve ``(minutes, seconds)`` for Free transcription.
-
-    ``seconds`` is ``None`` when the allowance is unlimited. Charts currently set
-    300, so the legacy-zero branch is latent -- but reading a deployed ``0`` as a
-    finite zero would make ``has_transcription_credits`` return False for every Free
-    user, which is the same inversion as words/insights with worse consequences.
-    """
-    present, value = _legacy_overlay('BASIC_TIER_MINUTES_LIMIT_PER_MONTH')
-    if not present:
-        return _BASIC_TIER_SECONDS_DEFAULT // 60, _BASIC_TIER_SECONDS_DEFAULT
-    if value is None:
-        return 0, None
-    return value, value * 60
-
-
-BASIC_TIER_MINUTES_LIMIT_PER_MONTH, BASIC_TIER_MONTHLY_SECONDS_LIMIT = _basic_transcription_overlay()
-
-
-def _catalog_or_legacy_basic_limit(allocation: str) -> Optional[int]:
-    """Return a catalog limit, preserving the temporary Basic env overlays.
-
-    D2 removes these per-service plan quota overlays. Until then, the catalog
-    remains the default and a configured overlay remains effective at runtime.
-    ``None`` is the only unlimited representation; zero is a finite zero.
-    """
-    catalog_value = allocation_limit(PlanType.basic, allocation)
-    legacy_env_names = {
-        'words_transcribed': 'BASIC_TIER_WORDS_TRANSCRIBED_LIMIT_PER_MONTH',
-        'insights_gained': 'BASIC_TIER_INSIGHTS_GAINED_LIMIT_PER_MONTH',
-    }
-    env_name = legacy_env_names.get(allocation)
-    if env_name is None:
-        return catalog_value
-    present, overlay = _legacy_overlay(env_name)
-    return overlay if present else catalog_value
-
-
-BASIC_TIER_WORDS_TRANSCRIBED_LIMIT_PER_MONTH = _catalog_or_legacy_basic_limit('words_transcribed')
-BASIC_TIER_INSIGHTS_GAINED_LIMIT_PER_MONTH = _catalog_or_legacy_basic_limit('insights_gained')
 
 # Fixed non-human UID the desktop-backend release probe signs in as
 # (`PROBE_UID` in backend/scripts/firebase_release_probe_token.py). Its chat turns
@@ -736,19 +678,6 @@ BASIC_TIER_INSIGHTS_GAINED_LIMIT_PER_MONTH = _catalog_or_legacy_basic_limit('ins
 # against a plan cap — otherwise the gate blocks itself once the probe's own turns
 # exhaust the Free allowance and every desktop-backend deploy fails with 402.
 RELEASE_PROBE_UID = 'omi-release-probe'
-
-
-def _effective_plan_limit(plan: PlanType, allocation: str) -> Optional[int]:
-    """Resolve a typed allocation from the catalog plus temporary legacy overlays."""
-    catalog_value = allocation_limit(plan, allocation)
-    if plan == PlanType.basic:
-        if allocation == 'transcription':
-            return BASIC_TIER_MONTHLY_SECONDS_LIMIT
-        return _catalog_or_legacy_basic_limit(allocation)
-    if plan == PlanType.plus and allocation == 'transcription':
-        raw_minutes = os.getenv('PLUS_TIER_MINUTES_LIMIT_PER_MONTH')
-        return int(raw_minutes) * 60 if raw_minutes is not None else catalog_value
-    return catalog_value
 
 
 def _legacy_chat_env_name(plan: PlanType, unit: str) -> str:
@@ -801,7 +730,7 @@ def _chat_allowance_text(plan: PlanType) -> str:
 
 
 def _transcription_allowance_text(plan: PlanType) -> str:
-    limit = _effective_plan_limit(plan, 'transcription')
+    limit = transcription_allowance_seconds(plan)
     if limit is None:
         return 'Unlimited transcription'
     return f'{limit // 60:,} minutes of transcription per month'
@@ -815,10 +744,6 @@ NEO_CHAT_QUESTIONS_PER_MONTH = _effective_chat_limit(PlanType.unlimited)
 OPERATOR_CHAT_QUESTIONS_PER_MONTH = _effective_chat_limit(PlanType.operator)
 _architect_chat_cents = _effective_chat_limit(PlanType.architect)
 ARCHITECT_CHAT_COST_USD_PER_MONTH = None if _architect_chat_cents is None else _architect_chat_cents / 100.0
-PLUS_TIER_MONTHLY_SECONDS_LIMIT = _effective_plan_limit(PlanType.plus, 'transcription')
-PLUS_TIER_MINUTES_LIMIT_PER_MONTH = (
-    None if PLUS_TIER_MONTHLY_SECONDS_LIMIT is None else PLUS_TIER_MONTHLY_SECONDS_LIMIT // 60
-)
 PLUS_CHAT_QUESTIONS_PER_MONTH = _effective_chat_limit(PlanType.plus)
 UNLIMITED_V2_CHAT_QUESTIONS_PER_MONTH = _effective_chat_limit(PlanType.unlimited_v2)
 
@@ -1032,9 +957,7 @@ def get_plan_limits(plan: PlanType) -> PlanLimits:
         raise ValueError(f'{plan.value}.chat has unsupported catalog unit {chat_allocation["unit"]!r}')
 
     return PlanLimits(
-        transcription_seconds=_effective_plan_limit(plan, 'transcription'),
-        words_transcribed=_effective_plan_limit(plan, 'words_transcribed'),
-        insights_gained=_effective_plan_limit(plan, 'insights_gained'),
+        transcription_seconds=transcription_allowance_seconds(plan),
         chat_questions_per_month=chat_questions,
         chat_cost_usd_per_month=chat_cost_usd,
     )
@@ -1082,22 +1005,11 @@ def get_plan_features(plan: PlanType, simplified: bool = False) -> List[str]:
         ]
 
     if plan == PlanType.basic:
-        limits = get_plan_limits(plan)
-        transcription_limit = limits.transcription_seconds
-        words_limit = limits.words_transcribed
-        insights_limit = limits.insights_gained
+        seconds = transcription_allowance_seconds(plan)
         return [
-            (
-                f'{transcription_limit // 60:,} minutes of listening per month'
-                if transcription_limit is not None
-                else 'Unlimited listening'
-            ),
-            (
-                f'{words_limit:,} words transcribed per month'
-                if words_limit is not None
-                else 'Unlimited words transcribed'
-            ),
-            (f'{insights_limit:,} insights per month' if insights_limit is not None else 'Unlimited insights'),
+            f'{seconds // 60:,} minutes of listening per month' if seconds is not None else 'Unlimited listening',
+            'Unlimited words transcribed',
+            'Unlimited insights',
             'Unlimited memories',
         ]
 
@@ -1155,15 +1067,39 @@ def find_active_paid_subscription_for_user(uid: str) -> Optional[Subscription]:
     different Stripe customer).
     """
     customer_id = users_db.get_stripe_customer_id(uid)
+    return _find_active_paid_subscription_for_customer(uid, customer_id)
+
+
+def _find_active_paid_subscription_for_customer(uid: str, customer_id: str | None) -> Optional[Subscription]:
     if not customer_id:
         return None
     try:
-        subs = stripe.Subscription.list(customer=customer_id, status='active', limit=10)
+        subs = stripe_read(
+            stripe.Subscription.list, 'subscriptions', 'list', customer=customer_id, status='active', limit=10
+        )
     except Exception as e:
+        if request_read_budget.get() is not None:
+            raise
         logger.error(f"[find_active_paid_subscription_for_user] Stripe lookup failed for uid={uid}: {e}")
         return None
+    found = _first_active_paid(uid, subs.data)
+    return found[0] if found else None
 
-    for sub in subs.data:
+
+def _find_active_paid_subscription_by_uid(uid: str) -> Optional[Tuple[Subscription, Any]]:
+    """An active or trialing paid subscription on any Stripe customer, with that customer (#27876)."""
+    try:
+        subs = stripe_uid_heal.search_active(uid)
+    except Exception as e:
+        if request_read_budget.get() is not None:
+            raise
+        logger.error(f"[find_active_paid_subscription_by_uid] Stripe search failed: {type(e).__name__}")
+        return None
+    return _first_active_paid(uid, subs)
+
+
+def _first_active_paid(uid: str, subs: List[Any]) -> Optional[Tuple[Subscription, Any]]:
+    for sub in subs:
         d: Dict[str, Any] = sub.to_dict()  # type: ignore[reportDeprecated]  # stripe public serialization API
         sub_uid = d.get('metadata', {}).get('uid')
         if sub_uid and sub_uid != uid:
@@ -1178,16 +1114,19 @@ def find_active_paid_subscription_for_user(uid: str) -> Optional[Subscription]:
             continue
         if not is_paid_plan(plan):
             continue
-        return Subscription(
+        fixed_end = prepaid_code_redeem.prepaid_end(d) or prepaid_year.kept_end(d)
+        subscription = Subscription(
             plan=plan,
             status=SubscriptionStatus.active,
             stripe_subscription_id=d.get('id'),
             current_price_id=price_id,
-            current_period_end=d.get('current_period_end'),
+            current_period_end=fixed_end or d.get('current_period_end'),
             current_period_start=d.get('current_period_start'),
-            cancel_at_period_end=d.get('cancel_at_period_end', False),
+            cancel_at_period_end=fixed_end is not None or d.get('cancel_at_period_end', False),
+            prepaid=True if prepaid_code_redeem.prepaid_end(d) is not None else None,
             limits=get_plan_limits(plan),
         )
+        return subscription, d.get('customer')
     return None
 
 
@@ -1301,6 +1240,43 @@ def new_buyer_single_plan_violation(uid: str, target_price_id: Optional[str]) ->
     return NEW_BUYER_SINGLE_PLAN_ERROR
 
 
+PLAY_ON_HOLD_STATES = frozenset({'SUBSCRIPTION_STATE_ON_HOLD', 'SUBSCRIPTION_STATE_PAUSED'})
+PLAY_PENDING_REASON = "Your Google Play purchase is still being processed. Try again once it completes."
+PLAY_BILLED_REASON = "Your Omi Pro subscription is billed through Google Play. Manage it in the Play Store."
+PLAY_ON_HOLD_REASON = "You have a Google Play subscription on hold. Fix the payment in Google Play."
+PLAY_CHECK_UNAVAILABLE_REASON = "We could not check your Google Play subscription. Try again in a minute."
+# Typed codes for the refusals added with the Play guards (released clients read ``detail`` only).
+PLAY_REFUSAL_CODES = {
+    PLAY_ON_HOLD_REASON: 'play_subscription_on_hold',
+    PLAY_CHECK_UNAVAILABLE_REASON: 'play_check_unavailable',
+}
+
+
+def play_admission_refusal(uid: str, fields: Optional[dict] = None) -> Optional[str]:
+    """Why a new Stripe agreement must wait for a Google Play one, or None.
+
+    ``fields`` are the user's Play fields when the caller already read them; otherwise they are read here
+    (the read the pending check always made). A user with no Play history gets no further read. Otherwise
+    every purchase they own that is not provably ended, pending included, is re-read from Google.
+    Independent of ``ANDROID_BILLING``: a rollback keeps it.
+    """
+    if fields is None:
+        fields = play_subscriptions_db.get_user_fields(uid)
+    if not play_subscriptions_db.has_play_history(fields):
+        return None
+    from utils import play_publisher
+
+    try:
+        state = play_publisher.recoverable_play_purchase(uid)
+    except play_publisher.PlayStateUnavailable:
+        return PLAY_CHECK_UNAVAILABLE_REASON
+    if state in PLAY_ON_HOLD_STATES:
+        return PLAY_ON_HOLD_REASON
+    if state == 'SUBSCRIPTION_STATE_PENDING':
+        return PLAY_PENDING_REASON
+    return PLAY_BILLED_REASON if state else None
+
+
 @fresh_reader
 def can_user_make_payment(uid: str, target_price_id: Optional[str] = None) -> Tuple[bool, str]:
     """
@@ -1320,6 +1296,12 @@ def can_user_make_payment(uid: str, target_price_id: Optional[str] = None) -> Tu
         if campaign_enabled()
         else users_db.get_user_valid_subscription(uid)
     )
+    # A live Google Play subscription is managed in Play; never start a second (Stripe) one.
+    if subscription is not None and subscription.provider == 'play' and is_paid_plan(subscription.plan):
+        return False, "Your Omi Pro subscription is billed through Google Play. Manage it in the Play Store."
+    play_refusal = play_admission_refusal(uid)
+    if play_refusal:
+        return False, play_refusal
     if target_price_id in configured_ladder_prices() and subscription is not None:
         if subscription.plan != PlanType.basic and ladder_policy.entitlements(subscription) is None:
             return False, "Legacy subscriptions keep their current plan"
@@ -1477,19 +1459,6 @@ def _closed(reason: str, *, limit_seconds: Optional[int] = 0) -> TranscriptionAl
 TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS = frozenset({'allowance_unavailable', 'usage_invalid'})
 
 
-def transcription_allowance_seconds(plan: PlanType) -> Optional[int]:
-    """The plan's managed transcription allowance, from the catalog alone.
-
-    ``None`` is unlimited. Deliberately not ``get_plan_limits``: that path lets
-    the ``BASIC_TIER_MINUTES_LIMIT_PER_MONTH`` / ``PLUS_TIER_MINUTES_LIMIT_PER_MONTH``
-    environment overlays outrank the catalog, and no plan quota may be read
-    from the environment (NOW.md item 4). Production's overlay equals the
-    catalog today (basic 300 min, plus 1,500 min), so this changes no served
-    number there; only a divergent overlay (dev's) stops applying.
-    """
-    return allocation_limit(plan, 'transcription')
-
-
 def _usage_seconds(usage: Any) -> Optional[int]:
     """Transcription seconds used this month, or ``None`` when the record is not trustworthy."""
     if not isinstance(usage, dict):
@@ -1516,6 +1485,7 @@ def resolve_transcription_allowance(
     usage_cache: Any = None,
     provision_subscription: bool = True,
     ready_usage_only: bool = False,
+    support_credit: Any = SUPPORT_CREDIT_UNREAD,
 ) -> TranscriptionAllowance:
     """Resolve the managed-transcription allowance for one uid, once. Never raises.
 
@@ -1593,9 +1563,11 @@ def resolve_transcription_allowance(
             return TranscriptionAllowance(
                 TRANSCRIPTION_MODE_MANAGED, remaining, 'plan_within_allowance', limit_seconds=allowance
             )
-        return TranscriptionAllowance(
+        # Spent finite plan: a support credit may fund it (utils/support_credit.py); none keeps today's answer.
+        exhausted = TranscriptionAllowance(
             TRANSCRIPTION_MODE_ON_DEVICE, 0, 'plan_allowance_exhausted', limit_seconds=allowance
         )
+        return support_credit_after_plan(uid, support_credit, used=used, allowance=allowance) or exhausted
     except Exception as exc:  # fail closed: a billed socket is never the default
         logger.warning('transcription allowance unavailable for uid=%s: %s', uid, type(exc).__name__)
         return _closed('allowance_unavailable', limit_seconds=known_limit_seconds)
@@ -1796,7 +1768,13 @@ def _stored_paid_period_lapsed(subscription: Subscription) -> bool:
     return not end or datetime.fromtimestamp(end, tz=timezone.utc) < datetime.now(timezone.utc)
 
 
-def reconcile_basic_plan_with_stripe(
+def _persist_reconciled_subscription(uid: str, subscription: Subscription, customer_id: Any = None) -> None:
+    if customer_id and isinstance(customer_id, str):
+        users_db.set_stripe_customer_id(uid, customer_id)
+    users_db.update_user_subscription(uid, subscription.model_dump())
+
+
+async def reconcile_basic_plan_with_stripe(
     uid: str, subscription: Subscription | None, *, stripe_snapshot: Optional[Dict[str, Any]] = None
 ) -> Subscription | None:
     """
@@ -1815,11 +1793,19 @@ def reconcile_basic_plan_with_stripe(
     try:
         if subscription.stripe_subscription_id:
             try:
-                stripe_sub = stripe.Subscription.retrieve(subscription.stripe_subscription_id)
-            except Exception as e:
-                logger.warning(
-                    f"[reconcile_basic_plan_with_stripe] Could not retrieve sub {subscription.stripe_subscription_id}: {e}"
+                stripe_sub = await read_billing_stripe(
+                    stripe_read,
+                    stripe.Subscription.retrieve,
+                    'subscriptions',
+                    'retrieve',
+                    subscription.stripe_subscription_id,
                 )
+            except Exception as e:
+                if request_read_budget.get() is not None and not (
+                    isinstance(e, stripe.InvalidRequestError) and e.code == 'resource_missing'
+                ):
+                    raise
+                logger.warning('Stripe subscription reconciliation lookup failed: %s', type(e).__name__)
                 stripe_sub = None
             stripe_sub_dict: Optional[Dict[str, Any]] = (
                 stripe_sub.to_dict() if stripe_sub else None  # type: ignore[reportDeprecated]  # stripe public serialization API
@@ -1851,19 +1837,29 @@ def reconcile_basic_plan_with_stripe(
                                 subscription.cancel_at_period_end = stripe_sub_dict.get('cancel_at_period_end', False)
                                 subscription.current_price_id = price_id
                                 subscription.limits = get_plan_limits(plan_type)
-                                customer_id = stripe_sub_dict.get('customer')
-                                if customer_id and isinstance(customer_id, str):
-                                    users_db.set_stripe_customer_id(uid, customer_id)
-                                users_db.update_user_subscription(uid, subscription.model_dump())
+                                await read_billing_db(
+                                    _persist_reconciled_subscription, uid, subscription, stripe_sub_dict.get('customer')
+                                )
                                 return subscription
 
-        active = find_active_paid_subscription_for_user(uid)
+        customer_id = await read_billing_db(users_db.get_stripe_customer_id, uid)
+        if not customer_id:
+            return subscription
+        active = await read_billing_stripe(_find_active_paid_subscription_for_customer, uid, customer_id)
         if active:
-            users_db.update_user_subscription(uid, active.model_dump())
+            await read_billing_db(_persist_reconciled_subscription, uid, active)
             return active
+        # The owner may pay on another Stripe customer; adopt that subscription and its customer (#27876).
+        claimed = await read_billing_db(stripe_uid_heal.claim, uid)
+        elsewhere = await read_billing_stripe(_find_active_paid_subscription_by_uid, uid) if claimed else None
+        if elsewhere:
+            await read_billing_db(_persist_reconciled_subscription, uid, elsewhere[0], elsewhere[1])
+            return elsewhere[0]
 
     except Exception as e:
-        # Don't break user flows on reconciliation issues; just log and continue with existing data.
+        if request_read_budget.get() is not None:
+            raise
+        # Don't break other user flows on reconciliation issues.
         logger.error(f"[reconcile_basic_plan_with_stripe] Error reconciling Stripe subscription for user {uid}: {e}")
 
     return subscription

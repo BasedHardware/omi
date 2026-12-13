@@ -95,7 +95,7 @@ class ExecutorBarrier:
         with self._lock:
             return len(self._pending)
 
-    def wait(self, timeout: float = 300.0, *, settle: float = 0.05) -> float:
+    def wait(self, timeout: float = 300.0, *, settle: float = 0.005) -> float:
         """Block until no tracked work is pending (stable for ``settle`` seconds)."""
         started = time.monotonic()
         deadline = started + timeout

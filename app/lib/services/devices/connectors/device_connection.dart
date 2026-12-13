@@ -22,6 +22,8 @@ import 'package:omi/services/devices/transports/rayban_meta_transport.dart';
 import 'package:omi/services/devices/transports/watch_transport.dart';
 import 'package:omi/utils/logger.dart';
 
+enum OfflineStorageCapability { unverified, supported, unsupported }
+
 /// Status of the device's offline storage (new multi-file firmware protocol).
 class StorageStatus {
   final int totalUsedBytes;
@@ -130,6 +132,17 @@ class RingCommandAck {
 }
 
 class DeviceConnectionFactory {
+  @visibleForTesting
+  static DeviceTransport? Function(BtDevice)? debugTransportOverride;
+
+  static DeviceType resolveDeviceType(BtDevice device) {
+    // Some OmiGlass devices advertise as Omi.
+    if (device.type == DeviceType.omi && device.name.toLowerCase().contains('glass')) {
+      return DeviceType.openglass;
+    }
+    return device.type;
+  }
+
   static DeviceConnection? create(BtDevice device) {
     DeviceTransport transport;
 
@@ -137,19 +150,13 @@ class DeviceConnectionFactory {
     final locator = device.locator;
     if (locator == null) return null;
 
-    // Use name-based detection as fallback for OmiGlass devices (some advertise as DeviceType.omi).
-    final deviceName = device.name.toLowerCase();
-    final isOmiGlass = device.type == DeviceType.openglass ||
-        deviceName.contains('openglass') ||
-        deviceName.contains('omiglass') ||
-        deviceName.contains('glass');
-
     switch (locator.kind) {
       case TransportKind.bluetooth:
         final deviceId = locator.bluetoothId;
         if (deviceId == null || deviceId.trim().isEmpty) return null;
         final needsBond = device.type == DeviceType.limitless;
-        transport = NativeBleTransport(deviceId, requiresBond: needsBond);
+        transport = (kReleaseMode ? null : debugTransportOverride?.call(device)) ??
+            NativeBleTransport(deviceId, requiresBond: needsBond);
         break;
 
       case TransportKind.watchConnectivity:
@@ -161,13 +168,8 @@ class DeviceConnectionFactory {
         break;
     }
 
-    switch (device.type) {
+    switch (resolveDeviceType(device)) {
       case DeviceType.omi:
-        // Check if this is actually an OmiGlass device by name
-        if (isOmiGlass) {
-          Logger.debug('DeviceConnectionFactory: Device name suggests OmiGlass, creating OmiGlassConnection');
-          return OmiGlassConnection(device, transport);
-        }
         return OmiDeviceConnection(device, transport);
       case DeviceType.openglass:
         return OmiGlassConnection(device, transport);
@@ -527,8 +529,8 @@ abstract class DeviceConnection {
   }
 
   /// Send CMD_RING_READ. If [packetCount] is null or 0, firmware streams everything from [startSeq].
-  Future<bool> readRingFromSeq(int startSeq, {int? packetCount}) async {
-    if (await isConnected()) {
+  Future<bool> readRingFromSeq(int startSeq, {int? packetCount, bool Function()? canStart}) async {
+    if (await isConnected() && (canStart?.call() ?? true)) {
       return await performReadRingFromSeq(startSeq, packetCount: packetCount);
     }
     return false;
@@ -600,6 +602,23 @@ abstract class DeviceConnection {
 
   Future<bool> performClearRing() async {
     return false;
+  }
+
+  /// A readable status confirms support. Only known transport capabilities or
+  /// completed GATT discovery can prove that this connection lacks storage.
+  Future<OfflineStorageCapability> probeOfflineStorageCapability() async {
+    if (!await isConnected()) return OfflineStorageCapability.unverified;
+    final link = transport;
+    if (link is WatchTransport || link is RayBanMetaTransport) {
+      return OfflineStorageCapability.unsupported;
+    }
+    if (link is NativeBleTransport &&
+        link.servicesDiscovered &&
+        !link.hasCharacteristic(storageDataStreamServiceUuid, storageReadControlCharacteristicUuid)) {
+      return OfflineStorageCapability.unsupported;
+    }
+    final storage = await performGetStorageList();
+    return storage.isNotEmpty ? OfflineStorageCapability.supported : OfflineStorageCapability.unverified;
   }
 
   // --- Legacy storage protocol ---
@@ -712,6 +731,10 @@ abstract class DeviceConnection {
   }
 
   Future<int> performGetFeatures();
+
+  /// Whether this device implements hardware capture mute (`OmiFeatures.captureMute`).
+  /// Defaults to true so unknown or non-Omi devices never drop ring audio.
+  Future<bool> supportsCaptureMute() async => true;
 
   Future<void> setLedDimRatio(int ratio) async {
     if (await isConnected()) {

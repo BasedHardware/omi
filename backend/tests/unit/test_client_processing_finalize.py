@@ -73,6 +73,8 @@ from models.conversation import Conversation
 from models.conversation_enums import ConversationSource, ConversationStatus
 from models.structured import Structured
 from models.transcript_segment import TranscriptSegment
+from database import _client as firestore_client
+from tests.support.isolated_prometheus import isolated_prometheus
 from testing.import_isolation import AutoMockModule, load_module_fresh, stub_modules
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.support.dream_firestore import DreamFirestore
@@ -102,17 +104,6 @@ def _build_fakes() -> dict[str, ModuleType]:
         fakes[name] = mod
         return mod
 
-    database_pkg = ModuleType('database')
-    database_pkg.__path__ = [str(_BACKEND / 'database')]  # type: ignore[attr-defined]
-    add('database', database_pkg)
-
-    client_mod = ModuleType('database._client')
-    client_mod.db = MagicMock(name='db')
-    client_mod.get_firestore_client = lambda: client_mod.db
-    client_mod.get_data_plane_firestore_client = lambda: client_mod.db
-    client_mod.document_id_from_seed = lambda seed: 'seed-id'
-    client_mod.run_transactional = MagicMock()
-    add('database._client', client_mod)
     vector_db = add('database.vector_db', AutoMockModule('database.vector_db'))
     for attr in (
         'find_similar_memories',
@@ -158,7 +149,6 @@ def _build_fakes() -> dict[str, ModuleType]:
     for name in (
         'database.conversations',
         'database.notifications',
-        'database.tasks',
         'database.trends',
         'database.action_items',
         'database.folders',
@@ -187,6 +177,7 @@ def _build_fakes() -> dict[str, ModuleType]:
         'get_app_result',
         'should_discard_conversation',
         'get_conversation_notes',
+        'conversation_notes_steps',
         'validate_structured_source_segment_ids',
         'generate_summary_with_prompt',
         'SummaryProviderError',
@@ -241,8 +232,6 @@ def _build_fakes() -> dict[str, ModuleType]:
     add('utils.llm.chat', AutoMockModule('utils.llm.chat'))
     add('utils.llm.clients', AutoMockModule('utils.llm.clients'))
     add('utils.notifications', AutoMockModule('utils.notifications'))
-    add('utils.other.hume', AutoMockModule('utils.other.hume'))
-    add('utils.retrieval.rag', AutoMockModule('utils.retrieval.rag'))
     add('utils.webhooks', AutoMockModule('utils.webhooks'))
     add('utils.task_sync', AutoMockModule('utils.task_sync'))
     add('utils.other.storage', AutoMockModule('utils.other.storage'))
@@ -359,7 +348,12 @@ def stack():
     """Pay routers.conversations + process_conversation import cost in setup."""
     fakes = _build_fakes()
     _add_conversations_fakes(fakes)
-    with stub_modules(fakes):
+    with pytest.MonkeyPatch.context() as patch, isolated_prometheus(), stub_modules(fakes):
+        client = MagicMock()
+        patch.setattr(firestore_client, '_firestore_client', client)
+        patch.setattr(firestore_client, '_customer_firestore_client', client)
+        patch.setattr(firestore_client, '_data_plane_firestore_client', client)
+        patch.setattr(firestore_client, 'document_id_from_seed', lambda seed: 'seed-id')
         pc = load_module_fresh(
             'utils.conversations.process_conversation',
             os.path.join(str(_BACKEND), 'utils', 'conversations', 'process_conversation.py'),

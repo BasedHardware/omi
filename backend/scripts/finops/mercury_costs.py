@@ -9,6 +9,8 @@ import json
 import pathlib
 import re
 
+import finops_config
+
 DAYS_PER_MONTH = Decimal('30.4375')
 ANNUAL_REPEAT_MIN_DAYS = 304  # ~10 months: yearly spacing, not monthly or quarterly
 ANNUAL_REPEAT_MAX_DAYS = 426  # ~14 months
@@ -43,10 +45,12 @@ CATEGORIES = {
     'other_opex',
     'excluded',
 }
-DEFAULT_MAX_UNCATEGORIZED_USD = Decimal('2500')
+# The operating threshold lives in the private map (`max_uncategorized_usd`, required for
+# schema v2); a legacy schema v1 map without one tolerates no annual uncategorized spend.
+DEFAULT_MAX_UNCATEGORIZED_USD = Decimal('0')
 # Vendor labels for rule-classified aggregates; never a raw counterparty name.
 SYNTHETIC_VENDORS = ('mercury_category', 'category_data', 'uncategorized_payment')
-MAP_PATH = pathlib.Path(__file__).with_name('mercury_vendor_map.json')
+MAP_PATH: pathlib.Path | None = None
 
 
 class MercuryError(RuntimeError):
@@ -57,8 +61,13 @@ def normalize(value: str) -> str:
     return re.sub(r'[^a-z0-9]+', ' ', value.lower()).strip()
 
 
-def load_map(path: pathlib.Path = MAP_PATH) -> dict:
-    config = json.loads(path.read_text())
+def load_map(path: pathlib.Path | None = None) -> dict:
+    target = (
+        path
+        if path is not None
+        else (MAP_PATH if MAP_PATH is not None else finops_config.resolve('mercury_vendor_map.json'))
+    )
+    config = json.loads(target.read_text())
     schema_version = config.get('schema_version')
     if schema_version not in (1, 2):
         raise MercuryError('unsupported Mercury vendor map')
@@ -78,6 +87,8 @@ def load_map(path: pathlib.Path = MAP_PATH) -> dict:
                 or category not in CATEGORIES
             ):
                 raise MercuryError('invalid Mercury category rule')
+    if schema_version == 2 and 'max_uncategorized_usd' not in config:
+        raise MercuryError('Mercury vendor map v2 requires max_uncategorized_usd')
     try:
         max_uncategorized = Decimal(str(config.get('max_uncategorized_usd', DEFAULT_MAX_UNCATEGORIZED_USD)))
     except Exception:
@@ -251,8 +262,9 @@ def run_rate_rows(rows: list[dict], dates: list[str], config: dict, category: st
     the following 12 calendar months (manual override, ~yearly repeat,
     monthly-median outlier, or an ambiguous one-off reported as estimated in
     `annual_estimated_usd`). Older annual aggregates survive refresh.
-    `inputs_complete` covers the 30-posted-day cash window: all 30 days fetched
-    and uncategorized spend at or below the map's threshold.
+    `inputs_complete` covers the 30-posted-day cash window: all 30 days fetched.
+    Uncategorized spend is excluded and reported in `unmapped_usd`; it no longer
+    gates completeness (David 2026-12-04).
     `annual_history_complete` requires a full preceding 365 covered days and
     tolerates no above-threshold uncategorized year-window spend, regardless of
     configured annual vendors: an empty override map no longer implies
@@ -317,7 +329,10 @@ def run_rate_rows(rows: list[dict], dates: list[str], config: dict, category: st
                 'coverage_days': covered,
                 'annual_history_complete': annual_complete,
                 'annual_history_reason': annual_reason,
-                'inputs_complete': covered == 30 and uncategorized <= max_uncategorized,
+                # David 2026-12-04: unmapped payments are excluded from the run rate
+                # (never in `amount_usd`) and no longer hold the day incomplete; the
+                # undercount is accepted and stays visible in `unmapped_usd`.
+                'inputs_complete': covered == 30,
             }
         )
     return output
@@ -336,8 +351,21 @@ def spend_saas_rows(rows: list[dict], dates: list[str], config: dict) -> list[di
     coverage/unmapped markers so classification completeness still gates rates.
     The legacy mercury_saas_daily calculation retains its existing contract.
     """
-    split_vendors = {'anthropic', 'replicate', 'xai', 'openrouter'}
+    # Pinecone is its own variable usage line (invoice ÷ days, ruling (i) 2026-11-28).
+    # PostHog is its own line at its bank run rate (the class split adds it once).
+    split_vendors = {'anthropic', 'replicate', 'xai', 'openrouter', 'pinecone', 'posthog'}
     return saas_rows([row for row in rows if row['vendor'] not in split_vendors], dates, config)
+
+
+CODING_PLAN_VENDORS = frozenset(
+    {"cursor", "windsurf", "cognition", "replit", "cline", "conductor", "opencode", "codex"}
+)
+
+
+def coding_plan_rows(rows: list[dict], dates: list[str], config: dict) -> list[dict]:
+    """Named coding plans use the same vendor cadence and coverage as the SaaS total."""
+    members = CODING_PLAN_VENDORS | {"unmapped"}
+    return saas_rows([row for row in rows if row["vendor"] in members], dates, config)
 
 
 def infra_rows(rows: list[dict], dates: list[str], config: dict) -> list[dict]:

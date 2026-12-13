@@ -13,6 +13,7 @@ from models.connector_access import ConnectorAccess, connector_access
 from models.dev_api_key import DevApiKey, DevApiKeyCreate, DevApiKeyCreated
 from models.mcp_api_key import McpApiKey, McpApiKeyCreate, McpApiKeyCreated
 from utils.dev_cache import invalidate_developer_cache
+from utils.mcp_key_telemetry import emit_mcp_key_created
 from utils.observability.api_keys import record_api_key_repairs, record_api_key_revocation_exhausted
 from utils.mcp_scopes import MCP_SUPPORTED_SCOPES, validate_mcp_scopes
 from utils.scopes import AVAILABLE_SCOPES, validate_scopes
@@ -70,6 +71,7 @@ def create_mcp_key(key_data: McpApiKeyCreate, uid: str = Depends(get_current_use
         )
     except ApiKeyValidationError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    emit_mcp_key_created(uid=uid, key_name=api_key_data.name)
     return McpApiKeyCreated(**api_key_data.model_dump(), key=raw_key)
 
 

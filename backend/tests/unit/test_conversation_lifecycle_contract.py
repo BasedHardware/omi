@@ -7,6 +7,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any
+from unittest.mock import Mock
 
 import anthropic
 import httpx
@@ -143,6 +144,17 @@ def test_ingest_sync_conversation_records_created_versus_merged(monkeypatch):
     )
     assert merged_result == ({'id': 'merged-row'}, False, [])
     assert recorded == [{'created': False, 'projected_size_bucket': None}]
+
+
+def test_ordinary_sync_creation_never_offers_a_go_pin(monkeypatch):
+    row = {'id': 'new', 'status': 'completed', 'source': 'omi', 'data_protection_level': 'standard'}
+    assign = Mock(return_value=(row, True, []))
+    monkeypatch.setattr(conversations_db, 'assign_sync_conversation', assign)
+
+    lifecycle_service.ingest_sync_conversation('uid', {'status': 'completed'})
+
+    assert 'can_pin_go_source' not in assign.call_args.kwargs
+    assert not hasattr(lifecycle_service, 'go_finalization')
 
 
 def test_lifecycle_service_allows_only_declared_transitions(lifecycle_store):
@@ -685,6 +697,33 @@ def test_persist_processed_observes_only_on_first_completion(monkeypatch, lifecy
     assert observed == ['conversation']
     assert lifecycle_service.persist_processed_conversation('uid', payload) is True
     assert observed == ['conversation']
+
+
+@pytest.mark.parametrize('initial_creation', [False, True])
+def test_terminal_deferred_intake_observes_shape_only_after_enrichment(monkeypatch, lifecycle_store, initial_creation):
+    observed = []
+    monkeypatch.setattr(
+        lifecycle_service, 'observe_completed_conversation_shape', lambda uid, row: observed.append(row)
+    )
+    payload = {
+        'id': 'conversation',
+        'status': ConversationStatus.completed,
+        'source': 'desktop',
+        'deferred': True,
+        'data_protection_level': 'standard',
+    }
+    if initial_creation:
+        assert lifecycle_service.create_completed_conversation('uid', payload, idempotent=True)
+    else:
+        lifecycle_store.put_conversation('uid', 'conversation', status='processing')
+        assert lifecycle_service.persist_processed_conversation('uid', payload)
+    assert lifecycle_store.conversation('uid', 'conversation')['status'] == 'completed'
+    assert not observed
+
+    lifecycle_store.put_conversation('uid', 'conversation', status='processing', deferred=False)
+    assert lifecycle_service.persist_processed_conversation('uid', {**payload, 'deferred': False})
+    assert len(observed) == 1
+    assert observed[0]['deferred'] is False
 
 
 def test_persist_processed_survives_shape_observer_errors(monkeypatch, lifecycle_store):

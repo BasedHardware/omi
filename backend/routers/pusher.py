@@ -9,15 +9,16 @@ owns the wire and finalization contract this file implements.
 """
 
 import hashlib
+import hmac
 import os
 import struct
 import asyncio
 import time
 import uuid
-from contextlib import ExitStack
+from contextlib import ExitStack, asynccontextmanager
 from grpc import StatusCode
 from collections import deque
-from typing import Any, Awaitable, Callable, Deque, Dict, List, Optional, Tuple, cast
+from typing import Any, AsyncIterator, Awaitable, Callable, Deque, Dict, List, Optional, Tuple, cast
 from utils.pusher_audio_window import append_window_run, v2_overlap_conflict, AUDIO_TIMELINE_CONTINUITY_TOLERANCE
 from config.audio_custody import framed_pack
 from config.audio_outbox import enabled as audio_outbox_enabled
@@ -88,7 +89,6 @@ from utils.executors import (
     start_background_task,
     ExecutorFutureTracker,
 )
-from utils.episodes.live import on_session_end as flush_episode_moment
 from utils.async_tasks import (
     supervise_tasks,
     drain_tasks,
@@ -101,6 +101,7 @@ from utils.webhooks import (
     get_audio_bytes_webhook_seconds,
 )
 from utils.other.storage import AudioChunkContentConflict, upload_audio_chunks_batch
+from utils.other.live_privacy_socket import SocketLease
 from utils.other.audio_outbox import AudioReceipt, AudioProjection, commit_pcm_window, read_pcm
 from utils.other.audio_outbox_metrics import BACKPRESSURE, record_failure, record_would_drop
 from utils.journey_metrics_contract import ClientKind, bounded_client_kind
@@ -126,7 +127,15 @@ from config.rollout_cohorts import warm_rollout_cohorts
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter()
+
+@asynccontextmanager
+async def _pusher_lifespan(app: Any) -> AsyncIterator[None]:
+    if not os.getenv('PUSHER_SHARED_SECRET'):
+        logger.warning('PUSHER_SHARED_SECRET is unset or empty; trigger stream verification is disabled')
+    yield
+
+
+router = APIRouter(lifespan=_pusher_lifespan)
 _pcm_commits: set[asyncio.Task[Any]] = set()
 MAX_PCM_WINDOW_FRAMES = 4096
 storage_pcm_budget = StoragePcmBudget(storage_pcm_budget_bytes())
@@ -195,7 +204,7 @@ PROJECTION_RETRY_BUDGET = 2
 
 
 def _projection_raising_frame(exc: BaseException) -> str:
-    """Innermost raising frame name, for RCA attribution of projection failures.
+    """Innermost raising frame name, for RCA attribution of storage failures.
 
     Only the code object's name is ever returned — the exception message and
     args can carry user-identifying object paths and must not reach logs.
@@ -503,6 +512,8 @@ async def _run_websocket_util_trigger(
     if audio_custody not in (None, 1):
         await websocket.close(code=1008, reason='Unsupported audio custody version')
         return
+    # One allow-only owner-check lease for this socket's storage operations (SCA-3508 L1).
+    privacy_lease = SocketLease(uid)
 
     # Audio-timeline v2 opt-in: only acknowledged connections get v2
     # continuity handling. The acknowledgment is sent before any other frame
@@ -651,7 +662,7 @@ async def _run_websocket_util_trigger(
                     # not capture positions. Preserve the old continuous batch
                     # and its first timestamp; jitter cannot create v2 spans.
                     chunks = [{'data': b''.join(chunk['data'] for chunk in chunks), 'timestamp': refs[0].start}]
-                with observe_work('drain_upload'):
+                with observe_work('drain_upload'), privacy_lease.operation('pusher_upload_batch'):
                     uploaded_paths = await run_blocking(
                         storage_executor,
                         upload_audio_chunks_batch,
@@ -1069,16 +1080,17 @@ async def _run_websocket_util_trigger(
                 reconcile_prefix = conv_id in v2_replay_seen or v2_reconcile_exempt.get(conv_id) != batch_generation
                 if not reconcile_prefix:
                     PUSHER_RECONCILE_LISTS_SKIPPED_TOTAL.inc()
-                uploaded_paths = await run_blocking(
-                    storage_executor,
-                    cast(Any, upload_audio_chunks_batch),
-                    chunks_to_upload,
-                    uid,
-                    conv_id,
-                    cast(str, cached_protection_level),
-                    sample_rate=sample_rate,
-                    reconcile_prefix=reconcile_prefix,
-                )
+                with privacy_lease.operation('pusher_upload_batch'):
+                    uploaded_paths = await run_blocking(
+                        storage_executor,
+                        cast(Any, upload_audio_chunks_batch),
+                        chunks_to_upload,
+                        uid,
+                        conv_id,
+                        cast(str, cached_protection_level),
+                        sample_rate=sample_rate,
+                        reconcile_prefix=reconcile_prefix,
+                    )
                 if uploaded_paths:
                     record_barrier.append_committed(conv_id, observed=late_append)
                 OMI_AUDIO_TIMELINE_CHUNKS_WRITTEN_TOTAL.labels(
@@ -1374,9 +1386,6 @@ async def _run_websocket_util_trigger(
                 finally:
                     optional_audio_budget.release(len(item['data']))
 
-    # The conversation this session last streamed, for the episode moment flush at teardown.
-    episode_session: Dict[str, Optional[str]] = {'conversation_id': None}
-
     async def enqueue_audio_bytes(item: AudioBytesQueueItem) -> None:
         # Optional app/webhook audio is best-effort. A slow or dead consumer must
         # never stall the receive loop or close the capture socket: evict the
@@ -1408,16 +1417,52 @@ async def _run_websocket_util_trigger(
         private_cloud_window_opened_at: Optional[float] = None
         durable_tail_has_receipt = False
         durable_commit_unresolved = False
+        # The socket's one terminal disposition for a durable window whose
+        # commit outcome is unknown. Set together with the fence; later flushes
+        # and the teardown tail observe it instead of attempting storage again.
+        durable_commit_disposition: Optional[str] = None
         pcm_admission_cancelled = False
         # Audio-timeline v2 continuity for this socket: the projected end of
         # the last accepted run and its conversation. None until first audio
         # or after a conversation switch (which flushes the run).
         audio_timeline_last_end: Optional[float] = None
 
+        def settle_durable_commit_unresolved(exc: BaseException, *, stage: str) -> None:
+            """Close the producer fence with exactly one recorded disposition.
+
+            An unknown storage outcome is never rerun, so the retained window
+            stays unacknowledged for client WAL replay and its producer token
+            stays held. The fence and its disposition are set once: every later
+            flush or tail on this socket observes them instead of raising, so a
+            single failed or unknown commit produces one record, not one per
+            tail. Telemetry faults never change the socket outcome.
+
+            Failure-counter ownership stays with the storage helper, which
+            records the dispatch failure before re-raising; this settlement
+            adds only the pre-durability loss signal, so one disposition can
+            never increment the same failure series twice.
+            """
+            nonlocal durable_commit_unresolved, durable_commit_disposition
+            durable_commit_unresolved = True
+            if durable_commit_disposition is not None:
+                return
+            durable_commit_disposition = 'unresolved'
+            try:
+                record_would_drop(stage)
+            except Exception:
+                pass  # Telemetry never changes the socket outcome.
+            logger.warning(
+                'event=durable_custody_commit_disposition disposition=%s stage=%s exception_type=%s raised_by=%s %s',
+                durable_commit_disposition,
+                stage,
+                type(exc).__name__,
+                _projection_raising_frame(exc),
+                uid,
+            )
+
         async def commit_durable_window(window: RetainedPcmWindow, *, tail: bool = False) -> Optional[AudioReceipt]:
             """Commit the buffered window as one custody pair (see _commit_durable_audio_window)."""
             nonlocal durable_tail_has_receipt
-            nonlocal durable_commit_unresolved
             durable_tail_has_receipt = False
             late_append = False
 
@@ -1434,30 +1479,33 @@ async def _run_websocket_util_trigger(
                     return None  # Keep this window and its WAL unacknowledged.
                 late_append = window.conversation_id in record_barrier.late_appends
             try:
-                return await _commit_durable_audio_window(
-                    uid=uid,
-                    payload=bytes(window.payload),
-                    frames=list(window.frames),
-                    conversation_id=window.conversation_id,
-                    start=window.start,
-                    sample_rate=sample_rate,
-                    custody_root=custody_root,
-                    protection_level=cached_protection_level,
-                    audio_custody=audio_custody,
-                    timeline_v2=audio_timeline_v2,
-                    websocket=websocket,
-                    durable_queue=durable_queue,
-                    budget=audio_budget,
-                    queue_wait_timeout=queue_wait_timeout,
-                    on_committed=committed,
-                    framed=framed_audio,
-                    tail=tail,
-                )
-            except BaseException:
+                with privacy_lease.operation('pusher_pcm_window'):
+                    return await _commit_durable_audio_window(
+                        uid=uid,
+                        payload=bytes(window.payload),
+                        frames=list(window.frames),
+                        conversation_id=window.conversation_id,
+                        start=window.start,
+                        sample_rate=sample_rate,
+                        custody_root=custody_root,
+                        protection_level=cached_protection_level,
+                        audio_custody=audio_custody,
+                        timeline_v2=audio_timeline_v2,
+                        websocket=websocket,
+                        durable_queue=durable_queue,
+                        budget=audio_budget,
+                        queue_wait_timeout=queue_wait_timeout,
+                        on_committed=committed,
+                        framed=framed_audio,
+                        tail=tail,
+                    )
+            except BaseException as exc:
                 # A failed/cancelled dispatch can have committed remotely. The
-                # shutdown tail must never rerun that unknown storage operation.
+                # shutdown tail must never rerun that unknown storage operation:
+                # close the fence with one disposition and let the socket end
+                # once instead of raising again on every later tail.
                 if not durable_tail_has_receipt:
-                    durable_commit_unresolved = True
+                    settle_durable_commit_unresolved(exc, stage='window_tail' if tail else 'commit')
                 raise
 
         async def _queue_private_cloud_chunk(*, skip_if_silent: bool = False, tail: bool = False) -> None:
@@ -1472,7 +1520,11 @@ async def _run_websocket_util_trigger(
                     return
             if durable_audio:
                 if durable_commit_unresolved:
-                    raise RuntimeError('custody commit unresolved; producer fence retained')
+                    # The outcome is unknown and its one disposition is already
+                    # recorded. Later flushes and the teardown tail must never
+                    # rerun that storage operation or raise: the retained window
+                    # and its producer token stay fenced for client WAL replay.
+                    return
                 if private_cloud_sync_enabled and private_cloud_sync_buffer:
                     # Move the originals, without copying or releasing their
                     # per-socket byte charge. A refused conversation/size/gap
@@ -1594,7 +1646,10 @@ async def _run_websocket_util_trigger(
                 # Cancelling admission leaves the unacknowledged window for
                 # WAL replay. Never start storage (or ACK a departed peer) in
                 # this cancellation cleanup, which must not wait on GCS retries.
-                if not pcm_admission_cancelled:
+                # A settled unknown outcome is equally untouchable: its one
+                # disposition already holds the fence, so retrying here would
+                # rerun storage and turn one failure into a raise per tail.
+                if not pcm_admission_cancelled and not durable_commit_unresolved:
                     await _queue_private_cloud_chunk(tail=True)
                     tail_committed = durable_audio and not refused_windows
             except ProjectionQueueWaitTimeout:
@@ -1605,16 +1660,18 @@ async def _run_websocket_util_trigger(
             except WebSocketDisconnect as exc:
                 websocket_close_code = exc.code or 1006
                 tail_committed = durable_tail_has_receipt
-            except Exception:
+            except Exception as exc:
                 if durable_audio:
-                    record_failure('window_tail')
-                    record_would_drop('window_tail')
+                    # The failing dispatch records the socket's one terminal
+                    # disposition; any other fault records it here. Neither log
+                    # line carries a traceback, so a fenced socket ends as one
+                    # recorded outcome instead of an unhandled exception per tail.
+                    settle_durable_commit_unresolved(exc, stage='window_tail')
                     # Fail closed to the producer: the unacknowledged tail must
                     # be replayable, so signal the same error close the
                     # mid-session commit failure path uses.
                     websocket_close_code = 1011
                     observation.reason = 'application_error'
-                    logger.exception(f'Durable audio window tail commit failed at shutdown {uid}')
                     if current_conversation_id:
                         # The immutable commit may have landed before ACK or
                         # queue delivery failed. Keep the producer token, but
@@ -1718,7 +1775,6 @@ async def _run_websocket_util_trigger(
                     if current_conversation_id and private_cloud_sync_enabled and len(record_close_requests) < 128:
                         record_close_requests.add(current_conversation_id)
                 current_conversation_id = new_conversation_id
-                episode_session['conversation_id'] = new_conversation_id
                 # A conversation boundary ends the current v2 run: the
                 # next audio starts a fresh continuity window. Every
                 # clean-span exemption was proven under the old window;
@@ -1837,6 +1893,8 @@ async def _run_websocket_util_trigger(
                         _reset_private_cloud_buffer()
                         if len(record_close_requests) < 128:
                             record_close_requests.add(conversation_id)
+                    if res.get('finalization_route') == 'external':
+                        return  # The durable worker has its own dispatch and result path.
                     logger.info(f"Pusher received process_conversation request: {conversation_id} {uid}")
                     # Durable finalization already has a Firestore owner. It
                     # must survive an originating listen socket close after
@@ -2202,9 +2260,6 @@ async def _run_websocket_util_trigger(
         if application_failed and observation.reason == 'peer':
             observation.reason = 'application_error'
         PUSHER_ACTIVE_WS_CONNECTIONS.dec()
-        # Live episode moments buffer in this process; a pod move or reconnect must not strand them.
-        await flush_episode_moment(uid, episode_session['conversation_id'])
-
         journey_attempt.finish(pusher_session_outcome(websocket_close_code, application_failed=application_failed))
 
         if websocket.client_state == WebSocketState.CONNECTED:
@@ -2225,6 +2280,13 @@ async def websocket_endpoint_trigger(
     audio_custody: Optional[int] = None,
     record_close_protocol: Optional[int] = None,
 ) -> None:
+    secret = os.getenv('PUSHER_SHARED_SECRET')
+    if secret and not hmac.compare_digest(
+        websocket.headers.get('X-Pusher-Secret', '').encode('latin-1'), secret.encode()
+    ):
+        await websocket.close(code=1008)
+        return
+
     await _websocket_util_trigger(
         websocket, uid, sample_rate, client_kind, audio_timeline, audio_custody, record_close_protocol
     )

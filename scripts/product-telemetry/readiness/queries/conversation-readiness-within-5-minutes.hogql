@@ -1,0 +1,8 @@
+SELECT multiIf(@@timeline_grain@@ = 'month', toDate(toStartOfMonth(toDate(toTimeZone(toDateTime(start_epoch), 'America/New_York')))), @@timeline_grain@@ = 'week', toDate(toStartOfWeek(toDate(toTimeZone(toDateTime(start_epoch), 'America/New_York')), 1)), toDate(toDate(toTimeZone(toDateTime(start_epoch), 'America/New_York')))) AS period,
+    round(100.0 * sum(record_count) / nullIf(sum(eligible), 0), 1) AS record_created,
+    round(100.0 * sum(transcript_count) / nullIf(sum(eligible), 0), 1) AS transcript,
+    round(100.0 * sum(combined_count) / nullIf(sum(eligible), 0), 1) AS combined
+FROM conversation_readiness_periods
+WHERE period_kind = 'day' AND cohort_name = 'all' AND audio_kind = '@@audio@@' AND {filters(toDateTime(start_epoch) AS timestamp)}
+GROUP BY period ORDER BY period
+LIMIT 500

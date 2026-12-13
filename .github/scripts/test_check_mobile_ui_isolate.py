@@ -47,6 +47,7 @@ VIOLATIONS: dict[str, str] = {
     "json-in-build": "Widget build(BuildContext context) => Text(jsonDecode(raw));",
     "sort-in-build": "Widget build(BuildContext context) {\n final rows = items..sort(compare);\n return list;\n}",
     "list-item-layer": "ListView.builder(itemBuilder: (c, i) => Opacity(opacity: .5, child: row));",
+    "wal-index-sha256": "written = crypto.sha256.convert(bytes);",
     "sync-file-io": "for (final entity in dir.listSync().whereType<File>()) {",
     "json-in-provider": "SharedPreferencesUtil().cache = jsonEncode(conversations);",
     "history-json-on-ui": "final jsonString = jsonEncode(jsonData);",
@@ -59,31 +60,33 @@ VIOLATIONS: dict[str, str] = {
 EXPECTED_COUNT = {"blur-filter": 2}
 
 
+def fixture_path(rule_id: str) -> str:
+    if rule_id == "wal-index-sha256":
+        return "app/lib/utils/wal_index_worker.dart"
+    return WAL_INDEX if rule_id == "history-json-on-ui" else PROVIDER
+
+
 class RuleTests(unittest.TestCase):
     def test_every_rule_has_a_violation_case(self) -> None:
         self.assertEqual(set(VIOLATIONS), set(RULE_IDS))
 
-    @staticmethod
-    def _path(rule_id: str) -> str:
-        return WAL_INDEX if rule_id == "history-json-on-ui" else PROVIDER
-
     def test_each_rule_fires_on_its_defect(self) -> None:
         for rule_id, snippet in VIOLATIONS.items():
             with self.subTest(rule=rule_id):
-                counts = count_hits(snippet, self._path(rule_id))
+                counts = count_hits(snippet, fixture_path(rule_id))
                 self.assertEqual(counts[rule_id], EXPECTED_COUNT.get(rule_id, 1), counts)
 
     def test_allow_comment_on_the_line_suppresses_the_hit(self) -> None:
         for rule_id, snippet in VIOLATIONS.items():
             with self.subTest(rule=rule_id):
                 allowed = "\n".join(f"{line} // omi-perf-allow: {rule_id} -- measured, bounded input" for line in snippet.splitlines())
-                self.assertEqual(count_hits(allowed, self._path(rule_id))[rule_id], int(rule_id == "forced-semantics"))
+                self.assertEqual(count_hits(allowed, fixture_path(rule_id))[rule_id], int(rule_id == "forced-semantics"))
 
     def test_allow_comment_on_the_line_above_suppresses_the_hit(self) -> None:
         for rule_id, snippet in VIOLATIONS.items():
             with self.subTest(rule=rule_id):
                 allowed = "\n".join(f"  // omi-perf-allow: {rule_id} -- measured, bounded input\n{line}" for line in snippet.splitlines())
-                self.assertEqual(count_hits(allowed, self._path(rule_id))[rule_id], int(rule_id == "forced-semantics"))
+                self.assertEqual(count_hits(allowed, fixture_path(rule_id))[rule_id], int(rule_id == "forced-semantics"))
 
     def test_allow_comment_without_reason_is_ignored(self) -> None:
         snippet = VIOLATIONS["sync-file-io"] + " // omi-perf-allow: sync-file-io"
@@ -101,6 +104,15 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(count_hits("final s = 'raw: ${file.readAsStringSync()}';", PROVIDER)["sync-file-io"], 1)
         self.assertEqual(count_hits("log('index ${jsonEncode(history)}');", WAL_INDEX)["history-json-on-ui"], 1)
         self.assertEqual(count_hits("final s = 'call file.existsSync() later';", PROVIDER)["sync-file-io"], 0)
+
+    def test_streaming_sha256_in_wal_worker(self) -> None:
+        rule = "wal-index-sha256"
+        for call in ("await crypto.sha256.bind(stream).first", "_sha256.startChunkedConversion(sink)"):
+            with self.subTest(call=call):
+                self.assertEqual(count_hits(call, fixture_path(rule))[rule], 1)
+
+    def test_sha256_outside_wal_worker_is_clean(self) -> None:
+        self.assertEqual(count_hits(VIOLATIONS["wal-index-sha256"], PROVIDER)["wal-index-sha256"], 0)
 
     def test_async_io_is_clean(self) -> None:
         clean = "final files = await dir.list().toList(); if (await file.exists()) await file.readAsString();"
@@ -266,7 +278,7 @@ class ScopedRatchetTests(unittest.TestCase):
             with self.subTest(rule=rule):
                 # A comment starts on a different line; ordinary per-line regex masking misses this.
                 for masked in (f"/* outer\n /* nested */\n{snippet}\n*/", f"final s = r'''\n{snippet}\n''';", f'final s = """\n{snippet}\n""";'):
-                    self.assertEqual(count_hits(masked, PROVIDER)[rule], 0)
+                    self.assertEqual(count_hits(masked, fixture_path(rule))[rule], 0)
         text = "final url = 'https://example.com';\nfinal s = '${SemanticsBinding.instance.ensureSemantics()}';"
         self.assertEqual(len(_mask(text)), len(text))
         self.assertEqual(count_hits(text, PROVIDER)["forced-semantics"], 1)

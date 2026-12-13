@@ -4,11 +4,12 @@ from uuid import NAMESPACE_URL, uuid5
 
 from config.batch_conversation_speakers import vendor_speaker_authority
 from config.policy import ProjectionPolicy
+from utils.batch_pipeline.contracts import projection_speech_spans
 from utils.batch_pipeline.projection_parts import bounded_projection_words, align_projection_words, stamp_speaker
 from utils.stt.pre_recorded import postprocess_words
 
 
-def projection_segments(item, binding, payload, *, batch_segment_id=None, policy=None):
+def projection_segments(item, binding, payload, *, batch_segment_id=None, policy=None, owners=None):
     duration = float(payload['audio_seconds'])
     if not 0 < duration <= 7200 or abs(duration - item.duration_seconds) > 0.1 + 1 / 16000 + 1e-9:
         raise ValueError('result audio duration differs from admitted capture')
@@ -41,7 +42,9 @@ def projection_segments(item, binding, payload, *, batch_segment_id=None, policy
                 in_gap = False
             prepared.append(word)
         aligned = prepared
-    segments = postprocess_words([{**word, 'text': word['word']} for word in aligned], 0, preserve_timestamps=True)
+    segments = postprocess_words(
+        [{**word, 'text': word['word']} for word in aligned], 0, preserve_timestamps=True, out=owners
+    )
     if not segments:
         raise ValueError('successful batch result produced no transcript')
     # Legacy sync transcribes a VAD-isolated file whose capture timestamp is
@@ -61,3 +64,10 @@ def projection_segments(item, binding, payload, *, batch_segment_id=None, policy
                 'batch_abstention' if abstained else 'batch_vendor' if vendor_turns else 'batch_pyannote'
             )
     return segments
+
+
+def projection_strict_spans(item, payload):
+    """Return strict-VAD speech spans on the unit word clock when recovered audio carries them."""
+    if payload.get('recovery_version') == 1 and not payload.get('speech_spans_source') and payload.get('speech_spans'):
+        return projection_speech_spans(payload, item.duration_seconds)
+    return ()

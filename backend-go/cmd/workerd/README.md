@@ -1,9 +1,13 @@
 # workerd
 
-Runs the Go queue worker process. Family lanes supply their declarations and handlers in
-`run`. The initial dev image runs with an empty registry, so queued jobs remain untouched.
-It validates the Firestore project and encryption secret at startup. Firestore clients and
-runtime cloud permissions arrive with the families that use them.
+Runs the Go queue worker process. The finalization kind is declared in the queue registry.
+The ordinary handler joins the registry once its serving ports are present. The current
+composition can opt into summary repair and the keyed notes gateway while the remaining
+serving effects are pending.
+Summary repair shares the Python scheduler's Firestore lease and writes wakes for the
+existing enrichment dispatcher. Archive and retraction clients are wired when their
+configuration is present. The retraction receiver must be deployed and workerd must
+run with the configured OIDC invoker identity before explicit-merge dispatch can use it.
 
 The health listener serves `GET /health` and `GET /ready`. Readiness requires the expected
 Postgres migration checksums. The separate metrics listener serves `GET /metrics` for a
@@ -19,7 +23,20 @@ Lane B needs to provide a bounded drain and fenced handback API before enabling 
 | --- | --- | --- |
 | `DATABASE_URL` | required | PostgreSQL URL with explicit host, user and database; TLS required except for loopback hosts |
 | `FIRESTORE_PROJECT` | required | Google Cloud project ID |
+| `FIRESTORE_DATABASE_ID` | `(default)` outside real production Firestore | Finalization docstore database. Real Firestore in `based-hardware` requires `omi-uc1`. The chart value `firestoreDatabaseId` sets it in prod (SCA-6184). |
 | `ENCRYPTION_SECRET` | required | At least 32 bytes, per `crypt.Check` |
+| `WORKER_QUIET_RECOVERY_ENABLED` | false | Drive due quiet wakes once the archive and ordinary serving handler are configured |
+| `WORKER_FINALIZATION_GATEWAY_ENABLED` | false | Configure the keyed finalization notes gateway |
+| `OMI_LLM_GATEWAY_URL`, `OMI_LLM_GATEWAY_SERVICE_TOKEN` | unset | Required when the keyed gateway is enabled. `LLM_GATEWAY_SERVICE_TOKEN` is the token fallback |
+| `WORKER_SUMMARY_REPAIR_ENABLED` | false | Run the due-summary scan in workerd |
+| `ENRICHMENT_MAX_AGE_HOURS` | 72 | Nonnegative hours, with zero disabling age-based scan phases |
+| `WORKER_FINALIZATION_ARCHIVE_ENABLED` | false | Enable the read-only recording archive client independently of quiet recovery |
+| `BUCKET_PRIVATE_CLOUD_SYNC` | unset | Required when the finalization archive or quiet recovery is enabled |
+| `BUCKET_AUDIO_DERIVED` | unset | Optional regional recording bucket used when the archive client is enabled |
+| `BUCKET_OBJECT_LAKE`, `OBJECT_LAKE_KMS_KEY` | unset | Both configure guarded offloaded transcript reads |
+| `OBJECT_LAKE_READ_ENABLED` | true | Disable offloaded transcript reads independently of inline reads |
+| `WORKER_MERGE_RETRACTION_ENABLED` | false | Provider retraction transport. Keep disabled pending cleanup authorization and the receiver in SCA-3545. |
+| `WORKER_MERGE_RETRACTION_ORIGIN` | unset | Required HTTPS backend origin when provider retraction transport is enabled |
 | `HEALTH_PORT` | 8080 | 1–65535 |
 | `METRICS_PORT` | 9090 | 1–65535, distinct from health |
 | `SHUTDOWN_SECONDS` | 25 | 5–300 seconds |
@@ -31,10 +48,85 @@ Lane B needs to provide a bounded drain and fenced handback API before enabling 
 | `MAX_ATTEMPTS` | 5 | 1–1000000 claims |
 | `DETERMINISTIC_MAX_ATTEMPTS` | 4 | 1–1000000 attempts |
 | `RECONCILE_MAX_ATTEMPTS` | 20 | 1–1000000 attempts |
+| `GO_BATCH_SESSION_BYOK` | `on` | `on` or `off`. Kill switch for session admissions whose signed owner proof claims BYOK funding; `off` refuses them with 403 |
 
 Run `workerd migrate` with the migrator's Postgres URL before starting the worker against a
 new schema. Use the [dev Helm chart](../../deploy/workerd) to render the migration Job and
 the worker Deployment.
+
+## Session BYOK funding
+
+The session edge's owner proof is `base64(uid):expiry[:funding]`, signed with
+`GO_BATCH_SESSION_EDGE_KEY`. Only an admission carries funding, and only
+`platform` or `byok` is accepted. Funding is read from the signed proof and
+stamped into each chunk's metadata. A request body that names funding is
+refused with 422, and a retried chunk keeps its first decision.
+
+BYOK is a funding exemption only, matching Python's batch route (David, 10-19:
+"sync pre-recorded STT has never used a BYOK key"). Python validates the
+owner's keys before it signs `byok`. No customer key reaches workerd, Postgres
+or a vendor call; Modulate, Soniox and the GPU use managed credentials as they
+do for platform chunks. A BYOK chunk is never held by platform entitlement
+(no allowance deadline, claimable and authorizable while the tenant is held),
+and is not added to `owner_usage`. Its own `paid` and `speech_seconds` remain on
+the chunk row as cost evidence. GPU leases label it `funding: byok`.
+
+| Rule | Test |
+| --- | --- |
+| Only a signed admission proof carries funding; unknown or malformed values are 401, and the kill switch makes BYOK 403 | `TestSessionOwnerProofBindsMethodAndPath`, `TestSessionBYOKKillSwitchParsesClosedValues` |
+| Funding comes from the proof, never the body, and a retry keeps the first decision | `TestSessionAdmissionStampsFundingFromProofOnly` |
+| GPU leases carry the admission funding | `TestSessionUnitCarriesAdmissionFunding` |
+| BYOK chunks bypass the entitlement hold and owner metering; platform chunks keep both | `TestBYOKChunksBypassEntitlementHoldAndMetering`, `TestBYOKVendorAndExpiredGrantsAreNotMetered` in sessionstore |
+| A six-minute vendor pass has 30 seconds for settlement before expiry, with one paid outcome | `TestVendorSettlementRacesExpiry` |
+| Reserved vendor sends use the managed key and refuse owner keys before any request, without leaking a key | `TestReservedSendsUseTheManagedCredential`, `TestReservedSendsRefuseOwnerKeysWithoutNetworkOrLeak` in speech |
+
+## Preflight
+
+Run `workerd preflight` with the deployment's environment and service account before
+starting a new rollout step. It validates the same configuration as the worker. It then
+runs read-only probes, each bounded to 15 seconds and 45 seconds overall, for every surface
+the environment turns on. It writes one JSON report to stdout. The report has a `verdict`
+(`pass`, `fail` or `unverified`) and one entry per check with a `status` (`ok`, `failed`,
+`unverified` or `skipped`) and a closed `cause`. It never prints tokens, keys, key lengths,
+DSNs, bucket objects or remote error text. The exit status is zero only for `pass`.
+
+| Check | Runs when | Probe |
+| --- | --- | --- |
+| `config` | always | `readConfig`, the same validation as serving |
+| `postgres_queue_schema` | always | Queue migration checksums, as `/ready` |
+| `postgres_session_schema` | `GO_BATCH_SESSION_EDGE_KEY` set | Session log and privacy schema readiness |
+| `gcp_credentials` | erase, session, or no `FIRESTORE_EMULATOR_HOST` | Mints one ADC (Workload Identity) token and discards it |
+| `firestore_erase_marker` | `ERASE_PORT` set | Reads `account_deletions/workerd-preflight-probe` in `ERASE_FIRESTORE_PROJECT`/`ERASE_FIRESTORE_DATABASE` |
+| `firestore_session_marker` | session | The same read in `FIRESTORE_PROJECT`/`FIRESTORE_DATABASE_ID` |
+| `gcs_session_staging` | session | Lists at most one name under the staging prefix and tests object create, get, delete and list permissions |
+| `cloud_tasks_summary_queue` | session and summary dispatch set | `testIamPermissions` for `cloudtasks.tasks.create` |
+| `vendor_modulate_key`, `vendor_soniox_key` | session | Presence only |
+| `tls_erase_keypair`, `tls_intake_keypair` | `ERASE_PORT` / `INTAKE_PORT` set | Loads the key pair and checks the validity window |
+
+Serving and preflight share session validation. Invalid edge, staging, compute, BYOK,
+native record, vendor key or summary dispatch settings fail the config check before
+any remote calls. Enabled sessions require both vendor keys.
+
+`permission_denied` means the identity lacks a role. `permission_or_not_found` is the
+summary queue answering with no permissions: Cloud Tasks reports a missing queue that way
+(200, never 404), and the enqueue-only identity cannot call `queues.get` to tell the two
+apart, so check the queue name first. `missing_credentials` means no usable identity, such
+as a missing Workload Identity binding. `unverified` is a timeout, a dropped connection, a
+Postgres server shutting down or restarting, or a transient remote fault, and says nothing
+about the wiring. These probes never run from
+`/ready`, so a Firestore, GCS or Cloud Tasks blip cannot take workers out of rotation.
+
+| Rule | Test |
+| --- | --- |
+| Preflight probes only the surfaces the environment turns on | `TestPreflightSkipsSurfacesTheEnvironmentLeavesOff`, `TestPreflightProbesEveryConfiguredSurface` |
+| Session checks apply the session runtime's own predicate before any remote call | `TestSessionConfigPreflightAndRuntimeAgree` |
+| Failures map to closed causes and exit nonzero; transient faults are `unverified` | `TestPreflightReportsClosedCausesAndExitsNonzero`, `TestClassifyProbeSeparatesTransientFromWiringFaults`, `TestSessionSchemaErrorKeepsConnectionAndPrivilegeCauses` |
+| Each probe is bounded even when a client ignores its context | `TestPreflightBoundsEachProbe` |
+| The report never carries secrets, key lengths or remote text | `TestPreflightOutputLeaksNoSecretsOrRemoteText`, `TestPreflightInvalidConfigurationReportsOnlyAClosedCause` |
+| Storage and Cloud Tasks probes are read-only | `TestStagingProbeIsReadOnlyAndNeedsObjectPermissions`, `TestSummaryQueueProbeOnlyTestsPermissions`, `TestPreflightMarkerReadWritesNothing` |
+| Schema probes follow real migrations | `TestPreflightSchemaProbesFollowRealMigrations` |
+
+## Rules
 
 | Rule | Test |
 | --- | --- |
@@ -46,6 +138,71 @@ the worker Deployment.
 | Queue and PostgreSQL failures use closed log fields without remote error text | `TestReportQueueErrorUsesClosedClassification` |
 | Queue observer metrics constrain all labels to declared values and `unknown` | `TestQueueObserverUsesOnlyDeclaredLabels` |
 | The metrics listener counts real Postgres jobs that lack a local handler | `TestMetricsScrapeCountsJobsWithNoHandler` |
+
+## Keyed finalization notes gateway
+
+Enable the gateway after all replicas support the keyed operations endpoint and
+its retention policies. The adapter uses the original queue job creation time
+for the 29-day POST cutoff. Retries recover by GET with the same job/step UUID.
+A bare 404 is retryable and does not trigger fallback dispatch. The workerd
+registry still requires the complete set of serving ports.
+
+| Rule | Test |
+| --- | --- |
+| Default-off composition and explicit config | `TestWorkerdFinalizationGatewayIsOptIn` |
+| F10. One notes POST across a lost response and a retryable bare 404 during recovery | `TestF10WorkerdRecoversNotesThroughKeyedGateway` |
+| F10. The durable creation time enforces the paid replay cutoff | `TestF10WorkerdRefusesPaidSubmissionAtOriginalJobCutoff` |
+
+## Native recording sessions
+
+`GO_BATCH_SESSION_NATIVE_RECORD` is `on` or `off`; unset or empty is `off`.
+Startup and `workerd preflight` refuse any other value. While it is off, the
+session admission route admits external uploads exactly as before and answers
+403 to a well-formed `native_record` or `wal` admission. Malformed record
+evidence is 422 whatever the setting: an unknown `kind`, `record_ranges` or
+`finish` on an external upload, a record kind without ranges, a `finish` on a
+kind other than `native_record` or naming no listed seal, or a native chunk
+without a trusted conversation target.
+
+When it is on, admission passes `kind`, `record_ranges` and `finish` to the
+session log. A `native_record` session binds the recording conversation it
+names and replaces each settled chunk's span through
+`batchconv.ReplaceRecord`; other kinds publish on the existing session path.
+A finished, drained recording publishes without the debounce, and a promotion
+pass records its Finish once the published revision covers every chunk, so it
+summarizes without the idle wait. A replacement that needs a rollover writes
+nothing, leaves the revision unpublished and is parked for ten minutes
+(`omi_go_batch_session_steps_total{phase="publish",outcome="handoff"}`).
+
+| Rule | Test |
+| --- | --- |
+| Default off; closed values at startup and in preflight | `TestNativeRecordGateIsClosedValuedInConfigAndPreflight` |
+| Record kinds refused while off; external uploads unchanged; malformed evidence is 422 | `TestSessionAdmissionRefusesRecordKindsWhileOffAndKeepsExternalUploads` |
+| Admission, settlement, replacement without the debounce, one promotion | `TestNativeRecordPublishesWithoutDebounceAndPromotesOnce` |
+| A newer Finish or a reseal reopens promotion; an older one is ignored | `TestNativeFinishOrderingReopensPromotionOnlyForNewerFinish` |
+| A rollover writes nothing and is parked | `TestNativeRecordRolloverParksWithoutAnyWrite` |
+
+## Ordinary sync finalization status
+
+Fresh ordinary sync admission uses the Python rollout cohort and its durable
+pending pin. The worker registers `POST /internal/finalization/sync-admission`
+when the serving reference is configured and the deployment supplies
+`WORKER_SYNC_FINALIZATION_CONTROL_AUDIENCE` and
+`WORKER_SYNC_FINALIZATION_ADMISSION_CALLER`. The Python producer uses the same
+audience and `WORKER_SYNC_FINALIZATION_CONTROL_ORIGIN`.
+
+An operator deployment can supply `WORKER_SYNC_FINALIZATION_OPERATOR_CALLER`
+instead of the admission caller. The handback route requires the exact parked
+queue epoch for interrupted notes. Workerd looks up the committed v2 gateway
+receipt before advancing the owner epoch. Python resumes from the original job
+and source revision using the existing sync outbox.
+
+Set `WORKER_FINALIZATION_STATUS_AUDIENCE` on both workerd and the Python API,
+`WORKER_FINALIZATION_STATUS_CALLER` on workerd to the Python service account email,
+and `WORKER_FINALIZATION_STATUS_ORIGIN` on the Python API to the private HTTPS
+workerd origin. Before opening admission, verify that the Python API can call
+`POST /internal/finalization/status` for a bound job. The private route reports
+queue state and failed attempts. The public route keeps its existing response fields.
 
 ## Private account erase listener
 
@@ -62,3 +219,20 @@ the listener's acceptance and acknowledgement conditions.
 
 The endpoint depends on Lane B's queue-only operation and read-only marker reader. See
 [the deletion rollout](../../docs/account-deletion-erase.md) for activation and rollback.
+
+## Offline ordinary-finalization replay
+
+The oracle invokes the test-only `TestOrdinarySyncReplay` entry point from a
+`go test -c ./cmd/workerd` binary. Set `OMI_ORDINARY_SYNC_REPLAY=1` in that
+process and invoke only that test. Its stdin JSON contains `Project`, `Origin`,
+`Key`, `Owner`, and `Conversation`. The oracle seeds the synthetic
+`sync_update` admission and its conversation in the same `demo-sync-replay-*`
+Firestore emulator project before invoking the test.
+
+The emulator address, disposable Postgres URL and synthetic provider origin
+must use numeric IPv4 loopback addresses with explicit ports. Postgres requires
+`sslmode=disable`. The HTTP origin serves the local reference, fake gateway and
+integration recipient. The test emits `ORDINARY_SYNC_RESULT` and
+`ORDINARY_SYNC_CAUSE` as separate lines using the registered queue vocabulary.
+The oracle reads the resulting state and effects from the emulator. This entry
+point is absent from the serving binary and its HTTP routes.

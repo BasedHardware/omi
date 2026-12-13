@@ -1,6 +1,5 @@
-"""Router-on blockers: protected breakers, fleet spillover and bounded rescue."""
+"""Router-on blockers: protected breakers, capacity promotion and bounded rescue."""
 
-import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -8,7 +7,7 @@ import pytest
 
 from config.live_stt_registry import MAX_REGISTRY_TARGETS, Target
 from tests.unit.test_live_router_hardening import isolated, _prime_chain
-from utils.stt import live_chain, live_recovery, live_router, paid_admission
+from utils.stt import live_chain, live_recovery, live_router
 from utils.stt.live_gate import GateState
 from utils.stt.no_text_rescue import NoTextRescue
 from utils.stt.recovery_state import LiveRecoveryController, MAX_RECOVERY_TARGETS
@@ -64,98 +63,21 @@ async def test_all_breakers_protected_keeps_static_alias(monkeypatch, isolated, 
     assert len(calls) == 1 and calls[0].endpoint is None
 
 
-class MinuteRedis:
-    def __init__(self):
-        self.minute = 100
-        self.buckets = {}
-
-    async def eval(self, script, number, key, limit):
-        assert script == paid_admission.ADMIT and number == 1
-        bucket = (key, self.minute)
-        count = self.buckets.get(bucket, 0)
-        if count >= limit:
-            return 0
-        self.buckets[bucket] = count + 1
-        return 1
-
-
-@pytest.mark.asyncio
-async def test_fleet_budget_shared_by_pods_per_provider_and_minute(monkeypatch):
-    redis = MinuteRedis()
-    monkeypatch.setattr(paid_admission, '_client', redis)
-    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
-    monkeypatch.setenv('STT_PAID_SPILLOVER_MODULATE_PER_MINUTE', '2')
-    # Independent sessions/pods call the same atomic shared counter.
-    assert sum(await asyncio.gather(*(paid_admission.admit('modulate') for _ in range(12)))) == 2
-    monkeypatch.setenv('MODULATE_API_KEY', 'rotated-synthetic-account')
-    assert not await paid_admission.admit('modulate')
-    assert await paid_admission.admit('soniox')
-    redis.minute += 1
-    assert await paid_admission.admit('modulate')
-    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
-    assert await paid_admission.admit('modulate')
-
-
-@pytest.mark.asyncio
-async def test_budget_redis_failure_is_conservative(monkeypatch):
-    monkeypatch.setattr(paid_admission, '_client', SimpleNamespace(eval=AsyncMock(side_effect=OSError())))
-    assert not await paid_admission.admit('modulate')
-
-
-@pytest.mark.parametrize('provider', ['soniox', 'modulate', 'deepgram'])
-@pytest.mark.parametrize('configured,expected', [(None, 30), ('0', 0), ('2', 2), ('10000', 10000)])
-def test_budget_valid_caps_and_unset_default(monkeypatch, provider, configured, expected):
-    setting = f'STT_PAID_SPILLOVER_{provider.upper()}_PER_MINUTE'
-    if configured is None:
-        monkeypatch.delenv(setting, raising=False)
-    else:
-        monkeypatch.setenv(setting, configured)
-    assert paid_admission.limit(provider) == expected
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize('provider', ['soniox', 'modulate', 'deepgram'])
-@pytest.mark.parametrize('configured', ['typo-private-value', '', '1.5', '-1', '10001'])
-async def test_invalid_budget_denies_before_redis_and_logs_once(monkeypatch, provider, configured):
-    setting = f'STT_PAID_SPILLOVER_{provider.upper()}_PER_MINUTE'
-    monkeypatch.setenv(setting, configured)
-    monkeypatch.setattr(paid_admission, '_client', None)
-    monkeypatch.setattr(paid_admission, '_invalid_config_logged', set())
-    redis = Mock(side_effect=AssertionError('invalid cap must not create Redis client'))
-    monkeypatch.setattr(paid_admission.aioredis, 'Redis', redis)
-    warning = Mock()
-    monkeypatch.setattr(paid_admission.logger, 'warning', warning)
-    with pytest.raises(ValueError):
-        paid_admission.limit(provider)
-    assert not any(await asyncio.gather(*(paid_admission.admit(provider) for _ in range(12))))
-    redis.assert_not_called()
-    warning.assert_called_once()
-    message = warning.call_args.args[0] % warning.call_args.args[1:]
-    assert setting in message
-    if configured:
-        assert configured not in message
-    # Config is read at the call boundary, so correcting it restores admission.
-    monkeypatch.setenv(setting, '2')
-    monkeypatch.setattr(paid_admission, '_client', MinuteRedis())
-    assert await paid_admission.admit(provider)
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    'mode,budget,expected,percent',
+    'mode,expected,percent',
     [
-        ('on', True, 'soniox', 100),
-        ('on', False, 'modulate', 100),
-        ('on', 'invalid', 'modulate', 100),
-        ('shadow', True, 'modulate', 100),
-        ('on', True, 'modulate', 0),
-        ('off', True, 'modulate', 100),
+        ('on', 'soniox', 100),
+        ('shadow', 'modulate', 100),
+        ('on', 'modulate', 0),
+        ('off', 'modulate', 100),
     ],
 )
-async def test_budget_denial_restores_configured_order(monkeypatch, isolated, mode, budget, expected, percent):
+async def test_parakeet_capacity_refusal_promotes_cost_order_only_when_routed(
+    monkeypatch, isolated, mode, expected, percent
+):
     monkeypatch.setenv('STT_ROUTING_MODE', mode)
     monkeypatch.setenv('STT_ROUTING_ON_PERCENT', str(percent))
-    monkeypatch.setenv('STT_PAID_SPILLOVER_BUDGET_ENABLED', 'true')
     monkeypatch.setenv('PARAKEET_WINDOW_ALLOCATION_PERCENT', '100')
     monkeypatch.setenv('PARAKEET_FULL', 'true')
     _prime_chain(
@@ -167,13 +89,6 @@ async def test_budget_denial_restores_configured_order(monkeypatch, isolated, mo
         ],
     )
     monkeypatch.setattr(live_chain.health, 'cost_snapshot', lambda targets, _: {t.id: GateState() for t in targets})
-    if budget == 'invalid':
-        monkeypatch.setenv('STT_PAID_SPILLOVER_SONIOX_PER_MINUTE', 'typo')
-        admission = AsyncMock(side_effect=AssertionError('invalid cap must not reach Redis'))
-        monkeypatch.setattr(paid_admission, '_client', SimpleNamespace(eval=admission))
-    else:
-        admission = AsyncMock(return_value=budget)
-        monkeypatch.setattr(paid_admission, 'admit', admission)
 
     async def paid():
         return SimpleNamespace(is_connection_dead=False)
@@ -190,7 +105,6 @@ async def test_budget_denial_restores_configured_order(monkeypatch, isolated, mo
         routing_models={'parakeet': 'parakeet-window'},
     )
     assert service.value == expected
-    assert admission.await_count == (1 if mode == 'on' and percent > 0 and budget != 'invalid' else 0)
 
 
 def test_rescue_has_one_absolute_deadline_and_ambiguous_proof(monkeypatch):
@@ -289,60 +203,6 @@ def test_rebuild_cap_tracks_registry_without_changing_shadow(monkeypatch):
     assert live_recovery.select_live_replacement(receiver, 'modulate', select, managed=True)[0] is not None
     monkeypatch.setenv('STT_ROUTING_MODE', 'shadow')
     assert live_recovery.select_live_replacement(receiver, 'modulate', select, managed=True) == (None, None, None)
-
-
-@pytest.mark.asyncio
-async def test_budget_denial_skipped_attempt_spends_no_admission(monkeypatch, isolated):
-    """A backoff-gated (skipped) paid promotion must not burn the Redis budget:
-    admission is spent only after the backoff lease exists for a real dial."""
-    from utils.stt import connect_backoff as connect_backoff_module
-
-    monkeypatch.setenv('STT_ROUTING_MODE', 'on')
-    monkeypatch.setenv('STT_ROUTING_ON_PERCENT', '100')
-    monkeypatch.setenv('STT_PAID_SPILLOVER_BUDGET_ENABLED', 'true')
-    monkeypatch.setenv('PARAKEET_WINDOW_ALLOCATION_PERCENT', '100')
-    monkeypatch.setenv('PARAKEET_FULL', 'true')
-    monkeypatch.setenv('STT_FAILOVER_RECOVERY_ENABLED', 'true')
-    _prime_chain(
-        monkeypatch,
-        [
-            dict(id='parakeet-window', family='parakeet', cost_per_audio_hour=0.02, capacity_env='PARAKEET_FULL'),
-            dict(id='soniox', family='soniox', cost_per_audio_hour=0.04),
-            dict(id='modulate-velma-2', family='modulate', cost_per_audio_hour=0.05),
-        ],
-    )
-    monkeypatch.setattr(live_chain.health, 'cost_snapshot', lambda targets, _: {t.id: GateState() for t in targets})
-    admission = AsyncMock(return_value=True)
-    monkeypatch.setattr(paid_admission, 'admit', admission)
-
-    # Soniox (the cost-ordered paid promotion after Parakeet capacity refusal)
-    # sits inside an open connect-backoff window, so its route is skipped.
-    backoff = connect_backoff_module.ConnectRefusalBackoff(clock=lambda: 0.0)
-    monkeypatch.setattr(live_chain, 'connect_backoff', lambda: backoff)
-    soniox_state = backoff._state('soniox', 'soniox')
-    soniox_state.refusals.extend([0.0, 0.0, 0.0])
-    soniox_state.open = True
-    soniox_state.cooldown_until = 60.0
-
-    async def paid():
-        return SimpleNamespace(is_connection_dead=False)
-
-    _, service = await live_chain.connect_configured_chain(
-        primary_service=STTService.modulate,
-        connect_primary=paid,
-        callbacks={STTService.parakeet: paid, STTService.soniox: paid},
-        failed=set(),
-        models=['modulate-velma-2', 'parakeet-window', 'soniox'],
-        routing_uid='synthetic',
-        routing_language='en',
-        routing_models={'parakeet': 'parakeet-window'},
-    )
-    assert service.value == 'modulate'  # configured order restored without any dial on Soniox
-    # The skipped Soniox promotion never reaches Redis: the only admission is
-    # the real Modulate dial. (The pre-fix gate spent a second admission on the
-    # backoff-skipped Soniox attempt before any lease existed.)
-    assert admission.await_count == 1
-    admission.assert_awaited_once_with('modulate')
 
 
 @pytest.mark.asyncio

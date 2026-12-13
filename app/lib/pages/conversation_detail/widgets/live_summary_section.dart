@@ -40,6 +40,7 @@ class LiveSummarySection extends StatefulWidget {
     this.detailHydrated = true,
     this.detailReadFailed = false,
     this.isSummaryVisible,
+    this.ending = false,
     this.pollInterval = const Duration(seconds: 2),
     this.pollFor = const Duration(seconds: 60),
   });
@@ -59,6 +60,10 @@ class LiveSummarySection extends StatefulWidget {
   final bool detailHydrated;
   final bool detailReadFailed;
   final bool Function()? isSummaryVisible;
+
+  /// Reliability experiment fast_end_feedback: End was pressed on this page, which stays; the section
+  /// shows the summary being written from that tap, before the server reports the conversation ended.
+  final bool ending;
 
   /// Test seam for the page-level section, which the summary tab builds without a [stream].
   @visibleForTesting
@@ -595,7 +600,7 @@ class _LiveSummarySectionState extends State<LiveSummarySection> with WidgetsBin
       return const SliverToBoxAdapter(child: SizedBox.shrink());
     }
     final summary = _summary;
-    final waiting = _phase == _Phase.writing || _phase == _Phase.polling;
+    final waiting = widget.ending || _phase == _Phase.writing || _phase == _Phase.polling;
     final transcript = widget.conversation.transcriptSegments.reversed
         .map((segment) => segment.text.trim())
         .where((text) => text.isNotEmpty)

@@ -53,11 +53,14 @@ class MemoryTransaction:
         ]
         return min(jobs, key=lambda v: (v['capture_at'], v['segment_id'])) if jobs else None
 
-    def pending_page(self, owner_key, limit):
+    def pending_page(self, owner_key, limit, *, after=None):
         jobs = [
             v
             for (table, _), v in self.rows.items()
-            if table == 'jobs' and v['owner_key'] == owner_key and v['merge_pending']
+            if table == 'jobs'
+            and v['owner_key'] == owner_key
+            and v['merge_pending']
+            and (after is None or (v['capture_at'], v['segment_id']) > after)
         ]
         return deepcopy(sorted(jobs, key=lambda v: (v['capture_at'], v['segment_id']))[:limit])
 
@@ -129,13 +132,14 @@ class MemoryStore:
         )
         return [key for _, key in rows[:limit]]
 
-    def allowance_page(self, owner_key, after, limit):
+    def allowance_page(self, owner_key, after, limit, *, before=None):
         rows = sorted(
             (v['capture_at'], key)
             for (table, key), v in self.rows.items()
             if table == 'jobs'
             and v['state'] == 'allowance_held'
             and (owner_key is None or v['owner_key'] == owner_key)
+            and (before is None or v['capture_at'] < before)
             and (after is None or (v['capture_at'], key) > tuple(after))
         )
         return [key for _, key in rows[:limit]]
@@ -416,8 +420,8 @@ def test_admission_deferred_re_lease_records_relet_true_first_lease_false(monkey
     # the recorded refusal streak.
     assert second.attempt == 1 and second.token != first.token
     count = 'omi_batch_pipeline_owner_wait_seconds_count'
-    assert registry.get_sample_value(count, {'relet': 'false'}) == 1
-    assert registry.get_sample_value(count, {'relet': 'true'}) == 1
+    assert registry.get_sample_value(count, {'relet': 'false', 'priority': 'deep'}) == 1
+    assert registry.get_sample_value(count, {'relet': 'true', 'priority': 'deep'}) == 1
 
 
 def test_attempt_charged_re_lease_records_relet_true():
@@ -435,8 +439,8 @@ def test_attempt_charged_re_lease_records_relet_true():
     second = queue.pull(186)[0]
     assert second.attempt == 2
     count = 'omi_batch_pipeline_owner_wait_seconds_count'
-    assert registry.get_sample_value(count, {'relet': 'false'}) == 1
-    assert registry.get_sample_value(count, {'relet': 'true'}) == 1
+    assert registry.get_sample_value(count, {'relet': 'false', 'priority': 'deep'}) == 1
+    assert registry.get_sample_value(count, {'relet': 'true', 'priority': 'deep'}) == 1
 
 
 @pytest.mark.parametrize('mode', ['off', 'shadow'])
@@ -480,6 +484,13 @@ def test_enforced_cap_quarantines_at_cap_lease_expiry(mode, monkeypatch):
     assert queue.recover(LEASE_SECONDS + 1) == 1
     held = store.rows['jobs', 'at-cap']
     assert held['state'] == 'quarantined' and held['recovery_state'] == 'held'
+    assert held['quarantine_diagnostic'] == {
+        'exception_class': 'lease_expired',
+        'stage': 'scheduler',
+        'worker_reason': 'unknown',
+        'provider_error': 'unknown',
+        'artifact_kind': 'unknown',
+    }
     assert held['audio_uri']
 
 
@@ -770,34 +781,6 @@ def test_capacity_reserves_fresh_slots_and_rejects_stale_slack():
     assert queue.pull(31, capacity=PoolCapacity(31, 1))[0].item.segment_id == 'deep'
 
 
-def test_shared_live_requires_short_exclusive_slack_and_default_off_gate(monkeypatch):
-    from utils.batch_pipeline.capacity import PoolCapacity
-
-    queue = Scheduler(MemoryStore(), pool='live')
-    queue.enqueue(item('long', duration=3600), 0)
-    queue.enqueue(item('over-boundary', owner='over-boundary', duration=120.001, unit_kind='capture_span'), 0)
-    queue.enqueue(item('short', owner='short', duration=120, unit_kind='capture_span'), 0)
-    capacity = PoolCapacity(10, 1, shared_with_live=True, memory_headroom_bytes=8 * 1024**3, gpu_id='gpu-test')
-    monkeypatch.delenv('BATCH_PIPELINE_SHARED_LIVE_ENABLED', raising=False)
-    assert queue.pull(10, capacity=capacity) == []
-    monkeypatch.setenv('BATCH_PIPELINE_SHARED_LIVE_ENABLED', 'true')
-    assert queue.pull(10, capacity=capacity) == []  # admitted policy remains off
-    queue = Scheduler(MemoryStore(), pool='live')
-    queue.enqueue(item('short', owner='short', duration=120, unit_kind='capture_span'), 0)
-    assert [v.item.segment_id for v in queue.pull(10, 32, capacity=capacity)] == ['short']
-    assert queue.pull(10, capacity=capacity) == []
-    from dataclasses import replace
-
-    for unsafe in (
-        replace(capacity, live_queue_age_seconds=1),
-        replace(capacity, gpu_utilization=0.5),
-        replace(capacity, memory_headroom_bytes=0),
-        replace(capacity, available_slots=2),
-        replace(capacity, gpu_id=None),
-    ):
-        assert queue.pull(10, capacity=unsafe) == []
-
-
 def test_capacity_never_spends_reserved_fresh_slots_on_multiple_backfill_items():
     from utils.batch_pipeline.contracts import PoolCapacity
 
@@ -860,51 +843,6 @@ def test_parked_heads_are_counted_by_bounded_reason(monkeypatch):
     sample = 'omi_batch_pipeline_head_parked_total'
     assert registry.get_sample_value(sample, {**scope, 'reason': 'pool_duration'}) == 1
     assert registry.get_sample_value(sample, {**scope, 'reason': 'privacy'}) == 1
-
-
-def test_shared_gpu_exclusivity_survives_completion_and_lease_expiry(monkeypatch):
-    from utils.batch_pipeline.contracts import PoolCapacity
-
-    monkeypatch.setenv('BATCH_PIPELINE_SHARED_LIVE_ENABLED', 'true')
-    store = MemoryStore()
-    first, second = Scheduler(store, pool='live'), Scheduler(store, pool='live')
-    for name in ('a', 'b', 'c'):
-        first.enqueue(item(name, owner=name, unit_kind='capture_span'), 0)
-
-    def capacity(now):
-        return PoolCapacity(now, 1, shared_with_live=True, memory_headroom_bytes=8 * 1024**3, gpu_id='same-gpu')
-
-    lease = first.pull(1, capacity=capacity(1))[0]
-    assert second.pull(1, capacity=capacity(1)) == []
-    name = lease.item.segment_id
-    assert first.heartbeat(name, lease.token, 60)
-    assert first.complete(WorkResult(name, f'gs://results/{name}'), lease.token, 61)
-    # Result completion alone cannot attest that asynchronous CUDA is idle.
-    assert second.pull(61, capacity=capacity(61)) == []
-    assert not first.acknowledge_gpu_idle('same-gpu', 'stale-token')
-    assert first.acknowledge_gpu_idle('same-gpu', lease.token)
-    assert first.acknowledge_gpu_idle('same-gpu', lease.token)
-    next_lease = second.pull(61, capacity=capacity(61))[0]
-    assert not first.acknowledge_gpu_idle('same-gpu', lease.token)
-    assert first.recover(182) == 1
-    # Expiry fences the old job, but never preempts/re-admits the physical GPU.
-    assert first.pull(182, capacity=capacity(182)) == []
-    assert second.acknowledge_gpu_idle('same-gpu', next_lease.token)
-    assert first.pull(182, capacity=capacity(182))[0].item.segment_id not in {name, next_lease.item.segment_id}
-
-
-def test_conversation_kind_never_runs_on_live_pool_even_when_short(monkeypatch):
-    from utils.batch_pipeline.contracts import PoolCapacity
-
-    monkeypatch.setenv('BATCH_PIPELINE_SHARED_LIVE_ENABLED', 'true')
-    queue = Scheduler(MemoryStore(), pool='live')
-    queue.enqueue(item('short-conversation', duration=30), 0)
-    capacity = PoolCapacity(1, 1, shared_with_live=True, memory_headroom_bytes=8 * 1024**3, gpu_id='gpu-kind')
-    assert queue.pull(1, capacity=capacity) == []
-    assert queue.pull(1) == []
-    assert queue.pull(1, capacity=PoolCapacity(1, 1)) == []
-    assert Scheduler(queue.store).pull(1, capacity=capacity) == []
-    assert Scheduler(queue.store).pull(1)[0].item.unit_kind == 'conversation'
 
 
 @pytest.mark.parametrize('multi_lease', [False, True])
@@ -1081,28 +1019,17 @@ def test_head_lookup_budget_is_shared_by_all_visited_owners(monkeypatch):
     assert len(calls) == 1
 
 
-@pytest.mark.parametrize(
-    'pool,kind,duration', [('batch', 'capture_span', 121), ('live', 'capture_span', 121), ('live', 'conversation', 10)]
-)
-def test_unleasable_merge_head_never_splices_ahead_of_eligible_fifo(monkeypatch, pool, kind, duration):
+def test_unleasable_merge_head_never_splices_ahead_of_eligible_fifo(monkeypatch):
     from dataclasses import replace
     from utils.batch_pipeline.contracts import PoolCapacity
 
     monkeypatch.setenv('BATCH_PIPELINE_HEAD_PRIORITY_ENABLED', 'true')
-    monkeypatch.setenv('BATCH_PIPELINE_SHARED_LIVE_ENABLED', 'true')
     store = MemoryStore()
-    queue = Scheduler(store, pool=pool)
+    queue = Scheduler(store)
     queue.enqueue(replace(item('fifo', capture=20, duration=10), unit_kind='capture_span'), 0)
-    queue.enqueue(replace(item('head', capture=10, duration=duration), unit_kind=kind), 0)
+    queue.enqueue(replace(item('head', capture=10, duration=121), unit_kind='capture_span'), 0)
     queue.enqueue(replace(item('tail', capture=30, duration=10), unit_kind='capture_span'), 0)
-    capacity = PoolCapacity(
-        1,
-        1,
-        max_item_seconds=120,
-        shared_with_live=pool == 'live',
-        memory_headroom_bytes=8 * 1024**3,
-        gpu_id='head-priority-gpu',
-    )
+    capacity = PoolCapacity(1, 1, max_item_seconds=120)
     lease = queue.pull(1, capacity=capacity)[0]
     assert lease.item.segment_id == 'fifo'
     key = f'{int(Priority.DEEP)}_{owner_key("heavy")}'
@@ -1368,3 +1295,188 @@ def test_control_write_kill_switch_restores_the_unconditional_write(monkeypatch)
     queue.enqueue(item('a', capture=1), now=10)
     queue.enqueue(item('b', capture=2), now=11)
     assert len(puts) == 2
+
+
+def test_committed_queue_flow_counts_runnable_ownership_and_skips_blind_writes(monkeypatch):
+    from types import SimpleNamespace
+    from database import batch_pipeline_queue_flow as flow
+
+    events = []
+    monkeypatch.setattr(flow, 'record_queue_rows', lambda queue, event, count: events.append((queue, event, count)))
+    job, peer, blind = ('jobs', 'one'), ('jobs', 'two'), ('jobs', 'blind')
+    route = {'stt_route': {'stt_route': 'provider'}, 'fresh_capture': False}
+    view = SimpleNamespace(
+        cache={job: {'state': 'leased'}, peer: {'state': 'provider_running', **route}},
+        writes={job: {'state': 'allowance_held'}, blind: {'state': 'ready'}},
+        patches={peer: {'state': 'result_ready'}},
+        provider_admissions={'one'},
+    )
+    flow.observe_commit(view)
+    assert sorted(events) == sorted(
+        [
+            ('batch_jobs', 'parked', 1),
+            ('batch_allowance', 'parked', 1),
+            ('batch_backlog_release', 'in', 1),
+            ('provider_stt_outbox', 'in', 1),
+        ]
+    )
+    events.clear()
+    view.cache = {job: {'state': 'retry'}, peer: {'state': 'result_ready', **route}}
+    view.writes = {job: {'state': 'leased'}}
+    view.patches = {peer: {'state': 'committed'}}
+    view.provider_admissions.clear()
+    flow.observe_commit(view)
+    assert events == [('batch_backlog_release', 'done', 1)]
+
+
+def test_each_committed_row_measures_its_own_stage_admission(monkeypatch):
+    from types import SimpleNamespace
+    from database import batch_pipeline_queue_flow as flow
+
+    observations = []
+
+    def observe(queue, event, count=1, **age):
+        if event == 'done':
+            observations.append((queue, count, age))
+
+    monkeypatch.setattr(flow, 'record_queue_rows', observe)
+    cache = {
+        ('jobs', 'a'): {'state': 'leased', 'enqueued_at': 10, 'available_at': 90},
+        ('jobs', 'b'): {'state': 'retry', 'enqueued_at': 20, 'retry_started_at': 85},
+        ('jobs', 'c'): {'state': 'result_ready', 'ready_at': 55, 'enqueued_at': 3},
+        ('jobs', 'd'): {'state': 'result_ready', 'enqueued_at': 4},
+        ('results', 'e'): {'projection_state': 'persisted', 'committed_at': 60, 'projection_finish_due_at': 99},
+    }
+    view = SimpleNamespace(
+        cache=cache,
+        writes={},
+        provider_admissions=set(),
+        patches={
+            key: {'projection_state': 'erased'} if key[0] == 'results' else {'state': 'committed'} for key in cache
+        },
+    )
+    flow.observe_commit(view)
+    assert sorted(
+        (queue, count, age.get('accepted_at', 0), age.get('disposition', '')) for queue, count, age in observations
+    ) == [
+        ('batch_jobs', 1, 10, 'done'),
+        ('batch_jobs', 1, 20, 'done'),
+        ('batch_projection', 1, 60, 'deleted'),
+        ('batch_result_ready', 1, 0, ''),
+        ('batch_result_ready', 1, 55, 'released'),
+    ]
+
+
+# The flush authority refuses a revoked journal generation (#27974): the pull probes must park it first,
+# or one revoked head fails every pull on its shard.
+def test_scheduler_parks_a_revoked_journal_head_instead_of_staging_it(monkeypatch):
+    from dataclasses import replace
+
+    from database.batch_pipeline_privacy import BatchPrivacyBlocked
+
+    probed = []
+
+    def journal(tx, uid, generation):
+        probed.append(generation)
+        if generation == 5:
+            raise BatchPrivacyBlocked('recording_privacy_changed')
+
+    monkeypatch.setattr(MemoryTransaction, '_check_journal_generation', journal, raising=False)
+    queue = Scheduler(MemoryStore())
+    queue.enqueue(replace(item('revoked'), journal_generation=5), 0)
+    queue.enqueue(replace(item('open', owner=colliding_owner('heavy')), journal_generation=6), 0)
+    queue.enqueue(item('plain', owner=colliding_owner('light')), 0)
+    leased = {lease.item.segment_id for lease in queue.pull(10, 10)}
+    assert 'revoked' not in leased and {'open', 'plain'} <= leased
+    assert 5 in probed and None not in probed  # non-journal jobs read no journal state
+
+
+@pytest.mark.parametrize('reason', ['privacy', 'pool_duration'])
+def test_shadow_counts_distinct_blocked_fifo_units_without_mutating_pull_state(reason):
+    from database.batch_pipeline_privacy import BatchPrivacyBlocked
+    from utils.batch_pipeline.claimable_ready import classify
+    from utils.batch_pipeline.queue_transaction import PullTransaction
+
+    store = MemoryStore()
+    queue = Scheduler(store)
+    for name in ('head', 'second', 'third'):
+        queue.enqueue(replace(item(name, duration=31 if name == 'head' else 1), conversation_id=name), 100)
+    original = deepcopy(store.rows)
+    tx = PullTransaction(MemoryTransaction(store.rows))
+    if reason == 'privacy':
+
+        def check(uid, ids, generation):
+            if 'head' in ids:
+                raise BatchPrivacyBlocked('conversation_deleted')
+
+        tx._tx.check_privacy = check
+    jobs = {key: v for (table, key), v in store.rows.items() if table == 'jobs'}
+    owner = jobs['head']['owner_key']
+    args = (tx, jobs, store.rows['queues', f'2_{owner}'], store.rows['control', scheduler_control_key(owner)], 100, 30)
+    for _ in range(2):
+        counts = next(classify(*args, False))
+        assert counts[reason] == 1 and counts['behind_' + reason] == 2 and counts[None] == 0
+    # A protected candidate can splice only through an authorized predecessor.
+    counts = next(classify(*args, True))
+    assert counts[None] == (1 if reason == 'privacy' else 2)
+    assert store.rows == original
+
+
+def test_shadow_uses_scheduler_frame_tolerance_and_counts_multi_lease_tail():
+    from utils.batch_pipeline.claimable_ready import classify, Incomplete
+    from utils.batch_pipeline.queue_transaction import PullTransaction
+
+    store = MemoryStore()
+    scheduler = Scheduler(store)
+    for key in ('a', 'b', 'c'):
+        scheduler.enqueue(item(key, duration=3600.0000005), 10)
+    jobs = {key: v for (table, key), v in store.rows.items() if table == 'jobs'}
+    owner = jobs['a']['owner_key']
+    queue = store.rows['queues', f'2_{owner}']
+    shard = store.rows['control', scheduler_control_key(owner)]
+    args = (PullTransaction(MemoryTransaction(store.rows)), jobs, queue, shard, 11, 3600, False)
+    assert next(classify(*args))[None] == 3
+    jobs['b']['compute_decision'] = {'outcome': 'held'}
+    assert next(classify(*args))[None] == 2
+    shard['p2_batch_available_at'] = 20
+    assert next(classify(*args))['shard_backoff'] == 2
+    jobs['c']['next'] = 'a'
+    with pytest.raises(Incomplete):
+        next(classify(*args))
+    jobs['c']['next'] = 'missing'
+    with pytest.raises(Incomplete):
+        next(classify(*args))
+
+
+def test_shadow_parked_stock_counts_whole_fifo_after_one_failed_head_probe():
+    from database.batch_pipeline_privacy import BatchPrivacyBlocked
+    from utils.batch_pipeline.claimable_ready import classify
+
+    owner = owner_key('synthetic')
+    count = 11_000
+    jobs = {
+        str(i): {
+            'segment_id': str(i),
+            'owner_id': 'synthetic',
+            'owner_key': owner,
+            'priority': int(Priority.DEEP),
+            'state': 'ready',
+            'merge_pending': True,
+            'compute_decision': {'outcome': 'unattempted'},
+            'available_at': 1,
+            'duration_seconds': 10,
+            'next': str(i + 1) if i + 1 < count else '',
+        }
+        for i in range(count)
+    }
+    tx = Mock()
+    tx.probe_write_privacy.side_effect = BatchPrivacyBlocked('account_missing')
+    queue = {'head': '0', 'tail': str(count - 1)}
+    control = {'rings': {'2': [f'2_{owner}']}, 'p2_active': True, 'p2_batch_available_at': 0, 'p2_service': 0}
+    counts = next(classify(tx, jobs, queue, control, 10, 30, False))
+    assert counts[None] == 0 and counts['privacy'] == 1 and counts['behind_privacy'] == count - 1
+    tx.probe_write_privacy.assert_called_once()
+    control['rings']['2'].clear()
+    unlinked = next(classify(tx, jobs, queue, control, 10, 30, False))
+    assert unlinked == {'unlinked': count}
+    tx.probe_write_privacy.assert_called_once()

@@ -11,9 +11,11 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
 
 import 'package:omi/backend/http/api/notifications.dart';
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/message.dart';
 import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/notifications/fcm_token_registration.dart';
+import 'package:omi/services/notifications/klaviyo_push_service.dart';
 import 'package:omi/services/notifications.dart' show NotificationUtil;
 import 'package:omi/services/notifications/action_item_notification_handler.dart';
 import 'package:omi/services/notifications/chat_answer_notification_handler.dart';
@@ -52,15 +54,34 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
     readToken: _firebaseMessaging.getToken,
     readTimeZone: getTimeZone,
     requiresApns: Platform.isIOS,
-    persist: (token, zone, owner) async {
+    persist: (token, zone, owner, canLogDiagnostic) async {
       bool current() => AuthService.instance.isSessionSnapshotCurrent(owner);
-      final accepted = await saveFcmTokenServer(token: token, timeZone: zone, canSend: current);
+      final accepted =
+          await saveFcmTokenServer(token: token, timeZone: zone, canSend: current, canLogDiagnostic: canLogDiagnostic);
       if (!accepted || !current()) return false;
       unawaited(Future<void>.sync(() async {
         try {
           if (current()) await IntercomManager.instance.sendTokenToIntercom(token);
         } catch (error) {
           Logger.debug('Intercom push registration deferred: ${error.runtimeType}');
+        }
+      }));
+      unawaited(Future<void>.sync(() async {
+        try {
+          if (!current() || !KlaviyoPushService.instance.isEnabled) return;
+          // Klaviyo communicates directly with APNs on iOS (raw hex APNs token)
+          // and FCM on Android (FCM registration token).
+          final klaviyoToken = Platform.isIOS ? await _firebaseMessaging.getAPNSToken() : token;
+          if (!current() || klaviyoToken == null || klaviyoToken.isEmpty) return;
+          final prefs = SharedPreferencesUtil();
+          await KlaviyoPushService.instance.syncIdentityAndPushToken(
+            uid: owner.ownerUid,
+            email: prefs.email,
+            name: prefs.fullName,
+            pushToken: klaviyoToken,
+          );
+        } catch (error) {
+          Logger.debug('Klaviyo push registration deferred: ${error.runtimeType}');
         }
       }));
       return current();
@@ -75,7 +96,6 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
       channelKey: 'channel',
       channelName: NotificationChannelStrings.omiChannelName,
       channelDescription: NotificationChannelStrings.omiChannelDescription,
-      defaultColor: const Color(0xFF9D50DD),
       ledColor: Colors.white,
     );
     await _initializeAwesomeNotifications();
@@ -93,6 +113,7 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
       AuthService.instance.sessionGenerationEvents.listen((_) {
         _registrationReady = false;
         _registration.invalidateSession();
+        unawaited(KlaviyoPushService.instance.resetProfile());
       });
     }
     listenForMessages();
@@ -108,7 +129,6 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
           channelKey: channel.channelKey,
           channelName: channel.channelName,
           channelDescription: channel.channelDescription,
-          defaultColor: const Color(0xFF9D50DD),
           ledColor: Colors.white,
         ),
       ],

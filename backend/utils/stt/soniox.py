@@ -35,7 +35,7 @@ from config.live_stt_replay import ReplayLimits
 from config.live_stt_recovery import recovery_enabled
 from utils.stt.socket import STTSocket
 from config.soniox_idle import idle_close_seconds
-from config.audio_timeline import soniox_wire_ledger_enabled, soniox_ordered_finalize_enabled
+from config.audio_timeline import soniox_wire_ledger_enabled
 from utils.stt.soniox_wire_ledger import SonioxProviderClock, OrderedSonioxProviderClock, capture_spans, observed_audio
 from utils.stt.soniox_capture_axis import (
     CaptureAxisDiagnostics,
@@ -52,7 +52,6 @@ from utils.stt.live_reason import (
 from utils.stt.replay_delivery import AudioDeliveryExpired, RecoveryWriteStalled, RecoveryWriterPace, paced_send
 from utils.stt.send_queue import AudioSendQueue
 from utils.observability.demand_cohort import create_connected_meter, create_wire_meter, telemetry_call
-from utils.stt.resilient_stream import enabled as resilient_reconnect_enabled
 from utils.stt.language_policy import LiveLanguageProfile, soniox_hints
 from utils.stt.stream_close import (
     PROVIDER_AUTH_REJECTED,
@@ -65,7 +64,9 @@ logger = logging.getLogger(__name__)
 
 SONIOX_SERVICE_NAME: Final = 'soniox'
 SONIOX_WS_URL: Final = os.getenv('SONIOX_WS_URL', 'wss://stt-rt.soniox.com/transcribe-websocket')
-SONIOX_MODEL: Final = os.getenv('SONIOX_MODEL', 'stt-rt-v5')
+SONIOX_MODEL: Final = os.getenv('SONIOX_MODEL', 'stt-rt-v6')
+# With no text left non-final, a retained word is whole once this much audio after it is processed.
+WORD_SETTLED_SECONDS: Final = 1.0
 # Soniox closes any socket that receives neither audio nor keepalive for 20s.
 # VAD gating routinely holds audio back for longer than that, so idle sockets die
 # as 408 request_timeout unless we fill the gap ourselves.
@@ -147,8 +148,6 @@ def soniox_death_reason(error_code: Any, error_type: Any, error_message: Any = N
     if code == 413:
         # Documented rotation: open a new WebSocket. The failover path does.
         return SONIOX_DEATH_ROTATION
-    if resilient_reconnect_enabled() and code is not None and 500 <= code <= 599:
-        return 'provider_5xx'
     return 'connection_lost'
 
 
@@ -220,15 +219,7 @@ class SafeSonioxSocket(STTSocket):
         self._wire_samples = 0
         self._provider_clock: SonioxProviderClock | None = None
         self._wire_provider_origin = 0
-        if (
-            self._wire_ledger_enabled
-            and soniox_ordered_finalize_enabled()
-            and sample_rate == 16000
-            and SONIOX_MODEL == 'stt-rt-v5'
-            and SONIOX_WS_URL == 'wss://stt-rt.soniox.com/transcribe-websocket'
-        ):
-            self._provider_clock = OrderedSonioxProviderClock(sample_rate)
-        elif self._wire_ledger_enabled:
+        if self._wire_ledger_enabled:
             self._provider_clock = SonioxProviderClock(sample_rate)
         self._capture_axis: CaptureAxisDiagnostics | None = None
         self._capture_axis_failed = False
@@ -241,6 +232,10 @@ class SafeSonioxSocket(STTSocket):
         self.stream_end = ProviderStreamEnd(SONIOX_SERVICE_NAME, ws)
         self._opened_at = time.monotonic()
         self._stream_transcript = stream_transcript
+        self._finalizes_queued = 0
+        self._finalizes_started = 0
+        self._finalizes_acked = 0
+        self._checkpoint_ack: tuple[int, asyncio.Future] | None = None
         self._loop = loop
         self._preseconds = preseconds
         self._dead = False
@@ -409,12 +404,22 @@ class SafeSonioxSocket(STTSocket):
             self._mark_dead('replay send queue stalled', typed_reason=LOCAL_DELIVERY_REPLAY_SEND_STALLED)
         return not (self._dead or self._closed or self._finishing)
 
+    async def checkpoint_flush(self) -> None:
+        if self._checkpoint_ack is not None and not self._checkpoint_ack[1].cancelled():
+            raise RuntimeError('Previous Soniox finalize is unresolved')
+        ack = asyncio.get_running_loop().create_future()
+        self._send_queue.put_nowait(json.dumps({'type': 'finalize'}))
+        self._finalizes_queued += 1
+        self._checkpoint_ack = (self._finalizes_queued, ack)
+        await ack
+
     def finalize(self) -> None:
         def enqueue() -> None:
             if self._dead or self._closed:
                 return
             try:
                 self._send_queue.put_nowait(json.dumps({'type': 'finalize'}))
+                self._finalizes_queued += 1
             except asyncio.QueueFull:
                 self._mark_dead('send queue full', typed_reason=LOCAL_DELIVERY_SEND_QUEUE_FULL)
 
@@ -493,7 +498,17 @@ class SafeSonioxSocket(STTSocket):
         except Exception:
             pass
         # Idempotent: covers a receive task cancelled before it ever started.
+        self._record_spend_close()
+
+    def _record_spend_close(self) -> None:
         telemetry_call(self, '_connected_meter', 'flush', close=True)
+        telemetry_call(
+            self,
+            '_demand_wire',
+            'close_spend',
+            text_seen=self.stream_end.text_seen,
+            connected_seconds=getattr(getattr(self, '_connected_meter', None), 'closed_seconds', None),
+        )
 
     def disable_capture_axis_diagnostics(self) -> None:
         self._capture_axis = None
@@ -522,8 +537,6 @@ class SafeSonioxSocket(STTSocket):
                 raise RuntimeError('Soniox transport already owns a different ledger')
             return
         self._wire_epoch = epoch
-        # This switch uses the compact axis verified by the controlled probe.
-        epoch.soniox_elapsed_mode = 'off'
         if epoch.wire_audio_samples is None:
             epoch.wire_audio_samples = epoch.send_map.last_provider_sample or 0
         if epoch.wire_provider_samples is None:
@@ -569,6 +582,8 @@ class SafeSonioxSocket(STTSocket):
                     if self._wire_epoch is not None:
                         self._wire_epoch.note_provider_hole(hole)
                     self._sync_ordered_clock()
+        if isinstance(data, str) and data == json.dumps({'type': 'finalize'}):
+            self._finalizes_started += 1
         written = False
         try:
             await self._ws.send(data)
@@ -654,14 +669,12 @@ class SafeSonioxSocket(STTSocket):
         except websockets.exceptions.ConnectionClosed as e:
             self._mark_dead(
                 f'ws send closed: {e}',
-                typed_reason='connection_lost' if resilient_reconnect_enabled() else None,
                 transport_error=e,
                 operation='send',
             )
         except Exception as e:
             self._mark_dead(
                 f'ws send error: {e}',
-                typed_reason='connection_lost' if resilient_reconnect_enabled() else None,
                 transport_error=e,
                 operation='send',
             )
@@ -736,6 +749,20 @@ class SafeSonioxSocket(STTSocket):
                     self.stream_end.note_text()
                 if tokens:
                     self._handle_tokens(tokens)
+                self._release_finished_word(msg, tokens)
+                for token in tokens:
+                    if (
+                        self._finalizes_acked < self._finalizes_started
+                        and isinstance(token, dict)
+                        and token.get('is_final')
+                        and token.get('text') == '<fin>'
+                    ):
+                        self._finalizes_acked += 1
+                        if self._checkpoint_ack and self._finalizes_acked == self._checkpoint_ack[0]:
+                            ack = self._checkpoint_ack[1]
+                            if not ack.done():
+                                ack.set_result(None)
+                            self._checkpoint_ack = None
 
                 if msg.get('finished'):
                     self._done_event.set()
@@ -745,7 +772,6 @@ class SafeSonioxSocket(STTSocket):
         except websockets.exceptions.ConnectionClosed as e:
             self._mark_dead(
                 f'ws recv closed: {e}',
-                typed_reason='connection_lost' if resilient_reconnect_enabled() else None,
                 transport_error=e,
                 operation='recv',
             )
@@ -754,7 +780,6 @@ class SafeSonioxSocket(STTSocket):
         except Exception as e:
             self._mark_dead(
                 f'ws recv error: {e}',
-                typed_reason='connection_lost' if resilient_reconnect_enabled() else None,
                 transport_error=e,
                 operation='recv',
             )
@@ -766,6 +791,7 @@ class SafeSonioxSocket(STTSocket):
             try:
                 self._flush_pending()
             finally:
+                self._record_spend_close()
                 self._done_event.set()
 
     def _flush_pending(self, ready: Optional[List[Dict[str, Any]]] = None) -> None:
@@ -778,6 +804,35 @@ class SafeSonioxSocket(STTSocket):
                 ready.append(segment)
             else:
                 self._stream_transcript([segment])
+
+    def _release_finished_word(self, msg: Dict[str, Any], tokens: List[Any]) -> None:
+        """Deliver the retained word as soon as this response shows it is whole.
+
+        Final tokens arrive in batches that can end mid-word, so the last word waits for its
+        boundary. The next final token is one proof of it, but before a pause that token is the
+        speaker's next sentence. The same response already carries the proof: its non-final
+        tokens are what follows the finals, so a leading space there ends the word; and with
+        no text left non-final, audio processed well past the word ends it too.
+        """
+        pending = self._pending_segment
+        if pending is None:
+            return
+        for token in tokens:
+            if not isinstance(token, dict) or token.get('is_final'):
+                continue
+            if token.get('translation_status') == 'translation':
+                continue
+            text = str(token.get('text') or '')
+            if not text.strip():
+                continue
+            if text[0].isspace():
+                self._flush_pending()
+            return
+        processed_ms = msg.get('total_audio_proc_ms')
+        if isinstance(processed_ms, bool) or not isinstance(processed_ms, (int, float)):
+            return
+        if processed_ms / 1000.0 - (pending['end'] + self._preseconds) >= WORD_SETTLED_SECONDS:
+            self._flush_pending()
 
     def _handle_tokens(self, tokens: List[Any]) -> None:
         ready: List[Dict[str, Any]] = []
@@ -852,7 +907,6 @@ async def process_audio_soniox(
     *,
     profile: LiveLanguageProfile | None = None,
     idle_budget: SonioxIdleBudget | None = None,
-    uid: str | None = None,
 ) -> STTSocket:
     api_key = os.getenv('SONIOX_API_KEY')
     if not api_key:
@@ -899,9 +953,6 @@ async def process_audio_soniox(
             rejected,
         )
 
-    from utils.stt.vocabulary import apply_context
-
-    await apply_context(config, uid)
     url = SONIOX_WS_URL
 
     async def connect(callback: Any) -> SafeSonioxSocket:

@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-plan-and-usage-waiting.png",
+      "platform": "mobile-ios",
+      "description": "Plan & Usage on a 6.7-inch iPhone with no minutes left, whole page in view: one line says the phone keeps a copy and the servers keep it 60 days; the button reads Upgrade to process now.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-held-conversation-detail.png",
+      "platform": "mobile-ios",
+      "description": "A held conversation reads Waiting to process, the same one-line notice, and Upgrade to process now; no date is promised.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-on-the-way-waiting.png",
+      "platform": "mobile-ios",
+      "description": "On the Way shows a tappable Waiting to process row with the one-line notice on a single line; the day row says Waiting to process.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-ios-activity-held-rows.png",
+      "platform": "mobile-ios",
+      "description": "Two held rows in Activity say Waiting to process and offer Process Now.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

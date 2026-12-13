@@ -225,3 +225,25 @@ def supersede_live_continuation(
         return 'moved'
 
     return supersede(client.transaction())
+
+
+def read_live_continuation_pointer(
+    uid: str,
+    origin_id: str,
+    *,
+    firestore_client: Any = None,
+) -> dict[str, str] | None:
+    """Read the persisted pointer without admitting, adopting, or rewriting a continuation."""
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    root = client.collection('users').document(uid).collection('recording_sessions').document(origin_id)
+    original = root.get(field_paths=['uid', 'recording_session_id', 'live_continuation']).to_dict() or {}
+    if original.get('uid') != uid or original.get('recording_session_id') != origin_id:
+        return None
+    pointer = original.get('live_continuation') or {}
+    if not isinstance(pointer, Mapping):
+        return None
+    conversation_id = pointer.get('conversation_id')
+    recording_session_id = pointer.get('recording_session_id')
+    if not isinstance(conversation_id, str) or not isinstance(recording_session_id, str):
+        return None
+    return {'conversation_id': conversation_id, 'recording_session_id': recording_session_id}

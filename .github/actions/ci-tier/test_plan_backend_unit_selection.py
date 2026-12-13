@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Offline fixtures for the backend unit selection plan (one plan per run)."""
 
+import json
 import os
 import subprocess
 import tempfile
@@ -9,6 +10,7 @@ from pathlib import Path
 
 SCRIPT = Path(__file__).with_name("plan_backend_unit_selection.sh")
 SHA = "a" * 40
+GROUP_HEAD = "b" * 40
 
 
 class PlanTests(unittest.TestCase):
@@ -34,7 +36,15 @@ class PlanTests(unittest.TestCase):
                 FAKE_STDOUT=gh_stdout,
                 PATH=f"{root}:{os.environ['PATH']}",
             )
-            for key in ("EVENT_NAME", "REF", "NIGHTLY_MAIN_SHA", "MAIN_SELECTION"):
+            for key in (
+                "EVENT_NAME",
+                "REF",
+                "NIGHTLY_MAIN_SHA",
+                "MAIN_SELECTION",
+                "MERGE_GROUP_BASE_SHA",
+                "MERGE_GROUP_HEAD_SHA",
+                "MERGE_GROUP_BASE_REF",
+            ):
                 env.pop(key, None)
             env.update(env_overrides)
             result = subprocess.run(["bash", str(SCRIPT)], env=env, text=True, capture_output=True)
@@ -58,6 +68,169 @@ class PlanTests(unittest.TestCase):
     def test_pull_request_label_failure_keeps_selection(self):
         values, _ = self.plan(gh_fail=True, EVENT_NAME="pull_request")
         self.assertEqual(values["mode"], "pr")
+
+    def merge_group_queue(
+        self,
+        *,
+        head=GROUP_HEAD,
+        head_repo="BasedHardware/omi",
+        labels=(),
+        page_has_next=False,
+        queue_page_has_next=False,
+        base=SHA,
+        previous=(),
+    ):
+        entries = [
+            {
+                "headCommit": {"oid": previous_head},
+                "baseCommit": {"oid": previous_base},
+                "position": position,
+                "pullRequest": {
+                    "number": number,
+                    "headRepository": {"nameWithOwner": previous_repo},
+                    "labels": {
+                        "nodes": [{"name": label} for label in previous_labels],
+                        "pageInfo": {"hasNextPage": False},
+                    },
+                },
+            }
+            for position, (number, previous_base, previous_head, previous_repo, previous_labels) in enumerate(previous, 1)
+        ]
+        target_position = len(entries) + 1
+        entries.append(
+            {
+                "headCommit": {"oid": head},
+                "baseCommit": {"oid": base},
+                "position": target_position,
+                "pullRequest": {
+                    "number": 456,
+                    "headRepository": {"nameWithOwner": head_repo},
+                    "labels": {
+                        "nodes": [{"name": label} for label in labels],
+                        "pageInfo": {"hasNextPage": page_has_next},
+                    },
+                },
+            }
+        )
+        return json.dumps(
+            {
+                "data": {
+                    "repository": {
+                        "mergeQueue": {
+                            "entries": {
+                                "nodes": entries,
+                                "pageInfo": {"hasNextPage": queue_page_has_next},
+                            }
+                        }
+                    }
+                }
+            }
+        )
+
+    def test_in_scope_merge_group_runs_all_tests_and_keeps_pr_guardrail_policy(self):
+        values, calls = self.plan(
+            gh_stdout=self.merge_group_queue(),
+            EVENT_NAME="merge_group",
+            MERGE_GROUP_BASE_SHA=SHA,
+            MERGE_GROUP_HEAD_SHA=GROUP_HEAD,
+            MERGE_GROUP_BASE_REF="refs/heads/main",
+        )
+        self.assertEqual(values["mode"], "all")
+        self.assertEqual(values["group_base"], SHA)
+        self.assertEqual(values["group_full_ci"], "true")  # internal PRs get the same full-ci tier as PR CI
+        self.assertIn("queued PR group #456", values["reason"])
+        self.assertEqual(sum("api graphql" in call for call in calls), 1)
+        self.assertIn("mergeQueue", "\n".join(calls))
+        self.assertIn("headCommit", "\n".join(calls))
+
+        values, _ = self.plan(
+            gh_stdout=self.merge_group_queue(head_repo="contributor/fork"),
+            EVENT_NAME="merge_group",
+            MERGE_GROUP_BASE_SHA=SHA,
+            MERGE_GROUP_HEAD_SHA=GROUP_HEAD,
+            MERGE_GROUP_BASE_REF="main",
+        )
+        self.assertEqual(values["mode"], "all")
+        self.assertEqual(values["group_full_ci"], "false")
+
+    def test_merge_group_includes_every_pr_from_its_base_commit_chain(self):
+        prior_head = "c" * 40
+        queue = self.merge_group_queue(
+            head_repo="contributor/fork",
+            base=prior_head,
+            previous=((455, SHA, prior_head, "BasedHardware/omi", ("ci:full",)),),
+        )
+        values, _ = self.plan(
+            gh_stdout=queue,
+            EVENT_NAME="merge_group",
+            MERGE_GROUP_BASE_SHA=SHA,
+            MERGE_GROUP_HEAD_SHA=GROUP_HEAD,
+            MERGE_GROUP_BASE_REF="refs/heads/main",
+        )
+        self.assertEqual(values["mode"], "all")
+        self.assertEqual(values["group_full_ci"], "true")
+        self.assertIn("PR group #455,456", values["reason"])
+
+    def test_merge_group_ci_full_label_runs_all_and_enables_guardrails(self):
+        values, _ = self.plan(
+            gh_stdout=self.merge_group_queue(head_repo="contributor/fork", labels=("ci:full",)),
+            EVENT_NAME="merge_group",
+            MERGE_GROUP_BASE_SHA=SHA,
+            MERGE_GROUP_HEAD_SHA=GROUP_HEAD,
+            MERGE_GROUP_BASE_REF="refs/heads/main",
+        )
+        self.assertEqual(values["mode"], "all")
+        self.assertEqual(values["group_full_ci"], "true")
+        self.assertEqual(values["group_base"], SHA)
+        self.assertEqual(values["reason"], "ci:full label in queued PR group #456")
+
+    def test_merge_group_lookup_uncertainty_runs_full_suite_and_guardrails(self):
+        cases = (
+            {"gh_fail": True},
+            {"gh_stdout": self.merge_group_queue(head="c" * 40)},
+            {"gh_stdout": self.merge_group_queue(page_has_next=True)},
+            {"gh_stdout": self.merge_group_queue(queue_page_has_next=True)},
+        )
+        for kwargs in cases:
+            with self.subTest(kwargs=kwargs):
+                values, _ = self.plan(
+                    EVENT_NAME="merge_group",
+                    MERGE_GROUP_BASE_SHA=SHA,
+                    MERGE_GROUP_HEAD_SHA=GROUP_HEAD,
+                    MERGE_GROUP_BASE_REF="refs/heads/main",
+                    **kwargs,
+                )
+                self.assertEqual(values["mode"], "all")
+                self.assertEqual(values["group_full_ci"], "true")
+        values, calls = self.plan(
+            EVENT_NAME="merge_group",
+            MERGE_GROUP_BASE_SHA="bad-sha",
+            MERGE_GROUP_HEAD_SHA=GROUP_HEAD,
+            MERGE_GROUP_BASE_REF="refs/heads/main",
+        )
+        self.assertEqual(values["mode"], "all")
+        self.assertEqual(values["group_full_ci"], "true")
+        self.assertEqual(calls, [])
+
+    def test_merge_group_duplicate_predecessor_fails_closed(self):
+        prior_head = "c" * 40
+        queue = self.merge_group_queue(
+            head_repo="contributor/fork",
+            base=prior_head,
+            previous=(
+                (455, SHA, prior_head, "contributor/one", ()),
+                (457, SHA, prior_head, "contributor/two", ()),
+            ),
+        )
+        values, _ = self.plan(
+            gh_stdout=queue,
+            EVENT_NAME="merge_group",
+            MERGE_GROUP_BASE_SHA=SHA,
+            MERGE_GROUP_HEAD_SHA=GROUP_HEAD,
+            MERGE_GROUP_BASE_REF="refs/heads/main",
+        )
+        self.assertEqual(values["mode"], "all")
+        self.assertEqual(values["group_full_ci"], "true")
 
     def test_main_push_diffs_from_last_green_run_with_rotation(self):
         values, calls = self.plan(gh_stdout=f"1203 {SHA}", EVENT_NAME="push", REF="refs/heads/main")

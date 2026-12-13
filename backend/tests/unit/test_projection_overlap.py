@@ -109,11 +109,12 @@ def test_labels_memory_and_clock_regression_are_bounded():
                 obs.observe(namespace, ['only-ranks-retained'], mode)
         obs.observe('unknown-customer-namespace', ['no'], 'legacy')
         obs.observe('batch_pipeline_prod', ['no'], 'unbounded-mode')
-    assert len(obs.windows) == 8
+    scopes = len(overlap.NAMESPACES) * len(overlap.MODES) * 2
+    assert len(obs.windows) == scopes
     registers = [
         sample for metric in registry.collect() for sample in metric.samples if sample.name.endswith('_register')
     ]
-    assert len(registers) == 512
+    assert len(registers) == scopes * 64
     before = {key: (value[0], value[1][:]) for key, value in obs.windows.items()}
     clock.return_value = 1
     obs.observe('batch_pipeline_prod', ['new'], 'legacy')

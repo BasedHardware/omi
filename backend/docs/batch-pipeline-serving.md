@@ -35,8 +35,9 @@ it. At a new sync upload or recording reservation with `0 < percent < 100`,
 `config/policy/ramp.py` excludes an owner with more than 30 open items or
 more than 21,600 seconds of waiting audio. Explicit canaries follow the same
 rule. Open items are recent (six-hour) unfinished, non-quarantined batch units
-plus waiting `sync_backfill_pending` jobs and the sequencer's active legacy
-payload, deduplicated by job ID across the dispatch transition. Audio includes their known durations
+(the legacy `sync_backfill_pending` and sequencer collections were retired in
+Plan C C10/C11, so `read_owner_load` no longer counts legacy pending stock).
+Audio includes their known durations
 and the incoming upload's declared span. This catches both run 24's one 20-hour
 upload and run 25's 42 open units before they enter a typical-user ramp.
 Missing or invalid incoming WAL bounds are unknown audio, never zero. New
@@ -97,7 +98,7 @@ backend's expected worker service-account email and Cloud Run invoker access.
 B's GPU chart uses its independent default-off worker switch, dedicated GPU pool,
 matching namespace/bucket/secret, and fresh per-pull capacity. Intake packs at
 most one hour; keep dedicated worker `BATCH_PIPELINE_UNIT_SECONDS` compatible
-with admitted units. Shared-live remains disabled and is not this deployment.
+with admitted units. The shared-live pool kind is retired and is not this deployment.
 
 Retire every pre-protocol intake revision and its outstanding requests before
 enabling a cohort; those revisions cannot recognize a durable batch route.
@@ -154,7 +155,7 @@ service endpoints, never Firebase-user endpoints. All POSTs include explicit
 `stage: prod|dev`; mismatches reject before claims. Admission flags are not worker
 RPC gates, so already accepted work drains after rollback.
 
-- `POST /pull`: `{stage, limit:1..32, pool:batch|live, capacity:PoolCapacity}`;
+- `POST /pull`: `{stage, limit:1..32, capacity:PoolCapacity}`;
   returns `{leases:[LeasedWork]}` using dataclass field names from contracts.
 - `POST /heartbeat`: `{stage, leases:[{segment_id,token}]}` (maximum32);
   returns `{accepted:[segment_id]}`. Renew every 20s; any lost/ambiguous token
@@ -169,8 +170,6 @@ RPC gates, so already accepted work drains after rollback.
 - `POST /redrive-dead`: `{stage,segment_id}`; redrives historical pending dead
   heads without skipping an ordered gap; returns `{accepted:bool}`.
 - `POST /fail`: `{stage,segment_id,token}`; returns `{accepted:bool}`.
-- `POST /gpu-idle`: `{stage,gpu_id,token}`; hardware owner only, after CUDA
-  quiescence. Expiry/completion never proves a shared GPU idle.
 - `POST /reconcile`: `{stage}`; bounded recovery/merge/projection/metrics.
 - `GET /metrics`: authenticated Prometheus export and bounded reconciliation.
 
@@ -227,7 +226,7 @@ platform suspends background work between requests.
 Before the first cohort, verify pending-age/owner-wait/jobs-per-second plus GPU
 utilization, actual full-chain latency/memory, correct client conversations and
 playback, content accounting/limits, lineage, deletion and restart/replay. Keep
-VAD compaction and shared-live off until their independent quality gates pass.
+VAD compaction stays off until its independent quality gate passes.
 
 
 ## All-vendor route selection (dormant)
@@ -242,16 +241,15 @@ Inside the cohort, selection reads `BATCH_VENDOR_ROUTE_TABLE` (schema in
 `vendor_route_contracts.RouteTable`), keeps the options code-owned capability admits
 (`config/stt_provider_policy.py`), skips unhealthy vendors, sends the GPU floor share
 (`gpu_floor_percent`, a stable owner bucket independent of the ramp) to GPU wherever GPU is
-capable, then takes the cheapest remaining route that is not failover-only. Soniox is
-failover-only. If no capable route is healthy, the unit still takes its first capable vendor
+capable, then takes the cheapest (or, for an ordered table, the first) remaining route that is not
+failover-only. `failover_only` is a per-table choice; since 2026-11-27 the prod table starts languages
+Parakeet cannot serve on Soniox. If no capable route is healthy, the unit still takes its first capable vendor
 route and the provider stage holds it with its audio. Selection never mints a vendor intent.
 
 | Lever | Effect |
 | --- | --- |
 | `BATCH_VENDOR_ROUTING_ENABLED=false` | Kill switch: every new admission takes today's routing. In-flight units finish on the route stamped at admission. |
 | `batch-vendor-routing` ramp percent (env fallback `BATCH_VENDOR_ROUTING_PERCENT`) | Owner share routed from the table. It uses the batch bucket and is clamped to the batch percent at read, and refused above it at write. |
-| `BATCH_VENDOR_ROUTING_UID_ALLOWLIST` | Explicit owners for a ramp step. |
-| `BATCH_VENDOR_ROUTING_SHADOW_PERCENT` | Decision computed and logged (`event=batch_vendor_route_shadow`), routing unchanged. |
 | `BATCH_VENDOR_ROUTE_TABLE` | The table. Invalid JSON or schema serves the last valid table in that process, else today's routing (`..._vendor_route_table_loads_total{outcome}`). |
 
 **Ramp-name caveat.** A `_ramp` reader older than the `batch-vendor-routing` name rejects the
@@ -313,9 +311,8 @@ batch_pipeline_prod/dev before enablement:
 | --- | --- | --- |
 | jobs | priority, retry_started_at | first-failure age |
 | control | pN_active, pN_service, pN_batch_available_at | dedicated pull, N=0,1,2 |
-| control | pN_active, pN_service, pN_live_available_at | short live-pool pull, N=0,1,2 |
 
-These 14 additional composite declarations require production READY evidence;
+These eight additional composite declarations require production READY evidence;
 loopback tests do not prove serving index readiness. A single pull updates only
 one shard. Old global rings migrate in bounded recovery transactions; normal
 admission/pull never writes the global control document.
@@ -344,7 +341,7 @@ Merging config is not a deployment or a successful production E2E receipt.
 | `pusher.main` | No batch upload admission, serving-loop or dedicated-worker consumer; no pusher flag change |
 
 Intake and worker ceilings both stay at 3600 seconds, ASR/segmentation/VAD model
-batch stays 8, and shared-live stays off. All CPU admission/projection hosts use
+batch stays 8. All CPU admission/projection hosts use
 `based-hardware-batch-pipeline-staging` and the existing shared encryption-secret
 binding. The worker chart uses the same bucket and explicit customer data plane.
 The prod values intentionally leave `image.digest` empty: `gcp_diarizer.yml`
@@ -677,7 +674,7 @@ evidence, and provider failures stay held. There are no paid-intent resets.
 **Second multilingual provider — Soniox (ship on).**
 `config.stt_provider_policy.HELD_RECOVERY_SECOND_PROVIDER` names `soniox`.
 An ordinary held unit whose Modulate response is validated empty gets at most
-one Soniox `stt-async-v5` call inside the same `running` recovery intent,
+one Soniox `stt-async-v6` call inside the same `running` recovery intent,
 using the existing sync/operator or async/serving batch adapter. This includes
 short validation holds and oversized units; it no longer requires a long-speech
 handoff. Already-settled padded-empty outcomes do not spend another call.
@@ -858,12 +855,11 @@ persisted/ready receipts remain compatible with the synchronous path.
 
 Head priority splices the owner's earliest `merge_pending` job to the front of
 its existing priority queue when it is ready and found within a shared budget
-of 64 head-query/link reads per shard transaction. Duration, eligible unit kind
-and privacy must pass before any link changes; a head this pool cannot lease
-leaves FIFO intact. The selected job still pays its actual DRR cost, passes privacy checks, and respects
-fresh reservations, duration and shared-GPU capacity. It never steals a live
-lease, changes priority class, invents silence, or resolves an uncertain paid
-intent. Outside the bounded search it retains FIFO. Quarantine already removes
+of 64 head-query/link reads per shard transaction. Duration and privacy must
+pass before any link changes. A head the pool cannot lease leaves FIFO intact.
+The selected job still pays its actual DRR cost and respects fresh reservations.
+Head priority preserves the priority class and leaves uncertain paid intents
+to the existing recovery protocol. Outside the bounded search it retains FIFO. Quarantine already removes
 `merge_pending`, so a held quarantine unit is not an ordered-merge blocker;
 settled recovery re-enters the pending set. A slow leased head must finish or
 follow the existing fenced lease/recovery protocol.
@@ -999,6 +995,39 @@ commit body:
   fresh row commits (`head_wait_bypass` too). The commit carries
   `fresh_first: true` and logs `event=batch_merge outcome=fresh_first` with the
   head state only.
+
+With the default-on `BATCH_PIPELINE_MERGE_QUEUED_GPU_FRESH_BYPASS_ENABLED`, a
+due GPU head can keep its original fresh stamp while queued. When the normal
+after-wait attempt holds a catch-up result at the depth cap, the transactional
+fresh gate may commit a later fresh result that has also waited long enough.
+The fresh transaction rechecks the queued head and the projection depth cap
+before selecting fresh work. If projection has freed capacity, the next
+drain resumes the normal after-wait order. Native recording siblings retain
+capture order. Set the switch to `false` to disable this retry.
+
+At a full depth cap, an aged GPU catch-up row may pass after it has waited at
+least six hours from `ready_at` (or `enqueued_at` for legacy rows without a
+ready clock). The default-on `BATCH_PIPELINE_MERGE_AGED_GPU_RELEASE_ENABLED`
+switch gates this exception; setting it to `false` keeps those rows held.
+Provider-route rows and recovered-release rows do not use this path. Each
+owner can release up to 16 aged rows during a 16-minute budget window while its
+projection watermark is unchanged, with a 60-second durable cooldown between
+releases. The budget refills after each window even if projection is stalled,
+so eligible rows continue to make bounded progress. Projection progress resets
+the per-watermark count. The release, cooldown, budget-window start and count
+are written with the result commit. Both aged-release paths also require a
+successful fresh-work check showing no ready fresh row; probe errors keep aged
+rows held. The hold and successful-release age metrics are scoped by worker
+release and namespace; their `age_source` label distinguishes `ready_at` from
+the legacy `enqueued_at` fallback.
+
+Rule `gpu_past_held_head` (reliability-experiments flag store, per account, off by default): when an owner's
+head is a ready vendor-route result held as provider backlog, a ready GPU result that has waited the head wait
+commits past it through the dead-head bypass transaction, which re-reads every earlier pending row and requires each
+to be dead or held provider backlog. It runs only after a successful fresh check found no fresh result to commit
+first; a failed or unfinished fresh check defers it. Depth cap, record siblings, engine pin and privacy fence still
+apply, and passed rows append later as `late_capture`. It does not use the fleet `backlog_release` bucket, so ramp
+it per account. Change note: `listen_pusher_pipeline/changes/2026-12-09-gpu-past-held-head.md`.
 
 The `merge_fresh` job index backs the fresh probe; without it the merge logs
 `outcome=fresh_first_unavailable` and keeps the plain order (no hold, since a
@@ -1246,47 +1275,6 @@ page by default (its kill switch restores the mixed page). All three pages
 use the same `in` filter on the declared results composite index
 (`projection_state, committed_at, __name__`), so no index changes are needed.
 
-### Finish backoff (dark, default off)
-
-`BATCH_PROJECTION_FINISH_BACKOFF_ENABLED` (default `false`, `true` is the only
-enable) bounds the replay the finish page does for already-projected work. Off,
-the page is exactly the one above and no no-change deferral transaction runs.
-State transitions maintain additive clock fields even with the lever off.
-
-On, a finish walk that changed nothing writes `projection_finish_due_at` and
-`projection_finish_backoff_step` on the row. The page then asks for
-`projection_state in (persisted, ready)` **and** `projection_finish_due_at <=
-now`: a no-change row is retried after 60 s, then 300 s, then 900 s (capped),
-instead of being re-read and re-fenced on every tick. A row that moved state is
-a changed row and is not deferred. The `pending` assignment page is untouched,
-so new work is never delayed.
-
-The range filter must lead the ordering, so that page uses the second declared
-results index `(projection_state, projection_finish_due_at, committed_at,
-__name__)` and its cursor becomes `(due_at, committed_at, key)`. Rows written
-before the lever have no clock and are outside every range filter. A bounded
-operator [backfill](runbooks/projection-finish-backfill.md) stamps missing clocks
-and atomically checkpoints progress in a shared, versioned control document.
-Until that marker is complete, serving processes use the legacy page without
-adding stamp transactions. New replicas trust the same completion marker and
-filter immediately; a negative marker read is cached for 60 seconds.
-
-Every transition into `persisted`/`ready` writes due now and step 0 in the same
-transaction, regardless of this lever or whether the host runs the serving loop.
-Session receipts, part summaries, privacy restore, quarantine release, sibling
-wake, and the ghost-hold repair script all use the shared clock helpers. Other
-state transitions retire the clock. Deploy these writers everywhere before
-finishing the backfill. Rollback of the read lever restores the legacy query;
-clock maintenance continues, so re-enable does not require another survey.
-
-The existing oldest-age and over-SLA guards cannot detect a sub-900 s delay
-introduced by this lever: the oldest-age max is already saturated by a
-multi-week held obligation, and the over-SLA stock is large enough that a few
-hundred units crossing the boundary is inside its noise. The finish-page
-reads-per-completion ratio (`omi_batch_projection_finish_reads_total` over
-`omi_batch_projection_finish_completed_total`) is the guard that can move; see
-`charts/monitoring/batch-projection/alerts.yaml`.
-
 ### Per-owner projection drain (Phase 1)
 
 The sweep-shared 30 s walk budget gave each heavy owner a shrinking share of
@@ -1320,9 +1308,9 @@ below have their own switches; all three off is the pre-drain behaviour):
   assignment transaction replays it exactly as the check would have.
 - A recovery wake that stops at its 64-row or 30 s bound hands the owner to
   the drain. Owed follow-ups join behind follow-up discovery, as before.
-- Log lines: `event=batch_projection action=owner_drain outcome=turn steps=
-  advanced= more= elapsed_ms=` per turn, and `action=owner_chain
-  outcome=claim_busy`.
+- Log lines (DEBUG; prod uses counters): `event=batch_projection
+  action=owner_drain outcome=turn steps= advanced= more= elapsed_ms=` and
+  `action=owner_chain outcome=claim_busy`.
 
 ### Follow-up desync (2026-11-05)
 

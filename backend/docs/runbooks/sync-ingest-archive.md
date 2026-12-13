@@ -1,8 +1,9 @@
 # As-captured audio and backend-sync cost trial
 
-Owner: David approves cohorts; Claude deploys and ramps. Canonical capture stays
-in `BUCKET_PRIVATE_CLOUD_SYNC` (the existing US multi-region bucket), indefinitely
-except user-requested conversation/account deletion.
+David approves cohorts and Release deploys and ramps. Canonical capture defaults
+to `BUCKET_PRIVATE_CLOUD_SYNC` (US multi-region). Step 3 can route eligible new
+writes to `BUCKET_AUDIO_CANONICAL_REGIONAL` (us-central1). Canonical retention
+and user-requested conversation and account deletion apply in both buckets.
 Training use is **not authorized** by storage consent. No age deletion or
 historical rewrite is part of this change.
 
@@ -13,34 +14,31 @@ and `AUDIO_ARCHIVE_READ_ENABLED` default **on** as fleet kill switches: the
 original Opus capture is dual-written next to the decoded PCM everywhere, and
 readers prefer it, without a percent cohort. Setting either to `false` is the
 rollback. The remaining phases stay default-off staged rollouts behind their
-enable plus the common deterministic cohort (`AUDIO_ARCHIVE_PERCENT` (0) and injected `audio-archive` Firestore membership) — except STOP_PCM and REGIONAL_CACHE,
-which ramp against their own percent (`AUDIO_ARCHIVE_STOP_PCM_PERCENT`,
-`AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT`) because COALESCE pins the shared
-`AUDIO_ARCHIVE_PERCENT` at 100 fleet-wide:
+enable plus the common deterministic cohort (`AUDIO_ARCHIVE_PERCENT` (0) and injected `audio-archive` Firestore membership) — except REGIONAL_CACHE,
+which ramps against its own percent (`AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT`)
+because COALESCE pins the shared `AUDIO_ARCHIVE_PERCENT` at 100 fleet-wide:
 
 | Enable | Behavior |
 | --- | --- |
 | `AUDIO_ARCHIVE_LIVE_ENABLED` (default on) | Dual-write original Opus WAL packets or lossless PCM FLAC alongside today's PCM. Packs are bounded at 16 MiB, partitioned by owner/conversation/UTC hour/channel; tails flush on disconnect. |
 | `AUDIO_ARCHIVE_READ_ENABLED` (default on) | Prefer checksum-verified raw coverage for span-bearing legacy chunks in merge, playback, and final-pass consumers of the shared decoder. Missing/incomplete raw keeps PCM. |
-| `AUDIO_ARCHIVE_STOP_PCM_ENABLED` + `AUDIO_ARCHIVE_STOP_PCM_PERCENT` (default off/0) | Requires READ; ramps against its own percent (not `AUDIO_ARCHIVE_PERCENT`, which COALESCE pins at 100). Skip a PCM batch only after committed raw verifies complete coverage and the live capture-PCM SHA matches (or raw decode matches every byte). Missing raw, checksum, rate, span, or decode mismatch retains today's write. |
-| `AUDIO_ARCHIVE_SYNC_ENABLED` | v1/v2 SD/offline uploads archive original file bytes before decode/acceptance; lossy backend Opus chunks become derived renditions. Existing mobile-batch archival remains mandatory. |
-| `AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED` + `AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT` (default off/0) | Route merged/playback caches, sync renditions and new intake staging to `BUCKET_AUDIO_DERIVED`. Canonical raw stays multi-region. Ramps against its own percent (not `AUDIO_ARCHIVE_PERCENT`, which COALESCE pins at 100, or the enable flag would be an instant 100% cutover). |
-| `AUDIO_ARCHIVE_REGIONAL_CHUNKS_PERCENT` (default 0; pusher only; also needs `AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED`) | Route new pusher PCM chunk batches (`chunks/…batch.*`) to `BUCKET_AUDIO_DERIVED`. These are renditions of the canonical raw-live packs, which stay multi-region. Readers list and resolve both buckets; the merge copies inside the chunk's own bucket, deletes sweep both, and the v2 collision check covers both. Before admitting anyone: the derived bucket has no lifecycle `Delete` rule and has soft delete, and the batch worker has `audioDerivedBucket` set with read IAM on that bucket. Otherwise retained-audio references to it are refused. Roll back the percent to 0 and keep `BUCKET_AUDIO_DERIVED` configured. |
+| `AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED` + `AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT` (default off/0) | Route merged/playback caches, sync renditions and new intake staging to `BUCKET_AUDIO_DERIVED`. Canonical capture uses its own routing controls. Ramps against its own percent (not `AUDIO_ARCHIVE_PERCENT`, which COALESCE pins at 100, or the enable flag would be an instant 100% cutover). |
+| `AUDIO_ARCHIVE_REGIONAL_CHUNKS_PERCENT` (default 0; pusher only; also needs `AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED`) | Route new pusher PCM chunk batches (`chunks/…batch.*`) to `BUCKET_AUDIO_DERIVED`. These are renditions of raw-live packs, whose canonical routing has its own destination and percentage. Readers list and resolve both buckets; the merge copies inside the chunk's own bucket, deletes sweep both, and the v2 collision check covers both. Before admitting anyone: the derived bucket has no lifecycle `Delete` rule that can reach `chunks/` (the `merged/` and `playback/` cache rules are fine) and has its 7-day soft delete, and the batch worker has `audioDerivedBucket` set with read IAM on that bucket. Otherwise retained-audio references to it are refused. Roll back the percent to 0 and keep `BUCKET_AUDIO_DERIVED` configured. |
 | COALESCE (always on; `AUDIO_ARCHIVE_COALESCE_ENABLED` retired 2026-11-09) | Share concurrent identical file rebuild results, including failures; released admission permits retry. Existing fingerprint-named Cloud Tasks and distributed conversation leases still cover cross-instance rebuilds. |
-| `AUDIO_ARCHIVE_SEPARATE_MERGE_ENABLED` | Route admitted merge tasks to `AUDIO_MERGE_WORKER_URL` (full `/v2/audio-merge-jobs/run` URL). Non-admitted tasks retain `AUDIO_MERGE_HANDLER_URL`. |
 
 Stored-format decode support is permanent, with raw playback gated by READ.
-After phase C, rollback STOP_PCM first and retain READ for owners with raw-only
-historical audio until PCM has been regenerated and verified. Never disable
-READ for that cohort prematurely. Regional rendition reads survive write rollback. Keep destination bucket/worker URL configuration while
-old objects/tasks exist. Stage C cannot remove already-written PCM and does not
-assume an hour of volatile raw is durable. Stage C queues supervised 60-second part commits within each hour without blocking
-the receive/STT loop. Pusher retires PCM only if the commit finishes before its
-batched upload; otherwise PCM stays. The archive tail flush runs after STT drain, outside its shutdown deadline. Whole-pack capture-PCM hashes
-allow identity verification across stateful Opus decoder boundaries without
-requiring a second lossy encoding. Consequently savings depend on
-committed coverage at the time pusher uploads; this trial must measure that
-coverage before claiming the full 115.2→13.2 MB/hour reduction. No device WAL
+Retain READ for any owner with raw-only historical audio. Regional rendition
+reads survive write rollback. Keep destination bucket configuration while
+old objects/tasks exist.
+
+The pusher always writes the decoded PCM16 chunk. The dark phase that skipped
+that write once raw-live coverage verified (phase C) was retired on
+2026-11-30 without ever ramping: the durable audio outbox and lossless PCM
+compaction (c6f8c99c767) replaced it. The durable outbox queues supervised
+60-second part commits within each hour without blocking the receive/STT loop,
+and the archive tail flush runs after STT drain, outside its shutdown deadline.
+Whole-pack capture-PCM hashes allow identity verification across stateful Opus
+decoder boundaries without requiring a second lossy encoding. No device WAL
 retention capability is assumed, and no uplink is paused.
 
 Metadata includes codec/rate/channels/frame size, device/firmware/app version,
@@ -66,7 +64,7 @@ export AUDIO_DERIVED_BUCKET='<approved-regional-bucket>'
 gcloud storage buckets create "gs://${AUDIO_DERIVED_BUCKET}" \
   --project=based-hardware --location=us-central1 \
   --uniform-bucket-level-access --public-access-prevention
-gcloud storage buckets update "gs://${AUDIO_DERIVED_BUCKET}" --clear-soft-delete
+gcloud storage buckets update "gs://${AUDIO_DERIVED_BUCKET}" --soft-delete-duration=7d  # David 2026-12-03 (SCA-6215); see audio-cleanup-custody.md
 gcloud storage buckets update "gs://${AUDIO_DERIVED_BUCKET}" --no-versioning
 ```
 
@@ -80,26 +78,15 @@ Do not change canonical lifecycle/retention policy. Existing legacy staging's
 seven-day soft-delete residue cannot be purged early; deletion verification must
 report it separately rather than claiming physical erasure.
 
-Merge and STT already have distinct Cloud Tasks job classes (`audio-merge`,
-`sync-jobs`) and distributed job leases. An independently sized merge service
-may reuse the same GitHub-built immutable backend image and customer-data
-identity, with authenticated Cloud Run ingress, the merge queue's existing
-invoker SA and its endpoint-specific OIDC audience. Configure
-`AUDIO_MERGE_WORKER_URL` on enqueue and consumer services, then test a single
-named task before the cohort ramp. Do not enable a worker without runtime-image,
-identity, index-readiness and route qualification.
-
-First deploy this SHA at the prod default memory (6Gi since the 2026-10-24
-costcut promotion; development keeps 8Gi) through GitHub Actions. For a
+First deploy this SHA at the memory limit declared for `backend-sync` in
+`backend/deploy/ops/prod.yaml` through GitHub Actions. For a
 separate memory trial, the lead creates a tagged **no-traffic** revision at
 the trial size from that already-built same-SHA image, routes at most 5% to it
-and waits ≥12h. Only after qualification/full promotion change the prod
-fallback here (or set GitHub environment variable `BACKEND_SYNC_MEMORY`)
-for future deployments; the backend-stack action validates
-`4Gi|5Gi|6Gi|8Gi`. Since the 2026-10-24 costcut, the manual workflow's fallback is `6Gi`
-for prod and `8Gi` for development, and the dev-only deploys (auto-dev) keep the action's
-`8Gi` default. The deployment remains through the existing release admission and
-GitHub Actions workflow. Rollback: redeploy the admitted image at the prior size.
+and waits ≥12h. After qualification, record the production limit in
+`backend/deploy/ops/prod.yaml`. Use the config train to change or restore
+the limit on the serving image. Normal production deployments read the
+same ops value. Development keeps the action's `8Gi` default and the manual
+workflow's `BACKEND_SYNC_MEMORY` override.
 Watch memory peak, OOMs, queue age and retry rate; 4.9 GiB is an observed sample
 peak, not qualification for the largest batch. At 6Gi the 1-min per-instance max was
 4.74 GiB on 2026-10-25 and at most 3.96 GiB from 10-27 to 11-02, so a 5Gi trial
@@ -115,7 +102,6 @@ Do not multiply the sampled 90% merge HTTP-time share by the full bill.
 | --- | --- |
 | 8→6 GiB | About **$13/day** net at unchanged billed seconds; unqualified at batch peaks. |
 | Rebuild coalescing | `$173.12 × duplicate billable fraction removed`; fraction unmeasured, conservative booked value **$0/day**. Counter measures calls, not billed seconds. |
-| Separate merge job class/worker | Direct separation alone **$0/day**; ideal combined CPU packing to 60% models **$38–58/day** across this and coalescing, not additive per-lever savings. |
 | GPU callbacks | **$0/day implemented/credited**. Current Parakeet `/v1/transcribe` and `/v2/transcribe` return inline results and have no durable submission/result callback contract. Async HTTP alone still bills Cloud Run waits. A durable idempotent GPU job/result store and authenticated callback are prerequisite; do not acknowledge sync completion before that result is checkpointed. |
 
 GCS measured baseline: replication **$54.89/day**, Class A **$65.82/day**
@@ -128,7 +114,6 @@ actual object counts. At-rest storage is excluded from the worn-hour receipt.
 
 Prometheus: `omi_audio_archive_objects_total{source,codec}`,
 `omi_audio_archive_bytes_total{source,codec}`,
-`omi_audio_archive_pcm_writes_avoided_total`,
 `omi_audio_archive_rebuilds_coalesced_total`; failures use shared
 `omi_fallback_total`. Compare closed-day billing replication/Class A/Class B,
 backend-sync instance-seconds, memory, retries and completed worn-hours with the
@@ -139,21 +124,59 @@ same 7-day baseline. These counters are operation evidence, not billing dollars.
 1. Hermetic replay: `printf '%s\n' tests/unit/test_sync_ingest_archive.py tests/unit/test_mobile_standard_batch.py tests/unit/test_owner_storage_purge_and_gate.py tests/unit/test_audio_merge_tasks.py > /tmp/archive-tests.txt`; run `BACKEND_UNIT_TEST_FILE_LIST=/tmp/archive-tests.txt bash backend/test.sh` (macOS native Opus also needs `DYLD_LIBRARY_PATH=/opt/homebrew/lib`). No test calls live Firestore or production APIs.
 2. David's canary: client WAL/container SHA-256 must equal canonical metadata and downloaded bytes for standard protection. `sha256sum <client-wal> <downloaded-object>`; download with `gcloud storage cp "gs://<canonical>/<canary-object>" <local-file>`. Enhanced protection compares decrypted plaintext inside the authorized harness, never prints keys. Compare packet list and decoded sample count too; PCM compares lossless FLAC samples.
 3. Use the lead's owned capture/playback harness for one raw-only conversation: measure cold/warm playback first-byte and complete latency, duration, gaps and duplicate ranges, and a successful batch final pass. No ad hoc authenticated `api.omi.me` user calls.
-4. Delete that canary account through the supported product flow. Read-only verification: `gcloud storage ls --all-versions "gs://<canonical>/raw-live/<uid>/**"` and equivalent `raw-sync/`, `raw-mobile-batch/`, `chunks/`, `audio/`, `merged/`, `playback/`, `syncing/` in every configured bucket. Expect no live or noncurrent objects. Report any pre-existing soft-deleted residue separately.
-5. Measure bytes/worn-hour and retirement coverage. Target ~13 MB only after phase C demonstrably suppresses the full ~115 MB live PCM stream; hold the ramp if committed coverage, provenance, playback or deletion fails. Read replication/Class A deltas from the closed billing day, not counters alone.
-6. For **each** independent phase: David → at most 5% → wait at least 12h with gates green → all. Roll back its enable to false (STOP_PCM first; retain READ for raw-only history), retain bucket URLs, and verify fresh sessions again. No rollout or deployment was executed by this PR.
+4. Delete that canary account through the supported product flow. Read-only verification: `gcloud storage ls --all-versions "gs://<canonical>/raw-live/<uid>/**"` and equivalent `raw-sync/`, `raw-mobile-batch/`, `chunks/`, `audio/`, `merged/`, `playback/`, `syncing/` in every configured bucket. Expect no live or noncurrent objects. The derived bucket keeps soft-deleted copies for up to 7 days after deletion (see audio-cleanup-custody.md); verify that each one's soft-delete time is the deletion time and that none outlives 7 days, and report any other soft-deleted residue separately.
+5. Measure bytes/worn-hour and committed raw coverage; hold the ramp if committed coverage, provenance, playback or deletion fails. Read replication/Class A deltas from the closed billing day, not counters alone.
+6. For the archive phases above: David → at most 5% → wait at least 12h with gates green → all. Roll back its enable to false (retain READ for raw-only history), retain bucket URLs, and verify fresh sessions again. No rollout or deployment was executed by this PR.
 
 Conversation deletion also purges linked originals (including a shared multi-conversation upload),
 raw-live packs, chunks, merged and playback objects in both buckets and all generations.
-Missing regional/worker destinations log and retain the existing bucket/handler.
+Missing regional destinations log and retain the existing bucket/handler.
 Consent-off mobile uploads are accepted without cloud archival.
+
+## Step 3 canonical regional routing
+
+Deploy the successor binding with both write percentages at 0 and raw-live
+discovery disabled. Use `backend/scripts/check_sync_staging_lifecycle.py` from
+the read-only Release tier with the successor binding set to check that an age
+Delete cannot reach retained originals. After the mixed-history hold-and-erasure
+gate in [SCA-6559](https://multica.ai/issues/SCA-6559), start the WAL write cohort at 1%
+using `AUDIO_CANONICAL_REGIONAL_WAL_PERCENT`. Check dual-bucket reads and
+erasure throughout one 24-hour canary day. Ramp WAL to 100% after the canary
+passes. Roll back new WAL assignments by returning its percentage to 0 and
+keeping the successor binding for existing reads and erasure. Keep raw-live
+routing disabled during the WAL rollout.
+
+### Raw-live custody
+
+Keep `AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT` at 0 during preparation.
+`BUCKET_AUDIO_CANONICAL_REGIONAL` names the separate us-central1 successor
+with versioning enabled, soft delete disabled, and the approved canonical
+retention and hold policy. WAL can use the destination independently. Enable route reservations and
+discovery with `AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED=true` on custody writers,
+playback, recovery, batch, and privacy workers before assigning any writes.
+The cohort applies to new conversation-linked custody packs and their
+manifests. Retries keep the destination reserved before the first PUT.
+Unlinked and non-custody archive writes continue on the private bucket.
+
+Playback discovers earlier objects from the private bucket and regional
+objects from committed Firestore receipts with both generations. Roll back
+new assignments with the percentage at 0. Keep route discovery enabled and
+the destination configured.
+The privacy sweep checks both destinations for live, noncurrent, and
+unreceipted copies of the media and manifest. Exercise mixed history, a
+manifest failure across rollback, and conversation and account deletion under
+a held and later released canary before ramping.
+
+Compare native GCS requests (WriteObject, ReadObject and ListObjects), bytes
+and replication spend per committed audio hour. Include the Firestore route
+reservations, receipt publications, and reads in the cost of the cohort.
+Track the derived-chunk LIST retry fix independently.
 
 ## Coexistence with verified owner packs (#21544)
 
 The independent `AUDIO_CANONICAL_PACKING_ENABLED`/`BUCKET_CANONICAL_AUDIO`
 forward archive remains intact. `merged_into` links owner packs before donor
 cleanup; a failed link aborts cleanup. Mobile forwarding follows a successful
-primary raw commit and remains best-effort. Proven PCM retirement still invokes
-the optional owner-pack writer. If both archive systems are enabled, count those
-forward PCM bytes in the receipt: the ~13 MB/worn-hour target applies to this
-live raw/PCM leg and must not be claimed for total storage across both systems.
+primary raw commit and remains best-effort. If both archive systems are
+enabled, count those forward PCM bytes in the receipt; a per-leg byte figure must
+not be claimed for total storage across both systems.

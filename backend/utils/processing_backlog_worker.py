@@ -13,6 +13,7 @@ from google.cloud import firestore
 from database import processing_backlog as store, conversations as conversations_db
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from models.conversation import Conversation
+from models.finalization_owner import FinalizationOwnedElsewhere, python_owns_finalization
 from utils import backlog_release, funded_processing
 from utils.processing_backlog import choose, is_active, rolls
 from utils.conversations.process_conversation import process_conversation
@@ -131,6 +132,8 @@ def _process_text(uid, identity) -> AttemptOutcome:
     if not row.get('processing_deferred'):
         store.remove(uid, identity)
         return AttemptOutcome.COMPLETE
+    if not python_owns_finalization(row):
+        return AttemptOutcome.DEFERRED
     lease = store.claim_item(uid, identity)
     if lease is None:
         return AttemptOutcome.RETRY
@@ -139,6 +142,8 @@ def _process_text(uid, identity) -> AttemptOutcome:
             uid, row.get('language') or 'en', Conversation(**row), trigger=ProcessingTrigger.BACKLOG_CHOICE
         )
         return AttemptOutcome.DEFERRED if result.processing_deferred else AttemptOutcome.COMPLETE
+    except FinalizationOwnedElsewhere:
+        return AttemptOutcome.DEFERRED
     finally:
         store.release_item(uid, identity, lease)
 
@@ -206,9 +211,19 @@ async def _roll(uid: str, job: dict) -> dict:
 
 
 async def run(
-    uid: str, *, continuation: bool = False, max_items: int = PAGE, time_budget: float | None = None
+    uid: str,
+    *,
+    continuation: bool = False,
+    max_items: int = PAGE,
+    time_budget: float | None = None,
+    observe: Any = None,
 ) -> bool | None:
-    """True permits another round; false/None parks a blocked or inactive owner."""
+    """True permits another round; false/None parks a blocked or inactive owner.
+
+    ``observe`` receives the oldest held-audio ``listed_at`` this call examined,
+    once per turn, so the scheduler can publish a paid-only age without a second
+    query. It is never called for text candidates or an empty page.
+    """
     if not recovery_cohort_admits(uid) or not funded_processing.enabled(uid):
         return
     if await run_blocking(db_executor, account_deletion_blocks_user_work, uid):
@@ -308,11 +323,26 @@ async def run(
                 return True  # Resuming a reservation consumes this owner's turn.
         pages = await run_blocking(db_executor, _page, uid, 'audio', job.get('cursor_audio'))
         pages += await run_blocking(db_executor, _page, uid, 'text', job.get('cursor_text'))
+        examined = [_candidate(kind, snap) for kind, snap in pages]
         candidates = sorted(
-            (_candidate(kind, snap) for kind, snap in pages),
+            examined,
             key=lambda row: (_timestamp(row['at']), row['id']),
             reverse=True,
         )[:limit]
+        if observe is not None:
+            # Legacy manifests store listed_at as a Firestore timestamp and sort ahead
+            # of numbers, so compare normalized seconds. A gauge must never cost the
+            # owner their turn.
+            held = [_timestamp(row['at']) for row in examined if row['kind'] == 'audio']
+            held = [at for at in held if at > 0]
+            if held:
+                try:
+                    observe(min(held))
+                except Exception as exc:
+                    logger.warning(
+                        'event=processing_backlog outcome=paid_age_observe_failed exception_type=%s',
+                        type(exc).__name__,
+                    )
         for item in candidates:
             if (
                 cap_work_budget.exhausted()

@@ -31,13 +31,13 @@ from utils.other import storage, live_audio_archive, audio_outbox
 from utils.other import audio_outbox_metrics
 from utils.other.audio_outbox import AudioReceipt, commit_pcm, read_pcm
 from routers.listen import coverage
+from routers.listen.runtime import ListenSessionRuntime
 from utils.other.live_audio_archive import LiveAudioArchive
 from utils.other.raw_audio import CapturePack, AudioSegment, decode_capture
 from utils.other.raw_audio_read import list_packs, read_pack
 from database.audio_timeline import span_blob_metadata
 from database import _client, sync_ledger
 from utils.other import local_storage
-from utils.sync import staging_custody
 from utils.other.audio_chunks import iter_audio_chunk_pcm
 from utils.pusher_protocol import (
     AudioBackpressure,
@@ -224,72 +224,6 @@ def test_manifest_failure_never_issues_receipt(remote, monkeypatch):
     with pytest.raises(OSError):
         commit_pcm('owner', b'\x01\x00' * 160, 'conversation', 1000, 16000, 'root', 0)
     assert len(remote.list_blobs('raw-live/owner/conversation/')) == 1
-
-
-@pytest.mark.parametrize('manifest_committed', [False, True])
-@pytest.mark.parametrize('incident_hold', [False, True])
-def test_sync_cleanup_cannot_spend_outbox_custody(remote, monkeypatch, tmp_path, manifest_committed, incident_hold):
-    """A sync completion never authorizes deletion of live media or manifests.
-
-    Exercise the real archive writer and both receipt builders, including the
-    media-only state left by an interrupted outbox commit. Only independently
-    receipted sync staging is eligible, and its incident hold still wins.
-    """
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv('BUCKET_AUDIO_DERIVED', raising=False)
-    monkeypatch.delenv('AUDIO_CLEANUP_HOLD_ENABLED', raising=False)
-    monkeypatch.setenv(
-        'AUDIO_CLEANUP_HOLD_WINDOWS',
-        '2026-10-24T08:00:00Z..2026-10-24T09:00:00Z' if incident_hold else '2026-10-22T13:36:30Z..2026-10-24T07:16:00Z',
-    )
-    stamp = int(datetime(2026, 10, 24, 8, tzinfo=timezone.utc).timestamp())
-    raw = f'syncing/owner/job/audio_pcm16_{stamp}.bin'
-    Path(raw).parent.mkdir(parents=True)
-    Path(raw).write_bytes(b'synthetic sync original')
-    archive = storage.archive_capture_bytes('owner', Path(raw).read_bytes(), 'raw-sync', Path(raw).name, {})
-    receipt = staging_custody.make_staging_custody_receipt('owner', [raw], [archive])
-    assert receipt is not None
-    staged = remote.blob(raw)
-    staged.upload_from_string(Path(raw).read_bytes(), if_generation_match=0)
-    staged.md5_hash = receipt['staging'][0]['md5']
-    ledger = {
-        'job_id': 'job',
-        'status': 'completed',
-        'staging_custody': receipt,
-        'result': {'failed_segments': 0, 'total_segments': 1, 'errors': [], 'outcome': 'success'},
-    }
-    monkeypatch.setattr(_client, 'get_firestore_client', lambda: None)
-    ref = SimpleNamespace(get=lambda: SimpleNamespace(to_dict=lambda: ledger))
-    monkeypatch.setattr(sync_ledger, 'sync_content_reference', lambda *args: ref)
-    monkeypatch.setattr(local_storage, 'create_storage_client', lambda: SimpleNamespace(bucket=lambda name: remote))
-    monkeypatch.setattr(storage, 'syncing_local_bucket', remote.name)
-    real_archive = storage.archive_capture_bytes
-
-    def write(uid, payload, prefix, *args, **kwargs):
-        if prefix == 'audio-outbox' and not manifest_committed:
-            raise OSError('manifest unavailable')
-        return real_archive(uid, payload, prefix, *args, **kwargs)
-
-    monkeypatch.setattr(storage, 'archive_capture_bytes', write)
-    pcm = b'\x01\x00' * 160
-    if manifest_committed:
-        outbox_receipt = commit_pcm('owner', pcm, 'conversation', stamp, 16000, 'root', 0)
-    else:
-        with pytest.raises(OSError, match='manifest unavailable'):
-            commit_pcm('owner', pcm, 'conversation', stamp, 16000, 'root', 0)
-    outbox = remote.list_blobs('raw-live/owner/') + remote.list_blobs('audio-outbox/owner/')
-    assert len(outbox) == (2 if manifest_committed else 1)
-    outbox_paths = [blob.name for blob in outbox]
-    assert staging_custody.make_staging_custody_receipt('owner', [raw], outbox_paths) is None
-    context = {'uid': 'owner', 'content_id': 'content', 'job_id': 'job'}
-    assert staging_custody.cleanup_sync_staging([raw, *outbox_paths], **context) == 0
-    assert staged.data is not None
-    assert staging_custody.cleanup_sync_staging([raw], **context) == (0 if incident_hold else 1)
-    assert (staged.data is not None) is incident_hold
-    assert remote.blob(archive).data == Path(raw).read_bytes()
-    assert all(blob.data is not None for blob in outbox)
-    if manifest_committed:
-        assert read_pcm('owner', outbox_receipt) == pcm
 
 
 def test_one_sample_commits_exact_pcm_even_when_encoder_is_unavailable(remote, monkeypatch):
@@ -491,8 +425,75 @@ async def test_no_storage_keeps_transcript_receipt_semantics_without_claiming_au
     await archive.close()
     h.persistence.call.assert_awaited_once()
     assert h.events == [event]  # Transcript receipt, never AudioCustodyEvent.
+    assert 'audio_custody' not in event.to_json()
     assert not archive.pending_acks and not archive.sequence
     assert not remote.list_blobs('raw-live/') and not remote.list_blobs('audio-outbox/')
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('opt_in,multichannel', [(True, False), (False, False), (True, True)])
+async def test_listen_wire_binds_only_intersecting_pinned_original_frames(remote, monkeypatch, opt_in, multichannel):
+    monkeypatch.setenv('CAPTURE_COVERAGE_MODE', 'serve')
+    monkeypatch.setenv('AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED', 'false')
+    monkeypatch.setenv('AUDIO_CUSTODY_FRAMED_PERCENT', '0')
+    h = host()
+    h.is_multi_channel = multichannel
+    h.client_conversation_id = 'client-capture'
+    h.recording_session_id = 'recording'
+    h.recording_session_ids_by_conversation = {'conversation': 'recording'}
+    if not opt_in:
+        h.request.websocket.query_params.clear()
+    archive = LiveAudioArchive(h)
+    archive.capture_session_id = 'b' * 32
+    h.receiver = SimpleNamespace(raw_archive=archive)
+    root = '11111111-2222-4333-8444-555555555555'
+    other_root = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'
+    for i, (capture_root, ordinal) in enumerate([(root, 7), (None, None), (other_root, 8), (root, 9)]):
+        claim = (
+            {'capture_root': capture_root, 'clock_epoch': 2, 'source_frame': ordinal}
+            if capture_root is not None
+            else None
+        )
+        await archive.append(bytes([i + 1, 0]) * 160, 'conversation', 1000.0 + i / 100, 160, source_frame=claim)
+    event = coverage.CaptureCommittedEvent(
+        conversation_id='conversation',
+        capture_root=root,
+        channel='mono',
+        clock_epoch='2',
+        recording_session_id='recording',
+        source_start=7,
+        source_end=9,
+    )
+    mismatched = event.model_copy(update={'recording_session_id': 'retired'})
+    h.persistence = SimpleNamespace(call=AsyncMock(return_value=[event, mismatched]))
+    await coverage.publish_committed(h, 'conversation', {'proof': coverage.PROOF_KIND, 'runs': []})
+    assert not h.events
+    await archive.close()
+
+    runtime = object.__new__(ListenSessionRuntime)
+    runtime.state = SimpleNamespace(active=True)
+    runtime.request = SimpleNamespace(websocket=SimpleNamespace(send_json=AsyncMock()))
+    for emitted in h.events:
+        assert await runtime.asend_event(emitted)
+    wires = [call.args[0] for call in runtime.request.websocket.send_json.await_args_list]
+    assert wires[-1] == mismatched.to_json()
+    if not opt_in or multichannel:
+        assert wires[-2] == event.to_json()
+        assert len(wires) == (3 if opt_in else 2)
+        return
+
+    audio, transcript, _ = wires
+    fixture = Path(__file__).resolve().parents[3] / 'app/test/fixtures/listen_audio_custody.json'
+    assert audio == json.loads(fixture.read_text())
+    assert transcript['audio_custody'] == {
+        **audio,
+        'recording_session_id': 'recording',
+        'frames': [audio['frames'][0]],
+    }
+    original = AudioReceipt(**audio['receipt'])
+    assert read_pcm('owner', original) == b''.join(bytes([i, 0]) * 160 for i in range(1, 5))
+    manifest = json.loads(remote.blob(original.manifest_path, generation=int(original.manifest_generation)).data)
+    assert transcript['audio_custody']['frames'] == [manifest['frames'][0]]
 
 
 @pytest.mark.asyncio
@@ -988,6 +989,231 @@ async def test_pusher_upload_failure_never_audio_acknowledges(remote, monkeypatc
     assert not sock.sent and sock.close_code == 1011
 
 
+def _observe_custody_signals(monkeypatch):
+    """Record the custody signals the socket router emits.
+
+    ``backend/utils/other/audio_outbox.commit_pcm_window`` owns the failure
+    counter for a dispatch fault it raised and records it before re-raising, so
+    these spies must see no second failure for the same disposition.
+    """
+    failures, would_drops = [], []
+    real_failure, real_would_drop = pusher.record_failure, pusher.record_would_drop
+
+    def observe_failure(stage, reason='other'):
+        failures.append((stage, reason))
+        real_failure(stage, reason)
+
+    def observe_would_drop(stage):
+        would_drops.append(stage)
+        real_would_drop(stage)
+
+    monkeypatch.setattr(pusher, 'record_failure', observe_failure)
+    monkeypatch.setattr(pusher, 'record_would_drop', observe_would_drop)
+    return {'failures': failures, 'would_drops': would_drops}
+
+
+def _dispositions(caplog):
+    """Terminal dispositions recorded for this socket, in emission order."""
+    return [
+        record.getMessage().split('disposition=')[1].split()[0]
+        for record in caplog.records
+        if 'event=durable_custody_commit_disposition' in record.getMessage()
+    ]
+
+
+def _error_tracebacks(caplog):
+    """Pusher ERROR records carrying a traceback (Error Reporting events)."""
+    return [
+        record
+        for record in caplog.records
+        if record.name == 'routers.pusher' and record.levelno >= logging.ERROR and record.exc_info
+    ]
+
+
+@pytest.mark.asyncio
+async def test_one_failed_durable_commit_settles_once_and_the_tail_never_raises(inline_session, monkeypatch, caplog):
+    """A live dispatch failure closes the fence once.
+
+    The shutdown tail must observe that disposition instead of rerunning the
+    unknown storage operation or raising a second, unhandled error (SCA-2668).
+    """
+    client, path, barrier, projected = inline_session
+    monkeypatch.setattr(pusher, 'PRIVATE_CLOUD_CHUNK_DURATION', 0)
+    attempts = []
+
+    def fail(*args, **kwargs):
+        attempts.append('commit')
+        raise OSError('synthetic dispatch failure')
+
+    monkeypatch.setattr(pusher, 'commit_pcm_window', MagicMock(side_effect=fail))
+    signals = _observe_custody_signals(monkeypatch)
+    with caplog.at_level(logging.WARNING, logger='routers.pusher'):
+        sock = Socket(_audio_frames('conversation', [b'\x01\x00' * 160, b'\x02\x00' * 160]))
+        await asyncio.wait_for(pusher._websocket_util_trigger(sock, 'owner', 16000, audio_custody=1), 5)
+    # The failing live dispatch is the only storage attempt: the teardown tail
+    # never reruns the unknown operation and never raises again.
+    assert attempts == ['commit']
+    assert len(sock.frames) == 1, 'the socket fails closed on the first unknown outcome'
+    assert not sock.sent and not projected
+    assert sock.close_code == 1011
+    assert signals['failures'] == [], 'the settlement never owns the dispatch failure counter'
+    assert signals['would_drops'] == ['commit'], 'one disposition, one pre-durability loss signal'
+    assert _dispositions(caplog) == ['unresolved']
+    assert not _error_tracebacks(caplog), 'later tails must not log an unhandled exception record'
+    assert 'conversation' in barrier.failed_recordings
+    assert client.rows[path]['record_upload_sessions'], 'the producer token stays held for WAL replay'
+    assert not client.rows[path]['record_audio_closed']
+
+
+@pytest.mark.asyncio
+async def test_cancelled_durable_commit_settles_once_and_the_tail_never_reruns(inline_session, monkeypatch, caplog):
+    """A cancelled dispatch has an unknown outcome: fence it once, then stop."""
+    client, path, barrier, projected = inline_session
+    monkeypatch.setattr(pusher, 'PRIVATE_CLOUD_CHUNK_DURATION', 0)
+    started = asyncio.Event()
+    calls = []
+    receive_tasks = []
+    create = pusher.create_named_task
+
+    def creating(*args, **kwargs):
+        task = create(*args, **kwargs)
+        if kwargs.get('name', '').endswith(':receive'):
+            receive_tasks.append(task)
+        return task
+
+    async def cancelled_dispatch(**kwargs):
+        calls.append(kwargs['tail'])
+        started.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(pusher, '_commit_durable_audio_window', cancelled_dispatch)
+    monkeypatch.setattr(pusher, 'create_named_task', creating)
+    signals = _observe_custody_signals(monkeypatch)
+    sock = Socket(_audio_frames('conversation', [b'\x01\x00' * 160, b'\x02\x00' * 160]))
+    with caplog.at_level(logging.WARNING, logger='routers.pusher'):
+        handler = asyncio.create_task(pusher._websocket_util_trigger(sock, 'owner', 16000, audio_custody=1))
+        await asyncio.wait_for(started.wait(), 5)
+        receive_tasks[0].cancel()  # Pod shutdown cancels the in-flight dispatch.
+        await asyncio.wait_for(handler, 5)
+    assert calls == [False], 'the teardown tail never starts a second dispatch'
+    assert not sock.sent and not projected
+    assert sock.close_code == 1000
+    assert signals['failures'] == [], 'a cancelled dispatch is a disposition, not a second failure'
+    assert signals['would_drops'] == ['commit']
+    assert _dispositions(caplog) == ['unresolved']
+    assert not _error_tracebacks(caplog)
+    assert 'conversation' in barrier.failed_recordings
+    assert client.rows[path]['record_upload_sessions']
+    assert not client.rows[path]['record_audio_closed']
+
+
+@pytest.mark.asyncio
+async def test_refused_durable_tail_retains_the_fence_without_raising(inline_session, monkeypatch, caplog):
+    """A refusal is a known non-commit: retain the window, never raise."""
+    client, path, barrier, projected = inline_session
+    tails = []
+
+    async def refuse(**kwargs):
+        tails.append(kwargs['tail'])
+        return None
+
+    monkeypatch.setattr(pusher, '_commit_durable_audio_window', refuse)
+    signals = _observe_custody_signals(monkeypatch)
+    with caplog.at_level(logging.WARNING, logger='routers.pusher'):
+        sock = Socket(_audio_frames('conversation', [b'\x01\x00' * 160]))
+        await asyncio.wait_for(pusher._websocket_util_trigger(sock, 'owner', 16000, audio_custody=1), 5)
+    assert tails == [True], 'only the shutdown boundary was reached'
+    assert not sock.sent and not projected
+    assert sock.close_code == 1000, 'a refusal selects no error close'
+    assert signals['failures'] == [] and signals['would_drops'] == []
+    assert _dispositions(caplog) == []
+    assert not _error_tracebacks(caplog)
+    assert 'conversation' in barrier.failed_recordings
+    assert client.rows[path]['record_upload_sessions']
+    assert not client.rows[path]['record_audio_closed']
+
+
+@pytest.mark.asyncio
+async def test_normal_durable_tail_commits_once_without_a_disposition(inline_session, monkeypatch, caplog):
+    """The healthy path is unchanged: one tail commit, one receipt, no record."""
+    client, path, barrier, projected = inline_session
+    tails = []
+    real = pusher._commit_durable_audio_window
+
+    async def observe(**kwargs):
+        tails.append(kwargs['tail'])
+        return await real(**kwargs)
+
+    monkeypatch.setattr(pusher, '_commit_durable_audio_window', observe)
+    signals = _observe_custody_signals(monkeypatch)
+    pcm = b'\x01\x00' * 160
+    with caplog.at_level(logging.WARNING, logger='routers.pusher'):
+        sock = Socket(_audio_frames('conversation', [pcm]))
+        await asyncio.wait_for(pusher._websocket_util_trigger(sock, 'owner', 16000, audio_custody=1), 5)
+    assert tails == [True]
+    assert [read_pcm('owner', receipt) for receipt in _sent_receipts(sock)] == [pcm]
+    assert client.rows[path]['record_audio_closed'] is True
+    assert signals['failures'] == [] and signals['would_drops'] == []
+    assert _dispositions(caplog) == []
+    assert 'conversation' not in barrier.failed_recordings
+    assert not _error_tracebacks(caplog)
+
+
+def _custody_counter_value(stage):
+    return audio_outbox_metrics.CUSTODY_FAILURES.labels(stage=stage, reason='other')._value.get()
+
+
+def _would_drop_value(stage):
+    return audio_outbox_metrics.WOULD_DROP.labels(stage=stage)._value.get()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('live_flush', [True, False], ids=['live', 'tail'])
+async def test_real_storage_failure_counts_one_commit_failure_and_settles_once(
+    inline_session, monkeypatch, caplog, live_flush
+):
+    """A real helper failure owns the counter once; the settlement never doubles it.
+
+    Review F1: ``commit_pcm_window`` already records stage="commit" before
+    re-raising, so the socket settlement must add only the pre-durability loss
+    signal. This drives the real helper instead of replacing it.
+    """
+    client, path, barrier, projected = inline_session
+    if live_flush:
+        monkeypatch.setattr(pusher, 'PRIVATE_CLOUD_CHUNK_DURATION', 0)
+    real_archive = storage.archive_capture_bytes
+    manifest_attempts = []
+
+    def fail_manifest(uid, payload, prefix, *args, **kwargs):
+        if prefix == 'audio-outbox':
+            manifest_attempts.append(prefix)
+            raise OSError('manifest unavailable')
+        return real_archive(uid, payload, prefix, *args, **kwargs)
+
+    monkeypatch.setattr(storage, 'archive_capture_bytes', fail_manifest)
+    stage = 'commit' if live_flush else 'window_tail'
+    before_commit = _custody_counter_value('commit')
+    before_tail = _custody_counter_value('window_tail')
+    before_loss = _would_drop_value(stage)
+    signals = _observe_custody_signals(monkeypatch)
+    with caplog.at_level(logging.WARNING, logger='routers.pusher'):
+        sock = Socket(_audio_frames('conversation', [b'\x01\x00' * 160, b'\x02\x00' * 160]))
+        await asyncio.wait_for(pusher._websocket_util_trigger(sock, 'owner', 16000, audio_custody=1), 5)
+    assert manifest_attempts == ['audio-outbox'], 'the unknown storage operation is never retried'
+    assert _custody_counter_value('commit') == before_commit + 1, 'one failed commit is one failure record'
+    assert _custody_counter_value('window_tail') == before_tail, 'the tail adds no second failure series'
+    assert _would_drop_value(stage) == before_loss + 1
+    assert signals['failures'] == [], 'failure-counter ownership stays with the storage helper'
+    assert signals['would_drops'] == [stage]
+    assert _dispositions(caplog) == ['unresolved']
+    assert not _error_tracebacks(caplog)
+    assert not sock.sent and not projected
+    assert sock.close_code == 1011
+    assert 'conversation' in barrier.failed_recordings
+    assert client.rows[path]['record_upload_sessions']
+    assert not client.rows[path]['record_audio_closed']
+
+
 @pytest.mark.parametrize('stage', ['raw-live', 'audio-outbox'])
 def test_deletion_during_upload_removes_the_new_generation_before_receipt(remote, monkeypatch, stage):
     deleted = False
@@ -1227,6 +1453,57 @@ def inline_session(remote, monkeypatch):
     projected = []
     monkeypatch.setattr(pusher, 'upload_audio_chunks_batch', lambda *a, **kw: projected.append(a))
     return client, path, barrier, projected
+
+
+@pytest.mark.asyncio
+async def test_external_104_seals_a_durable_tail_after_finalization(inline_session, remote, monkeypatch):
+    client, path, barrier, _ = inline_session
+    finalizer = AsyncMock()
+    monkeypatch.setattr(pusher, 'process_conversation_task', finalizer)
+    offered_tail, completed, sealed, disconnect = (asyncio.Event() for _ in range(4))
+    notice = struct.pack('<I', 104) + b'{"conversation_id":"conversation","finalization_route":"external"}'
+
+    class HeldSocket(Socket):
+        async def receive_bytes(self):
+            if self.frames:
+                return await super().receive_bytes()
+            if not offered_tail.is_set():
+                offered_tail.set()
+                await completed.wait()
+                return notice
+            await disconnect.wait()
+            raise WebSocketDisconnect(1000)
+
+    sock = HeldSocket(_audio_frames('conversation', [b'\x01\x00' * 160]))
+    finish_recording = barrier.finish_recording
+
+    async def finish(cid):
+        assert completed.is_set()
+        assert remote.list_blobs('raw-live/') and remote.list_blobs('audio-outbox/')
+        assert len(_sent_receipts(sock)) == 1
+        finished = await finish_recording(cid)
+        if finished:
+            sealed.set()
+        return finished
+
+    monkeypatch.setattr(barrier, 'finish_recording', finish)
+    handler = asyncio.create_task(pusher._websocket_util_trigger(sock, 'owner', 16000, audio_custody=1))
+    try:
+        await asyncio.wait_for(offered_tail.wait(), 5)
+        assert client.rows[path]['record_upload_sessions']
+        assert not sock.sent and not remote.list_blobs('raw-live/')
+        # Model backend-sync completing while this socket still owns its tail.
+        client.rows[path]['status'] = 'completed'
+        completed.set()
+        await asyncio.wait_for(sealed.wait(), 5)
+        assert client.rows[path]['record_audio_closed']
+        assert client.rows[path]['record_upload_sessions'] == {}
+        assert [struct.unpack('<I', frame[:4])[0] for frame in sock.sent] == [203]
+        finalizer.assert_not_called()
+    finally:
+        completed.set()
+        disconnect.set()
+        await asyncio.wait_for(handler, 5)
 
 
 @pytest.mark.asyncio
@@ -2623,6 +2900,52 @@ def _parked_at(task) -> str:
     return ' <- '.join(chain)
 
 
+def _supervised_children(handler) -> str:
+    # Read the actual supervisor frame before cancellation destroys its waits.
+    awaited = handler.get_coro()
+    for _ in range(12):
+        frame = getattr(awaited, 'cr_frame', None)
+        if frame is None:
+            break
+        if frame.f_code is pusher.supervise_tasks.__code__:
+            tasks = [frame.f_locals['receive_task'], *frame.f_locals['bg_tasks']]
+            return '\n'.join(
+                f'{task.get_name()}: done={task.done()} cancelled={task.cancelled()} {_parked_at(task)}'
+                for task in tasks
+            )
+        awaited = getattr(awaited, 'cr_await', None)
+    return 'supervisor frame unavailable'
+
+
+@pytest.mark.asyncio
+async def test_teardown_diagnostic_names_the_blocked_supervised_children():
+    receive_gate = asyncio.Event()
+    queue = asyncio.Queue()
+
+    async def receive():
+        await receive_gate.wait()
+
+    async def upload():
+        await queue.get()
+
+    receive_task = asyncio.create_task(receive(), name='diagnostic:receive')
+    upload_task = asyncio.create_task(upload(), name='diagnostic:private_cloud')
+    handler = asyncio.create_task(
+        pusher.supervise_tasks(receive_task=receive_task, bg_tasks=[upload_task], label='diagnostic')
+    )
+    try:
+        await asyncio.sleep(0)  # Park the real supervisor and both child waits.
+        snapshot = _supervised_children(handler)
+        assert 'diagnostic:receive: done=False cancelled=False receive:' in snapshot
+        assert 'diagnostic:private_cloud: done=False cancelled=False upload:' in snapshot
+        assert 'wait:' in snapshot and 'get:' in snapshot
+        assert 'supervise_tasks:' in _parked_at(handler)
+    finally:
+        for task in (handler, receive_task, upload_task):
+            task.cancel()
+        await asyncio.gather(handler, receive_task, upload_task, return_exceptions=True)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize('close_path', ['staged_v3', 'finalization', 'rollover'])
 async def test_slow_playback_discovery_does_not_hold_ended_record_on_open_stream(
@@ -2713,6 +3036,7 @@ async def test_slow_playback_discovery_does_not_hold_ended_record_on_open_stream
         except asyncio.TimeoutError:
             # Name the await the handler is parked on instead of a bare timeout.
             parked = _parked_at(handler)
+            children = _supervised_children(handler)
             handler.cancel()
             await asyncio.gather(handler, return_exceptions=True)
-            pytest.fail(f'pusher handler still running 5 s after release; parked at: {parked}')
+            pytest.fail(f'pusher handler still running 5 s after release; parked at: {parked}\n{children}')

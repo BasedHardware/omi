@@ -5,15 +5,22 @@
 // state rather than the stored flag (the OS may have revoked a granted
 // permission), and the static FGS call here stays an App UI handoff -- capture
 // ownership belongs to CaptureSessionOwner (app/lib/services/capture/OWNERSHIP.md).
+import 'package:omi/pages/paywall/paywall_router.dart';
+import 'package:omi/pages/paywall/new_owner_offer_sheet.dart';
 import 'package:omi/providers/usage_provider.dart';
+import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/services/on_device/on_device_runner.dart';
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
 import 'package:omi/services/services.dart';
+import 'package:omi/services/time_zone_sync.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+
+import 'package:clock/clock.dart';
+import 'package:omi/pages/conversations/home/home_setup_reminder.dart';
 import 'package:omi/pages/paywall/trial_paywall_page.dart';
 import 'package:flutter/scheduler.dart';
 
@@ -24,11 +31,9 @@ import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:provider/provider.dart';
 import 'package:upgrader/upgrader.dart';
 
-import 'package:omi/pages/activity/activity_bell_button.dart';
 import 'package:omi/services/onboarding_sync_runtime.dart';
 import 'package:omi/backend/http/api/users.dart';
 import 'package:omi/backend/preferences.dart';
-import 'package:omi/providers/home_feed_provider.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/geolocation.dart';
 import 'package:omi/gen/pigeon_communicator.g.dart';
@@ -39,8 +44,14 @@ import 'package:omi/pages/action_items/widgets/task_selection_action_bar.dart';
 import 'package:omi/pages/conversations/widgets/merge_action_bar.dart';
 import 'package:omi/pages/home/home_content.dart';
 import 'package:omi/pages/home/widgets/home_tab_switcher.dart';
+import 'package:omi/pages/home/widgets/pendant_stop_question.dart';
 import 'package:omi/pages/home/home_widgets_publisher.dart';
+import 'package:omi/pages/home/plan_refresh_on_resume.dart';
+import 'package:omi/pages/home/shortcut_refresh.dart';
 import 'package:omi/pages/phone_calls/active_call_banner.dart';
+import 'package:omi/pages/home/widgets/recap_notification_sheet.dart';
+import 'package:omi/pages/settings/connect_agent/settings_gear_hint.dart';
+import 'package:omi/pages/settings/daily_summary_detail_page.dart';
 import 'package:omi/pages/settings/settings_drawer.dart';
 import 'package:omi/pages/search/global_search.dart';
 import 'package:omi/pages/settings/task_integrations_page.dart';
@@ -48,7 +59,6 @@ import 'package:omi/providers/action_items_provider.dart';
 import 'package:omi/providers/app_provider.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/connectivity_provider.dart';
-import 'package:omi/pages/conversations/day_conversations_page.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/local_recordings_provider.dart';
@@ -58,10 +68,14 @@ import 'package:omi/providers/message_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/task_integration_provider.dart';
 import 'package:omi/services/integrations/apple_reminders_sync_service.dart';
+import 'package:omi/services/integrations/device_calendar_service.dart';
+import 'package:omi/services/notifications/recap_notification_ask.dart';
 import 'package:omi/services/quick_actions_service.dart';
+import 'package:omi/utils/first_run_launch.dart';
 import 'package:omi/utils/device.dart';
 import 'package:omi/utils/platform/platform_service.dart';
 import 'package:omi/services/announcement_service.dart';
+import 'package:omi/services/experiments/pendant_absence.dart';
 import 'package:omi/services/account_cutover/account_cutover_blocking_gate.dart';
 import 'package:omi/services/notifications.dart';
 import 'package:omi/services/wals/recording_transfer_coordinator.dart';
@@ -73,11 +87,14 @@ import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
+import 'package:omi/widgets/footer_glass.dart';
+import 'package:omi/widgets/top_bar_glass.dart';
 import 'package:omi/widgets/freemium_switch_dialog.dart';
 import 'package:omi/widgets/shimmer_with_timeout.dart';
 import 'package:omi/widgets/upgrade_alert.dart';
 import 'package:omi/widgets/home_bottom_bar.dart';
-import 'package:omi/widgets/calendar_date_picker_sheet.dart';
+import 'package:omi/pages/your_days/your_days_page.dart';
+import 'package:omi/pages/settings/settings_attention.dart';
 import 'package:omi/widgets/header_circle_button.dart';
 import 'package:omi/pages/onboarding/interactive_device_onboarding/interactive_device_onboarding_wrapper.dart';
 import 'package:omi/services/sockets/listen_client_state.dart';
@@ -86,7 +103,6 @@ import 'home_deep_links.dart';
 import 'home_navigation.dart';
 import 'home_prompt_gate.dart';
 import 'widgets/battery_info_widget.dart';
-import 'widgets/home_recording_bar.dart';
 
 class HomePageWrapper extends StatefulWidget {
   final String? navigateToRoute;
@@ -118,12 +134,14 @@ class _HomePageProduct extends StatefulWidget {
 
 class _HomePageProductState extends State<_HomePageProduct> {
   String? _navigateToRoute;
-  bool _homeTrialSheetArmed = SharedPreferencesUtil().homeTrialSheetPending;
+  // Never in the launch that ran onboarding: the reader has just seen the sign-up offers.
+  bool _homeTrialSheetArmed = SharedPreferencesUtil().homeTrialSheetPending && !FirstRunLaunch.deferred;
   bool _homeTrialSheetChecking = false;
 
-  /// Pocket's placement: the trial paywall once more, on the first tap in Home, for a reader who
-  /// declined both sign-up offers. Fires at most once per device; a paid or ineligible reader
-  /// never sees it.
+  /// Pocket's placement: the trial paywall once more, when Home opens on the next app launch after
+  /// onboarding, for a reader who declined both sign-up offers. It opens on its own rather than on a
+  /// tap, so it never replaces what the reader tapped. Fires at most once per device; a paid or
+  /// ineligible reader never sees it.
   Future<void> _showHomeTrialSheetOnce() async {
     if (!_homeTrialSheetArmed || _homeTrialSheetChecking) return;
     final usage = context.read<UsageProvider>();
@@ -141,10 +159,12 @@ class _HomePageProductState extends State<_HomePageProduct> {
     if (!usage.showSubscriptionUI) return;
     if (usage.subscription?.subscription.plan.isPaid == true) return;
     if (usage.subscription?.trialEligible != true) return;
-    PlatformManager.instance.analytics.track('Home Trial Sheet Shown', properties: {'source': 'home_first_tap'});
-    await Future<void>.delayed(const Duration(milliseconds: 250));
+    PlatformManager.instance.analytics.track('Home Trial Sheet Shown', properties: {'source': 'home_next_launch'});
     if (!mounted) return;
-    await routeToPage(context, const TrialPaywallPage(source: 'home_first_tap'));
+    if (await PaywallRouter.openSuperwallInstead(context, source: 'home_next_launch')) return;
+    if (!mounted) return;
+    final bought = await routeToPage(context, const TrialPaywallPage(source: 'home_next_launch'));
+    if (bought != true && mounted) await NewOwnerCloseOffer.showAfterClose(context, source: 'home_next_launch');
   }
 
   @override
@@ -153,6 +173,9 @@ class _HomePageProductState extends State<_HomePageProduct> {
       if (mounted) {
         context.read<DeviceProvider>().initiateConnection('HomePageWrapper', boundDeviceOnly: true);
       }
+      unawaited(TimeZoneSync.instance.syncIfChanged());
+      // Throttled and fail-soft: never blocks capture or the home surface.
+      unawaited(DeviceCalendarService().syncIfDue());
       // Check actual system permission state — the SharedPreferences flag may
       // be stale (e.g. user granted via Settings > Permissions, or reinstall).
       final notifGranted = await Permission.notification.isGranted;
@@ -164,18 +187,18 @@ class _HomePageProductState extends State<_HomePageProduct> {
       }
     });
     _navigateToRoute = widget.navigateToRoute;
+    if (_homeTrialSheetArmed) {
+      // Let Home settle first, so the sheet arrives over it rather than instead of it.
+      Future<void>.delayed(const Duration(milliseconds: 1500), () {
+        if (mounted) unawaited(_showHomeTrialSheetOnce());
+      });
+    }
     super.initState();
   }
 
   @override
   Widget build(BuildContext context) {
-    final home = HomePage(navigateToRoute: _navigateToRoute);
-    if (!_homeTrialSheetArmed) return home;
-    return Listener(
-      behavior: HitTestBehavior.translucent,
-      onPointerDown: (_) => _showHomeTrialSheetOnce(),
-      child: home,
-    );
+    return HomePage(navigateToRoute: _navigateToRoute);
   }
 }
 
@@ -188,6 +211,7 @@ class HomePage extends StatefulWidget {
 }
 
 class _HomePageState extends State<HomePage> with WidgetsBindingObserver, TickerProviderStateMixin {
+  CaptureProvider? _foregroundCapture;
   ForegroundUtil foregroundUtil = ForegroundUtil();
 
   final _upgrader = MyUpgrader(debugLogging: false, debugDisplayOnce: false);
@@ -223,10 +247,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
   );
 
   CaptureProvider? _captureProvider;
-  DeviceProvider? _deviceProviderForQuickActions;
-  CaptureProvider? _captureProviderForQuickActions;
   late final VoidCallback _releaseFeedbackClearance;
   Timer? _announcementTimer;
+
+  /// The Settings gear, so a one-time callout can point at it ([SettingsGearAnchor]).
+  final GlobalKey _settingsButtonKey = GlobalKey();
+
+  /// A second home-prompt check on a cold open, after the trial sheet has had time to decide.
+  Timer? _homePromptsRecheckTimer;
   Timer? _homeWidgetFreshnessTimer;
 
   void _ensurePageInitialized(int pageIndex) {
@@ -392,6 +420,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
   void didChangeAppLifecycleState(AppLifecycleState state) {
     super.didChangeAppLifecycleState(state);
     ListenClientState.instance.onLifecycle(state);
+    final uid = SharedPreferencesUtil().uid;
+    if (uid.isNotEmpty) {
+      final setup = HomeSetupReminder(uid);
+      if (state == AppLifecycleState.paused) setup.recordActivity(clock.now());
+      if (state == AppLifecycleState.resumed) setup.beginVisit(clock.now());
+    }
     String event = '';
     if (state == AppLifecycleState.paused) {
       event = 'App is paused';
@@ -401,6 +435,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
       }
     } else if (state == AppLifecycleState.resumed) {
       event = 'App is resumed';
+      _homePromptShownThisOpen = false;
+      unawaited(_maybeOfferHomePrompts());
+      unawaited(_syncNotificationsTurnedOnElsewhere());
+      unawaited(TimeZoneSync.instance.syncIfChanged());
+      // Throttled and fail-soft: never blocks capture or the home surface.
+      unawaited(DeviceCalendarService().syncIfDue());
 
       // Reload convos
       if (mounted) {
@@ -409,10 +449,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
         captureProvider.setMetricsAppActive(true);
         unawaited(_backgroundResourceTelemetry.onResumed(_loadBackgroundResourceSnapshot));
         captureProvider.refreshInProgressConversations();
-        // Heal phone-mic sessions that went silent while another app played
-        // audio (Stage Manager / YouTube) without an AVAudioSession interrupt.
         captureProvider.onAppResumed();
         _scheduleHomeWidgetFreshness(context.read<ActionItemsProvider>());
+        _checkPendantStopQuestion(context.read<DeviceProvider>());
         // Pick up any batch recordings the native layer wrote while backgrounded/closed.
         Provider.of<LocalRecordingsProvider>(context, listen: false).refresh();
         if (context.read<HomeProvider>().selectedIndex == HomeProvider.tasksTab) {
@@ -469,6 +508,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
 
   @override
   void initState() {
+    SettingsGearAnchor.current = _settingsButtonKey;
     ListenClientState.startSurfaceReporting();
     _homeForNewest = context.read<HomeProvider?>()?..onShowNewest = _showNewest;
     unawaited(
@@ -478,10 +518,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
         ),
       ),
     );
+    final setupOwner = SharedPreferencesUtil().uid;
+    if (setupOwner.isNotEmpty) HomeSetupReminder(setupOwner).beginVisit(clock.now());
     SharedPreferencesUtil().onboardingCompleted = true;
-    if (!SharedPreferencesUtil().permissionsCompleted) {
-      SharedPreferencesUtil().permissionsCompleted = true;
-    }
     unawaited(OnboardingSyncRuntime.enqueue(completed: true));
 
     // A link the shell was opened with: select its tab now (parent), open its page after start-up.
@@ -499,9 +538,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
       // is captured directly at recording start and first transcript instead.
       if (Platform.isAndroid) {
         final permission = await Geolocator.checkPermission();
-        if (permission == LocationPermission.always || permission == LocationPermission.whileInUse) {
-          await ForegroundUtil.initializeForegroundService();
-          await ForegroundUtil.startForegroundTask();
+        if (mounted && (permission == LocationPermission.always || permission == LocationPermission.whileInUse)) {
+          _foregroundCapture = context.read<CaptureProvider>();
+          await _foregroundCapture!.setHomeForegroundRequired(true);
         }
       } else if (Platform.isIOS) {
         // Stop a headless foreground-task engine persisted by an older build.
@@ -603,6 +642,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
       _announcementTimer = Timer(const Duration(seconds: 2), () {
         if (!mounted) return;
 
+        unawaited(_maybeOfferHomePrompts());
+        // The trial sheet may still be waiting on the subscription (up to 6 s); look again once it
+        // has decided, so an open it did not use is not lost.
+        _homePromptsRecheckTimer?.cancel();
+        _homePromptsRecheckTimer = Timer(const Duration(seconds: 8), () {
+          if (mounted) unawaited(_maybeOfferHomePrompts());
+        });
+
         final announcementProvider = Provider.of<AnnouncementProvider>(context, listen: false);
         final deviceProvider = Provider.of<DeviceProvider>(context, listen: false);
         PromptQueue.instance.enqueue(
@@ -618,6 +665,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
           },
         );
 
+        _checkPendantStopQuestion(deviceProvider);
+
         // Register callback for device connection to check firmware announcements and device onboarding
         deviceProvider.onDeviceConnected = (BtDevice device) {
           _onDeviceConnectedForAnnouncements(device);
@@ -630,6 +679,86 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
         }
       });
     });
+  }
+
+  /// Notifications turned on in iOS Settings (the recap ask's Open Settings, or on their own) are
+  /// registered when the reader comes back, not only at the next cold start.
+  Future<void> _syncNotificationsTurnedOnElsewhere() async {
+    if (SharedPreferencesUtil().notificationsEnabled) return;
+    if (!await Permission.notification.isGranted) return;
+    SharedPreferencesUtil().notificationsEnabled = true;
+    NotificationService.instance.register();
+    NotificationService.instance.saveNotificationToken();
+  }
+
+  /// One of Home's own one-time prompts (the daily-recap notification ask, Connect AI) already
+  /// showed on this open; the other waits for a later one instead of following straight after.
+  bool _homePromptShownThisOpen = false;
+
+  bool _homeIsVisible() => mounted && (ModalRoute.of(context)?.isCurrent ?? false);
+
+  /// Home's route animation that runs while another page covers it. When it settles back to
+  /// dismissed, Home is on top again: a prompt that waited for Home ([_homeIsVisible]) can show now.
+  Animation<double>? _coveredBy;
+
+  void _onCoverChanged(AnimationStatus status) {
+    if (status == AnimationStatus.dismissed) PromptQueue.instance.pump();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final covered = ModalRoute.of(context)?.secondaryAnimation;
+    if (!identical(covered, _coveredBy)) {
+      _coveredBy?.removeStatusListener(_onCoverChanged);
+      _coveredBy = covered?..addStatusListener(_onCoverChanged);
+    }
+  }
+
+  Future<void> _maybeOfferHomePrompts() async {
+    await _maybeAskRecapNotifications();
+    // Already queued from an earlier open that Home was covered for: try them again now.
+    PromptQueue.instance.pump();
+  }
+
+  /// The in-context notification ask: the first open after a daily recap exists while
+  /// notifications are off ([RecapNotificationAsk]).
+  Future<void> _maybeAskRecapNotifications() async {
+    final ask = RecapNotificationAsk.instance;
+    final uid = SharedPreferencesUtil().uid;
+    final check = await ask.check();
+    if (check == null || !mounted) return;
+    PromptQueue.instance.enqueue(
+      'recap-notifications',
+      PromptPriority.low + 1,
+      canShowNow: _homeIsVisible,
+      show: (_) async {
+        if (!mounted || SharedPreferencesUtil().uid != uid || ask.isDone || _homePromptShownThisOpen) return;
+        _homePromptShownThisOpen = true;
+        final outcome = await showRecapNotificationSheet(context, check: check);
+        if (!mounted || SharedPreferencesUtil().uid != uid || outcome == RecapNotificationOutcome.dismissed) return;
+        ask.markDone();
+        if (outcome == RecapNotificationOutcome.viewRecap) {
+          await routeToPage(context, DailySummaryDetailPage(summaryId: check.recap.id, summary: check.recap));
+        }
+      },
+    );
+  }
+
+  void _checkPendantStopQuestion(DeviceProvider deviceProvider) {
+    final prefs = SharedPreferencesUtil();
+    final uid = prefs.uid;
+    PendantStopQuestion.enqueue(
+      queue: PromptQueue.instance,
+      absence: PendantAbsence.instance,
+      uid: uid,
+      isCurrentUser: () => mounted && prefs.uid == uid,
+      isOnboarded: () => prefs.onboardingCompleted,
+      isForeground: () => WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed,
+      paired: () => prefs.btDevice,
+      connected: () => deviceProvider.isConnected || deviceProvider.connectedDevice != null,
+      readPlan: () => context.read<UsageProvider>().subscription?.subscription.plan,
+    );
   }
 
   bool _deviceOnboardingShown = false;
@@ -738,16 +867,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       QuickActionsService.instance.initialize(context);
-      _deviceProviderForQuickActions = Provider.of<DeviceProvider>(context, listen: false);
-      _deviceProviderForQuickActions!.addListener(_onDeviceStateChangedForQuickActions);
-      _captureProviderForQuickActions = Provider.of<CaptureProvider>(context, listen: false);
-      _captureProviderForQuickActions!.addListener(_onDeviceStateChangedForQuickActions);
     });
-  }
-
-  void _onDeviceStateChangedForQuickActions() {
-    if (!mounted) return;
-    QuickActionsService.instance.updateShortcuts(context);
   }
 
   void _onDeviceConnectedForAnnouncements(BtDevice device) {
@@ -798,7 +918,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
       onDevice.ensureLoaded().then((_) {
         if (!mounted) return;
         updateEntitlement();
-        if (!onDevice.isActive) return;
+        unawaited(usage.refreshIfCloudHeldMissed());
+        // Phone-first: audio the server kept on this phone needs the runner even for readers who
+        // never chose on-device transcription.
+        if (!onDevice.isActive && !onDevice.phoneFirstActive) return;
         final sync = ServiceManager.instance().wal.getSyncs().phone;
         if (sync is LocalWalSyncImpl) {
           _onDeviceRunner = OnDeviceRunner(
@@ -860,16 +983,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
                   final convoProvider = ctx.read<ConversationProvider>();
                   final messageProvider = ctx.read<MessageProvider>();
 
-                  final feed = context.read<HomeFeedProvider?>();
-                  if (feed != null &&
-                      !feed.unsupported &&
-                      !convoProvider.hasActiveSearch &&
-                      convoProvider.selectedFolderId == null &&
-                      !convoProvider.showStarredOnly &&
-                      !convoProvider.showDiscardedConversations &&
-                      !convoProvider.showShortConversations) {
-                    await feed.refresh();
-                  } else if (convoProvider.conversations.isEmpty) {
+                  if (convoProvider.conversations.isEmpty) {
                     await convoProvider.getInitialConversations();
                   } else {
                     // Force refresh when internet connection is restored
@@ -901,15 +1015,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
               child: Scaffold(
                 backgroundColor: OmiColors.surface0,
                 resizeToAvoidBottomInset: false,
-                appBar: _buildAppBar(context, onHome),
+                appBar: _buildAppBar(context),
                 body: GestureDetector(
                   onTap: () => primaryFocus?.unfocus(),
                   child: Stack(
                     children: [
                       Column(
                         children: [
+                          // No trailing actions: Tasks keeps its own (Add, More, Projects) in its page
+                          // header, each of them once, so the switcher is the same line on both tabs.
                           HomeTabSwitcher(
-                            trailing: onHome ? null : _buildTasksActions(context),
                             onTabTap: (index, isRepeat) {
                               if (index == HomeProvider.tasksTab) {
                                 unawaited(context.read<ActionItemsProvider>().forceRefreshActionItems());
@@ -967,19 +1082,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
                                 left: 16,
                                 right: 16,
                                 bottom: homeChatBarOffset(context),
-                                // While this phone records, the row is the recording bar: the
-                                // confirmation, Undo for the first seconds, then Wrap Up.
-                                child: Builder(
-                                  builder: (context) => context.select<CaptureProvider, bool>(HomeRecordingBar.showsFor)
-                                      ? const HomeRecordingBar()
-                                      : Row(
-                                          children: [
-                                            Expanded(child: _buildChatBar(context)),
-                                            const SizedBox(width: 10),
-                                            const HomeRecordButton(),
-                                          ],
-                                        ),
-                                ),
+                                child: _buildChatBar(context),
                               ),
                             ],
                           ),
@@ -1003,7 +1106,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
     // post-frame callbacks still fire after them, so neither of those proves
     // success. A later Home then truthfully classifies as cold_start.
     BackgroundInterruptProcessLaunch.mark();
-    return content;
+    // One group for the page's frosted controls, top bar and footer: one read of the page for all.
+    return HomeShortcutListener(child: PlanRefreshOnResume(child: FooterGlassGroup(child: content)));
   }
 
   /// Chat opens as a sheet that rises over Home (see chat_route.dart); the mic opens it listening.
@@ -1014,64 +1118,36 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
   }
 
   Widget _buildChatBar(BuildContext context) {
-    return HomeAskAnythingButton(onTap: _openChat);
+    return HomeAskOmiButton(onTap: _openChat);
   }
 
-  /// Export and the completed toggle, beside the switcher while Tasks is showing.
-  Widget _buildTasksActions(BuildContext context) {
-    return Consumer<ActionItemsProvider>(
-      builder: (context, actionItemsProvider, _) {
-        final showCompleted = actionItemsProvider.showCompletedView;
-        return Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            HeaderCircleButton(
-              semanticLabel: context.l10n.taskIntegrations,
-              icon: FaIcon(FontAwesomeIcons.arrowUpFromBracket, size: 16, color: OmiColors.textSecondary),
-              onTap: () {
-                OmiHaptics.selection();
-                PlatformManager.instance.analytics.exportTasksBannerClicked();
-                routeToPage(context, const TaskIntegrationsPage());
-              },
-            ),
-            HeaderCircleButton(
-              semanticLabel: context.l10n.completed,
-              color: showCompleted ? OmiColors.surface3 : OmiColors.surface1,
-              icon: FaIcon(
-                FontAwesomeIcons.solidCircleCheck,
-                size: 16,
-                color: showCompleted ? OmiColors.textPrimary : OmiColors.textSecondary,
-              ),
-              onTap: () {
-                OmiHaptics.light();
-                actionItemsProvider.toggleShowCompletedView();
-              },
-            ),
-          ],
-        );
-      },
-    );
-  }
-
+  /// The calendar button opens Your days: the week's recaps and the month's heat map. A run of days
+  /// chosen there filters this list, as the old date picker did.
   Future<void> _openCalendar(BuildContext context) async {
     final provider = context.read<ConversationProvider>();
-    await showConversationDateRangePicker(
+    await routeToPage(
       context,
-      initialStartDate: provider.selectedStartDate,
-      initialEndDate: provider.selectedEndDate,
-      onSelected: (start, end) {
-        if (start.year == end.year && start.month == end.month && start.day == end.day) {
-          routeToPage(context, DayConversationsPage(date: start));
-        } else {
-          unawaited(provider.filterConversationsByDateRange(start, end));
-        }
-      },
-      onClear: provider.clearDateFilter,
+      YourDaysPage(onShowRange: (start, end) {
+        if (!context.mounted) return;
+        context.read<HomeProvider>().setIndex(HomeProvider.homeTab);
+        unawaited(provider.filterConversationsByDateRange(start, end));
+      }),
     );
   }
 
-  PreferredSizeWidget _buildAppBar(BuildContext context, bool onHome) {
+  static Widget _trailing(bool glass, List<Widget> buttons) => glass
+      ? Padding(
+          padding: const EdgeInsets.only(right: (kMinTapTarget - kHeaderCircleDiameter) / 2),
+          child: TopBarGlass(children: buttons),
+        )
+      : Row(children: buttons);
+
+  PreferredSizeWidget _buildAppBar(BuildContext context) {
+    // Experimental design: the trailing buttons share one capsule in the footer's style.
+    final glass = ExperimentalDesign.of(context);
+    final fill = glass ? Colors.transparent : null;
     return AppBar(
+      clipBehavior: glass ? Clip.none : null,
       automaticallyImplyLeading: false,
       backgroundColor: Theme.of(context).colorScheme.surface,
       // The trailing buttons paint 36pt circles inside 44pt touch targets, so the
@@ -1082,46 +1158,44 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          // The pill gives way first, so the four trailing targets fit narrow screens and large text.
+          // The pill gives way first, so the trailing targets fit narrow screens and large text.
           const Flexible(
             child: Padding(
               padding: EdgeInsets.only(left: (kMinTapTarget - kHeaderCircleDiameter) / 2),
               child: BatteryInfoWidget(),
             ),
           ),
-          Row(
-            children: [
-              if (onHome)
-                HeaderCircleButton(
-                  key: const ValueKey('home_calendar_button'),
-                  semanticLabel: context.l10n.filterByDate,
-                  icon: FaIcon(FontAwesomeIcons.calendar, size: 16, color: OmiColors.textSecondary),
-                  onTap: () {
-                    OmiHaptics.selection();
-                    unawaited(_openCalendar(context));
-                  },
-                ),
-              // Search: conversations, recaps, tasks and memories, from any page of the shell.
-              HeaderCircleButton(
-                key: const ValueKey('home_search_button'),
-                semanticLabel: context.l10n.search,
-                icon: Icon(Icons.search, size: 20, color: OmiColors.textSecondary),
-                onTap: () => unawaited(_openSearch()),
-              ),
-              // Activity: what Omi did on its own; the dot only for something new worth opening.
-              if (onHome) const ActivityBellButton(),
-              // Settings button - always visible
-              HeaderCircleButton(
-                semanticLabel: context.l10n.settings,
-                icon: FaIcon(FontAwesomeIcons.gear, size: 16, color: OmiColors.textSecondary),
-                onTap: () {
-                  OmiHaptics.selection();
-                  PlatformManager.instance.analytics.pageOpened('Settings');
-                  unawaited(_openSettings());
-                },
-              ),
-            ],
-          ),
+          _trailing(glass, [
+            HeaderCircleButton(
+              color: fill,
+              key: const ValueKey('home_calendar_button'),
+              semanticLabel: context.l10n.yourDaysTitle,
+              icon: FaIcon(FontAwesomeIcons.calendar, size: 16, color: OmiColors.textSecondary),
+              onTap: () {
+                OmiHaptics.selection();
+                unawaited(_openCalendar(context));
+              },
+            ),
+            // Search: conversations, recaps, tasks and memories, from any page of the shell.
+            HeaderCircleButton(
+              color: fill,
+              key: const ValueKey('home_search_button'),
+              semanticLabel: context.l10n.search,
+              icon: Icon(Icons.search, size: 20, color: OmiColors.textSecondary),
+              onTap: () => unawaited(_openSearch()),
+            ),
+            // Settings button, always visible. Its dot (SettingsAttentionBuilder) is orange when something in
+            // Settings needs the reader and accent for an update; Home itself never shows those.
+            SettingsGearButton(
+              key: _settingsButtonKey,
+              fill: fill,
+              onTap: () {
+                OmiHaptics.selection();
+                PlatformManager.instance.analytics.pageOpened('Settings');
+                unawaited(_openSettings());
+              },
+            ),
+          ]),
         ],
       ),
       elevation: 0,
@@ -1131,16 +1205,26 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
 
   @override
   void dispose() {
+    if (SettingsGearAnchor.current == _settingsButtonKey) SettingsGearAnchor.current = null;
+    _coveredBy?.removeStatusListener(_onCoverChanged);
     if (_homeForNewest?.onShowNewest == _showNewest) _homeForNewest?.onShowNewest = null;
     HomeNavigation.unregister(_openRoute);
     _promptGate.detach();
     // These prompts close over this Home; a later Home (after sign-out and sign-in) enqueues its own.
-    for (final id in const ['home-announcements', 'device-tutorial', 'firmware-announcements']) {
+    for (final id in const [
+      'home-announcements',
+      'device-tutorial',
+      'firmware-announcements',
+      'recap-notifications',
+      PendantStopQuestion.promptId,
+    ]) {
       PromptQueue.instance.remove(id);
     }
     _releaseFeedbackClearance();
     _announcementTimer?.cancel();
     _announcementTimer = null;
+    _homePromptsRecheckTimer?.cancel();
+    _homePromptsRecheckTimer = null;
     _homeWidgetFreshnessTimer?.cancel();
     _homeWidgetFreshnessTimer = null;
     WidgetsBinding.instance.removeObserver(this);
@@ -1158,10 +1242,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
       deviceProvider.onDeviceConnected = null;
       deviceProvider.onOfflineDataDetected = null;
     } catch (_) {}
-    _deviceProviderForQuickActions?.removeListener(_onDeviceStateChangedForQuickActions);
-    _deviceProviderForQuickActions = null;
-    _captureProviderForQuickActions?.removeListener(_onDeviceStateChangedForQuickActions);
-    _captureProviderForQuickActions = null;
     QuickActionsService.instance.reset();
     _homeWidgets?.dispose();
     // Clean up freemium handler
@@ -1171,9 +1251,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
     _freemiumHandler.dispose();
     // Remove foreground task callback to prevent memory leak
     FlutterForegroundTask.removeTaskDataCallback(_onReceiveTaskData);
-    if (Platform.isAndroid) {
-      ForegroundUtil.stopForegroundTask();
-    }
+    unawaited(_foregroundCapture?.setHomeForegroundRequired(false));
     super.dispose();
   }
 }

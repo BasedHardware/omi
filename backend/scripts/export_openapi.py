@@ -118,6 +118,7 @@ APP_CLIENT_PREFIXES = (
     '/v1/what-matters-now',
     '/v2/apps',
     '/v2/capture-coverage',
+    '/v2/capture-receipts',
     '/v2/chat-sessions',
     '/v2/chat/materialize-prompts',
     '/v2/files',
@@ -157,6 +158,10 @@ UNDOCUMENTED_PUBLIC_ROUTES: dict[tuple[str, str], str] = {
         'POST',
         '/v1/conversations/{conversation_id}/summary/open',
     ): 'Firebase-authenticated first-party historical summary-on-open; not a Developer API key route.',
+    (
+        'GET',
+        '/v1/conversations/{conversation_id}/summary/wait',
+    ): 'Firebase-authenticated first-party wait for an ended conversation (flag fast_end_feedback); not a Developer API key route.',
     (
         'POST',
         '/v1/conversations/deletion-batch-purges/run',
@@ -537,8 +542,6 @@ def configure_hermetic_environment() -> None:
         'GOOGLE_APPLICATION_CREDENTIALS',
         'PINECONE_API_KEY',
         'LANGCHAIN_API_KEY',
-        'HUME_API_KEY',
-        'HUME_CALLBACK_URL',
     ):
         os.environ.pop(secret_var, None)
 

@@ -1,0 +1,91 @@
+{
+  "display": "ActionsLineGraph",
+  "chartSettings": {
+    "xAxis": {
+      "column": "period"
+    },
+    "yAxis": [
+      {
+        "column": "admitted_minutes",
+        "settings": {
+          "display": {
+            "color": "#a47731",
+            "label": "Speech end → admission",
+            "displayType": "line"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": " min",
+            "decimalPlaces": 3
+          }
+        }
+      },
+      {
+        "column": "recognized_minutes",
+        "settings": {
+          "display": {
+            "color": "#8064b8",
+            "label": "Admission → recognition",
+            "displayType": "line"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": " min",
+            "decimalPlaces": 3
+          }
+        }
+      },
+      {
+        "column": "ordered_minutes",
+        "settings": {
+          "display": {
+            "color": "#438eb8",
+            "label": "Recognition → ordered commit",
+            "displayType": "line"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": " min",
+            "decimalPlaces": 3
+          }
+        }
+      },
+      {
+        "column": "written_minutes",
+        "settings": {
+          "display": {
+            "color": "#48689f",
+            "label": "Commit → transcript write",
+            "displayType": "line"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": " min",
+            "decimalPlaces": 3
+          }
+        }
+      },
+      {
+        "column": "record_tail_minutes",
+        "settings": {
+          "display": {
+            "color": "#19825f",
+            "label": "Transcript → both ready",
+            "displayType": "line"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": " min",
+            "decimalPlaces": 3
+          }
+        }
+      }
+    ],
+    "showLegend": true,
+    "legendPosition": "top",
+    "leftYAxisSettings": {
+      "label": "Minutes spent in stage",
+      "startAtZero": true
+    }
+  }
+}

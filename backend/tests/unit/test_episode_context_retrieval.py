@@ -162,7 +162,7 @@ def test_strict_context_read_budget_caps_stream_before_fetching():
 
 def test_owner_people_projection_is_read_only_and_bounded(monkeypatch):
     from database import _client
-    from utils.episodes import composer_context_io
+    from utils.summary_context import composer_context_io
 
     client = create_autospec(Client, instance=True, spec_set=True)
     users = create_autospec(CollectionReference, instance=True, spec_set=True)
@@ -193,7 +193,7 @@ def test_owner_people_projection_is_read_only_and_bounded(monkeypatch):
 
 def test_profile_projection_matches_real_document_client_signature(monkeypatch):
     from database import _client
-    from utils.episodes import composer_context_io
+    from utils.summary_context import composer_context_io
 
     client = create_autospec(Client, instance=True, spec_set=True)
     users = create_autospec(CollectionReference, instance=True, spec_set=True)

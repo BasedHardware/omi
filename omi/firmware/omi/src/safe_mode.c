@@ -26,6 +26,7 @@
 #include <zephyr/init.h>
 #include <zephyr/sys/poweroff.h>
 
+#include "dock_wake.h"
 #include "lib/core/led.h"
 #include "lib/core/transport.h"
 #include "wdog_facade.h"
@@ -173,20 +174,20 @@ volatile void *omi_sim_retained_ram(size_t *size)
 }
 #endif
 
-void safe_mode_early_boot(void)
+static bool early_boot_deferred;
+static uint32_t deferred_early_reason;
+
+static void safe_mode_early_boot_apply(uint32_t reason)
 {
-    uint32_t reason = 0;
-    bool crash = false;
-    reason = nrf_reset_resetreas_get(NRF_RESET);
-    crash = (reason &
-             (NRF_RESET_RESETREAS_DOG0_MASK | NRF_RESET_RESETREAS_DOG1_MASK | NRF_RESET_RESETREAS_LOCKUP_MASK)) != 0;
+    bool crash =
+        (reason & (NRF_RESET_RESETREAS_DOG0_MASK | NRF_RESET_RESETREAS_DOG1_MASK | NRF_RESET_RESETREAS_LOCKUP_MASK)) !=
+        0;
 #ifdef RESET_RESETREAS_SGERR_Msk
     crash |= (reason & RESET_RESETREAS_SGERR_Msk) != 0;
 #endif
 #ifdef RESET_RESETREAS_SDERR_Msk
     crash |= (reason & RESET_RESETREAS_SDERR_Msk) != 0;
 #endif
-    nrf_reset_resetreas_clear(NRF_RESET, reason);
     bool valid = retained_valid();
     uint32_t total_before = valid ? retained.total_boots : 0;
     uint32_t seeded_before = valid ? retained.total_seeded : 0;
@@ -229,6 +230,34 @@ void safe_mode_early_boot(void)
         retained.latch_reason = 1;
     }
     retained_seal();
+}
+
+void safe_mode_early_boot(void)
+{
+    uint32_t reason = nrf_reset_resetreas_get(NRF_RESET);
+    nrf_reset_resetreas_clear(NRF_RESET, reason);
+    early_boot_deferred = false;
+#ifndef OMI_SAFE_MODE_HOST
+    bool valid = retained_valid();
+    bool has_pending =
+        valid && (retained.fatal != 0 || retained.latch_reason != 0 || retained.dfu_pending == DFU_PENDING ||
+                  retained.dfu_pending == DFU_RETRY_TWO || retained.dfu_pending == DFU_RETRY_ONE);
+    if (dock_wake_early_capture(reason, has_pending)) {
+        deferred_early_reason = reason;
+        early_boot_deferred = true;
+        return;
+    }
+#endif
+    safe_mode_early_boot_apply(reason);
+}
+
+void safe_mode_apply_deferred_early_boot(void)
+{
+    if (!early_boot_deferred) {
+        return;
+    }
+    early_boot_deferred = false;
+    safe_mode_early_boot_apply(deferred_early_reason);
 }
 
 int safe_mode_settings_set(const char *name, size_t len, settings_read_cb read_cb, void *arg)
@@ -618,12 +647,14 @@ void safe_mode_run(void)
                 watchdog_feed();
                 k_msleep(50);
             }
-            if (!gpio_pin_interrupt_configure_dt(&safe_button, GPIO_INT_LEVEL_ACTIVE)) {
-                /* A user power-off always leaves SAFE, even if System OFF
-                 * retains RAM: the wake is a fresh normal trial. */
-                new_trial();
-                printk("Safe mode entering system off\n");
-                sys_poweroff();
+            /* A user power-off always leaves SAFE, even if System OFF
+             * retains RAM: the wake is a fresh normal trial. Preserve the
+             * retained SAFE state if button wake arming fails. */
+            struct retained_boot saved_retained = retained;
+            new_trial();
+            printk("Safe mode entering system off\n");
+            if (dock_wake_enter_system_off(false) < 0) {
+                retained = saved_retained;
             }
         }
     }

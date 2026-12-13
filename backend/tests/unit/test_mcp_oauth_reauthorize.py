@@ -92,6 +92,8 @@ def route(monkeypatch):
     monkeypatch.setattr(apps_router, 'set_mcp_code_verifier', _set_verifier)
     monkeypatch.setattr(apps_router, 'complete_mcp_oauth_authorization', _complete)
     monkeypatch.setattr(apps_router, 'delete_app_cache_by_id', lambda app_id: state['cache_cleared'].append(app_id))
+    monkeypatch.setattr(apps_router, 'invalidate_approved_apps_cache', lambda: None)
+    monkeypatch.setattr(apps_router, 'invalidate_popular_apps_cache', lambda: None)
     state['redis'] = redis
     return state
 

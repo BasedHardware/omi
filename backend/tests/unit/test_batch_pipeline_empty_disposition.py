@@ -221,10 +221,13 @@ def spent(client):
     return deepcopy(job['recovery'])
 
 
-def test_operator_silence_preserves_paid_intent_and_replay_is_once(setup, monkeypatch, legacy_dependencies):
+@pytest.mark.parametrize('parked', [False, True])
+def test_operator_silence_preserves_paid_intent_and_replay_is_once(setup, monkeypatch, legacy_dependencies, parked):
     client, store, binding, _, stt, _ = setup
     enable(monkeypatch, legacy_dependencies)
     old = spent(client)
+    if parked:
+        row(client).update(state='quarantine_parked', recovery_state='parked')
     protocol = SilenceDispositionStore(store, server_flags=SERVING_ENV)
     job = protocol.prepare_silence('bad', binding.owner_id, 'plan', 100)
     token = job['silence_disposition']['token']
@@ -415,8 +418,7 @@ def test_silent_artifact_lost_reply_reconciles_as_silence_without_paid_stt(setup
     assert recovery.recover('bad', binding.owner_id) == 'result_held'
     evidence = deepcopy(row(client)['recovery'])
     assert evidence['no_vendor_call'] == {'version': 1, 'reason': 'strict_vad_silence', 'vad_speech_seconds': 0}
-    artifacts.find_recovery_result.return_value = 'gs://synthetic/silence'
-    artifacts.load_result.return_value = silence_payload(5)
+    artifacts.recover_result.return_value = ('gs://synthetic/silence', silence_payload(5))
     monkeypatch.setenv('BATCH_PIPELINE_EMPTY_ASR_DISPOSITION_ENABLED', 'false')
     assert recovery.recover('bad', binding.owner_id) == 'reconciled'
     assert row(client)['result']['outcome'] == 'silence'
@@ -440,8 +442,7 @@ def test_operator_lost_upload_reply_reconciles_without_touching_paid_intent(setu
         module.apply_silent(store, artifacts, 'bad', binding.owner_id, key, 'plan', server_flags=SERVING_ENV)
     token = row(client)['silence_disposition']['token']
     assert row(client)['recovery'] == old and row(client)['state'] == 'quarantined'
-    artifacts.find_recovery_result.return_value = 'gs://synthetic/silence'
-    artifacts.load_result.return_value = silence_payload(5)
+    artifacts.recover_result.return_value = ('gs://synthetic/silence', silence_payload(5))
     assert (
         module.apply_silent(store, artifacts, 'bad', binding.owner_id, key, 'plan', server_flags=SERVING_ENV)
         == 'applied_silence'
@@ -490,3 +491,19 @@ def test_operator_respects_deleted_deterministic_candidate(setup, monkeypatch, l
     with pytest.raises(BatchPrivacyBlocked):
         SilenceDispositionStore(store, server_flags=SERVING_ENV).prepare_silence('bad', binding.owner_id, 'plan', 100)
     assert client.rows == before
+
+
+def test_operator_silence_can_close_never_retried_empty_asr(setup, monkeypatch, legacy_dependencies):
+    client, store, binding, _, stt, recovery = setup
+    enable(monkeypatch, legacy_dependencies)
+    row(client)['worker_failure'] = {'stage': 'asr_recovery', 'reason': 'empty_asr'}
+    protocol = SilenceDispositionStore(store, server_flags=SERVING_ENV)
+    job = protocol.prepare_silence('bad', binding.owner_id, 'plan', 100)
+    token = job['silence_disposition']['token']
+    assert recovery.protocol.prepare('bad', binding.owner_id, 101) is None
+    assert protocol.complete_silence(
+        'bad', token, 'plan', 'gs://synthetic/silence', 102, measured_held_vad_speech_seconds=0
+    )
+    assert row(client)['result']['outcome'] == 'silence'
+    assert 'recovery' not in row(client)
+    stt.assert_not_called()

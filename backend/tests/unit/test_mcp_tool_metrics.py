@@ -1,9 +1,15 @@
 """Unsampled per-tool Prometheus metrics for hosted MCP tools/call (synthetic calls, no IO)."""
 
-from unittest.mock import patch
+import json
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from fastapi import HTTPException
+from redis.exceptions import TimeoutError as RedisTimeoutError
+
+from database import redis_db
+from utils.other import endpoints
 
 import utils.mcp_analytics as mcp_analytics
 
@@ -89,6 +95,38 @@ def test_a_broken_metric_never_breaks_the_tool_call():
     assert response['result']['structuredContent'] == {'goals': []}
 
 
+def test_a_full_bounded_memory_window_without_a_cursor_counts_as_a_discovery_end():
+    tool = 'get_memories'
+    before = tool_metrics.MCP_MEMORY_WINDOW_END_TOTAL.labels(tool)._value.get()
+    _call(
+        tool,
+        result={
+            'memories': [{'id': 'm'}],
+            'has_more': False,
+            'scan_truncated': True,
+            'scanned_count': 100,
+            'source_window_limit': 100,
+        },
+    )
+    assert tool_metrics.MCP_MEMORY_WINDOW_END_TOTAL.labels(tool)._value.get() == before + 1
+
+
+def test_a_short_memory_window_is_not_counted_as_a_discovery_end():
+    tool = 'get_memories'
+    before = tool_metrics.MCP_MEMORY_WINDOW_END_TOTAL.labels(tool)._value.get()
+    _call(
+        tool,
+        result={
+            'memories': [{'id': 'm'}],
+            'has_more': False,
+            'scan_truncated': True,
+            'scanned_count': 3,
+            'source_window_limit': 100,
+        },
+    )
+    assert tool_metrics.MCP_MEMORY_WINDOW_END_TOTAL.labels(tool)._value.get() == before
+
+
 def test_capped_calls_are_counted_without_a_latency_sample_from_a_handler():
     before = calls('get_memories', 'other_registered', 'error', 'capped')
     capped = HTTPException(status_code=429, detail={'error': 'mcp_daily_cap', 'limit': 1})
@@ -123,3 +161,76 @@ def test_client_family_labels_are_the_bounded_analytics_families():
 def test_reloading_with_a_different_shape_fails_loudly():
     with pytest.raises(ValueError, match='different shape'):
         tool_metrics._registered('omi_mcp_tool_calls_total', tool_metrics.Counter, ['tool'], lambda: None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'methods,label',
+    [(('ping',), 'ping'), (('ping', 'ping'), 'batch'), (('arbitrary-client-method',), 'unknown')],
+)
+async def test_post_observes_request_duration_once(methods, label, capsys):
+    messages = [{'jsonrpc': '2.0', 'id': index + 1, 'method': method} for index, method in enumerate(methods)]
+    body = messages[0] if len(messages) == 1 else messages
+    request = SimpleNamespace(json=AsyncMock(return_value=body), headers={})
+    before = histogram_count(tool_metrics.MCP_REQUEST_DURATION_SECONDS, label)
+    with (
+        patch.object(mcp_transport, 'authenticate_mcp_request', return_value=_auth()),
+        patch.object(mcp_transport, 'check_rate_limit_inline'),
+        patch.object(mcp_transport, 'schedule_mcp_active'),
+    ):
+        response = await mcp_transport.handle_post_request(request, None, path_kind='canonical')
+    assert response.status_code == 200
+    assert histogram_count(tool_metrics.MCP_REQUEST_DURATION_SECONDS, label) == before + 1
+    event = json.loads(capsys.readouterr().out)
+    for phase in ('auth_ms', 'admission_ms', 'dispatch_ms'):
+        assert isinstance(event[phase], int)
+        assert event[phase] >= 0
+
+
+@pytest.mark.asyncio
+async def test_request_metric_failure_does_not_fail_post():
+    request = SimpleNamespace(json=AsyncMock(return_value={'jsonrpc': '2.0', 'id': 1, 'method': 'ping'}), headers={})
+    with (
+        patch.object(mcp_transport, 'authenticate_mcp_request', return_value=_auth()),
+        patch.object(mcp_transport, 'check_rate_limit_inline'),
+        patch.object(mcp_transport, 'schedule_mcp_active'),
+        patch.object(tool_metrics.MCP_REQUEST_DURATION_SECONDS, 'labels', side_effect=RuntimeError('registry')),
+    ):
+        response = await mcp_transport.handle_post_request(request, None, path_kind='canonical')
+    assert response.status_code == 200
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'method', ['initialize', 'ping', 'server/discover', 'tools/list', 'notifications/initialized', 'tools/call']
+)
+async def test_dispatch_only_offloads_tools_call(method):
+    auth = _auth()
+    request = mcp_transport.McpRequestContext(auth_context=auth, header_version=None)
+    message = {'jsonrpc': '2.0', 'id': 1, 'method': method, 'params': {}}
+    with (
+        patch.object(mcp_transport, 'run_blocking', new_callable=AsyncMock, return_value={}) as worker,
+        patch.object(mcp_transport, 'handle_mcp_message', return_value={}) as handler,
+    ):
+        assert await mcp_transport.dispatch_message(auth, message, request) == {}
+    if method == 'tools/call':
+        worker.assert_awaited_once_with(mcp_transport.db_executor, handler, auth, message, request)
+        handler.assert_not_called()
+    else:
+        worker.assert_not_awaited()
+        handler.assert_called_once_with(auth, message, request)
+
+
+@pytest.mark.asyncio
+async def test_admission_redis_timeout_admits_and_restores_client(monkeypatch, caplog):
+    def timeout(*args):
+        assert redis_db.request_deadline_redis_client() is redis_db._REQUEST_DEADLINE_REDIS_CLIENT
+        raise RedisTimeoutError('synthetic timeout')
+
+    monkeypatch.setattr(endpoints, 'check_rate_limit', timeout)
+    assert redis_db.request_deadline_redis_client() is redis_db.r
+    await mcp_transport.run_blocking(mcp_transport.critical_executor, mcp_transport._charge_admission, 'synthetic')
+    assert 'Rate limit Redis error policy=mcp:sse' in caplog.text
+    with redis_db.bounded_redis():
+        assert redis_db.request_deadline_redis_client() is redis_db._REQUEST_DEADLINE_REDIS_CLIENT
+    assert redis_db.request_deadline_redis_client() is redis_db.r

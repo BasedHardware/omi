@@ -8,13 +8,18 @@ a second copy of those codecs here would bypass the at-rest protection.
 
 from utils.generated_compute import require_generated_compute, generated_compute_allowed, generated_compute_scope
 import asyncio
+import contextvars
 import hashlib
 import os
+import time
+from concurrent.futures import Future, wait
 from contextlib import ExitStack, nullcontext
+from threading import Lock
 
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, BackgroundTasks, Header
 from typing import Annotated, Any, Dict, List, Literal, Optional, cast
+from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -28,8 +33,11 @@ import database.redis_db as redis_db
 from database.account_deletion_marker import account_deletion_blocks_user_work
 import database.users as users_db
 from utils.agent_capabilities.errors import TRANSCRIPT_EDIT_HTTP_ERRORS
-from database import conversation_tombstones
+from database import conversation_tombstones, home_visibility_index
+from database.conversations_v3_fence import ProcessingPersistenceFenced
 from database.legal_holds import (
+    DestructiveGateTakeover,
+    DestructiveOperationInProgress,
     LegalHoldActive,
     LegalHoldAuthorityUnavailable,
     assert_account_deletion_permitted,
@@ -37,9 +45,10 @@ from database.legal_holds import (
 )
 from utils.other.account_gate_http import account_gate_busy_http_exception
 from database.firestore_read_metrics import FirestoreReadSite
-from utils.list_version_check import ListVersionCheck
+from utils.conversations import end_checkpoint
 from config import historical_tier
-from config.episodes import home_step_projection_enabled, home_transcription_presentation_gate_enabled
+from config import reliability_experiments
+from config import play_billing as play_billing_config
 from utils.conversations import historical_projection, home_step, transcribing_hold
 from utils.conversations.list_filters import aware_datetime, reject_oversized_filter
 from database.vector_db import (
@@ -55,15 +64,18 @@ from utils.other.storage import (
     get_app_thumbnail_url,
 )
 from utils.screen_frames.store import delete_conversation_screen_frames
+from utils.log_sanitizer import sanitize
 from models.calendar_context import CalendarMeetingContext
 from utils.free_tier_processing_policy import client_summaries_at_cap_enabled
 from models.client_processing import PROJECTION_FAMILY_FIELDS, ClientProcessing
+from models.finalization_owner import python_owns_finalization
 from models.conversation import (
     ProcessConversationRequest,
     BulkAssignSegmentsRequest,
     CalendarEventLink,
     Conversation,
     ConversationAnalytics,
+    ConversationListRow,
     ConversationFinalizationStatusResponse,
     ConversationMutationResponse,
     CreateConversationResponse,
@@ -84,6 +96,7 @@ from models.conversation import (
 from utils.sync.bridge_pending import hidden_from_default_detail
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.processing_trigger import ProcessingTrigger
+from utils.conversations.processing_retry import ProcessingNotCompleted
 from utils.conversations.reprocess_contract import DERIVED_EFFECTS_TRANSCRIPT_FIELD, FIRST_PARTY_SUMMARY_SOURCE
 from utils.conversations.analytics import build_conversation_analytics
 from utils.conversations.render import (
@@ -108,7 +121,7 @@ from models.shared import StatusResponse
 
 from utils.conversations.projection_payload import (
     client_processing_mutation,
-    sanitize_untrusted_provenance_field,
+    projection_provenance_for_log as _projection_provenance_for_log,
 )
 from utils.conversations.process_conversation import (
     AppUsageAttribution,
@@ -117,12 +130,17 @@ from utils.conversations.process_conversation import (
     retrieve_in_progress_conversation,
 )
 from utils.conversations import lifecycle as lifecycle_service
-from utils.episodes import finalize as episode_finalize
-from utils.episodes.member_notes import open_recording
 from utils.conversations import share_email
 from utils.conversations.meeting_receipt import record_finalized_meeting_receipt
 from utils.integration_telemetry import emit_posthog_event
-from utils.executors import db_executor, llm_executor, postprocess_executor, run_blocking, submit_with_context
+from utils.executors import (
+    conversation_list_executor,
+    db_executor,
+    llm_executor,
+    postprocess_executor,
+    run_blocking,
+    submit_with_context,
+)
 from utils.memory.memory_service import MemoryService
 from utils.metrics import record_lazy_desktop_deferral
 from utils.memory.retraction_scope import retraction_can_be_skipped
@@ -141,10 +159,21 @@ from utils.conversations.search import (
     search_conversations,
 )
 from utils.llm.conversation_processing import SummaryProviderError, generate_summary_with_prompt
+from utils.llm.gateway_error_contract import (
+    BYOK_INVALID_KEY_ERROR_DETAIL,
+    reprocess_not_completed_http_exception,
+    reprocess_request_budget_http_exception,
+)
 from utils.speaker_assignment_teaching import commit_manual_assignment
 from utils.ignored_voice_markers import record_exclusion_markers, retire_exclusion_markers
 from utils.speaker_learning_jobs import schedule_reprocessed_learning
 from utils.other import endpoints as auth
+from utils.other.request_deadline import (
+    REPROCESS_REQUEST_BUDGET_SECONDS,
+    RequestDeadlineExceeded,
+    reset_request_deadline,
+    set_request_deadline,
+)
 from utils.other.storage import get_conversation_recording_if_exists
 from utils.app_integrations import trigger_external_integrations
 from utils.request_validation import NonNegativeOffset, PositiveLimit
@@ -155,10 +184,13 @@ from utils.product_telemetry import emit_product_event
 from services.conversation_frame_evidence import delete_conversation_and_frame_evidence
 from utils.other.list_budget import (
     ListReadBudget,
+    ListReadBudgetExhausted,
     OMI_LIST_TRUNCATED_HEADER,
     OMI_LIST_TRUNCATED_VALUE,
     finish_list_budget,
+    indexed_list_reads_enabled,
     list_read_budget_for_request,
+    resolve_list_read_budget_seconds,
 )
 from utils.conversations.calendar_linking import (
     get_overlapping_calendar_event,
@@ -175,12 +207,24 @@ import logging
 
 logger = logging.getLogger(__name__)
 
-from config.conversations_v3 import conversations_v3_enabled, live_recap_enabled
+from config.llm_spend import background_outline_flex_enabled, v3_summary_first_open_gating_enabled
+from config.conversations_v3 import conversations_v3_enabled, live_recap_enabled, v3_intake_held_out
 from config.app_channel import APP_CHANNEL_HEADER, app_channel
-from utils.episodes import client_gate
+from utils.conversations import beta_client_marker
 from models.conversation import ConversationsLiveResponse
 from utils.conversations.v3 import audio as v3_audio, client_capability as v3_client_capability, summary as v3_summary
-from utils.conversations.v3 import live as v3_live, policy as v3_policy
+from utils.conversations.v3 import live as v3_live, manual_cuts as v3_manual_cuts, policy as v3_policy
+from utils.conversations.v3 import end_requests as v3_end_requests
+from utils.conversations.v3 import end_title as v3_end_title
+from utils.conversations.v3 import metrics as v3_metrics, summary_wake as v3_summary_wake
+from utils.conversations.v3 import end_answer as v3_end_answer
+from utils.conversations.v3 import end_record as v3_end_record
+from utils.conversations.v3 import capture_device as v3_capture_device
+from utils.conversations.v3 import pending_audio as v3_pending_audio
+from utils.conversations.v3 import first_open as v3_first_open
+from utils.conversations.v3 import service as v3_service
+from utils.conversations.v3 import triggers as v3_triggers
+from utils.conversations.v3.finish import finish_live_window
 from database import conversations_v3_live, conversations_v3_processing
 from utils.conversations import list_page_headers
 
@@ -192,14 +236,28 @@ def get_live_conversation(
     uid: str = Depends(auth.get_current_user_uid), channel: Optional[str] = Header(None, alias=APP_CHANNEL_HEADER)
 ):
     if app_channel(channel) == 'beta':
-        client_gate.note_client_seen(uid)
+        beta_client_marker.note_client_seen(uid)
     # Only v3-capable builds call this route, on any channel: that call is what stage all admits.
     v3_client_capability.note_capable(uid)
     enabled = conversations_v3_enabled(uid)
     if not enabled:
         return {'v3': False, 'conversation': None}
     now = datetime.now(timezone.utc)
-    row = conversations_v3_live.live_window(uid, now=now, max_idle=v3_live.MAX_IDLE, pick=v3_live.active)
+    row, complete = conversations_v3_live.live_window_lookup(
+        uid, now=now, max_idle=v3_live.MAX_IDLE, pick=v3_live.active
+    )
+    if row is None and v3_intake_held_out(uid):
+        # Holdout (SCA-2918): an existing active window is still served; only a complete lookup proves
+        # there is none, and then the owner's new captures are legacy. A capped one keeps v3.
+        if complete:
+            return {'v3': False, 'conversation': None}
+        record_fallback(
+            component='feature_flags',
+            from_mode='v3_holdout',
+            to_mode='v3_live',
+            reason='lookup_cap',
+            outcome='degraded',
+        )
     compact = (
         {
             key: row[key]
@@ -218,6 +276,14 @@ def get_live_conversation(
             compact['v3_recording_ids'] = [
                 rid for rid in row['v3_recording_ids'][-8:] if isinstance(rid, str) and rid and '/' not in rid
             ]
+        if not row.get('is_locked') and reliability_experiments.any_enabled(
+            uid, 'end_button_by_device', 'instant_live_text', 'vendor_recognizer_on_opened_app'
+        ):
+            # Experiments end_button_by_device, instant_live_text and vendor_recognizer_on_opened_app: the
+            # app install behind the latest speech, for the owner's phone. With all off the field is not served.
+            device = v3_capture_device.served(row)
+            if device:
+                compact[v3_capture_device.FIELD] = device
     if compact and 'structured' in compact:
         compact['structured'] = {
             key: compact['structured'][key] for key in ('title', 'emoji') if key in compact['structured']
@@ -225,13 +291,16 @@ def get_live_conversation(
     return {'v3': True, 'conversation': compact}
 
 
+class _PaidLockRecoveryUnavailable(HTTPException):
+    def __init__(self):
+        super().__init__(status_code=503, detail="Saved conversation access could not be restored. Please retry.")
+
+
 def _heal_locked_conversations_if_eligible(uid: str, conversations: List[Dict[str, Any]]) -> None:
     try:
         paid_lock_recovery.heal_conversations(uid, conversations)
     except paid_lock_recovery.RecoveryUnavailable as error:
-        raise HTTPException(
-            status_code=503, detail="Saved conversation access could not be restored. Please retry."
-        ) from error
+        raise _PaidLockRecoveryUnavailable() from error
 
 
 def _get_valid_conversation_by_id(
@@ -300,7 +369,17 @@ def _emit_speaker_identity_confirmed(
     )
 
 
-def _enrich_deferred_conversation(uid: str, conversation: dict) -> dict:
+def _assert_detail_visible(conversation: dict, include_discarded: bool | None) -> None:
+    # Omitted keeps the historical detail default (show a stored discard).
+    # Noise and pending live bridges require explicit archive opt-in.
+    show_discarded = True if include_discarded is None else include_discarded
+    if hidden_from_default_detail(conversation) and include_discarded is not True:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    if not conversations_db.is_visible_conversation(conversation, include_discarded=show_discarded, presentation=True):
+        raise HTTPException(status_code=404, detail="Conversation not found")
+
+
+def _enrich_deferred_conversation(uid: str, conversation: dict, *, include_discarded: bool | None = None) -> dict:
     """First open of a lazily-deferred desktop conversation. The LLM enrichment (summary, action
     items, memories, embeddings, app results) takes ~10s, so we run it in the BACKGROUND and return
     the conversation immediately: the client gets an instant open (transcript already present) and
@@ -309,8 +388,25 @@ def _enrich_deferred_conversation(uid: str, conversation: dict) -> dict:
     and first heartbeat. On enrichment failure the flag is re-armed and status reset to completed
     so the next open retries cleanly instead of spinning."""
     conversation_id = conversation.get('id')
+    admitted_at = datetime.now(timezone.utc)
+
+    def _current_detail() -> dict:
+        current = _get_valid_conversation_by_id(uid, conversation_id, follow_sync_bridge=True)
+        _assert_detail_visible(current, include_discarded)
+        return current
+
     try:
-        reacquired = lifecycle_service.reacquire_deferred_processing(uid, conversation_id)
+        from database.conversation_idle_policy import idle_open_available
+
+        idle_first = idle_open_available(conversation, conversation_id)
+        if idle_first:
+            from database.conversation_finalization_jobs import reacquire_deferred_processing
+
+            reacquired = reacquire_deferred_processing(
+                uid, conversation_id, admitted_at=admitted_at, idle_first_open=True
+            )
+        else:
+            reacquired = lifecycle_service.reacquire_deferred_processing(uid, conversation_id, admitted_at)
     except Exception as e:
         logger.error(f"lazy enrich reacquire failed uid={uid} conv={conversation_id}: {e}")
         # A reacquire that RAISED is a broken dependency, not a lost fence.
@@ -319,18 +415,24 @@ def _enrich_deferred_conversation(uid: str, conversation: dict) -> dict:
         record_lazy_desktop_deferral(event='enrich_reacquire_error')
         return conversation
     if not reacquired:
-        # The row was terminalized or discarded before reacquisition. A stale
-        # processor must not persist derived side effects after ownership loss.
+        # Another opener can already be enriching this row. Read its state
+        # before replying so a stale completed snapshot cannot stop polling.
         record_lazy_desktop_deferral(event='enrich_lost_ownership')
-        return conversation
+        return _current_detail()
+
+    submission_accepted: Future[bool] = Future()
 
     def _run_enrichment():
+        if not submission_accepted.result():
+            return
         # Counted here, not before the submit: a rejected submit (shut-down
         # pool during a deploy) would otherwise leave a start with no terminal.
         record_lazy_desktop_deferral(event='enrich_started')
+        persisted = []
         try:
             conv_obj = deserialize_conversation(conversation)
             conv_obj.deferred = False
+            conv_obj.status = ConversationStatus.processing
             with lifecycle_service.processing_admission_guard(uid, conversation_id, rollback_on_failure=False):
                 enriched = process_conversation(
                     uid,
@@ -338,7 +440,14 @@ def _enrich_deferred_conversation(uid: str, conversation: dict) -> dict:
                     conv_obj,
                     app_usage_attribution=AppUsageAttribution.NON_USER_REPROCESS,
                     trigger=ProcessingTrigger.FIRST_OPEN,
+                    **(
+                        {'idle_first_open_at': admitted_at, 'persistence_observer': persisted.append}
+                        if idle_first
+                        else {}
+                    ),
                 )
+            if idle_first and not any(persisted):
+                raise RuntimeError('idle first-open enrichment was not persisted')
             # The enrichment itself succeeded here; count it now so a receipt
             # publish failure below is not misattributed to enrichment and does
             # not skew the stored-vs-enrich_complete reconciliation.
@@ -356,8 +465,12 @@ def _enrich_deferred_conversation(uid: str, conversation: dict) -> dict:
         except Exception as e:
             logger.error(f"lazy enrich failed uid={uid} conv={conversation_id}: {e}")
             record_lazy_desktop_deferral(event='enrich_failed')
+            if idle_first and any(persisted):
+                return
             try:
-                recovered = lifecycle_service.recover_deferred_processing_failure(uid, conversation_id)
+                recovered = lifecycle_service.recover_deferred_processing_failure(
+                    uid, conversation_id, **({'expected_idle_open_at': admitted_at} if idle_first else {})
+                )
                 if not recovered:
                     logger.warning(
                         'lazy enrich recovery lost ownership uid=%s conv=%s',
@@ -371,38 +484,51 @@ def _enrich_deferred_conversation(uid: str, conversation: dict) -> dict:
                     conversation_id,
                 )
 
-    submit_with_context(postprocess_executor, _run_enrichment)
-    # Return immediately — still status=processing, no summary yet; the client polls for completion.
-    conversation['deferred'] = False
-    return conversation
+    recovery_lock = Lock()
+    recovery_attempted = False
 
+    def _recover_unstarted_enrichment(reason: str) -> None:
+        nonlocal recovery_attempted
+        with recovery_lock:
+            if recovery_attempted:
+                return
+            recovery_attempted = True
+            try:
+                lifecycle_service.recover_deferred_processing_failure(
+                    uid,
+                    conversation_id,
+                    **({'expected_idle_open_at': admitted_at} if idle_first else {'expected_admitted_at': admitted_at}),
+                )
+            except Exception as error:
+                logger.error(
+                    'unstarted lazy enrich recovery failed reason=%s error_type=%s', reason, type(error).__name__
+                )
 
-# Provenance is untrusted client input. Bound it before it reaches a log
-# record so a newline / C0 control / oversized token cannot forge a second line.
-def _projection_provenance_for_log(raw: Any) -> tuple[Any, Any, Any]:
-    """Pull provenance for logs. Never raises; never returns body text."""
+    def _on_enrichment_done(work: Future[None]) -> None:
+        if work.cancelled():
+            _recover_unstarted_enrichment('cancelled')
+
     try:
-        if raw is None or isinstance(raw, (str, bytes, list, tuple, int, float, bool)):
-            return None, None, None
-        if isinstance(raw, dict):
-            provenance = raw.get('provenance')
-        else:
-            provenance = getattr(raw, 'provenance', None)
-        if provenance is None or isinstance(provenance, (str, bytes, list, tuple, int, float, bool)):
-            return None, None, None
-        if isinstance(provenance, dict):
-            return (
-                sanitize_untrusted_provenance_field(provenance.get('model_id')),
-                sanitize_untrusted_provenance_field(provenance.get('runtime')),
-                sanitize_untrusted_provenance_field(provenance.get('device_class')),
-            )
-        return (
-            sanitize_untrusted_provenance_field(getattr(provenance, 'model_id', None)),
-            sanitize_untrusted_provenance_field(getattr(provenance, 'runtime', None)),
-            sanitize_untrusted_provenance_field(getattr(provenance, 'device_class', None)),
-        )
-    except Exception:
-        return None, None, None
+        work = submit_with_context(postprocess_executor, _run_enrichment)
+    except Exception as error:
+        # A pool can enqueue a callback and then fail to start a worker. The
+        # rejected callback must never enrich after this claim is released.
+        submission_accepted.set_result(False)
+        logger.error('lazy enrich submission failed error_type=%s', type(error).__name__)
+        _recover_unstarted_enrichment('rejected')
+        return _current_detail()
+    work.add_done_callback(_on_enrichment_done)
+    if work.cancelled():
+        submission_accepted.set_result(False)
+        # Cancellation becomes visible before the executor runs its callbacks.
+        _recover_unstarted_enrichment('cancelled')
+        return _current_detail()
+    # The claim may have reopened a completed/deferred row. Return the admitted
+    # processing state so the client follows it through enrichment or retry.
+    conversation['status'] = 'processing'
+    conversation['deferred'] = False
+    submission_accepted.set_result(True)
+    return conversation
 
 
 def _log_client_projection_rejected(reason: str, raw: Any) -> None:
@@ -565,6 +691,7 @@ class ConversationTestPromptResponse(BaseModel):
 
 @router.post(
     "/v1/conversations",
+    name="process_in_progress_conversation",
     response_model=CreateConversationResponse,
     responses={
         404: {'description': 'No in-progress conversation was found'},
@@ -604,19 +731,121 @@ class ConversationTestPromptResponse(BaseModel):
     },
     tags=['conversations'],
 )
-def process_in_progress_conversation(
+async def end_conversation_with_checkpoint(
     request: ProcessConversationRequest = None,
     uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "conversations:create")),
+    ended_at: Optional[str] = Header(None, alias=v3_manual_cuts.ENDED_AT_HEADER, include_in_schema=False),
+    end_id: Optional[str] = Header(None, alias='X-Omi-End-Id', include_in_schema=False),
+    lane: Optional[str] = Header(None, alias='X-Omi-End-Lane', include_in_schema=False),
+    barrier: Optional[str] = Header(None, alias='X-Omi-End-Barrier', include_in_schema=False),
+    response: Response = None,  # type: ignore[assignment]
+    tapped_at: Optional[str] = Header(None, alias=v3_end_requests.TAPPED_AT_HEADER, include_in_schema=False),
 ):
-    conversation = retrieve_in_progress_conversation(uid)
+    arrived_at = datetime.now(timezone.utc)  # before any wait below: the End request series start here
+    checkpoint = None
+    checkpoint_id = end_checkpoint.identifier(end_id)
+    if checkpoint_id:
+        logger.info(
+            'event=end_checkpoint_request lane=%s barrier=%s',
+            lane if lane in ('live', 'batch', 'pending', 'none') else 'unknown',
+            barrier if barrier in ('pendant_marker', 'estimate', 'immediate') else 'unknown',
+        )
+    if checkpoint_id and lane in ('live', 'batch'):
+        checkpoint = await end_checkpoint.wait(uid, checkpoint_id, lane)
+    elif checkpoint_id and lane == 'pending':
+        checkpoint = end_checkpoint.receipt('missing', None, None, 0)
+    return await run_in_threadpool(
+        process_in_progress_conversation, request, uid, ended_at, response, checkpoint, arrived_at, tapped_at
+    )
+
+
+def process_in_progress_conversation(
+    request: Optional[ProcessConversationRequest] = None,
+    uid: str = '',
+    ended_at: Optional[str] = None,
+    response: Response = None,  # type: ignore[assignment]
+    checkpoint: Optional[dict] = None,
+    arrived_at: Optional[datetime] = None,
+    tapped_at: Optional[str] = None,
+):
+    # Every account, no experiment: when this End request arrived and the tap instant the app sent with it,
+    # stored for the End series (utils/conversations/v3/end_requests.py): one bounded database write before
+    # the rest of the End. Best effort; nothing below reads either.
+    v3_end_requests.note(uid, arrived_at, v3_end_requests.tap(uid, tapped_at, arrived_at))
+    # Experiment end_open_conversation: End also cuts the owner's v3 conversation, at the End time the app
+    # sent in this header (else now), and wakes the builder at once, so it closes whatever the listening
+    # session's recording below is doing. Off: the header is ignored and nothing is written.
+    # Experiment live_words_cascade: the request may also carry the live words the phone was showing for the
+    # conversation being ended (live_tail); they are kept with the cut for that conversation's summary and
+    # nowhere else. A request without them stores its End exactly as before.
+    live_tail = getattr(request, 'live_tail', None)
+    end_time = v3_manual_cuts.parse_ended_at(ended_at)
+    if checkpoint:
+        end_time = v3_manual_cuts.cut_instant(end_time, datetime.now(timezone.utc))
+    if live_tail is None:
+        cut_id = v3_manual_cuts.record_end(uid, ended_at=end_time)
+    else:
+        cut_id = v3_manual_cuts.record_end(uid, ended_at=end_time, live_tail=live_tail)
+    owner = (checkpoint or {}).get('conversation_id')
+    conversation = (
+        _get_valid_conversation_by_id(uid, owner, allow_recording=True)
+        if owner
+        else retrieve_in_progress_conversation(uid)
+    )
+    # Experiment end_open_conversation: with the End's live words go the recording attributes a conversation is
+    # built with, so the builder can write the ended conversation before any stored text lands
+    # (utils/conversations/v3/end_record.py). Off, or with no live words, nothing is written.
+    v3_end_record.note_recording(uid, cut_id, conversation, live_tail)
+    named = request.live_conversation_id if request else None
+    if (
+        conversation
+        and named
+        and named != conversation.get('id')
+        and not conversation.get('recording')
+        and conversations_v3_enabled(uid)
+        and v3_intake_held_out(uid)
+    ):
+        # Held-out owner only (SCA-2918): a legacy row in progress beside an older v3 window. A Finish naming
+        # the window closes exactly that window; the legacy row keeps recording. A miss runs the legacy Finish.
+        # No experiment wake here: record_end stores no cut for a held-out owner, and the window cut
+        # wakes its builder itself (finish._acknowledge enqueues the pending recording).
+        finished = finish_live_window(uid, named, named_only=True)
+        if finished is not None:
+            if checkpoint:
+                end_checkpoint.record_finalize(uid, conversation['id'], checkpoint, end_time)
+            return finished
     if not conversation:
+        response = finish_live_window(
+            uid,
+            request.live_conversation_id if request else None,
+            allow_recording_fallback=request is None or request.finish_only_body,
+        )
+        # The baseline path wakes the builder itself when it cut the window (answered as writing); a second
+        # wake at the same instant only collides with it. Every other answer leaves the wake to the experiment.
+        if response is None or getattr(response.conversation, 'tile_state', None) != 'writing':
+            v3_manual_cuts.wake(uid, cut_id)
+        if response is not None:
+            if checkpoint:
+                end_checkpoint.record_finalize(uid, response.conversation.id, checkpoint, end_time)
+            return v3_end_title.answer(uid, cut_id, response, live_tail, end_time)
         raise HTTPException(status_code=404, detail="Conversation in progress not found")
+    if checkpoint:
+        end_checkpoint.record_finalize(uid, conversation['id'], checkpoint, end_time)
+    v3_manual_cuts.wake(uid, cut_id)
 
     if is_listen_finalization_dispatch_enabled() and not byok.has_byok_keys():
         # Resolve Redis exactly once, then use the same transactional outbox as
         # exact-ID finalization. A disconnected HTTP caller must not own the
         # only processing attempt. BYOK retains its request-scoped credentials.
-        return finalize_conversation(conversation['id'], request=request, uid=uid)
+        finalized = finalize_conversation(conversation['id'], request=request, uid=uid)
+        # Experiment end_open_conversation: the listening session's own recording had nothing to process
+        # (upload mode), but the cut above is stored. Answer with the conversation it ended, or mark the End
+        # accepted when none has landed yet, instead of "this recording is still in progress". With no
+        # stored cut (off, not on v3, or the store failed) this returns the baseline answer untouched.
+        answered = v3_end_answer.answer(
+            uid, cut_id, finalized, request.live_conversation_id if request else None, response=response
+        )
+        return v3_end_title.answer(uid, cut_id, answered, live_tail, v3_manual_cuts.parse_ended_at(ended_at))
 
     conversation = deserialize_conversation(conversation)
 
@@ -681,8 +910,6 @@ def process_in_progress_conversation(
     current_in_progress_id = redis_db.get_in_progress_conversation_id(uid)
     if current_in_progress_id == conversation.id:
         redis_db.remove_in_progress_conversation_id(uid)
-    # The user ended it (Wrap up, a pendant double-tap): its live episode ends now, not after processing.
-    episode_finalize.close_now(uid, conversation.id, ProcessingTrigger.CLIENT_FINALIZE)
 
     conversation.status = ConversationStatus.processing
     persisted = False
@@ -713,8 +940,6 @@ def process_in_progress_conversation(
     if not persisted:
         latest = _get_valid_conversation_by_id(uid, conversation.id, allow_recording=True)
         return CreateConversationResponse(conversation=deserialize_conversation(latest), messages=[])
-    # The durable finalizer's episode hook: tail notes and item reconciliation, off the request path.
-    episode_finalize.schedule_after_finalization(uid, conversation.id, ProcessingTrigger.CLIENT_FINALIZE)
     # A terminal free-tier minimum persists successfully but must not fan out
     # apps/webhooks — the same decision the durable finalizer already honours
     # via derived_effects_disposition_observer (section 1.7). The conversation
@@ -741,6 +966,9 @@ def finalize_conversation(
     "current in-progress" pointer, so desktop retry/rotation cannot accidentally
     finalize a newer recording.
     """
+    if http_request is not None:
+        # A client's own finalize request (the End route's inner call passes no request and noted already).
+        v3_end_requests.note(uid)
     conversation = _get_valid_conversation_by_id(uid, conversation_id, allow_recording=True)
     conversation = deserialize_conversation(conversation)
 
@@ -829,8 +1057,6 @@ def finalize_conversation(
     current_in_progress_id = redis_db.get_in_progress_conversation_id(uid)
     if current_in_progress_id == conversation_id:
         redis_db.remove_in_progress_conversation_id(uid)
-    # The worker repeats this when it starts; closing here means the episode ends with the request.
-    episode_finalize.close_now(uid, conversation_id, ProcessingTrigger.CLIENT_FINALIZE)
 
     # The outbox transaction reports whether the submitted projection bound.
     # A follow-up read would attribute a later request's projection to this one.
@@ -858,6 +1084,24 @@ def get_conversation_finalization_status(
     return status
 
 
+_REPROCESS_RATE_POLICY = 'conversations:reprocess'
+
+
+def _reserve_reprocess_slot(uid: str = Depends(auth.get_current_user_uid)) -> int | None:
+    return auth.reserve_rate_limit_inline(uid, _REPROCESS_RATE_POLICY)
+
+
+def _release_retryable_reprocess_slot(uid: str, expires_at_ms: int, error: BaseException) -> None:
+    from redis.exceptions import RedisError
+    from utils.llm.gateway_error_contract import is_retryable_processing_http_exception
+
+    if is_retryable_processing_http_exception(error):
+        try:
+            redis_db.release_rate_limit(uid, _REPROCESS_RATE_POLICY, expires_at_ms=expires_at_ms)
+        except RedisError:
+            logger.warning('Rate limit release failed policy=%s', _REPROCESS_RATE_POLICY)
+
+
 @router.post(
     '/v1/conversations/{conversation_id}/reprocess',
     response_model=Conversation,
@@ -881,9 +1125,13 @@ def get_conversation_finalization_status(
                 }
             },
         },
-        502: {'description': 'The selected app produced no summary (detail code app_result_failed)'},
+        502: {
+            'description': 'The selected app produced no summary (detail code app_result_failed with failure_class '
+            'empty_context or empty_model_output)'
+        },
         503: {
-            'description': 'Transient provider failure; the in-progress conversation is recoverable and may be retried',
+            'description': 'Transient provider failure or a refused processing write (stale source, lost lease, '
+            'or another writer); the conversation is recoverable and may be retried',
             'content': {
                 'application/json': {
                     'schema': {
@@ -911,9 +1159,10 @@ def reprocess_conversation(
     language_code: Optional[str] = None,
     app_id: Optional[str] = None,
     source: Optional[Literal['omi']] = None,
-    uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "conversations:reprocess")),
+    uid: str = Depends(auth.get_current_user_uid),
     response: Response = None,  # type: ignore[assignment]
     background_tasks: BackgroundTasks = None,
+    rate_limit_expiry: int | None = Depends(_reserve_reprocess_slot),
 ):
     """
     Whenever a user wants to reprocess a conversation, or wants to force process a discarded one
@@ -936,6 +1185,8 @@ def reprocess_conversation(
     # on the raw doc because the Conversation model does not carry `deleted`.
     if conversations_db.is_soft_deleted(conversation):
         raise HTTPException(status_code=404, detail="Conversation not found")
+    if not python_owns_finalization(conversation):
+        raise HTTPException(status_code=409, detail='Conversation finalization is in progress')
     if app_id and historical_tier.is_historical(conversation):
         raise HTTPException(status_code=400, detail='Historical conversations can only be reprocessed with Omi notes')
     if transcribing_hold.retry_pending(conversation):
@@ -977,6 +1228,13 @@ def reprocess_conversation(
         # summary; another writer still owns this conversation. Every released
         # client treats a non-200 reprocess answer as failure.
         raise HTTPException(status_code=409, detail=REPROCESS_IN_PROGRESS_ERROR_DETAIL)
+    # The mobile client abandons this request at 180 s (reprocessRequestTimeout in
+    # app/lib/backend/http/api/conversations.dart); bound the synchronous pipeline
+    # below that so the typed retryable answer reaches the caller instead of a
+    # closed socket. The notes loop and the step guards derive their own timeouts
+    # from this one absolute deadline.
+    started = time.monotonic()
+    deadline_token = set_request_deadline(REPROCESS_REQUEST_BUDGET_SECONDS)
     try:
         result = execute_reprocess(
             uid,
@@ -999,9 +1257,20 @@ def reprocess_conversation(
             detail={'code': 'recording_restore_retry_required', 'message': 'Recording restore needs a retry'},
             headers={'Retry-After': '1'},
         ) from error
-    except Exception:
+    except Exception as error:
         attention_db.finish(uid, operation, 'failed')
+        retry_response = error
+        if isinstance(error, (ProcessingNotCompleted, ProcessingPersistenceFenced)):
+            retry_response = reprocess_not_completed_http_exception(error)
+        elif isinstance(error, RequestDeadlineExceeded):
+            retry_response = reprocess_request_budget_http_exception(elapsed_seconds=time.monotonic() - started)
+        if isinstance(rate_limit_expiry, int):
+            _release_retryable_reprocess_slot(uid, rate_limit_expiry, retry_response)
+        if retry_response is not error:
+            raise retry_response from error
         raise
+    finally:
+        reset_request_deadline(deadline_token)
     attention_db.finish(uid, operation, 'succeeded' if _reprocess_succeeded(result, app_id) else 'failed')
     return result
 
@@ -1117,13 +1386,62 @@ def _validate_reprocess_app_selection(uid: str, app_id: str) -> App:
 LEGACY_SEGMENT_INDEX_PREFIX = '#index:'
 
 
+# Finish Firestore and row preparation by 24 seconds, then allow up to two
+# seconds for membership, admissions, and redaction before returning the prefix.
+_LIST_PAGE_READ_SECONDS = 24.0
+_LIST_PAGE_FINISH_SECONDS = 2.0
+
+
+def _log_abandoned_list_page_failure(future: Future) -> None:
+    if future.cancelled():
+        return
+    error = future.exception()
+    if error is not None and not isinstance(error, ListReadBudgetExhausted):
+        logger.error(
+            'conversation_list_abandoned_work_failed',
+            exc_info=(type(error), error, error.__traceback__),
+        )
+
+
+def _pending_audio_served(uid: str, request: Optional[Request]) -> bool:
+    """Experiment pending_audio_card: the phone app on a v3 Home, for the list and the read by id alike."""
+    return (
+        request is not None
+        and v3_pending_audio.serves(uid, request.headers.get('X-App-Platform'))
+        and conversations_v3_enabled(uid)
+        and not v3_intake_held_out(uid)
+    )
+
+
+def _within_list_page_deadline(fn, deadline, *, executor):
+    if time.monotonic() >= deadline:
+        raise ListReadBudgetExhausted('deadline')
+    context = contextvars.copy_context()
+    future = executor.submit(context.run, fn)
+    timed_out = False
+    try:
+        done, _ = wait((future,), timeout=max(0.0, deadline - time.monotonic()))
+        if not done or time.monotonic() >= deadline:
+            timed_out = True
+            raise ListReadBudgetExhausted('deadline')
+        return future.result()
+    finally:
+        # Queued work can be cancelled. A running sync call observes the
+        # budget when it returns; list reads live in their own pool so they
+        # cannot starve the DB worker that finalizes the returned prefix.
+        future.cancel()
+        if timed_out and not future.cancelled():
+            future.add_done_callback(_log_abandoned_list_page_failure)
+
+
 @router.get(
     '/v1/conversations',
     response_model=List[Conversation],
     tags=['conversations'],
     description=(
-        "List responses may omit detail-only fields such as transcript_segments. "
-        "Clients should treat omitted transcript_segments as unknown/not loaded, not as an empty transcript. "
+        "Clients sending X-Omi-Home-List-Transcript: 1 may receive compact Home rows with "
+        "home_list_transcript_evidence and no transcript_segments. "
+        "Omitted transcript_segments means the transcript is unknown or unloaded. "
         "Large accounts can outrun the request budget; such responses return a partial "
         "newest-first array with the X-Omi-List-Truncated: true header instead of a 504 (#11831)."
     ),
@@ -1172,82 +1490,257 @@ def get_conversations(
     reject_oversized_filter(status_filter, "statuses")
     reject_oversized_filter(source_list, "sources")
 
-    from utils.episodes import home_membership
-
-    held_request = home_membership.held_for(request)
-    # Reader-enforced expiry changes the body without a writer-version bump.
-    time_dependent = (
-        home_transcription_presentation_gate_enabled()
-        or home_step_projection_enabled()
-        or home_membership.live_suppression_for(uid, request)
-    )
-    version_check = ListVersionCheck.start(None if held_request or time_dependent else request, uid, 'conversations')
-    if version_check.not_modified is not None:
-        return version_check.not_modified
+    from utils.home_feed import list_transcript
 
     # Request-scoped budget: the server-side offset is charged before the
     # query and the page stream runs under the derived per-RPC timeout, so a
     # deep page cannot consume the whole HTTP_GET_TIMEOUT (#11831).
-    budget = list_read_budget_for_request(request, route='conversations')
+    wall_budget = os.getenv('OMI_LIST_PAGE_WALL_BUDGET_ENABLED', 'true').strip().lower() not in {
+        '0',
+        'false',
+        'off',
+        'no',
+    }
+    budget_options = (
+        {'seconds': min(_LIST_PAGE_READ_SECONDS, resolve_list_read_budget_seconds())} if wall_budget else {}
+    )
+    budget = list_read_budget_for_request(request, route='conversations', **budget_options)
+    wall_budget = wall_budget and budget is not None
+    read_deadline = time.monotonic() + min(_LIST_PAGE_READ_SECONDS, budget.remaining_seconds) if wall_budget else None
+    finish_deadline = read_deadline + _LIST_PAGE_FINISH_SECONDS if read_deadline is not None else None
     page: Dict[str, Any] = {}
     reveal = include_discarded or sources or folder_id or starred is not None or statuses != 'processing,completed'
     default_home = not (reveal or start_date or end_date)
-    # Legacy Home only: a v3 owner's Home is built from derived rows, so a held
-    # legacy sync piece there would duplicate them.
-    show_held = default_home and not conversations_v3_enabled(uid)
-    conversations = conversations_db.get_conversations_without_photos(
-        uid,
-        limit,
-        offset,
-        cursor=cursor,
-        cursor_page=page,
-        include_discarded=include_discarded,
-        statuses=status_filter,
-        sources=source_list,
-        start_date=start_date,
-        end_date=end_date,
-        folder_id=folder_id,
-        starred=starred,
-        budget=budget,
-        list_fields_only=True,
-        presentation=True,
-        include_recordings=status_filter == ['in_progress'],
-        capture_only=status_filter == ['in_progress'],
-        # A date range alone is still Home: the day view is Home's own drill-in,
-        # so it hides what Home hides. Explicit reveal filters still opt out.
-        hide_home=not reveal,
-        show_held=show_held,
-    )
+    accepts_compact = bool(request and request.headers.get(list_transcript.HEADER) == list_transcript.VERSION)
+    # A v3 Home is built from derived rows. Intake holdouts stay on legacy Home,
+    # which also shows their v3-derived cards and legacy pieces held for notes.
+    read_started = time.monotonic()
+    prepared = []
+    read_mode = 'legacy'
+    requested_mode = request.headers.get(list_page_headers.HOME_MODE_HEADER) if request is not None else None
 
-    conversations = home_membership.project_list(
-        uid,
-        conversations,
-        request,
-        response,
-        filtered=bool(
-            include_discarded or sources or folder_id or starred is not None or statuses != 'processing,completed'
-        ),
-    )
-    if response is not None:
-        list_page_headers.apply(response, page)
-    _heal_locked_conversations_if_eligible(uid, conversations)
-    conversations = [
-        historical_projection.project(
-            transcribing_hold.project(home_step.project(row, show_held=show_held), home_list=True)
+    home_cutoff_at = None
+    audit_cutoff_at = None
+
+    def read_page():
+        nonlocal read_mode, home_cutoff_at, audit_cutoff_at
+        v3_home = default_home and conversations_v3_enabled(uid) and not v3_intake_held_out(uid)
+        show_held = default_home and not v3_home
+        continuation = bool(offset) or cursor is not None
+        page_offset, page_cursor = offset, cursor
+        negotiated = v3_home and requested_mode in {'auto', 'indexed'}
+        if negotiated and (continuation and (requested_mode == 'auto' or cursor is None)):
+            # An offset or cursor is only meaningful against the candidate set that issued it. An
+            # `auto` continuation or a cursorless `indexed` one cannot say which, so restart at
+            # page one and answer legacy, exactly as when the index is rolled back.
+            page_offset, page_cursor = 0, None
+        elif negotiated and home_visibility_index.enabled(uid):
+            home_cutoff_at = home_visibility_index.cutoff(uid)
+            if home_cutoff_at is None and requested_mode == 'indexed':
+                page_offset, page_cursor = 0, None
+        elif negotiated and requested_mode == 'indexed':
+            # The index was rolled back for this owner: its continuation restarts at page one.
+            page_offset, page_cursor = 0, None
+        read_options = {'metadata_only': True, 'on_prepared': record_prepared} if wall_budget else {}
+        options = dict(
+            include_discarded=include_discarded,
+            statuses=status_filter,
+            sources=source_list,
+            start_date=start_date,
+            end_date=end_date,
+            folder_id=folder_id,
+            starred=starred,
+            budget=budget,
+            list_fields_only=accepts_compact,
+            presentation=True,
+            include_recordings=status_filter == ['in_progress'],
+            capture_only=status_filter == ['in_progress'],
+            # A date range alone is Home's own drill-in.
+            hide_home=not reveal,
+            show_held=show_held,
         )
-        for row in conversations
-    ]
-    redact_conversations_for_list(conversations)
+        if home_cutoff_at is not None:
+            read_mode = 'indexed'
+            try:
+                raw = conversations_db.get_home_hybrid_conversations(
+                    uid,
+                    limit=limit,
+                    cutoff_at=home_cutoff_at,
+                    cursor=page_cursor,
+                    cursor_page=page,
+                    **options,
+                    **read_options,
+                )
+                return raw, page.copy(), show_held
+            except conversations_db.HomeCursorInvalid:
+                # Expired, tampered, or issued under another cutoff: restart at page one.
+                home_cutoff_at = None
+                page_offset, page_cursor = 0, None
+        read_mode = 'legacy'
+        if v3_home and home_visibility_index.audit_enabled(uid):
+            audit_cutoff_at = home_visibility_index.cutoff(uid)
+        raw = conversations_db.get_conversations_without_photos(
+            uid,
+            limit,
+            page_offset,
+            cursor=page_cursor,
+            cursor_page=page,
+            list_route='conversations',
+            **options,
+            **read_options,
+        )
+        return raw, page.copy(), show_held
+
+    def record_prepared(row, checkpoint):
+        prepared.append((row, checkpoint))
+
+    try:
+        raw, page_result, show_held = (
+            _within_list_page_deadline(read_page, read_deadline, executor=conversation_list_executor)
+            if wall_budget
+            else read_page()
+        )
+        scanned = prepared.copy()
+        # The production reader publishes every accepted row. An empty scan
+        # may still advance over hidden rows, represented by page_result.
+        rows = [row for row, _ in scanned if row is not None] if scanned else raw
+    except ListReadBudgetExhausted as error:
+        budget.mark_exhausted(error.reason)
+        record_fallback(
+            component='firestore_read',
+            from_mode='complete_page',
+            to_mode='truncated_prefix',
+            reason='other',
+            outcome='degraded',
+            log=logger,
+        )
+        scanned = prepared.copy()
+        rows = [row for row, _ in scanned if row is not None]
+        # A wall deadline can expire before the reader publishes its first
+        # checkpoint. Keep the caller at the same offset and report that the
+        # incomplete scan may have more rows, so pagination can retry it.
+        page_result = scanned[-1][1] if scanned else {'storage_rows': 0, 'has_more': True}
+        show_held = default_home and read_mode == 'legacy'
+
+    read_done = time.monotonic()
+    if home_cutoff_at is not None:
+        home_visibility_index.record_page(
+            'indexed', page_result.get('home_branch') or 'recent', page_result.get('storage_rows')
+        )
+    elif default_home and requested_mode in {'auto', 'indexed', 'legacy'}:
+        home_visibility_index.record_page('legacy', 'legacy', page_result.get('storage_rows'))
+    if audit_cutoff_at is not None:
+        home_visibility_index.audit(rows, audit_cutoff_at)
+    checkpoints = {id(row): checkpoint for row, checkpoint in scanned if row is not None}
+    finished = []
+
+    def check_finish_deadline():
+        if finish_deadline is not None and time.monotonic() >= finish_deadline:
+            raise ListReadBudgetExhausted('deadline')
+
+    def finish_page():
+        check_finish_deadline()
+        if not budget.truncated and (not wall_budget or budget.remaining_seconds > _LIST_PAGE_FINISH_SECONDS):
+            try:
+                _heal_locked_conversations_if_eligible(uid, rows)
+            except _PaidLockRecoveryUnavailable:
+                if os.getenv('CONVERSATIONS_LIST_LOCK_HEAL', 'on').strip().lower() == 'off':
+                    raise
+                record_fallback(
+                    component='conversation_finalization',
+                    from_mode='paid_lock_recovery',
+                    to_mode='deferred_heal',
+                    reason='dependency_unavailable',
+                    outcome='degraded',
+                    log=logger,
+                )
+        check_finish_deadline()
+        admissions = transcribing_hold.read_admissions(uid, rows, budget=budget)
+        for row in rows:
+            check_finish_deadline()
+            projected = historical_projection.project(
+                transcribing_hold.project(
+                    home_step.project(row, show_held=show_held),
+                    home_list=True,
+                    admission=admissions.get(row.get('id')),
+                )
+            )
+            if wall_budget:
+                redact_conversations_for_list([projected])
+                check_finish_deadline()
+            finished.append((projected, checkpoints.get(id(row))))
+        if not wall_budget:
+            redact_conversations_for_list([row for row, _ in finished])
+
+    try:
+        if wall_budget:
+            _within_list_page_deadline(finish_page, finish_deadline, executor=db_executor)
+        else:
+            finish_page()
+        conversations = [row for row, _ in finished]
+    except ListReadBudgetExhausted as error:
+        budget.mark_exhausted(error.reason)
+        record_fallback(
+            component='conversation_finalization',
+            from_mode='complete_page',
+            to_mode='truncated_prefix',
+            reason='other',
+            outcome='degraded',
+            log=logger,
+        )
+        prefix = finished.copy()
+        conversations = [row for row, _ in prefix]
+        page_result = (prefix[-1][1] if prefix else None) or {
+            'storage_rows': 0,
+            'has_more': bool(scanned) or bool(page_result.get('has_more')),
+        }
+
+    if default_home and not offset and cursor is None and not budget.truncated and _pending_audio_served(uid, request):
+        # Experiment pending_audio_card: audio on the server that is not a conversation yet. The row is
+        # not a storage row, so the page headers (offset advance, cursor, has-more) are computed without it.
+        pending_card = v3_pending_audio.card(uid)
+        if pending_card is not None:
+            conversations = [pending_card, *conversations]
+    if response is not None:
+        if requested_mode in {'auto', 'legacy', 'indexed'}:
+            response.headers[list_page_headers.HOME_MODE_HEADER] = read_mode
+        list_page_headers.apply(response, page_result)
+
+    preserve_unknown = accepts_compact and indexed_list_reads_enabled()
+    for row in conversations:
+        if row.get('is_locked'):
+            row.pop('home_list_transcript_evidence', None)
+        elif preserve_unknown and 'transcript_segments' not in row:
+            # A legacy row without stored segments supplies no owner-speech evidence.
+            row['omit_unloaded_transcript'] = True
     if budget.truncated and response is not None:
         response.headers[OMI_LIST_TRUNCATED_HEADER] = OMI_LIST_TRUNCATED_VALUE
     budget.observe('truncated' if budget.truncated else 'complete')
-    # Paid lock recovery depends on the current allowance (including rollover)
-    # and must run on every locked-page read, even without a source mutation.
-    version_check.finish(
-        response,
-        truncated=budget.truncated,
-        cacheable=not held_request and not time_dependent and not any(row.get('is_locked') for row in conversations),
+    # Read meter: what one list page cost. Counts and timings only, never the owner or the query.
+    logger.info(
+        'conversation_list_read home=%s indexed_home=%s home_branch=%s paged=%s limit=%d docs=%s storage_rows=%s '
+        'hidden=%s rows=%d truncated=%s read_ms=%d total_ms=%d compact_rows=%d',
+        default_home,
+        read_mode == 'indexed',
+        page_result.get('home_branch') or '-',
+        'cursor' if cursor else ('offset' if offset else 'first'),
+        limit,
+        getattr(budget, 'docs_scanned', None),
+        page_result.get('storage_rows'),
+        page_result.get('hidden_rows'),
+        len(conversations),
+        budget.truncated,
+        (read_done - read_started) * 1000,
+        (time.monotonic() - read_started) * 1000,
+        sum('home_list_transcript_evidence' in row for row in conversations),
     )
+    if preserve_unknown:
+        # The generated SDK's default list response remains Conversation.
+        # The negotiated wire adds only optional Home fields and can omit speech.
+        return JSONResponse(
+            [ConversationListRow(**row).model_dump(mode='json') for row in conversations],
+            headers=response.headers if response is not None else None,
+        )
     return conversations
 
 
@@ -1328,6 +1821,25 @@ def get_conversations_count(
     return {'count': count}
 
 
+async def _reconcile_detail_open(uid, conversation_id, *, promote_llm=True, retry_outline=False):
+    outcome = await v3_service.reconcile(uid, on_open=True, promote_llm=promote_llm, conversation_id=conversation_id)
+    if outcome == 'busy' and retry_outline:
+        await run_blocking(
+            db_executor, v3_triggers.enqueue, uid, source='outline_open', outline_open_id=conversation_id
+        )
+    return outcome
+
+
+async def _recover_detail_outline(uid: str, conversation_id: str) -> None:
+    try:
+        await run_blocking(
+            db_executor, require_generated_compute, uid, 'conversation_v3_outline', provider='openai', allow_byok=False
+        )
+        await _reconcile_detail_open(uid, conversation_id, retry_outline=True)
+    except Exception as exc:
+        logger.warning('event=v3_on_open_reconcile outcome=stored exception_type=%s', type(exc).__name__)
+
+
 @router.get(
     "/v1/conversations/{conversation_id}",
     response_model=Conversation,
@@ -1346,8 +1858,15 @@ def get_conversation_by_id(
     translation_cursor: Optional[str] = Query(None),
     response: Response = None,
     request: Request = None,
+    background_tasks: BackgroundTasks = None,
 ):
     logger.info(f'get_conversation_by_id {uid} {conversation_id}')
+    if source is None and conversation_id == v3_pending_audio.card_id(uid) and _pending_audio_served(uid, request):
+        # Experiment pending_audio_card: the unstored Home row, read back by the app that listed it.
+        pending_card = v3_pending_audio.card(uid)
+        if pending_card is None:
+            raise HTTPException(status_code=404, detail="Conversation not found")
+        return pending_card
     conversation = _get_valid_conversation_by_id(uid, conversation_id, follow_sync_bridge=True)
     if source is not None:
         if source != 'omi':
@@ -1356,21 +1875,26 @@ def get_conversation_by_id(
             )
         if conversation.get('source') != 'omi':
             raise HTTPException(status_code=404, detail="Conversation not found")
-    # Omitted keeps the historical detail default (show a stored discard).
-    # Noise and pending live bridges stay out of the default detail response;
-    # the web permalink omits this flag, while explicit archive reads opt in.
-    show_discarded = True if include_discarded is None else include_discarded
-    if hidden_from_default_detail(conversation) and include_discarded is not True:
-        raise HTTPException(status_code=404, detail="Conversation not found")
-    if not conversations_db.is_visible_conversation(conversation, include_discarded=show_discarded, presentation=True):
-        raise HTTPException(status_code=404, detail="Conversation not found")
-    # Home lifecycle probes also read details; only a detail-page open escalates notes.
-    if request is not None and request.headers.get('X-Omi-Recording-Detail') == '1':
-        open_recording(uid, conversation)
-    # A desktop conversation stored raw (deferred) for a freemium/Neo user is
-    # enriched on first open. Other conversations are returned unchanged.
-    if conversation.get('deferred') and not conversation.get('processing_deferred'):
-        conversation = _enrich_deferred_conversation(uid, conversation)
+    _assert_detail_visible(conversation, include_discarded)
+    polling = request is not None and request.query_params.get('status_poll') == '1'
+    explicit_open = request is not None and request.headers.get('X-Omi-Recording-Detail') == '1'
+    may_enrich = not polling and (explicit_open or not conversation.get('idle_backlog'))
+    if explicit_open and not polling:
+        v3_first_open.note(uid, conversation)
+    if may_enrich and conversation.get('deferred') and not conversation.get('processing_deferred'):
+        conversation = _enrich_deferred_conversation(uid, conversation, include_discarded=include_discarded)
+        if source is not None and conversation.get('source') != source:
+            raise HTTPException(status_code=404, detail="Conversation not found")
+    if (
+        background_tasks is not None
+        and explicit_open
+        and not polling
+        and v3_policy.outline_recovery_target(conversation)
+        and background_outline_flex_enabled()
+    ):
+        # A failed tile can open without starting the summary stream. Serve the
+        # stored detail while the builder retries the outline under its lease.
+        background_tasks.add_task(_recover_detail_outline, uid, conversation['id'])
     if include_translations is True:
         try:
             conversation, translation_status, next_cursor = translate_open_page(uid, conversation, translation_cursor)
@@ -1392,7 +1916,10 @@ def get_conversation_by_id(
     conversation.pop(v3_policy.LIVE_SUMMARY_FIELD, None)
     if preview:
         conversation['live_summary'] = preview
-    return present_generated_note_sections(historical_projection.project(transcribing_hold.project(conversation)))
+    admission = transcribing_hold.read_admissions(uid, [conversation]).get(conversation.get('id'))
+    return present_generated_note_sections(
+        historical_projection.project(transcribing_hold.project(conversation, admission=admission))
+    )
 
 
 @router.patch(
@@ -1650,14 +2177,24 @@ def delete_conversation(
 ):
     # A tombstone plus an absent primary row proves this request is already satisfied.
     # Leave any existing erasure obligation to its runner; never re-arm it on a retry.
-    if (
-        conversation_tombstones.is_deleted(uid, conversation_id)
-        and conversations_db.get_conversation_raw_snapshot(uid, conversation_id, field_paths=['id']) is None
-    ):
+    deleted = conversation_tombstones.is_deleted(uid, conversation_id)
+    try:
+        observed_row = conversations_db.get_conversation_raw_snapshot(uid, conversation_id, field_paths=['id'])
+    except Exception as error:
+        raise HTTPException(status_code=503, detail='Conversation storage deletion is busy, please retry') from error
+    if deleted and observed_row is None:
         return Response(status_code=204, headers={'X-Omi-Delete-Outcome': 'already_deleted'})
+    expected_exists = observed_row is not None
     released_during_delete = False
     if _legal_hold_defers_delete(uid):
-        held_response = _accept_held_conversation_delete(uid, conversation_id, cascade, http_request)
+        try:
+            held_response = _accept_held_conversation_delete(
+                uid, conversation_id, cascade, http_request, expected_exists=expected_exists
+            )
+        except conversation_tombstones.ConversationDeleteTargetChanged as error:
+            raise HTTPException(
+                status_code=409, detail='Conversation changed during deletion; refresh and retry'
+            ) from error
         if held_response is not None:
             return held_response
         released_during_delete = True
@@ -1684,30 +2221,39 @@ def delete_conversation(
     try:
         if accepting and _same_account_delete_running(uid, db_client):
             # Lock-free: no transaction on the gate the holder must release.
-            return _accept_conversation_delete(uid, conversation_id, http_request)
+            return _accept_conversation_delete(uid, conversation_id, http_request, expected_exists=expected_exists)
         with ExitStack() as held:
             try:
                 held.enter_context(gate)
             except Exception as error:
                 if not accepting or not _gate_busy_with_same_account_delete(error, uid, db_client):
                     raise
-                return _accept_conversation_delete(uid, conversation_id, http_request)
+                return _accept_conversation_delete(uid, conversation_id, http_request, expected_exists=expected_exists)
             held.enter_context(deferred_batch_purges(uid))
             _delete_conversation_under_gate(
-                conversation_id, background_tasks, cascade, http_request, uid, memory_service, db_client
+                conversation_id,
+                background_tasks,
+                cascade,
+                http_request,
+                uid,
+                memory_service,
+                db_client,
+                expected_exists=expected_exists,
             )
             if released_during_delete:
                 # Only now is it physically gone: until here the marker keeps it on release follow-up.
                 conversation_tombstones.clear_legal_hold_deferral(uid, conversation_id)
             return Response(status_code=204, headers={'X-Omi-Delete-Outcome': 'tombstoned'})
-    except RuntimeError as error:
-        if type(error).__name__ not in {
-            'DestructiveGateTakeover',
-            'DestructiveOperationInProgress',
-            'LegalHoldActive',
-            'LegalHoldAuthorityUnavailable',
-        }:
-            raise
+    except conversation_tombstones.ConversationDeleteTargetChanged as error:
+        raise HTTPException(
+            status_code=409, detail='Conversation changed during deletion; refresh and retry'
+        ) from error
+    except (
+        DestructiveGateTakeover,
+        DestructiveOperationInProgress,
+        LegalHoldActive,
+        LegalHoldAuthorityUnavailable,
+    ) as error:
         raise account_gate_busy_http_exception() from error
 
 
@@ -1717,6 +2263,8 @@ CONVERSATION_DELETE_GATE_WAIT_SECONDS = 20.0
 # The obligation runner's erasure waits this long behind same-account erasures (lease is 300 s);
 # the reconciler sends at most MAX_ERASURES_PER_ACCOUNT per pass, which fit inside it.
 ACCEPTED_ERASURE_GATE_WAIT_SECONDS = 45.0
+# A response-time audio purge normally settles within seconds; only an unsettled one reaches the runner.
+AUDIO_PURGE_REDRIVE_SECONDS = 600
 
 
 def _same_account_delete_running(uid: str, db_client) -> bool:
@@ -1758,7 +2306,7 @@ def _legal_hold_defers_delete(uid: str) -> bool:
 
 
 def _accept_held_conversation_delete(
-    uid: str, conversation_id: str, cascade: bool, http_request: Request
+    uid: str, conversation_id: str, cascade: bool, http_request: Request, *, expected_exists: bool = False
 ) -> Response | None:
     """Hide and retain a held account's conversation; physical erasure waits for release.
 
@@ -1770,7 +2318,13 @@ def _accept_held_conversation_delete(
     landed in between may have scanned before the tombstone existed, so the
     request returns ``None`` and the caller deletes normally.
     """
-    conversation_tombstones.accept_deletion(uid, conversation_id, legal_hold_deferred=True, arm_erasure=cascade)
+    conversation_tombstones.accept_deletion(
+        uid,
+        conversation_id,
+        legal_hold_deferred=True,
+        arm_erasure=cascade,
+        expected_exists=expected_exists,
+    )
     if not cascade and not _legal_hold_defers_delete(uid):
         logger.info('event=conversation_delete outcome=held_released_during_delete')
         return None
@@ -1780,9 +2334,11 @@ def _accept_held_conversation_delete(
     return Response(status_code=204, headers={'X-Omi-Delete-Outcome': 'held_deferred'})
 
 
-def _accept_conversation_delete(uid: str, conversation_id: str, http_request: Request) -> Response:
+def _accept_conversation_delete(
+    uid: str, conversation_id: str, http_request: Request, *, expected_exists: bool = False
+) -> Response:
     # Hide + tombstone + owe the cascade in one commit; the obligation runner erases it.
-    conversation_tombstones.accept_deletion(uid, conversation_id)
+    conversation_tombstones.accept_deletion(uid, conversation_id, expected_exists=expected_exists)
     # Mode change, not a failure: the user's delete is done; derived-data erasure is deferred.
     record_fallback(
         component='other',
@@ -1834,13 +2390,49 @@ def erase_accepted_conversation(uid: str, conversation_id: str, audio_source_ids
         func(*args, **kwargs)
 
 
+def _delete_privacy_audio_after_response(
+    uid: str, conversation_id: str, *, source_ids: List[str], owed_revision: str | None = None
+) -> None:
+    from database.account_deletion_operational_holds import StoragePrefixPurgeBlocked, StoragePrefixPurgeError
+
+    try:
+        delete_privacy_conversation_audio(uid, conversation_id, source_ids=source_ids)
+    except LegalHoldActive:
+        # Keep the merge donors after the primary row is gone. The runner can
+        # resume even if the hold releases before this write reaches support's scan.
+        conversation_tombstones.defer_audio_erasure(uid, conversation_id, source_ids=source_ids)
+        logger.info('event=conversation_audio_purge outcome=held_deferred')
+        return
+    except StoragePrefixPurgeError as error:
+        # A purge owed before the 204 stays owed: the erasure runner retries it.
+        logger.error(
+            'event=conversation_audio_purge uid=%s conversation_id=%s outcome=%s reason=%s',
+            uid,
+            conversation_id,
+            'blocked' if isinstance(error, StoragePrefixPurgeBlocked) else 'failed',
+            sanitize(error),
+        )
+        return
+    if owed_revision is not None:
+        conversation_tombstones.settle_audio_purge(uid, conversation_id, revision=owed_revision, source_ids=source_ids)
+
+
 def _delete_conversation_under_gate(
-    conversation_id, background_tasks, cascade, http_request, uid, memory_service, db_client, *, record_event=True
+    conversation_id,
+    background_tasks,
+    cascade,
+    http_request,
+    uid,
+    memory_service,
+    db_client,
+    *,
+    record_event=True,
+    expected_exists=False,
 ):
     logger.info('event=conversation_delete cascade=%s', cascade)
 
     # Commit intent before retraction or cleanup; failures must never undo this guard.
-    conversation_tombstones.record_deletion(uid, conversation_id)
+    conversation_tombstones.record_deletion(uid, conversation_id, expected_exists=expected_exists)
     # Prompt vectors are derived evidence even when primary audio is retained.
     delete_owner_prompt_embedding_cache(uid, conversation_id)
 
@@ -1863,14 +2455,11 @@ def _delete_conversation_under_gate(
                     status_code=503,
                     detail='Conversation memory retraction is busy, please retry',
                 ) from error
-            except RuntimeError as error:
-                # Isolated router tests stub database/utils.other at import time.
-                if type(error).__name__ not in {
-                    "DestructiveGateTakeover",
-                    "DestructiveOperationInProgress",
-                    "LegalHoldAuthorityUnavailable",
-                }:
-                    raise
+            except (
+                DestructiveGateTakeover,
+                DestructiveOperationInProgress,
+                LegalHoldAuthorityUnavailable,
+            ) as error:
                 raise account_gate_busy_http_exception() from error
 
         from utils.notifications import sync_action_item_reminder
@@ -1903,7 +2492,17 @@ def _delete_conversation_under_gate(
             except Exception as error:
                 raise HTTPException(503, 'Conversation storage deletion is busy, please retry') from error
             source_ids = (raw or {}).get('sync_merged_from', [])
-        background_tasks.add_task(delete_privacy_conversation_audio, uid, conversation_id, source_ids=source_ids)
+        purge_kwargs: dict = {'source_ids': source_ids}
+        if record_event and accepts_conversation_deletes():
+            # Owe the purge before the 204, so a lost worker or a failed purge still leaves the runner a job.
+            try:
+                purge_kwargs['owed_revision'] = conversation_tombstones.owe_audio_purge(
+                    uid, conversation_id, source_ids=source_ids, due_in_seconds=AUDIO_PURGE_REDRIVE_SECONDS
+                )
+            except Exception as error:
+                raise HTTPException(503, 'Conversation storage deletion is busy, please retry') from error
+        purge_audio = _delete_privacy_audio_after_response if record_event else delete_privacy_conversation_audio
+        background_tasks.add_task(purge_audio, uid, conversation_id, **purge_kwargs)
 
     # Screen frames (meeting-note screenshots) are primary conversation
     # content, not cascade-only derived data, so this runs unconditionally
@@ -2158,6 +2757,11 @@ def _assign_manual_speaker(
             background_tasks=background_tasks,
             **({"time_range": time_range} if time_range is not None else {}),
         )
+    except (DestructiveGateTakeover, DestructiveOperationInProgress, LegalHoldAuthorityUnavailable) as error:
+        # The write fence stays exclusive; while a destructive operation owns the
+        # account gate the edit is retryable, not a server fault (#SCA-4074).
+        # Released clients map every 409 from this legacy route to stale speaker data.
+        raise account_gate_busy_http_exception(status_code=503) from error
     except LookupError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
     except PermissionError as error:
@@ -2497,7 +3101,7 @@ def set_conversation_starred(conversation_id: str, starred: bool, uid: str = Dep
 @router.get(
     "/v1/conversations/{conversation_id}/shared", tags=['conversations'], response_model=SharedConversationResponse
 )
-def get_shared_conversation_by_id(conversation_id: str):
+def get_shared_conversation_by_id(conversation_id: str, response: Response):
     uid = redis_db.get_conversation_uid(conversation_id)
     if not uid:
         raise HTTPException(status_code=404, detail="Conversation is private")
@@ -2528,9 +3132,9 @@ def get_shared_conversation_by_id(conversation_id: str):
         people_data = users_db.get_people_by_ids(uid, person_ids)
         people = Person.deserialize_many_safe(people_data)
 
-    # Public unauthenticated surface: return only the explicit allowlist.
-    # SharedConversationResponse does not inherit Conversation and ignores extras,
-    # so new Conversation fields and stored-document keys stay off this response.
+    # The public projection allowlists fields so new stored keys stay private.
+    response.headers['Cache-Control'] = 'no-store, private'
+    response.headers['Vary'] = 'Authorization'
     return project_shared_conversation(conversation, people)
 
 
@@ -2564,12 +3168,15 @@ async def generate_conversation_topic_endpoint(
     # in at import time.
     from utils.llm import conversation_topic as conversation_topic_llm
 
-    topic = await run_blocking(
-        llm_executor,
-        lambda: conversation_topic_llm.generate_conversation_topic(
-            uid, body.transcript, conversation_language=body.conversation_language
-        ),
-    )
+    try:
+        topic = await run_blocking(
+            llm_executor,
+            lambda: conversation_topic_llm.generate_conversation_topic(
+                uid, body.transcript, conversation_language=body.conversation_language
+            ),
+        )
+    except conversation_topic_llm.ConversationTopicByokInvalidKeyError:
+        raise HTTPException(status_code=429, detail=BYOK_INVALID_KEY_ERROR_DETAIL) from None
     if topic is None:
         raise HTTPException(status_code=502, detail="conversation_topic_failed")
     return ConversationTopicResponse(emoji=topic.emoji or "", title=topic.title or "")
@@ -2822,7 +3429,11 @@ async def _search_conversation_page(
     response_model=ConversationSuggestedAppsResponse,
     tags=['conversations'],
 )
-async def get_conversation_suggested_apps(conversation_id: str, uid: str = Depends(auth.get_current_user_uid)):
+async def get_conversation_suggested_apps(
+    conversation_id: str,
+    uid: str = Depends(auth.get_current_user_uid),
+    http_request: Request = None,  # pyright: ignore[reportArgumentType]  # FastAPI injects Request; direct callers omit it
+):
     conversation_data = await run_blocking(db_executor, _get_valid_conversation_by_id, uid, conversation_id)
     conversation = deserialize_conversation(conversation_data)
 
@@ -2838,6 +3449,11 @@ async def get_conversation_suggested_apps(conversation_id: str, uid: str = Depen
 
     hydrated = await asyncio.gather(*(hydrate(app_id) for app_id in conversation.suggested_summarization_apps))
     suggested_apps = [app for app in hydrated if app is not None]
+    # A Google Play build gets no Stripe payment link (config.play_billing.hide_payment_links).
+    if http_request and play_billing_config.hide_payment_links(http_request.headers, uid):
+        for app in suggested_apps:
+            if app.payment_link:
+                app.payment_link = None
 
     return {"suggested_apps": [app.model_dump() for app in suggested_apps], "conversation_id": conversation_id}
 
@@ -3013,7 +3629,11 @@ def open_historical_summary(
         },
     },
 )
-async def conversation_summary_stream(conversation_id: str, uid: str = Depends(auth.get_current_user_uid)):
+async def conversation_summary_stream(
+    conversation_id: str,
+    uid: str = Depends(auth.get_current_user_uid),
+    request: Request = cast(Request, None),
+):
     def reject_live_target(conversation):
         if v3_policy.live_summary_target(conversation) and not conversation.get('v3_unlocked'):
             detail = 'use_live_recap_stream' if live_recap_enabled(uid) else 'live_recap_unavailable'
@@ -3022,26 +3642,90 @@ async def conversation_summary_stream(conversation_id: str, uid: str = Depends(a
     conversation = await run_blocking(db_executor, _get_valid_conversation_by_id, uid, conversation_id)
     reject_live_target(conversation)
     await run_blocking(db_executor, require_generated_compute, uid, 'conversation_v3_summary_open')
-    if v3_summary.needs_open_reconcile(conversation):
-        from utils.conversations.v3.service import reconcile
-
+    detail_intent = request.headers.get('X-Omi-Recording-Detail') if request is not None else None
+    if detail_intent == '1':
+        v3_first_open.note(uid, conversation)
+    first_open_gating = v3_summary_first_open_gating_enabled()
+    promote_llm = detail_intent == '1' and (first_open_gating or background_outline_flex_enabled())
+    allow_generation = not first_open_gating or detail_intent != '0'
+    if allow_generation and v3_policy.needs_open_reconcile(conversation, promote_llm=promote_llm):
+        retry_outline = promote_llm and not first_open_gating and v3_policy.outline_recovery_target(conversation)
+        reconcile_pending = True
         try:
             from utils.executors import start_background_task
 
             work = start_background_task(
-                reconcile(uid, on_open=True, conversation_id=conversation_id), name='v3-reconcile-open'
+                _reconcile_detail_open(uid, conversation_id, promote_llm=promote_llm, retry_outline=retry_outline),
+                name='v3-reconcile-open',
+                bounded_provider_failure=True,
             )
-            await asyncio.wait_for(asyncio.shield(work), timeout=8)
+            reconcile_pending = await asyncio.wait_for(asyncio.shield(work), timeout=8) == 'busy'
         except Exception as exc:
             logger.warning('event=v3_on_open_reconcile outcome=stored exception_type=%s', type(exc).__name__)
         conversation = await run_blocking(db_executor, _get_valid_conversation_by_id, uid, conversation_id)
         reject_live_target(conversation)
-    token = await v3_summary.prepare(uid, conversation)
+        if (
+            reconcile_pending
+            and promote_llm
+            and not first_open_gating
+            and conversation.get('v3_process_failure_reason') == 'outline'
+        ):
+            # The builder may still be recovering the outline after the wait above. A notes write
+            # on the fallback could clear the failure marker before the builder publishes.
+            allow_generation = False
+    token = await v3_summary.prepare(uid, conversation, promote_llm=promote_llm) if allow_generation else None
     return StreamingResponse(
-        v3_summary.stream(uid, conversation, token=token),
+        v3_summary.stream(uid, conversation, token=token, allow_generation=allow_generation),
         media_type='text/event-stream',
         headers={'Cache-Control': 'no-cache'},
     )
+
+
+@router.get(
+    '/v1/conversations/{conversation_id}/summary/wait',
+    response_model=Conversation,
+    include_in_schema=False,
+)
+async def wait_for_conversation_summary(
+    conversation_id: str,
+    request: Request,
+    response: Response,
+    until: Literal['outline', 'summary'] = Query('summary'),
+    uid: str = Depends(auth.get_current_user_uid),
+):
+    """Hold the request until the ended conversation reaches `until`, then answer as the detail read does.
+
+    `until=outline` returns once the builder has committed it with its outline (title, emoji, one-liner,
+    summary still to come); `until=summary` (the default) once the summary is stored. `X-Omi-Summary-Wait`
+    says where the row stands: `ready` (done or failed), `outline` (committed, summary to come) or
+    `timeout` (the wait ran out first). The body is always the conversation as it stands, so the caller
+    needs no second read.
+    """
+    # Experiment fast_end_feedback. For an account it is off for, the path answers as an unknown route does.
+    await reliability_experiments.warm(uid)
+    if not v3_summary_wake.enabled(uid):
+        v3_metrics.observe_summary_wait(until, 'off')
+        raise HTTPException(status_code=404, detail='Not Found')
+
+    def read_visible():
+        row = _get_valid_conversation_by_id(uid, conversation_id, follow_sync_bridge=True)
+        _assert_detail_visible(row, None)
+        return row
+
+    async def read():
+        return await run_blocking(db_executor, read_visible)
+
+    async def disconnected():
+        return await request.is_disconnected()
+
+    _, state = await v3_summary_wake.wait(uid, conversation_id, read, disconnected, until=until)
+    response.headers['X-Omi-Summary-Wait'] = state
+    detail = await run_blocking(
+        db_executor, lambda: get_conversation_by_id(conversation_id, None, None, uid, False, None, None, None)
+    )
+    # A summary wait can expire with an outline on the row. The header still describes the row.
+    v3_metrics.observe_summary_wait(until, 'timeout' if until == 'summary' and state == 'outline' else state)
+    return detail
 
 
 @router.get(

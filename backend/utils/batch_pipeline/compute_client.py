@@ -1,13 +1,16 @@
 """Small OIDC spend-admission client for the GPU image; no legacy dependencies."""
 
+import http.client
 import json
 import math
 import os
+import queue
+import ssl
 import threading
 import time
-from urllib.parse import urlsplit
-from urllib.request import Request, urlopen
 from urllib.error import URLError
+from urllib.parse import urlsplit
+from urllib.request import Request
 
 from google.auth.transport.requests import Request as GoogleRequest
 from google.oauth2.id_token import fetch_id_token
@@ -18,6 +21,7 @@ from utils.batch_pipeline.contracts import LeasedWork
 # with transport headroom. A server that predates the header keeps its own 4s.
 ADMISSION_DEADLINE_SECONDS = 8.0
 AUTHORIZE_TIMEOUT_SECONDS = 9
+COMMIT_WAKE_TIMEOUT_SECONDS = 3
 
 
 class InvalidReceipt(ValueError):
@@ -28,6 +32,105 @@ def failure_outcome(error):
     if isinstance(error, TimeoutError) or (isinstance(error, URLError) and isinstance(error.reason, TimeoutError)):
         return 'timeout'
     return 'invalid_receipt' if isinstance(error, InvalidReceipt) else 'transport'
+
+
+_STALE_SOCKET_ERRORS = (
+    http.client.RemoteDisconnected,
+    http.client.BadStatusLine,
+    ConnectionResetError,
+    BrokenPipeError,
+)
+
+
+class _PooledResponse:
+    def __init__(self, pool, key, conn, response):
+        self._pool = pool
+        self._key = key
+        self._conn = conn
+        self._response = response
+        self._reusable = False
+
+    def __enter__(self):
+        return self
+
+    def read(self, amt=None):
+        data = self._response.read(amt)
+        self._reusable = not self._response.will_close and self._response.isclosed()
+        return data
+
+    def close(self):
+        conn, self._conn = self._conn, None
+        if conn is None:
+            return
+        if self._reusable:
+            self._pool.release(self._key, conn)
+        else:
+            try:
+                self._response.close()
+            finally:
+                conn.close()
+
+    def __exit__(self, exc_type, _exc, _tb):
+        if exc_type is not None:
+            self._reusable = False
+        self.close()
+        return False
+
+
+class _KeepAlivePool:
+    """Thread-safe stdlib HTTP/HTTPS keep-alive pool (zero third-party imports)."""
+
+    def __init__(self, *, maxsize: int = 8):
+        self._maxsize = maxsize
+        self._ssl_context = ssl.create_default_context()
+        self._lock = threading.Lock()
+        self._pools: dict[tuple[str, str, int], queue.LifoQueue] = {}
+
+    def _bucket(self, key: tuple[str, str, int]) -> queue.LifoQueue:
+        with self._lock:
+            bucket = self._pools.get(key)
+            if bucket is None:
+                bucket = queue.LifoQueue(maxsize=self._maxsize)
+                self._pools[key] = bucket
+            return bucket
+
+    def acquire(self, scheme: str, host: str, port: int, timeout: float):
+        key = (scheme, host, port)
+        bucket = self._bucket(key)
+        try:
+            conn = bucket.get_nowait()
+            conn.timeout = timeout
+            if conn.sock is not None:
+                conn.sock.settimeout(timeout)
+            return key, conn, True
+        except queue.Empty:
+            if scheme == 'https':
+                conn = http.client.HTTPSConnection(host, port, timeout=timeout, context=self._ssl_context)
+            else:
+                conn = http.client.HTTPConnection(host, port, timeout=timeout)
+            return key, conn, False
+
+    def release(self, key: tuple[str, str, int], conn):
+        bucket = self._bucket(key)
+        try:
+            bucket.put_nowait(conn)
+        except queue.Full:
+            conn.close()
+
+    def clear(self):
+        with self._lock:
+            buckets = list(self._pools.values())
+            self._pools.clear()
+        for bucket in buckets:
+            while True:
+                try:
+                    conn = bucket.get_nowait()
+                except queue.Empty:
+                    break
+                try:
+                    conn.close()
+                except OSError:
+                    pass
 
 
 class ComputeClient:
@@ -41,9 +144,43 @@ class ComputeClient:
         self.base_url = base_url.rstrip('/')
         self.audience, self.stage = audience, stage
         self._token_source = token or (lambda: fetch_id_token(GoogleRequest(), audience))
-        self._send = send or urlopen
+        # One thread-safe stdlib keep-alive pool per worker authority.
+        self._pool = _KeepAlivePool(maxsize=8)
+        self._send = send
         self._token, self._refresh_at = '', 0.0
         self._lock = threading.Lock()
+
+    def _post(self, request, *, timeout, retry_stale_socket: bool = False):
+        if self._send is not None:
+            return self._send(request, timeout=timeout)
+        parsed = urlsplit(request.full_url)
+        scheme = parsed.scheme
+        host = parsed.hostname
+        port = parsed.port or (443 if scheme == 'https' else 80)
+        target = parsed.path or '/'
+        if parsed.query:
+            target = f'{target}?{parsed.query}'
+        headers = dict(request.header_items())
+        headers.setdefault('Connection', 'keep-alive')
+        for attempt in range(2 if retry_stale_socket else 1):
+            key, conn, reused = self._pool.acquire(scheme, host, port, timeout)
+            try:
+                conn.request('POST', target, body=request.data, headers=headers)
+                response = conn.getresponse()
+            except Exception as error:
+                conn.close()
+                self._pool.clear()
+                if retry_stale_socket and attempt == 0 and reused and isinstance(error, _STALE_SOCKET_ERRORS):
+                    continue
+                raise
+            if response.status != 200:
+                try:
+                    response.close()
+                finally:
+                    conn.close()
+                raise OSError(f'compute HTTP {response.status}')
+            return _PooledResponse(self._pool, key, conn, response)
+        raise AssertionError('unreachable')
 
     def __call__(self, leases: list[LeasedWork]) -> dict:
         with self._lock:
@@ -66,7 +203,7 @@ class ComputeClient:
             },
         )
         try:
-            with self._send(request, timeout=AUTHORIZE_TIMEOUT_SECONDS) as response:
+            with self._post(request, timeout=AUTHORIZE_TIMEOUT_SECONDS, retry_stale_socket=True) as response:
                 raw = response.read(65537)
             if len(raw) > 65536:
                 raise InvalidReceipt('oversized spend admission response')
@@ -112,7 +249,7 @@ class ComputeClient:
             headers={'Content-Type': 'application/json', 'Authorization': f'Bearer {token}'},
         )
         # No application retry: the backend durably starts the intent once.
-        with self._send(request, timeout=600) as response:
+        with self._post(request, timeout=600) as response:
             raw = response.read(4097)
         if len(raw) > 4096:
             raise ValueError('oversized shadow recovery response')
@@ -134,7 +271,7 @@ class ComputeClient:
             method='POST',
             headers={'Content-Type': 'application/json', 'Authorization': f'Bearer {token}'},
         )
-        with self._send(request, timeout=5) as response:
+        with self._post(request, timeout=5) as response:
             raw = response.read(4097)
         if len(raw) > 4096:
             raise ValueError('bounded shadow projection receipt required')
@@ -149,6 +286,36 @@ class ComputeClient:
         }:
             raise ValueError('invalid shadow projection receipt')
         return receipt
+
+    def commit_wake(self, owner_ids: list[str]) -> int:
+        """Reliability experiment commit_wake: tell the serving backend which owners just got a commit.
+
+        One attempt with a short timeout. The wake is a hint; the serving sweep stays the backstop.
+        """
+        with self._lock:
+            if time.monotonic() >= self._refresh_at:
+                self._token = self._token_source()
+                self._refresh_at = time.monotonic() + 300
+            token = self._token
+        request = Request(
+            self.base_url + '/v2/batch-pipeline/commit-wake',
+            data=json.dumps({'stage': self.stage, 'owner_ids': owner_ids}).encode(),
+            method='POST',
+            headers={'Content-Type': 'application/json', 'Authorization': f'Bearer {token}'},
+        )
+        try:
+            with self._post(request, timeout=COMMIT_WAKE_TIMEOUT_SECONDS) as response:
+                raw = response.read(4097)
+        except Exception:
+            self._refresh_at = 0.0
+            raise
+        if len(raw) > 4096:
+            raise ValueError('bounded commit wake receipt required')
+        receipt = json.loads(raw)
+        accepted = receipt.get('accepted') if isinstance(receipt, dict) else None
+        if type(accepted) is not int or not 0 <= accepted <= len(owner_ids):
+            raise ValueError('invalid commit wake receipt')
+        return accepted
 
 
 def from_env() -> ComputeClient:

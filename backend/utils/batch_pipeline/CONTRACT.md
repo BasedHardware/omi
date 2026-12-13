@@ -90,7 +90,7 @@ record. Live transcription is a preview; the batch result is the record.
   A pull stops at a claimed fresh shard only on a pump's first lane. Its other
   lanes, finding every eligible fresh shard claimed, lease recent/deep backfill
   instead of returning empty: the claimant is serving that fresh work, and the
-  first lane keeps fresh-first per pump. A shared live GPU never borrows.
+  first lane keeps fresh-first per pump.
   `BATCH_PULL_BUSY_BORROW_ENABLED=false` restores strict fresh-first on every lane
   (Helm: `worker.pullBusyBorrowEnabled=false`).
   The existing Sync Cloud Tasks batch emulator gate runs the three-puller
@@ -163,6 +163,7 @@ each table entry names the function after the alias:
   U = `database/batch_pipeline_projection_release.py`;
   H = `utils/batch_pipeline/held_dead_letter.py`.
 - F = `database/conversation_finalization_jobs.py`;
+- K = `database/batch_pipeline_scan_parking.py` (`BATCH_SCAN_PARKING`, SCA-7495 PR-3: adds optional scheduling-only `parked_until` and `parked_step` fields on `results` rows while backing off existing `projection_finish_due_at` / `projection_followup_due_at` clocks with exact-preimage fencing; cleared on unpark/state moves; never changes `projection_state` or custody ownership).
   C = `utils/conversations/lifecycle.py`; A = `database/record_audio.py`.
 
 `none` means no such current mechanism, not an exemption from future work.
@@ -192,17 +193,17 @@ maintenance (`utils/batch_pipeline/serving.py:start_serving_from_env.run`).
 
 | Machine:state | Entry writer | Exit writer | Deadline field | Dwell metric | Alert | Flag / kill switch | Rollback behavior |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `batch:record_pending` | `utils/batch_pipeline/live.py:register_recording` | Normal record admission; `utils/batch_pipeline/live.py:drain_recordings` defer CAS → retained `dead` for aged barrier refusal | `record_dead_letter_deadline_at`, stamped on first literal barrier failure; 14 days, including old rows | `omi_batch_record_dead_letter_total`, `omi_batch_record_dead_letter_units`, `omi_batch_record_dead_letter_observed_at_seconds`; existing pending dwell | `omi-batch-record-dead-letter-volume` (agent); existing pending dwell page | `BATCH_HELD_DEAD_LETTER_ENABLED` (true) | False preserves ordinary defer; no custody/audio/conversation writes; private OIDC requeue-record |
+| `batch:record_pending` | `utils/batch_pipeline/live.py:register_recording` | Normal record admission; `utils/batch_pipeline/live.py:drain_recordings` defer CAS → retained `dead` for aged barrier refusal | `record_dead_letter_deadline_at`, stamped on first literal barrier failure; 14 days, including old rows | `omi_batch_record_dead_letter_total`, `omi_batch_record_dead_letter_units`, `omi_batch_record_dead_letter_observed_at_seconds`; `omi_batch_record_barrier_refusals_total{blocker,token_kind}` and `omi_batch_record_barrier_aged_total{blocker,token_kind}` (`RECORD_BARRIER_CAUSE_METRICS`); existing pending dwell | `omi-batch-record-dead-letter-volume` (agent); existing pending dwell page | `BATCH_HELD_DEAD_LETTER_ENABLED` (true) | False preserves ordinary defer; no custody/audio/conversation writes; private OIDC requeue-record |
 | `batch:ready` | `J:Scheduler.enqueue_in_transaction`, `J:Scheduler.requeue_quarantined_in_transaction` | `J:Scheduler._pull_shard.commit` | none | T | T | No held-specific switch | Existing queue/ownership fences |
 | `batch:leased` | `J:Scheduler._pull_shard.commit` | `J:Scheduler.complete`, `J:Scheduler.recover` | `lease_until` | T | T | No held-specific switch | Token-fenced lease expiry |
 | `batch:retry` | `utils/batch_pipeline/scheduler.py:_defer`, `J:Scheduler.defer` | `J:Scheduler.recover`, then `J:Scheduler._pull_shard.commit` | `available_at` retry schedule; no total dwell deadline | T | T | No held-specific switch | Retain attempts and custody |
-| `batch:allowance_held` | `database/batch_pipeline_allowance_hold.py:park` via sync intake, scheduler or migration | `utils/batch_pipeline/allowance_hold.py:AllowanceHolds.tick`, then normal admission | none; no expiry of held recording or obligation | `omi_batch_allowance_held_units` | Separate policy stock, never a late-work alarm | `BATCH_ALLOWANCE_PARK_ENABLED`, with `BATCH_ALLOWANCE_INTAKE_PARK_ENABLED` controlling new intake holds | Intake off keeps worker parking and release active. Parking off returns retained rows to legacy retry gradually. Keep a parking-aware controller until drained. Effective plan/grant or usage-period changes trigger owner release. |
+| `batch:allowance_held` | `database/batch_pipeline_allowance_hold.py:park` via sync intake, scheduler or migration | `utils/batch_pipeline/allowance_hold.py:AllowanceHolds.tick`, then normal admission | none by policy (idle backlog lane releases closed-month holds, day-45 promotion); staging object still ages, so a hold left at day 59 exits to `batch:dead/input_expiring` as a backstop | `omi_batch_allowance_held_units`; staged-input age `omi_batch_held_oldest_age_seconds{leg="staged_input"}` | Separate policy stock, never a late-work alarm; `omi-batch-staged-input-age` above 51d | `BATCH_ALLOWANCE_PARK_ENABLED`, with `BATCH_ALLOWANCE_INTAKE_PARK_ENABLED` controlling new intake holds | Intake off keeps worker parking and release active. Parking off returns retained rows to legacy retry gradually. Keep a parking-aware controller until drained. Effective plan/grant or usage-period changes trigger owner release. |
 | `batch:result_ready` | `J:Scheduler.complete`, `R:RecoveryStore.settle`, `V:ProviderSttStore.settle` | `M:OrderedMerge.commit_next` | none | T | T | No held-specific switch | Retain result, ordered merge |
 | `batch:vendor_held` | `V:ProviderSttStore.hold` | `V:ProviderSttStore.redrive` via `V:ProviderSttStage._held` | `vendor_hold.redrive_at` retry schedule | T; `omi_batch_pipeline_vendor_held_oldest_age_seconds` | T | `BATCH_VENDOR_HELD_REDRIVE_ENABLED` | False parks holds; rollback past vendor failover requires route-table removal and drain (see provider module); never put provider work on GPU ring |
 | `batch:quarantined` | `Q:quarantine_job`; provider `V:ProviderSttStore.settle`, `V:ProviderSttStore.terminal` | `R:RecoveryStore.prepare/start/settle`; dormant GPU expiry `R:expire_held_in_transaction` via `H:HeldDeadLetter.tick` | `held_deadline_at` for enabled GPU path; provider entry paths remain unstamped | T | T | `BATCH_HELD_DEAD_LETTER_ENABLED` | False stops new stamps/automatic GPU maintenance; manual requeue survives |
 | `batch:dead` | `R:expire_held_in_transaction` for `dead_letter_reason=held_expired`; historical dead reasons predate this expiry writer | `R:RecoveryStore.requeue_quarantined` → `J:Scheduler.requeue_quarantined_in_transaction`; legacy `J:Scheduler.redrive_dead` | `held_deadline_at`, retained after expiry | `omi_batch_held_expired_units` (stock, not dwell) | `omi-batch-held-expired-volume` (agent) | `BATCH_HELD_DEAD_LETTER_ENABLED` for new held expiry/nightly GPU requeue | `merge_pending=true` keeps pre-4a re-drive possible; unrelated dead reasons excluded. Record reason `record_barrier_aged` retains `merge_pending=false`; private OIDC requeue-record, separate record inflow/stock alert. |
-| `batch:dead/input_expiring` | `R:expire_input_in_transaction` via existing held sweep; GPU-quarantined or assignment-held staging input | Manual `RecoveryStore.requeue_quarantined` (GPU), target-restorable `ProjectionReleaseStore.release(operator=True)` (assignment), or existing exact-bundle client re-upload (GPU uploads) | `audio_staged_at + 59d`, else legacy `enqueued_at + 59d`; repair stamps the current object | `omi_batch_held_oldest_age_seconds{leg="staged_input"}` before terminal | `omi-batch-staged-input-age` warning above 51d | `BATCH_INPUT_EXPIRING_ENABLED` default on, plus existing held-sweep kill | Retained audio/results/paid history. No polling/nightly resurrection; no lifecycle change. [Runbook](../../docs/runbooks/held-staging-inputs.md). |
-| `batch:privacy_blocked` | `database/batch_pipeline_recovery.py:quarantine_fenced.revoke`; `database/jobstore/postgres_store.py:PostgresStore.quarantine_fenced` privacy fence | Terminal; privacy owner only | none | none | none | No held switch bypasses privacy | Retain fence; no held requeue |
+| `batch:dead/input_expiring` | `R:expire_input_in_transaction` via existing held sweep; GPU-quarantined, assignment-held, allowance-held, or exhausted-allowance retry staging input | Manual `RecoveryStore.requeue_quarantined` (GPU), target-restorable `ProjectionReleaseStore.release(operator=True)` (assignment), entitlement-checked `RecoveryStore.release_allowance_input` (allowance), or existing exact-bundle client re-upload (GPU uploads) | `audio_staged_at + 59d`, else legacy `enqueued_at + 59d`; repair stamps the current object | `omi_batch_held_oldest_age_seconds{leg="staged_input"}` before terminal | `omi-batch-staged-input-age` warning above 51d | `BATCH_INPUT_EXPIRING_ENABLED` default on, plus existing held-sweep kill | Retained audio/results/paid history. No polling/nightly resurrection; no lifecycle change. [Runbook](../../docs/runbooks/held-staging-inputs.md). |
+| `batch:privacy_blocked` | `database/batch_pipeline_recovery.py:quarantine_fenced.revoke`; `database/jobstore/postgres_store.py:PostgresStore.quarantine_fenced` privacy fence; owner cancel `utils/batch_pipeline/owner_cancel.py:_fence` (detached units only, stamped `owner_cancelled_at`, erased by `owner_cancel_erase.FirestoreEraser`) | Terminal; privacy owner only | none | none | none | No held switch bypasses privacy | Retain fence; no held requeue |
 | `batch:partial_retired` | `database/record_partial.py:update_run` | Terminal placeholder; replacement units own work | none | none | none | `RECORD_AUDIO_PARTIAL_ENABLED` | Retain partial inventory lineage |
 | `batch:committed` | `M:OrderedMerge.commit_next` | Job terminal; P/S still owe projection | none | none | none | No held-specific switch | Job commit is not conversation/finalization completion |
 
@@ -365,6 +366,14 @@ on `failed_held`. Eligible legacy rows get a full window on first examination,
 never immediate expiry based on capture age. Provider-STT holds are excluded
 from GPU expiry/requeue.
 
+Scheduler quarantine also writes `quarantine_diagnostic` for the last
+scheduler quarantine and records `worker_failure` when supplied. Lease expiry and typed
+worker validation have distinct diagnostic classes. Attempt exhaustion without
+typed worker evidence records an unknown underlying cause. Legacy rows and
+quarantines written outside the scheduler may lack the diagnostic entirely.
+Absence carries no retry or settlement authority. Provider and artifact evidence
+remain in their existing owning records.
+
 `R:expire_held_in_transaction`, called through `R:RecoveryStore.expire_held`
 and `RecoveryStore.checked`, rechecks content/ledger ownership, privacy,
 dormant `held|failed_held`, no result/receipt/token, expired lease and no active
@@ -520,8 +529,17 @@ admission lease may stamp or expire. At deadline it atomically writes
 This composes with #24863: the same barrier classification retains age-based
 retry backoff; disabling shared settlement preserves that backoff. The barrier
 message is defined once in `config/record_audio.py`; bool, nonfinite or missing
-`enqueued_at` values are young/unknown, and future timestamps have zero age. Other
-refusals and privacy blocks keep their original defer behavior. No new
+`enqueued_at` values are young/unknown, and future timestamps have zero age.
+Not-ready and deterministic refusals (2026-12-03, SCA-6215; exact `ValueError`
+texts in `config/record_drain.py:FAILURE_BACKOFF_REASONS`, such as a tail or finish
+not durable yet, or a budget/size/checksum refusal) back off by the same age:
+60 s under 10 min, 300 s to 1 h, then at most 900 s, because each attempt re-lists
+the conversation and re-downloads every pack manifest. Transient store, staging,
+attest and partial failures, and any other text, keep the flat 60 s. A due-now
+seal wake still wins; a late tail without one waits at most 15 min. Kill switch:
+`RECORD_DRAIN_FAILURE_BACKOFF=false/0/off/no` restores 60 s for new defers;
+`available_at` values already written stay at most 15 min out and are not
+rewritten. Privacy blocks keep their original defer behavior. No new
 loop, query, conversation/custody mutation or provider call is added to defer.
 
 `database/batch_pipeline_record_dead_letter.py:requeue_record` is the sanctioned
@@ -606,6 +624,7 @@ for these retained shapes. Defaults are code defaults, not measured live values.
 | Flag | Default | Kill-switch location / behavior when disabled |
 | --- | --- | --- |
 | `BATCH_HELD_DEAD_LETTER_ENABLED` | true | `config/policy/kill_switches.py:KILL_SWITCHES`, read by `config/batch_pipeline.py:batch_held_dead_letter_enabled`; set false on serving and worker roles: no new held/record deadlines/expiry, record stock sampling or GPU nightly pass; private record and manual GPU requeue and existing projection release/nightly recovery remain; ghost settle uses its own switch |
+| `BATCH_PARKED_JOB_SWEEPER_ENABLED` | true | `config/batch_pipeline.py:parked_job_sweeper_enabled`; false, a durable `disabled=true` on the `parked_job_sweep` control document, or `BATCH_HELD_DEAD_LETTER_ENABLED=false` stops the hourly parked GPU page. The page publishes expiring aggregates and never changes a job. |
 | `BATCH_PIPELINE_RETAINED_DIGEST_HOLD_ENABLED` | true | `config/policy/kill_switches.py:KILL_SWITCHES`, read inline in `utils/batch_pipeline/quarantine_recovery.py`; false restores the legacy single pinned-source read so a digest mismatch stays a retryable error with no confirmation read, hold write or metric; already-held rows keep their refusal and stay out of automatic nightly and intake-status redrive |
 | `BATCH_PIPELINE_PROJECTION_HOLD_RECOVERY_ENABLED` | true | `config/batch_pipeline.py:projection_hold_recovery_enabled`; false restores older release scope/attempt fences and conflict waiting policy |
 | `BATCH_PIPELINE_PROJECTION_GHOST_SETTLE_ENABLED` | false | `config/policy/kill_switches.py`, `config/batch_pipeline.py:projection_ghost_settle_enabled`; false classifies existing reads only, no ghost writes or extra queries; record dead-letter and assignment expiry use the held switch independently |
@@ -715,22 +734,6 @@ extra queries. Neither uses `BATCH_HELD_DEAD_LETTER_ENABLED`.
 No enablement is included: the lead owns a separate canary and expansion
 proposal after review. Rollback: set each switch to `false`; logs stop and the
 companion series disappears on collection. No data migration or cleanup.
-
-## Terminal-only merge polling (dark)
-
-`BATCH_HELD_POLL_SKIP_ENABLED` defaults OFF. ON, `fresh_pending` and transactional
-`first_pending` exclude committed/dead/quarantined/privacy_blocked/partial_retired/provider_superseded.
-Unknown strings stay visible; missing/null state is excluded in Firestore, Postgres and simulator.
-**Before enabling: all four prod/dev poll indexes MUST be READY, real query plans MUST succeed,
-and `scripts.batch_pipeline_poll_state_census --project PROJECT` MUST PASS (0).** Run from backend
-with `.venv/bin/python -m`; on this host source `~/.local/bin/gcp-agent-env.sh ro-prod` first.
-The read-only tool COUNTs pending minus pending-in-full-lifecycle-inventory per prod/dev jobs collection,
-prints one combined PASS (0)/FAIL (n) line and exits 0/1; API errors propagate nonzero. No job reads/writes.
-Dead GPU expiry/privacy fencing can retain merge_pending; recovery remains unchanged while merge/scheduler
-head lookup can advance. Held ready/retry/vendor_held heads keep capture order/fresh waiting;
-`held_merge_owners` always uses OFF. Oldest, held SLA gauges and stale-vendor watchdog are untouched.
-Unavailable ON queries fall back to exact OFF; OFF errors propagate. Rollback: flag OFF restores old queries/reads.
-No flag is replaced. Savings are Firestore-only, exclude index-entry costs, and stay booked at zero pending settled SKU.
 
 The merge commit alone writes `results.fresh_capture = (job.fresh_capture is True)`;
 unstamped jobs become backlog (`False`), without backfilling old results or changing

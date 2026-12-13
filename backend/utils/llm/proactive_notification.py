@@ -6,7 +6,7 @@ from typing import Any, Mapping, Optional, Sequence, cast
 from langchain_core.messages import BaseMessage, HumanMessage
 from pydantic import BaseModel, Field
 
-from config.episodes import episode_output_language_pinned
+from config.output_language import episode_output_language_pinned
 from utils.byok import has_byok_keys
 from utils.llm.clients import get_llm
 from utils.llm.gateway_client import should_route_features_through_gateway

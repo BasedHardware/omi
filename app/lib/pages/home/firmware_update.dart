@@ -1,3 +1,4 @@
+import 'package:omi/utils/support_chat.dart';
 import 'package:flutter/material.dart';
 
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
@@ -8,11 +9,24 @@ import 'package:omi/pages/home/firmware_mixin.dart';
 import 'package:omi/pages/home/home_navigation.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/providers/device_provider.dart';
+import 'package:omi/providers/sync_provider.dart';
+import 'package:omi/services/devices/firmware_device_session.dart';
+import 'package:omi/services/wals/wal.dart';
 import 'package:omi/utils/analytics/intercom.dart';
+import 'package:omi/utils/device.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/firmware_update_battery.dart';
-import 'package:omi/utils/firmware_install_verification.dart';
+import 'package:omi/utils/firmware_update_hold.dart';
 import 'firmware_update_dialog.dart';
+
+/// Test seam for the count of recordings still only on the pendant.
+@visibleForTesting
+int Function()? debugUnsyncedDeviceRecordings;
+
+/// Unsynced on-device recordings that belong to [deviceId]. The sync caches keep WALs from a
+/// previously connected pendant, so the sync-first check counts only the pendant being updated.
+int unsyncedRecordingsOnPendant(Iterable<Wal> missingOnDevice, String deviceId) =>
+    missingOnDevice.where((wal) => wal.device == deviceId).length;
 
 class FirmwareUpdate extends StatefulWidget {
   final BtDevice? device;
@@ -32,8 +46,24 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
   /// The firmware check got no answer.
   bool checkFailed = false;
 
+  /// The check confirmed the device needs nothing (latest, or already on stable). Any other answer without
+  /// an offer shows [updateMessage] instead of "up to date".
+  bool isConfirmedCurrent = false;
+
   // Store reference to provider for safe disposal
   DeviceProvider? _deviceProvider;
+
+  @override
+  bool get holdsReleaseNotInstalled => !widget.isRollback;
+
+  @override
+  void onReleaseHeld() {
+    if (!mounted) return;
+    setState(() {
+      shouldUpdate = false;
+      isConfirmedCurrent = true;
+    });
+  }
 
   /// Asks the server which firmware is current. A check that got no answer shows an error state
   /// with Try Again, never "Your device is up to date" (ux-contract §17.2).
@@ -51,17 +81,21 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
     setState(() {
       isLoading = true;
       checkFailed = false;
+      isConfirmedCurrent = false;
     });
 
     if (widget.isRollback) {
-      final answered = await _answered(() => getStableVersion(deviceModelNumber: device.modelNumber));
+      final bootloaderSha256 = await readConnectedBootloaderSha256(device.id);
+      final answered = await _answered(
+          () => getStableVersion(deviceModelNumber: device.modelNumber, bootloaderSha256: bootloaderSha256));
       if (!answered) return _failCheck();
       final stableVersion = latestFirmwareDetails['version']?.toString();
-      final alreadyStable =
-          isKnownFirmwareVersion(device.firmwareRevision) && device.firmwareRevision.trim() == stableVersion?.trim();
+      final alreadyStable = DeviceUtils.isValidFirmwareVersion(device.firmwareRevision) &&
+          device.firmwareRevision.trim() == stableVersion?.trim();
       if (mounted) {
         setState(() {
-          shouldUpdate = isKnownFirmwareVersion(stableVersion) && !alreadyStable;
+          shouldUpdate = DeviceUtils.isValidFirmwareVersion(stableVersion) && !alreadyStable;
+          isConfirmedCurrent = alreadyStable;
           updateMessage = alreadyStable
               ? context.l10n.alreadyOnStableFirmware
               : shouldUpdate
@@ -71,20 +105,48 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
         });
       }
     } else {
+      // The API rejects an unreadable revision. Explain the device-side failure before requesting;
+      // repeating that request cannot recover the BLE revision read.
+      if (!DeviceUtils.isValidFirmwareVersion(device.firmwareRevision)) {
+        if (!mounted) return;
+        setState(() {
+          shouldUpdate = false;
+          updateMessage = context.l10n.unableToDetermineFirmwareVersion;
+          isLoading = false;
+        });
+        return;
+      }
+      final bootloaderSha256 = await readConnectedBootloaderSha256(device.id);
       final answered = await _answered(() => getLatestVersion(
             deviceModelNumber: device.modelNumber,
             firmwareRevision: device.firmwareRevision,
             hardwareRevision: device.hardwareRevision,
             manufacturerName: device.manufacturerName,
             serialNumber: device.serialNumber,
+            bootloaderSha256: bootloaderSha256,
           ));
       if (!answered) return _failCheck();
-      var result = await shouldUpdateFirmware(currentFirmware: widget.device!.firmwareRevision);
+      final result = await checkFirmwareUpdate(currentFirmware: widget.device!.firmwareRevision);
+      // An answer with no usable release (empty, draft, unparsable) is as inconclusive as no answer.
+      if (result.status == FirmwareUpdateCheck.releaseUnavailable) return _failCheck();
+      // This pendant already took this release and kept its firmware: it is on the newest it supports.
+      final held = result.status == FirmwareUpdateCheck.updateAvailable &&
+          (await FirmwareUpdateHold.load()).isHeld(deviceId: device.id, version: result.version);
       if (mounted) {
         setState(() {
-          shouldUpdate = result.$2;
-          updateMessage =
-              widget.device!.firmwareRevision.isEmpty ? context.l10n.unableToDetermineFirmwareVersion : result.$1;
+          isHeldRelease = held;
+          shouldUpdate = result.status == FirmwareUpdateCheck.updateAvailable && !held;
+          isConfirmedCurrent = result.status == FirmwareUpdateCheck.upToDate || held;
+          // An unreadable device revision gets no Try Again: a re-check would reuse the same revision.
+          updateMessage = switch (result.status) {
+            FirmwareUpdateCheck.currentVersionUnknown => context.l10n.unableToDetermineFirmwareVersion,
+            FirmwareUpdateCheck.firmwareTooOld => context.l10n.firmwareUpdateFirmwareTooOld,
+            FirmwareUpdateCheck.appUpdateRequired => context.l10n.firmwareUpdateAppRequired,
+            FirmwareUpdateCheck.updateAvailable ||
+            FirmwareUpdateCheck.upToDate ||
+            FirmwareUpdateCheck.releaseUnavailable =>
+              '',
+          };
           isLoading = false;
         });
       }
@@ -138,11 +200,22 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
         children: [
           SizedBox(width: 24, height: 24, child: FaIcon(icon, color: OmiColors.textTertiary, size: 18)),
           const SizedBox(width: OmiSpacing.md),
-          Expanded(child: Text(label, style: OmiType.body)),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.sm, vertical: 6),
-            decoration: BoxDecoration(color: chipColor ?? OmiColors.surface2, borderRadius: OmiRadius.pillAll),
-            child: Text(version, style: OmiType.footnote.copyWith(fontWeight: FontWeight.w500)),
+          // Label and version share the row; the version drops below when large text needs the width.
+          Expanded(
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: OmiSpacing.sm,
+              runSpacing: OmiSpacing.xs,
+              children: [
+                Text(label, style: OmiType.body),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.sm, vertical: 6),
+                  decoration: BoxDecoration(color: chipColor ?? OmiColors.surface2, borderRadius: OmiRadius.pillAll),
+                  child: Text(version, style: OmiType.footnote.copyWith(fontWeight: FontWeight.w500)),
+                ),
+              ],
+            ),
           ),
         ],
       ),
@@ -348,7 +421,7 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
           key: const Key('firmware_update_contact_support'),
           label: context.l10n.contactSupportAction,
           expand: true,
-          onPressed: () => IntercomManager.instance.intercom.displayMessenger(),
+          onPressed: () => openSupportMessenger(context),
         ),
       ],
     );
@@ -359,6 +432,8 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
   Future<void> _startUpdate() async {
     final deviceProvider = Provider.of<DeviceProvider>(context, listen: false);
     if (_batteryBlocksUpdate(deviceProvider)) return;
+    if (await _recordingsBlockUpdate()) return;
+    if (!mounted) return;
     var targetVersion = latestFirmwareDetails['version']?.toString() ?? '';
     if (targetVersion.startsWith('3.0.17')) {
       final confirmed = await showOmiConfirm(
@@ -375,13 +450,18 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
       context: context,
       steps: otaUpdateSteps,
       onUpdateStart: () async {
-        // Battery and charging may have changed while a confirmation was open.
+        // Battery, charging and unsynced recordings may have changed while a confirmation was open.
         if (!mounted || _batteryBlocksUpdate(deviceProvider)) return;
+        if (await _recordingsBlockUpdate()) return;
         deviceProvider.setFirmwareUpdateInProgress(true);
         if (await downloadFirmware()) {
           if (!mounted) return;
           // Downloading can take time; check again before handing off to the bootloader.
           if (_batteryBlocksUpdate(deviceProvider)) {
+            deviceProvider.resetFirmwareUpdateState();
+            return;
+          }
+          if (await _recordingsBlockUpdate()) {
             deviceProvider.resetFirmwareUpdateState();
             return;
           }
@@ -391,14 +471,41 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
     );
   }
 
+  /// Recordings the app knows are still only on the pendant. An update restarts the pendant; if it
+  /// then needed service those recordings would be stranded, so they are synced first.
+  int _unsyncedDeviceRecordings() {
+    final debugCount = debugUnsyncedDeviceRecordings;
+    if (debugCount != null) return debugCount();
+    try {
+      final wals = Provider.of<SyncProvider>(context, listen: false).missingWalsOnDevice;
+      return unsyncedRecordingsOnPendant(wals, widget.device!.id);
+    } on ProviderNotFoundException {
+      return 0;
+    }
+  }
+
+  Future<bool> _recordingsBlockUpdate() async {
+    if (!mounted) return true;
+    if (_unsyncedDeviceRecordings() == 0) return false;
+    await showOmiAlert(
+      context,
+      title: context.l10n.firmwareSyncRecordingsFirstTitle,
+      message: context.l10n.firmwareSyncRecordingsFirstMessage,
+    );
+    return true;
+  }
+
   bool _batteryBlocksUpdate(DeviceProvider provider) =>
       !canStartFirmwareUpdate(batteryLevel: provider.batteryLevel, isCharging: provider.isCharging);
 
   String? _batteryWarning() {
-    final (batteryLevel, isCharging) = context.select<DeviceProvider, (int, bool)>(
-      (provider) => (provider.batteryLevel, provider.isCharging),
+    final (batteryLevel, isCharging, readingHidden) = context.select<DeviceProvider, (int, bool, bool)>(
+      (provider) => (provider.batteryLevel, provider.isCharging, provider.batteryHideReason != null),
     );
     if (canStartFirmwareUpdate(batteryLevel: batteryLevel, isCharging: isCharging)) return null;
+    // The gate keeps the raw reading (a real near-empty pendant must not start an update), but a
+    // number the rest of the app withholds as unbelievable is not quoted back here.
+    if (readingHidden) return context.l10n.firmwareBatteryNeedsCharger;
     return batteryLevel < 0
         ? context.l10n.firmwareBatteryUnavailable
         : context.l10n.firmwareBatteryTooLow(batteryLevel);
@@ -412,20 +519,43 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // Up to date status (only when not needing update)
-        if (!shouldUpdate) ...[
+        // Up to date status (only when the check confirmed it)
+        if (!shouldUpdate && isConfirmedCurrent) ...[
           Padding(
             padding: const EdgeInsets.only(left: OmiSpacing.xxs, bottom: OmiSpacing.sm),
             child: Row(
               children: [
                 Flexible(
                   child: Text(
-                    widget.isRollback ? context.l10n.alreadyOnStableFirmware : context.l10n.yourDeviceIsUpToDate,
-                    style: OmiType.subhead.copyWith(color: OmiColors.textSecondary),
+                    widget.isRollback
+                        ? context.l10n.alreadyOnStableFirmware
+                        // Held, or the server offers nothing newer (CV1 may be held back by its bootloader).
+                        : isHeldRelease || DeviceUtils.isNoNewerFirmware(latestFirmwareDetails)
+                            ? context.l10n.firmwareNewestSupportedForDevice
+                            : context.l10n.yourDeviceIsUpToDate,
+                    // The CV1 result is the page's main answer: primary foreground for 4.5:1 contrast.
+                    style: !widget.isRollback && DeviceUtils.isNoNewerFirmware(latestFirmwareDetails)
+                        ? OmiType.subhead
+                        : OmiType.subhead.copyWith(color: OmiColors.textSecondary),
                   ),
                 ),
                 const SizedBox(width: OmiSpacing.xs),
                 FaIcon(FontAwesomeIcons.circleCheck, color: OmiColors.success, size: 14),
+              ],
+            ),
+          ),
+        ] else if (!shouldUpdate) ...[
+          Padding(
+            key: const Key('firmware_update_check_not_confirmed'),
+            padding: const EdgeInsets.only(left: OmiSpacing.xxs, bottom: OmiSpacing.sm),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Flexible(
+                  child: Text(updateMessage, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
+                ),
+                const SizedBox(width: OmiSpacing.xs),
+                FaIcon(FontAwesomeIcons.circleExclamation, color: OmiColors.warning, size: 14),
               ],
             ),
           ),
@@ -516,6 +646,7 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
             label: context.l10n.updateGuide,
             leading: const FaIcon(FontAwesomeIcons.circleQuestion),
             expand: true,
+            maxLines: null,
             onPressed: () => IntercomManager.instance.displayFirmwareUpdateArticle(),
           ),
         ],

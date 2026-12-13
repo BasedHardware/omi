@@ -40,6 +40,8 @@ CONTRACT_FILES = (
     ROOT / "backend/scripts/pusher_release_receipt.py",
     ROOT / "backend/scripts/pusher_semantic_probe.py",
     ROOT / "backend/scripts/pusher_prod_canary.py",
+    ROOT / "backend/scripts/listen_canary_routes.py",
+    ROOT / "backend/scripts/listen_canary_guard.py",
     ROOT / "backend/scripts/verify_pusher_live_alert_route.py",
     ROOT / "backend/scripts/runtime_env_capability_contracts.py",
     ROOT / "backend/scripts/runtime_env_validation/manifest.py",
@@ -78,6 +80,11 @@ CONTROL_PATHS = (
     "config/diarization-cohort-stages.json",
     "backend/testing/release_fixtures",
     ".github/scripts/verify_backend_release_admission.py",
+    # The canary inverse helper and its only first-party import. The canary job
+    # runs them from the workflow-control revision; admission keeps the runtime
+    # checkout's copies byte-identical so the receipt's producer is unambiguous.
+    ".github/scripts/pusher_canary_inverse.py",
+    ".github/scripts/pusher_image_rehearsal.py",
     ".github/workflows/gcp_backend_pusher.yml",
     ".github/workflows/gcp_backend_pusher_auto_deploy.yml",
     ".github/workflows/release-eligibility.yml",

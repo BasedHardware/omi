@@ -16,7 +16,6 @@ import json
 import os
 import re
 import secrets
-import stat
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Optional
@@ -24,6 +23,7 @@ from typing import Any, Callable, Iterable, Mapping, Optional
 from testing.pipeline_lab.baseline import compare
 from testing.pipeline_lab.contracts import ITEM_KINDS, content_key, normalize_text  # noqa: F401 - re-exported
 from testing.pipeline_lab.contracts import MARKS as CONTRACT_MARKS
+from testing.pipeline_lab.quality_schema import numeric_quality
 from testing.pipeline_lab.store import SEGMENT_PATTERN, StoreRefused, safe_segment
 
 ID_PATTERN = SEGMENT_PATTERN
@@ -340,6 +340,10 @@ class Reader:
             raise NotFound('run not found')
         return data
 
+    def quality(self, run_id: str) -> dict[str, int | float]:
+        data = self._json('runs', safe_id(run_id, 'run id'), 'quality.json')
+        return numeric_quality(data) if isinstance(data, dict) else {}
+
     def corpus_day(self, day_id: str) -> dict[str, Any]:
         data = self._json('corpus', safe_id(day_id, 'day id'), 'day.json')
         return data if isinstance(data, dict) else {'day_id': day_id}
@@ -497,13 +501,14 @@ class Reader:
         return rows
 
     def append_verdict(self, row: Mapping[str, Any]) -> None:
-        root = self.verdicts_root
-        root.mkdir(mode=0o700, parents=True, exist_ok=True)
-        info = root.lstat()
-        if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
-            raise BadRequest('verdict root must be a directory')
+        from testing.pipeline_lab.store import ensure_private_dir
+
+        try:  # created 0700 with its missing parents; an existing open, foreign or symlinked root is refused
+            ensure_private_dir(self.verdicts_root)
+        except StoreRefused as refused:
+            raise BadRequest(f'verdict root: {refused}') from None
         line = (json.dumps(row, ensure_ascii=False, sort_keys=True, separators=(',', ':')) + '\n').encode('utf-8')
-        fd = os.open(self.verdicts_path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        fd = os.open(self.verdicts_path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX)
             os.write(fd, line)

@@ -1,4 +1,4 @@
-"""Offline sync lane replay (``/v2/sync-local-files`` -> ``utils/sync/pipeline.py``).
+"""Offline sync lane replay (``/v2/sync-local-files`` VAD split -> ``utils/sync/segment_split.py``).
 
 Production path per uploaded file: decode WAL ``.bin`` -> WAV
 (``decode_files_to_wav``) -> VAD split into segment files
@@ -12,7 +12,7 @@ What this driver runs:
 | Step | Here | Production code? |
 |---|---|---|
 | WAL decode | ``utils.sync.files.decode_files_to_wav`` when the corpus clip is an original ``.bin`` upload; otherwise the clip is already PCM | yes / skipped |
-| VAD split | real ``utils.sync.pipeline.retrieve_vad_segments`` (merge/cap, <1 s drop, segment naming) | yes |
+| VAD split | real ``utils.sync.segment_split.retrieve_vad_segments`` (merge/cap, <1 s drop, segment naming) | yes |
 | VAD model | ``vad_is_empty`` routed to its own local Silero fallback (``utils.stt.vad._run_file_vad``); prod calls hosted pyannote first | partly |
 | STT | cassette: ``exact`` per segment file (what prod sends) or ``span`` from a conversation cassette | simulated |
 | Empty-result retry, cap/allowance admission, provider selection | not run | - |
@@ -92,6 +92,18 @@ class _SegmentSTT:
         return self.span.words(offset, duration)
 
 
+def private_scratch(root: str | Path | None = None) -> Path:
+    """Owner-only directory for the sync lane's WAV work files: ``<root>/tmp/sync`` for a day replay's store root,
+    else under the scenario lab root (``scenario/paths.py``)."""
+    from testing.pipeline_lab.store import ensure_private_dir
+
+    if root is None:
+        from testing.pipeline_lab.scenario.paths import private_lab_root
+
+        root = private_lab_root()
+    return ensure_private_dir(Path(root) / 'tmp' / 'sync')
+
+
 def replay_sync_lane(
     conversation: SyncConversation,
     *,
@@ -106,7 +118,7 @@ def replay_sync_lane(
     """Replay one conversation. ``recorder`` instead of ``player`` records the
     exact per-segment cassettes a later ``player`` run needs (cold STT step)."""
     from utils.stt.pre_recorded import postprocess_words
-    from utils.sync import pipeline as sync_pipeline
+    from utils.sync import segment_split as sync_pipeline
     from utils.sync.word_timing import first_word_offset
 
     stt_source = _SegmentSTT(
@@ -137,6 +149,8 @@ def replay_sync_lane(
         result.outcome, result.error = 'failed', 'no_start_time'
         return result
     epoch = round(start.timestamp(), 3)
+    if scratch is None:  # owner audio as WAV files: under the private lab root, never the system temp directory
+        scratch = private_scratch()
     work = Path(tempfile.mkdtemp(prefix='plab-sync-', dir=scratch))
     try:
         source_wav = _source_wav(conversation, work, epoch, result)
@@ -186,7 +200,7 @@ def _source_wav(conversation: SyncConversation, work: Path, epoch: float, result
 
         staged = work / f'lab_{epoch}{"".join(Path(conversation.original_bin).suffixes) or ".bin"}'
         shutil.copyfile(conversation.original_bin, staged)
-        wavs = decode_files_to_wav([str(staged)])
+        wavs = decode_files_to_wav([str(staged)], allowed_roots=(str(work),))
         if wavs:
             result.driver['production'].insert(0, 'decode_files_to_wav')
             return Path(wavs[0])

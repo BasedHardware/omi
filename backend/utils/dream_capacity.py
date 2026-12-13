@@ -193,12 +193,16 @@ async def mark_saturated(model):
         logger.warning('dream_capacity_cooldown reason=saturated model=%s', model)
 
 
+def retry_delay(attempt):
+    ceiling = min(30, COOLDOWN_SECONDS * 2**attempt)
+    return random.uniform(ceiling / 2, ceiling)
+
+
 async def wait_for_capacity(deadline, required_seconds, *, clock=None, mode='reserved', owner_allowlisted=False):
     """Recheck with capped exponential jitter, keeping the caller's session and deadline."""
     clock = asyncio.get_running_loop().time if clock is None else clock
     for attempt in range(6):
-        ceiling = min(30, COOLDOWN_SECONDS * 2**attempt)
-        pause = random.uniform(ceiling / 2, ceiling)
+        pause = retry_delay(attempt)
         if deadline - clock() < pause + required_seconds:
             return False
         await asyncio.sleep(pause)
@@ -240,6 +244,9 @@ async def claim(limit, *, slot_seconds=SLOT_SECONDS, mode='reserved', owner_allo
                 key = reservation_state.key() + ':dream-slot:' + str(index)
                 if await client.set(key, token, nx=True, ex=slot_seconds):
                     return key, token
+    except asyncio.CancelledError:
+        _release_local(token)
+        raise
     except Exception:
         if mode == 'on_demand':
             record_fallback(

@@ -98,6 +98,7 @@ class FakeWordsProvider:
                 'mode': self.mode,
                 'segment_ids': self.segment_ids,
                 'windows': len(samples),
+                'input_samples': sum(len(window) for window in samples),
                 'worker_name': os.getenv('OMI_BATCH_STACK_WORKER_NAME', ''),
             },
         )

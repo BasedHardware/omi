@@ -7,8 +7,11 @@ import 'package:omi/services/capture/empty_recording_notice.dart';
 sealed class FinishOutcome {
   const FinishOutcome();
 
-  /// The Process Now answer, classified. [heardSomething] is whether the page showed the reader
-  /// anything (transcript, photos, preview lines) when they tapped.
+  /// Classifies the Process Now answer. [heardSomething] means a still-open recording should
+  /// report that audio has yet to arrive. Visible content includes transcript, photos, or preview
+  /// words. A retry resends a failed Finish after the page's content has moved aside, an owned
+  /// live window can be finished before its transcript arrives, and v3 Finish feedback accounts
+  /// for audio that may still be in transit even when the page is empty.
   static FinishOutcome fromProcess(InProgressProcessOutcome outcome, {required bool heardSomething}) {
     final conversation = outcome.response?.conversation;
     if (conversation == null) {
@@ -45,6 +48,11 @@ final class FinishProcessing extends FinishOutcome {
   final String recordingId;
 }
 
+/// The server has no active recording pointer. Home waits for a matching result.
+final class FinishAwaitingResult extends FinishOutcome {
+  const FinishAwaitingResult();
+}
+
 /// Nothing new since the last Finish (or the server had already saved it: [alreadySaved]).
 final class FinishNothingNew extends FinishOutcome {
   const FinishNothingNew({this.alreadySaved = false});
@@ -71,6 +79,9 @@ final class FinishSavedForLater extends FinishOutcome {
 enum FinishFailure {
   /// Offline, a timeout or a server error: no answer, nothing processed.
   noAnswer,
+
+  /// The microphone stopped before all accepted audio could be confirmed durable.
+  custodyUnconfirmed,
 
   /// Something in the app threw.
   exception,

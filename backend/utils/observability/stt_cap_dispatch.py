@@ -72,6 +72,8 @@ class DispatchReason(StrEnum):
     ACCESS_DENIED = 'access_denied'
     ENTITLED = 'entitled'
     BYOK = 'byok'
+    # Pre-rollover batch stock billed to its capture month (SCA-6157).
+    LEGACY_PERIOD = 'legacy_period'
 
 
 DISPATCH_DECISIONS = Counter(

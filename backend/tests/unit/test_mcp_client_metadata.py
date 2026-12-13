@@ -695,6 +695,28 @@ def test_document_rejects_secrets_and_non_pkce_methods(document_extra, monkeypat
     assert cimd.get_url_client(CLIENT_ID) is None
 
 
+def test_document_preferring_jwt_but_supporting_none_is_a_public_client(monkeypatch):
+    """ChatGPT's connector document prefers private_key_jwt and also lists
+    "none"; it then authenticates with "none", so it is a public PKCE client."""
+    body = _metadata_body(
+        token_endpoint_auth_method="private_key_jwt",
+        token_endpoint_auth_methods_supported=["none", "private_key_jwt"],
+    )
+    _install_network(monkeypatch, response=_json_response(body))
+    client = cimd.get_url_client(CLIENT_ID)
+    assert client is not None
+    assert client["token_endpoint_auth_method"] == "none"
+
+
+def test_document_with_only_confidential_methods_is_still_rejected(monkeypatch):
+    body = _metadata_body(
+        token_endpoint_auth_method="private_key_jwt",
+        token_endpoint_auth_methods_supported=["private_key_jwt"],
+    )
+    _install_network(monkeypatch, response=_json_response(body))
+    assert cimd.get_url_client(CLIENT_ID) is None
+
+
 @pytest.mark.parametrize(
     ("raw_name", "expected"),
     [
@@ -1523,3 +1545,37 @@ def test_authorization_server_metadata_advertises_iss_parameter():
     from utils.mcp_server.metadata import authorization_server_document
 
     assert authorization_server_document()["authorization_response_iss_parameter_supported"] is True
+
+
+def test_cimd_loopback_redirect_accepts_any_port(monkeypatch):
+    """Claude Code and Codex register a port-less loopback callback and then
+    listen on a random port (RFC 8252 section 7.3)."""
+    _install_network(monkeypatch, response=_json_response(_metadata_body(redirect_uris=["http://localhost/callback"])))
+    from routers import mcp_sse as module
+
+    monkeypatch.setattr(module._oauth, "check_rate_limit_inline", lambda key, policy: None)
+    app = FastAPI()
+    app.include_router(module.router)
+    client = TestClient(app)
+    ok = client.get("/authorize", params=_authorize_params(redirect_uri="http://localhost:56911/callback"))
+    assert ok.status_code == 200
+    wrong_path = client.get(
+        "/authorize", params=_authorize_params(redirect_uri="http://localhost:56911/elsewhere"), follow_redirects=False
+    )
+    assert wrong_path.status_code == 400
+
+
+def test_unknown_client_gets_readable_page_in_a_browser(mcp_client, monkeypatch):
+    """Browsers see how to fix the connector; API callers keep the JSON error."""
+    client, module = mcp_client
+    monkeypatch.setattr(module.mcp_oauth_db, "get_client", lambda cid: None)
+    params = _authorize_params(client_id="omi")
+    page = client.get("/authorize", params=params, headers={"Accept": "text/html,application/xhtml+xml"})
+    assert page.status_code == 400
+    assert page.headers["content-type"].startswith("text/html")
+    assert "doesn&#39;t recognize" in page.text or "doesn't recognize" in page.text
+    assert "omi-claude-prod" in page.text and "meta-muse" in page.text
+    assert "opaque-state" not in page.text
+    api = client.get("/authorize", params=params, headers={"Accept": "application/json"})
+    assert api.status_code == 400
+    assert api.json() == {"error": "invalid_request", "error_description": "Invalid authorization request"}

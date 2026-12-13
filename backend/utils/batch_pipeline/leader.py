@@ -40,14 +40,28 @@ TABLE = 'leases'
 # separate: each already ran its own recovery before replicas existed.
 PUMP_RECOVERY = 'pump_recovery'
 SERVING_MAINTENANCE = 'serving_maintenance'
+SERVING_LEGACY_METRICS = 'serving_legacy_metrics'
 QUEUE_METRICS = 'queue_metrics'
+WORKER_QUEUE_METRICS = 'worker_queue_metrics'
 TIMELINESS_METRICS = 'timeliness_metrics'
 PROJECTION_OUTBOX_SCAN = 'projection_outbox_scan'
-STRICT_ROLES = frozenset({UPLOAD_COALESCING_SCAN, PROJECTION_OUTBOX_SCAN})
+# Artifact cleanup deletes at a fleet-wide pace (SCA-8001): one deleter, fail closed, also for explicit
+# reconcile calls and when the advisory maintenance lease is off or failing open.
+ARTIFACT_CLEANUP = 'artifact_cleanup'
+# Only sampling children contend. The pump lease can be held by a non-sampling sibling.
+CLAIMABLE_CENSUS = 'claimable_census'
+STRICT_ROLES = frozenset({UPLOAD_COALESCING_SCAN, PROJECTION_OUTBOX_SCAN, ARTIFACT_CLEANUP, CLAIMABLE_CENSUS})
 # Cover supervised tick jitter and sample RPCs between configured samples;
 # the default sampling cadence remains 300s.
 TIMELINESS_LEASE_GRACE_SECONDS = 60.0
-ROLES = STRICT_ROLES | {PUMP_RECOVERY, SERVING_MAINTENANCE, QUEUE_METRICS, TIMELINESS_METRICS}
+ROLES = STRICT_ROLES | {
+    PUMP_RECOVERY,
+    SERVING_MAINTENANCE,
+    SERVING_LEGACY_METRICS,
+    QUEUE_METRICS,
+    WORKER_QUEUE_METRICS,
+    TIMELINESS_METRICS,
+}
 LEASE_EVENTS = Counter('omi_batch_leader_lease_total', 'Lease checks by static role and outcome', ['role', 'outcome'])
 
 
@@ -74,6 +88,8 @@ class LeaderLease:
         self.holder = holder or uuid.uuid4().hex
         self.clock = clock
         self.token: str | None = None
+        self._expires_at: float | None = None
+        self._failed_open = False
         self._lock = threading.Lock()
 
     def acquire(self) -> bool:
@@ -89,6 +105,7 @@ class LeaderLease:
     def _acquire(self) -> bool:
         LEASE_EVENTS.labels(role=self.role, outcome='attempt').inc()
         current, candidate = self.token, uuid.uuid4().hex  # Minted outside the retryable body.
+        expiry: list[float | None] = [None]
 
         def body(tx):
             LEASE_EVENTS.labels(role=self.role, outcome='transaction_attempt').inc()
@@ -102,7 +119,9 @@ class LeaderLease:
             # token was lost (ambiguous commit acknowledgement): adopt it.
             token = (row.get('token') or candidate) if live else candidate
             if live and token == row.get('token') and expires_at - now > self.ttl_seconds / 2:
+                expiry[0] = expires_at
                 return token  # Still well inside our TTL: read-only renewal.
+            expiry[0] = now + self.ttl_seconds
             tx.put(
                 TABLE,
                 self.role,
@@ -110,7 +129,7 @@ class LeaderLease:
                     'role': self.role,
                     'holder': self.holder,
                     'token': token,
-                    'expires_at': now + self.ttl_seconds,
+                    'expires_at': expiry[0],
                     'renewed_at': now,
                 },
             )
@@ -129,6 +148,8 @@ class LeaderLease:
             )
             if strict:
                 self.token = None
+                self._expires_at = None
+            self._failed_open = not strict
             return not strict
         LEASE_EVENTS.labels(role=self.role, outcome='leader' if token is not None else 'follower').inc()
         if token != current:
@@ -138,7 +159,25 @@ class LeaderLease:
                 'acquired' if token is not None else 'follower',
             )
         self.token = token
+        self._expires_at = expiry[0] if token is not None else None
+        self._failed_open = False
         return token is not None
+
+    def is_current_holder(self) -> bool:
+        """Check the last acquired lease locally without renewing or writing it."""
+        if self.role not in STRICT_ROLES and not leader_lease_enabled():
+            return True
+        return self.token is not None and self._expires_at is not None and self.clock() < self._expires_at
+
+    def allows_advisory_work(self) -> bool:
+        """Keep advisory results visible while a lease-store error is unresolved."""
+        return self._failed_open or self.is_current_holder()
+
+    def seconds_left(self) -> float:
+        """Seconds until the last acquired lease lapses by this process's clock; 0 when it holds none."""
+        if self.token is None or self._expires_at is None:
+            return 0.0
+        return max(0.0, self._expires_at - self.clock())
 
     def guard(self) -> LeaseGuard:
         """Immutable token for a strict scan, never the mutable next acquisition."""

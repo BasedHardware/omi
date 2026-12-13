@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import re
 import shutil
@@ -107,6 +108,148 @@ class ReleaseAdmissionVerifierTests(unittest.TestCase):
                 VERIFIER.validate_admission(payload, sha=SHA, repository=REPOSITORY)
 
 
+class ReleaseBranchWorkflowTests(unittest.TestCase):
+    branch = "release/listen-hotfix"
+    proof_path = Path(".github/workflows/release-eligibility.yml")
+
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.repo = Path(temporary.name)
+        self.git("init", "-q", "-b", "main")
+        self.git("config", "user.name", "Release fixture")
+        self.git("config", "user.email", "release-fixture@example.com")
+        self.git("config", "commit.gpgsign", "false")
+        self.git("remote", "add", "origin", ".")
+        for path in (
+            self.proof_path,
+            Path(".github/scripts/verify_backend_release_admission.py"),
+            Path(".github/scripts/verify_backend_release_floor.py"),
+        ):
+            (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / path, self.repo / path)
+        self.git("add", ".")
+        self.base = self.commit("Serving base")
+        floor = self.repo / "backend/deploy/release_floor.json"
+        floor.parent.mkdir(parents=True)
+        floor.write_text(json.dumps({"floor": self.base, "reason": "fixture", "since": "2026-01-01"}))
+        self.git("add", str(floor))
+        self.main_head = self.commit("Main advanced")
+        self.git("switch", "-q", "-c", self.branch, self.base)
+        self.commit("First carrier change")
+        self.head = self.commit("Second carrier change")
+
+    def git(self, *args: str) -> str:
+        return subprocess.check_output(["git", *args], cwd=self.repo, text=True).strip()
+
+    def commit(self, message: str) -> str:
+        self.git("commit", "-qm", message, "--allow-empty")
+        return self.git("rev-parse", "HEAD")
+
+    def step(self, workflow: Path, job: str, step_id: str) -> str:
+        job_steps = yaml.safe_load((ROOT / workflow).read_text())["jobs"][job]["steps"]
+        return next(step["run"] for step in job_steps if step.get("id") == step_id)
+
+    def run_bash(self, script: str, **env: str) -> tuple[subprocess.CompletedProcess[str], str]:
+        output = self.repo / "step-output"
+        output.unlink(missing_ok=True)
+        result = subprocess.run(
+            ["bash", "-c", script],
+            cwd=self.repo,
+            capture_output=True,
+            text=True,
+            env={**os.environ, "GITHUB_OUTPUT": str(output), "RUNNER_TEMP": str(self.repo), **env},
+        )
+        return result, output.read_text() if output.exists() else ""
+
+    def test_proof_uses_exact_branch_head_and_the_full_fork_range(self) -> None:
+        script = self.step(self.proof_path, "release-eligibility", "range")
+        script = script.replace("${{ github.event_name }}", "workflow_dispatch")
+        context = {"GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": f"refs/heads/{self.branch}"}
+        result, output = self.run_bash(script, **context, GITHUB_SHA=self.head)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(output, f"before={self.base}\nafter={self.head}\nproof_ref=refs/heads/ci-evidence/{self.head}\n")
+        stale, output = self.run_bash(script, **context, GITHUB_SHA=self.base)
+        self.assertNotEqual(stale.returncode, 0)
+        self.assertEqual(output, "")
+
+        controls = self.repo / ".github/checks-manifest.yaml"
+        controls.write_text("changed")
+        self.git("add", str(controls))
+        modified_head = self.commit("Modified check controls")
+        modified, output = self.run_bash(script, **context, GITHUB_SHA=modified_head)
+        self.assertNotEqual(modified.returncode, 0)
+        self.assertEqual(output, "")
+
+    def test_build_admits_only_exact_green_release_branch_proof(self) -> None:
+        self.git("switch", "-q", "main")
+        script = self.step(CHECKER.MANUAL_WORKFLOW_PATH, "firestore_readiness", "admitted_source")
+        # Substitute only transport. The checked-in shell, Git and verifier run normally.
+        gh_fixture = """gh() {
+  if [[ -n "$RELEASE_BRANCH" ]]; then
+    [[ "$*" == *"event=workflow_dispatch -f branch=$RELEASE_BRANCH -f status=completed -f head_sha=$DEPLOY_SHA"* ]] || return 1
+  else
+    [[ "$*" == *"event=push&branch=main&status=completed&head_sha=$DEPLOY_SHA"* ]] || return 1
+  fi
+  printf '%s' "$PROOF"
+}
+"""
+        cases = (
+            ("release branch", {}, {}, True),
+            ("branch-qualified path", {"path": f"{self.proof_path}@{self.branch}"}, {}, True),
+            (
+                "main path",
+                {"event": "push", "head_branch": "main", "head_sha": self.main_head},
+                {"RELEASE_BRANCH": "", "DEPLOY_SHA": self.main_head},
+                True,
+            ),
+            ("missing proof", None, {}, False),
+            ("stale proof", {"head_sha": self.base}, {}, False),
+            ("stale request despite exact old proof", {"head_sha": self.base}, {"DEPLOY_SHA": self.base}, False),
+            ("different branch", {"head_branch": "release/other"}, {}, False),
+            ("main proof replay", {"event": "push", "head_branch": "main"}, {}, False),
+            ("push proof on release branch", {"event": "push"}, {}, False),
+            ("red proof", {"conclusion": "failure"}, {}, False),
+            ("proof still running", {"status": "in_progress"}, {}, False),
+            ("different repo", {"head_repository": {"full_name": "fork/omi"}}, {}, False),
+            ("different workflow path", {"path": f"{self.proof_path}@main"}, {}, False),
+            ("missing release branch", {"head_branch": "release/missing"}, {"RELEASE_BRANCH": "release/missing"}, False),
+            ("break glass", {}, {"SKIP_PROOF": "true"}, False),
+            ("deploy mode", {}, {"WORKFLOW_MODE": "deploy"}, False),
+            ("unqualified source branch", {}, {"RELEASE_BRANCH": "main"}, False),
+        )
+        for name, proof, overrides, accepted in cases:
+            with self.subTest(name=name):
+                run = admitted_run(event="workflow_dispatch", head_branch=self.branch, head_sha=self.head)
+                run.update(proof or {})
+                env = {
+                    "DEPLOY_SHA": self.head,
+                    "RELEASE_BRANCH": self.branch,
+                    "WORKFLOW_MODE": "build-only",
+                    "GITHUB_REPOSITORY": REPOSITORY,
+                    "SKIP_PROOF": "false",
+                    "PROOF": json.dumps({"workflow_runs": [run] if proof is not None else []}),
+                    **overrides,
+                }
+                result, output = self.run_bash(gh_fixture + script, **env)
+                self.assertEqual(result.returncode == 0, accepted, result.stderr)
+                expected = f"break_glass=false\nadmitted_sha={env['DEPLOY_SHA']}\n" if accepted else ""
+                self.assertEqual(output, expected)
+
+        self.git("switch", "-q", self.branch)
+        workflow = self.repo / self.proof_path
+        workflow.write_text("name: Release Eligibility\n")
+        self.git("add", str(workflow))
+        modified_head = self.commit("Modified proof workflow")
+        self.git("switch", "-q", "main")
+        result, output = self.run_bash(
+            script, DEPLOY_SHA=modified_head, RELEASE_BRANCH=self.branch, WORKFLOW_MODE="build-only"
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("reviewed Release Eligibility workflow", result.stderr)
+        self.assertEqual(output, "")
+
+
 class AutomaticReleaseAdmissionVerifierTests(unittest.TestCase):
     def identity(self, **overrides):
         values = {
@@ -198,6 +341,316 @@ class WorkflowContractTests(unittest.TestCase):
         text = text[:start] + text[end:]
         before = text.index(before_marker)
         path.write_text(text[:before] + step + text[before:], encoding="utf-8")
+
+    def test_listend_publish_rejects_other_refs_and_serving_commands(self) -> None:
+        root = self.fixture_root()
+        self.mutate(
+            root,
+            CHECKER.MANUAL_WORKFLOW_PATH,
+            "github.ref == 'refs/heads/main' &&\n      inputs.mode == 'listend-image-only' &&",
+            "inputs.mode == 'listend-image-only' &&",
+        )
+        self.assertIn(
+            "listend publish must run only for the normal admitted main-ref production image-only mode",
+            CHECKER.validate(root),
+        )
+        self.mutate(
+            root,
+            CHECKER.MANUAL_WORKFLOW_PATH,
+            '          repository="gcr.io/based-hardware/listend"',
+            '          kubectl rollout restart deployment/listend\n'
+            '          repository="gcr.io/based-hardware/listend"',
+        )
+        self.assertIn("listend publish must not touch a serving surface: kubectl", CHECKER.validate(root))
+
+    def test_workerd_publish_requires_production_admission_and_is_image_only(self) -> None:
+        root = self.fixture_root()
+        self.mutate(
+            root,
+            CHECKER.MANUAL_WORKFLOW_PATH,
+            "inputs.mode == 'workerd-image-only' &&",
+            "(inputs.mode == 'workerd-image-only' || inputs.mode == 'deploy') &&",
+        )
+        self.assertIn(
+            "workerd publish must run only for the normal admitted main-ref production image-only mode",
+            CHECKER.validate(root),
+        )
+        self.mutate(
+            root,
+            CHECKER.MANUAL_WORKFLOW_PATH,
+            '          repository="gcr.io/based-hardware/workerd"',
+            '          kubectl rollout restart deployment/workerd\n'
+            '          repository="gcr.io/based-hardware/workerd"',
+        )
+        self.assertIn("workerd publish must not touch a serving surface: kubectl", CHECKER.validate(root))
+
+    def test_workerd_publish_keys_images_by_backend_go_tree(self) -> None:
+        root = self.fixture_root()
+        self.mutate(
+            root,
+            CHECKER.MANUAL_WORKFLOW_PATH,
+            '--label "omi.workerd.backend-go-tree=$tree"',
+            '--label "omi.workerd.unused=$tree"',
+        )
+        self.assertIn(
+            'workerd publish must retain --label "omi.workerd.backend-go-tree=$tree"',
+            CHECKER.validate(root),
+        )
+        root = self.fixture_root()
+        self.mutate(
+            root,
+            CHECKER.MANUAL_WORKFLOW_PATH,
+            'tree_image="$repository:tree-$recipe-${tree:0:20}"',
+            'tree_image="$image"',
+        )
+        self.assertIn(
+            'workerd publish must retain tree_image="$repository:tree-$recipe-${tree:0:20}"',
+            CHECKER.validate(root),
+        )
+
+    def test_workerd_helm_requires_admission_and_identity_binding(self) -> None:
+        cases = (
+            (
+                "(inputs.mode == 'workerd-install' || inputs.mode == 'workerd-rollback' ||",
+                "(inputs.mode == 'workerd-install' || inputs.mode == 'deploy' ||",
+                "workerd helm must run only for normal admitted main-ref production install or rollback",
+            ),
+            (
+                'if [[ "$identity" != "$EXPECTED_IDENTITY" ]]; then',
+                'if false; then',
+                'workerd helm must retain if [[ "$identity" != "$EXPECTED_IDENTITY" ]]; then',
+            ),
+            (
+                '--verify-image "$REPOSITORY" --check-worktree)"',
+                ')"',
+                'workerd helm must retain --verify-image "$REPOSITORY" --check-worktree)"',
+            ),
+            (
+                '--ref "$ADMITTED_SHA" --chart "$CHART" --release "$RELEASE" ${values[@]+"${values[@]}"} \\',
+                '--ref "$ADMITTED_SHA" \\',
+                'workerd helm must retain --ref "$ADMITTED_SHA" --chart "$CHART" --release "$RELEASE" ${values[@]+"${values[@]}"} \\',
+            ),
+            (
+                "RELEASE: ${{ endsWith(inputs.mode, '-batchshadow') && 'prod-omi-batchshadow' || 'prod-omi-workerd' }}",
+                "RELEASE: ${{ inputs.release }}",
+                "workerd helm must retain RELEASE: ${{ endsWith(inputs.mode, '-batchshadow') && 'prod-omi-batchshadow' || 'prod-omi-workerd' }}",
+            ),
+            (
+                'check-intake-transition.sh "$ACTION" "$INTAKE_ROLLBACK_DISARMED" "$live_values" "$target_values"',
+                "continuing.",
+                'workerd helm must retain check-intake-transition.sh "$ACTION" '
+                '"$INTAKE_ROLLBACK_DISARMED" "$live_values" "$target_values"',
+            ),
+            (
+                'kubectl -n "$NAMESPACE" wait --for=condition=complete "job/$job" --timeout=150s',
+                "true",
+                'workerd helm must retain kubectl -n "$NAMESPACE" wait --for=condition=complete "job/$job" --timeout=150s',
+            ),
+            (
+                'if [[ "$REVISION" == 0 ]]; then',
+                "if false; then",
+                'workerd helm must retain if [[ "$REVISION" == 0 ]]; then',
+            ),
+            (
+                'check-intake-transition.sh restore "" "$install_values" "$prior_values"',
+                "continuing.",
+                'workerd helm must retain check-intake-transition.sh restore "" "$install_values" "$prior_values"',
+            ),
+            (
+                'if [[ "$ACTION" == install && "$image" != "$REPOSITORY@$WORKERD_DIGEST" ]]; then',
+                "if false; then",
+                'workerd helm must retain if [[ "$ACTION" == install && "$image" != "$REPOSITORY@$WORKERD_DIGEST" ]]; then',
+            ),
+            (
+                "printf 'enabled: true\\n' > \"$RUNNER_TEMP/release-values.yaml\"",
+                "true",
+                "workerd helm must retain printf 'enabled: true\\n' > \"$RUNNER_TEMP/release-values.yaml\"",
+            ),
+            (
+                'render templates/migration-serviceaccount.yaml | kubectl -n "$NAMESPACE" apply -f -',
+                "true",
+                'workerd helm must retain render templates/migration-serviceaccount.yaml | kubectl -n "$NAMESPACE" apply -f -',
+            ),
+            (
+                "      - name: Install chart\n        id: install\n        if: env.ACTION == 'install'\n",
+                "      - name: Install chart\n        id: install\n        if: env.ACTION == 'install'\n        env:\n          RELEASE: ${{ inputs.workerd_identity }}\n",
+                "workerd helm must set RELEASE exactly once, in the job env",
+            ),
+            (
+                'if [[ -f "$CHART/templates/migration-serviceaccount.yaml" ]]; then',
+                "if true; then",
+                'workerd helm must retain if [[ -f "$CHART/templates/migration-serviceaccount.yaml" ]]; then',
+            ),
+            (
+                'if [[ "$RELEASE" == prod-omi-batchshadow && "$REVISION" == 0 ]]; then',
+                'if [[ "$REVISION" == 0 ]]; then',
+                'workerd helm must retain if [[ "$RELEASE" == prod-omi-batchshadow && "$REVISION" == 0 ]]; then',
+            ),
+            (
+                '[[ -z "$left" ]] || { echo "::error::$RELEASE pods remain after uninstall: $left" >&2; exit 1; }',
+                "true",
+                'workerd helm must retain [[ -z "$left" ]] || { echo "::error::$RELEASE pods remain after uninstall: $left" >&2; exit 1; }',
+            ),
+            (
+                'if status_err="$(helm -n "$NAMESPACE" status "$RELEASE" 2>&1 >/dev/null)" || [[ "$status_err" != *"release: not found"* ]]; then',
+                "if false; then",
+                'workerd helm must retain if status_err="$(helm -n "$NAMESPACE" status "$RELEASE" 2>&1 >/dev/null)" || [[ "$status_err" != *"release: not found"* ]]; then',
+            ),
+            (
+                '[[ -z "$RELEASE_VALUES" ]] || values+=(-f "$RELEASE_VALUES")\n          helm upgrade --install "$RELEASE" "$CHART"',
+                'helm upgrade --install "$RELEASE" "$CHART"',
+                'workerd helm must retain [[ -z "$RELEASE_VALUES" ]] || values+=(-f "$RELEASE_VALUES")\n          helm upgrade --install "$RELEASE" "$CHART"',
+            ),
+            (
+                '[[ "$RELEASE" == prod-omi-batchshadow && "$REQUESTED_REVISION" == 0 && "$ACTION" == rollback ]] ||',
+                'true ||',
+                'workerd helm must retain [[ "$RELEASE" == prod-omi-batchshadow && "$REQUESTED_REVISION" == 0 && "$ACTION" == rollback ]] ||',
+            ),
+            (
+                "version: v4.2.4",
+                "version: latest",
+                "workerd helm must retain version: v4.2.4",
+            ),
+            (
+                "if: failure() && env.ACTION == 'install' && steps.install.outcome != 'skipped'",
+                "if: false",
+                "workerd helm must retain if: failure() && env.ACTION == 'install' && steps.install.outcome != 'skipped'",
+            ),
+        )
+        for old, new, error in cases:
+            with self.subTest(error=error):
+                root = self.fixture_root()
+                self.mutate(root, CHECKER.MANUAL_WORKFLOW_PATH, old, new)
+                self.assertIn(error, CHECKER.validate(root))
+
+    def test_workerd_migration_is_a_separate_admission(self) -> None:
+        job = yaml.safe_load((ROOT / CHECKER.MANUAL_WORKFLOW_PATH).read_text())["jobs"]["workerd-helm"]
+        steps = {step["name"]: step for step in job["steps"]}
+        self.assertEqual(steps["Run migration Job"]["if"], "env.ACTION == 'migrate' || inputs.mode == 'workerd-install-batchshadow'")
+        self.assertEqual(steps["Install chart"]["if"], "env.ACTION == 'install'")
+        self.assertIn("--set migration.enabled=false --no-hooks", steps["Install chart"]["run"])
+        self.assertIn("env.ACTION != 'migrate'", steps["Verify rollout and readiness"]["if"])
+        script = steps["Verify release identity"]["run"]
+        identity = json.dumps({"digest": "sha256:" + "1" * 64, "rendered_sha256": "a" * 64})
+        approval = "migrate-only:" + "a" * 64
+        for request, admission, attempt, ok in (
+            ("wrong identity", approval, "1", False),
+            (identity, "", "1", False),
+            (identity, "migrate-only:" + "b" * 64, "1", False),
+            (identity, approval, "2", False),
+            (identity, approval, "1", True),
+        ):
+            with self.subTest(request=request, admission=admission, attempt=attempt):
+                result = subprocess.run(
+                    ["bash", "-c", 'bash() { echo "$IDENTITY"; }\n' + script],
+                    capture_output=True, text=True,
+                    env=dict(os.environ, ACTION="migrate", IDENTITY=identity, EXPECTED_IDENTITY=request,
+                             MIGRATION_ADMISSION=admission, WORKERD_DIGEST="sha256:" + "1" * 64,
+                             GITHUB_RUN_ATTEMPT=attempt, RELEASE="prod-omi-workerd", RELEASE_VALUES="",
+                             CHART="chart", ADMITTED_SHA=SHA, REPOSITORY="repo", GITHUB_STEP_SUMMARY=os.devnull),
+                )
+                self.assertEqual(result.returncode == 0, ok, result.stderr)
+
+    def test_workerd_prewrite_fences_claims_schema_and_rollback(self) -> None:
+        job = yaml.safe_load((ROOT / CHECKER.MANUAL_WORKFLOW_PATH).read_text())["jobs"]["workerd-helm"]
+        steps = {step["name"]: step for step in job["steps"]}
+        preflight = next(step for step in job["steps"] if step.get("id") == "preflight")
+        recheck = steps["Recheck the rollback target immediately before install"]
+        self.assertEqual(preflight["if"], "inputs.mode == 'workerd-install' && env.ACTION == 'install'")
+        self.assertEqual(recheck["if"], preflight["if"])
+        # Only local fixtures. Execute the workflow's own shell and jq, including the generated Job.
+        stubs = r"""
+        helm() {
+          case "$*" in
+            template*) cat "$RUNNER_TEMP/target" ;;
+            *history*) echo '[{"revision":7,"chart":"workerd-0.1.0","status":"deployed"}]' ;;
+            *'get manifest'*) echo 'kind: Deployment' ;;
+            *'get values'*) echo "$VALUES" ;;
+            *) return 1 ;;
+          esac
+        }
+        kubectl() {
+          case "$*" in
+            'create --dry-run=client'*) cat ;;
+            *'get deployment/'*) cat "$RUNNER_TEMP/live" ;;
+            *'create -f -'*) cat > "$RUNNER_TEMP/job" ;;
+            *'wait --for=condition=complete'*) return "$WAIT" ;;
+            *) return 1 ;;
+          esac
+        }
+        """
+        release, namespace = "prod-omi-workerd", "prod-omi-backend"
+        repository = "gcr.io/based-hardware/workerd"
+        digest, target = "sha256:" + "a" * 64, "sha256:" + "b" * 64
+        identity = json.dumps({"digest": target, "rendered_sha256": "c" * 64})
+        worker = {"name": "workerd", "image": repository + "@" + digest, "env": [
+            {"name": "DATABASE_URL", "valueFrom": {"secretKeyRef": {"name": "prod-omi-workerd-runtime", "key": "DATABASE_URL"}}},
+            {"name": "WORKERS", "value": "4"},
+        ]}
+        live = {
+            "metadata": {"name": release, "namespace": namespace, "uid": "uid1", "generation": 2,
+                         "annotations": {"meta.helm.sh/release-name": release, "meta.helm.sh/release-namespace": namespace}},
+            "spec": {"replicas": 2, "template": {"spec": {"serviceAccountName": release, "containers": [worker]}}},
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            env = dict(os.environ, RUNNER_TEMP=tmp, GITHUB_OUTPUT=str(root / "output"), GITHUB_STEP_SUMMARY=str(root / "summary"),
+                       RELEASE=release, NAMESPACE=namespace, REPOSITORY=repository, WORKERD_DIGEST=target, REVISION="7",
+                       CHART="chart", RELEASE_VALUES="values", GITHUB_RUN_ID="1", GITHUB_RUN_ATTEMPT="1",
+                       EXPECTED_IDENTITY=identity, LISTENER_ADMISSION="", WAIT="0",
+                       VALUES=json.dumps({"image": {"digest": digest}}))
+            (root / "live").write_text(json.dumps(live))
+            (root / "target").write_text(json.dumps(live).replace(digest, target))
+
+            def run(step, **extra):
+                return subprocess.run(["bash", "-c", stubs + step["run"]], capture_output=True, text=True, env={**env, **extra})
+
+            for extra in ({"REVISION": "6"}, {"VALUES": env["VALUES"].replace(digest, target)}):
+                self.assertNotEqual(run(preflight, **extra).returncode, 0)
+            for change in ({"envFrom": [{"secretRef": {"name": "other"}}]}, {"args": ["migrate"]},
+                           {"env": worker["env"] + [{"name": "ALLOWLIST", "value": "*"}]}):
+                changed = json.loads(json.dumps(live))
+                changed["spec"]["template"]["spec"]["containers"][0].update(change)
+                (root / "live").write_text(json.dumps(changed))
+                self.assertNotEqual(run(preflight).returncode, 0)
+            self.assertFalse((root / "job").exists())
+            (root / "live").write_text(json.dumps(live))
+            result = run(preflight)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            receipt = (root / "output").read_text().strip().removeprefix("rollback=")
+            self.assertEqual(json.loads(receipt)["revision"], 7)
+            self.assertNotIn("DATABASE_URL", receipt)
+            container = json.loads((root / "job").read_text())["spec"]["template"]["spec"]["containers"][0]
+            self.assertEqual(container["args"], ["preflight"])
+            self.assertEqual(container["image"], repository + "@" + target)
+            self.assertEqual(run(recheck, RECEIPT=receipt).returncode, 0)
+            self.assertNotEqual(run(preflight, WAIT="1").returncode, 0)
+            for port in ("ERASE_PORT", "INTAKE_PORT"):
+                changed = json.loads(json.dumps(live).replace(digest, target))
+                changed["spec"]["template"]["spec"]["containers"][0]["env"].append({"name": port, "value": "9443"})
+                (root / "target").write_text(json.dumps(changed))
+                if port == "INTAKE_PORT":
+                    self.assertNotEqual(run(preflight).returncode, 0)
+                    self.assertEqual(run(preflight, LISTENER_ADMISSION="enable-intake:" + "c" * 64).returncode, 0)
+                else:
+                    self.assertEqual(run(preflight).returncode, 0)
+            (root / "live").write_text(json.dumps(live).replace("uid1", "uid2"))
+            self.assertNotEqual(run(recheck, RECEIPT=receipt).returncode, 0)
+
+    def test_workerd_helm_checks_identity_before_mutation(self) -> None:
+        root = self.fixture_root()
+        path = root / CHECKER.MANUAL_WORKFLOW_PATH
+        text = path.read_text(encoding="utf-8")
+        start = text.index("      - name: Install chart\n")
+        end = self._step_end(text, start)
+        step = text[start:end]
+        text = text[:start] + text[end:]
+        before = text.index("      - name: Run migration Job\n")
+        path.write_text(text[:before] + step + text[before:], encoding="utf-8")
+        self.assertIn(
+            "workerd helm must verify identity before migration or preflight and recheck before install",
+            CHECKER.validate(root),
+        )
 
     def test_current_workflows_are_valid(self) -> None:
         self.assertEqual(CHECKER.validate(), [])
@@ -579,8 +1032,8 @@ class WorkflowContractTests(unittest.TestCase):
         self.mutate(
             root,
             CHECKER.MANUAL_WORKFLOW_PATH,
-            "    if: >-\n      github.ref == 'refs/heads/main' &&\n      (github.event.inputs.mode == 'deploy' || github.event.inputs.mode == 'build-only')\n",
-            "    if: >-\n      github.ref == 'refs/heads/main' &&\n      (github.event.inputs.mode == 'deploy' || github.event.inputs.mode == 'build-only') || true\n",
+            "    if: >-\n      github.ref == 'refs/heads/main' &&\n      (github.event.inputs.mode == 'deploy' || github.event.inputs.mode == 'build-only' || github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow')\n",
+            "    if: >-\n      github.ref == 'refs/heads/main' &&\n      (github.event.inputs.mode == 'deploy' || github.event.inputs.mode == 'build-only' || github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow') || true\n",
         )
         self.assertIn("manual source admission must use exactly the main-ref deploy condition", CHECKER.validate(root))
 
@@ -588,46 +1041,12 @@ class WorkflowContractTests(unittest.TestCase):
         self.mutate(
             root,
             CHECKER.MANUAL_WORKFLOW_PATH,
-            "  deploy:\n    needs: [validate-production-boundary, firestore_readiness, record_break_glass]\n    if: >-\n      always() &&\n      github.ref == 'refs/heads/main' &&\n      github.event.inputs.mode == 'deploy' &&\n      github.event.inputs.cloud_run_service != 'backend-projection-pump' &&\n      needs.validate-production-boundary.result == 'success' &&\n      needs.firestore_readiness.result == 'success' &&\n      (needs.record_break_glass.result == 'success' || needs.record_break_glass.result == 'skipped')\n",
-            "  deploy:\n    needs: [validate-production-boundary, firestore_readiness, record_break_glass]\n    if: >-\n      always() &&\n      github.ref == 'refs/heads/main' &&\n      github.event.inputs.mode == 'deploy' &&\n      github.event.inputs.cloud_run_service != 'backend-projection-pump' &&\n      needs.validate-production-boundary.result == 'success' &&\n      needs.firestore_readiness.result == 'success' &&\n      true\n",
+            "  deploy:\n    needs: [validate-production-boundary, firestore_readiness, record_break_glass]\n    if: >-\n      always() &&\n      github.ref == 'refs/heads/main' &&\n      github.event.inputs.mode == 'deploy' &&\n      needs.validate-production-boundary.result == 'success' &&\n      needs.firestore_readiness.result == 'success' &&\n      (needs.record_break_glass.result == 'success' || needs.record_break_glass.result == 'skipped')\n",
+            "  deploy:\n    needs: [validate-production-boundary, firestore_readiness, record_break_glass]\n    if: >-\n      always() &&\n      github.ref == 'refs/heads/main' &&\n      github.event.inputs.mode == 'deploy' &&\n      needs.validate-production-boundary.result == 'success' &&\n      needs.firestore_readiness.result == 'success' &&\n      true\n",
         )
         self.assertIn(
             "manual deployment must gate break-glass deploys on a successful audit record", CHECKER.validate(root)
         )
-
-    def test_projection_pump_job_is_prod_singleton_and_admitted(self) -> None:
-        root = self.fixture_root()
-        self.mutate(
-            root,
-            CHECKER.MANUAL_WORKFLOW_PATH,
-            "      github.event.inputs.environment == 'prod' &&\n      github.event.inputs.cloud_run_service == 'backend-projection-pump' &&\n",
-            "      github.event.inputs.cloud_run_service == 'backend-projection-pump' &&\n",
-        )
-        self.assertIn(
-            "projection pump deployment must run only for an admitted prod backend-projection-pump selection",
-            CHECKER.validate(root),
-        )
-
-        root = self.fixture_root()
-        path = root / CHECKER.MANUAL_WORKFLOW_PATH
-        text = path.read_text(encoding="utf-8")
-        head, _, tail = text.partition("  deploy-projection-pump:\n")
-        tail = tail.replace(
-            "admitted_sha: ${{ needs.firestore_readiness.outputs.admitted_sha }}",
-            "admitted_sha: ${{ github.event.inputs.release_sha }}",
-            1,
-        )
-        path.write_text(head + "  deploy-projection-pump:\n" + tail, encoding="utf-8")
-        self.assertIn(
-            "projection pump deployment must pass the admitted SHA to its composite action", CHECKER.validate(root)
-        )
-
-        root = self.fixture_root()
-        path = root / CHECKER.MANUAL_WORKFLOW_PATH
-        text = path.read_text(encoding="utf-8")
-        renamed = text.replace("  deploy-projection-pump:\n", "  deploy-projection-pump-renamed:\n", 1)
-        path.write_text(renamed, encoding="utf-8")
-        self.assertIn("manual backend deploy is missing its projection pump deployment job", CHECKER.validate(root))
 
     def test_manual_workflow_rejects_boundary_dependency_bypasses(self) -> None:
         root = self.fixture_root()

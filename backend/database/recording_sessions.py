@@ -15,8 +15,10 @@ from typing import Any, Literal, Mapping, TypedDict
 from google.cloud import firestore
 from config.server_batch import owned as server_batch_owned
 from config import listen_reconnect
+from config.batch_pipeline_projection_rebuild import enabled as projection_debt_enabled
 
-from database import conversations as conversations_db, transcript_pointer, episode_empty_members
+from database import conversations as conversations_db, record_projection_rebuild, transcript_pointer
+from database.conversation_epoch import EpochWriter, bump_conversation_epoch
 from database.quiet_check_retirement import stop_quiet_check_for_conversation
 from database._client import get_firestore_client
 from database.people_stats_cache import invalidate_people_stats_cache
@@ -55,6 +57,16 @@ class RecordingSessionEvent(TypedDict):
     lifecycle_sequence: int
     accepted: bool
     discard_reason: str | None
+
+
+def _preserve_registered_audio(conversation: Mapping[str, Any]) -> bool:
+    """An empty-row cleanup never authorizes deleting a registered recording."""
+    return bool(
+        conversation.get('audio_files')
+        or conversation.get('server_batch_audio_received') is True
+        or conversation.get('server_batch_audio_start') is not None
+        or conversation.get('server_batch_audio_end') is not None
+    )
 
 
 def _now() -> datetime:
@@ -281,6 +293,12 @@ def tombstone_and_delete_empty_conversation(
     )
     session_ref = _session_ref(client, uid, recording_session_id) if recording_session_id else None
 
+    marker = record_projection_rebuild.marker_ref(client, uid, conversation_id) if projection_debt_enabled() else None
+    # Keep the original version across transaction retries. A later producer
+    # restamp belongs to the repair consumer, even if cleanup still removes the row.
+    observed_marker = marker.get() if marker is not None else None
+    marker_version = observed_marker.update_time if observed_marker is not None and observed_marker.exists else None
+
     @firestore.transactional
     def _delete_empty(transaction: Any) -> bool:
         # The guard authorizes the owner before even reading the row. It may
@@ -308,7 +326,7 @@ def tombstone_and_delete_empty_conversation(
             or conversation.get('is_locked')
             or conversation.get('sync_content_revision')
             or (server_batch_owned(conversation) and not closed_empty_batch)
-            or episode_empty_members.preserve_registered_audio(conversation)
+            or _preserve_registered_audio(conversation)
             or conversations_db.raw_conversation_has_content(uid, conversation)
         ):
             return False
@@ -337,7 +355,12 @@ def tombstone_and_delete_empty_conversation(
             ):
                 return False
 
-        episode_removal = episode_empty_members.prepare(transaction, client, uid, conversation_id, conversation)
+        if marker is not None and marker_version is not None:
+            current_marker = marker.get(transaction=transaction)
+            delete_marker = current_marker.exists and current_marker.update_time == marker_version
+        else:
+            delete_marker = False
+
         if session_ref is not None:
             session_snapshot = session_ref.get(transaction=transaction)
             if getattr(session_snapshot, 'exists', False):
@@ -362,11 +385,13 @@ def tombstone_and_delete_empty_conversation(
             # snapshot that belongs to the attempt that actually commits.
             deleted_conversation.clear()
             deleted_conversation.update(conversation)
-        episode_empty_members.apply(transaction, episode_removal)
+        if delete_marker:
+            transaction.delete(marker)
         transaction.delete(conversation_ref)
         return True
 
-    deleted = transcript_pointer.run_preloaded_transactional(client, _delete_empty)
+    with bump_conversation_epoch(uid, conversation_id, writer=EpochWriter.EMPTY_DELETE):
+        deleted = transcript_pointer.run_preloaded_transactional(client, _delete_empty)
     if deleted:
         stop_quiet_check_for_conversation(uid, conversation_id, firestore_client=client)
         invalidate_people_stats_cache(uid)

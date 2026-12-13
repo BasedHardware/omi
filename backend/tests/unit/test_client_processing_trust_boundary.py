@@ -161,7 +161,6 @@ _SCAN_FILES: tuple[str, ...] = (
     'utils/task_intelligence/backend_capture.py',
     'utils/task_intelligence/contracts.py',
     # Chat RAG / retrieval (explicit, not a tree walk).
-    'utils/retrieval/rag.py',
     'utils/retrieval/hybrid.py',
     'utils/retrieval/agentic.py',
     'utils/retrieval/chat_scope.py',
@@ -211,14 +210,11 @@ _ALLOWED_SCOPES: FrozenSet[tuple[str, str]] = frozenset(
         ('routers/developer_segments_models.py', 'CreateConversationFromTranscriptRequest'),
         ('routers/developer.py', '_accepted_client_projection'),
         ('routers/developer.py', '_ingest_conversation_from_segments'),
-        # Encrypted continuation custody carries only the display projection;
-        # admission clears it when the underlying transcript is filtered.
+        ('routers/developer.py', '_process_validated_from_segments'),
+        # Admission clears the display projection when the underlying transcript is filtered.
         ('routers/developer_segments.py', 'admit_segments'),
-        ('routers/developer_segments.py', 'common'),
-        ('routers/developer_segments.py', 'continuation'),
-        ('routers/developer_segments.py', 'stage_chunk'),
         ('utils/conversations/process_conversation.py', '<module>'),
-        ('utils/conversations/process_conversation.py', 'process_conversation'),
+        ('utils/conversations/process_conversation.py', '_process_conversation_steps'),
         ('utils/conversations/process_conversation.py', '_attach_client_projection'),
         ('utils/conversations/process_conversation.py', '_store_deferred_conversation'),
         # Model-free backlog persistence: display projection never enters canonical structure.
@@ -287,10 +283,9 @@ PINNED_REFERENCES: FrozenSet[Reference] = frozenset(
         Reference('routers/developer.py', '_bind_projection_to_segments', 'ClientProcessing'),
         Reference('routers/developer.py', '_bind_late_client_projection', 'client_processing'),
         Reference('routers/developer.py', '_ingest_conversation_from_segments', 'client_projection'),
+        Reference('routers/developer.py', '_process_validated_from_segments', 'ClientProcessing'),
+        Reference('routers/developer.py', '_process_validated_from_segments', 'client_projection'),
         Reference('routers/developer_segments.py', 'admit_segments', 'client_processing'),
-        Reference('routers/developer_segments.py', 'common', 'client_processing'),
-        Reference('routers/developer_segments.py', 'continuation', 'client_processing'),
-        Reference('routers/developer_segments.py', 'stage_chunk', 'client_processing'),
         Reference('routers/conversations.py', '<module>', 'ClientProcessing'),
         Reference('models/conversation.py', 'ProcessConversationRequest', 'client_processing'),
         Reference('routers/conversations.py', '_accepted_client_projection', 'ClientProcessing'),
@@ -302,8 +297,8 @@ PINNED_REFERENCES: FrozenSet[Reference] = frozenset(
         Reference('routers/conversations.py', 'process_in_progress_conversation', 'client_processing'),
         Reference('routers/conversations.py', 'process_in_progress_conversation', 'client_projection'),
         Reference('utils/conversations/process_conversation.py', '<module>', 'ClientProcessing'),
-        Reference('utils/conversations/process_conversation.py', 'process_conversation', 'ClientProcessing'),
-        Reference('utils/conversations/process_conversation.py', 'process_conversation', 'client_projection'),
+        Reference('utils/conversations/process_conversation.py', '_process_conversation_steps', 'ClientProcessing'),
+        Reference('utils/conversations/process_conversation.py', '_process_conversation_steps', 'client_projection'),
         Reference('utils/conversations/process_conversation.py', '_store_budget_waiting', 'client_processing'),
         Reference('utils/conversations/process_conversation.py', '_attach_client_projection', 'ClientProcessing'),
         Reference('utils/conversations/process_conversation.py', '_attach_client_projection', 'client_processing'),
@@ -507,13 +502,12 @@ PINNED_CONVERSATION_DUMPS: FrozenSet[DumpSite] = frozenset(
         # field allowlist and feeds a hash, never a client or intelligence view.
         DumpSite('routers/developer.py', '_derived_client_session_id', 'model_dump'),
         DumpSite('routers/developer.py', '_ingest_conversation_from_segments', 'model_dump'),
+        DumpSite('routers/developer.py', '_process_validated_from_segments', 'model_dump'),
         # Blank-session retry identity hashes only fixed recording facts;
         # client_processing and other display projections are excluded. This
         # serialization derives the digest only; it is not persisted or sent
         # to an intelligence consumer.
         DumpSite('routers/developer.py', '_derived_client_session_id', 'model_dump'),
-        # Request serialization goes only to encrypted staging, never intelligence.
-        DumpSite('routers/developer_segments.py', 'stage_chunk', 'model_dump'),
         DumpSite('routers/developer.py', 'update_goal', 'model_dump'),
         # FolderEntity serialization for the Developer API folder response;
         # this path neither reads a Conversation nor feeds intelligence.
@@ -545,13 +539,10 @@ PINNED_CONVERSATION_DUMPS: FrozenSet[DumpSite] = frozenset(
         # CalendarMeetingContext only; derived member context is
         # persisted separately from Conversation.external_data.calendar_meeting_context.
         DumpSite('utils/conversations/process_conversation.py', '_enrich_meeting_context', 'model_dump'),
-        DumpSite('utils/conversations/process_conversation.py', '_emit_derived_effects', 'dict'),
-        DumpSite('utils/conversations/process_conversation.py', 'process_user_emotion', 'dict'),
-        DumpSite(
-            'utils/conversations/process_conversation.py',
-            'process_user_expression_measurement_callback',
-            'dict',
-        ),
+        DumpSite('utils/conversations/process_conversation.py', 'derived_effects_steps', 'dict'),
+        # Authenticated app-only list response after list redaction. The
+        # negotiated serializer feeds the HTTP response, never an intelligence sink.
+        DumpSite('routers/conversations.py', 'get_conversations', 'model_dump'),
         DumpSite('routers/conversations.py', 'process_in_progress_conversation', 'model_dump'),
         DumpSite('routers/conversations.py', 'finalize_conversation', 'model_dump'),
         DumpSite('routers/conversations.py', 'link_calendar_event', 'model_dump'),
@@ -592,7 +583,6 @@ PINNED_CONVERSATION_DUMPS: FrozenSet[DumpSite] = frozenset(
         DumpSite('database/task_recommendations.py', 'create_outcome', 'model_dump'),
         DumpSite('database/task_recommendations.py', 'replace_context_snapshot', 'model_dump'),
         DumpSite('database/task_recommendations.py', 'replace_open_loop_snapshot', 'model_dump'),
-        DumpSite('utils/apps.py', 'upsert_app_payment_link', 'model_dump'),
         DumpSite('utils/apps.py', 'update_persona_prompt', 'dict'),
         # generate_persona_prompt / generate_persona_desc dump MemoryDB records
         # (not Conversation) after switching the legacy memories read to the
@@ -643,6 +633,11 @@ PINNED_CONVERSATION_FIELDS: FrozenSet[str] = frozenset(
         'uses_custom_stt',
         # Server-only route arbitration metadata; Conversation marks it excluded from dumps.
         'record_lane_owner',
+        # Server-owned billing and first-open receipt, excluded from wire schemas and model dumps.
+        'idle_backlog',
+        # Server-only finalization ownership. Both fields are excluded from dumps and wire schemas.
+        'finalization_engine',
+        'finalization_owner_epoch',
         # Server-authored partial audio proof metadata, not client display text.
         'record_audio_partial',
         'structured',
@@ -768,6 +763,14 @@ PINNED_CONVERSATION_FIELDS: FrozenSet[str] = frozenset(
         # projection-family — it must survive the integration redactor so
         # clients receive it; the model serializer omits it when unset.
         'home_step',
+        # Server read projection (utils/conversations/transcribing_hold.py): the
+        # transcription wait ran out with no failure receipt. Never stored and
+        # never client-authored; NOT projection-family, clients need it to tell a
+        # held recording from a failed one. Omitted when unset.
+        'transcription_wait',
+        # Server-owned app projection from current batch-job evidence, never
+        # stored or accepted from clients. Not a client-processing field.
+        'transcription_admission',
         # Recordings and conversations (v3): written only by the server-side builder,
         # planner and processing settle (utils/conversations/v3/), never client-authored.
         # NOT projection-family: clients need them (Home visibility and tile state).
@@ -788,6 +791,10 @@ PINNED_CONVERSATION_FIELDS: FrozenSet[str] = frozenset(
         'tile_state',
         'title_locked',
         'v3_derived',
+        # Reliability experiment end_open_conversation: the End instant that closed the conversation,
+        # stamped by the live builder only. A timestamp, never client-authored text; the app matches
+        # its just-ended Home row by it. NOT projection-family.
+        'v3_manual_cut_at',
         'v3_pending',
         'v3_process_pending',
         'v3_recording_ids',
@@ -1000,7 +1007,6 @@ def test_scan_covers_required_plumbing() -> None:
         'utils/apps.py',
         'utils/app_integrations.py',
         'utils/llm/external_integrations.py',
-        'utils/retrieval/rag.py',
         'utils/llm/goals.py',
         'database/goals.py',
         'database/action_items.py',
@@ -1545,7 +1551,7 @@ PINNED_INVALIDATION_OPT_OUTS: FrozenSet[tuple[str, str]] = frozenset(
 _SEGMENT_MUTATION_FILES: tuple[str, ...] = (
     'routers/conversations.py',
     'routers/listen/transcripts.py',
-    'utils/sync/pipeline.py',
+    'utils/sync/legacy_segment_core.py',
     'utils/conversations/process_conversation.py',
 )
 
@@ -2365,6 +2371,16 @@ def test_capture_coverage_stays_on_app_views_and_out_of_integrations(render_mod,
 
 
 @pytest.mark.parametrize('locked', [False, True])
+def test_transcription_admission_stays_on_app_views_and_out_of_integrations(render_mod, locked):
+    conv = _make_conversation(is_locked=locked)
+    conv.transcription_admission = 'allowance_held'
+    assert 'transcription_admission' not in render_mod.PROJECTION_FAMILY_FIELDS
+    payload = render_mod.conversation_to_dict(conv)
+    assert render_mod.redact_conversation_for_list(dict(payload))['transcription_admission'] == 'allowance_held'
+    assert 'transcription_admission' not in render_mod.redact_conversation_for_integration(payload)
+
+
+@pytest.mark.parametrize('locked', [False, True])
 def test_internal_voice_match_scores_are_absent_from_client_and_integration_views(render_mod, locked):
     conv = _make_conversation(is_locked=locked)
     evidence = {'speaker_id': 0, 'stage': 'capture', 'owner_distance': 0.321}
@@ -2420,3 +2436,11 @@ def test_llm_checkpoints_are_server_only_and_survive_projection_invalidation(ren
 def test_note_quality_metadata_is_excluded_from_client_and_integration_dumps():
     assert Conversation.model_fields['title_content_units'].exclude is True
     assert Conversation.model_fields['notes_quality_filter_input_hash'].exclude is True
+
+
+def test_idle_billing_receipt_is_server_only(render_mod):
+    conv = _make_conversation(is_locked=False)
+    conv.idle_backlog = {'mode': 'full'}
+    assert 'idle_backlog' not in conv.model_dump()
+    assert 'idle_backlog' not in type(conv).model_json_schema()['properties']
+    assert 'idle_backlog' not in render_mod.redact_conversation_for_integration({'idle_backlog': conv.idle_backlog})

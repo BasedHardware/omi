@@ -8,10 +8,12 @@ import hashlib
 import json
 import struct
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import google_crc32c
-from google.api_core.exceptions import PreconditionFailed
+from cryptography.exceptions import InvalidTag
+from fastapi import HTTPException
+from google.api_core.exceptions import PreconditionFailed, ServiceUnavailable
 from google.cloud.exceptions import NotFound
 import pytest
 
@@ -25,11 +27,13 @@ from database.batch_pipeline_store import FirestoreStore
 from models.sync_job_status import SyncJobStartResponse, SyncJobStatusResponse
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from utils.batch_pipeline import live_upload, record_wal_handoff as handoff, record_wal_metrics as metrics
+from utils.batch_pipeline.artifact_reads import ArtifactReadLimit
 from utils.batch_pipeline.intake import durable_status
 from utils.other import storage
 from utils.other.local_storage import LocalStorageClient
-from utils.sync import record_token_lease
-from utils.sync.poll_limit import with_poll_hint
+from utils.sync import capture_manifest, record_token_lease
+from utils.sync.content_id import compute_sync_content_id
+from utils.sync.poll_limit import with_custody_hold_poll_hint
 
 UID, CID, NS = 'synthetic-wal-owner', 'synthetic-record', 'batch_pipeline_dev'
 ROW_PATH = ('users', UID, 'conversations', CID)
@@ -89,8 +93,11 @@ class Bucket:
         self.fail_at, self.after_upload = None, None
         self.size_delta, self.bad_checksum = 0, False
 
-    def blob(self, name):
-        return Blob(self, name)
+    def blob(self, name, generation=None):
+        blob = Blob(self, name)
+        if generation is not None:
+            blob.generation = generation
+        return blob
 
 
 def make_wal(tmp_path, ordinal, codec='pcm16', payload=None):
@@ -105,6 +112,7 @@ def world(monkeypatch, tmp_path):
     monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
     monkeypatch.setenv('ENCRYPTION_SECRET', 'synthetic-wal-handoff-test-secret')
     monkeypatch.setenv('RECORD_WAL_HANDOFF_ENABLED', 'true')
+    monkeypatch.setenv('RECORD_WAL_HANDOFF_SETTLE_ENABLED', 'false')
     monkeypatch.setenv('RECORD_TOKEN_LEASE_MODE', 'off')
     client = StrictFirestore({('users', UID): {'private_cloud_sync_enabled': True}, ROW_PATH: ROW})
     store = FirestoreStore(NS, firestore_client=client)
@@ -122,11 +130,11 @@ def world(monkeypatch, tmp_path):
     monkeypatch.setattr(live_upload, 'artifacts_for', forbidden)
     paths = [make_wal(tmp_path, ordinal) for ordinal in range(2)]
 
-    async def upload(upload_paths=None, **kwargs):
+    async def upload(upload_paths=None, *, content_id='synthetic-upload', **kwargs):
         return await live_upload.registered_record_response(
             uid=UID,
             conversation_id=CID,
-            content_id='synthetic-upload',
+            content_id=content_id,
             paths=paths if upload_paths is None else upload_paths,
             source='omi',
             client_device_id='synthetic-device',
@@ -150,6 +158,161 @@ def world(monkeypatch, tmp_path):
     return SimpleNamespace(client=client, store=store, bucket=bucket, paths=paths, upload=upload, rows=rows)
 
 
+@pytest.mark.parametrize('percent', [None, '0'])
+async def test_zero_position_cohort_uses_ordinary_coverage(world, monkeypatch, percent):
+    from config.record_audio import record_identity
+    from utils.batch_pipeline import record_lease_append, record_wal_duplicate as duplicate
+
+    monkeypatch.setenv('K_SERVICE', 'backend-sync')
+    monkeypatch.setenv('RECORD_WAL_DUPLICATE_SOURCE_FENCE_VERIFIED', 'true')
+    monkeypatch.delenv('RECORD_WAL_DUPLICATE_SHADOW_EPOCH', raising=False)
+    monkeypatch.delenv('RECORD_WAL_SOURCE_POSITIONS_ENABLED', raising=False)
+    monkeypatch.setenv('RECORD_WAL_HANDOFF_ENABLED', 'false')
+    monkeypatch.setenv('RECORD_WAL_HANDOFF_SETTLE_ENABLED', 'false')
+    if percent is None:
+        monkeypatch.delenv('RECORD_WAL_DUPLICATE_PERCENT', raising=False)
+    else:
+        monkeypatch.setenv('RECORD_WAL_DUPLICATE_PERCENT', percent)
+
+    canonical = record_identity(UID, CID)[0]
+    world.client.rows[(f'{NS}_intakes', 'bp_' + canonical)] = {'segment_ids': ['segment']}
+    world.client.rows[(f'{NS}_jobs', 'segment')] = {'state': 'committed'}
+    monkeypatch.setattr(live_upload, 'coverage_wait_memo_enabled', lambda: False)
+    monkeypatch.setattr(live_upload, 'artifacts_for', lambda _: object())
+    monkeypatch.setattr(live_upload.record_wal_sample, 'observe', AsyncMock())
+    retain = AsyncMock()
+    covered = Mock(return_value=False)
+    proof = AsyncMock(return_value=None)
+    monkeypatch.setattr(record_lease_append, 'retain_upload', retain)
+    monkeypatch.setattr(live_upload, '_covered', covered)
+    monkeypatch.setattr(duplicate, 'evaluate', proof)
+
+    ordinary = await world.upload()
+    positioned = await world.upload(capture_claims={world.paths[0].name: {'position': {}}})
+
+    proof.assert_not_awaited()
+    assert retain.await_count == covered.call_count == 2
+    assert ordinary.status_code == positioned.status_code == 503
+    assert ordinary.body == positioned.body
+
+
+@pytest.mark.parametrize(
+    'failure_at, failure',
+    [
+        ('inventory', ArtifactReadLimit('archive count limit')),
+        ('inventory', KeyError('missing manifest')),
+        ('inventory', ValueError('manifest must be a JSON object')),
+        ('inventory', OverflowError('manifest has an out-of-range rate')),
+        ('inventory', InvalidTag()),
+        ('parse', struct.error('truncated WAL')),
+        ('revalidate', ServiceUnavailable('final snapshot read failed')),
+        ('commit', ServiceUnavailable('uncertain CAS')),
+        ('timeout_before_commit', None),
+        ('timeout_after_commit', None),
+    ],
+)
+async def test_duplicate_settlement_only_falls_back_before_commit(world, monkeypatch, failure_at, failure):
+    from config.record_audio import record_identity
+    from utils.batch_pipeline import record_wal_duplicate as duplicate
+
+    job = 'bp_' + record_identity(UID, CID)[0]
+    world.client.rows[(f'{NS}_intakes', job)] = {'segment_ids': ['segment']}
+    world.client.rows[(f'{NS}_jobs', 'segment')] = {'state': 'committed'}
+    monkeypatch.setattr(duplicate, 'select', lambda *_: ('settle', None))
+
+    def staged(paths, budget, *, descriptors):
+        if failure_at == 'parse':
+            raise failure
+        descriptors['wal'] = {}
+        return [('wal', 1, [])]
+
+    monkeypatch.setattr(duplicate.sample, 'read_staged_packets', staged)
+    prepared = SimpleNamespace(prior=None, scope=SimpleNamespace(source={}))
+    late_dispatch = []
+
+    def reconcile_snapshot(*args, commit=False, before_commit=None, **kwargs):
+        if not commit:
+            return prepared
+        if failure_at == 'commit':
+            before_commit()
+        else:
+            late_dispatch.append(before_commit)
+        raise failure
+
+    reconcile = Mock(side_effect=reconcile_snapshot)
+    monkeypatch.setattr(duplicate.ledger, 'reconcile', reconcile)
+    inventory = Mock(side_effect=failure if failure_at == 'inventory' else None)
+    monkeypatch.setattr(duplicate, '_inventory', inventory)
+    monkeypatch.setattr(duplicate, '_placements', lambda *_: (['proved'], False))
+    monkeypatch.setattr(duplicate, '_recheck', lambda *_: None)
+    legacy = AsyncMock(return_value=live_upload.JSONResponse(status_code=202, content={'job_id': job}))
+    monkeypatch.setattr(live_upload, '_answer_registered_upload', legacy)
+
+    if failure is None:
+        timeout = asyncio.timeout(None)
+        monkeypatch.setattr(duplicate.asyncio, 'timeout', lambda _: timeout)
+
+        async def offload(executor, body, *args, **kwargs):
+            if kwargs.get('commit'):
+                if failure_at == 'timeout_after_commit':
+                    kwargs['before_commit']()
+                else:
+                    late_dispatch.append(kwargs['before_commit'])
+                timeout.reschedule(asyncio.get_running_loop().time())
+                await asyncio.Future()
+            return body(*args, **kwargs)
+
+        monkeypatch.setattr(duplicate, 'run_blocking', offload)
+
+    response = await world.upload(upload_paths=world.paths[:1], capture_claims={'wal': {}})
+    if failure_at in ('commit', 'timeout_after_commit'):
+        assert response.status_code == 503
+        legacy.assert_not_awaited()
+        if failure_at == 'commit':
+            assert reconcile.call_count == 2 and reconcile.call_args.kwargs['commit'] is True
+    else:
+        assert response.status_code == 202
+        legacy.assert_awaited_once()
+        assert (
+            reconcile.call_count
+            == {'parse': 0, 'inventory': 1, 'revalidate': 2, 'timeout_before_commit': 1}[failure_at]
+        )
+        if late_dispatch:
+            with pytest.raises(ArtifactReadLimit, match='cancelled before dispatch'):
+                late_dispatch[0]()
+
+
+async def test_legacy_coverage_cannot_replace_a_concurrently_settled_alias(world, monkeypatch):
+    from config.record_audio import record_identity
+    from config.record_wal_duplicate import RECEIPT_FIELD
+    from utils.batch_pipeline import record_lease_append
+
+    monkeypatch.setenv('RECORD_WAL_HANDOFF_ENABLED', 'false')
+    monkeypatch.setattr(live_upload, 'coverage_wait_memo_enabled', lambda: False)
+    monkeypatch.setattr(record_lease_append, 'retain_upload', AsyncMock())
+    monkeypatch.setattr(live_upload, 'artifacts_for', lambda _: object())
+    legacy = Mock(side_effect=AssertionError('legacy status must not redrive a settled alias'))
+    monkeypatch.setattr(live_upload, 'durable_status', legacy)
+    canonical = record_identity(UID, CID)[0]
+    job = 'bp_' + canonical
+    world.client.rows[(f'{NS}_intakes', job)] = {'segment_ids': ['segment']}
+    world.client.rows[(f'{NS}_jobs', 'segment')] = {'state': 'committed'}
+    original = {'dispatch_protocol': 'batch_v1', 'job_id': job, 'status': 'completed'}
+    world.store.run(lambda tx: tx.put('content', f'{UID}/{canonical}', original))
+    alias_key = f'{UID}/synthetic-upload'
+    winner = {**original, 'record_content_id': canonical, RECEIPT_FIELD: {'scope': 'synthetic'}}
+
+    def covered(*args):
+        world.store.run(lambda tx: tx.put('content', alias_key, winner))
+        return True
+
+    monkeypatch.setattr(live_upload, '_covered', covered)
+    response = await world.upload()
+    assert response.status_code == 503
+    assert world.store.run(lambda tx: tx.get('content', alias_key)) == winner
+    legacy.assert_not_called()
+
+
 async def test_all_files_accepted_before_decode_and_completed_native_job_never_completes_upload(world):
     response = await world.upload()
     assert response.status_code == 202
@@ -162,8 +325,7 @@ async def test_all_files_accepted_before_decode_and_completed_native_job_never_c
         SyncJobStatusResponse(**status)
         assert status['status'] == 'processing' and status.get('result') is None
         assert status['reason_code'] == database.PENDING_REASON
-        assert with_poll_hint(status)['poll_after_ms'] == 300000
-        assert with_poll_hint(status, surface_open=True)['poll_after_ms'] == 300000
+        assert with_custody_hold_poll_hint(status)['poll_after_ms'] == 300000
     assert len(world.bucket.rows) == len(world.rows('wal_files')) == len(world.rows('wal_obligations')) == 2
     assert len(world.rows('wal_outbox')) == 2
     assert world.client.rows[ROW_PATH]['record_upload_revision'] == 8
@@ -370,6 +532,14 @@ def test_opus_frame_header_must_match_declared_frame_geometry(tmp_path):
         handoff.inspect_files([path])
 
 
+def test_unstructured_sibling_does_not_hide_invalid_structured_frames(tmp_path):
+    alternate = tmp_path / 'audio_omi_pcm16_16000_1_fs160_clkerun1_1700000000.bin'
+    alternate.write_bytes(make_wal(tmp_path, 0).read_bytes())
+    invalid = make_wal(tmp_path, 1, payload=b'\x00')
+    with pytest.raises(ValueError, match='invalid PCM frame'):
+        handoff.inspect_files([alternate, invalid])
+
+
 def test_filename_binding_changes_identity_even_with_identical_bytes(tmp_path):
     first, second = make_wal(tmp_path, 0), make_wal(tmp_path, 1)
     second.write_bytes(first.read_bytes())
@@ -472,8 +642,11 @@ async def test_local_storage_adapter_retains_verified_originals_across_restart(w
     assert (await world.upload()).status_code == 202
 
 
-def test_unset_admission_is_off_for_reader_first_deployment(monkeypatch):
+def test_unset_admission_is_on_by_default_with_explicit_kill_switch(monkeypatch):
+    # SCA-5807: every serving reader has been receipt-capable since 2026-11-15.
     monkeypatch.delenv('RECORD_WAL_HANDOFF_ENABLED', raising=False)
+    assert config.handoff_enabled() is True
+    monkeypatch.setenv('RECORD_WAL_HANDOFF_ENABLED', 'false')
     assert config.handoff_enabled() is False
 
 
@@ -485,6 +658,18 @@ async def test_plain_status_lookup_is_receipt_capable_even_with_admission_unset(
         intake, 'shadow_from_env', Mock(side_effect=AssertionError('WAL status used ordinary jobstore'))
     )
     assert intake.get_durable_job_status(accepted['job_id'], UID)['status'] == 'processing'
+    original_check = database.assert_batch_write_allowed
+    denied = Mock(side_effect=BatchPrivacyBlocked('account_deleted'))
+    monkeypatch.setattr(database, 'assert_batch_write_allowed', denied)
+    assert intake.get_durable_job_status(accepted['job_id'], UID)['status'] == 'processing'
+    denied.assert_not_called()
+    with pytest.raises(HTTPException) as foreign_owner:
+        intake.get_durable_job_status(accepted['job_id'], 'other-owner')
+    assert foreign_owner.value.status_code == 404
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"bpp_status_skip":0}')
+    with pytest.raises(BatchPrivacyBlocked, match='account_deleted'):
+        intake.get_durable_job_status(accepted['job_id'], UID)
+    monkeypatch.setattr(database, 'assert_batch_write_allowed', original_check)
     assert (await world.upload()).status_code == 202
     assert world.bucket.attempts == 2
 
@@ -569,7 +754,11 @@ def test_invalid_opus_duration_headers_fail_closed_without_native_library(monkey
         audio_opus.opus_packet_samples(packet, 16000)
 
 
-async def test_quota_release_is_exactly_once_and_preserves_other_files(world):
+async def test_quota_release_is_exactly_once_and_preserves_other_files(world, monkeypatch):
+    from utils.observability import queue_flow_transaction
+
+    flow = Mock()
+    monkeypatch.setattr(queue_flow_transaction, 'record_queue_rows', flow)
     assert (await world.upload()).status_code == 202
     files = list(world.rows('wal_files'))
     reference = world.client.collection(NS + '_intakes').document(files[0])
@@ -579,6 +768,10 @@ async def test_quota_release_is_exactly_once_and_preserves_other_files(world):
     capacity.erase_file(world.client, reference, UID)
     capacity.erase_file(world.client, reference, UID)
     assert capacity.sample(world.client) == {'bytes': 356, 'files': 1}
+    assert [c.args for c in flow.call_args_list if c.args[0] == 'record_wal_handoff'] == [
+        ('record_wal_handoff', 'in', 2),
+        ('record_wal_handoff', 'done', 1),
+    ]
     assert len(world.rows('wal_files')) == len(world.bucket.rows) == 1
 
 
@@ -591,3 +784,93 @@ async def test_quota_release_reproves_erase_authority_before_counters_change(wor
     with pytest.raises(BatchPrivacyBlocked):
         capacity.erase_file(world.client, reference, UID, fence=fence)
     assert capacity.sample(world.client) == before and len(world.rows('wal_files')) == 2
+
+
+async def test_scoped_recovery_verifies_object_on_replay_after_commit_crash(world, monkeypatch):
+    monkeypatch.setenv('RECORD_WAL_HANDOFF_ENABLED', 'false')
+    monkeypatch.setenv('RECORD_WAL_HANDOFF_SETTLE_ENABLED', 'false')
+
+    async def uncovered(*args, **kwargs):
+        return live_upload._pending(live_upload.RecordUploadWait.AUDIO_COVERAGE_UNPROVEN)
+
+    monkeypatch.setattr(live_upload, '_answer_registered_upload', uncovered)
+    paths = world.paths[:1]
+    claim = {'name': paths[0].name, 'sha256': hashlib.sha256(paths[0].read_bytes()).hexdigest()}
+    grant = capture_manifest.issue_coverage_recovery_handle(UID, ROW['client_device_id'], CID, claim)
+    recovery = {'coverage_recovery_handle': grant, 'content_id': compute_sync_content_id(UID, paths)}
+    assert (await world.upload(paths)).status_code == 503
+    assert not world.bucket.rows
+
+    original = handoff.run_blocking
+
+    async def interrupt(executor, function, *args, **kwargs):
+        if function is database.commit:
+            raise asyncio.CancelledError()
+        return await original(executor, function, *args, **kwargs)
+
+    monkeypatch.setattr(handoff, 'run_blocking', interrupt)
+    with pytest.raises(asyncio.CancelledError):
+        await world.upload(paths, **recovery)
+    assert len(world.bucket.rows) == 1 and not world.rows('wal_obligations')
+    assert paths[0].exists()
+    assert not any(receipt['state'] == 'accepted' for receipt in world.rows('wal_handoffs').values())
+
+    monkeypatch.setattr(handoff, 'run_blocking', original)
+    object_row = next(iter(world.bucket.rows.values()))
+    raw = object_row['raw']
+    object_row['raw'] = raw[:-1] + bytes([raw[-1] ^ 1])
+    original_archive = handoff.archive_record_wal_bytes
+    verification_failures = []
+
+    def observe_verification(*args):
+        try:
+            return original_archive(*args)
+        except InvalidTag as error:
+            verification_failures.append(error)
+            raise
+
+    monkeypatch.setattr(handoff, 'archive_record_wal_bytes', observe_verification)
+    refused = await world.upload(paths, **recovery)
+    assert refused.status_code == 503
+    assert len(verification_failures) == 1
+    assert live_upload.RECOVERY_HEADER not in refused.headers
+    assert not world.rows('wal_obligations')
+
+    object_row['raw'] = raw
+    accepted = await world.upload(paths, **recovery)
+    assert accepted.status_code == 202
+    job_id = json.loads(accepted.body)['job_id']
+    assert durable_status(world.store, UID, job_id)['status'] == 'processing'
+    assert paths[0].exists()
+    assert len(world.bucket.rows) == len(world.rows('wal_obligations')) == len(world.rows('wal_outbox')) == 1
+    assert sum(row['state'] == 'accepted' for row in world.rows('wal_handoffs').values()) == 1
+
+
+async def test_regional_wal_route_survives_failure_and_percent_rollback(world, monkeypatch):
+    regional = Bucket()
+    regional.name = 'synthetic-wal-regional'
+    buckets = {world.bucket.name: world.bucket, regional.name: regional}
+    monkeypatch.setattr(storage, '_get_storage_client', lambda: SimpleNamespace(bucket=buckets.__getitem__))
+    monkeypatch.setenv('BUCKET_AUDIO_CANONICAL_REGIONAL', regional.name)
+    monkeypatch.setenv('AUDIO_CANONICAL_REGIONAL_WAL_PERCENT', '100')
+    regional.fail_at = 2
+
+    with pytest.raises(OSError, match='synthetic write failure'):
+        await handoff.handoff(
+            store=world.store, uid=UID, cid=CID, paths=world.paths, source='omi', device='synthetic-device'
+        )
+
+    monkeypatch.setenv('AUDIO_CANONICAL_REGIONAL_WAL_PERCENT', '0')
+    result = await handoff.handoff(
+        store=world.store, uid=UID, cid=CID, paths=world.paths, source='omi', device='synthetic-device'
+    )
+    assert result is not None
+    assert len(regional.rows) == 2
+    assert not world.bucket.rows
+    files = world.rows('wal_files')
+    assert len(files) == 2
+    assert all(row['archive_bucket'] == regional.name for row in files.values())
+    assert all(row['uri'].startswith(f'gs://{regional.name}/record-wal/') for row in files.values())
+    for row in files.values():
+        storage.delete_record_wal_original(UID, row['receipt'])
+    assert not regional.rows

@@ -33,14 +33,15 @@ def held_without_recovery(job: dict) -> bool:
     way its encrypted audio stays server-side for a reviewed operator redrive.
     """
     retained_dead = job.get('state') == 'dead' and job.get('dead_letter_reason') in {'held_expired', 'input_expiring'}
-    if (job.get('state') != 'quarantined' and not retained_dead) or job.get('result'):
+    parked = job.get('state') == 'quarantine_parked'
+    if (job.get('state') != 'quarantined' and not retained_dead and not parked) or job.get('result'):
         return False
     if any(
         isinstance(job.get(key), dict) and job[key].get('state') not in {'completed', 'failed_held'}
         for key in OPERATOR_INTENTS
     ):
         return False
-    if retained_dead or job.get('recovery_state') == 'failed_held':
+    if parked or retained_dead or job.get('recovery_state') == 'failed_held':
         return True
     raw = (job.get('policy_parts') or {}).get('recovery')
     return (
@@ -48,4 +49,22 @@ def held_without_recovery(job: dict) -> bool:
         and not job.get('recovery')
         and isinstance(raw, dict)
         and not RecoveryPolicy.from_dict(raw).recovery_enabled
+    )
+
+
+def assignment_held_without_recovery(job: dict, entry: dict) -> bool:
+    """An assignment-quarantined unit that nothing automatic will change.
+
+    The quarantined receipt is replay-fenced and the job is recovery-held: no
+    sweep reassigns the row and no worker redrive is pending. Only a reviewed
+    operator redrive (for example after a discarded record is restored) can
+    move it; until then its committed result and encrypted audio stay put.
+    """
+    if (entry.get('projection') or {}).get('state') != 'quarantined':
+        return False
+    if job.get('recovery_state') != 'held':
+        return False
+    return not any(
+        isinstance(job.get(key), dict) and job[key].get('state') not in {'completed', 'failed_held'}
+        for key in OPERATOR_INTENTS
     )

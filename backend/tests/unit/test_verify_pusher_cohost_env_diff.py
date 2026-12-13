@@ -239,21 +239,13 @@ def test_ledger_switch_off_on_pusher_fails(gate: SimpleNamespace, chart_fixture:
     'key',
     [
         'EPISODE_COMPOSER_DEFAULT_CONTEXT_ENABLED',
-        'EPISODE_COMPOSER_CONTEXT_ENABLED',
-        'EPISODE_COMPOSER_DETAIL_ENABLED',
-        'EPISODE_COMPOSE_TRANSCRIPT_WAIT_ENABLED',
-        'EPISODE_COMPOSE_TRANSCRIPT_READY_ENABLED',
-        'EPISODE_COMPOSE_SETTLED_TERMINAL_ENABLED',
-        'EPISODE_COMPOSE_ANCHORED_WAIT_ENABLED',
-        'EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED',
         'HOME_SETTLED_EMPTY_WIRE_ENABLED',
         'CONVERSATION_NOTES_SCALED_DETAIL_ENABLED',
     ],
 )
 def test_episode_switch_missing_on_either_cohost_refuses_roll(gate, chart_fixture, env, key):
     values = chart_fixture / f'backend/charts/pusher/{env}_omi_pusher_values.yaml'
-    value = 'false' if key == 'EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED' else 'true'
-    replace_once(values, f'  - name: {key}\n    value: "{value}"\n', '')
+    replace_once(values, f'  - name: {key}\n    value: "true"\n', '')
     assert any(
         f'required identical flag {key} is missing on pusher' in error
         for error in gate.validate_preflight(chart_fixture)
@@ -433,6 +425,15 @@ def test_web_batch_cohort_is_listen_admission_only(gate: SimpleNamespace, monkey
 )
 def test_quality_switch_binding_cannot_disappear_from_its_owning_cohost(gate, chart_fixture, environment, chart, key):
     values = chart_fixture / 'backend/charts' / chart / f'{environment}_omi_{chart.replace("-", "_")}_values.yaml'
-    value = 'false' if key == 'EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED' else 'true'
-    replace_once(values, f'  - name: {key}\n    value: "{value}"\n', '')
+    replace_once(values, f'  - name: {key}\n    value: "true"\n', '')
     assert any(key in error and 'no longer' in error for error in gate.validate_preflight(chart_fixture))
+
+
+@pytest.mark.parametrize('chart', ['backend-listen', 'pusher'])
+def test_cohost_cannot_reopen_late_erasure(gate: SimpleNamespace, chart_fixture: Path, chart: str) -> None:
+    values = chart_fixture / 'backend/charts' / chart / f'prod_omi_{chart.replace("-", "_")}_values.yaml'
+    replace_once(values, '"bpp_generation_memo":100,', '"bpp_generation_memo":100,"bpp_late_erasure_execute":5,')
+
+    errors = gate.validate_preflight(chart_fixture)
+
+    assert any("unexplained literal value diff for shared env FIRESTORE_READ_LEVERS" in error for error in errors)

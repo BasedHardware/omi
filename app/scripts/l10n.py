@@ -26,6 +26,7 @@ from typing import Any
 KEY_RE = re.compile(r"^[a-z][a-zA-Z0-9]*$")
 ARB_NAME_RE = re.compile(r"^app_([A-Za-z0-9_]+)\.arb$")
 IDENT_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
+ENGLISH_FALLBACK = "allowEnglishFallback"
 class L10nError(Exception):
     """User-facing failure; message is printed and the process exits 1."""
 
@@ -474,6 +475,11 @@ def apply_set(
                 existing.update(meta)
                 new[f"@{key}"] = existing
         out[locale] = new
+    english = out["en"]
+    metadata_key = f"@{key}"
+    metadata = english.get(metadata_key)
+    if isinstance(metadata, dict) and ENGLISH_FALLBACK in metadata:
+        english[metadata_key] = {name: value for name, value in metadata.items() if name != ENGLISH_FALLBACK}
     return out
 
 
@@ -844,7 +850,7 @@ def cmd_set(args: argparse.Namespace) -> int:
     meta = metadata_for(description, placeholders) if update_meta else None
     validate_new_values(translations, args.key, use_escaping=use_escaping)
     updated = apply_set(loaded, args.key, translations, meta, update_meta)
-    if not update_meta and values_and_meta_identical(loaded, args.key, translations, loaded["en"].get(f"@{args.key}") if isinstance(loaded["en"].get(f"@{args.key}"), dict) else None):
+    if not update_meta and updated == loaded:
         print(f"already up to date: {args.key}")
         return 0
     do_codegen = is_flutter_app(app_dir)
@@ -879,12 +885,20 @@ def cmd_check(args: argparse.Namespace) -> int:
     arb_dir, app_dir = resolve_dirs(args)
     by_locale = discover_arb_files(arb_dir)
     loaded = load_all_arbs(by_locale)
-    template_keys = message_keys(loaded["en"])
+    english_arb = loaded["en"]
+    template_keys = message_keys(english_arb)
+    translated_keys = set().union(*(message_keys(data) for locale, data in loaded.items() if locale != "en"))
+    # The fill lane can take a marked key from English-only to complete.
+    # Once any translation exists, every locale must provide one.
+    fallback_keys = {
+        key for key in template_keys - translated_keys
+        if isinstance(metadata := english_arb.get(f"@{key}"), dict) and metadata.get(ENGLISH_FALLBACK) is True
+    }
     use_escaping = read_use_escaping(app_dir)
     errors: list[str] = []
     for locale, data in sorted(loaded.items()):
         keys = message_keys(data)
-        missing = template_keys - keys
+        missing = template_keys - keys - fallback_keys
         extra = keys - template_keys
         if missing:
             errors.append(f"{locale}: missing {', '.join(sorted(missing)[:12])}{'…' if len(missing) > 12 else ''}")

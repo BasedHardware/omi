@@ -12,7 +12,10 @@ import android.content.SharedPreferences
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.MainThread
 import androidx.core.app.NotificationCompat
@@ -36,6 +39,7 @@ class SyncTransferForegroundService : Service() {
         private const val EXTRA_TEXT = "notification_text"
         private const val ACTION_STOP = "com.friend.ios.sync.STOP"
         @Volatile private var cancellationRequested = false
+        @Volatile private var activeService: SyncTransferForegroundService? = null
         internal const val TIMEOUT_PREFS = "sync_transfer_timeout"
 
         private fun timeoutPolicy(context: Context) = DataSyncTimeoutPolicy(
@@ -73,6 +77,7 @@ class SyncTransferForegroundService : Service() {
             // the queued command. A pending START still promotes before it
             // observes this flag and shuts down without acquiring a wake lock.
             cancellationRequested = true
+            activeService?.stopWakeLock()
             try {
                 // stopService can cancel an accepted foreground start before
                 // its callbacks run. Android 16 then crashes the process even
@@ -85,9 +90,23 @@ class SyncTransferForegroundService : Service() {
                 Log.w(TAG, "Failed to stop sync-transfer foreground service: ${e.message}")
             }
         }
+
+        /** Only real bulk BLE packets extend an existing transfer lease. */
+        internal fun onBleTransferProgress() {
+            if (!cancellationRequested) activeService?.queueWakeLockRenewal()
+        }
     }
 
     private var wakeLock: PowerManager.WakeLock? = null
+    private val handler = Handler(Looper.getMainLooper())
+    private val wakeLockLease by lazy {
+        SyncTransferWakeLock(
+            boundedWakeLockEnabled = getSharedPreferences("ble_power", MODE_PRIVATE)
+                .getBoolean("boundedWakeLockEnabled", true),
+            acquire = ::acquireWakeLock,
+            release = ::releaseWakeLock,
+        )
+    }
     private val timeoutPolicy by lazy { timeoutPolicy(this) }
 
     override fun onCreate() {
@@ -125,21 +144,19 @@ class SyncTransferForegroundService : Service() {
         // the foreground deadline for an already-accepted cold start.
         if (!timeoutPolicy.canStart()) {
             Log.w(TAG, "dataSync timeout refusal window active; stopping queued sync keep-alive start")
+            stopWakeLock()
             stopSelf()
             return START_NOT_STICKY
         }
+        // A queued stop after a fresh start has been accepted cannot stop,
+        // downgrade or renew that start. Its own start command handles promotion.
+        if (intent?.action == ACTION_STOP && !cancellationRequested) return START_NOT_STICKY
         // Each accepted start has a foreground obligation, including a start
         // delivered to an existing instance or immediately followed by stop.
         promoteColdStart()
         if (cancellationRequested) {
-            // Decide solely from our own flag, not from this intent's own
-            // action. A later start() resets the flag synchronously, before
-            // the system delivers this queued ACTION_STOP -- so a stale stop
-            // whose action is literally ACTION_STOP must still fall through
-            // and keep the newer transfer alive. stopSelfResult(startId)'s
-            // built-in staleness check can't catch this: it only compares
-            // against starts already *delivered* to onStartCommand, not
-            // ones merely sent to the system ahead of this queued stop.
+            // The flag also covers a START accepted before the caller requested stop.
+            stopWakeLock()
             stopSelfResult(startId)
             return START_NOT_STICKY
         }
@@ -148,10 +165,12 @@ class SyncTransferForegroundService : Service() {
         // stopping, including when the early promotion could not complete.
         val notification = buildNotification(intent?.getStringExtra(EXTRA_TEXT))
         if (!promoteToForeground(notification)) {
+            stopWakeLock()
             stopSelfResult(startId)
             return START_NOT_STICKY
         }
-        acquireWakeLock()
+        wakeLockLease.start(SystemClock.elapsedRealtime())
+        activeService = this
         return START_NOT_STICKY
     }
 
@@ -208,28 +227,41 @@ class SyncTransferForegroundService : Service() {
 
     private fun stopForTimeout() {
         Log.w(TAG, "Foreground service time limit reached; stopping sync keep-alive")
-        releaseWakeLock()
+        stopWakeLock()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
     override fun onDestroy() {
-        releaseWakeLock()
+        stopWakeLock()
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
     }
 
-    private fun acquireWakeLock() {
-        if (!SyncTransferKeepAlivePolicy.shouldHoldPartialWakeLock(true)) return
-        if (wakeLock?.isHeld == true) return
-        val pm = getSystemService(PowerManager::class.java) ?: return
-        wakeLock = pm.newWakeLock(
-            PowerManager.PARTIAL_WAKE_LOCK,
-            SyncTransferKeepAlivePolicy.WAKE_LOCK_TAG
-        ).apply {
-            setReferenceCounted(false)
-            acquire()
+    private fun queueWakeLockRenewal() {
+        val ticket = wakeLockLease.claimProgress(SystemClock.elapsedRealtime()) ?: return
+        handler.post {
+            if (!cancellationRequested && activeService === this) {
+                wakeLockLease.renew(ticket, SystemClock.elapsedRealtime())
+            }
         }
+    }
+
+    private fun stopWakeLock() {
+        if (activeService === this) activeService = null
+        wakeLockLease.stop()
+    }
+
+    @SuppressLint("WakelockTimeout") // The unbounded call is the explicit legacy rollback.
+    private fun acquireWakeLock(timeoutMs: Long?) {
+        val held = wakeLock ?: run {
+            val pm = getSystemService(PowerManager::class.java) ?: return
+            pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, SyncTransferKeepAlivePolicy.WAKE_LOCK_TAG).also {
+                it.setReferenceCounted(false)
+                wakeLock = it
+            }
+        }
+        if (timeoutMs != null) held.acquire(timeoutMs) else if (!held.isHeld) held.acquire()
     }
 
     private fun releaseWakeLock() {

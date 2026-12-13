@@ -151,8 +151,13 @@ def test_foreground_deadline_exceeds_what_the_provider_needs():
 def test_the_foreground_family_stays_closed_over_its_members():
     """The class guard: every whole-transcript lane that runs while a user waits."""
     assert model_config._FOREGROUND_TIMEOUT_FEATURES == frozenset(
-        {"conv_structure", "conv_app_result", "daily_summary", "memory_l1"}
+        {"conv_structure", "conv_app_result", "daily_summary", "memory_l1", "external_structure"}
     )
+
+
+def test_external_structure_declares_the_foreground_deadline():
+    """Sixth instance (SCA-7415): the dev text-source create path timed out at 15s -> retryable 503."""
+    assert model_config.feature_request_timeout("external_structure") == model_config.FOREGROUND_REQUEST_TIMEOUT_SECONDS
 
 
 def test_a_background_feature_keeps_the_default_deadline():

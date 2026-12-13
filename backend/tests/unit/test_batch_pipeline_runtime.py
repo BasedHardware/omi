@@ -11,12 +11,14 @@ import urllib.request
 
 import numpy as np
 from prometheus_client import CollectorRegistry
+from prometheus_client.parser import text_string_to_metric_families
 import pytest
 
 from config.batch_pipeline_providers import provider_config
 from diarizer import batch_pipeline_runtime as runtime
 from diarizer.batch_pipeline import SAMPLE_RATE
 from diarizer.batch_pipeline_models import ParakeetWords, pin_parakeet_decoding
+from utils.other.private_sync_get_metrics import CALLS
 
 
 class FakeASR:
@@ -197,7 +199,7 @@ def test_firestore_probe_is_served_by_every_child_before_parent_merge():
     from database.firestore_document_probe import FIRESTORE_BILLED_READS, FIRESTORE_BILLED_READS_BY_CALLER
 
     FIRESTORE_BILLED_READS.labels('other', 'query', 'unattributed').inc(7)
-    FIRESTORE_BILLED_READS_BY_CALLER.labels('other', 'query', 'tests:batch_export').inc(7)
+    FIRESTORE_BILLED_READS_BY_CALLER.labels('other', 'query', 'tests:batch_export', 'other', 'other').inc(7)
     pages = []
     for index in range(2):
         registry = CollectorRegistry()
@@ -219,6 +221,66 @@ def test_firestore_probe_is_served_by_every_child_before_parent_merge():
         observed = [s for s in samples if s.name == name and s.labels['collection'] == 'other']
         assert {s.labels['worker_process'] for s in observed} == {'0', '1'}
         assert all(s.value >= 7 for s in observed)
+
+
+def test_worker_exports_logged_exception_events_for_the_error_loop_alarm():
+    """The batch worker serves its own registry, so omi-error-loop-repeating needs the counter there (SCA-8084)."""
+    import logging
+
+    from prometheus_client.parser import text_string_to_metric_families
+
+    from utils.observability import exception_events
+
+    registry = CollectorRegistry()
+    server = runtime.health_server(runtime.RuntimeState(), registry, 0, '127.0.0.1')
+    try:
+        assert exception_events.EXCEPTION_EVENTS in registry._collector_to_names
+        logging.getLogger('tests.worker').warning(
+            'event=sca8084_worker_probe outcome=retry exception_type=%s', 'KeyError'
+        )
+        with urllib.request.urlopen(f'http://127.0.0.1:{server.server_port}/metrics', timeout=5) as response:
+            page = response.read().decode()
+    finally:
+        server.shutdown()
+        server.server_close()
+    samples = [
+        sample
+        for family in text_string_to_metric_families(page)
+        for sample in family.samples
+        if sample.name == 'omi_log_exception_events_total' and sample.labels.get('event') == 'sca8084_worker_probe'
+    ]
+    assert [(s.labels['exception_type'], s.value) for s in samples] == [('KeyError', 1.0)]
+
+
+def test_enforced_write_audit_metrics_are_scraped_through_the_worker_pod():
+    from prometheus_client.parser import text_string_to_metric_families
+
+    from database import batch_privacy_write_audit as audit
+
+    audit.AUDIT_BY_ROLE.labels('worker', 'disagree_beyond_window').inc()
+    audit.AUDIT.labels('lease', 'disagree_beyond_window').inc()
+    audit.INCOMPLETE.labels('lease', 'dropped').inc()
+    server = runtime.health_server(runtime.RuntimeState(), CollectorRegistry(), 0, '127.0.0.1')
+    try:
+        with urllib.request.urlopen(f'http://127.0.0.1:{server.server_port}/metrics', timeout=5) as response:
+            page = runtime.merge_metrics([(0, response.read())])
+    finally:
+        server.shutdown()
+        server.server_close()
+    samples = {
+        (sample.name, frozenset(sample.labels.items())): sample.value
+        for family in text_string_to_metric_families(page.decode())
+        for sample in family.samples
+    }
+    for name, labels in (
+        ('omi_batch_pipeline_privacy_tokenless_audit_total', {'role': 'worker', 'outcome': 'disagree_beyond_window'}),
+        (
+            'omi_batch_pipeline_privacy_tokenless_write_audit_total',
+            {'site': 'lease', 'outcome': 'disagree_beyond_window'},
+        ),
+        ('omi_batch_pipeline_privacy_tokenless_write_audit_incomplete_total', {'site': 'lease', 'outcome': 'dropped'}),
+    ):
+        assert samples[name, frozenset({**labels, 'worker_process': '0'}.items())] >= 1
 
 
 def test_packing_probe_origin_is_exposed_once_by_worker_and_default_registry():
@@ -297,6 +359,53 @@ def test_queue_sampler_stays_fresh_while_pump_is_inside_a_long_batch(monkeypatch
         sampled = pump.samples
         await asyncio.sleep(0.05)
         assert pump.samples == sampled  # Sampler stops with supervision.
+
+    asyncio.run(check())
+
+
+def test_worker_sampler_renews_lease_during_a_slow_refresh(monkeypatch):
+    from tests.unit.test_batch_pipeline_scheduler import MemoryStore
+
+    monkeypatch.delenv('BATCH_PIPELINE_LEADER_LEASE_ENABLED', raising=False)
+    monkeypatch.delenv('FIRESTORE_READ_LEVERS', raising=False)
+
+    async def check():
+        clock = [100.0]
+        renewed = asyncio.Event()
+        loop = asyncio.get_running_loop()
+        stop = asyncio.Event()
+        follower_results = []
+        store = MemoryStore()
+        holder, follower = (
+            runtime.LeaderLease(store, runtime.WORKER_QUEUE_METRICS, ttl_seconds=0.3, clock=lambda: clock[0])
+            for _ in range(2)
+        )
+        acquire = holder.acquire
+
+        def signal_renewal():
+            result = acquire()
+            loop.call_soon_threadsafe(renewed.set)
+            return result
+
+        class Pump:
+            async def sample_metrics(self):
+                assert acquire()
+                clock[0] = 100.2
+                await renewed.wait()  # The fleet query is still in flight when renewal completes.
+                clock[0] = 100.31
+                follower_results.append(follower.acquire())
+                stop.set()
+
+            async def run(self, signal):
+                await signal.wait()
+
+        monkeypatch.setattr(holder, 'acquire', signal_renewal)
+        await asyncio.wait_for(
+            runtime.supervise(Pump(), runtime.RuntimeState(), stop, worker_sampler_lease=holder), timeout=5
+        )
+        assert follower_results == [False]
+        clock[0] = 100.51
+        assert follower.acquire()
 
     asyncio.run(check())
 
@@ -390,7 +499,8 @@ def test_startup_pins_precision_reuses_segmentation_and_owns_one_gpu(monkeypatch
     assert calls == startup_calls
 
 
-def test_process_composes_a_pump_with_fresh_dedicated_capacity(monkeypatch):
+@pytest.mark.parametrize('missing_go_setting', [None, 'URL', 'AUDIENCE'])
+def test_process_composes_a_pump_with_fresh_dedicated_capacity(monkeypatch, caplog, missing_go_setting):
     captured = {}
     model_worker = SimpleNamespace()
     monkeypatch.setattr(runtime, 'load_worker', lambda artifacts: model_worker)
@@ -400,6 +510,11 @@ def test_process_composes_a_pump_with_fresh_dedicated_capacity(monkeypatch):
     monkeypatch.delenv('BATCH_PIPELINE_WORKER_PIPELINE_DEPTH', raising=False)
     monkeypatch.delenv('BATCH_PIPELINE_STAGE_PROFILING_ENABLED', raising=False)
     monkeypatch.delenv('OMI_ENV_STAGE', raising=False)
+    monkeypatch.setenv('BATCH_PIPELINE_GO_COMPUTE_ENABLED', '1' if missing_go_setting else '0')
+    monkeypatch.setenv('BATCH_PIPELINE_GO_COMPUTE_URL', 'https://workerd.invalid')
+    monkeypatch.setenv('BATCH_PIPELINE_GO_COMPUTE_AUDIENCE', 'workerd-test')
+    if missing_go_setting:
+        monkeypatch.setenv('BATCH_PIPELINE_GO_COMPUTE_' + missing_go_setting, ' ')
 
     class Pump:
         def __init__(self, scheduler, worker, **kwargs):
@@ -411,10 +526,7 @@ def test_process_composes_a_pump_with_fresh_dedicated_capacity(monkeypatch):
             assert captured['timings'] is model_worker.timings is captured['worker'].timings
             snapshot = captured['capacity']()
             assert snapshot.available_slots == 4 and snapshot.max_item_seconds == 3600
-            assert (
-                not snapshot.shared_with_live
-                and snapshot.limits(snapshot.observed_at, shared_live_enabled=False)[0] == 4
-            )
+            assert snapshot.limits(snapshot.observed_at)[0] == 4
             stop.set()
 
     monkeypatch.setattr(runtime, 'Pump', Pump)
@@ -423,6 +535,13 @@ def test_process_composes_a_pump_with_fresh_dedicated_capacity(monkeypatch):
     asyncio.run(runtime.run_process(object(), object(), registry, state))
     assert not state.ready and captured['batch_size'] == 4
     assert captured['flights'] == 2
+    assert captured['metrics'].worker_sampler_leader.role == runtime.WORKER_QUEUE_METRICS
+    assert captured['metrics'].live_ready_leader is captured['leader']
+    shadow = captured['metrics'].claimable
+    assert shadow.leader.role == runtime.CLAIMABLE_CENSUS
+    assert shadow.leader is not captured['leader']
+    assert shadow.leader.ttl_seconds == runtime.claimable_ready.CENSUS_TTL
+    assert ('Go batch compute disabled' in caplog.text) == bool(missing_go_setting)
     # Profiling defaults off outside the dev stage: no histogram is registered.
     assert 'omi_batch_pipeline_stage_seconds' not in [metric.name for metric in registry.collect()]
 
@@ -461,12 +580,12 @@ def test_worker_pipeline_depth_ships_on_and_one_restores_serial_pump(monkeypatch
     assert worker_pipeline_depth() == expected
 
 
-def test_process_refuses_shared_live_before_model_startup(monkeypatch):
+def test_process_refuses_retired_shared_live_pool_kind_before_model_startup(monkeypatch):
     monkeypatch.setenv('BATCH_PIPELINE_POOL_KIND', 'shared_live')
     monkeypatch.delenv('BATCH_PIPELINE_UNIT_SECONDS', raising=False)
     monkeypatch.delenv('BATCH_PIPELINE_PADDED_SECONDS', raising=False)
     monkeypatch.setattr(runtime, 'load_worker', lambda *a: pytest.fail('shared-live loaded local GPU models'))
-    with pytest.raises(ValueError, match='dedicated'):
+    with pytest.raises(ValueError, match='unknown GPU pool kind'):
         asyncio.run(runtime.run_process(object(), object(), CollectorRegistry(), runtime.RuntimeState()))
 
 
@@ -810,3 +929,31 @@ def test_pod_probes_need_every_child_and_metrics_carry_each_child_once(monkeypat
         pod.server_close()
         servers[0].shutdown()
         servers[0].server_close()
+
+
+def test_private_sync_caller_counter_is_scraped_through_the_worker_pod():
+    CALLS.labels('batch_source', 'utils.batch_pipeline.record_language:detect', 'payload', 'coldline').inc()
+    server = runtime.health_server(runtime.RuntimeState(), CollectorRegistry(), 0, '127.0.0.1')
+    try:
+        with urllib.request.urlopen(f'http://127.0.0.1:{server.server_port}/metrics', timeout=5) as response:
+            page = runtime.merge_metrics([(0, response.read())])
+    finally:
+        server.shutdown()
+        server.server_close()
+    samples = {
+        (sample.name, frozenset(sample.labels.items()))
+        for family in text_string_to_metric_families(page.decode())
+        for sample in family.samples
+    }
+    assert (
+        'omi_private_sync_call_total',
+        frozenset(
+            {
+                'reader': 'batch_source',
+                'caller': 'utils.batch_pipeline.record_language:detect',
+                'kind': 'payload',
+                'storage_class': 'coldline',
+                'worker_process': '0',
+            }.items()
+        ),
+    ) in samples

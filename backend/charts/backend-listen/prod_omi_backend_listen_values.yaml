@@ -111,6 +111,12 @@ privateSecretEnv:
     - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
 
 env:
+  # SCA-6184 cutover (matches the runtime_env overlay). Rollback: set "(default)", never delete.
+  - name: FIRESTORE_DATABASE_ID
+    value: "omi-uc1"
+  # SCA-6184: preserve the live cutover epoch while A4 is open.
+  - name: FIRESTORE_MIGRATION_EPOCH
+    value: "2026-12-05T23:37:00Z"
   - name: PUSHER_RECORD_CLOSE_NOTIFY_ENABLED
     value: "false"
   - name: PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT
@@ -121,25 +127,6 @@ env:
     value: "true"
   - name: EPISODE_COMPOSER_DEFAULT_CONTEXT_ENABLED
     value: "true"
-  - name: EPISODE_COMPOSER_CONTEXT_ENABLED
-    value: "true"
-  - name: EPISODE_COMPOSER_DETAIL_ENABLED
-    value: "true"
-  - name: EPISODE_COMPOSE_TRANSCRIPT_WAIT_ENABLED
-    value: "true"
-  - name: EPISODE_COMPOSE_TRANSCRIPT_READY_ENABLED
-    value: "true"
-  - name: EPISODE_COMPOSE_SETTLED_TERMINAL_ENABLED
-    value: "true"
-  - name: EPISODE_COMPOSE_ANCHORED_WAIT_ENABLED
-    value: "true"
-  - name: EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED
-    value: "false"
-  # Episodes off in prod (product decision 2026-11-16). Rollback: remove or set "on".
-  - name: EPISODES_ENABLED
-    value: "off"
-  - name: OCCASION_CONVERSATIONS_ENABLED
-    value: "off"
   - name: HOME_SETTLED_EMPTY_WIRE_ENABLED
     value: "true"
   - name: CONVERSATION_NOTES_SCALED_DETAIL_ENABLED
@@ -179,7 +166,25 @@ env:
     valueFrom:
       configMapKeyRef: {name: prod-omi-backend-config, key: RECORD_TOKEN_LEASE_DEPLOYED_AT}
   - name: BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED
+    value: "false"
+  - name: BPP_FENCE_PRECONDITION_EXEMPT
     value: "true"
+  - name: LISTEN_LIFECYCLE_EPOCH
+    value: "on"
+  - name: PUSHER_CREATOR_FILTER_FIRST
+    value: "true"
+  - name: BATCH_READY_COUNT_CAP_ENABLED
+    value: "true"
+  - name: CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED
+    value: "off"
+  - name: LIVE_PRIVACY_LEASE
+    value: "shadow"
+  - name: LIVE_PRIVACY_LEASE_SERVE_PERCENT
+    value: "0"
+  - name: LIVE_PRIVACY_LEASE_TOMBSTONES
+    value: "false"
+  - name: DELETION_MARKER_FOUND_CACHE
+    value: "false"
   - name: CONVERSATION_TERMINAL_FAMILY_MODE
     value: "on"
   - name: HOME_TRANSCRIPTION_PRESENTATION_GATE
@@ -189,11 +194,9 @@ env:
   - name: HOME_TRANSCRIPTION_QUEUE_HOLD_ENABLED
     value: "true"
   - name: SYNC_FUTURE_CAPTURE_CLAMP_ENABLED
-    value: 'false'
+    value: 'true'
   - name: HOME_TRANSCRIPTION_MAX_AGE_SECONDS
     value: "86400"
-  - name: HOME_LIVE_MEMBER_NOTES_BOUNDED_ENABLED
-    value: "true"
   - name: HOME_PROCESSING_MAX_AGE_SECONDS
     value: "21600"
   - name: LISTEN_PREVIEW_BATCH_CUSTODY_ENABLED
@@ -209,11 +212,11 @@ env:
   # Media/noise classifier: live shadow/0 (folded 2026-11-18, unchanged). The digest serve list is
   # private: see privateSecretEnv above.
   - name: MEDIA_NOISE_MODE
-    value: "shadow"
+    value: "off"
   - name: MEDIA_NOISE_MODE_SERVE_PERCENT
     value: "0"
   - name: UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED
-    value: "true"
+    value: "false"
   - name: UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS
     value: "24"
   - name: DEMAND_PROCESSING_ENABLED
@@ -244,6 +247,8 @@ env:
     value: "true"
   - name: BATCH_HELD_DEAD_LETTER_ENABLED
     value: "true"
+  - name: BATCH_PARKED_JOB_SWEEPER_ENABLED
+    value: "true"
   - name: RECORD_INTAKE_AGE_PRIORITY_ENABLED
     value: "true"
   - name: RECORD_SEAL_REPAIR_FRESH_ENABLED
@@ -251,7 +256,7 @@ env:
   - name: BATCH_PIPELINE_ENABLED
     value: "true"
   - name: BATCH_PIPELINE_PACKING_SAMPLE_RATE
-    value: "0.001"
+    value: "0"
   - name: FIRST_SUMMARY_PRESERVE_ADMITTED_ENABLED
     value: "false"
   - name: BATCH_LIVE_STT_RETIRE_PERCENT
@@ -264,9 +269,19 @@ env:
   # Separate listen roll after mobile batch-only 100; lead expands by 2026-11-03.
   - name: RECORD_SEAL_OVERLAP_TRIM_ENABLED
     value: "true"
-  # Shared backend routes remain held off until the margin-40 lead expands.
+  # Pinned false on listen (SCA-3516): the listen roll preserves live behaviour. Activation is its own
+  # one-key step with a scoped go, guard and readback.
   - name: BATCH_PIPELINE_SILENCE_READ_SKIP_ENABLED
     value: "false"
+  - name: BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED
+    value: "off"
+  - name: BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED
+    value: "off"
+  - name: BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED
+    value: "off"
+  # SCA-7557 keeps the legacy allowance period disabled on production Listen. Rollback: set to "on".
+  - name: BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED
+    value: "off"
   - name: BATCH_PIPELINE_SERVING_ENABLED
     value: "false"
   - name: BATCH_PIPELINE_WORKER_ENABLED
@@ -281,8 +296,6 @@ env:
     value: "based-hardware-batch-pipeline-staging"
   - name: BATCH_PIPELINE_UNIT_SECONDS
     value: "3600"
-  - name: BATCH_PIPELINE_SHARED_LIVE_ENABLED
-    value: "false"
   - name: PLAYBACK_ON_DEMAND_ENABLED
     value: "true"
   - name: STALE_IN_PROGRESS_RECOVERY_ENABLED
@@ -293,8 +306,6 @@ env:
     value: "180"
   - name: CONVERSATIONS_V3_ROTATION_MAX_SECONDS
     value: "300"
-  - name: SYNC_POLL_BACKOFF_ENABLED
-    value: "false"
   - name: BATCH_PIPELINE_AUTHORITATIVE_LABELS_ENABLED
     value: "false"
   - name: BATCH_PIPELINE_LIVE_ADMISSION_ENABLED
@@ -331,24 +342,22 @@ env:
     value: "true"
   - name: AUDIO_ARCHIVE_READ_ENABLED
     value: "true"
-  - name: AUDIO_ARCHIVE_STOP_PCM_ENABLED
-    value: "false"
-  - name: AUDIO_ARCHIVE_SYNC_ENABLED
-    value: "false"
   - name: AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED
-    value: "false"
-  - name: AUDIO_ARCHIVE_SEPARATE_MERGE_ENABLED
-    value: "false"
+    value: "true"
   - name: AUDIO_ARCHIVE_PERCENT
     value: "100"
-  - name: AUDIO_ARCHIVE_STOP_PCM_PERCENT
-    value: "0"
   - name: AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT
+    value: "5"
+  - name: BUCKET_AUDIO_CANONICAL_REGIONAL
+    value: "omi-audio-canonical-uc1"
+  - name: AUDIO_CANONICAL_REGIONAL_WAL_PERCENT
     value: "0"
+  - name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT
+    value: "0"
+  - name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED
+    value: "false"
   - name: BUCKET_AUDIO_DERIVED
-    value: ""
-  - name: AUDIO_MERGE_WORKER_URL
-    value: ""
+    value: "omi-audio-derived-uc1"
   # Public client token for v2 cohort reads only; shared backend PostHog stays disabled.
   - name: PROACTIVITY_V2_POSTHOG_TOKEN
     value: "phc_z3qUFhGUgYIOMYnfxVSrLmYISQvbgph8iREQv3sez3Y"
@@ -359,7 +368,7 @@ env:
   - name: OMI_FLAGS_FIRESTORE_DATABASE
     value: "omi-flags"
   - name: OMI_FLAGS_SOURCE
-    value: "dual"
+    value: "posthog"
   - name: FIRESTORE_READ_LEDGER
     value: "1"
   - name: FIRESTORE_READ_LEVERS
@@ -419,7 +428,15 @@ env:
   - name: SYNC_BRIDGE_CONTAINED_DONOR_MERGE_ENABLED
     value: "off"
   - name: CAPTURE_GROUP_CONTAINMENT_MODE
+    value: "off"
+  - name: NOTES_PACKET_V2_MODE
+    value: "off"
+  - name: CALLS_RECAP_MODE
+    value: "off"
+  - name: LIFECYCLE_V2_MODE
     value: "shadow"
+  - name: LIFECYCLE_V2_MODE_SERVE_PERCENT
+    value: "1"
   # Keep these aligned with the production GitHub environment variables used
   # by the Cloud Run backend; api.omi.me is served by backend-listen.
   - name: PUBLIC_SHARED_CONVERSATION_CHAT_FRONTEND_AUDIENCE
@@ -430,6 +447,8 @@ env:
     value: "https://omi.me"
   - name: CLIENT_SUMMARIES_AT_CAP_ENABLED
     value: "true"
+  - name: BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS
+    value: "account_deleted"
   - name: ACCOUNT_DELETION_DISPATCH_MODE
     value: "cloud_tasks"
   - name: ACCOUNT_DELETION_TASKS_QUEUE
@@ -488,11 +507,9 @@ env:
     value: "gateway"
   # Cached-evidence shadow only; authoritative grouping stays incumbent.
   - name: SPEAKER_GROUPING_SHADOW
-    value: "cohort"
+    value: "off"
   - name: SPEAKER_GROUPING_SHADOW_PERCENT
-    value: "10"
-  - name: SPEAKER_GROUPING_SHADOW_UID_ALLOWLIST
-    value: "vi7SA9ckQCe4ccobWNxlbdcNdC23"
+    value: "0"
   - name: OMI_SHAPED_AGENT_MODE
     value: "on"
   - name: DREAM_AGENT_ENABLED
@@ -721,11 +738,11 @@ env:
     value: "parakeet,modulate-velma-2"
   - name: PRERECORDED_SONIOX_FAILOVER_ENABLED
     value: "true"
-  - name: STT_RESILIENT_RECONNECT
-    value: "false"
   - name: STT_LIVE_DEMAND_ENABLED
     value: "true"
   - name: STT_LIVE_DEMAND_PERCENT
+    value: "0"
+  - name: LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT
     value: "0"
   - name: STT_LIVE_DEMAND_UID_ALLOWLIST
     value: "vi7SA9ckQCe4ccobWNxlbdcNdC23"
@@ -768,8 +785,6 @@ env:
     value: "3"
   - name: PARAKEET_WINDOW_POST_TIMEOUT_SECONDS
     value: "8"
-  - name: PARAKEET_WINDOW_DIARIZATION
-    value: "false"
   - name: PARAKEET_WINDOW_DEADLINE_CUT_POST_LATENCY_SECONDS
     value: "1.2"
   - name: PARAKEET_WINDOW_PACE_SECONDS
@@ -792,17 +807,6 @@ env:
     value: "3"
   - name: SONIOX_CIRCUIT_COOLDOWN_SECONDS
     value: "30"
-  # Cohort off 2026-11-01: at 5% the treatment arm fell well below control on words per capture second and transcribed share
-  # (2 s drain cap; #24278 widens it). Treatment is now the speech gate: close 10 s after the first silent frame (6 s past
-  # the hangover), re-arm 2 s, cap 120/h. Percent stays 0 until the lead ramps it; rollback SONIOX_IDLE_COHORT_PERCENT=0.
-  - name: SONIOX_IDLE_COHORT_PERCENT
-    value: "0"
-  - name: SONIOX_IDLE_COHORT_CLOSE_SECONDS
-    value: "10"
-  - name: SONIOX_IDLE_COHORT_REARM_SECONDS
-    value: "2"
-  - name: SONIOX_IDLE_COHORT_MAX_CLOSES_PER_HOUR
-    value: "120"
   - name: STT_SERVICE_MODELS
     value: "parakeet-window,modulate-velma-2,soniox"
   # All live translation runs on Luna; the NLLB GPU service is retired in prod.
@@ -863,34 +867,17 @@ env:
         key: TWILIO_API_KEY_SECRET
   - name: VAD_GATE_MODE
     value: "active"
-  # D2 edge shadow (plan D): mirror a static uid-hash cohort's raw frames to
-  # listen-edge for decode+VAD agreement. The URL alone mirrors nothing: the
-  # mirror needs EDGE_SHADOW_PERCENT > 0, which stays 0 until the lead ramps
-  # it per the EDGE_SHADOW_PERCENT registry row
-  # (backend/docs/runbooks/edge-shadow-rollout.md).
-  - name: EDGE_SHADOW_URL
-    value: "ws://prod-omi-listen-edge.prod-omi-backend.svc.cluster.local:8080/v1/shadow"
-  # EDGE_SHADOW_TOKEN (sent as x-edge-shadow-token; must match listen-edge's)
-  # is a secret: never committed here. To set it, add it to the Secret Manager
-  # document LISTEN_PRIVATE_ENV and to privateSecretEnv.keys above. Unset,
-  # listen sends no token.
-  - name: EDGE_SHADOW_PERCENT
-    value: "0"
   # Audio-timeline v2: one capture coordinate for segments and stored audio.
   # Admits new eligible recordings only (single-channel, server STT);
   # existing v1 sessions and resumed v1 conversations are unaffected.
   - name: AUDIO_TIMELINE_V2
     value: "false"
-  - name: LIVE_CAPTURE_WINDOW_MERGE_PRESERVATION
-    value: 'false'
   - name: LIVE_CAPTURE_WINDOW_MERGE_UNION
     value: 'true'
   - name: LIVE_CAPTURE_WINDOW_TRANSLATOR_SENDS
     value: "true"
   - name: SONIOX_WIRE_LEDGER
     value: "true"
-  - name: SONIOX_ORDERED_FINALIZE
-    value: "false"
   - name: SONIOX_CAPTURE_AXIS_DIAGNOSTICS
     value: "true"
   # Fair-use system (PR #5748)
@@ -942,10 +929,30 @@ env:
       secretKeyRef:
         name: prod-omi-backend-secrets
         key: MCP_OAUTH_CLIENTS_JSON
+  - name: OMI_PLUGIN_SIGNER_JSON
+    valueFrom:
+      secretKeyRef:
+        name: prod-omi-backend-secrets
+        key: OMI_PLUGIN_SIGNER_JSON
+  - name: OMI_PLUGIN_VERIFY_KEYS
+    valueFrom:
+      secretKeyRef:
+        name: prod-omi-backend-secrets
+        key: OMI_PLUGIN_VERIFY_KEYS
+  - name: OMI_PLUGIN_TRANSPORT_JSON
+    valueFrom:
+      secretKeyRef:
+        name: prod-omi-backend-secrets
+        key: OMI_PLUGIN_TRANSPORT_JSON
   - name: LISTEN_QUIET_FINALIZATION_ENABLED
     value: 'true'
   # Quiet-check empty exit; evaluated on backend-sync (Cloud Tasks handler), pinned here for consistency (lead2 9b4ffd).
   - name: QUIET_EMPTY_EXIT_ENABLED
+    value: 'true'
+  # SCA-4019: hold a mobile server-batch capture across a socket drop for the 120 s reconnect
+  # grace; the producer drain releases the lease and persists a bounded deadline, so a held row
+  # seals at the deadline. Rollback: 'false' here and on backend-sync in one config train.
+  - name: LISTEN_BATCH_RECONNECT_ENABLED
     value: 'true'
   - name: LISTEN_FINALIZATION_ORPHAN_STALE_SECONDS
     value: "900"
@@ -1109,4 +1116,6 @@ affinity:
 # Set bulkInterval to 60s to restore the prior bulk cadence.
 podMonitoring:
   bulkInterval: 120s
-  fastMetrics: 'backend_listen_active_ws_connections|pusher_active_ws_connections|privacy_.*|omi_audio_.*|omi_record_.*|omi_firestore_billed_reads_by_caller_total|omi_firestore_caller_label_overflow_total|omi_batch_pipeline_completed_audio_seconds_total|.*_(timestamp|refreshed_at|observed_at)_seconds'
+  # Keep read attribution and overflow at 15s for the 5m alert. Writes use bulk.
+  dropMetrics: 'privacy_session_cycle_operations(_(bucket|sum|count|created))?|omi_stt_cost_routing_ignored_deaths_(total|created)|omi_batch_pipeline_inter_upload_gap_seconds(_(bucket|sum|count|created))?'
+  fastMetrics: 'omi_usage_month_total_shadow_total|omi_log_exception_events_total|omi_scan_loop_rows_total|backend_listen_active_ws_connections|pusher_active_ws_connections|privacy_.*|omi_audio_.*|omi_record_.*|omi_firestore_billed_reads_by_caller_total|omi_firestore_caller_label_overflow_total|omi_batch_pipeline_(completed_audio_seconds|privacy_post_window_dead_letters|backlog_refused)_total|omi_batch_pipeline_delivered_share_(ratio|admitted_units)|omi_batch_pipeline_privacy_post_window_(account_deleted_oldest_age_seconds|dead_letter_units|execution_due|outcomes_total|pending|proof_due)|.*_(timestamp|refreshed_at|observed_at)_seconds'

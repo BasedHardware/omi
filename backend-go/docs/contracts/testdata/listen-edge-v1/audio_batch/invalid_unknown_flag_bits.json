@@ -1,0 +1,5 @@
+{
+  "description": "Flag bit 4 is not defined in v1.",
+  "hex": "4c4550310110000000000100803e0000000030718db17f1803000200000000000102030500",
+  "error": "unknown_flags"
+}

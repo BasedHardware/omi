@@ -11,6 +11,7 @@ import yaml
 
 BACKEND = Path(__file__).resolve().parents[2]
 PROD_VALUES = BACKEND / 'charts/llm-gateway/prod_omi_llm_gateway_values.yaml'
+DEV_VALUES = BACKEND / 'charts/llm-gateway/dev_omi_llm_gateway_values.yaml'
 
 
 def gateway_env(tmp_path):
@@ -24,6 +25,13 @@ def gateway_env(tmp_path):
         env[binding['name']] = str(binding.get('value', 'hermetic-test-value'))
     assert 'ENCRYPTION_SECRET' not in env
     return env
+
+
+def test_dev_gateway_pins_the_customer_data_plane_for_accounting() -> None:
+    bindings = yaml.safe_load(DEV_VALUES.read_text())['env']
+    env = {binding['name']: binding.get('value') for binding in bindings}
+
+    assert env['OMI_FIRESTORE_DATA_PLANE_PROJECT'] == 'based-hardware'
 
 
 def run_isolated(code, env, tmp_path):

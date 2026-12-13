@@ -44,6 +44,16 @@ has a durable fallback through normal paid processing. Erased/dispositioned
 output, quarantine/dead-letter, incomplete source accounting or an expired/missing
 source receipt cannot leave an accepted alias permanently non-runnable.
 
+A racer (no accepted `source_alias`) already computed and paid for its own
+result, so it waits only for the canonical's projected output, not the
+canonical upload's settled accounting. It accepts a canonical content ledger in
+`processing`, `partial` or `completed` under the same job id; every other canonical fence
+is unchanged. Before this, a racer at an owner's projection head held that
+owner's whole chain until every unit of the canonical upload finished, which
+during a replay backlog meant hours to days (SCA-6158; 646k `alias_wait`
+events against 92 reuses in the 24 h to 2026-12-01 23:30Z).
+`BATCH_SOURCE_RACER_UNSETTLED_LEDGER_ENABLED=false` restores the settled wait.
+
 Each accepted alias retains its own new encrypted audio and a small encrypted
 result marker. It enters `result_ready` outside both the GPU and provider
 queues, makes no language, ASR or summarization call, and projects a pointer to

@@ -115,7 +115,7 @@ class CaptureContainment:
 
 
 def capture_group_containment_mode() -> str:
-    value = os.getenv(MODE_ENV, 'shadow').strip().lower()
+    value = os.getenv(MODE_ENV, 'off').strip().lower()
     return value if value in _MODES else 'off'
 
 
@@ -155,7 +155,7 @@ def _field(row: Any, name: str) -> Any:
 
 
 def _window(row: Any) -> tuple[datetime, datetime, str, Any] | None:
-    if _field(row, 'discarded') or _field(row, 'deleted'):
+    if any(_field(row, key) for key in ('discarded', 'deleted', 'deferred')):
         return None
     status = getattr(_field(row, 'status'), 'value', _field(row, 'status'))
     if status != 'completed':

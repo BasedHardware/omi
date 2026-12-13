@@ -99,27 +99,147 @@ existing bare-array/object bodies stay unchanged; partial results carry
 `X-Omi-List-Truncated: true`. ID consumers must not treat a marked partial census
 as proof of deletion. Unbudgeted export/deletion callers retain complete scans.
 
-With the switch on, only the main conversation list requests a field projection
-containing all Conversation response fields except transcript blobs/encoding,
-plus the server metadata needed for visibility and user-title overrides. This
-uses the existing list contract allowing unloaded transcript detail. It avoids
-transcript decompression and correction-overlay point reads entirely. Detail,
-export, MCP, and developer conversation reads keep their existing reader mode.
-A malformed transcript cannot cause list response validation to fail in this mode;
-other malformed response fields remain outside that guarantee.
+## Mobile Home conversation compatibility
+
+The existing `/v1/home/feed` card uses a bounded preview from the notes gist or
+overview. The conversation list's discarded and deferred previews show the
+spoken words. The Home list uses the same encrypted display codec for a separate
+revision-bound receipt with owner speech, speech span, and a preview prefix
+when needed. The list formatter continues to apply the existing 160-character
+preview rule. The Daily Recap background section also opts in and requires
+explicit negative owner-speech evidence to include a row. The day drill-in
+continues to request full rows.
+
+Projection requires the serving switch, the client header
+`X-Omi-Home-List-Transcript: 1`, and Release certification for that account in
+`OMI_HOME_LIST_TRANSCRIPT_V1_CERTIFIED_OWNERS`. This setting takes a comma-separated
+list of full lowercase SHA-256 hex digests of authenticated UIDs (UTF-8). Empty,
+unset, and unmatched entries serve the full reader without a projection probe
+or compact hydration. Account certification is independent of the Home
+visibility-index cutoff.
+
+A compact row omits `transcript_segments` and includes `home_list_transcript_evidence`.
+For a certified account, missing, stale, or ineligible rows use full-document
+hydration by ID. A newer snapshot can keep its place if its ordering and query
+fields match and it still passes visibility. If that cannot be established,
+the reader replays the full scan for that page (or the affected branch of a
+hybrid page) under the same request budget. The list meter's `docs` includes
+the projected scan, hydration reads, and full replay work including charged
+offsets. `storage_rows` reports pagination advances from the resulting scan.
+Detail fetches still hydrate the transcript. Receipt construction is limited to inline
+private transcripts, and locked rows keep the existing redaction.
+
+Published builds without this capability send the legacy wire:
+
+| Platform | Evidence | List contract |
+| --- | --- | --- |
+| iOS | U.S. App Store lookup reported 1.0.597 on 2026-11-24. The tagged 1.0.577/1520 source at `e2924da5a762` uses transcript segments for both owner speech and previews. | Full |
+| Android | The Nov 23 Release investigation records 1.0.573 production with 1.0.595 staged at 1% in its observation window. The 1.0.573/1502 and /1504 tags at `a98115af12f5` and the 1.0.577/1516 tag at `54584f3d7e2e` use transcript segments for both. | Full |
+| Candidate iOS and Android builds | Build from source containing the Home capability and verify its exact version, build ID and serving revision in Release. | Eligible for a canary after verification |
+| Other callers and unknown builds | No recognized capability. The [support policy](../../../contracts/client-compat/support-policy.json) has no enforced minimum build. | Full |
+
+The public [App Store listing](https://apps.apple.com/us/app/omi-smart-meeting-notes/id6502156163)
+does not identify the binary build. The public [Google Play listing](https://play.google.com/store/apps/details?id=com.friend.ios)
+does not identify the production or staged build codes. Use App Store Connect
+and Play Console receipts before graduating the rollout.
 
 ## Coordinator rollout
 
 1. Apply the generated index manifest through the repository's schema workflow;
    require both new composites READY before enabling the switch.
-2. Ship the backend with the switch unset. Then enable the switch through the
-   normal coordinated config rollout; no client upgrade or data backfill is needed.
-3. Compare list latency, 504/500 counts, truncation rate, and documents read for
-   first pages, legacy offsets, and cursor pages on large accounts. Verify the
-   deployed release SHA and a user-facing canary separately from these local tests.
-4. Roll back the optimization by unsetting the switch. Leave additive indexes
-   in place; index deletion is neither necessary nor part of this change.
+2. Ship with the switch unset. Before certifying accounts, verify the serving SHA
+   on the list reader and confirm that writers for the cohort produce current
+   receipts. Start with consenting test accounts whose Home history was generated
+   by those writers. Use a confirmed capability build and audit the stored rows
+   against `list_transcript.evidence`, which checks the source version and the
+   row's presentation and retention fields. Check first pages, older cursor and
+   offset pages, and filtered views used by those builds. Include discarded and
+   deferred receipts and verify an owner-spoken background row remains visible.
+   Keep accounts with unaudited legacy history out of the cohort until their
+   rows have been verified or backfilled and re-audited.
+3. Record the serving and writer SHAs, candidate build IDs, the pages audited,
+   and compact coverage. Configure only the audited account digests on the
+   serving canary revision. Keep the live setting in Release-managed runtime
+   configuration. Verify an uncertified account with a capable build still reads
+   full rows. During the 5% canary, compare list latency, 504/500 counts,
+   truncation, `docs`, `storage_rows`, and `compact_rows` for first pages, legacy
+   offsets, and cursor pages. Remove accounts whose receipt coverage regresses.
+4. Keep the global 100% gate and legacy-path retirement tied to supported-client
+   and receipt coverage. Clear the certified accounts to roll back conversation
+   projection alone, or unset the serving switch to restore the full list path.
 
 This implementation provides hermetic query/route evidence, not production
 latency or deployment acceptance. No production reads, writes, index creation,
 remote Git operations, or deployment are required for its local verification.
+
+## Default Home for v3 owners (SCA-4102)
+
+The collection index for `discarded`, `status`, `home_list_visible`, and descending
+`created_at` filters out raw recordings and hidden v3 windows before reading
+conversation documents. The API still checks row visibility after the query.
+The rollout is independent of `OMI_INDEXED_LIST_READS_ENABLED`.
+
+Rows written before the stamping writers have no bit, so the read is a hybrid and
+needs no backfill. On first use an admitted owner's cutoff is certified: one
+descending probe reads the newest `created_at` across all of that owner's
+conversations, raises it to the writer fence if the fence is later, and stores it
+at `users/{uid}/home_list_index/cutoff`. Every row above the cutoff was created
+or moved there by a stamping writer. A newest key in the future or not a
+timestamp keeps the owner on legacy, and certification is retried after ten
+minutes. A stored cutoff never moves.
+
+The writer fence, `OMI_HOME_VISIBILITY_INDEX_WRITERS_SERVING_AT`, is the time by
+which every conversation writer serves the stamping code. While it is unset,
+malformed or in the future, `cutoff()` returns nothing without reading Firestore:
+no owner is served from the index and the audit is idle. A cutoff stored while
+some writer still skipped the bit would hide that writer's later rows for good.
+
+A negotiated page reads `created_at > cutoff` through the index. Once that slice
+is exhausted, the rest of the page comes from the legacy scan positioned at the
+cutoff, inclusive. Cursors bind the branch and the cutoff. A continuation with an
+unknown, expired or cursorless `indexed` position, or an `auto` continuation, gets
+page one and `X-Omi-Home-Page-Mode: legacy`. The app then re-fetches from page one.
+
+Controls:
+
+- `OMI_HOME_VISIBILITY_INDEX_ENABLED`: kill switch, on unless set off. Off serves
+  every owner from the legacy scan on the next request.
+- `OMI_HOME_VISIBILITY_INDEX_WRITERS_SERVING_AT`: the writer fence above. Unset by
+  default. Never move it earlier once cutoffs are stored.
+- `OMI_HOME_VISIBILITY_INDEX_STAGE=beta`: admits owners whose TestFlight app was
+  seen (the same beta client marker v3 beta admission reads). Off by default.
+- `OMI_HOME_VISIBILITY_INDEX_OWNERS` (named) and `OMI_HOME_VISIBILITY_INDEX_PERCENT`
+  (stable hash): further served cohorts, empty and 0 by default. The named list is
+  in the backend `forbidden_env` list and stays unused.
+- `OMI_HOME_VISIBILITY_INDEX_AUDIT_PERCENT`: legacy-served v3 owners whose pages
+  check each visible row above their cutoff for `home_list_visible == true`.
+  It reads no extra rows; it certifies the owner's cutoff once, at one read and
+  one write. It cannot validate an owner already served from the index.
+
+Rollout (David 2026-11-30, SCA-4102: TestFlight owners served, audit on for
+everyone else):
+
+1. Backend carries `OMI_HOME_VISIBILITY_INDEX_STAGE=beta` and
+   `OMI_HOME_VISIBILITY_INDEX_AUDIT_PERCENT=100` with no fence, so nothing changes
+   yet. The index is READY.
+2. Read SERVING receipts showing every runtime that writes conversations
+   (`backend`, `backend-integration`, `backend-sync`, `backend-sync-backfill`,
+   `backend-listen`, `batch-pipeline-worker`, `record-seal-worker`) on a build
+   containing omi#26204. Then set the fence to a UTC time after the latest of
+   those reads, in one config change. TestFlight owners on an app that negotiates
+   `X-Omi-Home-Page-Mode` are served from the index; older builds stay legacy.
+3. Watch `omi_home_index_audit_rows_total`. Any `missing` or `false` row is a
+   writer that did not stamp, so the index would hide that row. Turn the kill
+   switch off and fix the writer. Watch `omi_home_index_cutoff_total`,
+   `omi_home_index_pages_total` and `omi_home_index_storage_rows_total` by arm
+   and branch, plus `conversation_list_read` `home_branch`, `docs` and `rows`.
+   Indexed `recent` pages should read about one document per row; also watch list
+   latency, truncation and 5xx.
+4. After a clean day and TestFlight QA, ramp store owners with
+   `OMI_HOME_VISIBILITY_INDEX_PERCENT` through 10, 50 and 100, one full lookback
+   per stage.
+5. Roll back with `OMI_HOME_VISIBILITY_INDEX_ENABLED=false`, or `STAGE=off`, in one
+   config train. Keep the index, writer stamps, fence and stored cutoffs.
+
+The owner-level backfill (`scripts/backfill_home_visibility_index.py`) is no longer
+needed for admission. It remains available to repair bits a writer missed.

@@ -202,12 +202,12 @@ def test_captures_in_different_groups_are_not_bridged(store):
     assert store.rows == before and first != second
 
 
-@pytest.mark.parametrize('change', ['discarded', 'processing', 'deleted', 'missing', 'window'])
+@pytest.mark.parametrize('change', ['discarded', 'deferred', 'processing', 'deleted', 'missing', 'window'])
 def test_ineligible_or_changed_captures_are_fenced(store, change):
     store.rows.update({path('pendant'): row('pendant', 'omi'), path('desktop'): row('desktop', 'desktop', 100, 590)})
     target = store.rows[path('desktop')]
-    if change == 'discarded':
-        target['discarded'] = True
+    if change in {'discarded', 'deferred'}:
+        target[change] = True
     elif change == 'processing':
         target['status'] = 'processing'
     elif change == 'deleted':
@@ -279,9 +279,14 @@ def test_delete_conversation_leaves_its_group_first(monkeypatch):
     )
     monkeypatch.setattr(conversations_db, 'db', fake_db)
     monkeypatch.setattr(conversations_db, '_delete_conversation_search_index', lambda *a: None)
+    transaction = fake_db.transaction.return_value
+
+    def delete_after_group_exit(reference):
+        assert calls == [((UID, 'desktop'), {'sticky': False, 'close': True, 'firestore_client': fake_db})]
+
+    transaction.delete.side_effect = delete_after_group_exit
     conversations_db.delete_conversation(UID, 'desktop')
-    assert calls == [((UID, 'desktop'), {'sticky': False, 'close': True, 'firestore_client': fake_db})]
-    fake_ref.delete.assert_called_once()
+    transaction.delete.assert_called_once_with(fake_ref)
     overlay_ref.delete.assert_called_once()
 
 

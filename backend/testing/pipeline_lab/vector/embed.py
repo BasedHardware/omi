@@ -27,6 +27,8 @@ from pathlib import Path
 import re
 import threading
 from typing import Any, Protocol, Sequence
+from testing.pipeline_lab.stack.clock import product_monotonic
+from testing.pipeline_lab.store import private_subdir
 
 _TOKEN = re.compile(r'[a-z0-9]+')
 logger = logging.getLogger(__name__)
@@ -158,7 +160,7 @@ class CachedEmbedder:
             self._memory[key] = values
         path = self._path(key)
         if path is not None:
-            path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            private_subdir(path.parent)
             tmp = path.with_name(f'.{path.name}.{os.getpid()}.{threading.get_ident()}.tmp')
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
             with os.fdopen(fd, 'w', encoding='utf-8') as stream:
@@ -239,4 +241,16 @@ def install_embeddings(stack: ExitStack, embedder: Embedder) -> LangchainEmbeddi
             candidate.bind()  # capture the real client before its module name is swapped
     adapter = LangchainEmbeddingsAdapter(embedder)
     replace_everywhere(stack, clients.embeddings, adapter)
+    if isinstance(embedder, FakeEmbedder):
+        # Summary context uses its own single-attempt client instead of clients.embeddings.
+        # Synthetic runs must query the same vector space they seeded.
+        from database import vector_db
+
+        def embed_query_once(text: str, *, deadline_monotonic: float) -> list[float]:
+            # The deadline was armed on the product's monotonic clock, which a simulated run virtualises.
+            if product_monotonic() >= deadline_monotonic:
+                raise TimeoutError('summary embedding deadline')
+            return adapter.embed_query(text)
+
+        replace_everywhere(stack, vector_db.embed_query_once, embed_query_once)
     return adapter

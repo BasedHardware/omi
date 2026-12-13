@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "The line under an empty Home's Listening row is behind home-empty-listening-hint, off by default. Nothing changes for any account until the rule is created."
+}

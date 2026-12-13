@@ -24,6 +24,7 @@ def load(name):
 @pytest.fixture
 def mm(monkeypatch, tmp_path):
     monkeypatch.syspath_prepend(str(FINOPS))
+    monkeypatch.setenv("FINOPS_CONFIG_DIR", str(FIXTURES / "synthetic_config"))
     monkeypatch.delenv("FINOPS_AUTH", raising=False)
     monkeypatch.delenv("FINOPS_MODULATE_ORG_KEY", raising=False)
     module = load("pull_modulate_modelled")
@@ -34,7 +35,7 @@ def mm(monkeypatch, tmp_path):
     fixture_card.write_text(json.dumps(card))
     monkeypatch.setattr(module, "RATE_CARD", fixture_card)
     fixture_prices = tmp_path / "modulate_prices.json"
-    fixture_prices.write_text(module.REST_PRICES.read_text())
+    fixture_prices.write_text((FIXTURES / "synthetic_config" / "modulate_prices.json").read_text())
     monkeypatch.setattr(module, "REST_PRICES", fixture_prices)
     return module
 

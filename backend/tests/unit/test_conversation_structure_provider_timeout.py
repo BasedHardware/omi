@@ -56,6 +56,7 @@ import utils.llm.conversation_processing as processing  # noqa: E402
 import utils.llm.model_config as model_config  # noqa: E402
 from utils.llm.conversation_prompt_context import build_conversation_prompt_prefix
 from utils.llm.gateway_resilience import DEFAULT_GATEWAY_FIRST_BYTE_TIMEOUT_SECONDS  # noqa: E402
+from utils.other.request_deadline import reset_request_deadline, set_request_deadline  # noqa: E402
 
 # What the provider actually needs to answer a whole-transcript structuring prompt. Longer than the
 # background first-byte deadline, comfortably inside the route's 120s TimeoutMiddleware budget.
@@ -68,6 +69,12 @@ _RESPONSE_JSON = (
 )
 STARTED_AT = datetime(2026, 8, 19, 14, 0, tzinfo=timezone.utc)
 TRANSCRIPT = "Speaker 0: we should lock the Q2 budget today. Speaker 1: agreed, sending the sheet."
+
+
+class _ProviderCalls(list[float]):
+    def __init__(self):
+        super().__init__()
+        self.max_retries: list[int | None] = []
 
 
 @pytest.fixture
@@ -89,7 +96,7 @@ def slow_provider(monkeypatch):
         yield model
 
     monkeypatch.setattr(processing, 'isolated_notes_model', isolated_fake)
-    resolved: list[float] = []
+    resolved = _ProviderCalls()
 
     def _get_llm(feature, *args, request_timeout=None, **kwargs):
         deadline = request_timeout
@@ -98,6 +105,7 @@ def slow_provider(monkeypatch):
         if deadline is None:
             deadline = DEFAULT_GATEWAY_FIRST_BYTE_TIMEOUT_SECONDS
         resolved.append(deadline)
+        resolved.max_retries.append(kwargs.get('max_retries'))
 
         def _invoke(_payload):
             if deadline < PROVIDER_FIRST_BYTE_SECONDS:
@@ -181,6 +189,24 @@ def test_slow_provider_still_produces_a_summary(call, expect, slow_provider):
     expect(call())
 
     assert slow_provider[0] == model_config.FOREGROUND_REQUEST_TIMEOUT_SECONDS
+    assert all(max_retries is None for max_retries in slow_provider.max_retries)
+
+
+@pytest.mark.parametrize(
+    'call',
+    [
+        pytest.param(_app_result_with_notes_prefix, id='notes-prefix'),
+        pytest.param(_app_result_legacy_prompt, id='legacy-prompt'),
+    ],
+)
+def test_app_result_disables_provider_retries_inside_request_deadline(call, slow_provider):
+    token = set_request_deadline(50)
+    try:
+        assert call().strip()
+    finally:
+        reset_request_deadline(token)
+
+    assert slow_provider.max_retries == [0]
 
 
 @pytest.mark.parametrize('call, expect', SUMMARY_CALLS)
@@ -193,6 +219,25 @@ def test_background_deadline_is_what_lost_the_conversation(call, expect, slow_pr
 
     with pytest.raises(openai.APITimeoutError):
         call()
+
+
+@pytest.mark.parametrize(
+    'call',
+    [
+        pytest.param(_app_result_with_notes_prefix, id='notes-prefix'),
+        pytest.param(_app_result_legacy_prompt, id='legacy-prompt'),
+    ],
+)
+def test_app_result_timeout_uses_finite_cached_client_buckets(call, slow_provider):
+    """Distinct remaining-time floats must not create a client cache entry per request."""
+    for remaining in (59.8, 59.2, 58.9, 58.2):
+        token = set_request_deadline(remaining)
+        try:
+            assert call().strip()
+        finally:
+            reset_request_deadline(token)
+
+    assert slow_provider == [60, 60, 59, 59]
 
 
 def test_foreground_deadline_exceeds_the_background_one():

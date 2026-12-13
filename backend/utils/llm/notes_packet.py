@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo
 from config.refactor_modes import serving_for, shadow_or_serve
 from models.speaker_evidence import SpeakerEvidence
 from utils.conversations.wake_word import WAKE_WORD_PROMPT_RULES
+from utils.llm.finalization_notes_operation import notes_prompt_time
 from utils.llm.conversation_notes_prompts import conversation_note_density
 from utils.llm.notes_lengths import length_guide
 from utils.llm.notes_refactor_metrics import shadow
@@ -124,7 +125,9 @@ def build_notes_packet(
             'output_language': language,
             'response_language': language,
             'started_local_iso': _local_started_at_iso(inputs['started_at'], inputs.get('tz')),
-            'current_local_iso': _local_started_at_iso(datetime.now(timezone.utc), inputs.get('tz')),
+            'current_local_iso': _local_started_at_iso(
+                notes_prompt_time() or datetime.now(timezone.utc), inputs.get('tz')
+            ),
             'timezone': inputs.get('tz') or 'UTC',
             'density': conversation_note_density(words, bool(inputs.get('rich_context_enabled'))),
             'LENGTH': length_guide(words),

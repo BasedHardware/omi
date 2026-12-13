@@ -1,0 +1,13 @@
+{
+  "id": "wal-custody-audit",
+  "kind": "question",
+  "owner": "mobile-custody",
+  "events": [
+    "walCustodyAudit"
+  ],
+  "namespace_property": "$app_namespace",
+  "question": "How often do interval coverage and the independent frame digest audit agree, and how many verified WALs reached persisted synced retention?",
+  "zero_policy": "Require received events with positive audited coverage. Missing evidence holds the cohort. Production PostHog ingestion is sampled at 0.1% (contracts/analytics/posthog.json); posthog_query reweights each stored row by 100 / omi_sample_pct (*_est columns are estimates, sampled_rows is the raw stored count).",
+  "query": "contracts/analytics/consumers/wal-custody-audit.sql",
+  "posthog_query": "SELECT sum(toInt(properties['agree_covered']) * 100.0 / coalesce(nullIf(toFloat(properties['omi_sample_pct']), 0), 100.0)) AS agree_covered_est, sum(toInt(properties['agree_pending']) * 100.0 / coalesce(nullIf(toFloat(properties['omi_sample_pct']), 0), 100.0)) AS agree_pending_est, sum(toInt(properties['disagree']) * 100.0 / coalesce(nullIf(toFloat(properties['omi_sample_pct']), 0), 100.0)) AS disagree_est, sum(toInt(properties['unknown']) * 100.0 / coalesce(nullIf(toFloat(properties['omi_sample_pct']), 0), 100.0)) AS unknown_est, sum(toInt(properties['released']) * 100.0 / coalesce(nullIf(toFloat(properties['omi_sample_pct']), 0), 100.0)) AS released_est, count() AS sampled_rows FROM events WHERE event = 'WAL Custody Audit' AND properties['$app_namespace'] = '{app_namespace}' AND properties['build_number'] = '{build_number}'"
+}

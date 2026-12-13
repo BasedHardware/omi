@@ -217,12 +217,17 @@ void main() {
   /// Runs one recovery pass and asserts exactly [expected]'s files were uploaded once each, that the
   /// uploads cleared their markers in the durable index, that a second pass finds nothing, and that
   /// every file present before the pass — covered or repaired — is still on disk.
+  String withoutManagedWriterSuffix(String name) => name.replaceFirst(
+        RegExp(r'_wr[a-f0-9]{32}(?:_clke[0-9a-z]{1,32})?_[^_]+(?=\.bin$)', caseSensitive: false),
+        '',
+      );
+
   Future<void> expectRecoveryUploads(String convId, Iterable<Wal> expected) async {
     final expectedNames = expected.map((wal) => wal.getFileName()).toList();
     final filesBefore = audioFilesOnDisk();
     await recoveryPass();
     expect(
-      world.uploads.attempts.expand((attempt) => attempt.fileNames),
+      world.uploads.attempts.expand((attempt) => attempt.fileNames).map(withoutManagedWriterSuffix),
       unorderedEquals(expectedNames),
       reason: 'recovery uploads exactly the uncovered copies, once each',
     );
@@ -382,7 +387,7 @@ void main() {
   for (final rawAudio in [false, true]) {
     for (final complete in [false, true]) {
       test('Custom STT durable coverage complete=$complete rawAudio=$rawAudio preserves upload choice', () async {
-        await setRefactorFlags({'custody_capture_committed_release': true});
+        await setRefactorFlags({'custody_durable_audio_release': true});
         await SharedPreferencesUtil().saveCustomSttConfig(
             CustomSttConfig(provider: SttProvider.geminiLive, apiKey: 'synthetic-key', sendRawAudioToOmi: rawAudio));
         world.autoUploadAllowed = false;
@@ -406,7 +411,7 @@ void main() {
   }
 
   test('Custom STT Process Now confirms saved coverage instead of queuing an upload', () async {
-    await setRefactorFlags({'custody_capture_committed_release': true});
+    await setRefactorFlags({'custody_durable_audio_release': true});
     await SharedPreferencesUtil().saveCustomSttConfig(
         const CustomSttConfig(provider: SttProvider.geminiLive, apiKey: 'synthetic-key', sendRawAudioToOmi: false));
     world.autoUploadAllowed = false;
@@ -459,7 +464,7 @@ void main() {
     expect(
       retainedNames,
       unorderedEquals([
-        for (final wal in [...covered, ...hole]) wal.getFileName(),
+        for (final wal in [...covered, ...hole]) wal.filePath!,
       ]),
       reason: 'every covered copy is retained in synced retention under its own name, not deleted',
     );

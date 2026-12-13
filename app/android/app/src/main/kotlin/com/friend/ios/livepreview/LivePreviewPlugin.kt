@@ -276,7 +276,6 @@ private class OnDeviceSession(
     private fun text(bundle: Bundle?): String? =
         bundle?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
 
-    /** Main looper only. */
     /** Main looper only. Throws (with both pipe ends closed) when the recognizer cannot start. */
     fun begin() {
         if (stopped) return
@@ -293,7 +292,7 @@ private class OnDeviceSession(
                 putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION, RecognizerIntent.EXTRA_AUDIO_SOURCE)
             }
             recognizer.setRecognitionListener(listener)
-            recognizer.startListening(intent)
+            recognizer.startListening(LivePreviewPolicy.forDeferredStart(intent))
         }
         audioOriginMs = null
         val previous = output

@@ -41,12 +41,15 @@ extension _ConversationHomeFetch on ConversationProvider {
   }
 
   Future<bool> _restoreCacheForFetch(int generation, int fetchRevision) async {
-    final ownerUid = SharedPreferencesUtil().uid;
-    final cached = await _conversationCacheLoader();
+    final prefs = SharedPreferencesUtil();
+    final ownerUid = prefs.uid;
+    final hasOwnedCache = prefs.hasCachedConversationsFor(ownerUid);
+    final cached = hasOwnedCache ? await _conversationCacheLoader() : <ServerConversation>[];
     if (generation != _sessionGeneration ||
         fetchRevision != _conversationFetchRevision ||
         !_isSignedIn() ||
-        SharedPreferencesUtil().uid != ownerUid) {
+        prefs.uid != ownerUid ||
+        (hasOwnedCache && !prefs.hasCachedConversationsFor(ownerUid))) {
       return false;
     }
     final activeProcessingIds = processingConversations
@@ -103,16 +106,21 @@ extension _ConversationHomeFetch on ConversationProvider {
     };
   }
 
-  Future<_HomePage> _getConversationsFromServer() async {
+  /// [since] bounds the read to rows created at or after it (the recent-rows refresh); the
+  /// default reads the newest page.
+  Future<_HomePage> _getConversationsFromServer({DateTime? since}) async {
     final typedApi = _conversationApi;
     var page = const ConversationPageHeaders();
     if (typedApi != null) {
-      final (startDate, endDate) = _getDateFilterRange();
+      var (startDate, endDate) = _getDateFilterRange();
+      startDate = since ?? startDate;
       var storageCount = 0;
       final typed = await typedApi.list(
+        acceptHomeListTranscriptEvidence: true,
         heldHomeEpisodes: _homeEpisodeAcknowledgements,
         onStorageCount: (count) => storageCount = count,
         onPageHeaders: (headers) => page = headers,
+        homeMode: 'auto',
         includeDiscarded: showDiscardedConversations,
         startDate: startDate,
         endDate: endDate,
@@ -134,13 +142,16 @@ extension _ConversationHomeFetch on ConversationProvider {
       );
     }
 
-    final (startDate, endDate) = _getDateFilterRange();
+    var (startDate, endDate) = _getDateFilterRange();
+    startDate = since ?? startDate;
 
     var storageCount = 0;
     final result = await getConversationsResult(
+      acceptHomeListTranscriptEvidence: true,
       heldHomeEpisodes: _homeEpisodeAcknowledgements,
       onStorageCount: (count) => storageCount = count,
       onPageHeaders: (headers) => page = headers,
+      homeMode: 'auto',
       includeDiscarded: showDiscardedConversations,
       startDate: startDate,
       endDate: endDate,
@@ -158,16 +169,24 @@ extension _ConversationHomeFetch on ConversationProvider {
   }
 
   Future<_HomePage> _getTypedHomePage(
-      ConversationApi api, int offset, String? cursor, DateTime? startDate, DateTime? endDate) async {
+    ConversationApi api,
+    int offset,
+    String? cursor,
+    String? homeMode,
+    DateTime? startDate,
+    DateTime? endDate,
+  ) async {
     var storageCount = 0;
     var page = const ConversationPageHeaders();
     final result = await api.list(
+      acceptHomeListTranscriptEvidence: true,
       heldHomeEpisodes: _homeEpisodeAcknowledgements,
       onStorageCount: (count) => storageCount = count,
       onPageHeaders: (headers) => page = headers,
       limit: ConversationProvider._conversationPageSize,
       offset: offset,
       cursor: cursor,
+      homeMode: homeMode,
       includeDiscarded: showDiscardedConversations,
       startDate: startDate,
       endDate: endDate,

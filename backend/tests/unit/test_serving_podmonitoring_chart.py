@@ -11,6 +11,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from tests.support.gmp_queue_rules import queue_recording_names
+
 ROOT = Path(__file__).resolve().parents[3]
 
 
@@ -67,14 +69,15 @@ def test_serving_podmonitoring_render(chart, values_suffix, stage):
     }
     if stage == 'prod':
         fast = monitor['spec']['endpoints'][0]['metricRelabeling']
-        assert len(fast) == 1
+        assert len(fast) == 2
+        assert fast[1]['action'] == 'drop' and fast[1]['sourceLabels'] == ['__name__']
         assert fast[0]['action'] == 'keep' and fast[0]['sourceLabels'] == ['__name__']
         expected_endpoint['metricRelabeling'] = fast
         bulk = next(m for m in monitors if m['metadata']['name'] == 'synthetic-serving-bulk')
         assert bulk['spec']['selector'] == monitor['spec']['selector']
         assert bulk['spec']['targetLabels'] == monitor['spec']['targetLabels']
         bulk_endpoint = dict(expected_endpoint, interval='120s')
-        bulk_endpoint['metricRelabeling'] = [dict(fast[0], action='drop')]
+        bulk_endpoint['metricRelabeling'] = [dict(fast[0], action='drop'), fast[1]]
         assert bulk['spec']['endpoints'] == [bulk_endpoint]
         rollback_bulk = deepcopy(bulk)
         rollback_bulk['spec']['endpoints'][0]['interval'] = '60s'
@@ -91,7 +94,19 @@ def test_serving_podmonitoring_render(chart, values_suffix, stage):
         assert original['spec']['endpoints'] == [
             {k: v for k, v in expected_endpoint.items() if k != 'metricRelabeling'}
         ]
-        expression = fast[0]['regex']
+
+        def retained(rules, name):
+            return all(bool(re.fullmatch(r['regex'], name)) == (r['action'] == 'keep') for r in rules)
+
+        excluded = {
+            'omi_stt_cost_routing_ignored_deaths_total',
+            'omi_stt_cost_routing_ignored_deaths_created',
+            *(
+                family + suffix
+                for family in ('privacy_session_cycle_operations', 'omi_batch_pipeline_inter_upload_gap_seconds')
+                for suffix in ('', '_bucket', '_count', '_sum', '_created')
+            ),
+        }
         # Complements are checked against the observed inventory AND future names.
         metrics = json.loads((ROOT / 'backend/charts/monitoring/metric-inventory.prod.json').read_text())
         with (ROOT / 'backend/docs/monitoring/2026-11-17-serving-metrics-consumers.csv').open() as stream:
@@ -99,33 +114,27 @@ def test_serving_podmonitoring_render(chart, values_suffix, stage):
         names = (
             set(metrics['declared_metrics'])
             | observed_names
+            | excluded
             | {
                 'future_metric_total',
                 'omi_fallback_total',
                 'omi_stt_cost_routing_ignored_deaths_total',
                 'omi_firestore_billed_reads_by_origin_total',
-                'omi_episode_compose_seconds_bucket',
-                'omi_episode_compose_seconds_sum',
-                'omi_episode_compose_seconds_count',
             }
         )
         for name in names:
-            assert (
-                sum(
-                    bool(re.fullmatch(rule['regex'], name)) == (rule['action'] == 'keep')
-                    for rule in (fast[0], bulk_endpoint['metricRelabeling'][0])
-                )
-                == 1
-            ), name
+            copies = retained(fast, name) + retained(bulk_endpoint['metricRelabeling'], name)
+            assert copies == int(name not in excluded), name
         for name in (
             'backend_listen_active_ws_connections',
             'pusher_active_ws_connections',
             'privacy_check_calls_total',
             'privacy_ttl_cache_disabled',
-            'privacy_session_cycle_operations_bucket',
             'omi_firestore_billed_reads_by_caller_total',
             'omi_firestore_caller_label_overflow_total',
             'omi_batch_pipeline_completed_audio_seconds_total',
+            'omi_batch_pipeline_backlog_refused_total',
+            'omi_batch_pipeline_privacy_post_window_pending',
             'omi_audio_pcm_storage_total',
             'omi_audio_pcm_storage_seconds_bucket',
             'omi_audio_custody_failures_total',
@@ -133,18 +142,70 @@ def test_serving_podmonitoring_render(chart, values_suffix, stage):
             'omi_record_token_late_append_total',
             'omi_stt_cost_routing_snapshot_timestamp_seconds',
         ):
-            assert re.fullmatch(expression, name), name
+            assert retained(fast, name), name
+        for name in (
+            'omi_firestore_billed_writes_by_caller_total',
+            'omi_firestore_billed_writes_by_origin_total',
+            'omi_conversations_v3_end_or_landing_to_summary_seconds_bucket',
+            'omi_conversations_v3_end_to_summary_by_arm_seconds_bucket',
+            'omi_conversations_v3_finish_to_visible_by_arm_seconds_bucket',
+            'omi_conversations_v3_end_to_done_shown_seconds_bucket',
+            'omi_conversations_v3_end_request_to_summary_seconds_bucket',
+            'omi_conversations_v3_end_request_to_summary_by_arm_seconds_bucket',
+            'omi_conversations_v3_end_request_to_title_seconds_bucket',
+            'omi_conversations_v3_end_request_to_title_by_arm_seconds_bucket',
+            'omi_conversations_v3_end_request_matches_total',
+            'omi_conversations_v3_end_tap_to_request_seconds_bucket',
+            'omi_conversations_v3_end_tap_to_request_by_arm_seconds_bucket',
+            'omi_conversations_v3_end_tap_to_summary_seconds_bucket',
+            'omi_conversations_v3_end_tap_to_summary_by_arm_seconds_bucket',
+            'omi_conversations_v3_end_tap_to_title_seconds_bucket',
+            'omi_conversations_v3_end_tap_to_title_by_arm_seconds_bucket',
+            'omi_conversations_v3_end_request_taps_total',
+            'omi_conversations_v3_speech_gap_seconds_bucket',
+            'omi_conversations_v3_group_max_speech_gap_seconds_count',
+            'omi_conversations_v3_summary_wait_total',
+            'omi_conversations_v3_fast_finish_skipped_total',
+            'omi_batch_pipeline_admitted_to_text_by_priority_seconds_count',
+            'omi_batch_pipeline_sync_priority_assigned_total',
+            'omi_batch_pipeline_sync_tail_priority_candidates_total',
+            'omi_batch_pipeline_sync_tail_sibling_order_total',
+            *(
+                f'omi_batch_pipeline_sync_tail_{family}_to_text_seconds_{suffix}'
+                for family in ('admitted', 'pcm_end')
+                for suffix in ('bucket', 'sum', 'count')
+            ),
+        ):
+            # These diagnostic families get the lower-cost 120s production scrape.
+            assert retained(bulk_endpoint['metricRelabeling'], name), name
         # All application metrics referenced by a GMP page retain 15s resolution.
         from scripts.alert_backtest import metric_names
 
+        # Long-window warnings may read the 120s scrape: each window holds at least 30 samples.
+        # omi_fallback_total has ~69k live series (2026-12-03), so a 15s scrape would cost
+        # tens of dollars a day; the GMP shadow matched in-cluster decisions at 120s.
+        bulk_resolution_ok = {
+            'omi-stt-fallback-leg-dead',
+            'omi-owner-identified-share-drop',
+            'omi-capture-retry-cap-shadow-7d',
+        }
         rules = json.loads((ROOT / 'backend/charts/monitoring/alert-rules.json').read_text())
+        recorded = queue_recording_names()
         for rule in rules:
             for node in rule['data']:
                 if node.get('datasourceUid') != 'gmp-cloud-run':
                     continue
-                for name in metric_names(node.get('model', {}).get('expr', '')):
+                if rule['uid'] in bulk_resolution_ok:
+                    windows = re.findall(r'\[(\d+)([mhd])[:\]]', node['model']['expr'])
+                    assert windows, rule['uid']
+                    assert all(int(n) * {'m': 60, 'h': 3600, 'd': 86400}[u] >= 3600 for n, u in windows), (
+                        rule['uid'],
+                        windows,
+                    )
+                    continue
+                for name in metric_names(node.get('model', {}).get('expr', '')) - recorded:
                     if name.startswith(('omi_', 'privacy_')) and 'cluster="__run__"' not in node['model']['expr']:
-                        assert re.fullmatch(expression, name), (rule['uid'], name)
+                        assert retained(fast, name), (rule['uid'], name)
         # A missing partition expression must fail rather than drop all fast metrics.
         failed = subprocess.run(
             command + ['--set-string', 'podMonitoring.fastMetrics='], capture_output=True, text=True, timeout=30

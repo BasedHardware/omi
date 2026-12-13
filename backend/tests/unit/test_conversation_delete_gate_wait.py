@@ -18,9 +18,10 @@ from unittest.mock import MagicMock
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from google.cloud.firestore import DELETE_FIELD
 
 from database import conversation_batch_purge_jobs as purge_jobs
-from database import conversation_tombstones, legal_holds
+from database import _client, conversation_tombstones, legal_holds
 from routers import conversations
 from utils.conversations import deletion_batch_purge
 from routers import users as users_router
@@ -65,11 +66,17 @@ class _Ref:
     def set(self, payload, merge=False):
         with self.client.lock:
             current = dict(self.client.docs.get(self.path, {})) if merge else {}
-            self.client.docs[self.path] = {**current, **payload}
+            self.client.docs[self.path] = {
+                key: value for key, value in {**current, **payload}.items() if value is not DELETE_FIELD
+            }
 
     def update(self, payload):
         with self.client.lock:
-            self.client.docs[self.path] = {**self.client.docs[self.path], **payload}
+            self.client.docs[self.path] = {
+                key: value
+                for key, value in {**self.client.docs[self.path], **payload}.items()
+                if value is not DELETE_FIELD
+            }
 
     def delete(self):
         with self.client.lock:
@@ -352,6 +359,7 @@ def test_default_gate_keeps_fail_fast_contract(gate_client, fast_clock):
 
 def _route_app(monkeypatch, body):
     monkeypatch.setattr(conversations.conversation_tombstones, 'is_deleted', lambda *args: False)
+    monkeypatch.setattr(conversations.conversations_db, 'get_conversation_raw_snapshot', lambda *args, **kwargs: {})
     for name in (
         'delete_owner_prompt_embedding_cache',
         'delete_conversation_screen_frames',
@@ -378,7 +386,7 @@ def test_concurrent_same_account_cascade_deletes_all_return_204_serialized(monke
     inside, peak, deleted = [0], [0], []
     counter = threading.Lock()
 
-    def body(conversation_id, *args):
+    def body(conversation_id, *args, **kwargs):
         with counter:
             inside[0] += 1
             peak[0] = max(peak[0], inside[0])
@@ -451,7 +459,10 @@ def test_legal_hold_still_blocks_cascade_delete(monkeypatch, gate_client, fast_c
 def tombstone_db(monkeypatch):
     """One fake plane for tombstones, obligations and the gate; transactions run inline."""
     client = _Client()
+    client.docs[f'users/{UID}/conversations/c1'] = {'created_at': 'original'}
+    monkeypatch.setattr(_client, 'get_firestore_client', lambda: client)
     monkeypatch.setattr(conversation_tombstones, 'db', client)
+    monkeypatch.setattr(conversation_tombstones, '_in_transaction', lambda _client, body: body(_Transaction(client)))
     monkeypatch.setattr(purge_jobs, 'get_firestore_client', lambda: client)
     monkeypatch.setattr(purge_jobs, '_in_transaction', lambda _client, body: body(_Transaction(client)))
     monkeypatch.setattr(
@@ -556,6 +567,7 @@ def test_heavy_owner_delete_returns_without_scanning_or_enqueueing(monkeypatch, 
     purge.assert_not_called()
     enqueue.assert_not_called()  # producers never dispatch; the consumer-side reconciler does
     assert _obligation(tombstone_db, 'c1')['due_at']
+    assert f'{purge_jobs.ERASURE_COLLECTION}/{purge_jobs.erasure_job_id(UID, "c1")}' not in tombstone_db.docs
 
 
 def test_failed_cascade_keeps_its_armed_obligation(monkeypatch, tombstone_db):
@@ -565,6 +577,8 @@ def test_failed_cascade_keeps_its_armed_obligation(monkeypatch, tombstone_db):
         response = client.delete('/v1/conversations/c1?cascade=true')
     assert response.status_code == 500
     assert _obligation(tombstone_db, 'c1')
+    erasure = purge_jobs.erasure_job_ref(tombstone_db, UID, 'c1').get().to_dict()
+    assert erasure['due_at'] and erasure['audio_purge_revision']
 
 
 # --- the reconciler and runner own completion (finding 2) ---

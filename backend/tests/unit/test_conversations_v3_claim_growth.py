@@ -82,12 +82,12 @@ def speech(count, step=30):
     ]
 
 
-def seed(strict, *, a_claims):
-    strict.rows[path('a')] = recording('a', T0, speech(20), a_claims)
+def seed(strict, *, a_claims, at=T0):
+    strict.rows[path('a')] = recording('a', at, speech(20), a_claims)
     # "b" synced late: it starts a minute before "x" and overlaps its first twenty seconds.
     strict.rows[path('b')] = recording(
         'b',
-        T0 - timedelta(seconds=60),
+        at - timedelta(seconds=60),
         [{'text': 'Synthetic late speech', 'start': 0, 'end': 80, 'is_user': True}],
         [],
         v3_pending=True,
@@ -97,8 +97,8 @@ def seed(strict, *, a_claims):
         'v3_derived': True,
         'status': 'completed',
         'tile_state': 'done',
-        'started_at': T0,
-        'finished_at': T0 + timedelta(seconds=590),
+        'started_at': at,
+        'finished_at': at + timedelta(seconds=590),
         'v3_recording_ids': ['a'],
         'transcript_segments': [],
         'structured': {'title': 'Earlier'},
@@ -118,6 +118,8 @@ async def run_pass(strict, monkeypatch, sources):
     committed = []
 
     async def blocking(pool, fn, *args, **kwargs):
+        if fn is store.clear_terminal_pending:
+            return None
         if fn is original_load:
             return deepcopy(recordings), deepcopy(existing), []
         if fn is store.adoptable:
@@ -136,6 +138,8 @@ async def run_pass(strict, monkeypatch, sources):
     monkeypatch.setattr(service, 'run_blocking', blocking)
     monkeypatch.setattr(service, 'drain_processing', no_processing)
     monkeypatch.setattr(service, 'has_pending', lambda uid: False)
+    # A window still settling on its landing clock schedules a follow-up pass; no task target here.
+    monkeypatch.setattr(service, 'enqueue', lambda *args, **kwargs: None)
     monkeypatch.setattr(service.models, 'outline', outline)
     monkeypatch.setattr(service.visibility, 'hydrate_recognition', lambda uid, recordings, windows: None)
     monkeypatch.setattr(service.context, 'outline_sources', lambda *a: ({}, [], []))
@@ -149,6 +153,8 @@ def claim_keys(cid, strict):
 
 @pytest.mark.asyncio
 async def test_late_overlapping_recording_never_plans_a_finished_conversation_twice(strict, monkeypatch):
+    # Kill-switch path; test_conversations_v3_late_speech_absorb covers the default (the late speech joins x).
+    monkeypatch.setenv('CONVERSATIONS_V3_ABSORB_LATE_SPEECH', 'off')
     seed(strict, a_claims=[{'conversation_id': 'x', 'start': T0, 'end': T0 + timedelta(seconds=590)}])
     for _ in range(4):
         committed = await run_pass(strict, monkeypatch, ['a', 'b'])
@@ -161,6 +167,31 @@ async def test_late_overlapping_recording_never_plans_a_finished_conversation_tw
     assert strict.rows[path('x')]['started_at'] == T0
     late = strict.rows[path(keys[0][0])]
     assert late['v3_derived'] and late['v3_recording_ids'] == ['b']
+
+
+@pytest.mark.asyncio
+async def test_late_overlapping_recording_joins_the_finished_conversation(strict, monkeypatch):
+    # Default (CONVERSATIONS_V3_ABSORB_LATE_SPEECH): the late speech the outline planned with x joins x.
+    # Within a day of x's end, while its one late rewrite is still available (planner._absorbing).
+    t0 = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(hours=1)
+    seed(strict, a_claims=[{'conversation_id': 'x', 'start': t0, 'end': t0 + timedelta(seconds=590)}], at=t0)
+    strict.rows[path('x')]['language'] = 'es'
+    for _ in range(4):
+        committed = await run_pass(strict, monkeypatch, ['a', 'b'])
+        assert committed and all(len(ids) == len(set(ids)) for ids in committed), committed
+    assert claim_keys('a', strict) == [('x', t0, t0 + timedelta(seconds=590))]
+    # One bounded claim on b, held by x: no fresh card, no doubling across passes.
+    assert claim_keys('b', strict) == [('x', t0 - timedelta(seconds=60), t0 + timedelta(seconds=20))]
+    x = strict.rows[path('x')]
+    assert x['started_at'] == t0 - timedelta(seconds=60)
+    assert x['finished_at'] == t0 + timedelta(seconds=590)
+    assert sorted(x['v3_recording_ids']) == ['a', 'b']
+    assert x['language'] == 'es'  # absorbed earlier speech never re-derives the published card's language
+    segments = x['transcript_segments']
+    assert segments[0]['start'] == 0 and segments == sorted(segments, key=lambda s: s['start'])
+    assert len({(s['start'], s['end']) for s in segments}) == len(segments)
+    others = [r for p, r in strict.rows.items() if p[2] == 'conversations' and r.get('v3_derived') and p[3] != 'x']
+    assert not [r for r in others if not r.get('deleted') and not r.get('discarded')]
 
 
 @pytest.mark.asyncio
@@ -297,6 +328,47 @@ async def test_blocked_pass_skips_drain_for_deletion_and_open(monkeypatch, reaso
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('status', ['completed', 'pending_deletion'])
+async def test_deletion_conflict_only_schedules_backoff_for_pending_wipe(monkeypatch, caplog, status):
+    parked, wakes, released = [], [], []
+
+    async def blocking(pool, fn, *args, **kwargs):
+        if fn is store.backoff_state:
+            return None, None
+        if fn is leases.acquire:
+            return 'token'
+        if fn is service.get_user_deletion_wipe_status:
+            assert args == (UID,) and kwargs == {'fresh': True}
+            return status
+        if fn is store.record_blocked:
+            parked.append(args[2])
+            return True
+        if fn is service.enqueue:
+            wakes.append(kwargs['source'])
+        if fn is leases.release:
+            released.append(args)
+
+    async def load(*args, **kwargs):
+        raise service.Conflict('account_deletion')
+
+    monkeypatch.setattr(service, 'run_blocking', blocking)
+    monkeypatch.setattr(service, 'bounded_pending_enabled', lambda: True)
+    monkeypatch.setattr(service, '_load_live_batch', load)
+    report = {}
+
+    assert await service.reconcile(UID, background=True, report=report) == 'blocked'
+    assert report['blocked_reason'] == 'account_deletion'
+    assert released == [(UID, 'builder', 'token')]
+    if status == 'completed':
+        assert parked == wakes == []
+        assert 'reconcile blocked reason=account_deletion' not in caplog.text
+    else:
+        assert parked == ['account_deletion']
+        assert wakes == ['self_backoff']
+        assert 'reconcile blocked reason=account_deletion' in caplog.text
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize('parked,drains', [('document_too_large', True), ('account_deletion', False)])
 async def test_backoff_pass_drains_committed_notes_except_for_deletion(monkeypatch, parked, drains):
     drained = []
@@ -393,7 +465,8 @@ def test_batches_count_source_claim_rewrites_against_the_request(strict, monkeyp
         wrapped = original(body)
 
         def run(tx, *args):
-            commits.append(len(args[0]))
+            if body.__name__ == 'commit':  # lease renewals between batches are transactions too
+                commits.append(len(args[0]))
             return wrapped(tx, *args)
 
         return run
@@ -545,3 +618,19 @@ def test_sync_keeps_donor_when_custody_cannot_be_transferred(strict, condition):
     assert strict.rows[path('finished')]['v3_recording_ids'] == ['late']
     assert claim_keys('early', strict) == []
     assert claim_keys('late', strict) == [(card['id'], card['started_at'], card['finished_at'])]
+
+
+def test_park_cause_reads_firestore_byte_counts_with_thousands_separators():
+    """Prod park lines read bytes=630,576 for a 1,049,630-byte document against the 1,048,576 limit."""
+    from google.api_core.exceptions import InvalidArgument
+
+    text = (
+        "400 Document 'projects/p/databases/d/documents/users/secret-owner/conversations/secret-row' cannot be "
+        'written because its size (1,049,630 bytes) exceeds the maximum allowed size of 1,048,576 bytes.'
+    )
+    assert service.store.DOCUMENT_TOO_LARGE in text
+    parked = service.Conflict('document_too_large')
+    parked.__cause__ = InvalidArgument(text)
+    logged = service.redacted_cause(parked)
+    assert logged == 'InvalidArgument limit=document bytes=1049630,1048576'
+    assert 'secret' not in logged

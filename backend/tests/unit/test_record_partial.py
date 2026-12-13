@@ -447,8 +447,8 @@ async def test_continuation_intake_rechecks_after_staging_race(source, audio, mo
     await audio.drain()
     original = audio.artifacts.stage_audio
 
-    def racing(item, body):
-        uri = original(item, body)
+    def racing(item, body, *, record_origin, record_lane_owner):
+        uri = original(item, body, record_origin=record_origin, record_lane_owner=record_lane_owner)
         if refusal == 'byok':
             set_byok(source)
         else:
@@ -786,20 +786,26 @@ async def test_real_staging_admission_worker_late_audio_and_serial_receipts(sour
 
 
 @pytest.mark.parametrize('language', ['en', 'und'])
-async def test_auto_partial_freezes_audio_proof_without_changing_custody(source, audio, monkeypatch, language):
+@pytest.mark.parametrize('profile', [False, True], ids=['server-auto', 'multilingual-profile'])
+async def test_auto_partial_freezes_audio_proof_without_changing_custody(source, audio, monkeypatch, language, profile):
     from diarizer.batch_pipeline_models import stt_language
     from utils.batch_pipeline import record_language
     from utils.batch_pipeline.audio import read_context
 
     row = source[1].rows[ROW]
-    row.update(
-        language='multi',
-        client_platform='ios',
-        external_data={'server_batch_only': True},
-        has_content=True,
-        server_batch_audio_start=100,
-        server_batch_audio_end=110,
-    )
+    if profile:
+        monkeypatch.setenv('BATCH_MULTILINGUAL_PROFILE_ROUTING_ENABLED', 'true')
+        monkeypatch.setenv('BATCH_ADMISSION_LANGUAGE_EXCLUSION_ENABLED', 'true')
+        source[1].rows[ROW[:2]]['live_stt_language_sessions_v2'] = [{'zh': 30}, {'en': 4, 'zh': 21}]
+    else:
+        row.update(
+            language='multi',
+            client_platform='ios',
+            external_data={'server_batch_only': True},
+            has_content=True,
+            server_batch_audio_start=100,
+            server_batch_audio_end=110,
+        )
     audio.add(100)
     assert finish(source) == 'partial_finished'
     proof = {
@@ -820,6 +826,7 @@ async def test_auto_partial_freezes_audio_proof_without_changing_custody(source,
         if path[0] == 'batch_pipeline_dev_jobs' and not job.get('partial_coordinator')
     ]
     assert len(jobs) == 1 and classify.call_count == 1
+    assert jobs[0]['projection_binding']['language'] == row['language']
     intakes = [
         intake
         for path, intake in source[1].rows.items()
@@ -837,6 +844,39 @@ async def test_auto_partial_freezes_audio_proof_without_changing_custody(source,
     assert context['conversation_id'] == 'record'
     assert len(audio.chunks) == 1 and audio.pcm[audio.chunks[0]['path']]
     assert pending(source)['state'] == 'record_pending'
+
+
+@pytest.mark.parametrize(
+    'disabled_switch',
+    ['BATCH_MULTILINGUAL_PROFILE_ROUTING_ENABLED', 'BATCH_ADMISSION_LANGUAGE_EXCLUSION_ENABLED'],
+)
+async def test_partial_profile_rollback_keeps_declared_language(source, audio, monkeypatch, disabled_switch):
+    from utils.batch_pipeline import record_language
+    from utils.batch_pipeline.audio import read_context
+
+    monkeypatch.setenv('BATCH_MULTILINGUAL_PROFILE_ROUTING_ENABLED', 'true')
+    monkeypatch.setenv('BATCH_ADMISSION_LANGUAGE_EXCLUSION_ENABLED', 'true')
+    monkeypatch.setenv(disabled_switch, 'false')
+    source[1].rows[ROW[:2]]['live_stt_language_sessions_v2'] = [{'zh': 30}, {'en': 4, 'zh': 21}]
+    classify = AsyncMock()
+    monkeypatch.setattr(record_language, 'classify_wav', classify)
+
+    audio.add(100)
+    assert finish(source) == 'partial_finished'
+    await audio.drain()
+    await audio.drain()
+
+    jobs = [
+        job
+        for path, job in source[1].rows.items()
+        if path[0] == 'batch_pipeline_dev_jobs' and not job.get('partial_coordinator')
+    ]
+    assert len(jobs) == 1
+    classify.assert_not_called()
+    work = live.WorkItem(**{key: jobs[0][key] for key in live.WorkItem.__dataclass_fields__ if key in jobs[0]})
+    context = read_context(audio.artifacts.fetch_audio(work))
+    assert (context['stt_language'], context['stt_language_evidence']) == ('en', 'declared')
+    assert work.language_receipt_enabled is None
 
 
 async def test_over_cap_rows_use_real_worker_bounds_and_two_pages(source, audio):
@@ -901,8 +941,8 @@ async def test_producer_starts_during_staging_prevents_intake_commit(source, aud
     await audio.drain()
     original = audio.artifacts.stage_audio
 
-    def racing(item, body):
-        uri = original(item, body)
+    def racing(item, body, *, record_origin, record_lane_owner):
+        uri = original(item, body, record_origin=record_origin, record_lane_owner=record_lane_owner)
         set_record_upload_pending('synthetic', 'record', 'late', True, firestore_client=source[1])
         return uri
 
@@ -1190,3 +1230,30 @@ def test_post_seal_recovery_preserves_old_work_and_waits_for_full_publication(so
     source[0].run(lambda tx: tx.put('content', 'synthetic/' + content, {'status': 'completed'}))
     assert continuation_refusal(source[0], recovery) is None
     assert pending(source) == original
+
+
+@pytest.mark.parametrize('speech_first,tail,expected', [(True, 'en', 'en'), (True, 'ja', 'und'), (False, 'en', 'und')])
+async def test_record_probe_keeps_each_windows_speech(monkeypatch, speech_first, tail, expected):
+    from utils.batch_pipeline import record_language as lid
+    from utils.stt.batch_language import probe_wav
+
+    step = 32000
+    pcm = bytes(step * 60)
+    spans = [{'start': 4, 'end': 6}, {'start': 58, 'end': 60}]
+    monkeypatch.setattr(lid, 'inspect_audio', lambda *_: (pcm, 60, spans))
+    monkeypatch.setattr(lid, 'speech_windows_only', AsyncMock(return_value=speech_first))
+    calls = []
+
+    def classify(wav, guard):
+        _, seconds = probe_wav(wav)
+        calls.append(seconds)
+        return (
+            SimpleNamespace(language='en', confidence=0.95)
+            if seconds == 2 and (len(calls) == 1 or tail == 'en')
+            else None
+        )
+
+    monkeypatch.setattr(lid, 'classify_probe', classify)
+    proof = await lid.classify_wav(SimpleNamespace(owner_id='u'), b'', None)
+    assert proof['stt_language'] == expected
+    assert calls == ([2, 2] if speech_first else [30])

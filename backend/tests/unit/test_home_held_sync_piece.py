@@ -6,7 +6,6 @@ for as long as the capture lasted, so Home showed neither row.
 """
 
 from datetime import datetime, timedelta, timezone
-from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
@@ -168,9 +167,6 @@ def _home(monkeypatch, rows, *, v3=False, query=''):
         monkeypatch.setattr(routes, 'conversations_v3_enabled', lambda uid: v3)
     _install_listing(monkeypatch, {row['id']: row for row in rows})
     monkeypatch.setattr(routes, '_heal_locked_conversations_if_eligible', lambda *a: None)
-    monkeypatch.setattr(
-        routes.ListVersionCheck, 'start', lambda *a: SimpleNamespace(not_modified=None, finish=lambda *a, **kw: None)
-    )
     app = FastAPI()
     app.include_router(routes.router)
     app.dependency_overrides[auth.get_current_user_uid] = lambda: 'u'
@@ -276,7 +272,7 @@ def test_a_v3_gate_redis_miss_reads_as_legacy_for_the_cache_window(monkeypatch):
     # The live route reads the same gate, so the app shows legacy Home in that window too.
     from config import conversations_v3
     from utils.conversations.v3 import client_capability
-    from utils.episodes import client_gate
+    from utils.conversations import beta_client_marker as client_gate
 
     class _Down:
         def exists(self, *_):

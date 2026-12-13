@@ -61,7 +61,7 @@ No production cohort, frequency of flash, vendor latency distribution, API read
 cost, deployed flag state or real-device rendering was measured. No GCP access,
 merge or deploy is part of this PR.
 
-Contract: [Home transcription presentation](../../listen_pusher_pipeline.mdx#home-transcription-presentation).
+Contract: [Home transcription presentation](../conversation-lifecycle.md#home-transcription-presentation).
 
 ## Scope audit
 

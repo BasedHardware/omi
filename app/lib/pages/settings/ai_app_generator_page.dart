@@ -135,7 +135,9 @@ class _AiAppGeneratorPageState extends State<_AiAppGeneratorPageView> {
                         ],
                       ),
               ),
-              _buildBottomInputBar(provider),
+              // The step list is the one progress surface while generating; the input bar would
+              // repeat it with a second shimmer and spinner.
+              if (!isGenerating) _buildBottomInputBar(provider),
             ],
           ),
         ),
@@ -170,9 +172,8 @@ class _AiAppGeneratorPageState extends State<_AiAppGeneratorPageView> {
                   children: [
                     _AppIconTile(
                       iconBytes: provider.generatedIconBytes,
-                      placeholder: provider.currentStep.index >= GenerationStep.generatingIcon.index
-                          ? const OmiSpinner()
-                          : FaIcon(FontAwesomeIcons.wandMagicSparkles, color: OmiColors.textTertiary, size: 28),
+                      // The active step row already spins for "Generating icon".
+                      placeholder: FaIcon(FontAwesomeIcons.wandMagicSparkles, color: OmiColors.textTertiary, size: 28),
                     ),
                     if (provider.generatedIconBytes == null)
                       Positioned(
@@ -372,62 +373,41 @@ class _AiAppGeneratorPageState extends State<_AiAppGeneratorPageView> {
 
   Widget _buildBottomInputBar(AiAppGeneratorProvider provider) {
     final hasText = _promptController.text.trim().isNotEmpty;
-    final isGenerating = provider.isGenerating;
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.sm, OmiSpacing.md, OmiSpacing.md),
       child: Container(
-        padding: EdgeInsets.only(
-          left: OmiSpacing.lg,
-          right: (hasText || isGenerating) ? OmiSpacing.xxs : OmiSpacing.lg,
-          top: 6,
-          bottom: 6,
-        ),
+        padding:
+            EdgeInsets.only(left: OmiSpacing.lg, right: hasText ? OmiSpacing.xxs : OmiSpacing.lg, top: 6, bottom: 6),
         decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.pillAll),
         child: Row(
           children: [
             Expanded(
-              child: isGenerating
-                  ? Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                      child: ShimmerWithTimeout(
-                        baseColor: OmiColors.textTertiary,
-                        highlightColor: OmiColors.textSecondary,
-                        child: Text(
-                          provider.state == GenerationState.generatingApp
-                              ? context.l10n.creatingYourApp
-                              : context.l10n.generatingIcon,
-                          style: OmiType.callout.copyWith(fontWeight: FontWeight.w500),
-                        ),
-                      ),
-                    )
-                  : TextField(
-                      controller: _promptController,
-                      focusNode: _promptFocusNode,
-                      maxLines: 3,
-                      minLines: 1,
-                      textInputAction: TextInputAction.newline,
-                      style: OmiType.callout.copyWith(height: 1.6),
-                      decoration: InputDecoration(
-                        hintText: context.l10n.whatShouldWeMake,
-                        hintStyle: OmiType.callout.copyWith(color: OmiColors.textTertiary),
-                        border: InputBorder.none,
-                        contentPadding: const EdgeInsets.symmetric(vertical: OmiSpacing.xs),
-                      ),
-                      onChanged: (_) => setState(() {}),
-                    ),
+              child: TextField(
+                controller: _promptController,
+                focusNode: _promptFocusNode,
+                maxLines: 3,
+                minLines: 1,
+                textInputAction: TextInputAction.newline,
+                style: OmiType.callout.copyWith(height: 1.6),
+                decoration: InputDecoration(
+                  hintText: context.l10n.whatShouldWeMake,
+                  hintStyle: OmiType.callout.copyWith(color: OmiColors.textTertiary),
+                  border: InputBorder.none,
+                  contentPadding: const EdgeInsets.symmetric(vertical: OmiSpacing.xs),
+                ),
+                onChanged: (_) => setState(() {}),
+              ),
             ),
-            if (hasText || isGenerating) ...[
+            if (hasText) ...[
               const SizedBox(width: OmiSpacing.xs),
-              isGenerating
-                  ? const SizedBox.square(dimension: kOmiMinTapTarget, child: Center(child: OmiSpinner()))
-                  : OmiIconButton.filled(
-                      icon: const FaIcon(FontAwesomeIcons.arrowUp, size: 18),
-                      label: context.l10n.send,
-                      color: OmiColors.onAccent,
-                      fillColor: OmiColors.accent,
-                      onPressed: () => _generateApp(provider),
-                    ),
+              OmiIconButton.filled(
+                icon: const FaIcon(FontAwesomeIcons.arrowUp, size: 18),
+                label: context.l10n.send,
+                color: OmiColors.onAccent,
+                fillColor: OmiColors.accent,
+                onPressed: () => _generateApp(provider),
+              ),
             ],
           ],
         ),

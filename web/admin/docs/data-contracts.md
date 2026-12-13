@@ -38,3 +38,87 @@ Subscription metrics use `lib/stripe-subscriptions.ts`; never list subscriptions
 - Marketplace apps are excluded by `metadata.app_id`, stamped by the backend on app checkout.
 - MRR includes `active` and `past_due`; report `trialing` separately.
 - Normalize amounts with each price's `interval` and `interval_count`; never assume monthly or annual pricing.
+
+## Record navigation
+
+`useLatestRequest` gives each independent screen section a current-request
+check. Carry the same check through the entire operation, including a case
+lookup followed by a user read, or a report regeneration followed by a GET.
+Back and a new selection retire the prior result. A submitted write may
+still finish on the server. Fair Use waits for any pending write to the
+same UID before reopening it and refreshes the list under its current filter.
+
+Feedback tracks pending regenerations by UTC date. Returning to a date or
+renewing the token waits for that date's write before reading the new report.
+Other dates remain available, and a failed write leaves the operator able
+to retry.
+
+Subscriptions stores the path of forward cursors in component state.
+Previous removes the last cursor. Retry reuses the failed cursor and status.
+Status changes and Refresh return to the first page. Search filters the current
+page. Aggregate reads run independently of table navigation.
+
+### Verification checklist
+
+- [x] Delay Fair Use case and detail reads, then change users or go Back.
+- [x] Navigate during reset, stage change, resolution and the following reload.
+- [x] Switch UTC dates while regeneration succeeds or fails on another day.
+- [x] Return to a pending date or renew the token without an early read or duplicate write.
+- [x] Navigate three subscription pages, retry a failed page, and change
+      status while the previous cursor is pending.
+- [x] Keep a valid zero distinct from unavailable revenue, and ignore stale
+      metrics after an explicit refresh.
+
+Run `npm test -- record-navigation.test.tsx` in `web/admin`. The tests exercise
+page components with synthetic responses, without changing enforcement,
+reporting or billing data.
+
+## Subscription CSV
+
+The export uses the existing subscription list and the same search predicate as
+the table. It starts at the first page for the selected status, including
+canceled records on All, then checks every page for name, email or subscription
+ID matches. Search text stays in the browser. This report follows the account
+listing, which has a broader product and status range than the MRR cards.
+Stripe can change between reads. This is a paginated report, not a snapshot.
+
+Each GET requires `finance:read`. Include only the table and export fields,
+complete any remaining item pages, and return the authenticated viewer with
+cache disabled. A changed viewer, revoked access, duplicate ID, missing cursor,
+or incomplete page invalidates the export. Cancel discards the pending result
+and prevents further reads. Retry starts from page one.
+
+The browser builds a private UTF-8 CSV with one row per subscription item,
+or a single row with blank item fields if there are none. Dates are UTC.
+`unit_amount_minor` preserves the Stripe decimal unit price in the stated
+currency's minor units. Quantity is separate. A blank amount is unknown.
+Customer names and emails are sensitive. Formula-like cells receive a leading
+apostrophe. The application stores no copy of the file.
+
+Run `npm test -- subscription-csv.test.ts subscription-export.test.tsx app/api/omi/subscriptions/__tests__/route.test.ts`
+from `web/admin`. Check a filtered download and a second-page failure in the
+browser before release. Use only synthetic customers for screenshots.
+
+## Admin shell and page states
+
+The dashboard layout owns the viewport and the scrollable main area. The
+navigation and breadcrumb share the same section list. Page filtering operates
+only on links already visible to the current role. Route checks and server
+authorization remain authoritative. A mobile menu opens over content and resets
+on navigation. Only desktop changes persist the sidebar preference.
+
+Page headings use `AdminPageHeader` and allow actions to wrap. The analytics
+board remains an iframe, including its existing login refresh and kiosk path.
+The dashboard palette is scoped to the console and its login.
+
+[App Payouts](app-payouts.md) groups paid apps by connected account, keeps
+pagination stable across tied timestamps and pauses on incomplete reads.
+Program-wide totals remain out of scope.
+
+Implementation checklist
+
+- [x] Preserve direct links, role checks, read-only notices, sign-out and theme controls.
+- [x] Restore the selected record and cursor correctly after delayed requests.
+- [x] Distinguish loaded rows from totals and hide unavailable actions behind disabled controls.
+- [ ] Reconcile the separate App Payouts aggregator across accounts before displaying program-wide totals. Check cursor continuity, duplicate destinations and per-account failures.
+- [x] Export matching subscriptions only after every scoped page succeeds.

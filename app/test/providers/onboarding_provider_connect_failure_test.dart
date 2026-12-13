@@ -3,6 +3,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/onboarding_provider.dart';
 import 'package:omi/services/services.dart';
@@ -51,6 +52,57 @@ void main() {
 
       // notifyError stores the code on MessageNotifierMixin.error for FoundDevices to display.
       expect(provider.error, 'DEVICE_CONNECT_FAILED');
+    });
+
+    test('a connect the pairing screen stopped ends quietly and can be tapped again', () async {
+      final provider = OnboardingProvider();
+      provider.deviceProvider = DeviceProvider();
+      final testDevice = _device(id: 'AA:BB:CC:DD:EE:01', name: 'Omi');
+
+      const unmanage = 'dev.flutter.pigeon.omi_pigeon.BleHostApi.unmanageDevice';
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMessageHandler(
+          unmanage, (_) async => BleHostApi.pigeonChannelCodec.encodeMessage(<Object?>[null]));
+      addTearDown(() => messenger.setMockMessageHandler(unmanage, null));
+
+      final tap = provider.handleTap(device: testDevice, isFromOnboarding: true, goNext: () => fail('not connected'));
+      expect(provider.connectingToDeviceId, testDevice.id);
+      await provider.cancelConnect(testDevice);
+      expect(provider.isClicked, isFalse);
+      expect(provider.connectingToDeviceId, isNull);
+      await tap;
+
+      expect(provider.error, isNull, reason: 'a stopped attempt reports no connect failure');
+      expect(provider.pairingFailureReason, isNull);
+      expect(provider.isClicked, isFalse);
+    });
+
+    test(
+        'stopping the current device keeps its link and reconnect; stopping another device leaves '
+        'a running attempt alone', () async {
+      final provider = OnboardingProvider();
+      provider.deviceProvider = DeviceProvider();
+      final current = _device(id: 'AA:BB:CC:DD:EE:02', name: 'Omi');
+      final other = _device(id: 'AA:BB:CC:DD:EE:03', name: 'Omi');
+      await SharedPreferencesUtil().btDeviceSet(current);
+
+      const unmanage = 'dev.flutter.pigeon.omi_pigeon.BleHostApi.unmanageDevice';
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final unmanaged = <Object?>[];
+      messenger.setMockMessageHandler(unmanage, (message) async {
+        unmanaged.add(BleHostApi.pigeonChannelCodec.decodeMessage(message));
+        return BleHostApi.pigeonChannelCodec.encodeMessage(<Object?>[null]);
+      });
+      addTearDown(() => messenger.setMockMessageHandler(unmanage, null));
+
+      await provider.cancelConnect(current);
+      expect(unmanaged, isEmpty, reason: 'the current device is not disconnected');
+
+      final tap = provider.handleTap(device: other, isFromOnboarding: true, goNext: () {});
+      await provider.cancelConnect(current);
+      expect(provider.connectingToDeviceId, other.id, reason: "another device's attempt keeps running");
+      expect(provider.isClicked, isTrue);
+      await tap;
     });
   });
 }

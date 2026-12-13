@@ -105,6 +105,56 @@ def test_translation_and_nonfinal_tokens_do_not_change_original_text():
     assert [s['text'] for s in segments] == ['resumed']
 
 
+def drive_live(frames):
+    """Like drive, but records what had been delivered when each frame had been handled."""
+    captured = []
+    seen = []
+
+    class Live(Socket):
+        def __aiter__(self):
+            async def receive():
+                for frame in self.frames:
+                    yield json.dumps(frame)
+                    await asyncio.sleep(0)
+                    seen.append([segment['text'] for segment in captured])
+
+            return receive()
+
+    async def run():
+        socket = SafeSonioxSocket(Live(frames), captured.extend, asyncio.get_running_loop())
+        await socket._recv_task
+        socket._send_task.cancel()
+        await asyncio.gather(socket._send_task, return_exceptions=True)
+
+    asyncio.run(run())
+    return seen
+
+
+def test_last_word_before_a_pause_is_delivered_when_the_next_nonfinal_word_starts():
+    seen = drive_live(
+        [
+            {'tokens': [token(' Th', 1000, 1200), token('urs', 1200, 1300), token('d', is_final=False)]},
+            {'tokens': [token('d', 1300, 1400), token('ay.', 1400, 1500), token(' I', is_final=False)]},
+        ]
+    )
+    assert seen == [[], ['Thursday.']]
+
+
+def test_nonfinal_translation_does_not_end_the_retained_word():
+    seen = drive_live([{'tokens': [token('res'), token(' traduit', is_final=False, translation_status='translation')]}])
+    assert seen == [[]]
+
+
+def test_last_word_is_delivered_once_audio_past_it_is_processed_with_nothing_nonfinal():
+    seen = drive_live(
+        [
+            {'tokens': [token('side.', 1000, 1500)], 'total_audio_proc_ms': 2000},
+            {'tokens': [], 'total_audio_proc_ms': 2600},
+        ]
+    )
+    assert seen == [[], ['side.']]
+
+
 def test_preroll_and_invalid_spans_do_not_create_negative_durations():
     segments = drive([{'tokens': [token('profile', 0, 200), token('real', 3000, 2999)]}], preseconds=2)
     assert [(s['text'], s['start'], s['end']) for s in segments] == [('real', 1.0, 1.0)]

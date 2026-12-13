@@ -60,6 +60,7 @@ def responses() -> dict[str, dict[str, object]]:
             "run_attempt": 1,
             "head_branch": "main",
             "head_sha": SHA,
+            "head_repository": {"full_name": REPOSITORY},
             "repository": {"full_name": REPOSITORY},
         },
         f"/repos/{REPOSITORY}/actions/runs/12345/jobs?per_page=100": {
@@ -98,6 +99,27 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(proof["source_sha"], SHA)
         self.assertEqual(proof["mobile_aggregate"]["check_name"], "Mobile Release Eligibility")
 
+    def test_collects_first_attempt_main_merge_group_aggregate(self) -> None:
+        data = responses()
+        data[f"/repos/{REPOSITORY}/actions/runs/12345"].update(
+            event="merge_group",
+            head_branch=f"gh-readonly-queue/main/pr-123-{SHA}",
+        )
+
+        proof = collector.collect_from_github(lambda path: data[path], repository=REPOSITORY, source_sha=SHA)
+
+        self.assertEqual(proof["mobile_aggregate"]["event"], "merge_group")
+        self.assertEqual(proof["mobile_aggregate"]["head_sha"], SHA)
+        self.assertEqual(proof["mobile_aggregate"]["head_repository"], REPOSITORY)
+
+    def test_collects_workflow_dispatch_mobile_aggregate_for_manual_remint(self) -> None:
+        data = responses()
+        data[f"/repos/{REPOSITORY}/actions/runs/12345"]["event"] = "workflow_dispatch"
+
+        proof = collector.collect_from_github(lambda path: data[path], repository=REPOSITORY, source_sha=SHA)
+
+        self.assertEqual(proof["mobile_aggregate"]["event"], "workflow_dispatch")
+
     def android_data(self, event="push"):
         data = responses()
         check = {
@@ -112,13 +134,15 @@ class CollectorTests(unittest.TestCase):
             **data[f"/repos/{REPOSITORY}/actions/runs/12345"],
             "event": event,
         }
+        if event == "merge_group":
+            data[f"/repos/{REPOSITORY}/actions/runs/54321"]["head_branch"] = f"gh-readonly-queue/main/pr-123-{SHA}"
         data[f"/repos/{REPOSITORY}/actions/runs/54321/jobs?per_page=100"] = {
             "jobs": [{"id": 98765, "name": check["name"], "status": "completed", "conclusion": "success"}],
         }
         return data
 
     def test_android_requires_successful_actual_job_on_exact_main_source(self):
-        for event in ("push", "workflow_dispatch"):
+        for event in ("push", "workflow_dispatch", "merge_group"):
             with self.subTest(event=event):
                 data = self.android_data(event)
                 if event == "workflow_dispatch":
@@ -133,11 +157,35 @@ class CollectorTests(unittest.TestCase):
                             "details_url": "https://github.com/BasedHardware/omi/actions/runs/54321/job/87654",
                         }
                     )
+                    data[f"/repos/{REPOSITORY}/actions/runs/54321/jobs?per_page=100"]["jobs"].append(
+                        {
+                            "id": 87654,
+                            "name": "Mobile Release Eligibility",
+                            "status": "completed",
+                            "conclusion": "success",
+                        }
+                    )
                 proof = collector.collect_from_github(
                     lambda path: data[path], repository=REPOSITORY, source_sha=SHA, platform="android"
                 )
                 self.assertEqual(proof["android_acceptance"]["event"], event)
                 self.assertEqual(proof["mobile_aggregate"]["event"], "push")
+
+    def test_android_collects_both_required_jobs_from_one_merge_group_run(self):
+        data = self.android_data("merge_group")
+        data[f"/repos/{REPOSITORY}/actions/runs/12345"].update(
+            event="merge_group",
+            head_branch=f"gh-readonly-queue/main/pr-123-{SHA}",
+        )
+
+        proof = collector.collect_from_github(
+            lambda path: data[path], repository=REPOSITORY, source_sha=SHA, platform="android"
+        )
+
+        self.assertEqual(proof["mobile_aggregate"]["event"], "merge_group")
+        self.assertEqual(proof["android_acceptance"]["event"], "merge_group")
+
+    def test_android_rejects_missing_emulator_acceptance(self):
         with self.assertRaises(collector.AdmissionCollectionError):
             data = responses()
             collector.collect_from_github(
@@ -167,6 +215,20 @@ class CollectorTests(unittest.TestCase):
                         lambda request: data[request], repository=REPOSITORY, source_sha=SHA, platform="android"
                     )
 
+    def test_android_merge_group_rejects_fork_and_wrong_queue_branch(self):
+        run_path = f"/repos/{REPOSITORY}/actions/runs/54321"
+        for key, value in (
+            ("head_branch", f"gh-readonly-queue/release/pr-123-{SHA}"),
+            ("head_repository", {"full_name": "fork/omi"}),
+        ):
+            with self.subTest(key=key):
+                data = self.android_data("merge_group")
+                data[run_path][key] = value
+                with self.assertRaises(collector.AdmissionCollectionError):
+                    collector.collect_from_github(
+                        lambda request: data[request], repository=REPOSITORY, source_sha=SHA, platform="android"
+                    )
+
     def test_rejects_wrong_sha_or_missing_proof(self) -> None:
         data = responses()
         data[RELEASE_RUNS_PATH]["workflow_runs"] = []
@@ -183,6 +245,33 @@ class CollectorTests(unittest.TestCase):
         data[f"/repos/{REPOSITORY}/commits/{SHA}/check-runs?per_page=100"]["check_runs"][0]["conclusion"] = "failure"
         with self.assertRaises(collector.AdmissionCollectionError):
             collector.collect_from_github(lambda path: data[path], repository=REPOSITORY, source_sha=SHA)
+
+        data = responses()
+        data[f"/repos/{REPOSITORY}/commits/{SHA}/check-runs?per_page=100"]["check_runs"][0]["conclusion"] = "skipped"
+        with self.assertRaises(collector.AdmissionCollectionError):
+            collector.collect_from_github(lambda path: data[path], repository=REPOSITORY, source_sha=SHA)
+
+    def test_merge_group_rejects_wrong_sha_attempt_branch_fork_and_required_job(self) -> None:
+        run_path = f"/repos/{REPOSITORY}/actions/runs/12345"
+        jobs_path = run_path + "/jobs?per_page=100"
+        cases = (
+            (run_path, "head_sha", "c" * 40),
+            (run_path, "run_attempt", 2),
+            (run_path, "head_branch", f"gh-readonly-queue/release/pr-123-{SHA}"),
+            (run_path, "head_branch", "feature"),
+            (run_path, "head_repository", {"full_name": "fork/omi"}),
+            (run_path, "repository", {"full_name": "fork/omi"}),
+            (jobs_path, "conclusion", "failure"),
+            (jobs_path, "conclusion", "skipped"),
+        )
+        for path, key, value in cases:
+            with self.subTest(key=key, value=value):
+                data = responses()
+                data[run_path].update(event="merge_group", head_branch=f"gh-readonly-queue/main/pr-123-{SHA}")
+                target = data[jobs_path]["jobs"][0] if path == jobs_path else data[path]
+                target[key] = value
+                with self.assertRaises(collector.AdmissionCollectionError):
+                    collector.collect_from_github(lambda request: data[request], repository=REPOSITORY, source_sha=SHA)
 
     def test_collects_exact_release_aggregate_and_job_from_page_two(self) -> None:
         data = responses()

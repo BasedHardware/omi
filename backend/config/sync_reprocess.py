@@ -66,5 +66,50 @@ def dedupe_enabled() -> bool:
     return _enabled('CONVERSATION_LLM_INPUT_DEDUPE_ENABLED', default=True)
 
 
+# Mirrors ``utils.enrichment.outbox.LIVE_DEFER_SECONDS``, the legacy sync handler's
+# empty-output defer. Kept here so the push consumer reads the same default without a
+# config -> utils import.
+DEFAULT_EMPTY_OUTPUT_BACKOFF_SECONDS = 120
+
+
+def empty_output_backoff_seconds() -> int:
+    """Kill switch: how long an empty first summary waits before its next attempt.
+
+    Default 120s, matching the legacy ``sync_handler`` defer. ``0`` restores the
+    immediate 409 that let Cloud Tasks rerun the callback at once (SCA-3667).
+    """
+    raw = os.getenv('ENRICHMENT_EMPTY_OUTPUT_BACKOFF_SECONDS', '').strip()
+    if not raw:
+        return DEFAULT_EMPTY_OUTPUT_BACKOFF_SECONDS
+    try:
+        return max(0, min(3600, int(raw)))
+    except ValueError:
+        return DEFAULT_EMPTY_OUTPUT_BACKOFF_SECONDS
+
+
 def settle_seconds() -> int:
     return max(1, min(86400, int(os.getenv('SYNC_REPROCESS_SETTLE_SECONDS', '600'))))
+
+
+STUCK_DEFER_PROGRESSIVE_BACKOFF_ENV = 'ENRICHMENT_STUCK_DEFER_PROGRESSIVE_BACKOFF'
+# Only the live-custody causes back off progressively (SCA-7791); redirect_unresolved and
+# conversation_missing keep the six-hour grace and then hourly polls.
+STUCK_DEFER_PROGRESSIVE_REASONS = frozenset({'open_live_target', 'pending_live_bridge'})
+# Each poll waits a quarter of the time the episode has already waited: the resume delay
+# this adds is at most 25% of the wait so far, and never more than the hourly ceiling.
+STUCK_DEFER_BACKOFF_FRACTION = 0.25
+
+
+def stuck_defer_wait_seconds(reason: object, episode_age: float, grace_seconds: float, poll_seconds: float) -> float:
+    """The least wait before the next poll of a stuck custody deferral that is ``episode_age`` old.
+
+    Default (and every reason outside ``STUCK_DEFER_PROGRESSIVE_REASONS``): no extra wait inside
+    ``grace_seconds``, then ``poll_seconds``. With ``ENRICHMENT_STUCK_DEFER_PROGRESSIVE_BACKOFF``
+    on (default off, read on every call), a live-custody episode waits ``episode_age * 0.25``,
+    capped at ``poll_seconds`` at every age. The caller's own requested wake stays a floor, so a
+    fresh episode keeps its 30-120 s cadence for its first minutes. The poll is the only resume
+    path for these causes; the backoff bounds the added delay instead of removing it.
+    """
+    if reason in STUCK_DEFER_PROGRESSIVE_REASONS and default_off(STUCK_DEFER_PROGRESSIVE_BACKOFF_ENV):
+        return min(max(episode_age, 0.0) * STUCK_DEFER_BACKOFF_FRACTION, poll_seconds)
+    return poll_seconds if episode_age >= grace_seconds else 0.0

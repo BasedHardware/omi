@@ -21,7 +21,8 @@ from tests.unit.fixtures.strict_firestore_transaction import (
     StrictFirestoreTransaction,
 )
 from utils import encryption
-from utils.conversations import finalizer, lifecycle
+from utils.conversations import finalizer, lifecycle, transcribing_hold
+from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.recovery import raw_transcript_bytes
 from utils.conversations.terminal_relevance import valid_decision
 
@@ -89,7 +90,7 @@ def pipeline(monkeypatch):
     monkeypatch.setattr(pc.redis_db, 'get_user_preferred_app', lambda uid: None)
     monkeypatch.setattr(pc, 'conversation_known_spellings', lambda *_: '')
     monkeypatch.setattr(pc, 'has_structural_wake_word_marker', lambda text: False)
-    monkeypatch.setattr(pc, '_calendar_overlap_retains_conversation', lambda *args: False)
+    monkeypatch.setattr(pc, 'calendar_overlap_retains_conversation', lambda *args: False)
     monkeypatch.setattr(pc, 'conversation_transcripts_for_llm', lambda *args: ('', '', {}))
     # Restored rows may attempt structuring; a minimum must still terminalize
     # visibly, rather than persisting an incoherent discard/keep combination.
@@ -192,12 +193,13 @@ async def test_decoded_rule_discard_completes_and_verifies_without_rewriting_blo
     # Rollback must retain the existing explicit-discard and encrypted-blob contract.
     monkeypatch.setenv('NOTES_SHORT_CLIP_FLOOR', 'off')
     transcript = [{'text': text, 'start': 0, 'end': 1, 'speaker': 'SPEAKER_00', 'is_user': False}] if text else []
-    blob = _seed(pipeline, level=level, transcript=transcript)
+    blob = _seed(pipeline, level=level, transcript=transcript, finalization_status='queued')
     response, counters = await _run_and_verify(pipeline)
     row, job = pipeline.store.rows[CONVERSATION_PATH], pipeline.store.rows[JOB_PATH]
     assert response == {'status': 'done'}
     assert row['status'] == job['status'] == 'completed'
     assert row['discarded'] is True
+    assert row['finalization_status'] == 'completed'
     assert row['relevance_decision']['trigger'] == 'server_recovery'
     assert row['relevance_decision']['verdict'] == 'discard'
     assert row['transcript_segments'] == blob
@@ -452,6 +454,7 @@ async def test_server_batch_stub_hands_off_to_batch_and_verifies(pipeline, monke
         server_batch_audio_received=True,
         server_batch_audio_start=start,
         server_batch_audio_end=start + 120,
+        finalization_status='queued',
     )
     response, counters = await _run_and_verify(pipeline)
     row, job = pipeline.store.rows[CONVERSATION_PATH], pipeline.store.rows[JOB_PATH]
@@ -459,7 +462,10 @@ async def test_server_batch_stub_hands_off_to_batch_and_verifies(pipeline, monke
     assert response == {'status': 'done'}
     assert row['status'] == job['status'] == 'completed'
     assert job['finalization_outcome'] == 'server_batch_capture'
+    assert row['finalization_status'] == 'completed'
     assert row['discarded'] is False and row['home_transcription_pending_at'] == NOW
+    wire = transcribing_hold.project({**row, 'structured': {}, 'transcript_segments': []}, now=NOW)
+    assert wire['status'] == 'processing' and wire['structured']['title'] == 'Transcribing…'
     register.assert_called_once()
     assert counters == {'verified': 1, 'refused': 0, 'errors': 0, 'skipped': 0}
     pipeline.paid_notes.assert_not_called()
@@ -540,6 +546,26 @@ def test_decode_status_is_opt_in_and_not_written(pipeline):
     assert checked['_recovery_transcript_decoded'] is True
     assert checked['transcript_segments'] == []
     assert '_recovery_transcript_decoded' not in pipeline.store.rows[CONVERSATION_PATH]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('sealed_native', [False, True], ids=['ordinary', 'sealed-native'])
+async def test_capture_end_strictly_decodes_only_sealed_native_candidates(pipeline, monkeypatch, sealed_native):
+    _seed(
+        pipeline,
+        record_lane_owner='batch_live_v1' if sealed_native else None,
+        record_audio_closed=sealed_native,
+        private_cloud_sync_enabled=True,
+    )
+    monkeypatch.setattr(finalizer, 'reserve_recording', lambda *_: None)
+
+    disposition, data, conversation = await finalizer._load_admitted_conversation(
+        UID, CID, JOB, 1, 1, ProcessingTrigger.CAPTURE_END
+    )
+
+    assert disposition is None
+    assert conversation.transcript_segments == []
+    assert data.get('_recovery_transcript_decoded') is (True if sealed_native else None)
 
 
 @pytest.mark.asyncio

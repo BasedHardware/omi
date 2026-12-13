@@ -4,13 +4,18 @@ from database import conversations_v3_leases as leases
 
 from datetime import datetime, timedelta, timezone
 from copy import deepcopy
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
+import httpx
 import pytest
+from fastapi import FastAPI
+from openai import APIStatusError
 
 from database import conversations_v3 as store
 from database import conversations_v3_backfill_runs as runs
-from utils.conversations.v3 import service
+from routers import conversations as conversation_routes
+from routers import conversations_v3_tasks as task_routes
+from utils.conversations.v3 import service, triggers
 from utils.conversations import process_conversation as process_pipeline
 from utils.conversations import merge_conversations as merger
 from utils import entity_pages
@@ -42,7 +47,7 @@ def builder(monkeypatch):
         return fn(*args, **kwargs)
 
     monkeypatch.setattr(service, 'run_blocking', blocking)
-    monkeypatch.setattr(leases, 'acquire', lambda *a: 'token')
+    monkeypatch.setattr(leases, 'acquire', lambda *a, promote_llm=False: 'token')
     monkeypatch.setattr(leases, 'renew', lambda *a: None)
     monkeypatch.setattr(leases, 'release', lambda *a: None)
     monkeypatch.setattr(store, 'outline_attempt', lambda *a, **kw: True)
@@ -50,6 +55,7 @@ def builder(monkeypatch):
     monkeypatch.setattr(store, 'adoptable', lambda *a: {})
     monkeypatch.setattr(store, 'merge_donors_have_tasks', lambda *a, **kw: False)
     monkeypatch.setattr(store, 'backoff_state', lambda *a: (None, None))
+    monkeypatch.setattr(store, 'clear_terminal_pending', lambda *a: None)
     monkeypatch.setattr(service, '_commit', lambda *a, **kw: committed.append(a))
     monkeypatch.setattr(service, 'has_pending', lambda *a: False)
     monkeypatch.setattr(service, 'enqueue', lambda *a, **kw: None)
@@ -81,13 +87,155 @@ async def test_on_open_scopes_load_and_queues_processing(builder, monkeypatch):
 
     monkeypatch.setattr(store, 'load', load)
     await service.reconcile('u', on_open=True, conversation_id='c')
-    assert seen == [{'conversation_id': 'c'}]
+    assert seen == [{'conversation_id': 'c', 'lease_token': 'token'}]
     service.drain_processing.assert_not_awaited()
     assert committed
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('open_suffix', ['', '/summary/stream'], ids=['detail', 'summary-stream'])
+@pytest.mark.parametrize('busy', [False, True], ids=['free', 'busy'])
+async def test_detail_open_recovers_terminal_flex_outline_with_summary_gating_off(
+    builder, monkeypatch, open_suffix, busy
+):
+    monkeypatch.setenv('LLM_GATEWAY_BACKGROUND_FLEX_RETRY', 'on')
+    monkeypatch.setenv('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', 'on')
+    monkeypatch.setenv('OMI_V3_SUMMARY_FIRST_OPEN_GATING', 'off')
+    monkeypatch.setenv('CONVERSATIONS_V3_SITDOWN_AT_DEFAULT', 'off')
+    commits, standard_prompts = builder
+    end = datetime.now(timezone.utc) - timedelta(minutes=20)
+    recording = source(
+        started_at=end - timedelta(seconds=10),
+        finished_at=end,
+        transcript_segments=[{'text': 'speech for a synthetic plan', 'start': 0, 'end': 10, 'is_user': True}],
+    )
+
+    def load(*args, **kwargs):
+        rows = {row['id']: row for row in commits[-1][4]} if commits else {}
+        return {'r': recording}, rows, commits[-1][5] if commits else []
+
+    monkeypatch.setattr(store, 'load', load)
+    monkeypatch.setattr(service.context, 'cache_key', lambda *a: 'fingerprint')
+    monkeypatch.setattr(service.context, 'lines_key', lambda *a: 'fingerprint')  # the stored key by default
+    first_open = Mock()
+    monkeypatch.setattr(conversation_routes.v3_first_open, 'note', first_open)
+    monkeypatch.setattr(leases, 'require_current', Mock())
+    monkeypatch.setattr(leases, 'mark_llm_preemptible', Mock())
+    save_outline = Mock()
+    monkeypatch.setattr(store, 'save_outline', save_outline)
+    monkeypatch.setattr(service.models, 'require_current_generated_compute', Mock())
+    error = APIStatusError(
+        'synthetic gateway timeout',
+        response=httpx.Response(502, request=httpx.Request('POST', 'https://gateway.invalid/v1/chat/completions')),
+        body={'failure_class': 'timeout_before_output'},
+    )
+    background = AsyncMock(side_effect=error)
+    monkeypatch.setattr(service.models, 'get_or_create_omi_gateway_llm', lambda *a, **kw: Mock(ainvoke=background))
+
+    await service.reconcile('u', background=True)
+
+    background.assert_awaited_once()
+    assert not standard_prompts
+    (initial,) = commits
+    (fallback,) = initial[4]
+    assert fallback['status'] == 'completed'
+    assert fallback['v3_process_failure_reason'] == 'outline'
+    assert not initial[5]
+    save_outline.assert_not_called()
+    cid = fallback['id']
+    unrelated = {'fingerprint': 'unrelated', 'entries': [{'first_line': 1, 'title': 'Cached outline'}]}
+    initial[5].append(unrelated)
+
+    monkeypatch.setattr(
+        conversation_routes, '_get_valid_conversation_by_id', lambda *a, **kw: deepcopy(commits[-1][4][0])
+    )
+    monkeypatch.setattr(conversation_routes, 'require_generated_compute', Mock())
+    monkeypatch.setattr(conversation_routes, 'live_recap_enabled', lambda uid: False)
+    monkeypatch.setattr(conversation_routes.transcribing_hold, 'read_admissions', lambda *a: {})
+    monkeypatch.setattr(conversations_db, 'get_mcp_conversations_by_id', lambda *a, **kw: [deepcopy(fallback)])
+    prepare = AsyncMock(return_value=None)
+    monkeypatch.setattr(conversation_routes.v3_summary, 'prepare', prepare)
+    create_task = Mock(return_value=True)
+    monkeypatch.setenv('CONVERSATIONS_V3_TASKS_URL', 'https://tasks.invalid')
+    monkeypatch.setattr(triggers, 'enqueue_named_task', create_task)
+    app = FastAPI()
+    app.include_router(conversation_routes.router)
+    app.include_router(task_routes.router)
+    app.dependency_overrides[conversation_routes.auth.get_current_user_uid] = lambda: 'u'
+    app.dependency_overrides[task_routes.verify_cloud_tasks_oidc] = lambda: 0
+    detail = f'/v1/conversations/{cid}'
+    foreground = detail + open_suffix
+    opened = {'X-Omi-Recording-Detail': '1'}
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
+        assert (await client.get(detail)).status_code == 200
+        assert (await client.get(detail + '?status_poll=1', headers=opened)).status_code == 200
+        first_open.assert_not_called()  # neither a read without the header nor a status poll is an open
+        assert mcp_handlers.fetch_conversation_for_detail('u', cid)['id'] == cid
+        assert len(commits) == 1
+        assert not standard_prompts
+        create_task.assert_not_called()
+
+        if busy:
+            with monkeypatch.context() as patch:
+                acquire = Mock(return_value=None)
+                patch.setattr(leases, 'acquire', acquire)
+                response = await client.get(foreground, headers=opened)
+                acquire.assert_called_once_with('u', 'builder', promote_llm=True)
+                create_task.assert_called_once()
+                _, _, _, payload = create_task.call_args.args
+                assert payload == {'uid': 'u', 'stage': 'outline_open', 'cid': cid}
+                acquire.reset_mock()
+                locked = await client.post(triggers.RECONCILE_PATH, json=payload)
+                assert locked.status_code == 409
+                assert locked.json() == {'status': 'retry', 'reason': 'locked'}
+                acquire.assert_called_once_with('u', 'builder')
+                acquire.reset_mock()
+                patch.setenv('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', 'off')
+                assert (await client.post(triggers.RECONCILE_PATH, json=payload)).json() == {'outcome': 'stored'}
+                acquire.assert_not_called()
+            prepare.assert_not_awaited()
+            assert len(commits) == 1
+            # Cloud Tasks redelivers the original conversation after the unrelated lease is released.
+            assert (await client.post(triggers.RECONCILE_PATH, json=payload)).json() == {'outcome': 'committed'}
+            assert (await client.post(triggers.RECONCILE_PATH, json=payload)).json() == {'outcome': 'stored'}
+        else:
+            response = await client.get(foreground, headers=opened)
+            create_task.assert_not_called()
+        assert response.status_code == 200
+        if not open_suffix:
+            assert response.json()['id'] == cid
+            assert response.json()['tile_state'] == 'failed'
+        assert len(standard_prompts) == 1
+        assert first_open.call_args.args[0] == 'u' and first_open.call_args.args[1]['id'] == cid
+        _, recovery = commits
+        (recovered,) = recovery[4]
+        assert recovered['id'] == cid
+        assert recovered['structured']['title'] == fallback['structured']['title']
+        assert recovered['status'] == 'processing'
+        assert recovered['tile_state'] == 'writing'
+        assert recovered['v3_process_pending'] is True
+        assert recovered.get('v3_process_failure_reason') is None
+        kept, cached = recovery[5]
+        assert kept == unrelated
+        assert cached['fingerprint'] == 'fingerprint'
+        assert cached['entries'][0]['title'] == 'A plan'
+        assert not cached['entries'][0].get('_outline_failed')
+
+        # Simulate another open that read the fallback before recovery committed.
+        with monkeypatch.context() as patch:
+            patch.setattr(conversation_routes, '_get_valid_conversation_by_id', Mock(side_effect=[fallback, recovered]))
+            assert (await client.get(foreground, headers=opened)).status_code == 200
+        assert (await client.get(foreground, headers=opened)).status_code == 200
+
+    assert len(commits) == 2
+    assert len(standard_prompts) == 1
+    save_outline.assert_called_once()
+    background.assert_awaited_once()
+
+
+@pytest.mark.asyncio
 async def test_same_start_fresh_windows_get_distinct_ids_and_audio(builder, monkeypatch):
+    monkeypatch.setenv('CONVERSATIONS_V3_SITDOWN_AT_DEFAULT', 'off')  # hard topic boundaries at the default gap
     from uuid import NAMESPACE_URL, uuid5
 
     committed, _ = builder
@@ -153,15 +301,114 @@ async def test_preceding_outline_context_is_title_and_line(builder, monkeypatch)
 
 @pytest.mark.asyncio
 async def test_malformed_outline_uses_cached_deterministic_fallback(builder, monkeypatch):
+    monkeypatch.delenv('OMI_V3_SUMMARY_FIRST_OPEN_GATING', raising=False)
+    monkeypatch.delenv('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', raising=False)
+    committed, _ = builder
+    recording = source()
+    monkeypatch.setattr(store, 'load', lambda *a, **kw: ({'r': recording}, {}, []))
+    monkeypatch.setattr(service.context, 'cache_key', lambda *a: 'fingerprint')
+    malformed = AsyncMock(return_value='malformed JSON')
+    monkeypatch.setattr(service, 'leased_work', malformed)
+
+    await service.reconcile('u')
+    (row,) = committed[0][4]
+    cache = committed[0][5]
+    (cache_entry,) = cache
+    assert cache_entry['entries'][0]['first_line'] == 1
+    assert cache_entry['entries'][0]['_outline_failed'] is True
+    assert row['v3_process_failure_reason'] == 'outline'
+
+    monkeypatch.setattr(store, 'load', lambda *a, **kw: ({'r': recording}, {row['id']: row}, cache))
+    await service.reconcile('u')
+
+    malformed.assert_awaited_once()
+    assert committed[1][4][0]['structured']['title'] == row['structured']['title']
+
+
+@pytest.mark.asyncio
+async def test_malformed_outline_is_published_but_not_cached_and_open_retries(builder, monkeypatch):
+    monkeypatch.setenv('OMI_V3_SUMMARY_FIRST_OPEN_GATING', 'true')
+
+    committed, _ = builder
+    recording = source()
+    monkeypatch.setattr(store, 'load', lambda *a, **kw: ({'r': recording}, {}, []))
+    monkeypatch.setattr(service.context, 'cache_key', lambda *a: 'fingerprint')
+    malformed = AsyncMock(return_value='malformed JSON')
+    with monkeypatch.context() as patch:
+        patch.setattr(service, 'leased_work', malformed)
+        await service.reconcile('u')
+    (row,) = committed[0][4]
+    assert not committed[0][5]
+    assert row['v3_process_failure_reason'] == 'outline'
+    assert service.policy.needs_open_reconcile(row)
+    old_cache = [{'fingerprint': 'fingerprint', 'entries': [{'first_line': 1, '_outline_failed': True}]}]
+    monkeypatch.setattr(store, 'load', lambda *a, **kw: ({'r': recording}, {row['id']: row}, old_cache))
+    await service.reconcile('u', on_open=True, promote_llm=True, conversation_id=row['id'])
+    (cache_entry,) = committed[1][5]
+    assert cache_entry['entries'][0]['title'] == 'A plan'
+    assert not cache_entry['entries'][0].get('_outline_failed')
+    assert committed[1][4][0]['v3_process_pending'] is True
+
+
+@pytest.mark.asyncio
+async def test_failed_scoped_open_outline_leaves_other_cached_outlines(builder, monkeypatch):
+    monkeypatch.setenv('LLM_GATEWAY_BACKGROUND_FLEX_RETRY', 'on')
+    monkeypatch.setenv('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', 'on')
+    monkeypatch.setenv('OMI_V3_SUMMARY_FIRST_OPEN_GATING', 'off')
+    monkeypatch.setenv('CONVERSATIONS_V3_SITDOWN_AT_DEFAULT', 'off')
+    committed, _ = builder
+    recording = source()
+    monkeypatch.setattr(store, 'load', lambda *a, **kw: ({'r': recording}, {}, []))
+    monkeypatch.setattr(service.context, 'cache_key', lambda *a: 'fingerprint')
+    malformed = AsyncMock(return_value='malformed JSON')
+    monkeypatch.setattr(service, 'leased_work', malformed)
+    await service.reconcile('u')
+    (fallback,) = committed[0][4]
+    cid = fallback['id']
+    cached = [{'fingerprint': 'unrelated', 'entries': [{'first_line': 1, 'title': 'Cached outline'}]}]
+    monkeypatch.setattr(store, 'load', lambda *a, **kw: ({'r': recording}, {cid: fallback}, cached))
+
+    await service.reconcile('u', on_open=True, promote_llm=True, conversation_id=cid)
+
+    assert malformed.await_count == 2
+    assert committed[1][5] == cached
+    assert committed[1][4][0]['v3_process_failure_reason'] == 'outline'
+
+
+@pytest.mark.parametrize(
+    'error, status',
+    [('v3_lease_lifetime_exhausted', 200), ('v3_lease_lifetime_exhausted unexpectedly', 500)],
+)
+def test_reconcile_route_falls_back_only_for_exact_lease_exhaustion(builder, monkeypatch, error, status):
+    monkeypatch.setenv('OMI_V3_SUMMARY_FIRST_OPEN_GATING', 'true')
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from routers import conversations_v3_tasks as routes
+
     committed, _ = builder
     monkeypatch.setattr(store, 'load', lambda *a, **kw: ({'r': source()}, {}, []))
-    monkeypatch.setattr(service.models, 'outline', lambda *a: 'malformed JSON')
-    await service.reconcile('u')
-    cache = committed[0][5]
-    assert cache[0]['entries'][0]['first_line'] == 1
-    monkeypatch.setattr(store, 'load', lambda *a, **kw: ({'r': source()}, {}, cache))
-    monkeypatch.setattr(service.models, 'outline', lambda *a: pytest.fail('paid malformed retry'))
-    await service.reconcile('u')
+    paid_work = AsyncMock(side_effect=RuntimeError(error))
+    monkeypatch.setattr(service, 'leased_work', paid_work)
+    fallback = service.metrics.RECONCILES.labels('outline_fallback')
+    before = fallback._value.get()
+    app = FastAPI()
+    app.include_router(routes.router)
+    app.dependency_overrides[routes.verify_cloud_tasks_oidc] = lambda: 0
+
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.post('/v1/conversations-v3/reconcile', json={'uid': 'u'})
+
+    paid_work.assert_awaited_once()
+    assert response.status_code == status
+    if status == 200:
+        assert response.json() == {'outcome': 'committed'}
+        (commit,) = committed
+        assert commit[4]
+        assert not commit[5]
+        assert fallback._value.get() == before + 1
+    else:
+        assert not committed
+        assert fallback._value.get() == before
 
 
 @pytest.mark.parametrize('recording,hidden', [(True, False), (False, True)])
@@ -232,7 +479,7 @@ class MemoryQuery:
     def document(self, name):
         return self.copy(path=self.path + '/' + name)
 
-    def get(self):
+    def get(self, **_options):
         from types import SimpleNamespace
 
         data = self.rows.get(self.path)
@@ -265,7 +512,7 @@ class MemoryQuery:
     def start_after(self, snapshot):
         return self.copy(after=snapshot.reference.path)
 
-    def stream(self):
+    def stream(self, **_options):  # retry/timeout options change nothing in memory
         self.calls.append((self.filters, self.cap, self.after))
         result = []
         for path, row in self.rows.items():
@@ -284,6 +531,7 @@ class MemoryQuery:
                         '==': lambda: actual == expected,
                         'in': lambda: actual in expected,
                         '>': lambda: actual > expected,
+                        '<': lambda: actual < expected,
                         '>=': lambda: actual >= expected,
                         '<=': lambda: actual <= expected,
                     }[op]():
@@ -369,7 +617,7 @@ async def test_sweeper_filters_age_in_query_and_cursors_past_1000(monkeypatch):
     enqueued = []
     monkeypatch.setattr(service, 'run_blocking', blocking)
     monkeypatch.setattr(store, 'get_firestore_client', lambda: client)
-    monkeypatch.setattr(service, 'enqueue', lambda uid: enqueued.append(uid))
+    monkeypatch.setattr(service, 'enqueue', lambda uid, **_: enqueued.append(uid))
     assert await service.sweep() == 1001
     assert 'young' not in enqueued
     pending = [call for call in client.calls if any(f[0] == 'v3_pending_since' for f in call[0])]
@@ -517,8 +765,21 @@ async def test_uncertain_visibility_counter_counts_committed_first_exposure(buil
     meter.inc.assert_called_once()
 
 
-@pytest.mark.parametrize('backfilled', [False, True])
-def test_manual_end_processes_its_own_short_window(monkeypatch, backfilled):
+@pytest.mark.parametrize(
+    'text,manual,backfilled,expect_notes,expected_floor',
+    [
+        ('speech ' * 40, True, False, True, None),
+        ('speech ' * 40, True, True, True, None),
+        ('界' * 19, False, False, False, (True, True)),
+        ('界' * 20, False, False, True, (True, False)),
+        ('あ' * 19, False, False, False, (True, True)),
+        ('あ' * 20, False, False, True, (True, False)),
+        ('界' * 20, False, True, True, None),
+    ],
+)
+def test_process_applies_word_floor_to_automatic_windows(
+    monkeypatch, text, manual, backfilled, expect_notes, expected_floor
+):
     from utils.conversations import process_conversation as process, lifecycle
     from types import SimpleNamespace
     from database import conversations_v3_processing as writers
@@ -527,7 +788,39 @@ def test_manual_end_processes_its_own_short_window(monkeypatch, backfilled):
         'id': 'window',
         'v3_derived': True,
         'backfilled': backfilled,
-        'manual_end': True,
+        'manual_end': manual,
+        'kind': 'conversation',
+        'created_at': AT,
+        'started_at': AT,
+        'finished_at': AT,
+        'structured': {},
+        'transcript_segments': [{'text': text, 'start': 0, 'end': 10, 'is_user': False}],
+    }
+    called, completed, settlements = [], [], []
+    monkeypatch.setattr(writers, 'begin_processing', lambda *a, **kw: True)
+    monkeypatch.setattr(writers, 'settle_processing', lambda *a, **kw: settlements.append(kw))
+    monkeypatch.setattr(lifecycle, 'complete', lambda _uid, cid: completed.append(cid))
+
+    def full(uid, language, conversation, **kw):
+        called.append((conversation.id, conversation.manual_end, conversation.transcript_segments[0].text))
+        kw['persistence_observer'](True)
+        return SimpleNamespace(status='completed')
+
+    monkeypatch.setattr(process, 'process_conversation', full)
+    service._process('u', row, 'token')
+    assert called == ([('window', manual, text)] if expect_notes else [])
+    assert completed == ([] if expect_notes else ['window'])
+    assert settlements[0]['word_floor_outcomes'] == expected_floor
+
+
+def test_processing_metrics_failure_does_not_skip_settlement(monkeypatch):
+    from types import SimpleNamespace
+    from database import conversations_v3_processing as writers
+    from utils.conversations import process_conversation as process
+
+    row = {
+        'id': 'window',
+        'v3_derived': True,
         'kind': 'conversation',
         'created_at': AT,
         'started_at': AT,
@@ -535,20 +828,28 @@ def test_manual_end_processes_its_own_short_window(monkeypatch, backfilled):
         'structured': {},
         'transcript_segments': [{'text': 'speech ' * 40, 'start': 0, 'end': 10, 'is_user': False}],
     }
-    called = []
+    settlements = []
+    metric_failures = []
     monkeypatch.setattr(writers, 'begin_processing', lambda *a, **kw: True)
-    monkeypatch.setattr(writers, 'settle_processing', lambda *a, **kw: None)
-    monkeypatch.setattr(lifecycle, 'complete', lambda *a: pytest.fail('manual end skipped notes'))
+    monkeypatch.setattr(writers, 'settle_processing', lambda *a, **kw: settlements.append(kw))
 
-    def full(uid, language, conversation, **kw):
-        called.append(conversation)
-        kw['persistence_observer'](True)
+    def notes(_uid, _language, _conversation, **kwargs):
+        kwargs['persistence_observer'](True)
         return SimpleNamespace(status='completed')
 
-    monkeypatch.setattr(process, 'process_conversation', full)
+    def fail_metric(*_args, **_kwargs):
+        metric_failures.append(True)
+        raise OSError('metrics unavailable')
+
+    monkeypatch.setattr(process, 'process_conversation', notes)
+    monkeypatch.setattr(service.metrics.SUMMARY_WRITES.labels('first'), 'inc', fail_metric)
+    monkeypatch.setattr(service.metrics.SUMMARY_LATENCY.labels('auto'), 'observe', fail_metric)
+
     service._process('u', row, 'token')
-    assert called[0].id == 'window' and called[0].manual_end
-    assert len(called[0].transcript_segments[0].text.split()) == 40
+
+    assert len(metric_failures) == 2
+    assert len(settlements) == 1
+    assert settlements[0]['notes'] is True
 
 
 @pytest.mark.asyncio
@@ -770,7 +1071,7 @@ async def test_processing_and_purge_sweeps_cursor_past_errors_and_1000_rows(monk
 
     monkeypatch.setattr(service, 'run_blocking', blocking)
     monkeypatch.setattr(store, 'get_firestore_client', lambda: client)
-    monkeypatch.setattr(service, 'enqueue', lambda uid: enqueued.append(uid))
+    monkeypatch.setattr(service, 'enqueue', lambda uid, **_: enqueued.append(uid))
     monkeypatch.setattr(service, 'purge_audio', purge)
     monkeypatch.setattr(service.conversations_db, 'update_conversation', lambda *a: retries.append(a))
     assert await service.sweep() == 1001
@@ -966,7 +1267,7 @@ def test_builder_loads_indexed_provisional_card_without_pending_audio(monkeypatc
     }
     monkeypatch.setattr(store, 'account_deletion_blocks_user_work', lambda *a, **kw: False)
     monkeypatch.setattr(store, 'decode_row', lambda uid, snap: snap.to_dict() if snap.exists else None)
-    monkeypatch.setattr(store, 'recording_input', lambda uid, snap: snap.to_dict() if snap.exists else None)
+    monkeypatch.setattr(store, 'recording_input', lambda uid, snap, **kw: snap.to_dict() if snap.exists else None)
     recordings, existing, _ = store.load('synthetic', firestore_client=MemoryQuery(rows))
     assert set(existing) == {'older'} and set(recordings) == {'r'}
 
@@ -986,7 +1287,7 @@ async def test_one_hour_lock_leaves_only_the_last_stretch_open(builder, monkeypa
     )
     monkeypatch.setattr(store, 'load', lambda *a, **kw: ({'r': raw}, {}, []))
     wakes = []
-    monkeypatch.setattr(service, 'enqueue', lambda uid, *, at: wakes.append(at))
+    monkeypatch.setattr(service, 'enqueue', lambda uid, *, at, **_: wakes.append(at))
 
     assert await service.reconcile('synthetic') == 'committed'
     first, second = committed[-1][4]
@@ -999,6 +1300,7 @@ async def test_one_hour_lock_leaves_only_the_last_stretch_open(builder, monkeypa
 
 @pytest.mark.asyncio
 async def test_multiple_previews_defer_topic_lock_and_owe_no_notes(builder, monkeypatch):
+    monkeypatch.setenv('CONVERSATIONS_V3_SITDOWN_AT_DEFAULT', 'off')  # hard topic boundaries at the default gap
     committed, messages = builder
     monkeypatch.setenv('CONVERSATIONS_V3_LOCK_SECONDS', '3600')
     start = datetime.now(timezone.utc) - timedelta(minutes=12)
@@ -1108,7 +1410,7 @@ async def test_configured_builder_wakes_at_outline_then_lock(builder, monkeypatc
     raw = source(started_at=end - timedelta(seconds=10), finished_at=end)
     monkeypatch.setattr(store, 'load', lambda *a, **kw: ({'r': raw}, {}, []))
     wakes = []
-    monkeypatch.setattr(service, 'enqueue', lambda uid, *, at: wakes.append(at))
+    monkeypatch.setattr(service, 'enqueue', lambda uid, *, at, **_: wakes.append(at))
 
     assert await service.reconcile('synthetic') == 'committed'
     assert wakes == [end + timedelta(seconds=delay)]
@@ -1118,7 +1420,7 @@ async def test_configured_builder_wakes_at_outline_then_lock(builder, monkeypatc
 def test_pending_page_continuation_uses_configured_silence(monkeypatch, gap, continues):
     monkeypatch.setenv('CONVERSATIONS_V3_SILENCE_GAP_SECONDS', '900')
     monkeypatch.setattr(store, 'account_deletion_blocks_user_work', lambda *a, **kw: False)
-    monkeypatch.setattr(store, 'recording_input', lambda uid, snap: snap.to_dict() if snap.exists else None)
+    monkeypatch.setattr(store, 'recording_input', lambda uid, snap, **kw: snap.to_dict() if snap.exists else None)
     prefix = '/users/synthetic/conversations/'
     rows = {}
     for index in range(32):
@@ -1274,3 +1576,210 @@ async def test_builder_settles_preview_without_eligible_sources(builder, monkeyp
     assert retired['home_hidden'] and not retired['v3_unlocked'] and not retired['v3_process_pending']
     assert retired['_v3_claims'] == {'r': [{'start': start, 'end': end}]}
     assert not messages
+
+
+def test_end_to_summary_is_split_by_how_the_conversation_ended_and_leaves_backend_sync(monkeypatch):
+    """The histogram answers "how long from the end of a conversation to its summary", once per conversation.
+
+    Its default buckets stopped at 10 s and it was not in the scrape rule, so it answered nothing. A pressed End
+    and a silence close are different waits and are kept apart; rewrites and backfilled rows are old by
+    construction and are left out.
+    """
+    import re
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    import yaml
+
+    from database import conversations_v3_processing as writers
+    from utils.conversations import process_conversation as process
+
+    assert service.metrics.SUMMARY_LATENCY._upper_bounds[-2] == 21600
+    seen = []
+    for end in service.metrics.SUMMARY_LATENCY_ENDS:
+        monkeypatch.setattr(
+            service.metrics.SUMMARY_LATENCY.labels(end), 'observe', lambda seconds, end=end: seen.append(end)
+        )
+    monkeypatch.setattr(writers, 'begin_processing', lambda *a, **kw: True)
+    monkeypatch.setattr(writers, 'settle_processing', lambda *a, **kw: None)
+
+    def notes(_uid, _language, _conversation, **kwargs):
+        kwargs['persistence_observer'](True)
+        return SimpleNamespace(status='completed')
+
+    monkeypatch.setattr(process, 'process_conversation', notes)
+
+    def row(**extra):
+        return {
+            'id': 'window',
+            'v3_derived': True,
+            'kind': 'conversation',
+            'created_at': AT,
+            'started_at': AT,
+            'finished_at': AT,
+            'structured': {},
+            'transcript_segments': [{'text': 'speech ' * 40, 'start': 0, 'end': 10, 'is_user': False}],
+            **extra,
+        }
+
+    service._process('u', row(), 'token')
+    service._process('u', row(manual_end=True), 'token')
+    service._process('u', row(v3_rewrites=1), 'token')
+    service._process('u', row(backfilled=True), 'token')
+    assert seen == ['auto', 'manual']
+
+    config = yaml.safe_load((Path(__file__).resolve().parents[2] / 'deploy/cloud_run_gmp_sync.yaml').read_text())
+    keep = next(rule for rule in config['spec']['endpoints'][0]['metricRelabeling'] if rule['action'] == 'keep')
+    for suffix in ('bucket', 'count', 'sum'):
+        assert re.fullmatch(keep['regex'], f'omi_conversations_v3_end_to_summary_seconds_{suffix}')
+
+
+def test_end_to_summary_companion_observes_each_experiment(monkeypatch):
+    from config import reliability_experiments
+    from unittest.mock import Mock, call
+
+    legacy, by_arm = Mock(), Mock()
+    monkeypatch.setattr(service.metrics, 'SUMMARY_LATENCY', legacy)
+    monkeypatch.setattr(service.metrics, 'SUMMARY_LATENCY_BY_ARM', by_arm)
+    monkeypatch.delenv(reliability_experiments.ENV, raising=False)
+    monkeypatch.setattr(
+        reliability_experiments,
+        '_resolver',
+        lambda key, uid: (key, uid) in {('fast_end_feedback', 'in'), ('manual_end_landing_wake', 'out')},
+    )
+    for manual, uid in ((False, 'in'), (True, 'out')):
+        service.metrics.observe_summary_latency({'finished_at': AT}, manual, AT + timedelta(seconds=45), uid)
+    assert legacy.labels.call_args_list == [call('auto'), call('manual')]
+    assert by_arm.labels.call_args_list == [
+        call('auto', 'fast_end_feedback', 'on'),
+        call('auto', 'manual_end_landing_wake', 'off'),
+        call('manual', 'fast_end_feedback', 'off'),
+        call('manual', 'manual_end_landing_wake', 'on'),
+    ]
+    assert by_arm.labels.return_value.observe.call_args_list == [call(45)] * 4
+
+
+def test_server_summary_clock_prefers_the_manual_cut_when_it_is_later_than_landing(monkeypatch):
+    from config.conversations_v3 import SPEECH_LANDED_FIELD
+    from unittest.mock import Mock
+
+    histogram = Mock()
+    monkeypatch.setattr(service.metrics, 'SERVER_TO_SUMMARY', histogram)
+    row = {
+        'manual_end': True,
+        'finished_at': AT,
+        'v3_manual_cut_at': AT + timedelta(seconds=35),
+        SPEECH_LANDED_FIELD: AT + timedelta(seconds=20),
+    }
+    service.metrics.observe_server_to_summary(row, AT + timedelta(seconds=65))
+    service.metrics.observe_server_to_summary({'manual_end': True, 'finished_at': AT}, AT)
+    histogram.labels.assert_called_once_with('manual')
+    histogram.labels.return_value.observe.assert_called_once_with(30)
+
+
+def test_planner_carries_latest_contributing_transcript_landing_to_derived_row():
+    from config.conversations_v3 import SPEECH_LANDED_FIELD
+    from utils.conversations.v3 import outline, planner
+
+    first = source('first', **{SPEECH_LANDED_FIELD: AT + timedelta(seconds=100)})
+    second = source(
+        'second',
+        started_at=AT + timedelta(seconds=20),
+        finished_at=AT + timedelta(seconds=30),
+        **{SPEECH_LANDED_FIELD: AT + timedelta(seconds=120)},
+    )
+    other = source('other', **{SPEECH_LANDED_FIELD: AT + timedelta(seconds=500)})
+    groups = outline.stretches([first, second], AT + timedelta(minutes=20))
+    window = {'lines': groups[0]['lines'], 'finished': True, 'kind': 'conversation', 'title': 'Title', 'line': ''}
+    row = planner.build('u', window, {r['id']: r for r in (first, second, other)})
+    assert row[SPEECH_LANDED_FIELD] == second[SPEECH_LANDED_FIELD]
+
+
+def test_speech_gaps_are_observed_at_group_lock_once_across_topic_splits_and_replays(monkeypatch):
+    from unittest.mock import Mock, call
+    from utils.conversations.v3 import outline, planner
+
+    segments = [
+        {'text': 'first', 'start': 0, 'end': 20},
+        {'text': 'overlap', 'start': 5, 'end': 8},
+        {'text': 'second', 'start': 155, 'end': 165},
+        {'text': 'third', 'start': 385, 'end': 395},
+    ]
+    record = source(transcript_segments=segments)
+    openings = outline.stretches([record], AT + timedelta(seconds=400))
+    settled = outline.stretches([record], AT + timedelta(minutes=20))
+    key = planner.stretch_key(settled[0])
+    prefix = {'id': 'prefix', planner.STRETCH_FIELD: key, 'status': 'completed'}
+    open_tail = {'id': 'tail', planner.STRETCH_FIELD: key, 'status': 'in_progress'}
+    done_tail = {**open_tail, 'status': 'processing'}
+    gaps, max_gap = Mock(), Mock()
+    monkeypatch.setattr(service.metrics, 'SPEECH_GAP', gaps)
+    monkeypatch.setattr(service.metrics, 'MAX_SPEECH_GAP', max_gap)
+
+    service._observe_settled_speech_gaps(
+        openings, [prefix, open_tail], {'prefix': prefix}, {'r': record}, continuity=False
+    )
+    assert not gaps.observe.called and not max_gap.observe.called
+    service._observe_settled_speech_gaps(
+        settled, [prefix, done_tail], {'prefix': prefix, 'tail': open_tail}, {'r': record}, continuity=False
+    )
+    service._observe_settled_speech_gaps(
+        settled, [prefix, done_tail], {'prefix': prefix, 'tail': done_tail}, {'r': record}, continuity=False
+    )
+    assert gaps.observe.call_args_list == [call(135), call(220)]
+    max_gap.observe.assert_called_once_with(220)
+
+
+def test_settled_stretch_gaps_ignore_window_order_and_late_appends(monkeypatch):
+    from unittest.mock import Mock
+    from utils.conversations.v3 import outline, planner
+
+    segments = [{'text': 'first', 'start': 0, 'end': 20}, {'text': 'second', 'start': 155, 'end': 165}]
+    record = source(transcript_segments=segments)
+    settled = outline.stretches([record], AT + timedelta(minutes=20))
+    key = planner.stretch_key(settled[0])
+    open_tail = {'id': 'tail', planner.STRETCH_FIELD: key, 'status': 'in_progress'}
+    done_tail = {**open_tail, 'status': 'processing'}
+    # A continuation routed after the planned windows, new in this pass.
+    continuation = {'id': 'cont', planner.STRETCH_FIELD: key, 'status': 'processing', planner.HOME_OWNER_FIELD: 'tail'}
+    max_gap = Mock()
+    monkeypatch.setattr(service.metrics, 'SPEECH_GAP', Mock())
+    monkeypatch.setattr(service.metrics, 'MAX_SPEECH_GAP', max_gap)
+
+    # First settlement still counts once even when a new row is ordered after the real tail.
+    service._observe_settled_speech_gaps(
+        settled, [done_tail, continuation], {'tail': open_tail}, {'r': record}, continuity=False
+    )
+    max_gap.observe.assert_called_once_with(135)
+    # A late append to the settled stretch creates a row with no prior; the stretch is not observed again.
+    late = {'id': 'late', planner.STRETCH_FIELD: key, 'status': 'processing'}
+    service._observe_settled_speech_gaps(
+        settled,
+        [done_tail, continuation, late],
+        {'tail': done_tail, 'cont': continuation},
+        {'r': record},
+        continuity=False,
+    )
+    max_gap.observe.assert_called_once_with(135)
+
+
+def test_group_gap_subtracts_unrecorded_reconnect_time(monkeypatch):
+    from utils.conversations.v3 import outline
+
+    lines = [
+        {'conversation_id': 'a', 'start': AT, 'end': AT + timedelta(seconds=10)},
+        {'conversation_id': 'b', 'start': AT + timedelta(seconds=150), 'end': AT + timedelta(seconds=170)},
+    ]
+    monkeypatch.setattr(outline, 'unrecorded', lambda *_: timedelta(seconds=45))
+    assert list(outline.speech_gaps(lines, {}, continuity=True)) == [95]
+    assert list(outline.speech_gaps(lines, {}, continuity=False)) == [140]
+
+
+def test_metrics_landing_field_matches_config_without_importing_it():
+    # v3 metrics keeps its own copy so the batch GPU worker's import closure stays clear of config.conversations_v3.
+    from config.conversations_v3 import SPEECH_LANDED_FIELD
+    from utils.conversations.v3 import metrics
+
+    assert metrics.SPEECH_LANDED_FIELD == SPEECH_LANDED_FIELD
+    source = open(metrics.__file__, encoding='utf-8').read()
+    assert 'from config.conversations_v3' not in source and 'import config.conversations_v3' not in source

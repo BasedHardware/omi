@@ -40,7 +40,7 @@ AUTO_SOURCE_ADMISSION_CONDITION = "\n".join(
 MANUAL_DEPLOY_CONDITION = "\n".join(
     (
         "github.ref == 'refs/heads/main' &&",
-        "(github.event.inputs.mode == 'deploy' || github.event.inputs.mode == 'build-only')",
+        "(github.event.inputs.mode == 'deploy' || github.event.inputs.mode == 'build-only' || github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow')",
     )
 )
 MANUAL_TRAFFIC_REPAIR_CONDITION = "\n".join(
@@ -60,18 +60,7 @@ _MANUAL_ADMITTED_JOB_CONDITION = "\n".join(
         "(needs.record_break_glass.result == 'success' || needs.record_break_glass.result == 'skipped')",
     )
 )
-# SCA-3120: the stack deploy job never runs for the explicit projection pump selection;
-# deploy-projection-pump owns that singleton under the same admission jobs.
-MANUAL_DEPLOY_JOB_CONDITION = _MANUAL_ADMITTED_JOB_CONDITION.replace(
-    "github.event.inputs.mode == 'deploy' &&",
-    "github.event.inputs.mode == 'deploy' &&\ngithub.event.inputs.cloud_run_service != 'backend-projection-pump' &&",
-)
-MANUAL_PROJECTION_PUMP_JOB_CONDITION = _MANUAL_ADMITTED_JOB_CONDITION.replace(
-    "github.event.inputs.mode == 'deploy' &&",
-    "github.event.inputs.mode == 'deploy' &&\n"
-    "github.event.inputs.environment == 'prod' &&\n"
-    "github.event.inputs.cloud_run_service == 'backend-projection-pump' &&",
-)
+MANUAL_DEPLOY_JOB_CONDITION = _MANUAL_ADMITTED_JOB_CONDITION
 MANUAL_BUILD_ONLY_JOB_CONDITION = _MANUAL_ADMITTED_JOB_CONDITION.replace(
     "github.event.inputs.mode == 'deploy' &&", "github.event.inputs.mode == 'build-only' &&"
 ).replace("always() &&", "always() && !cancelled() &&", 1)
@@ -614,7 +603,7 @@ def validate_manual_workflow(text: str, root: Path = ROOT) -> list[str]:
     require_fragment(
         errors,
         text,
-        "      release_sha:\n        description: 'Exact main SHA with a successful Release Eligibility proof (deploy and build-only modes)'\n        required: false",
+        "      release_sha:\n        description: 'Exact SHA with a successful Release Eligibility proof (main by default)'\n        required: false",
         "manual backend deploy must keep release_sha optional for traffic-only repair",
     )
     if "github.event.inputs.branch" in text or re.search(r"(?m)^      branch:\n", text):
@@ -740,7 +729,6 @@ def validate_manual_workflow(text: str, root: Path = ROOT) -> list[str]:
         )
         if folded_job_condition(deploy_job) != MANUAL_DEPLOY_JOB_CONDITION:
             errors.append("manual deployment must gate break-glass deploys on a successful audit record")
-        # Scoped to the deploy job: the projection pump job carries the same line (SCA-3120).
         require_fragment(
             errors,
             deploy_job,
@@ -749,27 +737,171 @@ def validate_manual_workflow(text: str, root: Path = ROOT) -> list[str]:
         )
         if contract.count('--commit-sha "${{ inputs.admitted_sha }}"') != 3:
             errors.append("manual deployment must bind every release vector to the admitted SHA")
-    pump_job = mapping_block(text, "deploy-projection-pump", 2)
-    if pump_job is None:
-        errors.append("manual backend deploy is missing its projection pump deployment job")
-    else:
-        require_fragment(
-            errors,
-            pump_job,
-            MANUAL_DEPLOY_JOB_NEEDS,
-            "projection pump deployment must depend on production-boundary validation, source admission, and break-glass audit",
-        )
-        if folded_job_condition(pump_job) != MANUAL_PROJECTION_PUMP_JOB_CONDITION:
-            errors.append(
-                "projection pump deployment must run only for an admitted prod backend-projection-pump selection"
-            )
-        require_fragment(
-            errors,
-            pump_job,
-            f"admitted_sha: {MANUAL_ADMITTED_SHA}",
-            "projection pump deployment must pass the admitted SHA to its composite action",
-        )
     errors.extend(validate_manual_build_only_job(text))
+    errors.extend(validate_listend_publish_job(text))
+    errors.extend(validate_workerd_publish_job(text))
+    errors.extend(validate_workerd_helm_job(text))
+    return errors
+
+
+WORKERD_HELM_CONDITION = "\n".join((
+    "github.ref == 'refs/heads/main' &&",
+    "(inputs.mode == 'workerd-install' || inputs.mode == 'workerd-rollback' ||",
+    "inputs.mode == 'workerd-install-batchshadow' || inputs.mode == 'workerd-rollback-batchshadow') &&",
+    "inputs.environment == 'prod' &&",
+    "needs.firestore_readiness.outputs.break_glass == 'false'",
+))
+# SCA-3883: the only route that installs the workerd chart, and (SCA-6758) the batchshadowd chart
+# for release prod-omi-batchshadow. The mode is the release allowlist. Each fragment is a refusal or an
+# ordering the release go-ahead relies on.
+WORKERD_HELM_FRAGMENTS = (
+    "needs: [validate-production-boundary, firestore_readiness]",
+    MANUAL_BUILD_ONLY_ADMITTED_CHECKOUT,
+    "environment: prod",
+    "RELEASE: ${{ endsWith(inputs.mode, '-batchshadow') && 'prod-omi-batchshadow' || 'prod-omi-workerd' }}",
+    "CHART: ${{ endsWith(inputs.mode, '-batchshadow') && 'backend-go/deploy/batchshadowd' || 'backend-go/deploy/workerd' }}",
+    "ACTION: ${{ inputs.mode == 'workerd-install' && startsWith(inputs.release_version, 'migrate-only:') && 'migrate' || startsWith(inputs.mode, 'workerd-install') && 'install' || 'rollback' }}",
+    "REPOSITORY: gcr.io/based-hardware/workerd",
+    "version: v4.2.4",
+    '--ref "$ADMITTED_SHA" --chart "$CHART" --release "$RELEASE" ${values[@]+"${values[@]}"} \\',
+    '--verify-image "$REPOSITORY" --check-worktree)"',
+    'if [[ "$identity" != "$EXPECTED_IDENTITY" ]]; then',
+    "Release identity differs from workerd_identity; refusing to install.",
+    "--set migration.enabled=true",
+    "if: env.ACTION == 'migrate' || inputs.mode == 'workerd-install-batchshadow'",
+    "if: env.ACTION == 'install' || env.ACTION == 'migrate'",
+    "if: inputs.mode == 'workerd-install' && env.ACTION == 'install'",
+    '"$MIGRATION_ADMISSION" == "migrate-only:$rendered"',
+    '"$GITHUB_RUN_ATTEMPT" == 1 ]] ||',
+    'policy:"preserve-runtime-allowlist"',
+    '(claims == ($target[0] | claims))',
+    'echo "WORKERD_PREWRITE=$receipt" | tee -a "$GITHUB_STEP_SUMMARY"',
+    '.args=["preflight"]',
+    'kubectl -n "$NAMESPACE" wait --for=condition=complete "job/$probe" --timeout=150s',
+    '($admission == ("enable-intake:" + $identity.rendered_sha256))',
+    '.metadata.uid == $r.uid and .metadata.generation == $r.generation',
+    '--set migration.enabled=false --no-hooks',
+    "id: install\n        if: env.ACTION == 'install'",
+    'kubectl -n "$NAMESPACE" wait --for=condition=complete "job/$job" --timeout=150s',
+    "$RELEASE migration did not complete; the Deployment is unchanged.",
+    "REQUESTED_REVISION: ${{ inputs.workerd_helm_revision }}",
+    'kubectl -n "$NAMESPACE" rollout status "deployment/$RELEASE" --timeout=5m',
+    "curl -fsS -m 5 http://127.0.0.1:18080/ready",
+    "if: failure() && env.ACTION == 'install' && steps.install.outcome != 'skipped'",
+    'helm -n "$NAMESPACE" rollback "$RELEASE" "$REVISION" --wait --timeout 5m',
+    'check-intake-transition.sh "$ACTION" "$INTAKE_ROLLBACK_DISARMED" "$live_values" "$target_values"',
+    'check-intake-transition.sh restore "" "$install_values" "$prior_values"',
+    'if [[ "$REVISION" == 0 ]]; then',
+    'if [[ "$ACTION" == install && "$image" != "$REPOSITORY@$WORKERD_DIGEST" ]]; then',
+    '[[ "${ready%/*}" == "${ready#*/}" ]]',
+    # Batchshadow-only install steps (SCA-6758).
+    'if [[ -f "$CHART/templates/migration-serviceaccount.yaml" ]]; then',
+    # The activation file reaches both the migration render and the install, step by step.
+    '[[ -z "$RELEASE_VALUES" ]] || values+=(-f "$RELEASE_VALUES")\n          render() {',
+    '[[ -z "$RELEASE_VALUES" ]] || values+=(-f "$RELEASE_VALUES")\n          helm upgrade --install "$RELEASE" "$CHART"',
+    '[[ "$RELEASE" == prod-omi-batchshadow && "$REQUESTED_REVISION" == 0 && "$ACTION" == rollback ]] ||',
+    # Batchshadow-only emergency stop: revision 0 uninstalls the shadow and nothing else.
+    'if [[ "$RELEASE" == prod-omi-batchshadow && "$REVISION" == 0 ]]; then',
+    'helm -n "$NAMESPACE" uninstall "$RELEASE" --wait --timeout 5m',
+    '[[ -z "$left" ]] || { echo "::error::$RELEASE pods remain after uninstall: $left" >&2; exit 1; }',
+    "if: env.ACTION != 'migrate' && steps.rollback.outputs.uninstalled != 'true'",
+    'if status_err="$(helm -n "$NAMESPACE" status "$RELEASE" 2>&1 >/dev/null)" || [[ "$status_err" != *"release: not found"* ]]; then',
+    'echo "uninstalled=true" >> "$GITHUB_OUTPUT"',
+    "printf 'enabled: true\\n' > \"$RUNNER_TEMP/release-values.yaml\"",
+    'render templates/migration-serviceaccount.yaml | kubectl -n "$NAMESPACE" apply -f -',
+    '[[ "$job" == "$RELEASE"-migrate* ]] || { echo "::error::Unexpected migration Job name: $job" >&2; exit 1; }',
+)
+
+
+def validate_workerd_helm_job(text: str) -> list[str]:
+    job = mapping_block(text, "workerd-helm", 2)
+    if job is None:
+        return ["manual backend workflow is missing its workerd install/rollback job"]
+    errors: list[str] = []
+    if folded_job_condition(job) != WORKERD_HELM_CONDITION:
+        errors.append("workerd helm must run only for normal admitted main-ref production install or rollback")
+    for fragment in WORKERD_HELM_FRAGMENTS:
+        require_fragment(errors, job, fragment, f"workerd helm must retain {fragment}")
+    # The job env is the only place the release and chart are chosen: no step may reassign them.
+    for name in ("RELEASE", "CHART", "ACTION"):
+        if len(re.findall(rf"(?m)^\s+{name}:", job)) != 1:
+            errors.append(f"workerd helm must set {name} exactly once, in the job env")
+    migrate = job.find("name: Run migration Job")
+    install = job.find("name: Install chart")
+    identity = job.find("name: Verify release identity")
+    preflight = job.find("name: Admit isolated claims and verify the pre-applied schema")
+    recheck = job.find("name: Recheck the rollback target immediately before install")
+    if not 0 <= identity < migrate < preflight < recheck < install:
+        errors.append("workerd helm must verify identity before migration or preflight and recheck before install")
+    for fragment in ("gcloud run", "--to-revisions", "update-traffic"):
+        if fragment in job:
+            errors.append(f"workerd helm must not touch Cloud Run: {fragment}")
+    return errors
+
+
+def validate_listend_publish_job(text: str) -> list[str]:
+    job = mapping_block(text, "publish-listend", 2)
+    if job is None:
+        return ["manual backend workflow is missing its listend image-only job"]
+
+    errors: list[str] = []
+    condition = "\n".join((
+        "github.ref == 'refs/heads/main' &&",
+        "inputs.mode == 'listend-image-only' &&",
+        "inputs.environment == 'prod' &&",
+        "needs.firestore_readiness.outputs.break_glass == 'false'",
+    ))
+    if folded_job_condition(job) != condition:
+        errors.append("listend publish must run only for the normal admitted main-ref production image-only mode")
+    for fragment in (
+        "needs: [validate-production-boundary, firestore_readiness]",
+        MANUAL_BUILD_ONLY_ADMITTED_CHECKOUT,
+        f"ADMITTED_SHA: {MANUAL_ADMITTED_SHA}",
+        "environment: prod",
+        'repository="gcr.io/based-hardware/listend"',
+        "--file backend-go/Dockerfile.listend .",
+        '--platform linux/amd64 --label "org.opencontainers.image.revision=$ADMITTED_SHA"',
+    ):
+        require_fragment(errors, job, fragment, f"listend publish must retain {fragment}")
+    for fragment in MANUAL_BUILD_ONLY_FORBIDDEN:
+        if fragment in job:
+            errors.append(f"listend publish must not touch a serving surface: {fragment}")
+    return errors
+
+
+def validate_workerd_publish_job(text: str) -> list[str]:
+    job = mapping_block(text, "publish-workerd", 2)
+    if job is None:
+        return ["manual backend workflow is missing its workerd image-only job"]
+
+    errors: list[str] = []
+    condition = "\n".join((
+        "github.ref == 'refs/heads/main' &&",
+        "inputs.mode == 'workerd-image-only' &&",
+        "inputs.environment == 'prod' &&",
+        "needs.firestore_readiness.outputs.break_glass == 'false'",
+    ))
+    if folded_job_condition(job) != condition:
+        errors.append("workerd publish must run only for the normal admitted main-ref production image-only mode")
+    for fragment in (
+        "needs: [validate-production-boundary, firestore_readiness]",
+        MANUAL_BUILD_ONLY_ADMITTED_CHECKOUT,
+        f"ADMITTED_SHA: {MANUAL_ADMITTED_SHA}",
+        "environment: prod",
+        'repository="gcr.io/based-hardware/workerd"',
+        "--file backend-go/Dockerfile backend-go",
+        # SCA-3883: images are keyed by the backend-go tree and carry it as a label.
+        'tree="$(git rev-parse "$ADMITTED_SHA:backend-go")"',
+        '--label "omi.workerd.backend-go-tree=$tree"',
+        "Existing workerd tree tag has a different backend-go tree.",
+        'tree_image="$repository:tree-$recipe-${tree:0:20}"',
+        "outcome=reused",
+        "Existing workerd SHA tag has a different backend-go tree.",
+    ):
+        require_fragment(errors, job, fragment, f"workerd publish must retain {fragment}")
+    for fragment in MANUAL_BUILD_ONLY_FORBIDDEN:
+        if fragment in job:
+            errors.append(f"workerd publish must not touch a serving surface: {fragment}")
     return errors
 
 

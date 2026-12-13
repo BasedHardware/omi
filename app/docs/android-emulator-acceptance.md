@@ -4,7 +4,7 @@ The October 3 startup incident ([#20437](https://github.com/BasedHardware/omi/pu
 passed host tests but reproduced in Android's actual foreground-service command
 queue. Mobile App Checks therefore runs **Android Emulator Acceptance** alongside
 the existing arm64 compile/JVM checks. It runs for full-tier Android/startup/WAL
-PR inputs, applicable main pushes, and nightly. A selected failure, cancellation
+PR inputs, applicable main merge-group commits and manual re-mints, and nightly. A selected failure, cancellation
 or unexpected skip blocks **Mobile Release Eligibility**; the existing Codemagic
 source-admission verifier requires both that aggregate and a successful,
 non-skipped **Android Emulator Acceptance** job on the exact source SHA before
@@ -42,18 +42,21 @@ authenticated collector and offline verifier. Both refuse publication without
 exact-source acceptance; patch tags must also identify the checked-out source. A green aggregate with conditionally skipped app jobs is not
 Android acceptance. The collector verifies the canonical workflow/run/job,
 main branch, source SHA, success and first attempt. PR and nightly results
-cannot admit a release; a push or explicit manual run on main can.
+cannot admit a release; a successful first-attempt push, merge-group, or
+explicit manual run on canonical `main` can. Merge-group evidence must be from
+the `gh-readonly-queue/main/...` ref and identify `BasedHardware/omi` as its
+head repository.
 
-When tagging a source whose ordinary main-push job was inapplicable, run the
-existing workflow explicitly (`gh workflow run mobile-app-checks.yml --ref main`),
-wait for successful **Android Emulator Acceptance**, then tag that exact tested
-commit. If main advances, tag the tested SHA rather than assuming the new tip is
-covered. A past main commit without its own successful emulator proof is
-intentionally blocked: a manual run cannot retroactively prove an arbitrary
-older SHA. Select the current main candidate, run acceptance, and tag that tested
-SHA. Older main commits remain admissible only when they already have exact-SHA
-acceptance evidence. The manual run does not replace the required canonical push aggregate
-or Release Eligibility proof. No production publication occurs in this workflow.
+When tagging a source without existing emulator evidence, run the existing
+workflow explicitly (`gh workflow run mobile-app-checks.yml --ref main`), wait
+for successful **Android Emulator Acceptance**, then tag that exact tested
+commit. Manual re-mint now selects the same app-path journeys, Android compile/JVM,
+and timezone checks as main push admission. If main advances, tag the tested SHA
+rather than assuming the new tip is covered. A past main commit without its own
+successful exact-SHA emulator proof is intentionally blocked: a manual run cannot
+retroactively prove an arbitrary older SHA. The manual run can provide the mobile
+aggregate, but the required Release Eligibility push proof remains independent.
+No production publication occurs in this workflow.
 
 ## Local commands and evidence
 

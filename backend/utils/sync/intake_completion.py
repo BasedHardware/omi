@@ -21,6 +21,7 @@ from utils.capture_evidence import (
     sync_segment_receipt,
     unknown_envelope,
 )
+from utils.conversations.end_checkpoint_receipt import owes_tail
 from utils.metrics import OMI_CAPTURE_EVIDENCE_ENVELOPES_TOTAL
 from utils.observability.fallback import record_fallback
 from utils.stt.outcomes import TranscriptionOutcome
@@ -211,7 +212,6 @@ def complete_sync_intake(
     finish: Callable,
     mark_finalize: Callable[[], None],
     acknowledge: Callable[[], None],
-    attach_episode: Optional[Callable[[str, str, dict], str]] = None,
 ) -> str:
     """Enroll the intake result, store audio, run enrichment and log telemetry.
 
@@ -220,9 +220,6 @@ def complete_sync_intake(
     ``finish`` or the response. ``store_audio`` receives the canonical id and
     decides itself whether anything is uploaded; ``mark_finalize`` and
     ``acknowledge`` keep the caller's phase and outcome bookkeeping order.
-    ``attach_episode``, when handed in, joins the landed row to the live
-    episode covering it before anything downstream can fail; it never raises
-    and never changes the intake result.
     """
     for row, row_created in assigned.pop('_sync_size_rollover_rows', []):
         complete_sync_intake(
@@ -238,7 +235,6 @@ def complete_sync_intake(
             finish=finish,
             mark_finalize=mark_finalize,
             acknowledge=lambda: None,
-            attach_episode=attach_episode,
         )
     log_append_observations(assigned)
     repeat_only = bool(assigned.pop('_sync_lineage_repeat_only', False))
@@ -250,16 +246,15 @@ def complete_sync_intake(
     existing_completion = completion_pending
     conversation_id = assigned['id']
     with lock:
+        if not repeat_only and owes_tail(assigned):
+            response.setdefault('_end_tails', set()).add(conversation_id)
+            response.setdefault('_merged', {})[conversation_id] = language
         if not repeat_only:
             response['new_memories' if created else 'updated_memories'].add(conversation_id)
             if assigned['sync_relevance'] == 'keep' or assigned.get('sync_bridge_pending'):
                 response.setdefault('_merged', {})[conversation_id] = language
         elif existing_completion:
             response.setdefault('_merged', {})[conversation_id] = language
-    if attach_episode is not None and (not repeat_only or existing_completion):
-        # The row is visible in Home from this moment; fold it under the live
-        # episode before audio storage or enrichment can stall behind it.
-        attach_episode(uid, conversation_id, assigned)
     store_audio(conversation_id)
     mark_finalize()
     if not repeat_only or existing_completion:

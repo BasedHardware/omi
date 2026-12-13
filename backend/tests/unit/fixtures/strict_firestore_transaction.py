@@ -14,6 +14,8 @@ Live V3 undo also uses a bounded conversation_id projection of linked tasks.
 Projected client BatchGet of folder membership is covered by
 test_folder_delete_concurrency_emulator.py; all of its reads obey the same
 read-before-write rule. BatchGet does not promise request-order results.
+Finalization admission's transaction-bound ``photos.limit(1)`` existence probe is
+modelled as a read: a finish that reaches it after a write is rejected.
 Transaction deletes are proven by test_recurring_voice_privacy_firestore.py:
 removed profiles must disappear rather than leave documents outside TTL.
 It also models the app-review config document's top-level merge write, which
@@ -66,7 +68,9 @@ def _assert_storable(value: Any, *, in_array: bool = False) -> None:
 
 _SUPPORTED_OPERATIONS = (
     'document get/create, transaction-bound document get, transaction create/set/update/delete, bounded equality id queries, '
-    'app-review config merge writes, projected client folder-membership BatchGet'
+    'app-review config merge writes, projected client folder-membership BatchGet, '
+    'transaction-bound conversation photos.limit(1) existence probe, '
+    'non-transactional document-id range limit(1) probe'
 )
 
 
@@ -74,6 +78,7 @@ class StrictFirestoreSnapshot:
     def __init__(self, data: dict[str, Any] | None):
         self._data = deepcopy(data)
         self.exists = data is not None
+        self.read_time = None
         self.reference: Any = None
 
     @property
@@ -128,13 +133,65 @@ class StrictFirestoreDocument:
             supported_field_paths = [field for field in field_paths if field != 'recording']
             if supported_field_paths not in (
                 ['deleted'],
+                ['v3_recording_ids'],
+                ['claims', 'deleted_spans', 'deleted', 'is_locked'],
+                ['v3_manual_end', 'deleted', 'v3_finish_requested', 'v3_finalization_finish_observed_at'],
+                [
+                    'v3_process_pending',
+                    'v3_process_attempts',
+                    'deleted',
+                    'is_locked',
+                    'finalization_engine',
+                    'finalization_owner_epoch',
+                ],
+                ['created_at', 'summary_blocked_reason'],
+                ['uid', 'recording_session_id', 'live_continuation'],
                 ["is_locked"],
+                ['v3_memory_pending'],
+                ['v3_memory_pending', 'finalization_engine', 'finalization_owner_epoch'],
+                [
+                    'v3_memory_pending',
+                    'v3_memory_attempts',
+                    'v3_memory_hash',
+                    'finalization_engine',
+                    'finalization_owner_epoch',
+                ],
+                [
+                    'deleted',
+                    'discarded',
+                    'sync_merged_into',
+                    'sync_content_revision',
+                    'finalization_engine',
+                    'finalization_owner_epoch',
+                ],
                 ["folder_id"],
+                ['v3_pending'],
+                ['v3_pending', 'v3_pending_since'],
                 ["language"],
                 ["private_cloud_sync_enabled"],
                 ['uses_custom_stt', 'private_cloud_sync_enabled', 'data_protection_level'],
                 ['discarded', 'deleted', 'sync_merged_into'],
-                ['external_data', 'created_at', 'deleted', 'sync_merged_from'],
+                [
+                    'deleted',
+                    'discarded',
+                    'sync_merged_into',
+                    'sync_content_revision',
+                    'finalization_engine',
+                    'finalization_owner_epoch',
+                ],
+                [
+                    'deleted',
+                    'discarded',
+                    'sync_merged_into',
+                    'sync_content_revision',
+                    'finalization_engine',
+                    'finalization_owner_epoch',
+                    'finalization_job_id',
+                    'finalization_revision',
+                ],
+                ['external_data', 'created_at', 'deleted', 'sync_merged_from', 'status'],
+                ['external_data', 'created_at', 'deleted', 'sync_merged_from', 'status', 'sync_batch_session_id'],
+                ['sync_batch_session_id'],
                 [
                     'discarded',
                     'deleted',
@@ -225,7 +282,8 @@ class StrictFirestoreDocument:
                 ],
             ):
                 raise UnsupportedFirestoreOperationError(
-                    "only privacy, folder membership, language, episode visibility and speaker-receipt projections are supported"
+                    "only privacy, folder membership, language, episode visibility and speaker-evidence projections "
+                    "are supported"
                 )
             data = {key: value for key, value in data.items() if key in field_paths}
         return StrictFirestoreSnapshot(data)
@@ -258,13 +316,97 @@ class StrictFirestoreCollection:
     def document(self, name: str) -> StrictFirestoreDocument:
         return StrictFirestoreDocument(self._database, (*self._path, name))
 
-    def where(self, *args: Any, filter: Any = None) -> StrictFirestoreIdQuery:
+    def where(self, *args: Any, filter: Any = None) -> StrictFirestoreIdQuery | StrictFirestoreKeyRangeProbe:
         if args or filter is None:
             raise UnsupportedFirestoreOperationError(f'StrictFirestore supports only {_SUPPORTED_OPERATIONS}')
+        if filter.field_path == '__name__':
+            return StrictFirestoreKeyRangeProbe(self._database, self._path).where(filter=filter)
         return StrictFirestoreIdQuery(self._database, self._path).where(filter=filter)
+
+    def limit(self, count: int) -> StrictFirestorePhotoProbe:
+        # Finalization admission asks whether a conversation still has a legacy photo child.
+        if self._path[-1] != 'photos' or len(self._path) % 2 == 0 or count != 1:
+            raise UnsupportedFirestoreOperationError(f'StrictFirestore supports only {_SUPPORTED_OPERATIONS}')
+        return StrictFirestorePhotoProbe(self._database, self._path)
 
     def stream(self, *args: Any, **kwargs: Any) -> None:
         raise UnsupportedFirestoreOperationError(f'StrictFirestore supports only {_SUPPORTED_OPERATIONS}')
+
+
+class StrictFirestorePhotoProbe:
+    """Transaction-bound ``photos.limit(1)`` existence probe; it is a read, so it must precede writes."""
+
+    def __init__(self, database: StrictFirestore, path: tuple[str, ...]):
+        self._database = database
+        self._path = path
+
+    def stream(self, *, transaction: StrictFirestoreTransaction | None = None):
+        if transaction is None:
+            raise UnsupportedFirestoreOperationError(f'StrictFirestore supports only {_SUPPORTED_OPERATIONS}')
+        if transaction._database is not self._database:
+            raise ForeignTransactionError('Firestore transaction and query must belong to the same store')
+        transaction._assert_read_allowed()
+        rows = [
+            StrictFirestoreSnapshot(value)
+            for path, value in sorted(self._database.rows.items())
+            if path[:-1] == self._path
+        ]
+        return iter(rows[:1])
+
+
+class StrictFirestoreKeyRangeProbe:
+    """Non-transactional ``__name__ >= lo`` / ``__name__ < hi`` ``limit(1)`` probe on one collection.
+
+    Bounds must be document references in the queried collection: Firestore
+    rejects a bare string (``__key__ filter value must be a Key``, proven against
+    the emulator for SCA-6365), so this double rejects one too.
+    """
+
+    def __init__(self, database: StrictFirestore, path: tuple[str, ...]):
+        self._database = database
+        self._path = path
+        self._lower: str | None = None
+        self._upper: str | None = None
+        self._limit: int | None = None
+
+    def _copy(self) -> StrictFirestoreKeyRangeProbe:
+        result = StrictFirestoreKeyRangeProbe(self._database, self._path)
+        result._lower, result._upper, result._limit = self._lower, self._upper, self._limit
+        return result
+
+    def where(self, *, filter: Any) -> StrictFirestoreKeyRangeProbe:
+        value = filter.value
+        if filter.field_path != '__name__' or filter.op_string not in ('>=', '<'):
+            raise UnsupportedFirestoreOperationError(f'StrictFirestore supports only {_SUPPORTED_OPERATIONS}')
+        if not isinstance(value, StrictFirestoreDocument):
+            raise InvalidFirestoreValueError('__key__ filter value must be a Key')
+        if value._database is not self._database or value.path[:-1] != self._path:
+            raise UnsupportedFirestoreOperationError(f'StrictFirestore supports only {_SUPPORTED_OPERATIONS}')
+        result = self._copy()
+        if filter.op_string == '>=':
+            result._lower = value.id
+        else:
+            result._upper = value.id
+        return result
+
+    def limit(self, count: int) -> StrictFirestoreKeyRangeProbe:
+        if count != 1:
+            raise UnsupportedFirestoreOperationError(f'StrictFirestore supports only {_SUPPORTED_OPERATIONS}')
+        result = self._copy()
+        result._limit = count
+        return result
+
+    def get(self, *, transaction: StrictFirestoreTransaction | None = None) -> list[StrictFirestoreSnapshot]:
+        if transaction is not None or self._lower is None or self._upper is None or self._limit is None:
+            raise UnsupportedFirestoreOperationError(f'StrictFirestore supports only {_SUPPORTED_OPERATIONS}')
+        rows = []
+        # Document ids order by their UTF-8 bytes, which matches str order for these ASCII ids.
+        for path, value in sorted(self._database.rows.items()):
+            if path[:-1] == self._path and self._lower <= path[-1] < self._upper:
+                snapshot = StrictFirestoreSnapshot(value)
+                snapshot.reference = StrictFirestoreDocument(self._database, path)
+                rows.append(snapshot)
+        return rows[: self._limit]
 
 
 class StrictFirestoreIdQuery:
@@ -379,11 +521,17 @@ class StrictFirestoreTransaction:
         payload = deepcopy(data)
         self.sets.append((ref.path, payload))
         if merge:
-            if ref.path[0] in ('app_review_config', 'legal_holds') and len(ref.path) == 2:
+            if (ref.path[0] in ('app_review_config', 'legal_holds') and len(ref.path) == 2) or (
+                len(ref.path) == 4
+                and ref.path[0] == 'users'
+                and ref.path[2] in ('memory_historical_overrides', 'summary_auto_retry')
+            ):
                 # App-review persists a complete top-level config snapshot with
                 # merge=True, preserving fields owned by other writers. A legal
                 # hold merges flat top-level fields the same way (place keeps
-                # release fields, release keeps placement fields).
+                # release fields, release keeps placement fields). Historical
+                # memory overrides preserve fields owned by other writers. The automatic
+                # summary retry arm merges flat fields and keeps the sweep's attempt marker.
                 prior = deepcopy(self._database.rows.get(ref.path) or {})
                 prior.update(payload)
                 self._database.rows[ref.path] = prior
@@ -395,9 +543,7 @@ class StrictFirestoreTransaction:
                 prior['generation'] = (value if type(value) in (int, float) else 0) + data['generation'].value
                 self._database.rows[ref.path] = prior
             else:
-                raise UnsupportedFirestoreOperationError(
-                    'merge set is supported only for app-review config and People generation'
-                )
+                raise UnsupportedFirestoreOperationError('unsupported merge set path for the strict Firestore fixture')
         else:
             self._database.rows[ref.path] = payload
 
@@ -491,9 +637,16 @@ class StrictFirestore:
         field_paths: list[str] | None = None,
         transaction: StrictFirestoreTransaction | None = None,
     ) -> list[StrictFirestoreSnapshot]:
-        # Whole-document BatchGet (no field mask) and the folder-membership mask are modelled.
-        if field_paths is not None and field_paths != ['folder_id']:
-            raise UnsupportedFirestoreOperationError('only whole-document or folder membership BatchGet is supported')
+        # Whole-document BatchGet (no field mask), the folder-membership mask and the v3 size quarantine's
+        # pending-marker masks (a non-transactional read of one or two fields) are modelled.
+        if field_paths is not None and field_paths not in (
+            ['folder_id'],
+            ['v3_pending'],
+            ['v3_pending', 'v3_pending_since'],
+        ):
+            raise UnsupportedFirestoreOperationError(
+                'only whole-document, folder membership or v3_pending BatchGet is supported'
+            )
         snapshots = []
         for reference in reversed(references):
             if reference._database is not self:

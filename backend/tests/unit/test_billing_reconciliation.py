@@ -198,8 +198,9 @@ def test_operator_reader_only_paginates_stripe_and_projects_firestore(monkeypatc
             return iter([SimpleNamespace(id='u-one', to_dict=referral_fixture)])
 
     class Client:
-        def __init__(self, *, project):
+        def __init__(self, *, project, database=None):
             assert project == 'fixture-project'
+            assert database == '(default)'
 
         def collection(self, name):
             assert name == 'users'

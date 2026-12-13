@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from types import SimpleNamespace
 
-from tests.support.firestore_query_drivers import DriverEntry, CoveredByEntry
+from tests.support.firestore_query_drivers import CallerProfile, DriverEntry, CoveredByEntry
 
 
 @dataclass(frozen=True)
@@ -29,6 +29,22 @@ def entries():
     stores = [StoreArgument(namespace) for namespace in namespaces]
     return (
         DriverEntry(
+            'database.batch_pipeline_admission_view.read_jobs',
+            domains={'store': stores},
+            base={'uid': 'synthetic-owner'},
+            neutrals={'limit': (256, 'metadata read bound'), 'timeout': (1.5, 'RPC deadline')},
+            profiles=(
+                CallerProfile('conversation-detail', {'conversation_ids': [['one']]}),
+                CallerProfile('conversation-list', {'conversation_ids': [['one'], ['one', 'two']]}),
+            ),
+        ),
+        DriverEntry(
+            'database.batch_pipeline_admission_view.read_held_units',
+            domains={'store': stores, 'after': [None, (1.0, 'previous')]},
+            base={'owner_key': 'synthetic-owner-hash'},
+            neutrals={'limit': (250, 'page bound only'), 'timeout': (3.0, 'RPC deadline')},
+        ),
+        DriverEntry(
             'database.batch_pipeline_store.FirestoreStore.packing_candidates',
             domains={'self': stores},
             base={'owner_key': 'synthetic-owner-hash'},
@@ -40,8 +56,39 @@ def entries():
         ),
         DriverEntry(
             'database.batch_pipeline_store.FirestoreStore.allowance_page',
-            domains={'self': stores, 'owner_key': [None, 'synthetic-owner-hash'], 'after': [None, [1.0, 'previous']]},
+            domains={
+                'self': stores,
+                'owner_key': [None, 'synthetic-owner-hash'],
+                'after': [None, [1.0, 'previous']],
+                'before': [None, 3000000.0],
+            },
             neutrals={'limit': (100, 'page bound only')},
+        ),
+        DriverEntry(
+            'database.batch_idle_backlog.candidates',
+            domains={
+                'store': stores,
+                'backlog': [False, True],
+                'census': [False, True],
+                'clock_field': ['enqueued_at', 'audio_staged_at', 'idle_clock_check_at', '__name__'],
+                'after': [None, [1.0, 'old']],
+            },
+            neutrals={'cutoff': (1000.0, 'eligibility boundary'), 'limit': (25, 'page quota')},
+        ),
+        DriverEntry(
+            'database.batch_idle_backlog.legacy_stock',
+            domains={'store': stores},
+            neutrals={'cutoff': (1000.0, 'legacy capture cutoff')},
+        ),
+        DriverEntry(
+            'database.batch_idle_backlog.rollback_page',
+            domains={'store': stores},
+            neutrals={'limit': (100, 'one operator page')},
+        ),
+        DriverEntry(
+            'database.batch_idle_backlog.owner_processing',
+            domains={'store': stores},
+            base={'owner_key': 'synthetic-owner-hash'},
         ),
         DriverEntry('database.batch_pipeline_store.allowance_held_count', domains={'namespace': namespaces}),
         DriverEntry('database.batch_pipeline_allowance_migration.counts', domains={'store': stores}),
@@ -55,6 +102,17 @@ def entries():
             },
             trials=2,
             setup=seed_checkpoint,
+        ),
+        DriverEntry(
+            'utils.batch_pipeline.allowance_legacy_release.firestore_held_page',
+            domains={'store': stores, 'after': [None, [1.0, 'previous']]},
+            base={'owner_key': 'synthetic-owner-hash'},
+            neutrals={'limit': (100, 'page bound only')},
+        ),
+        DriverEntry(
+            'utils.batch_pipeline.allowance_legacy_release.firestore_owner_page',
+            domains={'store': stores, 'after': [None, 'previous-owner']},
+            neutrals={'limit': (20, 'page bound only')},
         ),
         CoveredByEntry(
             'database.batch_pipeline_allowance_migration.candidates',

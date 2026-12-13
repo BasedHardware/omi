@@ -7,7 +7,7 @@ from typing import Any
 
 from utils.conversations.smart_merge_policy import user_managed
 from utils.conversations.summary_selection import render_sections_markdown
-from utils.conversations.v3 import planner
+from utils.conversations.v3 import planner, sync_repeats
 from utils.open_loops.extraction import OPEN_LOOP_EXTRACTIONS_FIELD
 
 
@@ -222,7 +222,11 @@ def candidate(windows, existing, recordings):
         previous = {
             _segment_key(segment, *_absolute(row, segment)) for row in rows for segment in row['transcript_segments']
         }
-        proposed = {_segment_key(line['segment'], line['start'], line['end']) for line in window['lines']}
+        proposed = {
+            _segment_key(line['segment'], line['start'], line['end'])
+            for line in window['lines']
+            if not line.get(sync_repeats.HIDDEN)  # never published: the transcript leaves it out
+        }
         if proposed != previous or any(
             not any(
                 claim['start'] <= line['start'] and line['end'] <= claim['end']
