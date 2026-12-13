@@ -494,36 +494,49 @@ def test_batch_held_audio_is_read_only_at_the_plan_limit(monkeypatch):
 
 def test_batch_held_audio_cold_cache_enforces_deadline_inside_sync_worker_and_fences_lease(monkeypatch):
     import hashlib
+    import json
     import threading
     import time
 
     monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
-    stored = _batch_cache(monkeypatch)
     monkeypatch.setattr(summary, 'BATCH_HELD_PAGE_LIMIT', 2)
 
-    lease: dict[str, str | None] = {'owner': None}
+    # Atomic in-memory Redis fake backing get_generic_cache, SET NX EX, and Lua compare+set+del.
+    kv: dict[str, str] = {}
+    ttls: dict[str, int] = {}
+    eval_calls: list[tuple[str, int, tuple[str, ...]]] = []
     worker_threads: list[int] = []
     main_thread = threading.get_ident()
+    on_before_publish: list = []
 
-    def claim(uid, token):
-        worker_threads.append(threading.get_ident())
-        if lease['owner'] is not None:
-            return False
-        lease['owner'] = token
-        return True
+    class FakeAtomicRedis:
+        def get(self, key: str):
+            return kv.get(key)
 
-    def owns(uid, token):
-        return lease['owner'] == token
-
-    def release(uid, token):
-        if lease['owner'] == token:
-            lease['owner'] = None
+        def set(self, key: str, value: str, *, nx: bool = False, ex: int | None = None):
+            worker_threads.append(threading.get_ident())
+            if nx and key in kv:
+                return False
+            kv[key] = value
+            if ex is not None:
+                ttls[key] = ex
             return True
-        return False
 
-    monkeypatch.setattr(summary, '_claim_batch_held_refresh', claim)
-    monkeypatch.setattr(summary, '_owns_batch_held_refresh', owns)
-    monkeypatch.setattr(summary, '_release_batch_held_refresh', release)
+        def eval(self, script: str, numkeys: int, *args: str):
+            eval_calls.append((script, numkeys, args))
+            assert script == summary._PUBLISH_IF_OWNED_LUA and numkeys == 2
+            lease_key, cache_key, token, payload, ttl_str = args
+            if on_before_publish:
+                on_before_publish.pop(0)()
+            if kv.get(lease_key) == token:
+                kv[cache_key] = payload
+                ttls[cache_key] = int(ttl_str)
+                kv.pop(lease_key, None)
+                return 1
+            return 0
+
+    fake_redis = FakeAtomicRedis()
+    monkeypatch.setattr(summary.redis_db, 'request_deadline_redis_client', lambda: fake_redis)
 
     # 1. Real slow synchronous read (not asyncio.sleep): blocks page 1 past max_wait_seconds.
     # The worker must NOT issue page 2 after the shared deadline passes and must publish nothing.
@@ -559,14 +572,22 @@ def test_batch_held_audio_cold_cache_enforces_deadline_inside_sync_worker_and_fe
     assert len(page_calls) == 1  # Deadline checked before page 2: never issued another page.
     assert page_calls[0][1] <= 0.02  # RPC timeout clamped to remaining total budget.
     assert worker_threads and all(tid != main_thread for tid in worker_threads)  # Redis/claim off event loop.
-    assert stored == {}
+    assert summary._summary_redis_key('synthetic') not in kv
     assert recorded and recorded[-1]['reason'] == 'timeout'
 
-    # 2. Ownership-safe publish & release: a stale worker whose lease was superseded cannot
-    # overwrite newer cached totals or delete the newer owner's lease.
-    lease['owner'] = 'token-newer'
+    # 2. Ownership changing right at publication: atomic Lua rejects stale publish AND preserves
+    # both the newer owner's lease and newer cached totals (no TOCTOU window).
+    lease_key = summary._lease_key('synthetic')
+    cache_key = summary._summary_redis_key('synthetic')
+    kv[lease_key] = 'token-stale'
     newer_totals = {'seconds': 99, 'count': 1, 'recordings': [{'id': 'held-900', 'started_at': 900, 'seconds': 99}]}
-    stored['batch_held_audio_summary:synthetic'] = (newer_totals, summary.BATCH_HELD_CACHE_SECONDS)
+
+    def supersede_at_publish():
+        kv[lease_key] = 'token-newer'
+        kv[cache_key] = json.dumps(newer_totals)
+        ttls[cache_key] = summary.BATCH_HELD_CACHE_SECONDS
+
+    on_before_publish.append(supersede_at_publish)
     monkeypatch.setattr(
         summary,
         '_read_batch_held',
@@ -580,23 +601,20 @@ def test_batch_held_audio_cold_cache_enforces_deadline_inside_sync_worker_and_fe
         'synthetic', deadline_mono=time.monotonic() + 5.0, lease_token='token-stale'
     )
     assert stale_result is None
-    assert lease['owner'] == 'token-newer'
-    assert stored['batch_held_audio_summary:synthetic'][0] == newer_totals
+    assert kv[lease_key] == 'token-newer'
+    assert summary.redis_db.get_generic_cache('batch_held_audio_summary:synthetic') == newer_totals
 
-    # 3. After lease expiry, a fresh cold request recovers cleanly and populates exact totals.
+    # 3. After lease expiry, a fresh cold request recovers cleanly, atomically publishes exact
+    # serialized totals + TTL and releases its lease in one Redis eval, then serves from Redis.
+    kv.clear()
+    ttls.clear()
+    eval_calls.clear()
+    monkeypatch.setattr(summary, '_load_or_refresh_batch_held_audio', orig_load)
+    monkeypatch.setattr(summary, '_read_batch_held', summary._read_batch_held)
     monkeypatch.undo()
     monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
-    stored = _batch_cache(monkeypatch)
     monkeypatch.setattr(summary, 'BATCH_HELD_PAGE_LIMIT', 2)
-    lease = {'owner': None}
-    released_tokens: list[str] = []
-    monkeypatch.setattr(summary, '_claim_batch_held_refresh', lambda uid, tok: lease.__setitem__('owner', tok) or True)
-    monkeypatch.setattr(summary, '_owns_batch_held_refresh', lambda uid, tok: lease['owner'] == tok)
-    monkeypatch.setattr(
-        summary,
-        '_release_batch_held_refresh',
-        lambda uid, tok: (released_tokens.append(tok), lease.__setitem__('owner', None), True)[2],
-    )
+    monkeypatch.setattr(summary.redis_db, 'request_deadline_redis_client', lambda: fake_redis)
     pages_called = []
 
     def count(store, owner_key, *, timeout):
@@ -631,11 +649,12 @@ def test_batch_held_audio_cold_cache_enforces_deadline_inside_sync_worker_and_fe
     assert (recovered.held_audio.seconds, recovered.held_audio.count) == (70, 2)
     expected_key = hashlib.sha256(b'synthetic').hexdigest()
     assert pages_called == [(expected_key, 2, None), (expected_key, 2, (115.0, 's2'))]
-    assert stored == {'batch_held_audio_summary:synthetic': (expected_totals, summary.BATCH_HELD_CACHE_SECONDS)}
-    assert len(released_tokens) == 1 and lease['owner'] is None
+    assert len(eval_calls) == 1  # One atomic compare+publish+release Redis eval.
+    assert lease_key not in kv
+    assert ttls[cache_key] == summary.BATCH_HELD_CACHE_SECONDS
+    assert summary.redis_db.get_generic_cache('batch_held_audio_summary:synthetic') == expected_totals
 
     # Subsequent read hits Redis directly without touching Firestore.
-    _batch_cache(monkeypatch, cached=expected_totals)
     monkeypatch.setattr(
         summary, '_read_batch_held', lambda uid, **kwargs: (_ for _ in ()).throw(AssertionError('read'))
     )

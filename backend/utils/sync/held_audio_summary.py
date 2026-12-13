@@ -1,8 +1,10 @@
 """Held-audio totals for clients. The dispatch flag off reads nothing and adds no field."""
 
 import asyncio
+import base64
 from datetime import datetime, timezone
 import hashlib
+import json
 import logging
 import time
 from typing import Any
@@ -204,7 +206,13 @@ def batch_held_totals(units: list[dict], held_count: int | None = None) -> dict:
     return {'seconds': total, 'count': len(rows), 'recordings': rows[:LIST_LIMIT]}
 
 
-_RELEASE_LEASE_LUA = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end"
+_PUBLISH_IF_OWNED_LUA = (
+    "if redis.call('get', KEYS[1]) == ARGV[1] then "
+    "redis.call('set', KEYS[2], ARGV[2], 'EX', tonumber(ARGV[3])) "
+    "redis.call('del', KEYS[1]) "
+    "return 1 "
+    "end return 0"
+)
 
 
 def _remaining_rpc_timeout(deadline_mono: float | None, default_timeout: float) -> float | None:
@@ -318,6 +326,15 @@ def _lease_key(uid: str) -> str:
     return f'batch_held_audio_refresh:{uid}'
 
 
+def _summary_cache_path(uid: str) -> str:
+    return f'batch_held_audio_summary:{uid}'
+
+
+def _summary_redis_key(uid: str) -> str:
+    encoded = base64.b64encode(_summary_cache_path(uid).encode('utf-8')).decode('utf-8')
+    return f'cache:{encoded}'
+
+
 def _claim_batch_held_refresh(uid: str, lease_token: str) -> bool:
     """Single-flight fenced lease across workers so cold subscription GETs never stampede Firestore."""
     try:
@@ -333,22 +350,23 @@ def _claim_batch_held_refresh(uid: str, lease_token: str) -> bool:
         return False
 
 
-def _owns_batch_held_refresh(uid: str, lease_token: str) -> bool:
-    try:
-        current = redis_db.request_deadline_redis_client().get(_lease_key(uid))
-    except Exception:  # noqa: BLE001 - fail closed when Redis is unavailable
-        return False
-    if isinstance(current, bytes):
-        current = current.decode('utf-8', errors='ignore')
-    return current == lease_token
-
-
-def _release_batch_held_refresh(uid: str, lease_token: str) -> bool:
-    """Compare-and-delete lease release so a late worker can never clear a newer owner's lease."""
+def _publish_batch_held_if_owned(uid: str, lease_token: str, totals: dict) -> bool:
+    """Atomically verify lease ownership, publish serialized totals with TTL, and release the lease."""
+    payload = json.dumps(totals, default=str)
     try:
         client = redis_db.request_deadline_redis_client()
-        return bool(client.eval(_RELEASE_LEASE_LUA, 1, _lease_key(uid), lease_token))
-    except Exception:  # noqa: BLE001 - TTL still expires automatically
+        return bool(
+            client.eval(
+                _PUBLISH_IF_OWNED_LUA,
+                2,
+                _lease_key(uid),
+                _summary_redis_key(uid),
+                lease_token,
+                payload,
+                str(BATCH_HELD_CACHE_SECONDS),
+            )
+        )
+    except Exception:  # noqa: BLE001 - fail closed; lease TTL still expires automatically
         return False
 
 
@@ -389,11 +407,11 @@ def _refresh_batch_held_audio(
             log=logger,
         )
         return None
-    if lease_token is not None and not _owns_batch_held_refresh(uid, lease_token):
-        return None
-    redis_db.set_generic_cache(f'batch_held_audio_summary:{uid}', totals, BATCH_HELD_CACHE_SECONDS)
     if lease_token is not None:
-        _release_batch_held_refresh(uid, lease_token)
+        if not _publish_batch_held_if_owned(uid, lease_token, totals):
+            return None
+        return totals
+    redis_db.set_generic_cache(_summary_cache_path(uid), totals, BATCH_HELD_CACHE_SECONDS)
     return totals
 
 
