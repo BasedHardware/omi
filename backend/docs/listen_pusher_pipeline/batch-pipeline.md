@@ -795,11 +795,12 @@ owner's tag `sha256(uid)[:12]` (or `*`) in `BATCH_PIPELINE_MISSING_TARGET_PLACEM
 assignment once without the fence, on the ordinary missing-target path (a tombstone or privacy fence still
 supersedes). Release (scan, `held_expired` rows, nightly redrive) resets such a hold when the policy requires the live
 target and the target doc and its tombstone are both absent. Both paths first run `missing_target_placement_guard`,
-which keeps the unit held (`placement_*` subtype): a tombstone whose conversation began in the day before the capture
-ended and was deleted after it began, another conversation with content overlapping it, or under 10 s of measured
-speech across its chain (same target, gaps under 120 s). In the transaction, a plan may only create rows or change
-this run's unedited rows. Created rows carry `recovery_run_id` and the historical tier, skip v3 intake and daily
-summaries. Held receipts store `hold_reason` and `hold_conflict_subtype`. Counter
+which keeps the unit held (`placement_*` subtype): a tombstone or soft-deleted conversation created within 12 h either
+side of the capture, other conversations with content spanning 15% or more of it, or, on the forward path only, a
+chain (same target, gaps under 120 s) under `MIN_HOME_WORDS` (150). A plan may only create rows or extend this run's
+unedited rows (`would_change_existing`). Created rows carry `recovery_run_id`, the historical tier (which every
+derived consumer refuses) and the idle `title_emoji` marker (one title call, overview kept), and skip v3 intake.
+Held receipts store `hold_reason` and `hold_conflict_subtype`. Counter
 `omi_batch_pipeline_missing_target_placement_total{path,outcome}`. Run listing and undo:
 [change note](changes/2026-12-13-missing-live-target-placement.md).
 

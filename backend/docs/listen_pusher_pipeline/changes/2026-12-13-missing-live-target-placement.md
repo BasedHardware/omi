@@ -43,35 +43,59 @@ nobody) and `BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_RUN_ID` (the pilot run id; 
   fields with the held receipt.
 - **Guard** (`utils/batch_pipeline/missing_target_placement_guard.py`). Before either path places a unit, bounded
   reads (`database/missing_target_placement_reads.py`) keep it held with a stored `placement_*` subtype and a counter
-  outcome of the same name. The window is the job's `capture_at` + `duration_seconds`.
-  - `deleted_nearby`: a tombstone of the owner whose `created_at` lies within 24 h before the capture ended and whose
-    `deleted_at` is after the capture began, or is missing; an overlapping soft-deleted row; a full page (32); or a
-    capture before 2026-10-10 (tombstones store `created_at` only since #21000). Tombstones and the purge match by id
-    only, and store no end time. No code caps a live conversation: in a sample of 10,824 recent conversations, 29
-    ran over 4 h (26 desktop), and the longest ran 18.6 h. None ran over 24 h.
-  - `covered`: another conversation whose span overlaps the capture and holds content, from any source or device, or
-    a full page (64). This is the sync live-overlap query shape (finished_at >=, started_at <=, created_at DESC),
-    widened by 120 s.
-  - `scrap`: a unit that would start a conversation with under 10 s of measured speech (about 25 words, the
-    smart-merge floor). Speech counts this unit (the payload on the forward path, `held_speech_seconds` on release)
-    plus the held units after it with the same missing target and gaps under `CONTINUE_GAP_SECONDS` (120 s, the
-    recorded-time grouping). Units not yet projected count nothing. A unit joining a row of this run skips the rule.
-  - `existing_row` / `user_edited` (inside the assignment transaction, `run_fence`): the plan may only create rows,
-    or change rows of this run that carry no user edit (`user_title`, `starred`, `folder_user_set`,
+  outcome of the same name. The window is the job's `capture_at` + `duration_seconds`. When a rule is unsure (a full
+  page), the unit stays held.
+  - `deleted_nearby`: any tombstone (`deleted_conversations.created_at`) or soft-deleted conversation doc
+    (`deleted: true`, `created_at`) of the owner created within 12 h either side of the capture (the chief of staff's
+    bound); an overlapping soft-deleted row; a full page (32 tombstones, or 128 conversations created in the window);
+    or a capture before 2026-10-10 (tombstones store `created_at` only since #21000). Tombstones and the purge match
+    by id only and store no end time. In a sample of 10,824 recent conversations, 4 ran over 12 h (all desktop), the
+    longest 18.6 h.
+  - `covered` / `partly_covered`: the share of the capture that other conversations of the owner with content span
+    (union of their `started_at`..`finished_at`, any source or device). 60% or more is `covered`, 15% to 60% is
+    `partly_covered`; only less may be placed. A full page (64) is `covered`. This is the sync live-overlap query
+    shape (finished_at >=, started_at <=, created_at DESC), widened by 120 s. In the 2026-12-13 model every overlap
+    is already held by `would_change_existing` (it falls inside the 120 s join window); the rule stays as a guard.
+  - `scrap`: a unit that would start a conversation whose chain holds fewer than `MIN_HOME_WORDS` (150,
+    `utils/conversations/v3/word_floor.py:8`) words: the minimum live capture needs before a finished automatic
+    conversation is listed on Home with a summary (`utils/conversations/v3/visibility.py:74`, reason
+    `below_word_minimum`). Words are counted with that module's `text_word_count` over this unit's transcript plus
+    the committed results of the units after it with the same missing target and gaps under `CONTINUE_GAP_SECONDS`
+    (120 s, the recorded-time grouping), read until 150. A result that cannot be read counts nothing. Only forward
+    projection counts words, so release does not recheck the rule and a scrap hold is final. A unit joining a row of
+    this run skips the rule.
+  - `would_change_existing` / `user_edited` (inside the assignment transaction, `run_fence`): the plan may only
+    create a conversation, or add a unit of the same chain to the conversation this run is building, when that row
+    carries no user edit (`user_title`, `starred`, `folder_user_set`,
     `sync_relevance_user_kept`, photos, `has_transcript_corrections`, `manual_speaker_assignments`, `title_locked`,
-    non-private visibility, `smart_merge.role`, `external_data.merge_metadata`). Placement never appends into a
-    conversation it did not create. Release does not recheck these two.
-- **Grouping.** A release that admits a unit stamps `missing_target_placement_run` on its job and releases the held
-  units chained after it, each with every fence except the scrap rule. Their projection under the same run skips
-  the scrap rule, and they join the leader's row.
-- **Quiet.** Created rows carry `recovery_run_id`, `processing_tier: historical` and
+    non-private visibility, `smart_merge.role`, `external_data.merge_metadata`). A plan that would join, extend or
+    absorb any other conversation is refused, so placement never writes to an existing conversation. Release does
+    not recheck these two.
+- **Grouping.** A release that admits a unit releases the held units chained after it (`pull_group`), each with its
+  own release checks. Projection runs them in capture order: the first creates the row (if its chain reaches 150
+  words) and the rest join it as this run's units.
+- **Quiet: one mark.** Created rows carry `processing_tier: historical`, plus `recovery_run_id` and
   `terminal_no_derived_effects`, and leave v3 intake (`recording`, `v3_pending`, `v3_pending_since` and the
-  speech-landed stamp are taken back after `mark_new`). `process_conversation` stores historical rows without model,
-  memory, task, app, folder, webhook or notification work (`historical_minimum.short_circuits`); opening one runs
-  the summary-only path. Realtime webhooks already skip captures over 2 h old
-  (`utils/batch_pipeline/realtime_webhooks.py`). The daily summary and the v2 recap drop rows with `recovery_run_id`.
-  A placed row on an account's first 14 days can still take one of its first-three summary-ready push slots, but the
-  historical tier never delivers a summary push.
+  speech-landed stamp are taken back after `mark_new`). The historical tier is the mark every consumer checks:
+  - `process_conversation` stores the model-free minimum for automatic triggers (`historical_minimum.short_circuits`
+    and the idle policy), so no tasks, memories, apps, folders or notifications run;
+  - `relevance_content.exclude_from_derived` refuses it for every consumer except notes: action items, memories
+    (legacy and v3 extraction), the daily summary mail and its recap inputs;
+  - the v2 daily recap, the summary-ready push (`conversation_historical`), exports
+    (`trigger_external_integrations`), the conversation-created webhook, batch realtime webhooks
+    (`skipped_historical`) and v3 conversation-created delivery (`created_eligible`) skip it; v3 automatic
+    summaries already did (`summary_eligible`).
+  - An ordinary unit that later joins a placed row does not clear the tier (`assignment_policy.apply_idle_contribution`).
+- **Title and summary.** Every created row gets the idle backlog's `title_emoji` marker (`config/batch_idle_backlog.py`)
+  with `projected_at` and `overview: true`. The marker dates the row from its projection for the 72 h enrichment age
+  gate, so the row is not parked, and buys one automatic title call (`historical_minimum.apply_idle_minimum`,
+  `minimal_redrive.generate_title`). That call already returns an overview; `overview: true` keeps it as the
+  summary. No structure generation or smart merge runs, and nothing in the list above fires.
+  - Why `title_emoji` needed a change: it drops the overview, and its open-time summary is refused (409
+    `idle_backlog`), so rows would carry a title and no summary. `title_emoji_full_on_open` runs the full pipeline
+    (tasks, memories) on first open. The `overview` flag is the only addition.
+  - A failed title call is not retried (the claim is one-shot): the row keeps its stand-in title and Home treats it
+    as noise. List those rows (no `structured.overview`) after each step.
 - **Telemetry.** `omi_batch_pipeline_missing_target_placement_total{path=forward|release,outcome}` and an
   `event=batch_missing_target_placement path=... outcome=...` log line, with no owner, unit or target id.
 
@@ -83,9 +107,10 @@ expired rows, because expiry changes neither field. Before this change, those ro
 restorable-cap early return. The nightly redrive pages `held_expired` rows (32 a page, 5 s a tick, every 5 min) and
 already reached `_target_restorable`. Both now reach the placement check for admitted owners.
 
-The guard adds per decision: one tombstone query, one conversation query, one jobs query
-(`state`, `owner_key`, `capture_at` range; existing index) and up to one result read per held chain member until
-10 s is reached. A release that admits a unit also releases its chain, one transaction each.
+The guard adds per decision: one tombstone query, one conversation query by `created_at`, one conversation query
+by span, one jobs query (`state`, `owner_key`, `capture_at` range; existing index) and, on the forward path only, up
+to 32 result reads (the chain's committed results) until 150 words are counted. A release that admits a unit also
+releases its chain, one transaction each.
 
 ## List and undo a run
 
@@ -101,14 +126,34 @@ their conversation, and every row a run created carries its id.
 
 ## Pilot
 
-The chief of staff sets the order and approves each step.
+Nobody is switched on until every rule above passes its tests. The chief of staff approves each step. Each step sets
+a new `BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_RUN_ID`; `_OWNERS` holds tags only, never uids. After each step, list
+the run's rows, check each has a title and an overview, and look at Home on that account.
 
-1. The QA account. Set the switch on, its tag in `_OWNERS` (tags only, never uids) and a run id. Watch
-   `path=release,outcome=released`, then `path=forward,outcome=placed`, and each refusal outcome.
-2. One owner, checked through the API by counts and times only.
-3. About 20 accounts across cap-hold releases, pendant capture and desktop, then `*`. Watch
-   `outcome=conflict|privacy|error` and the `omi_batch_held_expired_units` stock.
-4. Complete this before the 59-day `input_expiring` mark (earliest about 2027-01-04 for November releases). After
-   that mark only an operator release on the assignment leg can move a row.
+1. **The QA account.** It holds no piece, so first make one: a desktop recording whose target is never saved.
+   1. Server settings for the QA account: live cap hold on, legacy sync draining or dark, and
+      `BATCH_PIPELINE_REQUIRE_LIVE_TARGET_ENABLED` on.
+   2. Use up the account's live transcription allowance, so listen refuses packets and holds the audio
+      (`routers/listen/receiver.py`). The held audio names the conversation listen has open as its target
+      (`utils/sync/live_cap_hold.py`).
+   3. Record on the desktop app for 2 minutes or more of continuous speech (over 150 words), at a time no other
+      conversation of the account overlaps. Delete nothing on the account in the 12 h before or after.
+   4. Stop. Listen deletes the empty row at session end and writes no tombstone. Check that the target id exists in
+      neither `conversations` nor `deleted_conversations`.
+   5. Start backlog processing for the held audio (`utils/processing_backlog_worker.py`). Batch intake carries the
+      target (`utils/batch_pipeline/cap_hold_admission.py`); projection holds the unit as
+      `live_target_not_persisted`.
+   6. After capture end is at least 6 h old, turn placement on for the account's tag with a run id. Watch
+      `path=release,outcome=released`, then `path=forward,outcome=placed`, then the title call; open Home on the
+      account and check the card's title and summary, and that no task, memory, push or webhook came.
+2. **The Support Pro customer.**
+3. **21 non-v3 accounts** that would really get new conversations with speech (from the 2026-12-13 model: cap-hold
+   16, pendant 3, desktop 2), never accounts holding 0.00 h.
+4. **The 3 qualifying v3 accounts**, as their own step.
+5. The owner with 953 changes stays out until the end.
+
+Watch `outcome=conflict|privacy|error`, each refusal outcome and the `omi_batch_held_expired_units` stock. Complete
+the steps before the 59-day `input_expiring` mark (earliest about 2027-01-04 for November releases). After that mark
+only an operator release on the assignment leg can move a row.
 
 Off stops both paths at the next unit. Units already reset to `pending` take today's fence and are held again.
