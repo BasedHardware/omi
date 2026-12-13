@@ -10,7 +10,7 @@ Admission reads the server plan in a fenced tenant snapshot. An unexpired paid s
 
 The owner lock serializes duration reservations and explicit choices. Migration 011 keeps monthly totals and hashed request receipts under `owner_usage`. Deleting a conversation cannot refund the introductory grant or revive a request key. Owner erasure cascades to the reservations. Held chunks have no scheduled wake. Existing deadline receipts stay held. A UTC month change replenishes the 18,000-second free budget for a future tap only. GET never releases audio. POST releases whole funded chunks newest first, stamps the request digest, and preserves the tenant entitlement, privacy and deletion fences. A replay of a successful choice cannot include later uploads. Held totals group distinct chunks by session before limiting the recording page to twenty.
 
-The two custody gauges use only active Postgres chunks. Paid status is the unexpired subscription term observed at admission. A scrape exceeding two seconds or 100,000 old active rows fails instead of reporting a partial count. No owner IDs are exported.
+The two custody gauges use indexed Postgres reads. Paid status uses the unexpired subscription term observed at admission or release. The missing-conversation count includes retained failed audio. A scrape fails if it exceeds two seconds or either query exceeds 100,000 candidates (old active chunks or unlinked sessions). No owner IDs are exported.
 
 ## Route ledger and duplicate check
 

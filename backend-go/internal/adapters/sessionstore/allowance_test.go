@@ -122,8 +122,8 @@ func TestLifecycleIntroductoryAllowance(t *testing.T) {
 	}
 	audioRequest(t, h, "new", "no-budget", 402)
 	// Conversation erasure cannot re-open the introductory balance.
-	if _, err := s.pool.Exec(t.Context(), `DELETE FROM sessions WHERE uid='new' AND capture_start_s=10000`); err != nil {
-		t.Fatal(err)
+	if tag, err := s.pool.Exec(t.Context(), `DELETE FROM sessions WHERE uid='new' AND capture_start_s=10000`); err != nil || tag.RowsAffected() != 1 {
+		t.Fatalf("erase session: %v %v", tag, err)
 	}
 	if got := audioRequest(t, h, "new", "", 200); got.SecondsUsed != 18000 {
 		t.Fatalf("erasure restored budget: %+v", got)
@@ -153,6 +153,10 @@ func TestLifecycleCustodyOwners(t *testing.T) {
 	}
 	if got, err := s.CustodyCounts(t.Context(), now); err != nil || got != (Custody{PaidOverDay: 1, WithoutConversation: 2}) {
 		t.Fatalf("custody = %+v %v", got, err)
+	}
+	// Failed chunks still have retained audio. A pending-only scan loses these owners.
+	if _, err := s.pool.Exec(t.Context(), `UPDATE session_chunks SET state='failed' WHERE uid='existing'`); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := s.pool.Exec(t.Context(), `UPDATE sessions SET conversation_id='linked' WHERE uid='paid'`); err != nil {
 		t.Fatal(err)
