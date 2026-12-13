@@ -13,7 +13,7 @@
 // Steps:
 //   1. Produce a packaged --dir build (electron-builder --dir; no installer/
 //      signing — fast). Skipped if OMI_REUSE_BUILD=1 and dist/win-unpacked exists.
-//   2. Assert pi's WHOLE runtime closure is physically present under
+//   2. Assert pi's Windows x64 runtime closure is physically present under
 //      resources/app.asar.unpacked (deterministic; catches a missing glob).
 //   3. Spawn the packaged Electron binary as node against the packaged cli.js in
 //      --mode rpc with the packaged extension (mirrors piMono.ts start()), and
@@ -22,14 +22,15 @@
 //   4. Also spawn `cli.js --version` to prove pi's own module graph loads through
 //      the packaged Electron-as-node.
 //
-//   pnpm build:unpack && pnpm verify:pimono-spawn      # explicit two-step
+//   pnpm build:win:unpack                             # optional separate build
 //   pnpm verify:pimono-spawn                           # builds --dir itself
 //   OMI_REUSE_BUILD=1 pnpm verify:pimono-spawn         # reuse an existing build
 
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, readdirSync, statSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { findPackagedExecutable } from './verify-packaged-main-runtime.mjs'
 import { computeUnpackGlobs, windowsPackagedGlobs } from './gen-pimono-unpack.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -50,14 +51,16 @@ function step(msg) {
 if (process.env.OMI_REUSE_BUILD === '1' && existsSync(UNPACKED)) {
   step('reusing existing dist/win-unpacked (OMI_REUSE_BUILD=1)')
 } else {
-  step('building unpacked app: npm run build:unpack (this takes a few minutes)…')
-  const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm'
-  const r = spawnSync(npm, ['run', 'build:unpack'], {
+  step('building unpacked app: pnpm run build:win:unpack (this takes a few minutes)…')
+  // Windows pnpm.cmd needs a shell. Keep the command literal, with no user input.
+  const r = spawnSync('pnpm run build:win:unpack', {
     cwd: WIN_ROOT,
     stdio: 'inherit',
-    shell: false
+    shell: true,
+    windowsHide: true
   })
-  if (r.status !== 0) fail(`build:unpack exited ${r.status}`)
+  if (r.error) fail(`could not start build:win:unpack: ${r.error.message}`)
+  if (r.status !== 0) fail(`build:win:unpack exited ${r.status}`)
 }
 if (!existsSync(UNPACKED)) fail(`no packaged build at ${UNPACKED}`)
 
@@ -65,13 +68,8 @@ const asarUnpackedRoot = join(UNPACKED, 'resources', 'app.asar.unpacked')
 if (!existsSync(asarUnpackedRoot)) fail(`no app.asar.unpacked at ${asarUnpackedRoot}`)
 
 // --- locate the packaged Electron binary ----------------------------------
-const exes = readdirSync(UNPACKED).filter((f) => f.toLowerCase().endsWith('.exe'))
-if (exes.length === 0) fail(`no .exe in ${UNPACKED}`)
-const exeName = exes.includes('omi-windows.exe')
-  ? 'omi-windows.exe'
-  : exes.sort((a, b) => statSync(join(UNPACKED, b)).size - statSync(join(UNPACKED, a)).size)[0]
-const exePath = join(UNPACKED, exeName)
-step(`packaged binary: ${exeName}`)
+const exePath = findPackagedExecutable(UNPACKED)
+step(`packaged binary: ${exePath}`)
 
 // --- 2. Closure present on disk under app.asar.unpacked -------------------
 const globs = windowsPackagedGlobs(computeUnpackGlobs())
@@ -90,6 +88,24 @@ if (missing.length > 0) {
   )
 }
 step(`closure OK — all ${globs.length} unpack globs present under app.asar.unpacked`)
+
+// Check the target addon with the packaged ABI, without touching the clipboard.
+const clipboard = spawnSync(
+  exePath,
+  [join(HERE, 'lib', 'pimono-clipboard.mjs'), asarUnpackedRoot],
+  {
+    cwd: UNPACKED,
+    env: { ELECTRON_RUN_AS_NODE: '1', SystemRoot: process.env.SystemRoot },
+    windowsHide: true,
+    encoding: 'utf8',
+    timeout: 30000
+  }
+)
+if (clipboard.error) fail(`could not probe clipboard binding: ${clipboard.error.message}`)
+if (clipboard.status !== 0 || !clipboard.stdout.includes('PACKAGED_CLIPBOARD_OK')) {
+  fail(`packaged Windows x64 clipboard binding failed to load:\n${clipboard.stderr}`)
+}
+step('native clipboard binding OK')
 
 // --- resolve the packaged cli.js + extension ------------------------------
 const cliJs = join(
