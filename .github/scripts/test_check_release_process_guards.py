@@ -732,6 +732,17 @@ def test_global_document_raw_lock_rejects_semantically_equivalent_yaml_rewrite(t
     assert not any("semantic digest" in error for error in errors), errors
 
 
+def test_global_document_raw_lock_rejects_line_ending_only_change(tmp_path, monkeypatch):
+    codemagic = _copy_contract_tree(tmp_path, monkeypatch)
+    lf = codemagic.read_bytes().replace(b"\r\n", b"\n")
+    codemagic.write_bytes(lf.replace(b"\n", b"\r\n"))
+
+    errors = GUARDS.check_codemagic_release_publishers()
+
+    assert any("raw byte digest" in error for error in errors), errors
+    assert not any("semantic digest" in error for error in errors), errors
+
+
 def test_global_document_semantic_lock_is_checked_even_when_raw_bytes_are_unchanged(tmp_path, monkeypatch):
     codemagic = _copy_contract_tree(tmp_path, monkeypatch)
     loaded = yaml.safe_load(codemagic.read_text(encoding="utf-8"))
@@ -837,6 +848,21 @@ def test_global_document_lock_rejects_invalid_utf8_security_bound_inputs(tmp_pat
     assert any(expected in error for error in errors), errors
 
 
+def _replace_open_path(path: Path, replacement: Path, monkeypatch) -> None:
+    if os.name != "nt":
+        os.replace(replacement, path)
+        return
+
+    # Windows denies replacing an open file. Model the new pathname identity
+    # with a second real file, leaving both descriptor checks untouched.
+    inspect = GUARDS._lstat_security_bound_file
+
+    def inspect_after_swap(candidate, description):
+        return inspect(replacement if candidate == path else candidate, description)
+
+    monkeypatch.setattr(GUARDS, "_lstat_security_bound_file", inspect_after_swap)
+
+
 @pytest.mark.parametrize("target", ("codemagic", "fixture"))
 @pytest.mark.parametrize("seam", ("after-open", "after-final-fstat"))
 def test_global_document_lock_rejects_security_bound_path_replacement_at_every_read_seam(
@@ -854,7 +880,7 @@ def test_global_document_lock_rejects_security_bound_path_replacement_at_every_r
         nonlocal replacements
         replacement = tmp_path / f"replacement-{target}"
         replacement.write_text("workflows: {}\n", encoding="utf-8")
-        os.replace(replacement, path)
+        _replace_open_path(path, replacement, monkeypatch)
         replacements += 1
 
     def replace_path_after_open(opened_path, flags, *args):
@@ -891,10 +917,10 @@ def test_global_document_lock_rejects_path_replacement_without_o_nofollow(tmp_pa
         if Path(path) == codemagic:
             replacement = tmp_path / "replacement-codemagic.yaml"
             replacement.write_text("workflows: {}\n", encoding="utf-8")
-            os.replace(replacement, codemagic)
+            _replace_open_path(codemagic, replacement, monkeypatch)
         return fd
 
-    monkeypatch.setattr(GUARDS.os, "O_NOFOLLOW", 0)
+    monkeypatch.setattr(GUARDS.os, "O_NOFOLLOW", 0, raising=False)
     monkeypatch.setattr(GUARDS.os, "open", replace_path_after_open)
 
     errors = GUARDS.check_codemagic_release_publishers()
