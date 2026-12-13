@@ -1911,3 +1911,31 @@ def test_claim_contention_is_409_and_leaves_custody_untouched(rows, client, monk
     assert response.status_code == 409
     assert response.json() == {'status': 'retry', 'reason': 'dependency_warming'}
     assert rows[0][KEY] == state
+
+
+@pytest.mark.parametrize('progress', [0, 1])
+def test_sweep_reports_summary_outage_only_when_nothing_progressed(client, monkeypatch, progress):
+    from database import owner_identity_availability
+    from database.outbox import SweepCounts
+    from services import summary_debt_repair
+    from utils.conversations import final_pass_retry
+    from prometheus_client import REGISTRY
+
+    monkeypatch.setattr(owner_identity_availability, 'refresh', lambda now: None)
+    monkeypatch.setattr(final_pass_retry, 'sweep', lambda **kw: 0)
+    monkeypatch.setattr(ENRICHMENT_OUTBOX, 'sweep', lambda **kw: SweepCounts(progress, 0, 0, 0))
+    _provider_sweep(monkeypatch, lambda **kw: SweepCounts(0, 0, 0, 0), lambda **kw: (0, 0), lambda **kw: (0, 0, 0))
+    monkeypatch.setattr(summary_debt_repair, 'tick', Mock(side_effect=RuntimeError('synthetic')))
+
+    def value(name):
+        return REGISTRY.get_sample_value('omi_recovery_' + name, {'component': 'summary_debt'}) or 0
+
+    failed = value('failed_total')
+    attempted = value('attempted_total')
+    success = value('last_success_timestamp_seconds')
+    result = client.post('/v2/enrichment/sweep')
+    assert result.status_code == (200 if progress else 503)
+    assert result.json()['counts']['summary_debt_errors'] == 1
+    assert value('failed_total') == failed + 1
+    assert value('attempted_total') == attempted + 1
+    assert value('last_success_timestamp_seconds') == success

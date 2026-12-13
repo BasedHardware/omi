@@ -2289,3 +2289,28 @@ def test_pusher_pcm_refusals_are_sustained_agent_only_pressure():
         assert rule['data'][2]['model']['conditions'][0]['evaluator'] == {'params': [0], 'type': 'gt'}
         assert 'no receipt' in rule['annotations']['user_impact']
         assert 'PUSHER_STORAGE_PCM_BUDGET_MB' in rule['annotations']['safe_next_action']
+
+
+def test_paid_hold_pages_through_the_queue_publisher():
+    from paging.publisher import QUEUE_ROUTES
+
+    uid = 'omi-flow-cap-paid-hold-age'
+    for rules in _all_rule_exports().values():
+        rule = rules[uid]
+        assert rule['labels']['tier'] == 'page'
+        assert (uid, rule['labels']['queue']) in QUEUE_ROUTES
+        assert rule['notification_settings']['receiver'] == 'Omi - Queue flow phone wake'
+        assert not rule['notification_settings']['mute_time_intervals']
+        expr = rule['data'][0]['model']['expr']
+        assert 'omi_held_content_paid_oldest_age_seconds' in expr and '> 86400' in expr
+        assert 'omi_held_content_paid_observed_at_seconds' in expr
+
+
+def test_recovery_rules_require_repeated_failures_with_demand():
+    for rules in _all_rule_exports().values():
+        enrichment = rules['omi-enrichment-recovery-failing']['data'][0]['model']['expr']
+        assert 'omi_recovery_failed_total' in enrichment and 'omi_recovery_attempted_total' in enrichment
+        assert 'sum by (component)' in enrichment and '>= 3' in enrichment
+        retry = rules['omi-summary-auto-retry-failing']['data'][0]['model']['expr']
+        assert 'omi_summary_auto_retry_total' in retry and 'failed|error' in retry
+        assert 'omi_recovery_attempted_total' in retry and '>= 3' in retry
