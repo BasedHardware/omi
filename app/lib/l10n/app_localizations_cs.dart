@@ -292,7 +292,7 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'Tím se spojí $count konverzací do jedné. Veškerý obsah bude sloučen a znovu vygenerován.';
+    return 'Tím se spojí $count konverzací do jedné. Původní konverzace budou smazány a nepůjde je obnovit.';
   }
 
   @override
@@ -17179,6 +17179,58 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'Dobře. Pátek v 10 je volný. Zavolejte do středy a podržíme ho.';
+
+  @override
+  String phoneOnlySavePreparing(int done, int total) {
+    final intl.NumberFormat doneNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String doneString = doneNumberFormat.format(done);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+
+    return 'Příprava $doneString z $totalString';
+  }
+
+  @override
+  String phoneOnlySavePartial(int saved, int total, int failed) {
+    final intl.NumberFormat savedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String savedString = savedNumberFormat.format(saved);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+    final intl.NumberFormat failedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String failedString = failedNumberFormat.format(failed);
+
+    return 'Uloženo: $savedString z $totalString souborů. Nepodařilo se přečíst: $failedString.';
+  }
+
+  @override
+  String phoneOnlySaveNoSpace(int gigabytes) {
+    final intl.NumberFormat gigabytesNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String gigabytesString = gigabytesNumberFormat.format(gigabytes);
+
+    return 'Nedostatek volného místa. K uložení tohoto zvuku je potřeba asi $gigabytesString GB.';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Nahrávky, které nelze přiřadit k vašemu účtu: $count',
+      one: '1 nahrávku nelze přiřadit k vašemu účtu',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Mohou pocházet z jiného účtu používaného v tomto telefonu.',
+      one: 'Může pocházet z jiného účtu používaného v tomto telefonu.',
+    );
+    return '$_temp0';
+  }
 
   @override
   String get phoneOnlyDownloadAll => 'Stáhnout vše';

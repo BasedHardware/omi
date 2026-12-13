@@ -37,14 +37,20 @@ class RecordingOrphanCensus {
     this._directories,
     this._sources,
     this.owner,
-    this.frameCache,
-  );
+    this.frameCache, {
+    this.quarantinedIndexAudio = const [],
+  });
   Map<String, Object?>? _dryRun;
   Map<String, Object?>? get dryRun => _dryRun;
   final Map<String, Object?> summary;
 
   /// Actionable per-file candidates. Receiptless managed audio is summary-only.
   final List<OrphanAudioFile> orphans;
+
+  /// Audio files that only a quarantined (damaged, set-aside) WAL index names. No recording row
+  /// lists them, and that index's reference still keeps them out of [orphans], so adoption and
+  /// reclaim never touch them. Listed only for the read-only audio export.
+  final List<QuarantinedIndexAudio> quarantinedIndexAudio;
   final Map<String, FileStat> _directories;
   final List<_Metadata> _sources;
   final String owner;
@@ -94,6 +100,18 @@ class RecordingOrphanCensus {
       return false;
     }
   }
+}
+
+/// One audio file only a quarantined WAL index names: its path, its size, and which account that
+/// index's rows for it name. A row naming another account wins over one naming the signed-in
+/// account; rows with no account name neither.
+class QuarantinedIndexAudio {
+  const QuarantinedIndexAudio(this.filePath, this.bytes,
+      {required this.namesAnotherAccount, this.namesThisAccount = false});
+  final String filePath;
+  final int bytes;
+  final bool namesAnotherAccount;
+  final bool namesThisAccount;
 }
 
 class OrphanAudioFile {

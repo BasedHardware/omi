@@ -290,7 +290,7 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return '$count개의 대화를 하나로 결합합니다. 모든 내용이 병합되고 재생성됩니다.';
+    return '$count개의 대화를 하나로 결합합니다. 원래 대화는 삭제되며 복원할 수 없습니다.';
   }
 
   @override
@@ -16937,6 +16937,58 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => '네. 금요일 10시가 비어 있어요. 수요일까지 전화 주시면 잡아 둘게요.';
+
+  @override
+  String phoneOnlySavePreparing(int done, int total) {
+    final intl.NumberFormat doneNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String doneString = doneNumberFormat.format(done);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+
+    return '준비 중 $doneString/$totalString';
+  }
+
+  @override
+  String phoneOnlySavePartial(int saved, int total, int failed) {
+    final intl.NumberFormat savedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String savedString = savedNumberFormat.format(saved);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+    final intl.NumberFormat failedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String failedString = failedNumberFormat.format(failed);
+
+    return '저장한 파일: $savedString/$totalString개. 읽을 수 없었던 파일: $failedString개.';
+  }
+
+  @override
+  String phoneOnlySaveNoSpace(int gigabytes) {
+    final intl.NumberFormat gigabytesNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String gigabytesString = gigabytesNumberFormat.format(gigabytes);
+
+    return '여유 공간이 부족합니다. 이 오디오를 저장하려면 약 ${gigabytesString}GB의 여유 공간이 필요합니다.';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '녹음 $count개를 내 계정과 연결할 수 없습니다',
+      one: '녹음 1개를 내 계정과 연결할 수 없습니다',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '이 휴대폰에서 사용된 다른 계정의 녹음일 수 있습니다.',
+      one: '이 휴대폰에서 사용된 다른 계정의 녹음일 수 있습니다.',
+    );
+    return '$_temp0';
+  }
 
   @override
   String get phoneOnlyDownloadAll => '모두 다운로드';

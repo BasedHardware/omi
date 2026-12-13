@@ -16,8 +16,12 @@ Every request runs the same steps, in this order, and a route cannot rearrange t
 4. The body is read, at most `Policy.MaxBodyBytes` (413 beyond).
    Set `Policy.JSONBody` for FastAPI body models. A nonempty body with absent
    Content-Type, application/json or application/*+json gets a syntax check here.
-   FastAPI 0.121.0 (`routing.get_request_handler`) catches JSONDecodeError before
-   `solve_dependencies`. Malformed JSON returns 422 without running user code.
+   This preserves FastAPI 0.121.0 behavior. FastAPI 0.135.4 only parses JSON for
+   application/json or application/*+json. Without Content-Type, Python passes
+   raw bytes through dependency resolution and a JSON object model rejects them
+   with 422. Go still checks headerless JSON syntax before authentication and
+   can pass valid headerless JSON to a handler. With a JSON media type, both
+   reject malformed JSON with 422 before authentication.
    Dependency resolution calls `get_current_user_uid` and its deletion check
    before `request_body_to_args`, so missing bodies and schema errors stay in
    the handler. Raw and signed body routes retain their declared admission order.

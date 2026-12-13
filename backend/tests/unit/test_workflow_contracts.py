@@ -1811,9 +1811,16 @@ def test_firestore_pusher_image_only_forward_gate_cannot_be_bypassed():
             'pusher image-only readiness must gate forward operations while allowing rollback',
         ),
         (
-            'source_sha: ${{ inputs.branch }}',
-            'source_sha: ${{ env.CHECKED_OUT_SHA }}',
-            'pusher image-only readiness must use inputs.branch',
+            "source_sha: ${{ github.event_name == 'workflow_run' && "
+            "github.event.workflow_run.head_sha || inputs.branch }}",
+            "source_sha: ${{ github.event_name == 'workflow_run' && "
+            "github.event.workflow_run.head_sha || github.sha }}",
+            'pusher image-only readiness must use inputs.branch or the qualified workflow_run source',
+        ),
+        (
+            "environment: ${{ github.event_name == 'workflow_run' && 'pusher-prod-auto' || 'prod' }}",
+            "environment: ${{ github.event_name == 'workflow_run' && 'pusher-prod-auto' || 'development' }}",
+            'readiness gate must run inside a prod/development deployment environment',
         ),
     )
     for original, replacement, expected in mutations:
@@ -1821,6 +1828,21 @@ def test_firestore_pusher_image_only_forward_gate_cannot_be_bypassed():
         mutated = text.replace(original, replacement)
         violations = policy.workflow_gate_violations(mutated, name=name, dockerfiles=dockerfiles)
         assert any(expected in violation for violation in violations), violations
+
+
+@pytest.mark.parametrize(
+    'workflow_name, job_id',
+    [('gcp_backend_pusher.yml', 'other-job'), ('other-workflow.yml', 'pusher-image-only')],
+)
+def test_firestore_pusher_image_only_auto_expressions_are_job_scoped(workflow_name, job_id):
+    policy = _workflow_policy()
+    repo = BACKEND_DIR.parent
+    text = (repo / '.github/workflows/gcp_backend_pusher.yml').read_text(encoding='utf-8')
+    text = text.replace('  pusher-image-only:', f'  {job_id}:', 1)
+    violations = policy.workflow_gate_violations(text, name=workflow_name, dockerfiles=policy._runtime_images(repo))
+    prefix = f'{workflow_name}:{job_id}: '
+    assert prefix + 'readiness gate must run inside a prod/development deployment environment' in violations
+    assert prefix + 'pusher image-only workflow_run source is only valid in the pusher-image-only job' in violations
 
 
 def test_firestore_repository_scan_keeps_worker_workflow_in_scope():

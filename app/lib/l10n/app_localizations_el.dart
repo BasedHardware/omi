@@ -293,7 +293,7 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'Αυτό θα συνδυάσει $count συνομιλίες σε μία. Όλο το περιεχόμενο θα συγχωνευτεί και θα αναδημιουργηθεί.';
+    return 'Αυτό θα συνδυάσει $count συνομιλίες σε μία. Οι αρχικές συνομιλίες θα διαγραφούν και δεν θα μπορούν να ανακτηθούν.';
   }
 
   @override
@@ -17311,6 +17311,58 @@ class AppLocalizationsEl extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'Εντάξει. Παρασκευή στις 10 είναι ελεύθερο. Πάρτε μας έως την Τετάρτη και θα το κρατήσουμε.';
+
+  @override
+  String phoneOnlySavePreparing(int done, int total) {
+    final intl.NumberFormat doneNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String doneString = doneNumberFormat.format(done);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+
+    return 'Προετοιμασία $doneString από $totalString';
+  }
+
+  @override
+  String phoneOnlySavePartial(int saved, int total, int failed) {
+    final intl.NumberFormat savedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String savedString = savedNumberFormat.format(saved);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+    final intl.NumberFormat failedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String failedString = failedNumberFormat.format(failed);
+
+    return 'Αποθηκεύτηκαν: $savedString από $totalString αρχεία. Δεν ήταν δυνατή η ανάγνωση: $failedString.';
+  }
+
+  @override
+  String phoneOnlySaveNoSpace(int gigabytes) {
+    final intl.NumberFormat gigabytesNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String gigabytesString = gigabytesNumberFormat.format(gigabytes);
+
+    return 'Δεν υπάρχει αρκετός ελεύθερος χώρος. Η αποθήκευση αυτού του ήχου χρειάζεται περίπου $gigabytesString GB.';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count ηχογραφήσεις δεν μπορούν να αντιστοιχιστούν στον λογαριασμό σας',
+      one: '1 ηχογράφηση δεν μπορεί να αντιστοιχιστεί στον λογαριασμό σας',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Μπορεί να προέρχονται από άλλον λογαριασμό που χρησιμοποιήθηκε σε αυτό το τηλέφωνο.',
+      one: 'Μπορεί να προέρχεται από άλλον λογαριασμό που χρησιμοποιήθηκε σε αυτό το τηλέφωνο.',
+    );
+    return '$_temp0';
+  }
 
   @override
   String get phoneOnlyDownloadAll => 'Λήψη όλων';

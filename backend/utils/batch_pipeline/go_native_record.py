@@ -2,7 +2,7 @@
 
 Default off (``GO_BATCH_NATIVE_RECORD_ROUTE``) and limited to explicitly listed
 internal owners (``GO_BATCH_NATIVE_RECORD_UID_ALLOWLIST``) whose engine pin is
-already ``go``. Off, or for any other owner, nothing here reads or writes.
+already ``to_go`` or ``go``. With the route off, existing claims still settle.
 
 Custody is one durable fact: the record's sync content ledger row. Python's
 ``admit`` answers ``busy`` for any non-empty row, so a Go fence there keeps the
@@ -57,6 +57,9 @@ import wave
 from prometheus_client import Counter
 
 from config.go_batch import native_record_cohort_contains, native_record_owner_listed, session_log_configured
+from config.record_audio import record_identity, require_record_audio_barrier
+from database.batch_engine_pin import EXTERNAL_PIN, read_pin
+from database.batch_pipeline_privacy import privacy_owner_key
 from utils.batch_pipeline import go_session
 from utils.batch_pipeline.go_transport import GoAdmissionRefused, GoAdmissionUnavailable
 from utils.executors import db_executor, run_blocking, storage_executor, sync_executor
@@ -284,7 +287,8 @@ def _claim(store, uid, content, segment, marker, now, prior_handle, prior_token,
     send cutoff from this same value.
 
     ``claimed``; ``python`` when Python owns the row; ``live`` when a Go fence is
-    present that is not the exact one ``resume()`` proved terminal.
+    present that is not the exact one ``resume()`` proved terminal. ``stale``
+    when the current pin or reservation no longer permits this submission.
     """
 
     def body(tx):
@@ -294,6 +298,33 @@ def _claim(store, uid, content, segment, marker, now, prior_handle, prior_token,
             return 'python'
         if go_owned(fence) and (prior_handle is None or not _same_fence(fence, prior_handle, prior_token)):
             return 'live'
+        # Audio preparation can outlive a handback or a partial reseal.
+        # Serialize the claim with both the pin transition and the coordinator.
+        owner = tx.get('owners', privacy_owner_key(uid))
+        pin = read_pin(owner)
+        if EXTERNAL_PIN in owner or not pin.admits_go or pin.epoch != marker['engine_epoch']:
+            return 'stale'
+        cid = latest.get('conversation_id')
+        if (
+            not cid
+            or latest.get('owner_id') != uid
+            or latest.get('partial_coordinator')
+            or latest.get('record_content_id') != content
+            or record_identity(uid, cid) != (content, segment)
+        ):
+            return 'stale'
+        row = tx.get('conversations', f'{uid}/{cid}')
+        barrier = require_record_audio_barrier(row)
+        if (
+            barrier['record_upload_revision'] != marker['upload_revision']
+            or barrier['record_lane_owner'] != 'batch_live_v1'
+            or barrier['record_audio_partial']
+            or row.get('record_wal_handoff_present')
+            or row.get('deleted')
+            or row.get('discarded')
+            or row.get('uses_custom_stt')
+        ):
+            return 'stale'
         tx.put(
             'content',
             _fence_key(uid, content),
@@ -543,7 +574,7 @@ async def route(
     from utils.batch_pipeline.go_session_intake import owner_pin
 
     pin = await run_blocking(db_executor, owner_pin, uid, store)
-    if pin.engine != 'go':
+    if not pin.admits_go:
         return await decline('pin_not_go')
     revision = current['record_upload_revision']
     upload = await run_blocking(sync_executor, go_session.Upload, uid)
@@ -600,6 +631,8 @@ async def route(
             verified_terminal_token,
             lease_until=lease_until,
         )
+        if claimed == 'stale':
+            return await decline('ineligible', 'claim_changed')
         if claimed == 'live':
             _observe('held_live_fence', content)
             return {'outcome': 'go_held'}

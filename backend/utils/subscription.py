@@ -54,6 +54,7 @@ import logging
 from config import ladder_v1 as ladder_policy
 from config import prepaid_code_redeem, prepaid_year
 from config.refactor_modes import default_on as refactor_default_on
+from config.stt_provider_policy import deepgram_cloud_serves_streaming
 from utils import ladder_v1
 from database import cloud_admission_grace
 from utils import support_credit as credits
@@ -1579,7 +1580,9 @@ def resolve_transcription_allowance(
             else:
                 with observe_funding_snapshot(uid) as snapshots:
                     byok_active = users_db.is_byok_active(uid)
-        if not omi_funded and byok_active and get_byok_key('deepgram'):
+        # Require the Deepgram header (so fake fingerprints cannot ride Omi's key) and
+        # a Deepgram Cloud streaming route (else Omi-funded providers serve the socket).
+        if not omi_funded and byok_active and get_byok_key('deepgram') and deepgram_cloud_serves_streaming():
             facts = Facts(now, byok=True)
         else:
             if subscription is _UNRESOLVED:

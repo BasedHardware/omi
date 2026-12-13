@@ -27,7 +27,7 @@ from database.conversations_v3_processing import processing_hash
 from database.guarded_scan import GuardedScan, Outcome, ScanPass
 from models.finalization_owner import python_owns_finalization
 from utils.async_tasks import gather_safe
-from utils.conversations import transcribing_hold
+from utils.conversations import speaker_budget, transcribing_hold
 from utils.conversations.layer import read_product
 from utils.executors import db_executor, postprocess_executor, run_blocking
 from utils.llm.usage_tracker import meter_tokens
@@ -117,7 +117,7 @@ def _run_one(
         return 'skipped_account', tasks, []
     deadline = set_request_deadline(REPROCESS_REQUEST_BUDGET_SECONDS)
     try:
-        with meter_tokens() as meter:
+        with meter_tokens() as meter, speaker_budget.path('auto_retry'):
             try:
                 runner(uid, item_id, operation, tasks, first_party_only=True)
             except Exception as error:  # The runner already finished the claim as failed.
