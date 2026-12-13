@@ -15410,6 +15410,9 @@ class AppLocalizationsCa extends AppLocalizations {
   String get freeCapProWaiting => 'Transcriu les gravacions en espera';
 
   @override
+  String get planChoiceRowSubtitle => 'Tria com vols continuar transcrivint';
+
+  @override
   String get freeCapPhoneSubtitle => 'Gratis. Es manté fins que tornis enrere.';
 
   @override

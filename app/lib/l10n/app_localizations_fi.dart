@@ -15339,6 +15339,9 @@ class AppLocalizationsFi extends AppLocalizations {
   String get freeCapProWaiting => 'Litteroi odottavat tallenteesi';
 
   @override
+  String get planChoiceRowSubtitle => 'Valitse, miten litterointi jatkuu';
+
+  @override
   String get freeCapPhoneSubtitle => 'Ilmainen. Pysyy päällä, kunnes vaihdat takaisin.';
 
   @override

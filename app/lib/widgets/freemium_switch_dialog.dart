@@ -192,7 +192,7 @@ class FreemiumSwitchHandler {
   }
 
   /// Home's plan-choice row: the free-cap sheet (Omi Pro first, this phone second) whenever the phone
-  /// option exists, also while the server's grace still pays for the cloud. Otherwise the paywall.
+  /// option exists, also while a credit still pays for the cloud. Otherwise the paywall.
   static Future<void> openPlanChoice(BuildContext context, {required String source}) async {
     final usage = context.read<UsageProvider>();
     if (!usage.showSubscriptionUI) return;

@@ -18802,6 +18802,10 @@
     "@freeCapProWaiting": {
         "description": "Omi Pro benefit: recordings held at the cap get transcribed"
     },
+    "planChoiceRowSubtitle": "Choose how to keep transcribing",
+    "@planChoiceRowSubtitle": {
+        "description": "Second line of Home's row for a free account that used up its monthly cloud minutes and has not chosen Omi Pro or transcribing on this phone. No full stop."
+    },
     "freeCapPhoneSubtitle": "Free. Stays on until you switch back.",
     "@freeCapPhoneSubtitle": {
         "description": "Subtitle of the 'Transcribe on this phone' option at the cap; the choice is permanent until switched back"

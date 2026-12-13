@@ -15331,6 +15331,9 @@ class AppLocalizationsSk extends AppLocalizations {
   String get freeCapProWaiting => 'Prepíše vaše čakajúce nahrávky';
 
   @override
+  String get planChoiceRowSubtitle => 'Vyberte, ako pokračovať v prepise';
+
+  @override
   String get freeCapPhoneSubtitle => 'Zadarmo. Zostane zapnuté, kým sa neprepnete späť.';
 
   @override

@@ -42,8 +42,8 @@ class PlanChoice {
   /// before the declined-card row, and Upgrade leads to the card.
   final bool trialChargeDeclined;
 
-  /// The allowance reason while the server's few days of extra cloud transcription pay for it.
-  static const graceReason = 'support_credit';
+  /// The allowance reason while a credit pays for the cloud after the plan's minutes are used up.
+  static const creditReason = 'support_credit';
 
   static String _madeKey(String uid) => 'planChoiceMade:$uid';
 
@@ -59,9 +59,9 @@ class PlanChoice {
     final plan = response.subscription.plan;
     if (plan.isPaid || plan.isUnknown) return null;
     final allowance = response.transcriptionAllowance;
-    // Used up: the server asks the phone to transcribe, or its grace still pays for the cloud.
+    // Used up: the server asks the phone to transcribe, or a credit still pays for the cloud.
     final spent = SttModeResolver.wantsOnDevice(allowance) ||
-        (allowance != null && allowance.isManaged && allowance.reason == graceReason);
+        (allowance != null && allowance.isManaged && allowance.reason == creditReason);
     if (!spent) return null;
     final prefs = SharedPreferencesUtil();
     if (prefs.uid.isEmpty || prefs.getBool(_madeKey(prefs.uid))) return null;
@@ -138,7 +138,7 @@ class _PlanChoiceRowState extends State<PlanChoiceRow> {
     final l10n = context.l10n;
     final onPhone = widget.choice.kind == PlanChoiceKind.onPhone;
     final title = onPhone ? l10n.transcribingOnThisPhone : l10n.freeCapTitle(widget.choice.limitMinutes);
-    final subtitle = onPhone ? l10n.freeCapPhoneSubtitle : l10n.freeCapBody;
+    final subtitle = onPhone ? l10n.freeCapPhoneSubtitle : l10n.planChoiceRowSubtitle;
     return HomeRowShell(
       key: const ValueKey('plan_choice_row'),
       tile: HomeRowTile(

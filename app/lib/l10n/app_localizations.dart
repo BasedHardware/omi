@@ -27021,6 +27021,12 @@ abstract class AppLocalizations {
   /// **'Transcribes your waiting recordings'**
   String get freeCapProWaiting;
 
+  /// Second line of Home's row for a free account that used up its monthly cloud minutes and has not chosen Omi Pro or transcribing on this phone. No full stop.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose how to keep transcribing'**
+  String get planChoiceRowSubtitle;
+
   /// Subtitle of the 'Transcribe on this phone' option at the cap; the choice is permanent until switched back
   ///
   /// In en, this message translates to:

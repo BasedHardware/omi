@@ -51,7 +51,7 @@ void main() {
     return provider;
   }
 
-  const grace = TranscriptionAllowanceSnapshot(mode: 'managed', reason: 'support_credit', remainingSeconds: 250000);
+  const credit = TranscriptionAllowanceSnapshot(mode: 'managed', reason: 'support_credit', remainingSeconds: 250000);
   const spent =
       TranscriptionAllowanceSnapshot(mode: 'on_device', reason: 'plan_allowance_exhausted', remainingSeconds: 0);
 
@@ -64,7 +64,7 @@ void main() {
       await pumpHomeShell(
         tester,
         brightness: brightness,
-        providers: [ChangeNotifierProvider<UsageProvider>.value(value: usage(allowance: grace))],
+        providers: [ChangeNotifierProvider<UsageProvider>.value(value: usage(allowance: credit))],
       );
       expect(row, findsOneWidget);
       expect(find.text("You've used this month's 300 minutes"), findsOneWidget);
@@ -78,7 +78,7 @@ void main() {
         providers: [
           ChangeNotifierProvider<UsageProvider>.value(
             value: usage(
-              allowance: grace,
+              allowance: credit,
               paymentIssue: const PaymentIssue(
                 status: 'past_due',
                 plan: PlanType.unlimited,
@@ -111,7 +111,7 @@ void main() {
         tester,
         (context) => showFreeCapSheet(context, capMinutes: 300),
         brightness: brightness,
-        providers: [ChangeNotifierProvider<UsageProvider>.value(value: usage(allowance: grace))],
+        providers: [ChangeNotifierProvider<UsageProvider>.value(value: usage(allowance: credit))],
       );
       expect(find.byKey(const Key('free_cap_upgrade')), findsOneWidget);
       await captureRenderFrame(tester, name(3, 'plan-choice-sheet'));
