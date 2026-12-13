@@ -40,11 +40,14 @@ from utils.other.silent_device_push import MODE_OFF as SILENT_DEVICE_MODE_OFF
 from utils.other.silent_device_push import PASS_TIMEOUT_SECONDS as SILENT_DEVICE_PASS_TIMEOUT_SECONDS
 from utils.other.silent_device_push import mode as silent_device_push_mode
 from utils.other.silent_device_push import run_silent_device_push
+from utils.other.skip_day_silence_push import run_skip_day_silence_pass
 from utils.other.summary_ready_push import run_summary_ready_pass
 from utils.other.trial_decline_deferred_push import MODE_OFF as TRIAL_DECLINE_MODE_OFF
 from utils.other.trial_decline_deferred_push import PASS_TIMEOUT_SECONDS as TRIAL_DECLINE_PASS_TIMEOUT_SECONDS
 from utils.other.trial_decline_deferred_push import mode as trial_decline_push_mode
 from utils.other.trial_decline_deferred_push import run_trial_decline_deferred_push
+from utils.other.auto_monthly_pushes import PASS_TIMEOUT_SECONDS as AUTO_MONTHLY_PASS_TIMEOUT_SECONDS
+from utils.other.auto_monthly_pushes import run_auto_monthly_pushes
 from utils.webhooks import day_summary_webhook
 import database.daily_summaries as daily_summaries_db
 from utils.other import recap_window
@@ -560,12 +563,13 @@ async def _acquire_notifications_job_run_lock(token: str) -> bool:
 
 
 async def _run_push_passes(run_locked: bool) -> None:
-    """The silent-device pass, the deferred trial decline pass, the summary-ready pass, then the
-    first-week silence pass, one after the other in one task.
+    """The silent-device pass, the deferred trial decline pass, the summary-ready pass, the
+    first-week silence pass, then the skip-day silence pass, one after the other in one task.
 
     Each is off by env, and neither a failure nor a hang costs the recap. A silent-device pass
     that timed out may still hold its 8 workers, so the trial pass skips that tick: the two
-    never hold more than 8 workers between them. The run lock is held up to the four timeouts.
+    never hold more than 8 workers between them. The skip-day pass skips a tick whose first-week
+    pass timed out, for the same reason. The run lock is held up to the five timeouts.
     """
     if not run_locked:
         return  # no pass without the job's run lock
@@ -577,8 +581,13 @@ async def _run_push_passes(run_locked: bool) -> None:
             silent_timed_out = isinstance(error, TimeoutError)
             logger.error('silent_device_push pass failed error_type=%s', type(error).__name__)
     await _run_trial_decline_deferred_push(silent_timed_out)
+    await _run_auto_monthly_pushes(silent_timed_out)
     await run_summary_ready_pass(run_locked)
-    await run_first_week_silence_pass(run_locked)
+    if await run_first_week_silence_pass(run_locked):
+        # Its workers may still be busy: the skip-day pass skips the tick, as the trial pass does.
+        logger.warning('skip_day_silence_push pass skipped reason=first_week_pass_timed_out')
+        return
+    await run_skip_day_silence_pass(run_locked)
 
 
 async def _run_trial_decline_deferred_push(silent_timed_out: bool) -> None:
@@ -592,6 +601,20 @@ async def _run_trial_decline_deferred_push(silent_timed_out: bool) -> None:
         await asyncio.wait_for(run_trial_decline_deferred_push(), timeout=TRIAL_DECLINE_PASS_TIMEOUT_SECONDS)
     except Exception as error:
         logger.error('trial_decline_deferred_push pass failed error_type=%s', type(error).__name__)
+
+
+async def _run_auto_monthly_pushes(silent_timed_out: bool) -> None:
+    """The automatic-move pushes held for the night (test yearly-decline-step-down).
+
+    One Redis EXISTS and nothing else while none waits; with no rule in the flag store none ever does.
+    Skipped for a tick after a silent pass timeout, like the trial pass.
+    """
+    if silent_timed_out:
+        return
+    try:
+        await asyncio.wait_for(run_auto_monthly_pushes(), timeout=AUTO_MONTHLY_PASS_TIMEOUT_SECONDS)
+    except Exception as error:
+        logger.error('auto_monthly_pushes pass failed error_type=%s', type(error).__name__)
 
 
 async def send_daily_summary_notification(*, run_locked: bool = True) -> DailySummaryCronOutcome:

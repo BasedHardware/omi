@@ -669,6 +669,24 @@ class TestRestListCursorContract:
         assert isinstance(body, list)
         assert [i["id"] for i in body] == ["a1"]
 
+    def test_chat_origin_only_on_server_marked_voice_uploads(self, monkeypatch, client):
+        base = {"id": "m1", "text": "hi", "sender": "human", "type": "text", "created_at": NOW}
+        rows = [
+            base,
+            {**base, "input_source": "voice_upload", "message_source": "voice_upload"},
+            {**base, "server_input_source": "unknown"},
+            {**base, "server_input_source": "voice_upload", "sender": "ai"},
+            {**base, "server_input_source": "voice_upload", "from_external_integration": True},
+            {**base, "server_input_source": "voice_upload"},
+        ]
+        monkeypatch.setattr(rest.mcp_other_handlers.chat_db, "get_messages", lambda uid, **kw: rows)
+        response = client.get("/v1/mcp/chat")
+        assert response.status_code == 200
+        data = response.json()
+        assert all("input_source" not in row for row in data[:-1])
+        assert data[-1]["input_source"] == "voice_upload"
+        assert all("server_input_source" not in row for row in data)
+
     def test_chat_screen_and_daily_summaries_stay_arrays(self, monkeypatch, client):
         monkeypatch.setattr(rest.mcp_other_handlers.daily_summaries_db, "get_day_recording_count", lambda *a, **k: 137)
         monkeypatch.setattr(

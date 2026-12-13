@@ -15301,6 +15301,19 @@ class AppLocalizationsCa extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'El teu pagament anual de $yearly no s\'ha pogut cobrar. A partir del $date et passarem al pla mensual per $monthly al mes. Actualitza la targeta per mantenir el pla anual o cancel·la a $settings.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'Ara tens el pla mensual';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return 'El $date es van cobrar $price i el pla es renova cada mes. Cancel·la a $settings. Per demanar un reemborsament, escriu a $email.';
+  }
+
+  @override
   String get trialChargeDeclinedMessage => 'El teu pla d\'Omi no ha començat. Actualitza la targeta per activar-lo.';
 
   @override

@@ -15230,6 +15230,19 @@ class AppLocalizationsFi extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'Vuosimaksusi $yearly ei mennyt läpi. $date tai sen jälkeen siirrämme sinut kuukausitilaukseen hintaan $monthly kuukaudessa. Päivitä korttisi, jos haluat pysyä vuositilauksessa, tai peruuta kohdassa $settings.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'Sinulla on nyt kuukausitilaus';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return '$date veloitettiin $price, ja tilaus uusiutuu kuukausittain. Peruuta kohdassa $settings. Hyvitystä varten kirjoita osoitteeseen $email.';
+  }
+
+  @override
   String get trialChargeDeclinedMessage => 'Omi-tilauksesi ei alkanut. Päivitä korttisi ottaaksesi sen käyttöön.';
 
   @override

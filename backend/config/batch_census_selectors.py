@@ -128,12 +128,12 @@ EXCEPTIONS: dict[str, SelectorException] = {
     ),
     'database.batch_pipeline_admission_view.read_held_units': SelectorException(
         'batch-pipeline',
-        'Subscription summary of one owner at the plan limit: parked units have no due clock',
-        100,
-        'one owner page per subscription read, remembered 15 minutes',
+        'Off-hot-path exact summary of one owner at the plan limit: parked units have no due clock',
+        250,
+        'indexed cursor-paginated off-hot-path refresh on postprocess_executor, remembered 15 minutes in Redis',
         date(2027, 3, 1),
         'Replace with held seconds kept on the allowance owner row',
-        '02b10aa269c3571882844c3d6a81ea9e377f76a6832d94a60198a523b0571791',
+        '1f148f0ee3533f3a94ef7be85399521e2e5bc6b3ca04622f8f70de4eecc6170f',
     ),
     'database.batch_pipeline_delivered_share.delivered_share_page': _legacy(
         'Fixed healthy-age audit cohort with explicit truncation',

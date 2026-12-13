@@ -15239,6 +15239,19 @@ class AppLocalizationsSv extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'Din årsbetalning på $yearly gick inte igenom. Den $date eller senare flyttar vi dig till månadsabonnemanget för $monthly per månad. Uppdatera ditt kort för att behålla årsabonnemanget, eller säg upp i $settings.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'Du har nu månadsabonnemanget';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return 'Den $date drogs $price och abonnemanget förnyas varje månad. Säg upp i $settings. Skriv till $email för återbetalning.';
+  }
+
+  @override
   String get trialChargeDeclinedMessage => 'Din Omi-plan startade inte. Uppdatera ditt kort för att slå på den.';
 
   @override

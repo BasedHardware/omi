@@ -15275,6 +15275,19 @@ class AppLocalizationsKn extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'ನಿಮ್ಮ $yearly ವಾರ್ಷಿಕ ಪಾವತಿ ಯಶಸ್ವಿಯಾಗಲಿಲ್ಲ. $date ರಂದು ಅಥವಾ ನಂತರ ನಾವು ನಿಮ್ಮನ್ನು ತಿಂಗಳಿಗೆ $monthly ಬೆಲೆಯ ಮಾಸಿಕ ಯೋಜನೆಗೆ ಬದಲಾಯಿಸುತ್ತೇವೆ. ವಾರ್ಷಿಕ ಯೋಜನೆಯಲ್ಲಿ ಉಳಿಯಲು ನಿಮ್ಮ ಕಾರ್ಡ್ ನವೀಕರಿಸಿ, ಅಥವಾ $settings ನಲ್ಲಿ ರದ್ದುಮಾಡಿ.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'ನೀವು ಈಗ ಮಾಸಿಕ ಯೋಜನೆಯಲ್ಲಿದ್ದೀರಿ';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return '$date ರಂದು $price ವಿಧಿಸಲಾಗಿದೆ ಮತ್ತು ಇದು ಪ್ರತಿ ತಿಂಗಳು ನವೀಕರಣಗೊಳ್ಳುತ್ತದೆ. $settings ನಲ್ಲಿ ರದ್ದುಮಾಡಿ. ಮರುಪಾವತಿಗಾಗಿ $email ಗೆ ಬರೆಯಿರಿ.';
+  }
+
+  @override
   String get trialChargeDeclinedMessage =>
       'ನಿಮ್ಮ Omi ಪ್ಲಾನ್ ಪ್ರಾರಂಭವಾಗಲಿಲ್ಲ. ಅದನ್ನು ಆನ್ ಮಾಡಲು ನಿಮ್ಮ ಕಾರ್ಡ್ ಅನ್ನು ಅಪ್‌ಡೇಟ್ ಮಾಡಿ.';
 

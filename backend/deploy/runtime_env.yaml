@@ -2745,6 +2745,7 @@ environments:
             SILENT_DEVICE_PUSH_MODE: {value: 'off', category: rollout}
             SUMMARY_READY_PUSH_MODE: {value: 'off', category: rollout}
             FIRST_WEEK_SILENCE_PUSH_MODE: {value: 'off', category: rollout}
+            SKIP_DAY_SILENCE_PUSH_MODE: {value: 'off', category: rollout}
             TRIAL_DECLINE_PUSH_MODE: {value: 'off', category: rollout}
             OMI_FIRESTORE_DATA_PLANE_DATABASE_ID:
               value: omi-uc1
@@ -6662,7 +6663,7 @@ environments:
             SUPERWALL_FIRST_REPORT_HANDLER_URL:
               value: https://backend-integration-hhibjajaja-uc.a.run.app/v2/internal/superwall/first-report
               category: reliability
-            ENRICHMENT_STUCK_DEFER_PROGRESSIVE_BACKOFF: {value: 'true', category: rollout}
+            ENRICHMENT_STUCK_DEFER_PROGRESSIVE_BACKOFF: {value: 'false', category: rollout}
             RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
             RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
             GO_BATCH_WORKERD_URL:
@@ -7079,6 +7080,7 @@ environments:
             SILENT_DEVICE_PUSH_MODE: {value: 'on', category: rollout}
             SUMMARY_READY_PUSH_MODE: {value: 'on', category: rollout}
             FIRST_WEEK_SILENCE_PUSH_MODE: {value: dry_run, category: rollout}
+            SKIP_DAY_SILENCE_PUSH_MODE: {value: dry_run, category: rollout}
             TRIAL_DECLINE_PUSH_MODE: {value: 'on', category: rollout}
             FIRESTORE_DATABASE_ID:
               value: omi-uc1

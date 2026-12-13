@@ -2271,9 +2271,9 @@ overlay:
         env:
           SUPERWALL_FIRST_REPORT_TASKS_QUEUE: *superwall_first_report_queue
           SUPERWALL_FIRST_REPORT_HANDLER_URL: *superwall_first_report_url
-          # SCA-7791: progressive stuck-defer backoff, step 1 of the registry ramp (backend-integration only;
-          # backend-sync follows after a clean 6 h window at <=32k/h peak deferred/not_due). Rollback: 'false'.
-          ENRICHMENT_STUCK_DEFER_PROGRESSIVE_BACKOFF: {value: 'true', category: rollout}
+          # SCA-7791: progressive stuck-defer backoff rolled back after its first 6 h window: done/processed fell
+          # below baseline. Keep an explicit 'false'; deleting the line would leave the served 'true' in place.
+          ENRICHMENT_STUCK_DEFER_PROGRESSIVE_BACKOFF: {value: 'false', category: rollout}
           # Same image and main:app as backend, so it serves the same upload handler (SCA-7232).
           RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
           RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
@@ -2709,7 +2709,15 @@ overlay:
           # after the dry run is read; it also needs the flag store rule (product/experiments/first-week-daily-silence-push.md).
           # Rollback: 'off' stops the pass before any read.
           FIRST_WEEK_SILENCE_PUSH_MODE: {value: 'dry_run', category: rollout}
-          # The experiment's arm enrollment. Its rule is the only flag store key this job reads (2026-12-12 audit).
+          # Experiment skip-day-silence-push (Nik, 2026-12-13): dry_run logs which owners past day 14
+          # would be due on silent days 1 to 3. Its only writes are Redis skip_day_silence_push:* keys:
+          # the wearer index and cursor, each account's time zone (tz:, 24 h), the pass heartbeat, the
+          # first-pendant cache (first:), day-long refusals (refused:) and its de-dup (dry_run:). 'on'
+          # needs Nik's go and the flag store rule (product/experiments/skip-day-silence-push.md).
+          # Rollback: 'off' stops the pass before any read.
+          SKIP_DAY_SILENCE_PUSH_MODE: {value: 'dry_run', category: rollout}
+          # The experiments' arm enrollment. Their two rules (first-week-daily-silence-push,
+          # skip-day-silence-push) are the only flag store keys this job reads (2026-12-12 audit).
           OMI_FLAGS_FIRESTORE_PROJECT: {value: based-hardware, category: service_discovery}
           OMI_FLAGS_FIRESTORE_DATABASE: {value: omi-flags, category: service_discovery}
           # Public project token admitting only the experiment's exposure and outcomes; the job's

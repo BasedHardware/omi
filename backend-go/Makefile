@@ -62,7 +62,7 @@ quick: deps
 	$(GO) test -count=1 ./...
 	@echo "quick: database tests were skipped. Run 'make check' before pushing."
 
-check: vet lint arch check-dockerignore verify-rollout-contracts apiddiff test
+check: vet lint arch check-dockerignore verify-rollout-contracts apiddiff apiddiff-lifecycle test
 
 .PHONY: verify-pr
 verify-pr:
@@ -95,3 +95,7 @@ apiddiff: SHELL := /bin/bash
 apiddiff: deps
 	set -o pipefail && $(GO) run ./cmd/apid --dump-routes --mode=read-only | \
 		$(GO) run ./cmd/apiddiff --require-coverage --coverage-only --cases scripts/parity/read-only.jsonl
+
+.PHONY: apiddiff-lifecycle
+apiddiff-lifecycle: deps
+	GO="$(GO)" ./scripts/apiddiff-lifecycle.sh
