@@ -34,7 +34,7 @@ All fetches use `hooks/useAuthToken.ts`; never call `getIdToken()`, create auth 
 
 The two affiliate tabs share a provider in the authenticated page. It coalesces identical in-flight reads per token and shares the GoAffPro pause across lookup, search, refresh and confirmation. When the countdown ends, the operator chooses whether to retry. The dashboard makes one GoAffPro pending-list request and still verifies linked accounts with Stripe. It fetches order attribution only on demand, using a sample of up to 50 approved orders.
 
-The server requires finance:read for lists and finance:write for transfers. Before calling Stripe, it checks the current affiliate, destination, pending amount and unpaid USD transaction IDs against the reviewed payout. A failed check stops the transfer. After Stripe responds, GoAffPro must acknowledge the payment against those IDs. A failed acknowledgement returns the Stripe transfer ID for reconciliation. A missing transfer response leaves the result unknown. In either case check both providers before paying again.
+The server requires finance:read for lists and finance:write for transfers. Before calling Stripe, it checks the current affiliate, destination, pending amount and unpaid USD transaction IDs against the reviewed payout. A failed check stops the transfer. Reject provider errors even on HTTP 200 and require every commission and signed adjustment to be expressible in exact USD cents before summing. After Stripe responds, GoAffPro must acknowledge the payment against those IDs. A failed acknowledgement returns the Stripe transfer ID for reconciliation. A missing transfer response leaves the result unknown. In either case check both providers before paying again.
 
 ### Durable receipts and recovery
 
@@ -50,6 +50,7 @@ For an interrupted attempt, keep the affiliate on hold. Finance must match the S
 - [x] Simulate a rate limit on each tab, before Stripe and after Stripe. Verify the shared countdown, manual recovery and retained receipts after a stale refresh.
 - [x] Check desktop and mobile confirmation, cancel, changed amount and changed destination. A repeated click must submit once.
 - [x] Verify racing clients, late receipts, partial failures, changed batches and repeat submissions with local tests and the Firestore emulator. Reload in the browser with an existing hold and a simulated 429.
+- [x] Reject malformed affiliate IDs, unsuccessful provider responses and fractional-cent commissions before reserving funds. Verify signed adjustments and zero-padded decimal strings.
 - [ ] Confirm that transaction IDs are store-wide unique, verify legacy account metadata, reconcile open pre-cutover payouts and exercise the manual recovery procedure with finance.
 - [ ] Before release, verify provider payloads on an isolated GoAffPro store with Stripe Connect in test mode. Include the date cutoff, transaction amounts and currencies, accepted acknowledgement, failed acknowledgement and reconciliation after a lost response. Never test transfers with production funds.
 

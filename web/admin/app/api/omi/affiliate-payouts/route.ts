@@ -4,6 +4,7 @@ import { requireScope } from "@/lib/auth";
 import {
   goaffproGet,
   pendingRows,
+  usdCents,
   goaffproPost,
   GoAffProRateLimit,
   rateLimitResponse,
@@ -276,10 +277,10 @@ export async function POST(request: NextRequest) {
         throw new Error("Missing unpaid transactions");
       const txIds = new Set<number>();
       let unpaidCents = 0;
-      const cents = Math.round(amount * 100);
+      const cents = usdCents(amount);
       for (const tx of unpaid.transactions) {
         const txId = Number(tx.tx_id);
-        const txAmount = Number(tx.amount);
+        const txCents = usdCents(tx.amount);
         if (
           !["number", "string"].includes(typeof tx.tx_id) ||
           !/^\d+$/.test(String(tx.tx_id)) ||
@@ -290,9 +291,8 @@ export async function POST(request: NextRequest) {
           !/^\d+$/.test(String(tx.affiliate_id)) ||
           Number(tx.affiliate_id) !== affiliate_id ||
           tx.currency !== "USD" ||
-          !["number", "string"].includes(typeof tx.amount) ||
-          !/^-?\d+(?:\.\d+)?$/.test(String(tx.amount)) ||
-          !Number.isSafeInteger(Math.round(txAmount * 100))
+          txCents === null ||
+          !Number.isSafeInteger(unpaidCents + txCents)
         ) {
           return authResult.json(
             {
@@ -303,14 +303,9 @@ export async function POST(request: NextRequest) {
           );
         }
         txIds.add(txId);
-        unpaidCents += Math.round(txAmount * 100);
+        unpaidCents += txCents;
       }
-      if (
-        !txIds.size ||
-        !Number.isSafeInteger(cents) ||
-        Math.abs(amount * 100 - cents) > 1e-6 ||
-        unpaidCents !== cents
-      ) {
+      if (!txIds.size || cents === null || unpaidCents !== cents) {
         return authResult.json(
           {
             error: "Payout transactions changed. Refresh and review again.",

@@ -6,6 +6,16 @@ export class GoAffProRateLimit extends Error {
   }
 }
 
+// Normalize exact USD values only. Rounding each line independently can make
+// commissions with a different total look like the approved payout.
+export function usdCents(value: unknown) {
+  if (typeof value !== "number" && typeof value !== "string") return null;
+  const parts = /^(-?\d+)(?:\.(\d{1,2})0*)?$/.exec(String(value));
+  if (!parts) return null;
+  const cents = Number(parts[1] + (parts[2] || "").padEnd(2, "0"));
+  return Number.isSafeInteger(cents) ? cents : null;
+}
+
 // The store integration uses "pending" while the public GoAffPro schema
 // names this field "amount". Normalize once for reads AND transfer preflight.
 export function pendingRows(rows: unknown) {
@@ -14,6 +24,7 @@ export function pendingRows(rows: unknown) {
   return rows.map((row) => {
     const id = Number(row?.affiliate_id);
     if (
+      !["number", "string"].includes(typeof row?.affiliate_id) ||
       !Number.isSafeInteger(id) ||
       id <= 0 ||
       ids.has(id) ||
@@ -22,18 +33,19 @@ export function pendingRows(rows: unknown) {
       throw new Error("Invalid affiliate in pending payouts");
     }
     ids.add(id);
-    const balance = money(row.pending ?? row.amount);
+    const cents = usdCents(row.pending ?? row.amount);
     if (
-      balance == null ||
+      cents === null ||
+      usdCents(cents / 100) !== cents ||
       (row.pending != null &&
         row.amount != null &&
-        money(row.amount) !== balance)
+        usdCents(row.amount) !== cents)
     ) {
       throw new Error("Ambiguous pending balance");
     }
     return {
       affiliate_id: id,
-      pending: balance,
+      pending: cents / 100,
       total_earned: money(row.total_earned),
       total_paid: money(row.total_paid),
       name: row.name || `Affiliate #${id}`,
@@ -85,7 +97,16 @@ async function goaffpro(path: string, body?: unknown) {
     );
   }
   if (!res.ok) throw new Error(`GoAffPro returned HTTP ${res.status}`);
-  return res.json();
+  const data = await res.json();
+  // A provider may return an HTTP 200 error envelope alongside stale rows.
+  if (
+    data?.error ||
+    (data?.success !== undefined &&
+      ![true, 1, "true", "1"].includes(data.success))
+  ) {
+    throw new Error("GoAffPro reported an unsuccessful operation");
+  }
+  return data;
 }
 
 export function goaffproGet(path: string) {

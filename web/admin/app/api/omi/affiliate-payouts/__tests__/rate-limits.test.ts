@@ -104,6 +104,14 @@ describe("affiliate reads", () => {
 
   it.each([
     { reason: "missing balance", pending: [{ affiliate_id: 42 }] },
+    {
+      reason: "sub-cent string",
+      pending: [{ ...payout, pending: "15.2500000000000001" }],
+    },
+    {
+      reason: "ambiguous sub-cent alias",
+      pending: [{ ...payout, amount: "15.2500000000000001" }],
+    },
     { reason: "invalid balance", pending: [{ ...payout, pending: "" }] },
     { reason: "conflicting amounts", pending: [{ ...payout, amount: 29 }] },
     { reason: "duplicate affiliate", pending: [payout, payout] },
@@ -324,6 +332,17 @@ describe("affiliate transfers", () => {
   it.each([
     { reason: "unpaid list empty", transactions: [] },
     {
+      reason: "sub-cent commission rounded into the expected balance",
+      transactions: [{ ...transaction, amount: "15.254" }],
+    },
+    {
+      reason: "several rounded commissions masking a different exact total",
+      transactions: [
+        { ...transaction, amount: "10.004" },
+        { ...transaction, tx_id: 12, amount: "5.254" },
+      ],
+    },
+    {
       reason: "malformed transaction ID",
       transactions: [{ ...transaction, tx_id: true }],
     },
@@ -362,6 +381,52 @@ describe("affiliate transfers", () => {
     expect(response.status).toBe(409);
     expect(await response.json()).toMatchObject({ transfer_started: false });
     expect(create).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { pending: [payout], success: false },
+    { pending: [payout], success: "false" },
+    { pending: [payout], success: "0" },
+    { pending: [payout], error: "outdated balance" },
+    { pending: [{ ...payout, affiliate_id: [42] }] },
+  ])("refuses an invalid pending response %j", async (data) => {
+    upstream
+      .mockResolvedValueOnce(Response.json(data))
+      .mockResolvedValueOnce(unpaid());
+    const response = await submit(confirmed);
+    expect(response.status).toBe(502);
+    expect(await response.json()).toMatchObject({ transfer_started: false });
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("refuses an explicit failure alongside apparently valid unpaid rows", async () => {
+    upstream
+      .mockResolvedValueOnce(Response.json({ pending: [payout] }))
+      .mockResolvedValueOnce(
+        Response.json({ transactions: [transaction], success: 0 })
+      );
+    const response = await submit(confirmed);
+    expect(response.status).toBe(502);
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("accepts exact decimal cents with trailing zeroes and signed adjustments", async () => {
+    upstream
+      .mockResolvedValueOnce(Response.json({ pending: [payout] }))
+      .mockResolvedValueOnce(
+        Response.json({
+          transactions: [
+            { ...transaction, amount: "15.54000" },
+            { ...transaction, tx_id: 12, amount: -0.29 },
+          ],
+        })
+      )
+      .mockResolvedValueOnce(Response.json({ success: true }));
+    expect((await submit(confirmed)).ok).toBe(true);
+    expect(create).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ amount: 1525 }),
+      expect.anything()
+    );
   });
 
   it.each(["pay", "success"])(
