@@ -6601,6 +6601,147 @@
         "title": "CampaignSnapshotResponse",
         "type": "object"
       },
+      "CancelFlowOfferRequest": {
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "title": "CancelFlowOfferRequest",
+        "type": "object"
+      },
+      "CancelFlowOfferResponse": {
+        "description": "The cancel-flow test for this reader and reason. No ``arm`` means not in the test: today's screen, no\nexposure. ``control`` shows today's screen with an exposure; ``offer`` comes with the terms to show.\nAmounts are USD minor units, dates epoch seconds.",
+        "properties": {
+          "arm": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Arm"
+          },
+          "charge_date": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Charge Date"
+          },
+          "currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currency"
+          },
+          "experiment": {
+            "title": "Experiment",
+            "type": "string"
+          },
+          "extension_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extension Days"
+          },
+          "first_year_amount": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Year Amount"
+          },
+          "group": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group"
+          },
+          "monthly_equivalent_amount": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Monthly Equivalent Amount"
+          },
+          "offer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Offer"
+          },
+          "renewal_amount": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Renewal Amount"
+          },
+          "trial_end": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trial End"
+          }
+        },
+        "required": [
+          "experiment"
+        ],
+        "title": "CancelFlowOfferResponse",
+        "type": "object"
+      },
       "CancelSubscriptionRequest": {
         "properties": {
           "reason": {
@@ -10682,24 +10823,6 @@
           "incomplete"
         ],
         "title": "ConversationActionItemsCountResponse",
-        "type": "object"
-      },
-      "ConversationActionItemsDeleteResponse": {
-        "properties": {
-          "deleted_count": {
-            "title": "Deleted Count",
-            "type": "integer"
-          },
-          "status": {
-            "title": "Status",
-            "type": "string"
-          }
-        },
-        "required": [
-          "status",
-          "deleted_count"
-        ],
-        "title": "ConversationActionItemsDeleteResponse",
         "type": "object"
       },
       "ConversationActionItemsResponse": {
@@ -21419,6 +21542,288 @@
         "title": "HeldAudioSummary",
         "type": "object"
       },
+      "HeldLocalCommitRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "client_session_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Client Session Id",
+            "type": "string"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "language": {
+            "default": "en",
+            "title": "Language",
+            "type": "string"
+          },
+          "segment_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Segment Ids",
+            "type": "array"
+          },
+          "segments": {
+            "items": {
+              "$ref": "#/components/schemas/HeldLocalSegmentInput"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Segments",
+            "type": "array"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "target_conversation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Conversation Id"
+          }
+        },
+        "required": [
+          "segment_ids",
+          "segments",
+          "client_session_id"
+        ],
+        "title": "HeldLocalCommitRequest",
+        "type": "object"
+      },
+      "HeldLocalCommitResponse": {
+        "properties": {
+          "committed_segment_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Committed Segment Ids",
+            "type": "array"
+          },
+          "conversation_id": {
+            "title": "Conversation Id",
+            "type": "string"
+          },
+          "home_visible": {
+            "title": "Home Visible",
+            "type": "boolean"
+          },
+          "rejoined_existing": {
+            "title": "Rejoined Existing",
+            "type": "boolean"
+          },
+          "segment_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Segment Count"
+          },
+          "status": {
+            "enum": [
+              "committed",
+              "already_committed"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "conversation_id",
+          "status",
+          "committed_segment_ids",
+          "rejoined_existing",
+          "home_visible"
+        ],
+        "title": "HeldLocalCommitResponse",
+        "type": "object"
+      },
+      "HeldLocalListResponse": {
+        "properties": {
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "units": {
+            "items": {
+              "$ref": "#/components/schemas/HeldLocalUnit"
+            },
+            "title": "Units",
+            "type": "array"
+          }
+        },
+        "required": [
+          "units"
+        ],
+        "title": "HeldLocalListResponse",
+        "type": "object"
+      },
+      "HeldLocalSegmentInput": {
+        "properties": {
+          "end": {
+            "minimum": 0.0,
+            "title": "End",
+            "type": "number"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "is_user": {
+            "default": false,
+            "title": "Is User",
+            "type": "boolean"
+          },
+          "person_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Person Id"
+          },
+          "speaker": {
+            "default": "SPEAKER_00",
+            "title": "Speaker",
+            "type": "string"
+          },
+          "speaker_id": {
+            "default": 0,
+            "title": "Speaker Id",
+            "type": "integer"
+          },
+          "start": {
+            "minimum": 0.0,
+            "title": "Start",
+            "type": "number"
+          },
+          "stt_provider": {
+            "default": "on_device:local",
+            "title": "Stt Provider",
+            "type": "string"
+          },
+          "text": {
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "start",
+          "end"
+        ],
+        "title": "HeldLocalSegmentInput",
+        "type": "object"
+      },
+      "HeldLocalUnit": {
+        "properties": {
+          "capture_at": {
+            "title": "Capture At",
+            "type": "number"
+          },
+          "duration_seconds": {
+            "title": "Duration Seconds",
+            "type": "number"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "language": {
+            "default": "en",
+            "title": "Language",
+            "type": "string"
+          },
+          "record_origin": {
+            "title": "Record Origin",
+            "type": "boolean"
+          },
+          "segment_id": {
+            "title": "Segment Id",
+            "type": "string"
+          },
+          "source_role": {
+            "title": "Source Role",
+            "type": "string"
+          },
+          "target_conversation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Conversation Id"
+          }
+        },
+        "required": [
+          "segment_id",
+          "capture_at",
+          "duration_seconds",
+          "source_role",
+          "record_origin"
+        ],
+        "title": "HeldLocalUnit",
+        "type": "object"
+      },
       "HiddenNoiseCountsResponse": {
         "properties": {
           "days": {
@@ -26184,6 +26589,35 @@
         "title": "OfflineQueueInstruction",
         "type": "string"
       },
+      "OnboardingPaywallTestsResponse": {
+        "description": "Each test's arm; an absent arm means the reader is not in that test (the shipped paywall, no exposure).",
+        "properties": {
+          "placement": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Placement"
+          },
+          "trial_terms": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trial Terms"
+          }
+        },
+        "title": "OnboardingPaywallTestsResponse",
+        "type": "object"
+      },
       "OnboardingStateResponse": {
         "properties": {
           "acquisition_source": {
@@ -27204,7 +27638,7 @@
         "type": "object"
       },
       "PaywallDeclineOfferResponse": {
-        "description": "The arm for a reader who just backed out of the yearly checkout; no ``arm`` means not in the test\n(the shipped monthly sheet, no exposure). ``trial_days`` comes with ``long_trial``; ``new_owner_offer``\nwith ``first_year_199`` (an expired window there means the shipped monthly sheet).",
+        "description": "The arm for a reader who just backed out of the yearly checkout; no ``arm`` means not in the test\n(the shipped monthly sheet, no exposure). ``trial_days`` comes with ``long_trial``; ``new_owner_offer``\nwith ``first_year_199`` (an available offer previews the expiry date; an expired window means the\nshipped monthly sheet).",
         "properties": {
           "arm": {
             "anyOf": [
@@ -30301,6 +30735,53 @@
         ],
         "title": "RecommendationSubjectKind",
         "type": "string"
+      },
+      "ReconcileDeviceMeetingsRequest": {
+        "description": "The device's complete event-ID snapshot for one sync window.",
+        "properties": {
+          "calendar_source": {
+            "title": "Calendar Source",
+            "type": "string"
+          },
+          "live_event_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 5000,
+            "title": "Live Event Ids",
+            "type": "array"
+          },
+          "window_end": {
+            "format": "date-time",
+            "title": "Window End",
+            "type": "string"
+          },
+          "window_start": {
+            "format": "date-time",
+            "title": "Window Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "calendar_source",
+          "window_start",
+          "window_end"
+        ],
+        "title": "ReconcileDeviceMeetingsRequest",
+        "type": "object"
+      },
+      "ReconcileDeviceMeetingsResponse": {
+        "properties": {
+          "removed": {
+            "title": "Removed",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "removed"
+        ],
+        "title": "ReconcileDeviceMeetingsResponse",
+        "type": "object"
       },
       "RecordAudioPartial": {
         "description": "Available transcript is incomplete; this never certifies a complete seal.",
@@ -34835,6 +35316,18 @@
             "title": "Id",
             "type": "string"
           },
+          "input_source": {
+            "anyOf": [
+              {
+                "const": "voice_upload",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Source"
+          },
           "sender": {
             "title": "Sender",
             "type": "string"
@@ -37810,6 +38303,17 @@
             },
             "title": "New Memories",
             "type": "array"
+          },
+          "speech_detected_no_text": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Speech Detected No Text"
           },
           "total_segments": {
             "default": 0,
@@ -51197,6 +51701,94 @@
         ]
       }
     },
+    "/v1/calendar/meetings/reconcile": {
+      "post": {
+        "description": "Tombstone future device-calendar meetings the phone no longer has (deleted, canceled or deselected).\n\nOnly future meetings are touched, so past meetings linked to conversations stay as they were.",
+        "operationId": "reconcile_device_calendar_meetings_v1_calendar_meetings_reconcile_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReconcileDeviceMeetingsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReconcileDeviceMeetingsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Reconcile Device Calendar Meetings",
+        "tags": [
+          "calendar"
+        ]
+      }
+    },
     "/v1/calendar/meetings/{meeting_id}": {
       "get": {
         "description": "Get a calendar meeting by its Firestore document ID",
@@ -54542,8 +55134,7 @@
     },
     "/v1/conversations/{conversation_id}/action-items": {
       "delete": {
-        "description": "Delete all action items for a specific conversation.",
-        "operationId": "delete_conversation_action_items_v1_conversations__conversation_id__action_items_delete",
+        "operationId": "delete_action_item_v1_conversations__conversation_id__action_items_delete",
         "parameters": [
           {
             "in": "path",
@@ -54591,12 +55182,22 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteActionItemRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ConversationActionItemsDeleteResponse"
+                  "$ref": "#/components/schemas/ConversationStatusResponse"
                 }
               }
             },
@@ -54624,9 +55225,9 @@
             "firebaseBearer": []
           }
         ],
-        "summary": "Delete Conversation Action Items",
+        "summary": "Delete Action Item",
         "tags": [
-          "action-items"
+          "conversations"
         ]
       },
       "get": {
@@ -72206,6 +72807,180 @@
         "summary": "Stripe Cancel"
       }
     },
+    "/v1/payments/cancel-flow-offer": {
+      "get": {
+        "description": "Asked on the last cancel step with the chosen reason; the only place a reader is assigned an arm.",
+        "operationId": "get_cancel_flow_offer_endpoint_v1_payments_cancel_flow_offer_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "reason",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Reason"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CancelFlowOfferResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Get Cancel Flow Offer Endpoint"
+      },
+      "post": {
+        "description": "Apply the offer the GET showed. The server re-decides; it never takes terms from the app.",
+        "operationId": "accept_cancel_flow_offer_endpoint_v1_payments_cancel_flow_offer_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CancelFlowOfferRequest",
+                "default": {}
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CancelFlowOfferResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Accept Cancel Flow Offer Endpoint"
+      }
+    },
     "/v1/payments/checkout-session": {
       "post": {
         "operationId": "create_checkout_session_endpoint_v1_payments_checkout_session_post",
@@ -72563,6 +73338,109 @@
         "summary": "Start New Owner Offer Endpoint"
       }
     },
+    "/v1/payments/onboarding-paywall-tests": {
+      "post": {
+        "description": "Asked by app builds that can show every arm: on the onboarding consent step and onboarding\npaywalls (``assign``), and by other trial paywalls to read the stored arm. The only place a reader\nis assigned; the arm is stored and checkout honours it.",
+        "operationId": "onboarding_paywall_tests_endpoint_v1_payments_onboarding_paywall_tests_post",
+        "parameters": [
+          {
+            "description": "False only reads a stored arm and never enrolls the reader.",
+            "in": "query",
+            "name": "assign",
+            "required": false,
+            "schema": {
+              "default": true,
+              "description": "False only reads a stored arm and never enrolls the reader.",
+              "title": "Assign",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Build",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-App-Build"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardingPaywallTestsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Onboarding Paywall Tests Endpoint"
+      }
+    },
     "/v1/payments/overage-info": {
       "get": {
         "description": "Explain overage billing + return the user's current accrued charge.\n\nPowers the clickable \"What happens past the limit?\" text on the plan page.\nSafe to call on any plan — non-overage plans just get a zero snapshot plus\nthe explainer copy.",
@@ -72725,7 +73603,7 @@
     },
     "/v1/payments/paywall-decline-offer": {
       "post": {
-        "description": "Asked once the reader is back from the yearly checkout without buying (utils.paywall_decline_offer).\nThe only place a reader is assigned an arm; for ``first_year_199`` it opens their own new-owner window.",
+        "description": "Legacy assignment for clients that can only show an already-open first-year offer.",
         "operationId": "paywall_decline_offer_endpoint_v1_payments_paywall_decline_offer_post",
         "parameters": [
           {
@@ -91764,6 +92642,123 @@
         ]
       }
     },
+    "/v2/payments/paywall-decline-offer": {
+      "post": {
+        "description": "Read the assignment without starting a window. Send ``shown=true`` after showing the first-year\nsheet to open its window idempotently.",
+        "operationId": "paywall_decline_offer_v2_endpoint_v2_payments_paywall_decline_offer_post",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "shown",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Shown",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Build",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-App-Build"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Omi-Storefront-Region",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Omi-Storefront-Region"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaywallDeclineOfferResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Paywall Decline Offer V2 Endpoint"
+      }
+    },
     "/v2/payments/plans": {
       "get": {
         "operationId": "get_storefront_v2_payments_plans_get",
@@ -92644,6 +93639,288 @@
           }
         ],
         "summary": "Check Sync Retry"
+      }
+    },
+    "/v2/sync-local-files/held-audio": {
+      "get": {
+        "operationId": "list_held_audio_endpoint_v2_sync_local_files_held_audio_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HeldLocalListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "List Held Audio Endpoint",
+        "tags": [
+          "v2"
+        ]
+      }
+    },
+    "/v2/sync-local-files/held-audio/commit": {
+      "post": {
+        "operationId": "commit_held_audio_endpoint_v2_sync_local_files_held_audio_commit_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HeldLocalCommitRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HeldLocalCommitResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Commit Held Audio Endpoint",
+        "tags": [
+          "v2"
+        ]
+      }
+    },
+    "/v2/sync-local-files/held-audio/{segment_id}/audio": {
+      "get": {
+        "operationId": "download_held_audio_endpoint_v2_sync_local_files_held_audio__segment_id__audio_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "segment_id",
+            "required": true,
+            "schema": {
+              "title": "Segment Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "audio/wav": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Owner-authenticated held audio WAV payload."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Download Held Audio Endpoint",
+        "tags": [
+          "v2"
+        ]
       }
     },
     "/v2/sync-local-files/{job_id}": {

@@ -5,7 +5,7 @@
 `SYNC_PROCESSING_QUIET_SECONDS` is set to `120` on the four prod backend Cloud Run services (`backend`,
 `backend-sync`, `backend-sync-backfill`, `backend-integration`; the projection pump inherits it from integration).
 No code change: 120 is the floor `utils.sync.processing_hold.quiet_seconds` already clamps to. Contract:
-[Sync full-processing settle window](../../listen_pusher_pipeline.mdx#sync-full-processing-settle-window-occasion-architecture-step-1).
+[Sync full-processing settle window](../sync-and-recovery.md#sync-full-processing-settle-window-occasion-architecture-step-1).
 
 `SYNC_REPROCESS_SETTLE_SECONDS` stays 600, so a re-run after late audio is still coalesced over ten minutes. The
 120 s applies where hold admission decides the wait: the first summary, claimed at its 120 s deadline.

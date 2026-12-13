@@ -36,6 +36,11 @@ KNOWN_RAW = {
         'Operator-only support credit revoke: deletes one grant key of support_transcription_credit in a '
         'transaction guarded by the stored digest; audited in support_actions (SCA-5263).',
     ),
+    ('database/allowance_grace.py', 'write_grant.write', 'users', 'update'): (
+        1,
+        'Automatic grace after a declined charge: one grant key of support_transcription_credit, in a transaction '
+        'that rereads the account and refuses a deleting account or any credit already on record.',
+    ),
     ('database/dream_canary.py', 'ensure_synthetic_owner.ensure', 'users', 'set'): (
         1,
         'Provisioning only for the synthetic Dream canary.',
@@ -104,6 +109,11 @@ KNOWN_RAW = {
         1,
         'Existing profile only: exists-precondition update of last-active telemetry and signup_* set-once '
         'fields, no privacy field, so it keeps the batch privacy token (SCA-3508 step a).',
+    ),
+    ('database/users.py', 'set_paywall_test_arm', 'users', 'update'): (
+        1,
+        'Existing profile only: update of one paywall_tests.<test> arm record; cannot provision a profile and '
+        'writes no privacy or entitlement field.',
     ),
     ('database/users.py', 'set_user_cancellation_feedback', 'users', 'set'): (
         1,

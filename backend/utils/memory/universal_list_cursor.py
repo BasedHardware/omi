@@ -192,6 +192,8 @@ def decode_universal_list_cursor(
         raise UniversalListCursorError('malformed_cursor')
 
     _, payload_segment, signature_segment = parts
+    if not payload_segment.isascii() or not signature_segment.isascii():
+        raise UniversalListCursorError('malformed_cursor')
     if not hmac.compare_digest(_signature(payload_segment, secret), signature_segment):
         raise UniversalListCursorError('invalid_signature')
 

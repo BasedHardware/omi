@@ -475,7 +475,7 @@ class AppLocalizationsTh extends AppLocalizations {
   String get integrations => 'การเชื่อมต่อ';
 
   @override
-  String get feedbackBug => 'คำติชม / รายงานข้อผิดพลาด';
+  String get suggestFeature => 'เสนอฟีเจอร์';
 
   @override
   String get helpCenter => 'ศูนย์ช่วยเหลือ';
@@ -952,16 +952,6 @@ class AppLocalizationsTh extends AppLocalizations {
   @override
   String minsUsedThisMonth(String used, int limit) {
     return 'ใช้ไป $used จาก $limit นาทีในเดือนนี้';
-  }
-
-  @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return 'ใช้ไป $used จาก $limit คำในเดือนนี้';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return 'ได้รับข้อมูลเชิงลึก $used จาก $limit รายการในเดือนนี้';
   }
 
   @override
@@ -4561,9 +4551,6 @@ class AppLocalizationsTh extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'ไม่มีการกำหนดค่าการเข้าถึงข้อมูลเฉพาะ';
 
   @override
-  String get basicPlanDescription => '300 นาทีพรีเมียม + ไม่จำกัดบนอุปกรณ์';
-
-  @override
   String get minutes => 'นาที';
 
   @override
@@ -5825,9 +5812,6 @@ class AppLocalizationsTh extends AppLocalizations {
   String get cloudProvider => 'ผู้ให้บริการคลาวด์';
 
   @override
-  String get premiumMinutesInfo => 'พรีเมียม 300 นาทีต่อเดือน เลือก \"บนอุปกรณ์\" เพื่อถอดเสียงฟรีไม่จำกัด';
-
-  @override
   String get viewUsage => 'ดูการใช้งาน';
 
   @override
@@ -5903,9 +5887,6 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'การใช้แบตเตอรี่จะเพิ่มขึ้นอย่างมาก';
-
-  @override
-  String get premiumMinutesMonth => 'พรีเมียม 300 นาทีต่อเดือน เลือก \"บนอุปกรณ์\" เพื่อถอดเสียงฟรีไม่จำกัด ';
 
   @override
   String get audioProcessedLocally =>
@@ -10125,6 +10106,17 @@ class AppLocalizationsTh extends AppLocalizations {
       locale: localeName,
       other: 'งาน $count รายการ',
       one: 'งาน 1 รายการ',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String homeUnresolvedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'คุณมีงานที่ยังไม่เสร็จ $count งาน',
+      one: 'คุณมีงานที่ยังไม่เสร็จ 1 งาน',
     );
     return '$_temp0';
   }
@@ -15254,12 +15246,7 @@ class AppLocalizationsTh extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'คุณใช้ $minutes นาทีของเดือนนี้ครบแล้ว';
-  }
-
-  @override
-  String get freeCapBody => 'Omi ยังบันทึกอยู่ เลือกวิธีถอดเสียงต่อ';
+  String get freeCapBody => 'Omi ยังบันทึกอยู่';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15272,6 +15259,12 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'ถอดเสียงไฟล์บันทึกที่รออยู่';
+
+  @override
+  String get planChoiceRowTitle => 'Omi ยังบันทึกอยู่';
+
+  @override
+  String get planChoiceRowSubtitle => 'เลือกวิธีถอดเสียงต่อ';
 
   @override
   String get freeCapPhoneSubtitle => 'ฟรี เปิดใช้ไว้จนกว่าคุณจะเปลี่ยนกลับ';
@@ -16206,7 +16199,8 @@ class AppLocalizationsTh extends AppLocalizations {
   String get pairingPairNewDevice => 'จับคู่อุปกรณ์ใหม่';
 
   @override
-  String get pairingNewDeviceHint => 'ไม่เห็นในรายการใช่ไหม เปิดอุปกรณ์ วางไว้ใกล้โทรศัพท์ แล้วจับคู่เป็นอุปกรณ์ใหม่';
+  String get pairingNewDeviceHint =>
+      'อุปกรณ์ที่ตั้งค่าไว้แล้วบนโทรศัพท์เครื่องนี้จะแสดงอยู่ด้านบน และจะไม่ปรากฏเมื่อคุณจับคู่อุปกรณ์ใหม่ ไม่อยู่ในรายการ? ให้เปิดอุปกรณ์ ถือไว้ใกล้โทรศัพท์ แล้วจับคู่';
 
   @override
   String get voiceSetupTitle => 'สอนให้ Omi จดจำเสียงพูด';
@@ -17095,6 +17089,9 @@ class AppLocalizationsTh extends AppLocalizations {
   String get homeSampleConversationLine3 => 'ได้ค่ะ วันศุกร์ 10 โมงว่างอยู่ โทรกลับภายในวันพุธ แล้วเราจะกันไว้ให้ค่ะ';
 
   @override
+  String get phoneOnlyDownloadAll => 'ดาวน์โหลดทั้งหมด';
+
+  @override
   String get captureCheckSttKey => 'ตรวจสอบ API key';
 
   @override
@@ -17102,4 +17099,237 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'โทรศัพท์ร้อน พักชั่วคราว';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'รับฟรีเพิ่มอีก $days วัน ช่วงทดลองใช้ของคุณจะมีถึง $date';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'รับฟรีเพิ่มอีก $days วัน';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'เรียบร้อย ช่วงทดลองใช้ฟรีของคุณมีถึง $date';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '$price/เดือน ในปีแรก';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '$price/เดือน ในปีถัดไป';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'เรียกเก็บปีละครั้ง: $amount ในวันที่ $date จากนั้นปีละ $renewal วันนี้ไม่มีการเรียกเก็บเงิน';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'แผนของคุณจะเปลี่ยนเป็นรายปี เรียกเก็บปีละครั้ง: $amount ในวันที่ $date จากนั้นปีละ $renewal วันนี้ไม่มีการเรียกเก็บเงิน';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return 'อยู่ต่อในราคา $price/เดือน';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'เรียบร้อย คุณจะถูกเรียกเก็บ $amount ในวันที่ $date';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount เรียกเก็บในวันที่ $date';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'เท่ากับ $price/เดือน ตลอดหนึ่งปี จากนั้นปีละ $renewal วันนี้ไม่มีการเรียกเก็บเงิน';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'แผนของคุณจะเปลี่ยนเป็นรายปี เท่ากับ $price/เดือน ตลอดหนึ่งปี จากนั้นปีละ $renewal วันนี้ไม่มีการเรียกเก็บเงิน';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'คงแผนของฉันไว้';
+
+  @override
+  String get deviceCalendarTitle => 'ปฏิทินอุปกรณ์';
+
+  @override
+  String get deviceCalendarConnectBody => 'ซิงค์ปฏิทินจากอุปกรณ์นี้เพื่อใช้สำหรับโน้ตการประชุมและแชท';
+
+  @override
+  String get deviceCalendarAccessOff => 'การเข้าถึงปฏิทินปิดอยู่ เปิดได้ในการตั้งค่า';
+
+  @override
+  String get deviceCalendarNoCalendars => 'ไม่มีปฏิทินในอุปกรณ์นี้';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'ในอุปกรณ์นี้';
+
+  @override
+  String get deviceCalendarSynced => 'ซิงค์ปฏิทินแล้ว';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'ไม่มีช่วงทดลองใช้ฟรี';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price เรียกเก็บวันนี้';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'นี่คือสิ่งที่คุณได้รับกับ Omi Pro';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'เสียงของคุณถูกบันทึกไว้ในโทรศัพท์เครื่องนี้แล้ว Omi จะพยายามอัปโหลดโดยอัตโนมัติต่อไป';
+
+  @override
+  String get syncBackupChecking => 'Omi กำลังตรวจสอบว่าเซิร์ฟเวอร์ได้รับเสียงที่บันทึกแบบสดทั้งหมดหรือไม่';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'การดำเนินการนี้จะลบไฟล์เสียงทั้งหมด $count ไฟล์ในการบันทึกนี้';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration ในโทรศัพท์นี้ที่ยังไม่ได้ยืนยันการถอดเสียง';
+  }
+
+  @override
+  String get syncReviewRecordings => 'ตรวจสอบการบันทึก';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'ส่งการบันทึก $duration จากโทรศัพท์นี้ไปให้ Omi ถอดเสียงหรือไม่ ซึ่งจะใช้นาทีคลาวด์';
+  }
+
+  @override
+  String get syncSendToCloud => 'ส่งไปยังคลาวด์';
+
+  @override
+  String get syncKeepOnPhone => 'เก็บไว้ในโทรศัพท์';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'ขณะนี้ยังใช้การบันทึกเหล่านี้สำหรับการถอดเสียงบนคลาวด์ไม่ได้ กรุณาลองใหม่ภายหลัง';
+
+  @override
+  String get checkingRecording => 'กำลังตรวจสอบการบันทึก…';
+
+  @override
+  String get noFailedRecordings => 'ไม่มีการบันทึกที่ล้มเหลว';
+
+  @override
+  String get reprocessShort => 'ประมวลผลใหม่';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count แหล่งข้อมูล',
+      one: '1 แหล่งข้อมูล',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'โปรเจกต์';
+
+  @override
+  String get taskProjectUnknown => 'โปรเจกต์ไม่พร้อมใช้งาน';
+
+  @override
+  String get taskProjectNew => 'โปรเจกต์ใหม่';
+
+  @override
+  String get taskProjectRename => 'เปลี่ยนชื่อโปรเจกต์';
+
+  @override
+  String get taskProjectArchive => 'จัดเก็บโปรเจกต์';
+
+  @override
+  String get taskProjectRestore => 'กู้คืนโปรเจกต์';
+
+  @override
+  String get taskProjectAnchor => 'เลือกงานที่ยังไม่ได้มอบหมายเพื่อเริ่มโปรเจกต์นี้';
+
+  @override
+  String get taskProjectName => 'ชื่อโปรเจกต์';
+
+  @override
+  String get taskProjectMove => 'ย้ายไปยังโปรเจกต์';
+
+  @override
+  String get taskProjectError => 'ไม่สามารถอัปเดตโปรเจกต์ได้ กรุณาลองใหม่อีกครั้ง';
+
+  @override
+  String get taskProjectLoadError => 'ไม่สามารถโหลดโปรเจกต์ได้';
+
+  @override
+  String get taskProjectPartial => 'ย้ายบางงานไม่สำเร็จ กรุณาตรวจสอบว่าโปรเจกต์และงานมีเป้าหมายเดียวกัน';
+
+  @override
+  String get taskProjectArchived => 'จัดเก็บแล้ว';
+
+  @override
+  String get taskProjectMismatch => 'เลือกโปรเจกต์ที่เปิดอยู่ซึ่งมีเป้าหมายเดียวกัน';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'เพิ่มไปยัง $name แล้ว';
+  }
+
+  @override
+  String get taskProjectCreateFailed => 'ไม่สามารถสร้างโปรเจกต์ใหม่ได้ งานนี้อาจมีโปรเจกต์อยู่แล้ว';
+
+  @override
+  String get projectCreateAction => 'สร้างโปรเจกต์';
+
+  @override
+  String get projectFirstTask => 'งานแรก';
+
+  @override
+  String get projectChooseTask => 'เลือกงานที่มีอยู่';
+
+  @override
+  String get projectNoProjects => 'ยังไม่มีโปรเจกต์';
+
+  @override
+  String get projectEmptyHint => 'จัดกลุ่มงานที่เกี่ยวข้องไว้ในโปรเจกต์เพื่อให้อยู่ด้วยกัน';
+
+  @override
+  String get projectAlreadyExists => 'มีโปรเจกต์ที่ชื่อนี้อยู่แล้ว';
+
+  @override
+  String get projectArchivedHint => 'กู้คืนโปรเจกต์นี้ก่อนเพิ่มงาน';
+
+  @override
+  String get projectSavedTaskRetry => 'บันทึกงานแล้ว ลองอีกครั้งเพื่อสร้างโปรเจกต์ให้เสร็จ';
+
+  @override
+  String get projectUseTask => 'ใช้งานนี้';
+
+  @override
+  String get projectChooseTitle => 'เลือกงาน';
+
+  @override
+  String get projectCreatedFeedback => 'สร้างโปรเจกต์แล้ว';
+
+  @override
+  String get taskProjectPickerTitle => 'โปรเจกต์';
 }

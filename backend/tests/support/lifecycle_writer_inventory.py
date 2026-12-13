@@ -7,8 +7,16 @@ FIELD_SITES = {
         ('routes.answer', 'status', "'held'", ('status', 'version')),
         ('routes.answer', 'status', "'invalid'", ('status', 'version')),
         ('routes.answer', 'status', "'retry'", ('status', 'version')),
+        ('routes.answer', 'status', "'retry'", ('status', 'version')),
         ('routes.upload', 'status', "'retry'", ('status', 'version')),
         ('routes.upload', 'status', "'too_large'", ('status', 'version')),
+    ],
+    # Epoch registration opens the owner generation; admission completes a journal dispatch obligation.
+    'utils/batch_pipeline/pendant_journal_service.py': [
+        ('capability.lookup', 'state', "'open'", ('generation', 'registrations', 'state')),
+    ],
+    'utils/batch_pipeline/pendant_journal_worker.py': [
+        ('process.complete', 'state', "'admitted'", ('batch_job', 'state')),
     ],
     # Each returned state describes a source range in the response payload.
     'utils/batch_pipeline/pendant_journal_transport.py': [
@@ -65,6 +73,28 @@ FIELD_SITES = {
             "'owner_cancelled' if cancelled else 'go_session_receipt'",
             ('engine', 'engine_epoch', 'expires_at', 'job_id', 'status'),
         ),
+    ],
+    # Go Batch Phase 2a: a native recording's ledger fence, written before workerd sees its
+    # audio, and the Python record obligation closed once workerd reports it published.
+    'utils/batch_pipeline/go_native_record.py': [
+        (
+            '_claim.body',
+            'status',
+            "'go_session_receipt'",
+            (
+                'claim_token',
+                'engine',
+                'engine_epoch',
+                'job_id',
+                'kind',
+                'routed_at',
+                'status',
+                'submit_lease_until',
+                'submit_state',
+                'upload_revision',
+            ),
+        ),
+        ('_close.body', 'state', "'committed'", ('completed_at', 'merge_pending', 'state')),
     ],
     # Go admission returns the released sync receipt after the workerd accepts the upload.
     'utils/batch_pipeline/go_session_intake.py': [
@@ -2928,7 +2958,6 @@ FIELD_SITES = {
             ('completed_at', 'error', 'failure_stage', 'reason_code', 'retry_after', 'status'),
         ),
         ('fenced_mark_job_processing', 'status', "'processing'", ('deferred_until', 'started_at', 'status')),
-        ('fenced_mark_job_queued_for_retry', 'status', "'queued'", ('attempt', 'last_error', 'status')),
         (
             'mark_job_failed',
             'status',
@@ -2936,7 +2965,6 @@ FIELD_SITES = {
             ('completed_at', 'error', 'failure_stage', 'reason_code', 'retry_after', 'status'),
         ),
         ('mark_job_processing', 'status', "'processing'", ('deferred_until', 'started_at', 'status')),
-        ('mark_job_queued_for_retry', 'status', "'queued'", ('attempt', 'last_error', 'status')),
     ],
     'database/sync_ledger.py': [
         (
@@ -3576,6 +3604,9 @@ FIELD_SITES = {
     ],
     'utils/batch_pipeline/vendor_health.py': [
         ('BreakerRecord.to_raw', 'state', 'self.state', ('opened_at', 'reason', 'state', 'successes'))
+    ],
+    'utils/capture/frame_maps.py': [
+        ('_result', 'status', 'status', ('frame_maps', 'generated_paths', 'status', 'wav_paths')),
     ],
     'utils/conversations/calendar_linking.py': [
         (
@@ -4642,7 +4673,6 @@ FIELD_SITES = {
             "'completed'",
             ('job_id', 'lane', 'poll_after_ms', 'status', 'total_files', 'total_segments'),
         ),
-        ('sequencer_dark_response', 'status', "'legacy_dark'", ('outcomes', 'status')),
     ],
     'utils/sync/minimal_redrive.py': [
         ('_title_new_conversation', 'status', "'completed'", ('id', 'status', 'structured'))
@@ -4700,7 +4730,6 @@ FIELD_SITES = {
         )
     ],
     'utils/sync/wal_audio_coverage.py': [
-        ('_result', 'status', 'status', ('frame_maps', 'generated_paths', 'status', 'wav_paths')),
         ('apply_batch_wal_audio_coverage', 'status', "'abstained'", ('reason', 'stats', 'status')),
         ('apply_batch_wal_audio_coverage', 'status', "'abstained'", ('reason', 'stats', 'status')),
         ('apply_batch_wal_audio_coverage', 'status', "'abstained'", ('reason', 'stats', 'status')),

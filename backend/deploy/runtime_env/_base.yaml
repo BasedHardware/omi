@@ -2126,6 +2126,9 @@ environment_shared:
           OMI_LLM_GATEWAY_SERVICE_TOKEN:
             secret: OMI_LLM_GATEWAY_SERVICE_TOKEN
             version: latest
+          MEMORY_V3_CURSOR_SECRET:
+            secret: MEMORY_V3_CURSOR_SECRET
+            version: latest
         env:
           TRIAL_DECLINE_PUSH_MODE: {value: 'off', category: rollout}
           CONVERSATION_TERMINAL_FAMILY_MODE: {value: 'on', category: ops_kill}
@@ -2371,6 +2374,9 @@ environment_shared:
           MEMORY_TYPESENSE_COLLECTION:
             value: canonical_memory_atoms
             category: memory_rollout
+          MEMORY_V3_CURSOR_SECRET_VERSION:
+            value: '{env}-v1'
+            category: memory_rollout
           POSTHOG_HOST:
             category: telemetry
           BUCKET_FRAME_REQUESTS:
@@ -2514,6 +2520,8 @@ environment_shared:
           CALLS_RECAP_MODE: {value: 'off', category: rollout}
           SILENT_DEVICE_PUSH_MODE: {value: 'off', category: rollout}
           SUMMARY_READY_PUSH_MODE: {value: 'off', category: rollout}
+          FIRST_WEEK_SILENCE_PUSH_MODE: {value: 'off', category: rollout}
+          SKIP_DAY_SILENCE_PUSH_MODE: {value: 'off', category: rollout}
           TRIAL_DECLINE_PUSH_MODE: {value: 'off', category: rollout}
       x-connector-sync-job:
         flags:
@@ -2744,42 +2752,6 @@ environment_shared:
 # Offline read-lever evidence only: no rollout value authority.
 firestore_read_lever_policy:
   lever_expiry:
-    # SCA-6348: first late-erasure share. David decides the step to 100; expiry forces that decision.
-    overlay/prod/gke/backend-listen:
-      bpp_late_erasure_execute:
-        value: 10
-        expires: '2026-12-14'
-      lifecycle_record_pending_head:
-        value: 5
-        expires: '2026-12-12'
-    overlay/prod/cloud_run/services/backend:
-      bpp_late_erasure_execute:
-        value: 10
-        expires: '2026-12-14'
-    overlay/prod/cloud_run/services/backend-sync:
-      bpp_late_erasure_execute:
-        value: 10
-        expires: '2026-12-14'
-    overlay/prod/cloud_run/services/backend-integration:
-      bpp_late_erasure_execute:
-        value: 10
-        expires: '2026-12-14'
-    runtime/prod/cloud_run/services/backend:
-      bpp_late_erasure_execute:
-        value: 10
-        expires: '2026-12-14'
-    runtime/prod/cloud_run/services/backend-sync:
-      bpp_late_erasure_execute:
-        value: 10
-        expires: '2026-12-14'
-    runtime/prod/cloud_run/services/backend-integration:
-      bpp_late_erasure_execute:
-        value: 10
-        expires: '2026-12-14'
-    runtime/prod/cloud_run/services/backend-projection-pump:
-      bpp_late_erasure_execute:
-        value: 10
-        expires: '2026-12-14'
     base/gke/backend-listen:
       lifecycle_record_pending_head:
         value: 5
@@ -2869,9 +2841,6 @@ firestore_read_lever_policy:
         value: 5
         expires: '2026-12-12'
     overlay/prod/cloud_run/services/backend-sync-backfill:
-      bpp_late_erasure_execute:
-        value: 10
-        expires: '2026-12-14'
       lifecycle_record_pending_head:
         value: 5
         expires: '2026-12-12'
@@ -2880,9 +2849,6 @@ firestore_read_lever_policy:
         # Margin-40 panel F3: retain excluded backfill/worker shadow scope; no rollout expansion.
         expires: '2026-12-12'
     runtime/prod/gke/backend-listen:
-      bpp_late_erasure_execute:
-        value: 10
-        expires: '2026-12-14'
       lifecycle_record_pending_head:
         value: 5
         expires: '2026-12-12'
@@ -2895,9 +2861,6 @@ firestore_read_lever_policy:
         value: 5
         expires: '2026-12-12'
     runtime/prod/cloud_run/services/backend-sync-backfill:
-      bpp_late_erasure_execute:
-        value: 10
-        expires: '2026-12-14'
       lifecycle_record_pending_head:
         value: 5
         expires: '2026-12-12'
@@ -2926,9 +2889,6 @@ firestore_read_lever_policy:
         value: 5
         expires: '2026-12-12'
     chart/prod/backend-listen:
-      bpp_late_erasure_execute:
-        value: 10
-        expires: '2026-12-14'
       lifecycle_record_pending_head:
         value: 5
         expires: '2026-12-12'

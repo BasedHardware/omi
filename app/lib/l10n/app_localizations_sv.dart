@@ -477,7 +477,7 @@ class AppLocalizationsSv extends AppLocalizations {
   String get integrations => 'Integrationer';
 
   @override
-  String get feedbackBug => 'Återkoppling / Bugg';
+  String get suggestFeature => 'Föreslå en funktion';
 
   @override
   String get helpCenter => 'Hjälpcenter';
@@ -957,16 +957,6 @@ class AppLocalizationsSv extends AppLocalizations {
   @override
   String minsUsedThisMonth(String used, int limit) {
     return '$used av $limit min använt denna månad';
-  }
-
-  @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '$used av $limit ord använt denna månad';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '$used av $limit insikter vunna denna månad';
   }
 
   @override
@@ -4588,9 +4578,6 @@ class AppLocalizationsSv extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'Ingen specifik dataåtkomst konfigurerad.';
 
   @override
-  String get basicPlanDescription => '300 premium-minuter + obegränsat på enheten';
-
-  @override
   String get minutes => 'minuter';
 
   @override
@@ -5859,9 +5846,6 @@ class AppLocalizationsSv extends AppLocalizations {
   String get cloudProvider => 'Molnleverantör';
 
   @override
-  String get premiumMinutesInfo => '300 premiumminuter i månaden. Välj På enhet för obegränsad gratis transkription.';
-
-  @override
   String get viewUsage => 'Visa användning';
 
   @override
@@ -5937,9 +5921,6 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'Batteritömningen kommer att öka avsevärt.';
-
-  @override
-  String get premiumMinutesMonth => '300 premiumminuter i månaden. Välj På enhet för obegränsad gratis transkription. ';
 
   @override
   String get audioProcessedLocally => 'Ljud behandlas lokalt. Fungerar offline, mer privat, men använder mer batteri.';
@@ -10186,6 +10167,17 @@ class AppLocalizationsSv extends AppLocalizations {
       locale: localeName,
       other: '$count uppgifter',
       one: '1 uppgift',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String homeUnresolvedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Du har $count oavslutade uppgifter',
+      one: 'Du har 1 oavslutad uppgift',
     );
     return '$_temp0';
   }
@@ -15336,12 +15328,7 @@ class AppLocalizationsSv extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'Du har använt månadens $minutes minuter';
-  }
-
-  @override
-  String get freeCapBody => 'Omi spelar fortfarande in. Välj hur du vill fortsätta transkribera.';
+  String get freeCapBody => 'Omi spelar fortfarande in.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15354,6 +15341,12 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'Transkriberar dina väntande inspelningar';
+
+  @override
+  String get planChoiceRowTitle => 'Omi spelar fortfarande in';
+
+  @override
+  String get planChoiceRowSubtitle => 'Välj hur du vill fortsätta transkribera';
 
   @override
   String get freeCapPhoneSubtitle => 'Gratis. Förblir på tills du byter tillbaka.';
@@ -16293,7 +16286,7 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Finns den inte i listan? Slå på den, håll den nära telefonen och parkoppla den sedan som en ny enhet.';
+      'Enheter som redan har konfigurerats på den här telefonen finns i listan ovan och visas inte när du parkopplar en ny enhet. Finns den inte i listan? Slå på den, håll den nära telefonen och parkoppla den.';
 
   @override
   String get voiceSetupTitle => 'Lär Omi att känna igen röster';
@@ -17193,6 +17186,9 @@ class AppLocalizationsSv extends AppLocalizations {
   String get homeSampleConversationLine3 => 'Visst. Fredag kl. 10 är ledig. Ring senast onsdag så håller vi den.';
 
   @override
+  String get phoneOnlyDownloadAll => 'Ladda ner alla';
+
+  @override
   String get captureCheckSttKey => 'Kontrollera API-nyckeln';
 
   @override
@@ -17200,4 +17196,240 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'Telefonen är varm, pausar';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'Få $days dagar till gratis. Din provperiod pågår nu till $date.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'Få $days dagar till gratis';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'Klart. Din gratis provperiod pågår nu till $date.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '$price/mån första året';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '$price/mån nästa år';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'Faktureras en gång om året: $amount den $date, sedan $renewal per år. Inget debiteras i dag.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'Din plan byts till årsvis. Faktureras en gång om året: $amount den $date, sedan $renewal per år. Inget debiteras i dag.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return 'Stanna för $price/mån';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'Klart. Du debiteras $amount den $date.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount debiteras den $date';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'Det motsvarar $price/mån i ett år, sedan $renewal per år. Inget debiteras i dag.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'Din plan byts till årsvis. Det motsvarar $price/mån i ett år, sedan $renewal per år. Inget debiteras i dag.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'Behåll min plan';
+
+  @override
+  String get deviceCalendarTitle => 'Enhetens kalender';
+
+  @override
+  String get deviceCalendarConnectBody =>
+      'Synkronisera kalendrar från den här enheten för mötesanteckningar och chatt.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Kalenderåtkomst är avstängd. Slå på den i Inställningar.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Inga kalendrar på den här enheten.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'På den här enheten';
+
+  @override
+  String get deviceCalendarSynced => 'Kalendern är synkroniserad';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Ingen gratis provperiod';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, debiteras i dag';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Det här får du med Omi Pro.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'Ditt ljud är sparat på den här telefonen. Omi kommer att fortsätta försöka ladda upp det automatiskt.';
+
+  @override
+  String get syncBackupChecking => 'Omi kontrollerar om servern har tagit emot allt ljud som har spelats in live.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'Detta raderar alla $count ljudfiler i den här inspelningen.';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration på den här telefonen utan bekräftad transkription';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Granska inspelningar';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Skicka $duration av inspelningar från den här telefonen till Omi för transkription? Detta använder molnminuter.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Skicka till molnet';
+
+  @override
+  String get syncKeepOnPhone => 'Behåll på telefonen';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Dessa inspelningar är inte tillgängliga för transkription i molnet just nu. Försök igen senare.';
+
+  @override
+  String get checkingRecording => 'Kontrollerar inspelning…';
+
+  @override
+  String get noFailedRecordings => 'Inga misslyckade inspelningar';
+
+  @override
+  String get reprocessShort => 'Bearbeta igen';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count källor',
+      one: '1 källa',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'Projekt';
+
+  @override
+  String get taskProjectUnknown => 'Projektet är inte tillgängligt';
+
+  @override
+  String get taskProjectNew => 'Nytt projekt';
+
+  @override
+  String get taskProjectRename => 'Byt namn på projekt';
+
+  @override
+  String get taskProjectArchive => 'Arkivera projekt';
+
+  @override
+  String get taskProjectRestore => 'Återställ projekt';
+
+  @override
+  String get taskProjectAnchor => 'Välj en otilldelad uppgift för att starta det här projektet.';
+
+  @override
+  String get taskProjectName => 'Projektnamn';
+
+  @override
+  String get taskProjectMove => 'Flytta till projekt';
+
+  @override
+  String get taskProjectError => 'Det gick inte att uppdatera projektet. Försök igen.';
+
+  @override
+  String get taskProjectLoadError => 'Det gick inte att läsa in projekten.';
+
+  @override
+  String get taskProjectPartial =>
+      'Vissa uppgifter kunde inte flyttas. Kontrollera att projektet och uppgifterna har samma mål.';
+
+  @override
+  String get taskProjectArchived => 'Arkiverat';
+
+  @override
+  String get taskProjectMismatch => 'Välj ett öppet projekt med samma mål.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'Lades till i $name';
+  }
+
+  @override
+  String get taskProjectCreateFailed =>
+      'Det gick inte att skapa ett nytt projekt. Den här uppgiften kan redan ha ett projekt.';
+
+  @override
+  String get projectCreateAction => 'Skapa projekt';
+
+  @override
+  String get projectFirstTask => 'Första uppgiften';
+
+  @override
+  String get projectChooseTask => 'Välj en befintlig uppgift';
+
+  @override
+  String get projectNoProjects => 'Inga projekt än';
+
+  @override
+  String get projectEmptyHint => 'Gruppera relaterade uppgifter i ett projekt så att de hålls ihop.';
+
+  @override
+  String get projectAlreadyExists => 'Det finns redan ett projekt med det här namnet.';
+
+  @override
+  String get projectArchivedHint => 'Återställ det här projektet innan du lägger till uppgifter.';
+
+  @override
+  String get projectSavedTaskRetry => 'Uppgiften har sparats. Försök igen för att slutföra skapandet av projektet.';
+
+  @override
+  String get projectUseTask => 'Använd den här uppgiften';
+
+  @override
+  String get projectChooseTitle => 'Välj en uppgift';
+
+  @override
+  String get projectCreatedFeedback => 'Projektet har skapats';
+
+  @override
+  String get taskProjectPickerTitle => 'Projekt';
 }

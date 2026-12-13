@@ -151,7 +151,7 @@ def wire_common_stubs(install) -> SimpleNamespace:
     chat_db.get_chat_session = MagicMock(return_value=None)
     chat_db.get_messages = MagicMock(return_value=[])
     chat_db.get_cache_aligned_messages = MagicMock(return_value=[])
-    chat_db.add_message = MagicMock(side_effect=lambda uid, message_data: message_data)
+    chat_db.add_message = MagicMock(side_effect=lambda uid, message_data, *, voice_upload=False: message_data)
     chat_db.add_message_to_chat_session = MagicMock()
     install('database.conversations')
     apps_db = install('database.apps')
@@ -240,6 +240,10 @@ def wire_common_stubs(install) -> SimpleNamespace:
     evidence_erasure = _real_observability_module('speaker_evidence_erasure', 'SWEEP_STARTED')
     sys.modules['utils.observability.speaker_evidence_erasure'] = evidence_erasure
     observability.speaker_evidence_erasure = evidence_erasure
+    # utils.metrics also installs the logged exception-event counter (SCA-7910).
+    exception_events = _real_observability_module('exception_events', 'EXCEPTION_EVENTS')
+    sys.modules['utils.observability.exception_events'] = exception_events
+    observability.exception_events = exception_events
     # routers.chat -> routers.chat_video -> utils.multipart -> utils.sync.upload_response_attribution
     # imports the request read trace from utils.observability and registers the SCA-3376
     # omi_sync_upload_* counters at import; serve both real modules once per process.

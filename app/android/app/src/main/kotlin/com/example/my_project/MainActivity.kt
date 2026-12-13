@@ -31,6 +31,7 @@ class MainActivity: FlutterActivity() {
     private val CHANNEL = "com.friend.ios/notifyOnKill"
     private val NATIVE_BLE_TRANSCRIPT_CHANNEL = "com.friend.ios/native_ble_transcript"
     private var bleHostApiImpl: BleHostApiImpl? = null
+    private var deviceCalendarPlugin: DeviceCalendarPlugin? = null
 
     override fun configureFlutterEngine(@NonNull flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -52,6 +53,9 @@ class MainActivity: FlutterActivity() {
 
         // Register Phone Calls Plugin
         PhoneCallsPlugin.registerWith(flutterEngine, this)
+
+        // Read-only device calendars (CalendarContract) for meeting context
+        deviceCalendarPlugin = DeviceCalendarPlugin.register(flutterEngine, this)
 
         // Register Native BLE Pigeon APIs
         OmiBleManager.initialize(application)
@@ -109,6 +113,11 @@ class MainActivity: FlutterActivity() {
             // Device selected — start foreground service (Dart will call manageDevice)
             OmiBleForegroundService.startService(this, address, caller = "MainActivity.onActivityResult")
         }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        deviceCalendarPlugin?.onRequestPermissionsResult(requestCode, grantResults)
     }
 
     override fun onResume() {

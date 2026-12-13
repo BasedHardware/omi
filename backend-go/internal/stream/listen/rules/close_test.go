@@ -17,15 +17,15 @@ func TestPlanCloseCopiesWhatEachPeerSaidAndNamesTheEdgesOwnEndings(t *testing.T)
 		want  rules.Plan
 	}{
 		"Python's close is copied to the client": {
-			rules.Event{Cause: rules.CauseUpstreamClosed, Peer: coded}, rules.Plan{Client: closeWith(1008, "Conversation was deleted")},
+			rules.Event{Cause: rules.CauseUpstreamClosed, Peer: coded}, rules.Plan{Client: closeWith(1008, "Conversation was deleted"), Upstream: closeWith(1008, "Conversation was deleted")},
 		},
 		"Python's empty close stays empty": {
 			rules.Event{Cause: rules.CauseUpstreamClosed, Peer: rules.Peer{Ending: rules.EndedEmpty}},
-			rules.Plan{Client: rules.Side{Act: rules.ActCloseEmpty}},
+			rules.Plan{Client: rules.Side{Act: rules.ActCloseEmpty}, Upstream: rules.Side{Act: rules.ActCloseEmpty}},
 		},
 		"Python's dropped connection drops the client": {
 			rules.Event{Cause: rules.CauseUpstreamClosed, Peer: rules.Peer{Ending: rules.EndedDropped}},
-			rules.Plan{Client: rules.Side{Act: rules.ActDrop}},
+			rules.Plan{Client: rules.Side{Act: rules.ActDrop}, Upstream: rules.Side{Act: rules.ActDrop}},
 		},
 		"Python's handshake refusal is copied": {
 			rules.Event{Cause: rules.CauseUpstreamRefused, Status: 403}, rules.Plan{Client: rules.Side{Act: rules.ActRefuse, Status: 403}},
@@ -35,11 +35,11 @@ func TestPlanCloseCopiesWhatEachPeerSaidAndNamesTheEdgesOwnEndings(t *testing.T)
 		},
 		"the client's close is flushed then copied to Python": {
 			rules.Event{Cause: rules.CauseClientClosed, Peer: rules.Peer{Ending: rules.EndedWithCode, Code: 1000, Reason: "bye"}},
-			rules.Plan{FlushFirst: true, Upstream: closeWith(1000, "bye")},
+			rules.Plan{FlushFirst: true, Client: closeWith(1000, "bye"), Upstream: closeWith(1000, "bye")},
 		},
 		"the client's dropped connection drops Python's after the flush": {
 			rules.Event{Cause: rules.CauseClientClosed, Peer: rules.Peer{Ending: rules.EndedDropped}},
-			rules.Plan{FlushFirst: true, Upstream: rules.Side{Act: rules.ActDrop}},
+			rules.Plan{FlushFirst: true, Client: rules.Side{Act: rules.ActDrop}, Upstream: rules.Side{Act: rules.ActDrop}},
 		},
 		"a drain flushes and closes the client 1012 as uvicorn does": {
 			rules.Event{Cause: rules.CauseDrain}, rules.Plan{FlushFirst: true, Client: closeWith(1012, ""), Upstream: closeWith(1001, "")},

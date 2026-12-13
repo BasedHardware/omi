@@ -480,7 +480,7 @@ class AppLocalizationsEl extends AppLocalizations {
   String get integrations => 'Ενσωματώσεις';
 
   @override
-  String get feedbackBug => 'Σχόλια / Σφάλμα';
+  String get suggestFeature => 'Προτείνετε μια λειτουργία';
 
   @override
   String get helpCenter => 'Κέντρο Βοήθειας';
@@ -960,16 +960,6 @@ class AppLocalizationsEl extends AppLocalizations {
   @override
   String minsUsedThisMonth(String used, int limit) {
     return '$used από $limit λεπτά χρησιμοποιήθηκαν αυτόν τον μήνα';
-  }
-
-  @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '$used από $limit λέξεις χρησιμοποιήθηκαν αυτόν τον μήνα';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '$used από $limit πληροφορίες αποκτήθηκαν αυτόν τον μήνα';
   }
 
   @override
@@ -4621,9 +4611,6 @@ class AppLocalizationsEl extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'Δεν έχει ρυθμιστεί συγκεκριμένη πρόσβαση δεδομένων.';
 
   @override
-  String get basicPlanDescription => '300 premium λεπτά + απεριόριστα στη συσκευή';
-
-  @override
   String get minutes => 'λεπτά';
 
   @override
@@ -5898,10 +5885,6 @@ class AppLocalizationsEl extends AppLocalizations {
   String get cloudProvider => 'Πάροχος Cloud';
 
   @override
-  String get premiumMinutesInfo =>
-      '300 premium λεπτά τον μήνα. Επιλέξτε «Στη Συσκευή» για απεριόριστη δωρεάν μεταγραφή.';
-
-  @override
   String get viewUsage => 'Προβολή χρήσης';
 
   @override
@@ -5978,10 +5961,6 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'Η κατανάλωση μπαταρίας θα αυξηθεί σημαντικά.';
-
-  @override
-  String get premiumMinutesMonth =>
-      '300 premium λεπτά τον μήνα. Επιλέξτε «Στη Συσκευή» για απεριόριστη δωρεάν μεταγραφή. ';
 
   @override
   String get audioProcessedLocally =>
@@ -10253,6 +10232,17 @@ class AppLocalizationsEl extends AppLocalizations {
       locale: localeName,
       other: '$count εργασίες',
       one: '1 εργασία',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String homeUnresolvedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Έχεις $count εκκρεμείς εργασίες',
+      one: 'Έχεις 1 εκκρεμή εργασία',
     );
     return '$_temp0';
   }
@@ -15426,12 +15416,7 @@ class AppLocalizationsEl extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'Χρησιμοποιήσατε τα $minutes λεπτά αυτού του μήνα';
-  }
-
-  @override
-  String get freeCapBody => 'Το Omi συνεχίζει την εγγραφή. Επιλέξτε πώς θα συνεχιστεί η μεταγραφή.';
+  String get freeCapBody => 'Το Omi συνεχίζει την εγγραφή.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15444,6 +15429,12 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'Μεταγράφει τις εγγραφές σας σε αναμονή';
+
+  @override
+  String get planChoiceRowTitle => 'Το Omi συνεχίζει την εγγραφή';
+
+  @override
+  String get planChoiceRowSubtitle => 'Επιλέξτε πώς θα συνεχιστεί η μεταγραφή';
 
   @override
   String get freeCapPhoneSubtitle => 'Δωρεάν. Παραμένει ενεργό μέχρι να επιστρέψετε.';
@@ -16400,7 +16391,7 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Δεν εμφανίζεται στη λίστα; Ενεργοποιήστε την, κρατήστε την κοντά στο τηλέφωνό σας και, στη συνέχεια, συζεύξτε την ως νέα συσκευή.';
+      'Οι συσκευές που έχουν ήδη ρυθμιστεί σε αυτό το τηλέφωνο εμφανίζονται στη λίστα παραπάνω και δεν θα εμφανίζονται όταν κάνετε σύζευξη νέας συσκευής. Δεν εμφανίζεται στη λίστα; Ενεργοποιήστε τη, κρατήστε τη κοντά στο τηλέφωνό σας και κάντε τη σύζευξη.';
 
   @override
   String get voiceSetupTitle => 'Μάθετε στο Omi να αναγνωρίζει φωνές';
@@ -17309,6 +17300,9 @@ class AppLocalizationsEl extends AppLocalizations {
       'Εντάξει. Παρασκευή στις 10 είναι ελεύθερο. Πάρτε μας έως την Τετάρτη και θα το κρατήσουμε.';
 
   @override
+  String get phoneOnlyDownloadAll => 'Λήψη όλων';
+
+  @override
   String get captureCheckSttKey => 'Έλεγχος κλειδιού API';
 
   @override
@@ -17316,4 +17310,242 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'Τηλέφωνο ζεστό, παύση';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'Πάρτε $days επιπλέον ημέρες δωρεάν. Η δοκιμή σας διαρκεί τώρα έως τις $date.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'Πάρτε $days επιπλέον ημέρες δωρεάν';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'Έγινε. Η δωρεάν δοκιμή σας διαρκεί τώρα έως τις $date.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '$price/μήνα τον πρώτο χρόνο';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '$price/μήνα τον επόμενο χρόνο';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'Ετήσια χρέωση: $amount στις $date, μετά $renewal τον χρόνο. Σήμερα δεν χρεώνεται τίποτα.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'Το πρόγραμμά σας αλλάζει σε ετήσιο. Ετήσια χρέωση: $amount στις $date, μετά $renewal τον χρόνο. Σήμερα δεν χρεώνεται τίποτα.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return 'Μείνετε με $price/μήνα';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'Έγινε. Θα χρεωθείτε $amount στις $date.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return 'Χρέωση $amount στις $date';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'Δηλαδή $price/μήνα για έναν χρόνο, μετά $renewal τον χρόνο. Σήμερα δεν χρεώνεται τίποτα.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'Το πρόγραμμά σας αλλάζει σε ετήσιο. Δηλαδή $price/μήνα για έναν χρόνο, μετά $renewal τον χρόνο. Σήμερα δεν χρεώνεται τίποτα.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'Διατήρηση του προγράμματός μου';
+
+  @override
+  String get deviceCalendarTitle => 'Ημερολόγιο συσκευής';
+
+  @override
+  String get deviceCalendarConnectBody =>
+      'Συγχρονίστε ημερολόγια από αυτήν τη συσκευή για σημειώσεις συσκέψεων και συνομιλία.';
+
+  @override
+  String get deviceCalendarAccessOff =>
+      'Η πρόσβαση στο ημερολόγιο είναι απενεργοποιημένη. Ενεργοποιήστε τη στις Ρυθμίσεις.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Δεν υπάρχουν ημερολόγια σε αυτήν τη συσκευή.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'Σε αυτήν τη συσκευή';
+
+  @override
+  String get deviceCalendarSynced => 'Το ημερολόγιο συγχρονίστηκε';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Χωρίς δωρεάν δοκιμή';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, χρέωση σήμερα';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Δείτε τι παίρνετε με το Omi Pro.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'Ο ήχος σας είναι αποθηκευμένος σε αυτό το τηλέφωνο. Το Omi θα συνεχίσει να προσπαθεί να τον ανεβάσει αυτόματα.';
+
+  @override
+  String get syncBackupChecking => 'Το Omi ελέγχει αν ο διακομιστής έλαβε όλο τον ήχο που ηχογραφήθηκε ζωντανά.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'Αυτό θα διαγράψει όλα τα $count αρχεία ήχου αυτής της εγγραφής.';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration σε αυτό το τηλέφωνο χωρίς επιβεβαιωμένη μεταγραφή';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Επισκόπηση ηχογραφήσεων';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Αποστολή $duration ηχογραφήσεων από αυτό το τηλέφωνο στο Omi για μεταγραφή; Αυτό χρησιμοποιεί λεπτά cloud.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Αποστολή στο cloud';
+
+  @override
+  String get syncKeepOnPhone => 'Διατήρηση στο τηλέφωνο';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Αυτές οι ηχογραφήσεις δεν είναι διαθέσιμες προς το παρόν για μεταγραφή στο cloud. Παρακαλώ δοκιμάστε ξανά αργότερα.';
+
+  @override
+  String get checkingRecording => 'Έλεγχος εγγραφής…';
+
+  @override
+  String get noFailedRecordings => 'Δεν υπάρχουν αποτυχημένες εγγραφές';
+
+  @override
+  String get reprocessShort => 'Επανεπεξεργασία';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count πηγές',
+      one: '1 πηγή',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'Έργα';
+
+  @override
+  String get taskProjectUnknown => 'Το έργο δεν είναι διαθέσιμο';
+
+  @override
+  String get taskProjectNew => 'Νέο έργο';
+
+  @override
+  String get taskProjectRename => 'Μετονομασία έργου';
+
+  @override
+  String get taskProjectArchive => 'Αρχειοθέτηση έργου';
+
+  @override
+  String get taskProjectRestore => 'Επαναφορά έργου';
+
+  @override
+  String get taskProjectAnchor => 'Επιλέξτε μια εργασία χωρίς ανάθεση για να ξεκινήσετε αυτό το έργο.';
+
+  @override
+  String get taskProjectName => 'Όνομα έργου';
+
+  @override
+  String get taskProjectMove => 'Μετακίνηση σε έργο';
+
+  @override
+  String get taskProjectError => 'Δεν ήταν δυνατή η ενημέρωση του έργου. Δοκιμάστε ξανά.';
+
+  @override
+  String get taskProjectLoadError => 'Δεν ήταν δυνατή η φόρτωση των έργων.';
+
+  @override
+  String get taskProjectPartial =>
+      'Δεν ήταν δυνατή η μετακίνηση ορισμένων εργασιών. Ελέγξτε ότι το έργο και οι εργασίες έχουν τον ίδιο στόχο.';
+
+  @override
+  String get taskProjectArchived => 'Αρχειοθετημένο';
+
+  @override
+  String get taskProjectMismatch => 'Επιλέξτε ένα ανοιχτό έργο με τον ίδιο στόχο.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'Προστέθηκε στο $name';
+  }
+
+  @override
+  String get taskProjectCreateFailed =>
+      'Δεν ήταν δυνατή η δημιουργία νέου έργου. Ενδέχεται η εργασία να έχει ήδη έργο.';
+
+  @override
+  String get projectCreateAction => 'Δημιουργία έργου';
+
+  @override
+  String get projectFirstTask => 'Πρώτη εργασία';
+
+  @override
+  String get projectChooseTask => 'Επιλογή υπάρχουσας εργασίας';
+
+  @override
+  String get projectNoProjects => 'Δεν υπάρχουν έργα ακόμη';
+
+  @override
+  String get projectEmptyHint => 'Ομαδοποιήστε τις σχετικές εργασίες σε ένα έργο για να τις έχετε μαζί.';
+
+  @override
+  String get projectAlreadyExists => 'Υπάρχει ήδη ένα έργο με αυτό το όνομα.';
+
+  @override
+  String get projectArchivedHint => 'Επαναφέρετε αυτό το έργο πριν προσθέσετε εργασίες.';
+
+  @override
+  String get projectSavedTaskRetry =>
+      'Η εργασία αποθηκεύτηκε. Δοκιμάστε ξανά για να ολοκληρώσετε τη δημιουργία του έργου.';
+
+  @override
+  String get projectUseTask => 'Χρήση αυτής της εργασίας';
+
+  @override
+  String get projectChooseTitle => 'Επιλογή εργασίας';
+
+  @override
+  String get projectCreatedFeedback => 'Το έργο δημιουργήθηκε';
+
+  @override
+  String get taskProjectPickerTitle => 'Έργο';
 }

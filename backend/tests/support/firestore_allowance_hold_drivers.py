@@ -39,6 +39,12 @@ def entries():
             ),
         ),
         DriverEntry(
+            'database.batch_pipeline_admission_view.read_held_units',
+            domains={'store': stores, 'after': [None, (1.0, 'previous')]},
+            base={'owner_key': 'synthetic-owner-hash'},
+            neutrals={'limit': (250, 'page bound only'), 'timeout': (3.0, 'RPC deadline')},
+        ),
+        DriverEntry(
             'database.batch_pipeline_store.FirestoreStore.packing_candidates',
             domains={'self': stores},
             base={'owner_key': 'synthetic-owner-hash'},

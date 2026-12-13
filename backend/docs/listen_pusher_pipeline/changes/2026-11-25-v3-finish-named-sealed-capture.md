@@ -59,4 +59,4 @@ New `omi_conversations_v3_finish_no_pointer_total` outcomes are
 `named_recording_cut`, `named_recording_requested`, `named_not_finishable`,
 `named_superseded` and `already_visible`.
 `CONVERSATIONS_V3_FINISH_NO_POINTER=off` still restores the lookup-miss 404.
-[Pipeline contract](../../listen_pusher_pipeline.mdx#recording-derived-conversations-v3)
+[Pipeline contract](../conversations-v3.md#recording-derived-conversations-v3)

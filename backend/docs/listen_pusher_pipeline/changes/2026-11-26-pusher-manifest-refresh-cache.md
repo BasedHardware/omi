@@ -10,6 +10,6 @@ validation. Cache admission requires the same custody checks.
 Release owns the flag after full custody review. The [rollout and readback
 runbook](../../runbooks/private-sync-inventory-manifest-reuse.md) describes the
 comparison and the settled billing proof. The [retained seal proof
-rules](../../listen_pusher_pipeline.mdx#retained-seal-proof-rules) and the
-[Pusher cache contract](../../listen_pusher_pipeline.mdx#pusher-playback-inventory-manifest-reuse)
+rules](../record-seal-and-scheduling.md#retained-seal-proof-rules) and the
+[Pusher cache contract](../audio-custody-and-playback.md#pusher-playback-inventory-manifest-reuse)
 apply.

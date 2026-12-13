@@ -180,7 +180,10 @@ class _RecordingDetailSheetState extends State<_RecordingDetailSheet> {
                   ),
                   const SizedBox(height: 32),
                   // Past the server's age limit it can only be played, shared or deleted.
-                  if (phoneOnlyTooOld(rec, clock.now()))
+                  if (rec.onDeviceOnly)
+                    Text(l10n.onDeviceAudioWaiting,
+                        textAlign: TextAlign.center, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary))
+                  else if (phoneOnlyTooOld(rec, clock.now()))
                     Text(
                       l10n.phoneOnlyTooOld,
                       key: const ValueKey('recording_detail_too_old'),

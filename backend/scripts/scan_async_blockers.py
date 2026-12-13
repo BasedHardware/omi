@@ -105,7 +105,11 @@ def get_db_imports(source: str) -> Tuple[Set[str], Set[str]]:
                 for alias in node.names:
                     # Construction of an async Redis client is lazy. Socket I/O
                     # starts when the caller awaits a command or subscription.
-                    if node.module == 'database.redis_connection' and alias.name == 'create_async_redis_client':
+                    # The username helper only reads the environment.
+                    if node.module == 'database.redis_connection' and alias.name in (
+                        'create_async_redis_client',
+                        'redis_username_kwargs',
+                    ):
                         continue
                     db_names.add(alias.asname or alias.name)
         if isinstance(node, ast.ImportFrom) and node.module == 'firebase_admin':

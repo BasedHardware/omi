@@ -1516,7 +1516,7 @@ class Projector:
             walk = self._walk(owner_id, recovered=recovered, limit=limit, budget_seconds=budget_seconds)
         if walk.more and owner_drain_enabled():
             self.request_drain(owner_id, reason='targeted_wake')
-        logger.info(
+        logger.debug(
             'event=batch_projection action=owner_chain outcome=summary advanced=%d followups=%d stop=%s',
             len(walk.advanced),
             len(walk.followups),
@@ -1587,7 +1587,7 @@ class Projector:
                     projection_claim(self.store.store.namespace, owner_key(owner_id)),
                 )
                 if not acquired:
-                    logger.info('event=batch_projection action=owner_chain outcome=claim_busy')
+                    logger.debug('event=batch_projection action=owner_chain outcome=claim_busy')
                     return Walk([], [], stop='claim_busy')
             if prefetch is None and budget_seconds > 0:
                 prefetch = self.chain_prefetch(owner_id)

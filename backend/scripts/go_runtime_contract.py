@@ -7,9 +7,9 @@ go-live surfaced all three as runtime failures instead of red builds:
 1. Workerd Workload Identity: when prod workerd can serve ``erase`` or ``intake`` (``values-prod.yaml``
    enables it, or the ``gcp_backend.yml`` release step wires its ``WORKERD_*_ENABLED`` variable), the
    chart must bind a Google service account (``firestoreServiceAccount``), or Firestore calls fail.
-2. Workerd vendor keys: every key ``sessionVendors`` (``cmd/workerd/session_runtime.go``) reads to
-   enable a vendor route must be mounted non-optionally in ``templates/deployment.yaml``. A missing
-   optional key starts the pod with the route absent, and ``session_http.go`` rejects those chunks.
+2. Workerd vendor keys: every key read in session_config.go and used to register a vendor in
+   session_runtime.go must be mounted non-optionally in templates/deployment.yaml. Missing keys
+   prevent workerd from starting with sessions enabled.
 3. Python env parity: every ``GO_BATCH_*`` / ``GO_QUEUE_ERASE_*`` env read in the Python Go callers is
    declared for prod Cloud Run (rendered ``runtime_env.yaml`` from ``runtime_env/prod.overlay.yaml``,
    or a carried ``ops/live_only.yaml`` name), and every ``BATCH_PIPELINE_GO_COMPUTE_*`` read is
@@ -48,6 +48,7 @@ WORKERD_VALUES_PROD = f'{WORKERD_CHART}/values-prod.yaml'
 WORKERD_DEPLOYMENT = f'{WORKERD_CHART}/templates/deployment.yaml'
 WORKERD_SERVICE_ACCOUNT = f'{WORKERD_CHART}/templates/serviceaccount.yaml'
 RELEASE_WORKFLOW = '.github/workflows/gcp_backend.yml'
+SESSION_CONFIG = 'backend-go/cmd/workerd/session_config.go'
 SESSION_RUNTIME = 'backend-go/cmd/workerd/session_runtime.go'
 SESSION_ROUTES = 'backend-go/internal/session/session.go'
 
@@ -68,6 +69,7 @@ INPUT_PATHS = (
     WORKERD_DEPLOYMENT,
     WORKERD_SERVICE_ACCOUNT,
     RELEASE_WORKFLOW,
+    SESSION_CONFIG,
     SESSION_RUNTIME,
     SESSION_ROUTES,
     *PYTHON_READERS,
@@ -203,11 +205,8 @@ def check_workerd_identity(sources: Sources) -> dict[str, str]:
 # Invariant 2: workerd vendor keys.
 # --------------------------------------------------------------------------------------------------
 
-_GO_FUNC = re.compile(r'^func sessionVendors\(.*?^}', re.MULTILINE | re.DOTALL)
-_VENDOR_ENV_CALL = re.compile(r'\b(?:lookup|os\.Getenv)\("([A-Z][A-Z0-9_]*)"\)')
-_VENDOR_ROUTE_NEAR = re.compile(
-    r'\b(?:lookup|os\.Getenv)\("([A-Z][A-Z0-9_]*)"\)[^}]*?vendors\[session\.(\w+)\]', re.DOTALL
-)
+_VENDOR_LOOKUP = re.compile(r'^\s*s\.(\w+), _ = lookup\("([A-Z][A-Z0-9_]*)"\)', re.MULTILINE)
+_VENDOR_ROUTE = re.compile(r'^\s*vendors\[session\.(\w+)\] = \w+\.\w+\(s\.(\w+)', re.MULTILINE)
 _ROUTE_CONST = re.compile(r'^\s*(\w+)\s+Route\s*=\s*"([^"]+)"', re.MULTILINE)
 _RANGE_BLOCK = re.compile(
     r'\{\{-?\s*range\s+\$\w+\s*:=\s*list\s+((?:"[A-Z0-9_]+"\s*)+)-?\}\}(.*?)\{\{-?\s*end\s*-?\}\}', re.DOTALL
@@ -216,15 +215,14 @@ _ENV_ITEM_START = re.compile(r'^\s*-\s+(?:name:|\{name:)', re.MULTILINE)
 
 
 def vendor_route_keys(sources: Sources) -> dict[str, str]:
-    """Env key -> route value for every env key ``sessionVendors`` reads."""
-    runtime = sources.text(SESSION_RUNTIME) or ''
+    """Match vendor constructor arguments to the env lookups that populate sessionConfig."""
+    lookups = dict(_VENDOR_LOOKUP.findall(sources.text(SESSION_CONFIG) or ''))
     routes = dict(_ROUTE_CONST.findall(sources.text(SESSION_ROUTES) or ''))
-    match = _GO_FUNC.search(runtime)
-    body = match.group(0) if match else ''
-    near_routes = {key: routes.get(const, const.lower()) for key, const in _VENDOR_ROUTE_NEAR.findall(body)}
     keys: dict[str, str] = {}
-    for key in _VENDOR_ENV_CALL.findall(body):
-        keys[key] = near_routes.get(key, key.removesuffix('_API_KEY').lower())
+    for const, field_name in _VENDOR_ROUTE.findall(sources.text(SESSION_RUNTIME) or ''):
+        if field_name not in lookups:
+            return {}  # Fail the scan even if other vendors still resolve.
+        keys[lookups[field_name]] = routes.get(const, const.lower())
     return keys
 
 
@@ -250,7 +248,7 @@ def check_workerd_vendor_keys(sources: Sources) -> dict[str, str]:
     if not keys:
         return {
             'workerd-vendor-scan|prod|sessionVendors': (
-                f'found no vendor-key reads in sessionVendors ({SESSION_RUNTIME}); '
+                f'could not trace vendor keys from {SESSION_RUNTIME} to {SESSION_CONFIG}; '
                 'update this contract to the new vendor wiring'
             )
         }
@@ -263,8 +261,8 @@ def check_workerd_vendor_keys(sources: Sources) -> dict[str, str]:
             )
         elif mounts[key]:
             violations[f'workerd-vendor-key-optional|prod|{key}'] = (
-                f'{WORKERD_DEPLOYMENT} mounts {key} with optional: true; a missing Secret key starts workerd '
-                f'without the {route} route and session_http rejects its chunks'
+                f'{WORKERD_DEPLOYMENT} mounts {key} with optional: true; a missing Secret key '
+                f'for {route} prevents session startup'
             )
     return violations
 

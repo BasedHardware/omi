@@ -116,6 +116,8 @@ from utils.overage import (
 from utils.executors import db_executor, stripe_executor, run_blocking
 from utils.log_sanitizer import sanitize
 from utils import monthly_switch, yearly_switch, yearly_switch_price_test
+from utils import omi_flags
+from utils import onboarding_paywall_tests as paywall_tests
 import os
 import logging
 
@@ -537,10 +539,10 @@ def _try_reactivate_subscription(uid: str, target_price_id: str) -> dict | None:
         if status in stripe_utils.TERMINAL_SUBSCRIPTION_STATUSES:
             return None
 
-        # Check if subscription is active but scheduled to cancel. A prepaid no-card subscription is
-        # never un-cancelled (it has no card to renew with): it falls through to the 409 below.
+        # Check if subscription is active or in its free trial but scheduled to cancel. A prepaid no-card
+        # subscription is never un-cancelled (it has no card to renew with): it falls through to the 409 below.
         if (
-            status == 'active'
+            status in ('active', 'trialing')
             and stripe_sub_dict.get('cancel_at_period_end') == True
             and not prepaid_code_config.is_prepaid_subscription(stripe_sub_dict)
         ):
@@ -552,7 +554,7 @@ def _try_reactivate_subscription(uid: str, target_price_id: str) -> dict | None:
                 resumed = stripe.Subscription.modify(
                     current_subscription.stripe_subscription_id, cancel_at_period_end=False
                 )
-                if resumed.get('status') != 'active' or resumed.get('cancel_at_period_end') is not False:
+                if resumed.get('status') != status or resumed.get('cancel_at_period_end') is not False:
                     raise HTTPException(status_code=503, detail="Could not confirm subscription reactivation.")
                 if recovered_from_stripe:
                     current_subscription.cancel_at_period_end = False
@@ -988,6 +990,22 @@ def create_checkout_session_endpoint(
         resolved_checkout_promo_id = resolved_promotion.id
         resolved_checkout_attribution = stripe_utils.promotion_code_attribution(resolved_promotion)
 
+    # A trial is only for a first-time subscriber. A client that asked for one on behalf of a former
+    # subscriber promised something this checkout cannot give, so refuse rather than charge at once.
+    # Checked before either reactivation path: a stale free-trial button must never undo a scheduled
+    # cancellation (reactivation clears cancel_at_period_end); a plain resubscribe sends no trial.
+    if request.trial_days and (users_db.get_stripe_customer_id(uid) or play_subscriptions_db.is_play_customer(uid)):
+        raise HTTPException(status_code=400, detail="trial_unavailable")
+    # Trial-terms experiment: a reader assigned yearly-only gets free days on the yearly plan alone.
+    if request.trial_days and paywall_tests.monthly_trial_refused(
+        uid,
+        request.price_id,
+        platform=x_app_platform,
+        resolve=omi_flags.resolve,
+        stored=lambda: users_db.get_onboarding_paywall_test_arms(uid),
+    ):
+        raise HTTPException(status_code=400, detail="trial_unavailable")
+
     # Only the exact current JPY price may reactivate; never open new Checkout.
     if management_only and currency_binding is not None:
         current = users_db.get_user_subscription(uid)
@@ -1027,10 +1045,6 @@ def create_checkout_session_endpoint(
     # Normal checkout flow for new subscriptions (Scenario B or first-time subscribers)
     idempotency_key = str(uuid.uuid4())
     existing_customer_id = users_db.get_stripe_customer_id(uid)
-    # A trial is only for a first-time subscriber. A client that asked for one on behalf of a former
-    # subscriber promised something this checkout cannot give, so refuse rather than charge at once.
-    if request.trial_days and (existing_customer_id or play_subscriptions_db.is_play_customer(uid)):
-        raise HTTPException(status_code=400, detail="trial_unavailable")
     trial_period_days = request.trial_days or None
     try:
         checkout_options = {
@@ -1292,6 +1306,18 @@ def upgrade_subscription_endpoint(
                 raise HTTPException(status_code=400, detail="Invalid or expired promotion code.")
             resolved_promo_id = promo_list.data[0].id
 
+        # Check before releasing a schedule or swapping plans. A cross-plan change also preserves a running trial.
+        trialing = stripe_sub.get('status') == 'trialing'
+        trial_end = stripe_sub.get('trial_end')
+        if trialing and paywall_tests.monthly_trial_refused(
+            uid,
+            request.price_id,
+            platform=http_request.headers.get('X-App-Platform') if http_request is not None else None,
+            resolve=omi_flags.resolve,
+            stored=lambda: users_db.get_onboarding_paywall_test_arms(uid),
+        ):
+            raise HTTPException(status_code=400, detail="trial_unavailable")
+
         # A previously-scheduled change (e.g. monthly→annual) leaves a schedule
         # attached to the subscription, which Stripe then refuses to modify or
         # re-schedule. Release it first so the user can switch plans again.
@@ -1335,8 +1361,7 @@ def upgrade_subscription_endpoint(
         # ends the trial and bills the full current price at once (#23298). Only Stripe's status
         # says trialing; the stored status never does. Every swap issues a new latest_invoice, so
         # the key replays a retry of this change, never a later switch back.
-        trial_end = stripe_sub.get('trial_end')
-        if stripe_sub.get('status') == 'trialing' and trial_end:
+        if trialing and trial_end:
             modify_params = {
                 'items': [{'id': current_item_id, 'price': request.price_id}],
                 'proration_behavior': 'none',
@@ -2122,17 +2147,25 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                 subscription_obj, grant_cancel_grace=True, now=now, period_paid=period_paid
             )
             stale_guard = late_subscription_event.guard_enabled()
-            if (
-                new_subscription
-                and stale_guard
-                and is_paid_plan(new_subscription.plan)
-                and await run_blocking(stripe_executor, late_subscription_event.paid_snapshot_is_late, subscription_obj)
-            ):
-                logger.info(
-                    f"Ignoring late {event['type']} (sub {subscription_obj.get('id')}) for user {uid}: "
-                    "Stripe no longer reports the subscription as active."
+            if new_subscription and stale_guard and is_paid_plan(new_subscription.plan):
+                live_subscription = await run_blocking(
+                    stripe_executor, late_subscription_event.resolve_stale_paid_snapshot, subscription_obj
                 )
-                return {"status": "success", "message": "Late subscription event ignored."}
+                if live_subscription is not None:
+                    if live_subscription.get('status') not in late_subscription_event.LIVE_PAID_STATUSES:
+                        logger.info(
+                            f"Ignoring late {event['type']} (sub {subscription_obj.get('id')}) for user {uid}: "
+                            "Stripe no longer reports the subscription as active."
+                        )
+                        return {"status": "success", "message": "Late subscription event ignored."}
+                    logger.info(
+                        f"Projecting live state for late {event['type']} (sub {subscription_obj.get('id')}) "
+                        f"for user {uid}: a newer paid snapshot already landed."
+                    )
+                    subscription_obj = live_subscription
+                    new_subscription = _build_subscription_from_stripe_object(
+                        subscription_obj, grant_cancel_grace=True, now=now, period_paid=period_paid
+                    )
             if new_subscription:
                 if (
                     is_paid_plan(new_subscription.plan)
