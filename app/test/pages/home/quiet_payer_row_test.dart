@@ -660,32 +660,37 @@ void main() {
   });
 
   // Full Home with the real slot and gate: flutter test --dart-define=OMI_HOME_QUIET_OWNER_ROW=1
-  // --dart-define=OMI_RENDER_OUTPUT=<dir> --plain-name 'render quiet owner row' <this file>
+  // --dart-define=OMI_RENDER_OUTPUT=<dir> --plain-name 'render quiet owner' <this file>
   if (const String.fromEnvironment('OMI_HOME_QUIET_OWNER_ROW') == '1' && surfaceRenderOutput.isNotEmpty) {
-    testWidgets('render quiet owner row in Home', (tester) async {
-      SharedPreferencesUtil().uid = 'owner-uid';
-      final usage = UsageProvider(subscriptionRequest: () async => _free);
-      addTearDown(usage.dispose);
-      await usage.fetchSubscription();
-      final v3 = ConversationsV3Provider(fetchLive: () async => const ApiSuccess(ConversationsLiveRead(v3: false)));
-      addTearDown(v3.dispose);
-      await pumpHomeShell(
-        tester,
-        brightness: Brightness.light,
-        conversations: sampleHomeConversations(_now.subtract(const Duration(days: 7))),
-        device: AuditDeviceProvider(device: sampleRenderPendant),
-        providers: [
-          ChangeNotifierProvider<UsageProvider>.value(value: usage),
-          ChangeNotifierProvider<ConversationsV3Provider>.value(value: v3),
-          ChangeNotifierProvider<SyncProvider>(create: (_) => _FakeSync()),
-        ],
-      );
-      await tester.pump(const Duration(seconds: 1));
-      await tester.pump();
-      expect(_row, findsOneWidget);
-      await captureRenderFrame(tester, '001-mobile-ios-home-quiet-owner-row', outputDir: surfaceRenderOutput);
-      await tester.pumpWidget(const SizedBox.shrink());
-    });
+    for (final (name, response, shown) in [
+      ('001-mobile-ios-home-quiet-owner-row', _free, true),
+      ('002-mobile-ios-home-held-audio-no-quiet-row', _holding(_serverHolds.values.first, free: true), false),
+    ]) {
+      testWidgets('render quiet owner $name', (tester) async {
+        SharedPreferencesUtil().uid = 'owner-uid';
+        final usage = UsageProvider(subscriptionRequest: () async => response);
+        addTearDown(usage.dispose);
+        await usage.fetchSubscription();
+        final v3 = ConversationsV3Provider(fetchLive: () async => const ApiSuccess(ConversationsLiveRead(v3: false)));
+        addTearDown(v3.dispose);
+        await pumpHomeShell(
+          tester,
+          brightness: Brightness.light,
+          conversations: sampleHomeConversations(_now.subtract(const Duration(days: 7))),
+          device: AuditDeviceProvider(device: sampleRenderPendant),
+          providers: [
+            ChangeNotifierProvider<UsageProvider>.value(value: usage),
+            ChangeNotifierProvider<ConversationsV3Provider>.value(value: v3),
+            ChangeNotifierProvider<SyncProvider>(create: (_) => _FakeSync()),
+          ],
+        );
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pump();
+        expect(_row, shown ? findsOneWidget : findsNothing);
+        await captureRenderFrame(tester, name, outputDir: surfaceRenderOutput);
+        await tester.pumpWidget(const SizedBox.shrink());
+      });
+    }
   }
 
   test('only yearly-switch answers past the interval check count as a paid monthly price', () {
