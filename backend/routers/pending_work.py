@@ -136,7 +136,9 @@ def retry_all(
     request: RetryAllRequest, background_tasks: BackgroundTasks, uid: str = Depends(auth.get_current_user_uid)
 ):
     # Bounded: one transaction stages a few writes per claimed item and runs each paid retry inline.
-    items = [item for item in store.list_items(uid, limit=RETRY_ALL_LIMIT) if item['retryable']]
+    # The remainder is reported as has_more and claimed by the next batch key.
+    retryable = [item for item in store.list_items(uid) if item['retryable']]
+    items, has_more = retryable[:RETRY_ALL_LIMIT], len(retryable) > RETRY_ALL_LIMIT
     request_ref = (
         db.collection('users')
         .document(uid)
@@ -178,7 +180,7 @@ def retry_all(
                 owned.append((item['id'], operation))
         for method, args, kwargs in writes:
             getattr(transaction, method)(*args, **kwargs)
-        response = {'operations': operations}
+        response = {'operations': operations, 'has_more': has_more}
         transaction.set(request_ref, {'response': response})
         return response, owned
 

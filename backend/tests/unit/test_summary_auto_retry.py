@@ -444,7 +444,9 @@ def test_scheduler_reports_a_failed_scan_as_503(monkeypatch):
     app.dependency_overrides[route.verify_cloud_tasks_oidc] = lambda: 0
 
     def unreadable(*a, **kw):
-        raise RuntimeError('firestore unavailable')
+        from google.api_core.exceptions import ServiceUnavailable
+
+        raise ServiceUnavailable('firestore unavailable')
 
     monkeypatch.setattr(queue, 'due_page', unreadable)
     result = TestClient(app).post('/v2/summary-auto-retry/sweep')

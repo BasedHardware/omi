@@ -1,8 +1,10 @@
 """Internal Scheduler entrypoint for the automatic summary retry sweep (SCA-6950)."""
 
+import concurrent.futures
 import logging
 
 from fastapi import APIRouter, Depends, Response
+from google.api_core.exceptions import GoogleAPIError
 
 from database.firestore_read_origin import read_origin
 from routers.pending_work import run_claimed_retry
@@ -17,8 +19,8 @@ router = APIRouter()
 async def sweep_summary_auto_retry(response: Response, _retry_count: int = Depends(verify_cloud_tasks_oidc)):
     try:
         counts = await run_pass(run_claimed_retry)
-    except Exception as error:
-        # A failed claim scan made no progress: report it to the scheduler as a dependency outage.
+    except (GoogleAPIError, concurrent.futures.TimeoutError, TimeoutError) as error:
+        # A failed claim scan made no progress: report the dependency outage. Other defects stay 500.
         logging.getLogger(__name__).warning(
             'event=summary_auto_retry_sweep outcome=error exception_type=%s', type(error).__name__
         )
