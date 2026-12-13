@@ -28,6 +28,7 @@ from typing import Any
 
 from prometheus_client import Counter
 
+from config import historical_tier
 from config.policy.kill_switches import kill_switch
 from config.server_batch import MARKER as SERVER_BATCH_ONLY
 from database.batch_realtime_webhook_claims import try_claim_batch_realtime_webhook_delivery
@@ -266,6 +267,9 @@ def dispatch_batch_realtime_webhooks(
             return _record(BatchRealtimeWebhookOutcome.SKIPPED_EMPTY)
         if binding.is_locked or (conversation or {}).get('is_locked') is True:
             return _record(BatchRealtimeWebhookOutcome.SKIPPED_LOCKED)
+        if historical_tier.is_historical(conversation or {}):
+            # Old speech (recovered speech among it) is never streamed to apps.
+            return _record(BatchRealtimeWebhookOutcome.SKIPPED_HISTORICAL)
         if (entry or {}).get('projection_redriven_at') or (receipt or {}).get('silent_redrive') is True:
             return _record(BatchRealtimeWebhookOutcome.SKIPPED_REDRIVE)
         if binding.record_origin and not _server_batch_only(job, conversation):

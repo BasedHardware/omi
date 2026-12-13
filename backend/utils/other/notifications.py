@@ -28,7 +28,6 @@ from utils.daily_summary_validation import require_daily_summary
 from utils.executors import db_executor, open_loops_executor, postprocess_executor, run_blocking
 from utils.conversations.relevance_content import exclude_from_derived
 from utils.llm.external_integrations import generate_comprehensive_daily_summary
-from config.batch_pipeline import PLACEMENT_RUN_FIELD
 from config.refactor_modes import serving_for
 from utils.llm.daily_recap_fingerprint import input_fingerprint, FINGERPRINT_FIELD
 from utils.llm.notes_refactor_metrics import shadow as record_notes_shadow
@@ -273,7 +272,7 @@ def _legacy_generate_and_store_daily_summary(
             return None, False, _DECLINE_NO_CONVERSATIONS
 
         conversations = deserialize_conversations(
-            [c for c in conversations_data if not c.get('is_locked') and not c.get(PLACEMENT_RUN_FIELD)]
+            [convo_data for convo_data in conversations_data if not convo_data.get('is_locked')]
         )
         conversations = [c for c in conversations if not exclude_from_derived(uid, c, consumer='daily_summary')]
         if not conversations:

@@ -1288,6 +1288,7 @@ class BatchRealtimeWebhookOutcome(StrEnum):
     SKIPPED_DISABLED = 'skipped_disabled'
     SKIPPED_EMPTY = 'skipped_empty'
     SKIPPED_LOCKED = 'skipped_locked'
+    SKIPPED_HISTORICAL = 'skipped_historical'
     SKIPPED_REDRIVE = 'skipped_redrive'
     SKIPPED_LIVE_COVERED = 'skipped_live_covered'
     SKIPPED_STALE = 'skipped_stale'

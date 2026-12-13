@@ -353,7 +353,7 @@ def test_notifications_turned_off_since_the_listing_stops_the_push(world: World)
         (None, 'conversation_gone'),
         ({'hidden': True}, 'conversation_excluded'),
         ({'locked': True}, 'conversation_locked'),
-        ({'recovered': True}, 'conversation_recovered'),
+        ({'historical': True}, 'conversation_historical'),
     ],
 )
 def test_conversation_changed_since_the_listing_stops_the_push(world: World, fresh: Any, outcome: str):
@@ -904,10 +904,10 @@ def test_a_locked_discarded_or_unfinished_row_reads_as_such():
     # A locked conversation is never announced, whatever else it holds.
     row = _early_conversation('c1', {**base, 'is_locked': True})
     assert push.conversation_refusal(row, NOW) == 'conversation_locked'
-    # So is a row a missing-target recovery placed: weeks-old speech never earns a push.
-    row = _early_conversation('c1', {**base, 'recovery_run_id': 'pilot-1'})
-    assert row.recovered and push.conversation_refusal(row, NOW) == 'conversation_recovered'
-    assert not _early_conversation('c1', dict(base)).recovered
+    # So is a historical-tier row, recovered speech among them: old speech never earns a push.
+    row = _early_conversation('c1', {**base, 'processing_tier': 'historical', 'recovery_run_id': 'pilot-1'})
+    assert row.historical and push.conversation_refusal(row, NOW) == 'conversation_historical'
+    assert not _early_conversation('c1', {**base, 'recovery_run_id': 'pilot-1'}).historical
 
 
 class _Conversations:

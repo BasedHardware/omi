@@ -86,19 +86,19 @@ def assign_or_place(assign, binding, job, projector):
                 raise
         run = missing_target_placement_run_id()
         client = projector.store.client
-        # The projection session behind ``before_assign`` holds this part's measured speech (projection.py
-        # sets it before assignment).
-        speech = getattr(getattr(options.get('before_assign'), '__self__', None), 'speech_seconds', None)
         namespace = projector.store.store.namespace
-        grouped = (job or {}).get(guard.ADMITTED_RUN_FIELD) == run
-        refused = guard.blocker(
-            client, namespace, owner_key(owner_id), binding, job, run, speech=speech, grouped=grouped
-        )
+
+        def words() -> int:
+            members = guard.chain(client, namespace, owner_key(owner_id), binding, job)
+            own = guard.segment_words(incoming.get('transcript_segments'))
+            return guard.chain_words(members, own, lambda segment_id: _member_words(projector, segment_id))
+
+        refused = guard.blocker(client, binding, job, run, words=words)
         if refused is not None:
             raise _refuse('forward', refused)
         for key in FENCE_KEYS:
             incoming.pop(key, None)
-        guard.quiet(incoming, run)
+        guard.quiet(incoming, run, projector.clock())
         options['validate_plan'] = guard.run_fence(options.get('validate_plan'), client, owner_id, run)
         try:
             assigned = assign(owner_id, incoming, **options)
@@ -121,14 +121,32 @@ def assign_or_place(assign, binding, job, projector):
     return call
 
 
-def target_placeable(transaction, store, binding, job, receipt, now, *, grouped=False) -> bool:
+def _member_words(projector, segment_id: str) -> int:
+    """Words a chain member's committed result holds; 0 when it cannot be read (the chain stays a lower bound)."""
+    from utils.batch_pipeline.contracts import WorkItem
+
+    try:
+        job, entry, _ = projector.store.read(segment_id)
+        result = entry.get('result') or {}
+        if result.get('outcome') != 'success':
+            return 0
+        item = WorkItem(**{key: job[key] for key in WorkItem.__dataclass_fields__ if key in job})
+        return guard.segment_words(projector.load_result(item, result['result_uri']).get('words'))
+    except Exception as error:
+        logger.warning(
+            'event=batch_missing_target_placement path=forward outcome=words_unread error=%s', type(error).__name__
+        )
+        return 0
+
+
+def target_placeable(transaction, store, binding, job, receipt, now) -> bool:
     """A held unit the forward rule would place: its target was never persisted and never deleted.
 
     Only a unit whose recorded projection policy requires the live target can have been held by
     that fence. A stored hold subtype other than ``live_target_not_persisted`` or a rechecked
     placement refusal names another hold; rows held before the subtype was stored qualify by the
-    policy and the target reads alone. The guard's reads then run as a bounded pre-read, with the
-    speech the unit measured when it was held; ``grouped`` marks a unit its chain's release pulled.
+    policy and the target reads alone. The guard's reads then run as a bounded pre-read; the scrap
+    rule waits for forward projection, which can read the chain's words.
     """
     policy = ((job or {}).get('policy_parts') or {}).get('projection') or {}
     subtype = (receipt or {}).get('hold_conflict_subtype')
@@ -146,32 +164,17 @@ def target_placeable(transaction, store, binding, job, receipt, now, *, grouped=
         or user.collection('deleted_conversations').document(target).get(transaction=transaction).exists
     ):
         return False
-    refused = guard.blocker(
-        store.client,
-        store.store.namespace,
-        owner_key(binding.owner_id),
-        binding,
-        job,
-        missing_target_placement_run_id(),
-        speech=(receipt or {}).get('held_speech_seconds'),
-        grouped=grouped,
-    )
+    refused = guard.blocker(store.client, binding, job, missing_target_placement_run_id())
     if refused is not None:
         record('release', REFUSALS[refused])
         return False
     return True
 
 
-def admitted_fields() -> dict:
-    """Job fields a placement release writes: the run that admitted the unit (``guard.ADMITTED_RUN_FIELD``)."""
-    return {guard.ADMITTED_RUN_FIELD: missing_target_placement_run_id()}
-
-
 def pull_group(release_store, segment_id: str, now: float) -> None:
     """Release the held units chained after the placed one too, so the chain lands together, not one scrap at a time.
 
-    Each takes its own full release with every fence except the scrap rule its chain already passed;
-    a pulled release never pulls again.
+    Each takes its own full release and its own forward check; a pulled release never pulls again.
     """
     from database.batch_pipeline_projection_protocol import normalized_binding
     from database.batch_pipeline_projection_release import ProjectionReleaseStore

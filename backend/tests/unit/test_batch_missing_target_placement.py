@@ -26,7 +26,7 @@ from database.batch_pipeline_projection_release import ProjectionReleaseStore
 from database.sync_ledger import sync_content_ledger_ref
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_batch_pipeline_owner_chain_projection import SUCCESS_PAYLOAD
-from utils.batch_pipeline import missing_target_placement, projection
+from utils.batch_pipeline import missing_target_placement, missing_target_placement_guard as guard, projection
 from utils.batch_pipeline.contracts import Priority, ProjectionBinding, WorkItem
 from utils.batch_pipeline.scheduler import owner_key
 from utils.sync.assignment_errors import SyncAssignmentConflict
@@ -38,6 +38,7 @@ ENABLED = 'BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_ENABLED'
 OWNERS = 'BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_OWNERS'
 RUN_ID = 'BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_RUN_ID'
 RUN = 'pilot-1'
+WORDS = 160  # Over guard.MIN_HOME_WORDS: a unit that becomes a conversation on its own.
 NAMESPACE = 'batch_pipeline_missing_target_test'
 BACKEND = Path(__file__).resolve().parents[2]
 
@@ -67,7 +68,7 @@ def admit(monkeypatch, owners=None, enabled='true', run=RUN):
 
 
 def bounded_reads(monkeypatch, client):
-    """The guard's three indexed queries over the strict fake's rows, same predicates and page sizes."""
+    """The guard's four indexed queries over the strict fake's rows, same predicates and page sizes."""
 
     def page(rows, size):
         return None if len(rows) >= size else rows
@@ -86,6 +87,14 @@ def bounded_reads(monkeypatch, client):
             if isinstance(row.get('created_at'), datetime) and start <= row['created_at'] <= end
         ]
         return page(rows, reads.TOMBSTONE_PAGE)
+
+    def soft_deleted(_client, uid, start, end):
+        rows = [
+            row
+            for _, row in owned(uid, 'conversations')
+            if isinstance(row.get('created_at'), datetime) and start <= row['created_at'] <= end
+        ]
+        return None if len(rows) >= reads.CREATED_PAGE else [row for row in rows if row.get('deleted')]
 
     def touching(_client, uid, start, end):
         rows = [
@@ -124,12 +133,13 @@ def bounded_reads(monkeypatch, client):
         return rows[: reads.NEIGHBOUR_PAGE]
 
     monkeypatch.setattr(reads, 'tombstones_created_between', tombstones)
+    monkeypatch.setattr(reads, 'soft_deleted_created_between', soft_deleted)
     monkeypatch.setattr(reads, 'rows_touching', touching)
     monkeypatch.setattr(reads, 'committed_from', committed)
 
 
 def build_lane(monkeypatch, units):
-    """Held-target units of one owner, oldest first: ``(segment_id, capture_at, duration_seconds[, speech])``."""
+    """Held-target units of one owner, oldest first: ``(segment_id, capture_at, duration_seconds[, words])``."""
     monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
     monkeypatch.setenv('CAPTURE_COVERAGE_MODE', 'off')
     monkeypatch.setenv('BATCH_HELD_DEAD_LETTER_ENABLED', 'true')
@@ -144,8 +154,8 @@ def build_lane(monkeypatch, units):
     client.rows[('users', OWNER)] = {'data_protection_level': 'standard'}
     client.rows[(namespace + '_owners', owner_key(OWNER))] = {}
     bindings, payloads, previous = {}, {}, None
-    units = [(*unit, unit[2])[:4] for unit in units]
-    for index, (segment, capture_at, duration, speech) in enumerate(units):
+    units = [(*unit, WORDS)[:4] for unit in units]
+    for index, (segment, capture_at, duration, count) in enumerate(units):
         suffix = '' if len(units) == 1 else f'-{segment}'
         binding = ProjectionBinding(
             OWNER,
@@ -187,10 +197,13 @@ def build_lane(monkeypatch, units):
         payloads[result['result_uri']] = {
             **deepcopy(SUCCESS_PAYLOAD),
             'audio_seconds': duration,
-            'speech_seconds': speech,
-            'speech_spans': [{'start': 0.0, 'end': speech}],
-            'diarization': {'turns': [{'start': 0.0, 'end': speech, 'speaker': 'a'}]},
-            'words': [{'word': f'Word{index}.', 'timestamp': [0.0, speech]}],
+            'speech_seconds': duration,
+            'speech_spans': [{'start': 0.0, 'end': duration}],
+            'diarization': {'turns': [{'start': 0.0, 'end': duration, 'speaker': 'a'}]},
+            'words': [
+                {'word': f'word{index}x{n}', 'timestamp': [n * duration / count, (n + 0.9) * duration / count]}
+                for n in range(count)
+            ],
         }
         bindings[segment], previous = binding, segment
     segment = units[0][0]
@@ -254,6 +267,13 @@ def assert_placed(lane):
     assert not lane.client.rows[lane.job_key].get('recovery_state')
     assert set(lane.conversations_of_owner()) == {row['projection']['conversation_id']}
     assert lane.target_key not in lane.client.rows
+
+
+def assert_placed_beside(lane, *others):
+    row = lane.row()
+    placed = row['projection']['conversation_id']
+    assert row['projection']['state'] == 'persisted' and placed not in {None, 'target', *others}
+    assert lane.conversations_of_owner()[placed][RUN_FIELD] == RUN
 
 
 def assert_held(lane, subtype=None, unit=None):
@@ -566,34 +586,52 @@ def test_speech_in_another_conversation_the_user_deleted_stays_held(lane, monkey
     assert counted('release', 'deleted_nearby') == release + 1
 
 
+WINDOW = guard.DELETION_WINDOW_SECONDS
+
+
 @pytest.mark.parametrize(
     'created, deleted',
     [
         (CAPTURE_AT + 1, CAPTURE_AT + 86400),  # began inside the capture
-        (CAPTURE_AT + DURATION - 24 * 3600, CAPTURE_AT + 86400),  # began at the far edge of the bound
-        (CAPTURE_AT - 3600, None),  # no deletion time: cannot rule it out
+        (CAPTURE_AT - WINDOW, CAPTURE_AT + 86400),  # 12 h before the capture began
+        (CAPTURE_AT + DURATION + WINDOW, CAPTURE_AT + 2 * 86400),  # 12 h after it ended
+        (CAPTURE_AT - 3600, CAPTURE_AT - 60),  # deleted before the capture: within 12 h all the same
+        (CAPTURE_AT - 3600, None),  # no deletion time
     ],
 )
-def test_any_deletion_that_could_cover_the_capture_holds_it(lane, monkeypatch, created, deleted):
+def test_any_deletion_within_12_hours_of_the_capture_holds_it(lane, monkeypatch, created, deleted):
     tombstone(lane, 'deleted-elsewhere', created, deleted)
     admit(monkeypatch)
     lane.assign()
     assert_held(lane, 'placement_deleted_nearby')
 
 
-@pytest.mark.parametrize(
-    'created, deleted',
-    [
-        (CAPTURE_AT - 3600, CAPTURE_AT - 60),  # deleted before the capture began
-        (CAPTURE_AT + DURATION - 24 * 3600 - 1, CAPTURE_AT + 86400),  # began more than a day before it ended
-        (CAPTURE_AT + DURATION + 1, CAPTURE_AT + 86400),  # began after it ended
-    ],
-)
-def test_deletions_that_cannot_hold_the_speech_do_not_block(lane, monkeypatch, created, deleted):
-    tombstone(lane, 'deleted-elsewhere', created, deleted)
+@pytest.mark.parametrize('created', [CAPTURE_AT - WINDOW - 1, CAPTURE_AT + DURATION + WINDOW + 1])
+def test_deletions_further_than_12_hours_do_not_block(lane, monkeypatch, created):
+    tombstone(lane, 'deleted-elsewhere', created, created + 60)
+    lane.client.rows[('users', OWNER, 'conversations', 'soft-deleted')] = {
+        'created_at': moment(created),
+        'deleted': True,
+    }
     admit(monkeypatch)
     lane.assign()
-    assert_placed(lane)
+    assert_placed_beside(lane, 'soft-deleted')
+
+
+@pytest.mark.parametrize('created', [CAPTURE_AT - WINDOW, CAPTURE_AT + 5, CAPTURE_AT + DURATION + WINDOW])
+def test_a_soft_deleted_conversation_within_12_hours_holds_the_unit(lane, monkeypatch, created):
+    # Soft-deleted rows write no tombstone: the conversation document itself carries ``deleted``.
+    lane.client.rows[('users', OWNER, 'conversations', 'soft-deleted')] = {
+        'created_at': moment(created),
+        'deleted': True,
+    }
+    admit(monkeypatch)
+    forward, release = counted('forward', 'deleted_nearby'), counted('release', 'deleted_nearby')
+    lane.assign()
+    assert_held(lane, 'placement_deleted_nearby')
+    assert counted('forward', 'deleted_nearby') == forward + 1
+    assert not unchanged_after_release(lane)
+    assert counted('release', 'deleted_nearby') == release + 1
 
 
 def test_an_overlapping_soft_deleted_conversation_holds_the_unit(lane, monkeypatch):
@@ -607,9 +645,12 @@ def test_an_overlapping_soft_deleted_conversation_holds_the_unit(lane, monkeypat
     assert_held(lane, 'placement_deleted_nearby')
 
 
-def test_a_full_tombstone_page_holds_the_unit(lane, monkeypatch):
-    for index in range(reads.TOMBSTONE_PAGE):
-        tombstone(lane, f'old-{index}', CAPTURE_AT - 3600 - index, CAPTURE_AT - 60)  # each harmless alone
+def test_a_full_page_of_conversations_around_the_capture_holds_it(lane, monkeypatch):
+    # None is deleted, but past one page the window cannot be read whole.
+    for index in range(reads.CREATED_PAGE):
+        lane.client.rows[('users', OWNER, 'conversations', f'other-{index}')] = {
+            'created_at': moment(CAPTURE_AT - 3 * 3600 - index)
+        }
     admit(monkeypatch)
     lane.assign()
     assert_held(lane, 'placement_deleted_nearby')
@@ -637,7 +678,7 @@ def existing(lane, conversation_id, started, finished, **fields):
 
 @pytest.mark.parametrize('fields', [{}, {'has_content': True, 'source': 'phone', 'client_device_id': 'other'}])
 def test_speech_already_in_another_conversation_stays_held(lane, monkeypatch, fields):
-    existing(lane, 'covering', CAPTURE_AT - 60, CAPTURE_AT + 5, **fields)
+    existing(lane, 'covering', CAPTURE_AT - 60, CAPTURE_AT + DURATION + 5, **fields)
     before_row = deepcopy(lane.client.rows[('users', OWNER, 'conversations', 'covering')])
     admit(monkeypatch)
     forward, release = counted('forward', 'covered'), counted('release', 'covered')
@@ -648,6 +689,31 @@ def test_speech_already_in_another_conversation_stays_held(lane, monkeypatch, fi
     assert counted('forward', 'covered') == forward + 1
     assert not unchanged_after_release(lane)
     assert counted('release', 'covered') == release + 1
+
+
+@pytest.mark.parametrize('spans', [[(0, 6)], [(0, 3), (2, 4)], [(0, 1.5)]])  # 60%, 40%, 15% of the capture
+def test_a_partly_covered_unit_stays_held(lane, monkeypatch, spans):
+    for index, (low, high) in enumerate(spans):
+        existing(lane, f'covering-{index}', CAPTURE_AT + low, CAPTURE_AT + high)
+    admit(monkeypatch)
+    outcome = 'covered' if spans == [(0, 6)] else 'partly_covered'
+    forward, release = counted('forward', outcome), counted('release', outcome)
+    lane.assign()
+    assert lane.row()['projection']['hold_conflict_subtype'] == f'placement_{outcome}'
+    assert lane.client.rows[lane.job_key]['recovery_state'] == 'held'
+    assert counted('forward', outcome) == forward + 1
+    assert not unchanged_after_release(lane)
+    assert counted('release', outcome) == release + 1
+
+
+def test_a_unit_under_15_percent_covered_becomes_its_own_conversation(lane, monkeypatch):
+    existing(lane, 'touching', CAPTURE_AT - 600, CAPTURE_AT + 1)  # 10% of the capture
+    before = deepcopy(lane.client.rows[('users', OWNER, 'conversations', 'touching')])
+    admit(monkeypatch)
+    lane.assign()
+    placed = lane.row()['projection']['conversation_id']
+    assert placed != 'touching' and lane.conversations_of_owner()[placed][RUN_FIELD] == RUN
+    assert lane.client.rows[('users', OWNER, 'conversations', 'touching')] == before
 
 
 def test_an_empty_overlapping_stub_does_not_cover(lane, monkeypatch):
@@ -666,9 +732,10 @@ def test_a_full_row_page_holds_the_unit(lane, monkeypatch):
     assert lane.row()['projection']['hold_conflict_subtype'] == 'placement_covered'
 
 
-# Rule 3: neighbours group first; a scrap alone never becomes a conversation
+# Rule 3: neighbours group first; a conversation under the Home word minimum is never created
 
-SCRAPS = [(f'piece-{index:02d}', CAPTURE_AT + index * 1.5, 1.0, 0.9) for index in range(12)]
+# Twelve one-second pieces of 13 words: 156 words together, a scrap each alone.
+SCRAPS = [(f'piece-{index:02d}', CAPTURE_AT + index * 1.5, 1.0, 13) for index in range(12)]
 
 
 def test_short_adjacent_units_become_one_conversation(monkeypatch):
@@ -677,7 +744,7 @@ def test_short_adjacent_units_become_one_conversation(monkeypatch):
     lane.held(*units)
     admit(monkeypatch)
     released = counted('release', 'released')
-    # One release admits the chain (10.8 s of speech) and pulls its held members along.
+    # One release admits the chain and pulls its held members along.
     assert lane.release(unit=units[0])
     assert counted('release', 'released') == released + len(units)
     assert all(lane.row(unit)['projection_state'] == 'pending' for unit in units)
@@ -690,31 +757,57 @@ def test_short_adjacent_units_become_one_conversation(monkeypatch):
     assert {lane.row(unit)['projection']['conversation_id'] for unit in units} == {conversation_id}
 
 
-def test_a_lone_scrap_stays_held(monkeypatch):
-    lane = build_lane(monkeypatch, [('piece', CAPTURE_AT, 1.0, 0.9)])
+def test_the_scrap_floor_is_the_home_word_minimum():
+    from utils.conversations.v3 import word_floor
+
+    assert guard.MIN_HOME_WORDS is word_floor.MIN_HOME_WORDS == 150
+
+
+@pytest.mark.parametrize('words, held', [(guard.MIN_HOME_WORDS - 1, True), (guard.MIN_HOME_WORDS, False)])
+def test_a_lone_unit_under_the_home_word_minimum_stays_held(monkeypatch, words, held):
+    lane = build_lane(monkeypatch, [('piece', CAPTURE_AT, DURATION, words)])
     admit(monkeypatch)
-    forward, release = counted('forward', 'scrap'), counted('release', 'scrap')
+    forward = counted('forward', 'scrap')
     lane.assign()
+    if not held:
+        assert_placed(lane)
+        return
     assert_held(lane, 'placement_scrap')
     assert counted('forward', 'scrap') == forward + 1
+    # A scrap is final: release cannot count words, so it never releases one.
     assert not unchanged_after_release(lane)
-    assert counted('release', 'scrap') == release + 1
 
 
-def test_speech_not_audio_length_decides_a_scrap(monkeypatch):
-    lane = build_lane(monkeypatch, [('quiet', CAPTURE_AT, 45.0, 2.0)])
+def test_words_not_audio_length_decide_a_scrap(monkeypatch):
+    lane = build_lane(monkeypatch, [('quiet', CAPTURE_AT, 600.0, 40)])
     admit(monkeypatch)
     lane.assign()
     assert_held(lane, 'placement_scrap')
 
 
 def test_a_scrap_beyond_the_grouping_gap_stays_held(monkeypatch):
-    lane = build_lane(monkeypatch, [('piece', CAPTURE_AT, 1.0, 0.9), ('far', CAPTURE_AT + 200, 20.0)])
+    lane = build_lane(monkeypatch, [('piece', CAPTURE_AT, 1.0, 20), ('far', CAPTURE_AT + 200, 20.0)])
     lane.held('piece', 'far')
     admit(monkeypatch)
-    assert not lane.release(unit='piece')
-    assert lane.release(unit='far')
-    assert lane.row('piece')['projection_state'] == 'quarantine_held'
+    assert lane.release(unit='piece') and lane.release(unit='far')
+    lane.assign('piece')
+    lane.assign('far')
+    assert_held(lane, 'placement_scrap', unit='piece')
+    assert lane.row('far')['projection']['state'] == 'persisted'
+
+
+def test_a_chain_member_whose_words_cannot_be_read_counts_nothing(monkeypatch):
+    lane = build_lane(
+        monkeypatch, [('first', CAPTURE_AT, DURATION, 100), ('second', CAPTURE_AT + DURATION + 5, DURATION, 100)]
+    )
+    # The member has not projected yet; its committed result is read all the same, here unsuccessfully.
+    load = lane.projector.load_result.side_effect
+    lane.projector.load_result.side_effect = lambda work, uri: (
+        (_ for _ in ()).throw(TimeoutError()) if uri.endswith('-second') else load(work, uri)
+    )
+    admit(monkeypatch)
+    lane.assign('first')
+    assert_held(lane, 'placement_scrap', unit='first')
 
 
 # Rule 4: placement is quiet
@@ -746,6 +839,78 @@ def test_placed_rows_are_historical_and_stay_out_of_v3_intake(lane, monkeypatch)
     # process_conversation stores historical rows without model, task, memory, app, webhook or push work.
     for trigger in (ProcessingTrigger.SYNC_UPDATE, ProcessingTrigger.CAPTURE_END, ProcessingTrigger.SERVER_RECOVERY):
         assert historical_minimum.short_circuits(row, trigger)
+
+
+def test_each_placed_row_gets_one_title_and_summary_and_nothing_else(lane, monkeypatch):
+    """The idle backlog's title_emoji marker: past the 72 h age gate, one title call, its overview kept."""
+    from database import conversation_idle_policy
+    from models.conversation import Conversation
+    from utils import generated_compute
+    from utils.conversations import historical_minimum
+    from utils.conversations.processing_trigger import ProcessingTrigger
+    from utils.enrichment import age_gate
+    from utils.sync import minimal_redrive
+
+    admit(monkeypatch)
+    lane.assign()
+    ((conversation_id, row),) = lane.conversations_of_owner().items()
+    marker = row['idle_backlog']
+    assert (
+        marker['mode'] == 'title_emoji' and marker['overview'] is True and marker['conversation_id'] == conversation_id
+    )
+    assert row['processing_tier'] == 'historical' and row['summary_blocked_reason'] == 'idle_backlog'
+    # What idle_processing_policy needs to grant the one title claim.
+    assert not marker['opened_at'] and not marker.get('title_attempted')
+    assert row['structured']['title_provenance'] == 'server_minimum'
+    # The enrichment age gate dates the row from its projection, not its weeks-old capture.
+    snapshot = SimpleNamespace(
+        exists=True, to_dict=lambda: {key: row[key] for key in ('created_at', 'idle_backlog') if key in row}
+    )
+    document = SimpleNamespace(get=lambda **_: snapshot)
+    owner = SimpleNamespace(collection=lambda _name: SimpleNamespace(document=lambda _id: document))
+    client = SimpleNamespace(collection=lambda _name: SimpleNamespace(document=lambda _uid: owner))
+    created = age_gate.conversation_created_at({'uid': OWNER, 'conversation_id': conversation_id}, client)
+    assert created == lane.clock['now'] and moment(created) > row['created_at']
+
+    claims = iter([True, False])  # the claim stamps title_attempted, so only the first run gets it
+    monkeypatch.setattr(
+        conversation_idle_policy, 'idle_processing_policy', lambda uid, cid, claim_title: (marker, next(claims))
+    )
+    monkeypatch.setattr(generated_compute, 'authorize_idle_dispatch', lambda *a, **k: None)
+    calls = []
+    monkeypatch.setattr(
+        minimal_redrive, 'generate_title', lambda uid, text: calls.append(text) or ('Launch plan', 'They set dates.')
+    )
+    segments = conversations.decode_transcript_segments_verified(OWNER, row['transcript_segments'], True)
+    for attempt in range(2):
+        conversation = Conversation(**{**row, 'transcript_segments': segments, 'user_corrections': []})
+        idle = historical_minimum.idle_policy(OWNER, conversation, ProcessingTrigger.SYNC_UPDATE, None)
+        # process_conversation takes the model-free minimum for this trigger: no task, memory, app or push.
+        assert idle.automatic and idle.overview
+        write = historical_minimum.payload(OWNER, conversation)
+        historical_minimum.apply_idle_minimum(OWNER, conversation, write, idle)
+        assert write['terminal_no_derived_effects'] is True and write['summary_blocked_reason'] == 'idle_backlog'
+        if attempt == 0:
+            assert write['structured']['title'] == 'Launch plan'
+            assert write['structured']['overview'] == 'They set dates.'
+    assert len(calls) == 1
+
+
+def test_an_ordinary_unit_joining_a_placed_row_keeps_it_quiet():
+    from utils.sync.assignment_policy import apply_idle_contribution
+
+    placed = {
+        'id': 'placed',
+        RUN_FIELD: RUN,
+        'processing_tier': 'historical',
+        'terminal_no_derived_effects': True,
+        'summary_blocked_reason': 'idle_backlog',
+        'idle_backlog': {'mode': 'title_emoji', 'conversation_id': 'placed'},
+        'transcript_segments': [{'text': 'recovered'}],
+    }
+    result = deepcopy(placed)
+    apply_idle_contribution(result, {}, [deepcopy(placed)], [{'text': 'new'}])
+    assert result == placed
 
 
 # Rule 5: user edits win
@@ -782,7 +947,7 @@ def test_placement_never_changes_a_conversation_the_user_edited(monkeypatch, edi
         assert placed != conversation_id and lane.conversations_of_owner()[placed][RUN_FIELD] == RUN
 
 
-def test_placement_never_appends_into_a_conversation_it_did_not_create(monkeypatch):
+def test_a_unit_that_would_change_an_existing_conversation_stays_held(monkeypatch):
     lane = build_lane(monkeypatch, [('first', CAPTURE_AT, DURATION), ('second', CAPTURE_AT + DURATION + 5, DURATION)])
     admit(monkeypatch, run='pilot-0')
     lane.assign('first')
@@ -790,18 +955,18 @@ def test_placement_never_appends_into_a_conversation_it_did_not_create(monkeypat
     key = ('users', OWNER, 'conversations', conversation_id)
     before = deepcopy(lane.client.rows[key])
     admit(monkeypatch, run=RUN)
-    refused = counted('forward', 'existing_row')
+    refused = counted('forward', 'would_change_existing')
     lane.assign('second')
     assert lane.client.rows[key] == before
-    assert_held(lane, 'placement_existing_row', unit='second')
-    assert counted('forward', 'existing_row') == refused + 1
+    assert_held(lane, 'placement_would_change_existing', unit='second')
+    assert counted('forward', 'would_change_existing') == refused + 1
 
 
 def test_this_runs_adjacent_units_join_one_conversation(monkeypatch):
-    lane = build_lane(monkeypatch, [('first', CAPTURE_AT, DURATION), ('second', CAPTURE_AT + DURATION + 5, 2.0)])
+    lane = build_lane(monkeypatch, [('first', CAPTURE_AT, DURATION), ('second', CAPTURE_AT + DURATION + 5, 2.0, 5)])
     admit(monkeypatch)
     lane.assign('first')
-    lane.assign('second')  # 2 s alone is a scrap; it joins this run's row instead
+    lane.assign('second')  # 5 words alone is a scrap; it joins this run's row instead
     (conversation_id,) = lane.conversations_of_owner()
     assert lane.row('second')['projection']['conversation_id'] == conversation_id
 

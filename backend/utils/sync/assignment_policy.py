@@ -1,6 +1,8 @@
 """Processing policy for the transcript actually joined by assignment."""
 
 from typing import Optional
+
+from config.batch_pipeline import PLACEMENT_RUN_FIELD
 from utils.conversations.relevance_rules import deterministic_relevance
 
 
@@ -37,7 +39,8 @@ def apply_idle_contribution(result: dict, incoming: dict, records: list[dict], s
     previous = [r for r in records if r.get('transcript_segments')]
     ordinary = any(not r.get('idle_backlog') for r in previous) or (survivors and not incoming_marker)
     if ordinary:
-        if existing_marker:
+        # A row missing-target placement recovered stays quiet whatever joins it later.
+        if existing_marker and not result.get(PLACEMENT_RUN_FIELD):
             result.update(
                 idle_backlog=None,
                 deferred=False,

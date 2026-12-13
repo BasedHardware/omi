@@ -12,8 +12,8 @@ Who gets it:
 - the conversation is one of the account's first three conversations, oldest first, that are
   shown in the app's list (``is_visible_conversation``: not discarded, deleted, failed, a v3
   recording row or hidden from Home) and not the recording the owner made during onboarding
-  (``source == 'onboarding'``). A locked one, or one a missing-target recovery placed, takes its
-  place in the three but is never pushed;
+  (``source == 'onboarding'``). A locked or historical-tier one (recovered speech among them)
+  takes its place in the three but is never pushed;
 - its first usable summary was committed (``summary_completed_at``) within the last hour, so a
   summary from before the switch went on, or one the night hid, is never announced late;
 - notifications are on, the account has a usable time zone and it is 08:00 to 22:00 there.
@@ -180,8 +180,8 @@ def conversation_refusal(row: Optional[summary_db.EarlyConversation], now: datet
         return 'conversation_excluded'
     if row.locked:
         return 'conversation_locked'
-    if row.recovered:
-        return 'conversation_recovered'
+    if row.historical:
+        return 'conversation_historical'
     if row.status != 'completed':
         # Back in processing (a retry, a reprocess): the app shows the card as still writing.
         return 'not_completed'

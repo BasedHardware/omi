@@ -3,37 +3,43 @@
 Each rule keeps the unit held when it cannot rule the risk out:
 
 - Deletion. A tombstone matches by id only, and stores the deleted conversation's ``created_at``, not its
-  end. Any tombstone whose conversation began within ``MAX_CONVERSATION_SECONDS`` before the capture ended,
-  and that was deleted after the capture began, could hold this speech. Tombstones written before
-  ``TOMBSTONE_CREATED_AT_SINCE`` may lack ``created_at``, so earlier captures stay held. An overlapping
-  soft-deleted row counts too.
-- Coverage. Any other conversation of the owner whose span overlaps the capture and holds content (any
-  source or device). Time overlap overstates duplicates; a false "covered" only keeps the unit held.
-- Scraps. A unit that would start a conversation needs ``MIN_NEW_CONVERSATION_SECONDS`` of measured speech
-  across the units assignment chains to it (same missing target, gaps under ``CONTINUE_GAP_SECONDS``).
-- Rows. Inside the assignment transaction a plan may only create rows, or change rows of this run that carry
-  no user edit (``run_fence``): placement never appends into a conversation it did not create. Created rows
-  carry the run id and the historical tier and stay out of v3 intake (``quiet``), so recovery sends no push,
-  mail, export, webhook or task, and a run can be listed and undone.
+  span. Any tombstone or soft-deleted conversation created within ``DELETION_WINDOW_SECONDS`` on either side
+  of the capture could hold this speech. Tombstones written before ``TOMBSTONE_CREATED_AT_SINCE`` may lack
+  ``created_at``, so earlier captures stay held. An overlapping soft-deleted row counts too.
+- Coverage. The share of the capture that other conversations of the owner with content already span (any
+  source or device): ``FULLY_COVERED`` or more is covered, ``PARTLY_COVERED`` or more partly covered, and
+  only less may be placed. Time overlap overstates duplicates; a false "covered" only keeps the unit held.
+- Scraps. A unit that would start a conversation needs ``MIN_HOME_WORDS``, the minimum a live capture needs to
+  be listed on Home with a summary, across the units assignment chains to it (same missing target, gaps under
+  ``CONTINUE_GAP_SECONDS``). Only forward projection counts them, from the chain's results; release leaves
+  the rule to it.
+- Rows. Inside the assignment transaction a plan may only create a conversation, or add a unit of the same
+  chain to the conversation this run is building, when it carries no user edit (``run_fence``). A plan
+  that would join, extend or absorb any other conversation is refused: placement never changes one. Created rows
+  carry the run id and the historical tier, the one mark every derived consumer checks, and stay out of v3
+  intake (``quiet``), so recovery sends no push, mail, export, webhook or task, and a run can be listed and
+  undone. The idle backlog's ``title_emoji`` marker gets each row one title call, whose overview it keeps.
 """
 
 from datetime import datetime, timedelta, timezone
 
 from config.batch_pipeline import PLACEMENT_RUN_FIELD
 from config.conversations_v3 import SPEECH_LANDED_FIELD
+from config.historical_tier import TIER
 from config.recorded_time_tolerances import CONTINUE_GAP_SECONDS
 from database import missing_target_placement_reads as reads
+from utils.conversations.v3.word_floor import MIN_HOME_WORDS, text_word_count
 from utils.sync.assignment_errors import SyncAssignmentConflict, SyncAssignmentConflictReason as Reason
 
-# No code caps a legacy live conversation (MAX_EPISODE_SECONDS is a silence timeout; v3 windows stop at 3 h).
-# A Dec 13 2026 sample of 10,824 recent conversations had 29 over 4 h (26 desktop) and a longest of 18.6 h,
-# none over a day, so a day bounds what a tombstone's conversation can cover.
-MAX_CONVERSATION_SECONDS = 24 * 3600
+# How far from the capture, on either side, a deleted conversation may have been created and still hold its
+# speech (chief of staff, 2026-12-13). No code caps a live conversation (MAX_EPISODE_SECONDS is a silence
+# timeout); a sample of 10,824 recent conversations had 4 over 12 h, all desktop, the longest 18.6 h.
+DELETION_WINDOW_SECONDS = 12 * 3600
 # #21000 (2026-10-09) began storing the conversation's created_at on every tombstone.
 TOMBSTONE_CREATED_AT_SINCE = datetime(2026, 10, 10, tzinfo=timezone.utc)
-# Measured (VAD) speech a new conversation needs: about 25 words, the smart-merge floor
-# (config/conversation_smart_merge.py MIN_WORDS) at conversational pace.
-MIN_NEW_CONVERSATION_SECONDS = 10.0
+# Share of the capture other conversations already span: the duplicate classes of the 2026-12-13 measurement.
+FULLY_COVERED = 0.60
+PARTLY_COVERED = 0.15
 # How far ahead the chain read looks; the chain itself breaks at the first gap of CONTINUE_GAP_SECONDS.
 NEIGHBOUR_REACH_SECONDS = 1800.0
 # Markers a user action leaves on a conversation (assignment.auto_mergeable, fragment_visibility.is_user_curated,
@@ -49,18 +55,18 @@ USER_EDIT_FIELDS = (
     'manual_speaker_assignments',
     'title_locked',
 )
-# Rechecked before release; the row refusals need a user's or operator's hand and are never released here.
+# Rechecked before release. A scrap is final: release cannot count words, and the row refusals need a
+# user's or operator's hand.
 RELEASABLE_SUBTYPES = frozenset(
     {
         Reason.PLACEMENT_DELETED_NEARBY.value,
         Reason.PLACEMENT_COVERED.value,
-        Reason.PLACEMENT_SCRAP.value,
+        Reason.PLACEMENT_PARTLY_COVERED.value,
     }
 )
 V3_INTAKE_FIELDS = ('v3_pending', 'v3_pending_since', SPEECH_LANDED_FIELD)
-# Stamped on a job a placement release admitted (with its chain): projection under the same run skips the
-# scrap rule its chain passed, and rechecks everything else.
-ADMITTED_RUN_FIELD = 'missing_target_placement_run'
+# The idle backlog mode whose automatic run makes one title call and nothing else (historical_minimum).
+TITLE_MODE = 'title_emoji'
 
 
 def _moment(epoch: float) -> datetime:
@@ -80,56 +86,70 @@ def user_edited(row: dict) -> bool:
     )
 
 
-def blocker(
-    client, namespace: str, owner_key: str, binding, job: dict, run: str, *, speech: float | None, grouped: bool = False
-) -> str | None:
+def blocker(client, binding, job: dict, run: str, *, words=None) -> str | None:
     """The refusal subtype that keeps this unit held, or None when placement may proceed.
 
     Bounded reads only (``database.missing_target_placement_reads``). The capture window comes from the
-    job, so forward placement and release decide the same way. ``speech`` is the unit's own measured
-    speech; ``grouped`` marks a unit released with a chain that already passed the scrap rule.
+    job, so forward placement and release decide the same way. ``words`` counts the words of the
+    conversation this unit would start (``chain_words``); release passes none and skips the scrap rule.
     """
     start_epoch = float(job['capture_at'])
     end_epoch = start_epoch + float(job['duration_seconds'])
     start, end = _moment(start_epoch), _moment(end_epoch)
     if start < TOMBSTONE_CREATED_AT_SINCE:
         return Reason.PLACEMENT_DELETED_NEARBY.value
-    tombstones = reads.tombstones_created_between(
-        client, binding.owner_id, end - timedelta(seconds=MAX_CONVERSATION_SECONDS), end
-    )
-    if tombstones is None or any(
-        not isinstance(row.get('deleted_at'), datetime) or row['deleted_at'] >= start for row in tombstones
-    ):
-        return Reason.PLACEMENT_DELETED_NEARBY.value
+    low, high = start - timedelta(seconds=DELETION_WINDOW_SECONDS), end + timedelta(seconds=DELETION_WINDOW_SECONDS)
+    # Each read answers None on a full page ("cannot rule out"), which holds the unit too.
+    for deleted in (reads.tombstones_created_between, reads.soft_deleted_created_between):
+        if deleted(client, binding.owner_id, low, high) != []:
+            return Reason.PLACEMENT_DELETED_NEARBY.value
     gap = timedelta(seconds=CONTINUE_GAP_SECONDS)
     rows = reads.rows_touching(client, binding.owner_id, start - gap, end + gap)
     if rows is None:
         return Reason.PLACEMENT_COVERED.value
-    joins_run = False
+    joins_run, spans = False, []
     for row in rows:
         if row.get('sync_merged_into'):
             continue  # A redirect donor: its speech lives in the survivor, which is read too.
-        overlaps = row['started_at'] <= end and row['finished_at'] >= start
+        overlap = (max(row['started_at'], start), min(row['finished_at'], end))
         if row.get('deleted'):
-            if overlaps:
+            if overlap[0] <= overlap[1]:
                 return Reason.PLACEMENT_DELETED_NEARBY.value
             continue
         if row.get(PLACEMENT_RUN_FIELD) == run and (row.get('source'), row.get('client_device_id')) == (
             binding.source,
             binding.client_device_id,
         ):
-            # This run's own row from the same capture: assignment appends and dedupes there.
+            # The conversation this run is building from the same capture: the unit joins its chain there.
             joins_run = True
             continue
-        if overlaps and row.get('has_content') is not False:
-            return Reason.PLACEMENT_COVERED.value
-    if joins_run or grouped:
+        if overlap[0] <= overlap[1] and row.get('has_content') is not False:
+            spans.append(overlap)
+    share = covered_share(spans, start, end)
+    if share >= FULLY_COVERED:
+        return Reason.PLACEMENT_COVERED.value
+    if share >= PARTLY_COVERED:
+        return Reason.PLACEMENT_PARTLY_COVERED.value
+    if joins_run or words is None:
         return None
-    if chain_speech(client, namespace, chain(client, namespace, owner_key, binding, job), speech) < (
-        MIN_NEW_CONVERSATION_SECONDS
-    ):
-        return Reason.PLACEMENT_SCRAP.value
-    return None
+    return Reason.PLACEMENT_SCRAP.value if words() < MIN_HOME_WORDS else None
+
+
+def covered_share(spans: list[tuple[datetime, datetime]], start: datetime, end: datetime) -> float:
+    """The share of ``[start, end]`` the union of ``spans`` (already clipped to it) covers; any touch of an
+    instant capture covers all of it."""
+    total = (end - start).total_seconds()
+    if not spans:
+        return 0.0
+    if total <= 0:
+        return 1.0
+    covered, reach = 0.0, start
+    for low, high in sorted(spans):
+        low = max(low, reach)
+        if high > low:
+            covered += (high - low).total_seconds()
+            reach = high
+    return covered / total
 
 
 def chain(client, namespace: str, owner_key: str, binding, job: dict) -> list[dict]:
@@ -157,25 +177,37 @@ def chain(client, namespace: str, owner_key: str, binding, job: dict) -> list[di
     return members
 
 
-def chain_speech(client, namespace: str, members: list[dict], speech: float | None) -> float:
-    """The unit's own measured speech plus its held chain members', read until the minimum is reached.
+def chain_words(members: list[dict], own_words: int, member_words) -> int:
+    """The unit's own words plus its chain members' (``member_words(segment_id)``), read until the minimum.
 
-    Units not yet projected have no measurement and count nothing, so the total is a lower bound.
+    A member whose words cannot be read counts nothing, so the total is a lower bound.
     """
-    total = max(0.0, float(speech or 0.0))
+    total = own_words
     for member in members[1:]:
-        if total >= MIN_NEW_CONVERSATION_SECONDS:
+        if total >= MIN_HOME_WORDS:
             break
-        if member.get('recovery_state') == 'held':
-            total += reads.held_speech_seconds(client, namespace, member['segment_id'])
+        total += member_words(member['segment_id'])
     return total
 
 
-def quiet(incoming: dict, run: str) -> None:
-    """Stamp the run and the historical tier; leave v3 intake, so the row is an ordinary sync row."""
+def segment_words(segments) -> int:
+    """Words in transcript segments or result words, counted as the v3 Home minimum counts them."""
+    return text_word_count(' '.join(str(row.get('text') or row.get('word') or '') for row in segments or ()))
+
+
+def quiet(incoming: dict, run: str, now: float) -> None:
+    """Stamp the run, the historical tier and one title call; leave v3 intake, so the row is a quiet sync row.
+
+    The idle ``title_emoji`` marker keeps the row past the enrichment age gate and buys the one title call;
+    ``overview`` keeps the summary that call returns.
+    """
     incoming[PLACEMENT_RUN_FIELD] = run
-    incoming['processing_tier'] = 'historical'
+    incoming['processing_tier'] = TIER
     incoming['terminal_no_derived_effects'] = True
+    marker = incoming.get('_batch_idle_marker') or {}
+    incoming['_batch_idle_marker'] = dict(
+        mode=TITLE_MODE, period=marker.get('period'), opened_at=None, projected_at=now, overview=True
+    )
     if incoming.get('recording'):
         incoming['recording'] = None
         for field in V3_INTAKE_FIELDS:
@@ -199,7 +231,7 @@ def run_fence(validate_plan, client, owner_id: str, run: str):
         for row in changed:
             if row.get(PLACEMENT_RUN_FIELD) != run:
                 raise SyncAssignmentConflict(
-                    'placement would change a row it did not create', subtype=Reason.PLACEMENT_EXISTING_ROW
+                    'placement would change an existing conversation', subtype=Reason.PLACEMENT_WOULD_CHANGE_EXISTING
                 )
             if user_edited(row):
                 raise SyncAssignmentConflict(

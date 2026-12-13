@@ -110,19 +110,6 @@ def _install_generation_fakes(monkeypatch, *, existing_by_date=None, tokens_unus
     return generated_dates, created, sent, released, webhooks
 
 
-def test_rows_a_missing_target_recovery_placed_are_never_summarized(monkeypatch):
-    """Quiet recovery: weeks-old speech that placement recovered stays out of the daily summary."""
-    _install_generation_fakes(monkeypatch)
-    rows = [{'is_locked': False, 'id': 'placed', 'recovery_run_id': 'pilot-1'}, {'is_locked': False, 'id': 'live'}]
-    seen = []
-    monkeypatch.setattr(notif.conversations_db, 'get_conversations', lambda *a, **k: list(rows))
-    monkeypatch.setattr(
-        notif, 'deserialize_conversations', lambda items: seen.extend(items) or [_FakeConvo() for _ in items]
-    )
-    notif._legacy_generate_and_store_daily_summary('u1', '2026-08-20', datetime.utcnow(), datetime.utcnow())
-    assert [item['id'] for item in seen] == ['live']
-
-
 def test_tokenless_user_gets_a_record_and_no_push(monkeypatch):
     generated_dates, created, sent, _released, _webhooks = _install_generation_fakes(monkeypatch)
     notif._send_summary_notification(('u1', [], 'UTC'))

@@ -1,6 +1,6 @@
 """Bounded metadata reads behind missing-target placement: nearby deletions, rows in the unit's time, neighbours.
 
-No transcript or title is read. Each read is one indexed query with a small limit or one document read.
+No transcript or title is read. Each read is one indexed query with a small limit.
 A full page of deletions or rows answers ``None`` ("cannot rule out"), so the caller keeps the unit held.
 """
 
@@ -11,6 +11,8 @@ from google.cloud.firestore_v1 import FieldFilter
 
 TOMBSTONE_PAGE = 32
 ROW_PAGE = 64
+# A day of an owner's conversations; more than this in the window holds the unit.
+CREATED_PAGE = 128
 NEIGHBOUR_PAGE = 32
 NEIGHBOUR_FIELDS = [
     'segment_id',
@@ -47,6 +49,21 @@ def tombstones_created_between(client: Any, uid: str, start: datetime, end: date
     return None if len(rows) >= TOMBSTONE_PAGE else rows
 
 
+def soft_deleted_created_between(client: Any, uid: str, start: datetime, end: datetime) -> list[dict] | None:
+    """The owner's soft-deleted conversations created in ``[start, end]``; one page of the window, read by date."""
+    query = (
+        client.collection('users')
+        .document(uid)
+        .collection('conversations')
+        .where(filter=FieldFilter('created_at', '>=', start))
+        .where(filter=FieldFilter('created_at', '<=', end))
+        .select(['deleted'])
+        .limit(CREATED_PAGE)
+    )
+    rows = [doc.to_dict() or {} for doc in query.stream()]
+    return None if len(rows) >= CREATED_PAGE else [row for row in rows if row.get('deleted')]
+
+
 def rows_touching(client: Any, uid: str, start: datetime, end: datetime) -> list[dict] | None:
     """The owner's conversations whose span meets ``[start, end]``; the sync live-overlap query shape."""
     query = (
@@ -80,10 +97,3 @@ def committed_from(client: Any, namespace: str, owner_key: str, start: float, en
         .limit(NEIGHBOUR_PAGE)
     )
     return [doc.to_dict() or {} for doc in query.stream()]
-
-
-def held_speech_seconds(client: Any, namespace: str, segment_id: str) -> float:
-    """Measured speech a held unit recorded on its result when it was held; 0 when absent."""
-    row = client.collection(f'{namespace}_results').document(segment_id).get().to_dict() or {}
-    value = (row.get('projection') or {}).get('held_speech_seconds')
-    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0 else 0.0
