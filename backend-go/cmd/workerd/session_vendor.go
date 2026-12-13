@@ -86,15 +86,16 @@ func (s sessionGPU) finishVendor(ctx context.Context, a queue.Admitting, held se
 	}
 	// A shutdown after the paid reply must still leave a replayable receipt.
 	write, cancel := pg.Cleanup(ctx, 5*time.Second)
-	defer cancel()
-	receiptErr := s.store.RecordVendorReceipt(write, a, c.Key, token, result)
-	if receiptErr != nil && !errors.Is(receiptErr, session.ErrLease) {
-		// Resolve an ambiguous write with the same token and result.
-		// Settlement also commits the full receipt.
-		retry, stop := pg.Cleanup(ctx, 5*time.Second)
-		defer stop()
-		if _, settleErr := s.store.Settle(retry, a, c.Key, token, result); settleErr != nil {
-			return errors.Join(receiptErr, settleErr)
+	err = s.store.RecordVendorReceipt(write, a, c.Key, token, result)
+	cancel()
+	// Retry only the fenced SQL write, within the original pass budget.
+	// A lost acknowledgement cannot overwrite a receipt or resend audio.
+	for err != nil && !errors.Is(err, session.ErrLease) {
+		select {
+		case <-ctx.Done():
+			return errors.Join(err, ctx.Err())
+		case <-time.After(time.Second):
+			err = s.store.RecordVendorReceipt(ctx, a, c.Key, token, result)
 		}
 	}
 	// A privacy refusal retires the grant with a terminal paid mark.
@@ -102,13 +103,11 @@ func (s sessionGPU) finishVendor(ctx context.Context, a queue.Admitting, held se
 	if transcript.Release != nil {
 		transcript.Release()
 	}
-	if errors.Is(receiptErr, session.ErrLease) {
-		return receiptErr
+	if err != nil {
+		return err
 	}
-	if receiptErr == nil {
-		if _, err := s.store.Settle(ctx, a, c.Key, token, result); err != nil {
-			return err
-		}
+	if _, err := s.store.Settle(ctx, a, c.Key, token, result); err != nil {
+		return err
 	}
 	return s.objects.Delete(ctx, a, c.Key, c.Object)
 }

@@ -122,8 +122,22 @@ func TestVendorReceiptSurvivesRelease(t *testing.T) {
 				if granted, err := store.Authorize(ctx, a, c.Key, leases[0].Reservation()); err != nil || !granted {
 					t.Fatalf("authorize: %t %v", granted, err)
 				}
+				if recovery == "replay" {
+					// Sequence increments survive rollback. Reject two writes before
+					// allowing the receipt to commit in this disposable database.
+					if _, err := pool.Exec(ctx, `CREATE SEQUENCE receipt_attempt;
+						CREATE FUNCTION reject_receipt() RETURNS trigger LANGUAGE plpgsql AS $$
+						BEGIN
+							IF nextval('receipt_attempt') <= 2 THEN RAISE EXCEPTION 'write interrupted'; END IF;
+							RETURN NEW;
+						END $$;
+						CREATE TRIGGER reject_receipt BEFORE UPDATE OF result ON session_chunks
+						FOR EACH ROW EXECUTE FUNCTION reject_receipt()`); err != nil {
+						return err
+					}
+				}
 				// Lose the worker immediately after it removes the vendor copy.
-				pass, stop := context.WithCancel(ctx)
+				pass, stop := context.WithTimeout(ctx, 15*time.Second)
 				defer stop()
 				transcript := speech.Transcript{
 					Utterances: []speech.Utterance{{Text: "saved", Start: .1, End: .5}},
