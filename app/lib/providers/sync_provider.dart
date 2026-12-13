@@ -306,17 +306,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
   int get syncedWalsCount => _countWhere((s) => s == WalSyncDisplayState.synced);
   int get waitingWalsCount => _countWhere((s) => s == WalSyncDisplayState.waiting || s == WalSyncDisplayState.syncing);
 
-  /// Recordings that need the user's attention: a sync failed (auto-retries
-  /// exhausted), the file is unreadable, or the server permanently refused it
-  /// for being too old. Surfaced explicitly so a failure is never mistaken for
-  /// a recording that simply hasn't synced yet.
-  int get needsAttentionWalsCount => _countWhere(
-        (s) =>
-            s == WalSyncDisplayState.failed ||
-            s == WalSyncDisplayState.corrupted ||
-            s == WalSyncDisplayState.outsideRecoveryWindow ||
-            s == WalSyncDisplayState.unsupportedAudio,
-      );
+  int get needsAttentionWalsCount => _countWhere(isAttentionSyncState);
 
   /// Explicit Retry restores transient budgets; deterministic refusals are
   /// owned by the persisted daily recovery schedule.
@@ -352,9 +342,9 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
               w.status != WalStatus.outsideRecoveryWindow &&
               w.status != WalStatus.unsupportedAudio &&
               w.status != WalStatus.uploadRejected &&
-              w.syncDisplayState != WalSyncDisplayState.synced;
+              !isAudioSynced(w.syncDisplayState);
         case WalDisplayFilter.synced:
-          return w.syncDisplayState == WalSyncDisplayState.synced;
+          return isAudioSynced(w.syncDisplayState);
       }
     }
 

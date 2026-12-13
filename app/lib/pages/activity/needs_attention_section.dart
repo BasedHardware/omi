@@ -178,10 +178,12 @@ class _NeedsAttentionSectionState extends State<NeedsAttentionSection> {
                     _AttentionRow(
                       key: const Key('activity_attention_recordings'),
                       title: l.syncCardNeedsAttention(recordings),
-                      subtitle: l.syncDetailsTitle,
+                      subtitle: SyncPendingWork.attention(sync!).any((w) => w.serverHeld)
+                          ? l.transcriptionUnavailable
+                          : l.syncDetailsTitle,
                       busy: false,
                       onRetry: null,
-                      onTap: () => openOfflineSyncDetails(context, sync!),
+                      onTap: () => openOfflineSyncDetails(context, sync),
                     ),
                   ],
                   if (acute != null) ...[

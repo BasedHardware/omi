@@ -48,7 +48,7 @@ class RecordingBlock {
 
   /// The piece whose state the row shows: the most serious one, so a block is
   /// never reported healthier than its worst part.
-  Wal get representative => wals.reduce((a, b) => _rankOf(b) > _rankOf(a) ? b : a);
+  Wal get representative => wals.reduce((a, b) => _rank(b.syncDisplayState) > _rank(a.syncDisplayState) ? b : a);
 
   WalSyncDisplayState get state => representative.syncDisplayState;
 }
@@ -60,14 +60,11 @@ class _AudioInterval {
   final int end;
 }
 
-/// A server-held upload is listed as synced but was never transcribed: it outranks a synced piece
-/// and stays below one still on its way.
-int _rankOf(Wal wal) => 2 * _rank(wal.syncDisplayState) + (wal.serverHeld ? 1 : 0);
-
 /// Higher is more serious. A switch, not a list, so a new state cannot compile
 /// without a rank and silently read as the healthiest.
 int _rank(WalSyncDisplayState state) => switch (state) {
-      WalSyncDisplayState.synced => 0,
+      WalSyncDisplayState.synced => -1,
+      WalSyncDisplayState.transcriptionUnavailable => 0,
       WalSyncDisplayState.uploaded => 1,
       WalSyncDisplayState.waiting => 2,
       WalSyncDisplayState.syncing => 3,

@@ -529,7 +529,7 @@ class _ViewEntry {
               w.status != WalStatus.outsideRecoveryWindow &&
               w.status != WalStatus.unsupportedAudio &&
               (w.status == WalStatus.miss || (w.status == WalStatus.uploaded && !w.serverHeld) || w.isSyncing),
-          w.status == WalStatus.synced || (w.status == WalStatus.uploaded && w.serverHeld && !w.isSyncing),
+          isAudioSynced(display),
           w.status == WalStatus.corrupted ||
               w.status == WalStatus.outsideRecoveryWindow ||
               w.status == WalStatus.unsupportedAudio,

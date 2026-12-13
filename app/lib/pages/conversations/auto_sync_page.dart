@@ -88,7 +88,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
         final toSync = hasAnyRecording
             ? syncProvider.displaySortedWals
                 .where((w) =>
-                    w.syncDisplayState != WalSyncDisplayState.synced &&
+                    !isAudioSynced(w.syncDisplayState) &&
                     !((w.syncDisplayState == WalSyncDisplayState.waiting ||
                             w.syncDisplayState == WalSyncDisplayState.retrying) &&
                         walIsConversationCopy(w)))
@@ -233,6 +233,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       if (isActive) action = statusActionPill(l.cancel, OmiColors.danger, () => _confirmCancel(context, p));
     } else if (attentionWals.isNotEmpty) {
       title = '${l.activityNeedsAttention} · ${l.captureRecordingsCount(groupRecordingBlocks(attentionWals).length)}';
+      if (attentionWals.any((w) => w.serverHeld)) subtitle = l.transcriptionUnavailable;
       // A deliberate retry re-arms spent budgets and retained request refusals.
       // Missing files and permanent audio/lookback verdicts stay excluded.
       if (p.retryableAttentionWals.isNotEmpty) {
@@ -858,9 +859,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
   }
 
   (Color, String) _rowLabel(Wal wal, {List<Wal>? block}) {
-    // Listed as synced, but the server produced no conversation from it.
-    if (wal.serverHeld) return (OmiColors.textTertiary, context.l10n.transcriptionUnavailable);
-    if (wal.status == WalStatus.uploaded && !wal.countsAsPendingWork()) {
+    if (wal.syncDisplayState == WalSyncDisplayState.uploaded && !wal.countsAsPendingWork()) {
       return (OmiColors.textSecondary, context.l10n.syncDetailsTranscribing);
     }
     if ((block ?? [wal]).every((w) => w.processing.isPhonePending)) {
@@ -973,6 +972,8 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
   /// corrupted.
   (Color, FaIconData, String) _rowVisual(WalSyncDisplayState state, {String? rejectionReason}) {
     switch (state) {
+      case WalSyncDisplayState.transcriptionUnavailable:
+        return (OmiColors.textSecondary, FontAwesomeIcons.cloud, context.l10n.transcriptionUnavailable);
       case WalSyncDisplayState.synced:
         return (OmiColors.textTertiary, FontAwesomeIcons.cloudArrowUp, context.l10n.statusProcessed);
       case WalSyncDisplayState.syncing:

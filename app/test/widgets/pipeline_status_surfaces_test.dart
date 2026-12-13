@@ -142,6 +142,27 @@ void main() {
   });
 
   group('Activity', () {
+    testWidgets('a held part of an uploaded recording stays visible until transcription completes', (tester) async {
+      final monitor = _monitor();
+      final store = _emptyStore();
+      addTearDown(monitor.dispose);
+      addTearDown(store.dispose);
+      final held = _phone(9, 1)
+        ..status = WalStatus.uploaded
+        ..serverHeld = true;
+      final sync = _Sync([held, _phone(10, 1)..status = WalStatus.synced]);
+      await tester.pumpWidget(_app(Scaffold(body: NeedsAttentionSection(store: store, captureMonitor: monitor)), sync));
+      final row = find.byKey(const Key('activity_attention_recordings'));
+      expect(find.descendant(of: row, matching: find.text('Transcription unavailable')), findsOneWidget);
+      expect(find.text('Retry'), findsNothing);
+      expect(held.status, WalStatus.uploaded);
+
+      held.status = WalStatus.synced;
+      sync.notifyListeners();
+      await tester.pump();
+      expect(row, findsNothing);
+    });
+
     testWidgets('failing uploads earn one Needs attention row before any two-hour stall', (tester) async {
       final monitor = _monitor();
       addTearDown(monitor.dispose);

@@ -433,12 +433,14 @@ void main() {
       expect(held.status, WalStatus.uploaded);
     });
 
-    test('a held recording is listed as synced, not pending', () {
+    test('a held upload needs attention without retrying or losing audio custody', () {
       final held = uploaded('held.bin', length: 120)..serverHeld = true;
       final active = uploaded('active.bin', length: 30);
-      expect(held.syncDisplayState, WalSyncDisplayState.synced);
+      expect(isAttentionSyncState(held.syncDisplayState), isTrue);
+      expect(walRetryCanHelp(held), isFalse);
+      expect(walDeletionAllowed(held), isFalse);
       expect(active.syncDisplayState, WalSyncDisplayState.uploaded);
-      expect(RecordingBlock([held]).state, WalSyncDisplayState.synced);
+      expect(RecordingBlock([held]).state, WalSyncDisplayState.transcriptionUnavailable);
 
       // The single-file sync page's Pending and Synced lists and their counts.
       final views = WalDerivedViews([held, active], clock: () => now);
@@ -447,7 +449,8 @@ void main() {
       expect(views.legacyPendingCount, 1);
       expect(views.synced, [held]);
       expect(views.syncedCount, 1);
-      expect(views.displayCounts[WalSyncDisplayState.synced], 1);
+      expect(views.attention, [held]);
+      expect(views.displayCounts[WalSyncDisplayState.transcriptionUnavailable], 1);
       expect(views.displayCounts[WalSyncDisplayState.uploaded], 1);
 
       // A plain processing answer puts it back with the pending recordings.
@@ -457,6 +460,7 @@ void main() {
       expect(views.legacyPending, containsAll([held, active]));
       expect(views.synced, isEmpty);
       expect(views.syncedCount, 0);
+      expect(views.attention, isEmpty);
     });
 
     test('a recording with a held file is not reported healthier than that file', () {
@@ -465,7 +469,7 @@ void main() {
       final active = uploaded('active.bin');
       expect(RecordingBlock([done, held]).representative, held);
       expect(RecordingBlock([held, done]).representative, held);
-      expect(RecordingBlock([done, held]).state, WalSyncDisplayState.synced, reason: 'still a Synced tab row');
+      expect(RecordingBlock([done, held]).state, WalSyncDisplayState.transcriptionUnavailable);
       expect(RecordingBlock([held, active]).representative, active, reason: 'a file still on its way outranks it');
       expect(RecordingBlock([done, done]).representative.serverHeld, isFalse);
     });
