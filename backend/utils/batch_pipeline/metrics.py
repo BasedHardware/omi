@@ -268,7 +268,6 @@ class _ClaimableMetrics:
         self.scope, self.leader = scope, leader
         self.capacity: tuple[object, float, float, dict[int, int]] | None = None
         self.clear()
-        self.due = 0.0
         self.future = None
         registry.register(self)
 
@@ -277,6 +276,11 @@ class _ClaimableMetrics:
         self.epoch = object()
         self.generation = None
         self.capacity = None
+        self.due = 0.0
+
+    def release(self):
+        self.clear()
+        self.leader.release()
 
     def current(self):
         generation = self.generation
@@ -312,11 +316,16 @@ class _ClaimableMetrics:
     def _run(self, store, submitted, epoch):
         budget = claimable_ready.Budget()
         try:
-            if (
-                epoch is not self.epoch
-                or time.monotonic() - submitted >= QUEUE_SAMPLE_FRESH_SECONDS
-                or not self.leader.acquire()
-            ):
+            if epoch is not self.epoch or time.monotonic() - submitted >= QUEUE_SAMPLE_FRESH_SECONDS:
+                return
+            if not self.leader.acquire():
+                # A failed election spent no census budget. Retry on the next queue sample.
+                if epoch is self.epoch:
+                    self.due = 0.0
+                return
+            if epoch is not self.epoch:
+                # The sampler reset between the initial epoch check and acquisition.
+                self.leader.release()
                 return
             token = self.leader.token
             if not token or not self.leader.is_current_holder():
@@ -337,7 +346,10 @@ class _ClaimableMetrics:
                     'event=batch_claimable outcome=complete rows=%d points=%d', budget.rows, budget.points
                 )
         except Exception as error:
-            self.clear()
+            # A failed walk still spent its read budget. Keep its scheduled interval.
+            if epoch is self.epoch:
+                self.generation = None
+                self.capacity = None
             logging.getLogger(__name__).warning(
                 'event=batch_claimable outcome=unavailable rows=%d points=%d exception_type=%s reason=%s',
                 budget.rows,
@@ -863,7 +875,7 @@ class QueueMetrics:
 
     def _forget_queue_sample(self) -> None:
         if self.claimable is not None:
-            self.claimable.clear()
+            self.claimable.release()
         # Remove only this process's labelled children. A follower never writes
         # a synthetic zero, and cannot change another process's leader sample.
         for gauge in (
