@@ -284,19 +284,53 @@ def _rule_names(config):
     return {rule['name']['as'] for key in ('rules', 'externalRules') for rule in config.get(key, [])}
 
 
-def rollback_errors(target, configmap, deployment, apiservices):
+def hpa_adapter_metric_names(hpas):
+    """External and Pods metric names the captured live HPAs consume.
+
+    Both metric kinds resolve to adapter rules, so a rollback target that
+    drops one strands a serving HPA regardless of ROLLBACK_REMOVABLE_RULES.
+    """
+    names = set()
+    for hpa in hpas.get('items', []):
+        for metric in hpa.get('spec', {}).get('metrics', []):
+            kind = metric.get('type', '').lower()
+            if kind in ('external', 'pods'):
+                names.add(metric[kind]['metric']['name'])
+    return names
+
+
+def hpa_metric_read_paths(hpas):
+    """kubectl --raw read paths for every adapter-served metric the live HPAs consume."""
+    paths = set()
+    for hpa in hpas.get('items', []):
+        namespace = hpa['metadata']['namespace']
+        for metric in hpa.get('spec', {}).get('metrics', []):
+            kind = metric.get('type')
+            if kind == 'External':
+                name = metric['external']['metric']['name']
+                paths.add(f'/apis/external.metrics.k8s.io/v1beta1/namespaces/{namespace}/{name}')
+            elif kind == 'Pods':
+                name = metric['pods']['metric']['name']
+                paths.add(f'/apis/custom.metrics.k8s.io/v1beta1/namespaces/{namespace}/pods/{name}')
+    return sorted(paths)
+
+
+def rollback_errors(target, configmap, deployment, apiservices, hpas):
     """A stored rollback target must keep every live rule except reviewed additions,
-    the live Deployment arguments and both live APIService specs."""
+    every metric a live HPA consumes, the live Deployment arguments and both
+    live APIService specs."""
     errors = []
     maps = [obj for obj in target if obj['kind'] == 'ConfigMap' and 'config.yaml' in obj.get('data', {})]
     if len(maps) != 1:
         return ['Rollback target has no single adapter rules ConfigMap; HOLD the rollback']
-    missing = _rule_names(yaml.safe_load(configmap['data']['config.yaml'])) - _rule_names(
-        yaml.safe_load(maps[0]['data']['config.yaml'])
-    )
+    target_names = _rule_names(yaml.safe_load(maps[0]['data']['config.yaml']))
+    missing = _rule_names(yaml.safe_load(configmap['data']['config.yaml'])) - target_names
     missing -= ROLLBACK_REMOVABLE_RULES
     if missing:
         errors.append(f'Rollback target drops live rules {sorted(missing)}; HOLD the rollback')
+    unserved = hpa_adapter_metric_names(hpas) - target_names
+    if unserved:
+        errors.append(f'Rollback target drops rules live HPAs consume {sorted(unserved)}; HOLD the rollback')
     deployments = [obj for obj in target if obj['kind'] == 'Deployment']
     live_args = deployment['spec']['template']['spec']['containers'][0]['args']
     if len(deployments) != 1 or deployments[0]['spec']['template']['spec']['containers'][0]['args'] != live_args:
@@ -311,7 +345,12 @@ def rollback_errors(target, configmap, deployment, apiservices):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('rendered', 'configmap', 'deployment', 'apiservices'):
-        parser.add_argument(f'--{name}', required=True, type=Path)
+        parser.add_argument(f'--{name}', type=Path)
+    parser.add_argument(
+        '--hpas',
+        type=Path,
+        help='captured kubectl get hpa -A -o json; required with --rollback-target and --hpa-reads',
+    )
     parser.add_argument(
         '--require-live-config', action='store_true', help='require exact live rules for rollback review'
     )
@@ -320,16 +359,33 @@ def main():
         action='store_true',
         help='check a stored rollback target (--rendered) keeps live rules, Deployment args and APIServices',
     )
+    parser.add_argument(
+        '--hpa-reads',
+        action='store_true',
+        help='print the kubectl --raw read path for every adapter-served metric a live HPA consumes',
+    )
     args = parser.parse_args()
+    if args.hpa_reads:
+        if args.hpas is None:
+            parser.error('--hpa-reads requires --hpas')
+        for path in hpa_metric_read_paths(json.load(args.hpas.open())):
+            print(path)
+        return False
+    missing = [name for name in ('rendered', 'configmap', 'deployment', 'apiservices') if getattr(args, name) is None]
+    if missing:
+        parser.error('the following arguments are required: ' + ', '.join(f'--{name}' for name in missing))
     rendered = [obj for obj in yaml.safe_load_all(args.rendered.read_text()) if obj]
     if args.rollback_target:
         if args.require_live_config:
             parser.error('--rollback-target and --require-live-config are exclusive')
+        if args.hpas is None:
+            parser.error('--rollback-target requires --hpas (kubectl get hpa -A -o json)')
         errors = rollback_errors(
             rendered,
             yaml.safe_load(args.configmap.read_text()),
             yaml.safe_load(args.deployment.read_text()),
             yaml.safe_load(args.apiservices.read_text()),
+            json.load(args.hpas.open()),
         )
         for error in errors:
             print(f'DRIFT: {error}')

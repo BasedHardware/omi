@@ -425,7 +425,7 @@ def test_adapter_gates_run_before_any_cluster_write() -> None:
         'Record the prior revision and rollback command',
         'Upgrade the production adapter',
         'Roll back the production adapter',
-        'Verify adapter readiness and the Listen HPA metric',
+        'Verify adapter readiness and live HPA metrics',
     ]
     assert [name for name in names if name in order] == order
 
@@ -484,11 +484,15 @@ def test_upgrade_and_rollback_commands_are_pinned() -> None:
     assert '$ADAPTER_PRIOR_REVISION' in summary
     assert '$ADAPTER_CHART_VERSION' in summary
     assert 'helm rollback $ADAPTER_RELEASE $ADAPTER_PRIOR_REVISION' in summary
-    verify = steps['Verify adapter readiness and the Listen HPA metric']['run']
+    verify = steps['Verify adapter readiness and live HPA metrics']['run']
     assert 'rollout status "deployment/$ADAPTER_RELEASE"' in verify
     assert 'backend_listen_requests_per_pod' in verify
     assert 'hpa prod-omi-backend-listen' in verify
     assert '--for=condition=Available' in verify
+    # The readback covers every adapter-served metric a live HPA consumes.
+    assert '--hpa-reads --hpas "$ADAPTER_REVIEW_DIR/hpas.json"' in verify
+    assert 'get --raw "$metric_path"' in verify
+    assert 'test -s "$RUNNER_TEMP/hpa-metric-paths.txt"' in verify
 
 
 def _rules_config(*names):
@@ -589,7 +593,22 @@ def test_capture_holds_without_exactly_one_deployed_revision(tmp_path, deployed)
     assert 'ADAPTER_PRIOR_REVISION' not in _env_file(env)
 
 
-def _run_rollback_gate(tmp_path, target, manifest=ADAPTER_MANIFEST):
+def _hpa(name, *metrics):
+    return {'metadata': {'namespace': 'prod-omi-backend', 'name': name}, 'spec': {'metrics': list(metrics)}}
+
+
+def _external(name):
+    return {'type': 'External', 'external': {'metric': {'name': name}}}
+
+
+def _pods(name):
+    return {'type': 'Pods', 'pods': {'metric': {'name': name}}}
+
+
+DEFAULT_HPAS = {'items': [_hpa('prod-omi-backend-listen', _external('backend_listen_requests_per_pod'))]}
+
+
+def _run_rollback_gate(tmp_path, target, manifest=ADAPTER_MANIFEST, hpas=DEFAULT_HPAS):
     history = [
         {'revision': 6, 'status': 'superseded', 'chart': 'prometheus-adapter-4.14.2'},
         {'revision': 7, 'status': 'deployed', 'chart': 'prometheus-adapter-4.14.2'},
@@ -603,6 +622,7 @@ def _run_rollback_gate(tmp_path, target, manifest=ADAPTER_MANIFEST):
     (review / 'configmap.yaml').write_text(yaml.safe_dump(live[0]))
     (review / 'deployment.yaml').write_text(yaml.safe_dump(live[1]))
     (review / 'apiservices.yaml').write_text(yaml.safe_dump({'items': live[2:]}))
+    (review / 'hpas.json').write_text(json.dumps(hpas))
     env.update(ADAPTER_REVIEW_DIR=str(review), ADAPTER_PRIOR_REVISION='7', ADAPTER_ROLLBACK_REVISION=target)
     script = _adapter_steps()['Gate the rollback on the requested revision']['run']
     return subprocess.run(['bash', '-c', script], env=env, capture_output=True, text=True, cwd=ROOT)
@@ -615,17 +635,114 @@ def test_rollback_gate_accepts_a_complete_earlier_revision(tmp_path) -> None:
 
 
 @pytest.mark.parametrize(
-    'target, manifest',
+    'target, manifest, hpas',
     [
-        ('7', ADAPTER_MANIFEST),  # already deployed
-        ('5', ADAPTER_MANIFEST),  # not in history
-        ('6', _adapter_manifest(apis=('custom',))),  # external APIService missing
-        ('6', _adapter_manifest().split('---', 1)[1]),  # rules ConfigMap missing
-        ('6', _adapter_manifest(rules=LIVE_RULES[:1])),  # drops a live rule an HPA reads
-        ('6', _adapter_manifest(args=('--b',))),  # Deployment arguments differ
+        ('7', ADAPTER_MANIFEST, DEFAULT_HPAS),  # already deployed
+        ('5', ADAPTER_MANIFEST, DEFAULT_HPAS),  # not in history
+        ('6', _adapter_manifest(apis=('custom',)), DEFAULT_HPAS),  # external APIService missing
+        ('6', _adapter_manifest().split('---', 1)[1], DEFAULT_HPAS),  # rules ConfigMap missing
+        ('6', _adapter_manifest(rules=LIVE_RULES[:1]), DEFAULT_HPAS),  # drops a live rule an HPA reads
+        ('6', _adapter_manifest(args=('--b',)), DEFAULT_HPAS),  # Deployment arguments differ
+        # The claimable rule is a removable reviewed addition, but a live HPA
+        # consumes it: dropping it must HOLD anyway.
+        (
+            '6',
+            _adapter_manifest(),
+            {'items': [_hpa('prod-omi-batch-pipeline', _external('omi_batch_pipeline_claimable_ready_units'))]},
+        ),
+        # A Pods-typed HPA metric is also a consumed adapter rule.
+        (
+            '6',
+            _adapter_manifest(),
+            {'items': [_hpa('prod-omi-diarizer', _pods('omi_diarization_v2_queue_depth'))]},
+        ),
     ],
 )
-def test_rollback_gate_holds_on_unsafe_targets(tmp_path, target, manifest) -> None:
-    result = _run_rollback_gate(tmp_path, target, manifest)
+def test_rollback_gate_holds_on_unsafe_targets(tmp_path, target, manifest, hpas) -> None:
+    result = _run_rollback_gate(tmp_path, target, manifest, hpas)
     assert result.returncode != 0
     assert 'HOLD' in result.stderr + result.stdout
+
+
+def _adapter_verify_env(tmp_path, hpas, unserved=()):
+    bin_dir = tmp_path / 'bin'
+    bin_dir.mkdir()
+    # The verify step reads the live rules ConfigMap for the Listen rule check.
+    (tmp_path / 'live-config.yaml').write_text(
+        yaml.safe_dump({'externalRules': [{'name': {'as': 'backend_listen_requests_per_pod'}}]})
+    )
+    names = ' '.join(f'"{name}"' for name in unserved) or '"__none__"'
+    (bin_dir / 'kubectl').write_text(
+        '#!/usr/bin/env bash\n'
+        f'echo "$*" >> {tmp_path}/kubectl.log\n'
+        'case "$*" in\n'
+        '  *"get --raw"*)\n'
+        f'    for name in {names}; do\n'
+        '      case "$*" in *"$name"*) echo \'{"items": []}\'; exit 0;; esac\n'
+        '    done\n'
+        '    echo \'{"items": [{"metricName": "x", "value": "1"}]}\'\n'
+        '    ;;\n'
+        f'  *"get configmap"*) cat {tmp_path}/live-config.yaml;;\n'
+        '  *"get hpa"*) echo "prod-omi-backend-listen Deployment/prod-omi-backend-listen 1/10";;\n'
+        '  *describe*) printf "Metrics:\\nEvents:\\n";;\n'
+        '  *) echo ok;;\n'
+        'esac\n'
+    )
+    (bin_dir / 'helm').write_text('#!/usr/bin/env bash\nexit 0\n')
+    (bin_dir / 'sleep').write_text('#!/usr/bin/env bash\nexit 0\n')
+    for tool in ('kubectl', 'helm', 'sleep'):
+        (bin_dir / tool).chmod(0o755)
+    tools = tmp_path / 'runner' / 'adapter-tools' / 'bin'
+    tools.mkdir(parents=True)
+    (tools / 'python').write_text(f'#!/usr/bin/env bash\nexec {sys.executable} "$@"\n')
+    (tools / 'python').chmod(0o755)
+    review = tmp_path / 'review'
+    review.mkdir()
+    (review / 'hpas.json').write_text(json.dumps(hpas))
+    return {
+        **os.environ,
+        'PATH': str(bin_dir) + os.pathsep + os.environ['PATH'],
+        'RUNNER_TEMP': str(tmp_path / 'runner'),
+        'ADAPTER_REVIEW_DIR': str(review),
+        **_workflow()['jobs']['prometheus-adapter']['env'],
+    }
+
+
+LIVE_HPAS = {
+    'items': [
+        _hpa('prod-omi-backend-listen', _external('backend_listen_requests_per_pod')),
+        _hpa(
+            'prod-omi-diarizer',
+            _external('diarizer_request_latency_p99'),
+            _pods('omi_diarization_v2_queue_depth'),
+            {
+                'type': 'Resource',
+                'resource': {'name': 'cpu', 'target': {'type': 'Utilization', 'averageUtilization': 80}},
+            },
+        ),
+    ]
+}
+
+
+def _run_adapter_verify(tmp_path, hpas=LIVE_HPAS, unserved=()):
+    env = _adapter_verify_env(tmp_path, hpas, unserved)
+    script = _adapter_steps()['Verify adapter readiness and live HPA metrics']['run']
+    return subprocess.run(['bash', '-c', script], env=env, capture_output=True, text=True, cwd=ROOT)
+
+
+def test_adapter_verify_requires_every_consumed_metric_served(tmp_path) -> None:
+    result = _run_adapter_verify(tmp_path)
+    assert result.returncode == 0, result.stderr
+    log = (tmp_path / 'kubectl.log').read_text()
+    assert '/apis/external.metrics.k8s.io/v1beta1/namespaces/prod-omi-backend/diarizer_request_latency_p99' in log
+    assert '/apis/custom.metrics.k8s.io/v1beta1/namespaces/prod-omi-backend/pods/omi_diarization_v2_queue_depth' in log
+    assert 'metrics.k8s.io' not in '\n'.join(line for line in log.splitlines() if 'cpu' in line)
+
+
+def test_adapter_verify_fails_when_a_consumed_metric_is_dropped(tmp_path) -> None:
+    # F2 trigger: a rollback to a revision older than a live HPA rule leaves the
+    # metric unserved; the job must not go green on the Listen metric alone.
+    result = _run_adapter_verify(tmp_path, unserved=('diarizer_request_latency_p99',))
+    assert result.returncode != 0
+    assert 'HOLD' in result.stderr + result.stdout
+    assert 'diarizer_request_latency_p99' in (tmp_path / 'kubectl.log').read_text()

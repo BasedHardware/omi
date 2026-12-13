@@ -508,6 +508,9 @@ jobs:
             get deployment "$ADAPTER_RELEASE" -o yaml > "$dir/deployment.yaml"
           kubectl --context "$PROD_CONTEXT" \
             get apiservices v1beta1.external.metrics.k8s.io v1beta1.custom.metrics.k8s.io -o yaml > "$dir/apiservices.yaml"
+          # The pre-change HPA set is the rollback gate's live consumer list and
+          # the post-change readback's required-metric list.
+          kubectl --context "$PROD_CONTEXT" get hpa -A -o json > "$dir/hpas.json"
           {
             echo "ADAPTER_REVIEW_DIR=$dir"
             echo "ADAPTER_PRIOR_REVISION=$prior_revision"
@@ -562,12 +565,14 @@ jobs:
           helm --kube-context "$PROD_CONTEXT" --namespace "$MONITORING_NAMESPACE" \
             get manifest "$ADAPTER_RELEASE" --revision "$ADAPTER_ROLLBACK_REVISION" > "$ADAPTER_REVIEW_DIR/target.yaml"
           # The target must keep every live rule except this upgrade's reviewed
-          # additions, the live Deployment arguments and both APIService specs.
+          # additions, every metric a live HPA consumes, the live Deployment
+          # arguments and both APIService specs.
           "$RUNNER_TEMP/adapter-tools/bin/python" backend/scripts/diff_prod_adapter.py --rollback-target \
             --rendered "$ADAPTER_REVIEW_DIR/target.yaml" \
             --configmap "$ADAPTER_REVIEW_DIR/configmap.yaml" \
             --deployment "$ADAPTER_REVIEW_DIR/deployment.yaml" \
-            --apiservices "$ADAPTER_REVIEW_DIR/apiservices.yaml"
+            --apiservices "$ADAPTER_REVIEW_DIR/apiservices.yaml" \
+            --hpas "$ADAPTER_REVIEW_DIR/hpas.json"
 
       - name: Record the prior revision and rollback command
         run: |
@@ -611,7 +616,7 @@ jobs:
             --wait \
             --timeout 10m
 
-      - name: Verify adapter readiness and the Listen HPA metric
+      - name: Verify adapter readiness and live HPA metrics
         run: |
           set -euo pipefail
           helm --kube-context "$PROD_CONTEXT" --namespace "$MONITORING_NAMESPACE" status "$ADAPTER_RELEASE"
@@ -646,6 +651,27 @@ jobs:
             fi
             sleep 30
           done
+          # Every adapter-served metric a live HPA consumes must still be
+          # served; the pre-change HPA capture is the source of truth so a rule
+          # the change dropped cannot pass green on the Listen metric alone.
+          "$RUNNER_TEMP/adapter-tools/bin/python" backend/scripts/diff_prod_adapter.py \
+            --hpa-reads --hpas "$ADAPTER_REVIEW_DIR/hpas.json" > "$RUNNER_TEMP/hpa-metric-paths.txt"
+          test -s "$RUNNER_TEMP/hpa-metric-paths.txt"
+          while IFS= read -r metric_path; do
+            for attempt in 1 2 3 4 5 6; do
+              if kubectl --context "$PROD_CONTEXT" get --raw "$metric_path" > "$RUNNER_TEMP/hpa-metric.json" \
+                && python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get("items") else 1)' \
+                  "$RUNNER_TEMP/hpa-metric.json"; then
+                echo "Served: $metric_path"
+                break
+              fi
+              if [[ "$attempt" == 6 ]]; then
+                echo "HOLD: $metric_path returned no items after the upgrade/rollback." >&2
+                exit 1
+              fi
+              sleep 30
+            done
+          done < "$RUNNER_TEMP/hpa-metric-paths.txt"
           kubectl --context "$PROD_CONTEXT" --namespace prod-omi-backend get hpa prod-omi-backend-listen -o wide
           kubectl --context "$PROD_CONTEXT" --namespace prod-omi-backend describe hpa prod-omi-backend-listen \
             | sed -n '/^Metrics:/,/^Events:/p'
