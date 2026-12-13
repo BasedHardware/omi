@@ -75,8 +75,8 @@ def projection_strict_spans(item, payload):
 
 
 def admitted_segments(item, binding, payload, *, batch_segment_id=None, policy=None):
-    """The part's segments, then those sync admission keeps (``filter_admission``) and its receipts: what a
-    projected conversation receives. Placement counts a chain member's words from the same segments."""
+    """The part's segments, then those sync admission keeps (``filter_admission``) and its receipts: the calls
+    ``projection.build_incoming`` makes, without its logging. Placement counts a chain member's words from them."""
     segments = projection_segments(item, binding, payload, batch_segment_id=batch_segment_id, policy=policy)
     spans = projection_strict_spans(item, payload)
     return segments, *filter_admission(item.owner_id, segments, origin='sync', projected=True, strict_spans=spans)

@@ -136,7 +136,7 @@ def assign_or_place(assign, binding, job, projector):
 
 def _member_words(projector, segment_id: str) -> int | None:
     """Words a chain member would bring, counted as the unit's own are: each part's segments after sync admission
-    (``admitted_segments``, as ``build_incoming`` builds them), so a dropped silence marker or credit counts nothing.
+    (``admitted_segments``, the calls ``build_incoming`` makes), so a dropped silence marker or credit counts nothing.
     None when it will not land beside this unit: already in a conversation, held for good or for no stored
     reason, or unreadable."""
     try:

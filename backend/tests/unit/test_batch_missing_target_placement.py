@@ -1306,8 +1306,17 @@ def test_a_member_counts_only_the_words_its_row_would_receive(monkeypatch, servi
     if serving:
         monkeypatch.setenv(MEDIA_NOISE, 'shadow')
         monkeypatch.setenv(MEDIA_NOISE + '_SERVE_PERCENT', '100')
-    # Read and admitted, not dropped as unreadable: the marker lands, with no words where admission drops it.
-    assert missing_target_placement._member_words(lane.projector, 'marker') == (0 if serving else 1)
+    # Read and admitted, not dropped as unreadable: the marker lands, with no words where admission drops it, the
+    # same count the marker's own projection would give its row.
+    job, _, binding = lane.projector.store.read('marker')
+    item = WorkItem(**{key: job[key] for key in WorkItem.__dataclass_fields__ if key in job})
+    own = projection.build_incoming(
+        item, binding, lane.payloads[job['result']['result_uri']], batch_segment_id='marker'
+    )
+    assert missing_target_placement._member_words(lane.projector, 'marker') == guard.segment_words(
+        own['transcript_segments']
+    )
+    assert guard.segment_words(own['transcript_segments']) == (0 if serving else 1)
     admit(monkeypatch)
     assert lane.release(unit='a')
     lane.assign('a')
