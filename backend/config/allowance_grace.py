@@ -1,4 +1,4 @@
-"""Automatic grace credit for a free owner's parked audio: identity, size and kill switch. Dependency-free."""
+"""Automatic grace credit for parked audio after a declined charge: identity, size and kill switch. Dependency-free."""
 
 from config.refactor_modes import default_on
 

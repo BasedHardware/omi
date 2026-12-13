@@ -1,16 +1,18 @@
-"""Automatic grace: a free owner's parked audio is transcribed on the server for a few days.
+"""Automatic grace: after a declined charge, parked audio is transcribed on the server for two days.
 
-Nik, 2026-12-12: an account that runs out of cloud minutes (a trial that could
-not be charged, a cancelled plan, the free plan's month) must not lose its
-conversations silently. Omi keeps transcribing on the server for a few days
-while the app asks the owner to choose Omi Pro or this phone.
+Nik, 2026-12-13: "7 days trial => 2 days grace period => auto-switch to freemium", and the grace
+is "only for those whose charge is declined". An account whose card charge failed (the first
+charge after a trial, or a renewal) must not lose its conversations silently: Omi keeps
+transcribing on the server for two days while the app asks the owner to fix the card, choose
+Omi Pro or this phone. Every other free owner gets no grace; the phone transcribes.
 
 The grace is one support-credit grant (``config.allowance_grace.GRANT_ID``),
 written here at the allowance-hold controller's owner check and nowhere else.
 Nothing else is new: the grant changes the owner's generation, so the same
 check re-offers the parked units to admission, and admission meters the credit
 like any support credit. One grace per account, and only while the plan in
-effect is free: a paid, promoted or already credited owner is never offered one.
+effect is free and Stripe still reports the declined charge: a paid, promoted,
+cancelled, never subscribed or already credited owner is never offered one.
 """
 
 import logging
@@ -84,6 +86,34 @@ def _spent(uid: str) -> tuple[int, int] | None:
     return used, allowance
 
 
+def _charge_declined(uid: str) -> bool:
+    """True while Stripe says a card charge for this owner's paid plan was declined and can still be paid.
+
+    Nik, 2026-12-13: "grace period is only for those whose charge is declined". The first charge
+    after a free trial or a renewal (utils/billing_recovery.py decides, as it does for the Home
+    row). An owner who never subscribed, or who cancelled, gets no grace: the phone transcribes.
+    Two read-only Stripe GETs, reached only by a free owner out of minutes with parked audio and
+    no credit on record.
+    """
+    import stripe
+
+    from utils import billing_recovery, subscription as subscription_utils
+    from utils.billing_reads import stripe_read
+
+    stored = subscription_utils.users_db.get_user_valid_subscription(uid, provision=False)
+    subscription_id = getattr(stored, 'stripe_subscription_id', None)
+    if not isinstance(subscription_id, str) or not subscription_id or subscription_id.startswith('pi_'):
+        return False
+    snapshot = stripe_read(stripe.Subscription.retrieve, 'subscriptions', 'retrieve', subscription_id).to_dict()
+    if not billing_recovery.needs_payment_issue_lookup(stored, snapshot):
+        return False
+    invoice_id = snapshot.get('latest_invoice')
+    if not isinstance(invoice_id, str) or not invoice_id:
+        return False
+    invoice = stripe_read(stripe.Invoice.retrieve, 'invoices', 'retrieve', invoice_id).to_dict()
+    return billing_recovery.payment_issue_from_stripe(uid, snapshot, invoice) is not None
+
+
 class AutoGrace:
     def __init__(self, budget: Budget | None = None, *, clock=time.time):
         self.budget = budget or Budget()
@@ -113,7 +143,7 @@ class AutoGrace:
         if account is None or account.get(FIELD):
             return None
         spent = _spent(uid)
-        if spent is None:
+        if spent is None or not _charge_declined(uid):
             return None
         if not self.budget.take(held, now):
             return 'deferred'

@@ -1,4 +1,4 @@
-"""One automatic grace credit per free owner with parked audio, written at the owner check."""
+"""One automatic grace credit per owner whose charge was declined, written at the owner check."""
 
 from types import SimpleNamespace
 
@@ -21,9 +21,10 @@ NOW = 1_797_100_000.0
 def world(monkeypatch):
     monkeypatch.delenv(policy.ENABLED_ENV, raising=False)
     monkeypatch.delenv('SUPPORT_TRANSCRIPTION_CREDIT_ENABLED', raising=False)
-    state = SimpleNamespace(account={}, spent=(18_400, 18_000), writes=[], written=True)
+    state = SimpleNamespace(account={}, spent=(18_400, 18_000), declined=True, writes=[], written=True)
     monkeypatch.setattr(grace.grace_db, 'read_account', lambda uid: state.account)
     monkeypatch.setattr(grace, '_spent', lambda uid: state.spent)
+    monkeypatch.setattr(grace, '_charge_declined', lambda uid: state.declined)
 
     def write(uid, grant_id, entry):
         state.writes.append((uid, grant_id, entry))
@@ -37,7 +38,7 @@ def owner(held=40):
     return {'owner_id': 'synthetic-owner', 'held_count': held}
 
 
-def test_free_owner_out_of_minutes_gets_one_two_day_grant(world):
+def test_owner_with_a_declined_charge_gets_one_two_day_grant(world):
     assert grace.AutoGrace(clock=lambda: NOW).offer(owner(), NOW) is True
     ((uid, grant_id, entry),) = world.writes
     assert (uid, grant_id) == ('synthetic-owner', policy.GRANT_ID)
@@ -192,3 +193,54 @@ def test_grant_write_refuses_a_deleting_or_already_credited_account(monkeypatch)
     stored['exists'], deleting['exists'] = True, True
     assert grace_db.write_grant('synthetic-owner', 'auto_grace', entry, firestore_client=client) is False
     assert len(updates) == 1
+
+
+def test_a_free_owner_without_a_declined_charge_gets_no_grace(world):
+    world.declined = False
+    auto = grace.AutoGrace(clock=lambda: NOW)
+    assert auto.offer(owner(1000), NOW) is False
+    assert world.writes == [] and auto.budget.debt == 0
+
+
+def _stripe_world(monkeypatch, stored, subscription, invoice):
+    from utils import billing_reads
+
+    monkeypatch.setattr(subscription_utils.users_db, 'get_user_valid_subscription', lambda uid, provision: stored)
+    reads = []
+
+    def read(legacy, service, operation, object_id, **params):
+        reads.append((service, object_id))
+        return SimpleNamespace(to_dict=lambda: subscription if service == 'subscriptions' else invoice)
+
+    monkeypatch.setattr(billing_reads, 'stripe_read', read)
+    return reads
+
+
+def test_charge_declined_is_the_home_row_rule_read_from_stripe(monkeypatch):
+    from models.users import PlanType, Subscription
+    from utils import billing_recovery
+
+    stored = Subscription(plan=PlanType.basic, stripe_subscription_id='sub_1')
+    subscription = {'id': 'sub_1', 'status': 'past_due', 'latest_invoice': 'in_1'}
+    reads = _stripe_world(monkeypatch, stored, subscription, {'id': 'in_1'})
+    seen = []
+    monkeypatch.setattr(
+        billing_recovery, 'payment_issue_from_stripe', lambda uid, sub, invoice: seen.append((sub, invoice)) or object()
+    )
+    assert grace._charge_declined('synthetic-owner') is True
+    assert reads == [('subscriptions', 'sub_1'), ('invoices', 'in_1')]
+    assert seen == [(subscription, {'id': 'in_1'})]
+    monkeypatch.setattr(billing_recovery, 'payment_issue_from_stripe', lambda uid, sub, invoice: None)
+    assert grace._charge_declined('synthetic-owner') is False
+
+
+@pytest.mark.parametrize(
+    'stored_id, status', [(None, 'past_due'), ('pi_1', 'past_due'), ('sub_1', 'canceled'), ('sub_1', 'active')]
+)
+def test_never_subscribed_cancelled_or_paying_owners_have_no_declined_charge(monkeypatch, stored_id, status):
+    from models.users import PlanType, Subscription
+
+    stored = Subscription(plan=PlanType.basic, stripe_subscription_id=stored_id)
+    reads = _stripe_world(monkeypatch, stored, {'id': 'sub_1', 'status': status, 'latest_invoice': 'in_1'}, {})
+    assert grace._charge_declined('synthetic-owner') is False
+    assert ('invoices', 'in_1') not in reads
