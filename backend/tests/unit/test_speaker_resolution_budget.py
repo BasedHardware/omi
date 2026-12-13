@@ -87,7 +87,7 @@ def test_without_the_setting_every_path_keeps_45(monkeypatch):
         assert limit(monkeypatch, '45', path) == 45
 
 
-def test_120_applies_only_to_work_nobody_waits_on(monkeypatch):
+def test_120_applies_only_to_backfill(monkeypatch):
     assert limit(monkeypatch, '120', 'backfill') == 120
     # A summary someone may be waiting on, untagged or unknown work and an End keep today's 45 s, also with no
     # v3 pass (CONVERSATIONS_V3_PASS_BUDGET=off) and no request deadline around them.
