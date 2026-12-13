@@ -37,6 +37,7 @@ from config.summary_guarantee import FIRST_WEEK_FORCED_POLICY_FIELD, first_week_
 from database import record_notes_hold
 from database import users as users_db
 from models.finalization_owner import CUSTODY_FIELD, ENGINE_FIELD
+from utils.enrichment import held_backlog
 from utils.observability.fallback import record_fallback
 from utils.observability.queue_flow import record_queue_rows
 from utils.observability.queue_flow_transaction import stage_queue_rows
@@ -407,6 +408,9 @@ class FirestoreEnrichmentOutbox:
                 new['record_notes_producers'] = producers
             elif old and old.get('dormant') and not outbox.ownership_parked(old):
                 new.pop('record_notes_producers', None)
+            if payload.get(held_backlog.FIELD) is True and not new.get('age_gate_parked'):
+                # Sticky provenance: later appends coalesce into this row and keep it.
+                new[held_backlog.FIELD] = True
             provenance = payload.get('record_notes_processing_hold') if record_notes_eager_enabled() else None
             if isinstance(provenance, dict):
                 # Carry provenance without treating a notes wake as new content.

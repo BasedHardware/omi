@@ -1102,5 +1102,9 @@
   "backend/utils/sync/held_local_replay.py:get_conversation": {
     "policy": "both",
     "reason": "Owner-authenticated local replay of allowance-held batch audio: reads one owner-scoped recording or conversation by id to rejoin live-lane held segments (including hidden recording=true docs) and perform deterministic client_session_id deduplication."
+  },
+  "backend/utils/enrichment/held_backlog.py:collection": {
+    "policy": "both",
+    "reason": "The age gate's held-backlog exemption reads only the recording field of the outbox row's own conversation, by exact ID from the row key, to skip hidden v3 recording rows; no content is read."
   }
 }

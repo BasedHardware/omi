@@ -7,9 +7,16 @@ keep the input unchanged between dry-run and apply, advance only after settling
 the page, and start refused rows from the beginning after remediation. Both modes
 require the confirmed serving age window. A changed page requires a new dry-run.
 ENRICHMENT_AGE_GATE_UNPARK_ENABLED=false disables apply before any client access.
+
+--held-backlog-since <ISO time> (experiment held_backlog_summaries) pages the result log's
+catch-up commits since that time instead of the parked index, and plans only conversations a
+held backlog result created. Those rows are outside the age window by definition, so each must
+pass the age gate's exemption instead (rule on for the owner, paid plan, not a v3 recording) and
+is unparked with the held_backlog_capture marker. Its checkpoint is a result-log key.
 """
 
 import argparse
+from datetime import datetime
 import json
 import logging
 import math
@@ -27,10 +34,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from database.operator_firestore import operator_firestore_database
 from config import enrichment as enrichment_config
 from utils.enrichment import age_gate
-from utils.enrichment.unpark import OPERATION, apply_unpark, discover, plan_unpark, summary
+from utils.enrichment.unpark import OPERATION, apply_unpark, discover, discover_held_backlog, plan_unpark, summary
+from utils.rollout_cohorts import configure_rollout_runtime
 
 PROJECT = 'based-hardware'
 TASKS_LOCATION = 'us-central1'
+NAMESPACE = 'batch_pipeline_prod'
 SCRATCH = Path('/Volumes/Ephemeral/scratch')
 
 
@@ -92,6 +101,7 @@ def main(argv=None):
     parser.add_argument(
         '--serving-max-age-hours', type=float, required=True, help='Confirmed effective age window of the serving fleet'
     )
+    parser.add_argument('--held-backlog-since', help='ISO time: plan held backlog conversations committed since then')
     args = parser.parse_args(argv)
     logging.disable(logging.CRITICAL)
     allowed = {'prod-operator'} if args.apply else {'ro-prod', 'prod-operator'}
@@ -118,12 +128,29 @@ def main(argv=None):
         parser.reject('cursor_path')
     if same_cursor:
         parser.reject('cursor_conflict')
+    since = None
+    if args.held_backlog_since is not None:
+        try:
+            parsed = datetime.fromisoformat(args.held_backlog_since.replace('Z', '+00:00'))
+        except ValueError:
+            parser.reject('held_backlog_since')
+        if parsed.tzinfo is None:
+            parser.reject('held_backlog_since')
+        since = parsed.timestamp()
     os.environ['OMI_ENV_STAGE'] = 'prod'
     os.environ['ENRICHMENT_MAX_AGE_HOURS'] = str(args.serving_max_age_hours)
     after = json.loads(Path(args.after_file).read_text())['after'] if args.after_file else None
     client = firestore.Client(project=PROJECT, database=operator_firestore_database(PROJECT))
-    document_ids, next_after = discover(client, limit=args.limit, after=after)
-    plan = plan_unpark(client, document_ids, now=time.time(), max_age_seconds=age_gate.max_age_seconds())
+    if since is None:
+        document_ids, next_after = discover(client, limit=args.limit, after=after)
+    else:
+        configure_rollout_runtime()  # The exemption reads the owner's held_backlog_summaries rule.
+        document_ids, next_after = discover_held_backlog(
+            client, namespace=NAMESPACE, since=since, limit=args.limit, after=after
+        )
+    plan = plan_unpark(
+        client, document_ids, now=time.time(), max_age_seconds=age_gate.max_age_seconds(), held=since is not None
+    )
     report = {
         **summary(plan),
         'rows_scanned': len(document_ids),

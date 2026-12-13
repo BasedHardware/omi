@@ -9,6 +9,7 @@ import uuid
 
 from config import enrichment as enrichment_config
 from config.summary_guarantee import first_week_open
+from utils.enrichment import held_backlog
 
 logger = logging.getLogger(__name__)
 REASON = 'age_gate_72h'
@@ -117,7 +118,7 @@ def expiration_patch(row, client, *, now: float, load_created_at: Callable[[], o
     if seconds == 0 or now <= seconds or first_week_open(row, now=now):
         return None
     if expired(row, now=now):
-        return park_row(row, now=now)
+        return None if held_backlog.exempt(row, client, now=now) else park_row(row, now=now)
     if load_created_at is None:
         if client is None:
             from utils.enrichment import outbox
@@ -127,7 +128,8 @@ def expiration_patch(row, client, *, now: float, load_created_at: Callable[[], o
     else:
         created_at = load_created_at()
     if expired(row, created_at, now=now):
-        return park_row(row, now=now)
+        # Experiment held_backlog_summaries: a paid owner's held backlog conversation is summarized.
+        return None if held_backlog.exempt(row, client, now=now) else park_row(row, now=now)
     return None
 
 
@@ -138,8 +140,9 @@ def record_parked() -> None:
 def park_if_expired(row_id: str, token: str | None, *, now: float | None = None, client=None) -> bool:
     """CAS park only this unleased wake. True means it is durably parked.
 
-    Created time is immutable scheduling metadata. No transcript or account
-    profile is read. A missing timestamp cannot prove that work is historical.
+    Created time is immutable scheduling metadata. No transcript is read; only a
+    row marked held_backlog_capture reads its owner's plan (experiment
+    held_backlog_summaries). A missing timestamp cannot prove that work is historical.
     """
     seconds = max_age_seconds()
     current = time.time() if now is None else now

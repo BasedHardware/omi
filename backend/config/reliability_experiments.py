@@ -57,6 +57,7 @@ TOMBSTONE_CHECK_WRITTEN_ROWS_FLAG_KEY = 'tombstone_check_written_rows'
 PENDING_AUDIO_CARD_FLAG_KEY = 'pending_audio_card'
 SPEECH_FIRST_LID_FLAG_KEY = 'speech_first_lid'
 GPU_PAST_HELD_HEAD_FLAG_KEY = 'gpu_past_held_head'
+HELD_BACKLOG_SUMMARIES_FLAG_KEY = 'held_backlog_summaries'
 
 # name -> what turning it on changes. Register here before using a name.
 EXPERIMENTS = {
@@ -394,6 +395,14 @@ EXPERIMENTS = {
         'depth hold, record siblings, the engine pin and the privacy fence still decide. The passed rows keep '
         'their places and append later as late_capture. Off, GPU results wait behind a held head until the head '
         'itself is released.'
+    ),
+    HELD_BACKLOG_SUMMARIES_FLAG_KEY: (
+        'Enrichment age gate (utils/enrichment/held_backlog.py). A conversation that a batch projection created from '
+        'speech the server held (the result took a backlog gate token, or its transcript sat ready a day before '
+        'merge committed it) carries held_backlog_capture on its enrichment row, and for a paid owner that row is '
+        'not parked by the 72 h age gate: it gets a title and summary like fresh speech. Appends into an existing '
+        'conversation are not marked, v3 recording rows are skipped, and an unreadable plan parks as before. Off, '
+        'nothing is stamped and every such row parks as age_gate_72h.'
     ),
 }
 

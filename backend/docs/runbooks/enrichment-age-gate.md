@@ -62,3 +62,34 @@ dry-run on the same input before approving again. A concurrent token change
 after apply has matched the digest is fenced inside the transaction. Keep the
 input cursor until the page is settled, then use the output file as
 `--after-file` with a different `--next-file`. An empty page resets the cursor.
+
+## Held backlog exemption (rule `held_backlog_summaries`, off)
+
+Speech the provider backlog gate releases is days or weeks old. On the legacy path
+each released piece becomes a conversation with a stand-in title, and its row
+parks here, so Home files it as noise. The per-account rule
+`held_backlog_summaries` exempts those conversations for paid owners:
+
+- **Marker.** When the rule admits the owner, the batch projection stamps
+  `held_backlog_capture=true` on the enrichment row of a conversation it
+  *created* (never an append) from a held result: the result took a backlog gate
+  token (`backlog_release`), or its transcript sat ready a day before merge
+  committed it (a result queued behind a held head). Logic:
+  `utils/enrichment/held_backlog.py`.
+- **Exemption.** Where this gate would park a marked row, it does not when the
+  rule is on for the owner, the commercial plan is paid (active, or inside a paid
+  period; promotions never count) and the conversation is not a v3 recording
+  row. An unreadable plan parks as before. Counter:
+  `omi_enrichment_age_gate_held_backlog_total{outcome}`.
+- **Rows parked before the rule.** Add `--held-backlog-since <ISO time>` to the
+  unpark script. Discovery then pages the result log's catch-up commits since
+  that time (index `fresh_capture, committed_at`) instead of the parked index,
+  and plans only outbox rows of conversations a held result created. The age
+  window check is replaced by the same exemption (`experiment_off`, `unpaid`,
+  `v3_recording` refusals), the digest names
+  `enrichment-held-backlog-unpark-v1`, and apply unparks with the marker so the
+  worker gate does not park the row again. Turn the rule on for the owners first.
+- **Home.** A re-woken legacy row stays in Home's noise bucket until its summary
+  lands; the summary clears the stand-in provenance and the row reads `ready`.
+- **Rollback.** Remove the rule's accounts. Marked rows that have not run park
+  at their next wake; summaries already written stay.
