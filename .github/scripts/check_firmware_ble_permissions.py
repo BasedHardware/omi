@@ -251,7 +251,7 @@ def recovery_violations(transport: Path):
     policy = function_body(text, "static int register_recovery_pairing_policy(void)")
     if "bt_conn_auth_cb_register(&pairing_auth_callbacks)" not in policy:
         found.append(f"{transport}: SAFE must install pairing_accept, which refuses every pairing outside a window")
-    if "open_pairing_window(" in safe or "set_enrollment_ready(" in safe:
+    if any(call in safe for call in ("open_pairing_window(", "pairing_window_open(", "set_enrollment_ready(")):
         found.append(f"{transport}: SAFE must never open a pairing window")
     opener = function_body(text, "static uint8_t recovery_open_smp_attr(")
     writes = [line for line in text.splitlines() if re.search(r"->perm\s*=[^=]", line)]

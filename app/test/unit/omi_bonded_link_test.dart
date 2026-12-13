@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:typed_data';
+import 'dart:ui';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/gen/pigeon_communicator.g.dart';
+import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
 import 'package:omi/services/devices.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
@@ -35,6 +37,18 @@ final _services = [
   ]),
 ];
 
+/// A pendant in recovery mode: diagnostics and the update service only, no
+/// features characteristic and nothing protected.
+final _recoveryServices = [
+  BleService(uuid: '19b10040-e8f2-537e-4f6c-d104768a1214', characteristicUuids: [
+    '19b10042-e8f2-537e-4f6c-d104768a1214',
+    '19b10043-e8f2-537e-4f6c-d104768a1214',
+  ]),
+  BleService(uuid: '8d53dc1d-1db7-4cd3-868b-8a527460aa84', characteristicUuids: [
+    'da2e7828-fbce-4e01-ae9e-261174997c48',
+  ]),
+];
+
 /// A saved 3.0.21 pendant that now runs firmware with the encrypted-link bit,
 /// as after the OTA: its metadata already qualifies for the custody probe.
 BtDevice _savedDevice() => BtDevice(id: _id, name: 'Omi', type: DeviceType.omi, rssi: -40, firmwareRevision: '3.0.21');
@@ -53,13 +67,16 @@ class _Native {
   int probes = 0;
   bool readyOnManage = true;
 
+  /// The GATT table the pendant shows on its next link.
+  List<BleService> services = _services;
+
   final _channels = <String>{};
 
   void install() {
     _handle('getBluetoothState', (_) async => ['on']);
     _handle('manageDevice', (_) async {
       calls.add('manage');
-      if (readyOnManage) BleBridge.instance.onDeviceReady(_id, _services);
+      if (readyOnManage) BleBridge.instance.onDeviceReady(_id, services);
       return <Object?>[];
     });
     _handle('unmanageDevice', (_) async {
@@ -446,6 +463,123 @@ void main() {
     // Only the CV1 secure-link flow refuses or cancels natively.
     expect(BleBridge.instance.isBondedLinkPendant('limitless-1'), isFalse);
     expect(BleBridge.instance.isBondedLinkPendant(_id), isTrue);
+  });
+
+  // The owner flows a bonding release must not break. Firmware halves:
+  // omi/firmware/tests/test_button_boot_held.c (taps, reset gesture) and
+  // omi/firmware/omi/tests/test_bond_policy.c (window, one bond, recovery).
+  group('owner flows', () {
+    /// Lets the gate's short retry delays run.
+    Future<void> settle() async {
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      await pumpEventQueue();
+    }
+
+    /// Index of the first protected call after the last secure-link probe, or
+    /// -1 when the link never carried protected traffic.
+    int firstProtectedAfterProbe() {
+      final probe = native.calls.lastIndexOf('read:$timeSyncReadCharacteristicUuid');
+      final first = native.calls.indexWhere((c) => native.protectedTraffic.contains(c));
+      expect(first == -1 || first > probe, isTrue, reason: 'protected traffic before the link was secured');
+      return first;
+    }
+
+    test('app first, then firmware: the saved pendant comes back after one tap, with no new setup', () async {
+      // The updated app on the previous firmware: no pairing, nothing changes.
+      native.features = OmiFeatures.captureMute;
+      final omi = connection();
+      await omi.connect();
+      await pumpEventQueue();
+      expect(omi.status, DeviceConnectionState.connected);
+      expect(native.calls, isNot(contains('read:$timeSyncReadCharacteristicUuid')));
+      expect(BleBridge.instance.isBondedLinkPendant(_id), isFalse);
+
+      // The firmware update reboots the pendant; native reconnects the saved
+      // device. The pairing prompt stays open until the owner taps and accepts.
+      await BleBridge.instance.onPeripheralDisconnected(_id, 'gatt_status_8');
+      native.features = OmiFeatures.encryptedLink | OmiFeatures.captureMute;
+      native.probe = (attempt) => attempt < 2 ? _iosRejected : Uint8List(4);
+      native.calls.clear();
+      BleBridge.instance.onDeviceReady(_id, _services);
+      await settle();
+
+      expect(omi.status, DeviceConnectionState.connected);
+      expect(native.probes, 3);
+      expect(firstProtectedAfterProbe(), isNot(-1));
+      expect(BleBridge.instance.isBondedLinkPendant(_id), isTrue);
+      expect(losses, isEmpty);
+    });
+
+    test('a new phone is refused with reset guidance, then pairs after the reset gesture', () async {
+      // The pendant still holds the previous phone's bond and has no window open.
+      native.probe = (_) => _iosRejected;
+      await expectLater(connection().connect(), throwsA(isA<DeviceConnectionException>()));
+      expect(losses, [(_id, PairingLoss.refused)]);
+      expect(native.protectedTraffic, isEmpty);
+      final guidance = pendantPairingMessage(lookupAppLocalizations(const Locale('en')), PairingLoss.refused);
+      expect(guidance, contains('paired with another phone'));
+      expect(guidance, contains('hold it for 3 seconds'));
+
+      // Double tap, then a 3 s hold: the pendant clears the bond and opens a window.
+      losses.clear();
+      native.calls.clear();
+      native.probes = 0;
+      native.probe = (attempt) => attempt == 0 ? _iosRejected : Uint8List(4);
+      final omi = connection();
+      await omi.connect();
+
+      expect(omi.status, DeviceConnectionState.connected);
+      expect(firstProtectedAfterProbe(), isNot(-1));
+      expect(losses, isEmpty);
+    });
+
+    test('a pendant reset while this phone keeps its key asks to forget it, then pairs again', () async {
+      native.probe = (_) => _iosStaleKey;
+      await expectLater(connection().connect(), throwsA(isA<DeviceConnectionException>()));
+      expect(losses, [(_id, PairingLoss.staleKey)]);
+      expect(native.protectedTraffic, isEmpty);
+      final l10n = lookupAppLocalizations(const Locale('en'));
+      expect(pendantPairingMessage(l10n, PairingLoss.staleKey), contains('Forget Omi in Bluetooth settings'));
+      expect(
+          pendantPairingMessage(l10n, PairingLoss.staleKey), isNot(pendantPairingMessage(l10n, PairingLoss.refused)));
+
+      // Forgotten in Bluetooth settings, one tap on the pendant: a fresh pairing.
+      losses.clear();
+      native.calls.clear();
+      native.probe = (_) => Uint8List(4);
+      final omi = connection();
+      await omi.connect();
+
+      expect(omi.status, DeviceConnectionState.connected);
+      expect(firstProtectedAfterProbe(), isNot(-1));
+      expect(losses, isEmpty);
+    });
+
+    test('a pendant in recovery mode is reachable without pairing, and gated again once it is back', () async {
+      // An interrupted update left the pendant in recovery: it shows no
+      // features characteristic and accepts no pairing.
+      BleBridge.instance.markBondedLinkPendant(_id);
+      native.services = _recoveryServices;
+      native.probe = (_) => _iosRejected;
+      final omi = connection();
+      await omi.connect();
+
+      expect(omi.status, DeviceConnectionState.connected);
+      expect(native.calls, isNot(contains('read:$timeSyncReadCharacteristicUuid')));
+      expect(losses, isEmpty);
+
+      // The retried update boots the normal firmware: the gate applies again.
+      await BleBridge.instance.onPeripheralDisconnected(_id, 'gatt_status_8');
+      native.probe = (_) => Uint8List(4);
+      native.calls.clear();
+      BleBridge.instance.onDeviceReady(_id, _services);
+      await settle();
+
+      expect(omi.status, DeviceConnectionState.connected);
+      expect(native.calls, contains('read:$timeSyncReadCharacteristicUuid'));
+      expect(firstProtectedAfterProbe(), isNot(-1));
+      expect(losses, isEmpty);
+    });
   });
 
   test('protected read errors classify by platform message', () {
