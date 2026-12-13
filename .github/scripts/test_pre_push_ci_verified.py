@@ -144,9 +144,9 @@ class VerdictTests(unittest.TestCase):
                 self.assertFalse(verdict(gh_api)[0])
 
     def test_deploy_registry_comes_only_from_github_main(self):
-        source = (REPO_ROOT / "scripts/pre_push_ci_verified.py").read_text()
+        source = (REPO_ROOT / "scripts/pre_push_ci_verified.py").read_text(encoding="utf-8")
         self.assertNotIn("git show", source)
-        self.assertNotIn("--registry-ref", (REPO_ROOT / "scripts/pre-push").read_text())
+        self.assertNotIn("--registry-ref", (REPO_ROOT / "scripts/pre-push").read_text(encoding="utf-8"))
 
     def test_non_ci_events_neither_certify_nor_block(self):
         scheduled = run("Nightly", "success", event="schedule")
@@ -286,7 +286,7 @@ class HookTests(unittest.TestCase):
         (repo / "scripts/dev-harness/_resolve_python.sh").write_text(
             RESOLVER_STUB.format(python=python), encoding="utf-8", newline="\n"
         )
-        (repo / "scripts/pre_push_ci_prediction.py").write_text(FULL_SUITE_STUB)
+        (repo / "scripts/pre_push_ci_prediction.py").write_text(FULL_SUITE_STUB, encoding="utf-8")
         verifier = REPO_ROOT / "scripts/pre_push_ci_verified.py"
         entry = repo / "scripts/pre_push_ci_verified.py"
         self.path = os.environ["PATH"]
@@ -350,7 +350,7 @@ class HookTests(unittest.TestCase):
 
     def log_lines(self) -> list[str]:
         log = self.repo / ".git" / "omi-pre-push-ci-verified.log"
-        return log.read_text().splitlines() if log.exists() else []
+        return log.read_text(encoding="utf-8").splitlines() if log.exists() else []
 
     def test_green_exact_sha_skips_the_local_suite(self):
         result = self.push("green")
@@ -381,7 +381,7 @@ class HookTests(unittest.TestCase):
             for key in env_attempts:
                 os.environ.pop(key, None)
         self.assertIn("FULL-SUITE-REACHED", result.stderr)
-        source = (REPO_ROOT / "scripts/pre_push_ci_verified.py").read_text()
+        source = (REPO_ROOT / "scripts/pre_push_ci_verified.py").read_text(encoding="utf-8")
         self.assertNotIn("os.environ.get", source)
         self.assertNotIn("getenv", source)
 

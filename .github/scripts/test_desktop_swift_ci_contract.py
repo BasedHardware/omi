@@ -577,7 +577,7 @@ class DesktopSwiftCIContractTests(unittest.TestCase):
     def test_both_toolchains_prove_the_metadata_boundary(self):
         release = self.jobs["desktop-swift-release-compile"]
         advisory = _job_text(_workflow_text(), "desktop-siri-xcode27-advisory")
-        embed = (REPO_ROOT / "desktop/macos/scripts/embed-app-intents-metadata.sh").read_text()
+        embed = (REPO_ROOT / "desktop/macos/scripts/embed-app-intents-metadata.sh").read_text(encoding="utf-8")
         self.assertIn("--expect-absent", release)
         self.assertIn('"SiriIntegration/SiriIntents.swift" not in', release)
         self.assertIn("--expect-absent", embed)
@@ -588,7 +588,7 @@ class DesktopSwiftCIContractTests(unittest.TestCase):
 
     def test_stable_metadata_check_does_not_invoke_unsupported_processor(self):
         """Xcode 26.6 proves absence from its compiled source graph and bundle."""
-        embed = (REPO_ROOT / "desktop/macos/scripts/embed-app-intents-metadata.sh").read_text()
+        embed = (REPO_ROOT / "desktop/macos/scripts/embed-app-intents-metadata.sh").read_text(encoding="utf-8")
         stable = embed.index('if [[ "$mode" = --expect-absent ]]')
         processor = embed.index("xcrun appintentsmetadataprocessor")
         self.assertLess(stable, processor)
@@ -685,18 +685,19 @@ class DesktopSwiftCIContractTests(unittest.TestCase):
         root = REPO_ROOT / "app/ios/Runner/SiriIntegration"
         for name in ("SiriBridge", "SiriDebugProbe", "SiriEntities", "SiriIntents", "SiriSession"):
             with self.subTest(source=name):
-                self.assertTrue((root / f"{name}.swift").read_text().startswith("#if compiler(>=6.4)\n"))
-        snapshot = (root / "SiriSnapshotStore.swift").read_text()
+                source = (root / f"{name}.swift").read_text(encoding="utf-8")
+                self.assertTrue(source.startswith("#if compiler(>=6.4)\n"))
+        snapshot = (root / "SiriSnapshotStore.swift").read_text(encoding="utf-8")
         compiler_gate = snapshot.index("#if compiler(>=6.4)")
         snapshot_store = snapshot.index("final class SiriSnapshotStore")
         self.assertLess(compiler_gate, snapshot_store)
         self.assertIn("#endif", snapshot[snapshot_store:])
-        bridge = (root / "SiriBridge.swift").read_text()
+        bridge = (root / "SiriBridge.swift").read_text(encoding="utf-8")
         self.assertIn("#else\nimport Flutter", bridge)
         self.assertIn("final class SiriBridge: SiriIndexApi", bridge.split("#else", 1)[1])
 
     def test_desktop_package_excludes_27_only_sources_under_stable_compiler(self):
-        manifest = (REPO_ROOT / "desktop/macos/Desktop/Package.swift").read_text()
+        manifest = (REPO_ROOT / "desktop/macos/Desktop/Package.swift").read_text(encoding="utf-8")
         self.assertIn("#if compiler(>=6.4)", manifest)
         for name in ("SiriDevProbe", "SiriDonations", "SiriEntities", "SiriIndexHooks",
                      "SiriIndexLifecycle", "SiriIndexer", "SiriIntents", "SiriNavigation",

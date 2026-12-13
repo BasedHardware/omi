@@ -235,7 +235,7 @@ def check_app_dependencies(root: Path, needed_by: tuple[str, ...], which: Callab
 
 def read_python_version(root: Path) -> Optional[tuple[int, int]]:
     try:
-        raw = (root / "backend/.python-version").read_text().strip()
+        raw = (root / "backend/.python-version").read_text(encoding="utf-8").strip()
         major, minor = raw.split(".")[:2]
         return int(major), int(minor)
     except (OSError, ValueError):
@@ -341,7 +341,7 @@ def swiftpm_state_problems(build_dir: Path) -> list[str]:
     if not state_path.is_file():
         return []
     try:
-        state = json.loads(state_path.read_text())
+        state = json.loads(state_path.read_bytes())
     except (OSError, ValueError) as exc:
         return [f"{state_path.name} is unreadable ({exc})"]
     obj = state.get("object") or {}
@@ -589,7 +589,7 @@ def apply_fixes(report: Report, root: Path) -> bool:
 def read_lines(path: Optional[str]) -> list[str]:
     if not path:
         return []
-    return [line.strip() for line in Path(path).read_text().splitlines() if line.strip()]
+    return [line.strip() for line in Path(path).read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
 def main(argv: Optional[list[str]] = None) -> int:
