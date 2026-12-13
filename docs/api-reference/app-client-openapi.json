@@ -35034,6 +35034,18 @@
             "title": "Id",
             "type": "string"
           },
+          "input_source": {
+            "anyOf": [
+              {
+                "const": "voice_upload",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Source"
+          },
           "sender": {
             "title": "Sender",
             "type": "string"
