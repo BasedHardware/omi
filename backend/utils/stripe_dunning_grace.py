@@ -48,7 +48,7 @@ def renewal_invoice_payable(stripe_sub: Mapping) -> bool:
     if isinstance(latest, str):
         try:
             latest = stripe.Invoice.retrieve(latest)
-        except stripe.error.InvalidRequestError as e:
+        except stripe.InvalidRequestError as e:
             if e.code == 'resource_missing':
                 return False
             raise
