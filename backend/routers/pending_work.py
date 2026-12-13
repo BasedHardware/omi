@@ -128,9 +128,10 @@ def _claim_item(uid: str, item_id: str, idempotency_key: str | None = None) -> t
         raise HTTPException(status_code=409, detail='not_retryable') from error
 
 
-# One claim transaction stages about four writes per item and each claimed retry runs inline, so a
-# Retry All claims at most this many; the rest are returned unclaimed for the next tap.
-RETRY_ALL_LIMIT = 25
+# Each claimed retry runs inline, serially, inside the 1500 s durable request budget, so one Retry All
+# claims at most this many (well under that budget even at several minutes per reprocess); the rest
+# are returned not_claimed for the next tap.
+RETRY_ALL_LIMIT = 5
 
 
 @router.post('/v1/attention-items/retry-all', response_model=AttentionRetryAllResponse)
