@@ -952,8 +952,8 @@ async def test_every_paid_owner_on_a_crowded_page_gets_a_turn(monkeypatch):
     visited = []
     for _ in range(len(paid) // 8 + 1):
         visited.extend(snap.reference.path for snap in await cap_hold_redrive._paid_choices(8))
-    assert set(visited) == paid
-    assert len(visited) == len(set(visited))  # in order, nobody twice before everyone once
+    assert visited == sorted(paid)  # in order, nobody twice before everyone once
+    assert cursor['after'] is None  # the rotation wrapped
 
 
 async def test_paid_first_probe_wraps_around_a_short_or_all_ineligible_page(monkeypatch):

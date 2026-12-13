@@ -19,8 +19,8 @@ logger = logging.getLogger(__name__)
 LEGACY_CHOICES_PAGE = 5
 CHOICES_PAGE_CEILING = 16
 # One paid-first probe reads this many choice rows and keeps the first paid ones.
-# The next probe resumes after the last kept owner, so a paid owner past the kept
-# prefix waits one probe, never until the owners ahead of it finish.
+# The next probe resumes after the last kept owner, so every paid owner gets a turn
+# once per rotation, never only after the owners ahead of it finish.
 CHOICES_EXAMINE_CEILING = 64
 OWNER_ITEMS_CEILING = 10
 # Keep the refresh cadence below the held-content acceptance gate's 300-second
