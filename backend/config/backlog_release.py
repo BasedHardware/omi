@@ -29,6 +29,15 @@ def enabled() -> bool:
     return default_on('BACKLOG_RELEASE_ENABLED')
 
 
+def upgrade_release_rolls() -> bool:
+    """Off switch: an Unlimited owner's earlier-month upgrade release carries into the new month.
+
+    Off restores the rule that only a manual tap or a trial grant rolls; the release then
+    waits for a new tap and its audio stays held. Reverses bbbeea5330 while on.
+    """
+    return default_on('BACKLOG_UPGRADE_RELEASE_ROLLS_ENABLED')
+
+
 def _positive(name: str, default: float) -> float:
     value = float(os.getenv(name, str(default)))
     if not math.isfinite(value) or value <= 0:

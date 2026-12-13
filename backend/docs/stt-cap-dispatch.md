@@ -535,7 +535,10 @@ receipts. This resumes choices parked by an earlier rollover without a new tap. 
 trial grant also rolls, whatever the capacity, keeping its remaining hours, cutoff
 and cursors, since the daily limit can carry it past the month's end. An upgrade
 release rolls only on an unlimited plan and stays automatic (throttled); the Mac app
-has no Process button to resume it. New recordings after reset process normally; older held audio
+has no Process button to resume it. The store re-checks the plan inside its
+transaction, `BACKLOG_RELEASE_ENABLED=false` stops a release before it rolls, and
+`BACKLOG_UPGRADE_RELEASE_ROLLS_ENABLED=false` restores the tap-only rule for upgrade
+releases (holds stay held). New recordings after reset process normally; older held audio
 and deferred text stay waiting. For every explicitly chosen provider request, current
 funded allowance and the existing hard abuse restrictions must pass again before
 every new recovered provider request. Already persisted receipts can settle at

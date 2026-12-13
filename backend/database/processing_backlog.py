@@ -188,7 +188,12 @@ def start(
     return result
 
 
-def roll(uid: str, *, period: str, cutoff: float) -> dict | None:
+def roll_allowed(row: dict, *, unlimited: bool, upgrade_releases: bool) -> bool:
+    """The plan side of a roll: a trial grant, or an Unlimited owner's tap or (switch on) upgrade release."""
+    return bool(row.get('trial_grant') or (unlimited and (upgrade_releases or not row.get('automatic'))))
+
+
+def roll(uid: str, *, period: str, cutoff: float, unlimited: bool, upgrade_releases: bool) -> dict | None:
     """Carry an owner's own earlier-month choice into ``period``; never creates one.
 
     The caller has just confirmed the owner's recovery spends no finite
@@ -207,6 +212,8 @@ def roll(uid: str, *, period: str, cutoff: float) -> dict | None:
         previous = row.get('period')
         if (
             row.get('state') != 'processing'
+            # Re-checked on this read: a row promoted since the caller's read must not roll on a finite plan.
+            or not roll_allowed(row, unlimited=unlimited, upgrade_releases=upgrade_releases)
             or not isinstance(previous, str)
             or previous >= period
             or row.get('lease_until', 0) > time.time()

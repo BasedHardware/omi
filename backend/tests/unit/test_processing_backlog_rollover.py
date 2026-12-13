@@ -19,6 +19,7 @@ from utils import funded_processing as funded, processing_backlog as backlog, pr
 UID = 'synthetic-owner'
 SUMMARY = ('users', UID, 'processing_backlog', 'current')
 NOW = 1_793_500_000.0  # 2026-11-01T...Z, synthetic
+UNLIMITED = {'unlimited': True, 'upgrade_releases': True}
 
 
 def october(**changes):
@@ -56,7 +57,7 @@ def summary(monkeypatch):
 def test_a_manual_october_choice_rolls_with_a_new_fence(summary):
     reserved = {'kind': 'audio', 'id': 'in-flight', 'units': 3, 'at': 9}
     client = summary(october(reserved=reserved))
-    rolled = store.roll(UID, period='2026-11', cutoff=NOW)
+    rolled = store.roll(UID, period='2026-11', cutoff=NOW, **UNLIMITED)
     row = client.rows[SUMMARY]
     assert rolled == row
     assert row['state'] == 'processing' and row['period'] == '2026-11' and row['rolled_from'] == '2026-10'
@@ -80,21 +81,44 @@ def test_a_manual_october_choice_rolls_with_a_new_fence(summary):
 def test_only_an_unleased_earlier_manual_choice_rolls(summary, row):
     client = summary(deepcopy(row) if row is not None else None)
     before = deepcopy(client.rows)
-    assert store.roll(UID, period='2026-11', cutoff=NOW) is None
+    assert store.roll(UID, period='2026-11', cutoff=NOW, **UNLIMITED) is None
     assert client.rows == before
 
 
 def test_an_upgrade_release_rolls_and_stays_throttled(summary):
     client = summary(october(automatic=True))
-    rolled = store.roll(UID, period='2026-11', cutoff=NOW)
+    rolled = store.roll(UID, period='2026-11', cutoff=NOW, **UNLIMITED)
     row = client.rows[SUMMARY]
     assert rolled == row and row['period'] == '2026-11' and row['rolled_from'] == '2026-10'
     assert row['automatic'] is True and row['cutoff'] == NOW and row['token'] != 'october'
 
 
+@pytest.mark.parametrize(
+    'row,unlimited,upgrade_releases',
+    [
+        (october(), False, True),  # a finite plan keeps the monthly tap
+        (october(automatic=True), False, True),  # e.g. promoted from pending_upgrade after the caller's read
+        (october(automatic=True), True, False),  # the off switch restores the tap-only rule
+    ],
+)
+def test_the_transaction_rechecks_the_plan_before_rolling(summary, row, unlimited, upgrade_releases):
+    client = summary(deepcopy(row))
+    before = deepcopy(client.rows)
+    assert store.roll(UID, period='2026-11', cutoff=NOW, unlimited=unlimited, upgrade_releases=upgrade_releases) is None
+    assert client.rows == before
+
+
+def test_a_trial_grant_still_rolls_on_a_finite_plan_and_a_tap_with_the_switch_off(summary):
+    client = summary(october(automatic=True, trial_grant=True, remaining=3600.0))
+    assert store.roll(UID, period='2026-11', cutoff=NOW, unlimited=False, upgrade_releases=False) is not None
+    assert client.rows[SUMMARY]['remaining'] == 3600.0
+    client = summary(october())
+    assert store.roll(UID, period='2026-11', cutoff=NOW, unlimited=True, upgrade_releases=False) is not None
+
+
 def test_the_old_months_worker_loses_its_fence_after_a_roll(summary):
     client = summary(october())
-    store.roll(UID, period='2026-11', cutoff=NOW)
+    store.roll(UID, period='2026-11', cutoff=NOW, **UNLIMITED)
     client.rows[SUMMARY].update(lease='old-worker', lease_until=NOW + 60)
     assert store.checkpoint(UID, 'october', 'old-worker', {'remaining': 0}) is False
     assert client.rows[SUMMARY]['remaining'] is None
@@ -117,8 +141,18 @@ def test_rolls_only_for_an_unlimited_owners_own_earlier_tap(monkeypatch, remaini
     assert backlog.rolls(row, remaining) is rolls
 
 
+@pytest.mark.parametrize('value', ['false', 'off', '0'])
+def test_the_off_switch_keeps_an_upgrade_release_for_a_new_tap(monkeypatch, value):
+    monkeypatch.setattr(funded, 'period_id', lambda: '2026-11')
+    monkeypatch.setenv('BACKLOG_UPGRADE_RELEASE_ROLLS_ENABLED', value)
+    assert backlog.rolls(october(automatic=True), None) is False
+    assert backlog.rolls(october(), None) is True
+    assert backlog.rolls(october(automatic=True, trial_grant=True), 100.0) is True
+
+
+@pytest.mark.parametrize('automatic', [False, True])
 @pytest.mark.parametrize('remaining,state', [(None, 'processing'), (100.0, 'waiting_choice')])
-def test_snapshot_shows_a_rolling_choice_as_processing_and_plus_as_waiting(monkeypatch, remaining, state):
+def test_snapshot_shows_a_rolling_choice_as_processing_and_plus_as_waiting(monkeypatch, remaining, state, automatic):
     monkeypatch.setattr(funded, 'enabled', lambda uid, lane=None: True)
     monkeypatch.setattr(funded, 'period_id', lambda: '2026-11')
     monkeypatch.setattr(funded, 'capacity', lambda allowance: (remaining, None if remaining is None else 1000.0))
@@ -126,7 +160,7 @@ def test_snapshot_shows_a_rolling_choice_as_processing_and_plus_as_waiting(monke
         UID,
         allowance=SimpleNamespace(managed=True),
         audio={'count': 4, 'seconds': 240},
-        summary=october(),
+        summary=october(automatic=automatic),
         paid=True,
     )
     assert result.state == state
@@ -144,8 +178,9 @@ def visit(monkeypatch):
     monkeypatch.setattr(worker.cap_hold, 'recovery_cooldown', lambda uid: True)
     monkeypatch.setattr(worker.store, 'read', lambda uid: deepcopy(job))
 
-    def roll(uid, *, period, cutoff):
+    def roll(uid, *, period, cutoff, unlimited, upgrade_releases):
         calls.append(('roll', period))
+        assert unlimited and upgrade_releases
         job.update(period=period, token='november', cutoff=cutoff, rolled_from='2026-10')
         return deepcopy(job)
 
@@ -206,3 +241,43 @@ async def test_a_rolled_choice_spends_under_the_new_months_consent(visit, monkey
     await worker.run(UID)
     # The new cutoff admits a hold queued after October's; consent is November's, not October's.
     assert grants == [(UID, '2026-11')]
+
+
+async def test_an_unlimited_upgrade_release_resumes_in_november_still_throttled(visit, monkeypatch):
+    visit.job.update(automatic=True)
+    monkeypatch.setattr(funded, 'capacity', lambda allowance: (None, None))
+    await worker.run(UID)
+    assert visit.calls == [('roll', '2026-11'), ('claim', 'november', '2026-11')]
+    assert visit.job['automatic'] is True
+
+
+async def test_the_release_kill_switch_stops_an_upgrade_release_before_it_rolls(visit, monkeypatch):
+    visit.job.update(automatic=True)
+    monkeypatch.setenv('BACKLOG_RELEASE_ENABLED', 'false')
+    monkeypatch.setattr(funded, 'capacity', lambda allowance: (None, None))
+    monkeypatch.setattr(worker.store, 'roll', Mock(side_effect=AssertionError('rolled under the kill switch')))
+    assert await worker.run(UID) is None
+    assert visit.calls == [] and visit.job['period'] == '2026-10'
+
+
+@pytest.mark.parametrize('trial_grant,source', [(False, 'conversion'), (True, 'trial')])
+async def test_a_rolled_legacy_reservation_keeps_its_automatic_source(visit, monkeypatch, trial_grant, source):
+    # Reserved before items carried a release source; resuming it must stay on the automatic path.
+    visit.job.update(
+        automatic=True, trial_grant=trial_grant, reserved={'kind': 'audio', 'id': 'held', 'units': 1, 'at': 9}
+    )
+    monkeypatch.setattr(funded, 'capacity', lambda allowance: (None, None))
+    monkeypatch.setattr(worker.store, 'claim', lambda uid, token, period: 'lease')
+    monkeypatch.setattr(worker.store, 'checkpoint', lambda *a: True)
+    monkeypatch.setattr(worker.store, 'finish', lambda *a: False)
+    monkeypatch.setattr(worker, '_selected', AsyncMock(return_value=True))
+    monkeypatch.setattr(worker, '_page', lambda uid, kind, cursor: [])
+    sources = []
+
+    async def process(uid, item):
+        sources.append(worker.backlog_release.source.get())
+        return worker.AttemptOutcome.COMPLETE
+
+    monkeypatch.setattr(worker, '_process', process)
+    await worker.run(UID)
+    assert sources == [source]

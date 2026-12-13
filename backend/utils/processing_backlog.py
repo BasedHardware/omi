@@ -4,7 +4,7 @@ from typing import Any
 import math
 import time
 
-from config.backlog_release import PRIORITY_HOURS
+from config.backlog_release import PRIORITY_HOURS, upgrade_release_rolls
 from config.rate_card import recording_units_per_hour, standard_chat_units, budget_units
 from config.plan_catalog import resolve_subscription_entitlements, allocation_limit
 from config.stt_cap_dispatch import TRIAL_RECOVERY_GRANT_HOURS, recovery_cohort_admits
@@ -170,8 +170,10 @@ def rolls(row: dict, remaining: float | None) -> bool:
     button (the Mac app) has no other way to resume it. A trial grant keeps its
     own hours across the month, since the daily limit can carry it past the boundary.
     """
+    from database import processing_backlog as store
+
     return (
-        (row.get('trial_grant') or remaining is None)
+        store.roll_allowed(row, unlimited=remaining is None, upgrade_releases=upgrade_release_rolls())
         and row.get('state') == 'processing'
         and isinstance(row.get('period'), str)
         and row['period'] < funded_processing.period_id()
