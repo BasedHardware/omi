@@ -308,12 +308,23 @@ export function useChat(): UseChat {
     setSending(busy)
   }
 
+  // Mount starts empty and thread/app switches clear history before reading.
+  // A voice turn or agent card can arrive during that read without starting a
+  // new send generation. Keep those live rows together at the end: a partial
+  // server echo can contain the reply before its question (INV-CHAT-1).
+  const applyLoadedHistory = (loaded: ChatMsg[]): void => {
+    setHistory((live) => {
+      if (!live.length) return loaded
+      const liveIds = new Set(live.map((m) => m.id))
+      return [...loaded.filter((m) => !m.id || !liveIds.has(m.id)), ...live]
+    })
+  }
+
   // Project the shared-thread agent cards (B4, INV-CHAT-1) for a thread into
   // `history`, merging by block id so a card seen both on load and via the live
   // event de-dupes. Generation-guarded so a slower load a newer switch/reset
   // supersedes never paints stale cards over the current thread. Fail-open: no
-  // cards == empty. Declared here (above its first use in the mount loader) so the
-  // load sites can call it after they replace `history`.
+  // cards == empty. Project them after loading the transcript.
   const loadAgentCards = (chatId: string, isCurrent: () => boolean): void => {
     const getCards = window.omi.getAgentCardsForChat
     if (typeof getCards !== 'function') return
@@ -347,7 +358,7 @@ export function useChat(): UseChat {
         // synchronously at the top of send()).
         if (cancelled || sendingRef.current || genRef.current !== myGen || !c?.messages) return
         startedAtRef.current = c.startedAt || Date.now()
-        setHistory(
+        applyLoadedHistory(
           c.messages.map((m) => {
             const evidence = parseChatEvidenceFromRecord(m)
             return {
@@ -364,8 +375,7 @@ export function useChat(): UseChat {
         /* no prior conversation — start empty */
       })
       .finally(() => {
-        // Project this thread's shared-thread agent cards AFTER the history load has
-        // settled, so the load's setHistory can't clobber the merged cards.
+        // Project stored agent cards after the rest of the transcript.
         if (!cancelled && genRef.current === myGen && !sendingRef.current && chatIdRef.current) {
           loadAgentCards(chatIdRef.current, () => !cancelled && genRef.current === myGen)
         }
@@ -453,8 +463,7 @@ export function useChat(): UseChat {
   // completion at terminal). The subscription reads chatIdRef.current so it stays
   // correct across thread switches; a card whose producing chatId doesn't match the
   // active thread is ignored here and picked up by loadAgentCards when that thread
-  // later opens. Initial loads happen in each thread's history-load path (below),
-  // AFTER that path replaces `history`, so a card is never clobbered by the load.
+  // later opens. Stored cards merge by block id after the transcript loads.
   useEffect(() => {
     const onEvent = window.omi.onAgentCardEvent
     if (typeof onEvent !== 'function') return
@@ -1587,7 +1596,7 @@ export function useChat(): UseChat {
       void getSessionMessages({ sessionId: id })
         .then((msgs) => {
           if (!isCurrent()) return
-          setHistory(
+          applyLoadedHistory(
             msgs.map((m) => {
               const evidence = parseChatEvidenceFromRecord(m)
               return {
@@ -1599,8 +1608,6 @@ export function useChat(): UseChat {
               }
             })
           )
-          // Project this thread's shared-thread agent cards after the load replaced
-          // history, so the load can't clobber them (B4, INV-CHAT-1).
           loadAgentCards(chatIdRef.current ?? 'default', isCurrent)
         })
         .catch(() => {
@@ -1612,7 +1619,7 @@ export function useChat(): UseChat {
       void getSessionMessages({ appId })
         .then((msgs) => {
           if (!isCurrent()) return
-          setHistory(
+          applyLoadedHistory(
             msgs.map((m) => {
               const evidence = parseChatEvidenceFromRecord(m)
               return {
@@ -1624,8 +1631,6 @@ export function useChat(): UseChat {
               }
             })
           )
-          // Project this thread's shared-thread agent cards after the load replaced
-          // history, so the load can't clobber them (B4, INV-CHAT-1).
           loadAgentCards(chatIdRef.current ?? 'default', isCurrent)
         })
         .catch(() => {
@@ -1639,7 +1644,7 @@ export function useChat(): UseChat {
         .then((c) => {
           if (!isCurrent() || !c?.messages) return
           startedAtRef.current = c.startedAt || Date.now()
-          setHistory(
+          applyLoadedHistory(
             c.messages.map((m) => {
               const evidence = parseChatEvidenceFromRecord(m)
               return {
@@ -1651,8 +1656,6 @@ export function useChat(): UseChat {
               }
             })
           )
-          // Project this thread's shared-thread agent cards after the load replaced
-          // history, so the load can't clobber them (B4, INV-CHAT-1).
           loadAgentCards(chatIdRef.current ?? 'default', isCurrent)
         })
         .catch(() => {
@@ -1701,7 +1704,7 @@ export function useChat(): UseChat {
       void getSessionMessages({ appId })
         .then((msgs) => {
           if (!isCurrent()) return
-          setHistory(
+          applyLoadedHistory(
             msgs.map((m) => {
               const evidence = parseChatEvidenceFromRecord(m)
               return {
@@ -1713,8 +1716,6 @@ export function useChat(): UseChat {
               }
             })
           )
-          // Project this thread's shared-thread agent cards after the load replaced
-          // history, so the load can't clobber them (B4, INV-CHAT-1).
           loadAgentCards(chatIdRef.current ?? 'default', isCurrent)
         })
         .catch(() => {
@@ -1728,7 +1729,7 @@ export function useChat(): UseChat {
         .then((c) => {
           if (!isCurrent() || !c?.messages) return
           startedAtRef.current = c.startedAt || Date.now()
-          setHistory(
+          applyLoadedHistory(
             c.messages.map((m) => {
               const evidence = parseChatEvidenceFromRecord(m)
               return {
@@ -1740,8 +1741,6 @@ export function useChat(): UseChat {
               }
             })
           )
-          // Project this thread's shared-thread agent cards after the load replaced
-          // history, so the load can't clobber them (B4, INV-CHAT-1).
           loadAgentCards(chatIdRef.current ?? 'default', isCurrent)
         })
         .catch(() => {
