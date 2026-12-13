@@ -45,7 +45,12 @@ COUNTS = frozenset(
     profile_failures owner_profile_available scores_present budget_voice budget_socket budget_both
     expected_count actual_count effective_attempt_cap qualified_owner_matches scopes_count recording_id_mismatch'''.split()
 )
-DURATIONS = frozenset(('pcm_seconds', 'evidence_seconds', 'speech_seconds', 'elapsed_seconds', 'coverage')) | STAGES
+DURATIONS = (
+    frozenset(
+        ('pcm_seconds', 'evidence_seconds', 'speech_seconds', 'elapsed_seconds', 'coverage', 'revalidation_wait_s')
+    )
+    | STAGES
+)
 IDS = ('uid', 'conversation', 'socket', 'recording', 'scope')
 ENUMS = frozenset(('reason', 'stop', 'status', 'pass', 'scores'))
 ENUM_VALUES = REASONS | frozenset(
