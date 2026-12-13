@@ -1396,6 +1396,16 @@
       "owner": "Goal: Margin",
       "review_by": "2026-12-24",
       "reason": "SCA-3376 PR-0 telemetry kill switch for upload-answer attribution counters"
+    },
+    "BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_ENABLED": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-02-01",
+      "reason": "Missing live-target placement for held backlog units: default off, owner list or *; delete with the switch once the held missing-target stock is placed and the rule runs for every owner"
+    },
+    "BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_OWNERS": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-02-01",
+      "reason": "Missing live-target placement for held backlog units: default off, owner list or *; delete with the switch once the held missing-target stock is placed and the rule runs for every owner"
     }
   },
   "retired_history": "docs/history/retired-pipeline-flags.json",

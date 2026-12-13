@@ -403,6 +403,6 @@ def test_release_leaves_record_origin_and_other_stored_holds_alone(lane, monkeyp
 def test_release_leaves_a_unit_whose_policy_never_required_the_live_target(lane, monkeypatch):
     lane.held()
     lane.client.rows[lane.job_key]['policy_parts'] = {'projection': ProjectionPolicy().to_dict()}
-    lane.client.rows[lane.result_key]['projection'].pop('hold_conflict_subtype')
+    lane.client.rows[lane.result_key]['projection'].pop('hold_conflict_subtype', None)
     admit(monkeypatch)
     assert not unchanged_after_release(lane)

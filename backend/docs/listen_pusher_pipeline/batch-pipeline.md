@@ -785,6 +785,20 @@ single-part row whose planned output is a deleted conversation (`deleted_target`
 keeps the result and audio. `BATCH_PIPELINE_PROJECTION_GONE_TARGET_HEAD_ENABLED=false` restores the wait for new
 heads; rows already held stay held. [Change note](changes/2026-12-13-projection-gone-target-head.md).
 
+### Held backlog units whose live target never persisted
+
+Under `require_live_target`, a unit whose named target conversation does not exist raises
+`live_target_not_persisted`. On the backfill lane that is held at once, and release needs the target to exist, so the
+hold can only expire. With `BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_ENABLED=true` and the owner in
+`BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_OWNERS` (uids or `*`; empty admits nobody), a non-record unit whose capture
+ended at least 6 h ago (the backfill writer-wait threshold) retries assignment once without the fence. It takes the
+ordinary missing-target path: a tombstone or privacy fence still supersedes, else recorded-time placement. Release
+(the automatic scan, `held_expired` rows included, and the nightly redrive) resets such a hold to `pending` when the
+recorded policy requires the live target, the target doc and its tombstone are both absent, and any stored hold
+subtype is `live_target_not_persisted`. Every other release fence is unchanged. Held receipts store `hold_reason` and
+`hold_conflict_subtype`. Counter `omi_batch_pipeline_missing_target_placement_total{path,outcome}`.
+[Change note](changes/2026-12-13-missing-live-target-placement.md).
+
 
 ## Batch empty-ASR custody
 

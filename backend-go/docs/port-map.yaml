@@ -254,6 +254,7 @@ batch:
   - backend/utils/batch_pipeline/live_upload.py
   - backend/utils/batch_pipeline/merge.py
   - backend/utils/batch_pipeline/metrics.py
+  - backend/utils/batch_pipeline/missing_target_placement.py
   - backend/utils/batch_pipeline/packing_counterfactual.py
   - backend/utils/batch_pipeline/projection.py
   - backend/utils/batch_pipeline/projection_delivery.py
