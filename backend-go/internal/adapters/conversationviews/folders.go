@@ -70,7 +70,7 @@ func pageScan(scan docstore.GroupScan) docstore.GroupScan {
 		"episode_transcription_deadline_at", "home_transcription_pending_at", "episode_transcription_pending_at",
 		"record_projection_revision", "record_upload_failed", "finalization_status", "record_audio_closed",
 		"server_batch_audio_closed", "record_admitted_at", "home_transcription_queue_observed_at",
-		"summary_completed_at", "summary_output_present",
+		"summary_completed_at", "summary_output_present", "summary_retryable", "capture_evidence", "capture_coverage", "client_processing",
 	}
 	return scan
 }
@@ -254,6 +254,9 @@ func (s *Store) listCandidate(tx docstore.TenantReadTx, owner string, candidate 
 	}
 	row.ID = id
 	if opts.folder {
+		if err := applyVisibility(&row, opts.now, opts.archive); err != nil {
+			return Detail{}, err
+		}
 		return s.decodeFolderRow(owner, row, opts.archive)
 	}
 	if candidate.UpdateTime.IsZero() {
@@ -272,6 +275,9 @@ func (s *Store) listCandidate(tx docstore.TenantReadTx, owner string, candidate 
 	wait := row.wait
 	row.wait = captureWait{}
 	detail, err := s.decodeListRow(owner, row, candidate.UpdateTime, opts.archive)
+	if err == nil {
+		row.ownerFields(&detail, wait)
+	}
 	if err == nil && wait.present(&detail, row, opts.now) {
 		opts.pending[id] = row.UserTitle
 	}
@@ -289,6 +295,7 @@ func (s *Store) decodeFolderRow(owner string, row storedDetail, includeDiscarded
 		return Detail{}, err
 	}
 	row.UserTitle = userTitle
+	row.ownerFields(&detail, row.wait)
 	applyHoldTitle(&detail, row)
 	detail.StoredTiming = &conversations.Timing{Arrival: row.Arrival, Start: row.RecordedStart, End: row.RecordedEnd, Clock: row.Clock}
 	return detail, nil
@@ -323,8 +330,12 @@ func storedProjection(fields map[string]any) (storedDetail, error) {
 		Protection: valueOr(str("data_protection_level"), ""), UserTitle: valueOr(str("user_title"), ""),
 		Transcript: fields["transcript_segments"], Compressed: flag("transcript_segments_compressed"),
 		BridgePending: object("sync_bridge_pending"), RelevanceDecision: object("relevance_decision"),
-		wait: readWait(fields),
+		wait:     readWait(fields),
+		UserKept: flag("sync_relevance_user_kept"), FolderUserSet: flag("folder_user_set"),
+		retryable: projectedField[bool](fields, "summary_retryable", &valid),
+		coverage:  publicCoverage(fields), client: fields["client_processing"],
 	}
+	row.InlinePhotos, _ = fields["photos"].([]any)
 	if updated := stamp("updated_at"); updated != nil {
 		row.UpdatedAt = *updated
 	}

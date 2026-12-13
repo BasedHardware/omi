@@ -110,6 +110,9 @@ type storedDetail struct {
 	BridgePending     map[string]any            `firestore:"sync_bridge_pending"`
 	RelevanceDecision map[string]any            `firestore:"relevance_decision"`
 	wait              captureWait
+	retryable         *bool
+	coverage          string
+	client            any
 }
 
 type storedNote struct {
@@ -155,6 +158,9 @@ func (s *Store) readDetail(ctx context.Context, call apix.Call, query conversati
 		detail, err = s.decodeOwnerDetail(owner, row, version, includeDiscarded)
 		if err == nil && row.HasPhotos && !row.hasMalformedEnhancedTranscript() {
 			detail.Photos, err = readPhotos(tx, []string{"conversations", id})
+		}
+		if err == nil {
+			row.ownerFields(&detail, wait)
 		}
 		if err == nil && wait.present(&detail, row, query.Now) {
 			rows := []Detail{detail}

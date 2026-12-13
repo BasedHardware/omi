@@ -50,6 +50,15 @@ func Render(row Detail) map[string]any {
 		body["apps_results"] = row.AppResults
 	}
 	body["source"], body["status"], body["visibility"] = row.Source, row.Status, row.Visibility
+	if row.CaptureCoverage != "" {
+		body["capture_coverage"] = row.CaptureCoverage
+	}
+	if row.ClientProcessing != nil && !row.Locked {
+		body["client_processing"] = row.ClientProcessing
+	}
+	if row.SummaryRetryable != nil {
+		body["summary_retryable"] = *row.SummaryRetryable
+	}
 	if row.Admission != "" {
 		body["transcription_admission"] = string(row.Admission)
 	}

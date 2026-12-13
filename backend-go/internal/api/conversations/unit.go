@@ -73,6 +73,10 @@ const (
 
 // Detail holds the supported view of a conversation.
 type Detail struct {
+	SummaryFailed                          bool
+	SummaryRetryable                       *bool
+	CaptureCoverage                        string
+	ClientProcessing                       map[string]any
 	Admission                              Admission
 	Overdue, Transcribing                  bool
 	Recording, HomeHidden, Derived         *bool
