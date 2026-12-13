@@ -1,6 +1,9 @@
 {{- if or (not (kindIs "bool" .Values.trafficEnabled)) .Values.trafficEnabled }}
 {{- fail "this chart has no traffic admission" }}
 {{- end }}
+{{- if not (has .Values.envStage (list "dev" "prod")) }}
+{{- fail "envStage must be dev or prod" }}
+{{- end }}
 {{- $labels := dict "app.kubernetes.io/name" "apid" "app.kubernetes.io/instance" .Release.Name }}
 {{- $repo := required "image.repository is required" .Values.image.repository }}
 {{- $image := "" }}
@@ -40,6 +43,7 @@ spec:
           image: {{ $image | quote }}
           args: ["--mode=read-only", "--allowlist=desktop", "--listen=127.0.0.1:8080", "--ops-listen=127.0.0.1:9090"]
           env:
+            - {name: OMI_ENV_STAGE, value: {{ .Values.envStage | quote }}}
             - {name: REDIS_DB_HOST, value: {{ required "redisHost is required" .Values.redisHost | quote }}}
             - {name: REDIS_DB_PORT, value: "6379"}
           ports:

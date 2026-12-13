@@ -11,6 +11,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
+import 'package:omi/services/capture/phone_transcription_choice.dart';
 import 'package:omi/services/on_device/on_device_overflow_intake.dart';
 import 'on_device_segment_upload.dart';
 import 'package:omi/services/experiments/on_device_runner_gate.dart';
@@ -199,6 +200,9 @@ class OnDeviceRunner with WidgetsBindingObserver {
         _publishedGeneration = generation;
       }
       await intakeOnDeviceOverflow(sync, force: transcribeNow || forceOverflowScan, now: now);
+      if (controller.settings.enabled || PhoneTranscriptionChoice.isPinned(SharedPreferencesUtil())) {
+        await sync.reclaimAllowanceHeldForOnDevice(generation: generation);
+      }
       final all = await sync.getAllWals();
       for (final wal in all.where((w) => w.onDeviceConversation != null)) {
         if (generation != sync.sessionGeneration || _cancelled) return;

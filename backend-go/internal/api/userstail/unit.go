@@ -1,9 +1,10 @@
-// Package userstail implements the unmounted remainder of the users HTTP surface.
+// Package userstail implements the users tail and its full-mode session audio subset.
 package userstail
 
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -87,6 +88,23 @@ func limited(name string, n int, d time.Duration) apix.RateLimit {
 
 // Unit declares all policies without mounting or opening connections.
 func Unit(p Ports) apix.Unit {
+	return unit(p, audioRoutes{p.Billing, p.Tasks})
+}
+
+// AudioUnit exposes only the two full-mode audio routes. Other tail routes
+// have separate provider dependencies and remain unmounted.
+func AudioUnit(audio interface {
+	AudioSubscription
+	ProcessingChoice
+}) apix.Unit {
+	u := unit(Ports{}, audioRoutes{audio, audio})
+	u.Routes = slices.DeleteFunc(u.Routes, func(r apix.Route) bool {
+		return r.Pattern != "/v1/users/me/subscription" && r.Pattern != "/v1/users/processing-backlog/process"
+	})
+	return u
+}
+
+func unit(p Ports, audio audioRoutes) apix.Unit {
 	write := apix.Policy{Auth: []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID}, Deletion: apix.GateEnforced, RateLimit: apix.NoRateLimit(), Timeout: apix.TimeoutDefault, Surface: apix.SurfaceFirstPartyApp, DataDomain: apix.DomainUserProfile, MaxBodyBytes: apix.BodyNone, Effect: apix.EffectMutation}
 	read, body := write, write
 	read.Effect, body.MaxBodyBytes = apix.EffectPureRead, 1<<20
@@ -126,8 +144,8 @@ func Unit(p Ports) apix.Unit {
 		route("POST", "/v1/users/training-data-opt-in", write, p.training),
 		route("POST", "/v1/users/me/byok-active", keys, p.activate),
 		route("DELETE", "/v1/users/me/byok-active", clearKeys, p.deactivate),
-		route("GET", "/v1/users/me/subscription", billing, p.subscription),
-		route("POST", "/v1/users/processing-backlog/process", process, p.process),
+		route("GET", "/v1/users/me/subscription", billing, audio.subscription),
+		route("POST", "/v1/users/processing-backlog/process", process, audio.process),
 		route("GET", "/v1/users/me/usage-quota", quota, p.quota),
 		route("GET", "/v1/users/export", read, p.export),
 		route("POST", "/v1/users/me/llm-usage", body, p.usage),
