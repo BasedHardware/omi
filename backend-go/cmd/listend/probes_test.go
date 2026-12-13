@@ -56,12 +56,13 @@ func TestRelayChartProbesAndGrace(t *testing.T) {
 		t.Fatal(err)
 	}
 	flat := strings.Join(strings.Fields(string(chart)), " ")
-	for _, setting := range []string{"readinessProbe: httpGet: {path: /readyz,", "livenessProbe: httpGet: {path: /healthz,", "terminationGracePeriodSeconds: 120"} {
+	for _, setting := range []string{"readinessProbe: httpGet: {path: /readyz,", "livenessProbe: httpGet: {path: /healthz,", "terminationGracePeriodSeconds: 120", "preStop: sleep: {seconds: 2}"} {
 		if !strings.Contains(flat, setting) {
 			t.Errorf("missing %s", setting)
 		}
 	}
-	if drainDelay+max(drainJitter, httpDrainTimeout) >= 120*time.Second {
+	const preStop = 2 * time.Second
+	if preStop+drainDelay+max(drainJitter, httpDrainTimeout) >= 120*time.Second {
 		t.Fatal("no headroom for session cleanup")
 	}
 }
