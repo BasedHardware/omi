@@ -81,7 +81,7 @@
     "selectedCount": "{count} valgt",
     "merge": "Slå sammen",
     "mergeConversations": "Slå sammen samtaler",
-    "mergeConversationsMessage": "Dette vil kombinere {count} samtaler til én. Alt innhold vil bli slått sammen og regenerert.",
+    "mergeConversationsMessage": "Dette vil kombinere {count} samtaler til én. De opprinnelige samtalene blir slettet og kan ikke gjenopprettes.",
     "mergingInBackground": "Slår sammen i bakgrunnen. Dette kan ta et øyeblikk.",
     "failedToStartMerge": "Kunne ikke starte sammenslåing",
     "askAnything": "Spør om hva som helst",

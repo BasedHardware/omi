@@ -292,7 +292,7 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'ಇದು $count ಸಂವಾದನ್ನು ಒಂದಾಗಿ ಸಂಯೋಜಿಸುತ್ತದೆ. ಎಲ್ಲಾ ವಿಷಯವಸ್ತುಗಳು ಮರ್ಜ್ ಮತ್ತು ಪುನರ್ನಿರ್ಮಾಣ ಮಾಡಲಾಗುತ್ತದೆ.';
+    return 'ಇದು $count ಸಂವಾದಗಳನ್ನು ಒಂದಾಗಿ ಸಂಯೋಜಿಸುತ್ತದೆ. ಮೂಲ ಸಂವಾದಗಳನ್ನು ಅಳಿಸಲಾಗುತ್ತದೆ ಮತ್ತು ಅವುಗಳನ್ನು ಮರುಸ್ಥಾಪಿಸಲು ಸಾಧ್ಯವಿಲ್ಲ.';
   }
 
   @override

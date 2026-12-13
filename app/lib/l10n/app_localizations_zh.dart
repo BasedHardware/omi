@@ -289,7 +289,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return '这将把 $count 个对话合并为一个。所有内容将被合并并重新生成。';
+    return '这将把 $count 个对话合并为一个。原始对话将被删除且无法恢复。';
   }
 
   @override

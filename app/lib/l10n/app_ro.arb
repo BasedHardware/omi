@@ -81,7 +81,7 @@
     "selectedCount": "{count} selectate",
     "merge": "Combină",
     "mergeConversations": "Combină conversațiile",
-    "mergeConversationsMessage": "Aceasta va combina {count} conversații într-una singură. Tot conținutul va fi combinat și regenerat.",
+    "mergeConversationsMessage": "Aceasta va combina {count} conversații într-una singură. Conversațiile originale vor fi șterse și nu vor putea fi restaurate.",
     "mergingInBackground": "Se combină în fundal. Acest lucru poate dura câteva momente.",
     "failedToStartMerge": "Nu s-a putut inițializa combinarea",
     "askAnything": "Întreabă orice",

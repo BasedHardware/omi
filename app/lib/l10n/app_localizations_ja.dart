@@ -290,7 +290,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return '$count件の会話が1つにまとめられます。すべてのコンテンツがマージされ、再生成されます。';
+    return '$count件の会話が1つにまとめられます。元の会話は削除され、復元できません。';
   }
 
   @override

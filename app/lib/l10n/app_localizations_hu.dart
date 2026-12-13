@@ -293,7 +293,7 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'Ez $count beszélgetést egyesít egybe. Minden tartalom összevonásra és újragenerálásra kerül.';
+    return 'Ez $count beszélgetést egyesít egybe. Az eredeti beszélgetések törlődnek, és nem állíthatók vissza.';
   }
 
   @override

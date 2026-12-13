@@ -291,7 +291,7 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'Ini akan menggabungkan $count percakapan menjadi satu. Semua konten akan digabungkan dan dibuat ulang.';
+    return 'Ini akan menggabungkan $count percakapan menjadi satu. Percakapan asli akan dihapus dan tidak dapat dipulihkan.';
   }
 
   @override

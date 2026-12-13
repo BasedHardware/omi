@@ -292,7 +292,7 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'Dette vil kombinere $count samtaler til én. Alt indhold vil blive flettet og regenereret.';
+    return 'Dette vil kombinere $count samtaler til én. De oprindelige samtaler bliver slettet og kan ikke gendannes.';
   }
 
   @override

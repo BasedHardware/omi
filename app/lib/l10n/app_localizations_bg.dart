@@ -292,7 +292,7 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'Това ще комбинира $count разговора в един. Всичко съдържание ще бъде обединено и регенерирано.';
+    return 'Това ще комбинира $count разговора в един. Оригиналните разговори ще бъдат изтрити и не могат да бъдат възстановени.';
   }
 
   @override

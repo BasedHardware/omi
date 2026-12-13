@@ -292,7 +292,7 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'Tím se spojí $count konverzací do jedné. Veškerý obsah bude sloučen a znovu vygenerován.';
+    return 'Tím se spojí $count konverzací do jedné. Původní konverzace budou smazány a nepůjde je obnovit.';
   }
 
   @override

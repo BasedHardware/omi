@@ -290,7 +290,7 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'นี่จะรวม $count บทสนทนาเป็นหนึ่งเดียว เนื้อหาทั้งหมดจะถูกรวมและสร้างใหม่';
+    return 'นี่จะรวม $count บทสนทนาเป็นหนึ่งเดียว บทสนทนาต้นฉบับจะถูกลบและไม่สามารถกู้คืนได้';
   }
 
   @override

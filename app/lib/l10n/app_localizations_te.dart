@@ -292,7 +292,7 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'ఇది $count సంభాషణలను ఒకటిగా కలిపిస్తుంది. అన్ని కంటెంట్ విలీనం చేయబడుతుంది మరియు పునర్నిర్మించబడుతుంది.';
+    return 'ఇది $count సంభాషణలను ఒకటిగా కలిపిస్తుంది. అసలు సంభాషణలు తొలగించబడతాయి, వాటిని పునరుద్ధరించడం సాధ్యం కాదు.';
   }
 
   @override

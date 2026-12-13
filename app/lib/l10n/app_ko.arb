@@ -81,7 +81,7 @@
     "selectedCount": "{count}개 선택됨",
     "merge": "병합",
     "mergeConversations": "대화 병합",
-    "mergeConversationsMessage": "{count}개의 대화를 하나로 결합합니다. 모든 내용이 병합되고 재생성됩니다.",
+    "mergeConversationsMessage": "{count}개의 대화를 하나로 결합합니다. 원래 대화는 삭제되며 복원할 수 없습니다.",
     "mergingInBackground": "백그라운드에서 병합 중입니다. 잠시 시간이 걸릴 수 있습니다.",
     "failedToStartMerge": "병합 시작에 실패했습니다",
     "askAnything": "무엇이든 물어보세요",

@@ -81,7 +81,7 @@
     "selectedCount": "{count} محدد",
     "merge": "دمج",
     "mergeConversations": "دمج المحادثات",
-    "mergeConversationsMessage": "سيؤدي هذا إلى دمج {count} محادثة في واحدة. سيتم دمج وإعادة إنشاء جميع المحتويات.",
+    "mergeConversationsMessage": "سيؤدي هذا إلى دمج {count} محادثة في واحدة. سيتم حذف المحادثات الأصلية ولا يمكن استعادتها.",
     "mergingInBackground": "جاري الدمج في الخلفية. قد يستغرق هذا لحظة.",
     "failedToStartMerge": "فشل بدء الدمج",
     "askAnything": "اسأل أي شيء",

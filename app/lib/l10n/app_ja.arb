@@ -80,7 +80,7 @@
     "selectedCount": "{count}件選択中",
     "merge": "マージ",
     "mergeConversations": "会話をマージ",
-    "mergeConversationsMessage": "{count}件の会話が1つにまとめられます。すべてのコンテンツがマージされ、再生成されます。",
+    "mergeConversationsMessage": "{count}件の会話が1つにまとめられます。元の会話は削除され、復元できません。",
     "mergingInBackground": "バックグラウンドでマージ中。しばらくお待ちください。",
     "failedToStartMerge": "マージの開始に失敗しました",
     "askAnything": "何でも聞いてください",

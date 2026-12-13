@@ -81,7 +81,7 @@
     "selectedCount": "เลือก {count} รายการ",
     "merge": "รวม",
     "mergeConversations": "รวมบทสนทนา",
-    "mergeConversationsMessage": "นี่จะรวม {count} บทสนทนาเป็นหนึ่งเดียว เนื้อหาทั้งหมดจะถูกรวมและสร้างใหม่",
+    "mergeConversationsMessage": "นี่จะรวม {count} บทสนทนาเป็นหนึ่งเดียว บทสนทนาต้นฉบับจะถูกลบและไม่สามารถกู้คืนได้",
     "mergingInBackground": "กำลังรวมในเบื้องหลัง อาจใช้เวลาสักครู่",
     "failedToStartMerge": "ไม่สามารถเริ่มการรวมได้",
     "askAnything": "ถามอะไรก็ได้",

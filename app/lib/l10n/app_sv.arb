@@ -81,7 +81,7 @@
     "selectedCount": "{count} valda",
     "merge": "Slå ihop",
     "mergeConversations": "Slå ihop konversationer",
-    "mergeConversationsMessage": "Detta kommer att kombinera {count} konversationer till en. Allt innehåll kommer att slås ihop och genereras på nytt.",
+    "mergeConversationsMessage": "Detta kommer att kombinera {count} konversationer till en. De ursprungliga konversationerna raderas och kan inte återställas.",
     "mergingInBackground": "Slår ihop i bakgrunden. Detta kan ta en stund.",
     "failedToStartMerge": "Det gick inte att starta ihopslagning",
     "askAnything": "Fråga vad som helst",

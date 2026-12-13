@@ -81,7 +81,7 @@
     "selectedCount": "{count} selecionados",
     "merge": "Mesclar",
     "mergeConversations": "Mesclar conversas",
-    "mergeConversationsMessage": "Isso combinará {count} conversas em uma. Todo o conteúdo será mesclado e regenerado.",
+    "mergeConversationsMessage": "Isso combinará {count} conversas em uma. As conversas originais serão excluídas e não poderão ser restauradas.",
     "mergingInBackground": "Mesclando em segundo plano. Isso pode levar um momento.",
     "failedToStartMerge": "Falha ao iniciar mesclagem",
     "askAnything": "Pergunte qualquer coisa",

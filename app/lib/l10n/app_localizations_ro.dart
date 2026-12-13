@@ -293,7 +293,7 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'Aceasta va combina $count conversații într-una singură. Tot conținutul va fi combinat și regenerat.';
+    return 'Aceasta va combina $count conversații într-una singură. Conversațiile originale vor fi șterse și nu vor putea fi restaurate.';
   }
 
   @override

@@ -81,7 +81,7 @@
     "selectedCount": "{count} valittu",
     "merge": "Yhdistä",
     "mergeConversations": "Yhdistä keskustelut",
-    "mergeConversationsMessage": "Tämä yhdistää {count} keskustelua yhdeksi. Kaikki sisältö yhdistetään ja luodaan uudelleen.",
+    "mergeConversationsMessage": "Tämä yhdistää {count} keskustelua yhdeksi. Alkuperäiset keskustelut poistetaan, eikä niitä voi palauttaa.",
     "mergingInBackground": "Yhdistetään taustalla. Tämä voi kestää hetken.",
     "failedToStartMerge": "Yhdistämisen aloitus epäonnistui",
     "askAnything": "Kysy mitä tahansa",

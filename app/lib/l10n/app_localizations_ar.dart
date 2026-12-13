@@ -290,7 +290,7 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'سيؤدي هذا إلى دمج $count محادثة في واحدة. سيتم دمج وإعادة إنشاء جميع المحتويات.';
+    return 'سيؤدي هذا إلى دمج $count محادثة في واحدة. سيتم حذف المحادثات الأصلية ولا يمكن استعادتها.';
   }
 
   @override

@@ -81,7 +81,7 @@
     "selectedCount": "{count} seleccionados",
     "merge": "Fusionar",
     "mergeConversations": "Fusionar conversaciones",
-    "mergeConversationsMessage": "Esto combinará {count} conversaciones en una sola. Todo el contenido se fusionará y regenerará.",
+    "mergeConversationsMessage": "Esto combinará {count} conversaciones en una sola. Las conversaciones originales se eliminarán y no se podrán recuperar.",
     "mergingInBackground": "Fusionando en segundo plano. Esto puede tardar un momento.",
     "failedToStartMerge": "Error al iniciar fusión",
     "askAnything": "Pregunta cualquier cosa",

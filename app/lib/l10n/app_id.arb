@@ -81,7 +81,7 @@
     "selectedCount": "{count} dipilih",
     "merge": "Gabungkan",
     "mergeConversations": "Gabungkan Percakapan",
-    "mergeConversationsMessage": "Ini akan menggabungkan {count} percakapan menjadi satu. Semua konten akan digabungkan dan dibuat ulang.",
+    "mergeConversationsMessage": "Ini akan menggabungkan {count} percakapan menjadi satu. Percakapan asli akan dihapus dan tidak dapat dipulihkan.",
     "mergingInBackground": "Menggabungkan di latar belakang. Ini mungkin memakan waktu sebentar.",
     "failedToStartMerge": "Gagal memulai penggabungan",
     "askAnything": "Tanyakan apa saja",

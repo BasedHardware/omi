@@ -81,7 +81,7 @@
     "selectedCount": "{count} kiválasztva",
     "merge": "Összevonás",
     "mergeConversations": "Beszélgetések összevonása",
-    "mergeConversationsMessage": "Ez {count} beszélgetést egyesít egybe. Minden tartalom összevonásra és újragenerálásra kerül.",
+    "mergeConversationsMessage": "Ez {count} beszélgetést egyesít egybe. Az eredeti beszélgetések törlődnek, és nem állíthatók vissza.",
     "mergingInBackground": "Összevonás a háttérben. Ez eltarthat egy pillanatig.",
     "failedToStartMerge": "Az összevonás indítása sikertelen",
     "askAnything": "Kérdezz bármit",

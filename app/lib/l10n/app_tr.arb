@@ -81,7 +81,7 @@
     "selectedCount": "{count} seçildi",
     "merge": "Birleştir",
     "mergeConversations": "Konuşmaları Birleştir",
-    "mergeConversationsMessage": "Bu işlem {count} konuşmayı birleştirecek. Tüm içerik birleştirilecek ve yeniden oluşturulacak.",
+    "mergeConversationsMessage": "Bu işlem {count} konuşmayı birleştirecek. Orijinal konuşmalar silinecek ve geri yüklenemeyecek.",
     "mergingInBackground": "Arka planda birleştiriliyor. Bu biraz zaman alabilir.",
     "failedToStartMerge": "Birleştirme başlatılamadı",
     "askAnything": "Her şeyi sor",
