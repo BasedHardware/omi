@@ -61,9 +61,10 @@ nobody) and `BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_RUN_ID` (the pilot run id; 
     again.
 - **Stored hold reason.** A held receipt now stores `hold_reason` (`conflict`, `poison_head`, `payload_contract`,
   `ambiguous_generation`) and, for an assignment conflict, `hold_conflict_subtype` (the bounded subtype token). A
-  multipart summary names its first held part; release checks every held part. A chain head whose assignment
-  conflict ran out its retry bound (`_hold_failing_head`, a fresh capture's writer wait) stores `conflict` and the
-  conflict's subtype, not `poison_head` (`projection_disposition.head_hold`). `disposition` stays
+  multipart summary names its first held part; release checks every held part. A chain head whose assignment conflict
+  ran out its retry bound (`_hold_failing_head`, a fresh capture's writer wait) stores `conflict` and the conflict's
+  subtype, not `poison_head` (`projection_disposition.head_hold`). As on main, `record_conflict_hold` does not count
+  these head-path conflict holds; only the assignment seam's holds (`hold_conflict`) are counted. `disposition` stays
   `ambiguous_generation`, so the release gate and the old-binary fence (`protocol_version: 2`,
   `lineage_quarantine_version: 1`) are unchanged. A release clears both fields with the held receipt.
 - **Guard** (`utils/batch_pipeline/missing_target_placement_guard.py`). Before either path places a unit, bounded
@@ -87,18 +88,19 @@ nobody) and `BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_RUN_ID` (the pilot run id; 
     `utils/conversations/v3/word_floor.py:8`) words: the minimum live capture needs before a finished automatic
     conversation is listed on Home with a summary (`utils/conversations/v3/visibility.py:74`, reason
     `below_word_minimum`). The chain is every committed unit with the same missing target linked to this one by gaps
-    under `CONTINUE_GAP_SECONDS` (120 s, the recorded-time grouping), before and after it, read 30 min either side
-    (64 units). Every unit of a chain finds the same chain, so the order the held scan reaches them in (by document
-    name, and segment ids are hashes) does not change the decision. Words are counted with that module's
-    `text_word_count` over this unit's transcript plus the committed results of the chain's units that no
-    conversation holds yet, read until 150. Only members that would land count, and only they link the chain: a
-    member already in a conversation, held for a reason release never takes back, held with no stored reason
-    (nothing shows it will land; it is taken back on its own and held again with its reason stored), unreadable, or
-    kept held by its own deletion or coverage rule is dropped, and the chain is rebuilt around the unit from the
-    members left (`guard.chain_words`). So no row is created on words that cannot join it. The members' rules run in
-    memory over one tombstone, one `created_at` and one span query across the whole chain's window; a full page
-    lands no member. A unit beside this run's unedited row joins it and skips the rule. Release counts no words: it takes a scrap hold back
-    only when this run's unedited row is beside it, and the unit then joins that row.
+    under `CONTINUE_GAP_SECONDS` (120 s, the recorded-time grouping), before and after it, read 30 min either side (64
+    units). Every unit of a chain finds the same chain, so the order the held scan reaches them in (by document name,
+    and segment ids are hashes) does not change the decision. Words are counted with that module's `text_word_count`
+    over this unit's transcript plus the committed results of the chain's units that no conversation holds yet, read
+    until 150; a member's words are counted as its row would receive them, after sync admission drops silence markers,
+    repeated-sentence runs and credits. Only members that would land count, and only they link the chain: a member
+    already in a conversation, held for a reason release never takes back, held with no stored reason (nothing shows
+    it will land; it is taken back on its own and held again with its reason stored), unreadable, or kept held by its
+    own deletion or coverage rule is dropped, and the chain is rebuilt around the unit from the members left
+    (`guard.chain_words`). So no row is created on words that cannot join it. The members' rules run in memory over
+    one tombstone, one `created_at` and one span query across the whole chain's window; a full page lands no member. A
+    unit beside this run's unedited row joins it and skips the rule. Release counts no words: it takes a scrap hold
+    back only when this run's unedited row is beside it, and the unit then joins that row.
   - `would_change_existing` / `user_edited` (inside the assignment transaction, `run_fence`): the plan may only
     create a conversation, or add a unit of the same chain to the conversation this run is building, when that row
     carries no user edit (`user_title`, `starred`, `folder_user_set`,
