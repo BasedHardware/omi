@@ -1156,13 +1156,15 @@ export function useChat(): UseChat {
       content
     })
     const buildThread = (assistant: ChatMsg): ChatMsg[] => [...baseHistory, userMsg, assistant]
-    // Replace the last (assistant) bubble in-place with `msg`, but only while this
-    // generation is still current — a stale reader must never touch state.
+    // A live task card can land after the placeholder while the reply streams.
+    // Update only this send's bubble, just as the kernel chat path does.
     const renderAssistant = (msg: ChatMsg): void => {
       if (!isCurrent()) return
       setHistory((h) => {
+        const idx = h.findIndex((m) => m.id === assistantId)
+        if (idx < 0) return h
         const next = [...h]
-        next[next.length - 1] = msg
+        next[idx] = msg
         return next
       })
     }

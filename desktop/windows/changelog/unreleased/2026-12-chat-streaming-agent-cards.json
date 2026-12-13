@@ -1,5 +1,5 @@
 {
   "changes": [
-    "When a background task card appears mid-reply, the floating bar keeps its waiting indicator and Copy stays hidden until the reply is complete."
+    "Background task cards no longer disappear during replies to attachments. When a card appears mid-reply, the floating bar keeps its waiting indicator and Copy stays hidden until the reply is complete."
   ]
 }
