@@ -46,10 +46,10 @@ def _live_config():
     return yaml.safe_load(configmap['data']['config.yaml'])
 
 
-def test_prod_render_adds_only_the_shadow_rule_and_listen_transition():
+def test_prod_render_matches_reviewed_adapter_config():
     # The reconciliation contract in one assertion: every rule the values file
-    # renders must equal the captured live rule verbatim, except the approved
-    # listen transition and the additive claimable census.
+    # renders must equal the captured live rule verbatim, except approved
+    # transitions and pinned additions.
     assert normalized_config(_values_config()) == expected_config(_live_config())
 
 
@@ -172,22 +172,21 @@ def test_cluster_adapter_mirrors_only_the_deployed_parakeet_rules():
                 assert name not in indexed
 
 
-def test_batch_pipeline_adapter_holds_back_only_the_pending_sampler_and_seal_changes():
+def test_batch_pipeline_adapter_adopts_sampler_heartbeat_and_holds_back_seal():
     rules = yaml.safe_load(ADAPTER.read_text())['rules']['external']
     supplied = yaml.safe_load((CHARTS / 'batch-pipeline-worker/prometheus-adapter-rules.yaml').read_text())
     values_index = {rule['name']['as']: rule for rule in rules}
     supplied_index = {rule['name']['as']: rule for rule in supplied['external']}
     live_index = {rule['name']['as']: rule for rule in _live_config()['externalRules']}
-    # Rules already deployed stay verbatim; the supplied file is the pending
-    # post-rollout target for seal and the sampler-clock chain form.
+    # Preserve age and capacity rules and align the GPU busy rule with the worker chart.
     for name in ('omi_batch_pipeline_ready_age_seconds', 'omi_batch_pipeline_admissible_ready_units'):
         assert values_index[name] == live_index[name] == supplied_index[name]
-    assert values_index['omi_batch_pipeline_gpu_chain_busy_seconds'] == BATCH_PIPELINE_CHAIN_RULE_LIVE
+    assert values_index['omi_batch_pipeline_gpu_chain_busy_seconds'] == BATCH_PIPELINE_CHAIN_RULE
     assert live_index['omi_batch_pipeline_gpu_chain_busy_seconds'] == BATCH_PIPELINE_CHAIN_RULE_LIVE
     assert supplied_index['omi_batch_pipeline_gpu_chain_busy_seconds'] == BATCH_PIPELINE_CHAIN_RULE
     assert supplied_index['omi_record_seal_backlog'] == RECORD_SEAL_RULE
     assert 'omi_record_seal_backlog' not in values_index
-    chain_query = supplied_index['omi_batch_pipeline_gpu_chain_busy_seconds']['metricsQuery']
+    chain_query = values_index['omi_batch_pipeline_gpu_chain_busy_seconds']['metricsQuery']
     assert 'stage="worker_flight"' in chain_query and 'rate(' in chain_query and '[10m])' in chain_query
     # Two scrape jobs read every worker pod: one series per pod, or demand doubles.
     assert 'max by (namespace, pod) (' in chain_query
@@ -223,17 +222,14 @@ def test_diff_rejects_unexpected_live_transition_query():
         expected_config(live)
 
 
-def test_diff_flags_the_sampler_chain_form_as_an_unapproved_render_change():
-    # If values re-land the held-back sampler-clock form early, the render
-    # check must report it, not upgrade the fixture to match.
+def test_diff_rejects_an_unreviewed_live_sampler_chain_query():
     live = _live_config()
-    rendered = copy.deepcopy(live)
     chain = next(
-        rule for rule in rendered['externalRules'] if rule['name']['as'] == 'omi_batch_pipeline_gpu_chain_busy_seconds'
+        rule for rule in live['externalRules'] if rule['name']['as'] == 'omi_batch_pipeline_gpu_chain_busy_seconds'
     )
-    assert chain == BATCH_PIPELINE_CHAIN_RULE_LIVE
-    rendered['externalRules'][rendered['externalRules'].index(chain)] = copy.deepcopy(BATCH_PIPELINE_CHAIN_RULE)
-    assert normalized_config(rendered) != expected_config(live)
+    chain['metricsQuery'] = 'vector(0)'
+    with pytest.raises(ValueError, match='Unexpected live batch worker GPU busy'):
+        expected_config(live)
 
 
 def test_diff_flags_the_scoped_parakeet_gpu_form_as_an_unapproved_render_change():

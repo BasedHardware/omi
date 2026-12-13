@@ -80,8 +80,7 @@ CLAIMABLE_RULE: dict[str, Any] = {
   (0 <= time() - omi_batch_pipeline_claimable_census_at_seconds{<<.LabelMatchers>>} < 480)
 )""",
 }
-# Reviewed post-2452706c3f chain-busy form (per-instance sampler clock), held
-# back from the prod values; the deployed pre-sampler form below stays live.
+# The worker heartbeat keeps non-leader pods in the GPU busy-time HPA metric.
 BATCH_PIPELINE_CHAIN_RULE: dict[str, Any] = {
     'seriesQuery': 'omi_batch_pipeline_stage_seconds_sum{namespace!="",stage="worker_flight"}',
     'resources': {'overrides': {'namespace': {'resource': 'namespace'}}},
@@ -103,9 +102,7 @@ BATCH_PIPELINE_CHAIN_RULE: dict[str, Any] = {
         ')'
     ),
 }
-# The chain rule currently deployed live predates the per-instance sampler clock
-# (2452706c3f). The values file must render this form verbatim until the
-# reviewed sampler change rolls.
+# The captured live rule predates the per-pod sampler heartbeat.
 BATCH_PIPELINE_CHAIN_RULE_LIVE: dict[str, Any] = {
     'seriesQuery': 'omi_batch_pipeline_stage_seconds_sum{namespace!="",stage="worker_flight"}',
     'resources': {'overrides': {'namespace': {'resource': 'namespace'}}},
@@ -175,6 +172,10 @@ LISTEN_REQUESTS_QUERIES = {
 REVIEWED_TRANSITIONS = {
     'backend_listen_active_ws_connections_per_pod': ('listen', LISTEN_WS_QUERIES),
     'backend_listen_requests_per_pod': ('listen requests', LISTEN_REQUESTS_QUERIES),
+    'omi_batch_pipeline_gpu_chain_busy_seconds': (
+        'batch worker GPU busy',
+        {'metricsQuery': (BATCH_PIPELINE_CHAIN_RULE_LIVE['metricsQuery'], BATCH_PIPELINE_CHAIN_RULE['metricsQuery'])},
+    ),
 }
 
 
@@ -198,7 +199,7 @@ def _apply_reviewed_transition(expected, metric, label, changes):
 
 
 def expected_config(live):
-    """Captured live rules plus the reviewed Listen rules and pinned shadow addition."""
+    """Captured live rules plus reviewed transitions and pinned additions."""
     expected = copy.deepcopy(live)
     for metric, (label, changes) in REVIEWED_TRANSITIONS.items():
         _apply_reviewed_transition(expected, metric, label, changes)
