@@ -13,7 +13,10 @@ final class TranscriptionServiceReconnectReplayTests: XCTestCase {
   override func setUpWithError() throws {
     service = try TranscriptionService(language: "en", mode: .ptt)
     frames = []
-    service.audioFrameSinkForTesting = { [unowned self] in self.frames.append($0) }
+    service.audioFrameSinkForTesting = { [unowned self] in
+      self.frames.append($0)
+      return true
+    }
   }
 
   override func tearDown() {
@@ -86,6 +89,36 @@ final class TranscriptionServiceReconnectReplayTests: XCTestCase {
     service.handleWebSocketOpen()
 
     XCTAssertTrue(frames.isEmpty, "discarded audio must not replay into a later open")
+  }
+
+  func testReplayFramesThatFailToSendAreKeptForTheNextOpen() {
+    service.shouldReconnect = true
+    service.isConnected = false
+    var expected = Data()
+    for i in 0..<30 {  // 3 s -> replay frames of 32_000, 32_000, 32_000 bytes
+      service.sendAudio(chunk(i))
+      expected.append(chunk(i))
+    }
+    // The socket opens, the first replay frame is sent, then the socket dies.
+    var accepted = 0
+    service.audioFrameSinkForTesting = { [unowned self] frame in
+      guard accepted < 1 else { return false }
+      accepted += 1
+      self.frames.append(frame)
+      return true
+    }
+    service.handleWebSocketOpen()
+    service.sendCompletionQueueForTesting.sync {}
+    XCTAssertFalse(service.isConnected, "a failed send disconnects")
+    XCTAssertEqual(frames.count, 1)
+
+    service.audioFrameSinkForTesting = { [unowned self] in
+      self.frames.append($0)
+      return true
+    }
+    service.handleWebSocketOpen()
+
+    XCTAssertEqual(sentBytes, expected, "failed replay frames are resent in order on the next open")
   }
 
   func testAudioIsNotHeldWhenServiceWillNotReconnect() {

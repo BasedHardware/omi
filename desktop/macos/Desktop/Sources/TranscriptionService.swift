@@ -197,8 +197,22 @@ class TranscriptionService: @unchecked Sendable {
   /// Replayed chunks are coalesced into frames of at most this size (1 s) so a long
   /// replay is a bounded number of socket sends.
   private static let pendingAudioFlushFrameBytes = 32_000
-  /// Test seam: when set, receives each outgoing audio frame instead of the socket.
-  var audioFrameSinkForTesting: ((Data) -> Void)?
+  #if DEBUG
+    /// Test seam: when set, receives each outgoing audio frame instead of the socket.
+    /// Returning `false` simulates a failed send; its completion runs on
+    /// `sendCompletionQueueForTesting`, as URLSession runs it off the sending thread.
+    var audioFrameSinkForTesting: ((Data) -> Bool)?
+    let sendCompletionQueueForTesting = DispatchQueue(label: "TranscriptionService.sendCompletionForTesting")
+  #endif
+
+  /// Replay frames from one open. A frame whose send fails goes back into
+  /// `pendingAudio` at `restoredCount`, so failed frames keep their order ahead of
+  /// audio deferred after the failure.
+  private final class ReplayBatch {
+    let socket: URLSessionWebSocketTask?
+    var restoredCount = 0
+    init(socket: URLSessionWebSocketTask?) { self.socket = socket }
+  }
 
   // MARK: - Initialization
 
@@ -445,15 +459,20 @@ class TranscriptionService: @unchecked Sendable {
     pendingAudio.removeAll()
     pendingAudioBytes = 0
     pendingAudioTruncatedBytes = 0
+    let batch = ReplayBatch(socket: webSocketTask)
+    var frames: [Data] = []
     var frame = Data()
     for chunk in replay {
       if !frame.isEmpty, frame.count + chunk.count > Self.pendingAudioFlushFrameBytes {
-        sendAudioChunk(frame)
+        frames.append(frame)
         frame = Data()
       }
       frame.append(chunk)
     }
-    if !frame.isEmpty { sendAudioChunk(frame) }
+    if !frame.isEmpty { frames.append(frame) }
+    for replayFrame in frames {
+      sendAudioChunk(replayFrame) { [weak self] in self?.restoreFailedReplayFrame(replayFrame, batch: batch) }
+    }
     audioBufferLock.unlock()
 
     if replayBytes > 0 || truncatedBytes > 0 {
@@ -461,6 +480,26 @@ class TranscriptionService: @unchecked Sendable {
       log(
         "TranscriptionService: audio_flushed replayed_bytes=\(replayBytes) truncated_bytes=\(truncatedBytes) "
           + "truncated_gap_s=\(String(format: "%.1f", Double(truncatedBytes) / bytesPerSecond))")
+    }
+  }
+
+  /// A replay frame's send failed: keep it for the next open instead of losing it.
+  /// Dropped if a newer socket is already open, since live audio has moved past it.
+  private func restoreFailedReplayFrame(_ frame: Data, batch: ReplayBatch) {
+    audioBufferLock.lock()
+    defer { audioBufferLock.unlock() }
+    if isConnected, webSocketTask !== batch.socket {
+      log("TranscriptionService: audio_truncated replay frame failed after a newer socket opened")
+      return
+    }
+    pendingAudio.insert(frame, at: min(batch.restoredCount, pendingAudio.count))
+    batch.restoredCount += 1
+    pendingAudioBytes += frame.count
+    while pendingAudioBytes > Self.maxPendingAudioBytes, pendingAudio.count > 1 {
+      let dropped = pendingAudio.removeFirst()
+      pendingAudioBytes -= dropped.count
+      pendingAudioTruncatedBytes += dropped.count
+      batch.restoredCount = max(0, batch.restoredCount - 1)
     }
   }
 
@@ -477,17 +516,26 @@ class TranscriptionService: @unchecked Sendable {
   }
 
   /// Actually send an audio chunk to the backend
-  private func sendAudioChunk(_ data: Data) {
-    if let sink = audioFrameSinkForTesting {
-      if isConnected { sink(data) }
-      return
-    }
+  private func sendAudioChunk(_ data: Data, onFailure: (() -> Void)? = nil) {
+    #if DEBUG
+      if let sink = audioFrameSinkForTesting {
+        if isConnected, !sink(data) {
+          sendCompletionQueueForTesting.async { [weak self] in
+            onFailure?()
+            self?.handleDisconnection()
+          }
+        }
+        return
+      }
+    #endif
+    // No synchronous onFailure here: replay sends run under audioBufferLock.
     guard isConnected, let webSocketTask = webSocketTask else { return }
 
     let message = URLSessionWebSocketTask.Message.data(data)
     webSocketTask.send(message) { [weak self] error in
       if let error = error {
         logError("TranscriptionService: Send error", error: error)
+        onFailure?()
         self?.handleDisconnection()
       }
     }
