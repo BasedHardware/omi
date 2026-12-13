@@ -59,10 +59,10 @@ def _fallthrough(matcher: dict) -> str:
 
 def current_weight(snapshot: dict) -> int:
     matcher = _matcher(snapshot)
+    if _fallthrough(matcher) != INCUMBENT:
+        raise ValueError('the canary path does not fall through to the backend incumbent')
     rules = [r for r in matcher.get('pathRules', []) if PATH in r['paths']]
     if not rules:
-        if _fallthrough(matcher) != INCUMBENT:
-            raise ValueError('the canary path does not fall through to the backend incumbent')
         return 0
     for weight in STAGES[1:]:
         if rules == [rule(weight)]:
@@ -147,7 +147,8 @@ def gate(observation: dict, revision: str, weight: int) -> dict:
         for name, prefix in slo['requiredHeaders'].items():
             if not str(headers.get(name, '')).startswith(prefix):
                 breaches.append('header:' + name)
-    if _count(non_get['status_405']) != _count(non_get['requests']):
+    preflights = _count(non_get[slo['corsPreflight']['countField']])
+    if _count(non_get['status_405']) + preflights != _count(non_get['requests']):
         breaches.append('method')
     if breaches:
         return {'decision': 'ROLLBACK', 'to_weight': CONTRACT['inverseWeight'], 'reasons': breaches}
