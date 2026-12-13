@@ -171,9 +171,7 @@ void main() {
       transcriptionSecondsUsed: 16200,
       transcriptionSecondsLimit: 18000,
       wordsTranscribedUsed: 0,
-      wordsTranscribedLimit: 0,
       insightsGainedUsed: 0,
-      insightsGainedLimit: 0,
       transcriptionAllowance:
           const TranscriptionAllowanceSnapshot(mode: 'managed', reason: 'plan_allowance', remainingSeconds: 1800),
     ));
@@ -364,6 +362,38 @@ void main() {
 
     expect(find.byKey(const Key('conversation_detail_summary_retry')), findsNothing);
     expect(find.text(l10n.noSummaryForConversation), findsOneWidget);
+  });
+
+  testWidgets('participants select lines while the date still opens the calendar event', (tester) async {
+    final start = DateTime(2026, 9, 30, 12);
+    final detail = _detail(ServerConversation(
+      id: 'linked-detail',
+      createdAt: start,
+      structured: Structured('Venue talk', ''),
+      transcriptSegments: [_segment('Friday works.')],
+      calendarEvent: CalendarEventLink(
+        eventId: 'event',
+        title: 'Calendar fixture',
+        attendees: const ['Alex'],
+        startTime: start,
+        endTime: start.add(const Duration(minutes: 30)),
+      ),
+    ));
+    final folders = FolderProvider(foldersFetcher: () async => []);
+    addTearDown(detail.dispose);
+    addTearDown(folders.dispose);
+    var selections = 0;
+    await tester.pumpWidget(_app(
+        detail, ConversationDetailHeader(onOpenRecordings: (_) {}, onSelectPeople: () => selections++),
+        folders: folders));
+    await tester.tap(find.byKey(const Key('conversation_people')));
+    await tester.pumpAndSettle();
+    expect(selections, 1);
+    expect(find.text('Calendar fixture'), findsNothing);
+    await tester.tap(find.byKey(const Key('conversation_when')));
+    await tester.pumpAndSettle();
+    expect(selections, 1);
+    expect(find.text('Calendar fixture'), findsOneWidget);
   });
 
   testWidgets('an untitled legacy conversation hints its transcript text instead of Untitled', (tester) async {

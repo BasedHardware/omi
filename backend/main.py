@@ -54,7 +54,7 @@ from routers import messaging  # also used directly for the adapter runtime belo
 from routers.pushd_app_integrations import validate_pushd_app_integrations_config
 from routers.listen.registry import proactive_message_dispatcher
 
-from utils import mcp_daily_rollup
+from utils import auto_monthly_runner, mcp_daily_rollup
 from utils.other.timeout import TimeoutMiddleware
 from utils.observability import log_langsmith_status
 from services.monthly_usage_shadow import install_month_shadow
@@ -72,6 +72,7 @@ from utils.executors import (
     erasure_executor,
 )
 from utils.executors import start_background_task
+from utils.batch_pipeline.realtime_webhooks import drain_batch_realtime_webhooks
 from utils.batch_pipeline.serving import start_serving_from_env, stop_serving
 from utils.cloud_tasks import (
     is_conversation_batch_purge_dispatch_configured,
@@ -176,6 +177,7 @@ methods_timeout = {
 
 # Keep the in-request Cloud Tasks pipeline cap below its 1800s lock TTL so no lock expires under live work.
 paths_timeout = {
+    "/v1/mcp/chat/wait": 60,  # Allow a 50s authenticated wake plus connection and authorization checks.
     "/v2/cap-hold-recovery/sweep": 1710,  # Await bounded redrive under Scheduler's 1740s deadline.
     "/v2/batch-pipeline/recover-quarantine": 1500,  # Await paid STT and durable settlement within the task request.
     "/v2/pipeline-ledger/census": 60,  # Bounded owner window read; fail closed rather than hold the request.
@@ -346,6 +348,9 @@ def _start_maintenance() -> None:
         name='startup_byok_abandonment_reconcile',
     )
     start_background_task(_periodic_listen_finalization_reconcile(), name='periodic_listen_finalization_reconcile')
+    # Automatic moves to monthly left open (a crash mid-move): finished whatever the test's rule says.
+    # The same timer tells the notifications job, which has no flag store, whether that rule is on.
+    start_background_task(auto_monthly_runner.reconcile_forever(), name='auto_monthly_reconcile')
     # Sole dispatcher of conversation batch-purge obligations (deletes only arm them).
     start_background_task(
         run_blocking(erasure_executor, _drain_conversation_batch_purges),
@@ -656,6 +661,8 @@ async def shutdown_event():
             pass
     if (serving_task := getattr(app.state, 'batch_pipeline_serving', None)) is not None:
         await stop_serving(serving_task)
+    # After the last projection producer stops; deliveries need db_executor, which interpreter exit closes.
+    await drain_batch_realtime_webhooks()
     await batch_pressure.stop()
     await flush_active(timeout=30.0)
     await drain_background_tasks(timeout=10.0)

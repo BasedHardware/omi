@@ -959,16 +959,6 @@ class AppLocalizationsMr extends AppLocalizations {
   }
 
   @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return 'या महिन्यात $used of $limit शब्द वापरले';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return 'या महिन्यात $used of $limit अंतर्दृष्टी मिळवली';
-  }
-
-  @override
   String get visibility => 'दृश्यमानता';
 
   @override
@@ -4592,9 +4582,6 @@ class AppLocalizationsMr extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'कोणतेही विशिष्ट डेटा प्रवेश कॉन्फ़िगर केलेला नाही.';
 
   @override
-  String get basicPlanDescription => '३०० प्रीमियम मिनिटे + डिव्हाइसवर अनलिमिटेड';
-
-  @override
   String get minutes => 'मिनिटे';
 
   @override
@@ -5863,10 +5850,6 @@ class AppLocalizationsMr extends AppLocalizations {
   String get cloudProvider => 'क्लाउड प्रदाता';
 
   @override
-  String get premiumMinutesInfo =>
-      'दर महिन्याला 300 प्रीमियम मिनिटे. अमर्यादित मोफत ट्रांसक्रिप्शनसाठी \"उपकरणावर\" निवडा.';
-
-  @override
   String get viewUsage => 'वापर पहा';
 
   @override
@@ -5943,10 +5926,6 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'बॅटरी ड्रेन लक्षणीयरित्या वाढेल.';
-
-  @override
-  String get premiumMinutesMonth =>
-      'दर महिन्याला 300 प्रीमियम मिनिटे. अमर्यादित मोफत ट्रांसक्रिप्शनसाठी \"उपकरणावर\" निवडा. ';
 
   @override
   String get audioProcessedLocally =>
@@ -10190,6 +10169,17 @@ class AppLocalizationsMr extends AppLocalizations {
       locale: localeName,
       other: '$count कार्ये',
       one: '1 कार्य',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String homeUnresolvedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'तुमची $count कामे अपूर्ण आहेत',
+      one: 'तुमचे १ काम अपूर्ण आहे',
     );
     return '$_temp0';
   }
@@ -15242,6 +15232,19 @@ class AppLocalizationsMr extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'तुमचे $yearly चे वार्षिक पेमेंट पूर्ण झाले नाही. $date रोजी किंवा त्यानंतर आम्ही तुम्हाला दरमहा $monthly च्या मासिक प्लॅनवर हलवू. वार्षिक प्लॅनवर राहण्यासाठी तुमचे कार्ड अपडेट करा, किंवा $settings मध्ये रद्द करा.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'तुम्ही आता मासिक प्लॅनवर आहात';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return '$date रोजी $price आकारले गेले आणि हे दरमहा नूतनीकरण होते. $settings मध्ये रद्द करा. परताव्यासाठी $email वर लिहा.';
+  }
+
+  @override
   String get trialChargeDeclinedMessage => 'तुमचा Omi प्लॅन सुरू झाला नाही. तो सुरू करण्यासाठी तुमचे कार्ड अपडेट करा.';
 
   @override
@@ -15331,12 +15334,7 @@ class AppLocalizationsMr extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'या महिन्याची $minutes मिनिटे वापरली गेली आहेत';
-  }
-
-  @override
-  String get freeCapBody => 'Omi अजूनही रेकॉर्ड करत आहे. ट्रान्सक्रिप्शन कसे सुरू ठेवायचे ते निवडा.';
+  String get freeCapBody => 'Omi अजूनही रेकॉर्ड करत आहे.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15349,6 +15347,12 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'तुमची प्रतीक्षेतील रेकॉर्डिंग्ज ट्रान्सक्राइब करते';
+
+  @override
+  String get planChoiceRowTitle => 'Omi अजूनही रेकॉर्ड करत आहे';
+
+  @override
+  String get planChoiceRowSubtitle => 'ट्रान्सक्रिप्शन कसे सुरू ठेवायचे ते निवडा';
 
   @override
   String get freeCapPhoneSubtitle => 'मोफत. तुम्ही परत बदलेपर्यंत चालू राहते.';
@@ -17320,4 +17324,110 @@ class AppLocalizationsMr extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'या रेकॉर्डिंग सध्या क्लाउड ट्रान्स्क्रिप्शनसाठी उपलब्ध नाहीत. कृपया नंतर पुन्हा प्रयत्न करा.';
+
+  @override
+  String get checkingRecording => 'रेकॉर्डिंगची तपासणी सुरू आहे…';
+
+  @override
+  String get noFailedRecordings => 'अयशस्वी रेकॉर्डिंग नाहीत';
+
+  @override
+  String get reprocessShort => 'पुन: प्रक्रिया करा';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count स्रोत',
+      one: '1 स्रोत',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'प्रकल्प';
+
+  @override
+  String get taskProjectUnknown => 'प्रकल्प अनुपलब्ध';
+
+  @override
+  String get taskProjectNew => 'नवीन प्रकल्प';
+
+  @override
+  String get taskProjectRename => 'प्रकल्पाचे नाव बदला';
+
+  @override
+  String get taskProjectArchive => 'प्रकल्प संग्रहित करा';
+
+  @override
+  String get taskProjectRestore => 'प्रकल्प पुनर्स्थापित करा';
+
+  @override
+  String get taskProjectAnchor => 'हा प्रकल्प सुरू करण्यासाठी वाटप न झालेले कार्य निवडा.';
+
+  @override
+  String get taskProjectName => 'प्रकल्पाचे नाव';
+
+  @override
+  String get taskProjectMove => 'प्रकल्पात हलवा';
+
+  @override
+  String get taskProjectError => 'प्रकल्प अपडेट करणे अयशस्वी. पुन्हा प्रयत्न करा.';
+
+  @override
+  String get taskProjectLoadError => 'प्रकल्प लोड करणे अयशस्वी.';
+
+  @override
+  String get taskProjectPartial => 'काही कार्ये हलवणे अयशस्वी. प्रकल्प आणि कार्ये एकाच ध्येयाचे आहेत याची खात्री करा.';
+
+  @override
+  String get taskProjectArchived => 'संग्रहित';
+
+  @override
+  String get taskProjectMismatch => 'त्याच ध्येयाचा खुला प्रकल्प निवडा.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return '$name मध्ये जोडले';
+  }
+
+  @override
+  String get taskProjectCreateFailed => 'नवीन प्रकल्प तयार करणे अयशस्वी. या कार्याचा प्रकल्प आधीच असू शकतो.';
+
+  @override
+  String get projectCreateAction => 'प्रोजेक्ट तयार करा';
+
+  @override
+  String get projectFirstTask => 'पहिले कार्य';
+
+  @override
+  String get projectChooseTask => 'विद्यमान कार्य निवडा';
+
+  @override
+  String get projectNoProjects => 'अजून कोणतेही प्रोजेक्ट नाहीत';
+
+  @override
+  String get projectEmptyHint => 'संबंधित कार्ये एकत्र ठेवण्यासाठी ती प्रोजेक्टमध्ये गटबद्ध करा.';
+
+  @override
+  String get projectAlreadyExists => 'या नावाचा प्रोजेक्ट आधीच आहे.';
+
+  @override
+  String get projectArchivedHint => 'कार्ये जोडण्यापूर्वी हा प्रोजेक्ट पुनर्संचयित करा.';
+
+  @override
+  String get projectSavedTaskRetry => 'कार्य जतन केले आहे. प्रोजेक्ट तयार करणे पूर्ण करण्यासाठी पुन्हा प्रयत्न करा.';
+
+  @override
+  String get projectUseTask => 'हे कार्य वापरा';
+
+  @override
+  String get projectChooseTitle => 'कार्य निवडा';
+
+  @override
+  String get projectCreatedFeedback => 'प्रोजेक्ट तयार झाला';
+
+  @override
+  String get taskProjectPickerTitle => 'प्रोजेक्ट';
 }

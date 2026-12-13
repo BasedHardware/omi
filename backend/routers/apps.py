@@ -55,8 +55,10 @@ from utils.plugin_transport import (
 )
 from utils.plugin_transport_wire import nonce_key, nonce_ttl, single_header
 from utils.plugin_backup_audio import backup_audio_manifest
+from utils.log_sanitizer import sanitize
 from utils.mcp_client import (
     McpAuthenticationRequired,
+    build_refreshed_oauth_payload,
     discover_oauth_metadata,
     register_oauth_client,
     build_authorization_url,
@@ -71,6 +73,7 @@ from utils.mcp_client import (
 
 from database.apps import (
     change_app_approval_status,
+    commit_mcp_oauth_token_refresh,
     get_unapproved_public_apps_db,
     get_app_by_id_db,
     add_app_to_db,
@@ -2431,47 +2434,107 @@ async def refresh_mcp_tools(app_id: str, uid: str = Depends(auth.get_current_use
     if app_data.get('uid') != uid:
         raise HTTPException(status_code=403, detail='Not authorized')
 
-    ext = app_data.get('external_integration', {})
+    ext = app_data.get('external_integration') or {}
     server_url = ext.get('mcp_server_url')
     if not server_url:
         raise HTTPException(status_code=422, detail='App is not an MCP server app')
 
-    oauth_tokens = ext.get('mcp_oauth_tokens')
+    raw_oauth_tokens = ext.get('mcp_oauth_tokens')
+    oauth_tokens = raw_oauth_tokens if isinstance(raw_oauth_tokens, dict) else None
     access_token = oauth_tokens.get('access_token') if oauth_tokens else None
 
     try:
         tools = await discover_mcp_tools(server_url, access_token)
     except PermissionError:
         # Try token refresh
-        if oauth_tokens and oauth_tokens.get('refresh_token'):
-            new_tokens = await refresh_oauth_token(
-                oauth_tokens['token_endpoint'],
-                oauth_tokens['refresh_token'],
-                oauth_tokens['client_id'],
-                oauth_tokens.get('client_secret'),
-            )
-            oauth_tokens['access_token'] = new_tokens['access_token']
-            if new_tokens.get('refresh_token'):
-                oauth_tokens['refresh_token'] = new_tokens['refresh_token']
+        if (
+            oauth_tokens
+            and isinstance(oauth_tokens.get('refresh_token'), str)
+            and oauth_tokens['refresh_token'].strip()
+            and oauth_tokens.get('token_endpoint')
+            and oauth_tokens.get('client_id')
+        ):
+            old_refresh_token = oauth_tokens['refresh_token']
+            effective_access_token: Optional[str] = None
+            try:
+                new_tokens = await refresh_oauth_token(
+                    oauth_tokens['token_endpoint'],
+                    old_refresh_token,
+                    oauth_tokens['client_id'],
+                    oauth_tokens.get('client_secret'),
+                )
+            except (httpx.HTTPError, UnsafeWebhookURLError, ValueError, KeyError) as refresh_err:
+                status_part = (
+                    f' status={refresh_err.response.status_code}'
+                    if isinstance(refresh_err, httpx.HTTPStatusError)
+                    else ''
+                )
+                logger.warning(
+                    '[MCP OAuth] Token refresh failed during tool refresh for app %s: %s%s',
+                    app_id,
+                    type(refresh_err).__name__,
+                    status_part,
+                )
+                fresh_app = await run_blocking(db_executor, get_app_by_id_db, app_id)
+                fresh_ext = fresh_app.get('external_integration') if isinstance(fresh_app, dict) else None
+                raw_fresh_tokens = (
+                    fresh_ext.get('mcp_oauth_tokens')
+                    if isinstance(fresh_app, dict) and fresh_app.get('uid') == uid and isinstance(fresh_ext, dict)
+                    else None
+                )
+                fresh_tokens = raw_fresh_tokens if isinstance(raw_fresh_tokens, dict) else {}
+                fresh_access = fresh_tokens.get('access_token')
+                fresh_refresh = fresh_tokens.get('refresh_token')
+                if (
+                    isinstance(fresh_access, str)
+                    and fresh_access
+                    and (
+                        fresh_access != access_token
+                        or (isinstance(fresh_refresh, str) and fresh_refresh and fresh_refresh != old_refresh_token)
+                    )
+                ):
+                    effective_access_token = fresh_access
+                else:
+                    raise HTTPException(status_code=401, detail='MCP server requires re-authorization')
+            else:
+                refresh_payload = build_refreshed_oauth_payload(new_tokens)
+                committed, persisted_tokens = await run_blocking(
+                    db_executor,
+                    commit_mcp_oauth_token_refresh,
+                    app_id,
+                    old_refresh_token,
+                    refresh_payload,
+                    expected_uid=uid,
+                )
+                await run_blocking(db_executor, delete_app_cache_by_id, app_id)
+                if committed:
+                    effective_access_token = (
+                        persisted_tokens.get('access_token')
+                        if isinstance(persisted_tokens, dict) and persisted_tokens.get('access_token')
+                        else refresh_payload['access_token']
+                    )
+                elif persisted_tokens is None:
+                    raise HTTPException(status_code=409, detail='Authorization superseded')
+                elif isinstance(persisted_tokens.get('access_token'), str) and persisted_tokens['access_token']:
+                    effective_access_token = persisted_tokens['access_token']
+                else:
+                    raise HTTPException(status_code=401, detail='MCP server requires re-authorization')
 
-            tools = await discover_mcp_tools(server_url, new_tokens['access_token'])
-
-            update_dict = {
-                'id': app_id,
-                'external_integration': {
-                    'mcp_server_url': server_url,
-                    'mcp_oauth_tokens': oauth_tokens,
-                },
-                'chat_tools': _serialize_chat_tools_for_firestore(tools),
-            }
-            await _apply_discovered_tools(app_data, update_dict)
-
-            return {'tools_count': len(tools), 'tool_names': [t.name for t in tools]}
-        raise HTTPException(status_code=401, detail='MCP server requires re-authorization')
+            try:
+                tools = await discover_mcp_tools(server_url, effective_access_token)
+            except PermissionError:
+                raise HTTPException(status_code=401, detail='MCP server requires re-authorization')
+            except HTTPException:
+                raise
+            except Exception as e:
+                logger.error(f'Failed to discover tools after token refresh: {sanitize(str(e))}')
+                raise HTTPException(status_code=502, detail='Failed to discover tools')
+        else:
+            raise HTTPException(status_code=401, detail='MCP server requires re-authorization')
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Failed to discover tools: {e}")
+        logger.error(f'Failed to discover tools: {sanitize(str(e))}')
         raise HTTPException(status_code=502, detail='Failed to discover tools')
 
     update_dict = {

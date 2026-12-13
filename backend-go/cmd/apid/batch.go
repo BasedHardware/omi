@@ -14,12 +14,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/actionitemstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/edgestore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/firebaseauth"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/githubreleases"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
@@ -33,6 +35,7 @@ const registrySeriesBudget = 10_000
 // batch owns the shared clients for one server lifetime, including partial boot.
 type batch struct {
 	jobs           *queue.Store
+	audioPool      *pgxpool.Pool
 	mode           SelectionMode
 	secret         string
 	cursorKey      string
@@ -49,6 +52,9 @@ type batch struct {
 }
 
 func (b *batch) close() error {
+	if b.audioPool != nil {
+		b.audioPool.Close()
+	}
 	if b.jobs != nil {
 		b.jobs.Close()
 	}
@@ -86,6 +92,10 @@ func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Se
 	if err != nil {
 		return nil, err
 	}
+	shutdown, err := shutdownTimeout()
+	if err != nil {
+		return nil, err
+	}
 	startup, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	auth := make(apix.Authenticators)
@@ -100,12 +110,12 @@ func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Se
 	// In the local full-mode proof, count admissions without persisting user hints.
 	var hook apix.ActivityHook
 	if opt.mode == ModeFull && os.Getenv("FIRESTORE_EMULATOR_HOST") != "" {
-		counter := prometheus.NewCounter(prometheus.CounterOpts{Name: "apid_emulator_activity_total", Help: "Activity admissions in the local full-mode proof."})
+		counter := prometheus.NewCounter(prometheus.CounterOpts{Name: "omi_apid_emulator_activity_total", Help: "Activity admissions in the local full-mode proof."})
 		b.metrics.MustRegister(counter)
 		hook = func(context.Context, apix.Activity) { counter.Inc() }
 	}
 	server, err := apix.New(apix.Config{ActivityHook: hook, Addr: opt.addr, OpsAddr: opt.ops, Timeouts: apix.DefaultTimeouts(), MaxSeries: registrySeriesBudget,
-		LogSalt: salt, ShutdownTimeout: 10 * time.Second}, auth, b, b, b.metrics, clock.System{}, slog.Default())
+		LogSalt: salt, ShutdownTimeout: shutdown}, auth, b, b, b.metrics, clock.System{}, slog.Default())
 	if err != nil {
 		return nil, err
 	}
@@ -167,25 +177,32 @@ func (b *batch) openSelected(startup context.Context, opt options, selected regi
 			return err
 		}
 	}
-	if opt.mode == ModeFull && slices.Contains(opt.names, "action-items") {
-		return b.openQueue(startup)
+	if opt.mode == ModeFull && (slices.Contains(opt.names, "action-items") || slices.Contains(opt.names, "userstail")) {
+		return b.openQueue(startup, slices.Contains(opt.names, "userstail"))
 	}
 	return nil
 }
 
-func (b *batch) openQueue(startup context.Context) error {
+func (b *batch) openQueue(startup context.Context, audio bool) error {
 	var err error
 	url := os.Getenv("APID_DATABASE_URL")
 	if url == "" {
-		return errors.New("APID_DATABASE_URL required for full action-items")
+		return errors.New("APID_DATABASE_URL required for full action-items or userstail")
 	}
 	cfg := queue.Config{Lease: time.Minute, Workers: 1, MaxAttempts: 3, DeterministicMax: 2, ReconcileMax: 3,
 		GateTimeout: time.Hour, GateAbandoned: "action_item_abandoned", Backoff: time.Second, BudgetDelay: time.Hour}
 	b.jobs, err = queue.Open(startup, url, cfg, []queue.Kind{actionitemstore.EffectsDeclaration()}, nil, clock.System{})
 	if err != nil {
-		return fmt.Errorf("cannot open action-item queue: %w", err)
+		return fmt.Errorf("cannot open API queue: %w", err)
 	}
-	return nil
+	if !audio {
+		return nil
+	}
+	b.audioPool, err = pgxpool.New(startup, url)
+	if err != nil {
+		return err
+	}
+	return sessionstore.New(b.audioPool, b.jobs).Ready(startup)
 }
 
 func (b *batch) readiness(server *apix.Server) error {
@@ -221,7 +238,11 @@ func (b *batch) openDocs(ctx context.Context, auth apix.Authenticators, names []
 	if project == "" || emulator != "" && (!demoProject.MatchString(project) || !loopback(emulator, false)) {
 		return errors.New("require FIRESTORE_PROJECT and a loopback demo project for emulation")
 	}
-	docs, err := docstore.Open(ctx, docstore.Config{Project: project, Emulator: emulator})
+	primary, err := primaryFirestoreConfig(project, emulator)
+	if err != nil {
+		return err
+	}
+	docs, err := docstore.Open(ctx, primary)
 	if err != nil {
 		return errors.New("cannot open Firestore")
 	}

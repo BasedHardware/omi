@@ -48,8 +48,23 @@ func (p Ports) quota(ctx context.Context, c call, in input) (output, error) {
 	return output{Body: q}, err
 }
 
-func (p Ports) subscription(ctx context.Context, c call, in input) (output, error) {
-	v, err := p.Billing.Subscription(ctx, c, Client{in.Header("X-App-Platform"), in.Header("X-App-Build"), in.Header("X-App-Version"), in.Header("X-Omi-Plan-Identity"), in.Header("X-Omi-Storefront-Region")})
+// AudioSubscription resolves the owner-scoped subscription read.
+type AudioSubscription interface {
+	Subscription(context.Context, apix.Call, Client) (Subscription, error)
+}
+
+// ProcessingChoice admits a single explicit backlog request.
+type ProcessingChoice interface {
+	Process(context.Context, apix.Call, string) (*Backlog, error)
+}
+
+type audioRoutes struct {
+	AudioSubscription
+	ProcessingChoice
+}
+
+func (p audioRoutes) subscription(ctx context.Context, c call, in input) (output, error) {
+	v, err := p.Subscription(ctx, c, Client{in.Header("X-App-Platform"), in.Header("X-App-Build"), in.Header("X-App-Version"), in.Header("X-Omi-Plan-Identity"), in.Header("X-Omi-Storefront-Region")})
 	if err != nil {
 		return output{}, err
 	}
@@ -57,12 +72,12 @@ func (p Ports) subscription(ctx context.Context, c call, in input) (output, erro
 	return output{Body: v}, nil
 }
 
-func (p Ports) process(ctx context.Context, c call, in input) (output, error) {
+func (p audioRoutes) process(ctx context.Context, c call, in input) (output, error) {
 	k := in.Header("Idempotency-Key")
 	if n := utf8.RuneCountInString(k); n < 8 || n > 128 {
 		return output{}, invalid("header", "Idempotency-Key")
 	}
-	v, err := p.Tasks.Process(ctx, c, k)
+	v, err := p.Process(ctx, c, k)
 	if err != nil {
 		return output{}, err
 	}

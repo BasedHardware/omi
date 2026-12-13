@@ -955,16 +955,6 @@ class AppLocalizationsTh extends AppLocalizations {
   }
 
   @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return 'ใช้ไป $used จาก $limit คำในเดือนนี้';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return 'ได้รับข้อมูลเชิงลึก $used จาก $limit รายการในเดือนนี้';
-  }
-
-  @override
   String get visibility => 'การมองเห็น';
 
   @override
@@ -4561,9 +4551,6 @@ class AppLocalizationsTh extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'ไม่มีการกำหนดค่าการเข้าถึงข้อมูลเฉพาะ';
 
   @override
-  String get basicPlanDescription => '300 นาทีพรีเมียม + ไม่จำกัดบนอุปกรณ์';
-
-  @override
   String get minutes => 'นาที';
 
   @override
@@ -5825,9 +5812,6 @@ class AppLocalizationsTh extends AppLocalizations {
   String get cloudProvider => 'ผู้ให้บริการคลาวด์';
 
   @override
-  String get premiumMinutesInfo => 'พรีเมียม 300 นาทีต่อเดือน เลือก \"บนอุปกรณ์\" เพื่อถอดเสียงฟรีไม่จำกัด';
-
-  @override
   String get viewUsage => 'ดูการใช้งาน';
 
   @override
@@ -5903,9 +5887,6 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'การใช้แบตเตอรี่จะเพิ่มขึ้นอย่างมาก';
-
-  @override
-  String get premiumMinutesMonth => 'พรีเมียม 300 นาทีต่อเดือน เลือก \"บนอุปกรณ์\" เพื่อถอดเสียงฟรีไม่จำกัด ';
 
   @override
   String get audioProcessedLocally =>
@@ -10125,6 +10106,17 @@ class AppLocalizationsTh extends AppLocalizations {
       locale: localeName,
       other: 'งาน $count รายการ',
       one: 'งาน 1 รายการ',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String homeUnresolvedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'คุณมีงานที่ยังไม่เสร็จ $count งาน',
+      one: 'คุณมีงานที่ยังไม่เสร็จ 1 งาน',
     );
     return '$_temp0';
   }
@@ -15165,6 +15157,19 @@ class AppLocalizationsTh extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'การชำระเงินรายปีจำนวน $yearly ของคุณไม่สำเร็จ ตั้งแต่วันที่ $date เป็นต้นไป เราจะย้ายคุณไปยังแพ็กเกจรายเดือนในราคา $monthly ต่อเดือน อัปเดตบัตรของคุณเพื่อใช้แพ็กเกจรายปีต่อ หรือยกเลิกได้ที่ $settings';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'ตอนนี้คุณใช้แพ็กเกจรายเดือนแล้ว';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return 'เมื่อวันที่ $date เรียกเก็บเงิน $price และจะต่ออายุทุกเดือน ยกเลิกได้ที่ $settings หากต้องการขอเงินคืน โปรดเขียนถึง $email';
+  }
+
+  @override
   String get trialChargeDeclinedMessage => 'แพ็กเกจ Omi ของคุณยังไม่เริ่ม อัปเดตบัตรเพื่อเปิดใช้งาน';
 
   @override
@@ -15254,12 +15259,7 @@ class AppLocalizationsTh extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'คุณใช้ $minutes นาทีของเดือนนี้ครบแล้ว';
-  }
-
-  @override
-  String get freeCapBody => 'Omi ยังบันทึกอยู่ เลือกวิธีถอดเสียงต่อ';
+  String get freeCapBody => 'Omi ยังบันทึกอยู่';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15272,6 +15272,12 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'ถอดเสียงไฟล์บันทึกที่รออยู่';
+
+  @override
+  String get planChoiceRowTitle => 'Omi ยังบันทึกอยู่';
+
+  @override
+  String get planChoiceRowSubtitle => 'เลือกวิธีถอดเสียงต่อ';
 
   @override
   String get freeCapPhoneSubtitle => 'ฟรี เปิดใช้ไว้จนกว่าคุณจะเปลี่ยนกลับ';
@@ -17233,4 +17239,110 @@ class AppLocalizationsTh extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'ขณะนี้ยังใช้การบันทึกเหล่านี้สำหรับการถอดเสียงบนคลาวด์ไม่ได้ กรุณาลองใหม่ภายหลัง';
+
+  @override
+  String get checkingRecording => 'กำลังตรวจสอบการบันทึก…';
+
+  @override
+  String get noFailedRecordings => 'ไม่มีการบันทึกที่ล้มเหลว';
+
+  @override
+  String get reprocessShort => 'ประมวลผลใหม่';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count แหล่งข้อมูล',
+      one: '1 แหล่งข้อมูล',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'โปรเจกต์';
+
+  @override
+  String get taskProjectUnknown => 'โปรเจกต์ไม่พร้อมใช้งาน';
+
+  @override
+  String get taskProjectNew => 'โปรเจกต์ใหม่';
+
+  @override
+  String get taskProjectRename => 'เปลี่ยนชื่อโปรเจกต์';
+
+  @override
+  String get taskProjectArchive => 'จัดเก็บโปรเจกต์';
+
+  @override
+  String get taskProjectRestore => 'กู้คืนโปรเจกต์';
+
+  @override
+  String get taskProjectAnchor => 'เลือกงานที่ยังไม่ได้มอบหมายเพื่อเริ่มโปรเจกต์นี้';
+
+  @override
+  String get taskProjectName => 'ชื่อโปรเจกต์';
+
+  @override
+  String get taskProjectMove => 'ย้ายไปยังโปรเจกต์';
+
+  @override
+  String get taskProjectError => 'ไม่สามารถอัปเดตโปรเจกต์ได้ กรุณาลองใหม่อีกครั้ง';
+
+  @override
+  String get taskProjectLoadError => 'ไม่สามารถโหลดโปรเจกต์ได้';
+
+  @override
+  String get taskProjectPartial => 'ย้ายบางงานไม่สำเร็จ กรุณาตรวจสอบว่าโปรเจกต์และงานมีเป้าหมายเดียวกัน';
+
+  @override
+  String get taskProjectArchived => 'จัดเก็บแล้ว';
+
+  @override
+  String get taskProjectMismatch => 'เลือกโปรเจกต์ที่เปิดอยู่ซึ่งมีเป้าหมายเดียวกัน';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'เพิ่มไปยัง $name แล้ว';
+  }
+
+  @override
+  String get taskProjectCreateFailed => 'ไม่สามารถสร้างโปรเจกต์ใหม่ได้ งานนี้อาจมีโปรเจกต์อยู่แล้ว';
+
+  @override
+  String get projectCreateAction => 'สร้างโปรเจกต์';
+
+  @override
+  String get projectFirstTask => 'งานแรก';
+
+  @override
+  String get projectChooseTask => 'เลือกงานที่มีอยู่';
+
+  @override
+  String get projectNoProjects => 'ยังไม่มีโปรเจกต์';
+
+  @override
+  String get projectEmptyHint => 'จัดกลุ่มงานที่เกี่ยวข้องไว้ในโปรเจกต์เพื่อให้อยู่ด้วยกัน';
+
+  @override
+  String get projectAlreadyExists => 'มีโปรเจกต์ที่ชื่อนี้อยู่แล้ว';
+
+  @override
+  String get projectArchivedHint => 'กู้คืนโปรเจกต์นี้ก่อนเพิ่มงาน';
+
+  @override
+  String get projectSavedTaskRetry => 'บันทึกงานแล้ว ลองอีกครั้งเพื่อสร้างโปรเจกต์ให้เสร็จ';
+
+  @override
+  String get projectUseTask => 'ใช้งานนี้';
+
+  @override
+  String get projectChooseTitle => 'เลือกงาน';
+
+  @override
+  String get projectCreatedFeedback => 'สร้างโปรเจกต์แล้ว';
+
+  @override
+  String get taskProjectPickerTitle => 'โปรเจกต์';
 }

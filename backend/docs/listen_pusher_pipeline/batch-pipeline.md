@@ -2,6 +2,14 @@
 
 Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
 
+## Dev GPU feed replay
+
+The isolated [Go feeder](../../../backend-go/internal/gpufeed/README.md) sends
+one to eight units per [private socket flight](../../../backend-go/internal/adapters/gpuipc/README.md).
+The worker calls `process_batch` once per flight and returns dispositions in
+request order. The model window limit remains independent of the flight size.
+This replay does not change production admission or serving configuration.
+
 ## Batch final pass binding
 
 `BATCH_FINAL_PASS_ENABLED` defaults on; production binds it explicitly on Cloud
@@ -269,7 +277,33 @@ capacity tradeoff, not a distributed projection fence (revision overlap remains 
 
 ## Batch worker admission refusals
 
-GPU admission refusals use a durable per-unit backoff of 30, 60, 120, 240 then 300
+For Go session GPU leases, call `POST /internal/batch/compute/authorize` once at
+flight admission. Every enforced ASR microbatch and recovery dispatch uses
+`POST /internal/batch/compute/recheck` with the same lease identity. A missing
+decision holds the work. A recheck cannot authorize an unpaid reservation.
+The worker reads the lease language for generation-pinned session WAVs under
+`batch-pipeline/<namespace>/session-staging/owners/<sha256(owner)>/<segment>/audio`
+and the legacy `sessions/<segment>/audio` suffix.
+
+Deploy workerd with both recheck and authorized GPU defer before Python workers.
+Roll back the workers first. A funding hold or missing decision stops ASR. Only
+transport and 5xx failures get up to two short recheck retries while the lease
+allows. A denial or 404 stops dispatch immediately. Never repeat authorization.
+
+For a live authorized Go `gpu` reservation, `defer` clears the grant and token,
+refunds the attempt and retains audio in `pending` without adding a paid call.
+The worker passes the policy delay or 60 seconds for a held dispatch. A fresh
+claim and grant are required. Initial, ungranted Go deferrals use ordinary
+release and keep the claim attempt. Deletion and privacy refusal are terminal
+for this dispatch and block both authorized defer and retryable GPU failure.
+
+On a 409 from authorized defer (including older workerd), the worker requests
+a retry via `fail` with the same token and no terminal evidence. This consumes
+an attempt and uses Go's bounded failure backoff. At the cap it can dead-letter.
+The worker logs a failed settlement. An authorized lease left unsettled can
+still expire failed and count as paid for platform-funded work.
+
+The Python scheduler's GPU refusals use a durable backoff of 30, 60, 120, 240 then 300
 seconds, while honoring longer policy retry delays through 24 hours. Both the
 initial admission and the pre-ASR recheck retain those delays. A successful
 authorization alone does not reset the streak; a completed worker result does.
@@ -743,6 +777,13 @@ part receipt and advances the owner watermark only with the final assignment
 receipt transaction. Successors can drain while held uploads stay incomplete
 and outside completion retention. See [owner repair](../runbooks/batch-projection-repair.md)
 for the dry-run operator tool, 15-minute obligation metric, and lead-only recovery.
+
+A walk head refused because its output target is gone takes the same held disposition 24 h after commit, after
+the refusal is rechecked in the hold transaction: a racer whose canonical source has settled and can never be
+aliased (`canonical_source_unavailable`; a canonical still computing, pending or persisted is waited on) or a
+single-part row whose planned output is a deleted conversation (`deleted_target`). It writes no conversation and
+keeps the result and audio. `BATCH_PIPELINE_PROJECTION_GONE_TARGET_HEAD_ENABLED=false` restores the wait for new
+heads; rows already held stay held. [Change note](changes/2026-12-13-projection-gone-target-head.md).
 
 
 ## Batch empty-ASR custody

@@ -963,16 +963,6 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '$used / $limit szó felhasználva ebben a hónapban';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '$used / $limit betekintés nyerve ebben a hónapban';
-  }
-
-  @override
   String get visibility => 'Láthatóság';
 
   @override
@@ -4609,9 +4599,6 @@ class AppLocalizationsHu extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'Nincs beállítva specifikus adathozzáférés.';
 
   @override
-  String get basicPlanDescription => '300 prémium perc + korlátlan eszközön';
-
-  @override
   String get minutes => 'perc';
 
   @override
@@ -5886,10 +5873,6 @@ class AppLocalizationsHu extends AppLocalizations {
   String get cloudProvider => 'Felhő szolgáltató';
 
   @override
-  String get premiumMinutesInfo =>
-      'Havi 300 prémium perc. Korlátlan ingyenes átíráshoz válaszd az „Eszközön” lehetőséget.';
-
-  @override
   String get viewUsage => 'Használat megtekintése';
 
   @override
@@ -5966,10 +5949,6 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'Az akkumulátor-lemerülés jelentősen növekedni fog.';
-
-  @override
-  String get premiumMinutesMonth =>
-      'Havi 300 prémium perc. Korlátlan ingyenes átíráshoz válaszd az „Eszközön” lehetőséget. ';
 
   @override
   String get audioProcessedLocally =>
@@ -10224,6 +10203,17 @@ class AppLocalizationsHu extends AppLocalizations {
       locale: localeName,
       other: '$count feladat',
       one: '1 feladat',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String homeUnresolvedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count elintézetlen feladatod van',
+      one: '1 elintézetlen feladatod van',
     );
     return '$_temp0';
   }
@@ -15292,6 +15282,19 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'A(z) $yearly összegű éves fizetésed nem sikerült. $date napján vagy később átállítunk a havi csomagra, havi $monthly áron. Frissítsd a kártyádat, ha az éves csomagnál maradnál, vagy mondd le itt: $settings.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'Mostantól a havi csomagot használod';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return '$date napján $price összeget terheltünk, a csomag havonta megújul. Lemondás: $settings. Visszatérítésért írj a(z) $email címre.';
+  }
+
+  @override
   String get trialChargeDeclinedMessage => 'Az Omi-csomagja nem indult el. Frissítse a kártyáját a bekapcsoláshoz.';
 
   @override
@@ -15381,12 +15384,7 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'Felhasználtad a havi $minutes percet';
-  }
-
-  @override
-  String get freeCapBody => 'Az Omi továbbra is rögzít. Válaszd ki, hogyan folytatódjon az átírás.';
+  String get freeCapBody => 'Az Omi továbbra is rögzít.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15399,6 +15397,12 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'Átírja a várakozó felvételeidet';
+
+  @override
+  String get planChoiceRowTitle => 'Az Omi továbbra is rögzít';
+
+  @override
+  String get planChoiceRowSubtitle => 'Válaszd ki, hogyan folytatódjon az átírás';
 
   @override
   String get freeCapPhoneSubtitle => 'Ingyenes. Bekapcsolva marad, amíg vissza nem váltasz.';
@@ -17380,4 +17384,112 @@ class AppLocalizationsHu extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'Ezek a felvételek jelenleg nem érhetők el felhőbeli átirathoz. Kérlek, próbáld újra később.';
+
+  @override
+  String get checkingRecording => 'Felvétel ellenőrzése…';
+
+  @override
+  String get noFailedRecordings => 'Nincsenek sikertelen felvételek';
+
+  @override
+  String get reprocessShort => 'Újrafeldolgozás';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count forrás',
+      one: '1 forrás',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'Projektek';
+
+  @override
+  String get taskProjectUnknown => 'A projekt nem érhető el';
+
+  @override
+  String get taskProjectNew => 'Új projekt';
+
+  @override
+  String get taskProjectRename => 'Projekt átnevezése';
+
+  @override
+  String get taskProjectArchive => 'Projekt archiválása';
+
+  @override
+  String get taskProjectRestore => 'Projekt visszaállítása';
+
+  @override
+  String get taskProjectAnchor => 'Válassz egy hozzá nem rendelt feladatot a projekt elindításához.';
+
+  @override
+  String get taskProjectName => 'Projekt neve';
+
+  @override
+  String get taskProjectMove => 'Áthelyezés projektbe';
+
+  @override
+  String get taskProjectError => 'A projekt frissítése nem sikerült. Próbáld újra.';
+
+  @override
+  String get taskProjectLoadError => 'A projektek betöltése nem sikerült.';
+
+  @override
+  String get taskProjectPartial =>
+      'Néhány feladatot nem sikerült áthelyezni. Ellenőrizd, hogy a projekt és a feladatok ugyanahhoz a célhoz tartoznak.';
+
+  @override
+  String get taskProjectArchived => 'Archiválva';
+
+  @override
+  String get taskProjectMismatch => 'Válassz egy nyitott projektet ugyanazzal a céllal.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'Hozzáadva ide: $name';
+  }
+
+  @override
+  String get taskProjectCreateFailed =>
+      'Az új projekt létrehozása nem sikerült. Lehet, hogy ehhez a feladathoz már tartozik projekt.';
+
+  @override
+  String get projectCreateAction => 'Projekt létrehozása';
+
+  @override
+  String get projectFirstTask => 'Első feladat';
+
+  @override
+  String get projectChooseTask => 'Meglévő feladat kiválasztása';
+
+  @override
+  String get projectNoProjects => 'Még nincsenek projektek';
+
+  @override
+  String get projectEmptyHint => 'Csoportosítsd a kapcsolódó feladatokat egy projektbe, hogy együtt maradjanak.';
+
+  @override
+  String get projectAlreadyExists => 'Ilyen nevű projekt már létezik.';
+
+  @override
+  String get projectArchivedHint => 'Feladatok hozzáadása előtt állítsd vissza ezt a projektet.';
+
+  @override
+  String get projectSavedTaskRetry => 'A feladat mentve. Próbáld újra a projekt létrehozásának befejezéséhez.';
+
+  @override
+  String get projectUseTask => 'Használd ezt a feladatot';
+
+  @override
+  String get projectChooseTitle => 'Feladat kiválasztása';
+
+  @override
+  String get projectCreatedFeedback => 'Projekt létrehozva';
+
+  @override
+  String get taskProjectPickerTitle => 'Projekt';
 }

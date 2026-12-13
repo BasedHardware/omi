@@ -984,7 +984,8 @@ def test_prod_cloud_run_secret_refs_match_approved_bindings():
         | plugin_transport
         | {'GOOGLE_MAPS_API_KEY', 'DREAM_AGENT_FEEDBACK_SALT', 'TYPESENSE_HOST', 'TYPESENSE_API_KEY'},
         'backend-sync-backfill': common | plugin_transport,
-        'backend-integration': common | plugin_transport | {'POSTHOG_EVENTS_API_KEY'},
+        # Hosted MCP runs here; get_memories pages through MemoryService.read_page, which signs its cursor.
+        'backend-integration': common | plugin_transport | {'POSTHOG_EVENTS_API_KEY', 'MEMORY_V3_CURSOR_SECRET'},
     }
     job_baseline = {
         'notifications-job': {

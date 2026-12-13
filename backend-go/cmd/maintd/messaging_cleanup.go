@@ -24,7 +24,8 @@ const (
 	messagingExamineTimes = 10
 	maxExamine            = 100 * rules.MaxPage
 	awaitPoll             = 500 * time.Millisecond
-	drainTime             = 10 * time.Second
+	// A 10s SIGTERM window also needs up to 3s for claim release and time to close stores.
+	drainTime = 6 * time.Second
 )
 
 // messagingCleanup is the hourly messaging retention cleanup: the Go form of
@@ -101,7 +102,7 @@ func runMessagingCleanup(ctx context.Context, d deps) error {
 	if err != nil {
 		return failed(reasonStore, err)
 	}
-	final, err := work(ctx, d, jobs, map[string]queue.Handler{messagingmaint.Kind: service}, admitted.Key)
+	final, err := work(ctx, d, jobs, map[string]queue.Handler{messagingmaint.Kind: service}, admitted.Key, drainTime)
 	if err != nil {
 		return err
 	}
@@ -117,20 +118,26 @@ func closeDocs(d deps, docs *docstore.Store) {
 // work runs workers for the given handlers until the job at key is terminal, then drains
 // them. On a deadline or a signal it drains first, so the claim is handed back for the
 // next run instead of waiting out its lease.
-func work(ctx context.Context, d deps, jobs *queue.Store, handlers map[string]queue.Handler, key string) (queue.Job, error) {
-	workers, err := queue.Start(ctx, jobs, handlers, func(error) {
+func work(ctx context.Context, d deps, jobs *queue.Store, handlers map[string]queue.Handler, key string, grace time.Duration) (queue.Job, error) {
+	if err := ctx.Err(); err != nil {
+		return queue.Job{}, failed(reasonTimeout, err)
+	}
+	// The signal ends await. Drain stops intake and owns handler cancellation
+	// so it can snapshot active leases before any interrupted handler exits.
+	parent := context.WithoutCancel(ctx)
+	workers, err := queue.Start(parent, jobs, handlers, func(error) {
 		d.log.Warn("queue worker reported an error")
 	})
 	if err != nil {
 		return queue.Job{}, failed(reasonConfiguration, err)
 	}
+	defer workers.Stop()
 	final, awaitErr := await(ctx, d, jobs, key)
-	drainCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), drainTime)
+	drainCtx, cancel := context.WithTimeout(parent, grace)
 	defer cancel()
 	if drainErr := workers.Drain(drainCtx); drainErr != nil {
-		d.log.Warn("queue drain did not finish")
+		return final, failed(reasonDrain, errors.Join(drainErr, awaitErr))
 	}
-	workers.Stop()
 	return final, awaitErr
 }
 

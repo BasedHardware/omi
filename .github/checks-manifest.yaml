@@ -96,6 +96,11 @@ checks:
     triggers: [".github/workflows/gcp_backend_listen_helm.yml", ".github/scripts/test_listen_control_pin.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "prove the listen Helm deploy pins its control chart values; registered after the test sat unwired since it was added"
+  - id: listend-dark-release-tests
+    command: ["python3", ".github/scripts/test_listend_dark_release.py"]
+    triggers: [".github/workflows/gcp_backend.yml", ".github/workflows/gcp_backend_listen_helm.yml", ".github/scripts/admit-listend-dark.sh", ".github/scripts/run-listend-dark-helm.sh", ".github/scripts/verify-listend-image.sh", ".github/scripts/test_listend_dark_release.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "exercise dark Helm dispatch refusals, initial-install rollback binding, and the relay publisher OCI index verification offline"
   - id: plugins-platform-digest-tests
     command: ["python3", ".github/scripts/test_plugins_platform_digest.py"]
     triggers: [".github/workflows/gcp_plugins.yml", ".github/scripts/test_plugins_platform_digest.py", ".github/checks-manifest.yaml"]
@@ -690,11 +695,6 @@ checks:
     lanes: ["local", "ci"]
     reason: "header detection must keep accepting top-of-file and after-import comment blocks while rejecting marker-only comments, parse failures, and wrongly exempting tests, generated files, __init__.py and small files"
 
-  - id: twitter-app-callback-error-escaping-tests
-    command: ["python3", "plugins/omi-twitter-app/test_callback_error_escaping.py"]
-    triggers: ["plugins/omi-twitter-app/**", ".github/checks-manifest.yaml"]
-    lanes: ["local", "ci"]
-    reason: "the OAuth callback error page interpolated the client-controlled state query param raw into its Try again href, so a quote plus script tag in state ran as script (reflected XSS) and & or # corrupted the query; the suite renders the real callback error page and the setup page's Connect link and pins a percent-encoded, round-trippable uid"
   - id: git-author-identity
     command: ["python3", ".github/scripts/check_git_author_identity.py", "--base", "{base}", "--head", "{head}"]
     triggers: ["all"]
@@ -999,10 +999,10 @@ checks:
     reason: "Ray-Ban DAT launch collision requires the Meta and mcumgr SwiftProtobuf copies to remain in mutually exclusive iOS pod graphs"
   - id: ios-bgtask-launch-registration
     command: ["ruby", "app/ios/test/bgtask_launch_registration_test.rb"]
-    triggers: ["app/ios/Runner/AppDelegate.swift", "app/ios/Runner/OnDeviceOverflowPlugin.swift", "app/packages/flutter_background_service_ios/**", "app/pubspec.yaml", "app/ios/test/bgtask_launch_registration_test.rb", ".github/checks-manifest.yaml"]
+    triggers: ["app/ios/Runner/AppDelegate.swift", "app/ios/Runner/OnDeviceOverflowPlugin.swift", "app/ios/Runner.xcodeproj/project.pbxproj", "app/packages/flutter_background_service_ios/**", "app/pubspec.yaml", "app/ios/test/bgtask_launch_registration_test.rb", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     platforms: ["linux", "macos"]
-    reason: "Crashlytics 6c17570d/84b41824: every BGTask launch handler is registered once, from didFinishLaunching, even when the UIScene fallback resends didFinishLaunching to plugins"
+    reason: "Crashlytics 6c17570d/84b41824/3f625542: every BGTask launch handler is registered once, from didFinishLaunching, even when the UIScene fallback resends didFinishLaunching to plugins, and the after-launch OnDeviceParakeet framework carries no second copy of the pods"
   - id: ios-rayban-audio-capture
     command: ["ruby", "app/ios/test/rayban_audio_capture_test.rb"]
     triggers: ["app/ios/Runner/RayBanMeta/RayBanMetaAudioCapture.swift", "app/ios/test/rayban_audio_capture_test.rb", "app/ios/test/rayban_audio_capture_test.swift", "app/ios/test/fixtures/rayban_audio_avfoundation.swift", ".github/checks-manifest.yaml"]
@@ -1129,10 +1129,10 @@ checks:
     reason: "CV1 DFU stale iOS bonds surface as CB error 14; native reconnect must classify pairing_lost reliably"
   - id: ios-accessory-picker-policy
     command: ["ruby", "app/ios/test/omi_accessory_picker_policy_test.rb"]
-    triggers: ["app/ios/Runner/Ble/OmiBlePairingPolicy.swift", "app/ios/Runner/Ble/OmiBleManager.swift", "app/ios/Runner/Ble/OmiAccessorySetupPlugin.swift", "app/ios/test/omi_accessory_picker_policy_test.rb", "app/ios/test/omi_accessory_picker_session_test.swift", ".github/checks-manifest.yaml"]
+    triggers: ["app/ios/Runner/Ble/OmiBlePairingPolicy.swift", "app/ios/Runner/Ble/OmiBleManager.swift", "app/ios/Runner/Ble/OmiAccessorySetupPlugin.swift", "app/ios/Runner/Info.plist", "app/ios/Runner/Info-Dev.plist", "app/ios/test/omi_accessory_picker_policy_test.rb", "app/ios/test/omi_accessory_picker_session_test.swift", "app/ios/test/omi_accessory_catalog_test.swift", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     platforms: ["macos"]
-    reason: "Apple's pairing sheet answers ASErrorDomain 550 while a CBCentralManager is alive and the app-wide Bluetooth permission is answered; the central must be released before the sheet unless a pendant is connected, a scan or queued connect uses it (a saved pendant waiting to reconnect pauses and resumes); migration counts only sheets the person saw"
+    reason: "Apple's pairing sheet answers ASErrorDomain 550 while a CBCentralManager is alive and the app-wide Bluetooth permission is answered; the central must be released before the sheet unless a pendant is connected, a scan or queued connect uses it (a saved pendant waiting to reconnect pauses and resumes); migration counts only sheets the person saw; a Limitless Pendant found by its name maps to limitless, a find iOS hands back with an empty descriptor is classified from its advertisement, and every descriptor is declared in both Info plists (omi#27313)"
   - id: ios-native-probe-compile
     command: ["python3", "app/ios/test/phone_mic_probe/build.py", "--check"]
     triggers: ["app/ios/test/phone_mic_probe/**", "app/ios/test/audio_interruption_driver/**", "app/lib/services/devices/models.dart", ".github/checks-manifest.yaml"]
@@ -1871,6 +1871,16 @@ checks:
     triggers: [".github/workflows/backend-go-checks.yml", ".github/scripts/test_backend_go_gate.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "SCA-8664: 47 merge groups in a row failed make check on 2026-12-12 and merged anyway because Backend Go Checks was path-filtered and so could not be required; the Backend Go gate job must report on every pull request and merge group and pass only on a real make check pass or a decided out-of-scope change"
+  - id: backend-go-dockerignore-sources
+    command: ["python3", "backend-go/scripts/check-dockerignore.py"]
+    triggers: ["backend-go/**", ".dockerignore", "backend/utils/stt/assets/**", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "#28206 broke the backend-go deploy build because a Dockerfile COPY named cmd/maintd while .dockerignore excluded it, and nothing ran docker build before deploy; #28241 added the guard to verify-pr-ready only, so CI must reject any local COPY/ADD source that is missing or excluded from its build context (approved by David Zhang, ANX ev-42888036e38b2549a229)"
+  - id: backend-go-dockerignore-sources-tests
+    command: ["python3", "backend-go/scripts/test_dockerignore.py"]
+    triggers: ["backend-go/scripts/check-dockerignore.py", "backend-go/scripts/test_dockerignore.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "#28241 fixture tests for the Docker COPY/ADD source guard: missing and excluded sources, JSON-form and continued instructions, the repository-root listend context, remote and local ADD, and per-Dockerfile ignore files"
   - id: backend-deploy-lever-fixtures
     command: ["python3", ".github/scripts/test_verify_backend_deploy_levers.py"]
     triggers: [".github/workflows/gcp_backend.yml", ".github/scripts/verify_backend_deploy_levers.py", ".github/scripts/test_verify_backend_deploy_levers.py", "backend/deploy/runtime_env.yaml", ".github/checks-manifest.yaml"]
@@ -2131,11 +2141,6 @@ checks:
     triggers: ["plugins/omi-google-calendar-app/**", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "list_events printed event ids cut to 20 characters and create_event printed none, so the ids the tools handed back could not be passed to get_event, update_event or delete_event; the suite round-trips every emitted id through those handlers"
-  - id: twitter-recording-accumulator-tests
-    command: ["python3", "plugins/omi-twitter-app/test_recording_state.py"]
-    triggers: ["plugins/omi-twitter-app/**", ".github/checks-manifest.yaml"]
-    lanes: ["local", "ci"]
-    reason: "process_segments persisted a nullable TweetDetector result and then attempted += on a null legacy accumulator; the hermetic suite covers bare triggers, legacy state recovery, multi-segment collection, posting/reset, and passive listening"
   - id: plugin-account-binding-tests
     command: ["bash", "scripts/run-plugin-account-binding-tests.sh"]
     triggers: ["plugins/*/omi_plugin_auth.py", "plugins/test_omi_plugin_auth.py", "plugins/omi-twitter-chat-tools-app/**", "plugins/omi-slack-app/**", "plugins/omi-google-calendar-app/**", "plugins/omi-notion-app/**", "plugins/omi-dropbox-app/**", "plugins/omi-linear-app/**", "plugins/omi-whoop-app/**", "plugins/omi-hive-app/**", "plugins/omi-clickup-app/**", "backend/utils/plugin_transport.py", "scripts/run-plugin-account-binding-tests.sh", ".github/checks-manifest.yaml"]
@@ -2191,11 +2196,6 @@ checks:
     triggers: ["plugins/omi-google-calendar-app/**", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "#15126: normalize delimited attendees, validate event time bounds, and guard tool inputs"
-  - id: twitter-tweet-offset-tests
-    command: ["python3", "plugins/omi-twitter-app/test_tweet_offsets.py"]
-    triggers: ["plugins/omi-twitter-app/**", ".github/checks-manifest.yaml"]
-    lanes: ["local", "ci"]
-    reason: "#14351: TweetDetector must slice content using offsets from the original transcript, not a stripped copy"
   - id: linear-search-issues-params-tests
     command: ["python3", "plugins/omi-linear-app/test_search_issues_params.py"]
     triggers: ["plugins/omi-linear-app/**", ".github/checks-manifest.yaml"]

@@ -42,10 +42,11 @@ func settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyK
 	var sid string
 	var byok bool
 	err := tx.QueryRow(ctx, `UPDATE session_chunks c SET state=$4,result=$5,speech_seconds=$6,paid=$7,
-		lease_until=NULL,settled_at=clock_timestamp()
+		metadata=CASE WHEN $8 THEN COALESCE(metadata,'{}'::jsonb) || '{"speech_detected_no_text":true}'::jsonb ELSE metadata END,
+        lease_until=NULL,settled_at=clock_timestamp()
 		WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND state='reserved' AND authorized_at IS NOT NULL
 		  AND $6 <= capture_end_s-capture_start_s+0.0000625
-		RETURNING session_id,`+byokChunk, uid, key, token, state, result.Payload, result.SpeechSeconds, result.Paid).Scan(&sid, &byok)
+		RETURNING session_id,`+byokChunk, uid, key, token, state, result.Payload, result.SpeechSeconds, result.Paid, result.SpeechDetectedNoText).Scan(&sid, &byok)
 	if errors.Is(err, pgx.ErrNoRows) {
 		var same bool
 		readErr := tx.QueryRow(ctx, `SELECT COALESCE(reservation=$3 AND settled_at IS NOT NULL,false) FROM session_chunks

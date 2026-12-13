@@ -1265,7 +1265,14 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
         output_schema=_output_schema(
             _object_schema(
                 ["messages"],
-                messages=_object_array_with(created_at=_DATETIME_OR_NULL),
+                messages=_object_array_with(
+                    created_at=_DATETIME_OR_NULL,
+                    input_source={
+                        "type": "string",
+                        "enum": ["voice_upload"],
+                        "description": "Server transcribed an authenticated audio upload. This does not verify a device or speaker.",
+                    },
+                ),
                 next_cursor=_NEXT_CURSOR_OUTPUT,
             )
         ),

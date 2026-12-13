@@ -189,7 +189,7 @@ func (p Ports) rtdn(ctx context.Context, c apix.Call, in apix.Input) (output, er
 	}
 	status, err := p.Play.Notification(ctx, c, key, data)
 	if problem, ok := errors.AsType[*ProviderError](err); ok {
-		if problem.Status >= 500 {
+		if problem.Status == 408 || problem.Status == 429 || problem.Status >= 500 {
 			err = fail(503, problem.Detail)
 		} else {
 			status, err = problem.Detail, nil

@@ -176,6 +176,28 @@ def entries():
                 'exclude': (frozenset(), 'in-memory deduplication only; no query shape change'),
             },
         ),
+        CoveredByEntry(
+            'database.record_pushd_inventory.marked_conversations',
+            covered_by=(
+                'database.record_pushd_inventory.inventory_count',
+                'database.record_pushd_inventory.marked_paths',
+            ),
+            reason='shared builder executed by the count and projected path drivers',
+            expect_observed=False,
+            body_digest='d68bf7d9b962eaa98138a2c3ad4b95949d05314c527241e4ab12ba1f528687b4',
+        ),
+        DriverEntry(
+            'database.record_pushd_inventory.count_receipt',
+            neutrals={'clock': (lambda: 100.0, 'receipt timestamp'), 'timeout': (10, 'RPC deadline only')},
+        ),
+        DriverEntry(
+            'database.record_pushd_inventory.inventory_count',
+            neutrals={'timeout': (10, 'RPC deadline only')},
+        ),
+        DriverEntry(
+            'database.record_pushd_inventory.marked_paths',
+            neutrals={'timeout': (10, 'RPC deadline only')},
+        ),
         DriverEntry(
             'utils.batch_pipeline.record_seal_sweeper.discover_pending',
             # SCA-7909: the run pages past parked rows; the cursor is the implicit (available_at, __name__) order.
@@ -189,7 +211,7 @@ def entries():
         DriverEntry(
             'database.batch_pipeline_store.ready_for_capacity',
             # cap=None is the kill-switch-off (uncapped) shape; an int adds only a limit (SCA-6363).
-            domains={'namespace': namespaces, 'priority': [0, 1, 2, 3], 'cap': [None, 1968]},
+            domains={'namespace': namespaces, 'priority': [0, 1, 2, 3], 'cap': [None, 1968], 'since': [None, 0.5]},
             neutrals={'now': (1.0, 'availability cutoff only')},
         ),
         DriverEntry(
@@ -211,7 +233,7 @@ def entries():
             covered_by=('database.batch_pipeline_store.ready_for_capacity',),
             reason='thin adapter forwards the client, namespace, priority, availability cutoff and count cap',
             expect_observed=False,
-            body_digest='4f2c98eae70c58a7556d13627d4c8186737d6a12b2d5f62538bdc2b3b53ea640',
+            body_digest='bc3e99b5cb4b5c16a5798c797c156c0a2c64161d5f5ae37b2466365ddb10e9fa',
         ),
         DriverEntry(
             'database.batch_pipeline_store.oldest_admissible_ready',

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"mime/multipart"
 	"net/http"
@@ -151,11 +152,12 @@ type unused struct {
 	Cache
 	BlobStager
 	SyncProcessor
+	ReceiptWaiter
 	Auxiliary
 }
 
 func TestRouteAuth(t *testing.T) {
-	u, err := Unit(Ports{Clock: clock.System{}, Store: unused{}, Cache: unused{}, Blobs: unused{}, Processor: unused{}, Aux: unused{}, Secret: []byte("test")})
+	u, err := Unit(Ports{Clock: clock.System{}, Store: unused{}, Cache: unused{}, Blobs: unused{}, Processor: unused{}, Receipts: unused{}, Aux: unused{}, Secret: []byte("test")})
 	if err != nil || len(u.Routes) != 16 {
 		t.Fatal(err, len(u.Routes))
 	}
@@ -224,4 +226,101 @@ func TestLivePollAndFence(t *testing.T) {
 
 func nilCallback[L, T any](_ func(context.Context, L, string, func(T) error) error) func(T) error {
 	return func(T) error { return nil }
+}
+
+type waitStub struct {
+	unused
+	ready []string
+	err   error
+}
+
+func (w waitStub) Wait(context.Context, apix.Call, []string) ([]string, error) { return w.ready, w.err }
+func (waitStub) Check(context.Context, apix.Call) error                        { return nil }
+func (waitStub) Lookup(_ context.Context, _ apix.Call, id string, _ bool) (Status, bool, error) {
+	return Status{JobID: id, State: "completed"}, true, nil
+}
+
+func TestReceiptWaitOutcomes(t *testing.T) {
+	c := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Tenant: "owner"}})
+	ids := []string{"bp_a", "bp_b"}
+	for _, tc := range []struct {
+		name   string
+		waiter waitStub
+		all    bool
+		status int
+		body   string
+	}{
+		{"ready", waitStub{ready: []string{"bp_b"}}, false, 200, `{"fallback":[],"receipts":[{"job_id":"bp_b"`},
+		{"old phone gets every unresolved job", waitStub{ready: []string{"bp_b"}}, true, 200, `{"fallback":["bp_a"]`},
+		{"nothing finished", waitStub{ready: []string{}}, false, 200, `{"fallback":[],"receipts":[]}`},
+		{"transport down", waitStub{err: ErrTransportDown}, false, 200, `{"fallback":["bp_a","bp_b"],"receipts":[]}`},
+		{"waiter unavailable", waitStub{err: errors.New("x")}, false, 503, "Receipt waiter unavailable"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := Ports{Store: tc.waiter, Processor: tc.waiter, Receipts: tc.waiter}
+			o := p.collect(t.Context(), c, ids, tc.all)
+			b, err := json.Marshal(o.Body)
+			if err != nil || o.Status != tc.status || !strings.Contains(string(b), tc.body) {
+				t.Fatal(o.Status, string(b), err)
+			}
+		})
+	}
+	if _, err := Unit(Ports{Clock: clock.System{}, Store: unused{}, Cache: unused{}, Blobs: unused{}, Processor: unused{}, Aux: unused{}, Secret: []byte("t"), ReceiptWait: true}); err == nil {
+		t.Fatal("receipt wait on without a waiter")
+	}
+}
+
+type parkedProcessor struct {
+	unused
+	state string
+}
+
+func (p parkedProcessor) Lookup(_ context.Context, _ apix.Call, id string, _ bool) (Status, bool, error) {
+	s := Status{JobID: id, State: p.state, Reason: "allowance_held", Retry: new(86400), Poll: new(3000)}
+	if p.state == "completed" {
+		s.Result = &Result{Total: 1}
+	}
+	return s, true, nil
+}
+
+func TestAllowancePoll(t *testing.T) {
+	c := apitest.CallForTest(t, "owner")
+	for _, state := range []string{"queued", "processing"} {
+		p := Ports{Processor: parkedProcessor{state: state}}
+		s, found, err := p.current(t.Context(), c, "bp_a", false)
+		if err != nil || !found || s.Poll == nil || *s.Poll != 300000 || s.Reason != "allowance_held" || s.Retry != nil || s.Result != nil {
+			t.Errorf("%s: got %+v, %v", state, s, err)
+		}
+		for _, lookup := range []bool{false, true} {
+			raw, err := json.Marshal(start(s, lookup).Body)
+			if err != nil || !bytes.Contains(raw, []byte(`"reason_code":"allowance_held"`)) {
+				t.Errorf("start (lookup=%v): %s, %v", lookup, raw, err)
+			}
+		}
+	}
+	waiter := waitStub{ready: []string{"bp_a"}}
+	p := Ports{Processor: parkedProcessor{state: "completed"}, Store: waiter, Receipts: waiter}
+	s, found, err := p.current(t.Context(), c, "bp_a", false)
+	if err != nil || !found {
+		t.Fatal("missing held receipt", err)
+	}
+	raw, err := json.Marshal(s)
+	if err != nil || !bytes.Contains(raw, []byte(`"held_audio":true`)) {
+		t.Errorf("held result: %s, %v", raw, err)
+	}
+	raw, err = json.Marshal(p.collect(t.Context(), c, waiter.ready, true).Body)
+	if err != nil || !bytes.Contains(raw, []byte(`"fallback":["bp_a"]`)) {
+		t.Errorf("parked receipt treated as terminal: %s, %v", raw, err)
+	}
+}
+
+func TestLifecycleSpeechRetentionWire(t *testing.T) {
+	var s Status
+	if err := json.Unmarshal([]byte(`{"status":"completed","result":{"speech_detected_no_text":true}}`), &s); err != nil {
+		t.Fatal(err)
+	}
+	wire, err := json.Marshal(s)
+	if err != nil || !bytes.Contains(wire, []byte(`"speech_detected_no_text":true`)) {
+		t.Fatalf("retention signal lost: %s %v", wire, err)
+	}
 }

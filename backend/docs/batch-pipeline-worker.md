@@ -338,8 +338,8 @@ maximum per class across identical worker samplers, then sums the classes.
 Absent/stale/partial data stays unavailable; never replace it with zero or sum
 the same global queue once per replica.
 
-The **shadow** metric `omi_batch_pipeline_claimable_ready_units{priority}`
-counts admissible units reachable through the batch queue, without reserving
+The opt-in metric `omi_batch_pipeline_claimable_ready_units{priority}`
+estimates units reachable through the batch queue, without reserving
 a slot or authorizing compute. Compare it with the uncapped counts above.
 `omi_batch_pipeline_claimable_excluded_units{priority,reason}` counts distinct
 units behind a privacy or duration gate, at that gate, on a backed-off shard,
@@ -348,28 +348,48 @@ predecessor remains reachable. Repeat visits to a parked owner add no units.
 The census estimates reachable inventory over successive pulls. It does not
 predict pull order, concurrent claims, or subsequent admission decisions.
 
-One dedicated worker holds a 300-second census lease. Each pass has a 25-second
+One sampling worker renews a 480-second lease every 300 seconds. Each pass has a 90-second
 deadline and one read-only Firestore snapshot. A limited count scans at most
 16,385 matching index entries (up to 17 billed reads). Above 16,384 due rows
 the scan stops there. Otherwise the pass reads at most 16,384 projected job
 documents and 8,192 projected queue, shard and privacy documents, including
 missing keys. That is at most 24,593 reads per pass plus lease coordination.
-The sampler publishes all three classes together for less than 60 seconds
-from snapshot start. Gaps between samples are expected. Budget exhaustion,
-a broken chain, an incomplete read or lease loss leaves the series unavailable.
-The adapter matches the three classes and clock from the same source before
-deduplication. The live HPA continues to use the existing capacity signals.
+Between walks the holder reuses each complete capacity refresh. For each class
+it reports the larger of the last reachable count and current admissible count
+minus the last excluded count. Only that holder widens each limited aggregate
+by its class exclusions so a burst behind a saturated count remains visible.
+This adds no queries. Up to 16,384 excluded units across three classes can
+add at most 19 billed index reads per capped refresh. The original admissible
+gauge retains its cap. New blocked arrivals can temporarily overstate demand.
+An unblock or replacement without net growth can wait until the next census.
 
-Production values hold a twelve-worker on-demand GPU floor (2026-12-01; six
-from 11-20, four from 11-01, three before) so batch keeps GPUs through vendor
-outages and L4 stockouts and starts the weekday peak with its nodes standing;
-the node pool minimum matches it and workers roll in place with
-`maxSurge: 0`. Twelve is also the pool's current maximum (it was lowered after
-the 3 -> 16 step described below), so the HPA may ask for up to 16 but the
-fleet stays at twelve until the operator raises that maximum; the step to
-make the ceiling reachable today is 12 -> 16 or higher. See `docs/runbooks/batch-vendor-routing-capacity.md`.
+The adapter needs fresh, recent and deep from one source, with
+`omi_batch_pipeline_claimable_refreshed_at_seconds` younger than 180 seconds
+and `omi_batch_pipeline_claimable_census_at_seconds` younger than 480 seconds.
+The former dates the capacity estimate and the latter dates its gate evidence.
+Same-token renewal keeps the previous complete census until replacement.
+A broken chain, exceeded read budget, failed walk or lost lease removes the
+signal. An incomplete capacity refresh never advances its clock. With a missing
+metric the HPA blocks scale-down and can still scale up on GPU-chain demand.
+
+Keep `autoscaling.useClaimableReady=false` until Release verifies the sampler,
+the adapter ConfigMap and external API, and seven days of continuous shadow
+coverage including peaks. Compare queue waits and fresh p50/p90 with the
+admissible baseline. Reject a regression or gaps at peak. Enable with
+`autoscaling.useClaimableReady=true` only after qualification. Revert the
+switch first if coverage drops or waits regress. The GPU-chain signal, targets,
+rate limits and replica bounds stay unchanged.
+
+Production values hold a six-worker on-demand GPU floor (David, 2026-11-20;
+four from 11-01, three before) so batch keeps GPUs through vendor outages and
+L4 stockouts; the node pool minimum matches it and workers roll in place with
+`maxSurge: 0`. A floor of twelve (2026-12-01, so the weekday peak starts with
+its nodes standing) was committed but never applied, and the owner set the
+floor back to six on 2026-12-09 on cost. Twelve is the pool's current maximum
+(it was lowered after the 3 -> 16 step described below), so the fleet cannot
+grow past twelve until the operator raises that maximum. See `docs/runbooks/batch-vendor-routing-capacity.md`.
 The qualified cutover shape (lead f05065, 10-28) is a single OD-pinned HPA,
-now at min12/max16: every replica pins to
+now at floor 6 with a ceiling target of 24: every replica pins to
 `batch-pipeline-pool`, so the guaranteed floor and scale-out never depend on
 Spot (persistent L4 Spot stockout; Spot L4 bills above on-demand). The latent
 balanced-pool machinery stays available for non-production explicit-budget
@@ -395,8 +415,8 @@ starved 35 minutes in the existing 24h replay. At the historical 4/16 bounds,
 the replacement had 3h fixture mean/max 4.34/5 with zero hot minutes and 24h
 mean/max 6.37/15 with zero starvation and backlog dominance. The historical
 current-volume step model had a worst wait of 3.35 minutes and caught up in
-10 minutes. The 3h fixture has mean/max 6.0/6 at the earlier 6/16 bounds and
-12.0/12 at the production floor of 12 with either ceiling (12, or the target 24), with zero hot minutes. These are fixture/model results, not production throughput or
+10 minutes. The 3h fixture has mean/max 6.0/6 at the production floor of 6 with either
+ceiling (12, or the target 24) and 12.0/12 at a floor of 12, with zero hot minutes. These are fixture/model results, not production throughput or
 p95 qualification. The [search frontier](batch-pipeline-hpa-frontier.md) records
 the grid, rejected candidates, model limitations, and reproducible command.
 
@@ -407,13 +427,13 @@ volume, watch one shed cycle plus 24h, and decide capacity before streaming
 retirement raises batch volume. Keep the 1800s stabilization and one pod per
 600s stockout policy; the older replay does not faithfully enforce that period.
 The chain metric and adapter stay unchanged. Kill switch: restore targets
-32/0.5 with the same floor of 12, the same ceiling (target 24; 12 until applied) and downscale policy, or roll back the Helm
+32/0.5 with the same floor of 6, the same ceiling (target 24; 12 until applied) and downscale policy, or roll back the Helm
 release after checking its saved values/image. No new environment setting.
 
 For this HPA retune's regression, the lead restores targets 32/0.5 with the HPA
-on, the floor of 12, the ceiling unchanged (target 24; 12 until applied) and the existing downscale policy. For a separate whole-worker
+on, the floor of 6, the ceiling unchanged (target 24; 12 until applied) and the existing downscale policy. For a separate whole-worker
 qualification failure, the lead restores the privately captured known-good
-image/runtime bindings while preserving the production floor of twelve Ready
+image/runtime bindings while preserving the production floor of six Ready
 on-demand workers. Capture release values/manifest before either operation;
 keep the image pinned and the 1500s SIGTERM drain intact. Verify the single OD
 deployment/image, HPA budget and count classes. Production has no Spot companion.

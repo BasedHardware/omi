@@ -3,10 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/binary"
 	"encoding/json"
 	"fmt"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -15,26 +13,6 @@ import (
 	"strings"
 	"time"
 )
-
-// setpriv loads a four-instruction classic BPF program before exec. Kill
-// socket creation so a bind failure cannot masquerade as config exit 1.
-func socketFilter() ([]byte, error) {
-	socket, ok := map[string]uint32{"amd64": 41, "arm64": 198}[runtime.GOARCH]
-	if runtime.GOOS != "linux" || !ok {
-		return nil, fmt.Errorf("network isolation requires Linux amd64 or arm64")
-	}
-	program := []struct {
-		Op          uint16
-		True, False uint8
-		Value       uint32
-	}{
-		{0x20, 0, 0, 0}, // load seccomp_data.nr
-		{0x15, 0, 1, socket},
-		{0x06, 0, 0, 0x80000000}, // KILL_PROCESS
-		{0x06, 0, 0, 0x7fff0000}, // ALLOW
-	}
-	return binary.Append(nil, binary.NativeEndian, program)
-}
 
 var crash = regexp.MustCompile(`(?im)(panic:|fatal error:|goroutine [0-9]+ \[|runtime stack:|stack trace|\.go:[0-9]+ \+0x)`)
 
@@ -49,18 +27,13 @@ func validate(output []byte, code int, allowed ...int) error {
 }
 
 func execute(ctx context.Context, dir string, args []string, allowed ...int) ([]byte, error) {
-	filter, err := socketFilter()
+	argv, err := isolatedCommand(filepath.Join(dir, "service"))
 	if err != nil {
-		return nil, err
-	}
-	file := filepath.Join(dir, "filter")
-	if err = os.WriteFile(file, filter, 0600); err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
-	argv := append([]string{"--no-new-privs", "--seccomp-filter", file, "--", filepath.Join(dir, "service")}, args...)
-	cmd := exec.CommandContext(ctx, "setpriv", argv...)
+	cmd := exec.CommandContext(ctx, argv[0], append(argv[1:], args...)...)
 	cmd.Dir = dir
 	cmd.Env = []string{"PATH=/usr/bin:/bin"}
 	cmd.WaitDelay = time.Second
@@ -68,8 +41,17 @@ func execute(ctx context.Context, dir string, args []string, allowed ...int) ([]
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	if cmd.ProcessState == nil || bytes.Contains(out, []byte("setpriv:")) || (err != nil && cmd.ProcessState.Success()) {
+	if cmd.ProcessState == nil || bytes.Contains(out, []byte("sandbox-exec:")) || (err != nil && cmd.ProcessState.Success()) {
 		return nil, fmt.Errorf("isolated execution failed: %w", err)
+	}
+	if runtime.GOOS == "linux" {
+		// Interpreter startup failures can also exit 1 or 2. Only the
+		// launcher past both successful prctl calls emits this marker.
+		var ready bool
+		out, ready = bytes.CutPrefix(out, []byte("rolloutcheck: isolated\n"))
+		if !ready {
+			return nil, fmt.Errorf("socket filter did not start on Linux")
+		}
 	}
 	if !cmd.ProcessState.Exited() {
 		return nil, fmt.Errorf("terminated by signal (possible network attempt)")

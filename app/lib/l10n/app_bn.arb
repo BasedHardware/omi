@@ -1095,28 +1095,6 @@
             }
         }
     },
-    "wordsUsedThisMonth": "এই মাসে {limit} শব্দের মধ্যে {used} ব্যবহৃত হয়েছে",
-    "@wordsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
-            }
-        }
-    },
-    "insightsUsedThisMonth": "এই মাসে {limit} অন্তর্দৃষ্টির মধ্যে {used} প্রাপ্ত হয়েছে",
-    "@insightsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
-            }
-        }
-    },
     "visibility": "দৃশ্যমানতা",
     "visibilitySubtitle": "নিয়ন্ত্রণ করুন কোন কথোপকথনগুলি আপনার তালিকায় উপস্থিত হয়",
     "showShortConversations": "সংক্ষিপ্ত কথোপকথন দেখান",
@@ -5295,10 +5273,6 @@
     "@noSpecificDataAccessConfigured": {
         "description": "Message shown when app has no specific data access"
     },
-    "basicPlanDescription": "৩০০ প্রিমিয়াম মিনিট + ডিভাইসে আনলিমিটেড",
-    "@basicPlanDescription": {
-        "description": "Description of basic plan features in usage page"
-    },
     "minutes": "মিনিট",
     "@minutes": {
         "description": "Unit label for minutes"
@@ -7042,10 +7016,6 @@
     "@cloudProvider": {
         "description": "Tab label for cloud provider option"
     },
-    "premiumMinutesInfo": "প্রতি মাসে ৩০০ প্রিমিয়াম মিনিট। সীমাহীন বিনামূল্যে ট্রান্সক্রিপশনের জন্য \"ডিভাইসে\" বেছে নিন।",
-    "@premiumMinutesInfo": {
-        "description": "Info about premium minutes"
-    },
     "viewUsage": "ব্যবহার দেখুন",
     "@viewUsage": {
         "description": "Link to view usage"
@@ -7152,10 +7122,6 @@
     "batteryDrainSignificantly": "ব্যাটারি ড্রেইন উল্লেখযোগ্যভাবে বৃদ্ধি পাবে।",
     "@batteryDrainSignificantly": {
         "description": "Warning about battery drain"
-    },
-    "premiumMinutesMonth": "প্রতি মাসে ৩০০ প্রিমিয়াম মিনিট। সীমাহীন বিনামূল্যে ট্রান্সক্রিপশনের জন্য \"ডিভাইসে\" বেছে নিন। ",
-    "@premiumMinutesMonth": {
-        "description": "Description of premium minutes quota"
     },
     "audioProcessedLocally": "অডিও স্থানীয়ভাবে প্রক্রিয়া করা হয়। অফলাইনে কাজ করে, আরও ব্যক্তিগত, কিন্তু আরও ব্যাটারি ব্যবহার করে।",
     "@audioProcessedLocally": {
@@ -10617,6 +10583,7 @@
     "noPeopleYet": "এখনও কোনো ব্যক্তি নেই",
     "deleteTasksTitle": "{count, plural, =1{১টি কাজ মুছবেন?} other{{count}টি কাজ মুছবেন?}}",
     "tasksCountLabel": "{count, plural, =1{১টি কাজ} other{{count}টি কাজ}}",
+    "homeUnresolvedTasks": "{count, plural, =1{আপনার ১টি অসমাপ্ত কাজ আছে} other{আপনার {count}টি অসমাপ্ত কাজ আছে}}",
     "sharedTasksAdded": "{count, plural, =1{আপনার তালিকায় ১টি কাজ যোগ হয়েছে} other{আপনার তালিকায় {count}টি কাজ যোগ হয়েছে}}",
     "sharedTasksAddButton": "{count, plural, =1{১টি কাজ যোগ করুন} other{{count}টি কাজ যোগ করুন}}",
     "sharedTasksTitle": "{name} {count, plural, =1{১টি কাজ শেয়ার করেছেন} other{{count}টি কাজ শেয়ার করেছেন}}",
@@ -12108,6 +12075,9 @@
     "referralClaimShort": "নিন",
     "paymentDeclinedTitle": "আপনার কার্ড প্রত্যাখ্যাত হয়েছে",
     "paymentDeclinedMonthlyMessage": "কার্ডটি আপডেট করুন, অথবা {plan} আবার পান মাসে {price}-এ",
+    "paymentDeclinedAutoMonthlyMessage": "আপনার {yearly}-এর বার্ষিক পেমেন্ট সম্পন্ন হয়নি। {date} তারিখে বা তার পরে আমরা আপনাকে মাসে {monthly} মূল্যের মাসিক প্ল্যানে সরিয়ে দেব। বার্ষিক প্ল্যানে থাকতে আপনার কার্ড আপডেট করুন, অথবা {settings} থেকে বাতিল করুন।",
+    "monthlyMoveTitle": "আপনি এখন মাসিক প্ল্যানে আছেন",
+    "monthlyMoveMessage": "{date} তারিখে {price} চার্জ করা হয়েছে এবং এটি প্রতি মাসে নবায়ন হবে। {settings} থেকে বাতিল করুন। রিফান্ডের জন্য লিখুন: {email}।",
     "trialChargeDeclinedMessage": "আপনার Omi প্ল্যান শুরু হয়নি। চালু করতে আপনার কার্ড আপডেট করুন।",
     "paymentDeclinedMessage": "আবার {plan} পেতে কার্ডটি আপডেট করুন",
     "hasLinkedTasksLabel": "সংযুক্ত কাজ আছে",
@@ -12128,12 +12098,13 @@
     "syncTooOldExplanation": "This recording is older than Omi's sync window, so Omi can't transcribe it. Download the audio to keep it, then delete it here.",
     "freeMinutesUsedTitle": "{used}/{limit, plural, one{{limit} ফ্রি মিনিট} other{{limit} ফ্রি মিনিট}} ব্যবহৃত",
     "freeMinutesResets": "{date} রিসেট হবে",
-    "freeCapTitle": "এই মাসের {minutes} মিনিট ব্যবহার হয়ে গেছে",
-    "freeCapBody": "Omi এখনও রেকর্ড করছে। কীভাবে ট্রান্সক্রিপশন চালিয়ে যাবেন বেছে নিন।",
+    "freeCapBody": "Omi এখনও রেকর্ড করছে।",
     "omiProPlanName": "Omi Pro",
     "freeCapProUnlimited": "সীমাহীন ক্লাউড ট্রান্সক্রিপশন",
     "freeCapProAccuracy": "সেরা নির্ভুলতা",
     "freeCapProWaiting": "আপনার অপেক্ষমাণ রেকর্ডিং ট্রান্সক্রাইব করে",
+    "planChoiceRowTitle": "Omi এখনও রেকর্ড করছে",
+    "planChoiceRowSubtitle": "কীভাবে ট্রান্সক্রিপশন চালিয়ে যাবেন বেছে নিন",
     "freeCapPhoneSubtitle": "বিনামূল্যে। ফিরে না যাওয়া পর্যন্ত চালু থাকবে।",
     "transcribingOnThisPhone": "এই ফোনে ট্রান্সক্রাইব হচ্ছে",
     "getPro": "Pro নিন",
@@ -12684,5 +12655,37 @@
     "syncPhoneReviewBody": "এই ফোন থেকে {duration} রেকর্ডিং ট্রান্সক্রিপশনের জন্য Omi-তে পাঠাবেন? এতে ক্লাউড মিনিট ব্যবহৃত হবে।",
     "syncSendToCloud": "ক্লাউডে পাঠান",
     "syncKeepOnPhone": "ফোনে রাখুন",
-    "syncPhoneReviewFailed": "এই রেকর্ডিংগুলি এখন ক্লাউড ট্রান্সক্রিপশনের জন্য উপলব্ধ নয়। অনুগ্রহ করে পরে আবার চেষ্টা করুন।"
+    "syncPhoneReviewFailed": "এই রেকর্ডিংগুলি এখন ক্লাউড ট্রান্সক্রিপশনের জন্য উপলব্ধ নয়। অনুগ্রহ করে পরে আবার চেষ্টা করুন।",
+    "checkingRecording": "রেকর্ডিং যাচাই করা হচ্ছে…",
+    "noFailedRecordings": "কোনো ব্যর্থ রেকর্ডিং নেই",
+    "reprocessShort": "পুনরায় প্রক্রিয়া করুন",
+    "chatSourcesCount": "{count, plural, =1{1টি উৎস} other{{count}টি উৎস}}",
+    "taskProjects": "প্রজেক্ট",
+    "taskProjectUnknown": "প্রজেক্ট অনুপলব্ধ",
+    "taskProjectNew": "নতুন প্রজেক্ট",
+    "taskProjectRename": "প্রজেক্টের নাম পরিবর্তন করুন",
+    "taskProjectArchive": "প্রজেক্ট আর্কাইভ করুন",
+    "taskProjectRestore": "প্রজেক্ট পুনরুদ্ধার করুন",
+    "taskProjectAnchor": "এই প্রজেক্ট শুরু করতে অ্যাসাইন করা হয়নি এমন একটি কাজ বেছে নিন।",
+    "taskProjectName": "প্রজেক্টের নাম",
+    "taskProjectMove": "প্রজেক্টে সরান",
+    "taskProjectError": "প্রজেক্ট আপডেট করা যায়নি। আবার চেষ্টা করুন।",
+    "taskProjectLoadError": "প্রজেক্টগুলি লোড করা যায়নি।",
+    "taskProjectPartial": "কিছু কাজ সরানো যায়নি। প্রজেক্ট এবং কাজগুলির লক্ষ্য একই কিনা দেখে নিন।",
+    "taskProjectArchived": "আর্কাইভ করা হয়েছে",
+    "taskProjectMismatch": "একই লক্ষ্যের একটি খোলা প্রজেক্ট বেছে নিন।",
+    "taskProjectAuto": "{name}-এ যোগ করা হয়েছে",
+    "taskProjectCreateFailed": "নতুন প্রজেক্ট তৈরি করা যায়নি। এই কাজের ইতিমধ্যে একটি প্রজেক্ট থাকতে পারে।",
+    "projectCreateAction": "প্রজেক্ট তৈরি করুন",
+    "projectFirstTask": "প্রথম কাজ",
+    "projectChooseTask": "বিদ্যমান কাজ বেছে নিন",
+    "projectNoProjects": "এখনও কোনো প্রজেক্ট নেই",
+    "projectEmptyHint": "সম্পর্কিত কাজগুলো একটি প্রজেক্টে গোষ্ঠীভুক্ত করুন যাতে সেগুলো একসাথে থাকে।",
+    "projectAlreadyExists": "এই নামে একটি প্রজেক্ট ইতিমধ্যে রয়েছে।",
+    "projectArchivedHint": "কাজ যোগ করার আগে এই প্রজেক্টটি পুনরুদ্ধার করুন।",
+    "projectSavedTaskRetry": "কাজ সংরক্ষিত হয়েছে। প্রজেক্ট তৈরি শেষ করতে আবার চেষ্টা করুন।",
+    "projectUseTask": "এই কাজটি ব্যবহার করুন",
+    "projectChooseTitle": "একটি কাজ বেছে নিন",
+    "projectCreatedFeedback": "প্রজেক্ট তৈরি হয়েছে",
+    "taskProjectPickerTitle": "প্রজেক্ট"
 }

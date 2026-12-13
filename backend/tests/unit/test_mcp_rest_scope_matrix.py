@@ -40,6 +40,7 @@ REST_TO_TOOL = {
     ("DELETE", "/v1/mcp/action-items/{action_item_id}"): "delete_action_item",
     ("GET", "/v1/mcp/goals"): "get_goals",
     ("GET", "/v1/mcp/chat"): "get_chat_messages",
+    ("GET", "/v1/mcp/chat/wait"): "get_chat_messages",
     ("GET", "/v1/mcp/people"): "get_people",
     ("PATCH", "/v1/mcp/people/{person_id}/name"): "rename_person",
     ("POST", "/v1/mcp/people/{person_id}/dismiss"): "dismiss_person",
@@ -106,7 +107,9 @@ def scope_client(monkeypatch):
     # request validation, and route exception mapping remain in the request path.
     for route in app.routes:
         if isinstance(route, APIRoute):
-            route.dependant.call = handler
+            route.dependant.call = (
+                AsyncMock(side_effect=handler) if inspect.iscoroutinefunction(route.endpoint) else handler
+            )
     with TestClient(app) as client:
         yield client, state, budget, handler
 

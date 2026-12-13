@@ -319,9 +319,18 @@ async def test_owner_mcp_tool_uses_credentials_from_storage(app_doc, monkeypatch
     [tool] = app_tools.load_app_tools('owner')
     assert 'Calendar result' in await tool.ainvoke({})
     assert app_tools.load_app_tools('other-user') == []
-    call.assert_awaited_once_with(
-        _SERVER, 'calendar', {}, _CREDENTIALS['access_token'], _CREDENTIALS, 'streamable_http'
+    call.assert_awaited_once()
+    assert call.await_args is not None
+    assert call.await_args.args == (
+        _SERVER,
+        'calendar',
+        {},
+        _CREDENTIALS['access_token'],
+        _CREDENTIALS,
+        'streamable_http',
     )
+    assert callable(call.await_args.kwargs['on_token_refresh'])
+    assert callable(call.await_args.kwargs['reload_tokens'])
 
 
 @pytest.mark.asyncio

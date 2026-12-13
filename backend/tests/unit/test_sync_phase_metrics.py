@@ -293,6 +293,7 @@ def test_app_shutdown_stops_and_joins_metrics_worker(monkeypatch, app_shutdown_h
     namespace = {
         'app': SimpleNamespace(state=SimpleNamespace()),
         'batch_pressure': SimpleNamespace(stop=AsyncMock()),
+        'drain_batch_realtime_webhooks': AsyncMock(),
         'flush_active': AsyncMock(),
         'drain_background_tasks': AsyncMock(),
         'drain_local_byok_finalizations': AsyncMock(),

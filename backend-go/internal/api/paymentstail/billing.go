@@ -169,7 +169,13 @@ func (p Ports) cancel(ctx context.Context, c apix.Call, in apix.Input) (output, 
 	if p.Stripe == nil {
 		return output{}, unavailable()
 	}
-	return p.once(ctx, c, "cancel", scope(a), func(c apix.Call, key string) (any, error) {
+	// Reactivation advances the persisted renewal revision even within a period.
+	// Keep the original key for subscriptions without a renewal projection.
+	identity := scope(a)
+	if a.RenewalRevision != "" {
+		identity = digest(identity, a.RenewalRevision)
+	}
+	return p.once(ctx, c, "cancel", identity, func(c apix.Call, key string) (any, error) {
 		message, e := p.Stripe.Cancel(ctx, c, BillingCommand{Key: key, Account: a, Order: o})
 		return object{"status": "ok", "message": message}, e
 	})

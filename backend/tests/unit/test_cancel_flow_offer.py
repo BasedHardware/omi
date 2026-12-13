@@ -67,6 +67,23 @@ def _evaluate(sub, customer=None, reason='too_expensive', charges=(), coupon=COU
     )
 
 
+@pytest.mark.parametrize('rule, why', [('active', 'auto_monthly'), ('inactive', 'auto_monthly'), (None, 'eligible')])
+def test_a_subscription_the_server_moved_to_monthly_gets_no_cancel_offer_while_that_test_exists(monkeypatch, rule, why):
+    """yearly-decline-step-down: its moved accounts are never also in cancel-flow-offer."""
+    from utils import auto_monthly_rule, omi_flags
+
+    rules = {
+        auto_monthly_rule.TEST_FLAG_KEY: omi_flags.FlagRule(
+            key=auto_monthly_rule.TEST_FLAG_KEY, active=rule == 'active'
+        )
+    }
+    monkeypatch.setattr(omi_flags, 'snapshot', lambda: omi_flags.Snapshot(version=1, rules=rules if rule else {}))
+
+    terms, reason = _evaluate(_sub('monthly_trial', metadata={auto_monthly_rule.MOVED_KEY: '1'}))
+
+    assert reason == why and (terms is None) == (why != 'eligible')
+
+
 def test_monthly_trial_too_expensive_switches_to_yearly_at_199_billed_at_trial_end():
     terms, why = _evaluate(_sub('monthly_trial'))
     assert why == 'eligible'
