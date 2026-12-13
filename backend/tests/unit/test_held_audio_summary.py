@@ -446,15 +446,42 @@ def test_batch_units_group_into_stretches_and_scale_to_the_controller_count():
 
 def test_a_sampled_day_of_short_units_is_a_few_rows_and_a_night_always_splits():
     hour = 3600.0
-    # 100 sampled units of 1,700: every 5 minutes over an evening, then over the next day.
+    # 100 sampled units of 1,700: every 5 minutes over an evening (4h05m wall span), then over the next day (8h10m).
     evening = [{'capture_at': 2 * hour + i * 300, 'duration_seconds': 32.0} for i in range(50)]
     day = [{'capture_at': 13 * hour + i * 600, 'duration_seconds': 32.0} for i in range(50)]
     totals = summary.batch_held_totals(evening + day, held_count=1700)
     assert totals['count'] == 2
     assert [row['started_at'] for row in totals['recordings']] == [13 * 3600, 2 * 3600]
-    assert totals['seconds'] == summary.whole_seconds(100 * 32.0 * 17)
+    # Evening scaled raw sum (27,200s = 7.55h) is capped at its 4h05m wall-clock span (49*300 + 32 = 14,732s).
+    evening_wall = 49 * 300 + 32
+    day_scaled = 50 * 32 * 17
+    assert [row['seconds'] for row in totals['recordings']] == [day_scaled, evening_wall]
+    assert totals['seconds'] == day_scaled + evening_wall
     assert sum(row['seconds'] for row in totals['recordings']) == totals['seconds']
     assert summary.batch_held_totals([], held_count=9) == {'seconds': 0, 'count': 0, 'recordings': []}
+
+
+def test_batch_held_totals_merges_overlaps_and_caps_multi_interval_stretch_to_wall_span():
+    # Identical / overlapping chunks (live + sync overlap) must not double-count.
+    overlapping = [
+        {'capture_at': 1000.0, 'duration_seconds': 30.0},
+        {'capture_at': 1000.0, 'duration_seconds': 30.0},
+        {'capture_at': 1015.0, 'duration_seconds': 30.0},
+    ]
+    deduped = summary.batch_held_totals(overlapping, held_count=3)
+    assert deduped == {
+        'seconds': 45,
+        'count': 1,
+        'recordings': [{'id': 'held-1000', 'started_at': 1000, 'seconds': 45}],
+    }
+
+    # A 100-unit sample across a 4.6h stretch (held_count=1701) must never claim 11+ hours.
+    sampled = [{'capture_at': 10_000.0 + i * 165.0, 'duration_seconds': 39.0} for i in range(100)]
+    capped = summary.batch_held_totals(sampled, held_count=1701)
+    wall_span = summary.whole_seconds(99 * 165.0 + 39.0)
+    assert capped['count'] == 1
+    assert capped['recordings'][0]['seconds'] == wall_span
+    assert capped['seconds'] == wall_span
 
 
 def test_batch_held_audio_is_read_only_at_the_plan_limit(monkeypatch):
@@ -527,6 +554,56 @@ def test_batch_held_audio_read_failure_omits_the_row(monkeypatch):
     assert summary.batch_held_audio('synthetic', _exhausted()) is None
     assert stored == {}
     assert recorded and recorded[0]['from_mode'] == 'batch_held_audio_summary'
+    assert recorded[0]['reason'] == 'timeout'
+
+
+def test_batch_held_audio_slow_lookup_under_active_billing_budget_degrades_without_503(monkeypatch):
+    import time
+    from google.api_core.exceptions import DeadlineExceeded
+    from database.firestore_read_scope import budget_firestore_rpc, request_read_budget
+    from utils.billing_reads import run_billing_read
+    from utils.other.list_budget import ListReadBudget
+
+    stored = _batch_cache(monkeypatch)
+    recorded = []
+    monkeypatch.setattr(summary, 'record_fallback', lambda **labels: recorded.append(labels))
+
+    def slow_get(self, timeout=None, retry=None):
+        raise DeadlineExceeded('slow batch lookup')
+
+    scoped_get = budget_firestore_rpc(slow_get)
+
+    def slow_read(uid):
+        # Exercises the exact production path: firestore_read_scope converts DeadlineExceeded
+        # into ListReadBudgetExhausted and marks the active request_read_budget exhausted.
+        scoped_get(object(), timeout=summary.BATCH_HELD_READ_SECONDS)
+        return {'seconds': 0, 'count': 0, 'recordings': []}
+
+    monkeypatch.setattr(summary, '_read_batch_held', slow_read)
+
+    now_mono = time.monotonic()
+    parent_budget = ListReadBudget(
+        deadline_monotonic=now_mono + 24.0,
+        started_monotonic=now_mono,
+        route='user_subscription',
+        strict_documents=True,
+    )
+
+    async def call_subscription_read():
+        response = SimpleNamespace(held_audio=None)
+        summary.attach_batch_held_audio(response, 'synthetic', _exhausted())
+        return response
+
+    response = asyncio.run(run_billing_read(parent_budget, call_subscription_read))
+    assert response.held_audio is None
+    assert parent_budget.truncated is False
+    assert parent_budget.exhaustion_reason is None
+    assert request_read_budget.get() is None
+    assert stored == {}
+    assert recorded and recorded[0]['from_mode'] == 'batch_held_audio_summary'
+    assert recorded[0]['to_mode'] == 'omitted'
+    assert recorded[0]['reason'] == 'timeout'
+    assert recorded[0]['outcome'] == 'degraded'
 
 
 def test_attach_batch_held_audio_creates_or_extends_the_summary(monkeypatch):
