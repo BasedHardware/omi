@@ -659,6 +659,60 @@ def test_the_audio_read_names_its_stop(monkeypatch, cap_left, resolver_left, sto
         owner_diagnostics._RESOLVER.reset(token)
 
 
+@pytest.mark.parametrize('where', ['listing', 'download'])
+@pytest.mark.parametrize('resolver_left, stop', [(-0.1, 'deadline'), (1000.0, 'cap')])
+def test_a_read_stopped_while_listing_or_downloading_names_its_stop(
+    env, monkeypatch, where, resolver_left, stop
+):  # noqa: F811
+    """The usual stops: the listing or a download hits the session's deadline (the resolver's) or a fixed cap."""
+    from tests.unit.test_owner_identity_retry_telemetry import _capture_shifted_conversation
+    from utils.observability import owner_recognition_diagnostics as owner_diagnostics
+
+    conv = _capture_shifted_conversation([0])
+    origin = conv.audio_files[0].chunk_timestamps[0]
+    span = {'start': origin, 'samples': 4 * stage.SAMPLE_RATE, 'sample_rate': stage.SAMPLE_RATE}
+    listed = [{'path': 'fixture', 'generation': 1, 'timestamp': origin, 'span': span}]
+    pcm = b'\x00\x00' * (4 * stage.SAMPLE_RATE)
+    fetched = []
+
+    class Session:
+        def __init__(self, *args):
+            self.deadline = time.monotonic() + 30  # the fixed read cap
+            self.limit_hit = False
+            self.reason = 'none'
+            self.cache = {}
+
+        def in_budget(self):
+            return True
+
+        @property
+        def chunks(self):
+            if where == 'listing':
+                self.limit_hit = True
+                return []
+            return listed
+
+        def fetch(self, path):
+            fetched.append(path)
+            self.limit_hit = True
+            self.cache[path] = (pcm, 'none')
+            return pcm
+
+    monkeypatch.setattr(stage, 'AudioChunkReadSession', Session)
+    monkeypatch.setattr(stage, 'per_window_evidence', lambda *args: False)
+    files = [f.model_dump() for f in conv.audio_files]
+    placements = {'s0': stage.AudioPlacement((origin, origin + 3.8), 'capture_span')}
+    token = owner_diagnostics._RESOLVER.set({})
+    try:
+        deadline = time.monotonic() + resolver_left
+        assert stage._verified_read_session(UID, conv, files, conv.transcript_segments, placements, deadline) is None
+        row = owner_diagnostics._RESOLVER.get()
+    finally:
+        owner_diagnostics._RESOLVER.reset(token)
+    assert fetched == ([] if where == 'listing' else ['fixture'])
+    assert row['reason'] == 'read_budget' and row['read_stop'] == stop
+
+
 # Past conversations (built, not scheduled)
 
 

@@ -345,12 +345,14 @@ def test_stage_exhaustion_records_elapsed_time(original, monkeypatch, units):
     if units == 65:
         assert diag['reason'] == 'read_budget'
     assert diag['scopes_count'] == units
+    assert not calls and not cache and not result.speaker_resolution.owner_profile_compared
 
 
+@pytest.mark.parametrize('stage_name', ['reference', 'decode'])
 @pytest.mark.parametrize(
     'stops_at, error, stop', [(45.0, 'artifact read deadline', 'deadline'), (3.0, 'artifact byte limit', 'cap')]
 )
-def test_a_read_stop_names_the_deadline_or_a_cap(original, monkeypatch, stops_at, error, stop):
+def test_a_read_stop_names_the_deadline_or_a_cap(original, monkeypatch, stage_name, stops_at, error, stop):
     """Only a read that stopped at the resolver's own deadline counts as out of time for a labels run."""
     from types import SimpleNamespace
     from utils.conversations import batch_identity_evidence as evidence
@@ -362,26 +364,33 @@ def test_a_read_stop_names_the_deadline_or_a_cap(original, monkeypatch, stops_at
     monkeypatch.setattr(evidence, 'time', SimpleNamespace(monotonic=lambda: tick[0]))
 
     def read(store, uid, conversation, units, budget, diagnostics, failure):
-        tick[0] = stops_at
+        if stage_name == 'reference':
+            tick[0] = stops_at
+            raise ArtifactReadLimit(error)
+        return {'u': ('item', 'uri', SimpleNamespace(private_cloud_sync_enabled=True), 'policy')}
+
+    def decode(uid, conversation, references, store, artifacts, budget, deadline_arg, *a, **kw):
+        # The decode loop runs to the work deadline (the resolver's, less the revalidation reserve).
+        tick[0] = budget.deadline if error == 'artifact read deadline' else stops_at
         raise ArtifactReadLimit(error)
+        yield
 
     monkeypatch.setattr(batch, 'read_unit_references', read)
+    monkeypatch.setattr(batch, 'decode_unit_evidence', decode)
     token = owner_diagnostics._RESOLVER.set({})
     try:
         reasons = []
-        assert (
-            evidence.load(
-                UID,
-                lane.conversation,
-                45.0,
-                cache={},
-                clip_seconds={},
-                extract=lambda *a, **kw: pytest.fail('no read, no embedding'),
-                max_attempts=10,
-                reason=reasons.append,
-            )
-            is None
+        result = evidence.load(
+            UID,
+            lane.conversation,
+            45.0,
+            cache={},
+            clip_seconds={},
+            extract=lambda *a, **kw: pytest.fail('no read, no embedding'),
+            max_attempts=10,
+            reason=reasons.append,
         )
+        assert (result is None) is (stage_name == 'reference')
         row = owner_diagnostics._RESOLVER.get()
     finally:
         owner_diagnostics._RESOLVER.reset(token)

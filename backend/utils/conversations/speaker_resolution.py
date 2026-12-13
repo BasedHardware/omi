@@ -474,9 +474,14 @@ def _verified_read_session(
     )
     session = AudioChunkReadSession(uid, conversation.id, SAMPLE_RATE)
     read_cap = session.deadline  # the fixed read cap; a stop before the resolver's deadline is not out of time
+    stopped = []
 
-    def read_stop():
-        owner_diagnostics.read_stop(session.deadline if session.deadline < read_cap else float('inf'), time.monotonic())
+    def read_stop():  # the first stop names it; later refused windows keep that label
+        if not stopped:
+            stopped.append(True)
+            owner_diagnostics.read_stop(
+                session.deadline if session.deadline < read_cap else float('inf'), time.monotonic()
+            )
 
     session.deadline = min(session.deadline, deadline)
     if per_window:

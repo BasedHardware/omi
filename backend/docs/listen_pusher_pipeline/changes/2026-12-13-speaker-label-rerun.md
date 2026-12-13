@@ -11,7 +11,9 @@
   (`process_in_progress_conversation`: dispatch off or the owner's own keys) now runs on path `end` too.
 - A `read_budget` stop records `read_stop`: `deadline` when the read stopped at the resolver's own deadline, `cap`
   when a fixed cap stopped it first (the 30 s read cap, object or byte caps, the attempt cap, a failed listing).
-  Only `deadline` is offered: more time does not lift a cap.
+  Only `deadline` is offered: more time does not lift a cap. The first stop in a run names it. Rows stored before
+  this field have no `read_stop`, so `offer_past` does not count their `read_budget` stops.
+- Synchronous End rows now store `path: 'end'` instead of `'other'`; anything split by path moves with them.
 - On the resolver's thread the offer does only in-memory checks. The Redis count and the enqueue (5 s timeout, no
   retry) run on the bounded `speaker_label_offer` executor; a full queue drops the offer.
 - The task reads the stored row and runs the resolver again with the full ceiling (`speaker_budget` path `labels`,
