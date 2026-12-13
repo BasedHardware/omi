@@ -5693,6 +5693,7 @@ export interface SimpleActionItem {
 export interface SimpleChatMessage {
   created_at?: string | null;
   id: string;
+  input_source?: "voice_upload" | null;
   sender: string;
   text: string;
   type?: string | null;

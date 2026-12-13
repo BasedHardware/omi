@@ -23,7 +23,7 @@ import 'package:omi/utils/other/temp.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/pages/capture/widgets/widgets.dart';
 import 'package:omi/pages/home/widgets/free_minutes_row.dart';
-import 'package:omi/pages/home/widgets/home_agent_card.dart';
+import 'package:omi/pages/home/widgets/home_discovery_prompts.dart';
 import 'package:omi/pages/home/widgets/new_owner_offer_row.dart';
 import 'package:omi/pages/home/widgets/payment_issue_row.dart';
 import 'package:omi/pages/home/widgets/phone_only_alert.dart';
@@ -87,8 +87,8 @@ HomePrompt? homePrompt({
 
 /// One slot in Today holding at most one prompt, chosen by [homePrompt]. The others wait
 /// their turn instead of stacking. With none of them, the slot holds [YearlySwitchHomeRow] on the few
-/// days it shows (see `YearlySwitchHomeCadence`), otherwise [HomeAgentCard] (Connect an
-/// Agent, until the person connects or dismisses it) and, when that does not show, [QuietPayerRow], which shows
+/// days it shows (see `YearlySwitchHomeCadence`), otherwise [HomeDiscoveryPrompts]
+/// and, when none apply, [QuietPayerRow], which shows
 /// only for a paying monthly reader whose Omi is offline and has recorded nothing for 5 days (it
 /// reads the plan asynchronously, so it cannot be one of the pure answers; voice profile needs a
 /// connected Omi, so it never competes with it). Review questions are still fetched while another prompt shows,
@@ -296,7 +296,7 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
         ),
       HomePrompt.lockedRow => const SizedBox.shrink(),
       HomePrompt.review => const ReviewEntryCard(),
-      null => const YearlySwitchHomeRow(fallback: HomeAgentCard(fallback: QuietPayerRow())),
+      null => const YearlySwitchHomeRow(fallback: HomeDiscoveryPrompts(fallback: QuietPayerRow())),
     };
   }
 }

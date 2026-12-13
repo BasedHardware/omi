@@ -13,13 +13,14 @@ type FrameRange struct {
 
 // Result exposes only the public fields of a terminal job.
 type Result struct {
-	New      []string      `json:"new_memories"`
-	Updated  []string      `json:"updated_memories"`
-	Failed   int           `json:"failed_segments"`
-	Total    int           `json:"total_segments"`
-	Errors   []string      `json:"errors"`
-	Held     *bool         `json:"held_audio,omitempty"`
-	Outcomes *[]FrameRange `json:"frame_outcomes_v1,omitempty"`
+	SpeechDetectedNoText bool          `json:"speech_detected_no_text,omitempty"`
+	New                  []string      `json:"new_memories"`
+	Updated              []string      `json:"updated_memories"`
+	Failed               int           `json:"failed_segments"`
+	Total                int           `json:"total_segments"`
+	Errors               []string      `json:"errors"`
+	Held                 *bool         `json:"held_audio,omitempty"`
+	Outcomes             *[]FrameRange `json:"frame_outcomes_v1,omitempty"`
 }
 
 // MarshalJSON preserves the Python model's empty-list defaults.

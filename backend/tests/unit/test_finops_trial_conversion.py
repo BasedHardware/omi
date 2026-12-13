@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import importlib.util
 import json
 import pathlib
@@ -421,14 +422,17 @@ def test_trial_windows_hash_the_owner_and_keep_only_omi_plan_trials():
     assert art['status'] == 'ready'
     assert art['unmapped_trial_subs'] == 1
     by_hash = {r['uid_hash']: r for r in art['rows']}
-    assert set(by_hash) == {stripe.uid_hash('user-a'), stripe.uid_hash('user-b')}
-    assert stripe.uid_hash('user-b') == stripe.uid_hash(' user-b ')  # same strip rule as the gateway ledger
-    assert by_hash[stripe.uid_hash('user-a')] == {
-        'uid_hash': stripe.uid_hash('user-a'),
+    # User-day producers hash canonical ids; the shared hash strips surrounding whitespace, so a
+    # padded Stripe uid still joins the user's canonical user-day row.
+    user_a = hashlib.sha256(b'user-a').hexdigest()[:16]
+    user_b = hashlib.sha256(b'user-b').hexdigest()[:16]
+    assert set(by_hash) == {user_a, user_b}
+    assert by_hash[user_a] == {
+        'uid_hash': user_a,
         'trial_start': utc_ts('2026-12-01'),
         'trial_end': utc_ts('2026-12-08'),
         'ended_at': None,
     }
-    assert by_hash[stripe.uid_hash('user-b')]['ended_at'] == utc_ts('2026-11-03')
+    assert by_hash[user_b]['ended_at'] == utc_ts('2026-11-03')
     text = json.dumps(art)
     assert 'user-' not in text and 'sub_' not in text  # no raw uid or subscription id on disk
