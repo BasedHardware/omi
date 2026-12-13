@@ -1,7 +1,10 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
@@ -91,6 +94,73 @@ func TestVendorSettlementRacesExpiry(t *testing.T) {
 				err = pool.QueryRow(ctx, "SELECT paid_calls,speech_seconds FROM owner_usage WHERE uid='owner'").Scan(&calls, &seconds)
 				if err != nil || calls != 1 || seconds != row.SpeechSeconds || won != (seconds == 1) {
 					t.Fatalf("usage %d %v: %v", calls, seconds, err)
+				}
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestVendorReceiptSurvivesRelease(t *testing.T) {
+	for _, recovery := range []string{"expiry", "replay"} {
+		t.Run(recovery, func(t *testing.T) {
+			ctx := t.Context()
+			store, _, pool, q := openSessionHTTPTestStores(t)
+			gpu := sessionGPU{store: store, queue: q}
+			vendor := &refusedVendor{}
+			err := q.Tenant(ctx, "owner", func(sc *queue.Scope) error {
+				a := sc.Admitting()
+				c := admitPrivacyTestChunk(t, store, a, 100, session.Soniox)
+				leases, claimErr := gpu.claimVendor(ctx, session.Soniox)
+				if claimErr != nil || len(leases) != 1 {
+					t.Fatalf("claim: %v %v", leases, claimErr)
+				}
+				if granted, err := store.Authorize(ctx, a, c.Key, leases[0].Reservation()); err != nil || !granted {
+					t.Fatalf("authorize: %t %v", granted, err)
+				}
+				// Lose the worker immediately after it removes the vendor copy.
+				pass, stop := context.WithCancel(ctx)
+				defer stop()
+				transcript := speech.Transcript{
+					Utterances: []speech.Utterance{{Text: "saved", Start: .1, End: .5}},
+					Release: func() {
+						row, err := store.Lookup(ctx, a, c.Key)
+						if err != nil || row.State != session.Reserved || !row.Paid || !bytes.Contains(row.Result, []byte("saved")) {
+							t.Fatalf("missing durable receipt at release: %+v %v", row, err)
+						}
+						stop()
+					},
+				}
+				finishErr := gpu.finishVendor(pass, a, leases[0], transcript, .75, []session.SpeechSpan{{End: .75}})
+				if !errors.Is(finishErr, context.Canceled) {
+					t.Fatalf("interrupted settlement: %v", finishErr)
+				}
+				if recovery == "expiry" {
+					if _, err := pool.Exec(ctx, "UPDATE session_chunks SET lease_until=statement_timestamp() WHERE chunk_key=$1", c.Key); err != nil {
+						return err
+					}
+					if err := store.ExpireAuthorized(ctx); err != nil {
+						return err
+					}
+				} else if err := gpu.vendorPass(ctx, session.Soniox, vendor); err != nil {
+					return err
+				}
+				row, err := store.Lookup(ctx, a, c.Key)
+				if err != nil || row.State != session.Complete || !row.Paid || row.SpeechSeconds != .75 || !bytes.Contains(row.Result, []byte("saved")) {
+					t.Fatalf("recovered chunk: %+v %v", row, err)
+				}
+				if replayErr := gpu.vendorPass(ctx, session.Soniox, vendor); replayErr != nil || vendor.calls != 0 {
+					t.Fatalf("replay sent %d vendor calls: %v", vendor.calls, replayErr)
+				}
+				var calls, revision int
+				var seconds float64
+				err = pool.QueryRow(ctx, `SELECT paid_calls,speech_seconds,revision FROM owner_usage JOIN sessions USING(uid)
+					WHERE uid='owner'`).Scan(&calls, &seconds, &revision)
+				if err != nil || calls != 1 || seconds != .75 || revision != 1 {
+					t.Fatalf("usage %d %v, revision %d: %v", calls, seconds, revision, err)
 				}
 				return nil
 			})
