@@ -70,7 +70,8 @@ These queries use Firestore's default collection single-field indexes on
 `conversations.status` and `processing_attention_items.active`; no composite
 index or collection-group index is needed. Folder/date/list-page filters are
 not involved. The pending projection's unseen count describes this bounded
-window; GET attention-items, seen-all and retry-all use the full active set.
+window. GET attention-items and seen-all use the full active set. Retry All
+scans at most 500 candidates and returns up to 100 active items to the batch selector.
 The projection's windowed count is an addition to the shared contract. Sync duration is unchanged.
 
 Flutter chooses the user's current **local recorded day**, using `started_at`
@@ -115,7 +116,10 @@ provide a reliable captured duration. Produced ids come from new_memories and
 updated_memories when the job result is available.
 
 Paid work remains synchronous, matching existing user reprocess behavior.
-Retry All reserves a batch before executing any claims. The reserving request
+Retry All reserves up to five retryable items before executing any claims.
+Only claimed operations appear in `operations`. The `remaining` count covers
+retryable items beyond the batch within this read, so zero does not rule out
+more items outside the scan window. The reserving request
 updates the receipt with its results. Concurrent replays can see in-progress
 claims and completed replays return the stored results without repeating work.
 

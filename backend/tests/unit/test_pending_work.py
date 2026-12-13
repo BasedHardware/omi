@@ -115,6 +115,7 @@ def test_retry_all_replay_is_exact_and_read_before_write(database, http_client, 
     replay = http_client.post('/v1/attention-items/retry-all', json={'idempotency_key': 'batch-key'})
     assert first.status_code == replay.status_code == 200
     assert first.json() == replay.json()
+    assert first.json()['remaining'] == 0
     assert [op['state'] for op in first.json()['operations']] == ['succeeded', 'failed']
     assert paid.call_count == 2
     assert len({item['operation_id'] for item in first.json()['operations']}) == 2
@@ -710,10 +711,16 @@ def test_retry_all_failed_attempt_replay_and_new_batch_key(database, http_client
     assert len(calls) == 2
 
 
-def test_retry_all_claims_a_bounded_batch_and_returns_the_rest_unclaimed(database, http_client, monkeypatch):
+def test_retry_all_claims_a_bounded_batch_and_counts_the_rest(database, http_client, monkeypatch):
     total = routes.RETRY_ALL_LIMIT + 3
     items = [{'id': f'i{n}', 'conversation_id': f'c{n}', 'retryable': True} for n in range(total)]
-    monkeypatch.setattr(store, 'list_items', lambda uid, **kwargs: items)
+    reads = []
+
+    def list_items(uid, **kwargs):
+        reads.append(kwargs)
+        return items
+
+    monkeypatch.setattr(store, 'list_items', list_items)
     claimed = []
 
     def claim(transaction, conv_ref, uid, item_ref, **kwargs):
@@ -723,11 +730,9 @@ def test_retry_all_claims_a_bounded_batch_and_returns_the_rest_unclaimed(databas
     monkeypatch.setattr(store, 'claim_in_transaction', claim)
     body = http_client.post('/v1/attention-items/retry-all', json={'idempotency_key': 'bound'}).json()
     assert len(claimed) == routes.RETRY_ALL_LIMIT <= 25
-    assert body == {
-        'operations': [
-            {'id': f'i{n}', 'operation_id': '', 'state': 'not_claimed'} for n in range(routes.RETRY_ALL_LIMIT, total)
-        ]
-    }
+    assert reads == [{'limit': store.LIMIT, 'scan_limit': store.SCAN_LIMIT}]
+    # Deferred items are a count, never per-item rows: the response and its stored receipt stay bounded.
+    assert body == {'operations': [], 'remaining': total - routes.RETRY_ALL_LIMIT}
 
 
 def test_claimed_retry_runs_under_the_reprocess_deadline(monkeypatch):
@@ -811,6 +816,13 @@ def test_typed_pending_projection_serializes_rows(monkeypatch, http_client):
 
 def test_recovery_openapi_has_typed_success_and_bodyless_204(http_client):
     spec = http_client.get('/openapi.json').json()
+    schemas = spec['components']['schemas']
+    assert schemas['AttentionRetryAllOperation']['properties']['state']['enum'] == [
+        'in_progress',
+        'succeeded',
+        'failed',
+    ]
+    assert schemas['AttentionRetryAllResponse']['properties']['remaining']['default'] == 0
     paths = spec['paths']
     for method, path, schema in [
         ('get', '/v1/pending-work', 'PendingWorkSnapshot'),

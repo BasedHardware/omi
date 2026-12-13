@@ -144,7 +144,7 @@ def _claim_item(uid: str, item_id: str, idempotency_key: str | None = None) -> t
 
 # Each claimed retry runs inline, serially, inside the 1500 s durable request budget, so one Retry All
 # claims at most this many (well under that budget even at several minutes per reprocess); the rest
-# are returned not_claimed for the next tap.
+# are counted in `remaining` and stay retryable for the next tap.
 RETRY_ALL_LIMIT = 5
 
 
@@ -152,7 +152,8 @@ RETRY_ALL_LIMIT = 5
 def retry_all(
     request: RetryAllRequest, background_tasks: BackgroundTasks, uid: str = Depends(auth.get_current_user_uid)
 ):
-    retryable = [item for item in store.list_items(uid) if item['retryable']]
+    listed = store.list_items(uid, limit=store.LIMIT, scan_limit=store.SCAN_LIMIT)
+    retryable = [item for item in listed if item['retryable']]
     items, deferred = retryable[:RETRY_ALL_LIMIT], retryable[RETRY_ALL_LIMIT:]
     request_ref = (
         db.collection('users')
@@ -193,11 +194,9 @@ def retry_all(
             operations.append({'id': item['id'], **_operation_response(operation)})
             if is_owner:
                 owned.append((item['id'], operation))
-        # Unclaimed items: clients that marked them in progress show them retryable again.
-        operations.extend({'id': item['id'], 'operation_id': '', 'state': 'not_claimed'} for item in deferred)
         for method, args, kwargs in writes:
             getattr(transaction, method)(*args, **kwargs)
-        response = {'operations': operations}
+        response = {'operations': operations, 'remaining': len(deferred)}
         transaction.set(request_ref, {'response': response})
         return response, owned
 

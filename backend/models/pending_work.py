@@ -55,15 +55,14 @@ class AttentionRetryResponse(BaseModel):
     state: Literal['in_progress', 'succeeded', 'failed']
 
 
-class AttentionRetryAllOperation(BaseModel):
-    operation_id: str
-    # 'not_claimed': past this batch's bound; clients read any other state as not in progress.
-    state: Literal['in_progress', 'succeeded', 'failed', 'not_claimed']
+class AttentionRetryAllOperation(AttentionRetryResponse):
     id: str
 
 
 class AttentionRetryAllResponse(BaseModel):
     operations: list[AttentionRetryAllOperation]
+    # Retryable items past this batch's bound, within one bounded read; they stay retryable for the next tap.
+    remaining: int = 0
 
 
 class RetryAllRequest(BaseModel):
