@@ -2127,6 +2127,12 @@ FIELD_INDEXING_EXEMPTIONS: tuple[tuple[str, str], ...] = (
 )
 
 FIELD_INDEX_REQUIREMENTS: tuple[FieldIndexRequirement, ...] = MESSAGING_FIELD_REQUIREMENTS + (
+    FieldIndexRequirement(
+        'conversations_record_pushd_tokens_held_group_ascending',
+        'conversations',
+        'record_pushd_tokens_held',
+        ('ASCENDING',),
+    ),
     FieldIndexRequirement('conversations_v3_pending_sweep', 'conversations', 'v3_pending', ('ASCENDING',)),
     FieldIndexRequirement('conversations_v3_processing_sweep', 'conversations', 'v3_process_pending', ('ASCENDING',)),
     FieldIndexRequirement('conversations_v3_memory_sweep', 'conversations', 'v3_memory_pending', ('ASCENDING',)),

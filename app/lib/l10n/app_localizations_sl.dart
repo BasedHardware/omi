@@ -4580,9 +4580,6 @@ class AppLocalizationsSl extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'Noben specifičen dostop do podatkov ni nastavljen.';
 
   @override
-  String get basicPlanDescription => '300 premium minut + neomejeno na naprava';
-
-  @override
   String get minutes => 'minut';
 
   @override
@@ -5856,10 +5853,6 @@ class AppLocalizationsSl extends AppLocalizations {
   String get cloudProvider => 'Ponudnik oblaka';
 
   @override
-  String get premiumMinutesInfo =>
-      '300 premium minut na mesec. Za neomejeno brezplačno transkripcijo izberite »Na napravi«.';
-
-  @override
   String get viewUsage => 'Poglej uporabo';
 
   @override
@@ -5935,10 +5928,6 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'Poraba baterije se bo significantly povečala.';
-
-  @override
-  String get premiumMinutesMonth =>
-      '300 premium minut na mesec. Za neomejeno brezplačno transkripcijo izberite »Na napravi«. ';
 
   @override
   String get audioProcessedLocally =>
@@ -10199,6 +10188,17 @@ class AppLocalizationsSl extends AppLocalizations {
       locale: localeName,
       other: 'Opravil: $count',
       one: '1 opravilo',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String homeUnresolvedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Nedokončana opravila: $count',
+      one: 'Imate 1 nedokončano opravilo',
     );
     return '$_temp0';
   }
@@ -15251,6 +15251,19 @@ class AppLocalizationsSl extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'Vaše letno plačilo $yearly ni uspelo. $date ali pozneje vas bomo prestavili na mesečni paket za $monthly na mesec. Posodobite kartico, če želite ostati pri letnem, ali prekličite v $settings.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'Zdaj imate mesečni paket';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return '$date je bilo zaračunano $price, paket se obnavlja mesečno. Prekličite v $settings. Za vračilo pišite na $email.';
+  }
+
+  @override
   String get trialChargeDeclinedMessage => 'Vaš paket Omi se ni začel. Posodobite kartico, da ga vklopite.';
 
   @override
@@ -15340,12 +15353,7 @@ class AppLocalizationsSl extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'Porabili ste $minutes minut tega meseca';
-  }
-
-  @override
-  String get freeCapBody => 'Omi še vedno snema. Izberite, kako nadaljevati s prepisovanjem.';
+  String get freeCapBody => 'Omi še vedno snema.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15358,6 +15366,12 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'Prepiše vaše čakajoče posnetke';
+
+  @override
+  String get planChoiceRowTitle => 'Omi še vedno snema';
+
+  @override
+  String get planChoiceRowSubtitle => 'Izberite, kako nadaljevati s prepisovanjem';
 
   @override
   String get freeCapPhoneSubtitle => 'Brezplačno. Ostane vklopljeno, dokler ne preklopite nazaj.';
@@ -17334,4 +17348,111 @@ class AppLocalizationsSl extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'Ti posnetki trenutno niso na voljo za transkripcijo v oblaku. Prosimo, poskusite ponovno pozneje.';
+
+  @override
+  String get checkingRecording => 'Preverjanje snemanja…';
+
+  @override
+  String get noFailedRecordings => 'Ni neuspešnih posnetkov';
+
+  @override
+  String get reprocessShort => 'Ponovno obdelaj';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count virov',
+      one: '1 vir',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'Projekti';
+
+  @override
+  String get taskProjectUnknown => 'Projekt ni na voljo';
+
+  @override
+  String get taskProjectNew => 'Nov projekt';
+
+  @override
+  String get taskProjectRename => 'Preimenuj projekt';
+
+  @override
+  String get taskProjectArchive => 'Arhiviraj projekt';
+
+  @override
+  String get taskProjectRestore => 'Obnovi projekt';
+
+  @override
+  String get taskProjectAnchor => 'Izberi nedodeljeno nalogo, da začneš ta projekt.';
+
+  @override
+  String get taskProjectName => 'Ime projekta';
+
+  @override
+  String get taskProjectMove => 'Premakni v projekt';
+
+  @override
+  String get taskProjectError => 'Posodobitev projekta je spodletela. Poskusite znova.';
+
+  @override
+  String get taskProjectLoadError => 'Nalaganje projektov je spodletelo.';
+
+  @override
+  String get taskProjectPartial =>
+      'Nekaterih nalog ni bilo mogoče premakniti. Preverite, ali imajo projekt in naloge isti cilj.';
+
+  @override
+  String get taskProjectArchived => 'Arhiviran';
+
+  @override
+  String get taskProjectMismatch => 'Izberi odprt projekt z istim ciljem.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'Dodana v $name';
+  }
+
+  @override
+  String get taskProjectCreateFailed => 'Novega projekta ni bilo mogoče ustvariti. Ta naloga morda že ima projekt.';
+
+  @override
+  String get projectCreateAction => 'Ustvari projekt';
+
+  @override
+  String get projectFirstTask => 'Prva naloga';
+
+  @override
+  String get projectChooseTask => 'Izberi obstoječo nalogo';
+
+  @override
+  String get projectNoProjects => 'Ni še projektov';
+
+  @override
+  String get projectEmptyHint => 'Sorodne naloge združite v projekt, da ostanejo skupaj.';
+
+  @override
+  String get projectAlreadyExists => 'Projekt s tem imenom že obstaja.';
+
+  @override
+  String get projectArchivedHint => 'Pred dodajanjem nalog obnovite ta projekt.';
+
+  @override
+  String get projectSavedTaskRetry => 'Naloga je shranjena. Poskusite znova, da dokončate ustvarjanje projekta.';
+
+  @override
+  String get projectUseTask => 'Uporabi to nalogo';
+
+  @override
+  String get projectChooseTitle => 'Izberi nalogo';
+
+  @override
+  String get projectCreatedFeedback => 'Projekt je ustvarjen';
+
+  @override
+  String get taskProjectPickerTitle => 'Projekt';
 }

@@ -817,6 +817,19 @@ class Wal implements CustodyIndexRow {
     _changed();
   }
 
+  /// Original server sync `jobId` preserved when an `allowance_held` uploaded WAL is reclaimed
+  /// for local on-device transcription. Kept until every sibling WAL sharing that server job has
+  /// a confirmed local transcript, then cancelled via the durable owner-cancel tombstone so server
+  /// bytes stay protected until confirmation and cannot double-process later.
+  String? _reclaimedServerJobId;
+  String? get reclaimedServerJobId => _reclaimedServerJobId;
+  set reclaimedServerJobId(String? value) {
+    if (_reclaimedServerJobId == value) return;
+    _changing();
+    _reclaimedServerJobId = value;
+    _changed();
+  }
+
   /// The server answered `processing` with reason `batch_unit_held` for this uploaded recording:
   /// every unit it has not finished is held there for good (it heard audio, no recognizer produced
   /// words). The phone keeps its copy and keeps asking, slowly; a later answer settles it or clears
@@ -1178,6 +1191,7 @@ class Wal implements CustodyIndexRow {
     int jobPendingConfirmedAt = 0,
     int allowanceHeldUntil = 0,
     bool keptForAllowance = false,
+    String? reclaimedServerJobId,
     bool serverHeld = false,
     int syncedAt = 0,
     bool speechDetectedNoText = false,
@@ -1244,6 +1258,7 @@ class Wal implements CustodyIndexRow {
         _jobPendingConfirmedAt = jobPendingConfirmedAt,
         _allowanceHeldUntil = allowanceHeldUntil,
         _keptForAllowance = keptForAllowance,
+        _reclaimedServerJobId = reclaimedServerJobId,
         _serverHeld = serverHeld && status == WalStatus.uploaded,
         _syncedAt = syncedAt,
         _speechDetectedNoText = speechDetectedNoText,
@@ -1332,6 +1347,7 @@ class Wal implements CustodyIndexRow {
       jobPendingConfirmedAt: json['job_pending_confirmed_at'] ?? 0,
       allowanceHeldUntil: json['allowance_held_until'] is int ? json['allowance_held_until'] as int : 0,
       keptForAllowance: json['kept_for_allowance'] == true,
+      reclaimedServerJobId: json['reclaimed_server_job_id'] as String?,
       serverHeld: json['server_held'] == true,
       syncedAt: json['synced_at'] ?? 0,
       speechDetectedNoText: json['speech_detected_no_text'] == true,
@@ -1413,6 +1429,7 @@ class Wal implements CustodyIndexRow {
       'job_pending_confirmed_at': jobPendingConfirmedAt,
       if (allowanceHeldUntil > 0) 'allowance_held_until': allowanceHeldUntil,
       if (keptForAllowance) 'kept_for_allowance': true,
+      if (reclaimedServerJobId != null) 'reclaimed_server_job_id': reclaimedServerJobId,
       if (serverHeld) 'server_held': true,
       'synced_at': syncedAt,
       if (speechDetectedNoText) 'speech_detected_no_text': true,
@@ -1498,6 +1515,7 @@ class Wal implements CustodyIndexRow {
     if (speechDetectedNoText) h = _mixFingerprint(h, 1);
     h = _mixFingerprint(h, allowanceHeldUntil);
     h = _mixFingerprint(h, keptForAllowance ? 1 : 0);
+    h = _mixFingerprint(h, reclaimedServerJobId?.hashCode ?? 0);
     h = _mixFingerprint(h, serverHeld ? 1 : 0);
     h = _mixFingerprint(h, keptForTranscriptRecovery ? 1 : 0);
     h = _mixFingerprint(h, clockRun?.hashCode ?? 0);

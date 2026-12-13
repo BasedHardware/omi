@@ -32,15 +32,16 @@ from utils.executors import (
 )
 
 # Every decoded unit is revalidated (one reference transaction plus source
-# fences) three times before publication: at the end of ``load``, after
-# grouping, and after the cache upload. Run serially after decoding has spent
-# the whole deadline, those checks raised ``ArtifactReadLimit`` on half of
-# backend-sync's first passes (ro-prod 2026-12-10: 1,270 of 2,566 exits, p50
-# 48 units, revalidation p50 8.9 s) and discarded the evidence already paid for.
-# Decoding therefore stops early enough to leave room for them, and they run
-# concurrently.
+# fences) before anything leaves this invocation: before the cache upload and
+# again before publication (``speaker_resolution._resolve_original_batch``).
+# Decoding stops early enough to leave room for those passes, and they run
+# concurrently. A unit is also checked inline just before its audio is sent for
+# a new embedding; units served from the cache or without eligible labels send
+# nothing, so they skip that serial check (ro-prod 2026-12-13: the serial checks
+# plus a third, back-to-back pass spent revalidation p50 13.8 s of the 45 s
+# budget on the 208 exits that then failed in ``revalidation_s``; SCA-8833).
 REVALIDATION_WORKERS = worker_budget(BATCH_IDENTITY_REVALIDATION_WORKERS)
-REVALIDATION_PASSES = 3
+REVALIDATION_PASSES = 2
 # Grouping is bounded at 2 s; keep one more second for the cache upload.
 POST_DECODE_SECONDS = 3.0
 # Never let the reserve take more than this share of the whole budget.
@@ -56,12 +57,28 @@ def revalidation_reserve(checks, check_seconds, budget_seconds):
     return min(wanted, MAX_RESERVE_SHARE * max(0.0, budget_seconds))
 
 
-def check_all(checks):
-    """True when every check passes; the first raised error propagates."""
+def check_all(checks, waited=None):
+    """True when every check passes; the first raised error propagates.
+
+    ``waited`` receives the longest executor queue wait of this pass, so a slow
+    pass can be told apart from a saturated shared executor.
+    """
     if len(checks) <= 1:
         return all(check() for check in checks)
-    futures = [submit_with_context_retry(batch_identity_revalidation_executor, check) for check in checks]
+    submitted = time.monotonic()
+    started = []
+
+    def timed(check):
+        def run():
+            started.append(time.monotonic())
+            return check()
+
+        return run
+
+    futures = [submit_with_context_retry(batch_identity_revalidation_executor, timed(check)) for check in checks]
     wait(futures)
+    if waited is not None and started:
+        waited(max(started) - submitted)
     return all(future.result() for future in futures)
 
 
@@ -106,7 +123,9 @@ def load(uid, conversation, deadline, *, cache, clip_seconds, extract, max_attem
         return None
     diagnostics = {}
     failure = batch.UnitFailureContext()
-    timings = dict.fromkeys(('reference_read_s', 'artifact_decode_s', 'embedding_s', 'revalidation_s'), 0.0)
+    timings = dict.fromkeys(
+        ('reference_read_s', 'artifact_decode_s', 'embedding_s', 'revalidation_s', 'revalidation_wait_s'), 0.0
+    )
 
     @contextmanager
     def measured(stage):
@@ -135,7 +154,9 @@ def load(uid, conversation, deadline, *, cache, clip_seconds, extract, max_attem
     # Whole-unit sharing, erasure, expiry and receipt ownership refusals are
     # intentionally identical to the established reconstruction contract.
     checks = []
-    check_seconds = []
+    # A check is one reference transaction, the same read as a reference read:
+    # seed its cost from those until an inline check is measured.
+    check_seconds = [timings['reference_read_s'] / len(references)] if references else []
     result = BatchEvidence({}, {}, lambda: None)
     active_cache_keys = set()
     original_turns = {}
@@ -169,11 +190,6 @@ def load(uid, conversation, deadline, *, cache, clip_seconds, extract, max_attem
                 break
             item, pcm, words, validate = entry
             del entry
-            with measured('revalidation_s'):
-                began = time.monotonic()
-                if not validate():
-                    raise PermissionError('batch evidence changed')
-                check_seconds.append(time.monotonic() - began)
             checks.append(validate)
             unit = item.segment_id
             reference = references[unit]
@@ -258,6 +274,13 @@ def load(uid, conversation, deadline, *, cache, clip_seconds, extract, max_attem
                 allowed = set(longest_first(missing, speech)[: max(0, max_attempts - result.attempted)])
                 if len(allowed) < len(missing):
                     resolver_counts(stop_reason='max_embeddings')
+                if allowed:
+                    # This unit's audio is about to leave for a new embedding.
+                    with measured('revalidation_s'):
+                        began = time.monotonic()
+                        if not validate():
+                            raise PermissionError('batch evidence changed')
+                        check_seconds.append(time.monotonic() - began)
                 with measured('embedding_s'):
                     payload = voice_centroids.extract(
                         pcm_to_wav(pcm),
@@ -321,12 +344,16 @@ def load(uid, conversation, deadline, *, cache, clip_seconds, extract, max_attem
         reason('read_budget')
         resolver_counts(stop_reason='read_budget')
 
+    def waited(seconds):
+        timings['revalidation_wait_s'] += seconds
+
     def revalidate():
         with measured('revalidation_s'):
-            if not check_all(checks):
+            if not check_all(checks, waited):
                 raise PermissionError('batch evidence changed')
 
-    revalidate()
+    # The caller revalidates before the cache upload and before publication;
+    # until then the evidence only feeds in-process grouping.
     for key in list(cache):
         if key not in active_cache_keys:
             cache.pop(key)

@@ -598,10 +598,22 @@
       "owner": "Conversation API (#25918)",
       "unit": "conversation list or detail request with eligible capture metadata",
       "reads_per_unit_budget": 256,
-      "reads_per_day_budget": 2400000,
+      "reads_per_day_budget": 2900000,
       "basis": "planning-bound",
-      "source": "#25918: request cap includes the minimum read for empty queries. Daily planning uses 240000 recordings/day from the native-close intake envelope times 10 billed document equivalents per recording for repeated list/detail views and retained holds. The view frequency is an assumption to verify with Firestore caller metrics, not a serving limit or measured traffic.",
-      "reviewed": "2026-11-24"
+      "source": "#25918: request cap includes the minimum read for empty queries. Daily planning uses 240000 recordings/day from the native-close intake envelope times 10 billed document equivalents per recording for repeated list/detail views and retained holds. The view frequency is an assumption to verify with Firestore caller metrics, not a serving limit or measured traffic. 2026-12-13: read_held_units paginates up to 250 parked rows per indexed cursor page off the subscription hot path on postprocess_executor, single-flight per owner and remembered 15 minutes in Redis.",
+      "reviewed": "2026-12-13"
+    },
+    {
+      "site": "backend/database/batch_pipeline_admission_view.py",
+      "expression": "f'{store.namespace}_{OWNERS}'",
+      "collection_pattern": "batch_pipeline_*_allowance_holds",
+      "owner": "Conversation API (allowance waiting row)",
+      "unit": "subscription read for an owner at the plan limit, not remembered",
+      "reads_per_unit_budget": 1,
+      "reads_per_day_budget": 100000,
+      "basis": "planning-bound",
+      "source": "One point read of the owner hold row (held_count) before the parked-unit page, only when the allowance answer is plan_allowance_exhausted, remembered 15 minutes per owner: at most 96 a day per owner, planned for 1,000 owners. 829 owners held audio on 2026-12-12.",
+      "reviewed": "2026-12-12"
     },
     {
       "site": "backend/database/batch_pipeline_purge.py",
@@ -734,6 +746,18 @@
       "basis": "planning-bound",
       "source": "Operator-invoked only through the IAM-only support API, never on a serving path. Owner-scoped: one single-equality query on the owner's own ledger (status == held, field-masked, limit 201), then one point read per hold each listed legacy upload names (legacy uploads name a few holds). A cancel adds the owner cancel's own per-upload reads (about 60, see the owner_cancel_legacy entry) for at most 50 uploads. About 5000 reads covers a 200-row listing with ten holds each or a 50-upload cancel. Volume: a few support tickets a day, planned at up to 10 invocations; legacy sync went dark on 2026-11-04, so the held set only shrinks.",
       "reviewed": "2026-12-09"
+    },
+    {
+      "site": "backend/database/notifications.py",
+      "expression": "collection_name('sync_content_ledger')",
+      "collection_pattern": "sync_content_ledger*",
+      "owner": "notifications job silence pushes (first-week-daily-silence-push, skip-day-silence-push) / MUX",
+      "unit": "one capture_since check for one account at its 10:00 hour due check",
+      "reads_per_unit_budget": 50,
+      "reads_per_day_budget": 400000,
+      "basis": "planning-bound",
+      "source": "Owner-scoped only, newest first: one ledger range query over the last 24 hours (field-masked to created_at, status and the result's conversation lists, limit 20), one over the silence before that (status only, limit 20), one recording_sessions range query on the lease (limit 5) and a batch get of at most 5 of their conversations: at most 50 reads, 3 when nothing is on record. The skip-day pass keeps a refusal for the local day, so a connected account is checked once a day, not on each of the 4 ticks of its 10:00 hour; capture_since itself is under 10,000 reads a day across both rules in the 2026-12-06..12 replay (about 1,200 checks). The day budget covers the skip-day dry run as a whole, measured offline from that replay tick by tick (2026-12-13): about 340,000 reads a day, of which about 260,000 are its index scan (every pendant-source conversation row once, by the conversations_v3_active_legacy_meter collection-group index) and about 80,000 its 10:00 hour reads (user documents, newest conversations, the 30-hour window behind a newer non-pendant row, capture_since, time zones once a day). Once, when the switch is first set: about 2.1M reads to build the index's 8 days and about 0.5M to fill the first-pendant cache (skip_day_silence_push:first:{uid}, 30 days). Before that cache and the kept refusals the same day measured about 1M. Remeasure if either rule's due moments exceed 2,000 a day or pendant rows exceed 400,000 a day.",
+      "reviewed": "2026-12-13"
     },
     {
       "site": "backend/utils/support/transcription_credit.py",

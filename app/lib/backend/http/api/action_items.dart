@@ -201,6 +201,17 @@ class ActionItemsApi {
   final String _baseUrl;
   final ApiSend? _send;
 
+  Future<ApiResult<ActionItemWithMetadata>> moveProject(String id, String? workstreamId, bool Function() current) =>
+      executeApi<ActionItemWithMetadata>(
+        request: ApiRequest(
+            url: '${_baseUrl}v1/action-items/${Uri.encodeComponent(id)}',
+            method: 'PATCH',
+            body: jsonEncode({'workstream_id': workstreamId})),
+        send: _send,
+        canSend: current,
+        decode: (body) => wire.GeneratedActionItemResponse.fromJson(jsonDecode(body) as Map<String, dynamic>),
+      );
+
   /// Resolve a task independently of the visible, filtered task page.
   Future<ApiResult<ActionItemWithMetadata>> getById(String id) => executeApi<ActionItemWithMetadata>(
         request: ApiRequest(url: '${_baseUrl}v1/action-items/${Uri.encodeComponent(id)}', method: 'GET'),
@@ -261,8 +272,13 @@ Future<ActionItemWithMetadata?> createActionItem({
   String? conversationId,
   bool completed = false,
   String? idempotencyKey,
+  String? workstreamId,
 }) async {
-  var requestBody = {'description': description, 'completed': completed};
+  var requestBody = {
+    'description': description,
+    'completed': completed,
+    if (workstreamId != null) 'workstream_id': workstreamId
+  };
 
   if (dueAt != null) {
     requestBody['due_at'] = dueAt.toUtc().toIso8601String();

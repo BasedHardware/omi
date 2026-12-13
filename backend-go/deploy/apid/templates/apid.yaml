@@ -1,6 +1,42 @@
 {{- if or (not (kindIs "bool" .Values.trafficEnabled)) .Values.trafficEnabled }}
 {{- fail "this chart has no traffic admission" }}
 {{- end }}
+{{- $canary := .Values.canary }}
+{{- if not (kindIs "bool" $canary.enabled) }}
+{{- fail "canary.enabled must be a boolean" }}
+{{- end }}
+{{- if not (or (kindIs "int" $canary.weight) (kindIs "int64" $canary.weight) (kindIs "float64" $canary.weight)) }}
+{{- fail "canary.weight must be one of 0, 1, 10, 50, 100" }}
+{{- end }}
+{{- $weight := int $canary.weight }}
+{{- if or (ne (float64 $weight) (float64 $canary.weight)) (not (has $weight (list 0 1 10 50 100))) }}
+{{- fail "canary.weight must be one of 0, 1, 10, 50, 100" }}
+{{- end }}
+{{- if ne $canary.method "GET" }}
+{{- fail "the canary route admits only GET" }}
+{{- end }}
+{{- if ne $canary.path "/v2/desktop/update-policy" }}
+{{- fail "the canary route admits only /v2/desktop/update-policy" }}
+{{- end }}
+{{- if and (gt $weight 0) (not $canary.enabled) }}
+{{- fail "a positive canary.weight requires canary.enabled" }}
+{{- end }}
+{{- if $canary.enabled }}
+{{- if lt (int .Values.replicaCount) 2 }}
+{{- fail "the canary requires at least two replicas" }}
+{{- end }}
+{{- if not (regexMatch "^[a-z]([-a-z0-9]{0,61}[a-z0-9])?$" (toString $canary.negName)) }}
+{{- fail "canary.negName must be a NEG name" }}
+{{- end }}
+{{- $_ := required "canary.serviceAccountName is required" $canary.serviceAccountName }}
+{{- $_ := required "canary.firestoreProject is required" $canary.firestoreProject }}
+{{- $_ := required "canary.firestoreDatabase is required" $canary.firestoreDatabase }}
+{{- $_ := required "canary.flagsFirestoreProject is required" $canary.flagsFirestoreProject }}
+{{- $_ := required "canary.flagsFirestoreDatabase is required" $canary.flagsFirestoreDatabase }}
+{{- end }}
+{{- if not (has .Values.envStage (list "dev" "prod")) }}
+{{- fail "envStage must be dev or prod" }}
+{{- end }}
 {{- $labels := dict "app.kubernetes.io/name" "apid" "app.kubernetes.io/instance" .Release.Name }}
 {{- $repo := required "image.repository is required" .Values.image.repository }}
 {{- $image := "" }}
@@ -29,6 +65,9 @@ spec:
         service_name: apid
         omi_image_revision: {{ .Values.image.digest | trimPrefix "sha256:" | trunc 40 | quote }}
     spec:
+      {{- if $canary.enabled }}
+      serviceAccountName: {{ $canary.serviceAccountName | quote }}
+      {{- end }}
       automountServiceAccountToken: false
       terminationGracePeriodSeconds: 35
       securityContext:
@@ -38,10 +77,22 @@ spec:
       containers:
         - name: apid
           image: {{ $image | quote }}
+          {{- if $canary.enabled }}
+          # /health (desktop) answers the load balancer health check without a store read.
+          args: ["--mode=read-only", "--allowlist=desktop,updates", "--listen=0.0.0.0:8080", "--ops-listen=127.0.0.1:9090"]
+          {{- else }}
           args: ["--mode=read-only", "--allowlist=desktop", "--listen=127.0.0.1:8080", "--ops-listen=127.0.0.1:9090"]
+          {{- end }}
           env:
+            - {name: OMI_ENV_STAGE, value: {{ .Values.envStage | quote }}}
             - {name: REDIS_DB_HOST, value: {{ required "redisHost is required" .Values.redisHost | quote }}}
             - {name: REDIS_DB_PORT, value: "6379"}
+            {{- if $canary.enabled }}
+            - {name: FIRESTORE_PROJECT, value: {{ $canary.firestoreProject | quote }}}
+            - {name: FIRESTORE_DATABASE_ID, value: {{ $canary.firestoreDatabase | quote }}}
+            - {name: OMI_FLAGS_FIRESTORE_PROJECT, value: {{ $canary.flagsFirestoreProject | quote }}}
+            - {name: OMI_FLAGS_FIRESTORE_DATABASE, value: {{ $canary.flagsFirestoreDatabase | quote }}}
+            {{- end }}
           ports:
             - {name: http, containerPort: 8080}
             - {name: ops, containerPort: 9090}
@@ -64,9 +115,18 @@ apiVersion: v1
 kind: Service
 metadata:
   name: {{ .Release.Name }}
+  {{- if $canary.enabled }}
+  annotations:
+    cloud.google.com/neg: {{ printf "{\"exposed_ports\": {\"8080\": {\"name\": \"%s\"}}}" $canary.negName | quote }}
+  {{- end }}
 spec:
   type: ClusterIP
+  {{- if $canary.enabled }}
+  # Canary only: publish pod endpoints to the standalone NEG.
+  selector: {{ toYaml $labels | nindent 4 }}
+  {{- else }}
   # Reserve the private name without publishing any pod endpoints.
+  {{- end }}
   ports:
     - {name: http, port: 8080, targetPort: 8080}
 {{- if gt (int .Values.replicaCount) 0 }}
@@ -79,4 +139,14 @@ spec:
   maxUnavailable: 1
   selector:
     matchLabels: {{ toYaml $labels | nindent 6 }}
+{{- end }}
+{{- if $canary.enabled }}
+---
+# The declared stage for omi-deployer; the URL map is changed only by canary.py's plan.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-canary-route
+data:
+  route.json: {{ dict "method" $canary.method "path" $canary.path "weight" $weight "neg" $canary.negName "revision" (.Values.image.digest | trimPrefix "sha256:" | trunc 40) "inverse" (dict "weight" 0) | toJson | quote }}
 {{- end }}

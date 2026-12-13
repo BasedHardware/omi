@@ -297,6 +297,10 @@
     "Pendant Stop Question Answered",
     "Pendant Stop Question Dismissed",
     "Capture Day Marked",
+    "Skip Day Silence Day Recorded",
+    "Skip Day Recording Days",
+    "First Week Silence Day Recorded",
+    "First Week Recording Days",
     "Add MCP Server Opened",
     "MCP Active",
     "Agent Key Created",
@@ -1056,7 +1060,8 @@
    "identified": true,
    "purpose": "product",
    "reader": [
-    "contracts/analytics/consumers/ios-accessory-setup-outcomes.sql"
+    "contracts/analytics/consumers/ios-accessory-setup-outcomes.sql",
+    "contracts/analytics/consumers/ios-accessory-picker-discovery.sql"
    ]
   },
   "Connect Accessory Saved Device": {
@@ -2029,7 +2034,9 @@
    "purpose": "ops",
    "reader": [
     "contracts/analytics/consumers/device-link-build-health.hogql",
-    "contracts/analytics/consumers/capture-stall-prevalence.hogql"
+    "contracts/analytics/consumers/capture-stall-prevalence.hogql",
+    "contracts/analytics/consumers/home-discovery-wear.hogql",
+    "contracts/analytics/consumers/home-quiet-owner-wear.hogql"
    ],
    "waiver": {
     "by": "David Zhang",
@@ -3692,6 +3699,42 @@
    "note": "Server mark (backend/utils/capture_day_mark.py): at most one row per account per captured UTC day, sent when the account's first kept live, sync or desktop conversation from that day is stored. Kept in full because its reader counts captured days per account. The estimate predates first data and is the midpoint of two measured bounds over 2026-11-21..27, the last full week before the keep-list default sampled the phone events at 2%: the mean daily number of accounts whose app reported a saved, kept conversation (Memory Created) or a desktop recording (about 1,900, low because the app does not see conversations created while it is closed), and the mean daily number of accounts with any phone or desktop capture event (about 2,610, high because a session with no kept conversation sends no mark). Replace it with a 7-day count once live.",
    "preserve_coverage": true
   },
+  "Skip Day Silence Day Recorded": {
+   "est_events_per_day": 407,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "product/experiments/skip-day-silence-push.md"
+   ],
+   "note": "Server outcome of the skip-day-silence-push experiment (backend/utils/other/skip_day_silence_push.py): one row per due moment, 48 hours after it (for the 24 hours after it), both arms. Kept in full because the experiment's primary metric reads it per account. The estimate predates first data: the read-only replay of 2026-12-06..12 gave 3,740 due moments in 7 days, 23.9% of them excluded as connected without a conversation, at 100% enrollment. Replace it with a 7-day count once live."
+  },
+  "Skip Day Recording Days": {
+   "est_events_per_day": 132,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "product/experiments/skip-day-silence-push.md"
+   ],
+   "note": "Server outcome of the skip-day-silence-push experiment: one row per exposed account, 8 days after its first due moment (for the 7 days from it), both arms. Kept in full because the secondary metric and the uninstall guard read it per account. The estimate predates first data: about 66 new first-due accounts per arm per day in the 2026-12-06..12 replay at 100% enrollment. Replace it with a 7-day count once live."
+  },
+  "First Week Silence Day Recorded": {
+   "est_events_per_day": 420,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "product/experiments/first-week-daily-silence-push.md"
+   ],
+   "note": "Server outcome of the first-week-daily-silence-push experiment (backend/utils/other/first_week_silence_push.py): one row per due moment, 48 hours after it (for the 24 hours after it), both arms. Kept in full because the experiment's primary metric (visible_conversation_within_24h on first_due) reads it per account; the 2% default sample would leave a handful of rows a day. The estimate predates first data: the read-only replay of 2026-12-06..12 gave 337-597 due moments a day across both arms at 100% enrollment, before the 13.5% connected-without-conversation exclusion. Replace it with a 7-day count once live."
+  },
+  "First Week Recording Days": {
+   "est_events_per_day": 65,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "product/experiments/first-week-daily-silence-push.md"
+   ],
+   "note": "Server outcome of the first-week-daily-silence-push experiment: one row per exposed account from day 16 (days_with_conversation, days 1 to 14), both arms. Kept in full because the secondary metric reads it per account. The estimate predates first data: about 31 new first-due accounts per arm per day in the 2026-12-06..12 replay at 100% enrollment. Replace it with a 7-day count once live."
+  },
   "Capture Stall Episode": {
    "est_events_per_day": 3900,
    "identified": true,
@@ -3755,6 +3798,76 @@
    ],
    "note": "Mobile Home agent card swiped away. Kept in full (waiver raised to 685 on 2026-12-05). Pre-launch upper estimate (agent connect rework); replace with a 7-day count once a release carries it."
   },
+   "Home Mac Card Shown": {
+    "est_events_per_day": 700,
+    "identified": true,
+    "purpose": "product",
+    "reader": [
+     "contracts/analytics/consumers/home-discovery-prompts.sql"
+    ],
+    "note": "Mobile discovery prompt event. Pre-launch estimate based on existing Home agent card traffic.",
+    "sampled": "2% default (not on the keep list); readers weight by omi_sample_pct."
+   },
+   "Home Mac Card Tapped": {
+    "est_events_per_day": 100,
+    "identified": true,
+    "purpose": "product",
+    "reader": [
+     "contracts/analytics/consumers/home-discovery-prompts.sql"
+    ],
+    "note": "Mobile discovery prompt event. Pre-launch estimate based on existing Home agent card traffic.",
+    "sampled": "2% default (not on the keep list); readers weight by omi_sample_pct."
+   },
+   "Home Mac Card Dismissed": {
+    "est_events_per_day": 150,
+    "identified": true,
+    "purpose": "product",
+    "reader": [
+     "contracts/analytics/consumers/home-discovery-prompts.sql"
+    ],
+    "note": "Mobile discovery prompt event. Pre-launch estimate based on existing Home agent card traffic.",
+    "sampled": "2% default (not on the keep list); readers weight by omi_sample_pct."
+   },
+   "Home Tasks Card Shown": {
+    "est_events_per_day": 700,
+    "identified": true,
+    "purpose": "product",
+    "reader": [
+     "contracts/analytics/consumers/home-discovery-prompts.sql"
+    ],
+    "note": "Mobile discovery prompt event. Pre-launch estimate based on existing Home agent card traffic.",
+    "sampled": "2% default (not on the keep list); readers weight by omi_sample_pct."
+   },
+   "Home Tasks Card Tapped": {
+    "est_events_per_day": 180,
+    "identified": true,
+    "purpose": "product",
+    "reader": [
+     "contracts/analytics/consumers/home-discovery-prompts.sql"
+    ],
+    "note": "Mobile discovery prompt event. Pre-launch estimate based on existing Home agent card traffic.",
+    "sampled": "2% default (not on the keep list); readers weight by omi_sample_pct."
+   },
+   "Home Tasks Card Dismissed": {
+    "est_events_per_day": 120,
+    "identified": true,
+    "purpose": "product",
+    "reader": [
+     "contracts/analytics/consumers/home-discovery-prompts.sql"
+    ],
+    "note": "Mobile discovery prompt event. Pre-launch estimate based on existing Home agent card traffic.",
+    "sampled": "2% default (not on the keep list); readers weight by omi_sample_pct."
+   },
+   "Settings Get Mac Tapped": {
+    "est_events_per_day": 60,
+    "identified": true,
+    "purpose": "product",
+    "reader": [
+     "contracts/analytics/consumers/home-discovery-prompts.sql"
+    ],
+    "note": "Mobile discovery prompt event. Pre-launch estimate based on existing Home agent card traffic.",
+    "sampled": "2% default (not on the keep list); readers weight by omi_sample_pct."
+   },
   "Home Sample Conversation Shown": {
    "est_events_per_day": 160,
    "identified": true,

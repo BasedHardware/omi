@@ -104,7 +104,7 @@ const FreeCapOffer _plain = (price: _yearly, trialDays: null);
 
 /// The label the sheet shows for [usage], through the real sheet.
 Future<String?> _line(WidgetTester tester, UsageProvider usage) async {
-  await tester.pumpWidget(_app(FreeCapSheet(capMinutes: 300, offer: freeCapUpgradeOffer(usage), onChoice: (_) {})));
+  await tester.pumpWidget(_app(FreeCapSheet(offer: freeCapUpgradeOffer(usage), onChoice: (_) {})));
   final line = find.byKey(const Key('free_cap_price'));
   return line.evaluate().isEmpty ? null : tester.widget<Text>(line).data;
 }
@@ -117,7 +117,7 @@ double _bottomInset(WidgetTester tester) =>
 Future<void> _open(WidgetTester tester, UsageProvider usage) async {
   await tester.pumpWidget(_app(Builder(
     builder: (context) => TextButton(
-      onPressed: () => showFreeCapSheet(context, capMinutes: 300, usage: usage),
+      onPressed: () => showFreeCapSheet(context, usage: usage),
       child: const Text('open'),
     ),
   )));
@@ -140,7 +140,7 @@ void main() {
   group('free cap sheet', () {
     testWidgets('Omi Pro comes first and each choice is returned', (tester) async {
       final choices = <FreeCapChoice>[];
-      await tester.pumpWidget(_app(FreeCapSheet(capMinutes: 300, onChoice: choices.add)));
+      await tester.pumpWidget(_app(FreeCapSheet(onChoice: choices.add)));
       final upgrade = tester.getTopLeft(find.byKey(const Key('free_cap_upgrade')));
       final phone = tester.getTopLeft(find.byKey(const Key('free_cap_phone')));
       expect(upgrade.dy, lessThan(phone.dy));
@@ -150,7 +150,7 @@ void main() {
     });
 
     testWidgets('the offer Upgrade opens sits under it, in full contrast', (tester) async {
-      await tester.pumpWidget(_app(FreeCapSheet(capMinutes: 300, offer: _plain, onChoice: (_) {})));
+      await tester.pumpWidget(_app(FreeCapSheet(offer: _plain, onChoice: (_) {})));
       final price = find.byKey(const Key('free_cap_price'));
       expect(find.text('US\$269.91/year'), findsOneWidget);
       expect(tester.widget<Text>(price).style?.color, OmiColors.textPrimary);
@@ -160,19 +160,19 @@ void main() {
     });
 
     testWidgets('while prices load one silent line is held, so nothing moves when the price arrives', (tester) async {
-      await tester.pumpWidget(_app(FreeCapSheet(capMinutes: 300, loading: true, onChoice: (_) {})));
+      await tester.pumpWidget(_app(FreeCapSheet(loading: true, onChoice: (_) {})));
       expect(find.textContaining(r'$'), findsNothing);
       final held = find.ancestor(of: find.byKey(const Key('free_cap_price')), matching: find.byType(ExcludeSemantics));
       expect(tester.widget<ExcludeSemantics>(held.first).excluding, isTrue);
       final upgrade = tester.getRect(find.byKey(const Key('free_cap_upgrade')));
       final phone = tester.getRect(find.byKey(const Key('free_cap_phone')));
-      await tester.pumpWidget(_app(FreeCapSheet(capMinutes: 300, offer: _plain, onChoice: (_) {})));
+      await tester.pumpWidget(_app(FreeCapSheet(offer: _plain, onChoice: (_) {})));
       expect(tester.getRect(find.byKey(const Key('free_cap_upgrade'))), upgrade);
       expect(tester.getRect(find.byKey(const Key('free_cap_phone'))), phone);
     });
 
     testWidgets('no price once loading ends: no line and no gap left in the card', (tester) async {
-      await tester.pumpWidget(_app(FreeCapSheet(capMinutes: 300, onChoice: (_) {})));
+      await tester.pumpWidget(_app(FreeCapSheet(onChoice: (_) {})));
       expect(find.byKey(const Key('free_cap_price')), findsNothing);
       // The card's padding under Upgrade equals its padding above the plan name.
       expect(_bottomInset(tester), _topInset(tester));

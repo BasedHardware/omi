@@ -294,7 +294,8 @@ func (s sessionHTTP) status(w http.ResponseWriter, r *http.Request, uid string) 
 		batchComputeError(w, http.StatusNotFound)
 		return
 	}
-	ctx := r.Context()
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
 	var status sessionstore.UploadStatus
 	err := s.queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
 		var err error

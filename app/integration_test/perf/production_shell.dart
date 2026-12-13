@@ -1,5 +1,5 @@
 // Derived by python3 tool/perf_shell.py from main.dart. Do not hand edit.
-// Extracted shell SHA256 (imports, telemetry field, builder chain): 4b47ee7533e30fdd4546894c47fc0325545bad2a899d49efa1e3b04d50b60832
+// Extracted shell SHA256 (imports, telemetry field, builder chain): c8d85735273aa1dfa5a8d849fd4a195ae1c11fe9cbda2e7ba032e22acb58fcc6
 // ignore_for_file: unused_import, unnecessary_import
 import 'package:omi/services/live_preview/live_preview_setup.dart';
 import 'package:omi/services/on_device/on_device_background.dart';
@@ -148,6 +148,7 @@ class _PerfProductionShellState extends State<PerfProductionShell> {
     identityEpoch: () => AnalyticsManager.identityEpoch,
     diagnosticsEnabled: () => SharedPreferencesUtil().devLogsToFileEnabled,
   );
+  final ScreenContextObserver _screenContext = ScreenContextObserver();
   @override
   void initState() {
     super.initState();
@@ -176,7 +177,7 @@ class _PerfProductionShellState extends State<PerfProductionShell> {
               debugShowCheckedModeBanner: F.env == Environment.dev,
               title: F.title,
               navigatorKey: MyApp.navigatorKey,
-              navigatorObservers: [if (!PhysicalQualification.enabled) _performanceTelemetry],
+              navigatorObservers: [if (!PhysicalQualification.enabled) _performanceTelemetry, _screenContext],
               locale: context.watch<LocaleProvider>().locale,
               localizationsDelegates: const [
                 AppLocalizations.delegate,

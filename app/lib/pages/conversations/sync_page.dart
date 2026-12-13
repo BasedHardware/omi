@@ -632,7 +632,8 @@ class _SyncPageState extends State<SyncPage> {
           : l.syncCardProcessing;
       subtitle = l.syncProcessingBackgroundHint;
     } else if (_failed.attentionCount + _pending.attentionCount > 0) {
-      title = l.syncCardNeedsAttention(_failed.attentionCount + _pending.attentionCount + _synced.attentionCount);
+      title =
+          '${l.activityNeedsAttention} · ${l.captureRecordingsCount(_failed.attentionCount + _pending.attentionCount + _synced.attentionCount)}';
       if (_synced.attentionCount > 0) subtitle = l.transcriptionUnavailable;
     } else if (audio.hasWaiting && !audio.hasNewAudio) {
       // Only backup copies of conversations the server already has: nothing is on its way
@@ -722,27 +723,31 @@ class _SyncPageState extends State<SyncPage> {
     Widget chip(WalStatusFilter filter, String label, int count) {
       final selected = syncProvider.statusFilter == filter;
       return Expanded(
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: () => syncProvider.setStatusFilter(filter),
-          child: Container(
-            margin: const EdgeInsets.symmetric(horizontal: 2),
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: selected ? OmiColors.textPrimary.withValues(alpha: 0.08) : Colors.transparent,
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Text(
-              count > 0 ? '$label  $count' : label,
-              style: TextStyle(
-                color: selected ? OmiColors.textPrimary : OmiColors.textTertiary,
-                fontSize: 13,
-                fontWeight: selected ? FontWeight.w500 : FontWeight.w400,
+        child: Semantics(
+            button: true,
+            selected: selected,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => syncProvider.setStatusFilter(filter),
+              child: Container(
+                constraints: const BoxConstraints(minHeight: kOmiMinTapTarget),
+                margin: const EdgeInsets.symmetric(horizontal: 2),
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: selected ? OmiColors.textPrimary.withValues(alpha: 0.08) : Colors.transparent,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  count > 0 ? '$label  $count' : label,
+                  style: TextStyle(
+                    color: selected ? OmiColors.textPrimary : OmiColors.textTertiary,
+                    fontSize: 13,
+                    fontWeight: selected ? FontWeight.w500 : FontWeight.w400,
+                  ),
+                ),
               ),
-            ),
-          ),
-        ),
+            )),
       );
     }
 
@@ -765,16 +770,12 @@ class _SyncPageState extends State<SyncPage> {
     final needsAttention = isPending && context.read<SyncProvider>().needsAttentionWalsCount > 0;
     return OmiEmptyState(
       glyph: FaIcon(
-        isPending && !needsAttention
-            ? FontAwesomeIcons.circleCheck
-            : isCorrupted
-                ? FontAwesomeIcons.triangleExclamation
-                : FontAwesomeIcons.clockRotateLeft,
+        (isPending && !needsAttention) || isCorrupted ? FontAwesomeIcons.circleCheck : FontAwesomeIcons.clockRotateLeft,
       ),
       title: isPending
           ? context.l10n.noPendingRecordings
           : isCorrupted
-              ? context.l10n.syncStatusFileUnavailable
+              ? context.l10n.noFailedRecordings
               : context.l10n.noProcessedRecordings,
       message: isPending && !needsAttention ? context.l10n.allCaughtUp : null,
     );

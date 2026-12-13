@@ -26,7 +26,10 @@ env TEST_FIRESTORE_REQUIRED=1 ./scripts/with-firestore.sh go test -race -count=1
 ```
 
 Only exact GET paths are served. Both addresses require literal loopback IPs
-and numeric ports. Port zero is allowed only for the listener. Each flag may
+and numeric ports. The one exception: `--mode=read-only` may bind the API
+listener to `0.0.0.0:<port>` for the dark canary NEG
+([deploy/apid](../../deploy/apid/README.md)); ops stays on loopback.
+Port zero is allowed only for the loopback listener. Each flag may
 appear once. Startup validates and snapshots the public JWKS (64 KiB maximum,
 unique key IDs, RSA keys of at least 2048 bits). Restart to pick up key changes.
 The bound address is printed on stdout and JSON logs go to stderr. An unavailable
@@ -46,9 +49,9 @@ go run ./cmd/apid --dump-routes --mode=read-only
 ```
 
 The registry includes the 23 D4 units and the nine first-party GETs from
-integrations. Its 267 routes include 143 read handlers (116 pure and 27 with
+integrations plus two full-mode userstail routes. Its 269 routes include 143 read handlers (116 pure and 27 with
 cache access). By HTTP method these are **132 GETs**, 10 POSTs and one HEAD.
-The other 124 handlers declare mutations, including 21 GETs.
+The other 126 handlers declare mutations, including 22 GETs.
 
 Of the 132 read GETs, 33 declare `auth_activity=with_activity_hooks`.
 They require full mode because admission can write. The emulator hook counts
@@ -86,8 +89,9 @@ allowlist before any client opens.
 | user-content | 23 | 8 | 8 | 1 | 1 |
 | user-notifications | 8 | 0 | 0 | 0 | 0 |
 | users | 18 | 9 | 9 | 9 | 9 |
+| userstail | 2 | 0 | 0 | 0 | 0 |
 | workstreams | 15 | 5 | 5 | 0 | 0 |
-| **Total** | 267 | 143 | 132 | 110 | 99 |
+| **Total** | 269 | 143 | 132 | 110 | 99 |
 
 The smoke script builds Dockerfile.apid and compares the host and container
 JSON byte for byte for both inventories and the 18-unit read allowlist.

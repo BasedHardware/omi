@@ -8,5 +8,87 @@ are admitted. The tag is only for zero-replica renders.
 
 The API and ops listeners bind to loopback ports 8080 and 9090. Kubelet runs
 the binary's own `--probe` command inside the container. The 35-second grace
-covers HTTP shutdown and the final ops shutdown. Traffic requires a separate
-listener and route contract. To return to dark idle, set `replicaCount=0`.
+covers HTTP shutdown and the final ops shutdown. `trafficEnabled` stays false:
+the only traffic admission is the canary below. To return to dark idle, set
+`replicaCount=0`.
+
+## Update-policy canary
+
+The first Go API route is `GET /v2/desktop/update-policy` on `api.omi.me`. It
+is off in chart defaults (`canary.enabled: false`, `canary.weight: 0`), and
+the chart refuses any other method or path, a weight outside 0, 1, 10, 50 and
+100, or a positive weight while disabled (`test_canary.py`).
+
+`canary.enabled=true` requires at least two pinned replicas, a NEG name, an
+existing Kubernetes service account with read access to
+`desktop_update_policy/current` and the flag store, the primary Firestore
+project and database (prod `based-hardware` / `omi-uc1`; apid refuses any
+other prod database at startup), and the flag store project and database
+(prod `based-hardware` / `omi-flags`). The flag store feeds the
+`maintenance_notice` overlay that Python applies on this route; seed an active
+notice in the parity cohort. It then:
+
+- serves `--mode=read-only --allowlist=desktop,updates` on `0.0.0.0:8080`
+  (only read-only mode may leave loopback; ops stays on loopback);
+- gives the Service a selector and a standalone NEG annotation;
+- renders `<release>-canary-route`, the declared stage and revision.
+
+Enabling sends no traffic. Only the api.omi.me URL map routes requests, and
+only `canary.py plan` changes it, one stage at a time behind the map
+fingerprint. The path rule matches all methods. apid mounts only GET and
+handles CORS preflights before routing.
+
+### Prerequisites, each separately approved
+
+1. Workload Identity binding for the service account: IAM, David's approval.
+2. LB operator creates the NEG backend service
+   `custom-domains-api-omi-me-apid-49a4-be` with the API Cloud Armor policy,
+   full request logging and an HTTP health check on `/health` port 8080
+   (the desktop unit's fixed answer, no store read).
+3. Release names the deployer and the 1% window; the receipt-wait runbook's
+   operator commands apply with `canary.py plan` in place of its planner.
+
+### Stages and rollback
+
+`omi-deployer` steps `0 → 1 → 10 → 50 → 100`. Each step: read the live map,
+`python3 canary.py plan MAP.json --from-weight F --to-weight T`, apply the
+patch, set `canary.weight=T`. After each window it runs
+`python3 canary.py gate OBS.json --revision <omi_image_revision> --weight T`.
+The observation covers one window for exactly one apid revision, split into
+the canary and incumbent arms by backend service:
+
+| Check | Limit (`canary.json`) |
+| --- | --- |
+| 5xx share | ≤ 0.1%, and ≤ incumbent + 0.05 points |
+| p99 latency | ≤ 1000 ms and ≤ max(1.25 × incumbent, incumbent + 50 ms) |
+| Parity (body and headers against Python, `scripts/parity`) | 0 mismatches; `Content-Type: application/json` |
+| Non-GET on the canary arm | 405, with an exception for OPTIONS at 200 or 400 |
+| Data | ≥ 60 min, ≥ 300 canary requests, ≥ 1 parity sample, else HOLD |
+
+From that same load-balancer window, supply
+`canary.non_get` as `{"requests": 5, "status_405": 3, "options_status_200_or_400": 2}`.
+Count every non-GET request in `requests` and every non-GET 405 in `status_405`.
+For `options_status_200_or_400`, count only entries with
+`httpRequest.requestMethod = "OPTIONS"` and `httpRequest.status` equal to 200
+or 400. Include the field with a zero count when there are no such entries.
+The gate uses this count for preflights. Plain OPTIONS reaching the router
+must return 405. The arm-wide request, 5xx and latency measurements still
+include preflights.
+
+At 100% the incumbent arm is empty, so the observation carries `baseline`: the
+incumbent's 5xx count, requests and p99 from the last 50% window. Without one,
+relative checks cannot run and the gate HOLDs; absolute limits still roll back.
+`ADVANCE` names the next stage, `SERVING` means 100% passed. Any breach returns
+`ROLLBACK` to weight 0, even on thin data. The inverse from any stage is
+`plan --to-weight 0`, which removes the rule so requests fall back to `backend`
+at once. The planner verifies that destination at every stage.
+`canary.enabled=false` afterwards removes the NEG endpoints.
+
+### Python handler deletion readiness
+
+Once 100% has passed a full gate window and one more day without rollback,
+delete `get_desktop_update_policy_endpoint` (`@router.get("/v2/desktop/update-policy")`)
+in `backend/routers/updates.py`, with its `DesktopUpdatePolicyResponse` model
+and tests in `backend/tests/unit/test_desktop_updates.py`. Keep
+`database/desktop_update_policy.py` while other callers use it. Until then the
+Python handler is the inverse and must stay deployable.

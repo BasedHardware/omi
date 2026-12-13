@@ -2,7 +2,7 @@
 
 import logging
 
-from database.batch_pipeline_projection_protocol import ProjectionReplay
+from database.batch_pipeline_projection_protocol import DeletedTargetRefused, ProjectionReplay
 from utils.observability.fallback import record_fallback
 from utils.batch_pipeline.projection_hold_observability import HoldReason, log_projection_hold
 
@@ -45,3 +45,17 @@ def persist_disposition(
     else:
         logger.info('event=batch_projection action=assignment outcome=superseded')
     return receipt
+
+
+def settle_deleted(session, error):
+    """The no-text deletion disposition for a ``conversation_deleted`` refusal.
+
+    When no input of the row is deleted, the refusing conversation was an output; the
+    refusal carries it, and the row's part count, so the head park can recheck that deletion (#28140).
+    """
+    try:
+        return persist_disposition(session, privacy_deleted=True)
+    except DeletedTargetRefused as refused:
+        refused.conversation_id = error.conversation_id
+        refused.part_count = getattr(session, 'part_count', 1)
+        raise

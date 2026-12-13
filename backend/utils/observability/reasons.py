@@ -1046,6 +1046,15 @@ def reason_label(family: ReasonFamily, value: object, enum: type[StrEnum]) -> st
     return _reason_label(family, value, enum)
 
 
+class AllowanceGraceOutcome(StrEnum):
+    """``omi_batch_allowance_auto_grace_total{outcome}``: one per owner check that reached a grace decision."""
+
+    UNKNOWN = 'unknown'
+    GRANTED = 'granted'
+    DEFERRED = 'deferred'
+    FAILED = 'failed'
+
+
 class BatchCleanupRowOutcome(StrEnum):
     """``omi_batch_pipeline_cleanup_rows_total{outcome}``: one per due artifact receipt cleanup handled (SCA-8001)."""
 
@@ -1285,6 +1294,7 @@ class BatchRealtimeWebhookOutcome(StrEnum):
     SKIPPED_NO_CONSUMER = 'skipped_no_consumer'
     SKIPPED_DEDUPE = 'skipped_dedupe'
     DROPPED_FULL = 'dropped_full'
+    DROPPED_SHUTDOWN = 'dropped_shutdown'
     ERROR = 'error'
 
 
