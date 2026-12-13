@@ -175,3 +175,286 @@ def test_shared_search_treats_naive_dates_as_utc_even_with_aware_end(core):
     assert vector.query_vectors.call_args.kwargs['starts_at'] == int(
         datetime(2026, 10, 1, tzinfo=timezone.utc).timestamp()
     )
+
+
+@pytest.fixture
+def memory_core():
+    service_instance = SimpleNamespace(
+        search_mcp=Mock(return_value=[]),
+        read_page=Mock(
+            return_value=SimpleNamespace(
+                memories=[],
+                next_cursor=None,
+                truncated=False,
+            )
+        ),
+    )
+    service_cls = Mock(return_value=service_instance)
+    telemetry = Mock()
+    with stub_modules(
+        {
+            'database._client': module(
+                'database._client', db=object(), document_id_from_seed=lambda *args, **kwargs: 'doc-id'
+            ),
+            'testing.parity_pack_v0.live_capture': module(
+                'testing.parity_pack_v0.live_capture', capture_memory_write=Mock()
+            ),
+            'utils.llm.memories': module('utils.llm.memories', identify_category_for_memory=Mock()),
+            'utils.mcp_dates': module(
+                'utils.mcp_dates',
+                localize_timestamps=lambda payload, _zone: payload,
+                resolve_timezone=lambda *_args, **_kwargs: None,
+            ),
+            'utils.memory.memory_api_contract': module(
+                'utils.memory.memory_api_contract',
+                MemoryApiExposure=SimpleNamespace(CANONICAL='canonical'),
+                memory_api_payload=lambda m, _: m,
+                memory_provenance_timestamps=lambda m: {
+                    'source_at': m.get('source_at', '2026-10-01T00:00:00Z'),
+                    'extracted_at': m.get('extracted_at', '2026-10-01T00:05:00Z'),
+                },
+            ),
+            'utils.memory.memory_service': module('utils.memory.memory_service', MemoryService=service_cls),
+            'utils.memory.memory_system': module(
+                'utils.memory.memory_system', MemorySystem=SimpleNamespace(CANONICAL='canonical')
+            ),
+            'utils.memory.default_read_rollout': module(
+                'utils.memory.default_read_rollout', MemoryReadDecision=SimpleNamespace(USE_MEMORY='use_memory')
+            ),
+            'utils.memory.product_authorization': module(
+                'utils.memory.product_authorization',
+                ProductAuthorizationContext=object,
+                authorize_memory_external_default_memory_read=Mock(return_value=SimpleNamespace(allowed=True)),
+                authorize_memory_external_default_memory_write=Mock(return_value=SimpleNamespace(allowed=True)),
+            ),
+            'utils.observability.fallback': module('utils.observability.fallback', record_fallback=telemetry),
+            'utils.other.endpoints': module(
+                'utils.other.endpoints',
+                check_rate_limit_context=Mock(),
+                check_rate_limit_inline=Mock(),
+            ),
+        }
+    ):
+        handler = load_module_fresh(
+            'utils.mcp_server.handlers.memories', str(BACKEND / 'utils/mcp_server/handlers/memories.py')
+        )
+        yield handler, service_instance, telemetry
+
+
+def _memory_item(
+    mid: str,
+    content: str,
+    *,
+    category: str = 'system',
+    is_locked: bool = False,
+    user_review=None,
+    invalid_at=None,
+    tags=None,
+    capture_confidence=0.88,
+    veracity='stated',
+):
+    return SimpleNamespace(
+        model_dump=lambda mode='json': {
+            'id': mid,
+            'content': content,
+            'category': category,
+            'is_locked': is_locked,
+            'user_review': user_review,
+            'invalid_at': invalid_at,
+            'tags': tags or [],
+            'capture_confidence': capture_confidence,
+            'veracity': veracity,
+        }
+    )
+
+
+def test_indexed_memory_search_preserves_project_fields_projection(memory_core):
+    handler, service, telemetry = memory_core
+    service.search_mcp.return_value = [
+        {
+            'id': 'indexed-1',
+            'content': 'Budget approved',
+            'category': 'work',
+            'relevance_score': 0.95,
+            'source_at': '2026-10-01T00:00:00Z',
+            'extracted_at': '2026-10-01T00:05:00Z',
+            'capture_confidence': 0.92,
+            'veracity': 'verified',
+        }
+    ]
+    result = handler.search_memories_core('owner', 'budget', limit=10)
+    assert result['memories'][0]['capture_confidence'] == 0.92
+    assert result['memories'][0]['veracity'] == 'verified'
+    service.search_mcp.assert_called_once_with(
+        'owner', 'budget', limit=10, project_fields=handler._memory_search_fields
+    )
+    service.read_page.assert_not_called()
+    telemetry.assert_not_called()
+
+
+def test_empty_memory_vectors_recover_lexical_matches_without_outage_telemetry(memory_core):
+    handler, service, telemetry = memory_core
+    service.read_page.return_value = SimpleNamespace(
+        memories=[
+            _memory_item('locked-hit', 'User quarterly budget target is 50k', is_locked=True),
+            _memory_item('activity-hit', 'Focused on quarterly budget spreadsheet', tags=['activity']),
+            _memory_item(
+                'lexical-hit',
+                'Agreed quarterly budget cap with finance team',
+                category='work',
+                capture_confidence=0.91,
+                veracity='verified',
+            ),
+        ],
+        next_cursor='page-2',
+        truncated=False,
+    )
+    result = handler.search_memories_core('owner', 'quarterly budget', limit=10)
+    assert [m['id'] for m in result['memories']] == ['lexical-hit']
+    row = result['memories'][0]
+    assert row['relevance_score'] == 1.0
+    assert row['source_at'] == '2026-10-01T00:00:00Z'
+    assert row['extracted_at'] == '2026-10-01T00:05:00Z'
+    assert row['capture_confidence'] == 0.91
+    assert row['veracity'] == 'verified'
+    assert result['search_coverage'] == 'eligible_indexed_memories_with_lexical_recovery'
+    assert 'message' not in result
+    # Healthy-index no-hit must not fire outage fallback telemetry and scans at most 1 page with a request budget.
+    telemetry.assert_not_called()
+    assert service.read_page.call_count == 1
+    budget = service.read_page.call_args.kwargs['request_budget']
+    assert budget.max_documents == handler._MEMORY_LEXICAL_NO_HIT_MAX_DOCUMENTS
+
+
+def test_lexical_fallback_excludes_rejected_and_invalidated_memories(memory_core):
+    handler, service, _ = memory_core
+    service.read_page.return_value = SimpleNamespace(
+        memories=[
+            _memory_item('rejected-hit', 'Quarterly budget rejected by user', user_review=False),
+            _memory_item('invalid-hit', 'Quarterly budget superseded record', invalid_at='2026-10-02T00:00:00Z'),
+            _memory_item('valid-hit', 'Quarterly budget approved for Q4', category='work'),
+        ],
+        next_cursor=None,
+        truncated=False,
+    )
+    result = handler.search_memories_core('owner', 'quarterly budget', limit=10)
+    assert [m['id'] for m in result['memories']] == ['valid-hit']
+
+
+def test_lexical_fallback_non_ascii_query_does_not_match_unrelated_page(memory_core):
+    handler, service, telemetry = memory_core
+    service.read_page.return_value = SimpleNamespace(
+        memories=[
+            _memory_item('unrelated-1', 'She said the table is better than before'),
+            _memory_item('unrelated-2', 'Best notes from Tuesday standup meeting'),
+        ],
+        next_cursor=None,
+        truncated=False,
+    )
+    result = handler.search_memories_core('owner', 'bütçe', limit=10)
+    assert result['memories'] == []
+    assert result['search_coverage'] == 'eligible_indexed_memories'
+    telemetry.assert_not_called()
+
+
+def test_lexical_fallback_short_token_query_does_not_match_unrelated_substring(memory_core):
+    handler, service, telemetry = memory_core
+    service.read_page.return_value = SimpleNamespace(
+        memories=[
+            _memory_item('unrelated-said', 'She said the quarterly plan is ready'),
+            _memory_item('unrelated-paid', 'Paid the invoice yesterday morning'),
+        ],
+        next_cursor=None,
+        truncated=False,
+    )
+    result = handler.search_memories_core('owner', 'ai', limit=10)
+    assert result['memories'] == []
+    assert result['search_coverage'] == 'eligible_indexed_memories'
+    telemetry.assert_not_called()
+
+
+def test_memory_index_outage_emits_typed_fallback_telemetry_and_coverage(memory_core, caplog):
+    handler, service, telemetry = memory_core
+    service.search_mcp.side_effect = RuntimeError('secret vector payload')
+    service.read_page.return_value = SimpleNamespace(
+        memories=[_memory_item('lexical-hit', 'Agreed quarterly budget cap with finance team', category='work')],
+        next_cursor=None,
+        truncated=False,
+    )
+    with caplog.at_level('WARNING'):
+        result = handler.search_memories_core('owner', 'quarterly budget', limit=10)
+    assert 'secret vector payload' not in caplog.text
+    assert 'error_type=RuntimeError' in caplog.text
+    assert [m['id'] for m in result['memories']] == ['lexical-hit']
+    assert result['search_coverage'] == 'lexical_fallback_only'
+    budget = service.read_page.call_args.kwargs['request_budget']
+    assert budget.max_documents == handler._MEMORY_LEXICAL_OUTAGE_MAX_DOCUMENTS
+    telemetry.assert_called_once()
+    assert telemetry.call_args.kwargs['component'] == 'agent_tools'
+    assert telemetry.call_args.kwargs['from_mode'] == 'indexed_memories'
+    assert telemetry.call_args.kwargs['to_mode'] == 'lexical_scan'
+    assert telemetry.call_args.kwargs['reason'] == 'unavailable'
+    assert telemetry.call_args.kwargs['outcome'] == 'degraded'
+
+
+def test_memory_index_outage_with_empty_lexical_scan_raises_503_instead_of_empty_list(memory_core, caplog):
+    from fastapi import HTTPException
+
+    handler, service, telemetry = memory_core
+    service.search_mcp.side_effect = HTTPException(status_code=503, detail='sensitive upstream detail')
+    with caplog.at_level('WARNING'), pytest.raises(handler.ToolExecutionError) as exc:
+        handler.search_memories_core('owner', 'quarterly budget', limit=10)
+    assert 'sensitive upstream detail' not in caplog.text
+    assert 'status_code=503' in caplog.text
+    assert exc.value.http_status == 503
+    assert exc.value.code == -32009
+    assert 'get_memories' in exc.value.message
+    telemetry.assert_called_once()
+    assert telemetry.call_args.kwargs['reason'] == 'http_error'
+    assert telemetry.call_args.kwargs['outcome'] == 'exhausted'
+
+
+def test_memory_index_outage_with_http_read_page_failure_records_exhausted_fallback(memory_core):
+    from fastapi import HTTPException
+
+    handler, service, telemetry = memory_core
+    service.search_mcp.side_effect = RuntimeError('vector unavailable')
+    service.read_page.side_effect = HTTPException(status_code=503, detail='backing store circuit open')
+    with pytest.raises(handler.ToolExecutionError) as exc:
+        handler.search_memories_core('owner', 'quarterly budget', limit=10)
+    assert exc.value.http_status == 503
+    telemetry.assert_called_once()
+    assert telemetry.call_args.kwargs['component'] == 'agent_tools'
+    assert telemetry.call_args.kwargs['from_mode'] == 'indexed_memories'
+    assert telemetry.call_args.kwargs['to_mode'] == 'lexical_scan'
+    assert telemetry.call_args.kwargs['reason'] == 'unavailable'
+    assert telemetry.call_args.kwargs['outcome'] == 'exhausted'
+
+
+def test_memory_index_programming_error_is_not_masked_as_outage(memory_core):
+    handler, service, telemetry = memory_core
+    service.search_mcp.side_effect = TypeError('bad payload shape')
+    with pytest.raises(TypeError, match='bad payload shape'):
+        handler.search_memories_core('owner', 'budget', limit=10)
+    telemetry.assert_not_called()
+    service.read_page.assert_not_called()
+
+
+def test_memory_index_failure_and_lexical_failure_is_actionable(memory_core):
+    handler, service, telemetry = memory_core
+    service.search_mcp.side_effect = RuntimeError('vector unavailable')
+    service.read_page.side_effect = RuntimeError('store unavailable')
+    with pytest.raises(handler.ToolExecutionError) as exc:
+        handler.search_memories_core('owner', 'budget', limit=10)
+    assert exc.value.http_status == 503
+    assert 'get_memories' in exc.value.message
+    telemetry.assert_called_once()
+    assert telemetry.call_args.kwargs['outcome'] == 'exhausted'
+
+
+def test_search_memories_rejects_blank_query(memory_core):
+    handler, service, _ = memory_core
+    with pytest.raises(handler.ToolExecutionError) as exc:
+        handler.search_memories('owner', {'query': '   '}, auth_context=object())
+    assert exc.value.code == -32602
+    service.search_mcp.assert_not_called()
