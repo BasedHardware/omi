@@ -93,7 +93,7 @@ def attention_client(monkeypatch, items, claims=None):
     conversations = {}
     for item in items:
         snapshot = Mock()
-        snapshot.to_dict.return_value = dict(item)
+        snapshot.to_dict.side_effect = lambda item=item: dict(item)
         snapshots.append(snapshot)
         conv = Mock(exists=True)
         conv.to_dict.return_value = row(at=OLD, structured={'title': 'Minimum', 'overview': ''})
