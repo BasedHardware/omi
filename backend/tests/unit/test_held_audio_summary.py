@@ -425,68 +425,58 @@ def _batch_cache(monkeypatch, cached=None):
     return stored
 
 
-def test_batch_units_group_into_stretches_and_scale_to_the_controller_count():
+def test_batch_units_group_into_exact_non_overlapping_stretches_without_extrapolation():
     hour = 3600.0
     units = [
-        {'conversation_id': 'a', 'capture_at': 10 * hour + 1200, 'duration_seconds': 30.0},
-        {'conversation_id': 'b', 'capture_at': 10 * hour + 0.9, 'duration_seconds': 30.0},
-        {'conversation_id': 'c', 'capture_at': 13 * hour, 'duration_seconds': 20.4},
-        {'conversation_id': 'd', 'capture_at': 0, 'duration_seconds': 20.0},
-        {'conversation_id': 'e', 'capture_at': 400.0, 'duration_seconds': True},
+        {'segment_id': 'a', 'capture_at': 10 * hour + 1200, 'duration_seconds': 30.0},
+        {'segment_id': 'b', 'capture_at': 10 * hour + 0.9, 'duration_seconds': 30.0},
+        {'segment_id': 'c', 'capture_at': 13 * hour, 'duration_seconds': 20.4},
+        {'segment_id': 'd', 'capture_at': 0, 'duration_seconds': 20.0},
+        {'segment_id': 'e', 'capture_at': 400.0, 'duration_seconds': True},
     ]
+    # Even when held_count is larger than the provided list, batch_held_totals never extrapolates.
     totals = summary.batch_held_totals(units, held_count=6)
-    # Three valid units stand for the six the controller holds; pieces of one stretch are one row.
-    assert totals['seconds'] == summary.whole_seconds(80.4 * 2)
+    assert totals['seconds'] == 80
     assert totals['count'] == 2
     assert totals['recordings'] == [
-        {'id': 'held-46800', 'started_at': 46800, 'seconds': summary.whole_seconds(20.4 * 2)},
-        {'id': 'held-36000', 'started_at': 36000, 'seconds': 120},
+        {'id': 'held-46800', 'started_at': 46800, 'seconds': 20},
+        {'id': 'held-36000', 'started_at': 36000, 'seconds': 60},
     ]
 
 
-def test_a_sampled_day_of_short_units_is_a_few_rows_and_a_night_always_splits():
-    hour = 3600.0
-    # 100 sampled units of 1,700: every 5 minutes over an evening (4h05m wall span), then over the next day (8h10m).
-    evening = [{'capture_at': 2 * hour + i * 300, 'duration_seconds': 32.0} for i in range(50)]
-    day = [{'capture_at': 13 * hour + i * 600, 'duration_seconds': 32.0} for i in range(50)]
-    totals = summary.batch_held_totals(evening + day, held_count=1700)
-    assert totals['count'] == 2
-    assert [row['started_at'] for row in totals['recordings']] == [13 * 3600, 2 * 3600]
-    # Evening scaled raw sum (27,200s = 7.55h) is capped at its 4h05m wall-clock span (49*300 + 32 = 14,732s).
-    evening_wall = 49 * 300 + 32
-    day_scaled = 50 * 32 * 17
-    assert [row['seconds'] for row in totals['recordings']] == [day_scaled, evening_wall]
-    assert totals['seconds'] == day_scaled + evening_wall
-    assert sum(row['seconds'] for row in totals['recordings']) == totals['seconds']
-    assert summary.batch_held_totals([], held_count=9) == {'seconds': 0, 'count': 0, 'recordings': []}
-
-
-def test_batch_held_totals_merges_overlaps_and_caps_multi_interval_stretch_to_wall_span():
+def test_batch_held_totals_merges_overlaps_and_splits_at_true_30m_gap():
     # Identical / overlapping chunks (live + sync overlap) must not double-count.
     overlapping = [
         {'capture_at': 1000.0, 'duration_seconds': 30.0},
         {'capture_at': 1000.0, 'duration_seconds': 30.0},
         {'capture_at': 1015.0, 'duration_seconds': 30.0},
     ]
-    deduped = summary.batch_held_totals(overlapping, held_count=3)
+    deduped = summary.batch_held_totals(overlapping)
     assert deduped == {
         'seconds': 45,
         'count': 1,
         'recordings': [{'id': 'held-1000', 'started_at': 1000, 'seconds': 45}],
     }
 
-    # A 100-unit sample across a 4.6h stretch (held_count=1701) must never claim 11+ hours.
-    sampled = [{'capture_at': 10_000.0 + i * 165.0, 'duration_seconds': 39.0} for i in range(100)]
-    capped = summary.batch_held_totals(sampled, held_count=1701)
-    wall_span = summary.whole_seconds(99 * 165.0 + 39.0)
-    assert capped['count'] == 1
-    assert capped['recordings'][0]['seconds'] == wall_span
-    assert capped['seconds'] == wall_span
+    # Distinct stretches separated by >30 min stay distinct (no widened 4h gap collapse).
+    stretches = [
+        {'capture_at': 10_000.0, 'duration_seconds': 60.0},
+        {'capture_at': 10_000.0 + 2400.0, 'duration_seconds': 24.0},
+        {'capture_at': 10_000.0 + 6000.0, 'duration_seconds': 13.0},
+        {'capture_at': 10_000.0 + 7900.0, 'duration_seconds': 120.0},
+    ]
+    grouped = summary.batch_held_totals(stretches)
+    assert grouped['count'] == 4
+    assert grouped['seconds'] == 60 + 24 + 13 + 120
+    assert [row['seconds'] for row in grouped['recordings']] == [120, 13, 24, 60]
+    assert summary.batch_held_totals([]) == {'seconds': 0, 'count': 0, 'recordings': []}
 
 
 def test_batch_held_audio_is_read_only_at_the_plan_limit(monkeypatch):
     _batch_cache(monkeypatch)
-    monkeypatch.setattr(summary, '_read_batch_held', lambda uid: (_ for _ in ()).throw(AssertionError('read')))
+    monkeypatch.setattr(
+        summary, '_schedule_batch_held_refresh', lambda uid: (_ for _ in ()).throw(AssertionError('refresh'))
+    )
     for allowance in (
         SimpleNamespace(managed=True, reason='plan_within_allowance'),
         SimpleNamespace(managed=True, reason='support_credit'),
@@ -498,31 +488,57 @@ def test_batch_held_audio_is_read_only_at_the_plan_limit(monkeypatch):
     assert summary.batch_held_audio('synthetic', _exhausted()) is None
 
 
-def test_batch_held_audio_reads_once_and_remembers(monkeypatch):
-    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
-    stored = _batch_cache(monkeypatch)
-    calls = []
-
-    def count(store, owner_key, *, timeout):
-        calls.append((store.namespace, owner_key))
-        return 4
-
-    monkeypatch.setattr(summary.batch_view, 'read_held_unit_count', count)
-    monkeypatch.setattr(
-        summary.batch_view,
-        'read_held_units',
-        lambda store, uid, *, limit, timeout: [
-            {'conversation_id': 'a', 'capture_at': 100.0, 'duration_seconds': 30.0},
-            {'conversation_id': 'a', 'capture_at': 130.0, 'duration_seconds': 30.0},
-        ],
-    )
-    totals = summary.batch_held_audio('synthetic', _exhausted())
-    assert totals == {'seconds': 120, 'count': 1, 'recordings': [{'id': 'held-100', 'started_at': 100, 'seconds': 120}]}
+def test_batch_held_audio_hot_path_never_blocks_on_firestore_and_serves_cached_exact_totals(monkeypatch):
     import hashlib
 
-    assert calls == [('batch_pipeline_prod', hashlib.sha256(b'synthetic').hexdigest())]
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    stored = _batch_cache(monkeypatch)
+    scheduled = []
+    monkeypatch.setattr(summary, '_schedule_batch_held_refresh', lambda uid: scheduled.append(uid) or True)
+    # Hot path cache miss returns None immediately without calling Firestore and triggers background refresh.
+    monkeypatch.setattr(summary, '_read_batch_held', lambda uid: (_ for _ in ()).throw(AssertionError('hot path read')))
+    assert summary.batch_held_audio('synthetic', _exhausted()) is None
+    assert scheduled == ['synthetic']
+
+    # Off-hot-path refresh paginates over the indexed cursor and stores exact non-overlapping totals.
+    monkeypatch.undo()
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    stored = _batch_cache(monkeypatch)
+    monkeypatch.setattr(summary, 'BATCH_HELD_PAGE_LIMIT', 2)
+    pages_called = []
+
+    def count(store, owner_key, *, timeout):
+        assert store.namespace == 'batch_pipeline_prod'
+        assert owner_key == hashlib.sha256(b'synthetic').hexdigest()
+        return 3
+
+    def page_reader(store, owner_key, *, limit, timeout, after=None):
+        pages_called.append((owner_key, limit, after))
+        if after is None:
+            return [
+                {'segment_id': 's1', 'capture_at': 100.0, 'duration_seconds': 30.0},
+                {'segment_id': 's2', 'capture_at': 115.0, 'duration_seconds': 30.0},
+            ]
+        return [
+            {'segment_id': 's3', 'capture_at': 5000.0, 'duration_seconds': 25.0},
+        ]
+
+    monkeypatch.setattr(summary.batch_view, 'read_held_unit_count', count)
+    monkeypatch.setattr(summary.batch_view, 'read_held_units', page_reader)
+    totals = summary._refresh_batch_held_audio('synthetic')
+    assert totals == {
+        'seconds': 70,
+        'count': 2,
+        'recordings': [
+            {'id': 'held-5000', 'started_at': 5000, 'seconds': 25},
+            {'id': 'held-100', 'started_at': 100, 'seconds': 45},
+        ],
+    }
+    expected_key = hashlib.sha256(b'synthetic').hexdigest()
+    assert pages_called == [(expected_key, 2, None), (expected_key, 2, (115.0, 's2'))]
     assert stored == {'batch_held_audio_summary:synthetic': (totals, summary.BATCH_HELD_CACHE_SECONDS)}
-    # A remembered answer is served without a read.
+
+    # Subsequent subscription hot-path read hits Redis directly without touching Firestore.
     _batch_cache(monkeypatch, cached=totals)
     monkeypatch.setattr(summary, '_read_batch_held', lambda uid: (_ for _ in ()).throw(AssertionError('read')))
     assert summary.batch_held_audio('synthetic', _exhausted()) == totals
@@ -530,9 +546,13 @@ def test_batch_held_audio_reads_once_and_remembers(monkeypatch):
 
 def test_batch_held_audio_without_parked_units_skips_the_unit_page(monkeypatch):
     monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
-    _batch_cache(monkeypatch)
+    stored = _batch_cache(monkeypatch)
     monkeypatch.setattr(summary.batch_view, 'read_held_unit_count', lambda store, owner_key, *, timeout: 0)
     monkeypatch.setattr(summary.batch_view, 'read_held_units', lambda *args, **kwargs: _no_unit_page())
+    totals = summary._refresh_batch_held_audio('synthetic')
+    assert totals == {'seconds': 0, 'count': 0, 'recordings': []}
+    assert stored == {'batch_held_audio_summary:synthetic': (totals, summary.BATCH_HELD_CACHE_SECONDS)}
+    _batch_cache(monkeypatch, cached=totals)
     assert summary.batch_held_audio('synthetic', _exhausted()) is None
 
 
@@ -551,7 +571,7 @@ def test_batch_held_audio_read_failure_omits_the_row(monkeypatch):
         raise DeadlineExceeded('slow')
 
     monkeypatch.setattr(summary, '_read_batch_held', fail)
-    assert summary.batch_held_audio('synthetic', _exhausted()) is None
+    assert summary._refresh_batch_held_audio('synthetic') is None
     assert stored == {}
     assert recorded and recorded[0]['from_mode'] == 'batch_held_audio_summary'
     assert recorded[0]['reason'] == 'timeout'
@@ -567,6 +587,7 @@ def test_batch_held_audio_slow_lookup_under_active_billing_budget_degrades_witho
     stored = _batch_cache(monkeypatch)
     recorded = []
     monkeypatch.setattr(summary, 'record_fallback', lambda **labels: recorded.append(labels))
+    monkeypatch.setattr(summary, '_claim_batch_held_refresh', lambda uid: True)
 
     def slow_get(self, timeout=None, retry=None):
         raise DeadlineExceeded('slow batch lookup')
@@ -574,12 +595,17 @@ def test_batch_held_audio_slow_lookup_under_active_billing_budget_degrades_witho
     scoped_get = budget_firestore_rpc(slow_get)
 
     def slow_read(uid):
-        # Exercises the exact production path: firestore_read_scope converts DeadlineExceeded
-        # into ListReadBudgetExhausted and marks the active request_read_budget exhausted.
+        # Even if executed synchronously while a parent billing read budget is active,
+        # _refresh_batch_held_audio detaches request_read_budget so DeadlineExceeded never
+        # poisons the parent user_subscription budget into a 503.
         scoped_get(object(), timeout=summary.BATCH_HELD_READ_SECONDS)
         return {'seconds': 0, 'count': 0, 'recordings': []}
 
     monkeypatch.setattr(summary, '_read_batch_held', slow_read)
+
+    # Execute the submitted background job inline in this test to verify full isolation even under
+    # worst-case synchronous execution with an active parent ListReadBudget.
+    monkeypatch.setattr(summary.postprocess_executor, 'submit', lambda fn, *args, **kwargs: fn(*args, **kwargs))
 
     now_mono = time.monotonic()
     parent_budget = ListReadBudget(

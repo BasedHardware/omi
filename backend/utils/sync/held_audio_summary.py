@@ -3,7 +3,6 @@
 from datetime import datetime, timezone
 import hashlib
 import logging
-import time
 from typing import Any
 
 from google.api_core.exceptions import DeadlineExceeded, GoogleAPICallError
@@ -15,8 +14,9 @@ from database import batch_pipeline_admission_view as batch_view
 from database import redis_db
 from database.firestore_read_scope import request_read_budget
 from models.users import HeldAudioRecording, HeldAudioSummary
+from utils.executors import postprocess_executor
 from utils.observability.fallback import record_fallback
-from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted
+from utils.other.list_budget import ListReadBudgetExhausted
 from utils.stt_cap_dispatch import funded_allowance
 from utils.sync.cap_hold import holds, whole_seconds, ensure_summary, remaining_seconds
 from utils.sync.stage import InvalidSyncStage, current_stage
@@ -30,13 +30,15 @@ LIST_LIMIT = 20
 # audio. The app's waiting row reads this summary, so an owner at the plan limit sees them too.
 BATCH_HELD_SWITCH = 'BATCH_ALLOWANCE_HELD_SUMMARY_ENABLED'
 BATCH_HELD_EXHAUSTED = 'plan_allowance_exhausted'
-# One bounded page per owner, remembered so app opens do not repeat it.
-BATCH_HELD_UNIT_LIMIT = 100
+# Indexed off-hot-path exact aggregation: paginated over (state, owner_key, capture_at, segment_id)
+# and remembered in Redis so GET /v1/users/me/subscription never blocks on Firestore.
+BATCH_HELD_PAGE_LIMIT = 250
+BATCH_HELD_MAX_PAGES = 40
 # Units this close are one stretch of recording in the waiting rows.
 BATCH_HELD_GAP_SECONDS = 30 * 60
-BATCH_HELD_MAX_GAP_SECONDS = 4 * 3600
-BATCH_HELD_READ_SECONDS = 1.5
+BATCH_HELD_READ_SECONDS = 3.0
 BATCH_HELD_CACHE_SECONDS = 900
+BATCH_HELD_REFRESH_LOCK_SECONDS = 60
 
 
 def next_utc_month_start(now: datetime | None = None) -> int:
@@ -156,16 +158,15 @@ def _positive(value: Any) -> float | None:
     return float(value)
 
 
-def batch_held_totals(units: list[dict], held_count: int) -> dict:
-    """Stretches of recording from a page of held units: ``{seconds, count, recordings}``.
+def batch_held_totals(units: list[dict], held_count: int | None = None) -> dict:
+    """Exact non-overlapping stretches of recording from held units: ``{seconds, count, recordings}``.
 
-    A unit is a short piece of speech (about half a minute), and a day of recording parks hundreds
-    of them, so one row per unit would bury Home. Overlapping units are merged before summing so
-    duplicate capture windows never double-count. Units closer than ``BATCH_HELD_GAP_SECONDS`` are
-    one stretch. When the bounded page samples a larger backlog, the gap widens with the share not
-    seen (up to ``BATCH_HELD_MAX_GAP_SECONDS``, so a night always splits), and multi-interval
-    stretches are capped at their wall-clock span so estimates cannot overstate elapsed time.
+    Overlapping capture windows are merged before summing so duplicate chunks (e.g. live + sync
+    overlap or retries) never double-count. Disjoint intervals within ``BATCH_HELD_GAP_SECONDS``
+    form one stretch. No extrapolation is performed (``held_count`` is accepted for caller
+    compatibility only): totals never overstate the actual non-overlapping audio held.
     """
+    del held_count
     spans: list[tuple[float, float]] = []
     for unit in units:
         start, seconds = _positive(unit.get('capture_at')), _positive(unit.get('duration_seconds'))
@@ -174,29 +175,22 @@ def batch_held_totals(units: list[dict], held_count: int) -> dict:
     if not spans:
         return {'seconds': 0, 'count': 0, 'recordings': []}
     spans.sort()
-    scale = max(1.0, held_count / len(spans))
     merged: list[tuple[float, float]] = []
     for start, end in spans:
         if merged and start <= merged[-1][1]:
             merged[-1] = (merged[-1][0], max(merged[-1][1], end))
         else:
             merged.append((start, end))
-    gap = min(BATCH_HELD_GAP_SECONDS * scale, BATCH_HELD_MAX_GAP_SECONDS)
-    # (started_at, ends_at, non-overlapping seconds seen, merged interval count)
-    stretches: list[tuple[float, float, float, int]] = []
+    # (started_at, ends_at, non-overlapping seconds)
+    stretches: list[tuple[float, float, float]] = []
     for start, end in merged:
         duration = end - start
-        if stretches and start - stretches[-1][1] <= gap:
-            prev_start, prev_end, prev_seen, prev_count = stretches[-1]
-            stretches[-1] = (prev_start, max(prev_end, end), prev_seen + duration, prev_count + 1)
+        if stretches and start - stretches[-1][1] <= BATCH_HELD_GAP_SECONDS:
+            prev_start, prev_end, prev_seen = stretches[-1]
+            stretches[-1] = (prev_start, max(prev_end, end), prev_seen + duration)
         else:
-            stretches.append((start, end, duration, 1))
-    sized: list[tuple[int, int]] = []
-    for start, end, seen, interval_count in stretches:
-        estimated = seen * scale
-        if interval_count > 1:
-            estimated = min(estimated, end - start)
-        sized.append((int(start), whole_seconds(estimated)))
+            stretches.append((start, end, duration))
+    sized = [(int(start), whole_seconds(seen)) for start, _, seen in stretches]
     rows = [
         {'id': f'held-{start}', 'started_at': start, 'seconds': seconds}
         for start, seconds in sorted(sized, reverse=True)
@@ -218,17 +212,85 @@ def _read_batch_held(uid: str) -> dict:
     held_count = batch_view.read_held_unit_count(store, owner_key, timeout=BATCH_HELD_READ_SECONDS)
     if held_count <= 0:
         return {'seconds': 0, 'count': 0, 'recordings': []}
-    units = batch_view.read_held_units(store, uid, limit=BATCH_HELD_UNIT_LIMIT, timeout=BATCH_HELD_READ_SECONDS)
-    return batch_held_totals(units, held_count)
+    units: list[dict[str, Any]] = []
+    after: tuple[float, str] | None = None
+    for _ in range(BATCH_HELD_MAX_PAGES):
+        page = batch_view.read_held_units(
+            store,
+            owner_key,
+            limit=BATCH_HELD_PAGE_LIMIT,
+            timeout=BATCH_HELD_READ_SECONDS,
+            after=after,
+        )
+        if not page:
+            break
+        units.extend(page)
+        if len(page) < BATCH_HELD_PAGE_LIMIT:
+            break
+        last = page[-1]
+        capture_at = _positive(last.get('capture_at'))
+        segment_id = last.get('segment_id')
+        if capture_at is None or not isinstance(segment_id, str) or not segment_id:
+            break
+        next_after = (capture_at, segment_id)
+        if next_after == after:
+            break
+        after = next_after
+    return batch_held_totals(units)
+
+
+def _claim_batch_held_refresh(uid: str) -> bool:
+    """Single-flight lease across workers so cold subscription GETs never stampede Firestore."""
+    try:
+        return bool(
+            redis_db.request_deadline_redis_client().set(
+                f'batch_held_audio_refresh:{uid}',
+                '1',
+                nx=True,
+                ex=BATCH_HELD_REFRESH_LOCK_SECONDS,
+            )
+        )
+    except Exception:  # noqa: BLE001 - fail closed when Redis is unavailable
+        return False
+
+
+def _refresh_batch_held_audio(uid: str) -> dict | None:
+    """Compute exact held-audio totals off the subscription hot path and store them in Redis."""
+    token = request_read_budget.set(None)
+    try:
+        totals = _read_batch_held(uid)
+    except (GoogleAPICallError, InvalidSyncStage, ListReadBudgetExhausted) as exc:
+        record_fallback(
+            component='firestore_read',
+            from_mode='batch_held_audio_summary',
+            to_mode='omitted',
+            reason='timeout' if isinstance(exc, (DeadlineExceeded, ListReadBudgetExhausted)) else 'unavailable',
+            outcome='degraded',
+            log=logger,
+        )
+        return None
+    finally:
+        request_read_budget.reset(token)
+    redis_db.set_generic_cache(f'batch_held_audio_summary:{uid}', totals, BATCH_HELD_CACHE_SECONDS)
+    return totals
+
+
+def _schedule_batch_held_refresh(uid: str) -> bool:
+    if not _claim_batch_held_refresh(uid):
+        return False
+    try:
+        postprocess_executor.submit(_refresh_batch_held_audio, uid)
+    except RuntimeError:
+        return False
+    return True
 
 
 def batch_held_audio(uid: str, allowance: Any) -> dict | None:
     """Held batch audio for an owner at the plan's monthly limit, else None. Never raises.
 
-    Read only while the limit holds the account: a managed allowance (minutes left, or a paid plan
-    releasing its backlog) reads nothing and shows no waiting row. Runs under an isolated child
-    read budget so a slow optional lookup degrades by omitting ``held_audio`` instead of poisoning
-    the parent ``/v1/users/me/subscription`` billing read budget into a 503.
+    Reads only from Redis on the ``/v1/users/me/subscription`` hot path so Firestore lookups can
+    never add latency or exhaust the billing read budget into a 503. A cache miss schedules one
+    single-flight exact aggregation off the hot path on ``postprocess_executor``.
     """
     if not kill_switch(BATCH_HELD_SWITCH, log=False):
         return None
@@ -237,40 +299,9 @@ def batch_held_audio(uid: str, allowance: Any) -> dict | None:
     key = f'batch_held_audio_summary:{uid}'
     cached = redis_db.get_generic_cache(key)
     if isinstance(cached, dict) and isinstance(cached.get('recordings'), list):
-        totals = cached
-    else:
-        parent_budget = request_read_budget.get()
-        if parent_budget is not None and (parent_budget.truncated or parent_budget.remaining_seconds <= 0):
-            return None
-        token = None
-        if parent_budget is not None:
-            now_mono = time.monotonic()
-            child_seconds = min(parent_budget.remaining_seconds, BATCH_HELD_READ_SECONDS * 2)
-            child_budget = ListReadBudget(
-                deadline_monotonic=now_mono + child_seconds,
-                started_monotonic=now_mono,
-                max_documents=BATCH_HELD_UNIT_LIMIT + 5,
-                route='batch_held_audio_summary',
-                strict_documents=True,
-            )
-            token = request_read_budget.set(child_budget)
-        try:
-            totals = _read_batch_held(uid)
-        except (GoogleAPICallError, InvalidSyncStage, ListReadBudgetExhausted) as exc:
-            record_fallback(
-                component='firestore_read',
-                from_mode='batch_held_audio_summary',
-                to_mode='omitted',
-                reason='timeout' if isinstance(exc, (DeadlineExceeded, ListReadBudgetExhausted)) else 'unavailable',
-                outcome='degraded',
-                log=logger,
-            )
-            return None
-        finally:
-            if token is not None:
-                request_read_budget.reset(token)
-        redis_db.set_generic_cache(key, totals, BATCH_HELD_CACHE_SECONDS)
-    return totals if whole_seconds(totals.get('seconds')) > 0 and totals['recordings'] else None
+        return cached if whole_seconds(cached.get('seconds')) > 0 and cached['recordings'] else None
+    _schedule_batch_held_refresh(uid)
+    return None
 
 
 def attach_batch_held_audio(response: Any, uid: str, allowance: Any, subscription: Any = None) -> None:
