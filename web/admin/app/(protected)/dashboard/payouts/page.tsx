@@ -1,19 +1,13 @@
 "use client";
 
+import { AdminPageHeader } from "@/components/dashboard/admin-page-header";
 import { useState } from "react";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { useAllPayouts } from "@/hooks/useAllPayouts";
-import { useAuth } from "@/components/auth-provider";
 import { PayoutWithAppInfo } from "@/lib/services/omi-api/types";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { DollarSign, RefreshCw, Filter } from "lucide-react";
@@ -44,11 +38,11 @@ function PayoutCard({ payoutData }: { payoutData: PayoutWithAppInfo }) {
   const { payout, appName, uid } = payoutData;
 
   return (
-    <Card className="mb-4 transition-shadow hover:shadow-md">
+    <Card className="[overflow-wrap:anywhere]">
       <CardContent className="pt-6">
-        <div className="mb-4 flex items-center justify-between">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h3 className="text-lg font-semibold">
+            <h3 className="text-lg font-semibold tabular-nums">
               {formatCurrency(payout.amount / 100, payout.currency)}
             </h3>
             <p className="text-sm text-muted-foreground">
@@ -73,7 +67,7 @@ function PayoutCard({ payoutData }: { payoutData: PayoutWithAppInfo }) {
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-4 text-sm md:grid-cols-5">
+        <div className="grid grid-cols-2 gap-4 text-sm lg:grid-cols-5">
           <div>
             <span className="text-muted-foreground">Method:</span>
             <p className="capitalize">{payout.method}</p>
@@ -116,9 +110,7 @@ function PayoutCard({ payoutData }: { payoutData: PayoutWithAppInfo }) {
 }
 
 export default function PayoutsPage() {
-  const { user } = useAuth();
-  const { payouts, loading, error, hasMore, totalCount, loadMorePayouts } =
-    useAllPayouts();
+  const { payouts, loading, error, hasMore, loadMorePayouts } = useAllPayouts();
   const [statusFilter, setStatusFilter] = useState("all");
   const [appFilter, setAppFilter] = useState("all");
 
@@ -135,37 +127,34 @@ export default function PayoutsPage() {
     return true;
   });
 
+  const header = (
+    <AdminPageHeader
+      title="All App Payouts"
+      description="Review payout records for connected apps. Filters apply to the rows loaded so far."
+      actions={
+        <Button
+          variant="outline"
+          disabled={loading}
+          onClick={() => window.location.reload()}
+        >
+          <RefreshCw className="mr-2 h-4 w-4" />
+          Refresh
+        </Button>
+      }
+    />
+  );
+
   if (loading) {
     return (
       <div className="space-y-6">
-        <div>
-          <h1 className="text-3xl font-bold">All App Payouts</h1>
-          <p className="text-muted-foreground">
-            View payout information for all paid apps
-          </p>
-        </div>
-
-        {/* Loading Total Amount Card */}
-        <Card>
-          <CardContent className="pt-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <Skeleton className="mb-2 h-6 w-48" />
-                <Skeleton className="h-4 w-64" />
-              </div>
-              <div className="text-right">
-                <Skeleton className="mb-2 h-10 w-32" />
-                <Skeleton className="h-4 w-20" />
-              </div>
-            </div>
-          </CardContent>
-        </Card>
+        {header}
+        <Skeleton className="h-16 w-full" />
 
         <div className="space-y-4">
           {[...Array(3)].map((_, i) => (
             <Card key={i}>
               <CardContent className="pt-6">
-                <div className="mb-4 flex items-center justify-between">
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
                   <Skeleton className="h-6 w-32" />
                   <Skeleton className="h-6 w-16" />
                 </div>
@@ -186,12 +175,7 @@ export default function PayoutsPage() {
   if (error) {
     return (
       <div className="space-y-6">
-        <div>
-          <h1 className="text-3xl font-bold">All App Payouts</h1>
-          <p className="text-muted-foreground">
-            View payout information for all paid apps
-          </p>
-        </div>
+        {header}
         <Alert>
           <AlertDescription className="text-destructive">
             {error}
@@ -203,50 +187,16 @@ export default function PayoutsPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-3xl font-bold">All App Payouts</h1>
-          <p className="text-muted-foreground">
-            View payout information for all paid apps ({totalCount} total
-            payouts)
-          </p>
-        </div>
-        <div className="flex gap-2">
-          <Button variant="outline" size="sm">
-            <RefreshCw className="mr-2 h-4 w-4" />
-            Refresh
-          </Button>
-        </div>
+      {header}
+      <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2 rounded-xl border bg-card p-4 text-card-foreground">
+        <p className="text-sm font-medium tabular-nums">
+          {filteredPayouts.length} of {payouts.length} loaded rows
+        </p>
+        <p className="max-w-prose text-sm text-muted-foreground">
+          An account payout can appear under multiple apps. Review payout IDs
+          before reconciling amounts.
+        </p>
       </div>
-
-      {/* Total Payout Amount Card */}
-      <Card>
-        <CardContent className="pt-6">
-          <div className="flex items-center justify-between">
-            <div>
-              <h3 className="mb-1 text-lg font-semibold">
-                Total Payout Amount
-              </h3>
-              <p className="text-sm text-muted-foreground">
-                All time payouts across all apps
-              </p>
-            </div>
-            <div className="text-right">
-              <div className="text-3xl font-bold">
-                {formatCurrency(
-                  payouts.reduce(
-                    (total, payoutData) => total + payoutData.payout.amount,
-                    0
-                  ) / 100
-                )}
-              </div>
-              <p className="mt-1 text-sm text-muted-foreground">
-                {payouts.length} payout{payouts.length !== 1 ? "s" : ""}
-              </p>
-            </div>
-          </div>
-        </CardContent>
-      </Card>
 
       {/* Filters */}
       <Card>
@@ -259,11 +209,14 @@ export default function PayoutsPage() {
         <CardContent>
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             <div>
-              <label className="mb-2 block text-sm font-medium text-muted-foreground">
+              <label
+                htmlFor="payout-status"
+                className="mb-2 block text-sm font-medium text-muted-foreground"
+              >
                 Status
               </label>
               <Select value={statusFilter} onValueChange={setStatusFilter}>
-                <SelectTrigger>
+                <SelectTrigger id="payout-status">
                   <SelectValue placeholder="All Status" />
                 </SelectTrigger>
                 <SelectContent>
@@ -277,11 +230,14 @@ export default function PayoutsPage() {
               </Select>
             </div>
             <div>
-              <label className="mb-2 block text-sm font-medium text-muted-foreground">
+              <label
+                htmlFor="payout-app"
+                className="mb-2 block text-sm font-medium text-muted-foreground"
+              >
                 App
               </label>
               <Select value={appFilter} onValueChange={setAppFilter}>
-                <SelectTrigger>
+                <SelectTrigger id="payout-app">
                   <SelectValue placeholder="All Apps" />
                 </SelectTrigger>
                 <SelectContent>
@@ -307,25 +263,27 @@ export default function PayoutsPage() {
               <h3 className="mb-2 text-lg font-semibold">No Payouts Found</h3>
               <p className="text-muted-foreground">
                 {payouts.length === 0
-                  ? "No payouts have been made yet, or no apps have connected Stripe accounts."
-                  : "No payouts match the current filters."}
+                  ? "No payout records were returned for connected apps."
+                  : "No loaded rows match the current filters."}
               </p>
             </div>
           </CardContent>
         </Card>
       ) : (
         <div className="space-y-4">
-          {filteredPayouts.map((payoutData) => (
-            <PayoutCard key={payoutData.payout.id} payoutData={payoutData} />
+          {filteredPayouts.map((payoutData, index) => (
+            <PayoutCard
+              key={`${payoutData.payout.id}-${index}`}
+              payoutData={payoutData}
+            />
           ))}
-
-          {hasMore && (
-            <div className="pt-4 text-center">
-              <Button onClick={loadMorePayouts} variant="outline">
-                Load More Payouts
-              </Button>
-            </div>
-          )}
+        </div>
+      )}
+      {hasMore && payouts.length > 0 && (
+        <div className="pt-4 text-center">
+          <Button onClick={loadMorePayouts} variant="outline">
+            Load More Payouts
+          </Button>
         </div>
       )}
     </div>

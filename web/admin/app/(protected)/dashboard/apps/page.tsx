@@ -1,5 +1,6 @@
 "use client";
 
+import { AdminPageHeader } from "@/components/dashboard/admin-page-header";
 import React, { useState, useMemo, useEffect } from "react";
 import { useDebouncedCallback } from "use-debounce";
 import { AppsList } from "@/components/dashboard/apps-list";
@@ -364,21 +365,28 @@ export default function AppsPage() {
   // --- End Combined States ---
 
   return (
-    <div className="space-y-10">
+    <div className="space-y-6">
+      <AdminPageHeader
+        title="Apps Management"
+        description="Review app activity and manage public and private listings."
+        actions={
+          <Button variant="outline" asChild>
+            <a href="#app-catalog">Browse all apps</a>
+          </Button>
+        }
+      />
       <WelcomeOverview />
-
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight">Apps Management</h1>
-          <p className="mt-1 text-muted-foreground">
-            Monitor, and manage all Omi apps
-          </p>
-        </div>
-      </div>
+      <h2
+        id="app-catalog"
+        tabIndex={-1}
+        className="scroll-mt-20 text-xl font-semibold tracking-tight"
+      >
+        App catalog
+      </h2>
 
       {/* --- Filter Controls --- */}
-      <div className="flex flex-col gap-4 rounded-md border p-4">
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5">
+      <div className="flex flex-col gap-4 rounded-xl border bg-card p-4 text-card-foreground">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
           {/* Status */}
           <div>
             <label
@@ -480,10 +488,17 @@ export default function AppsPage() {
             </Select>
           </div>
           {/* Search Input */}
-          <div className="flex items-end lg:col-span-1">
+          <div className="min-w-0 sm:col-span-2 xl:col-span-1">
+            <label
+              htmlFor="app-search"
+              className="mb-1 block text-sm font-medium text-muted-foreground"
+            >
+              Search
+            </label>
             <Input
+              id="app-search"
               placeholder="Search apps..."
-              className="h-9 flex-1"
+              className="h-9"
               onChange={(e) => handleSearchChange(e.target.value)}
               defaultValue={searchTerm}
             />
@@ -549,14 +564,17 @@ export default function AppsPage() {
         <div className="flex flex-col items-center justify-between gap-4 pt-4 sm:flex-row">
           {/* Items per page selector */}
           <div className="flex items-center gap-2">
-            <span className="hidden text-sm text-muted-foreground sm:inline">
+            <span className="text-sm text-muted-foreground">
               Rows per page:
             </span>
             <Select
               value={itemsPerPage.toString()}
               onValueChange={handleItemsPerPageChange}
             >
-              <SelectTrigger className="h-8 w-[70px]">
+              <SelectTrigger
+                aria-label="Rows per page"
+                className="h-8 w-[70px]"
+              >
                 <SelectValue placeholder={itemsPerPage} />
               </SelectTrigger>
               <SelectContent>
@@ -569,7 +587,7 @@ export default function AppsPage() {
           </div>
 
           {/* Page indicator and navigation */}
-          <div className="flex items-center gap-4">
+          <div className="flex flex-wrap items-center gap-3">
             <span className="text-sm text-muted-foreground">
               {/* Update total apps count */}
               Page {currentPage} of {totalPages} ({totalFilteredApps} results)

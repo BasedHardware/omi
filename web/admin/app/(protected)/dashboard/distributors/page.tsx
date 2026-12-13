@@ -1,5 +1,6 @@
 "use client";
 
+import { AdminPageHeader } from "@/components/dashboard/admin-page-header";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -120,7 +121,7 @@ function renderFormFields(
         </div>
       </div>
 
-      <div className="flex items-center space-x-6">
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
         <div className="flex items-center space-x-2">
           <Switch
             id={isEditing ? "edit-dist-active" : "create-dist-active"}
@@ -290,7 +291,7 @@ export default function DistributorsPage() {
   if (loading) {
     return (
       <div className="flex min-h-[400px] items-center justify-center">
-        <div className="text-center">
+        <div role="status" className="text-center text-sm">
           <div className="mx-auto h-8 w-8 animate-spin rounded-full border-b-2 border-primary" />
           <p className="mt-2 text-muted-foreground">Loading distributors...</p>
         </div>
@@ -301,7 +302,10 @@ export default function DistributorsPage() {
   if (error) {
     return (
       <div className="flex min-h-[400px] items-center justify-center">
-        <div className="text-center">
+        <div
+          role="alert"
+          className="rounded-lg border bg-card p-5 text-center text-sm [overflow-wrap:anywhere]"
+        >
           <p className="text-destructive">Error: {error}</p>
           <Button onClick={() => window.location.reload()} className="mt-2">
             Retry
@@ -313,95 +317,95 @@ export default function DistributorsPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight">Distributors</h1>
-          <p className="text-muted-foreground">
-            Manage distributors, their fulfillment locations, and assigned
-            countries
-          </p>
-        </div>
-        <Dialog open={isCreateDialogOpen} onOpenChange={setIsCreateDialogOpen}>
-          <DialogTrigger asChild>
-            <Button onClick={() => setFormData({ ...emptyForm })}>
-              <Plus className="mr-2 h-4 w-4" />
-              Add Distributor
-            </Button>
-          </DialogTrigger>
-          <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-[600px]">
-            <DialogHeader>
-              <DialogTitle>Add New Distributor</DialogTitle>
-              <DialogDescription>
-                Create a new distributor account. They must sign in via Google
-                or Apple OAuth after being registered.
-              </DialogDescription>
-            </DialogHeader>
-            <form onSubmit={handleCreate}>
-              {renderFormFields(
-                formData,
-                setFormData,
-                locations,
-                false,
-                isSubmitting
-              )}
-              <DialogFooter className="gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => {
-                    setIsCreateDialogOpen(false);
-                    setFormData({ ...emptyForm });
-                  }}
-                  disabled={isSubmitting}
-                >
-                  Cancel
-                </Button>
-                <Button type="submit" disabled={isSubmitting}>
-                  {isSubmitting ? "Saving..." : "Create Distributor"}
-                </Button>
-              </DialogFooter>
-            </form>
-          </DialogContent>
-        </Dialog>
+      <AdminPageHeader
+        title="Distributors"
+        description="Manage distributor accounts, fulfillment locations and assigned countries."
+        actions={
+          <Dialog
+            open={isCreateDialogOpen}
+            onOpenChange={setIsCreateDialogOpen}
+          >
+            <DialogTrigger asChild>
+              <Button onClick={() => setFormData({ ...emptyForm })}>
+                <Plus className="mr-2 h-4 w-4" />
+                Add Distributor
+              </Button>
+            </DialogTrigger>
+            <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-[600px]">
+              <DialogHeader>
+                <DialogTitle>Add New Distributor</DialogTitle>
+                <DialogDescription>
+                  Create a new distributor account. They must sign in via Google
+                  or Apple OAuth after being registered.
+                </DialogDescription>
+              </DialogHeader>
+              <form onSubmit={handleCreate}>
+                {renderFormFields(
+                  formData,
+                  setFormData,
+                  locations,
+                  false,
+                  isSubmitting
+                )}
+                <DialogFooter className="gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => {
+                      setIsCreateDialogOpen(false);
+                      setFormData({ ...emptyForm });
+                    }}
+                    disabled={isSubmitting}
+                  >
+                    Cancel
+                  </Button>
+                  <Button type="submit" disabled={isSubmitting}>
+                    {isSubmitting ? "Saving..." : "Create Distributor"}
+                  </Button>
+                </DialogFooter>
+              </form>
+            </DialogContent>
+          </Dialog>
+        }
+      />
 
-        <Dialog open={isEditDialogOpen} onOpenChange={setIsEditDialogOpen}>
-          <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-[600px]">
-            <DialogHeader>
-              <DialogTitle>Edit Distributor</DialogTitle>
-              <DialogDescription>
-                Update distributor details. Email cannot be changed after
-                creation.
-              </DialogDescription>
-            </DialogHeader>
-            <form onSubmit={handleEdit}>
-              {renderFormFields(
-                formData,
-                setFormData,
-                locations,
-                true,
-                isSubmitting
-              )}
-              <DialogFooter className="gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => {
-                    setIsEditDialogOpen(false);
-                    setFormData({ ...emptyForm });
-                    setEditingId(null);
-                  }}
-                  disabled={isSubmitting}
-                >
-                  Cancel
-                </Button>
-                <Button type="submit" disabled={isSubmitting}>
-                  {isSubmitting ? "Saving..." : "Update Distributor"}
-                </Button>
-              </DialogFooter>
-            </form>
-          </DialogContent>
-        </Dialog>
-      </div>
+      <Dialog open={isEditDialogOpen} onOpenChange={setIsEditDialogOpen}>
+        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-[600px]">
+          <DialogHeader>
+            <DialogTitle>Edit Distributor</DialogTitle>
+            <DialogDescription>
+              Update distributor details. Email cannot be changed after
+              creation.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleEdit}>
+            {renderFormFields(
+              formData,
+              setFormData,
+              locations,
+              true,
+              isSubmitting
+            )}
+            <DialogFooter className="gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  setIsEditDialogOpen(false);
+                  setFormData({ ...emptyForm });
+                  setEditingId(null);
+                }}
+                disabled={isSubmitting}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" disabled={isSubmitting}>
+                {isSubmitting ? "Saving..." : "Update Distributor"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
 
       {distributors.length === 0 ? (
         <div className="flex flex-col items-center justify-center rounded-lg border bg-card py-12 text-center">

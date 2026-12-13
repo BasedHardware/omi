@@ -1,5 +1,6 @@
 "use client";
 
+import { AdminPageHeader } from "@/components/dashboard/admin-page-header";
 import React, { useState, useMemo, useEffect } from "react";
 import { AppsList } from "@/components/dashboard/apps-list";
 import { Button } from "@/components/ui/button";
@@ -274,20 +275,17 @@ export default function ReviewsPage() {
   const error = errorPublic || errorUnapproved;
 
   return (
-    <div className="space-y-6 p-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight">App Reviews</h1>
-          <p className="mt-1 text-muted-foreground">
-            Review pending, rejected, and other non-approved applications.
-          </p>
-        </div>
-      </div>
+    <div className="space-y-6">
+      <AdminPageHeader
+        title="App Reviews"
+        description="Review pending, rejected and other unapproved apps."
+      />
 
       <div className="relative">
         <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
         <Input
           type="search"
+          aria-label="Search apps by name or author"
           placeholder="Search apps by name or author..."
           className="w-full max-w-sm pl-10"
           value={searchTerm}
@@ -297,12 +295,12 @@ export default function ReviewsPage() {
 
       {/* Bulk Action Buttons */}
       {selectedAppIds.size > 0 && (
-        <div className="mb-4 flex gap-2">
+        <div className="mb-4 flex flex-wrap gap-2">
           <Button
             onClick={() => handleBulkReviewAction("approve")}
             disabled={isBulkProcessing}
             variant="outline"
-            className="border-green-500 text-green-500 hover:bg-green-50 hover:text-green-600"
+            className="border-green-500/50 text-green-800 hover:bg-green-50 hover:text-green-900 dark:text-green-300 dark:hover:bg-green-950/50"
           >
             Approve Selected ({selectedAppIds.size})
             {isBulkProcessing && <SpinnerSmall />}
@@ -311,7 +309,7 @@ export default function ReviewsPage() {
             onClick={() => handleBulkReviewAction("reject")}
             disabled={isBulkProcessing}
             variant="outline"
-            className="border-red-500 text-red-500 hover:bg-red-50 hover:text-red-600"
+            className="border-red-500/50 text-red-800 hover:bg-red-50 hover:text-red-900 dark:text-red-300 dark:hover:bg-red-950/50"
           >
             Reject Selected ({selectedAppIds.size})
             {isBulkProcessing && <SpinnerSmall />}
@@ -324,7 +322,10 @@ export default function ReviewsPage() {
         onValueChange={(value) => setActiveTab(value)}
         className="space-y-4"
       >
-        <TabsList className="bg-muted/50 p-1">
+        <TabsList
+          aria-label="App review status"
+          className="h-auto max-w-full flex-wrap justify-start gap-1 p-1"
+        >
           <TabsTrigger value="pending" className="gap-2">
             <Clock className="h-4 w-4" />
             Pending / Review
@@ -360,14 +361,17 @@ export default function ReviewsPage() {
                 {totalPages > 1 && (
                   <div className="flex flex-col items-center justify-between gap-4 pt-4 sm:flex-row">
                     <div className="flex items-center gap-2">
-                      <span className="hidden text-sm text-muted-foreground sm:inline">
+                      <span className="text-sm text-muted-foreground">
                         Rows per page:
                       </span>
                       <Select
                         value={itemsPerPage.toString()}
                         onValueChange={handleItemsPerPageChange}
                       >
-                        <SelectTrigger className="h-8 w-[70px]">
+                        <SelectTrigger
+                          aria-label="Rows per page"
+                          className="h-8 w-[70px]"
+                        >
                           <SelectValue placeholder={itemsPerPage} />
                         </SelectTrigger>
                         <SelectContent>
@@ -379,7 +383,7 @@ export default function ReviewsPage() {
                       </Select>
                     </div>
 
-                    <div className="flex items-center gap-4">
+                    <div className="flex flex-wrap items-center gap-3">
                       <span className="text-sm text-muted-foreground">
                         Page {currentPage} of {totalPages} ({totalFilteredApps}{" "}
                         results)

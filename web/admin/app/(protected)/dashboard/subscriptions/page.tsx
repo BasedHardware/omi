@@ -1,5 +1,6 @@
 "use client";
 
+import { AdminPageHeader } from "@/components/dashboard/admin-page-header";
 import { useState, useEffect, useReducer } from "react";
 import {
   Card,
@@ -274,8 +275,31 @@ export default function SubscriptionsPage() {
 
   return (
     <div className="space-y-6">
+      <AdminPageHeader
+        title="Subscriptions"
+        description="Track recurring revenue and review individual subscriptions."
+        actions={
+          <>
+            <Button variant="outline" onClick={handleRefresh}>
+              <RefreshCw className="mr-2 h-4 w-4" />
+              Refresh
+            </Button>
+            <Button
+              variant="outline"
+              disabled
+              title="Subscription export is unavailable"
+            >
+              <Download className="mr-2 h-4 w-4" />
+              Export
+            </Button>
+          </>
+        }
+      />
       {metricsError && (
-        <div className="flex items-center gap-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
+        <div
+          className="flex items-center gap-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800 dark:border-red-800 dark:bg-red-950/40 dark:text-red-200"
+          role="alert"
+        >
           <AlertTriangle className="h-4 w-4 shrink-0" />
           <span>
             Some metrics failed to load. Displayed values may be unavailable or
@@ -284,41 +308,26 @@ export default function SubscriptionsPage() {
         </div>
       )}
       {hasPartialData && !metricsError && (
-        <div className="flex items-center gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+        <div
+          className="flex items-center gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
+          role="status"
+        >
           <AlertTriangle className="h-4 w-4 shrink-0" />
           <span>
             Some data sources failed to load. Numbers may be incomplete.
           </span>
         </div>
       )}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight">Subscriptions</h1>
-          <p className="text-muted-foreground">
-            Manage and monitor all subscription details
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Button variant="outline" onClick={handleRefresh}>
-            <RefreshCw className="mr-2 h-4 w-4" />
-            Refresh
-          </Button>
-          <Button variant="outline">
-            <Download className="mr-2 h-4 w-4" />
-            Export
-          </Button>
-        </div>
-      </div>
 
       {/* Revenue Metrics Cards */}
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium">MRR</CardTitle>
             <TrendingUp className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">
+            <div className="text-2xl font-semibold tabular-nums tracking-tight [overflow-wrap:anywhere]">
               {revenueMetrics
                 ? `$${revenueMetrics.mrr.toLocaleString()}`
                 : metricsError
@@ -333,7 +342,7 @@ export default function SubscriptionsPage() {
             <DollarSign className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">
+            <div className="text-2xl font-semibold tabular-nums tracking-tight [overflow-wrap:anywhere]">
               {revenueMetrics
                 ? `$${revenueMetrics.arr.toLocaleString()}`
                 : metricsError
@@ -350,7 +359,7 @@ export default function SubscriptionsPage() {
             <Users className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">
+            <div className="text-2xl font-semibold tabular-nums tracking-tight [overflow-wrap:anywhere]">
               {subscriptionCounts
                 ? subscriptionCounts.monthly.toLocaleString()
                 : metricsError
@@ -370,7 +379,7 @@ export default function SubscriptionsPage() {
             <Users className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">
+            <div className="text-2xl font-semibold tabular-nums tracking-tight [overflow-wrap:anywhere]">
               {subscriptionCounts
                 ? subscriptionCounts.annual.toLocaleString()
                 : metricsError
@@ -385,10 +394,10 @@ export default function SubscriptionsPage() {
       </div>
 
       {/* Charts */}
-      <div className="grid gap-4 md:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
         <Card>
-          <CardHeader className="flex flex-row items-start justify-between gap-4 space-y-0">
-            <div className="space-y-1.5">
+          <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3 space-y-0">
+            <div className="min-w-0 flex-1 basis-56 space-y-1.5">
               <CardTitle>Subscription Creation Trends</CardTitle>
               <CardDescription>
                 Monthly and annual subscriptions created over the last 6 months
@@ -409,7 +418,7 @@ export default function SubscriptionsPage() {
                     color: "hsl(var(--chart-2))",
                   },
                 }}
-                className="h-[300px] w-full"
+                className="h-[240px] w-full sm:h-[300px]"
               >
                 <LineChart
                   data={subscriptionTrends}
@@ -419,7 +428,7 @@ export default function SubscriptionsPage() {
                   <XAxis
                     dataKey="month"
                     tick={{ fontSize: 11 }}
-                    interval={0}
+                    interval="preserveStartEnd"
                     angle={-30}
                     textAnchor="end"
                     height={60}
@@ -446,7 +455,7 @@ export default function SubscriptionsPage() {
                 </LineChart>
               </ChartContainer>
             ) : (
-              <div className="flex h-[300px] items-center justify-center text-muted-foreground">
+              <div className="flex h-[240px] items-center justify-center text-sm text-muted-foreground sm:h-[300px]">
                 {metricsError
                   ? "Chart data unavailable"
                   : "Loading chart data..."}
@@ -456,8 +465,8 @@ export default function SubscriptionsPage() {
         </Card>
 
         <Card>
-          <CardHeader className="flex flex-row items-start justify-between gap-4 space-y-0">
-            <div className="space-y-1.5">
+          <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3 space-y-0">
+            <div className="min-w-0 flex-1 basis-56 space-y-1.5">
               <CardTitle>Monthly Recurring Revenue (MRR)</CardTitle>
               <CardDescription>
                 MRR trend over the last 6 months
@@ -474,7 +483,7 @@ export default function SubscriptionsPage() {
                     color: "hsl(var(--chart-1))",
                   },
                 }}
-                className="h-[300px] w-full"
+                className="h-[240px] w-full sm:h-[300px]"
               >
                 <LineChart
                   data={mrrTrends}
@@ -484,7 +493,7 @@ export default function SubscriptionsPage() {
                   <XAxis
                     dataKey="month"
                     tick={{ fontSize: 11 }}
-                    interval={0}
+                    interval="preserveStartEnd"
                     angle={-30}
                     textAnchor="end"
                     height={60}
@@ -513,7 +522,7 @@ export default function SubscriptionsPage() {
                 </LineChart>
               </ChartContainer>
             ) : (
-              <div className="flex h-[300px] items-center justify-center text-muted-foreground">
+              <div className="flex h-[240px] items-center justify-center text-sm text-muted-foreground sm:h-[300px]">
                 {metricsError
                   ? "Chart data unavailable"
                   : "Loading chart data..."}
@@ -532,11 +541,12 @@ export default function SubscriptionsPage() {
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          <div className="flex gap-4">
-            <div className="flex-1">
+          <div className="flex flex-col gap-3 sm:flex-row">
+            <div className="min-w-0 flex-1">
               <div className="relative">
                 <Search className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
                 <Input
+                  aria-label="Search this page by email, name, or subscription ID"
                   placeholder="Search this page by email, name, or subscription ID..."
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
@@ -548,7 +558,7 @@ export default function SubscriptionsPage() {
               aria-label="Subscription status"
               value={statusFilter}
               onChange={(e) => navigate([], e.target.value)}
-              className="rounded-md border border-input bg-background px-3 py-2"
+              className="h-10 rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <option value="all">All Status</option>
               <option value="active">Active</option>
@@ -578,7 +588,7 @@ export default function SubscriptionsPage() {
           {error ? (
             <div
               role="alert"
-              className="flex items-center justify-between gap-3"
+              className="flex flex-wrap items-center justify-between gap-3"
             >
               <p className="text-sm text-destructive">{error}</p>
               <Button variant="outline" onClick={() => navigate(cursors)}>
@@ -586,7 +596,11 @@ export default function SubscriptionsPage() {
               </Button>
             </div>
           ) : tableLoading ? (
-            <div className="flex items-center justify-center py-8">
+            <div
+              role="status"
+              aria-label="Loading subscriptions"
+              className="flex items-center justify-center py-8"
+            >
               <RefreshCw className="h-6 w-6 animate-spin text-muted-foreground" />
             </div>
           ) : (
@@ -597,7 +611,7 @@ export default function SubscriptionsPage() {
                   <TableHead>Subscription ID</TableHead>
                   <TableHead>Status</TableHead>
                   <TableHead>Plan</TableHead>
-                  <TableHead>Amount</TableHead>
+                  <TableHead className="text-right">Amount</TableHead>
                   <TableHead>Created</TableHead>
                 </TableRow>
               </TableHeader>
@@ -614,19 +628,19 @@ export default function SubscriptionsPage() {
                         </div>
                       </div>
                     </TableCell>
-                    <TableCell className="font-mono text-sm">
+                    <TableCell className="font-mono text-xs">
                       {subscription.id}
                     </TableCell>
                     <TableCell>{getStatusBadge(subscription.status)}</TableCell>
-                    <TableCell>
-                      {subscription.items.data.map((item, index) => (
+                    <TableCell className="whitespace-nowrap tabular-nums">
+                      {subscription.items.data.map((item) => (
                         <div key={item.id} className="text-sm">
                           {item.quantity}x {item.price.recurring.interval}
                         </div>
                       ))}
                     </TableCell>
-                    <TableCell>
-                      {subscription.items.data.map((item, index) => (
+                    <TableCell className="whitespace-nowrap text-right tabular-nums">
+                      {subscription.items.data.map((item) => (
                         <div key={item.id} className="text-sm">
                           {formatCurrency(
                             item.price.unit_amount * item.quantity,
@@ -635,7 +649,7 @@ export default function SubscriptionsPage() {
                         </div>
                       ))}
                     </TableCell>
-                    <TableCell className="text-sm">
+                    <TableCell className="whitespace-nowrap text-sm tabular-nums">
                       {formatDate(subscription.created)}
                     </TableCell>
                   </TableRow>
@@ -659,7 +673,7 @@ export default function SubscriptionsPage() {
       {/* Pagination Controls */}
       {(nextPage || hasPrevious) && (
         <Card>
-          <CardContent className="flex items-center justify-between p-4">
+          <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4">
             <div className="text-sm text-muted-foreground">
               Page {cursors.length + 1}
             </div>

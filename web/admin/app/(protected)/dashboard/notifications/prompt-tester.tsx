@@ -371,6 +371,7 @@ export default function PromptTester() {
             </span>
           </label>
           <textarea
+            aria-label="Prompt Template"
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
             className="h-[300px] w-full resize-y rounded-md border bg-muted/50 p-3 font-mono text-xs"
@@ -379,13 +380,14 @@ export default function PromptTester() {
         </div>
 
         {/* User selection row */}
-        <div className="flex items-end gap-3">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
           <div className="flex-1">
             <label className="mb-1 block text-sm font-medium text-muted-foreground">
               User UID
             </label>
             <input
               type="text"
+              aria-label="User UID"
               value={uid}
               onChange={(e) => setUid(e.target.value)}
               placeholder="Enter user UID..."
@@ -411,7 +413,7 @@ export default function PromptTester() {
         {/* Results */}
         {notifications.length > 0 && (
           <div className="space-y-3">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2 [overflow-wrap:anywhere]">
               <p className="text-sm text-muted-foreground">
                 {notifications.length} notifications for{" "}
                 <strong>{userContext?.user_name}</strong>
@@ -434,7 +436,7 @@ export default function PromptTester() {
 
             {/* Pipeline stats */}
             {stats && (
-              <div className="flex items-center gap-4 rounded-md border bg-muted/50 p-3 text-sm">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-md border bg-muted/50 p-3 text-sm tabular-nums">
                 <span className="font-medium">Pipeline:</span>
                 <span>{stats.total} evaluated</span>
                 <span className="text-green-600 dark:text-green-400">
@@ -459,7 +461,7 @@ export default function PromptTester() {
 
             {/* Table */}
             <div className="overflow-x-auto rounded-md border">
-              <table className="w-full text-sm">
+              <table className="w-full min-w-[48rem] text-sm [overflow-wrap:anywhere]">
                 <thead>
                   <tr className="border-b bg-muted/50">
                     <th className="whitespace-nowrap p-3 text-left font-medium">

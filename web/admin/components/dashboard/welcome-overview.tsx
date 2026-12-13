@@ -22,16 +22,7 @@ export function WelcomeOverview() {
     error && (error as any)?.message ? (error as any).message : null;
 
   return (
-    <div className="space-y-8">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight">Welcome back!</h1>
-          <p className="mt-1 text-muted-foreground">
-            System overview and key metrics
-          </p>
-        </div>
-      </div>
-
+    <div className="space-y-4">
       <DashboardStats />
 
       <Card>
@@ -41,11 +32,13 @@ export function WelcomeOverview() {
       </Card>
 
       <div className="rounded-xl border bg-card">
-        <div className="space-y-4 p-6">
-          <div className="flex items-center justify-between">
-            <h2 className="text-xl font-semibold">Latest Apps</h2>
+        <div className="space-y-4 p-4 sm:p-6">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-lg font-semibold tracking-tight">
+              Latest Apps
+            </h2>
             <Button variant="ghost" asChild>
-              <Link href="/dashboard/apps" className="gap-2">
+              <Link href="#app-catalog" className="gap-2">
                 View All Apps <ArrowRight className="h-4 w-4" />
               </Link>
             </Button>

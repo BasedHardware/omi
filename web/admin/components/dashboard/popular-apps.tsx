@@ -1,11 +1,11 @@
 "use client";
 
-import { Star, ArrowRight, Loader2, Plus, X } from "lucide-react";
+import { Star, Loader2, Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { OmiApp } from "@/lib/services/omi-api/types";
 import { useApps } from "@/hooks/useApps";
 import Image from "next/image";
-import { Card, CardContent } from "@/components/ui/card";
+import { Card } from "@/components/ui/card";
 import { AddPopularAppDialog } from "./add-popular-app-dialog";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/components/auth-provider";
@@ -105,20 +105,21 @@ export function PopularApps() {
     <div className="space-y-4">
       <div className="mb-4 flex items-center gap-2">
         <Star className="h-5 w-5 fill-yellow-500 text-yellow-500" />
-        <h2 className="text-xl font-semibold">Popular Apps</h2>
+        <h2 className="text-lg font-semibold tracking-tight">Popular Apps</h2>
       </div>
 
-      <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,8rem),1fr))] gap-3">
         {popularApps.map((app) => (
           <Card
             key={app.id}
-            className="group relative flex aspect-square flex-col items-center justify-center p-4 text-center transition-colors hover:bg-muted/50"
+            className="group relative flex min-h-[8rem] min-w-0 flex-col items-center justify-center p-3 pt-8 text-center transition-colors hover:bg-muted/50"
           >
             {/* Remove button */}
             <Button
               variant="ghost"
               size="sm"
-              className="absolute right-1 top-1 h-6 w-6 p-0 opacity-0 transition-opacity hover:bg-destructive hover:text-destructive-foreground group-hover:opacity-100"
+              aria-label={`Remove ${app.name} from popular apps`}
+              className="absolute right-1 top-1 h-8 w-8 p-0 text-muted-foreground transition-opacity hover:bg-destructive hover:text-destructive-foreground focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:hover)]:opacity-0"
               onClick={(e) => handleRemovePopularApp(app, e)}
               disabled={removingAppId === app.id}
             >
@@ -156,14 +157,17 @@ export function PopularApps() {
         ))}
 
         <AddPopularAppDialog>
-          <Card className="group flex aspect-square cursor-pointer flex-col items-center justify-center border-dashed border-muted-foreground/50 p-4 text-center transition-colors hover:border-primary hover:bg-muted/30">
-            <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-lg bg-muted/50">
+          <button
+            type="button"
+            className="group flex min-h-[8rem] min-w-0 cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-muted-foreground/50 bg-card p-3 pt-8 text-center transition-colors hover:border-primary hover:bg-muted/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <span className="mb-3 flex h-12 w-12 items-center justify-center rounded-lg bg-muted/50">
               <Plus className="h-6 w-6 text-muted-foreground group-hover:text-primary" />
-            </div>
-            <p className="text-sm font-medium text-muted-foreground group-hover:text-primary">
+            </span>
+            <span className="text-sm font-medium text-muted-foreground group-hover:text-primary">
               Add Popular App
-            </p>
-          </Card>
+            </span>
+          </button>
         </AddPopularAppDialog>
       </div>
     </div>

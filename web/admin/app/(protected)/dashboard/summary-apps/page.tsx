@@ -1,5 +1,6 @@
 "use client";
 
+import { AdminPageHeader } from "@/components/dashboard/admin-page-header";
 import React, { useState } from "react";
 import { useSummaryApps } from "@/hooks/useSummaryApps";
 import { AppsList } from "@/components/dashboard/apps-list";
@@ -87,9 +88,9 @@ export default function SummaryAppsPage() {
   const renderAppItem = (app: any) => (
     <div
       key={app.id}
-      className="flex items-center justify-between rounded-lg border p-4"
+      className="flex flex-col gap-3 rounded-xl border bg-card p-4 text-card-foreground sm:flex-row sm:items-center sm:justify-between"
     >
-      <div className="flex-1">
+      <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
         <h3 className="font-semibold">{app.name}</h3>
         <p className="mt-1 text-sm text-muted-foreground">{app.description}</p>
         {app.memory_prompt && (
@@ -98,7 +99,7 @@ export default function SummaryAppsPage() {
           </p>
         )}
       </div>
-      <div className="ml-4 flex items-center gap-2">
+      <div className="flex shrink-0 flex-wrap items-center gap-2">
         <Button variant="outline" size="sm" onClick={() => handleEditApp(app)}>
           <Edit className="mr-2 h-4 w-4" />
           Edit
@@ -117,19 +118,17 @@ export default function SummaryAppsPage() {
   );
 
   return (
-    <div className="space-y-8">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight">Summary Apps</h1>
-          <p className="mt-1 text-muted-foreground">
-            Manage conversation summarisation default apps
-          </p>
-        </div>
-        <Button onClick={() => setIsAddDialogOpen(true)}>
-          <Plus className="mr-2 h-4 w-4" />
-          Add App
-        </Button>
-      </div>
+    <div className="space-y-6">
+      <AdminPageHeader
+        title="Summary Apps"
+        description="Choose the default apps for conversation summaries."
+        actions={
+          <Button onClick={() => setIsAddDialogOpen(true)}>
+            <Plus className="mr-2 h-4 w-4" />
+            Add App
+          </Button>
+        }
+      />
 
       {isLoading ? (
         <div className="flex min-h-[300px] items-center justify-center">
@@ -140,7 +139,7 @@ export default function SummaryAppsPage() {
           Error: {(error as any)?.message || "Failed to load"}
         </p>
       ) : !summaryApps || summaryApps.length === 0 ? (
-        <p className="py-4 text-center text-muted-foreground">
+        <p className="rounded-lg border border-dashed bg-card px-4 py-10 text-center text-sm text-muted-foreground">
           No summary apps configured.
         </p>
       ) : (

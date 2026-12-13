@@ -1,5 +1,6 @@
 "use client";
 
+import { AdminPageHeader } from "@/components/dashboard/admin-page-header";
 import { useState, useMemo, useCallback } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -97,7 +98,7 @@ interface EvaluationResult {
 
 const CONTEXT_COLORS: Record<string, string> = {
   memories: "bg-blue-500/20 text-blue-400",
-  conversations: "bg-green-500/20 text-green-400",
+  conversations: "bg-green-500/20 text-green-700 dark:text-green-400",
   screen: "bg-purple-500/20 text-purple-400",
   search: "bg-yellow-500/20 text-yellow-400",
   tasks: "bg-orange-500/20 text-orange-400",
@@ -452,15 +453,16 @@ export default function ChatLabPage() {
   // --- Render ---
 
   return (
-    <div className="flex flex-col gap-6 p-6">
-      <div className="flex items-center justify-between">
-        <h1 className="text-3xl font-bold">Chat Lab</h1>
-      </div>
+    <div className="flex flex-col gap-6">
+      <AdminPageHeader
+        title="Chat Lab"
+        description="Review production ratings and compare prompt versions on sample questions."
+      />
 
       {/* Section 1: Production Ratings Chart */}
       <Card>
-        <CardHeader className="flex flex-row items-start justify-between gap-4 space-y-0">
-          <CardTitle className="flex items-center gap-2">
+        <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3 space-y-0">
+          <CardTitle className="flex flex-wrap items-center gap-2">
             Production Ratings
             {ratingsLoading && <Loader2 className="h-4 w-4 animate-spin" />}
           </CardTitle>
@@ -469,13 +471,13 @@ export default function ChatLabPage() {
         <CardContent>
           {ratingsData?.weeks?.length ? (
             <>
-              <div className="mb-4 flex gap-6 text-sm">
-                <div className="flex items-center gap-2">
-                  <ThumbsUp className="h-4 w-4 text-green-400" />
+              <div className="mb-4 flex flex-wrap gap-x-6 gap-y-2 text-sm tabular-nums">
+                <div className="flex flex-wrap items-center gap-2">
+                  <ThumbsUp className="h-4 w-4 text-green-700 dark:text-green-400" />
                   <span>{ratingsStats.up} positive</span>
                 </div>
-                <div className="flex items-center gap-2">
-                  <ThumbsDown className="h-4 w-4 text-red-400" />
+                <div className="flex flex-wrap items-center gap-2">
+                  <ThumbsDown className="h-4 w-4 text-red-700 dark:text-red-400" />
                   <span>{ratingsStats.down} negative</span>
                 </div>
                 <div className="text-muted-foreground">
@@ -534,16 +536,19 @@ export default function ChatLabPage() {
       {/* Section 2: Prompt Editor */}
       <Card>
         <CardHeader>
-          <CardTitle className="flex items-center justify-between">
+          <CardTitle className="flex flex-wrap items-center justify-between gap-3">
             <span>Prompt Editor</span>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {promptsLoading && <Loader2 className="h-4 w-4 animate-spin" />}
               {promptsData?.versions?.length ? (
                 <Select
                   value={selectedVersion?.id || ""}
                   onValueChange={handleVersionSelect}
                 >
-                  <SelectTrigger className="w-[200px]">
+                  <SelectTrigger
+                    aria-label="Prompt version"
+                    className="w-[200px] max-w-full"
+                  >
                     <SelectValue placeholder="Select version" />
                   </SelectTrigger>
                   <SelectContent>
@@ -565,6 +570,7 @@ export default function ChatLabPage() {
             </label>
             <textarea
               className="min-h-[80px] w-full resize-y rounded-md border border-input bg-background px-3 py-2 font-mono text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+              aria-label="Floating Bar Prefix"
               value={editFloatingPrefix}
               onChange={(e) => setEditFloatingPrefix(e.target.value)}
               placeholder="Enter floating bar prefix..."
@@ -576,12 +582,13 @@ export default function ChatLabPage() {
             </label>
             <textarea
               className="min-h-[300px] w-full resize-y rounded-md border border-input bg-background px-3 py-2 font-mono text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+              aria-label="Main Prompt"
               value={editPromptText}
               onChange={(e) => setEditPromptText(e.target.value)}
               placeholder="Enter main prompt..."
             />
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Button onClick={() => setSaveDialogOpen(true)} disabled={saving}>
               <Save className="mr-2 h-4 w-4" />
               Save as New Version
@@ -637,9 +644,9 @@ export default function ChatLabPage() {
       {/* Section 3: Evaluation Table */}
       <Card>
         <CardHeader>
-          <CardTitle className="flex items-center justify-between">
+          <CardTitle className="flex flex-wrap items-center justify-between gap-3">
             <span>Evaluation Table</span>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Button
                 variant="outline"
                 size="sm"
@@ -684,7 +691,7 @@ export default function ChatLabPage() {
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b">
-                    <th className="sticky left-0 z-10 min-w-[250px] bg-card px-3 py-3 text-left font-medium text-muted-foreground">
+                    <th className="min-w-[250px] bg-card px-3 py-3 text-left font-medium text-muted-foreground lg:sticky lg:left-0 lg:z-10">
                       Question
                     </th>
                     <th className="min-w-[100px] px-3 py-3 text-left font-medium text-muted-foreground">
@@ -709,7 +716,7 @@ export default function ChatLabPage() {
                 <tbody>
                   {questionsData.questions.map((q) => (
                     <tr key={q.id} className="border-b hover:bg-muted/50">
-                      <td className="sticky left-0 z-10 bg-card px-3 py-3 align-top">
+                      <td className="bg-card px-3 py-3 align-top lg:sticky lg:left-0 lg:z-10">
                         <div className="flex items-start gap-2">
                           {runningQuestions.has(q.id) && (
                             <Loader2 className="mt-0.5 h-4 w-4 flex-shrink-0 animate-spin" />
@@ -811,9 +818,9 @@ export default function ChatLabPage() {
                       <span
                         className={
                           diff > 0
-                            ? "text-green-400"
+                            ? "text-green-700 dark:text-green-400"
                             : diff < 0
-                            ? "text-red-400"
+                            ? "text-red-700 dark:text-red-400"
                             : "text-muted-foreground"
                         }
                       >

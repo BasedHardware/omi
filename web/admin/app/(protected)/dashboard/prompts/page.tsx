@@ -1,5 +1,6 @@
 "use client";
 
+import { AdminPageHeader } from "@/components/dashboard/admin-page-header";
 import { useCallback, useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -180,29 +181,28 @@ export default function PromptsPage() {
 
   return (
     <div className="max-w-4xl space-y-6">
-      <div>
-        <h1 className="text-2xl font-semibold">Desktop prompts</h1>
-        <p className="text-sm text-muted-foreground">
-          In-app surveys and banners for Omi Desktop. Toggling here reaches
-          every client within ~5 minutes — no release. One prompt shows at a
-          time, once per user.
-        </p>
-      </div>
+      <AdminPageHeader
+        title="Desktop prompts"
+        description="Manage surveys and banners in Omi Desktop. Changes reach clients in about five minutes. Users see one prompt at a time, once each."
+      />
 
       <Card>
         <CardHeader>
           <CardTitle className="text-base">New prompt</CardTitle>
           <CardDescription>
-            Created inactive — flip the switch when ready.
+            New prompts start inactive. Switch one on when ready.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
-          <div className="flex gap-3">
+          <div className="flex flex-col gap-3 sm:flex-row">
             <Select
               value={form.type}
               onValueChange={(type) => setForm({ ...form, type })}
             >
-              <SelectTrigger className="w-44">
+              <SelectTrigger
+                aria-label="Prompt type"
+                className="w-full sm:w-44"
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -214,6 +214,7 @@ export default function PromptsPage() {
               </SelectContent>
             </Select>
             <Input
+              aria-label="Question"
               placeholder="Question — e.g. How useful was today's summary?"
               value={form.question}
               onChange={(e) => setForm({ ...form, question: e.target.value })}
@@ -222,6 +223,7 @@ export default function PromptsPage() {
           {form.type === "choice" && (
             <textarea
               className="w-full rounded-md border bg-transparent p-2 text-sm"
+              aria-label="Answer options"
               rows={3}
               placeholder={"One option per line (2-6)"}
               value={form.options}
@@ -229,25 +231,30 @@ export default function PromptsPage() {
             />
           )}
           {form.type === "banner" && (
-            <div className="flex gap-3">
+            <div className="flex flex-col gap-3 sm:flex-row">
               <Input
+                aria-label="Button label"
                 placeholder="Button label"
                 value={form.ctaLabel}
                 onChange={(e) => setForm({ ...form, ctaLabel: e.target.value })}
               />
               <Input
+                aria-label="Button URL"
                 placeholder="Button URL"
                 value={form.ctaUrl}
                 onChange={(e) => setForm({ ...form, ctaUrl: e.target.value })}
               />
             </div>
           )}
-          <div className="flex items-center gap-3 text-sm">
+          <div className="flex flex-wrap items-center gap-3 text-sm">
             <Select
               value={form.triggerKind}
               onValueChange={(triggerKind) => setForm({ ...form, triggerKind })}
             >
-              <SelectTrigger className="w-52">
+              <SelectTrigger
+                aria-label="Prompt trigger"
+                className="w-full sm:w-52"
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -262,6 +269,7 @@ export default function PromptsPage() {
                 type="number"
                 className="w-20"
                 min={1}
+                aria-label="Question count"
                 value={form.triggerCount}
                 onChange={(e) =>
                   setForm({
@@ -277,6 +285,7 @@ export default function PromptsPage() {
               className="w-20"
               min={1}
               max={100}
+              aria-label="Rollout percentage"
               value={form.rolloutPct}
               onChange={(e) =>
                 setForm({
@@ -289,7 +298,11 @@ export default function PromptsPage() {
               Create
             </Button>
           </div>
-          {error && <p className="text-sm text-red-500">{error}</p>}
+          {error && (
+            <p role="alert" className="text-sm text-destructive">
+              {error}
+            </p>
+          )}
         </CardContent>
       </Card>
 
@@ -300,10 +313,10 @@ export default function PromptsPage() {
           const tally = results[prompt.id];
           return (
             <Card key={prompt.id}>
-              <CardContent className="flex items-center justify-between gap-4 py-4">
+              <CardContent className="flex flex-col gap-4 py-4 sm:flex-row sm:items-center sm:justify-between">
                 <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="truncate font-medium">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-medium [overflow-wrap:anywhere]">
                       {prompt.question}
                     </span>
                     <Badge variant="outline">
@@ -334,6 +347,7 @@ export default function PromptsPage() {
                 <div className="flex shrink-0 items-center gap-3">
                   <Switch
                     checked={prompt.active}
+                    aria-label={`Enable ${prompt.question}`}
                     onCheckedChange={(active) => void setActive(prompt, active)}
                   />
                   <Button

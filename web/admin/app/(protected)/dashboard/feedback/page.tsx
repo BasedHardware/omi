@@ -1,5 +1,6 @@
 "use client";
 
+import { AdminPageHeader } from "@/components/dashboard/admin-page-header";
 import { useCallback, useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -118,7 +119,7 @@ function CountRow({
   const entries = Object.entries(counts).sort((a, b) => b[1] - a[1]);
   return (
     <div>
-      <div className="mb-1 text-xs uppercase tracking-wide text-muted-foreground">
+      <div className="mb-2 text-sm font-medium text-muted-foreground">
         {title}
       </div>
       {entries.length === 0 ? (
@@ -126,7 +127,11 @@ function CountRow({
       ) : (
         <div className="flex flex-wrap gap-2">
           {entries.map(([key, count]) => (
-            <Badge key={key} variant="secondary">
+            <Badge
+              key={key}
+              variant="secondary"
+              className="max-w-full whitespace-normal tabular-nums [overflow-wrap:anywhere]"
+            >
               {labels?.[key] ?? key}: {count}
             </Badge>
           ))}
@@ -207,7 +212,7 @@ function EntryCard({
   }, [expanded, context, loading, event.id, reportDate, fetchWithAuth]);
 
   return (
-    <Card>
+    <Card className="[overflow-wrap:anywhere]">
       <CardHeader className="pb-3">
         <div className="flex flex-wrap items-center gap-2">
           <Badge>{SURFACE_LABELS[event.surface] ?? event.surface}</Badge>
@@ -228,7 +233,7 @@ function EntryCard({
           </span>
         </div>
         {event.comment && (
-          <CardDescription className="pt-2 italic">
+          <CardDescription className="pt-2 text-base leading-relaxed text-foreground">
             “{event.comment}”
           </CardDescription>
         )}
@@ -245,7 +250,12 @@ function EntryCard({
         </div>
       </CardHeader>
       <CardContent>
-        <Button variant="outline" size="sm" onClick={toggle}>
+        <Button
+          variant="outline"
+          size="sm"
+          aria-expanded={expanded}
+          onClick={toggle}
+        >
           {expanded ? "Hide conversation" : "Show conversation"}
         </Button>
 
@@ -273,7 +283,7 @@ function EntryCard({
                     : "rounded border-l-4 border-transparent p-2"
                 }
               >
-                <div className="mb-1 flex items-center gap-2 text-xs text-muted-foreground">
+                <div className="mb-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                   <span className="font-medium">
                     {turn.sender === "human" ? "User" : "Omi"}
                   </span>
@@ -292,7 +302,9 @@ function EntryCard({
                     </Badge>
                   )}
                 </div>
-                <div className="whitespace-pre-wrap text-sm">{turn.text}</div>
+                <div className="whitespace-pre-wrap text-sm leading-relaxed">
+                  {turn.text}
+                </div>
               </div>
             ))}
             {context.unavailable.length > 0 && (
@@ -376,43 +388,47 @@ export default function FeedbackPage() {
   }, [token, date, load]);
 
   return (
-    <div className="space-y-4 p-6">
-      <div>
-        <h1 className="text-2xl font-semibold">Negative feedback</h1>
-        <p className="text-sm text-muted-foreground">
-          Every thumbs-down of a UTC day, with the conversation around it. The
-          report stores pointers only; conversation text is decrypted per
-          request when you expand an entry, and each read is logged.
-        </p>
-      </div>
+    <div className="space-y-6">
+      <AdminPageHeader
+        title="Negative feedback"
+        description="Review daily thumbs-down reports in UTC. Reports store references only. Opening a conversation decrypts its text and logs the read."
+        actions={
+          <>
+            <input
+              type="date"
+              aria-label="UTC report date"
+              value={date}
+              onChange={(e) => {
+                beginReport();
+                setDate(e.target.value);
+              }}
+              className="h-10 min-w-0 rounded-md border bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:[color-scheme:dark]"
+            />
+            <Button
+              variant="outline"
+              onClick={() => void load(date)}
+              disabled={!date || pending !== null}
+            >
+              {pending === "load" ? "Loading…" : "Reload"}
+            </Button>
+            <Button
+              onClick={() => void load(date, true)}
+              disabled={!date || pending !== null}
+            >
+              {pending === "generate" ? "Generating…" : "Regenerate"}
+            </Button>
+          </>
+        }
+      />
 
-      <div className="flex flex-wrap items-center gap-2">
-        <input
-          type="date"
-          aria-label="UTC report date"
-          value={date}
-          onChange={(e) => {
-            beginReport();
-            setDate(e.target.value);
-          }}
-          className="h-9 rounded-md border bg-background px-3 text-sm"
-        />
-        <Button
-          variant="outline"
-          onClick={() => void load(date)}
-          disabled={!date || pending !== null}
+      {error && (
+        <div
+          role="alert"
+          className="rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive"
         >
-          {pending === "load" ? "Loading…" : "Reload"}
-        </Button>
-        <Button
-          onClick={() => void load(date, true)}
-          disabled={!date || pending !== null}
-        >
-          {pending === "generate" ? "Generating…" : "Regenerate"}
-        </Button>
-      </div>
-
-      {error && <div className="text-sm text-destructive">{error}</div>}
+          {error}
+        </div>
+      )}
 
       {report && report.date === date && (
         <>
@@ -426,7 +442,7 @@ export default function FeedbackPage() {
                 {report.truncated && " · report capped, more events exist"}
               </CardDescription>
             </CardHeader>
-            <CardContent className="grid gap-4 md:grid-cols-3">
+            <CardContent className="grid grid-cols-1 gap-4 lg:grid-cols-3">
               <CountRow
                 title="Surface"
                 counts={report.counts_by_surface}

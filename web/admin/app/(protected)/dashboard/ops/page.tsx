@@ -1,5 +1,6 @@
 "use client";
 
+import { AdminPageHeader } from "@/components/dashboard/admin-page-header";
 import { Fragment, useMemo, useState } from "react";
 import useSWR from "swr";
 import { formatDistanceToNowStrict } from "date-fns";
@@ -113,7 +114,7 @@ function History({ id }: { id: string }) {
                 <span
                   className={
                     run.status === "ok"
-                      ? "text-emerald-600"
+                      ? "text-emerald-800 dark:text-emerald-300"
                       : run.status === "skipped"
                       ? "text-muted-foreground"
                       : "text-destructive"
@@ -260,30 +261,27 @@ export default function OpsJobsPage() {
   const now = Date.now();
 
   return (
-    <div className="space-y-6 p-6">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight">Scheduled jobs</h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Every scheduled job on the office machines. A job you switch off is
-            skipped from its next run, within 15 minutes.
-          </p>
-        </div>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => mutate()}
-          disabled={isValidating}
-        >
-          <RefreshCw
-            className={`mr-2 h-4 w-4 ${isValidating ? "animate-spin" : ""}`}
-          />
-          Refresh
-        </Button>
-      </div>
+    <div className="space-y-6">
+      <AdminPageHeader
+        title="Scheduled jobs"
+        description="Review jobs on office machines. Switching a job off skips its next run and takes effect within 15 minutes."
+        actions={
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => mutate()}
+            disabled={isValidating}
+          >
+            <RefreshCw
+              className={`mr-2 h-4 w-4 ${isValidating ? "animate-spin" : ""}`}
+            />
+            Refresh
+          </Button>
+        }
+      />
 
       {data?.machines?.length ? (
-        <div className="flex flex-wrap gap-3">
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,15rem),1fr))] gap-3">
           {data.machines.map((m) => {
             const stale =
               !m.last_sync_at ||
@@ -300,7 +298,9 @@ export default function OpsJobsPage() {
                     }`}
                   />
                   <div className="text-sm">
-                    <div className="font-medium capitalize">{m.machine}</div>
+                    <div className="font-medium capitalize [overflow-wrap:anywhere]">
+                      {m.machine}
+                    </div>
                     <div className="text-muted-foreground">
                       {stale ? "not reporting, last " : "reported "}
                       {ago(m.last_sync_at)}
@@ -319,6 +319,7 @@ export default function OpsJobsPage() {
             key={f}
             size="sm"
             variant={filter === f ? "default" : "outline"}
+            aria-pressed={filter === f}
             onClick={() => setFilter(f)}
           >
             {
@@ -333,7 +334,7 @@ export default function OpsJobsPage() {
           </Button>
         ))}
         <select
-          className="h-9 rounded-md border bg-background px-2 text-sm"
+          className="h-9 max-w-full rounded-md border bg-background px-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           value={machine}
           onChange={(e) => setMachine(e.target.value)}
           aria-label="Machine"
@@ -348,6 +349,7 @@ export default function OpsJobsPage() {
         <Input
           className="h-9 w-full sm:w-64"
           placeholder="Search jobs"
+          aria-label="Search jobs"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
@@ -365,7 +367,7 @@ export default function OpsJobsPage() {
       ) : isLoading ? (
         <p className="text-sm text-muted-foreground">Loading jobs…</p>
       ) : (
-        <div className="rounded-md border">
+        <div className="overflow-hidden rounded-xl border bg-card text-card-foreground">
           <Table>
             <TableHeader>
               <TableRow>
