@@ -4,6 +4,7 @@ The signed claims bind the account, request path, method and body digest
 (backend/docs/plugin-transport.md). Unregistered apps keep their existing contract.
 """
 
+import asyncio
 import hashlib
 import json
 from types import SimpleNamespace
@@ -203,3 +204,106 @@ async def test_realtime_webhook_off_the_registered_origin_is_a_config_error(regi
 
     assert client.post.call_count == 0
     assert failures.call_count == 0
+
+
+VOICE_FIELD = '_omi_voice_message_id'
+
+
+@pytest.fixture
+def voice_origin(monkeypatch):
+    for name, value in config_for().items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv(
+        'OMI_PLUGIN_TRANSPORT_JSON',
+        json.dumps({APP: {'base_url': BASE, 'capabilities': ['voice_origin']}, 'plain-signed': {'base_url': BASE}}),
+    )
+    return PluginTransport(APP, BASE)
+
+
+async def _voice_calls(turns: list, *, app_id: str = APP, method: str = 'POST', supplied=None) -> list:
+    """Run one receipt-tool call per turn concurrently, each with its own turn config, as the agent does."""
+    tool = ChatTool(name="post_text", description="d", endpoint=BASE + '/tools/post_text', method=method)
+    response = MagicMock(status_code=200)
+    response.json.return_value = {"result": "ok"}
+    client = AsyncMock()
+    client.request = AsyncMock(return_value=response)
+    client.__aenter__ = AsyncMock(return_value=client)
+    client.__aexit__ = AsyncMock(return_value=False)
+    with (
+        patch.object(app_tools, "is_app_webhook_disabled", return_value=False),
+        patch.object(app_tools, "get_cached_user_geolocation", return_value=None),
+        patch.object(app_tools, "get_webhook_circuit_breaker", return_value=_breaker()),
+        patch.object(app_tools, "record_app_webhook_success"),
+        patch("httpx.AsyncClient", return_value=client),
+    ):
+        await asyncio.gather(
+            *(
+                app_tools._call_tool_endpoint(
+                    {"text": "send the deck to John", **(supplied or {})}, {"configurable": turn}, tool, app_id
+                )
+                for turn in turns
+            )
+        )
+    return client.request.call_args_list
+
+
+async def _voice_call(configurable: dict, **kwargs):
+    (call,) = await _voice_calls([configurable], **kwargs)
+    return call
+
+
+@pytest.mark.asyncio
+async def test_voice_origin_app_receives_the_signed_stored_message_id(voice_origin):
+    call = await _voice_call({'user_id': 'user-a', 'voice_message_id': 'msg-1'})
+
+    body = call.kwargs['json']
+    assert body[VOICE_FIELD] == 'msg-1'
+    claims = voice_origin.decode(call.kwargs['headers'][HEADER], 'delivery')
+    assert claims['sub'] == 'user-a'
+    assert claims['sha256'] == hashlib.sha256(canonical_payload(body)).hexdigest()
+
+
+@pytest.mark.asyncio
+async def test_voice_origin_get_carries_the_id_in_the_signed_query(voice_origin):
+    import httpx
+
+    call = await _voice_call({'user_id': 'user-a', 'voice_message_id': 'msg-1'}, method='GET')
+
+    assert httpx.URL(call.args[1]).params[VOICE_FIELD] == 'msg-1'
+
+
+@pytest.mark.asyncio
+async def test_model_cannot_supply_or_forge_the_voice_message_id(voice_origin):
+    typed = await _voice_call({'user_id': 'user-a'}, supplied={VOICE_FIELD: 'forged'})
+    voiced = await _voice_call({'user_id': 'user-a', 'voice_message_id': 'msg-1'}, supplied={VOICE_FIELD: 'forged'})
+
+    assert VOICE_FIELD not in typed.kwargs['json']
+    assert voiced.kwargs['json'][VOICE_FIELD] == 'msg-1'
+
+
+@pytest.mark.asyncio
+async def test_apps_without_voice_origin_never_receive_the_id(voice_origin):
+    signed = await _voice_call({'user_id': 'user-a', 'voice_message_id': 'msg-1'}, app_id='plain-signed')
+    legacy = await _voice_call({'user_id': 'user-a', 'voice_message_id': 'msg-1'}, app_id='legacy-app')
+
+    assert HEADER in signed.kwargs['headers'] and VOICE_FIELD not in signed.kwargs['json']
+    assert HEADER not in legacy.kwargs['headers'] and VOICE_FIELD not in legacy.kwargs['json']
+
+
+@pytest.mark.asyncio
+async def test_concurrent_presses_with_the_same_words_keep_their_own_ids(voice_origin):
+    turns = [
+        {'user_id': 'user-a', 'voice_message_id': 'press-1'},
+        {'user_id': 'user-a', 'voice_message_id': 'press-2'},
+        {'user_id': 'user-b', 'voice_message_id': 'press-3'},
+    ]
+    calls = await _voice_calls(turns)
+
+    sent = set()
+    for call in calls:
+        body = call.kwargs['json']
+        claims = voice_origin.decode(call.kwargs['headers'][HEADER], 'delivery')
+        assert claims['sub'] == body['uid']
+        assert claims['sha256'] == hashlib.sha256(canonical_payload(body)).hexdigest()
+        sent.add((body['uid'], body[VOICE_FIELD]))
+    assert sent == {('user-a', 'press-1'), ('user-a', 'press-2'), ('user-b', 'press-3')}
