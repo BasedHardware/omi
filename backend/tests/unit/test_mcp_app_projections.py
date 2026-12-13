@@ -594,6 +594,6 @@ def test_twitter_verification_only_links_the_callers_persona(monkeypatch, person
     assert response.status_code == status
     if status == 200:
         assert response.json()['persona_id'] == 'persona-1'
-        add.assert_awaited_once_with('calendar', 'persona-1')
+        add.assert_awaited_once_with('calendar', 'persona-1', 'owner')
     else:
         add.assert_not_awaited()
