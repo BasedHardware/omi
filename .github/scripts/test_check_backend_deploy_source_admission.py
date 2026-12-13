@@ -531,19 +531,21 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("--set migration.enabled=false --no-hooks", steps["Install chart"]["run"])
         self.assertIn("env.ACTION != 'migrate'", steps["Verify rollout and readiness"]["if"])
         script = steps["Verify release identity"]["run"]
-        identity = '{"digest":"sha256:' + '1' * 64 + '"}'
+        identity = json.dumps({"digest": "sha256:" + "1" * 64, "rendered_sha256": "a" * 64})
+        approval = "migrate-only:" + "a" * 64
         for request, admission, attempt, ok in (
-            (identity, identity, "1", False),
-            ("migrate-only:" + identity, "", "1", False),
-            ("migrate-only:" + identity, identity, "2", False),
-            ("migrate-only:" + identity, identity, "1", True),
+            ("wrong identity", approval, "1", False),
+            (identity, "", "1", False),
+            (identity, "migrate-only:" + "b" * 64, "1", False),
+            (identity, approval, "2", False),
+            (identity, approval, "1", True),
         ):
             with self.subTest(request=request, admission=admission, attempt=attempt):
                 result = subprocess.run(
                     ["bash", "-c", 'bash() { echo "$IDENTITY"; }\n' + script],
                     capture_output=True, text=True,
                     env=dict(os.environ, ACTION="migrate", IDENTITY=identity, EXPECTED_IDENTITY=request,
-                             MIGRATION_IDENTITY=admission, WORKERD_DIGEST="sha256:" + "1" * 64,
+                             MIGRATION_ADMISSION=admission, WORKERD_DIGEST="sha256:" + "1" * 64,
                              GITHUB_RUN_ATTEMPT=attempt, RELEASE="prod-omi-workerd", RELEASE_VALUES="",
                              CHART="chart", ADMITTED_SHA=SHA, REPOSITORY="repo", GITHUB_STEP_SUMMARY=os.devnull),
                 )
@@ -595,7 +597,7 @@ class WorkflowContractTests(unittest.TestCase):
             env = dict(os.environ, RUNNER_TEMP=tmp, GITHUB_OUTPUT=str(root / "output"), GITHUB_STEP_SUMMARY=str(root / "summary"),
                        RELEASE=release, NAMESPACE=namespace, REPOSITORY=repository, WORKERD_DIGEST=target, REVISION="7",
                        CHART="chart", RELEASE_VALUES="values", GITHUB_RUN_ID="1", GITHUB_RUN_ATTEMPT="1",
-                       EXPECTED_IDENTITY=identity, ISOLATED_IDENTITY=identity, WAIT="0",
+                       EXPECTED_IDENTITY=identity, WAIT="0",
                        VALUES=json.dumps({"image": {"digest": digest}}))
             (root / "live").write_text(json.dumps(live))
             (root / "target").write_text(json.dumps(live).replace(digest, target))
@@ -603,7 +605,7 @@ class WorkflowContractTests(unittest.TestCase):
             def run(step, **extra):
                 return subprocess.run(["bash", "-c", stubs + step["run"]], capture_output=True, text=True, env={**env, **extra})
 
-            for extra in ({"REVISION": "6"}, {"ISOLATED_IDENTITY": ""}, {"VALUES": env["VALUES"].replace(digest, target)}):
+            for extra in ({"REVISION": "6"}, {"VALUES": env["VALUES"].replace(digest, target)}):
                 self.assertNotEqual(run(preflight, **extra).returncode, 0)
             for change in ({"envFrom": [{"secretRef": {"name": "other"}}]}, {"args": ["migrate"]},
                            {"env": worker["env"] + [{"name": "ALLOWLIST", "value": "*"}]}):
