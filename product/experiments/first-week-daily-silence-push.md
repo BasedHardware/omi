@@ -120,8 +120,16 @@ that stock as weekly flow. Base rates on the first due moment, no push in either
 **Decision rule.** Ship the daily push to every new owner if the primary metric is at least 5 points
 higher in `test` and `days_with_conversation` is not lower. Nik decides any ship.
 
-**Safety stop.** Set the rule inactive if notification opt-outs or push token invalidations in
-`test` exceed `control` by more than 2 points.
+**Safety stop and pause.** Each of these sets the rule inactive within the hour, and CoS is told.
+- **Stop (ends the test):**
+  - an account gets two sends on one local day, or more than 6 in total;
+  - a send goes out outside 08:00-22:00 local time;
+  - `test` makes more than 300 sends in one UTC day.
+- **Pause (CoS gets the numbers and decides whether it resumes):**
+  - notification opt-outs or push token losses in `test` reach `control` + 5 accounts while either arm
+    has fewer than 100 exposed, and after that run more than 2 points above `control`. With about 100
+    per arm, chance alone moves that gap by about 3 points;
+  - any Support complaint.
 
 **Before `on`.** The prod Secret Manager `POSTHOG_PROJECT_API_KEY` holds `disabled` (it keeps flag
 rollouts dark), so the notifications job records these events with its own capture token,
