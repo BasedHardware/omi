@@ -286,7 +286,8 @@ class MobileCIInfraGuardTests(unittest.TestCase):
         # actions"; the moving tag is absent for a moment on each release and
         # the job fails before any step runs. A commit SHA needs no ref lookup.
         uses: dict[Path, set[str]] = {}
-        for path in sorted((REPO_ROOT / ".github" / "workflows").glob("*.yml")):
+        workflows = REPO_ROOT / ".github" / "workflows"
+        for path in sorted([*workflows.glob("*.yml"), *workflows.glob("*.yaml")]):
             refs = FLUTTER_ACTION_USE_RE.findall(path.read_text(encoding="utf-8"))
             if refs:
                 uses[path.relative_to(REPO_ROOT)] = set(refs)
