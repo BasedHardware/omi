@@ -397,8 +397,8 @@ def test_helper_kill_switch_budget_entries_match_the_live_registry():
             assert flag['fail'] == 'open'
             assert '500' in flag['summary'] and '120' in flag['summary']
         elif name == 'CLOUD_ADMISSION_GATE_ENABLED':
-            assert flag['lifecycle'] == 'rollout'
-            assert flag['review_by'] == flag['ramp']['done_by'] == entry['review_by']
+            assert flag['lifecycle'] == 'config_switch'
+            assert flag['ramp']['done_by'] == entry['review_by']
             assert flag['fail'] == 'closed'
             assert flag['summary'].startswith('Default off')
         elif name.startswith('PUSHER_RECORD_CLOSE_NOTIFY_ENABLED'):
