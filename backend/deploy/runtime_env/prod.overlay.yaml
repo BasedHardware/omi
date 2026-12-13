@@ -733,7 +733,8 @@ overlay:
             version: latest
         env:
           # #28424 step 1 (chief of staff, Dec 13): the 5 blocked paid owners, tags only. Widening is the
-          # chief's call after 24 h clean; see config/feature-flags.yaml.
+          # chief's call after 24 h clean; see config/feature-flags.yaml. Roll back by setting the value to ''
+          # on all four services; never delete the line (Cloud Run keeps omitted env entries).
           SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997', category: rollout}
           GO_BATCH_WORKERD_URL: &batch_workerd_url {value: 'https://workerd-intake.internal.omi.me', category: service_discovery}
           GO_BATCH_WORKERD_AUDIENCE: &batch_workerd_audience {value: 'https://workerd-intake.internal.omi.me', category: service_auth}

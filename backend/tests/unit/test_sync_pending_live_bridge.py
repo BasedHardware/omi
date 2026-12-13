@@ -790,6 +790,7 @@ def test_a_listed_owner_or_star_keeps_the_source(monkeypatch, pending, value):
 
 
 def test_other_pending_bridge_conflicts_still_raise(monkeypatch, pending):
+    _admit(monkeypatch)  # even for a listed owner, only v3_custody keeps the source
     store, _, _, _ = pending
     store.rows[('users', 'u', 'conversations', 'live')].update(live_row('completed'))
     conflict = SyncAssignmentConflict('fixture', subtype=SyncAssignmentConflictReason.PROVENANCE_MISMATCH)
