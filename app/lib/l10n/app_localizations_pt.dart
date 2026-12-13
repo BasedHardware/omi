@@ -15972,7 +15972,7 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'O Omi está a gravar uma conversa neste momento. Termine-a primeiro e depois volte para ensinar a sua voz ao Omi.';
+      'O Omi está a gravar uma conversa neste momento. Abra-a no topo do Início e toque em «Terminar conversa», depois volte para ensinar a sua voz ao Omi.';
 
   @override
   String playbackSkipBack(String seconds) {

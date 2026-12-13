@@ -4792,7 +4792,7 @@
     "pairingConnecting": "Kobler til…",
     "consentPromiseEncrypted": "Kryptert under overføring og lagring.",
     "deviceUploadingQueue": "Laster opp {duration}",
-    "voiceProfileRecordingInProgress": "Omi tar opp en samtale akkurat nå. Fullfør den først, og kom deretter tilbake for å lære Omi stemmen din.",
+    "voiceProfileRecordingInProgress": "Omi tar opp en samtale akkurat nå. Åpne den øverst på Hjem, trykk på «Avslutt samtale», og kom deretter tilbake for å lære Omi stemmen din.",
     "speakerClipStop": "Stopp klippet",
     "pairingLookingForOmi": "Ser etter Omi…",
     "uploadsSafeOnPhone": "{count, plural, =1{1 opptak er trygt på denne telefonen. Omi prøver automatisk igjen.} other{{count} opptak er trygge på denne telefonen. Omi prøver automatisk igjen.}}",

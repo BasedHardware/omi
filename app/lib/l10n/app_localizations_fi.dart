@@ -15946,7 +15946,7 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi tallentaa parhaillaan keskustelua. Lopeta se ensin ja palaa sitten opettamaan Omille äänesi.';
+      'Omi tallentaa parhaillaan keskustelua. Avaa se Koti-näkymän yläreunasta, napauta ”Lopeta keskustelu” ja palaa sitten opettamaan Omille äänesi.';
 
   @override
   String playbackSkipBack(String seconds) {

@@ -4792,7 +4792,7 @@
     "pairingConnecting": "接続中…",
     "consentPromiseEncrypted": "転送中も保存中も暗号化されます。",
     "deviceUploadingQueue": "{duration}をアップロード中",
-    "voiceProfileRecordingInProgress": "Omiは現在会話を録音中です。録音を終了してから、Omiに声を学習させてください。",
+    "voiceProfileRecordingInProgress": "Omiは現在会話を録音中です。ホームの一番上にある会話を開いて「会話を終了」をタップしてから、戻ってOmiに声を学習させてください。",
     "speakerClipStop": "クリップを停止",
     "pairingLookingForOmi": "Omiを探しています…",
     "uploadsSafeOnPhone": "{count, plural, =1{録音1件はこのスマートフォンに保存されています。Omiが自動で再試行します。} other{{count}件の録音はこのスマートフォンに保存されています。Omiが自動で再試行します。}}",

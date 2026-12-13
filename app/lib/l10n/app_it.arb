@@ -4792,7 +4792,7 @@
     "pairingConnecting": "Connessione…",
     "consentPromiseEncrypted": "Crittografate durante il trasferimento e l'archiviazione.",
     "deviceUploadingQueue": "{duration} in caricamento",
-    "voiceProfileRecordingInProgress": "Omi sta registrando una conversazione. Termina prima la registrazione, poi torna per insegnare la tua voce a Omi.",
+    "voiceProfileRecordingInProgress": "Omi sta registrando una conversazione. Aprila in cima alla Home e tocca «Termina Conversazione», poi torna per insegnare la tua voce a Omi.",
     "speakerClipStop": "Interrompi il clip",
     "pairingLookingForOmi": "Ricerca di Omi…",
     "uploadsSafeOnPhone": "{count, plural, =1{1 registrazione è al sicuro su questo telefono. Omi riprova automaticamente.} other{{count} registrazioni sono al sicuro su questo telefono. Omi riprova automaticamente.}}",

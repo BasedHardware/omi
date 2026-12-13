@@ -4792,7 +4792,7 @@
     "pairingConnecting": "Pripája sa…",
     "consentPromiseEncrypted": "Šifrované počas prenosu aj ukladania.",
     "deviceUploadingQueue": "Nahráva sa {duration}",
-    "voiceProfileRecordingInProgress": "Omi práve nahráva konverzáciu. Najprv ju dokončite a potom sa vráťte, aby ste Omi naučili svoj hlas.",
+    "voiceProfileRecordingInProgress": "Omi práve nahráva konverzáciu. Otvorte ju hore na obrazovke Domov a ťuknite na „Ukončiť konverzáciu“, potom sa vráťte, aby ste Omi naučili svoj hlas.",
     "speakerClipStop": "Zastaviť klip",
     "pairingLookingForOmi": "Hľadá sa vaše Omi…",
     "uploadsSafeOnPhone": "{count, plural, =1{1 nahrávka je bezpečne v tomto telefóne. Omi to automaticky skúša znova.} other{Nahrávky sú bezpečne v tomto telefóne. Počet nahrávok: {count}. Omi to automaticky skúša znova.}}",

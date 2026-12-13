@@ -12297,7 +12297,7 @@
     "firstMemoryFreeTalkPhone": "শুধু কথা বলুন। আপাতত Omi আপনার ফোন দিয়ে শুনছে।",
     "consentPromiseEncrypted": "পাঠানোর সময় ও সংরক্ষণের সময় এনক্রিপ্ট করা থাকে।",
     "deviceUploadingQueue": "{duration} আপলোড হচ্ছে",
-    "voiceProfileRecordingInProgress": "Omi এখন একটি কথোপকথন রেকর্ড করছে। আগে সেটি শেষ করুন, তারপর Omi-কে আপনার কণ্ঠ শেখাতে ফিরে আসুন।",
+    "voiceProfileRecordingInProgress": "Omi এখন একটি কথোপকথন রেকর্ড করছে। হোম-এর একেবারে উপরে সেটি খুলুন এবং “কথোপকথন শেষ করুন” ট্যাপ করুন, তারপর Omi-কে আপনার কণ্ঠ শেখাতে ফিরে আসুন।",
     "speakerClipStop": "ক্লিপ থামান",
     "localAudioKeepAlwaysSubtitle": "প্রতিটি রেকর্ডিং এই ফোনে থাকে।",
     "firstMemoryTranscriptPlaceholder": "আপনি কথা বললে আপনার কথাগুলো এখানে দেখা যাবে।",

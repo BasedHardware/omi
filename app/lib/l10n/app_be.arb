@@ -12297,7 +12297,7 @@
     "firstMemoryFreeTalkPhone": "Проста гаварыце. Пакуль Omi слухае праз ваш тэлефон.",
     "consentPromiseEncrypted": "Шыфруюцца пры перадачы і захоўванні.",
     "deviceUploadingQueue": "Загружаецца {duration}",
-    "voiceProfileRecordingInProgress": "Omi зараз запісвае размову. Спачатку завяршыце яе, а потым вярніцеся, каб навучыць Omi вашаму голасу.",
+    "voiceProfileRecordingInProgress": "Omi зараз запісвае размову. Адкрыйце яе ўверсе на старонцы «Галоўная» і націсніце «Завяршыць размову», а потым вярніцеся, каб навучыць Omi вашаму голасу.",
     "speakerClipStop": "Спыніць фрагмент",
     "localAudioKeepAlwaysSubtitle": "Усе запісы застаюцца на гэтым тэлефоне.",
     "firstMemoryTranscriptPlaceholder": "Вашы словы будуць з'яўляцца тут, пакуль вы гаворыце.",
