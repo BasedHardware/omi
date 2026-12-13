@@ -183,6 +183,15 @@ def test_build_only_run_of_main_takes_its_own_group_not_the_lock():
         assert lock.read_status(api).held is False, source
 
 
+@pytest.mark.parametrize('mode', ['listend-image-only', 'workerd-image-only'])
+def test_go_image_publish_of_main_takes_its_own_group_not_the_lock(mode):
+    """David 2026-12-12: immutable Go image publishes dedupe per artifact and commit, never on prod-train."""
+
+    title = f'Deploy Backend (prod {mode} service=all source={SOURCE} lock=build images=default eligibility=proof) by x'
+    api = FakeApi([_titled(13, title)], {'prod': [(130, '2026-10-19T06:01:00Z', 13)]})
+    assert lock.read_status(api).held is False
+
+
 @pytest.mark.parametrize(
     'title,branch',
     [
@@ -195,6 +204,21 @@ def test_build_only_run_of_main_takes_its_own_group_not_the_lock():
         (
             f'Deploy Backend (prod deploy service=all source={SOURCE} lock=prod-train images=default eligibility=proof) by x',
             'main',
+        ),
+        # a Go image publish started before the change took prod-train and still holds it
+        (
+            f'Deploy Backend (prod workerd-image-only service=all source={SOURCE} lock=prod-train images=default eligibility=proof) by x',
+            'main',
+        ),
+        # workerd-install mutates GKE and keeps prod-train
+        (
+            f'Deploy Backend (prod workerd-install service=all source={SOURCE} lock=prod-train images=default eligibility=proof) by x',
+            'main',
+        ),
+        # a branch copy of the workflow could title a deploying run image-only
+        (
+            f'Deploy Backend (prod workerd-image-only service=all source={SOURCE} lock=build images=default eligibility=proof) by x',
+            'feature',
         ),
         # a branch copy of the workflow could title a deploying run build-only
         (
@@ -285,3 +309,21 @@ def test_a_failed_activity_read_is_unknown(fail):
 def test_an_unreadable_jobs_answer_is_unknown():
     with pytest.raises(lock.LockReadError):
         lock.read_status(StuckApi([_stuck_run()], jobs={'jobs': []}))
+
+
+def test_title_modes_match_the_workflow_build_lanes():
+    """The run-name's lock=build modes, the concurrency group's off-train modes and BUILD_ONLY_TITLE agree."""
+
+    import re
+
+    import yaml
+
+    workflow = Path(__file__).resolve().parents[3] / '.github/workflows/gcp_backend.yml'
+    doc = yaml.safe_load(workflow.read_text())
+    build_branch = re.search(r"inputs\.environment == 'prod' && \(([^)]*)\) && 'build'", doc['run-name'])
+    assert build_branch, 'run-name lost its lock=build branch'
+    titled = set(re.findall(r"inputs\.mode == '([a-z-]+)'", build_branch.group(1)))
+    group = doc['concurrency']['group'].split("'prod-train'")[0]
+    grouped = set(re.findall(r"github\.event\.inputs\.mode == '([a-z-]+)'", group))
+    trusted = set(re.search(r'\(\?:([^)]*)\)', lock.BUILD_ONLY_TITLE.pattern).group(1).split('|'))
+    assert titled == grouped == trusted == {'build-only', 'listend-image-only', 'workerd-image-only'}

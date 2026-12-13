@@ -47,6 +47,7 @@ enum SettingsDestination {
 
   /// Opens the web developer home (agent setup prompts, MCP and Developer API keys).
   connectAgent,
+  getOmiForMac,
 
   /// Opens the Intercom messenger: a support conversation that carries the signed-in user.
   contactSupport,
@@ -148,11 +149,11 @@ final List<SettingsSearchEntry> settingsSearchEntries = [
     'deviceSettings',
     (l) => l.deviceSettings,
     SettingsDestination.device,
-    _groups,
+    _device,
     visible: _whenDeviceConnectedOrRemembered,
   ),
-  SettingsSearchEntry('offlineSync', (l) => l.offlineSync, SettingsDestination.offlineSync, _groups),
-  SettingsSearchEntry('phoneCalls', (l) => l.phoneCalls, SettingsDestination.phoneCalls, _groups,
+  SettingsSearchEntry('offlineSync', (l) => l.offlineSync, SettingsDestination.offlineSync, _device),
+  SettingsSearchEntry('phoneCalls', (l) => l.phoneCalls, SettingsDestination.phoneCalls, _device,
       visible: (_) => PhoneCallsFeature.visible),
   SettingsSearchEntry('permissions', (l) => l.permissions, SettingsDestination.permissions, _groups),
   SettingsSearchEntry('device', (l) => l.device, SettingsDestination.deviceGroup, _drawer),
@@ -262,6 +263,7 @@ final List<SettingsSearchEntry> settingsSearchEntries = [
     _drawer,
     aliases: (l) => [l.mcp, l.mcpServer, l.developerApi, l.claudeCode],
   ),
+  SettingsSearchEntry('getOmiForMac', (l) => l.getOmiForMac, SettingsDestination.getOmiForMac, _drawer),
 
   // Notifications
   SettingsSearchEntry(

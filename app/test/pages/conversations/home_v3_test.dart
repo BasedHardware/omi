@@ -1,3 +1,4 @@
+import 'package:omi/pages/conversations/widgets/live_running_length.dart';
 import 'package:clock/clock.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -106,7 +107,14 @@ import '../../support/recording_analytics.dart';
 
 class _StubDeviceProvider extends ChangeNotifier implements DeviceProvider {
   @override
-  BtDevice? get connectedDevice => null;
+  BtDevice? get connectedDevice => connected ? paired : null;
+  bool connected = false;
+  @override
+  bool get supportsInteractiveTutorial => false;
+  void disconnect() {
+    connected = false;
+    notifyListeners();
+  }
 
   /// A paired wearable by default, so other layouts render with a device.
   BtDevice? paired = BtDevice(id: 'pendant-1', name: 'Omi', type: DeviceType.omi, rssi: -40);
@@ -121,7 +129,7 @@ class _StubDeviceProvider extends ChangeNotifier implements DeviceProvider {
   bool get hasRememberedDevice => paired?.id.isNotEmpty ?? rememberedInPrefs;
 
   @override
-  bool get isConnected => false;
+  bool get isConnected => connected;
 
   @override
   bool get isConnecting => false;
@@ -874,6 +882,24 @@ void main() {
 
   // The phone's Start is the device pill's sheet, gated only by the capture layer, so a stale server
   // row cannot hide it; Home's list just has to hand the live slot to the local microphone.
+  testWidgets('a reconnect cannot borrow the cached conversation title or words', (tester) async {
+    final home = await _pumpHome(tester, v3: true, prepare: (h) {
+      h.device.connected = true;
+      h.capture.streaming = false;
+    });
+    expect(find.text('Checking recording…'), findsOneWidget);
+    expect(find.text('Launch checklist'), findsNothing);
+    expect(find.textContaining('Priya sends'), findsNothing);
+    home.capture
+      ..streaming = true
+      ..verified = false
+      ..ping();
+    await tester.pump();
+    expect(find.text('Checking recording…'), findsOneWidget);
+    expect(find.byKey(const Key('conversation_tile_live')), findsNothing);
+    await _dispose(tester, home);
+  });
+
   testWidgets('a stale server row gives way to the local microphone, which can still Finish', (tester) async {
     final home = await _pumpHome(tester, v3: true, prepare: (h) => h.capture.streaming = false);
     expect(find.byKey(const Key('conversation_tile_live')), findsOneWidget);
@@ -917,13 +943,15 @@ void main() {
 
       expect(home.episodeCalls, 0, reason: 'a v3 account makes no episode calls');
 
-      // The live tile shows the speech so far (11m), the length its detail shows, not start to now (20m).
+      // The current window keeps counting while the last line remains visible.
       final length = tester.widget<Text>(find.byKey(const Key('conversation_row_live_length')));
-      expect(length.data, contains('11'));
-      expect(length.data, isNot(contains('20')));
+      expect(length.data, startsWith('20m 0s · Priya'));
+      final previousClock = LiveRunningLength.now;
+      addTearDown(() => LiveRunningLength.now = previousClock);
+      LiveRunningLength.now = () => _now.add(const Duration(minutes: 3));
       await tester.pump(const Duration(minutes: 3));
-      expect(tester.widget<Text>(find.byKey(const Key('conversation_row_live_length'))).data, length.data,
-          reason: 'silence after the last words does not grow it');
+      expect(tester.widget<Text>(find.byKey(const Key('conversation_row_live_length'))).data,
+          startsWith('23m 0s · Priya'));
 
       // Home stays uncluttered: End lives on the live conversation's detail page, not on its row.
       expect(find.byKey(const Key('live_conversation_end')), findsNothing);
@@ -973,6 +1001,20 @@ void main() {
       await tester.pump();
       return home;
     }
+
+    testWidgets('connected before ownership shows checking only and disappears on disconnect', (tester) async {
+      final home = await emptyHome(tester, flag: true, prepare: (h) {
+        h.capture.streaming = false;
+        h.device.connected = true;
+      });
+      expect(find.text('Checking recording…'), findsOneWidget);
+      expect(find.text('Live'), findsNothing);
+      expect(hint, findsNothing);
+      home.device.disconnect();
+      await tester.pump();
+      expect(find.text('Checking recording…'), findsNothing);
+      await _dispose(tester, home);
+    });
 
     for (final flag in [true, false]) {
       testWidgets('flag ${flag ? 'on' : 'off'}: an Omi listening with nothing listed', (tester) async {
@@ -2261,10 +2303,11 @@ void main() {
       await tester.pump();
       await tester.pump();
 
-      // The row reads like the placeholder: "Listening" over "Live · 11m", never a date or a snippet.
+      // The title stays Listening above the running length and last line.
       final live = find.byKey(const ValueKey('live-1'));
       expect(find.descendant(of: live, matching: find.text('Listening')), findsOneWidget);
-      expect(tester.widget<Text>(find.byKey(const Key('conversation_row_live_length'))).data, 'Live · 11m');
+      expect(tester.widget<Text>(find.byKey(const Key('conversation_row_live_length'))).data,
+          startsWith('20m 0s · Priya'));
       expect(find.descendant(of: live, matching: find.textContaining('2026')), findsNothing);
       expect(find.descendant(of: live, matching: find.textContaining('Doors')), findsNothing);
 
@@ -2296,7 +2339,8 @@ void main() {
       final live = find.byKey(const ValueKey('live-1'));
       expect(find.descendant(of: live, matching: find.text('Listening')), findsOneWidget);
       expect(find.text('Launch checklist'), findsNothing);
-      expect(tester.widget<Text>(find.byKey(const Key('conversation_row_live_length'))).data, 'Live · 11m');
+      expect(tester.widget<Text>(find.byKey(const Key('conversation_row_live_length'))).data,
+          startsWith('20m 0s · Priya'));
 
       await tester.tap(live);
       await tester.pump();
@@ -2614,6 +2658,18 @@ void main() {
         ),
       );
     }
+
+    testWidgets('Dec 11 Home live window with transcript', (tester) async {
+      final palette = OmiColors.active;
+      addTearDown(() => OmiColors.active = palette);
+      OmiColors.active = OmiColors.forBrightness(Brightness.dark);
+      await withClock(Clock.fixed(_now), () async {
+        final home = await _pumpHome(tester, v3: true, boundary: boundary, theme: theme(), size: const Size(393, 852));
+        await tester.pump(const Duration(milliseconds: 500));
+        await shoot(tester, 'home-live');
+        await _dispose(tester, home);
+      });
+    });
 
     testWidgets('Home with no recording device shows no pairing banner', (tester) async {
       await withClock(Clock.fixed(_now), () async {

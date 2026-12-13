@@ -399,7 +399,10 @@ def test_claimable_adapter_requires_complete_same_scrape_before_deduplication():
     assert 'max by (namespace, worker_release)' in query
     assert 'sum without (priority)' in query and 'count without (priority)' in query and '== 3' in query
     assert query.count('priority=~"fresh|recent|deep"') == 2
-    assert 'claimable_refreshed_at_seconds{<<.LabelMatchers>>} < 60' in query
+    from utils.batch_pipeline import claimable_ready
+
+    assert f'claimable_refreshed_at_seconds{{<<.LabelMatchers>>}} < {claimable_ready.CAPACITY_TTL}' in query
+    assert f'claimable_census_at_seconds{{<<.LabelMatchers>>}} < {claimable_ready.CENSUS_TTL}' in query
     assert 'capacity_refreshed_at_seconds' not in query and 'vector(0)' not in query
     live = _live_config()
     live['externalRules'].append(copy.deepcopy(CLAIMABLE_RULE))
@@ -407,3 +410,47 @@ def test_claimable_adapter_requires_complete_same_scrape_before_deduplication():
     live['externalRules'][-1]['metricsQuery'] = 'vector(0)'
     with pytest.raises(ValueError, match='claimable'):
         expected_config(live)
+
+
+def test_claimable_promql_deduplicates_and_rejects_incomplete_or_stale_sources(tmp_path):
+    promtool = shutil.which('promtool')
+    if not promtool:
+        pytest.skip('local PromQL execution requires promtool')
+    scope = 'namespace="prod",worker_release="batch"'
+    expr = CLAIMABLE_RULE['metricsQuery'].replace('<<.LabelMatchers>>', scope)
+
+    def source(job, priorities=(3, 193, 4), refreshed=540, census=300):
+        labels = f'{scope},pod="one",job="{job}",worker_process="0"'
+        rows = [
+            (f'ready_units{{{labels},priority="{priority}"}}', value)
+            for priority, value in zip(('fresh', 'recent', 'deep'), priorities)
+        ]
+        rows.extend([(f'refreshed_at_seconds{{{labels}}}', refreshed), (f'census_at_seconds{{{labels}}}', census)])
+        return [
+            {'series': 'omi_batch_pipeline_claimable_' + metric, 'values': f'_ _ _ _ _ _ _ _ _ _ {value}'}
+            for metric, value in rows
+            if value is not None
+        ]
+
+    def case(rows, expected=None):
+        samples = [] if expected is None else [{'labels': '{' + scope + '}', 'value': expected}]
+        return {
+            'interval': '1m',
+            'input_series': rows,
+            'promql_expr_test': [{'expr': expr, 'eval_time': '10m', 'exp_samples': samples}],
+        }
+
+    cases = [
+        case(source('a') + source('b') + source('old', (500, 500, 500), census=120), 200),
+        case(source('a', (0, 0, 0)), 0),
+        case(source('a', (3, 193)) + source('b', (None, None, 4))),
+        case(source('a', refreshed=420)),
+        case(source('a', refreshed=601)),
+        case(source('a', census=601)),
+        case(source('a', census=120)),
+        case(source('a', census=None) + source('b', refreshed=None)),
+        case([]),
+    ]
+    fixture = tmp_path / 'claimable.yaml'
+    fixture.write_text(yaml.safe_dump({'tests': cases}))
+    subprocess.run([promtool, 'test', 'rules', str(fixture)], check=True)
