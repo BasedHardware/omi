@@ -30069,6 +30069,24 @@ abstract class AppLocalizations {
   /// **'Sure. Friday at 10 is open. Call us by Wednesday and we\'ll hold it.'**
   String get homeSampleConversationLine3;
 
+  /// Label of the Download all button in Activity > On this phone while it builds the audio files: {done} files ready so far of {total}. Must stay short (one line in a button).
+  ///
+  /// In en, this message translates to:
+  /// **'Preparing {done} of {total}'**
+  String phoneOnlySavePreparing(int done, int total);
+
+  /// Toast after Download all's share sheet closes when some files could not be read: files saved, the total, and how many could not be read.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved {saved} of {total} files. {failed} couldn\'t be read.'**
+  String phoneOnlySavePartial(int saved, int total, int failed);
+
+  /// Error toast when Download all stops before copying anything because the phone does not have enough free storage. {gigabytes} is about how many gigabytes must be free, rounded up.
+  ///
+  /// In en, this message translates to:
+  /// **'Not enough free space. Saving this audio needs about {gigabytes} GB free.'**
+  String phoneOnlySaveNoSpace(int gigabytes);
+
   /// Button in Activity > On this phone that downloads every audio recording on the phone as audio files in one share sheet
   ///
   /// In en, this message translates to:
