@@ -153,9 +153,7 @@ class WalListItem extends StatelessWidget {
       if (held.label != null) return (OmiColors.textTertiary, held.label!);
       wal = held.automatic.first;
     }
-    // Listed as synced, but the server produced no conversation from it.
-    if (wal.serverHeld) return (OmiColors.textTertiary, l.transcriptionUnavailable);
-    if (wal.status == WalStatus.uploaded && !wal.countsAsPendingWork()) {
+    if (wal.syncDisplayState == WalSyncDisplayState.uploaded && !wal.countsAsPendingWork()) {
       return (OmiColors.textSecondary, l.syncDetailsTranscribing);
     }
     if (wal.processing.isPhonePending) return (OmiColors.textTertiary, l.storageOnThisPhone);
@@ -167,6 +165,8 @@ class WalListItem extends StatelessWidget {
     // says which refusal it was even when this WAL is the last failed sync.
     if (hasError && state != WalSyncDisplayState.uploadRejected) return (OmiColors.danger, l.failedStatus);
     switch (state) {
+      case WalSyncDisplayState.transcriptionUnavailable:
+        return (OmiColors.textSecondary, l.transcriptionUnavailable);
       case WalSyncDisplayState.synced:
         return (OmiColors.textTertiary, l.statusProcessed);
       case WalSyncDisplayState.uploaded:
@@ -657,7 +657,8 @@ class _SyncPageState extends State<SyncPage> {
       subtitle = l.syncProcessingBackgroundHint;
     } else if (syncProvider.needsAttentionWalsCount > 0) {
       title =
-          '${l.activityNeedsAttention} · ${l.captureRecordingsCount(_failed.attentionCount + _pending.attentionCount)}';
+          '${l.activityNeedsAttention} · ${l.captureRecordingsCount(_failed.attentionCount + _pending.attentionCount + _synced.attentionCount)}';
+      if (_synced.attentionCount > 0) subtitle = l.transcriptionUnavailable;
     } else if (audio.hasWaiting && pipeline.state == AudioPipelineState.notUploading) {
       // A server or account error, named as one; Sync stays available for a deliberate retry.
       title = l.uploadsNotGoingThrough;
