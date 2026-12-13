@@ -730,6 +730,33 @@ def test_retry_all_claims_a_bounded_batch_and_returns_the_rest_unclaimed(databas
     }
 
 
+def test_claimed_retry_runs_under_the_reprocess_deadline(monkeypatch):
+    from routers import conversations as conversation_routes
+    from utils.other import request_deadline
+
+    raw = {'id': 'c1', 'structured': {}}
+    monkeypatch.setattr(routes, 'read_product_conversation', lambda *a, **k: raw)
+    monkeypatch.setattr(store, 'generation', lambda row: 1)
+    monkeypatch.setattr(store, 'unresolved', lambda row: True)
+    monkeypatch.setattr(store, 'owns_live_claim', lambda *a: True)
+    monkeypatch.setattr(store, 'finish', lambda *a: None)
+    monkeypatch.setattr('database.conversations.is_soft_deleted', lambda row: False)
+    monkeypatch.setattr(
+        'utils.conversations.factory.deserialize_conversation', lambda row: Mock(id='c1', language='en')
+    )
+    seen = []
+
+    def reprocess(*a, **k):
+        seen.append(request_deadline.request_deadline_absolute())
+        return Mock(structured=Mock(overview='done'))
+
+    monkeypatch.setattr(conversation_routes, 'execute_reprocess', reprocess)
+    operation = {'conversation_id': 'c1', 'generation': 1}
+    routes.run_claimed_retry(UID, 'i1', operation, Mock())
+    assert operation['state'] == 'succeeded' and seen[0] is not None
+    assert request_deadline.request_deadline_absolute() is None
+
+
 def test_sync_admission_always_indexes_jobs(monkeypatch):
     from database import sync_jobs
 

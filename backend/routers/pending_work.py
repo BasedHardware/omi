@@ -17,6 +17,12 @@ from config.home_processing import ownership_enabled
 from database import processing_attention as store
 from database import sync_jobs
 from database._client import db, run_transactional
+from utils.other.request_deadline import (
+    REPROCESS_REQUEST_BUDGET_SECONDS,
+    request_deadline_absolute,
+    reset_request_deadline,
+    set_request_deadline,
+)
 from models.pending_work import (
     AttentionItemsPage,
     AttentionRetryAllResponse,
@@ -96,18 +102,26 @@ def run_claimed_retry(
             store.finish(uid, operation, 'failed', item_id)
             operation['state'] = 'failed'
             return
-        result = execute_reprocess(
-            uid,
-            conversation.id,
-            conversation,
-            conversation.language or 'en',
-            None,
-            None,
-            bool(raw.get('discarded')),
-            background_tasks,
-            None,
-            first_party_only=first_party_only,
+        # The same synchronous budget as a user's Reprocess, unless the caller already set a tighter one.
+        deadline = (
+            None if request_deadline_absolute() is not None else set_request_deadline(REPROCESS_REQUEST_BUDGET_SECONDS)
         )
+        try:
+            result = execute_reprocess(
+                uid,
+                conversation.id,
+                conversation,
+                conversation.language or 'en',
+                None,
+                None,
+                bool(raw.get('discarded')),
+                background_tasks,
+                None,
+                first_party_only=first_party_only,
+            )
+        finally:
+            if deadline is not None:
+                reset_request_deadline(deadline)
         state = 'failed' if not result.structured.overview else 'succeeded'
     except Exception:
         store.finish(uid, operation, 'failed', item_id)
