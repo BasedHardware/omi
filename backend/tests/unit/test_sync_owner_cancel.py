@@ -328,6 +328,48 @@ def test_parked_unit_blocks_nothing_when_a_sibling_is_in_flight():
     assert eraser.deleted_uris == [] and eraser.archive_calls == []
 
 
+def test_parked_unit_with_a_results_row_is_never_erased():
+    """A transcript row that exists without job['result'] still protects the unit (mirrors held_requeue_eligible)."""
+    store = MemoryStore()
+    admit(store, ['a'])
+    park(store, 'a')
+    store.rows['results', 'a'] = {'segments': [{'text': 'kept'}]}
+    queue_of(store).update(head='', tail='')
+    before = deepcopy(store.rows)
+    eraser = FakeEraser(store)
+
+    assert cancel(store, eraser).outcome is Outcome.IN_PROGRESS
+
+    assert store.rows == before
+    assert eraser.deleted_uris == [] and eraser.archive_calls == []
+
+
+def test_parked_unit_with_an_unsettled_recovery_intent_is_never_erased():
+    store = MemoryStore()
+    admit(store, ['a'])
+    park(store, 'a', recovery={'prepared_at': 90.0})
+    queue_of(store).update(head='', tail='')
+    before = deepcopy(store.rows)
+    eraser = FakeEraser(store)
+
+    assert cancel(store, eraser).outcome is Outcome.IN_PROGRESS
+
+    assert store.rows == before
+    assert eraser.deleted_uris == [] and eraser.archive_calls == []
+
+
+def test_parked_unit_with_a_settled_recovery_is_still_cancellable():
+    store = MemoryStore()
+    admit(store, ['a'])
+    park(store, 'a', recovery={'prepared_at': 90.0, 'settled_at': 95.0})
+    queue_of(store).update(head='', tail='')
+
+    result = cancel(store, FakeEraser(store))
+
+    assert result.outcome is Outcome.CANCELLED and result.erasure == 'complete'
+    assert ('jobs', 'a') not in store.rows
+
+
 def test_second_cancel_after_a_parked_cancel_reports_complete_erasure():
     store = MemoryStore()
     admit(store, ['a'])
