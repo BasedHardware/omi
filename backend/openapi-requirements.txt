@@ -23,7 +23,7 @@ dataclasses-json==0.6.7
 deepgram-sdk==4.8.1
 deprecation==2.1.0
 distro==1.9.0
-dnspython==2.9.0
+dnspython==2.9.2
 docstring-parser==0.18.0
 email_validator==2.2.0
 fastapi==0.121.0

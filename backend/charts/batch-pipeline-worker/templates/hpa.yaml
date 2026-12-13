@@ -35,7 +35,7 @@ spec:
     - type: External
       external:
         metric:
-          name: omi_batch_pipeline_admissible_ready_units
+          name: {{ ternary "omi_batch_pipeline_claimable_ready_units" "omi_batch_pipeline_admissible_ready_units" .Values.autoscaling.useClaimableReady }}
           selector:
             matchLabels:
               worker_release: {{ .Release.Name }}

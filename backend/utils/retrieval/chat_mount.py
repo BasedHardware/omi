@@ -89,7 +89,8 @@ def chat_turn_configurable(
     safety_guard,
     client_kind,
     tools,
-    projection=None
+    projection=None,
+    voice_message_id=None
 ) -> dict:
     """Bind the shared turn's routing, evidence collectors and fresh owned-ref registry."""
     configurable = {
@@ -106,6 +107,8 @@ def chat_turn_configurable(
         'tools': tools,
         'chat_scope': build_chat_scope(context),
     }
+    if voice_message_id:
+        configurable['voice_message_id'] = voice_message_id
     if projection is not None:
         configurable['tool_projection'] = projection
         configurable['tools'] = list(projection.registry.values())

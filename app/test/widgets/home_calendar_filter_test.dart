@@ -1,3 +1,4 @@
+import 'package:omi/providers/home_provider.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_core_platform_interface/test.dart';
 import 'package:flutter/material.dart';
@@ -54,6 +55,19 @@ void main() {
 
     expect(provider.selectedStartDate, DateTime(2026, 6, 1), reason: 'opening Your days never mutates the feed filter');
     expect(provider.selectedEndDate, DateTime(2026, 6, 3));
+    await _disposeHomePage(tester);
+  });
+
+  testWidgets('Tasks retains the global search and Your days header', (tester) async {
+    await _pumpHomePage(tester);
+    final home = tester.element(find.byType(HomePage)).read<HomeProvider>();
+    home.setIndex(HomeProvider.tasksTab);
+    await tester.pump();
+    expect(find.byKey(const ValueKey('home_search_button')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('home_calendar_button')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(find.byType(YourDaysPage), findsOneWidget);
     await _disposeHomePage(tester);
   });
 

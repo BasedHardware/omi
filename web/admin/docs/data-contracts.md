@@ -48,6 +48,11 @@ Back and a new selection retire the prior result. A submitted write may
 still finish on the server. Fair Use waits for any pending write to the
 same UID before reopening it and refreshes the list under its current filter.
 
+Feedback tracks pending regenerations by UTC date. Returning to a date or
+renewing the token waits for that date's write before reading the new report.
+Other dates remain available, and a failed write leaves the operator able
+to retry.
+
 Subscriptions stores the path of forward cursors in component state.
 Previous removes the last cursor. Retry reuses the failed cursor and status.
 Status changes and Refresh return to the first page. Search filters the current
@@ -58,6 +63,7 @@ page. Aggregate reads run independently of table navigation.
 - [x] Delay Fair Use case and detail reads, then change users or go Back.
 - [x] Navigate during reset, stage change, resolution and the following reload.
 - [x] Switch UTC dates while regeneration succeeds or fails on another day.
+- [x] Return to a pending date or renew the token without an early read or duplicate write.
 - [x] Navigate three subscription pages, retry a failed page, and change
       status while the previous cursor is pending.
 - [x] Keep a valid zero distinct from unavailable revenue, and ignore stale
