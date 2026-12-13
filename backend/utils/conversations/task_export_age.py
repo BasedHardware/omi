@@ -48,9 +48,10 @@ def conversation_ended_at(conversation: Any) -> datetime | None:
 
 
 def too_old_to_auto_export(ended_at: datetime | None, now: datetime | None = None) -> bool:
+    ended_at = utc(ended_at)
     if ended_at is None or not auto_export_age_guard_enabled():
         return False
-    return (now or datetime.now(timezone.utc)) - ended_at > AUTO_EXPORT_MAX_AGE
+    return (utc(now) or datetime.now(timezone.utc)) - ended_at > AUTO_EXPORT_MAX_AGE
 
 
 def skip_old_export(

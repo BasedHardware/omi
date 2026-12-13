@@ -6,6 +6,7 @@ where they cannot be taken back. The age is the conversation's own time, not the
 """
 
 import os
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -93,6 +94,19 @@ def test_first_processing_exports_only_conversations_that_ended_within_7_days(wr
     assert skipped('process_conversation') == before + (0 if exported else 1)
 
 
+@pytest.mark.parametrize('after_persist', [False, True])
+def test_both_first_processing_delivery_orders_skip_old_conversations(writer, monkeypatch, after_persist):
+    plan = process_conversation.plan_replacement
+
+    def planned(*args, **kwargs):
+        return replace(plan(*args, **kwargs), deliver_after_persist=after_persist)
+
+    monkeypatch.setattr(process_conversation, 'plan_replacement', planned)
+    process_conversation._write_action_items('uid-1', conversation(finished_at=OLD))
+    process_conversation._write_action_items('uid-1', conversation(finished_at=RECENT))
+    assert writer == [['t1']]
+
+
 def test_processing_time_never_counts_as_the_conversation_time(writer):
     # created_at is when Omi wrote the card (the drain's processing time), never the conversation's age.
     old = conversation(started_at=OLD, finished_at=OLD)
@@ -132,6 +146,16 @@ def test_refresh_exports_only_conversations_that_ended_within_7_days(deliver, en
     assert skipped('refresh') == before + (0 if exported else 1)
 
 
+def test_refresh_still_arms_reminders_when_the_export_is_skipped(deliver, monkeypatch):
+    rows, exports = deliver
+    rows[0]['due_at'] = NOW + timedelta(days=1)
+    reminders = MagicMock()
+    monkeypatch.setattr(refresh, 'dispatch_action_item_reminder', reminders)
+    refresh._deliver('uid-1', 'conv-1', rows, OLD)
+    assert exports == []
+    assert reminders.call_count == 1 and reminders.call_args.kwargs['action_item_id'] == 'n1'
+
+
 def test_refresh_hands_delivery_the_conversations_own_end(monkeypatch):
     monkeypatch.setattr(refresh, 'action_item_refresh_preserve_enabled', lambda: True)
     monkeypatch.setattr(refresh, 'filter_extracted_items', lambda uid, items: items)
@@ -150,4 +174,5 @@ def test_age_reads_dicts_and_naive_times_as_utc():
     naive = OLD.replace(tzinfo=None)
     assert conversation_ended_at({'finished_at': naive}) == OLD
     assert too_old_to_auto_export(OLD) and not too_old_to_auto_export(RECENT)
+    assert too_old_to_auto_export(naive) and not too_old_to_auto_export(RECENT.replace(tzinfo=None))
     assert not too_old_to_auto_export(NOW + timedelta(days=30))  # a future clock is never "old"
