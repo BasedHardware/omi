@@ -137,6 +137,7 @@ class ActionItemsProvider extends ChangeNotifier {
   // Multi-selection state
   bool _isSelectionMode = false;
   Set<String> _selectedItems = {};
+  int? _exportingGeneration;
 
   // IDs of action items that have been optimistically deleted but whose server
   // delete may still be in flight. Guarded against re-insertion by fetch/load.
@@ -1244,7 +1245,7 @@ class ActionItemsProvider extends ChangeNotifier {
   // Selection methods
   void startSelection() {
     _isSelectionMode = true;
-    _selectedItems.clear();
+    _selectedItems = {};
     notifyListeners();
   }
 
@@ -1508,19 +1509,22 @@ class ActionItemsProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Fan-out export of every currently selected item to [platform].
-  /// Snackbar feedback is posted via [context]; selection mode exits when done.
-  Future<void> bulkExportSelected(BuildContext context, TaskIntegrationApp platform) async {
-    if (_selectedItems.isEmpty) return;
+  /// Leave only unfinished cloud exports selected so the ordinary Export
+  /// action rechecks the saved destination before retrying.
+  Future<void> bulkExportSelected(BuildContext context, TaskIntegrationApp platform, {VoidCallback? onRetry}) async {
+    if (_selectedItems.isEmpty || _exportingGeneration == _sessionGeneration) return;
 
-    final ids = _selectedItems.toList(growable: false);
+    final generation = _sessionGeneration;
+    final selection = _selectedItems;
+    final ids = selection.toSet();
     final selected = _actionItems.where((i) => ids.contains(i.id)).toList(growable: false);
-    // Exported items can now be selected (Delete shares the bar), but Export
-    // itself silently no-ops on them so the user doesn't double-create on the
-    // integration side.
     final items = selected.where((i) => !i.exported).toList(growable: false);
     final total = items.length;
 
+    if (selected.length != ids.length) {
+      OmiFeedback.error(context, context.l10n.exportFailedTryAgain);
+      return;
+    }
     if (total == 0) {
       OmiFeedback.info(context, context.l10n.bulkExportAlreadyExported);
       endSelection();
@@ -1528,22 +1532,74 @@ class ActionItemsProvider extends ChangeNotifier {
     }
 
     OmiFeedback.progress(context, context.l10n.bulkExportInProgress);
+    _exportingGeneration = generation;
+    final List<ExportResult> results;
+    try {
+      results = await Future.wait(items.map((i) => _exportActionItem(i, platform)));
+    } finally {
+      if (_exportingGeneration == generation) _exportingGeneration = null;
+    }
+    if (_disposed || generation != _sessionGeneration) return;
 
-    final results = await Future.wait(items.map((i) => _exportActionItem(i, platform)));
-    final successCount = results.where((r) => r == ExportResult.success).length;
+    final successful = <String>{
+      for (var i = 0; i < total; i++)
+        if (results[i] == ExportResult.success) items[i].id,
+    };
+    final pending = results.where((r) => r == ExportResult.createdPendingSync).length;
+    final apple = platform == TaskIntegrationApp.appleReminders;
+    if (apple) {
+      // Keep EventKit's linked-reminder refresh and selection behavior.
+      await fetchActionItems();
+      if (_disposed || generation != _sessionGeneration) return;
+    } else if (successful.isNotEmpty) {
+      // A first-page reload can drop selected rows from later pages. Apply
+      // just the acknowledged fields and invalidate older list reads.
+      _taskWriteRevision++;
+      for (var i = 0; i < _actionItems.length; i++) {
+        final row = _actionItems[i];
+        if (successful.contains(row.id)) {
+          _actionItems[i] = row.copyWith(exported: true, exportPlatform: platform.key);
+        }
+      }
+    }
 
-    // Refresh from server so newly-flipped `exported`/`exportPlatform` fields surface.
-    await fetchActionItems();
-    endSelection();
+    final unfinished = {
+      for (final item in items)
+        if (!apple && !successful.contains(item.id)) item.id
+    };
+    if (identical(selection, _selectedItems) && _isSelectionMode) {
+      _selectedItems.removeAll(ids.difference(unfinished));
+      if (_selectedItems.isEmpty) _isSelectionMode = false;
+    }
+    notifyListeners();
 
-    if (!context.mounted) {
+    if (!context.mounted) return;
+    final l10n = context.l10n;
+    if (successful.length == total) {
+      OmiFeedback.confirm(context, l10n.bulkExportSuccess(total, platform.displayName));
       return;
     }
-    if (successCount == total) {
-      OmiFeedback.confirm(context, context.l10n.bulkExportSuccess(successCount, platform.displayName));
-    } else {
-      OmiFeedback.error(context, context.l10n.bulkExportPartial(successCount, total, platform.displayName));
-    }
+
+    // The remote count includes confirmed creations, even when their Omi
+    // status is pending. Never turn that count into a success confirmation.
+    final created = l10n.bulkExportPartial(successful.length + pending, total, platform.displayName);
+    bool canRetry() =>
+        !_disposed &&
+        generation == _sessionGeneration &&
+        _isSelectionMode &&
+        identical(selection, _selectedItems) &&
+        _selectedItems.length == unfinished.length &&
+        _selectedItems.containsAll(unfinished);
+    OmiFeedback.error(
+      context,
+      pending == 0 ? created : '$created\nOmi · ${l10n.syncFailed}',
+      actionLabel: l10n.tryAgain,
+      onAction: apple || onRetry == null || !canRetry()
+          ? null
+          : () {
+              if (context.mounted && canRetry()) onRetry();
+            },
+    );
   }
 
   @override

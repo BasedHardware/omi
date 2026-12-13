@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-starred-retry.png",
+      "platform": "mobile-ios",
+      "description": "Starred search retains its scope and offers Try Again after a failed load. Rendered with a simulated error in the Flutter widget harness.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

@@ -95,3 +95,34 @@ describe('search retry response replacement', () => {
     expect(result.current.results).toEqual([completed]);
   });
 });
+
+it.each([true, false])(
+  'discards obsolete pages and cleared searches (error %s)',
+  async (fail) => {
+    const page = { items: [{ id: 'A' }], current_page: 1, total_pages: 2 } as never;
+    const more = Promise.withResolvers<never>();
+    const next = Promise.withResolvers<never>();
+    vi.mocked(searchConversations)
+      .mockResolvedValueOnce(page)
+      .mockReturnValueOnce(more.promise)
+      .mockReturnValueOnce(next.promise);
+    const { result } = renderHook(useSearchConversations);
+    await act(async () => result.current.search('A'));
+    act(() => {
+      void result.current.loadMore();
+    });
+    act(() => {
+      void result.current.search('B');
+    });
+    await act(async () => (fail ? more.reject(Error('late')) : more.resolve(page)));
+    expect(result.current).toMatchObject({ loading: true, results: [], error: null });
+    act(() => result.current.clear());
+    await act(async () => (fail ? next.reject(Error('late')) : next.resolve(page)));
+    expect(result.current).toMatchObject({
+      loading: false,
+      results: [],
+      error: null,
+      totalPages: 0,
+    });
+  },
+);

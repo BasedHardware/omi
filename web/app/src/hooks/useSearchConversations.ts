@@ -7,7 +7,7 @@ import type { Conversation } from '@/types/conversation';
 interface UseSearchConversationsReturn {
   results: Conversation[];
   loading: boolean;
-  error: string | null;
+  error: 'search' | 'more' | null;
   currentPage: number;
   totalPages: number;
   search: (query: string) => Promise<void>;
@@ -19,27 +19,28 @@ interface UseSearchConversationsReturn {
 export function useSearchConversations(): UseSearchConversationsReturn {
   const [results, setResults] = useState<Conversation[]>([]);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<UseSearchConversationsReturn['error']>(null);
   const [currentPage, setCurrentPage] = useState(1);
   const [totalPages, setTotalPages] = useState(0);
   const currentQueryRef = useRef<string>('');
   const replacementGeneration = useRef(0);
 
   const search = useCallback(async (query: string) => {
-    // Don't search if query is empty
-    if (!query.trim()) {
+    const generation = ++replacementGeneration.current;
+    setError(null);
+    if (!query.trim() || currentQueryRef.current !== query) {
       setResults([]);
       setCurrentPage(1);
       setTotalPages(0);
+    }
+    if (!query.trim()) {
+      setLoading(false);
       currentQueryRef.current = '';
       return;
     }
 
     currentQueryRef.current = query;
     setLoading(true);
-    setError(null);
-
-    const generation = replacementGeneration.current;
     try {
       const response = await searchConversationsApi({
         query,
@@ -52,10 +53,11 @@ export function useSearchConversations(): UseSearchConversationsReturn {
       setCurrentPage(response.current_page);
       setTotalPages(response.total_pages);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Search failed');
+      if (generation !== replacementGeneration.current) return;
+      setError('search');
       console.error('Search error:', err);
     } finally {
-      setLoading(false);
+      if (generation === replacementGeneration.current) setLoading(false);
     }
   }, []);
 
@@ -80,23 +82,21 @@ export function useSearchConversations(): UseSearchConversationsReturn {
       setCurrentPage(response.current_page);
       setTotalPages(response.total_pages);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load more results');
+      if (generation !== replacementGeneration.current) return;
+      setError('more');
       console.error('Load more error:', err);
     } finally {
-      setLoading(false);
+      if (generation === replacementGeneration.current) setLoading(false);
     }
   }, [loading, currentPage, totalPages]);
 
   const clear = useCallback(() => {
-    setResults([]);
-    setCurrentPage(1);
-    setTotalPages(0);
-    setError(null);
-    currentQueryRef.current = '';
-  }, []);
+    void search('');
+  }, [search]);
 
   const replaceConversation = useCallback((updated: Conversation) => {
     replacementGeneration.current += 1;
+    setLoading(false);
     setResults((rows) => rows.map((row) => (row.id === updated.id ? updated : row)));
   }, []);
 

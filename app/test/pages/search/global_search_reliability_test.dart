@@ -53,6 +53,21 @@ class _ScriptedSource extends GlobalSearchSource {
       onMemories?.call(query) ?? Future.value(const ApiSuccess(<MemorySearchHit>[]));
 }
 
+class _BrowseSource extends _ScriptedSource {
+  _BrowseSource(this.fetch);
+
+  final Future<List<ServerConversation>> Function(String?, bool) fetch;
+
+  @override
+  Future<List<ServerConversation>> conversationsIn({String? folderId, bool starred = false}) =>
+      fetch(folderId, starred);
+
+  @override
+  Future<ApiResult<SearchOverview>> overview() async => const ApiSuccess(SearchOverview(folders: [
+        SearchFolderCount(id: 'work', name: 'Work', icon: 'folder', color: '#112233'),
+      ]));
+}
+
 ServerConversation _conversation(String id, String title) => ServerConversation.fromJson({
       'id': id,
       'created_at': DateTime(2026, 9, 28, 10).toUtc().toIso8601String(),
@@ -233,6 +248,113 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pumpAndSettle();
   });
+
+  test('the scope API distinguishes a failed page from a successful empty page', () async {
+    final requests = <(String?, bool?)>[];
+    final source = ApiGlobalSearchSource(fetchScope: ({required limit, folderId, starred}) async {
+      requests.add((folderId, starred));
+      return (items: <ServerConversation>[], ok: requests.length > 1, truncated: false);
+    });
+
+    await expectLater(source.conversationsIn(starred: true), throwsException);
+    expect(await source.conversationsIn(folderId: 'work'), isEmpty);
+    expect(requests, [(null, true), ('work', null)]);
+  });
+
+  test('a truncated scope page cannot prove emptiness, but keeps any rows it received', () async {
+    final row = _conversation('partial', 'Available conversation');
+    final source = ApiGlobalSearchSource(fetchScope: ({required limit, folderId, starred}) async {
+      return (items: starred == true ? <ServerConversation>[] : [row], ok: true, truncated: true);
+    });
+
+    await expectLater(source.conversationsIn(starred: true), throwsException);
+    expect(await source.conversationsIn(folderId: 'work'), [row]);
+  });
+
+  for (final scope in [
+    (tile: 'starred', title: 'Starred', folder: null, starred: true),
+    (tile: 'folder_work', title: 'Work', folder: 'work', starred: false),
+  ]) {
+    testWidgets('${scope.title} shows empty only after a successful empty response', (tester) async {
+      await _pumpSearch(tester, _BrowseSource((_, __) async => []));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(ValueKey('search_tile_${scope.tile}')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('No conversations yet'), findsOneWidget);
+      expect(find.byType(OmiErrorState), findsNothing);
+    });
+
+    testWidgets('${scope.title} retries a failed load in the same scope', (tester) async {
+      final requests = <(String?, bool)>[];
+      await _pumpSearch(tester, _BrowseSource((folder, starred) async {
+        requests.add((folder, starred));
+        if (requests.length == 1) throw const FormatException();
+        return [_conversation('c1', 'Recovered conversation')];
+      }));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(ValueKey('search_tile_${scope.tile}')));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(OmiErrorState), findsOneWidget);
+      expect(find.byType(OmiEmptyState), findsNothing);
+      expect(find.text(scope.title), findsOneWidget);
+      await tester.tap(find.text('Try Again'));
+      await tester.pumpAndSettle();
+
+      expect(requests, [(scope.folder, scope.starred), (scope.folder, scope.starred)]);
+      expect(find.byType(OmiErrorState), findsNothing);
+      expect(find.text('Recovered conversation'), findsOneWidget);
+    });
+  }
+
+  testWidgets('a hung Starred request offers retry even if the search field contains only spaces', (tester) async {
+    final pending = Completer<List<ServerConversation>>();
+    await _pumpSearch(tester, _BrowseSource((_, __) => pending.future));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('search_tile_starred')));
+    await tester.pump();
+    await tester.enterText(find.byType(TextField), ' ');
+    await tester.pump(const Duration(seconds: 16));
+    await tester.pump();
+
+    expect(find.byType(OmiSpinner), findsNothing);
+    expect(find.byType(OmiErrorState), findsOneWidget);
+    expect(find.text('Try Again'), findsOneWidget);
+  });
+
+  for (final failsLate in [false, true]) {
+    testWidgets('late Starred retry (failure: $failsLate) cannot replace a newer folder', (tester) async {
+      final retry = Completer<List<ServerConversation>>();
+      var attempts = 0;
+      await _pumpSearch(tester, _BrowseSource((folder, starred) async {
+        if (folder == 'work') return [_conversation('folder', 'Folder result')];
+        if (++attempts == 1) throw const FormatException();
+        return retry.future;
+      }));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('search_tile_starred')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Try Again'));
+      await tester.pump();
+      expect(find.byType(OmiSpinner), findsOneWidget);
+      await tester.tap(find.byType(OmiBackButton));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('search_tile_folder_work')));
+      await tester.pumpAndSettle();
+      expect(find.text('Folder result'), findsOneWidget);
+
+      if (failsLate) {
+        retry.completeError(const FormatException());
+      } else {
+        retry.complete([_conversation('stale', 'Stale conversation')]);
+      }
+      await tester.pumpAndSettle();
+      expect(find.text('Folder result'), findsOneWidget);
+      expect(find.text('Stale conversation'), findsNothing);
+      expect(find.byType(OmiErrorState), findsNothing);
+    });
+  }
 
   test('conversation search carries a 15s deadline with zero retries', () {
     final source = File('lib/backend/http/api/conversations.dart').readAsStringSync();

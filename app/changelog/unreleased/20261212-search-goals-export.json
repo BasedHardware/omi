@@ -1,0 +1,3 @@
+{
+  "change": "Retry failed searches and task exports more reliably and keep precise goal values when editing"
+}
