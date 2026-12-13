@@ -214,9 +214,9 @@ containing `onboard`, `paywall`, `subscri`, `purchase`, `checkout`, `trial`,
   sheet's discovery found (omi#27313). `discovery_filtered` is false below iOS 26.1,
   where the sheet lists its own finds and nothing else is observed. On iOS 26.1 and later:
   - `found_count` counts discovery events and `rows_shown` counts the rows listed.
-    `rows_hidden` counts finds dropped as the same pendant or as another product.
   - `found_<entry>` counts finds per catalog descriptor, for example `found_limitless_name`.
-    `found_kind_<service|name|company|unmatched>` counts them per descriptor kind.
+    `found_kind_<service|name|company|unmatched>` counts them per descriptor kind. iOS 26.3
+    hands back an empty descriptor, so a find is classified from its advertisement.
   - `limitless_ad_service` and `limitless_ad_no_service` count Limitless finds whose
     advertisement does or does not list the Limitless service UUID.
   - `picker_empty` marks a closed sheet that never listed a row.

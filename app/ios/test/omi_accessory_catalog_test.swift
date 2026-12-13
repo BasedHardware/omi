@@ -1,7 +1,7 @@
 import CoreBluetooth
 import Foundation
 
-// Host harness for the accessory picker's catalog and its discovery filtering (omi#27313). The Ruby
+// Host harness for the accessory picker's catalog and how it classifies a find (omi#27313). The Ruby
 // runner (omi_accessory_picker_policy_test.rb) compiles the production `OmiAccessoryCatalog` from
 // OmiAccessorySetupPlugin.swift (without its AccessorySetupKit and Flutter parts) and
 // OmiBlePairingPolicy.swift with this file, and passes both Info plists as arguments.
@@ -47,15 +47,47 @@ func testCatalogShape() {
     precondition(OmiAccessoryCatalog.appName("Pendant") == "Pendant")
 }
 
-func testAdvertisement() {
-    let limitlessAd: [AnyHashable: Any] = [CBAdvertisementDataServiceUUIDsKey: [limitlessService]]
-    precondition(OmiAccessoryCatalog.entry(advertisement: limitlessAd).deviceType == "limitless")
-    precondition(OmiAccessoryCatalog.advertisedServices(limitlessAd) == [limitlessService])
+func ad(name: String? = nil, services: [CBUUID] = [], manufacturer: [UInt8]? = nil) -> [AnyHashable: Any] {
+    var ad: [AnyHashable: Any] = [:]
+    if let name { ad[CBAdvertisementDataLocalNameKey] = name }
+    if !services.isEmpty { ad[CBAdvertisementDataServiceUUIDsKey] = services }
+    if let manufacturer { ad[CBAdvertisementDataManufacturerDataKey] = Data(manufacturer) }
+    return ad
+}
+
+/// On iOS 26.3 a discovered accessory's descriptor is empty, so a find is classified by the
+/// advertisement iOS hands the app (device check 2026-12-13).
+func testAdvertisementClassifiesAFind() {
+    let classify = OmiAccessoryCatalog.entry(advertisedBy:)
+    let deviceInfo = CBUUID(string: "180A")
+    // What iOS 26.3 handed the app for Omi pendants: name, services, no manufacturer data.
+    precondition(classify(ad(name: "Omi", services: [omiService, deviceInfo]))?.key == "omi_service")
+    precondition(classify(ad(name: "Omi 2C69", services: [omiService, deviceInfo]))?.key == "omi_service")
+    // A Limitless Pendant advertising its service is the service entry, name and company data or not.
+    let limitlessData: [UInt8] = [0xFF, 0xFF, 0x01, 0x02]
+    precondition(classify(ad(name: "Pendant", services: [limitlessService], manufacturer: limitlessData))?.key
+        == "limitless_service")
+    precondition(classify(ad(services: [limitlessService]))?.key == "limitless_service")
+    // One without it (omi#27313) is found by a name containing "Pendant" and data starting with 0xFFFF.
+    precondition(classify(ad(name: "Pendant", manufacturer: limitlessData))?.key == "limitless_name")
+    precondition(classify(ad(name: "My Pendant", manufacturer: [0xFF, 0xFF]))?.key == "limitless_name")
+    // The name needs that company id at the start of the data, and the company id needs the name.
+    precondition(classify(ad(name: "Pendant")) == nil)
+    precondition(classify(ad(name: "Pendant", manufacturer: [0x00, 0xFF, 0xFF])) == nil)
+    precondition(classify(ad(name: "Pendant", manufacturer: [0xFF])) == nil)
+    precondition(classify(ad(name: "Omi", manufacturer: limitlessData)) == nil)
+    precondition(classify(ad(manufacturer: limitlessData)) == nil)
+    // An Omi pendant renamed "...Pendant" still advertises the Omi service and stays Omi.
+    precondition(classify(ad(name: "Omi Pendant", services: [omiService], manufacturer: limitlessData))?.key == "omi_service")
+    // PLAUD NotePin S: company id 0x005D, little-endian, then its payload.
+    precondition(classify(ad(manufacturer: [0x5D, 0x00, 0x04, 0x56, 0xCF, 0x00, 0x11]))?.key == "plaud_company")
+    precondition(classify(ad(manufacturer: [0x5D, 0x00, 0x04])) == nil)
+    precondition(classify(ad(manufacturer: [0x00, 0x5D, 0x04, 0x56, 0xCF, 0x00])) == nil)
+    // Nothing the catalog offers.
+    precondition(classify(ad(name: "Omi", services: [deviceInfo])) == nil)
+    precondition(classify([:]) == nil && classify(nil) == nil)
+    precondition(OmiAccessoryCatalog.advertisedServices(ad(services: [limitlessService])) == [limitlessService])
     precondition(OmiAccessoryCatalog.advertisedServices(nil).isEmpty)
-    precondition(!OmiAccessoryCatalog.advertisesOtherProduct([limitlessService], than: "limitless"))
-    precondition(!OmiAccessoryCatalog.advertisesOtherProduct([], than: "limitless"))
-    // An Omi pendant renamed to something with "Pendant" still advertises the Omi service.
-    precondition(OmiAccessoryCatalog.advertisesOtherProduct([omiService], than: "limitless"))
 }
 
 /// Every service UUID, company id and name a descriptor uses is declared in both Info plists;
@@ -78,45 +110,19 @@ func testPlistDeclarations(_ paths: [String]) {
     }
 }
 
-typealias Find = OmiAccessoryDiscoveryPolicy.Find
-
-func find(_ type: String, _ kind: String, id: String? = nil, other: Bool = false) -> Find {
-    Find(deviceType: type, kind: kind, id: id, otherProductService: other)
-}
-
-func testOnePendantIsOneRow() {
-    let visible = OmiAccessoryDiscoveryPolicy.visible
-    // A pendant both Limitless descriptors find, in either order, with no identifier before setup.
-    precondition(visible([find("limitless", "service"), find("limitless", "name")]) == [true, false])
-    precondition(visible([find("limitless", "name"), find("limitless", "service")]) == [false, true])
-    // A pendant only the name descriptor finds (omi#27313) is listed.
-    precondition(visible([find("limitless", "name")]) == [true])
-    // With identifiers: the same one is one row, different ones are two pendants.
-    precondition(visible([find("limitless", "service", id: "A"), find("limitless", "name", id: "A")]) == [true, false])
-    precondition(visible([find("limitless", "service", id: "A"), find("limitless", "name", id: "B")]) == [true, true])
-    // Another product's find never hides a Limitless name find, nor does a find no descriptor matched.
-    precondition(visible([find("omi", "service"), find("limitless", "name")]) == [true, true])
-    precondition(visible([find("omi", "unmatched"), find("limitless", "name")]) == [true, true])
-    // A name find that advertises another product's service is that product, not a Limitless Pendant.
-    precondition(visible([find("limitless", "name", other: true)]) == [false])
-    // Service and company finds are never hidden.
-    precondition(visible([find("plaud", "company"), find("plaud", "service"), find("omi", "service")]) == [true, true, true])
-}
-
 func testDiscoverySummary() {
     var summary = OmiAccessoryDiscoverySummary(filtered: true)
     precondition(summary.payload["found"] as? Int == 0 && summary.payload["filtered"] as? Bool == true)
     summary.record(entryKey: "limitless_service", kind: "service", limitlessService: true)
     summary.record(entryKey: "limitless_name", kind: "name", limitlessService: false)
     summary.record(entryKey: nil, kind: "unmatched", limitlessService: nil)
-    summary.rows = 1
-    summary.hidden = 1
+    summary.rows = 3
     let payload = summary.payload
-    precondition(payload["found"] as? Int == 3 && payload["rows"] as? Int == 1 && payload["hidden"] as? Int == 1)
+    precondition(payload["found"] as? Int == 3 && payload["rows"] as? Int == 3)
     precondition((payload["byKind"] as? [String: Int]) == ["service": 1, "name": 1, "unmatched": 1])
     precondition((payload["byEntry"] as? [String: Int]) == ["limitless_service": 1, "limitless_name": 1])
     precondition(payload["limitlessAdService"] as? Int == 1 && payload["limitlessAdNoService"] as? Int == 1)
-    precondition(summary.trace == "pick_discovery filtered=true found=3 rows=1 hidden=1 kinds=[name=1,service=1,unmatched=1] entries=[limitless_name=1,limitless_service=1] limitless_ad_service=1 limitless_ad_no_service=1")
+    precondition(summary.trace == "pick_discovery filtered=true found=3 rows=3 kinds=[name=1,service=1,unmatched=1] entries=[limitless_name=1,limitless_service=1] limitless_ad_service=1 limitless_ad_no_service=1")
     for _ in 0..<80 { summary.record(entryKey: "omi_service", kind: "service", limitlessService: nil) }
     precondition(summary.found == OmiAccessoryDiscoverySummary.cap)
     precondition(summary.byEntry["omi_service"] == OmiAccessoryDiscoverySummary.cap)
@@ -128,9 +134,8 @@ struct OmiAccessoryCatalogTest {
     static func main() {
         testNameDescriptorMapsToLimitless()
         testCatalogShape()
-        testAdvertisement()
+        testAdvertisementClassifiesAFind()
         testPlistDeclarations(Array(CommandLine.arguments.dropFirst()))
-        testOnePendantIsOneRow()
         testDiscoverySummary()
         print("omi accessory catalog: ok")
     }

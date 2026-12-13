@@ -125,7 +125,6 @@ class AccessoryDiscovery {
     required this.filtered,
     this.found = 0,
     this.rows = 0,
-    this.hidden = 0,
     this.byEntry = const {},
     this.byKind = const {},
     this.limitlessAdService = 0,
@@ -140,9 +139,8 @@ class AccessoryDiscovery {
   /// Discovery events the pick received.
   final int found;
 
-  /// Rows on the sheet after its last update, and finds left off it as the same pendant or another product.
+  /// Rows on the sheet after its last update. iOS reports each accessory once, so each find is a row.
   final int rows;
-  final int hidden;
 
   /// Finds per catalog entry ([AccessoryCatalogEntry.key]) and per descriptor kind ([kinds]).
   final Map<String, int> byEntry;
@@ -167,7 +165,6 @@ class AccessoryDiscovery {
       filtered: raw['filtered'] as bool,
       found: count(raw['found']),
       rows: count(raw['rows']),
-      hidden: count(raw['hidden']),
       byEntry: counts(raw['byEntry'], AccessoryCatalog.entryKeys),
       byKind: counts(raw['byKind'], kinds),
       limitlessAdService: count(raw['limitlessAdService']),
@@ -182,7 +179,6 @@ class AccessoryDiscovery {
         if (filtered) ...{
           'found_count': found,
           'rows_shown': rows,
-          if (hidden > 0) 'rows_hidden': hidden,
           for (final entry in byKind.entries) 'found_kind_${entry.key}': entry.value,
           for (final entry in byEntry.entries) 'found_${entry.key}': entry.value,
           if (limitlessAdService > 0) 'limitless_ad_service': limitlessAdService,

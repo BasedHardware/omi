@@ -333,7 +333,7 @@ void main() {
     test('a sheet reports what its discovery found, as bounded counts with no identifier or name', () {
       final empty = AccessoryPick.fromNative({
         'outcome': 'cancelled',
-        'discovery': {'filtered': true, 'found': 0, 'rows': 0, 'hidden': 0, 'byEntry': {}, 'byKind': {}},
+        'discovery': {'filtered': true, 'found': 0, 'rows': 0, 'byEntry': {}, 'byKind': {}},
       });
       expect(empty.analyticsProperties, {
         'outcome': 'cancelled',
@@ -344,7 +344,8 @@ void main() {
         'picker_empty': true,
       });
 
-      // A pendant only the name descriptor found, whose advertisement lacks the Limitless service.
+      // Two pendants: one found by its name, whose advertisement lacks the Limitless service (picked),
+      // and one by its service.
       final byName = AccessoryPick.fromNative({
         'outcome': 'picked',
         'bluetoothId': 'aa-bb',
@@ -353,8 +354,7 @@ void main() {
         'discovery': {
           'filtered': true,
           'found': 2,
-          'rows': 1,
-          'hidden': 1,
+          'rows': 2,
           'byEntry': {'limitless_name': 1, 'limitless_service': 1, 'AA-BB private': 3},
           'byKind': {'name': 1, 'service': 1, 'Pendant': 1},
           'limitlessAdService': 1,
@@ -365,8 +365,7 @@ void main() {
       final props = byName.analyticsProperties;
       expect(props, containsPair('discovery_filtered', true));
       expect(props, containsPair('found_count', 2));
-      expect(props, containsPair('rows_shown', 1));
-      expect(props, containsPair('rows_hidden', 1));
+      expect(props, containsPair('rows_shown', 2));
       expect(props, containsPair('found_limitless_name', 1));
       expect(props, containsPair('found_limitless_service', 1));
       expect(props, containsPair('found_kind_name', 1));

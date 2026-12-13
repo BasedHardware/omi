@@ -186,8 +186,9 @@ class OmiAccessoryPickerPolicyTest < Minitest::Test
     assert_includes clear, 'reconnectIntent.clearAll()'
   end
 
-  # The production catalog and discovery filtering, run (omi#27313): a Limitless Pendant found by its
-  # name maps to `limitless`, one pendant stays one row, and both Info plists declare every descriptor.
+  # The production catalog, run (omi#27313): a Limitless Pendant found by its name maps to `limitless`, a
+  # find is classified from its advertisement when its descriptor is empty, and both Info plists declare
+  # every descriptor.
   def test_catalog_and_discovery
     plugin = File.read(PLUGIN_SOURCE)
     start = plugin.index('enum OmiAccessoryCatalog {') or raise 'missing OmiAccessoryCatalog'
@@ -208,7 +209,9 @@ class OmiAccessoryPickerPolicyTest < Minitest::Test
     refute_includes pick, 'OmiAccessoryCatalog.entries.map', 'every pick goes through `offered`'
     discovered = plugin[/private func discovered\(_ accessory: ASDiscoveredAccessory\) \{.*?\n    }\n/m]
     refute_nil discovered
-    assert_includes discovered, 'OmiAccessoryDiscoveryPolicy.visible('
+    assert_includes discovered, 'OmiAccessoryCatalog.entry(advertisedBy: accessory.bluetoothAdvertisementData)'
+    assert_includes discovered, 'let key = id?.uuidString ?? "obj-\\(ObjectIdentifier(accessory).hashValue)"',
+                    'iOS reports each accessory once: one row per accessory, not per descriptor'
     assert_includes discovered, 'pickDiscovery.record('
     Dir.mktmpdir('omi-accessory-catalog') do |directory|
       source = File.join(directory, 'catalog.swift')
