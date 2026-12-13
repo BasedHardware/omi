@@ -280,8 +280,9 @@ def test_omitted_image_opt_in_refuses_before_registry_transport(service):
 def test_global_lock_and_closed_default_remain_unchanged():
     workflow = yaml.safe_load((ROOT / '.github/workflows/gcp_backend.yml').read_text())
     assert workflow['concurrency'] == {
-        # Build-only takes a per-commit build group, not the deploy lock (David, 2026-12-01).
-        'group': "${{ github.event.inputs.environment == 'prod' && github.event.inputs.mode == 'build-only' && format('build-backend-prod-{0}', github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'prod-train' || format('deploy-backend-stack-{0}', github.event.inputs.environment) }}",
+        # Build-only takes a per-commit build group, not the deploy lock (David, 2026-12-01); the
+        # immutable Go image publishes take a per-(artifact, commit) group (David, 2026-12-12).
+        'group': "${{ github.event.inputs.environment == 'prod' && github.event.inputs.mode == 'build-only' && format('build-backend-prod-{0}', github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && (github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only') && format('build-{0}-prod-{1}', github.event.inputs.mode, github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'prod-train' || format('deploy-backend-stack-{0}', github.event.inputs.environment) }}",
         'cancel-in-progress': False,
     }
     assert ACTION['inputs']['cloud_run_service']['default'] == 'all'
@@ -332,9 +333,17 @@ def test_step_census_refuses_an_unclassified_new_step():
         "(inputs.cloud_run_service == 'all' || inputs.cloud_run_service == 'backend' || "
         "inputs.cloud_run_service == 'backend-sync' || inputs.cloud_run_service == 'backend-integration') }}"
     )
+    # The slot-A preflight reads the URL map only for production deploys that include Listen.
+    listen = step('Verify production all-targets deploy can write Listen slot A')
+    assert listen['if'] == (
+        "${{ inputs.runtime_env == 'prod' && inputs.deploy_targets == 'all' && inputs.integration_only != 'true' }}"
+    )
+    assert listen['run'] == (
+        'python3 "$DEPLOY_CONTROL_SCRIPTS/verify_backend_release_vector.py" --preflight-listen-slot-a'
+    )
     assert (
         hashlib.sha256(json.dumps([s['name'] for s in STEPS]).encode()).hexdigest()
-        == "6c8daf89d74f06f89c9b15650d6035a0f697e526566f37a67320b04968ca3275"
+        == "48f3d2257ceace34424bf3095be113f30306acd96ed791da50d72041804fb27e"
     )
 
 

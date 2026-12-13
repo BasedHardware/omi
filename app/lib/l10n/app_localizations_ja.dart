@@ -10011,6 +10011,17 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String homeUnresolvedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '未完了のタスクが$count件あります',
+      one: '未完了のタスクが1件あります',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String sharedTasksAdded(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -14995,6 +15006,19 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return '$yearlyの年額のお支払いが完了しませんでした。$date以降、月額$monthlyの月額プランに切り替えます。年額プランを続けるにはカードを更新するか、$settingsでキャンセルしてください。';
+  }
+
+  @override
+  String get monthlyMoveTitle => '月額プランに切り替わりました';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return '$dateに$priceを請求しました。毎月更新されます。キャンセルは$settingsから行えます。返金をご希望の場合は$emailまでご連絡ください。';
+  }
+
+  @override
   String get trialChargeDeclinedMessage => 'Omiのプランは開始されませんでした。カードを更新すると有効になります。';
 
   @override
@@ -17040,4 +17064,110 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get syncPhoneReviewFailed => '現在、これらの録音はクラウドでの文字起こしに利用できません。後でもう一度お試しください。';
+
+  @override
+  String get checkingRecording => '録音を確認中…';
+
+  @override
+  String get noFailedRecordings => '失敗した録音はありません';
+
+  @override
+  String get reprocessShort => '再処理';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count件のソース',
+      one: '1件のソース',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'プロジェクト';
+
+  @override
+  String get taskProjectUnknown => 'プロジェクトを利用できません';
+
+  @override
+  String get taskProjectNew => '新規プロジェクト';
+
+  @override
+  String get taskProjectRename => 'プロジェクト名を変更';
+
+  @override
+  String get taskProjectArchive => 'プロジェクトをアーカイブ';
+
+  @override
+  String get taskProjectRestore => 'プロジェクトを復元';
+
+  @override
+  String get taskProjectAnchor => 'このプロジェクトを開始するには、未割り当てのタスクを選択してください。';
+
+  @override
+  String get taskProjectName => 'プロジェクト名';
+
+  @override
+  String get taskProjectMove => 'プロジェクトに移動';
+
+  @override
+  String get taskProjectError => 'プロジェクトを更新できませんでした。もう一度お試しください。';
+
+  @override
+  String get taskProjectLoadError => 'プロジェクトを読み込めませんでした。';
+
+  @override
+  String get taskProjectPartial => '一部のタスクを移動できませんでした。プロジェクトとタスクが同じゴールを共有しているか確認してください。';
+
+  @override
+  String get taskProjectArchived => 'アーカイブ済み';
+
+  @override
+  String get taskProjectMismatch => '同じゴールを持つ開いているプロジェクトを選択してください。';
+
+  @override
+  String taskProjectAuto(String name) {
+    return '$nameに追加しました';
+  }
+
+  @override
+  String get taskProjectCreateFailed => '新しいプロジェクトを作成できませんでした。このタスクにはすでにプロジェクトがある可能性があります。';
+
+  @override
+  String get projectCreateAction => 'プロジェクトを作成';
+
+  @override
+  String get projectFirstTask => '最初のタスク';
+
+  @override
+  String get projectChooseTask => '既存のタスクを選択';
+
+  @override
+  String get projectNoProjects => 'プロジェクトはまだありません';
+
+  @override
+  String get projectEmptyHint => '関連するタスクをプロジェクトにまとめて管理できます。';
+
+  @override
+  String get projectAlreadyExists => 'この名前のプロジェクトはすでに存在します。';
+
+  @override
+  String get projectArchivedHint => 'タスクを追加する前に、このプロジェクトを復元してください。';
+
+  @override
+  String get projectSavedTaskRetry => 'タスクを保存しました。プロジェクトの作成を完了するには、もう一度お試しください。';
+
+  @override
+  String get projectUseTask => 'このタスクを使用';
+
+  @override
+  String get projectChooseTitle => 'タスクを選択';
+
+  @override
+  String get projectCreatedFeedback => 'プロジェクトを作成しました';
+
+  @override
+  String get taskProjectPickerTitle => 'プロジェクト';
 }

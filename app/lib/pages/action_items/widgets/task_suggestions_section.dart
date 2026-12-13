@@ -17,7 +17,7 @@ class TaskSuggestionsSection extends StatelessWidget {
     return ListenableBuilder(
       listenable: state,
       builder: (context, _) {
-        if (state.items.isEmpty && state.loadProblem == null && !state.loading) return const SizedBox.shrink();
+        if (state.items.isEmpty && state.loadProblem == null) return const SizedBox.shrink();
         final l10n = context.l10n;
         return Padding(
           key: const ValueKey('task_suggestions'),
@@ -26,8 +26,7 @@ class TaskSuggestionsSection extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               OmiSectionHeader(l10n.reviewTitle),
-              if (state.loading) const LinearProgressIndicator(),
-              // Try Again hides while its reload runs, so the bar is the one indicator.
+              if (state.loading && state.loadProblem != null) const LinearProgressIndicator(),
               if (state.loadProblem != null && !state.loading) ...[
                 Text(l10n.reviewLoadFailed, style: OmiType.subhead),
                 Align(

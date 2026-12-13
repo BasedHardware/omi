@@ -10254,6 +10254,17 @@ class AppLocalizationsTl extends AppLocalizations {
   }
 
   @override
+  String homeUnresolvedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'May $count kang hindi pa natatapos na gawain',
+      one: 'May 1 kang hindi pa natatapos na gawain',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String sharedTasksAdded(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -15336,6 +15347,19 @@ class AppLocalizationsTl extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'Hindi natuloy ang taunang bayad mong $yearly. Sa $date o pagkatapos nito, ililipat ka namin sa buwanang plan sa halagang $monthly kada buwan. I-update ang card mo para manatili sa taunang plan, o mag-cancel sa $settings.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'Nasa buwanang plan ka na ngayon';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return 'Noong $date, siningil ang $price at nagre-renew ito buwan-buwan. Mag-cancel sa $settings. Para sa refund, sumulat sa $email.';
+  }
+
+  @override
   String get trialChargeDeclinedMessage => 'Hindi nagsimula ang iyong Omi plan. I-update ang iyong card para i-on ito.';
 
   @override
@@ -17446,4 +17470,111 @@ class AppLocalizationsTl extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'Hindi magagamit ang mga recording na ito para sa cloud transcription sa ngayon. Subukan ulit mamaya.';
+
+  @override
+  String get checkingRecording => 'Chine-check ang recording…';
+
+  @override
+  String get noFailedRecordings => 'Walang nabigong recording';
+
+  @override
+  String get reprocessShort => 'Muling Iproseso';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count na pinagmulan',
+      one: '1 pinagmulan',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'Mga Proyekto';
+
+  @override
+  String get taskProjectUnknown => 'Hindi available ang proyekto';
+
+  @override
+  String get taskProjectNew => 'Bagong Proyekto';
+
+  @override
+  String get taskProjectRename => 'Palitan ang Pangalan ng Proyekto';
+
+  @override
+  String get taskProjectArchive => 'I-archive ang Proyekto';
+
+  @override
+  String get taskProjectRestore => 'Ibalik ang Proyekto';
+
+  @override
+  String get taskProjectAnchor => 'Pumili ng gawaing hindi pa nakatalaga para simulan ang proyektong ito.';
+
+  @override
+  String get taskProjectName => 'Pangalan ng proyekto';
+
+  @override
+  String get taskProjectMove => 'Ilipat sa Proyekto';
+
+  @override
+  String get taskProjectError => 'Hindi na-update ang proyekto. Subukan ulit.';
+
+  @override
+  String get taskProjectLoadError => 'Hindi ma-load ang mga proyekto.';
+
+  @override
+  String get taskProjectPartial =>
+      'Hindi nailipat ang ilang gawain. Tiyaking magkapareho ang layunin ng proyekto at ng mga gawain.';
+
+  @override
+  String get taskProjectArchived => 'Na-archive';
+
+  @override
+  String get taskProjectMismatch => 'Pumili ng bukas na proyekto na may parehong layunin.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'Idinagdag sa $name';
+  }
+
+  @override
+  String get taskProjectCreateFailed => 'Hindi makalikha ng bagong proyekto. Maaaring may proyekto na ang gawaing ito.';
+
+  @override
+  String get projectCreateAction => 'Gumawa ng Proyekto';
+
+  @override
+  String get projectFirstTask => 'Unang gawain';
+
+  @override
+  String get projectChooseTask => 'Pumili ng mayroon nang gawain';
+
+  @override
+  String get projectNoProjects => 'Wala pang proyekto';
+
+  @override
+  String get projectEmptyHint => 'I-group ang mga nauugnay na gawain sa isang proyekto para magkakasama sila.';
+
+  @override
+  String get projectAlreadyExists => 'Mayroon nang proyekto na may ganitong pangalan.';
+
+  @override
+  String get projectArchivedHint => 'Ibalik muna ang proyektong ito bago magdagdag ng mga gawain.';
+
+  @override
+  String get projectSavedTaskRetry => 'Na-save ang gawain. Subukan ulit para tapusin ang paggawa ng proyekto.';
+
+  @override
+  String get projectUseTask => 'Gamitin ang gawaing ito';
+
+  @override
+  String get projectChooseTitle => 'Pumili ng Gawain';
+
+  @override
+  String get projectCreatedFeedback => 'Nagawa ang proyekto';
+
+  @override
+  String get taskProjectPickerTitle => 'Proyekto';
 }

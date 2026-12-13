@@ -259,6 +259,10 @@
     "policy": "storage",
     "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
   },
+  "backend/database/record_pushd_inventory.py:collection_group": {
+    "policy": "storage",
+    "reason": "Hourly custody rollback counts one indexed producer marker per row; bounded reconciliation projects document paths and rechecks the producer map transactionally."
+  },
   "backend/database/record_seal_worker.py:collection": {
     "policy": "storage",
     "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
@@ -342,6 +346,10 @@
   "backend/database/first_week_queries.py:collection_group": {
     "policy": "storage",
     "reason": "First-week close-out page reads only the stored window end and counting key of an uncounted conversation; no content, identity or transcript leaves the page."
+  },
+  "backend/database/skip_day_silence_push.py:collection_group": {
+    "policy": "storage",
+    "reason": "Skip-day silence push wearer index: reads only the creation time, end fields and client platform of pendant-source rows, hidden v3 recording rows included on purpose (a recording is the pendant at work); no content, identity or transcript leaves the module."
   },
   "backend/database/outbox_firestore.py:collection": {
     "policy": "storage",
@@ -1094,5 +1102,9 @@
   "backend/routers/support_ops.py:get_conversation": {
     "policy": "operator",
     "reason": "Internal IAM-only support API: one owner-scoped by-id read of a conversation the customer asked support to look at (customer_consent=true), audited in support_actions before the read; never a product read surface."
+  },
+  "backend/utils/sync/held_local_replay.py:get_conversation": {
+    "policy": "both",
+    "reason": "Owner-authenticated local replay of allowance-held batch audio: reads one owner-scoped recording or conversation by id to rejoin live-lane held segments (including hidden recording=true docs) and perform deterministic client_session_id deduplication."
   }
 }

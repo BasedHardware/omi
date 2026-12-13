@@ -10169,6 +10169,17 @@ class AppLocalizationsCs extends AppLocalizations {
   }
 
   @override
+  String homeUnresolvedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Nedokončené úkoly: $count',
+      one: 'Máte 1 nedokončený úkol',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String sharedTasksAdded(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -15216,6 +15227,19 @@ class AppLocalizationsCs extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'Vaše roční platba $yearly neprošla. $date nebo později vás převedeme na měsíční tarif za $monthly měsíčně. Aktualizujte kartu, chcete-li zůstat u ročního, nebo předplatné zrušte v $settings.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'Nyní máte měsíční tarif';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return '$date bylo strženo $price a tarif se obnovuje měsíčně. Zrušit jej můžete v $settings. O vrácení peněz napište na $email.';
+  }
+
+  @override
   String get trialChargeDeclinedMessage => 'Váš plán Omi nezačal. Aktualizujte kartu a zapněte ho.';
 
   @override
@@ -17294,4 +17318,111 @@ class AppLocalizationsCs extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'Tyto nahrávky nejsou momentálně k dispozici pro přepis v cloudu. Zkuste to prosím později.';
+
+  @override
+  String get checkingRecording => 'Kontrola nahrávky…';
+
+  @override
+  String get noFailedRecordings => 'Žádné neúspěšné nahrávky';
+
+  @override
+  String get reprocessShort => 'Znovu zpracovat';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Zdroje: $count',
+      one: '1 zdroj',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'Projekty';
+
+  @override
+  String get taskProjectUnknown => 'Projekt není k dispozici';
+
+  @override
+  String get taskProjectNew => 'Nový projekt';
+
+  @override
+  String get taskProjectRename => 'Přejmenovat projekt';
+
+  @override
+  String get taskProjectArchive => 'Archivovat projekt';
+
+  @override
+  String get taskProjectRestore => 'Obnovit projekt';
+
+  @override
+  String get taskProjectAnchor => 'Pro zahájení tohoto projektu vyberte nepřiřazený úkol.';
+
+  @override
+  String get taskProjectName => 'Název projektu';
+
+  @override
+  String get taskProjectMove => 'Přesunout do projektu';
+
+  @override
+  String get taskProjectError => 'Projekt se nepodařilo aktualizovat. Zkuste to znovu.';
+
+  @override
+  String get taskProjectLoadError => 'Projekty se nepodařilo načíst.';
+
+  @override
+  String get taskProjectPartial =>
+      'Některé úkoly se nepodařilo přesunout. Zkontrolujte, zda projekt a úkoly mají stejný cíl.';
+
+  @override
+  String get taskProjectArchived => 'Archivováno';
+
+  @override
+  String get taskProjectMismatch => 'Vyberte otevřený projekt se stejným cílem.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'Přidáno do $name';
+  }
+
+  @override
+  String get taskProjectCreateFailed => 'Nový projekt se nepodařilo vytvořit. Tento úkol už možná má projekt.';
+
+  @override
+  String get projectCreateAction => 'Vytvořit projekt';
+
+  @override
+  String get projectFirstTask => 'První úkol';
+
+  @override
+  String get projectChooseTask => 'Zvolit existující úkol';
+
+  @override
+  String get projectNoProjects => 'Zatím žádné projekty';
+
+  @override
+  String get projectEmptyHint => 'Související úkoly seskupte do projektu, abyste je měli pohromadě.';
+
+  @override
+  String get projectAlreadyExists => 'Projekt s tímto názvem již existuje.';
+
+  @override
+  String get projectArchivedHint => 'Před přidáním úkolů tento projekt obnovte.';
+
+  @override
+  String get projectSavedTaskRetry => 'Úkol byl uložen. Zkuste to znovu a dokončete vytvoření projektu.';
+
+  @override
+  String get projectUseTask => 'Použít tento úkol';
+
+  @override
+  String get projectChooseTitle => 'Zvolit úkol';
+
+  @override
+  String get projectCreatedFeedback => 'Projekt vytvořen';
+
+  @override
+  String get taskProjectPickerTitle => 'Projekt';
 }

@@ -10156,6 +10156,17 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String homeUnresolvedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'You have $count unresolved tasks',
+      one: 'You have 1 unresolved task',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String sharedTasksAdded(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -15201,6 +15212,19 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'Your yearly payment of $yearly did not go through. On or after $date we will move you to the monthly plan at $monthly a month. Update your card to stay yearly, or cancel in $settings.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'You are now on the monthly plan';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return 'On $date, $price was charged and it renews monthly. Cancel in $settings. For a refund, write to $email.';
+  }
+
+  @override
   String get trialChargeDeclinedMessage => 'Your Omi plan did not start. Update your card to turn it on.';
 
   @override
@@ -17273,4 +17297,111 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'These recordings aren’t available for cloud transcription right now. Try again later.';
+
+  @override
+  String get checkingRecording => 'Checking recording…';
+
+  @override
+  String get noFailedRecordings => 'No failed recordings';
+
+  @override
+  String get reprocessShort => 'Reprocess';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count sources',
+      one: '1 source',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'Projects';
+
+  @override
+  String get taskProjectUnknown => 'Project unavailable';
+
+  @override
+  String get taskProjectNew => 'New Project';
+
+  @override
+  String get taskProjectRename => 'Rename Project';
+
+  @override
+  String get taskProjectArchive => 'Archive Project';
+
+  @override
+  String get taskProjectRestore => 'Restore Project';
+
+  @override
+  String get taskProjectAnchor => 'Choose an unassigned task to start this project.';
+
+  @override
+  String get taskProjectName => 'Project name';
+
+  @override
+  String get taskProjectMove => 'Move to Project';
+
+  @override
+  String get taskProjectError => 'Couldn’t update the project. Try again.';
+
+  @override
+  String get taskProjectLoadError => 'Couldn’t load projects.';
+
+  @override
+  String get taskProjectPartial =>
+      'Some tasks couldn’t be moved. Check that the project and tasks share the same goal.';
+
+  @override
+  String get taskProjectArchived => 'Archived';
+
+  @override
+  String get taskProjectMismatch => 'Choose an open project with the same goal.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'Added to $name';
+  }
+
+  @override
+  String get taskProjectCreateFailed => 'Couldn’t create a new project. This task may already have a project.';
+
+  @override
+  String get projectCreateAction => 'Create Project';
+
+  @override
+  String get projectFirstTask => 'First task';
+
+  @override
+  String get projectChooseTask => 'Choose an existing task';
+
+  @override
+  String get projectNoProjects => 'No projects yet';
+
+  @override
+  String get projectEmptyHint => 'Group related tasks in a project to keep them together.';
+
+  @override
+  String get projectAlreadyExists => 'A project with this name already exists.';
+
+  @override
+  String get projectArchivedHint => 'Restore this project before adding tasks.';
+
+  @override
+  String get projectSavedTaskRetry => 'Task saved. Try again to finish creating the project.';
+
+  @override
+  String get projectUseTask => 'Use this task';
+
+  @override
+  String get projectChooseTitle => 'Choose a Task';
+
+  @override
+  String get projectCreatedFeedback => 'Project created';
+
+  @override
+  String get taskProjectPickerTitle => 'Project';
 }

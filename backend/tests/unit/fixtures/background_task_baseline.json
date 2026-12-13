@@ -404,7 +404,14 @@
       "function": "_Dispatcher._ensure_loop",
       "kind": "threading.Thread",
       "count": 1,
-      "why": "Single lazily started daemon event loop for best-effort external realtime webhook/app delivery after a batch part has already committed to Firestore (SCA-3363). Capped at MAX_IN_FLIGHT=64 with atexit shutdown and per-part Redis SET NX dedupe. Losing an in-flight external webhook at SIGKILL never affects Firestore transcript durability, conversation state, billing, or projection watermarks."
+      "why": "Single lazily started daemon event loop for best-effort external realtime webhook/app delivery after a batch part has already committed to Firestore (SCA-3363). Capped at MAX_IN_FLIGHT=64, drained for up to 3 s by app shutdown (drain_batch_realtime_webhooks), with per-part Redis SET NX dedupe. Losing an in-flight external webhook at SIGKILL never affects Firestore transcript durability, conversation state, billing, or projection watermarks."
+    },
+    {
+      "path": "utils/batch_pipeline/realtime_webhooks.py",
+      "function": "_Dispatcher._start",
+      "kind": "loop.create_task",
+      "count": 1,
+      "why": "One best-effort external realtime webhook/app delivery for a batch part already committed to Firestore (SCA-3363), on the dispatcher's own daemon loop. The task is kept in _Dispatcher._tasks and main.py shutdown awaits drain_batch_realtime_webhooks after stop_serving, which waits up to 3 s for these tasks and cancels the rest. Losing one at SIGKILL loses only that partner delivery; transcript durability, conversation state, billing and projection watermarks never depend on it."
     },
     {
       "path": "utils/batch_pipeline/metrics.py",

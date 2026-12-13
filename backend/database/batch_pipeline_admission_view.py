@@ -48,14 +48,24 @@ def read_held_unit_count(store: FirestoreStore, owner_key: str, *, timeout: floa
     return count if isinstance(count, int) and not isinstance(count, bool) and count > 0 else 0
 
 
-def read_held_units(store: FirestoreStore, uid: str, *, limit: int, timeout: float) -> list[dict[str, Any]]:
-    """A bounded, unordered page of the owner's allowance-held units for the subscription summary."""
-    docs = (
+def read_held_units(
+    store: FirestoreStore,
+    owner_key: str,
+    *,
+    limit: int,
+    timeout: float,
+    after: tuple[float, str] | None = None,
+) -> list[dict[str, Any]]:
+    """One cursor-ordered page of the owner's allowance-held units via the existing composite index."""
+    query = (
         store.client.collection(f'{store.namespace}_jobs')
-        .where('owner_id', '==', uid)
         .where('state', '==', STATE)
-        .select(('owner_id', 'conversation_id', 'state', 'capture_at', 'duration_seconds'))
-        .limit(limit)
-        .stream(timeout=timeout, retry=FIRESTORE_NO_RETRY)
+        .where('owner_key', '==', owner_key)
+        .order_by('capture_at')
+        .order_by('segment_id')
+        .select(('capture_at', 'duration_seconds', 'segment_id'))
     )
+    if after is not None:
+        query = query.start_after({'capture_at': after[0], 'segment_id': after[1]})
+    docs = query.limit(limit).stream(timeout=timeout, retry=FIRESTORE_NO_RETRY)
     return [doc.to_dict() for doc in docs]

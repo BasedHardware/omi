@@ -3465,6 +3465,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
       }
     }
     await _saveWalsToFile(generation);
+    await _enqueueServerCancelAfterLocalConfirm(members, generation);
     _notifyUpdated(generation);
     return true;
   }

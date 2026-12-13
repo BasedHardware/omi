@@ -18735,6 +18735,12 @@ abstract class AppLocalizations {
   /// **'{count, plural, =1{1 task} other{{count} tasks}}'**
   String tasksCountLabel(int count);
 
+  /// Home prompt showing the total count of open tasks
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{You have 1 unresolved task} other{You have {count} unresolved tasks}}'**
+  String homeUnresolvedTasks(int count);
+
   /// Toast after accepting shared tasks
   ///
   /// In en, this message translates to:
@@ -26847,6 +26853,24 @@ abstract class AppLocalizations {
   /// **'Update it, or get {plan} back for {price} a month'**
   String paymentDeclinedMonthlyMessage(String plan, String price);
 
+  /// Home row line under 'Your card was declined' when the server will move a declined yearly plan to monthly by itself. yearly = the yearly amount that failed, e.g. US$269.91; date = a short date such as Dec 12; monthly = the monthly price, e.g. US$29.99; settings = the path 'Settings > Plan & Usage'
+  ///
+  /// In en, this message translates to:
+  /// **'Your yearly payment of {yearly} did not go through. On or after {date} we will move you to the monthly plan at {monthly} a month. Update your card to stay yearly, or cancel in {settings}.'**
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings);
+
+  /// Home row title after the server moved a declined yearly plan to the monthly price by itself
+  ///
+  /// In en, this message translates to:
+  /// **'You are now on the monthly plan'**
+  String get monthlyMoveTitle;
+
+  /// Home row line under 'You are now on the monthly plan'. date = a short date such as Dec 12; price = the monthly amount charged, e.g. US$29.99; settings = the path 'Settings > Plan & Usage'; email = a support address
+  ///
+  /// In en, this message translates to:
+  /// **'On {date}, {price} was charged and it renews monthly. Cancel in {settings}. For a refund, write to {email}.'**
+  String monthlyMoveMessage(String date, String price, String settings, String email);
+
   /// Home row line under 'Your card was declined' when the first charge after the free trial failed, so the paid plan never began. No price.
   ///
   /// In en, this message translates to:
@@ -30254,6 +30278,198 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'These recordings aren’t available for cloud transcription right now. Try again later.'**
   String get syncPhoneReviewFailed;
+
+  /// Home status when an Omi is connected but audio capture has not been verified.
+  ///
+  /// In en, this message translates to:
+  /// **'Checking recording…'**
+  String get checkingRecording;
+
+  /// Empty state in the Failed tab of Offline Sync.
+  ///
+  /// In en, this message translates to:
+  /// **'No failed recordings'**
+  String get noFailedRecordings;
+
+  /// Short menu command to regenerate the current conversation.
+  ///
+  /// In en, this message translates to:
+  /// **'Reprocess'**
+  String get reprocessShort;
+
+  /// Button showing how many source conversations support a chat reply. Tap to expand.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 source} other{{count} sources}}'**
+  String chatSourcesCount(int count);
+
+  /// Mobile Tasks project management. taskProjects
+  ///
+  /// In en, this message translates to:
+  /// **'Projects'**
+  String get taskProjects;
+
+  /// Mobile Tasks project management. taskProjectUnknown
+  ///
+  /// In en, this message translates to:
+  /// **'Project unavailable'**
+  String get taskProjectUnknown;
+
+  /// Mobile Tasks project management. taskProjectNew
+  ///
+  /// In en, this message translates to:
+  /// **'New Project'**
+  String get taskProjectNew;
+
+  /// Mobile Tasks project management. taskProjectRename
+  ///
+  /// In en, this message translates to:
+  /// **'Rename Project'**
+  String get taskProjectRename;
+
+  /// Mobile Tasks project management. taskProjectArchive
+  ///
+  /// In en, this message translates to:
+  /// **'Archive Project'**
+  String get taskProjectArchive;
+
+  /// Mobile Tasks project management. taskProjectRestore
+  ///
+  /// In en, this message translates to:
+  /// **'Restore Project'**
+  String get taskProjectRestore;
+
+  /// Mobile Tasks project management. taskProjectAnchor
+  ///
+  /// In en, this message translates to:
+  /// **'Choose an unassigned task to start this project.'**
+  String get taskProjectAnchor;
+
+  /// Mobile Tasks project management. taskProjectName
+  ///
+  /// In en, this message translates to:
+  /// **'Project name'**
+  String get taskProjectName;
+
+  /// Mobile Tasks project management. taskProjectMove
+  ///
+  /// In en, this message translates to:
+  /// **'Move to Project'**
+  String get taskProjectMove;
+
+  /// Mobile Tasks project management. taskProjectError
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn’t update the project. Try again.'**
+  String get taskProjectError;
+
+  /// Mobile Tasks project management. taskProjectLoadError
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn’t load projects.'**
+  String get taskProjectLoadError;
+
+  /// Mobile Tasks project management. taskProjectPartial
+  ///
+  /// In en, this message translates to:
+  /// **'Some tasks couldn’t be moved. Check that the project and tasks share the same goal.'**
+  String get taskProjectPartial;
+
+  /// Mobile Tasks project management. taskProjectArchived
+  ///
+  /// In en, this message translates to:
+  /// **'Archived'**
+  String get taskProjectArchived;
+
+  /// Mobile Tasks project management. taskProjectMismatch
+  ///
+  /// In en, this message translates to:
+  /// **'Choose an open project with the same goal.'**
+  String get taskProjectMismatch;
+
+  /// Mobile Tasks project management. taskProjectAuto
+  ///
+  /// In en, this message translates to:
+  /// **'Added to {name}'**
+  String taskProjectAuto(String name);
+
+  /// Mobile Tasks project management. taskProjectCreateFailed
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn’t create a new project. This task may already have a project.'**
+  String get taskProjectCreateFailed;
+
+  /// Primary button in New Project.
+  ///
+  /// In en, this message translates to:
+  /// **'Create Project'**
+  String get projectCreateAction;
+
+  /// Field label. One task is needed to start a project.
+  ///
+  /// In en, this message translates to:
+  /// **'First task'**
+  String get projectFirstTask;
+
+  /// Option to start a new project with a task the user already has.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose an existing task'**
+  String get projectChooseTask;
+
+  /// Empty state in Projects.
+  ///
+  /// In en, this message translates to:
+  /// **'No projects yet'**
+  String get projectNoProjects;
+
+  /// Short explanation for empty Projects.
+  ///
+  /// In en, this message translates to:
+  /// **'Group related tasks in a project to keep them together.'**
+  String get projectEmptyHint;
+
+  /// Validation in project editor.
+  ///
+  /// In en, this message translates to:
+  /// **'A project with this name already exists.'**
+  String get projectAlreadyExists;
+
+  /// Message when user selects an archived project.
+  ///
+  /// In en, this message translates to:
+  /// **'Restore this project before adding tasks.'**
+  String get projectArchivedHint;
+
+  /// Project failed after task saved. Retry links saved task without duplicating it.
+  ///
+  /// In en, this message translates to:
+  /// **'Task saved. Try again to finish creating the project.'**
+  String get projectSavedTaskRetry;
+
+  /// Confirm the selected first task when creating a project.
+  ///
+  /// In en, this message translates to:
+  /// **'Use this task'**
+  String get projectUseTask;
+
+  /// Title of the searchable list for choosing a project’s first task.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose a Task'**
+  String get projectChooseTitle;
+
+  /// Confirmation shown after a project was saved.
+  ///
+  /// In en, this message translates to:
+  /// **'Project created'**
+  String get projectCreatedFeedback;
+
+  /// Title of project picker used from task editor.
+  ///
+  /// In en, this message translates to:
+  /// **'Project'**
+  String get taskProjectPickerTitle;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

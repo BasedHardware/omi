@@ -9,15 +9,16 @@ owns the wire and finalization contract this file implements.
 """
 
 import hashlib
+import hmac
 import os
 import struct
 import asyncio
 import time
 import uuid
-from contextlib import ExitStack
+from contextlib import ExitStack, asynccontextmanager
 from grpc import StatusCode
 from collections import deque
-from typing import Any, Awaitable, Callable, Deque, Dict, List, Optional, Tuple, cast
+from typing import Any, AsyncIterator, Awaitable, Callable, Deque, Dict, List, Optional, Tuple, cast
 from utils.pusher_audio_window import append_window_run, v2_overlap_conflict, AUDIO_TIMELINE_CONTINUITY_TOLERANCE
 from config.audio_custody import framed_pack
 from config.audio_outbox import enabled as audio_outbox_enabled
@@ -126,7 +127,15 @@ from config.rollout_cohorts import warm_rollout_cohorts
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter()
+
+@asynccontextmanager
+async def _pusher_lifespan(app: Any) -> AsyncIterator[None]:
+    if not os.getenv('PUSHER_SHARED_SECRET'):
+        logger.warning('PUSHER_SHARED_SECRET is unset or empty; trigger stream verification is disabled')
+    yield
+
+
+router = APIRouter(lifespan=_pusher_lifespan)
 _pcm_commits: set[asyncio.Task[Any]] = set()
 MAX_PCM_WINDOW_FRAMES = 4096
 storage_pcm_budget = StoragePcmBudget(storage_pcm_budget_bytes())
@@ -2271,6 +2280,13 @@ async def websocket_endpoint_trigger(
     audio_custody: Optional[int] = None,
     record_close_protocol: Optional[int] = None,
 ) -> None:
+    secret = os.getenv('PUSHER_SHARED_SECRET')
+    if secret and not hmac.compare_digest(
+        websocket.headers.get('X-Pusher-Secret', '').encode('latin-1'), secret.encode()
+    ):
+        await websocket.close(code=1008)
+        return
+
     await _websocket_util_trigger(
         websocket, uid, sample_rate, client_kind, audio_timeline, audio_custody, record_close_protocol
     )

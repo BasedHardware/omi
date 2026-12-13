@@ -2,6 +2,14 @@
 
 Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
 
+## Dev GPU feed replay
+
+The isolated [Go feeder](../../../backend-go/internal/gpufeed/README.md) sends
+one to eight units per [private socket flight](../../../backend-go/internal/adapters/gpuipc/README.md).
+The worker calls `process_batch` once per flight and returns dispositions in
+request order. The model window limit remains independent of the flight size.
+This replay does not change production admission or serving configuration.
+
 ## Batch final pass binding
 
 `BATCH_FINAL_PASS_ENABLED` defaults on; production binds it explicitly on Cloud
@@ -769,6 +777,13 @@ part receipt and advances the owner watermark only with the final assignment
 receipt transaction. Successors can drain while held uploads stay incomplete
 and outside completion retention. See [owner repair](../runbooks/batch-projection-repair.md)
 for the dry-run operator tool, 15-minute obligation metric, and lead-only recovery.
+
+A walk head refused because its output target is gone takes the same held disposition 24 h after commit, after
+the refusal is rechecked in the hold transaction: a racer whose canonical source has settled and can never be
+aliased (`canonical_source_unavailable`; a canonical still computing, pending or persisted is waited on) or a
+single-part row whose planned output is a deleted conversation (`deleted_target`). It writes no conversation and
+keeps the result and audio. `BATCH_PIPELINE_PROJECTION_GONE_TARGET_HEAD_ENABLED=false` restores the wait for new
+heads; rows already held stay held. [Change note](changes/2026-12-13-projection-gone-target-head.md).
 
 
 ## Batch empty-ASR custody

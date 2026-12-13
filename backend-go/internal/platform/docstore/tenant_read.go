@@ -99,3 +99,38 @@ func (t TenantReadTx) GetMany(collection string, ids []string) ([]Snapshot, erro
 	}
 	return decodeSnapshots(ordered, len(ids))
 }
+
+// BatchAdmission is the projection used to distinguish a plan hold from active work.
+type BatchAdmission struct {
+	Conversation string  `firestore:"conversation_id"`
+	State        string  `firestore:"state"`
+	Recovery     string  `firestore:"recovery_state"`
+	Available    float64 `firestore:"available_at"`
+	LeaseUntil   float64 `firestore:"lease_until"`
+	Ready        float64 `firestore:"ready_at"`
+	Decision     struct {
+		Outcome string `firestore:"outcome"`
+		Reason  string `firestore:"reason"`
+	} `firestore:"compute_decision"`
+}
+
+// BatchAdmissionJobs reads only the fenced owner's current transcription evidence.
+func (t TenantReadTx) BatchAdmissionJobs(stage string, ids []string, limit int) ([]BatchAdmission, error) {
+	if (stage != "dev" && stage != "prod") || len(ids) == 0 || len(ids) > 30 || limit < 1 || limit > 256 {
+		return nil, ErrPath
+	}
+	q := t.tx.store.client.Collection("batch_pipeline_"+stage+"_jobs").
+		Where("owner_id", "==", t.tx.owner).Where("conversation_id", "in", ids).
+		Select("conversation_id", "state", "compute_decision", "recovery_state", "available_at", "lease_until", "ready_at").Limit(limit)
+	docs, err := t.tx.tx.Documents(q).GetAll()
+	if err != nil {
+		return nil, classify(err)
+	}
+	rows := make([]BatchAdmission, len(docs))
+	for i, d := range docs {
+		if err := d.DataTo(&rows[i]); err != nil {
+			return nil, &CallError{Kind: KindRejected, Code: "Undecodable"}
+		}
+	}
+	return rows, nil
+}

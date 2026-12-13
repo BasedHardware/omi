@@ -57,7 +57,7 @@ external:
           )
         ) == 3
       )
-  # Shadow only. Sum one complete scrape before deduplicating jobs or overlapping leaders.
+  # Opt-in queue signal. Require a complete scrape and both clocks before deduplicating.
   - seriesQuery: 'omi_batch_pipeline_claimable_ready_units{namespace!="",worker_release!="",priority=~"fresh|recent|deep"}'
     resources:
       overrides:
@@ -75,7 +75,9 @@ external:
           omi_batch_pipeline_claimable_ready_units{priority=~"fresh|recent|deep",<<.LabelMatchers>>}
         ) == 3)
         and
-        (time() - omi_batch_pipeline_claimable_refreshed_at_seconds{<<.LabelMatchers>>} < 60)
+        (0 <= time() - omi_batch_pipeline_claimable_refreshed_at_seconds{<<.LabelMatchers>>} < 180)
+        and
+        (0 <= time() - omi_batch_pipeline_claimable_census_at_seconds{<<.LabelMatchers>>} < 480)
       )
   # Demand for the exclusive GPU chain: fleet worker_flight busy seconds per
   # second. The HPA sizes on workers being productively busy, so a claim-chain

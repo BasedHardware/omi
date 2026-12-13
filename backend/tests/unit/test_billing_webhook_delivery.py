@@ -1133,6 +1133,25 @@ def test_switch_off_still_records_while_markers_written_before_it_wait(trial_lan
     assert trial_lane.markers == []
 
 
+@pytest.mark.parametrize('rule_active, waiting, recorded', [(True, True, 1), (True, False, 0), (False, True, 0)])
+def test_switch_off_records_while_an_automatic_move_push_waits(trial_lane, monkeypatch, rule_active, waiting, recorded):
+    """Test yearly-decline-step-down: its 10:00 pass checks the same state. No rule, no extra read."""
+    monkeypatch.setenv('TRIAL_DECLINE_PUSH_MODE', 'off')
+    reads = []
+    monkeypatch.setattr(payment.auto_monthly_runner, 'rule_active', lambda: rule_active)
+    monkeypatch.setattr(payment.auto_monthly_store, 'pushes_exist', lambda: reads.append(1) or waiting)
+    event = _recovery_event(status='past_due', previous_status='past_due')
+
+    async def run():
+        tasks = BackgroundTasks()
+        await payment._handle_stripe_event(event, tasks)
+        await tasks()
+
+    asyncio.run(run())
+    assert len(trial_lane.owner_states) == recorded
+    assert len(reads) == (1 if rule_active else 0)
+
+
 def test_switch_off_with_redis_down_does_not_fail_the_webhook(trial_lane, monkeypatch, caplog):
     monkeypatch.setenv('TRIAL_DECLINE_PUSH_MODE', 'off')
     trial_lane.pending_exists = ConnectionError('redis down')
