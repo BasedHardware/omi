@@ -724,7 +724,7 @@ def _terminal_failure_row_code(failure_code: str) -> str:
         'transient_processing_failed',
     }:
         return 'processing_failed'
-    if failure_code in {'invalid_job', 'worker_failed'}:
+    if failure_code in {'invalid_job', 'worker_failed', jobs_db.SERVER_BATCH_ARCHIVE_NOT_CLOSED}:
         return 'final_attempt_failed'
     return failure_code
 
@@ -784,8 +784,8 @@ def final_attempt_failed(
     committed), or ``'conflict'`` (this caller lost the fence; the durable
     owner converges). The conversation-row code vocabulary is preserved
     exactly: smart-merge incompletes fold back onto ``processing_failed`` and
-    the coarse ``invalid_job``/``worker_failed`` causes keep the
-    ``final_attempt_failed`` they effectively write today.
+    the coarse ``invalid_job``/``worker_failed``/``server_batch_archive_not_closed``
+    causes keep the ``final_attempt_failed`` they effectively write today.
     """
     grant = jobs_db.grant_finalization_budget_requeue(job_id, dispatch_generation, lease_epoch, failure_code)
     if grant == 'requeued':

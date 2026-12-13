@@ -14,6 +14,7 @@ from google.cloud import firestore
 
 from config import server_batch
 from database import conversation_finalization_jobs as jobs
+from database import conversation_terminal_title
 from routers import conversation_finalization as worker_router
 from utils.conversations import demand_processing, finalizer
 from utils.conversations import lifecycle
@@ -289,33 +290,58 @@ async def test_each_redelivery_inside_the_bound_defers_again(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_deferral_is_bounded_then_takes_the_counted_not_closed_retry(monkeypatch):
+async def test_deferral_is_bounded_then_dead_letters_without_a_second_budget(monkeypatch):
     db, job_path, clock, deltas, deliver = _route(monkeypatch, attempt_count=1)
     started = NOW - jobs.LIVE_ARCHIVE_MAX_WAIT
     db.rows[job_path]['live_archive_wait_started_at'] = started
     row_before = dict(db.rows[ROW])
     calls = _worker(monkeypatch, db.rows[ROW], [])
+    # StrictFirestore cannot run the photo-prefix probe; this row has no photos.
+    monkeypatch.setattr(conversation_terminal_title, '_has_described_photo', lambda *args, **kwargs: False)
 
     response = await deliver(1)
 
-    # The pre-existing safe path: a counted retry that leaves the conversation and its audio alone.
-    assert (response.status_code, json.loads(response.body)) == (500, {'status': 'retry'})
+    # No session is left to commit or close the archive: terminal now, with the row code the
+    # exhausted worker_failed budget wrote, and no empty-recording delete (the _worker double raises).
+    assert (response.status_code, json.loads(response.body)) == (200, {'status': 'dead_letter'})
     assert calls == ['defer']
-    assert db.rows[ROW] == row_before
     job = db.rows[job_path]
-    assert job['status'] == 'queued'
+    assert job['status'] == 'dead_letter'
+    assert job['last_failure_code'] == 'final_attempt_failed'
     assert job['attempt_count'] == 2
-    assert job['last_failure_code'] != 'live_archive_uncommitted'
+    assert 'budget_requeue_count' not in job
     assert job['live_archive_wait_started_at'] == started
+    row = db.rows[ROW]
+    assert (row['status'], row['finalization_status']) == ('completed', 'dead_letter')
+    audio_fields = ('server_batch_audio_received', 'server_batch_audio_closed', 'has_content')
+    assert {key: row.get(key) for key in audio_fields} == {key: row_before.get(key) for key in audio_fields}
+
+
+@pytest.mark.asyncio
+async def test_only_an_expired_wait_raises_the_wait_expired_failure(monkeypatch):
+    monkeypatch.setattr(finalizer, 'LIVE_ARCHIVE_COMMIT_WAIT_SECONDS', 0)
+    calls = _worker(monkeypatch, _live(status='processing'), [])
+    monkeypatch.setattr(
+        jobs,
+        'mark_finalization_retryable',
+        lambda *args, **kwargs: (_ for _ in ()).throw(jobs.LiveArchiveWaitExpired('live_archive_uncommitted')),
+    )
+
+    with pytest.raises(finalizer.ServerBatchArchiveWaitExpired):
+        await _finalize(ProcessingTrigger.CLIENT_FINALIZE)
+
+    assert calls == ['defer']
 
 
 @pytest.mark.asyncio
 async def test_a_natural_end_does_not_wait(monkeypatch):
     calls = _worker(monkeypatch, _live(status='processing'), [])
 
-    with pytest.raises(finalizer.ServerBatchArchiveNotClosed):
+    with pytest.raises(finalizer.ServerBatchArchiveNotClosed) as raised:
         await _finalize(ProcessingTrigger.CAPTURE_END)
 
+    # No wait ran, so a live session may still close the archive: the requeueable worker_failed path.
+    assert type(raised.value) is finalizer.ServerBatchArchiveNotClosed
     assert calls == []
 
 

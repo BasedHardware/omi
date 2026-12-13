@@ -2399,6 +2399,19 @@ def test_budget_requeue_grant_refuses_never_requeue_causes_without_a_write(cause
     assert transaction.updates == []
 
 
+@pytest.mark.parametrize(
+    ('cause', 'grant'), [('server_batch_archive_not_closed', 'not_requeueable'), ('worker_failed', 'requeued')]
+)
+def test_only_the_archive_wait_cause_loses_the_worker_failed_requeue(cause, grant):
+    transaction = _Transaction()
+
+    assert (
+        jobs._grant_finalization_budget_requeue_txn(transaction, _exhausted_leased_job(), 4, 2, cause, _now(), None)
+        == grant
+    )
+    assert bool(transaction.updates) is (grant == 'requeued')
+
+
 def test_terminalize_exhausted_requeued_job_closes_the_parked_row_and_its_conversation():
     transaction = _Transaction()
     projection = _Collection({})

@@ -167,9 +167,15 @@ Python owns it again.
 
 Refused the requeue (dead-letter immediately, exactly as before this
 mechanism): `requires_byok` rows (the pusher path claims BYOK; a requeue could
-never execute without the user's keys), `invalid_job`, and
+never execute without the user's keys), `invalid_job`,
 `recovery_structure_unavailable` (the immediate-terminal policies: a retry
-gives the same answer).
+gives the same answer), and `server_batch_archive_not_closed`: a server-batch
+row whose archive is still open, with no committed audio, after the 10-minute
+live-archive wait (`LIVE_ARCHIVE_MAX_WAIT`). No session is left to commit or
+close it, so the worker dead-letters it on that first failure. The row code
+stays `final_attempt_failed`. An open archive reached without that wait keeps
+`worker_failed` and its delayed requeue, because a live session may still
+close it ([change note](listen_pusher_pipeline/changes/2026-12-13-archive-wait-expired-dead-letter.md)).
 
 Accepted early-attempt surfaces, both bounded by the second budget: a live
 pusher session may claim the parked row before the delay elapses, and if a

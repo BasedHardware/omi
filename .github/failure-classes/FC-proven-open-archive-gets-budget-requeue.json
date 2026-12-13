@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "id": "FC-proven-open-archive-gets-budget-requeue",
+  "family": "retry-classification",
+  "violated_contract": "A finalization failure that a retry cannot change must not be charged as the generic worker_failed, which buys the delayed budget requeue meant for transient faults. A server-batch archive still open, with no committed audio, after the bounded live-archive wait has no live session left to commit or close it, yet each such job spent 5 tries, a 45-minute park and 5 more tries before the same dead-letter.",
+  "canonical_prevention": "Raise a typed error where the wait bound is proven spent, charge it under its own cause in NEVER_REQUEUE_CAUSES, dead-letter on that first failure, and map the cause to the row code the generic path already writes so the terminal write is unchanged. Keep worker_failed and its requeue for the same condition reached without the wait, where a live owner may still resolve it.",
+  "canonical_prevention_artifact": [
+    "backend/tests/unit/test_user_finish_first_archive_window.py",
+    "backend/tests/unit/test_listen_finalization_cloud_tasks.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "backend/utils/conversations/finalizer.py",
+    "backend/routers/conversation_finalization.py",
+    "backend/database/conversation_finalization_jobs.py"
+  ],
+  "status": "open"
+}

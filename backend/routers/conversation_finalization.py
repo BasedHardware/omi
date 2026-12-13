@@ -33,6 +33,7 @@ from utils.conversations.finalizer import (
     ConversationFinalizationDisposition,
     ConversationFinalizationError,
     ServerBatchArchiveNotClosed,
+    ServerBatchArchiveWaitExpired,
     finalize_persisted_conversation,
 )
 from utils.executors import db_executor, postprocess_executor, run_blocking
@@ -84,8 +85,11 @@ async def _retry_or_dead_letter(
     # dispatch generation. The job's failed-processing count survives that
     # handoff and is the authoritative budget (as on the pusher path).
     this_attempt = max(task_retry_count, failed_attempts) + 1
-    if this_attempt >= max_attempts or (
-        reason == DETERMINISTIC_PROCESSING_FAILURE and this_attempt >= PROCESSING_BURST_ATTEMPTS
+    if (
+        this_attempt >= max_attempts
+        or (reason == DETERMINISTIC_PROCESSING_FAILURE and this_attempt >= PROCESSING_BURST_ATTEMPTS)
+        # The live-archive wait already spent its bound; a retry reads the same open archive.
+        or reason == jobs_db.SERVER_BATCH_ARCHIVE_NOT_CLOSED
     ):
         return await run_blocking(
             db_executor,
@@ -398,6 +402,11 @@ async def run_listen_finalization_job(
             dispatch_generation,
             'server_batch_archive_not_closed' if isinstance(error, ServerBatchArchiveNotClosed) else 'worker_failed',
         )
+        failure = (
+            jobs_db.SERVER_BATCH_ARCHIVE_NOT_CLOSED
+            if isinstance(error, ServerBatchArchiveWaitExpired)
+            else 'worker_failed'
+        )
         if claimed_lease_epoch is not None:
             try:
                 disposition = await _retry_or_dead_letter(
@@ -406,15 +415,16 @@ async def run_listen_finalization_job(
                     claimed_lease_epoch,
                     task_retry_count,
                     failed_attempts,
-                    'worker_failed',
+                    failure,
                 )
             except Exception:
-                logger.error('listen finalization recovery update failed job=%s failure=worker_failed', job_id)
+                logger.error('listen finalization recovery update failed job=%s failure=%s', job_id, failure)
             else:
                 if disposition == 'dead_letter':
                     logger.error(
-                        'listen finalization final attempt failed job_hash=%s failure=worker_failed',
+                        'listen finalization final attempt failed job_hash=%s failure=%s',
                         finalization_diagnostic_id(job_id),
+                        failure,
                     )
                     return JSONResponse(status_code=200, content={'status': 'dead_letter'})
                 if disposition == 'requeued':

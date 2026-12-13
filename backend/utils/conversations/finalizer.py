@@ -137,6 +137,10 @@ class ServerBatchArchiveNotClosed(RuntimeError):
     """The batch producer has not published the archive-close barrier."""
 
 
+class ServerBatchArchiveWaitExpired(ServerBatchArchiveNotClosed):
+    """Still not closed after the bounded live-archive wait: no live session is left to commit or close it."""
+
+
 class ConversationFinalizationError(RuntimeError):
     """A persisted-conversation failure classified by its owning entrypoint.
 
@@ -312,6 +316,7 @@ async def _finalize_admitted_conversation(
                 raise ConversationFinalizationError('fanout_completion_conflict')
             logger.info('event=server_batch_finalization outcome=discarded')
             return ConversationFinalizationDisposition.discarded
+        live_wait_expired = False
         if wait_for_archive and server_batch_live_audio_uncommitted(conversation_data):
             # Yield the lease without spending an attempt; the job and the held audio stay untouched.
             try:
@@ -325,8 +330,9 @@ async def _finalize_admitted_conversation(
                     count_attempt=False,
                 )
             except finalization_jobs_db.LiveArchiveWaitExpired:
-                # Bounded: fall through to the counted not-closed retry below.
+                # Bounded: fall through to the not-closed failure below, which the worker dead-letters.
                 logger.warning('event=live_archive_wait outcome=expired')
+                live_wait_expired = True
             else:
                 return (
                     ConversationFinalizationDisposition.deferred
@@ -335,6 +341,8 @@ async def _finalize_admitted_conversation(
                 )
         if not server_batch_has_audio(conversation_data):
             if not conversation_data.get('server_batch_audio_closed'):
+                if live_wait_expired:
+                    raise ServerBatchArchiveWaitExpired('server batch archive is not closed')
                 raise ServerBatchArchiveNotClosed('server batch archive is not closed')
             if not await run_blocking(
                 db_executor,

@@ -1429,6 +1429,64 @@ async def test_worker_requeues_an_unexpected_failure_after_claim(monkeypatch, ca
     assert 'raw text' not in caplog.text
 
 
+def _claimed_worker_failure(monkeypatch, error, attempt_count):
+    monkeypatch.setattr(finalization_router, 'run_blocking', _inline_run_blocking)
+    monkeypatch.setattr(finalization_router, 'try_acquire_job_run_lock', lambda key: 'lock-token')
+    monkeypatch.setattr(finalization_router, 'release_job_run_lock', lambda key, token: None)
+    monkeypatch.setattr(
+        jobs_db,
+        'claim_finalization_job',
+        lambda *args, **kwargs: {'status': 'claimed', 'lease_epoch': 9, 'attempt_count': attempt_count},
+    )
+    monkeypatch.setattr(
+        jobs_db, 'get_finalization_job', lambda job_id: {'uid': 'uid-1', 'conversation_id': 'conversation-1'}
+    )
+    monkeypatch.setattr(finalization_router, 'finalize_persisted_conversation', AsyncMock(side_effect=error))
+    retryable = MagicMock(return_value=True)
+    monkeypatch.setattr(jobs_db, 'mark_finalization_retryable', retryable)
+    monkeypatch.setattr(finalization_router, 'get_listen_finalization_tasks_max_attempts_for_worker', lambda: 5)
+    return retryable
+
+
+@pytest.mark.anyio
+async def test_archive_still_open_after_the_live_wait_dead_letters_on_the_first_failure(monkeypatch, caplog):
+    retryable = _claimed_worker_failure(
+        monkeypatch, finalization_router.ServerBatchArchiveWaitExpired('raw text'), attempt_count=0
+    )
+    terminal = MagicMock(return_value='dead_letter')
+    monkeypatch.setattr(finalization_router, 'final_attempt_failed', terminal)
+
+    response = await finalization_router.run_listen_finalization_job(
+        _Request({'job_id': 'job-1', 'dispatch_generation': 1}), task_retry_count=0
+    )
+
+    assert (response.status_code, json.loads(response.body)) == (200, {'status': 'dead_letter'})
+    terminal.assert_called_once_with('job-1', 1, 9, 1, failure_code='server_batch_archive_not_closed')
+    retryable.assert_not_called()
+    assert 'failure=server_batch_archive_not_closed' in caplog.text
+    assert 'raw text' not in caplog.text
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    'error',
+    [RuntimeError('raw text'), finalization_router.ServerBatchArchiveNotClosed('raw text')],
+    ids=['unexpected', 'archive-open-without-a-live-wait'],
+)
+async def test_other_worker_failures_still_get_the_delayed_requeue(monkeypatch, error):
+    retryable = _claimed_worker_failure(monkeypatch, error, attempt_count=4)
+    requeued = MagicMock(return_value='requeued')
+    monkeypatch.setattr(finalization_router, 'final_attempt_failed', requeued)
+
+    response = await finalization_router.run_listen_finalization_job(
+        _Request({'job_id': 'job-1', 'dispatch_generation': 1}), task_retry_count=0
+    )
+
+    assert (response.status_code, json.loads(response.body)) == (200, {'status': 'delayed_requeue'})
+    requeued.assert_called_once_with('job-1', 1, 9, 5, failure_code='worker_failed')
+    retryable.assert_not_called()
+
+
 @pytest.mark.anyio
 async def test_pusher_rejects_legacy_finalization_without_a_durable_job():
     websocket = _PusherWebSocket()
@@ -2894,6 +2952,7 @@ def test_hub_dead_letter_second_exhaustion_emits_observability_exactly_once(monk
         ('processing_failed', 'processing_failed'),
         ('invalid_job', 'final_attempt_failed'),
         ('worker_failed', 'final_attempt_failed'),
+        ('server_batch_archive_not_closed', 'final_attempt_failed'),
         ('recovery_structure_unavailable', 'recovery_structure_unavailable'),
     ],
 )
@@ -2908,6 +2967,35 @@ def test_hub_row_code_preserves_the_conversation_vocabulary(monkeypatch, cause, 
 
     written_code = dead_letter.call_args.kwargs.get('failure_code', 'final_attempt_failed')
     assert written_code == expected_row_code
+
+
+def test_hub_dead_letters_an_archive_still_open_after_the_live_wait_under_its_own_cause(monkeypatch, caplog):
+    grant = MagicMock(wraps=lambda *args: 'not_requeueable')
+    monkeypatch.setattr(finalization_service.jobs_db, 'grant_finalization_budget_requeue', grant)
+    dead_letter = MagicMock(return_value=True)
+    monkeypatch.setattr(finalization_service.jobs_db, 'mark_finalization_dead_letter', dead_letter)
+    monkeypatch.setattr(
+        finalization_service.jobs_db,
+        'get_finalization_job',
+        MagicMock(return_value={'created_at': datetime(2026, 1, 1, tzinfo=timezone.utc), 'attempt_count': 1}),
+    )
+    monkeypatch.setattr(finalization_service, 'record_capture_finalization_terminal', MagicMock())
+    monkeypatch.setattr(finalization_service, 'record_conversation_finalization_client_terminal', MagicMock())
+    before = _dead_letter_counter('server_batch_archive_not_closed')
+
+    assert (
+        finalization_service.final_attempt_failed('job-1', 1, 2, 1, failure_code='server_batch_archive_not_closed')
+        == 'dead_letter'
+    )
+
+    grant.assert_called_once_with('job-1', 1, 2, 'server_batch_archive_not_closed')
+    dead_letter.assert_called_once_with('job-1', 1, 2, 1, firestore_client=None)
+    assert _dead_letter_counter('server_batch_archive_not_closed') == before + 1
+    job_hash = finalization_service.finalization_diagnostic_id('job-1')
+    assert (
+        f'listen finalization dead_letter terminal=True job_hash={job_hash} cause=server_batch_archive_not_closed '
+        f'budget_requeues=0 attempt_count=1 dispatch_generation=1 source=worker'
+    ) in caplog.text
 
 
 @pytest.mark.anyio

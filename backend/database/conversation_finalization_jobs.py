@@ -111,12 +111,16 @@ DEFAULT_LEASE_SECONDS = 1500
 DEFAULT_RECONCILE_STALE_SECONDS = 300
 LIVE_ARCHIVE_UNCOMMITTED = 'live_archive_uncommitted'
 LIVE_ARCHIVE_RECHECK_INTERVAL = timedelta(seconds=10)
-# Past this bound an uncommitted archive takes the counted not-closed retry again.
+# Past this bound an archive still open dead-letters (SERVER_BATCH_ARCHIVE_NOT_CLOSED).
 LIVE_ARCHIVE_MAX_WAIT = timedelta(minutes=10)
 
 
 class LiveArchiveWaitExpired(Exception):
     """The live archive stayed uncommitted for LIVE_ARCHIVE_MAX_WAIT; the job was not written."""
+
+
+# The archive stayed open past LIVE_ARCHIVE_MAX_WAIT: no live session is left to commit or close it.
+SERVER_BATCH_ARCHIVE_NOT_CLOSED = 'server_batch_archive_not_closed'
 
 
 OWNERSHIP_RECHECK_INTERVAL = timedelta(hours=1)
@@ -1840,9 +1844,17 @@ def mark_finalization_retryable(
 
 # Causes that must never buy a delayed second budget: the recovery branch is
 # a deliberate immediate-terminal policy ("a retry gives the same answer",
-# database/conversation_terminal_title.py SUMMARY_RETRYABLE_FAILURE_CODES), and
-# an unidentifiable job must not re-run a budget on garbage.
-NEVER_REQUEUE_CAUSES = frozenset({'recovery_structure_unavailable', 'invalid_job', 'deterministic_processing_failed'})
+# database/conversation_terminal_title.py SUMMARY_RETRYABLE_FAILURE_CODES), an
+# unidentifiable job must not re-run a budget on garbage, and an archive still
+# open after the live wait has no session left to close it.
+NEVER_REQUEUE_CAUSES = frozenset(
+    {
+        'recovery_structure_unavailable',
+        'invalid_job',
+        'deterministic_processing_failed',
+        SERVER_BATCH_ARCHIVE_NOT_CLOSED,
+    }
+)
 
 
 def _grant_finalization_budget_requeue_txn(
