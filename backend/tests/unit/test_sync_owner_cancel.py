@@ -11,6 +11,7 @@ import pytest
 
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore, item
 from utils.batch_pipeline import owner_cancel
+from utils.batch_pipeline.input_retention import STAGING_BUCKET
 from utils.batch_pipeline.owner_cancel import Outcome
 from utils.batch_pipeline.scheduler import Scheduler, owner_key
 
@@ -237,7 +238,7 @@ def test_detached_held_states_are_cancellable(state, extra):
         # A pending operator redrive or disposition keeps the unit protected.
         ('quarantine_parked', {'recovery_state': 'parked', 'speech_redrive': {'state': 'pending'}}),
         ('quarantine_parked', {'recovery_state': 'parked', 'terminal_disposition': {'state': 'pending'}}),
-        ('quarantine_parked', {'recovery_state': 'parked', 'silence_disposition': {'state': 'running'}}),
+        ('quarantine_parked', {'recovery_state': 'parked', 'silence_disposition': {'state': 'prepared'}}),
         ('dead', {'speech_redrive': {'state': 'running'}}),
     ],
 )
@@ -326,6 +327,34 @@ def test_parked_unit_blocks_nothing_when_a_sibling_is_in_flight():
 
     assert store.rows == before
     assert eraser.deleted_uris == [] and eraser.archive_calls == []
+
+
+def park_requeueable(store):
+    """A parked unit the nightly or operator held requeue would bring back to ready."""
+    admit(store, ['a'])
+    park(store, 'a', quarantine_reason='worker_failed', audio_uri=f'gs://{STAGING_BUCKET}/x/a', enqueued_at=90.0)
+    queue_of(store).update(head='', tail='')
+
+
+def test_a_fence_that_wins_the_race_leaves_a_parked_unit_nothing_to_requeue():
+    store = MemoryStore()
+    park_requeueable(store)
+    assert store.run(lambda tx: Scheduler.held_requeue_eligible(tx, tx.get('jobs', 'a'), 95.0))
+
+    assert cancel(store, FakeEraser(store, fail_units=1)).erasure == 'pending'  # the fenced row stays
+
+    assert store.run(lambda tx: Scheduler.requeue_quarantined_in_transaction(tx, tx.get('jobs', 'a'), 101.0)) is None
+    assert store.rows['jobs', 'a']['state'] == 'privacy_blocked'
+    assert Scheduler(store).pull(102.0, 5) == []
+
+
+def test_a_held_requeue_that_wins_the_race_is_reported_in_progress_once_leased():
+    store = MemoryStore()
+    park_requeueable(store)
+    assert store.run(lambda tx: Scheduler.requeue_quarantined_in_transaction(tx, tx.get('jobs', 'a'), 95.0))
+    assert [lease.item.segment_id for lease in Scheduler(store).pull(96.0, 1)] == ['a']
+
+    assert cancel(store).outcome is Outcome.IN_PROGRESS
 
 
 def test_parked_unit_with_a_results_row_is_never_erased():
