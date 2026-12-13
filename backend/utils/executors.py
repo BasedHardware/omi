@@ -441,6 +441,11 @@ open_loops_executor = MonitoredThreadPoolExecutor(
 prepaid_order_ask_executor = MonitoredThreadPoolExecutor(
     name="prepaid_order_ask", max_workers=4, max_queue_size=8, thread_name_prefix="prepaid-order-ask"
 )
+# Its account reads for an order that would ask run side by side here, never on the pool above: a lookup waiting on
+# its own pool could starve it. Up to 4 lookups x 5 reads; once full, that lookup fails open.
+prepaid_order_ask_reads_executor = MonitoredThreadPoolExecutor(
+    name="prepaid_order_ask_reads", max_workers=16, max_queue_size=8, thread_name_prefix="prepaid-order-ask-reads"
+)
 
 _ALL_EXECUTORS = [
     quiet_replay_executor,
@@ -472,6 +477,7 @@ _ALL_EXECUTORS = [
     cimd_executor,
     open_loops_executor,
     prepaid_order_ask_executor,
+    prepaid_order_ask_reads_executor,
 ]
 
 # refactor: superseded by bounded lifecycle pools when LIFECYCLE_V2_MODE=serve

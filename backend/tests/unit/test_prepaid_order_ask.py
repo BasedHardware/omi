@@ -7,6 +7,7 @@ import os
 import sys
 import threading
 import time
+from concurrent.futures import Future
 from concurrent.futures import TimeoutError as FutureTimeoutError
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -137,7 +138,7 @@ class World:
         self.email = email
         self.verified = verified
         self.accounts = None  # None: exactly this enabled account
-        self.profile = (True, 'basic')
+        self.profile = (True, 'basic', None)
         self.live_on_email = False
         self.discounted = False
         self.discount_reads = []
@@ -297,7 +298,7 @@ def test_account_the_job_cannot_use_passes(switch_on, redis, world, accounts):
 
 
 def test_account_without_an_app_profile_passes(switch_on, redis, world):
-    world.profile = (False, None)
+    world.profile = (False, None, None)
     before = _count('no_app_profile')
     assert ask.checkout_refusal('uid_1') is None
     assert _count('no_app_profile') == before + 1
@@ -313,13 +314,13 @@ def test_account_being_deleted_passes(switch_on, redis, world):
 
 @pytest.mark.parametrize('plan', ['unlimited', 'unlimited_v2', 'operator'])
 def test_account_with_an_app_plan_in_firestore_passes(switch_on, redis, world, plan):
-    world.profile = (True, plan)
+    world.profile = (True, plan, None)
     assert ask.checkout_refusal('uid_1') is None
 
 
 @pytest.mark.parametrize('plan', [None, 'basic'])
 def test_basic_or_unset_plan_asks(switch_on, redis, world, plan):
-    world.profile = (True, plan)
+    world.profile = (True, plan, None)
     assert ask.checkout_refusal('uid_1')
 
 
@@ -335,8 +336,87 @@ def test_discounted_invoice_after_the_order_is_a_used_code(switch_on, redis, wor
     before = _count('code_used')
     assert ask.checkout_refusal('uid_1') is None
     assert _count('code_used') == before + 1
-    assert world.account_calls == 0
     assert world.discount_reads == [ask_config._time(world.orders[0]['createdAt'])]
+
+
+def test_the_profiles_own_live_plan_passes(switch_on, redis, world):
+    # The plan the app profile points to may sit on a customer with another email and without metadata.uid.
+    world.profile = (True, 'basic', 'sub_own')
+    retrieved = []
+
+    def retrieve(subscription_id):
+        retrieved.append(subscription_id)
+        return SimpleNamespace(to_dict=lambda: {'id': subscription_id, 'status': 'trialing'})
+
+    before = _count('has_plan')
+    with (
+        patch.object(ask.stripe, 'api_key', 'sk_test_read'),
+        patch.object(
+            ask, '_stripe_client', return_value=SimpleNamespace(subscriptions=SimpleNamespace(retrieve=retrieve))
+        ),
+    ):
+        assert ask.checkout_refusal('uid_1') is None
+    assert _count('has_plan') == before + 1
+    assert retrieved == ['sub_own']
+
+
+def test_account_reads_run_side_by_side(switch_on, redis, world):
+    # Read one after another, the first read would wait for the others until the barrier breaks.
+    barrier = threading.Barrier(5, timeout=1)
+
+    def meet(value):
+        def read(*args):
+            barrier.wait()
+            return value
+
+        return read
+
+    with (
+        patch.object(ask, '_discounted_since', side_effect=meet(False)),
+        patch.object(ask.auth_db, 'accounts_with_email', side_effect=meet([('uid_1', False)])),
+        patch.object(ask.asked_db, 'app_profile_plan', side_effect=meet((True, 'basic', None))),
+        patch.object(ask.account_deletion_marker, 'get_user_deletion_wipe_status', side_effect=meet(None)),
+        patch.object(ask, '_live_plan_on_email', side_effect=meet(False)),
+    ):
+        assert ask.checkout_refusal('uid_1') == {'detail': DELIVERED, 'code': 'prepaid_year_unused'}
+
+
+def test_the_first_check_that_skips_decides_over_a_later_failed_read(switch_on, redis, world):
+    world.accounts = [('uid_9', False)]
+    before = _count('account_not_usable')
+    with (
+        patch.object(ask, '_live_plan_on_email', side_effect=ask.LookupFailed('unavailable')),
+        patch.object(ask, 'record_fallback') as fallback,
+    ):
+        assert ask.checkout_refusal('uid_1') is None
+    assert _count('account_not_usable') == before + 1
+    fallback.assert_not_called()
+
+
+def test_reads_still_waiting_are_cancelled_once_a_check_decides(switch_on, redis, world):
+    submitted = []
+
+    def submit(read, *args):
+        future = Future()
+        if read is ask._discounted_since:
+            future.set_result(True)
+        submitted.append(future)
+        return future
+
+    with patch.object(ask.prepaid_order_ask_reads_executor, 'submit', side_effect=submit):
+        assert ask.checkout_refusal('uid_1') is None
+    assert len(submitted) == 5
+    assert [future.cancelled() for future in submitted] == [False, True, True, True, True]
+
+
+def test_a_failed_read_before_any_skip_passes_and_is_counted(switch_on, redis, world):
+    with (
+        patch.object(ask.asked_db, 'app_profile_plan', side_effect=RuntimeError('firestore down')),
+        patch.object(ask, 'record_fallback') as fallback,
+    ):
+        assert ask.checkout_refusal('uid_1') is None
+    assert fallback.call_args.kwargs['reason'] == 'unavailable'
+    assert not redis.exists('prepaid_order_ask:uid_1')
 
 
 def test_account_checks_run_only_for_an_order_that_would_ask(switch_on, redis, world):
@@ -398,6 +478,49 @@ def test_timeout_cancels_the_waiting_lookup(switch_on, redis, world):
         assert ask.checkout_refusal('uid_1') is None
     future.result.assert_called_once_with(timeout=ask_config.LOOKUP_TIMEOUT_SECONDS)
     future.cancel.assert_called_once_with()
+    future.add_done_callback.assert_called_once()
+
+
+def _late(outcome):
+    return ask.LATE.labels(outcome=outcome)._value.get()
+
+
+@pytest.mark.parametrize(
+    'answer, outcome',
+    [('orders', 'late_ask'), ('nothing', 'late_pass'), ('error', 'late_failed')],
+)
+def test_a_lookup_that_answers_late_counts_what_it_would_have_decided(
+    switch_on, redis, world, monkeypatch, answer, outcome
+):
+    monkeypatch.setattr(ask_config, 'LOOKUP_TIMEOUT_SECONDS', 0.05)
+    release = threading.Event()
+
+    def slow(email):
+        release.wait(2)
+        if answer == 'error':
+            raise ask.LookupFailed('http_error')
+        return world.orders if answer == 'orders' else []
+
+    before = {name: _late(name) for name in ('late_ask', 'late_pass', 'late_failed')}
+    with (
+        patch.object(ask, '_shopify_orders', side_effect=slow),
+        patch.object(ask, 'record_fallback'),
+    ):
+        assert ask.checkout_refusal('uid_1') is None
+        release.set()
+        deadline = time.monotonic() + 2
+        while _late(outcome) == before[outcome] and time.monotonic() < deadline:
+            time.sleep(0.01)
+    assert {name: _late(name) - before[name] for name in before} == {name: int(name == outcome) for name in before}
+    assert not redis.exists('prepaid_order_ask:uid_1')
+
+
+def test_a_lookup_cancelled_before_it_ran_is_not_counted_late():
+    future = Future()
+    future.cancel()
+    before = {name: _late(name) for name in ('late_ask', 'late_pass', 'late_failed')}
+    ask._count_late('uid_1', future)
+    assert {name: _late(name) for name in before} == before
 
 
 @pytest.mark.parametrize('reason', ['http_error', 'transport_error', 'unconfigured', 'malformed', 'unavailable'])
@@ -441,6 +564,38 @@ def test_marker_write_failure_lets_the_purchase_through(switch_on, redis, world)
     ):
         assert ask.checkout_refusal('uid_1') is None
     assert fallback.call_args.kwargs['reason'] == 'marker_failed'
+
+
+def test_saturated_reads_pool_passes_and_is_counted(switch_on, redis, world):
+    with (
+        patch.object(ask.prepaid_order_ask_reads_executor, 'submit', side_effect=ask.ExecutorSaturatedError('full')),
+        patch.object(ask, 'record_fallback') as fallback,
+    ):
+        assert ask.checkout_refusal('uid_1') is None
+    assert fallback.call_args.kwargs['reason'] == 'capacity_full'
+
+
+def test_account_reads_past_their_bound_free_the_lookup(switch_on, redis, world, monkeypatch):
+    # The request waits longer here, so only the reads' own bound can end this lookup.
+    monkeypatch.setattr(ask_config, 'LOOKUP_TIMEOUT_SECONDS', 5)
+    monkeypatch.setattr(ask, '_CALL_TIMEOUT_SECONDS', 0.05)
+    release = threading.Event()
+
+    def stalled(email):
+        release.wait(2)
+        return [('uid_1', False)]
+
+    try:
+        with (
+            patch.object(ask.auth_db, 'accounts_with_email', side_effect=stalled),
+            patch.object(ask, 'record_fallback') as fallback,
+        ):
+            started = time.monotonic()
+            assert ask.checkout_refusal('uid_1') is None
+            assert time.monotonic() - started < 1.0
+        assert fallback.call_args.kwargs['reason'] == 'timeout'
+    finally:
+        release.set()
 
 
 def test_saturated_pool_passes_and_is_counted(switch_on, redis, world):
@@ -501,10 +656,10 @@ def test_sentence_names_the_term(term, words):
 def test_free_month_never_counts():
     assert _judge([_order(lines=[_line('Omi Pro: Free Month (Q4 offer)', '0.00'), _omi()])]).outcome == 'no_paid_plan'
     assert ask_config.term(['Omi Pro: Free Month (Q4 offer)']) is None
-    # Even a priced free-month line is not a paid term (switch_on.py:48, :51).
+    # Even a priced free-month line is not a paid term (switch_on.py ``pro`` and "free plan only").
     priced = [_line('Omi Pro: Free Month (Q4 offer)', '5.00'), _omi()]
     assert _judge([_order(lines=priced)]).outcome == 'no_paid_plan'
-    # A paid term next to a free month is left to a person (switch_on.py:60).
+    # A paid term next to a free month is left to a person (switch_on.py "also has a free month").
     both = [_line(), _line('Omi Pro: Free Month (Q4 offer)', '0.00'), _omi()]
     assert _judge([_order(lines=both)]).outcome == 'free_month'
 
@@ -569,9 +724,9 @@ def test_gift_signs_pass(lines):
 
 def test_shipped_to_another_surname_is_a_gift_sign():
     assert _judge([_order(billing='Doe', shipping='Smith')]).outcome == 'gift'
-    # Any shared word, accents and case aside, is the same family (daily.py:22).
+    # Any shared word, accents and case aside, is the same family (daily.py ``norm``).
     assert _judge([_order(billing='García López', shipping='lopez')]).outcome == 'unused'
-    # The customer's surname stands in for a missing billing one (switch_on.py:63).
+    # The customer's surname stands in for a missing billing one (switch_on.py ``own``).
     order = _order(billing=None, shipping='Smith')
     order['customer']['lastName'] = 'Doe'
     assert _judge([order]).outcome == 'gift'
@@ -590,7 +745,7 @@ def test_unreadable_shipping_surname_passes():
 def test_several_open_plan_orders_on_one_email_is_a_gift_sign():
     orders = [_order('#11111', created='2026-10-05T00:00:00Z'), _order('#22222', created='2026-11-01T00:00:00Z')]
     assert _judge(orders).outcome == 'gift'
-    # Support's own grant for one of them leaves a single open order (switch_on.py:39 counts unhandled orders).
+    # Support's own grant for one of them leaves a single open order (switch_on.py counts only unhandled orders).
     held = [{'status': 'canceled', 'metadata': {'shopify_order': '#11111', 'source': 'omi-support-agent'}}]
     verdict = _judge(orders, held)
     assert (verdict.outcome, verdict.order_name) == ('unused', '#22222')
@@ -619,7 +774,7 @@ def test_only_the_exact_order_email_matches():
     # Shopify's order search matches loosely; the server compares the whole address.
     assert _judge([_order(email='other.buyer@example.com')]).outcome == 'no_paid_plan'
     assert _judge([_order(email='Buyer@Example.com')]).outcome == 'unused'
-    # The customer's email stands in for an empty order email (switch_on.py:27).
+    # The customer's email stands in for an empty order email (switch_on.py ``cache``).
     order = _order(email=None)
     order['customer']['email'] = EMAIL
     assert _judge([order]).outcome == 'unused'
@@ -642,7 +797,7 @@ def test_delivery_picks_the_sentence():
     stale = _iso(NOW - timedelta(days=21, seconds=1))
     assert is_delivered(fulfillments=[_fulfillment('IN_TRANSIT', None, stale)])
     assert not is_delivered(fulfillments=[_fulfillment('IN_TRANSIT', None, _iso(NOW - timedelta(days=21)))])
-    # A delivered fulfillment of digital lines only says nothing about the Omi (arrived.py:9).
+    # A delivered fulfillment of digital lines only says nothing about the Omi (arrived.py ``arrived``).
     assert not is_delivered(fulfillments=[_fulfillment(ships=False)])
     # An unreadable fulfillment time is not old.
     assert not is_delivered(fulfillments=[_fulfillment('IN_TRANSIT', None, 'soon')])
@@ -673,7 +828,7 @@ def test_another_coupon_is_not_a_used_code():
 @pytest.mark.parametrize('status', ['active', 'trialing', 'past_due', 'unpaid', 'paused'])
 def test_live_subscription_passes(status):
     assert _judge([_order()], [{'status': status, 'metadata': {}}]).outcome == 'has_plan'
-    # Support's own live grant for an older order still means the account has a plan (switch_on.py:71).
+    # Support's own live grant for an older order still means the account has a plan (switch_on.py ``live``).
     grant = {'status': status, 'metadata': {'shopify_order': '#11111'}}
     assert _judge([_order(), _order('#11111', created='2026-10-05T00:00:00Z')], [grant]).outcome == 'has_plan'
 
@@ -831,21 +986,64 @@ def test_stripe_reads_without_a_key_are_unconfigured(monkeypatch):
         assert excinfo.value.reason == 'unconfigured'
 
 
-def test_app_profile_plan_reads_one_field_of_the_user_document():
+def test_app_profile_plan_reads_two_fields_of_the_user_document():
     reads = []
+    documents = {
+        'uid_1': {'subscription': {'plan': 'basic', 'stripe_subscription_id': 'sub_own'}},
+        'uid_bare': {'subscription': {'plan': 7, 'stripe_subscription_id': ''}},
+        'uid_none': {},
+    }
 
     def document(uid):
         def get(fields):
             reads.append((uid, fields))
-            return SimpleNamespace(exists=uid != 'uid_gone', to_dict=lambda: {'subscription': {'plan': 'basic'}})
+            return SimpleNamespace(exists=uid in documents, to_dict=lambda: documents[uid])
 
         return SimpleNamespace(get=get)
 
     fake_db = SimpleNamespace(collection=lambda name: SimpleNamespace(document=document) if name == 'users' else None)
     with patch.object(asked_db, 'db', fake_db):
-        assert asked_db.app_profile_plan('uid_1') == (True, 'basic')
-        assert asked_db.app_profile_plan('uid_gone') == (False, None)
-    assert reads == [('uid_1', ['subscription.plan']), ('uid_gone', ['subscription.plan'])]
+        assert asked_db.app_profile_plan('uid_1') == (True, 'basic', 'sub_own')
+        assert asked_db.app_profile_plan('uid_bare') == (True, None, None)
+        assert asked_db.app_profile_plan('uid_none') == (True, None, None)
+        assert asked_db.app_profile_plan('uid_gone') == (False, None, None)
+    assert reads[0] == ('uid_1', ['subscription.plan', 'subscription.stripe_subscription_id'])
+    assert len(reads) == 4
+
+
+def test_marker_is_set_once_and_expires(redis):
+    # SET NX: of two attempts racing past the read, only one sets the marker and is refused.
+    assert asked_db.mark_asked('uid_1', 60) is True
+    assert asked_db.mark_asked('uid_1', 60) is False
+    assert asked_db.asked('uid_1')
+    redis.now += 60
+    assert not asked_db.asked('uid_1')
+    assert asked_db.mark_asked('uid_1', 60) is True
+
+
+def test_own_plan_is_read_by_id_only_when_the_uid_search_lacks_it(monkeypatch):
+    retrieved = []
+
+    def retrieve(subscription_id):
+        retrieved.append(subscription_id)
+        if subscription_id == 'sub_gone':
+            raise ask.stripe.InvalidRequestError('No such subscription', 'id')
+        return SimpleNamespace(to_dict=lambda: {'id': subscription_id, 'status': 'active'})
+
+    monkeypatch.setattr(ask.stripe, 'api_key', 'sk_test_read')
+    found = [{'id': 'sub_old', 'status': 'canceled'}, {'id': 'sub_live', 'status': 'past_due'}]
+    with patch.object(
+        ask, '_stripe_client', return_value=SimpleNamespace(subscriptions=SimpleNamespace(retrieve=retrieve))
+    ):
+        assert ask._own_plan_live(None, found) is False
+        assert ask._own_plan_live('sub_old', found) is False
+        assert ask._own_plan_live('sub_live', found) is True
+        assert retrieved == []
+        assert ask._own_plan_live('sub_other', found) is True
+        assert retrieved == ['sub_other']
+        with pytest.raises(ask.LookupFailed) as excinfo:
+            ask._own_plan_live('sub_gone', found)
+        assert excinfo.value.reason == 'unavailable'
 
 
 # ---------------------------------------------------------------- the endpoint

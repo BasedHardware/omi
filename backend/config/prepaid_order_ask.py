@@ -7,14 +7,15 @@ Pro order whose email has a verified Omi account once its Omi is delivered, and 
 Stripe Checkout the server looks for such an order and refuses the first attempt with a sentence that says it will be
 switched on. A second attempt by the same account within ``ASKED_TTL_SECONDS`` goes through.
 
-The rule mirrors every skip of that job (``switch_on.py:19-72``, ``daily.py:34-36``) so the sentence's promise holds;
-whatever the server cannot decide lets the purchase through. This module judges the orders and subscriptions; the
-account checks (one usable account for the email, an app profile, no deletion, no app plan) are reads in
-``utils/prepaid_order_ask.py``. The job reads each code's state from Sky Pilot, which the server cannot: any code
-redeemed on the account (any promotion code at an app Checkout, a Shopify plan coupon, or Support's markers) counts
-as this order's, the safe direction. An order a subscription carries (``shopify_order``) is used. Orders younger than
-``MIN_ORDER_AGE_SECONDS`` are left out. Delivery only picks the sentence: the job also asks the carrier's tracker
-(``arrived.py``), which the server cannot, so a shipped part fulfilled more than ``DELIVERED_AFTER_SECONDS`` ago counts too.
+The rule mirrors every skip of that job (``switch_on.py`` ``main``, with ``term`` and ``norm`` from ``daily.py``) so
+the sentence's promise holds; whatever the server cannot decide lets the purchase through. This module judges the
+orders and subscriptions; the account checks (one usable account for the email, an app profile, no deletion, no app
+plan) are reads in ``utils/prepaid_order_ask.py``. The job reads each code's state from Sky Pilot, which the server
+cannot: any code redeemed on the account (any promotion code at an app Checkout, a Shopify plan coupon, or Support's
+markers) counts as this order's, the safe direction. An order a subscription carries (``shopify_order``) is used.
+Orders younger than ``MIN_ORDER_AGE_SECONDS`` are left out. Delivery only picks the sentence: the job also asks the
+carrier's tracker (``arrived.py``), which the server cannot, so a shipped part fulfilled more than
+``DELIVERED_AFTER_SECONDS`` ago counts too.
 
 An owner is admitted when ``PREPAID_ORDER_ASK_ENABLED`` is on and the owner is on ``PREPAID_ORDER_ASK_OWNERS``
 (owner tags, the first 12 hex of sha256(uid), comma-separated; ``*`` admits everyone; kept in Secret Manager,
@@ -44,7 +45,7 @@ ASKED_TTL_SECONDS = 24 * 3600
 # Buyers within a day of their order usually type the code on the Stripe page themselves, so only older orders ask.
 MIN_ORDER_AGE_SECONDS = 24 * 3600
 CODE = 'prepaid_year_unused'
-# Support's job reads orders created from here on (switch_on.py:23); it never switches on an older one.
+# Support's job reads orders created from here on (switch_on.py ``cache``); it never switches on an older one.
 SUPPORT_JOB_SINCE = datetime(2026, 10, 1, tzinfo=timezone.utc)
 # Shopify misses many carriers' deliveries (12 of 15 older "undelivered" orders had arrived): a shipped part fulfilled
 # this long ago counts as delivered (Support, Dec 13 2026).
@@ -56,7 +57,7 @@ DELIVERED_AFTER_SECONDS = 21 * 24 * 3600
 _SHOPIFY_PLAN_COUPON_IDS = prepaid_year.COUPON_IDS | {'PchpQw20', 'B5XN4vco', '31HHBoYp', '7Yu36kA7'}
 # Subscription metadata that shows a code (or Support's grant) was used on the account.
 _CODE_MARKERS = ('redeemed_promotion_code_id', 'prepaid_code_redemption', 'manual_redemption')
-# A subscription in one of these is an app plan (switch_on.py:71).
+# A subscription in one of these is an app plan (switch_on.py's ``live`` and ``own_sub`` checks).
 LIVE_STATUSES = ('active', 'trialing', 'past_due', 'unpaid', 'paused')
 _TERM_WORDS = {'year': 'a year', '3 months': '3 months', 'month': 'a month'}
 
@@ -125,7 +126,7 @@ def _lines(order: Mapping[str, Any]) -> list[Mapping[str, Any]]:
 
 
 def is_plan_line(line: Mapping[str, Any]) -> bool:
-    """A digital Omi line still on the order (switch_on.py:19). Includes free months and the odd digital band."""
+    """A digital Omi line still on the order (switch_on.py ``isplan``). Includes free months and any digital band."""
     title = _title(line)
     return (
         not line.get('requiresShipping')
@@ -141,7 +142,7 @@ def _paid_plan_lines(order: Mapping[str, Any]) -> list[Mapping[str, Any]]:
 
 
 def term(titles: Sequence[str]) -> Optional[str]:
-    """The paid Pro term these line titles name (daily.py:34-36), or None. Free months never count."""
+    """The paid Pro term these line titles name (daily.py ``term``), or None. Free months never count."""
     text = ' '.join(title for title in titles if 'Free Month' not in title)
     if 'Year' in text or '12 Months' in text:
         return 'year'
@@ -175,7 +176,7 @@ def _order_key(name: object) -> str:
 
 
 def plan_orders(orders: Sequence[Mapping[str, Any]], email: str) -> list[Mapping[str, Any]]:
-    """This email's orders with a plan line created since Support's job start (switch_on.py:23), newest first.
+    """This email's orders with a plan line created since Support's job start (switch_on.py ``cache``), newest first.
     Shopify's search matches loosely; only the exact order email counts."""
     wanted = (email or '').strip().casefold()
     if not wanted:
@@ -192,7 +193,7 @@ def plan_orders(orders: Sequence[Mapping[str, Any]], email: str) -> list[Mapping
 
 
 def _surname(value: object) -> set[str]:
-    """daily.py:22 ``norm``: ASCII letters and spaces, lowercase, as words."""
+    """daily.py ``norm``: ASCII letters and spaces, lowercase, as words."""
     text = unicodedata.normalize('NFKD', str(value or '')).encode('ascii', 'ignore').decode().lower()
     return set(re.sub(r'[^a-z ]', '', text).split())
 
@@ -202,7 +203,7 @@ def _ships(order: Mapping[str, Any]) -> bool:
 
 
 def gift_sign(order: Mapping[str, Any]) -> bool:
-    """switch_on.py:63-64: a Gift line, two or more Omis, two or more paid plans, or shipped to another surname."""
+    """switch_on.py ``gift``: a Gift line, two or more Omis, two or more paid plans, or shipped to another surname."""
     lines = _lines(order)
     if any('Gift' in _title(line) for line in lines):
         return True
@@ -225,8 +226,8 @@ def surname_unknown(order: Mapping[str, Any]) -> bool:
 
 
 def delivered(order: Mapping[str, Any], now: datetime) -> bool:
-    """Nothing to ship (switch_on.py:58), or a fulfillment with a shipped line that Shopify shows delivered
-    (arrived.py:9-14) or that was fulfilled more than ``DELIVERED_AFTER_SECONDS`` ago."""
+    """Nothing to ship (switch_on.py ``phys``), or a fulfillment with a shipped line that Shopify shows delivered
+    (arrived.py ``arrived``) or that was fulfilled more than ``DELIVERED_AFTER_SECONDS`` ago."""
     if not _ships(order):
         return True
     for fulfillment in order.get('fulfillments') or []:
@@ -286,12 +287,12 @@ def judge(
     if not old_enough(order, now):
         return Verdict('too_new')
     if any('Free Month' in _title(line) and _quantity(line) for line in _lines(order)):
-        return Verdict('free_month')  # the job leaves these to a person (switch_on.py:60)
+        return Verdict('free_month')  # the job leaves these to a person (switch_on.py "also has a free month")
     plan_term = term([_title(line) for line in paid])
     if plan_term is None:
         return Verdict('term_unknown')
     if len(open_orders) > 1 or gift_sign(order):
-        return Verdict('gift')  # several open plan orders on one email is a gift sign too (switch_on.py:64)
+        return Verdict('gift')  # several Pro orders on one email: switch_on.py ``gift``
     if surname_unknown(order):
         return Verdict('surname_unknown')
     if has_plan:

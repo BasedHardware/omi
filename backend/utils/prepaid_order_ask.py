@@ -3,19 +3,22 @@
 The rule and the switch live in ``config/prepaid_order_ask.py``. This module does the reads: the account's email
 and whether it is verified (Firebase), the email's Shopify orders (Admin API, read-only), its Stripe subscriptions
 (search by uid), and a 24 h Redis marker; for an order that would ask, also the account checks of Support's job
-(Firebase accounts with the email, the app profile, a deletion record, Stripe customers with the email). A wrong match
-costs one extra tap, never a sale: a lookup that fails or takes longer than ``LOOKUP_TIMEOUT_SECONDS`` lets the
-purchase through and is counted (metric plus ``record_fallback``).
+(Firebase accounts with the email, the app profile, a deletion record, Stripe customers with the email, the Stripe plan
+the profile points to) and the account's invoices since the order, read side by side. A wrong match costs one extra
+tap, never a sale: a lookup that fails or takes longer than ``LOOKUP_TIMEOUT_SECONDS`` lets the purchase through and is
+counted (metric plus ``record_fallback``); one that answers after that is counted by what it would have decided.
 
 Read-only: this never writes to Stripe or Shopify. Order numbers and emails are never logged.
 """
 
 import logging
 import os
+import time
+from concurrent.futures import Future
 from concurrent.futures import TimeoutError as FutureTimeoutError
 from dataclasses import replace
 from datetime import datetime, timezone
-from functools import lru_cache
+from functools import lru_cache, partial
 from typing import Any, Optional
 
 import httpx
@@ -27,7 +30,7 @@ from database import account_deletion_marker
 from database import auth as auth_db
 from database import prepaid_order_ask as asked_db
 from utils import stripe as stripe_utils
-from utils.executors import ExecutorSaturatedError, prepaid_order_ask_executor
+from utils.executors import ExecutorSaturatedError, prepaid_order_ask_executor, prepaid_order_ask_reads_executor
 from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
@@ -37,11 +40,19 @@ CHECKS = Counter(
     'Prepaid-year ask before a new Stripe Checkout, by outcome',
     ['outcome'],
 )
+# Lookups that answered after Checkout stopped waiting (late_ask, late_pass, late_failed): the asks a ramp loses.
+LATE = Counter(
+    'omi_checkout_prepaid_ask_late_total',
+    'Prepaid-year ask lookups that finished after the timeout, by what they would have decided',
+    ['outcome'],
+)
 
 SHOPIFY_API_VERSION = '2026-10'
-# Each call's own wait. The request stops waiting at LOOKUP_TIMEOUT_SECONDS; these only free the worker.
+# Each call's own wait, and the account reads' together. The request stops waiting at LOOKUP_TIMEOUT_SECONDS; these
+# only free the workers.
 _CALL_TIMEOUT_SECONDS = 3.0
-# The fields Support's switch-on job reads (switch_on.py:18). Email and last names are protected customer data.
+# The fields Support's switch-on job reads (switch_on.py, query ``ONE``). Emails and last names are protected
+# customer data.
 _ORDERS_QUERY = (
     'query($q: String!) { orders(first: 20, query: $q, sortKey: CREATED_AT, reverse: true) { nodes {'
     ' name email createdAt cancelledAt displayFinancialStatus disputes { status }'
@@ -126,8 +137,9 @@ def _stripe_subscriptions(uid: str) -> list[dict]:
 
 
 def _discounted_since(subscriptions: list[dict], since: datetime) -> bool:
-    """daily.py:67: a discounted invoice after the order shows a code was used. A ``once`` coupon (the first-month
-    code) leaves the subscription after its first invoice, so only the invoice still shows it."""
+    """daily.py's used-code rule ("discounted invoice on the app plan"): a discounted invoice after the order shows a
+    code was used. A ``once`` coupon (the first-month code) leaves the subscription after its first invoice, so only
+    the invoice still shows it."""
     customers = sorted({str(sub['customer']) for sub in subscriptions if isinstance(sub.get('customer'), str)})
     for customer in customers:
         try:
@@ -143,8 +155,8 @@ def _discounted_since(subscriptions: list[dict], since: datetime) -> bool:
 
 
 def _live_plan_on_email(email: str) -> bool:
-    """switch_on.py:71: a live subscription on any Stripe customer with this email (customers carry the email as
-    the job queries it, lowercased; their expanded subscriptions are the ones not canceled)."""
+    """switch_on.py's ``live`` check: a live subscription on any Stripe customer with this email (customers carry the
+    email as the job queries it, lowercased; their expanded subscriptions are the ones not canceled)."""
     try:
         customers = _stripe().customers.list(
             params={'email': email.strip().lower(), 'limit': 20, 'expand': ['data.subscriptions']}
@@ -158,20 +170,63 @@ def _live_plan_on_email(email: str) -> bool:
     return False
 
 
-def _account_skip(uid: str, email: str) -> Optional[str]:
-    """The job's account checks, read only for an order that would ask: exactly one Firebase account with the email
-    and it is this enabled one (switch_on.py:55), an app profile (:66-67), no deletion record (:68), and no app plan
-    in Firestore or Stripe (:69-72)."""
-    if auth_db.accounts_with_email(email) != [(uid, False)]:
-        return 'account_not_usable'
-    profile, plan = asked_db.app_profile_plan(uid)
-    if not profile:
-        return 'no_app_profile'
-    if account_deletion_marker.get_user_deletion_wipe_status(uid) is not None:
-        return 'account_deleting'
-    if plan not in (None, 'basic') or _live_plan_on_email(email):
-        return 'has_plan'
-    return None
+def _own_plan_live(subscription_id: Optional[str], subscriptions: list[dict]) -> bool:
+    """switch_on.py's ``own_sub`` check: the Stripe plan the app profile points to is live (its card email can differ
+    from the account email). The uid search usually holds it; one without ``metadata.uid`` is read by id."""
+    if not subscription_id:
+        return False
+    found = next((sub for sub in subscriptions if sub.get('id') == subscription_id), None)
+    if found is None:
+        try:
+            found = _stripe().subscriptions.retrieve(subscription_id).to_dict()
+        except stripe.StripeError as error:
+            raise LookupFailed('unavailable') from error
+    return found.get('status') in ask_config.LIVE_STATUSES
+
+
+def _account_skip(uid: str, email: str, subscriptions: list[dict], since: datetime) -> Optional[str]:
+    """For an order that would ask: daily.py's used-code invoice rule, then the job's account checks in its order
+    (switch_on.py): exactly one Firebase account with the email and it is this enabled one, an app profile, no deletion
+    record, and no app plan in Firestore or Stripe. The five reads run side by side; the first check that skips
+    decides, so a later read's failure does not matter then. The Stripe plan the profile points to is read last, and
+    only when the uid search does not hold it."""
+    reads = {
+        'invoices': (_discounted_since, subscriptions, since),
+        'accounts': (auth_db.accounts_with_email, email),
+        'profile': (asked_db.app_profile_plan, uid),
+        'deletion': (account_deletion_marker.get_user_deletion_wipe_status, uid),
+        'live_on_email': (_live_plan_on_email, email),
+    }
+    futures: dict[str, Future] = {}
+    try:
+        try:
+            for name, (read, *args) in reads.items():
+                futures[name] = prepaid_order_ask_reads_executor.submit(read, *args)
+        except ExecutorSaturatedError as error:
+            raise LookupFailed('capacity_full') from error
+        deadline = time.monotonic() + _CALL_TIMEOUT_SECONDS
+
+        def result(name: str) -> Any:
+            try:
+                return futures[name].result(timeout=max(0.0, deadline - time.monotonic()))
+            except FutureTimeoutError as error:
+                raise LookupFailed('timeout') from error
+
+        if result('invoices'):
+            return 'code_used'
+        if result('accounts') != [(uid, False)]:
+            return 'account_not_usable'
+        profile, plan, subscription_id = result('profile')
+        if not profile:
+            return 'no_app_profile'
+        if result('deletion') is not None:
+            return 'account_deleting'
+        if plan not in (None, 'basic') or result('live_on_email') or _own_plan_live(subscription_id, subscriptions):
+            return 'has_plan'
+        return None
+    finally:
+        for future in futures.values():
+            future.cancel()
 
 
 def _lookup(uid: str) -> ask_config.Verdict:
@@ -181,7 +236,7 @@ def _lookup(uid: str) -> ask_config.Verdict:
     if not email:
         return ask_config.Verdict('no_email')
     if not email_verified:
-        # Support switches on only for a verified email (switch_on.py:57); an unverified one may not be the buyer's.
+        # Support switches on only for a verified email (switch_on.py); an unverified one may not be the buyer's.
         return ask_config.Verdict('unverified')
     orders = _shopify_orders(email)
     if not ask_config.plan_orders(orders, email):
@@ -190,9 +245,7 @@ def _lookup(uid: str) -> ask_config.Verdict:
     verdict = ask_config.judge(orders, subscriptions, email, datetime.now(timezone.utc))
     if verdict.outcome != 'unused':
         return verdict
-    if verdict.created is not None and _discounted_since(subscriptions, verdict.created):
-        return replace(verdict, outcome='code_used')
-    skip = _account_skip(uid, email)
+    skip = _account_skip(uid, email, subscriptions, verdict.created or ask_config.SUPPORT_JOB_SINCE)
     return replace(verdict, outcome=skip) if skip else verdict
 
 
@@ -207,6 +260,18 @@ def _fail_open(uid: str, reason: str) -> None:
         outcome='degraded',
         log=logger,
     )
+
+
+def _count_late(uid: str, future: Future) -> None:
+    """What a lookup that answered after the timeout would have decided; one cancelled before it ran never did."""
+    if future.cancelled():
+        return
+    if future.exception() is not None:
+        outcome = 'late_failed'
+    else:
+        outcome = 'late_ask' if future.result().outcome == 'unused' else 'late_pass'
+    LATE.labels(outcome=outcome).inc()
+    logger.info(f'prepaid order ask lookup finished late uid={uid} outcome={outcome}')
 
 
 def checkout_refusal(uid: str, *, promotion: Any = None) -> Optional[dict[str, str]]:
@@ -230,6 +295,7 @@ def checkout_refusal(uid: str, *, promotion: Any = None) -> Optional[dict[str, s
         found = future.result(timeout=ask_config.LOOKUP_TIMEOUT_SECONDS)
     except FutureTimeoutError:
         future.cancel()
+        future.add_done_callback(partial(_count_late, uid))
         _fail_open(uid, 'timeout')
         return None
     except LookupFailed as error:
