@@ -165,6 +165,7 @@ async def test_silent_finish_commits_one_visible_card_across_retry(strict, monke
 @pytest.mark.asyncio
 async def test_post_commit_latency_metric_failure_keeps_reconcile_successful(strict, monkeypatch):
     put_recording(strict, speech(8), status='completed', landed=T0)
+    strict.rows[path('r')]['v3_manual_end'] = True
     committed_at_observe = []
 
     def fail_after_commit(*_args):
@@ -175,7 +176,7 @@ async def test_post_commit_latency_metric_failure_keeps_reconcile_successful(str
     outcome = await reconcile_at(strict, monkeypatch, T0 + timedelta(minutes=30))
 
     assert committed_at_observe == [True]
-    assert derived(strict)
+    assert derived(strict)[0]['home_hidden'] is False
     assert outcome == 'committed'
 
 

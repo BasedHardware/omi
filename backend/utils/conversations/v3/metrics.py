@@ -148,7 +148,7 @@ def observe_projection_rows(rows, existing, now):
             and (prior.get('home_hidden') or prior.get('home_hidden_reason') != 'wearer_recognition_uncertain')
         ):
             safe_metric(lambda: UNCERTAIN_SHOWN.inc())
-        if row['id'] not in existing:
+        if not row.get('home_hidden') and (row['id'] not in existing or prior.get('home_hidden')):
             safe_metric(lambda: VISIBLE_LATENCY.observe(max(0, (now - row['started_at']).total_seconds())))
 
 
