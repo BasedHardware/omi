@@ -1212,8 +1212,9 @@ def test_canceled_without_latest_invoice_gets_no_grace(lane):
 def test_canceled_latest_invoice_id_is_read_from_stripe(lane, monkeypatch, invoice_status, keeps_paid):
     reads = []
 
-    def retrieve(invoice_id):
+    def retrieve(invoice_id, expand=None):
         reads.append(invoice_id)
+        assert expand == ['lines.data.discounts']  # a once Shopify-term coupon can sit on a line only
         return stripe.Invoice.construct_from({'id': invoice_id, 'status': invoice_status}, 'fixture')
 
     monkeypatch.setattr(payment.stripe.Invoice, 'retrieve', retrieve)
@@ -1226,7 +1227,7 @@ def test_canceled_latest_invoice_id_is_read_from_stripe(lane, monkeypatch, invoi
 
 
 def test_invoice_read_failure_retries_instead_of_guessing(lane, monkeypatch):
-    def retrieve(invoice_id):
+    def retrieve(invoice_id, **_):
         raise stripe.error.APIConnectionError('fixture outage')
 
     monkeypatch.setattr(payment.stripe.Invoice, 'retrieve', retrieve)
@@ -1240,7 +1241,7 @@ def test_invoice_read_failure_retries_instead_of_guessing(lane, monkeypatch):
 
 
 def test_active_or_expired_period_never_reads_the_invoice(lane, monkeypatch):
-    monkeypatch.setattr(payment.stripe.Invoice, 'retrieve', lambda *_: pytest.fail('no invoice read expected'))
+    monkeypatch.setattr(payment.stripe.Invoice, 'retrieve', lambda *_, **__: pytest.fail('no invoice read expected'))
     lane.event = event('customer.subscription.updated', 'active', PlanType.unlimited_v2)
     lane.event['data']['object']['latest_invoice'] = 'in-renewal'
     run(lane)
@@ -1342,7 +1343,7 @@ def test_stored_paid_row_of_the_same_sub_loses_grace_when_renewal_unpaid(lane):
 
 
 def test_missing_latest_invoice_object_means_unpaid_not_retry(lane, monkeypatch):
-    def retrieve(invoice_id):
+    def retrieve(invoice_id, **_):
         raise stripe.error.InvalidRequestError('No such invoice', 'id', code='resource_missing')
 
     monkeypatch.setattr(payment.stripe.Invoice, 'retrieve', retrieve)
@@ -1464,7 +1465,8 @@ YEAR_PAID = 26991
 def refunds(lane, monkeypatch):
     state = SimpleNamespace(amount_paid=YEAR_PAID, refunded=0, credit_notes=0, reads=[])
 
-    def invoice(invoice_id):
+    def invoice(invoice_id, expand=None):
+        assert expand == ['lines.data.discounts']  # both grace reads see a coupon that sits on a line only
         state.reads.append(invoice_id)
         return stripe.Invoice.construct_from(
             {
@@ -1689,6 +1691,18 @@ CODE_YEAR_DISCOUNT = {
     'end': CODE_YEAR_END,
 }
 CREATOR_DISCOUNT = {'id': 'di-creator', 'coupon': {'id': 'creator', 'percent_off': 100.0}, 'end': None}
+FIRST_3_MONTHS_DISCOUNT = {
+    'id': 'di-3m',
+    'coupon': {'id': 'B5XN4vco', 'amount_off': 2999, 'percent_off': None, 'duration': 'repeating'},
+    'end': NOW + 60 * DAY,
+}
+DOWNGRADE_CREDIT = {
+    'id': 'in-credit',
+    'status': 'paid',
+    'total': -16000,
+    'amount_paid': 0,
+    'billing_reason': 'subscription_update',
+}
 
 
 def _canceled_now(latest_invoice=ZERO_PAID, metadata=None, **fields):
@@ -1715,15 +1729,28 @@ def _canceled_now(latest_invoice=ZERO_PAID, metadata=None, **fields):
             ),
             NOW + 700 * DAY,
         ),
+        # 3b. a Shopify term redeemed as an amount-off coupon: the first 3 months, to the discount's end
+        (lambda: _canceled_now(discount=FIRST_3_MONTHS_DISCOUNT), NOW + 60 * DAY),
         # 4. ordinary trial
         (lambda: _canceled_now(trial_end=NOW + 100), NOW + 100),
         # 5. a free code
         (lambda: _canceled_now(discount=CREATOR_DISCOUNT), None),
         (lambda: _canceled_now(discount=CREATOR_DISCOUNT, trial_end=NOW + 100), None),
-        # 6. paid above $0
+        # 6. paid above $0, and a downgrade's credit (an in-app plan change bills at once)
         (lambda: _canceled_now(latest_invoice={'id': 'in-paid', 'status': 'paid', 'total': 4800}), NOW + 100),
+        (lambda: _canceled_now(latest_invoice=DOWNGRADE_CREDIT), NOW + 100),
     ],
-    ids=['marker', 'code_year', 'extension', 'trial', 'free_code', 'free_code_trial', 'paid'],
+    ids=[
+        'marker',
+        'code_year',
+        'extension',
+        'first_3_months',
+        'trial',
+        'free_code',
+        'free_code_trial',
+        'paid',
+        'downgrade_credit',
+    ],
 )
 def test_immediate_cancel_follows_supports_rule(lane, snapshot, kept_to):
     lane.event = _deleted(snapshot())
@@ -1737,9 +1764,28 @@ def test_immediate_cancel_follows_supports_rule(lane, snapshot, kept_to):
         assert lane.current.cancel_at_period_end is True
 
 
+def test_bundle_coupon_named_only_on_an_invoice_line_keeps_the_paid_period(lane, monkeypatch):
+    bundle = {'id': 'di-bundle', 'coupon': {'id': 'OJTiG8hS', 'amount_off': 20000, 'percent_off': None}}
+    reads = []
+
+    def retrieve(invoice_id, expand=None):
+        reads.append((invoice_id, expand))
+        lines = [{'id': 'il-1', 'discounts': [bundle] if expand == ['lines.data.discounts'] else ['di-bundle']}]
+        return stripe.Invoice.construct_from({**ZERO_PAID, 'id': invoice_id, 'lines': {'data': lines}}, 'f')
+
+    monkeypatch.setattr(payment.stripe.Invoice, 'retrieve', retrieve)
+    lane.event = _deleted(_canceled_now(latest_invoice='in-first'))
+    assert run(lane) == {'status': 'success'}
+    assert reads == [('in-first', ['lines.data.discounts'])]
+    assert lane.current.plan == PlanType.unlimited_v2
+    assert lane.current.current_period_end == NOW + 100
+
+
 def test_code_year_grace_survives_a_refund_or_void_event(lane, monkeypatch):
     canceled = _canceled_now(latest_invoice='in-zero', discount=CODE_YEAR_DISCOUNT, trial_end=NOW + 100)
-    monkeypatch.setattr(payment.stripe.Invoice, 'retrieve', lambda _id: stripe.Invoice.construct_from(ZERO_PAID, 'f'))
+    monkeypatch.setattr(
+        payment.stripe.Invoice, 'retrieve', lambda _id, **_: stripe.Invoice.construct_from(ZERO_PAID, 'f')
+    )
     lane.event = _deleted(canceled)
     run(lane)
     graced = lane.current

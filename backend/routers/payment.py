@@ -333,6 +333,10 @@ def _latest_invoice_id(stripe_sub: dict) -> str | None:
     return _stripe_id(stripe_sub.get('latest_invoice'))
 
 
+# A ``once`` Shopify-term coupon can sit only on an invoice line, where Stripe gives the discount as an id.
+_GRACE_INVOICE_EXPAND = ['lines.data.discounts']
+
+
 def _cancel_grace_end(stripe_sub: dict, now: int, invoice: dict | None = None) -> int | None:
     """Until when an immediately canceled subscription keeps its plan; None ends it now (``utils.cancel_grace``).
 
@@ -343,7 +347,7 @@ def _cancel_grace_end(stripe_sub: dict, now: int, invoice: dict | None = None) -
     latest = invoice if invoice is not None else stripe_sub.get('latest_invoice')
     if isinstance(latest, str):
         try:
-            latest = stripe.Invoice.retrieve(latest)
+            latest = stripe.Invoice.retrieve(latest, expand=_GRACE_INVOICE_EXPAND)
         except stripe.error.InvalidRequestError as e:
             if e.code != 'resource_missing':
                 raise
@@ -1950,7 +1954,9 @@ async def _end_refunded_cancel_grace(event: dict) -> dict:
         if not invoice_id:
             raise _GraceUntouched()
         try:
-            invoice = await run_blocking(stripe_executor, stripe.Invoice.retrieve, invoice_id)
+            invoice = await run_blocking(
+                stripe_executor, lambda: stripe.Invoice.retrieve(invoice_id, expand=_GRACE_INVOICE_EXPAND)
+            )
         except stripe.error.InvalidRequestError as e:
             if e.code == 'resource_missing':
                 raise _GraceUntouched() from None

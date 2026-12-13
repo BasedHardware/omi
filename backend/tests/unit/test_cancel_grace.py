@@ -125,7 +125,7 @@ def test_newer_api_discount_shape_is_read():
     assert kept(_sub(discounts=[newer]), ZERO) == YEAR_END
 
 
-# --- rule 3b: the older once-coupon year, to the period its first invoice paid for --------------------------
+# --- rule 3b: a Shopify term redeemed as a coupon, to the period its first invoice paid for -----------------
 
 
 def test_old_year_coupon_on_the_first_invoice_keeps_the_paid_period():
@@ -141,6 +141,68 @@ def test_old_year_coupon_still_on_a_trialing_subscription_keeps_its_date():
 def test_old_year_renewed_with_a_card_is_rule_6():
     assert kept(_sub(), PAID) == PERIOD_END
     assert kept(_sub(), PAID, refunded=True) is None
+
+
+def _amount_off(coupon_id, cents, duration='once'):
+    return _coupon(coupon_id, percent_off=None, amount_off=cents, duration=duration)
+
+
+# Paid on Shopify, redeemed in Stripe as an amount-off coupon (never 100% off, so rule 5 would end them now).
+SHOPIFY_ONCE = {
+    'monthly_first_month': _discount(_amount_off('31HHBoYp', 2999)),
+    'pro_year': _discount(_amount_off('7Yu36kA7', 27000)),
+    'bundle': _discount(_amount_off('OJTiG8hS', 20000)),
+}
+
+
+@pytest.mark.parametrize('discount', SHOPIFY_ONCE.values(), ids=SHOPIFY_ONCE.keys())
+def test_shopify_once_coupon_keeps_the_paid_period_whatever_the_invoice(discount):
+    term = _sub(current_period_end=NOW + 300 * DAY)
+    for invoice in ({**ZERO, 'discount': discount}, {**ZERO, 'discounts': [discount]}):
+        assert kept(term, invoice) == NOW + 300 * DAY
+        assert kept(term, {**invoice, 'status': 'void'}) == NOW + 300 * DAY
+    assert kept(_trial(discount=discount), ZERO) == TRIAL_END
+
+
+def _on_a_line(discount):
+    return {**ZERO, 'discount': None, 'discounts': [], 'lines': {'data': [{'id': 'il_1', 'discounts': [discount]}]}}
+
+
+def test_shopify_once_coupon_on_an_invoice_line_keeps_the_paid_period():
+    assert kept(_sub(), _on_a_line(SHOPIFY_ONCE['bundle'])) == PERIOD_END
+    # Unexpanded, a line names only the discount's id: no coupon, so the read must expand line discounts.
+    assert kept(_sub(), _on_a_line('di_1')) is None
+
+
+def test_100_percent_code_on_an_invoice_line_ends_a_trial_now():
+    assert kept(_trial(), _on_a_line(CREATOR)) is None
+
+
+FIRST_3_MONTHS = 'B5XN4vco'
+
+
+@pytest.mark.parametrize(
+    'discount_end,period_end,expected',
+    [
+        (NOW + 60 * DAY, PERIOD_END, NOW + 60 * DAY),  # the paid 3 months outlast the month Stripe billed
+        (NOW + 10 * DAY, PERIOD_END, PERIOD_END),  # the period runs past the discount: the later wins
+        (None, PERIOD_END, PERIOD_END),  # no end on the discount: the period end
+        (NOW - DAY, PERIOD_END, PERIOD_END),
+    ],
+)
+def test_first_3_months_keeps_to_the_later_of_discount_end_and_period_end(discount_end, period_end, expected):
+    discount = _discount(_amount_off(FIRST_3_MONTHS, 2999, duration='repeating'), end=discount_end)
+    assert kept(_sub(current_period_end=period_end, discount=discount), ZERO) == expected
+    assert kept(_sub(current_period_end=period_end), {**ZERO, 'discount': discount}) == expected
+
+
+def test_first_3_months_window_stays_open_to_the_discount_end():
+    discount = _discount(_amount_off(FIRST_3_MONTHS, 2999, duration='repeating'), end=NOW + 60 * DAY)
+    assert cancel_grace.latest_end(_sub(current_period_end=NOW - DAY, discount=discount)) == NOW + 60 * DAY
+
+
+def test_first_3_months_over_and_renewed_is_rule_6():
+    assert kept(_sub(), PAID) == PERIOD_END
 
 
 # --- rule 3c: Support's extensions and older grants (shopify_order, no marker), to the trial end -------------
@@ -171,6 +233,11 @@ def test_extension_with_both_dates_over_ends_now():
 
 def test_extension_beats_rule_5():
     assert kept(_sub(EXTENSION, trial_end=TWO_YEARS, discount=CREATOR), ZERO) == TWO_YEARS
+
+
+def test_code_year_beats_an_extension_on_the_same_subscription():
+    both = _sub(EXTENSION, trial_end=NOW + 30 * DAY, current_period_end=NOW + 30 * DAY, discount=CODE_YEAR_DISCOUNT)
+    assert kept(both, ZERO) == YEAR_END
 
 
 # --- rule 4: an ordinary trial, to the trial end --------------------------------------------------------------
@@ -248,10 +315,33 @@ def test_period_already_over_reads_no_refund():
 def test_invoice_without_amounts_reads_as_paid():
     # Older fixtures and payloads with no amount keep today's paid-through grace.
     assert kept(_sub(), {'id': 'in_1', 'status': 'paid'}) == PERIOD_END
-    assert cancel_grace.zero_invoice({'status': 'paid'}) is False
-    assert cancel_grace.zero_invoice({'amount_paid': 0}) is True
-    assert cancel_grace.zero_invoice({'total': 0, 'amount_paid': 0}) is True
-    assert cancel_grace.zero_invoice(None) is False
+    assert cancel_grace._charged_nothing(_sub(), {'status': 'paid'}) is False
+    assert cancel_grace._charged_nothing(_sub(), {'amount_paid': 0}) is True
+    assert cancel_grace._charged_nothing(_sub(), {'total': 0, 'amount_paid': 0}) is True
+    assert cancel_grace._charged_nothing(_sub(), None) is False
+
+
+CREDIT = {'id': 'in_1', 'status': 'paid', 'total': -16000, 'amount_paid': 0, 'amount_due': 0}
+
+
+@pytest.mark.parametrize('billing_reason', ['subscription_update', 'manual', None])
+def test_credit_invoice_is_not_a_free_period(billing_reason):
+    # A downgrade bills at once (``payment.py`` plan change): the latest invoice is a credit for paid time.
+    assert kept(_sub(), {**CREDIT, 'billing_reason': billing_reason}) == PERIOD_END
+
+
+def test_plan_change_invoice_of_zero_is_rule_6():
+    swap = {**ZERO, 'billing_reason': 'subscription_update'}
+    assert kept(_sub(), swap) == PERIOD_END
+    assert kept(_sub(), {**swap, 'status': 'open'}) is None
+    # A plan swap inside a trial still ends at the trial end.
+    assert kept(_trial(), swap) == TRIAL_END
+
+
+def test_plan_change_under_a_100_percent_code_is_still_rule_5():
+    swap = {**ZERO, 'billing_reason': 'subscription_update'}
+    assert kept(_sub(discount=CREATOR), swap) is None
+    assert kept(_trial(), {**swap, 'discount': CREATOR}) is None
 
 
 # --- Support's addition: a marker plan that reaches its own end ---------------------------------------------
