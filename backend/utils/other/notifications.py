@@ -566,7 +566,8 @@ async def _run_push_passes(run_locked: bool) -> None:
 
     Each is off by env, and neither a failure nor a hang costs the recap. A silent-device pass
     that timed out may still hold its 8 workers, so the trial pass skips that tick: the two
-    never hold more than 8 workers between them. The run lock is held up to the five timeouts.
+    never hold more than 8 workers between them. The skip-day pass skips a tick whose first-week
+    pass timed out, for the same reason. The run lock is held up to the five timeouts.
     """
     if not run_locked:
         return  # no pass without the job's run lock
@@ -579,7 +580,10 @@ async def _run_push_passes(run_locked: bool) -> None:
             logger.error('silent_device_push pass failed error_type=%s', type(error).__name__)
     await _run_trial_decline_deferred_push(silent_timed_out)
     await run_summary_ready_pass(run_locked)
-    await run_first_week_silence_pass(run_locked)
+    if await run_first_week_silence_pass(run_locked):
+        # Its workers may still be busy: the skip-day pass skips the tick, as the trial pass does.
+        logger.warning('skip_day_silence_push pass skipped reason=first_week_pass_timed_out')
+        return
     await run_skip_day_silence_pass(run_locked)
 
 

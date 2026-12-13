@@ -2922,6 +2922,17 @@ _add(
 )
 _add(
     DriverEntry(
+        'database.notifications.iter_conversations_seen',
+        base={
+            'uid': UID,
+            'since': datetime(2026, 12, 1, tzinfo=timezone.utc),
+            'until': datetime(2026, 12, 2, tzinfo=timezone.utc),
+            'limit': 100,
+        },
+    )
+)
+_add(
+    DriverEntry(
         'database.notifications.capture_since',
         base={
             'uid': UID,

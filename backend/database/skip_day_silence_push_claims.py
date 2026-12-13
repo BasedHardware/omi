@@ -1,10 +1,17 @@
 """Redis state of the skip-day silence push (utils/other/skip_day_silence_push.py).
 
-The wearer index, kept by every pass in both modes (the server has no other record of who wore a pendant):
+The wearer index and what passes keep beside it, written by every pass in both modes (the server has
+no other record of who wore a pendant):
 
   skip_day_silence_push:wearers             sorted set {uid: end, epoch seconds, of its newest phone-relayed pendant row read}
   skip_day_silence_push:cursor              created_at (epoch seconds) the next scan of pendant rows starts from
   skip_day_silence_push:tz:{uid}            the account's stored time zone ('' for none); TTL 24 h
+  skip_day_silence_push:heartbeat           epoch seconds of the last pass that read every account in its 10:00
+                                            hour (index caught up, no ceiling cut, no time left over); TTL 20 min
+  skip_day_silence_push:first:{uid}         end (epoch seconds) of the account's first proven pendant conversation,
+                                            which never changes ('' for none); TTL 30 days, 1 day for none
+  skip_day_silence_push:refused:{uid}:{local date}  why the account is no due moment that local day, for a
+                                            refusal that holds all its 10:00 hour; TTL 2 h
 
 The experiment's claims, taken only by a live pass:
 
@@ -12,7 +19,8 @@ The experiment's claims, taken only by a live pass:
   skip_day_silence_push:spell:{uid}:{start} due moments in one silence (start = epoch of the pendant row it began after); INCR, TTL 8 days
   skip_day_silence_push:exposures:{uid}     exposures PostHog took for the account; INCR, TTL 90 days
   skip_day_silence_push:due:{uid}           hash {due epoch seconds: "arm:due_index:silent_day"} still waiting for its 24 h outcome; TTL 90 days
-  skip_day_silence_push:follow:{uid}        hash of what the 7-day outcome is counted from (first due moment, push tokens then); TTL 90 days
+  skip_day_silence_push:follow:{uid}        hash of what the 7-day outcome is counted from (first due moment, its
+                                            silent day, push tokens then); TTL 90 days
   skip_day_silence_push:outcomes            sorted set {uid: epoch seconds its next outcome is due}, every exposed account until reported
   skip_day_silence_push:settled:{uid}       the account's 7-day outcome is reported; TTL 90 days
   skip_day_silence_push:day:{YYYY-MM-DD}    due moments taken that UTC day, both arms; INCR, TTL 2 days
@@ -26,7 +34,7 @@ no confirmed claim means no push. The client is read off ``redis_db`` at call ti
 this module opens no connection.
 """
 
-from typing import Dict, List, Mapping, NamedTuple, Optional, Sequence
+from typing import Dict, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 
 import database.redis_db as redis_db
 
@@ -39,12 +47,19 @@ TODAY_TTL_SECONDS = 20 * 60 * 60
 # Longer than the 3 silent days a spell can have due moments on.
 SPELL_TTL_SECONDS = 8 * 24 * 60 * 60
 TIME_ZONE_TTL_SECONDS = 24 * 60 * 60
+# Longer than the 15 minutes between two ticks, shorter than two of them.
+HEARTBEAT_TTL_SECONDS = 20 * 60
+FIRST_TTL_SECONDS = 30 * 24 * 60 * 60
+NO_FIRST_TTL_SECONDS = 24 * 60 * 60
+# Longer than the one local hour a day a pass looks at an account.
+REFUSED_TTL_SECONDS = 2 * 60 * 60
 _DAY_COUNT_TTL_SECONDS = 2 * 24 * 60 * 60
 # Longer than the one local hour a day a dry run looks at an account.
 DRY_RUN_TTL_SECONDS = 2 * 60 * 60
 _WEARERS_KEY = 'skip_day_silence_push:wearers'
 _CURSOR_KEY = 'skip_day_silence_push:cursor'
 _OUTCOMES_KEY = 'skip_day_silence_push:outcomes'
+_HEARTBEAT_KEY = 'skip_day_silence_push:heartbeat'
 
 
 class Due(NamedTuple):
@@ -60,6 +75,8 @@ class Follow(NamedTuple):
 
     first_due_epoch: int
     push_tokens: int
+    # The silent day of the first due moment, which says how many more that silence could have.
+    first_silent_day: int
 
 
 def _key(*parts: object) -> str:
@@ -84,11 +101,21 @@ def index_cursor() -> Optional[float]:
 
 
 def advance_index(ends: Mapping[str, int], cursor: float, forget_before: int) -> None:
-    """Add what one scan read and move the cursor, in one transaction: each account keeps the latest
-    end it has, and accounts whose newest end is before ``forget_before`` leave the index."""
+    """Add what one scan read and move the cursor: each account keeps the latest end it has, and
+    accounts whose newest end is before ``forget_before`` leave the index.
+
+    The ends stored are read first and only later ones are written (``ZADD GT`` needs Redis 6.2).
+    Safe without a transaction around the read: the index has one writer, the job's pass, which
+    runs under the job's run lock."""
+    uids = list(ends)
+    read = redis_db.r.pipeline(transaction=False)
+    for uid in uids:
+        read.zscore(_WEARERS_KEY, uid)
+    stored = read.execute() if uids else []
+    later = {uid: ends[uid] for uid, score in zip(uids, stored) if score is None or ends[uid] > float(score)}
     pipe = redis_db.r.pipeline()
-    if ends:
-        pipe.zadd(_WEARERS_KEY, dict(ends), gt=True)
+    if later:
+        pipe.zadd(_WEARERS_KEY, later)
     pipe.zremrangebyscore(_WEARERS_KEY, '-inf', f'({forget_before}')
     pipe.set(_CURSOR_KEY, repr(cursor))
     pipe.execute()
@@ -121,6 +148,42 @@ def cache_time_zones(zones: Mapping[str, Optional[str]]) -> None:
     for uid, zone in zones.items():
         pipe.set(_key('tz', uid), zone or '', ex=TIME_ZONE_TTL_SECONDS)
     pipe.execute()
+
+
+def beat(now_epoch: int) -> None:
+    """A pass read every indexed account in its 10:00 hour."""
+    redis_db.r.set(_HEARTBEAT_KEY, str(now_epoch), ex=HEARTBEAT_TTL_SECONDS)
+
+
+def last_beat() -> Optional[int]:
+    """When a pass last read every account in its 10:00 hour (epoch seconds); None for over 20 minutes."""
+    raw = redis_db.r.get(_HEARTBEAT_KEY)
+    return _int(_text(raw)) if raw is not None else None
+
+
+def cached_first(uid: str) -> Tuple[bool, Optional[int]]:
+    """(cached, end in epoch seconds or None for none) of the account's first proven pendant conversation."""
+    raw = redis_db.r.get(_key('first', uid))
+    if raw is None:
+        return False, None
+    return True, _int(_text(raw))
+
+
+def cache_first(uid: str, end_epoch: Optional[int]) -> None:
+    if end_epoch is None:
+        redis_db.r.set(_key('first', uid), '', ex=NO_FIRST_TTL_SECONDS)
+    else:
+        redis_db.r.set(_key('first', uid), str(end_epoch), ex=FIRST_TTL_SECONDS)
+
+
+def refused_today(uid: str, local_date: str) -> Optional[str]:
+    """Why the account was found to be no due moment earlier on its local date (YYYY-MM-DD); None when it was not."""
+    raw = redis_db.r.get(_key('refused', uid, local_date))
+    return _text(raw) if raw is not None else None
+
+
+def refuse_today(uid: str, local_date: str, reason: str) -> None:
+    redis_db.r.set(_key('refused', uid, local_date), reason, ex=REFUSED_TTL_SECONDS)
 
 
 # ------------------------------------------------------------------ claims
@@ -197,6 +260,7 @@ def record_exposure(uid: str, follow: Follow, outcome_at: int) -> None:
     pipe.expire(exposures, CLAIM_TTL_SECONDS)
     pipe.hsetnx(follow_key, 'first_due', str(follow.first_due_epoch))
     pipe.hsetnx(follow_key, 'push_tokens', str(follow.push_tokens))
+    pipe.hsetnx(follow_key, 'first_silent_day', str(follow.first_silent_day))
     pipe.expire(follow_key, CLAIM_TTL_SECONDS)
     if current is None or outcome_at < current:
         pipe.zadd(_OUTCOMES_KEY, {uid: outcome_at})
@@ -207,9 +271,10 @@ def follow(uid: str) -> Optional[Follow]:
     """What the account's 7-day outcome is counted from; None when it was never exposed or has expired."""
     raw = {_text(k): _text(v) for k, v in (redis_db.r.hgetall(_key('follow', uid)) or {}).items()}
     first_due, tokens = _int(raw.get('first_due', '')), _int(raw.get('push_tokens', ''))
-    if first_due is None or tokens is None:
+    day = _int(raw.get('first_silent_day', ''))
+    if first_due is None or tokens is None or day is None:
         return None
-    return Follow(first_due, tokens)
+    return Follow(first_due, tokens, day)
 
 
 def outcomes_due(now_epoch: int, limit: int) -> List[str]:

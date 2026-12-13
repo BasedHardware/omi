@@ -6,7 +6,7 @@ import asyncio
 import fnmatch
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 import pytest
 import pytz
@@ -15,7 +15,7 @@ import database.redis_db as redis_db
 import utils.other.first_week_silence_push as first_week
 import utils.other.silent_device_push as old_push
 import utils.other.skip_day_silence_push as push
-from database.notifications import DatedConversation, NewestConversation
+from database.notifications import DatedConversation, NewestConversation, SeenConversation
 from database.skip_day_silence_push import PendantRow
 from utils.notification_dispatch import NotificationDispatchOutcome, NotificationDispatchStatus, NotificationKind
 from utils.omi_flags import Resolved
@@ -131,11 +131,11 @@ class FakeRedis:
             return self.data[key]
         return {}
 
-    def zadd(self, key: str, mapping: Dict[str, float], gt: bool = False) -> int:
+    def zadd(self, key: str, mapping: Dict[str, float]) -> int:
+        # No GT, NX or XX flags: prod Redis's version is not pinned in the repo, and GT needs 6.2.
         target = self._zset(key, create=True)
         for member, score in mapping.items():
-            if not gt or member not in target or score > target[member]:
-                target[member] = float(score)
+            target[member] = float(score)
         return len(mapping)
 
     def zscore(self, key: str, member: str) -> Optional[float]:
@@ -176,7 +176,7 @@ class FakeRedis:
     def zrem(self, key: str, member: str) -> int:
         return int(self._zset(key).pop(member, None) is not None)
 
-    def pipeline(self) -> 'FakePipeline':
+    def pipeline(self, transaction: bool = True) -> 'FakePipeline':
         return FakePipeline(self)
 
 
@@ -217,6 +217,9 @@ class World:
         # The server record of capture without a conversation, per account (``capture_since``).
         self.capture: Dict[str, str] = {}
         self.capture_reads: List[Tuple[str, datetime, datetime, datetime]] = []
+        # Rows the app does not show (a v3 recording row, say), by account and start.
+        self.hidden: set[Tuple[str, datetime]] = set()
+        self.seen_rows = 0
         self.add(TEST_UID)
 
         async def run_blocking(_executor: Any, fn: Any, *args: Any) -> Any:
@@ -253,6 +256,13 @@ class World:
             rows = sorted(self.rows.get(uid, []), key=lambda row: row.created_at)
             return [row for row in rows if since is None or row.created_at >= since][:limit]
 
+        def conversations_seen(uid: str, since: datetime, until: datetime, limit: int) -> Iterator[SeenConversation]:
+            self.reads.append(f'seen:{uid}')
+            rows = sorted(self.rows.get(uid, []), key=lambda row: row.created_at)
+            for row in [row for row in rows if since <= row.created_at < until][:limit]:
+                self.seen_rows += 1
+                yield SeenConversation(row.created_at, row.source, (uid, row.created_at) not in self.hidden)
+
         def newest(uid: str) -> Optional[NewestConversation]:
             self.reads.append(f'newest:{uid}')
             rows = self.rows.get(uid, [])
@@ -287,6 +297,7 @@ class World:
         monkeypatch.setattr(push.notification_db, 'get_silent_device_user', user)
         monkeypatch.setattr(push.notification_db, 'get_conversations_from', conversations_from)
         monkeypatch.setattr(push.notification_db, 'get_newest_conversation', newest)
+        monkeypatch.setattr(push.notification_db, 'iter_conversations_seen', conversations_seen)
         monkeypatch.setattr(push.notification_db, 'recording_relayed_by_phone_app', lambda uid, rid: False)
         monkeypatch.setattr(push.notification_db, 'capture_since', capture_since)
         monkeypatch.setattr(push.notification_db, 'get_all_tokens', lambda uid, **_k: list(self.tokens.get(uid, [])))
@@ -349,11 +360,11 @@ class World:
         return [(uid, p['$feature_flag_response']) for uid, event, p in self.events if event == push.EXPOSURE_EVENT]
 
     def claim_keys(self) -> List[str]:
-        index = {'skip_day_silence_push:wearers', 'skip_day_silence_push:cursor'}
+        """The experiment's claims: every key but the index's, what passes keep beside it and the dry run's."""
+        index = {'skip_day_silence_push:wearers', 'skip_day_silence_push:cursor', 'skip_day_silence_push:heartbeat'}
+        beside = tuple(f'skip_day_silence_push:{name}:' for name in ('tz', 'first', 'refused', 'dry_run'))
         return [
-            key
-            for key in self.redis.keys('skip_day_silence_push:*')
-            if key not in index and not key.startswith(('skip_day_silence_push:tz:', 'skip_day_silence_push:dry_run:'))
+            key for key in self.redis.keys('skip_day_silence_push:*') if key not in index and not key.startswith(beside)
         ]
 
 
@@ -411,8 +422,8 @@ def test_dry_run_logs_who_would_be_due_and_writes_only_its_index_and_de_dup(
         in caplog.text
     )
     assert (
-        'skip_day_silence_push pass mode=dry_run wearers=2 in_hour=2 due=2 connected_no_conversation=0 sent=0'
-        in caplog.text
+        'skip_day_silence_push pass mode=dry_run complete=True wearers=2 in_hour=2 due=2 '
+        'connected_no_conversation=0 sent=0' in caplog.text
     )
 
 
@@ -483,7 +494,38 @@ def test_time_zones_are_read_once_a_day(world: World, monkeypatch: pytest.Monkey
     assert world.reads.count('time_zones') == 2
 
 
+def test_the_first_pendant_conversation_is_read_once_and_kept(world: World):
+    world.run()
+    first_reads = [read for read in world.reads if read == f'from:{TEST_UID}']
+    assert world.redis.get(f'skip_day_silence_push:first:{TEST_UID}') == str(
+        int((NOW - timedelta(days=30)).timestamp())
+    )
+    world.reads.clear()
+    world.run(NOW + timedelta(days=1))
+    assert first_reads and f'from:{TEST_UID}' not in world.reads
+    assert world.redis.ttl(f'skip_day_silence_push:first:{TEST_UID}') == 29 * 24 * 3600
+
+
+def test_a_refusal_that_holds_all_hour_is_read_once_a_local_day(world: World):
+    world.capture = {TEST_UID: 'upload_unfinished'}
+    for minutes in (0, 15, 30, 45):
+        assert world.run(NOW + timedelta(minutes=minutes))['connected_upload_unfinished'] == 1
+    assert len(world.capture_reads) == 1
+    assert world.redis.get(f'skip_day_silence_push:refused:{TEST_UID}:2026-12-02') == 'connected_upload_unfinished'
+    world.capture = {}
+    assert world.run(NOW + timedelta(days=1))[push.SENT] == 1
+    assert len(world.capture_reads) == 2
+
+
+def test_recorded_recently_is_read_again_on_the_next_tick(world: World):
+    world.add(TEST_UID, silent_hours=23.9)
+    assert world.run()['recorded_recently'] == 1
+    assert world.redis.keys('skip_day_silence_push:refused:*') == []
+    assert world.run(NOW + timedelta(minutes=15))[push.SENT] == 1
+
+
 def test_advance_index_keeps_each_accounts_latest_end(world: World):
+    # The fake's ZADD takes no GT flag (Redis 6.2+): the module compares the ends itself.
     push.claims.advance_index({'a': 200, 'b': 100}, 10.0, 0)
     push.claims.advance_index({'a': 150, 'b': 300}, 20.0, 0)
     assert push.claims.wearers(0, 10) == {'b': 300, 'a': 200}
@@ -527,7 +569,8 @@ def test_test_arm_gets_the_first_week_push_word_for_word(world: World, caplog):
     assert world.redis.ttl(f'users:{TEST_UID}:silent_device_push') == int(push.OLD_PUSH_GAP.total_seconds())
     assert f'skip_day_silence_push sent uid={TEST_UID} silent_day=1' in caplog.text
     assert (
-        'skip_day_silence_push pass mode=on wearers=1 in_hour=1 due=1 connected_no_conversation=0 sent=1' in caplog.text
+        'skip_day_silence_push pass mode=on complete=True wearers=1 in_hour=1 due=1 connected_no_conversation=0 '
+        'sent=1' in caplog.text
     )
 
 
@@ -648,14 +691,18 @@ def test_too_many_other_conversations_to_see_behind_sends_nothing(world: World, 
 # ------------------------------------------------------------------ past week one
 
 
-@pytest.mark.parametrize('first_days_ago, outcome', [(7, 'first_week'), (8, push.SENT), (90, push.SENT)])
-def test_week_one_belongs_to_the_first_week_rule(world: World, first_days_ago: int, outcome: str):
+@pytest.mark.parametrize(
+    'first_days_ago, outcome',
+    [(7, 'first_week'), (8, 'first_week'), (14, 'first_week'), (15, push.SENT), (90, push.SENT)],
+)
+def test_the_first_week_rules_days_and_its_day_14_outcome_belong_to_it(world: World, first_days_ago: int, outcome: str):
     world.add(TEST_UID, first_days_ago=first_days_ago)
     world.users[TEST_UID]['signup_platform_at'] = NOW - timedelta(days=first_days_ago + 1)
     assert world.run()[outcome] == 1
-    # The first-week rule's own reading of the same account: due exactly where this rule is not.
+    # The first-week rule's own reading of the same account: inside its window (its week or the
+    # 14 days its outcome counts) exactly where this rule is not due.
     refusal, _first = first_week.week_refusal(TEST_UID, world.users[TEST_UID], NOW)
-    assert (refusal is None) == (outcome == 'first_week')
+    assert (refusal not in (first_week.PAST_WINDOW, 'outside_lookback')) == (outcome == 'first_week')
 
 
 def test_an_account_with_no_proven_first_pendant_conversation_gets_nothing(world: World):
@@ -783,17 +830,18 @@ def test_same_hour_gap_and_tap_target_as_the_other_silence_pushes():
 
 
 def test_the_rule_owns_a_test_arm_account_it_serves_today(world: World, monkeypatch: pytest.MonkeyPatch):
-    world.run(NOW - timedelta(hours=1))  # builds the index; 09:05, nobody is due yet
+    world.run(NOW - timedelta(minutes=15))  # the previous tick, 09:50: the index, nobody due yet
     assert push.handles(TEST_UID, NOW) is True
     world.add(CONTROL_UID)
-    world.run(NOW - timedelta(minutes=50))
+    world.run(NOW - timedelta(minutes=14))
     assert push.handles(CONTROL_UID, NOW) is False
     # Silent day 4: not this rule's.
+    world.run(NOW + timedelta(days=3) - timedelta(minutes=15))
     assert push.handles(TEST_UID, NOW + timedelta(days=3)) is False
-    # Taken by this rule today: owned whatever else is read.
+    # Taken by this rule today: owned whatever else is read, a stale heartbeat included.
     world.run(NOW)
     world.rows[TEST_UID].append(_row(NOW))
-    assert push.handles(TEST_UID, NOW + timedelta(minutes=10)) is True
+    assert push.handles(TEST_UID, NOW + timedelta(hours=1)) is True
     for value in ('dry_run', 'off'):
         monkeypatch.setenv(push.MODE_ENV, value)
         assert push.handles(TEST_UID, NOW) is False
@@ -802,7 +850,7 @@ def test_the_rule_owns_a_test_arm_account_it_serves_today(world: World, monkeypa
 def test_the_24h_push_skips_a_test_arm_account_and_keeps_the_control_arm(world: World):
     world.add(TEST_UID, paid=True)
     world.add(CONTROL_UID, paid=True)
-    world.run(NOW - timedelta(hours=1))  # the index
+    world.run(NOW - timedelta(minutes=15))  # the previous tick
     old, new = world.tick(NOW)
     assert old['skip_day_rule'] == 1 and old[old_push.SENT] == 1
     assert new[push.SENT] == 1 and new[push.CONTROL_DUE] == 1
@@ -813,6 +861,57 @@ def test_the_24h_push_skips_a_test_arm_account_and_keeps_the_control_arm(world: 
     old, new = world.tick(NOW + timedelta(days=1))
     assert old[old_push.SENT] == 0 and new[push.SENT] == 1
     assert [intent.source for intent in world.sent].count('silent_device_push') == 1
+
+
+def test_a_pass_still_catching_up_leaves_the_24h_push_alone(world: World, monkeypatch: pytest.MonkeyPatch):
+    """The review's probe: the index's cursor pushed back 3 days, so this rule reaches nobody."""
+    world.add(TEST_UID, paid=True)
+    world.run(NOW - timedelta(minutes=15))
+    monkeypatch.setattr(push, 'INDEX_PAGE_ROWS', 1)
+    monkeypatch.setattr(push, 'INDEX_PAGES_PER_PASS', 1)
+    world.redis.set('skip_day_silence_push:cursor', repr((NOW - timedelta(days=4)).timestamp()))
+    world.redis.delete('skip_day_silence_push:heartbeat')
+    assert world.run(NOW - timedelta(minutes=1))[push.INDEX_CATCHING_UP] == 1
+    assert world.redis.get('skip_day_silence_push:heartbeat') is None
+    assert push.handles(TEST_UID, NOW) is False
+    old, new = world.tick(NOW)
+    assert old['skip_day_rule'] == 0 and old[old_push.SENT] == 1 and new[push.INDEX_CATCHING_UP] == 1
+    assert [intent.source for intent in world.sent] == ['silent_device_push']
+
+
+def test_without_a_pass_in_the_last_20_minutes_the_24h_push_is_left_alone(world: World):
+    world.run(NOW - timedelta(minutes=15))
+    assert push.handles(TEST_UID, NOW) is True
+    assert push.handles(TEST_UID, NOW - timedelta(minutes=15) + push.HEARTBEAT_FRESH) is True
+    assert push.handles(TEST_UID, NOW - timedelta(minutes=14) + push.HEARTBEAT_FRESH) is False
+
+
+@pytest.mark.parametrize('cut', ['wearers', 'budget', 'cutoff'])
+def test_a_pass_that_left_accounts_out_leaves_the_24h_push_alone(
+    world: World, monkeypatch: pytest.MonkeyPatch, cut: str, caplog
+):
+    world.add(CONTROL_UID)
+    world.run(NOW - timedelta(minutes=30))  # a complete pass: the index and a heartbeat
+    world.redis.delete('skip_day_silence_push:heartbeat')
+    if cut == 'wearers':
+        monkeypatch.setattr(push, 'MAX_WEARERS_PER_PASS', 1)
+    elif cut == 'budget':
+        monkeypatch.setattr(push, 'PASS_BUDGET_SECONDS', 0.0)
+    else:
+        monkeypatch.setattr(push._PassClock, 'admission_time', lambda _self: None)
+    with caplog.at_level(logging.INFO):
+        world.run(NOW - timedelta(minutes=4))  # 10:01, the hour's first tick
+    assert 'complete=False' in caplog.text
+    assert world.redis.get('skip_day_silence_push:heartbeat') is None
+    assert push.handles(TEST_UID, NOW) is False
+
+
+def test_only_an_account_whose_cached_time_zone_is_in_its_ten_o_clock_hour_is_owned(world: World):
+    world.run(NOW - timedelta(minutes=15))
+    push.claims.cache_time_zones({TEST_UID: 'Asia/Tokyo'})
+    assert push.handles(TEST_UID, NOW) is False
+    push.claims.cache_time_zones({TEST_UID: 'America/Los_Angeles'})
+    assert push.handles(TEST_UID, NOW) is True
 
 
 def test_no_second_silence_push_on_a_day_another_one_went(world: World):
@@ -842,47 +941,92 @@ def _events(world: World, name: str) -> List[Dict[str, Any]]:
     return [properties for _uid, event, properties in world.events if event == name]
 
 
-def test_the_next_day_reports_whether_a_pendant_conversation_started_within_24_hours(world: World):
+def test_the_24h_outcome_is_read_a_day_after_its_window_with_a_visible_conversation_first(world: World):
     world.add(CONTROL_UID)
     world.run()
     world.rows[TEST_UID].append(_row(NOW + timedelta(hours=3)))
     # A phone conversation is not the pendant.
     world.rows[CONTROL_UID].append(_row(NOW + timedelta(hours=3), source='phone'))
-    world.run(NOW + timedelta(days=1))
+    world.run(NOW + timedelta(days=1, minutes=5))
+    assert [e for _u, e, _p in world.events if e == push.DAY_RECORDED_EVENT] == []
+    # An offline upload lands the next day with a pendant conversation from inside the window.
+    world.rows[CONTROL_UID].append(_row(NOW + timedelta(hours=20), minutes=30))
+    world.run(NOW + timedelta(days=2))
     reported = {uid: p for uid, event, p in world.events if event == push.DAY_RECORDED_EVENT}
     assert reported[TEST_UID] == {
         '$feature/skip-day-silence-push': 'test',
+        'visible_conversation_within_24h': True,
         'recorded_within_24h': True,
+        'rows_truncated': False,
         'silent_day': 1,
         'due_index': 1,
         'first_due': True,
     }
-    assert reported[CONTROL_UID]['recorded_within_24h'] is False
-    world.run(NOW + timedelta(days=2))
+    assert reported[CONTROL_UID]['recorded_within_24h'] is True
+    world.run(NOW + timedelta(days=3))
     assert len([1 for uid, event, _p in world.events if uid == TEST_UID and event == push.DAY_RECORDED_EVENT]) == 1
+
+
+def test_a_hidden_recording_row_counts_as_recorded_but_not_as_a_visible_conversation(world: World):
+    world.run()
+    world.rows[TEST_UID].append(_row(NOW + timedelta(hours=3)))
+    world.hidden.add((TEST_UID, NOW + timedelta(hours=3)))
+    world.run(NOW + timedelta(days=2))
+    (reported,) = _events(world, push.DAY_RECORDED_EVENT)
+    assert reported['recorded_within_24h'] is True and reported['visible_conversation_within_24h'] is False
+    assert reported['rows_truncated'] is False
+
+
+def test_the_24h_read_stops_at_the_first_visible_pendant_conversation(world: World):
+    world.run()
+    for hours in (1, 2, 3, 4):
+        world.rows[TEST_UID].append(_row(NOW + timedelta(hours=hours), source='omi' if hours > 1 else 'desktop'))
+    world.hidden.add((TEST_UID, NOW + timedelta(hours=2)))
+    world.seen_rows = 0
+    world.run(NOW + timedelta(days=2))
+    (reported,) = _events(world, push.DAY_RECORDED_EVENT)
+    assert reported['visible_conversation_within_24h'] is True
+    # The desktop row, the hidden pendant row, then the visible one: nothing after it is read.
+    assert world.seen_rows == 3
+
+
+def test_a_24h_read_cut_before_a_visible_conversation_is_flagged(world: World, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(push, 'OUTCOME_SEEN_ROWS', 2)
+    world.run()
+    for hours in (1, 2, 3):
+        world.rows[TEST_UID].append(_row(NOW + timedelta(hours=hours)))
+        if hours < 3:
+            world.hidden.add((TEST_UID, NOW + timedelta(hours=hours)))
+    world.run(NOW + timedelta(days=2))
+    (reported,) = _events(world, push.DAY_RECORDED_EVENT)
+    assert reported['visible_conversation_within_24h'] is False and reported['rows_truncated'] is True
 
 
 def test_an_outcome_posthog_did_not_take_is_kept_for_a_later_pass(world: World):
     world.add(CONTROL_UID)
     world.run()
     world.accept = lambda event: event != push.DAY_RECORDED_EVENT
-    world.run(NOW + timedelta(days=1))
+    world.run(NOW + timedelta(days=2))
     assert len(push.claims.pending_dues(CONTROL_UID)) == 2
     world.accept = lambda event: True
-    world.run(NOW + timedelta(days=1, hours=1, minutes=1))
+    world.run(NOW + timedelta(days=2, hours=1, minutes=1))
     assert len([p for u, e, p in world.events if u == CONTROL_UID and e == push.DAY_RECORDED_EVENT]) == 1
 
 
-def test_seven_days_after_the_first_due_moment_reports_the_days_worn_and_the_guard(world: World):
+def test_a_day_after_the_seven_days_reports_the_days_worn_and_the_guard(world: World):
     world.add(CONTROL_UID)
     world.run()
     # Pendant conversations on days 1 (twice) and 4; a phone one on day 2 does not count.
     for hours, source in ((3, 'omi'), (5, 'omi'), (50, 'phone'), (75, 'omi')):
         world.rows[CONTROL_UID].append(_row(NOW + timedelta(hours=hours), source=source))
     world.tokens[CONTROL_UID] = []  # every token invalidated since
-    world.app_active[CONTROL_UID] = NOW + timedelta(hours=20)  # opened on day 1 only
-    world.app_active[TEST_UID] = NOW + timedelta(days=3)
-    world.run(NOW + timedelta(days=7))
+    # First due on silent day 1: silent days 2 and 3 could still bring a push, so the guard counts
+    # from 24 hours after silent day 3's due moment.
+    world.app_active[CONTROL_UID] = NOW + timedelta(days=2, hours=20)
+    world.app_active[TEST_UID] = NOW + timedelta(days=3, hours=1)
+    world.run(NOW + timedelta(days=7, minutes=5))
+    assert _events(world, push.RECORDING_DAYS_EVENT) == []
+    world.run(NOW + timedelta(days=8))
     (properties,) = [p for u, e, p in world.events if u == CONTROL_UID and e == push.RECORDING_DAYS_EVENT]
     assert properties == {
         '$feature/skip-day-silence-push': 'control',
@@ -891,12 +1035,28 @@ def test_seven_days_after_the_first_due_moment_reports_the_days_worn_and_the_gua
         'push_tokens_at_first_due': 1,
         'push_tokens': 0,
         'notifications_enabled': True,
-        'mobile_app_active_after_day_1': False,
+        'mobile_app_active_after_first_silence': False,
     }
     (test,) = [p for u, e, p in world.events if u == TEST_UID and e == push.RECORDING_DAYS_EVENT]
-    assert test['mobile_app_active_after_day_1'] is True and test['push_tokens'] == 1
-    world.run(NOW + timedelta(days=8))
+    assert test['mobile_app_active_after_first_silence'] is True and test['push_tokens'] == 1
+    world.run(NOW + timedelta(days=9))
     assert len([1 for u, e, _p in world.events if u == CONTROL_UID and e == push.RECORDING_DAYS_EVENT]) == 1
+
+
+@pytest.mark.parametrize('silent_hours, first_silent_day', [(30, 1), (54, 2), (78, 3)])
+def test_the_uninstall_guard_counts_from_a_day_after_the_first_silences_last_due_moment(
+    world: World, silent_hours: int, first_silent_day: int
+):
+    world.add(TEST_UID, silent_hours=silent_hours)
+    world.run()
+    ((_uid, _event, exposure),) = world.events
+    assert exposure['silent_day'] == first_silent_day
+    assert push.claims.follow(TEST_UID) == push.claims.Follow(int(NOW.timestamp()), 1, first_silent_day)
+    last_due = NOW + timedelta(days=push.MAX_SILENT_DAYS - first_silent_day)
+    world.app_active[TEST_UID] = last_due + timedelta(hours=23)
+    world.run(NOW + timedelta(days=8))
+    (properties,) = _events(world, push.RECORDING_DAYS_EVENT)
+    assert properties['mobile_app_active_after_first_silence'] is False
 
 
 # ------------------------------------------------------------------ the job's entry
@@ -949,8 +1109,9 @@ def test_the_dry_run_counts_connected_accounts_on_its_pass_line(world: World, mo
     with caplog.at_level(logging.INFO):
         outcomes = world.run()
     assert outcomes[push.WOULD_SEND] == 1 and outcomes['connected_upload_unfinished'] == 1
-    assert 'skip_day_silence_push pass mode=dry_run wearers=2 in_hour=2 due=1 connected_no_conversation=1 sent=0' in (
-        caplog.text
+    assert (
+        'skip_day_silence_push pass mode=dry_run complete=True wearers=2 in_hour=2 due=1 connected_no_conversation=1 '
+        'sent=0' in caplog.text
     )
     assert f'would_send uid={CONTROL_UID}' not in caplog.text
 
@@ -958,7 +1119,7 @@ def test_the_dry_run_counts_connected_accounts_on_its_pass_line(world: World, mo
 def test_a_connected_test_arm_account_keeps_the_24h_push(world: World):
     world.add(TEST_UID, paid=True)
     world.capture = {TEST_UID: 'upload_arrived'}
-    world.run(NOW - timedelta(hours=1))  # the index
+    world.run(NOW - timedelta(minutes=15))  # the previous tick
     assert push.handles(TEST_UID, NOW) is False
     old, new = world.tick(NOW)
     assert old[old_push.SENT] == 1 and new['connected_upload_arrived'] == 1

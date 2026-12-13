@@ -2,16 +2,18 @@
 week gets one push on each of up to 3 silent days in a row (Nik, 2026-12-13, wear goal).
 Pre-registration: product/experiments/skip-day-silence-push.md.
 
-Runs inside the notifications job (every 15 minutes), after the first-week pass.
+Runs inside the notifications job (every 15 minutes), after the first-week pass; a tick whose
+first-week pass timed out skips it (that pass may still hold its workers).
 ``SKIP_DAY_SILENCE_PUSH_MODE`` is ``off`` unless set: ``dry_run`` keeps the wearer index and logs
 who would be due, writing nothing else but its own de-dup key (no claim, no PostHog event, no
 push); ``on`` runs the experiment.
 
 Who is due, the same for both arms:
 
-- any plan, past week one: the first proven Omi-pendant conversation (the first-week rule's own
-  reading, ``first_week.first_pendant_conversation``) ended more than 7 local days before today, so
-  the first-week rule owns days 1 to 7 and the two never share a day;
+- any plan, past the first-week rule's days: the first proven Omi-pendant conversation (that rule's
+  own reading, ``first_week.first_pendant_conversation``, kept in Redis since it never changes)
+  ended more than 14 local days before today, so the first-week rule's week and the 14 days its
+  outcome counts never share a day with this rule;
 - wore it this week: a pendant conversation the phone app relayed ended in the last 7 days;
 - silent: no conversation of a pendant source, proven or not, ended in the previous 24 hours. A
   conversation from the phone's own microphone or another device does not end the silence. The
@@ -21,10 +23,11 @@ Who is due, the same for both arms:
   comes 24 hours or more after the last pendant conversation ended. Recording again starts a new
   silence. At most 3 due moments per silence, one per local day;
 - no capture reached the server without a conversation (``notification_db.capture_since``): no
-  offline upload arrived and no capture socket opened in the previous 24 hours, and no upload since
-  the last pendant conversation is still unfinished (processing, held or partial). Such an account
-  had its pendant connected but got no conversation (parked or late audio), so it is not told to
-  put it on; it is no due moment in either arm and keeps today's pushes;
+  offline upload that made no conversation arrived, and no capture socket whose conversation was
+  not kept had audio, in the previous 24 hours, and no upload since the last pendant conversation
+  is still processing, held or partial. Such an account had its pendant connected but got no
+  conversation (parked or late audio), so it is not told to put it on; it is no due moment in
+  either arm and keeps today's pushes;
 - the 10:00 hour of the account's stored time zone (outside the 22:00 to 08:00 quiet hours),
   notifications on, a push token, the account not being deleted.
 
@@ -40,21 +43,28 @@ Arms. Enrollment is the Omi flag store rule ``FLAG_KEY`` (absent, inactive or 0%
 and the arm is a separate hash of the uid (``ARM_HASH_KEY``), half each, never the first-week
 arm's. ``control`` gets no new push: a paying owner keeps the 24 to 72 h silent-device push as
 today, everyone else gets nothing. ``test`` gets this push instead: the 24 to 72 h push is held back
-on a day this pass serves the account (``handles``) and for 7 days after each push it sends, and no
-push goes on a local day another silence push already went. A due moment of either arm takes the
+on a day this pass serves the account (``handles``: only while the last pass read every account in
+its 10:00 hour, under 20 minutes ago) and for 7 days after each push it sends, and no push goes on a
+local day another silence push already went. A due moment of either arm takes the
 same claims, is recorded in PostHog as the exposure before anything is sent, and is counted in
 ``omi_skip_day_silence_push_due_total{arm}`` once PostHog took it. No exposure, no push.
 
 At most one due moment per account per local day (Redis claim, 20 hours), 3 per silence, and
 ``MAX_DUE_PER_DAY`` per UTC day across both arms. Claims are taken before the send and never refunded.
 
-Outcomes, reported by every live pass for every exposed account: 24 hours after each due moment,
-whether a pendant conversation started in those 24 hours (``Skip Day Silence Day Recorded``);
-7 days after the account's first due moment, on how many of those 7 days a pendant conversation
-started, with its push tokens then and at that first due moment, its notification setting and
-whether its phone app called the API after day 1 (``Skip Day Recording Days``). Push opt-out at the
-OS level is not visible to the server: the app does not report it and FCM accepts sends to a muted
-device.
+A refusal that holds all of the 10:00 hour (past the streak or the cap, the first-week rule's
+days, no pendant conversation, connected) is kept in Redis for the local day, so the hour's later
+ticks read nothing again for it.
+
+Outcomes, reported by every live pass for every exposed account, each read a day after its window
+closes so late rows (offline uploads) count in both arms: for the 24 hours after each due moment,
+whether a visible pendant conversation started, whether any pendant row did (a hidden v3
+recording row included) and whether the read was cut (``Skip Day Silence Day Recorded``); for the
+7 days after the account's first due moment, on how many a pendant conversation started, with its
+push tokens then and at that first due moment, its notification setting and whether its phone
+app called the API from 24 hours after the last due moment its first silence could have had
+(``Skip Day Recording Days``). Push opt-out at the OS level is not visible to the server: the app
+does not report it and FCM accepts sends to a muted device.
 """
 
 from __future__ import annotations
@@ -107,6 +117,9 @@ MAX_SILENT_DAYS = 3
 WORN_WITHIN = timedelta(days=7)
 OUTCOME_AFTER = timedelta(hours=24)
 FOLLOW_DAYS = 7
+# Each outcome is read this long after its window closes, so a row that lands late (an offline
+# upload, up to a day after its audio) is counted the same in both arms.
+OUTCOME_READ_DELAY = timedelta(hours=24)
 MAX_OUTCOME_ACCOUNTS_PER_PASS = 200
 OUTCOME_RETRY = timedelta(hours=1)
 
@@ -128,14 +141,21 @@ MAX_WEARERS_PER_PASS = 20000
 # Rows read to find the newest pendant conversation behind a newer one from another source.
 RECENT_WINDOW = timedelta(hours=30)
 RECENT_ROWS = 300
-# Rows read per 24 hours for the outcomes.
+# Rows read per day for the 7-day outcome, and at most this many rows read whole for a due
+# moment's 24 h outcome (the read stops at the first visible pendant conversation). Over 100 left
+# 3% of the replay's first due moments without an answer: accounts with hundreds of hidden rows.
 OUTCOME_ROWS = 200
+OUTCOME_SEEN_ROWS = 500
 
 # The 24 to 72 h silent-device push's gap (silent_device_push.MIN_GAP; tests pin the two).
 OLD_PUSH_GAP = timedelta(days=7)
 # Another silence push started its gap this recently: it went today, so this one does not. Less
 # than the 23 hours between two local 10:00 hours.
 OTHER_PUSH_TODAY = timedelta(hours=20)
+
+# ``handles`` defers to this rule only while a pass read every account in its 10:00 hour this
+# recently: longer than the 15 minutes between two ticks, shorter than two of them.
+HEARTBEAT_FRESH = timedelta(minutes=20)
 
 # Hard ceiling on due moments per UTC day, both arms together (see the PR's replay); it only binds
 # when something is wrong, such as a capture outage that makes every wearer look silent.
@@ -163,11 +183,16 @@ EXPOSURE_NOT_ACCEPTED = 'exposure_not_accepted'
 # A test-arm due moment on a local day another silence push already went: nothing is sent.
 OTHER_PUSH_SENT_TODAY = 'silence_push_today'
 INDEX_CATCHING_UP = 'index_catching_up'
+# The first-week rule's days, its day-14 outcome's included.
+FIRST_WEEK = 'first_week'
 # Refusals of an account whose audio reached the server without a pendant conversation, by record
 # (``notification_db.capture_since``); the pass line sums them as connected_no_conversation.
 CONNECTED_PREFIX = 'connected_'
 _DUE_OUTCOMES = frozenset({SENT, WOULD_SEND, NOT_DELIVERED, CONTROL_DUE, OTHER_PUSH_SENT_TODAY})
 _SPENDS_A_SLOT = _DUE_OUTCOMES | {EXPOSURE_NOT_ACCEPTED}
+# Refusals that hold all of an account's 10:00 hour, so later ticks of the hour read nothing again
+# (``claims.refuse_today``). Not ``recorded_recently``: 24 hours since a conversation can pass inside the hour.
+_HOLDS_ALL_HOUR = frozenset({'silent_too_long', 'spell_cap', 'no_pendant_conversation', FIRST_WEEK})
 
 
 def _counter(name: str, documentation: str, labels: Tuple[str, ...] = ()) -> PrometheusCounter:
@@ -290,23 +315,29 @@ def spell_refusal(uid: str, now: datetime, zone: pytz.BaseTzInfo) -> Tuple[Optio
     return None, Spell(start, day)
 
 
-def day_refusal(uid: str, user: Mapping[str, Any], now: datetime) -> Tuple[Optional[str], Optional[Spell]]:
-    """Why the pass takes no due moment for this account today, from its silence, its week and its
-    first pendant conversation; None (with the silence) when it may. The pass and ``handles`` both ask this."""
-    zone = _zone(user.get('time_zone'))
-    if zone is None:
-        return 'time_zone_unknown', None
+def first_pendant_end(uid: str) -> Optional[datetime]:
+    """When the account's first proven pendant conversation ended (``first_week.first_pendant_conversation``),
+    kept in Redis: it never changes."""
+    cached, end = claims.cached_first(uid)
+    if not cached:
+        first = first_week.first_pendant_conversation(uid)
+        end = int(first.last_activity_at.timestamp()) if first is not None else None
+        claims.cache_first(uid, end)
+    return _epoch_time(end) if end is not None else None
+
+
+def _day_refusal(uid: str, zone: pytz.BaseTzInfo, now: datetime) -> Tuple[Optional[str], Optional[Spell]]:
     refusal, spell = spell_refusal(uid, now, zone)
     if refusal is not None or spell is None:
         return refusal or 'no_spell', None
     if claims.spell_count(uid, int(spell.start.timestamp())) >= MAX_SILENT_DAYS:
         return 'spell_cap', None
-    first = first_week.first_pendant_conversation(uid)
-    if first is None:
+    first_end = first_pendant_end(uid)
+    if first_end is None:
         return 'no_pendant_conversation', None
-    if first_week.day_number(first.last_activity_at, now, zone) <= first_week.LAST_DAY:
-        # The first-week rule's days.
-        return 'first_week', None
+    if first_week.day_number(first_end, now, zone) <= first_week.FOLLOW_DAYS:
+        # The first-week rule's week and the 14 days its outcome counts.
+        return FIRST_WEEK, None
     capture = notification_db.capture_since(uid, spell.start, now - SILENT_AFTER, now)
     if capture is not None:
         # Audio reached the server but no conversation came of it: not told to put it on.
@@ -314,18 +345,44 @@ def day_refusal(uid: str, user: Mapping[str, Any], now: datetime) -> Tuple[Optio
     return None, spell
 
 
+def day_refusal(uid: str, user: Mapping[str, Any], now: datetime) -> Tuple[Optional[str], Optional[Spell]]:
+    """Why the pass takes no due moment for this account today, from its silence, its first weeks
+    and what reached the server; None (with the silence) when it may. The pass and ``handles`` both
+    ask this. A refusal that holds all of the 10:00 hour is kept for the local day."""
+    zone = _zone(user.get('time_zone'))
+    if zone is None:
+        return 'time_zone_unknown', None
+    local_date = now.astimezone(zone).date().isoformat()
+    kept = claims.refused_today(uid, local_date)
+    if kept is not None:
+        return kept, None
+    refusal, spell = _day_refusal(uid, zone, now)
+    if refusal is not None and (refusal in _HOLDS_ALL_HOUR or refusal.startswith(CONNECTED_PREFIX)):
+        claims.refuse_today(uid, local_date, refusal)
+    return refusal, spell
+
+
 def handles(uid: str, now: datetime) -> bool:
     """Whether this rule serves the account today, so the 24 to 72 h silent-device push must not go.
 
-    True for an enrolled test-arm account that a live pass may take a due moment for today: the pass
-    can run, the day's cap has room and ``day_refusal`` has nothing against it (the 10:00 hour,
-    notifications, tokens and deletion are the 24 to 72 h pass's own checks too), or the pass
-    already took today's. A failed read raises: the caller sends nothing rather than risk both pushes.
+    True for an enrolled test-arm account that a live pass will reach today and may take a due
+    moment for: the pass can run, the last one read every account in its 10:00 hour less than
+    ``HEARTBEAT_FRESH`` ago (index caught up, nothing cut or left for lack of time), the account's
+    cached time zone is in its 10:00 hour, the day's cap has room and ``day_refusal`` has nothing
+    against it (notifications, tokens and deletion are the 24 to 72 h pass's own checks too); or
+    the pass already took today's. A failed read raises: the caller sends nothing rather than risk
+    both pushes.
     """
     if not runnable() or arm(uid) != TEST:
         return False
     if claims.claimed_today(uid):
         return True
+    beat = claims.last_beat()
+    if beat is None or now.timestamp() - beat > HEARTBEAT_FRESH.total_seconds():
+        return False
+    # The time zone the pass itself goes by (cached each day for every indexed account).
+    if first_week.hour_refusal({'time_zone': claims.cached_time_zones([uid]).get(uid)}, now) is not None:
+        return False
     if claims.daily_count(_utc_day(now)) >= MAX_DUE_PER_DAY:
         return False
     user = notification_db.get_silent_device_user(uid)
@@ -418,6 +475,26 @@ async def _time_zones(uids: List[str]) -> Dict[str, Optional[str]]:
 # ------------------------------------------------------------------ outcomes
 
 
+def _day_outcome(uid: str, due_at: datetime) -> Dict[str, bool]:
+    """A due moment's 24 h outcome: whether a visible pendant conversation, and whether any pendant
+    row (a hidden v3 recording row included), started in the 24 hours from it, and whether the
+    read was cut off before it found a visible one. The read stops at the first visible one."""
+    recorded = visible = False
+    read = 0
+    for row in notification_db.iter_conversations_seen(uid, due_at, due_at + OUTCOME_AFTER, OUTCOME_SEEN_ROWS):
+        read += 1
+        if row.source in notification_db.OMI_DEVICE_SOURCES:
+            recorded = True
+            if row.visible:
+                visible = True
+                break
+    return {
+        'visible_conversation_within_24h': visible,
+        'recorded_within_24h': recorded,
+        'rows_truncated': not visible and read >= OUTCOME_SEEN_ROWS,
+    }
+
+
 def _recorded_within(uid: str, start: datetime, window: timedelta, rows: int) -> Tuple[bool, bool]:
     """Whether a pendant conversation started in ``[start, start + window)``, and whether the read was cut off."""
     found = notification_db.get_conversations_from(uid, start, rows)
@@ -436,13 +513,13 @@ def _report_account_outcomes(uid: str, now: datetime) -> str:
     retry = False
     for due_epoch, due in sorted(claims.pending_dues(uid).items()):
         due_at = _epoch_time(due_epoch)
-        if now - due_at < OUTCOME_AFTER:
+        if now - due_at < OUTCOME_AFTER + OUTCOME_READ_DELAY:
             continue
-        recorded, _cut = _recorded_within(uid, due_at, OUTCOME_AFTER, OUTCOME_ROWS)
+        seen = _day_outcome(uid, due_at)
         if not claims.take_due(uid, due_epoch):
             continue
         properties = {
-            'recorded_within_24h': recorded,
+            **seen,
             'silent_day': due.silent_day,
             'due_index': due.due_index,
             'first_due': due.due_index == 1,
@@ -453,7 +530,7 @@ def _report_account_outcomes(uid: str, now: datetime) -> str:
     first_due = _epoch_time(follow.first_due_epoch)
     follow_end = first_due + timedelta(days=FOLLOW_DAYS)
     settled = claims.account_settled(uid)
-    if not settled and now >= follow_end:
+    if not settled and now >= follow_end + OUTCOME_READ_DELAY:
         days, truncated = 0, False
         for day in range(FOLLOW_DAYS):
             recorded, cut = _recorded_within(uid, first_due + timedelta(days=day), timedelta(days=1), OUTCOME_ROWS)
@@ -462,6 +539,10 @@ def _report_account_outcomes(uid: str, now: datetime) -> str:
         user = notification_db.get_silent_device_user(uid) or {}
         tokens = len(_push_tokens(uid, user))
         app_active = skip_db.get_mobile_app_last_active(uid)
+        # The uninstall guard both arms share: an uninstalled app calls nothing. Counted from 24 hours
+        # after the last due moment the first silence could have had, so no push of either arm's
+        # opened it (a test-arm push goes on silent days 1 to 3, a tap on it opens the app).
+        guard_from = first_due + timedelta(days=MAX_SILENT_DAYS - follow.first_silent_day) + OUTCOME_AFTER
         settled = True
         if claims.settle_account(uid):
             properties = {
@@ -470,9 +551,7 @@ def _report_account_outcomes(uid: str, now: datetime) -> str:
                 'push_tokens_at_first_due': follow.push_tokens,
                 'push_tokens': tokens,
                 'notifications_enabled': user.get('notifications_enabled') is not False,
-                # The uninstall guard both arms share: an uninstalled app calls nothing. Day 1 is left
-                # out, where a tap on the push itself opens the app.
-                'mobile_app_active_after_day_1': app_active is not None and app_active >= first_due + OUTCOME_AFTER,
+                'mobile_app_active_after_first_silence': app_active is not None and app_active >= guard_from,
             }
             if not _emit(uid, RECORDING_DAYS_EVENT, arm_for(uid), properties):
                 claims.unsettle_account(uid)
@@ -482,8 +561,8 @@ def _report_account_outcomes(uid: str, now: datetime) -> str:
         claims.drop_outcomes(uid)
         return 'outcomes_reported'
     next_at = min(
-        [epoch + int(OUTCOME_AFTER.total_seconds()) for epoch in pending]
-        + ([] if settled else [int(follow_end.timestamp())])
+        [epoch + int((OUTCOME_AFTER + OUTCOME_READ_DELAY).total_seconds()) for epoch in pending]
+        + ([] if settled else [int((follow_end + OUTCOME_READ_DELAY).timestamp())])
     )
     if retry or next_at <= now_epoch:
         next_at = max(next_at, now_epoch + int(OUTCOME_RETRY.total_seconds()))
@@ -620,7 +699,11 @@ def _consider(uid: str, now: datetime, dry_run: bool, clock: _PassClock) -> str:
         EXPOSURE_NOT_ACCEPTED_TOTAL.labels(arm=arm_name).inc()
         logger.error('skip_day_silence_push exposure_not_accepted uid=%s silent_day=%d arm=%s', uid, day, arm_name)
         return EXPOSURE_NOT_ACCEPTED
-    claims.record_exposure(uid, claims.Follow(due_epoch, len(tokens)), due_epoch + int(OUTCOME_AFTER.total_seconds()))
+    claims.record_exposure(
+        uid,
+        claims.Follow(due_epoch, len(tokens), day),
+        due_epoch + int((OUTCOME_AFTER + OUTCOME_READ_DELAY).total_seconds()),
+    )
     DUE_TOTAL.labels(arm=arm_name).inc()
     if arm_name != TEST:
         logger.info('skip_day_silence_push would_send uid=%s silent_day=%d arm=%s', uid, day, arm_name)
@@ -692,6 +775,9 @@ async def run_skip_day_silence_push(now: Optional[datetime] = None) -> Optional[
     in_hour: List[str] = []
     day = _utc_day(now)
     room = MAX_DUE_PER_DAY - await run_blocking(db_executor, claims.daily_count, day)
+    # Whether this pass reads every indexed account in its 10:00 hour; only then may the next
+    # tick's 24 to 72 h pass defer to this rule (``handles``).
+    complete = caught_up and room > 0
     if not caught_up:
         outcomes[INDEX_CATCHING_UP] = 1
     elif room <= 0:
@@ -704,6 +790,8 @@ async def run_skip_day_silence_push(now: Optional[datetime] = None) -> Optional[
         if len(members) >= MAX_WEARERS_PER_PASS:
             # Newest first, so the accounts left out wore longest ago: raise the ceiling.
             logger.error('skip_day_silence_push wearers_truncated limit=%d', MAX_WEARERS_PER_PASS)
+            outcomes['wearers_truncated'] = 1
+            complete = False
         zones = await _time_zones(list(members))
         for uid in members:
             refusal = first_week.hour_refusal({'time_zone': zones.get(uid)}, now)
@@ -741,12 +829,16 @@ async def run_skip_day_silence_push(now: Optional[datetime] = None) -> Optional[
                 room = 0
             elif result in _SPENDS_A_SLOT:
                 room -= 1
+    complete = complete and not any(outcomes[name] for name in ('deferred_budget', DAILY_CAP, PAST_CUTOFF))
+    if complete:
+        await run_blocking(db_executor, claims.beat, int(now.timestamp()))
     if not dry_run:
         await _report_outcomes(now, started, deadline, outcomes)
     logger.info(
-        'skip_day_silence_push pass mode=%s wearers=%d in_hour=%d due=%d connected_no_conversation=%d sent=%d '
-        'duration_s=%.1f outcomes=%s',
+        'skip_day_silence_push pass mode=%s complete=%s wearers=%d in_hour=%d due=%d connected_no_conversation=%d '
+        'sent=%d duration_s=%.1f outcomes=%s',
         current_mode,
+        complete,
         len(members),
         len(in_hour),
         sum(outcomes[name] for name in _DUE_OUTCOMES),

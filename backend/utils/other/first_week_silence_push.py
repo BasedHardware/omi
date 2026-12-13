@@ -44,10 +44,11 @@ account, and ``MAX_DUE_PER_DAY`` per UTC day across both arms. Claims are taken 
 and never refunded.
 
 Outcomes, reported by every live pass for every exposed account (a Redis index of them, whenever
-its first week was): 24 hours after each due moment, whether a conversation started in those 24
-hours (``First Week Silence Day Recorded``, with the due moment's ``due_index`` and
-``first_due``); from local day 15, the number of days 1 to 14 with a conversation (``First Week
-Recording Days``).
+its first week was), each read a day after its window closes so late rows (offline uploads) count
+in both arms: for the 24 hours after each due moment, whether a visible conversation started,
+whether any row did (a hidden v3 recording row included) and whether the read was cut (``First
+Week Silence Day Recorded``, with the due moment's ``due_index`` and ``first_due``); from local
+day 16, the number of days 1 to 14 with a conversation (``First Week Recording Days``).
 
 Measuring it: every send adds one to ``omi_first_week_silence_push_sent_total`` and logs
 ``first_week_silence_push sent uid=... day=...``; a control due moment logs ``would_send ...
@@ -107,6 +108,12 @@ MAX_PER_WEEK = 6
 FOLLOW_DAYS = 14
 SILENT_AFTER = timedelta(hours=24)
 OUTCOME_AFTER = timedelta(hours=24)
+# Each outcome is read this long after its window closes, so a row that lands late (an offline
+# upload, up to a day after its audio) is counted the same in both arms.
+OUTCOME_READ_DELAY = timedelta(hours=24)
+# At most this many rows read whole for a due moment's 24 h outcome; the read stops at the first
+# visible conversation.
+OUTCOME_SEEN_ROWS = 500
 # Exposed accounts whose outcomes one pass may report, and when to try again after PostHog did not take one.
 MAX_OUTCOME_ACCOUNTS_PER_PASS = 200
 OUTCOME_RETRY = timedelta(hours=1)
@@ -388,16 +395,22 @@ def _report_account_outcomes(uid: str, now: datetime) -> str:
     retry = False
     for due_epoch, due in sorted(claims.pending_dues(uid).items()):
         due_at = datetime.fromtimestamp(due_epoch, tz=timezone.utc)
-        if now - due_at < OUTCOME_AFTER:
+        if now - due_at < OUTCOME_AFTER + OUTCOME_READ_DELAY:
             continue
-        # The first conversation started at or after the due moment decides it.
-        after = notification_db.get_conversations_from(uid, due_at, 1)
-        recorded = bool(after) and after[0].created_at - due_at <= OUTCOME_AFTER
+        # Read until the first visible conversation; any row, a hidden v3 recording row included, is recorded.
+        read, visible = 0, False
+        for row in notification_db.iter_conversations_seen(uid, due_at, due_at + OUTCOME_AFTER, OUTCOME_SEEN_ROWS):
+            read += 1
+            if row.visible:
+                visible = True
+                break
         if not claims.take_due(uid, due_epoch):
             continue
         day = due.day if due.day is not None else day_number(first_ended, due_at, zone)
         properties = {
-            'recorded_within_24h': recorded,
+            'visible_conversation_within_24h': visible,
+            'recorded_within_24h': read > 0,
+            'rows_truncated': not visible and read >= OUTCOME_SEEN_ROWS,
             'day': day,
             'due_index': due.due_index,
             'first_due': due.due_index == 1,
@@ -407,7 +420,7 @@ def _report_account_outcomes(uid: str, now: datetime) -> str:
             claims.record_due(uid, due_epoch, due.arm, due.due_index or 0, day)
             retry = True
     settled = claims.account_settled(uid)
-    if not settled and day_number(first_ended, now, zone) > FOLLOW_DAYS:
+    if not settled and now >= _follow_end(first_ended, zone) + OUTCOME_READ_DELAY:
         first_created = datetime.fromtimestamp(follow.first_created_epoch, tz=timezone.utc)
         rows = notification_db.get_conversations_from(uid, first_created, _FOLLOW_ROWS)
         settled = True
@@ -425,8 +438,8 @@ def _report_account_outcomes(uid: str, now: datetime) -> str:
         claims.drop_outcomes(uid)
         return 'outcomes_reported'
     next_at = min(
-        [epoch + int(OUTCOME_AFTER.total_seconds()) for epoch in pending]
-        + ([] if settled else [int(_follow_end(first_ended, zone).timestamp())])
+        [epoch + int((OUTCOME_AFTER + OUTCOME_READ_DELAY).total_seconds()) for epoch in pending]
+        + ([] if settled else [int((_follow_end(first_ended, zone) + OUTCOME_READ_DELAY).timestamp())])
     )
     if retry or next_at <= now_epoch:
         next_at = max(next_at, now_epoch + int(OUTCOME_RETRY.total_seconds()))
@@ -554,7 +567,7 @@ def _consider(uid: str, user: Mapping[str, Any], now: datetime, dry_run: bool, c
         logger.error('first_week_silence_push exposure_not_accepted uid=%s day=%d arm=%s', uid, day, arm_name)
         return EXPOSURE_NOT_ACCEPTED
     follow = claims.Follow(int(first.last_activity_at.timestamp()), int(first.created_at.timestamp()), time_zone)
-    claims.record_exposure(uid, follow, due_epoch + int(OUTCOME_AFTER.total_seconds()))
+    claims.record_exposure(uid, follow, due_epoch + int((OUTCOME_AFTER + OUTCOME_READ_DELAY).total_seconds()))
     DUE_TOTAL.labels(arm=arm_name).inc()
     if arm_name != TEST:
         logger.info('first_week_silence_push would_send uid=%s day=%d arm=%s', uid, day, arm_name)
@@ -688,12 +701,15 @@ async def run_first_week_silence_push(now: Optional[datetime] = None) -> Optiona
     return outcomes
 
 
-async def run_first_week_silence_pass(run_locked: bool) -> None:
+async def run_first_week_silence_pass(run_locked: bool) -> bool:
     """The job's entry: no pass without the job's run lock, off reads nothing, and neither a
-    failure nor a hang escapes (the pass is given up at its timeout)."""
+    failure nor a hang escapes (the pass is given up at its timeout). True when it timed out: its
+    workers may still be busy, so the job runs no later pass that tick."""
     if not run_locked or mode() == MODE_OFF:
-        return
+        return False
     try:
         await asyncio.wait_for(run_first_week_silence_push(), timeout=PASS_TIMEOUT_SECONDS)
     except Exception as error:
         logger.error('first_week_silence_push pass failed error_type=%s', type(error).__name__)
+        return isinstance(error, TimeoutError)
+    return False
