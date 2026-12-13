@@ -36,9 +36,9 @@ def racer_canonical(view, item, job, now, *, empty_evidence=True):
         # A racer computed its own result; only its chain position waits on the
         # canonical output, never on the canonical upload's other units (SCA-6158).
         settled_ledger=not racer_unsettled_ledger_enabled(),
-        empty_racer=empty_evidence
-        and projection_gone_target_head_enabled()
-        and (job.get('result') or {}).get('outcome') in EMPTY_OUTCOMES,
+        empty_racer=projection_gone_target_head_enabled() and (job.get('result') or {}).get('outcome') in EMPTY_OUTCOMES
+        # Silence projects with no evidence check; no_recoverable_speech needs its terminal evidence.
+        and (empty_evidence or (job.get('result') or {}).get('outcome') == 'silence'),
     )
 
 

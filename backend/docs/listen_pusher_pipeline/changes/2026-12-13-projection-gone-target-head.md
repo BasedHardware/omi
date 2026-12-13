@@ -25,7 +25,9 @@ stops the owner walk with no bound, so the generic 24 h poison-head rule never s
   `no_recoverable_speech` canonical, only for a racer whose own result is `silence` or `no_recoverable_speech`.
   Neither side has a transcript, so the alias receipt is the ordinary no-text `source_alias` receipt and nothing is
   lost. A `no_recoverable_speech` racer must first carry the terminal-empty evidence its own projection requires
-  (`recovery_version` 1, a valid recovery payload, audio seconds within 0.1 s): `projection_park.empty_evidence`.
+  (`recovery_version` 1, a valid recovery payload, finite audio seconds within 0.1 s): `projection_park.empty_evidence`.
+  `project_racer_alias` reads that payload only after a first alias pass without it waits, so a replay or an alias
+  onto a canonical with text never reads storage. A `silence` racer needs no evidence, as in its own projection.
   Counted as `omi_batch_pipeline_source_reuse_total{event="empty_alias"}`. A racer with its own transcript still
   never aliases an empty canonical.
 - **Gone-target park (`utils/batch_pipeline/projection_park.py`).** A walk head refused with
@@ -38,13 +40,16 @@ stops the owner walk with no bound, so the generic 24 h poison-head rule never s
   conversation as `conversation_deleted`. A restored, redirected-live or briefly missing conversation passes the
   guard, so the row keeps its ordinary wait. A `deleted_target` refusal from one part of a multipart result never
   parks: the other parts plan their own outputs. For `canonical_source_unavailable`, the source row must still
-  belong to another segment, the canonical must have settled (upload complete, job `committed`, projection and every
+  belong to another segment, the canonical must have settled (upload complete, job `committed`, no resumable
+  privacy hold, a settled ledger when `BATCH_SOURCE_RACER_UNSETTLED_LEDGER_ENABLED` is off, projection and every
   receipt neither pending nor persisted) and `current()` must still return nothing. A canonical that is still
   finishing is waited on, however old the racer is. A privacy refusal keeps its own disposition.
 - **Privacy hold after a release.** A privacy hold on a released row (`projection_redriven_at`) no longer names it
   as the owner watermark. The release already moved the chain past it, so the old write rewound the watermark
   behind rows projected since and stalled the walk.
-- **What the park writes.** The quarantined receipt, the owner watermark, job `recovery_state: held`, ledger
+- **What the park writes.** The hold never claims the row's source-reuse range (`claim()` runs before the
+  quarantined disposition is set, so a claim would mark an incomplete canonical that later racers wait on forever).
+  The quarantined receipt, the owner watermark, job `recovery_state: held`, ledger
   `quarantined_segment_ids`, and `projection_park_reason` (`canonical_source_unavailable` or `deleted_target`) on
   the result row. It writes no conversation and never claims the canonical's source range. The result, its
   artifact and the audio stay for reviewed recovery, as with every `quarantine_held` row. Release re-drives a held

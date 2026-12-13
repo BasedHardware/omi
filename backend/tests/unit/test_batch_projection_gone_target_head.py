@@ -243,36 +243,85 @@ def test_empty_racer_without_terminal_evidence_never_aliases_an_empty_canonical(
 
 
 @pytest.mark.parametrize(
-    ('own', 'version', 'payload', 'expected'),
+    ('version', 'payload', 'expected_load'),
     [
-        ('success', None, None, True),
-        ('silence', None, None, True),
-        ('no_recoverable_speech', None, None, False),
-        ('no_recoverable_speech', 1, {'audio_seconds': 99.0}, False),
-        ('no_recoverable_speech', 1, {'audio_seconds': 4.0, 'outcome': 'no_recoverable_speech'}, False),
+        (None, None, False),
+        (1, {'audio_seconds': 99.0}, True),
+        (1, {'audio_seconds': float('nan')}, True),
+        (1, ['not', 'a', 'payload'], True),
+        (1, {'audio_seconds': 4.0, 'outcome': 'no_recoverable_speech'}, True),
     ],
 )
-def test_empty_evidence_follows_the_terminal_empty_projection_rule(own, version, payload, expected):
+def test_empty_evidence_refuses_payloads_projection_would_refuse(version, payload, expected_load):
     item = SimpleNamespace(duration_seconds=4.0)
-    entry = {'result': {'outcome': own}, **({'recovery_version': version} if version else {})}
+    entry = {'result': {'outcome': 'no_recoverable_speech'}, **({'recovery_version': version} if version else {})}
     loads = []
 
     def load():
         loads.append(1)
         return payload
 
-    assert projection_park.empty_evidence(load, item, {}, entry) is expected
-    # The payload is read only for a recorded no_recoverable_speech racer.
-    assert bool(loads) == (version == 1)
+    assert projection_park.empty_evidence(load, item, entry) is False
+    assert bool(loads) == expected_load
 
 
 def test_empty_evidence_accepts_the_recovery_payload_projection_accepts(monkeypatch):
     monkeypatch.setattr(projection_park, 'result_outcome', lambda payload: 'no_recoverable_speech')
     item = SimpleNamespace(duration_seconds=4.0)
     entry = {'result': {'outcome': 'no_recoverable_speech'}, 'recovery_version': 1}
-    assert projection_park.empty_evidence(lambda: {'audio_seconds': 4.05}, item, {}, entry)
-    monkeypatch.setenv(SWITCH, 'false')
-    assert projection_park.empty_evidence(lambda: {}, item, {}, {**entry, 'recovery_version': None})
+    assert projection_park.empty_evidence(lambda: {'audio_seconds': 4.05}, item, entry)
+
+
+def unreadable():
+    raise FileNotFoundError('result artifact cleaned up')
+
+
+def racer_alias(store, copy, binding, now, load=unreadable):
+    job, entry = read(store, COPY)
+    return projection_park.project_racer_alias(
+        store, copy, binding, now, policy=POLICY, job=job, entry=entry, load_payload=load
+    )
+
+
+def test_racer_alias_reads_no_payload_for_a_text_canonical_or_a_replay():
+    # Re-review of #28383: the evidence read must not run before an alias that never needed it.
+    store, copy, binding = racer(own='no_recoverable_speech', canonical='success')
+    patch_document(store, store.ref('results', COPY), {'recovery_version': 1})
+    assert racer_alias(store, copy, binding, NOW)
+    assert store.ref('results', COPY).get().to_dict()['projection']['disposition'] == 'source_alias'
+    assert racer_alias(store, copy, binding, NOW + 1)  # replay
+
+
+@pytest.mark.parametrize('own', ['no_recoverable_speech', 'silence'])
+def test_racer_alias_onto_an_empty_canonical_needs_evidence_only_for_no_recoverable_speech(own, monkeypatch):
+    store, copy, binding = racer(own=own)
+    patch_document(store, store.ref('results', COPY), {'recovery_version': 1})
+    if own == 'no_recoverable_speech':
+        with pytest.raises(CanonicalSourceUnavailable) as raised:
+            racer_alias(store, copy, binding, NOW, load=lambda: {'audio_seconds': 99.0})
+        assert raised.value.empty_evidence is False
+        monkeypatch.setattr(projection_park, 'result_outcome', lambda payload: 'no_recoverable_speech')
+        assert racer_alias(store, copy, binding, NOW, load=lambda: {'audio_seconds': copy.duration_seconds})
+    else:
+        assert racer_alias(store, copy, binding, NOW)
+    assert store.ref('results', COPY).get().to_dict()['projection']['disposition'] == 'source_alias'
+
+
+@pytest.mark.parametrize('case', ['privacy_hold', 'unsettled_ledger'])
+def test_racer_behind_a_canonical_that_can_still_resume_is_never_parked(case, monkeypatch):
+    store, copy, binding = settled_unaliasable()
+    if case == 'privacy_hold':
+        patch_document(store, store.ref('results', SOURCE), {'projection_privacy_refusal': {'version': 1}})
+    else:
+        monkeypatch.setenv('BATCH_SOURCE_RACER_UNSETTLED_LEDGER_ENABLED', 'false')
+        content = store.ref('jobs', SOURCE).get().to_dict()['projection_binding']['content_id']
+        ledger = sync_content_ledger_ref(store.client, UID, content)
+        store.client.rows[ledger.path]['status'] = 'processing'
+    error = refusal(store, copy, binding, NOW)
+    job, entry = read(store, COPY)
+    rows = deepcopy(store.client.rows)
+    assert not park_head(store, COPY, job, entry, binding, error, NOW + PARK_AGE_SECONDS)
+    assert store.client.rows == rows
 
 
 # Shape (b): an own-source row whose planned output (or donor) is a deleted conversation.
@@ -432,6 +481,18 @@ def test_kill_switch_off_keeps_both_heads_waiting(lane, monkeypatch):
     rows = deepcopy(store.client.rows)
     assert not park_head(store, COPY, job, entry, binding, canonical, NOW + 10 * PARK_AGE_SECONDS)
     assert store.client.rows == rows
+
+
+def test_deleted_target_park_never_claims_the_source_range(lane):
+    # Re-review of #28383: a quarantined hold that claimed its source range (complete=False) left
+    # every later racer of the same audio waiting on a canonical that never completes.
+    f = lane
+    gone(f, 'tombstone')
+    patch_document(f.store, f.store.ref('jobs', 'head'), {'source_reuse_key': KEY})
+    error = deleted_refusal(f, COMMITTED + 1)
+    job, entry = head(f)
+    assert park_head(f.store, 'head', job, entry, f.binding, error, COMMITTED + PARK_AGE_SECONDS)
+    assert not f.store.ref(reuse.TABLE, reuse.receipt_id(KEY)).get().exists
 
 
 def test_multipart_deleted_target_is_never_parked(lane):

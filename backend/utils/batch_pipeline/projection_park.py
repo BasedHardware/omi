@@ -24,8 +24,9 @@ from config.batch_pipeline import projection_gone_target_head_enabled
 from config.policy import ProjectionPolicy
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason
 from database.batch_pipeline_projection_protocol import ProjectionReplay
-from database.batch_pipeline_source_projection import racer_canonical
-from database.batch_pipeline_source_reuse import TABLE, receipt_id
+from database.batch_pipeline_source_projection import project_alias, racer_canonical
+from config.batch_pipeline_source_reuse import racer_unsettled_ledger_enabled
+from database.batch_pipeline_source_reuse import TABLE, CanonicalSourceUnavailable, receipt_id
 from database.batch_pipeline_store import FirestoreTransaction
 from utils.batch_pipeline.contracts import WorkItem
 from utils.batch_pipeline.projection_disposition import mirror_assignment
@@ -78,27 +79,46 @@ def _target_deleted(session, transaction, conversation_id: str) -> bool:
     return False
 
 
-def empty_evidence(load_payload, item, job: dict, entry: dict) -> bool:
+def empty_evidence(load_payload, item, entry: dict) -> bool:
     """A ``no_recoverable_speech`` racer carries the terminal-empty evidence its own projection requires.
 
-    Only then may it alias an empty canonical; other racers are unaffected (always True).
+    Only then may it alias an empty canonical (#28140).
     """
-    if (
-        job.get('source_alias')
-        or (entry.get('result') or {}).get('outcome') != 'no_recoverable_speech'
-        or not projection_gone_target_head_enabled()
-    ):
-        return True
     if entry.get('recovery_version') != 1:
         return False
     payload = load_payload()
-    seconds = payload.get('audio_seconds')
-    if not isinstance(seconds, (int, float)) or isinstance(seconds, bool) or abs(seconds - item.duration_seconds) > 0.1:
+    seconds = payload.get('audio_seconds') if isinstance(payload, dict) else None
+    if (
+        not isinstance(seconds, (int, float))
+        or isinstance(seconds, bool)
+        or not math.isfinite(seconds)
+        or abs(seconds - item.duration_seconds) > 0.1
+    ):
         return False
     try:
         return result_outcome(payload) == 'no_recoverable_speech'
     except RecoveryFailure:
         return False
+
+
+def project_racer_alias(store, item, binding, now, *, policy, job: dict, entry: dict, load_payload) -> bool:
+    """``project_alias``, reading a ``no_recoverable_speech`` racer's own payload only when its alias needs it.
+
+    The first pass never reads storage, so a replay or an alias onto a canonical with text behaves as before.
+    Only when that pass waits does a still-unprojected empty racer read its evidence and try once more.
+    """
+    try:
+        return project_alias(store, item, binding, now, policy=policy, empty_evidence=False)
+    except CanonicalSourceUnavailable:
+        if (
+            job.get('source_alias')
+            or entry.get('projection')
+            or (entry.get('result') or {}).get('outcome') != 'no_recoverable_speech'
+            or not projection_gone_target_head_enabled()
+            or not empty_evidence(load_payload, item, entry)
+        ):
+            raise
+    return project_alias(store, item, binding, now, policy=policy, empty_evidence=True)
 
 
 def _canonical_settled(view, row: dict) -> bool:
@@ -110,11 +130,16 @@ def _canonical_settled(view, row: dict) -> bool:
         return False
     job = view.get('jobs', row.get('segment_id'))
     entry = view.get('results', row.get('segment_id'))
+    if job.get('state') != 'committed' or entry.get('projection_privacy_refusal'):
+        return False  # Still computing, or a privacy hold that can resume.
+    content = (job.get('projection_binding') or {}).get('content_id')
+    if not racer_unsettled_ledger_enabled() and content:
+        # current() then waits for the canonical upload's settled ledger.
+        if view.get('content', f"{row.get('owner_id')}/{content}").get('status') != 'completed':
+            return False
     receipts = [entry.get('projection') or {}, *(entry.get('projection_parts') or {}).values()]
-    return (
-        job.get('state') == 'committed'
-        and entry.get('projection_state') not in IN_FLIGHT
-        and not any(receipt.get('state') in IN_FLIGHT for receipt in receipts)
+    return entry.get('projection_state') not in IN_FLIGHT and not any(
+        receipt.get('state') in IN_FLIGHT for receipt in receipts
     )
 
 
@@ -172,6 +197,9 @@ def park_head(
             session.prepare(transaction)
         except ProjectionReplay:
             return None
+        # After the ordinary owner fence: a quarantined hold never claims the source range, or later
+        # racers of the same audio would wait on an incomplete canonical forever.
+        session.allow_source_alias = True
         current = session.entry
         if (
             session.job.get('shadow')
