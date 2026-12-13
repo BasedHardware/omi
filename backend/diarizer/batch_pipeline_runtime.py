@@ -368,7 +368,7 @@ async def run_process(store: Any, artifacts: Any, registry: CollectorRegistry, s
             uncapped_leader=pump_leader,
             # Keep queue freshness inside the adapter's 60s window. Lease
             # checks and the per-pod heartbeat still run every 15s.
-            oldest_min_refresh_seconds=3 * METRICS_SAMPLE_SECONDS,
+            oldest_min_refresh_seconds=2 * METRICS_SAMPLE_SECONDS,
         )
         pump_factory = Pump
         go_endpoint = compute_endpoint()

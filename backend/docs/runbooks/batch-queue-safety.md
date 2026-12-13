@@ -101,7 +101,7 @@ that target; keep their combined effective cadence within 60 seconds.
 GPU workers elect one `worker_queue_metrics` holder per store namespace with a
 30-second lease. Only process index 0 in each pod participates. Its independent
 15-second loop publishes the pod's sampler heartbeat for the GPU busy-time HPA
-signal. The holder samples queue age and ready capacity every 45 seconds plus IO,
+signal. The holder samples queue age and ready capacity every 30 seconds plus IO,
 and also samples worker lifecycle gauges. It renews its lease during slow
 refreshes. Lease-store errors retain advisory fail-open behavior. Timeliness,
 projection and local event gauges keep their prior schedules.
