@@ -207,22 +207,9 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
         _bluetoothPermissionNeedsSettings = permissionStatusIsPermanentDenial(bleStatus);
         updateBluetoothPermission(bleStatus.isGranted);
       } else {
-        // One request for both, so Android shows one Nearby devices dialog: two in a row counted one
-        // "Don't allow" twice and locked the permission on the first visit.
-        const nearby = [Permission.bluetoothScan, Permission.bluetoothConnect];
-        final statuses = await nearby.request();
-        var granted = true;
-        var needsSettings = false;
-        for (final permission in nearby) {
-          final status = statuses[permission] ?? PermissionStatus.denied;
-          if (status.isGranted) continue;
-          granted = false;
-          final rationale =
-              defaultTargetPlatform != TargetPlatform.android || await permission.shouldShowRequestRationale;
-          needsSettings = needsSettings || androidDenialNeedsSettings(status, showsRationale: rationale);
-        }
-        _bluetoothPermissionNeedsSettings = needsSettings;
-        updateBluetoothPermission(granted);
+        final nearby = await requestNearbyDevicesPermission();
+        _bluetoothPermissionNeedsSettings = nearby.needsSettings;
+        updateBluetoothPermission(nearby.granted);
         // Android 11 and below require location permission for BLE scanning
         if (PlatformService.isAndroid) {
           final deviceInfo = await DeviceInfoPlugin().androidInfo;

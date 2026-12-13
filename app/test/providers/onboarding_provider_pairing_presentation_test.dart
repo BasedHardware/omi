@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -13,12 +14,14 @@ import 'package:omi/l10n/app_localizations_en.dart';
 import 'package:omi/pages/onboarding/find_device/pairing_failure_card.dart';
 import 'package:omi/providers/onboarding_provider.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
+import 'package:omi/services/devices/bluetooth_readiness.dart';
 import 'package:omi/services/devices/pairing_failure.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/analytics/analytics_adapter.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
+import 'package:omi/widgets/bluetooth_guidance_listener.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -65,6 +68,18 @@ class DiscoveryDeviceProvider extends AuditDeviceProvider {
 
   @override
   void stopDiscoveryScanning() {}
+}
+
+/// Searches the way the real discovery does: the shared readiness check comes first, and it raises
+/// the global "Permissions Required" prompt while Bluetooth is not allowed.
+class SearchingDeviceProvider extends DiscoveryDeviceProvider {
+  final sources = <String>[];
+
+  @override
+  Future<void> initiateConnection(String source, {bool boundDeviceOnly = false}) async {
+    sources.add(source);
+    await BluetoothReadiness.instance.ensureReady(BluetoothUse.discovery);
+  }
 }
 
 class RecordingAdapter implements AnalyticsAdapter {
@@ -473,6 +488,104 @@ void main() {
       expect(requests, [both, both]);
       expect(find.byKey(const Key('pairing_failure_open_settings')), findsNothing);
       await tester.pumpWidget(const SizedBox());
+    });
+  });
+
+  // A search started while Android's Nearby devices dialog was up raised the shared "Permissions
+  // Required" prompt behind it: it stayed up after Allow and covered the card after "Don't allow".
+  group('Android first visit to Connect', () {
+    const permissions = MethodChannel('flutter.baseflow.com/permissions/methods');
+    final l10n = AppLocalizationsEn();
+    // What a no-prompt read answers (0 denied, 1 granted) and what Android's dialog will answer.
+    late int status;
+    late Completer<int> dialog;
+    late String adapter;
+    late SearchingDeviceProvider device;
+
+    Future<void> pumpFirstVisit(WidgetTester tester) async {
+      // Made in the test's own zone, so completing it runs under the test's fake clock.
+      dialog = Completer<int>();
+      tester.view.physicalSize = const Size(1179, 2556);
+      tester.view.devicePixelRatio = 3;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(polish.host(
+          BluetoothGuidanceListener(isAndroid: true, child: polish.connect(provider, device: device)),
+          platform: TargetPlatform.android));
+      await tester.pump();
+      await tester.pump();
+    }
+
+    // Enough frames for a published prompt to reach the screen.
+    Future<void> settle(WidgetTester tester) async {
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    setUp(() {
+      status = 0;
+      adapter = 'unauthorized';
+      binding.defaultBinaryMessenger.setMockDecodedMessageHandler<Object?>(bluetoothChannel, (_) async => [adapter]);
+      binding.defaultBinaryMessenger.setMockMethodCallHandler(permissions, (call) async {
+        if (call.method == 'requestPermissions') {
+          status = await dialog.future;
+          return {for (final p in call.arguments as List) p as int: status};
+        }
+        if (call.method == 'shouldShowRequestPermissionRationale') return true;
+        return status;
+      });
+      // A fresh launch: no prompt shown or dismissed yet.
+      BluetoothReadiness.instance.onNativeStateChangedForTesting('on');
+      device = SearchingDeviceProvider();
+      provider
+        ..hasBluetoothPermission = false
+        ..deviceProvider = device;
+    });
+    tearDown(() {
+      binding.defaultBinaryMessenger.setMockMethodCallHandler(permissions, null);
+      BluetoothReadiness.instance.onNativeStateChangedForTesting('on');
+    });
+
+    testWidgets('Allow: no shared prompt, and the search starts once allowed', (tester) async {
+      await pumpFirstVisit(tester);
+      await settle(tester);
+      // Android's dialog is up: nothing searches yet, so nothing raises the shared prompt behind it.
+      expect(device.sources, isEmpty);
+      expect(find.text(l10n.permissionsRequired), findsNothing);
+
+      adapter = 'on';
+      dialog.complete(1);
+      await settle(tester);
+      expect(device.sources, ['Onboarding']);
+      expect(find.text(l10n.permissionsRequired), findsNothing);
+      expect(find.byType(PairingFailureCard), findsNothing);
+      expect(find.text(l10n.searchingForDevices), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets("Don't allow: the card shows with Try Again first, and no shared prompt covers it", (tester) async {
+      await pumpFirstVisit(tester);
+      dialog.complete(0);
+      await settle(tester);
+      expect(device.sources, isEmpty);
+      expect(provider.pairingBlockNeedsSettings, isFalse);
+      expect(find.byType(PairingFailureCard), findsOneWidget);
+      expect(
+          tester.widget<OmiButton>(find.byKey(const Key('pairing_failure_retry'))).variant, OmiButtonVariant.primary);
+      expect(find.text(l10n.permissionsRequired), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('iOS keeps the shared prompt for a Bluetooth denial', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      await pumpFirstVisit(tester);
+      dialog.complete(0);
+      await settle(tester);
+      expect(find.text(l10n.permissionsRequired), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+      debugDefaultTargetPlatformOverride = null;
     });
   });
 
