@@ -68,12 +68,24 @@ static uint8_t tx_buffer[512], pusher_temp_data[517], received[512];
 static uint32_t tx_buffer_size;
 static uint16_t current_mtu, packet_next_index, initial_sequence;
 static int audio_tx_sem, calls, failures_left, accepted, received_size;
+static int tx_acquire_err;
 
-static void k_sem_take(int *s, int timeout) { (void)timeout; assert(*s > 0); --*s; }
-static void k_sem_give(int *s) { ++*s; }
+static int transport_bulk_tx_acquire_gen(int timeout, uint32_t *out_gen) {
+    (void)timeout;
+    if (tx_acquire_err) return tx_acquire_err;
+    assert(audio_tx_sem > 0);
+    --audio_tx_sem;
+    if (out_gen) *out_gen = 1U;
+    return 0;
+}
+static void transport_bulk_tx_release_gen(uint32_t token_gen) {
+    (void)token_gen;
+    ++audio_tx_sem;
+}
 static void k_sleep(int delay) { (void)delay; }
 static void on_audio_tx_done(struct bt_conn *conn, void *user_data) {
-    (void)conn; (void)user_data; k_sem_give(&audio_tx_sem);
+    (void)conn;
+    transport_bulk_tx_release_gen((uint32_t)(uintptr_t)user_data);
 }
 
 static int bt_gatt_notify_cb(struct bt_conn *conn, struct bt_gatt_notify_params *p) {
@@ -140,7 +152,20 @@ int main(void) {
     failed += check_case(517, 160, 0, 0);
     failed += check_case(100, 160, 2, 65535);
     failed += check_case(100, 80, 3, 0);
-    printf("\n%d of 15 test cases passed (%d failed)\n", 15 - failed, failed);
+
+    /* Guard against MTU drop / underflow (0 or <= ATT+NET header = 6). */
+    current_mtu = 0; tx_buffer_size = 80; audio_tx_sem = 8; tx_acquire_err = 0;
+    struct bt_conn conn = {0};
+    assert(push_to_gatt(&conn) == false && audio_tx_sem == 8);
+    current_mtu = 6; tx_buffer_size = 80; audio_tx_sem = 8;
+    assert(push_to_gatt(&conn) == false && audio_tx_sem == 8);
+
+    /* Guard against link drop (-ECONNRESET) while acquiring bulk TX permit. */
+    current_mtu = 100; tx_buffer_size = 80; audio_tx_sem = 8; tx_acquire_err = -ECONNRESET;
+    assert(push_to_gatt(&conn) == false && audio_tx_sem == 8);
+    tx_acquire_err = 0;
+
+    printf("\n%d of 15 test cases passed (%d failed) + underflow/disconnect guards PASS\n", 15 - failed, failed);
     return failed ? 1 : 0;
 }
 '''
@@ -154,7 +179,7 @@ def verify_source_tripwire(source_path: Path) -> bool:
         print("FAIL: ATT_NOTIFICATION_HEADER_SIZE definition missing in transport.c")
         return False
 
-    pattern = r"MIN\s*\(\s*current_mtu\s*-\s*ATT_NOTIFICATION_HEADER_SIZE\s*-\s*NET_BUFFER_HEADER_SIZE"
+    pattern = r"MIN\s*\(\s*\(?\s*uint32_t\s*\)?\s*\(\s*(?:current_mtu|mtu)\s*-\s*ATT_NOTIFICATION_HEADER_SIZE\s*-\s*NET_BUFFER_HEADER_SIZE|MIN\s*\(\s*(?:current_mtu|mtu)\s*-\s*ATT_NOTIFICATION_HEADER_SIZE\s*-\s*NET_BUFFER_HEADER_SIZE"
     if not re.search(pattern, content):
         print("FAIL: packet_size calculation does not subtract ATT_NOTIFICATION_HEADER_SIZE")
         return False

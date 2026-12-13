@@ -124,6 +124,8 @@ String? _boundedDetail(String body) {
   try {
     final decoded = jsonDecode(body);
     final detail = decoded is Map ? decoded['detail'] : null;
+    // Only the workstream router's own 404 can establish that an anchor is unused.
+    if (detail == 'Workflow resource not found') return 'workflow_resource_not_found';
     if (detail is String && RegExp(r'^[a-z0-9_]{1,64}$').hasMatch(detail)) return detail;
   } catch (_) {}
   return null;

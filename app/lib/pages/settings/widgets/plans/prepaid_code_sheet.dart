@@ -28,6 +28,7 @@ class PrepaidCodeEntry extends StatelessWidget {
     this.onRedeemed,
     this.onDiscountCode,
     this.redeem,
+    this.prepaidOnly = false,
   });
 
   final TextStyle? style;
@@ -35,6 +36,9 @@ class PrepaidCodeEntry extends StatelessWidget {
   final VoidCallback? onRedeemed;
   final ValueChanged<String>? onDiscountCode;
   final Future<ApiResult<PrepaidCodeRedemption>> Function(String, PrepaidCodeRedeem)? redeem;
+
+  /// Scope the copy to prepaid redemption when the caller has no discount checkout.
+  final bool prepaidOnly;
 
   @override
   Widget build(BuildContext context) {
@@ -48,6 +52,7 @@ class PrepaidCodeEntry extends StatelessWidget {
           final redeemed = await showPrepaidCodeSheet(
             context,
             onDiscountCode: onDiscountCode,
+            prepaidOnly: prepaidOnly,
             redeem: guardedRedeem == null ? null : (code) => guardedRedeem(code, prepaidCodeRedeemer),
           );
           if (redeemed) onRedeemed?.call();
@@ -61,7 +66,10 @@ class PrepaidCodeEntry extends StatelessWidget {
             children: [
               ExcludeSemantics(child: Icon(Icons.redeem_outlined, color: textStyle.color, size: 18)),
               const SizedBox(width: OmiSpacing.xs),
-              Flexible(child: Text(context.l10n.prepaidCodeEntry, style: textStyle)),
+              Flexible(
+                child: Text(prepaidOnly ? context.l10n.prepaidCodeOnlyEntry : context.l10n.prepaidCodeEntry,
+                    style: textStyle),
+              ),
             ],
           ),
         ),
@@ -75,6 +83,7 @@ Future<bool> showPrepaidCodeSheet(
   BuildContext context, {
   ValueChanged<String>? onDiscountCode,
   PrepaidCodeRedeem? redeem,
+  bool prepaidOnly = false,
 }) async {
   final usage = context.read<UsageProvider>();
   final session = usage.accountSessionGeneration;
@@ -82,8 +91,9 @@ Future<bool> showPrepaidCodeSheet(
   String? discountCode;
   await showOmiSheet<void>(
     context: context,
-    title: context.l10n.prepaidCodeTitle,
+    title: prepaidOnly ? context.l10n.prepaidCodeOnlyEntry : context.l10n.prepaidCodeTitle,
     builder: (sheetContext) => PrepaidCodeSheet(
+      prepaidOnly: prepaidOnly,
       redeem: (code) async {
         if (session != usage.accountSessionGeneration) {
           return const ApiFailure(ApiProblem(ApiProblemKind.authTerminal));
@@ -121,6 +131,7 @@ class PrepaidCodeSheet extends StatefulWidget {
     required this.redeem,
     this.onRedeemed,
     this.onDiscountCode,
+    this.prepaidOnly = false,
   });
 
   final PrepaidCodeRedeem redeem;
@@ -128,6 +139,7 @@ class PrepaidCodeSheet extends StatefulWidget {
 
   /// Set where a discount code has somewhere to go (the plans sheet's promo field) instead of a dead end.
   final ValueChanged<String>? onDiscountCode;
+  final bool prepaidOnly;
 
   @override
   State<PrepaidCodeSheet> createState() => _PrepaidCodeSheetState();
@@ -269,7 +281,11 @@ class _PrepaidCodeSheetState extends State<PrepaidCodeSheet> {
             focusedBorder: border(OmiColors.accent),
             errorBorder: border(OmiColors.danger),
             focusedErrorBorder: border(OmiColors.danger),
-            errorText: _errorReason == null ? null : l10n.prepaidCodeResult(_errorReason!),
+            errorText: _errorReason == null
+                ? null
+                : widget.prepaidOnly && _errorReason == 'notPrepaid'
+                    ? l10n.prepaidCodeOnlyDiscountError
+                    : l10n.prepaidCodeResult(_errorReason!),
             errorMaxLines: 4,
             contentPadding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md, vertical: 14),
           ),

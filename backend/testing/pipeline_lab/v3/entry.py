@@ -11,7 +11,9 @@ conversations, contract shape). Overlay ``model_config.v3`` tunes the replay:
 ``{"arrival": "production"|"finish", "arrival_lag_seconds": 60, "tail_hours": 2, "sweeps": true,
 "partial_step_seconds": 60, "partial_lag_seconds": 60, "clock": "sim"|"tick"}``. ``partial_step_seconds: 0``
 turns partial updates off (each recording then lands whole at its arrival, as before 2026-11-19).
-``clock`` picks the replay clock (``v3/run.py``); ``sim`` is the default.
+``clock`` picks the replay clock (``v3/run.py``); ``sim`` is the default. Production's stored speaker
+labels go on the recordings first (``v3/corpus.apply_stored_speaker_labels``); ``"stored_speaker_labels":
+false`` replays the recordings' own labels.
 
 Outputs: see ``v3/run.py``; then ``baseline.json`` against production's v3 conversations and
 ``chain_entry.json`` (this summary). Exit 0 when the day ran (even partially), 2 otherwise.
@@ -71,7 +73,7 @@ def run(root: Path, run_id: str, engine: str) -> dict[str, Any]:
     from testing.pipeline_lab.seed.corpus import DayWindow, load_start_state
     from testing.pipeline_lab.store import Store, atomic_write_json, ensure_private_dir, read_jsonl
     from testing.pipeline_lab.quality_metrics import write_day_quality
-    from testing.pipeline_lab.v3.corpus import read_day_recordings
+    from testing.pipeline_lab.v3.corpus import apply_stored_speaker_labels, read_day_derived, read_day_recordings
     from testing.pipeline_lab.v3.feed import apply_stt_cassette
 
     store = Store(root=ensure_private_dir(Path(root)), verdicts_root=Path(os.devnull))
@@ -88,6 +90,11 @@ def run(root: Path, run_id: str, engine: str) -> dict[str, Any]:
     options = v3_options(overlay)
     model_config = overlay.model_config or {}
     v3_config = model_config.get('v3') or {}
+    speaker_labels = (
+        apply_stored_speaker_labels(recordings, read_day_derived(store, day.day_id))
+        if v3_config.get('stored_speaker_labels', True)
+        else None
+    )
     transcripts = apply_stt_cassette(recordings, run_dir, v3_config.get('stt_cassette', bool(model_config.get('stt'))))
     if transcripts['replayed'] == 0 and v3_config.get('stt_cassette'):
         raise ValueError('v3 STT cassette override matched no recordings with playable transcripts')
@@ -169,6 +176,7 @@ def run(root: Path, run_id: str, engine: str) -> dict[str, Any]:
         'engine': engine,
         'pipeline': 'v3',
         'transcripts': transcripts,
+        'speaker_labels': speaker_labels,
         'plan': result.get('plan'),
         'admission': result.get('admission'),
         'driver': result.get('driver'),

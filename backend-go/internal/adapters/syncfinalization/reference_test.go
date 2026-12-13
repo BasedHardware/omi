@@ -14,7 +14,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/finalization/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/httpx"
-	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
 
 func TestReferenceBindsEveryCallToJobAndSyncRevision(t *testing.T) {
@@ -52,7 +52,7 @@ func TestReferenceBindsEveryCallToJobAndSyncRevision(t *testing.T) {
 	adapter := Reference{Client: client, Bearer: func(context.Context) (string, error) { return "test-identity", nil }}
 	ref := finalization.Ref{Owner: "owner", ID: "conversation"}
 	claim := finalization.Claim{Intent: finalization.Intent{Ref: ref, JobID: finalization.JobID(ref, 2), Revision: 2, Trigger: rules.SyncUpdate}, Epoch: 7}
-	guard := queue.GuardedForTest(t, ref.Owner, claim.Intent.JobID)
+	guard := queuetest.Guarded(t, ref.Owner, claim.Intent.JobID)
 	row := finalization.Conversation{JobID: claim.Intent.JobID, Revision: 2, SyncRevision: 3}
 	for _, epoch := range []int64{7, 8} {
 		claim.Epoch = epoch

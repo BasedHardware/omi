@@ -11,19 +11,25 @@ from __future__ import annotations
 
 import signal
 import threading
+import time
 from typing import Any
 
-_draining = False
+_drain_started_at: float | None = None
 _installed = False
 
 
 def mark_draining() -> None:
-    global _draining
-    _draining = True
+    global _drain_started_at
+    if _drain_started_at is None:
+        _drain_started_at = time.monotonic()
 
 
 def is_draining() -> bool:
-    return _draining
+    return _drain_started_at is not None
+
+
+def drain_elapsed() -> float:
+    return 0.0 if _drain_started_at is None else time.monotonic() - _drain_started_at
 
 
 def install_drain_signal_marker() -> None:

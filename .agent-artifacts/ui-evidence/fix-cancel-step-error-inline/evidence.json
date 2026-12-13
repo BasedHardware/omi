@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-cancel-step-error-above-buttons.png",
+      "platform": "mobile-ios",
+      "description": "Last cancel step after an offer could not be applied. Left, before: TestFlight 1.0.608 (1751) on an iPhone 16 Pro, the error toast sits on the Cancel Subscription button. Middle and right, after: this branch rendered headless with real widgets, light and dark, the error is a line above the buttons and both buttons are free",
+      "captured_by": "agent",
+      "source": "manual"
+    }
+  ]
+}

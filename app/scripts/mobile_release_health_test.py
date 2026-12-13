@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import importlib.util
+import io
+from contextlib import redirect_stdout
 import sys
 import unittest
 from datetime import date
@@ -16,6 +18,8 @@ _SPEC = importlib.util.spec_from_file_location("mobile_release_health", _SCRIPT_
 health = importlib.util.module_from_spec(_SPEC)
 sys.modules[_SPEC.name] = health
 _SPEC.loader.exec_module(health)
+
+import mobile_daily_train as train  # noqa: E402
 
 
 class FakePlayVitalsClient:
@@ -183,6 +187,8 @@ class PlayVitalsTests(unittest.TestCase):
         self.assertEqual(hop_res.action, "hold")
         self.assertIn("holding hop", hop_res.reason)
         self.assertIn("79.0%", hop_res.reason)
+        self.assertFalse(hop_res.details["thin_only"])
+        self.assertTrue(health.check_play_vitals("1696", stage="hop", client=clean_client).details["thin_only"])
 
     def test_thin_calm_daily_row_cannot_mask_breaching_hourly_row(self):
         masked_client = FakePlayVitalsClient(
@@ -259,7 +265,7 @@ class CaptureHealthThinSampleTests(unittest.TestCase):
         runner = FakePostHog(pendant=[], wedges=[["iOS", "1695", 50.0, 1, 1]])
         with self.assertLogs(health.LOGGER, level="WARNING"):
             result = health.check_capture_health("ios", "1695", stage="hop", runner=runner)
-        self.assertEqual(result.action, "hold")
+        self.assertEqual(result.action, "proceed")
         self.assertEqual(result.details["sampled_events"], 1)
         self.assertIn("CANARY_SAMPLING_DRIFT", result.details["warning"])
 
@@ -287,10 +293,10 @@ class CaptureHealthThinSampleTests(unittest.TestCase):
         self.assertEqual(res.action, "proceed")
         self.assertIn("thin-sample admitted", res.reason)
 
-    def test_hop_holds_on_zero_pendant_users_without_halting(self):
+    def test_hop_allows_zero_pendant_users(self):
         runner = FakePostHog(pendant=[], wedges=[])
         res = health.check_capture_health("ios", "1695", stage="hop", runner=runner)
-        self.assertEqual(res.action, "hold")
+        self.assertEqual(res.action, "proceed")
         self.assertIn("no pendant sessions", res.reason)
 
     def test_single_2pct_sampled_user_does_not_false_trigger_50_day_cap(self):
@@ -309,7 +315,7 @@ class CaptureHealthThinSampleTests(unittest.TestCase):
         res = health.check_capture_health("android", "1682", stage="admit", runner=runner)
         self.assertEqual(res.action, "proceed")
         hop_res = health.check_capture_health("android", "1682", stage="hop", runner=runner)
-        self.assertEqual(hop_res.action, "hold")
+        self.assertEqual(hop_res.action, "proceed")
 
     def test_real_capture_regression_with_sufficient_raw_users_triggers_halt(self):
         runner = FakePostHog(
@@ -340,7 +346,7 @@ class CaptureHealthThinSampleTests(unittest.TestCase):
         res = health.check_capture_health("android", "1682", stage="admit", runner=runner)
         self.assertEqual(res.action, "proceed")
         hop_res = health.check_capture_health("android", "1682", stage="hop", runner=runner)
-        self.assertEqual(hop_res.action, "hold")
+        self.assertEqual(hop_res.action, "proceed")
 
 
 class EvaluateAndOverrideTests(unittest.TestCase):
@@ -374,6 +380,64 @@ class EvaluateAndOverrideTests(unittest.TestCase):
         self.assertEqual(verdict.action, "proceed")
         self.assertTrue(verdict.overridden)
         self.assertIn("TRAIN_HEALTH_OVERRIDE", verdict.summary)
+
+    def test_capture_outage_waits_until_shared_deadline_and_warns_on_both_platforms(self):
+        client = FakePlayVitalsClient(daily_crash_rows=[_vitals_row("1700", "userPerceivedCrashRate", 0.01, 200)])
+        for platform in ("ios", "android"):
+            for runner in (None, FakePostHog([], [], error=RuntimeError("503"))):
+                with self.subTest(platform=platform, runner=runner), redirect_stdout(io.StringIO()) as output:
+                    admit = health.evaluate_build(platform, "1700", stage="admit", env={}, vitals_client=client, posthog_runner=runner)
+                    hop = health.evaluate_build(platform, "1700", stage="hop", env={}, vitals_client=client, posthog_runner=runner)
+                    self.assertTrue(train.hop_held(admit, 24))
+                    self.assertEqual(hop.action, "hold")
+                    self.assertTrue(train.hop_held(hop, 11.99))
+                    self.assertEqual(output.getvalue(), "")
+                    self.assertFalse(train.hop_held(hop, 12))
+                    self.assertIn(f"TRAIN SUMMARY: {platform} 1700 CAPTURE HEALTH UNREADABLE", output.getvalue())
+                    self.assertIn("after 12h", output.getvalue())
+
+    def test_expired_capture_outage_never_expires_store_read_errors_or_breaches(self):
+        for client in (FakePlayVitalsClient(error=RuntimeError("503")), FakePlayVitalsClient(
+            daily_crash_rows=[_vitals_row("1700", "userPerceivedCrashRate", 0.35, 10)]
+        )):
+            verdict = health.evaluate_build("android", "1700", env={}, vitals_client=client)
+            with redirect_stdout(io.StringIO()) as output:
+                self.assertTrue(train.hop_held(verdict, 48))
+                self.assertEqual(output.getvalue(), "")
+        both = health.evaluate_build("android", "1700", env={}, vitals_client=FakePlayVitalsClient())
+        with redirect_stdout(io.StringIO()) as output:
+            self.assertFalse(train.hop_held(both, 12))
+            self.assertIn("CAPTURE HEALTH UNREADABLE", output.getvalue())
+
+    def test_capture_breach_halts_both_platforms_even_after_deadline_and_thin_data_passes(self):
+        client = FakePlayVitalsClient(daily_crash_rows=[_vitals_row("1700", "userPerceivedCrashRate", 0.01, 200)])
+        for platform, os_name in (("ios", "iOS"), ("android", "Android")):
+            runner = FakePostHog(
+                pendant=[[os_name, "1700", "1.0.606", 600.0, 600], [os_name, "1695", "1.0.605", 800.0, 800]],
+                wedges=[[os_name, "1700", 40.0, 40], [os_name, "1695", 8.0, 8]],
+            )
+            with self.subTest(platform=platform):
+                admit = health.evaluate_build(platform, "1700", stage="admit", env={}, posthog_runner=runner, vitals_client=client)
+                hop = health.evaluate_build(platform, "1700", stage="hop", env={"TRAIN_CAPTURE_HEALTH_OVERRIDE": "retry"},
+                                            posthog_runner=runner, vitals_client=client)
+                self.assertEqual(admit.action, "halt")
+                self.assertEqual(hop.action, "halt")
+                self.assertTrue(train.hop_held(hop, 24))
+                thin = FakePostHog([[os_name, "1700", "1.0.606", 2, 2]], [])
+                clean = health.evaluate_build(platform, "1700", env={}, posthog_runner=thin, vitals_client=client)
+                self.assertEqual(clean.action, "proceed")
+                self.assertFalse(train.hop_held(clean, 6))
+
+    def test_ios_jump_requires_comparable_regression_and_uses_nearest_older_build(self):
+        def judge(rows):
+            return health.evaluate_build("ios", "1700", stage="hop", env={"CRASHLYTICS_BQ_PROJECT": "test"},
+                                         posthog_runner=FakePostHog([], []), bq_query=lambda *_: rows)
+        candidate = {"build_version": "1700", "total_installs": 100, "crashed_installs": 10}
+        self.assertEqual(judge([]).action, "proceed")
+        self.assertEqual(judge([candidate]).action, "proceed")
+        older = {"build_version": "1600", "total_installs": 1000, "crashed_installs": 100}
+        previous = {"build_version": "1699", "total_installs": 100, "crashed_installs": 1}
+        self.assertEqual(judge([older, previous, candidate]).action, "halt")
 
     def test_crashlytics_bq_evaluates_real_metrics_and_holds_when_unavailable(self):
         # Unset -> non-blocking disabled

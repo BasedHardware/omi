@@ -1680,7 +1680,7 @@ def _resolve_original_batch(uid, conversation, *, receipt, deadline, max_embeddi
             # Bounded per-conversation encrypted cache, with existing erasure.
             # Never publish original-unit centroids as enrollment candidates.
             upload_speaker_embedding_cache(uid, conversation.id, encode_cache(cache, seconds))
-        evidence.validate()
+            evidence.validate()  # Without an upload, the check above already precedes publication.
         for segment in conversation.transcript_segments:
             segment.speaker_word_seconds = (evidence.word_seconds or {}).get(segment.id)
         if result is None:

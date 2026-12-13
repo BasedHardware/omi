@@ -22,3 +22,9 @@ instead of a queue capability (see `tools/archcheck/stream.go`).
 
 The bucket lives here, not in `rules`, because SHA-256 is outside the rules allowlist; keeping
 Python's existing hash beats widening that list.
+
+`Relay` binds socket ports to one session and serializes client data,
+coalescer deadlines, and Python's control frames. Each direction has a single
+reader and at most one unconsumed message. The WebSocket adapter bounds each
+write to two seconds. The `cmd/listend` tests exercise forwarding, batching,
+the text barrier, refusal fallback, and drain against an HTTP/WebSocket peer.

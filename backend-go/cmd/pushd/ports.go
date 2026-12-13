@@ -6,8 +6,9 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/pushd"
 )
 
-// Every effect a session has leaves through one of these ports. This build fills them with
-// shadow adapters that count and drop; README.md lists the real adapter each one needs.
+// Every effect a session has leaves through one of these ports. Ports without a selected
+// production adapter (adapters.go, wiring.go) keep shadow adapters that count and drop, and
+// serve refuses to start while any port is unported. README.md lists which exist.
 
 // settingsSource reads the owner's switches once per socket: is_audio_bytes_app_enabled,
 // get_audio_bytes_webhook_seconds and get_user_private_cloud_sync_enabled.
@@ -26,13 +27,7 @@ type audioSink interface {
 	Audio(ctx context.Context, uid string, item pushd.AudioItem) error
 }
 
-// finalizer runs one opcode-104 finalization at process scope, so it survives the socket.
-// reply sends an optional opcode-201 result; it fails quietly once the socket is gone.
-type finalizer interface {
-	Finalize(ctx context.Context, uid, clientKind string, p pushd.Process, reply func([]byte)) error
-}
-
-// speakerLearner runs one aged opcode-105 request.
+// speakerLearner schedules one opcode-105 request for the age gate.
 type speakerLearner interface {
 	Learn(ctx context.Context, uid string, sampleRate int, item pushd.SpeakerItem) error
 }
@@ -42,8 +37,10 @@ type sinks struct {
 	settings    settingsSource
 	transcripts map[string]transcriptSink
 	audio       map[pushd.AudioKind]audioSink
-	finalizer   finalizer
 	speaker     speakerLearner
+	// custody commits private-cloud windows. It is nil unless PUSHD_CUSTODY=live, which
+	// needs PUSHD_MODE=serve: a shadow pod never writes audio.
+	custody custodian
 }
 
 // Destination labels for omi_pushd_dispatch_total.
@@ -52,7 +49,6 @@ const (
 	sinkTranscriptWebhook = "transcript_webhook"
 	sinkAudioApp          = "audio_app"
 	sinkAudioWebhook      = "audio_webhook"
-	sinkFinalization      = "finalization"
 	sinkSpeakerLearning   = "speaker_learning"
 )
 
@@ -76,10 +72,6 @@ func (shadow) Transcript(context.Context, string, string, pushd.TranscriptItem) 
 
 func (shadow) Audio(context.Context, string, pushd.AudioItem) error { return nil }
 
-func (shadow) Finalize(context.Context, string, string, pushd.Process, func([]byte)) error {
-	return nil
-}
-
 func (shadow) Learn(context.Context, string, int, pushd.SpeakerItem) error { return nil }
 
 func shadowSinks(settings pushd.Settings) sinks {
@@ -88,7 +80,6 @@ func shadowSinks(settings pushd.Settings) sinks {
 		settings:    s,
 		transcripts: map[string]transcriptSink{sinkIntegrations: s, sinkTranscriptWebhook: s},
 		audio:       map[pushd.AudioKind]audioSink{pushd.AudioApp: s, pushd.AudioWebhook: s},
-		finalizer:   s,
 		speaker:     s,
 	}
 }

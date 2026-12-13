@@ -15,7 +15,8 @@ type lookupEnv func(string) (string, bool)
 // config is every environment input, read once at startup.
 type config struct {
 	addr string
-	// mode is always "shadow" in this build: see README.md for the serving gate.
+	// mode is "shadow" or "serve". serve starts only when every port has a production
+	// adapter (adapters.go, unported); README.md has the gate.
 	mode string
 	// maxSessions bounds concurrent sockets; excess sockets are accepted and closed 1013.
 	maxSessions int
@@ -27,10 +28,10 @@ type config struct {
 	drainTimeout time.Duration
 	// shutdownGrace is how long SIGTERM waits for sockets to end before closing them 1012.
 	shutdownGrace time.Duration
-	// finalizeTimeout bounds process-scoped finalization tasks at shutdown.
-	finalizeTimeout time.Duration
-	// shadowSettings are the switches every shadow session uses, to exercise buffering.
+	// shadowSettings are the switches every session uses while PUSHD_SETTINGS=fixed.
 	shadowSettings pushd.Settings
+	// adapters selects the production adapters.
+	adapters adapterConfig
 }
 
 const (
@@ -42,7 +43,6 @@ func readConfig(lookup lookupEnv) (config, error) {
 	cfg := config{
 		addr: ":8080", mode: modeShadow, maxSessions: 1000, maxFrameBytes: 4 << 20,
 		receiveTimeout: 300 * time.Second, drainTimeout: 30 * time.Second,
-		shutdownGrace: 0, finalizeTimeout: 30 * time.Second,
 	}
 	if v, ok := lookup("PUSHD_ADDR"); ok && v != "" {
 		cfg.addr = v
@@ -51,17 +51,16 @@ func readConfig(lookup lookupEnv) (config, error) {
 		cfg.mode = v
 	}
 	switch cfg.mode {
-	case modeShadow:
-	case modeServe:
-		// Serving needs finalization, custody, speaker learning and
-		// delivery adapters that this build does not have. Refuse at startup, like Python's
-		// _validate_static_capabilities, instead of silently dropping work.
-		return config{}, errors.New("PUSHD_MODE=serve needs the finalization, custody, speaker-learning and " +
-			"delivery adapters listed in cmd/pushd/README.md; this build runs shadow only")
+	case modeShadow, modeServe:
 	default:
 		return config{}, fmt.Errorf("PUSHD_MODE must be %q or %q", modeShadow, modeServe)
 	}
 	var err error
+	// Serving without a production adapter for every port would silently drop work, so
+	// the adapter check refuses it at startup, like Python's _validate_static_capabilities.
+	if cfg.adapters, err = readAdapterConfig(lookup, cfg.mode); err != nil {
+		return config{}, err
+	}
 	if cfg.maxSessions, err = intEnv(lookup, "PUSHD_MAX_SESSIONS", cfg.maxSessions, 1); err != nil {
 		return config{}, err
 	}
@@ -75,7 +74,7 @@ func readConfig(lookup lookupEnv) (config, error) {
 		dst *time.Duration
 	}{
 		{"PUSHD_RECEIVE_TIMEOUT", &cfg.receiveTimeout}, {"PUSHD_DRAIN_TIMEOUT", &cfg.drainTimeout},
-		{"PUSHD_SHUTDOWN_GRACE", &cfg.shutdownGrace}, {"PUSHD_FINALIZE_TIMEOUT", &cfg.finalizeTimeout},
+		{"PUSHD_SHUTDOWN_GRACE", &cfg.shutdownGrace},
 	} {
 		if durationErr := durationEnv(lookup, d.key, d.dst); durationErr != nil {
 			return config{}, durationErr

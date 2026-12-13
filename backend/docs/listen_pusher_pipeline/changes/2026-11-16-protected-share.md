@@ -8,7 +8,7 @@ remain required; activation does not ride the allowance-parking roll. It does
 not qualify allowance parking or activate the provider backlog. R7 and `BATCH_PIPELINE_PROVIDER_BACKLOG_RELEASE_ENABLED=false`
 remain in force.
 
-See the [scheduler contract](../../listen_pusher_pipeline.mdx#protected-capture-share).
+See the [scheduler contract](../batch-pipeline.md#protected-capture-share).
 
 The lease cohort uses the existing immutable `WorkItem.capture_at` plus
 `duration_seconds`. Its inclusive window is capture END through END + 7,200 s.

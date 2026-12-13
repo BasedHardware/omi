@@ -6,8 +6,8 @@
 // minute. Window size cannot dodge the sample; only not reading can. After
 // [threshold] link losses within [strikeWithin] of a read's first READ while
 // the pendant is not known to be charging, reads are deferred for a cooldown.
-// Charging, a manual sync, a completed pass or a read that survives
-// [survived] clears it. See PENDANT_RING_CUSTODY.md §9.
+// Charging, a manual sync, a completed pass or a read that keeps receiving
+// data for [survived] clears it. See PENDANT_RING_CUSTODY.md §9.
 import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
@@ -154,18 +154,23 @@ class LegacyRingBrownoutBackoff {
   }
 
   /// Settle one windowed legacy pass. [firstReadAt] is when its first READ was
-  /// sent; [linkLost] is a lost link (not an app cancel or an idle expiry).
+  /// sent; [lastDataAt] is when transfer data last arrived; [linkLost] is a
+  /// lost link (not an app cancel or an idle expiry). Survival is measured to
+  /// [lastDataAt], not to settlement: a pendant that went silent mid-read and
+  /// was ended by the idle timer did not survive.
   Future<void> settlePass({
     required String deviceId,
     required DateTime? firstReadAt,
+    required DateTime? lastDataAt,
     required DateTime now,
     required bool complete,
     required bool linkLost,
     required bool? charging,
   }) async {
     final elapsed = firstReadAt == null ? null : now.difference(firstReadAt);
+    final receiving = firstReadAt == null || lastDataAt == null ? null : lastDataAt.difference(firstReadAt);
     if (complete) return clear(deviceId, 'pass_complete', now: now);
-    if (elapsed != null && elapsed >= survived) return clear(deviceId, 'read_survived', now: now);
+    if (receiving != null && receiving >= survived) return clear(deviceId, 'read_survived', now: now);
     if (charging == true) return clear(deviceId, 'charging', now: now);
     if (linkLost && elapsed != null && !elapsed.isNegative && elapsed <= strikeWithin) return strike(deviceId, now);
   }

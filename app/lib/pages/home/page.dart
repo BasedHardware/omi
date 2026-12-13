@@ -5,6 +5,7 @@
 // state rather than the stored flag (the OS may have revoked a granted
 // permission), and the static FGS call here stays an App UI handoff -- capture
 // ownership belongs to CaptureSessionOwner (app/lib/services/capture/OWNERSHIP.md).
+import 'package:omi/pages/paywall/paywall_router.dart';
 import 'package:omi/pages/paywall/new_owner_offer_sheet.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
@@ -67,6 +68,7 @@ import 'package:omi/providers/message_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/task_integration_provider.dart';
 import 'package:omi/services/integrations/apple_reminders_sync_service.dart';
+import 'package:omi/services/integrations/device_calendar_service.dart';
 import 'package:omi/services/notifications/recap_notification_ask.dart';
 import 'package:omi/services/quick_actions_service.dart';
 import 'package:omi/utils/first_run_launch.dart';
@@ -159,6 +161,8 @@ class _HomePageProductState extends State<_HomePageProduct> {
     if (usage.subscription?.trialEligible != true) return;
     PlatformManager.instance.analytics.track('Home Trial Sheet Shown', properties: {'source': 'home_next_launch'});
     if (!mounted) return;
+    if (await PaywallRouter.openSuperwallInstead(context, source: 'home_next_launch')) return;
+    if (!mounted) return;
     final bought = await routeToPage(context, const TrialPaywallPage(source: 'home_next_launch'));
     if (bought != true && mounted) await NewOwnerCloseOffer.showAfterClose(context, source: 'home_next_launch');
   }
@@ -170,6 +174,8 @@ class _HomePageProductState extends State<_HomePageProduct> {
         context.read<DeviceProvider>().initiateConnection('HomePageWrapper', boundDeviceOnly: true);
       }
       unawaited(TimeZoneSync.instance.syncIfChanged());
+      // Throttled and fail-soft: never blocks capture or the home surface.
+      unawaited(DeviceCalendarService().syncIfDue());
       // Check actual system permission state — the SharedPreferences flag may
       // be stale (e.g. user granted via Settings > Permissions, or reinstall).
       final notifGranted = await Permission.notification.isGranted;
@@ -433,6 +439,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
       unawaited(_maybeOfferHomePrompts());
       unawaited(_syncNotificationsTurnedOnElsewhere());
       unawaited(TimeZoneSync.instance.syncIfChanged());
+      // Throttled and fail-soft: never blocks capture or the home surface.
+      unawaited(DeviceCalendarService().syncIfDue());
 
       // Reload convos
       if (mounted) {
@@ -1007,15 +1015,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
               child: Scaffold(
                 backgroundColor: OmiColors.surface0,
                 resizeToAvoidBottomInset: false,
-                appBar: _buildAppBar(context, onHome),
+                appBar: _buildAppBar(context),
                 body: GestureDetector(
                   onTap: () => primaryFocus?.unfocus(),
                   child: Stack(
                     children: [
                       Column(
                         children: [
+                          // No trailing actions: Tasks keeps its own (Add, More, Projects) in its page
+                          // header, each of them once, so the switcher is the same line on both tabs.
                           HomeTabSwitcher(
-                            trailing: onHome ? null : _buildTasksActions(context),
                             onTabTap: (index, isRepeat) {
                               if (index == HomeProvider.tasksTab) {
                                 unawaited(context.read<ActionItemsProvider>().forceRefreshActionItems());
@@ -1112,49 +1121,17 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
     return HomeAskOmiButton(onTap: _openChat);
   }
 
-  /// Export and the completed toggle, beside the switcher while Tasks is showing.
-  Widget _buildTasksActions(BuildContext context) {
-    return Consumer<ActionItemsProvider>(
-      builder: (context, actionItemsProvider, _) {
-        final showCompleted = actionItemsProvider.showCompletedView;
-        return Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            HeaderCircleButton(
-              semanticLabel: context.l10n.taskIntegrations,
-              icon: FaIcon(FontAwesomeIcons.arrowUpFromBracket, size: 16, color: OmiColors.textSecondary),
-              onTap: () {
-                OmiHaptics.selection();
-                PlatformManager.instance.analytics.exportTasksBannerClicked();
-                routeToPage(context, const TaskIntegrationsPage());
-              },
-            ),
-            HeaderCircleButton(
-              semanticLabel: context.l10n.completed,
-              color: showCompleted ? OmiColors.surface3 : OmiColors.surface1,
-              icon: FaIcon(
-                FontAwesomeIcons.solidCircleCheck,
-                size: 16,
-                color: showCompleted ? OmiColors.textPrimary : OmiColors.textSecondary,
-              ),
-              onTap: () {
-                OmiHaptics.light();
-                actionItemsProvider.toggleShowCompletedView();
-              },
-            ),
-          ],
-        );
-      },
-    );
-  }
-
   /// The calendar button opens Your days: the week's recaps and the month's heat map. A run of days
   /// chosen there filters this list, as the old date picker did.
   Future<void> _openCalendar(BuildContext context) async {
     final provider = context.read<ConversationProvider>();
     await routeToPage(
       context,
-      YourDaysPage(onShowRange: (start, end) => unawaited(provider.filterConversationsByDateRange(start, end))),
+      YourDaysPage(onShowRange: (start, end) {
+        if (!context.mounted) return;
+        context.read<HomeProvider>().setIndex(HomeProvider.homeTab);
+        unawaited(provider.filterConversationsByDateRange(start, end));
+      }),
     );
   }
 
@@ -1165,7 +1142,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
         )
       : Row(children: buttons);
 
-  PreferredSizeWidget _buildAppBar(BuildContext context, bool onHome) {
+  PreferredSizeWidget _buildAppBar(BuildContext context) {
     // Experimental design: the trailing buttons share one capsule in the footer's style.
     final glass = ExperimentalDesign.of(context);
     final fill = glass ? Colors.transparent : null;
@@ -1189,17 +1166,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
             ),
           ),
           _trailing(glass, [
-            if (onHome)
-              HeaderCircleButton(
-                color: fill,
-                key: const ValueKey('home_calendar_button'),
-                semanticLabel: context.l10n.yourDaysTitle,
-                icon: FaIcon(FontAwesomeIcons.calendar, size: 16, color: OmiColors.textSecondary),
-                onTap: () {
-                  OmiHaptics.selection();
-                  unawaited(_openCalendar(context));
-                },
-              ),
+            HeaderCircleButton(
+              color: fill,
+              key: const ValueKey('home_calendar_button'),
+              semanticLabel: context.l10n.yourDaysTitle,
+              icon: FaIcon(FontAwesomeIcons.calendar, size: 16, color: OmiColors.textSecondary),
+              onTap: () {
+                OmiHaptics.selection();
+                unawaited(_openCalendar(context));
+              },
+            ),
             // Search: conversations, recaps, tasks and memories, from any page of the shell.
             HeaderCircleButton(
               color: fill,

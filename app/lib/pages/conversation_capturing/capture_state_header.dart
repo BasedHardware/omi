@@ -31,6 +31,9 @@ class ConversationStateAppBar extends StatelessWidget implements PreferredSizeWi
         CaptureDisplayState.capturing ||
         CaptureDisplayState.recording ||
         CaptureDisplayState.bufferingOffline ||
+        CaptureDisplayState.checkSttKey ||
+        CaptureDisplayState.sttAudioRefused ||
+        CaptureDisplayState.phoneWarm ||
         CaptureDisplayState.transcriptionUnavailable =>
           OmiColors.live,
         _ => OmiColors.textTertiary,

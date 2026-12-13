@@ -127,7 +127,6 @@ def test_sweep_page_size_reaches_database_query(monkeypatch, raw, expected):
 @pytest.mark.parametrize('raw,expected', [(None, 20), ('10', 10), ('5', 10), ('0', 10), ('999', 60), ('bad', 20)])
 async def test_supervisor_uses_configured_tick(monkeypatch, raw, expected):
     monkeypatch.setenv('BATCH_PIPELINE_SERVING_ENABLED', 'true')
-    monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_PUMP_ENABLED', 'false')
     monkeypatch.setenv('BATCH_PIPELINE_RECOVERY_DISPATCH_INTERVAL_SECONDS', 'off')
     if raw is None:
         monkeypatch.delenv('BATCH_PIPELINE_SERVING_TICK_SECONDS', raising=False)

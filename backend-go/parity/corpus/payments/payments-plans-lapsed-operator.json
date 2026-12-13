@@ -1,0 +1,205 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-15T12:00:00Z",
+    "firestore": {
+      "users/uid-test-payments": {
+        "fields": {
+          "subscription": {
+            "mapValue": {
+              "fields": {
+                "current_period_end": {
+                  "integerValue": "1768478399"
+                },
+                "plan": {
+                  "stringValue": "operator"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "id_seed": 1,
+    "providers": [
+      {
+        "lane": "stripe",
+        "match": {
+          "method": "GET",
+          "path": "/v1/prices/price_fixture_month"
+        },
+        "respond": {
+          "json": {
+            "active": true,
+            "currency": "usd",
+            "id": "price_fixture_month",
+            "recurring": {
+              "interval": "month",
+              "interval_count": 1
+            },
+            "unit_amount": 2999
+          },
+          "status": 200
+        }
+      },
+      {
+        "lane": "stripe",
+        "match": {
+          "method": "GET",
+          "path": "/v1/prices/price_fixture_year"
+        },
+        "respond": {
+          "json": {
+            "active": true,
+            "currency": "usd",
+            "id": "price_fixture_year",
+            "recurring": {
+              "interval": "year",
+              "interval_count": 1
+            },
+            "unit_amount": 26991
+          },
+          "status": 200
+        }
+      }
+    ],
+    "redis": {}
+  },
+  "id": "payments-plans-lapsed-operator",
+  "normalize": [],
+  "python": {
+    "commit": "b2f48124e86f7a1e248a677bdd601574bd2c1682",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "payments.plans"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "plans": [
+        {
+          "billing_total": "US$29.99",
+          "currency": "usd",
+          "description": "Unlimited transcription — record all day.",
+          "eyebrow": "Most popular",
+          "id": "price_fixture_month",
+          "interval": "month",
+          "is_active": false,
+          "plan_id": "unlimited_v2",
+          "price_string": "US$29.99/mo",
+          "subtitle": "Unlimited transcription",
+          "title": "Omi Pro Monthly",
+          "unit_amount": 2999
+        },
+        {
+          "billing_total": "US$269.91",
+          "currency": "usd",
+          "description": "Unlimited transcription — record all day. Save with annual billing.",
+          "eyebrow": "Most popular",
+          "id": "price_fixture_year",
+          "interval": "year",
+          "is_active": false,
+          "plan_id": "unlimited_v2",
+          "price_string": "US$22.49/mo",
+          "subtitle": "Unlimited transcription",
+          "title": "Omi Pro Annual",
+          "unit_amount": 26991
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 5,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [
+      {
+        "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "lane": "stripe",
+        "method": "GET",
+        "path": "/v1/prices/price_fixture_month"
+      },
+      {
+        "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "lane": "stripe",
+        "method": "GET",
+        "path": "/v1/prices/price_fixture_year"
+      }
+    ],
+    "firestore_after": {
+      "users/uid-test-payments": {
+        "fields": {
+          "last_active_at": {
+            "timestampValue": "2026-01-15T12:00:00Z"
+          },
+          "last_active_at_mobile": {
+            "timestampValue": "2026-01-15T12:00:00Z"
+          },
+          "last_active_os": {
+            "stringValue": "ios"
+          },
+          "last_active_platform": {
+            "stringValue": "mobile"
+          },
+          "platforms_used": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "mobile"
+                }
+              ]
+            }
+          },
+          "signup_os": {
+            "stringValue": "ios"
+          },
+          "signup_platform": {
+            "stringValue": "mobile"
+          },
+          "signup_platform_at": {
+            "timestampValue": "2026-01-15T12:00:00Z"
+          },
+          "subscription": {
+            "mapValue": {
+              "fields": {
+                "current_period_end": {
+                  "integerValue": "1768478399"
+                },
+                "plan": {
+                  "stringValue": "operator"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "payments",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-payments"
+      ],
+      [
+        "X-App-Platform",
+        "ios"
+      ],
+      [
+        "X-App-Version",
+        "1.0.600"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/payments/available-plans",
+    "query": []
+  }
+}

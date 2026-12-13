@@ -159,16 +159,23 @@ session's settings as they were; the edge counts it and does not forward it. The
 
 | Event | Client | Python |
 | --- | --- | --- |
-| Python closes | the same close: code and reason copied exactly; an empty close frame stays empty; a dropped connection is dropped | — |
+| Python closes | the same close: code and reason copied exactly; an empty close frame stays empty; a dropped connection is dropped | WebSocket close acknowledgment |
 | Python refuses the WebSocket handshake with an HTTP status | the client's handshake is refused with the same status | — |
 | Python cannot be reached (refused, timeout, TLS) | close 1013 `retry later` | — |
-| Client closes | — | flush, then the same close: code and reason, empty frame, or dropped connection, copied |
+| Client closes | WebSocket close acknowledgment after flush | flush, then the same close: code and reason, empty frame, or dropped connection, copied |
 | Edge drains (SIGTERM) | flush, then 1012 with no reason, as uvicorn does on shutdown | 1001 |
 | A client frame over 65535 bytes | flush, then 1009 `frame too large` | 1001 |
 | Edge internal failure | 1011 `edge error` | 1011 |
 
+The edge acknowledges a close frame on the initiating peer's WebSocket by echoing the
+code and reason, or an empty frame for an empty close. This acknowledgment is part of
+WebSocket framing. A dropped connection receives no acknowledgment.
+
 The edge never reconnects to Python on the client's behalf: when Python's side ends, the
 client's does too. It dials Python before it accepts the client, so a refusal can be copied.
+When Python explicitly refuses LEP1 with HTTP 403 and `X-Omi-Edge-Refused: lep1`, the
+edge can retry the handshake once in passthrough before it accepts the client. An ordinary
+403 keeps its original meaning.
 
 ## Cohort
 

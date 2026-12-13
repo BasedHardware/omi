@@ -27,8 +27,12 @@ target_sources(app PRIVATE
   ../src/feedback.c
   ../src/lib/core/battery_guard.c
   ../src/lib/core/button.c
+  ../src/lib/core/button_fsm.c
   ../src/lib/core/capture_mute.c
   ../src/lib/core/custody.c
+  ../src/lib/core/sd_power_fsm.c
+  ../src/lib/core/watchdog_supervisor.c
+  ../src/wdog_supervisor_zephyr.c
   ../src/sd_card.c
   sim_power.c
   sim_sd.c
