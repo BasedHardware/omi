@@ -491,21 +491,37 @@ def test_upgrade_and_rollback_commands_are_pinned() -> None:
     assert '--for=condition=Available' in verify
 
 
-ADAPTER_MANIFEST = """\
-apiVersion: v1
-kind: ConfigMap
-metadata: {name: prod-omi-prometheus-adapter}
-data:
-  config.yaml: 'externalRules: []'
----
-apiVersion: apiregistration.k8s.io/v1
-kind: APIService
-metadata: {name: v1beta1.custom.metrics.k8s.io}
----
-apiVersion: apiregistration.k8s.io/v1
-kind: APIService
-metadata: {name: v1beta1.external.metrics.k8s.io}
-"""
+def _rules_config(*names):
+    rules = [{'name': {'as': name}, 'seriesQuery': name, 'metricsQuery': name} for name in names]
+    return yaml.safe_dump({'externalRules': rules})
+
+
+API_SPEC = {
+    'service': {'name': 'prod-omi-prometheus-adapter', 'namespace': 'prod-omi-monitoring'},
+    'version': 'v1beta1',
+}
+LIVE_RULES = ('backend_listen_requests_per_pod', 'pusher_active_ws_connections_per_pod')
+
+
+def _adapter_manifest(rules=LIVE_RULES, args=('--a',), apis=('custom', 'external')):
+    objects = [
+        {
+            'kind': 'ConfigMap',
+            'metadata': {'name': 'prod-omi-prometheus-adapter'},
+            'data': {'config.yaml': _rules_config(*rules)},
+        },
+        {
+            'kind': 'Deployment',
+            'metadata': {'name': 'prod-omi-prometheus-adapter'},
+            'spec': {'template': {'spec': {'containers': [{'args': list(args)}]}}},
+        },
+    ]
+    for api in apis:
+        objects.append({'kind': 'APIService', 'metadata': {'name': f'v1beta1.{api}.metrics.k8s.io'}, 'spec': API_SPEC})
+    return yaml.safe_dump_all(objects)
+
+
+ADAPTER_MANIFEST = _adapter_manifest()
 
 
 def _fake_tools(tmp_path, history, manifest=ADAPTER_MANIFEST):
@@ -582,6 +598,11 @@ def _run_rollback_gate(tmp_path, target, manifest=ADAPTER_MANIFEST):
     review = tmp_path / 'review'
     review.mkdir()
     (review / 'history.json').write_text(json.dumps(history))
+    # Live captures after the reviewed upgrade: the shadow claimable rule was added.
+    live = list(yaml.safe_load_all(_adapter_manifest(LIVE_RULES + ('omi_batch_pipeline_claimable_ready_units',))))
+    (review / 'configmap.yaml').write_text(yaml.safe_dump(live[0]))
+    (review / 'deployment.yaml').write_text(yaml.safe_dump(live[1]))
+    (review / 'apiservices.yaml').write_text(yaml.safe_dump({'items': live[2:]}))
     env.update(ADAPTER_REVIEW_DIR=str(review), ADAPTER_PRIOR_REVISION='7', ADAPTER_ROLLBACK_REVISION=target)
     script = _adapter_steps()['Gate the rollback on the requested revision']['run']
     return subprocess.run(['bash', '-c', script], env=env, capture_output=True, text=True, cwd=ROOT)
@@ -598,8 +619,10 @@ def test_rollback_gate_accepts_a_complete_earlier_revision(tmp_path) -> None:
     [
         ('7', ADAPTER_MANIFEST),  # already deployed
         ('5', ADAPTER_MANIFEST),  # not in history
-        ('6', ADAPTER_MANIFEST.rsplit('---', 1)[0]),  # external APIService missing
-        ('6', ADAPTER_MANIFEST.split('---', 1)[1]),  # rules ConfigMap missing
+        ('6', _adapter_manifest(apis=('custom',))),  # external APIService missing
+        ('6', _adapter_manifest().split('---', 1)[1]),  # rules ConfigMap missing
+        ('6', _adapter_manifest(rules=LIVE_RULES[:1])),  # drops a live rule an HPA reads
+        ('6', _adapter_manifest(args=('--b',))),  # Deployment arguments differ
     ],
 )
 def test_rollback_gate_holds_on_unsafe_targets(tmp_path, target, manifest) -> None:

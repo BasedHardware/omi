@@ -561,18 +561,13 @@ jobs:
           PY
           helm --kube-context "$PROD_CONTEXT" --namespace "$MONITORING_NAMESPACE" \
             get manifest "$ADAPTER_RELEASE" --revision "$ADAPTER_ROLLBACK_REVISION" > "$ADAPTER_REVIEW_DIR/target.yaml"
-          # A target without both APIServices or the rules ConfigMap would break HPA reads.
-          "$RUNNER_TEMP/adapter-tools/bin/python" - "$ADAPTER_REVIEW_DIR/target.yaml" <<'PY'
-          import sys
-          import yaml
-          objects = [o for o in yaml.safe_load_all(open(sys.argv[1])) if o]
-          apis = {o['metadata']['name'] for o in objects if o['kind'] == 'APIService'}
-          want = {'v1beta1.custom.metrics.k8s.io', 'v1beta1.external.metrics.k8s.io'}
-          if apis != want:
-              raise SystemExit(f'HOLD: target revision APIServices {sorted(apis)} != {sorted(want)}')
-          if not any(o['kind'] == 'ConfigMap' and 'config.yaml' in o.get('data', {}) for o in objects):
-              raise SystemExit('HOLD: target revision has no adapter rules ConfigMap')
-          PY
+          # The target must keep every live rule except this upgrade's reviewed
+          # additions, the live Deployment arguments and both APIService specs.
+          "$RUNNER_TEMP/adapter-tools/bin/python" backend/scripts/diff_prod_adapter.py --rollback-target \
+            --rendered "$ADAPTER_REVIEW_DIR/target.yaml" \
+            --configmap "$ADAPTER_REVIEW_DIR/configmap.yaml" \
+            --deployment "$ADAPTER_REVIEW_DIR/deployment.yaml" \
+            --apiservices "$ADAPTER_REVIEW_DIR/apiservices.yaml"
 
       - name: Record the prior revision and rollback command
         run: |
