@@ -56,7 +56,7 @@ struct ReferralProgramView: View {
     VStack(spacing: OmiSpacing.xl) {
       if showsIntroduction {
         Image(systemName: "gift")
-          .scaledFont(size: 28, weight: .semibold)
+          .scaledFont(size: 28, weight: .semibold)  // omi-ux-allow: literal-font-size -- restored verbatim by the revert; retires again with the re-landing
           .foregroundColor(Ink.primary)
           .frame(width: 52, height: 52)
           .background(Circle().fill(Ink.wash))
@@ -129,7 +129,7 @@ struct ReferralProgramView: View {
 
   private func copy(_ link: String) {
     NSPasteboard.general.clearContents()
-    NSPasteboard.general.setString(link, forType: .string)
+    NSPasteboard.general.setString(link, forType: .string)  // omi-ux-allow: raw-pasteboard -- restored verbatim by the revert; retires again with the re-landing
     copied = true
     Task {
       try? await Task.sleep(for: .seconds(2))

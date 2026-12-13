@@ -950,6 +950,11 @@
       "site": "backend/testing/batch_push_chain/worker.py",
       "expression": "f'{NAMESPACE}_jobs'",
       "reason": "Emulator-only test harness (tests/integration/test_batch_push_wakes_whole_chain_firestore.py). It refuses any Firestore host that is not loopback and blocks outbound network, so it never reads a production collection. It reads back the batch job and result rows its own worlds wrote and adds no collection."
+    },
+    {
+      "site": "backend/database/referral_campaign.py",
+      "expression": "'referral_' + collection",
+      "reason": "Referral campaign records (referral_campaigns, referral_accounts, referral_attributions, referral_checkouts, referral_buyer_identities, referral_orders, referral_purchases and referral_awards): user-data documents read and written by exact document key inside the referral claim flow. No queue, lease, retry, dispatch, progress or recovery state, and no collection query. Point reads only, behind the default-off campaign flag. Restored verbatim by the revert of commit 3b2746b7; the site retires again when the retirement is re-landed."
     }
   ]
 }

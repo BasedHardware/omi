@@ -499,7 +499,7 @@ struct RatingPromptBar: View {
 
       if rating >= 4 {
         Text(manager.config.referCtaText)
-          .font(.system(size: 13))
+          .font(.system(size: 13))  // omi-ux-allow: raw-system-font -- restored verbatim by the revert; retires again with the re-landing
           .foregroundColor(.secondary)
         Button("Refer a friend") {
           manager.referFriend()
