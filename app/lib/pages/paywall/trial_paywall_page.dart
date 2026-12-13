@@ -707,9 +707,32 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
                               style: _Paper.headline(30)),
                         ),
                         const SizedBox(height: 20),
-                        // When the first charge happens comes before the carousel: both timeline rows stay above
-                        // the pinned footer at the default text size, down to a 667pt phone.
-                        if (terms == _TrialTerms.freeTrial && !playTrialUnknown) ...[
+                        SizedBox(
+                          height: 250,
+                          child: PageView.builder(
+                            controller: _slides,
+                            itemCount: slides.length,
+                            onPageChanged: (index) => setState(() => _slide = index),
+                            itemBuilder: (context, index) => Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 6),
+                              child: _SlideCard(spec: slides[index]),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                        _Dots(count: slides.length, current: _slide),
+                        const SizedBox(height: 22),
+                        if (terms != _TrialTerms.freeTrial)
+                          const SizedBox.shrink()
+                        else if (playTrialUnknown)
+                          loading
+                              ? const Padding(
+                                  key: Key('trial_paywall_timeline_pending'),
+                                  padding: EdgeInsets.symmetric(horizontal: 16),
+                                  child: _Skeleton(height: 120),
+                                )
+                              : const SizedBox.shrink()
+                        else
                           _Card(
                             key: const Key('trial_paywall_timeline'),
                             child: Column(
@@ -732,30 +755,7 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
                               ],
                             ),
                           ),
-                          const SizedBox(height: 20),
-                        ] else if (terms == _TrialTerms.freeTrial && loading) ...[
-                          const Padding(
-                            key: Key('trial_paywall_timeline_pending'),
-                            padding: EdgeInsets.symmetric(horizontal: 16),
-                            child: _Skeleton(height: 120),
-                          ),
-                          const SizedBox(height: 20),
-                        ],
-                        SizedBox(
-                          height: 250,
-                          child: PageView.builder(
-                            controller: _slides,
-                            itemCount: slides.length,
-                            onPageChanged: (index) => setState(() => _slide = index),
-                            itemBuilder: (context, index) => Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 6),
-                              child: _SlideCard(spec: slides[index]),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 14),
-                        _Dots(count: slides.length, current: _slide),
-                        const SizedBox(height: 22),
+                        const SizedBox(height: 16),
                         _Card(
                           child: Column(
                             children: [
@@ -871,11 +871,11 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
                             style: _Paper.body(size: 12, color: _Paper.textSecondary),
                           ),
                         ],
-                        // At accessibility sizes the dated timeline scrolls away: the first charge's date stays
-                        // beside the button instead. It is an estimate for a trial started today (same trial
-                        // length as the line above), shown only while the reader can still start the trial.
-                        if (notesScroll &&
-                            terms == _TrialTerms.freeTrial &&
+                        // The dated timeline sits under the carousel, so its charge row is under this footer on
+                        // most phones (and scrolls away at accessibility sizes): the first charge's date stays
+                        // beside the button at every text size. It is an estimate for a trial started today (the
+                        // timeline's own date), shown only while the reader can still start the trial.
+                        if (terms == _TrialTerms.freeTrial &&
                             !playTrialUnknown &&
                             usage.subscription?.trialEligible == true) ...[
                           Text(
