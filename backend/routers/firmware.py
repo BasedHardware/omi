@@ -149,14 +149,14 @@ AUDIENCE_DEVICES_KEY = 'allow_device_sha256'
 AUDIENCE_PERIPHERALS_KEY = 'allow_peripheral_sha256'
 _UID_SHA256_PATTERN = re.compile(r'^[0-9a-f]{64}$')
 
-# CV1 firmware from 3.0.25 accepts only an encrypted, bonded link. It is safe to
+# CV1 firmware from 3.0.27 accepts only an encrypted, bonded link. It is safe to
 # offer only to an app build that can pair, on a qualified loader, inside the
 # release audience. Such a release must declare both app floors and a bootloader
 # guard, and every offer path enforces them, a named-version request included.
 # Its rollout_percent must be explicit. Until the body says rollout_stage:ramp
 # it reaches only its pilot, owner AND unit (the owner allowlist and a unit
 # allowlist must be declared and both must match), at rollout_percent 0.
-SECURE_LINK_FIRMWARE_FROM = {'Omi_CV1': (3, 0, 25)}
+SECURE_LINK_FIRMWARE_FROM = {'Omi_CV1': (3, 0, 27)}
 
 # Bench-measured installed loaders for units whose firmware cannot report one
 # (3.0.21 has no loader identity characteristic): comma-separated

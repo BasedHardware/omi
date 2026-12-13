@@ -12,7 +12,7 @@
 #   MIN_APP_CODE          minimum_app_version_code (optional)
 #   REQUIRED_BOOTLOADER   required_bootloader_sha256: comma-separated SHA-256 of
 #                         qualified installed loaders (optional; the workflow sets
-#                         the jig-qualified loader for CV1 3.0.25 and later, which
+#                         the jig-qualified loader for CV1 3.0.27 and later, which
 #                         the backend requires)
 #   OTA_STEPS             ota_update_steps, comma-separated (optional)
 #   IS_LEGACY_SECURE_DFU  "True"/"False" to emit the line; blank to omit it

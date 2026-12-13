@@ -30,7 +30,7 @@ import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/manifest/manifest.dart';
 
 /// First CV1 firmware version requiring an encrypted, bonded BLE link.
-final Version omiCv1SecureLinkMinVersion = Version(3, 0, 25);
+final Version omiCv1SecureLinkMinVersion = Version(3, 0, 27);
 
 const List<Duration> _defaultMcuSmpRetryDelays = [
   Duration(milliseconds: 500),

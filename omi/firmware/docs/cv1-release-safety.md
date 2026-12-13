@@ -176,15 +176,15 @@ metadata for up to a day. Verify fresh responses after any body edit; this is
 an offer kill switch, not immediate device revocation. Restoring `blocked:false`
 resumes only the configured cohort.
 
-### Encrypted-link releases (3.0.25 and later)
+### Encrypted-link releases (3.0.27 and later)
 
-CV1 3.0.25 serves protected traffic and SMP only on an encrypted link with a
+CV1 3.0.27 serves protected traffic and SMP only on an encrypted link with a
 verified bond, so the backend offers it only to an app build that can pair
 (`minimum_app_version`, plus `minimum_app_version_code` or the per-platform
 build floors) and to a unit on a qualified loader (`required_bootloader_sha256`).
 Every offer path enforces both, a named version included.
 
-- Publish dark: the workflow publishes 3.0.25 and later at `rollout_percent:0`,
+- Publish dark: the workflow publishes 3.0.27 and later at `rollout_percent:0`,
   on the emergency path too, and the release body generator never writes
   `rollout_stage` or the unit allowlists.
 - One block: the body has exactly one `KEY_VALUE` block, each policy key once
@@ -216,7 +216,7 @@ Every offer path enforces both, a named version included.
   ramp reaches only units that send a serial (`device_id`), at every percentage
   including 100%, on a loader the unit reports or the jig measured for that
   serial, from app builds at or above the tested store floors. A unit without a
-  serial (3.0.21) is never offered 3.0.25 outside the pilot: unmeasured units
+  serial (3.0.21) is never offered 3.0.27 outside the pilot: unmeasured units
   stay out, 100% included.
 
 The jig receipt for each pilot unit records the signed artifact's SHA-256, the

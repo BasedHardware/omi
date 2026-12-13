@@ -1,4 +1,4 @@
-"""CV1 firmware from 3.0.25 needs an encrypted, bonded link: its OTA offer is gated.
+"""CV1 firmware from 3.0.27 needs an encrypted, bonded link: its OTA offer is gated.
 
 Every offer path (latest, stable, named version) must check the calling app build
 against the release's app floors, the installed loader against its guard, and the
@@ -62,7 +62,7 @@ def get(
     uid=OWNER_UID,
     device_id=OWNER_DEVICE,
     loader=QUALIFIED,
-    version='3.0.25',
+    version='3.0.27',
     peripheral_id=None,
 ):
     app = FastAPI()
@@ -85,14 +85,14 @@ def get(
             return client.get(f'/v2/firmware/{route}', params=params, headers=headers)
 
 
-PILOT_RELEASE = [release('3.0.25', GATES + PILOT)]
+PILOT_RELEASE = [release('3.0.27', GATES + PILOT)]
 
 
 @pytest.mark.parametrize('route', ['latest', 'version'])
 def test_owner_device_on_qualified_loader_and_verified_app_gets_the_pilot(route):
     response = get(route, PILOT_RELEASE, app_headers())
     assert response.status_code == 200
-    assert response.json()['version'] == '3.0.25'
+    assert response.json()['version'] == '3.0.27'
 
 
 @pytest.mark.parametrize('route', ['latest', 'version'])
@@ -148,30 +148,30 @@ def test_platform_build_floor_overrides_the_shared_one():
 )
 @pytest.mark.parametrize('route', ['latest', 'version'])
 def test_a_secure_link_release_without_every_gate_is_never_offered(gates, route):
-    releases = [release('3.0.25', gates + 'rollout_stage:ramp\nrollout_percent:100\n')]
+    releases = [release('3.0.27', gates + 'rollout_stage:ramp\nrollout_percent:100\n')]
     assert get(route, releases, app_headers()).status_code == 404
 
 
 def test_named_version_keeps_the_rollout_of_a_secure_link_release():
-    releases = [release('3.0.25', GATES + 'rollout_percent:0\n')]
+    releases = [release('3.0.27', GATES + 'rollout_percent:0\n')]
     assert get('version', releases, app_headers()).status_code == 404
-    full = [release('3.0.25', GATES + 'rollout_stage:ramp\nrollout_percent:100\n')]
+    full = [release('3.0.27', GATES + 'rollout_stage:ramp\nrollout_percent:100\n')]
     assert get('version', full, app_headers()).status_code == 200
 
 
 def test_staged_release_is_not_the_stable_target_and_older_firmware_still_is():
-    releases = [release('3.0.25', GATES + PILOT), release('3.0.24', '', published='2026-11-20T00:00:00Z')]
+    releases = [release('3.0.27', GATES + PILOT), release('3.0.26', '', published='2026-11-20T00:00:00Z')]
     response = get('stable', releases, app_headers())
     assert response.status_code == 200
-    assert response.json()['version'] == '3.0.24'
+    assert response.json()['version'] == '3.0.26'
     # The owner still gets the pilot from the update check, not other firmware.
-    assert get('latest', releases, app_headers()).json()['version'] == '3.0.25'
+    assert get('latest', releases, app_headers()).json()['version'] == '3.0.27'
     # Anyone else is offered the older release.
-    assert get('latest', releases, app_headers(), uid='someone-else').json()['version'] == '3.0.24'
+    assert get('latest', releases, app_headers(), uid='someone-else').json()['version'] == '3.0.26'
 
 
 def test_released_secure_link_firmware_is_stable_only_for_qualified_clients():
-    releases = [release('3.0.25', GATES + 'rollout_stage:ramp\nrollout_percent:100\n')]
+    releases = [release('3.0.27', GATES + 'rollout_stage:ramp\nrollout_percent:100\n')]
     assert get('stable', releases, app_headers()).status_code == 200
     assert get('stable', releases, app_headers(), device_id=None).status_code == 404  # no serial evidence
     assert get('stable', releases, app_headers(version='1.0.539+709', build='709')).status_code == 404
@@ -179,14 +179,14 @@ def test_released_secure_link_firmware_is_stable_only_for_qualified_clients():
 
 
 def test_older_firmware_keeps_named_version_support_and_reverts():
-    releases = [release('3.0.24', 'rollout_percent:0\n')]
-    response = get('version', releases, {}, uid=None, device_id=None, loader=None, version='3.0.24')
+    releases = [release('3.0.26', 'rollout_percent:0\n')]
+    response = get('version', releases, {}, uid=None, device_id=None, loader=None, version='3.0.26')
     assert response.status_code == 200
 
 
 @pytest.mark.parametrize('devices', ['', 'not-a-hash', f'{OWNER_DEVICE},'])
 def test_malformed_device_allowlist_fails_closed(devices):
-    releases = [release('3.0.25', GATES + f'rollout_stage:ramp\nrollout_percent:100\nallow_device_sha256:{devices}\n')]
+    releases = [release('3.0.27', GATES + f'rollout_stage:ramp\nrollout_percent:100\nallow_device_sha256:{devices}\n')]
     assert get('latest', releases, app_headers()).status_code == 404
 
 
@@ -200,14 +200,14 @@ def test_malformed_device_allowlist_fails_closed(devices):
     ],
 )
 def test_pilot_needs_both_owner_and_unit(audience):
-    releases = [release('3.0.25', GATES + 'rollout_percent:0\n' + audience)]
+    releases = [release('3.0.27', GATES + 'rollout_percent:0\n' + audience)]
     headers = app_headers() | {'X-Omi-App-Channel': 'beta'}
     assert get('latest', releases, headers).status_code == 404
     assert get('version', releases, headers).status_code == 404
 
 
 def test_pilot_owner_must_also_be_in_a_declared_channel():
-    releases = [release('3.0.25', GATES + PILOT + 'channels:beta\n')]
+    releases = [release('3.0.27', GATES + PILOT + 'channels:beta\n')]
     assert get('latest', releases, app_headers() | {'X-Omi-App-Channel': 'beta'}).status_code == 200
     assert get('latest', releases, app_headers() | {'X-Omi-App-Channel': 'store'}).status_code == 404
 
@@ -223,37 +223,37 @@ def _cohort_device(percent, inside=True):
 
 def test_missing_rollout_percent_never_defaults_to_100():
     # Omitting rollout_percent on a hardened release must fail closed, never open to 100%.
-    no_percent = [release('3.0.25', GATES + f'allow_uid_sha256:{OWNER_HASH}\nallow_device_sha256:{OWNER_DEVICE}\n')]
+    no_percent = [release('3.0.27', GATES + f'allow_uid_sha256:{OWNER_HASH}\nallow_device_sha256:{OWNER_DEVICE}\n')]
     assert get('latest', no_percent, app_headers()).status_code == 404
     assert get('latest', no_percent, app_headers(), uid='someone-else', device_id=OTHER_DEVICE).status_code == 404
-    ramp_no_percent = [release('3.0.25', GATES + 'rollout_stage:ramp\n')]
+    ramp_no_percent = [release('3.0.27', GATES + 'rollout_stage:ramp\n')]
     assert get('latest', ramp_no_percent, app_headers()).status_code == 404
 
 
 def test_pre_ramp_pilot_never_widens_on_percent_without_explicit_ramp_transition():
     inside = _cohort_device(10)
     # Bumping rollout_percent without rollout_stage:ramp fails closed even with pilot metadata in place.
-    unapproved_cohort = [release('3.0.25', GATES + PILOT.replace('rollout_percent:0', 'rollout_percent:10'))]
+    unapproved_cohort = [release('3.0.27', GATES + PILOT.replace('rollout_percent:0', 'rollout_percent:10'))]
     assert get('latest', unapproved_cohort, app_headers(), uid='someone-else', device_id=inside).status_code == 404
     assert get('latest', unapproved_cohort, app_headers()).status_code == 404
-    unapproved_full = [release('3.0.25', GATES + 'rollout_percent:100\n')]
+    unapproved_full = [release('3.0.27', GATES + 'rollout_percent:100\n')]
     assert get('latest', unapproved_full, app_headers(), uid='someone-else', device_id=inside).status_code == 404
     # Explicit rollout_stage:pilot rejects wrong owner or wrong unit and rejects non-zero percentages.
-    explicit_pilot = [release('3.0.25', GATES + 'rollout_stage:pilot\n' + PILOT)]
+    explicit_pilot = [release('3.0.27', GATES + 'rollout_stage:pilot\n' + PILOT)]
     assert get('latest', explicit_pilot, app_headers()).status_code == 200
     assert get('latest', explicit_pilot, app_headers(), uid='someone-else', device_id=OWNER_DEVICE).status_code == 404
     assert get('latest', explicit_pilot, app_headers(), uid=OWNER_UID, device_id=OTHER_DEVICE).status_code == 404
-    bad_stage = [release('3.0.25', GATES + 'rollout_stage:general\nrollout_percent:100\n')]
+    bad_stage = [release('3.0.27', GATES + 'rollout_stage:general\nrollout_percent:100\n')]
     assert get('latest', bad_stage, app_headers()).status_code == 404
 
 
 def test_ramp_starts_only_once_pilot_metadata_and_explicit_ramp_stage_are_in_place():
     inside = _cohort_device(10)
     outside = _cohort_device(10, inside=False)
-    bare = [release('3.0.25', GATES + 'rollout_stage:ramp\nrollout_percent:10\n')]
+    bare = [release('3.0.27', GATES + 'rollout_stage:ramp\nrollout_percent:10\n')]
     assert get('latest', bare, app_headers(), uid='someone-else', device_id=inside).status_code == 404
     ramped = [
-        release('3.0.25', GATES + 'rollout_stage:ramp\n' + PILOT.replace('rollout_percent:0', 'rollout_percent:10'))
+        release('3.0.27', GATES + 'rollout_stage:ramp\n' + PILOT.replace('rollout_percent:0', 'rollout_percent:10'))
     ]
     assert get('latest', ramped, app_headers(), uid='someone-else', device_id=inside).status_code == 200
     assert get('latest', ramped, app_headers(), uid='someone-else', device_id=outside).status_code == 404
@@ -266,7 +266,7 @@ MEASURED = f'measured_bootloader_sha256:{OWNER_DEVICE}={QUALIFIED}\n'
 
 
 def test_measured_loader_bridges_a_unit_that_cannot_report_one():
-    releases = [release('3.0.25', GATES + PILOT + MEASURED)]
+    releases = [release('3.0.27', GATES + PILOT + MEASURED)]
     assert get('latest', releases, app_headers(), loader=None).status_code == 200
     assert get('version', releases, app_headers(), loader=None).status_code == 200
 
@@ -301,7 +301,7 @@ def test_measured_loader_bridges_a_unit_that_cannot_report_one():
     ],
 )
 def test_measured_loader_fails_closed(measured, loader, device):
-    releases = [release('3.0.25', GATES + PILOT + measured)]
+    releases = [release('3.0.27', GATES + PILOT + measured)]
     assert get('latest', releases, app_headers(), loader=loader, device_id=device).status_code == 404
 
 
@@ -314,7 +314,7 @@ PERIPHERAL_PILOT = (
     f'allow_peripheral_sha256:{OWNER_IPHONE_PERIPHERAL},{OWNER_ANDROID_PERIPHERAL}\n'
     f'measured_bootloader_sha256:{OWNER_IPHONE_PERIPHERAL}={QUALIFIED},{OWNER_ANDROID_PERIPHERAL}={QUALIFIED}\n'
 )
-PERIPHERAL_RELEASE = [release('3.0.25', GATES + PERIPHERAL_PILOT)]
+PERIPHERAL_RELEASE = [release('3.0.27', GATES + PERIPHERAL_PILOT)]
 
 
 @pytest.mark.parametrize('route', ['latest', 'version'])
@@ -324,7 +324,7 @@ def test_a_serialless_unit_joins_the_pilot_by_its_peripheral_identity(route, per
     headers = app_headers() if peripheral == OWNER_IPHONE_PERIPHERAL else android
     response = get(route, PERIPHERAL_RELEASE, headers, device_id=None, loader=None, peripheral_id=peripheral)
     assert response.status_code == 200
-    assert response.json()['version'] == '3.0.25'
+    assert response.json()['version'] == '3.0.27'
 
 
 @pytest.mark.parametrize('route', ['latest', 'version'])
@@ -347,7 +347,7 @@ def test_the_peripheral_pilot_still_needs_owner_unit_and_loader(route, override)
 
 def test_an_unmeasured_peripheral_unit_stays_out():
     pilot = PERIPHERAL_PILOT.replace(f'{OWNER_IPHONE_PERIPHERAL}={QUALIFIED},', '')
-    releases = [release('3.0.25', GATES + pilot)]
+    releases = [release('3.0.27', GATES + pilot)]
     params = {'device_id': None, 'loader': None, 'peripheral_id': OWNER_IPHONE_PERIPHERAL}
     assert get('latest', releases, app_headers(), **params).status_code == 404
 
@@ -357,7 +357,7 @@ def test_two_identities_of_one_unit_measured_differently_fail_closed(order):
     by_serial, by_peripheral = order
     measured = f'measured_bootloader_sha256:{OWNER_DEVICE}={by_serial},{OWNER_IPHONE_PERIPHERAL}={by_peripheral}\n'
     pilot = f'rollout_percent:0\nallow_uid_sha256:{OWNER_HASH}\nallow_peripheral_sha256:{OWNER_IPHONE_PERIPHERAL}\n'
-    releases = [release('3.0.25', GATES + pilot + measured)]
+    releases = [release('3.0.27', GATES + pilot + measured)]
     params = {'device_id': OWNER_DEVICE, 'loader': None, 'peripheral_id': OWNER_IPHONE_PERIPHERAL}
     assert get('latest', releases, app_headers(), **params).status_code == 404
 
@@ -365,7 +365,7 @@ def test_two_identities_of_one_unit_measured_differently_fail_closed(order):
 @pytest.mark.parametrize('peripherals', ['', 'not-a-hash', f'{OWNER_IPHONE_PERIPHERAL},'])
 def test_malformed_peripheral_allowlist_fails_closed(peripherals):
     pilot = f'rollout_percent:0\nallow_uid_sha256:{OWNER_HASH}\nallow_peripheral_sha256:{peripherals}\n'
-    releases = [release('3.0.25', GATES + pilot)]
+    releases = [release('3.0.27', GATES + pilot)]
     params = {'loader': QUALIFIED, 'peripheral_id': OWNER_IPHONE_PERIPHERAL}
     assert get('latest', releases, app_headers(), **params).status_code == 404
 
@@ -373,11 +373,11 @@ def test_malformed_peripheral_allowlist_fails_closed(peripherals):
 def test_a_peripheral_identity_never_joins_a_rollout_cohort():
     # Only a serial-derived device_id buckets into a percentage; a peripheral
     # hash is per phone on iOS, so it would put one unit in several cohorts.
-    ramped = [release('3.0.25', GATES + 'rollout_stage:ramp\n' + PERIPHERAL_PILOT.replace('percent:0', 'percent:99'))]
+    ramped = [release('3.0.27', GATES + 'rollout_stage:ramp\n' + PERIPHERAL_PILOT.replace('percent:0', 'percent:99'))]
     params = {'uid': 'someone-else', 'device_id': None, 'loader': QUALIFIED}
     for peripheral in (_cohort_device(99), OTHER_PERIPHERAL):
         assert get('latest', ramped, app_headers(), peripheral_id=peripheral, **params).status_code == 404
-    older = [release('3.0.24', 'rollout_percent:99\n')]
+    older = [release('3.0.26', 'rollout_percent:99\n')]
     assert (
         get('latest', older, {}, uid=None, device_id=None, loader=None, peripheral_id=OTHER_PERIPHERAL).status_code
         == 404
@@ -403,7 +403,7 @@ RAMP_100 = 'rollout_stage:ramp\nrollout_percent:100\n'
     ],
 )
 def test_an_ambiguous_policy_block_is_never_offered(policy):
-    releases = [release('3.0.25', GATES + policy)]
+    releases = [release('3.0.27', GATES + policy)]
     for headers, params in [
         (app_headers(), {}),  # the owner's pilot unit
         (app_headers(), {'uid': 'someone-else', 'device_id': _cohort_device(100)}),
@@ -414,22 +414,22 @@ def test_an_ambiguous_policy_block_is_never_offered(policy):
 def test_a_second_metadata_block_is_never_offered():
     # The legacy parser reads only the first block; a second one (here the
     # reviewed pilot) must not sit beside a block that widens the audience.
-    body_widen = f'<!-- KEY_VALUE_START\nrelease_firmware_version:3.0.25\n{GATES}{RAMP_100}KEY_VALUE_END -->'
+    body_widen = f'<!-- KEY_VALUE_START\nrelease_firmware_version:3.0.27\n{GATES}{RAMP_100}KEY_VALUE_END -->'
     body_pilot = f'<!-- KEY_VALUE_START\n{PILOT}KEY_VALUE_END -->'
     params = {'uid': 'someone-else', 'device_id': _cohort_device(100)}
     assert (
-        get('latest', [dict(release('3.0.25', GATES + RAMP_100), body=body_widen)], app_headers(), **params).status_code
+        get('latest', [dict(release('3.0.27', GATES + RAMP_100), body=body_widen)], app_headers(), **params).status_code
         == 200
     )
-    twice = dict(release('3.0.25', GATES + PILOT), body=body_widen + '\n' + body_pilot)
+    twice = dict(release('3.0.27', GATES + PILOT), body=body_widen + '\n' + body_pilot)
     assert get('latest', [twice], app_headers(), **params).status_code == 404
 
 
 @pytest.mark.parametrize(
     'tag,version',
     [
-        ('Omi_CV1_v3.0.25', '3.0.24'),  # a hardened tag whose metadata claims an older build: no gates
-        ('Omi_CV1_v3.0.24', '3.0.25'),
+        ('Omi_CV1_v3.0.27', '3.0.26'),  # a hardened tag whose metadata claims an older build: no gates
+        ('Omi_CV1_v3.0.26', '3.0.27'),
     ],
 )
 def test_tag_and_metadata_version_must_agree(tag, version):
@@ -444,16 +444,16 @@ def test_a_loader_receipt_counts_only_for_the_unit_that_matched():
         f'rollout_percent:0\nallow_uid_sha256:{OWNER_HASH}\nallow_peripheral_sha256:{OWNER_IPHONE_PERIPHERAL}\n'
         f'measured_bootloader_sha256:{OTHER_DEVICE}={QUALIFIED}\n'
     )
-    releases = [release('3.0.25', GATES + pilot)]
+    releases = [release('3.0.27', GATES + pilot)]
     params = {'device_id': OTHER_DEVICE, 'loader': None, 'peripheral_id': OWNER_IPHONE_PERIPHERAL}
     assert get('latest', releases, app_headers(), **params).status_code == 404
-    bound = [release('3.0.25', GATES + pilot.replace(OTHER_DEVICE, OWNER_IPHONE_PERIPHERAL))]
+    bound = [release('3.0.27', GATES + pilot.replace(OTHER_DEVICE, OWNER_IPHONE_PERIPHERAL))]
     assert get('latest', bound, app_headers(), **params).status_code == 200
 
 
 @pytest.mark.parametrize('route', ['latest', 'version', 'stable'])
 def test_outside_the_pilot_every_offer_needs_a_serial_even_at_100(route):
-    releases = [release('3.0.25', GATES + RAMP_100)]
+    releases = [release('3.0.27', GATES + RAMP_100)]
     base = {'uid': 'someone-else'}
     assert get(route, releases, app_headers(), device_id=None, **base).status_code == 404
     assert get(route, releases, app_headers(), device_id='not-a-serial-hash', **base).status_code == 404
@@ -466,11 +466,11 @@ def test_unmeasured_serial_less_units_stay_out_at_every_percentage():
     measured = f'measured_bootloader_sha256:{OTHER_PERIPHERAL}={QUALIFIED}\n'
     for percent in (0, 10, 100):
         stage = 'rollout_stage:ramp\n' if percent else ''
-        releases = [release('3.0.25', GATES + stage + f'rollout_percent:{percent}\n' + measured)]
+        releases = [release('3.0.27', GATES + stage + f'rollout_percent:{percent}\n' + measured)]
         params = {'uid': 'someone-else', 'device_id': None, 'loader': None, 'peripheral_id': OTHER_PERIPHERAL}
         assert get('latest', releases, app_headers(), **params).status_code == 404
     # A serial-bearing unit is offered at 100% only with loader evidence for its serial.
-    releases = [release('3.0.25', GATES + RAMP_100 + f'measured_bootloader_sha256:{OTHER_DEVICE}={QUALIFIED}\n')]
+    releases = [release('3.0.27', GATES + RAMP_100 + f'measured_bootloader_sha256:{OTHER_DEVICE}={QUALIFIED}\n')]
     unit = {'uid': 'someone-else', 'device_id': OTHER_DEVICE}
     assert get('latest', releases, app_headers(), loader=None, **unit).status_code == 200
     assert (
@@ -481,11 +481,11 @@ def test_unmeasured_serial_less_units_stay_out_at_every_percentage():
 
 def test_stable_never_serves_a_partial_cohort_even_with_a_serial():
     inside = {'uid': 'someone-else', 'device_id': _cohort_device(50)}
-    secure = [release('3.0.25', GATES + 'rollout_stage:ramp\n' + PILOT.replace('percent:0', 'percent:50'))]
+    secure = [release('3.0.27', GATES + 'rollout_stage:ramp\n' + PILOT.replace('percent:0', 'percent:50'))]
     assert get('latest', secure, app_headers(), **inside).status_code == 200
     assert get('stable', secure, app_headers(), **inside).status_code == 404
-    legacy = [release('3.0.24', 'rollout_percent:50\n')]
+    legacy = [release('3.0.26', 'rollout_percent:50\n')]
     assert get('latest', legacy, app_headers(), **inside).status_code == 200
     assert get('stable', legacy, app_headers(), **inside).status_code == 404
-    listed = [release('3.0.24', f'rollout_percent:0\nallow_device_sha256:{inside["device_id"]}\n')]
+    listed = [release('3.0.26', f'rollout_percent:0\nallow_device_sha256:{inside["device_id"]}\n')]
     assert get('stable', listed, app_headers(), **inside).status_code == 404

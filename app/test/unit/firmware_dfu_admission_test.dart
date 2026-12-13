@@ -319,7 +319,7 @@ void main() {
       );
 
   group('needsPostUpgradePairingGuidance', () {
-    test('returns true only when CV1 crosses from < 3.0.25 into >= 3.0.25', () {
+    test('returns true only when CV1 crosses from < 3.0.27 into >= 3.0.27', () {
       final cv1 = cv1Device(version: '3.0.21');
       final nonCv1 = BtDevice(
         id: 'dk2',
@@ -331,23 +331,23 @@ void main() {
       );
 
       expect(
-        needsPostUpgradePairingGuidance(device: cv1, fromVersion: '3.0.21', targetVersion: '3.0.25'),
+        needsPostUpgradePairingGuidance(device: cv1, fromVersion: '3.0.21', targetVersion: '3.0.27'),
         isTrue,
       );
       expect(
-        needsPostUpgradePairingGuidance(device: cv1, fromVersion: '3.0.21', targetVersion: 'v3.0.26'),
+        needsPostUpgradePairingGuidance(device: cv1, fromVersion: '3.0.21', targetVersion: 'v3.0.28'),
         isTrue,
       );
       expect(
-        needsPostUpgradePairingGuidance(device: cv1, fromVersion: '3.0.25', targetVersion: '3.0.26'),
+        needsPostUpgradePairingGuidance(device: cv1, fromVersion: '3.0.27', targetVersion: '3.0.28'),
         isFalse,
       );
       expect(
-        needsPostUpgradePairingGuidance(device: cv1, fromVersion: '3.0.25', targetVersion: '3.0.21'),
+        needsPostUpgradePairingGuidance(device: cv1, fromVersion: '3.0.27', targetVersion: '3.0.21'),
         isFalse,
       );
       expect(
-        needsPostUpgradePairingGuidance(device: nonCv1, fromVersion: '2.0.10', targetVersion: '3.0.25'),
+        needsPostUpgradePairingGuidance(device: nonCv1, fromVersion: '2.0.10', targetVersion: '3.0.27'),
         isFalse,
       );
     });
@@ -387,7 +387,7 @@ void main() {
       await tester.pumpWidget(
         ChangeNotifierProvider<DeviceProvider>.value(
           value: provider,
-          child: MaterialApp(home: _MixinHarness(key: key, offeredVersion: '3.0.25')),
+          child: MaterialApp(home: _MixinHarness(key: key, offeredVersion: '3.0.27')),
         ),
       );
 
@@ -417,7 +417,7 @@ void main() {
       expect(state.awaitingPostUpgradePairing, isTrue);
       expect(state.updateFailure, isNull);
 
-      provider.emitFirmwareRevision(device.id, '3.0.25');
+      provider.emitFirmwareRevision(device.id, '3.0.27');
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
       await tester.pump();
       expect(state.isInstalled, isTrue);
@@ -456,12 +456,12 @@ void main() {
       await tester.pumpWidget(
         ChangeNotifierProvider<DeviceProvider>.value(
           value: provider,
-          child: MaterialApp(home: _MixinHarness(key: key, offeredVersion: '3.0.26')),
+          child: MaterialApp(home: _MixinHarness(key: key, offeredVersion: '3.0.28')),
         ),
       );
 
       final state = key.currentState!;
-      final device = cv1Device(version: '3.0.25');
+      final device = cv1Device(version: '3.0.27');
       await tester.runAsync(() async {
         await _settled(state.startMCUDfu(device, zipFilePath: fakeZipFile.path));
       });
@@ -475,7 +475,7 @@ void main() {
       expect(state.awaitingPostUpgradePairing, isFalse);
       expect(state.updateFailure, isNull);
 
-      provider.emitFirmwareRevision(device.id, '3.0.26');
+      provider.emitFirmwareRevision(device.id, '3.0.28');
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
       await tester.pump();
       expect(state.isInstalled, isTrue);
@@ -508,7 +508,7 @@ void main() {
       await tester.pumpWidget(
         ChangeNotifierProvider<DeviceProvider>.value(
           value: provider,
-          child: MaterialApp(home: _MixinHarness(key: key, offeredVersion: '3.0.25')),
+          child: MaterialApp(home: _MixinHarness(key: key, offeredVersion: '3.0.27')),
         ),
       );
 
@@ -544,7 +544,7 @@ void main() {
       await tester.pumpWidget(
         ChangeNotifierProvider<DeviceProvider>.value(
           value: provider,
-          child: MaterialApp(home: _MixinHarness(key: key, offeredVersion: '3.0.25')),
+          child: MaterialApp(home: _MixinHarness(key: key, offeredVersion: '3.0.27')),
         ),
       );
 
@@ -568,7 +568,7 @@ void main() {
       await tester.pumpWidget(
         ChangeNotifierProvider<DeviceProvider>.value(
           value: provider,
-          child: MaterialApp(home: _MixinHarness(key: key, offeredVersion: '3.0.25')),
+          child: MaterialApp(home: _MixinHarness(key: key, offeredVersion: '3.0.27')),
         ),
       );
       return key.currentState!;
@@ -687,7 +687,7 @@ void main() {
   });
 
   group('FirmwareUpdate post-upgrade tap guidance', () {
-    testWidgets('shows tap-to-pair guidance before waiting for reconnect on 3.0.21 -> 3.0.25', (tester) async {
+    testWidgets('shows tap-to-pair guidance before waiting for reconnect on 3.0.21 -> 3.0.27', (tester) async {
       await loadSurfaceRenderFonts();
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1;
@@ -719,7 +719,7 @@ void main() {
       }) async =>
           http.Response(
             jsonEncode({
-              'version': '3.0.25',
+              'version': '3.0.27',
               'min_version': '2.0.0',
               'draft': false,
               'zip_url': 'http://firmware.test/omi.zip',
@@ -767,7 +767,7 @@ void main() {
       expect(find.text(en.firmwareVerifyingInstallation), findsOneWidget);
       await writeSurfaceRender(tester, 'firmware-pairing-guidance');
 
-      provider.emitFirmwareRevision(device.id, '3.0.25');
+      provider.emitFirmwareRevision(device.id, '3.0.27');
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
       await tester.pumpAndSettle();
 
@@ -775,7 +775,7 @@ void main() {
       expect(find.text(en.firmwareUpdated), findsOneWidget);
     });
 
-    testWidgets('omits tap-to-pair guidance when already upgrading from bonded >= 3.0.25', (tester) async {
+    testWidgets('omits tap-to-pair guidance when already upgrading from bonded >= 3.0.27', (tester) async {
       final factory = _FakeUpdateManagerFactory((index, _) {
         return _FakeUpdateManager(
           onReadImageList: () async => _imageList,
@@ -802,7 +802,7 @@ void main() {
       }) async =>
           http.Response(
             jsonEncode({
-              'version': '3.0.26',
+              'version': '3.0.28',
               'min_version': '2.0.0',
               'draft': false,
               'zip_url': 'http://firmware.test/omi.zip',
@@ -818,7 +818,7 @@ void main() {
       OmiColors.active = OmiColors.forBrightness(Brightness.dark);
       addTearDown(() => OmiColors.active = previousPalette);
 
-      final device = cv1Device(version: '3.0.25');
+      final device = cv1Device(version: '3.0.27');
       await tester.pumpWidget(
         ChangeNotifierProvider<DeviceProvider>.value(
           value: provider,
@@ -843,7 +843,7 @@ void main() {
       expect(find.text(en.firmwareVerifyingInstallation), findsOneWidget);
       expect(find.byKey(const Key('firmware_post_upgrade_pairing_guidance')), findsNothing);
 
-      provider.emitFirmwareRevision(device.id, '3.0.26');
+      provider.emitFirmwareRevision(device.id, '3.0.28');
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
       await tester.pumpAndSettle();
       expect(find.text(en.firmwareUpdated), findsOneWidget);

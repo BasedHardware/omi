@@ -261,14 +261,14 @@ jobs:
             echo "::error::minimum_app_version and minimum_app_version_code are both required to publish"
             exit 1
           fi
-          # 3.0.25+ needs an encrypted, bonded link; the backend never offers it
+          # 3.0.27+ needs an encrypted, bonded link; the backend never offers it
           # without a loader guard (SECURE_LINK_FIRMWARE_FROM in routers/firmware.py).
           # Guard it to the jig-qualified loader only; add more by editing the body
           # once a loader is independently qualified.
-          if python3 -c 'import sys; sys.exit(0 if tuple(map(int, sys.argv[1].split("."))) >= (3, 0, 25) else 1)' "$VER"; then
+          if python3 -c 'import sys; sys.exit(0 if tuple(map(int, sys.argv[1].split("."))) >= (3, 0, 27) else 1)' "$VER"; then
             REQUIRED_BOOTLOADER="$(python3 -c 'import json; print(json.load(open("omi/firmware/bootloader/cv1-bootloader-policy.json"))["qualification"]["boot_sha256"])')"
             if [ -z "$REQUIRED_BOOTLOADER" ]; then
-              echo "::error::no qualified loader in cv1-bootloader-policy.json; 3.0.25+ cannot be published"
+              echo "::error::no qualified loader in cv1-bootloader-policy.json; 3.0.27+ cannot be published"
               exit 1
             fi
             export REQUIRED_BOOTLOADER

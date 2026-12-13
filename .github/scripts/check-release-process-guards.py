@@ -1307,7 +1307,7 @@ def check_firmware_ota_assets(workflow: Path) -> list[str]:
             env = {
                 "VERSION_INPUT": "9.8.7",
                 "PUBLISH": "publish",
-                # 3.0.25+ needs an encrypted, bonded link and publishes dark.
+                # 3.0.27+ needs an encrypted, bonded link and publishes dark.
                 "ROLLOUT_PERCENT": "0",
                 "QA_RUN_ID": "123",
                 "QA_RUN_ATTEMPT": "1",

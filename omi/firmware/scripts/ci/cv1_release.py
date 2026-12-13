@@ -222,19 +222,19 @@ def validate_promotion_inputs(run_id, run_attempt, tested_signed_sha256):
 
 
 def is_secure_link_version(ver):
-    """3.0.25+ needs an encrypted, bonded link (SECURE_LINK_FIRMWARE_FROM, backend/routers/firmware.py)."""
+    """3.0.27+ needs an encrypted, bonded link (SECURE_LINK_FIRMWARE_FROM, backend/routers/firmware.py)."""
     parts = tuple(int(part) for part in str(ver).split('.')) if re.fullmatch(r'[0-9]+(\.[0-9]+){1,2}', str(ver)) else ()
-    return parts >= (3, 0, 25)
+    return parts >= (3, 0, 27)
 
 
 def validate_policy(rollout, blocked, emergency=False, secure_link=False):
     require(re.fullmatch(r'[0-9]+', rollout) and 0 <= int(rollout) <= 100, 'rollout_percent must be 0-100')
     require(emergency or int(rollout) <= 1, 'Normal publish rollout_percent must be 0 or 1')
-    # Hardened 3.0.25+ builds always publish at 0% (even on an emergency path)
+    # Hardened 3.0.27+ builds always publish at 0% (even on an emergency path)
     # so the release stays dark until the owner+unit pilot and explicit ramp are set.
     require(
         not secure_link or int(rollout) == 0,
-        'CV1 3.0.25+ publishes at rollout_percent 0; add the owner and unit pilot to the body before any ramp',
+        'CV1 3.0.27+ publishes at rollout_percent 0; add the owner and unit pilot to the body before any ramp',
     )
     require(blocked in ('true', 'false'), 'blocked must be true or false')
 
@@ -266,7 +266,7 @@ UNIT_HASH = r'[0-9a-f]{64}'
 def release_body_policy(body, strict=True):
     """The body's one KEY_VALUE block as {key: value}, refusing anything the backend reads as ambiguous.
 
-    strict (3.0.25+) also refuses a line that is not key:value, as the backend does.
+    strict (3.0.27+) also refuses a line that is not key:value, as the backend does.
     """
     blocks = re.findall(r'<!-- KEY_VALUE_START\s*(.*?)\s*KEY_VALUE_END -->', body, re.DOTALL)
     require(
@@ -300,7 +300,7 @@ def unit_hashes(policy, key):
 def validate_release_body(body, tag):
     """Check a CV1 release body before it is published or edited.
 
-    3.0.25+ (cv1-release-safety.md): one block with unique policy keys, the tag's
+    3.0.27+ (cv1-release-safety.md): one block with unique policy keys, the tag's
     version, an explicit percentage, and a pilot that names the owner and the
     unit. A unit without a serial is named once per phone (allow_peripheral_sha256)
     and only with its jig receipt; it never joins a percentage, so the backend
@@ -314,12 +314,12 @@ def validate_release_body(body, tag):
     policy = release_body_policy(body)
     require(
         re.fullmatch(rf'{UNIT_HASH}(,{UNIT_HASH})*', policy.get('required_bootloader_sha256', '')),
-        '3.0.25+ needs required_bootloader_sha256',
+        '3.0.27+ needs required_bootloader_sha256',
     )
     for key in ('minimum_app_version', 'minimum_app_version_code'):
-        require(policy.get(key), f'3.0.25+ needs {key}: the tested store app floor')
+        require(policy.get(key), f'3.0.27+ needs {key}: the tested store app floor')
     rollout = policy.get('rollout_percent', '')
-    require(re.fullmatch(r'[0-9]+', rollout) and int(rollout) <= 100, '3.0.25+ needs an explicit rollout_percent 0-100')
+    require(re.fullmatch(r'[0-9]+', rollout) and int(rollout) <= 100, '3.0.27+ needs an explicit rollout_percent 0-100')
     stage = policy.get('rollout_stage', 'pilot')
     require(stage in ('pilot', 'ramp'), 'rollout_stage must be pilot or ramp')
     require(stage == 'ramp' or int(rollout) == 0, 'A percentage above 0 needs rollout_stage:ramp')
@@ -367,7 +367,7 @@ def promote(out, ver, include_network, run_id, run_attempt, tested_signed_sha256
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('command', choices=['prepare', 'stage', 'promote', 'publish', 'check-body'])
-    parser.add_argument('--tag', help='check-body: the release tag, e.g. Omi_CV1_v3.0.25')
+    parser.add_argument('--tag', help='check-body: the release tag, e.g. Omi_CV1_v3.0.27')
     parser.add_argument('--body', type=Path, help='check-body: a file with the full release body')
     args = parser.parse_args()
     if args.command == 'check-body':
