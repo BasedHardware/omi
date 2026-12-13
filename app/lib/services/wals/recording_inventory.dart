@@ -854,8 +854,31 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
     'frame_files_read': classified.reads,
     'frame_cache_hits': classified.hits,
   };
-  final census =
-      RecordingOrphanCensus(summary, classified.files, sourceDirectories, metadata, currentOwner, classified.cache);
+  // Audio only a quarantined index names: the loader set that index aside, so no recording row
+  // lists the file, while its reference above keeps the file from adoption and reclaim. Listed for
+  // the read-only export alone; nothing above changes because of it.
+  final liveReferences = <String>{
+    ...receiptReferences,
+    for (final entry in buckets.entries)
+      if (!const {'boot_journal', 'capture_committed', 'quarantine_index'}.contains(entry.key))
+        for (final row in entry.value)
+          if (_reference(row, documents) case final ref?) ref,
+  };
+  final liveNames = {for (final r in liveReferences) path.basename(r).toLowerCase()};
+  final quarantinedOwners = <String, bool>{};
+  for (final row in buckets['quarantine_index'] ?? const <RecordingInventoryRow>[]) {
+    pace?.checkpoint();
+    final ref = _reference(row, documents);
+    if (ref == null || !audio.containsKey(ref) || !_audio(path.basename(ref))) continue;
+    if (liveReferences.contains(ref) || liveNames.contains(path.basename(ref).toLowerCase())) continue;
+    quarantinedOwners[ref] = (quarantinedOwners[ref] ?? false) || ownerIsAnotherAccount(row.owner, currentOwner);
+  }
+  final census = RecordingOrphanCensus(
+      summary, classified.files, sourceDirectories, metadata, currentOwner, classified.cache,
+      quarantinedIndexAudio: [
+        for (final entry in quarantinedOwners.entries)
+          QuarantinedIndexAudio(entry.key, audio[entry.key]!.bytes, namesAnotherAccount: entry.value),
+      ]);
   if (audit) {
     try {
       final journalReadable = await _dryRunJournalReadable(documents);

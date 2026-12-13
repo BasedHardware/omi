@@ -44,6 +44,7 @@ from database.conversations_v3_row_codec import (
     decode_row,
     encode_row,
     guard_patch,
+    guard_sizes,
     guard_staged,
     report_written,
 )
@@ -2271,6 +2272,13 @@ def commit_projection(
 
     multipart_writes = key == 'builder' and multipart_transcript_write_enabled(uid)
 
+    def multipart_budget(row):
+        # Preserve the original size quarantine when a locked inline row cannot split or its tail is too big.
+        if sizes := row.get(transcript_multipart.DOCUMENT_OVERFLOW):
+            field, document = sizes
+            guard_sizes(field, document, f"users/{uid}/conversations/{row['id']}")
+        return Conflict('v3_multipart_budget')
+
     def prepare(row):
         if _DEFERRED_PARTS in (existing.get(row['id']) or {}):
             # A metadata-only candidate must never publish an empty tail.
@@ -2308,7 +2316,7 @@ def commit_projection(
                     else frozenset()
                 )
             except transcript_multipart.InvalidMultipartTranscript as error:
-                raise Conflict('v3_multipart_budget') from error
+                raise multipart_budget(row) from error
             if candidate is not None:
                 encoded[transcript_multipart.STAGED_FIELD] = candidate
             if candidate is not None or tracked:
@@ -2560,7 +2568,7 @@ def commit_projection(
                 prepared_row['transcript_parts_present'] = True
                 card_ref = coll.document(cid)
                 if estimate_firestore_document_bytes(row, card_ref.path) > 900 * 1024:
-                    raise Conflict('v3_multipart_budget')
+                    raise multipart_budget(raw)
                 parts_ref = card_ref.collection(transcript_multipart.COLLECTION)
                 for part_id, payload in candidate['writes'].items():
                     # A digest names immutable encoded bytes. Repeating the same

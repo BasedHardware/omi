@@ -320,6 +320,7 @@ def parts_for_removal(transaction, conversations, rows, *, limit):
 STAGED_FIELD = '_v3_staged_multipart'
 PRIOR_FIELD = '_v3_prior_multipart'
 EVIDENCE_OVERFLOW = '_v3_multipart_evidence_overflow'
+DOCUMENT_OVERFLOW = '_v3_multipart_document_overflow'
 INLINE_TARGET = 768 * 1024
 _SEGMENTS_PER_PART = 96
 
@@ -338,7 +339,10 @@ def should_partition(row, prior, encoded):
         and isinstance(inline, (str, bytes))
         and (
             is_multipart((prior or {}).get(PRIOR_FIELD))
-            or ((len(inline) > INLINE_TARGET or row.get(EVIDENCE_OVERFLOW)) and not has_recurring_links(row))
+            or (
+                (len(inline) > INLINE_TARGET or row.get(EVIDENCE_OVERFLOW) or row.get(DOCUMENT_OVERFLOW))
+                and not has_recurring_links(row)
+            )
         )
     )
 

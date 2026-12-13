@@ -23,7 +23,17 @@ ENABLED = [
     "--set", "canary.enabled=true,canary.negName=prod-apid-neg,canary.serviceAccountName=apid",
     "--set", "canary.firestoreProject=based-hardware,canary.firestoreDatabase=omi-uc1",
     "--set", "canary.flagsFirestoreProject=based-hardware,canary.flagsFirestoreDatabase=omi-flags",
+    # The backend's existing Redis, wired as the other prod-omi-backend pods wire it.
+    "--set", "redisHostConfigMap.name=prod-omi-backend-config,redisPasswordSecret.name=prod-omi-backend-secrets",
+    "--set-string", "redisPort=13151",
 ]
+REDIS_HOST = {"configMapKeyRef": {"name": "prod-omi-backend-config", "key": "REDIS_DB_HOST"}}
+REDIS_PASSWORD = {"secretKeyRef": {"name": "prod-omi-backend-secrets", "key": "REDIS_DB_PASSWORD"}}
+
+
+def env_of(objects):
+    (container,) = objects["Deployment"]["spec"]["template"]["spec"]["containers"]
+    return {v["name"]: v.get("value", v.get("valueFrom")) for v in container["env"]}
 
 
 def render(*options):
@@ -66,9 +76,9 @@ def test_enabled_publishes_only_the_neg_and_declares_the_stage(weight):
         "--mode=read-only", "--allowlist=desktop,updates", "--listen=0.0.0.0:8080", "--ops-listen=127.0.0.1:9090",
     ]
     assert pod["serviceAccountName"] == "apid" and pod["automountServiceAccountToken"] is False
-    env = {v["name"]: v["value"] for v in container["env"]}
-    assert env == {
-        "OMI_ENV_STAGE": "dev", "REDIS_DB_HOST": "redis-dark", "REDIS_DB_PORT": "6379",
+    assert env_of(objects) == {
+        "OMI_ENV_STAGE": "dev", "REDIS_DB_HOST": REDIS_HOST, "REDIS_DB_PORT": "13151",
+        "REDIS_DB_PASSWORD": REDIS_PASSWORD,
         "FIRESTORE_PROJECT": "based-hardware", "FIRESTORE_DATABASE_ID": "omi-uc1",
         # The maintenance_notice overlay reads the flag store; without it the body loses parity.
         "OMI_FLAGS_FIRESTORE_PROJECT": "based-hardware", "OMI_FLAGS_FIRESTORE_DATABASE": "omi-flags",
@@ -98,6 +108,28 @@ def test_refuses_invalid_route_or_weight(option):
 def test_enabled_canary_requires_every_prerequisite(option):
     assert refuses(*ENABLED, "--set", option)
     assert refuses(*ENABLED, "--set-string", "canary.weight=1")
+
+
+def test_enabled_canary_refuses_the_dark_redis_placeholder():
+    # Without a Redis source the pods would point at a redis-dark that does not exist.
+    unwired = ["--set", "redisHostConfigMap.name=,redisPasswordSecret.name=", "--set-string", "redisPort=6379"]
+    assert refuses(*ENABLED, *unwired)
+    # An explicit host is accepted; the password stays unset without a Secret.
+    env = env_of(render(*ENABLED, *unwired, "--set", "redisHost=redis.internal"))
+    assert env["REDIS_DB_HOST"] == "redis.internal" and env["REDIS_DB_PORT"] == "6379" and "REDIS_DB_PASSWORD" not in env
+
+
+@pytest.mark.parametrize("option", [
+    "redisPort=", "redisPort=0", "redisPort=63a9", "redisPort=65536", "redisHostConfigMap.key=", "redisPasswordSecret.key=",
+])
+def test_refuses_malformed_redis_wiring(option):
+    assert refuses(*ENABLED, "--set-string", option)
+
+
+def test_dark_chart_can_use_the_shared_redis_without_the_canary():
+    env = env_of(render("--set", "redisHostConfigMap.name=prod-omi-backend-config,redisPasswordSecret.name=prod-omi-backend-secrets",
+                        "--set", "redisPort=13151"))
+    assert env == {"OMI_ENV_STAGE": "dev", "REDIS_DB_HOST": REDIS_HOST, "REDIS_DB_PORT": "13151", "REDIS_DB_PASSWORD": REDIS_PASSWORD}
 
 
 def test_enabled_canary_requires_a_pinned_digest():

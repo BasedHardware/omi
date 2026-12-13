@@ -58,6 +58,7 @@ def test_pusher_auto_deploy_tracks_its_shared_lifecycle_and_observability_import
         # SCA-6392: admission treats the whole directory as deployment controls,
         # so a finops or tooling script change must requalify like a probe change.
         'backend/scripts/**',
+        'backend/cloud-run-guard.json',
         # Admission also compares the composed manifest's Pusher projection.
         'backend/deploy/runtime_env.yaml',
         'backend/deploy/compose_runtime_env.py',

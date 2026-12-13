@@ -4,7 +4,7 @@ from typing import Any
 import math
 import time
 
-from config.backlog_release import PRIORITY_HOURS
+from config.backlog_release import PRIORITY_HOURS, enabled as release_enabled, upgrade_release_rolls
 from config.rate_card import recording_units_per_hour, standard_chat_units, budget_units
 from config.plan_catalog import resolve_subscription_entitlements, allocation_limit
 from config.stt_cap_dispatch import TRIAL_RECOVERY_GRANT_HOURS, recovery_cohort_admits
@@ -161,15 +161,21 @@ def is_active(row: dict) -> bool:
 
 
 def rolls(row: dict, remaining: float | None) -> bool:
-    """An earlier month's tap or trial grant continues; a conversion stays in its month.
+    """An unlimited owner's earlier-month tap or upgrade release continues; so does a trial grant.
 
     ``remaining`` is the owner's current capacity; None is the catalog's
     unlimited marker. A finite plan (Plus) keeps the monthly tap, so prior
-    consent never spends a new month's allowance. A trial grant keeps its own
-    hours across the month, since the daily limit can carry it past the boundary.
+    consent never spends a new month's allowance. An upgrade release on an
+    unlimited plan spends no allowance either, and an owner with no Process
+    button (the Mac app) has no other way to resume it. A trial grant keeps its
+    own hours across the month, since the daily limit can carry it past the boundary.
     """
+    from database import processing_backlog as store
+
     return (
-        (row.get('trial_grant') or (remaining is None and not row.get('automatic')))
+        store.roll_allowed(row, unlimited=remaining is None, upgrade_releases=upgrade_release_rolls())
+        # Under the release kill switch an automatic row cannot run, so it shows the Process button.
+        and (not row.get('automatic') or release_enabled())
         and row.get('state') == 'processing'
         and isinstance(row.get('period'), str)
         and row['period'] < funded_processing.period_id()

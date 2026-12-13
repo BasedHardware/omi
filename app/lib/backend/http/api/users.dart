@@ -210,13 +210,23 @@ Future<bool> updateUserGeolocation({required Geolocation geolocation}) async {
   return data.status == 'ok';
 }
 
-Future<bool> setUserWebhookUrl({required String type, required String url}) async {
+/// Saves the URL without enabling delivery. Older backends refuse PUT without changing anything;
+/// do not fall back to POST, which implicitly enables webhooks.
+Future<bool> setUserWebhookUrl({
+  required String type,
+  required String url,
+  bool Function()? canSend,
+  ApiExecutionSeams? execution,
+}) async {
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/users/developer/webhook/$type',
     headers: {},
-    method: 'POST',
+    method: 'PUT',
     body: jsonEncode({'url': url}),
+    canSend: canSend,
+    execution: execution,
   );
+  if (!(canSend?.call() ?? true)) return false;
   if (response == null) return false;
   if (response.statusCode == 200) return true;
   return false;
@@ -224,13 +234,20 @@ Future<bool> setUserWebhookUrl({required String type, required String url}) asyn
 
 /// The webhook URL saved for [type], `''` when none is set, or null when it could not be read: a
 /// failed read is not an unset webhook, and saving it back as empty turns the webhook off.
-Future<String?> getUserWebhookUrl({required String type}) async {
+Future<String?> getUserWebhookUrl({
+  required String type,
+  bool Function()? canSend,
+  ApiExecutionSeams? execution,
+}) async {
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/users/developer/webhook/$type',
     headers: {},
     method: 'GET',
     body: '',
+    canSend: canSend,
+    execution: execution,
   );
+  if (!(canSend?.call() ?? true)) return null;
   if (response == null) return null;
   if (response.statusCode == 200) {
     final data = wire.GeneratedUserWebhookUrlResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
@@ -239,37 +256,46 @@ Future<String?> getUserWebhookUrl({required String type}) async {
   return null;
 }
 
-Future<bool> disableWebhook({required String type}) async {
+Future<bool> disableWebhook({required String type, bool Function()? canSend, ApiExecutionSeams? execution}) async {
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/users/developer/webhook/$type/disable',
     headers: {},
     method: 'POST',
     body: '',
+    canSend: canSend,
+    execution: execution,
   );
+  if (!(canSend?.call() ?? true)) return false;
   if (response == null) return false;
   if (response.statusCode == 200) return true;
   return false;
 }
 
-Future<bool> enableWebhook({required String type}) async {
+Future<bool> enableWebhook({required String type, bool Function()? canSend, ApiExecutionSeams? execution}) async {
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/users/developer/webhook/$type/enable',
     headers: {},
     method: 'POST',
     body: '',
+    canSend: canSend,
+    execution: execution,
   );
+  if (!(canSend?.call() ?? true)) return false;
   if (response == null) return false;
   if (response.statusCode == 200) return true;
   return false;
 }
 
-Future webhooksStatus() async {
+Future webhooksStatus({bool Function()? canSend, ApiExecutionSeams? execution}) async {
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/users/developer/webhooks/status',
     headers: {},
     method: 'GET',
     body: '',
+    canSend: canSend,
+    execution: execution,
   );
+  if (!(canSend?.call() ?? true)) return null;
   if (response == null) return null;
   if (response.statusCode == 200) {
     final decoded = jsonDecode(response.body) as Map<String, dynamic>;

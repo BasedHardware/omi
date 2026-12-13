@@ -377,8 +377,10 @@ def _build_subscription_from_stripe_object(
     current period's latest invoice is paid (see ``_cancel_grace_period_paid``).
     """
     stripe_status = stripe_sub['status']
-    # A prepaid plan's term end is its real end: no paid-through grace, the user drops to Free now.
-    if prepaid_code_config.is_prepaid_subscription(stripe_sub):
+    # A prepaid plan's term end is its real end: no paid-through grace, the user drops to Free now. Same for a
+    # Shopify prepaid year: its $0 invoices read paid, but the money went to Shopify, and Support cancels one
+    # immediately only after refunding that order.
+    if prepaid_code_config.is_prepaid_subscription(stripe_sub) or prepaid_year.year_end(stripe_sub) is not None:
         grant_cancel_grace = False
 
     # For inactive subscriptions (canceled, unpaid, etc.), always downgrade to Basic
