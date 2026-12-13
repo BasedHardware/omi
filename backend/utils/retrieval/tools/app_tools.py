@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field, create_model
 from langchain_core.tools import StructuredTool, BaseTool
 from langchain_core.runnables import RunnableConfig
 
-from database.apps import get_app_by_id_db
+from database.apps import commit_mcp_oauth_token_refresh, get_app_by_id_db
 from database.redis_db import (
     get_cached_user_geolocation,
     delete_app_cache_by_id,
@@ -192,6 +192,7 @@ def create_app_tool(
     app_name: str,
     mcp_server_url: Optional[str] = None,
     mcp_oauth_tokens: Optional[Dict[str, Any]] = None,
+    owner_uid: Optional[str] = None,
 ) -> StructuredTool:
     """
     Dynamically create a LangChain tool from an app tool definition.
@@ -205,6 +206,7 @@ def create_app_tool(
         app_name: Name of the app (for display purposes)
         mcp_server_url: MCP server URL (for MCP tools)
         mcp_oauth_tokens: OAuth tokens dict (for MCP tools requiring auth)
+        owner_uid: App owner UID (used to fence transactional OAuth token refreshes)
 
     Returns:
         A LangChain StructuredTool
@@ -226,8 +228,35 @@ def create_app_tool(
     if app_tool.is_mcp and mcp_server_url:
         _mcp_url: str = mcp_server_url
         _mcp_tokens: Optional[Dict[str, Any]] = mcp_oauth_tokens
-        _access_token: Optional[str] = mcp_oauth_tokens.get('access_token') if mcp_oauth_tokens else None
+        _owner_uid: Optional[str] = owner_uid
         _transport: str = app_tool.transport
+
+        async def _persist_mcp_token_refresh(
+            old_refresh: str, refreshed_payload: Dict[str, Any]
+        ) -> Optional[Dict[str, Any]]:
+            _committed, persisted_tokens = await run_blocking(
+                db_executor,
+                commit_mcp_oauth_token_refresh,
+                app_id,
+                old_refresh,
+                refreshed_payload,
+                expected_uid=_owner_uid,
+            )
+            await run_blocking(db_executor, delete_app_cache_by_id, app_id)
+            return persisted_tokens
+
+        async def _reload_mcp_tokens() -> Optional[Dict[str, Any]]:
+            fresh_app = await run_blocking(db_executor, get_app_by_id_db, app_id)
+            if not isinstance(fresh_app, dict):
+                return None
+            if _owner_uid is not None and fresh_app.get('uid') != _owner_uid:
+                return None
+            raw_fresh_ext: object = fresh_app.get('external_integration')
+            if not isinstance(raw_fresh_ext, dict):
+                return None
+            fresh_ext = cast(Dict[str, Any], raw_fresh_ext)
+            raw_fresh_tokens: object = fresh_ext.get('mcp_oauth_tokens')
+            return dict(cast(Dict[str, Any], raw_fresh_tokens)) if isinstance(raw_fresh_tokens, dict) else None
 
         async def mcp_tool_function(**kwargs: Any) -> str:
             """MCP tool dynamically created from MCP server."""
@@ -239,7 +268,17 @@ def create_app_tool(
             if not cb.allow_request():
                 return f"The {app_tool.name} tool is temporarily unavailable. Please try again shortly."
             try:
-                result = await call_mcp_tool(_mcp_url, app_tool.name, arguments, _access_token, _mcp_tokens, _transport)
+                current_access_token: Optional[str] = _mcp_tokens.get('access_token') if _mcp_tokens else None
+                result = await call_mcp_tool(
+                    _mcp_url,
+                    app_tool.name,
+                    arguments,
+                    current_access_token,
+                    _mcp_tokens,
+                    _transport,
+                    on_token_refresh=_persist_mcp_token_refresh if _mcp_tokens is not None else None,
+                    reload_tokens=_reload_mcp_tokens if _mcp_tokens is not None else None,
+                )
                 if result.startswith('Error') or result.startswith('MCP error'):
                     cb.record_failure()
                     action = await run_blocking(
@@ -523,9 +562,11 @@ def load_app_tools(uid: str) -> List[BaseTool]:
         if app.chat_tools and len(app.chat_tools) > 0:
             mcp_server_url = app.external_integration.mcp_server_url if app.external_integration else None
             mcp_oauth_tokens = None
+            mcp_owner_uid = None
             if mcp_server_url:
                 if app.uid == uid:
                     mcp_oauth_tokens = app_data['external_integration'].get('mcp_oauth_tokens')
+                    mcp_owner_uid = uid
                 elif app.private or not app.approved:
                     continue
                 elif app_data['external_integration'].get('mcp_oauth_tokens'):
@@ -541,6 +582,7 @@ def load_app_tools(uid: str) -> List[BaseTool]:
                         app.name,
                         mcp_server_url=mcp_server_url,
                         mcp_oauth_tokens=mcp_oauth_tokens,
+                        owner_uid=mcp_owner_uid,
                     )
                     tools.append(tool_func)
                     logger.info(f"✅ Loaded tool '{app_tool.name}' from app '{app.name}' ({app_id})")

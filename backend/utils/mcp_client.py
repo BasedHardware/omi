@@ -13,9 +13,11 @@ import contextlib
 import base64
 import hashlib
 import json
+import math
 import re
 import secrets
 import time
+from collections.abc import Awaitable, Callable
 from typing import Any, Optional, cast
 from urllib.parse import urlencode, urljoin, urlparse, urlsplit
 
@@ -268,6 +270,68 @@ async def exchange_oauth_code(
         }
 
 
+def _positive_finite_number(value: Any) -> Optional[float]:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    numeric = float(value)
+    if not math.isfinite(numeric) or numeric <= 0:
+        return None
+    return numeric
+
+
+def build_refreshed_oauth_payload(refreshed: dict[str, Any], *, now: Optional[float] = None) -> dict[str, Any]:
+    """Build a persistable token-refresh payload from refresh_oauth_token() output."""
+    payload: dict[str, Any] = {
+        "access_token": refreshed["access_token"],
+        "refresh_token": refreshed.get("refresh_token"),
+    }
+    expires_in = _positive_finite_number(refreshed.get("expires_in"))
+    if expires_in is not None:
+        base_now = time.time() if now is None else float(now)
+        payload["expires_at"] = base_now + expires_in
+    else:
+        expires_at = _positive_finite_number(refreshed.get("expires_at"))
+        if expires_at is not None:
+            payload["expires_at"] = expires_at
+    return payload
+
+
+def merge_refreshed_oauth_tokens(
+    current_tokens: Optional[dict[str, Any]],
+    refreshed: dict[str, Any],
+    *,
+    now: Optional[float] = None,
+    clear_code_verifier: bool = True,
+) -> dict[str, Any]:
+    """Return a new token dict merged with refreshed OAuth fields.
+
+    Preserves the existing refresh_token when the issuer did not return a non-empty
+    replacement, computes expires_at when expires_in is a positive finite number,
+    and removes any spent PKCE code_verifier when clear_code_verifier is True.
+    """
+    updated: dict[str, Any] = dict(current_tokens or {})
+    access_token = refreshed.get("access_token")
+    if isinstance(access_token, str) and access_token:
+        updated["access_token"] = access_token
+
+    new_refresh = refreshed.get("refresh_token")
+    if isinstance(new_refresh, str) and new_refresh.strip():
+        updated["refresh_token"] = new_refresh
+
+    expires_in = _positive_finite_number(refreshed.get("expires_in"))
+    if expires_in is not None:
+        base_now = time.time() if now is None else float(now)
+        updated["expires_at"] = base_now + expires_in
+    else:
+        expires_at = _positive_finite_number(refreshed.get("expires_at"))
+        if expires_at is not None:
+            updated["expires_at"] = expires_at
+
+    if clear_code_verifier:
+        updated.pop("code_verifier", None)
+    return updated
+
+
 async def refresh_oauth_token(
     token_endpoint: str,
     refresh_token: str,
@@ -287,9 +351,18 @@ async def refresh_oauth_token(
         resp = await pinned_request(client, "POST", token_endpoint, data=payload)
         resp.raise_for_status()
         data = resp.json()
+        raw_refresh = data.get("refresh_token")
+        returned_refresh = raw_refresh if isinstance(raw_refresh, str) and raw_refresh.strip() else None
+        rotated = bool(returned_refresh and returned_refresh != refresh_token)
+        logger.info(
+            "[MCP OAuth] Token refresh OK: rotated=%s, has_expires_in=%s",
+            rotated,
+            data.get("expires_in") is not None,
+        )
         return {
             "access_token": data["access_token"],
-            "refresh_token": data.get("refresh_token", refresh_token),
+            "refresh_token": returned_refresh,
+            "refresh_token_rotated": rotated,
             "expires_in": data.get("expires_in"),
             "token_type": data.get("token_type", "Bearer"),
         }
@@ -703,6 +776,113 @@ async def _initialize_session(server_url: str, access_token: Optional[str] = Non
     return session_id
 
 
+def _replace_token_dict(target: dict[str, Any], source: dict[str, Any]) -> None:
+    snapshot = dict(source)
+    target.clear()
+    target.update(snapshot)
+
+
+async def _recover_mcp_access_token(
+    tried_access_token: Optional[str],
+    initial_oauth_access: Optional[str],
+    initial_oauth_refresh: Optional[str],
+    oauth_tokens: Optional[dict[str, Any]],
+    *,
+    on_token_refresh: Optional[Callable[[str, dict[str, Any]], Awaitable[Optional[dict[str, Any]]]]] = None,
+    reload_tokens: Optional[Callable[[], Awaitable[Optional[dict[str, Any]]]]] = None,
+) -> tuple[Optional[str], Optional[str]]:
+    """Refresh or reload MCP OAuth credentials after a 401 response.
+
+    Returns ``(effective_access_token, None)`` on recovery, or ``(None, error_message)``
+    when no refresh token is available or recovery fails.
+    """
+    if not oauth_tokens:
+        return None, "Error: MCP server returned 401 Unauthorized and no refresh token available."
+
+    # Another concurrent call sharing this in-memory token dict may have already refreshed
+    # while our request was in flight; reuse it without forcing an extra rotation.
+    current_access = oauth_tokens.get("access_token")
+    current_refresh = oauth_tokens.get("refresh_token")
+    if (
+        isinstance(current_access, str)
+        and current_access
+        and current_access != tried_access_token
+        and (current_access != initial_oauth_access or current_refresh != initial_oauth_refresh)
+    ):
+        return current_access, None
+
+    old_refresh = oauth_tokens.get("refresh_token")
+    if not isinstance(old_refresh, str) or not old_refresh.strip():
+        return None, "Error: MCP server returned 401 Unauthorized and no refresh token available."
+
+    token_endpoint = oauth_tokens.get("token_endpoint")
+    client_id = oauth_tokens.get("client_id")
+    if not isinstance(token_endpoint, str) or not token_endpoint or not isinstance(client_id, str) or not client_id:
+        return None, "Error: MCP server returned 401 Unauthorized and OAuth refresh configuration is incomplete."
+
+    effective_tried_access = tried_access_token if tried_access_token is not None else initial_oauth_access
+    try:
+        new_tokens = await refresh_oauth_token(
+            token_endpoint,
+            old_refresh,
+            client_id,
+            oauth_tokens.get("client_secret"),
+        )
+    except Exception as refresh_err:
+        status_part = (
+            f" status={refresh_err.response.status_code}" if isinstance(refresh_err, httpx.HTTPStatusError) else ""
+        )
+        logger.warning(
+            "[MCP OAuth] Live token refresh failed: %s%s",
+            type(refresh_err).__name__,
+            status_part,
+        )
+        if reload_tokens is not None:
+            try:
+                fresh = await reload_tokens()
+            except Exception as reload_err:
+                logger.warning(
+                    "[MCP OAuth] Reloading MCP tokens after refresh failure errored: %s",
+                    type(reload_err).__name__,
+                )
+                fresh = None
+            if isinstance(fresh, dict):
+                fresh_access = fresh.get("access_token")
+                fresh_refresh = fresh.get("refresh_token")
+                if (
+                    isinstance(fresh_access, str)
+                    and fresh_access
+                    and (
+                        fresh_access != effective_tried_access
+                        or (isinstance(fresh_refresh, str) and fresh_refresh and fresh_refresh != old_refresh)
+                    )
+                ):
+                    _replace_token_dict(oauth_tokens, fresh)
+                    return fresh_access, None
+        return None, "Error: MCP server returned 401 Unauthorized and token refresh failed."
+
+    refreshed_payload = build_refreshed_oauth_payload(new_tokens)
+    if on_token_refresh is not None:
+        try:
+            persisted = await on_token_refresh(old_refresh, refreshed_payload)
+        except Exception as persist_err:
+            logger.warning(
+                "[MCP OAuth] Persisting refreshed MCP tokens failed: %s",
+                type(persist_err).__name__,
+            )
+            return None, "Error: MCP server returned 401 Unauthorized and token refresh could not be persisted."
+        if isinstance(persisted, dict):
+            persisted_access = persisted.get("access_token")
+            if isinstance(persisted_access, str) and persisted_access:
+                _replace_token_dict(oauth_tokens, persisted)
+                return persisted_access, None
+        return None, "Error: MCP server returned 401 Unauthorized and authorization was superseded."
+
+    merged = merge_refreshed_oauth_tokens(oauth_tokens, refreshed_payload)
+    _replace_token_dict(oauth_tokens, merged)
+    return merged["access_token"], None
+
+
 async def call_mcp_tool(
     server_url: str,
     tool_name: str,
@@ -710,6 +890,9 @@ async def call_mcp_tool(
     access_token: Optional[str] = None,
     oauth_tokens: Optional[dict[str, Any]] = None,
     transport: str = "streamable_http",
+    *,
+    on_token_refresh: Optional[Callable[[str, dict[str, Any]], Awaitable[Optional[dict[str, Any]]]]] = None,
+    reload_tokens: Optional[Callable[[], Awaitable[Optional[dict[str, Any]]]]] = None,
 ) -> str:
     """Call an MCP tool and return the text result.
 
@@ -717,9 +900,25 @@ async def call_mcp_tool(
     If a 401 is received and oauth_tokens are available, attempts a token refresh and retries once.
     """
     if transport == "sse":
-        return await _call_mcp_tool_sse(server_url, tool_name, arguments, access_token, oauth_tokens)
+        return await _call_mcp_tool_sse(
+            server_url,
+            tool_name,
+            arguments,
+            access_token,
+            oauth_tokens,
+            on_token_refresh=on_token_refresh,
+            reload_tokens=reload_tokens,
+        )
 
-    return await _call_mcp_tool_http(server_url, tool_name, arguments, access_token, oauth_tokens)
+    return await _call_mcp_tool_http(
+        server_url,
+        tool_name,
+        arguments,
+        access_token,
+        oauth_tokens,
+        on_token_refresh=on_token_refresh,
+        reload_tokens=reload_tokens,
+    )
 
 
 async def _call_mcp_tool_http(
@@ -728,6 +927,9 @@ async def _call_mcp_tool_http(
     arguments: dict[str, Any],
     access_token: Optional[str] = None,
     oauth_tokens: Optional[dict[str, Any]] = None,
+    *,
+    on_token_refresh: Optional[Callable[[str, dict[str, Any]], Awaitable[Optional[dict[str, Any]]]]] = None,
+    reload_tokens: Optional[Callable[[], Awaitable[Optional[dict[str, Any]]]]] = None,
 ) -> str:
     """Call an MCP tool via Streamable HTTP transport."""
     req = _jsonrpc_request(
@@ -738,6 +940,8 @@ async def _call_mcp_tool_http(
 
     candidates = _resolve_mcp_url(server_url)
     last_error = None
+    initial_oauth_access = oauth_tokens.get("access_token") if oauth_tokens else None
+    initial_oauth_refresh = oauth_tokens.get("refresh_token") if oauth_tokens else None
 
     for url in candidates:
         try:
@@ -745,24 +949,28 @@ async def _call_mcp_tool_http(
             resp, _ = await _mcp_post(url, req, access_token, session_id)
             break
         except PermissionError:
-            if oauth_tokens and oauth_tokens.get("refresh_token"):
-                new_tokens = await refresh_oauth_token(
-                    oauth_tokens["token_endpoint"],
-                    oauth_tokens["refresh_token"],
-                    oauth_tokens["client_id"],
-                    oauth_tokens.get("client_secret"),
-                )
-                oauth_tokens["access_token"] = new_tokens["access_token"]
-                if new_tokens.get("refresh_token"):
-                    oauth_tokens["refresh_token"] = new_tokens["refresh_token"]
-                if new_tokens.get("expires_in"):
-                    oauth_tokens["expires_at"] = time.time() + new_tokens["expires_in"]
-
-                session_id = await _initialize_session(url, new_tokens["access_token"])
-                resp, _ = await _mcp_post(url, req, new_tokens["access_token"], session_id)
+            effective_access_token, auth_error = await _recover_mcp_access_token(
+                access_token,
+                initial_oauth_access,
+                initial_oauth_refresh,
+                oauth_tokens,
+                on_token_refresh=on_token_refresh,
+                reload_tokens=reload_tokens,
+            )
+            if auth_error or not effective_access_token:
+                return auth_error or "Error: MCP server returned 401 Unauthorized and token refresh failed."
+            try:
+                session_id = await _initialize_session(url, effective_access_token)
+                resp, _ = await _mcp_post(url, req, effective_access_token, session_id)
                 break
-            else:
-                return "Error: MCP server returned 401 Unauthorized and no refresh token available."
+            except PermissionError:
+                return "Error: MCP server returned 401 Unauthorized after token refresh."
+            except httpx.HTTPStatusError as e:
+                if 300 <= e.response.status_code < 400:
+                    raise
+                return f"Error calling MCP tool: HTTP {e.response.status_code}"
+            except Exception as e:
+                return f"Error calling MCP tool: {type(e).__name__}"
         except httpx.HTTPStatusError as e:
             if 300 <= e.response.status_code < 400:
                 raise
@@ -785,27 +993,36 @@ async def _call_mcp_tool_sse(
     arguments: dict[str, Any],
     access_token: Optional[str] = None,
     oauth_tokens: Optional[dict[str, Any]] = None,
+    *,
+    on_token_refresh: Optional[Callable[[str, dict[str, Any]], Awaitable[Optional[dict[str, Any]]]]] = None,
+    reload_tokens: Optional[Callable[[], Awaitable[Optional[dict[str, Any]]]]] = None,
 ) -> str:
     """Call an MCP tool via SSE transport."""
+    initial_oauth_access = oauth_tokens.get("access_token") if oauth_tokens else None
+    initial_oauth_refresh = oauth_tokens.get("refresh_token") if oauth_tokens else None
     try:
         resp = await _call_tool_via_sse(server_url, tool_name, arguments, access_token)
     except PermissionError:
-        if oauth_tokens and oauth_tokens.get("refresh_token"):
-            new_tokens = await refresh_oauth_token(
-                oauth_tokens["token_endpoint"],
-                oauth_tokens["refresh_token"],
-                oauth_tokens["client_id"],
-                oauth_tokens.get("client_secret"),
-            )
-            oauth_tokens["access_token"] = new_tokens["access_token"]
-            if new_tokens.get("refresh_token"):
-                oauth_tokens["refresh_token"] = new_tokens["refresh_token"]
-            if new_tokens.get("expires_in"):
-                oauth_tokens["expires_at"] = time.time() + new_tokens["expires_in"]
-
-            resp = await _call_tool_via_sse(server_url, tool_name, arguments, new_tokens["access_token"])
-        else:
-            return "Error: MCP server returned 401 Unauthorized and no refresh token available."
+        effective_access_token, auth_error = await _recover_mcp_access_token(
+            access_token,
+            initial_oauth_access,
+            initial_oauth_refresh,
+            oauth_tokens,
+            on_token_refresh=on_token_refresh,
+            reload_tokens=reload_tokens,
+        )
+        if auth_error or not effective_access_token:
+            return auth_error or "Error: MCP server returned 401 Unauthorized and token refresh failed."
+        try:
+            resp = await _call_tool_via_sse(server_url, tool_name, arguments, effective_access_token)
+        except PermissionError:
+            return "Error: MCP server returned 401 Unauthorized after token refresh."
+        except httpx.HTTPStatusError as e:
+            if 300 <= e.response.status_code < 400:
+                raise
+            return f"Error calling MCP tool via SSE: HTTP {e.response.status_code}"
+        except Exception as e:
+            return f"Error calling MCP tool via SSE: {type(e).__name__}"
     except httpx.HTTPStatusError as e:
         if 300 <= e.response.status_code < 400:
             raise

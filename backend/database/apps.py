@@ -19,6 +19,8 @@ from .redis_db import PUBLIC_APPROVED_APPS_CACHE_KEY as PUBLIC_APPROVED_APPS_CAC
 from ._client import db, get_firestore_client
 import json
 import logging
+import math
+import time
 
 logger = logging.getLogger(__name__)
 
@@ -373,6 +375,84 @@ def complete_mcp_oauth_authorization(
         return True
 
     return _complete(client.transaction())
+
+
+def _positive_finite_number(value: Any) -> Optional[float]:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    numeric = float(value)
+    if not math.isfinite(numeric) or numeric <= 0:
+        return None
+    return numeric
+
+
+def commit_mcp_oauth_token_refresh(
+    app_id: str,
+    expected_refresh_token: str,
+    refreshed_tokens: Dict[str, Any],
+    *,
+    expected_uid: Optional[str] = None,
+    clear_code_verifier: bool = True,
+    firestore_client: Any = None,
+) -> tuple[bool, Optional[Dict[str, Any]]]:
+    """Atomically persist refreshed MCP OAuth tokens via CAS on refresh_token.
+
+    Reads the document inside a Firestore transaction before any write:
+    - Returns ``(False, None)`` if the document is missing or ``expected_uid`` does not match.
+    - Returns ``(False, dict(stored_tokens))`` without writing if ``refresh_token`` has already
+      been changed by a concurrent refresh or re-authorization.
+    - On match, merges refreshed token fields while preserving sibling ``external_integration``
+      fields and leaving ``status`` untouched, returning ``(True, updated_tokens)``.
+    """
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    app_ref = client.collection(apps_collection).document(app_id)
+
+    @transactional
+    def _commit(transaction: Any) -> tuple[bool, Optional[Dict[str, Any]]]:
+        snapshot = app_ref.get(transaction=transaction)
+        if not snapshot.exists:
+            return False, None
+        current = _typed_doc(snapshot)
+        if expected_uid is not None and current.get('uid') != expected_uid:
+            return False, None
+        raw_integration: object = current.get('external_integration')
+        integration: Dict[str, Any] = (
+            dict(cast(Dict[str, Any], raw_integration)) if isinstance(raw_integration, dict) else {}
+        )
+        raw_tokens: object = integration.get('mcp_oauth_tokens')
+        stored_tokens: Dict[str, Any] = dict(cast(Dict[str, Any], raw_tokens)) if isinstance(raw_tokens, dict) else {}
+        if not expected_refresh_token or stored_tokens.get('refresh_token') != expected_refresh_token:
+            return False, dict(stored_tokens)
+
+        updated_tokens: Dict[str, Any] = dict(stored_tokens)
+        access_token = refreshed_tokens.get('access_token')
+        if isinstance(access_token, str) and access_token:
+            updated_tokens['access_token'] = access_token
+        new_refresh = refreshed_tokens.get('refresh_token')
+        if isinstance(new_refresh, str) and new_refresh.strip():
+            updated_tokens['refresh_token'] = new_refresh
+        expires_at = _positive_finite_number(refreshed_tokens.get('expires_at'))
+        if expires_at is not None:
+            updated_tokens['expires_at'] = expires_at
+        else:
+            expires_in = _positive_finite_number(refreshed_tokens.get('expires_in'))
+            if expires_in is not None:
+                updated_tokens['expires_at'] = time.time() + expires_in
+        if clear_code_verifier:
+            updated_tokens.pop('code_verifier', None)
+
+        transaction.update(
+            app_ref,
+            {
+                'external_integration': {
+                    **integration,
+                    'mcp_oauth_tokens': updated_tokens,
+                }
+            },
+        )
+        return True, updated_tokens
+
+    return _commit(client.transaction())
 
 
 def update_app_in_db(app_data: Dict[str, Any]) -> None:
