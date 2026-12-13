@@ -247,7 +247,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       barStep = SyncStep.transcribe;
       barFraction = job.tracked && job.doneSeconds > 0 ? job.doneSeconds / job.totalSeconds : null;
       if (isActive) action = statusActionPill(l.cancel, OmiColors.danger, () => _confirmCancel(context, p));
-    } else if (attentionWals.isNotEmpty) {
+    } else if (attentionWals.any((w) => !w.serverHeld)) {
       title = '${l.activityNeedsAttention} · ${l.captureRecordingsCount(groupRecordingBlocks(attentionWals).length)}';
       if (attentionWals.any((w) => w.serverHeld)) subtitle = l.transcriptionUnavailable;
       // A deliberate retry re-arms spent budgets and retained request refusals.
@@ -279,6 +279,9 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : OmiColors.textSecondary;
       action = statusActionPill(l.syncDetailsTitle, OmiColors.accent,
           () => showSyncDetailsSheet(context, onHowSyncingWorks: () => _showInfoSheet(context)));
+    } else if (attentionWals.isNotEmpty) {
+      title = l.transcriptionUnavailable;
+      subtitle = l.captureRecordingsCount(groupRecordingBlocks(attentionWals).length);
     } else {
       // Backup copies of saved conversations alone are internal custody, not user work, so they
       // never hold back the synced claim (ruling David 2026-12-14). They stay on disk and upload.
