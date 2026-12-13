@@ -30,10 +30,15 @@ nobody) and `BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_RUN_ID` (the pilot run id; 
   (`utils/batch_pipeline/missing_target_placement.py`.)
 - **Release.** `ProjectionReleaseStore.release` resets a held unit to `pending` (the existing reset:
   `projection_redriven_at`, attempt count, deadline and expiry cleared) when the owner is admitted, the unit is not
-  record-origin, the capture is settled, its recorded projection policy requires the live target, any stored hold
-  subtype is `live_target_not_persisted`, and the target doc and its tombstone are both absent. The next projection
-  takes the forward path. For an admitted owner, an already `held_expired` row is no longer refused before this
-  check by the restorable-cap early return, but it can only take this placement: no ghost settle and no ordinary
+  record-origin, the capture is settled, its recorded projection policy requires the live target, its stored hold
+  reason is `conflict` with subtype `live_target_not_persisted` or a rechecked `placement_*` refusal (a hold written
+  before reasons were stored, with neither field, qualifies too; `poison_head`, `payload_contract` and
+  `ambiguous_generation` holds, other conflict subtypes and parked heads (`projection_park_reason`, which store no
+  hold reason) never do), and the target doc and its tombstone are both
+  absent. The next projection takes the forward path. The release module does not import the placement module: the
+  projector's scan and the nightly redrive pass it in (`ProjectionReleaseStore(placement=...)`); without it nothing
+  is placed. For an admitted owner, an already `held_expired` row is no longer refused before this check by the
+  restorable-cap early return, but it can only take this placement: no ghost settle and no ordinary
   release in that pass. Privacy refusals, binding and owner checks, `recovery_state`, operator intents, the
   three-release cap, `expected_job` / `expected_entry` and the `input_expiring` rules are unchanged.
 - **Stored hold reason.** A held receipt now stores `hold_reason` (`conflict`, `poison_head`, `payload_contract`,
@@ -47,10 +52,12 @@ nobody) and `BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_RUN_ID` (the pilot run id; 
   page), the unit stays held.
   - `deleted_nearby`: any tombstone (`deleted_conversations.created_at`) or soft-deleted conversation doc
     (`deleted: true`, `created_at`) of the owner created within 12 h either side of the capture (the chief of staff's
-    bound); an overlapping soft-deleted row; a full page (32 tombstones, or 128 conversations created in the window);
-    or a capture before 2026-10-10 (tombstones store `created_at` only since #21000). Tombstones and the purge match
-    by id only and store no end time. In a sample of 10,824 recent conversations, 4 ran over 12 h (all desktop), the
-    longest 18.6 h.
+    bound); an overlapping soft-deleted row; a full page of 32 tombstones; or a capture before 2026-10-10 03:03:09Z.
+    Tombstones store `created_at` only since #21000, first deployed to production at 2026-10-09 15:03:09Z
+    (`gcp_backend` run 37929369543); 12 h later every conversation of a capture's window was created, so deleted,
+    after that deploy. Tombstones and the purge match by id only and store no end time. In a sample of 10,824 recent
+    conversations, 4 ran over 12 h (all desktop), the longest 18.6 h.
+  - `window_full`: more than 128 conversations created in that window, so the soft-deleted check cannot read it whole.
   - `covered` / `partly_covered`: the share of the capture that other conversations of the owner with content span
     (union of their `started_at`..`finished_at`, any source or device). 60% or more is `covered`, 15% to 60% is
     `partly_covered`; only less may be placed. A full page (64) is `covered`. This is the sync live-overlap query
@@ -59,21 +66,30 @@ nobody) and `BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_RUN_ID` (the pilot run id; 
   - `scrap`: a unit that would start a conversation whose chain holds fewer than `MIN_HOME_WORDS` (150,
     `utils/conversations/v3/word_floor.py:8`) words: the minimum live capture needs before a finished automatic
     conversation is listed on Home with a summary (`utils/conversations/v3/visibility.py:74`, reason
-    `below_word_minimum`). Words are counted with that module's `text_word_count` over this unit's transcript plus
-    the committed results of the units after it with the same missing target and gaps under `CONTINUE_GAP_SECONDS`
-    (120 s, the recorded-time grouping), read until 150. A result that cannot be read counts nothing. Only forward
-    projection counts words, so release does not recheck the rule and a scrap hold is final. A unit joining a row of
-    this run skips the rule.
+    `below_word_minimum`). The chain is every committed unit with the same missing target linked to this one by gaps
+    under `CONTINUE_GAP_SECONDS` (120 s, the recorded-time grouping), before and after it, read 30 min either side
+    (64 units). Every unit of a chain finds the same chain, so the order the held scan reaches them in (by document
+    name, and segment ids are hashes) does not change the decision. Words are counted with that module's
+    `text_word_count` over this unit's transcript plus the committed results of the chain's units that no
+    conversation holds yet (a placed unit's words are already in a row), read until 150. A result that cannot be read
+    counts nothing. A unit beside this run's unedited row joins it and skips the rule. Release counts no words: it
+    takes a scrap hold back only when this run's unedited row is beside it, and the unit then joins that row.
   - `would_change_existing` / `user_edited` (inside the assignment transaction, `run_fence`): the plan may only
     create a conversation, or add a unit of the same chain to the conversation this run is building, when that row
     carries no user edit (`user_title`, `starred`, `folder_user_set`,
     `sync_relevance_user_kept`, photos, `has_transcript_corrections`, `manual_speaker_assignments`, `title_locked`,
     non-private visibility, `smart_merge.role`, `external_data.merge_metadata`). A plan that would join, extend or
-    absorb any other conversation is refused, so placement never writes to an existing conversation. Release does
-    not recheck these two.
-- **Grouping.** A release that admits a unit releases the held units chained after it (`pull_group`), each with its
-  own release checks. Projection runs them in capture order: the first creates the row (if its chain reaches 150
-  words) and the rest join it as this run's units.
+    absorb any other conversation is refused, so placement never writes to an existing conversation. A row of this
+    run that the user has since edited is not one the guard expects a unit to join, so a unit beside it takes the
+    scrap rule instead of starting a short row of its own. Release does not recheck these two.
+- **Grouping.** A release that admits a unit releases the other held units of its chain, before and after it
+  (`pull_group`), each with its own release checks. Released units may project in any order: the first creates the
+  row (its chain reaches 150 words) and the rest join it as this run's units.
+- **Home.** Assignment keeps a placed row `home_hidden` with reason `below_word_minimum` (the v3 reason, so v3
+  outline context skips it too) while its transcript is under 150 words, and lists it again once a join brings it
+  to 150 (`assignment_policy.gate_placed_home`, every assignment write to the row, placed or ordinary speech). The
+  stored `home_list_visible` bit follows. A row whose chain lands out of order, or that a held unit never reaches, is
+  never listed under the minimum. Home's date drill-in still shows it, as it shows v3's short rows.
 - **Quiet: one mark.** Created rows carry `processing_tier: historical`, plus `recovery_run_id` and
   `terminal_no_derived_effects`, and leave v3 intake (`recording`, `v3_pending`, `v3_pending_since` and the
   speech-landed stamp are taken back after `mark_new`). The historical tier is the mark every consumer checks:
@@ -85,19 +101,27 @@ nobody) and `BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_RUN_ID` (the pilot run id; 
     (`trigger_external_integrations`), the conversation-created webhook, batch realtime webhooks
     (`skipped_historical`) and v3 conversation-created delivery (`created_eligible`) skip it; v3 automatic
     summaries already did (`summary_eligible`).
-  - An ordinary unit that later joins a placed row does not clear the tier (`assignment_policy.apply_idle_contribution`).
+  - Ordinary speech that later joins a placed row keeps it quiet: the tier, `terminal_no_derived_effects`, the
+    idle marker and `summary_blocked_reason` stay (`assignment_policy.apply_idle_contribution`).
 - **Title and summary.** Every created row gets the idle backlog's `title_emoji` marker (`config/batch_idle_backlog.py`)
-  with `projected_at` and `overview: true`. The marker dates the row from its projection for the 72 h enrichment age
-  gate, so the row is not parked, and buys one automatic title call (`historical_minimum.apply_idle_minimum`,
-  `minimal_redrive.generate_title`). That call already returns an overview; `overview: true` keeps it as the
-  summary. No structure generation or smart merge runs, and nothing in the list above fires.
+  with `projected_at`, `overview: true` and the run id. The marker dates the row from its projection for the 72 h
+  enrichment age gate, so the row is not parked, and buys an automatic title call
+  (`historical_minimum.apply_idle_minimum`, `minimal_redrive.generate_title`) over the deterministic stand-in title.
+  That call already returns an overview; `overview: true` keeps it as the summary. No structure generation or smart
+  merge runs, and nothing in the list above fires. v3 intake (`triggers.mark_new`) clears `structured` before placement,
+  so placement puts the stand-in back; without it the claim (`conversation_idle_policy.idle_processing_policy`) never
+  grants the call.
   - Why `title_emoji` needed a change: it drops the overview, and its open-time summary is refused (409
     `idle_backlog`), so rows would carry a title and no summary. `title_emoji_full_on_open` runs the full pipeline
     (tasks, memories) on first open. The `overview` flag is the only addition.
-  - A failed title call is not retried (the claim is one-shot): the row keeps its stand-in title and Home treats it
-    as noise. List those rows (no `structured.overview`) after each step.
-- **Telemetry.** `omi_batch_pipeline_missing_target_placement_total{path=forward|release,outcome}` and an
-  `event=batch_missing_target_placement path=... outcome=...` log line, with no owner, unit or target id.
+  - Retries: an `overview` marker may claim up to 3 calls (`idle_backlog.title_attempts`), one per automatic trigger
+    while the stand-in title is still there. A failed call (`path=title,outcome=failed`, logged with the run id) or
+    a write a later join fenced out leaves the stand-in, so the row's next automatic trigger (a join, a recovery
+    pass) retries. After 3 the row keeps its stand-in title. List those rows (no `structured.overview`) after each
+    step. Other idle markers keep their one-shot claim.
+- **Telemetry.** `omi_batch_pipeline_missing_target_placement_total{path=forward|release|title,outcome}` and an
+  `event=batch_missing_target_placement path=... outcome=...` log line, with no owner, unit or target id (the title
+  failure line names the run id).
 
 ## Which rows are visited
 
@@ -108,13 +132,15 @@ restorable-cap early return. The nightly redrive pages `held_expired` rows (32 a
 already reached `_target_restorable`. Both now reach the placement check for admitted owners.
 
 The guard adds per decision: one tombstone query, one conversation query by `created_at`, one conversation query
-by span, one jobs query (`state`, `owner_key`, `capture_at` range; existing index) and, on the forward path only, up
-to 32 result reads (the chain's committed results) until 150 words are counted. A release that admits a unit also
-releases its chain, one transaction each.
+by span, one jobs query (`state`, `owner_key`, `capture_at` range 30 min either side, 64 rows; existing index) and,
+on the forward path only, up to 63 chain members read (each its job, receipt and stored result; placed members count
+nothing) until 150 words are counted. A release that admits a unit also releases its chain, one transaction each.
 
 ## List and undo a run
 
-Each pilot step sets a new `BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_RUN_ID`. Placed units' result receipts name
+Each pilot step sets a new `BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_RUN_ID`, and only once the previous step has
+drained (no admitted unit still `pending` or mid-chain). A chain only joins rows of the current run, so a run id
+changed mid-chain leaves the rest of that chain refused as `would_change_existing`. Placed units' result receipts name
 their conversation, and every row a run created carries its id.
 
 - List, per owner: `users/{uid}/conversations` where `recovery_run_id == <run>` (automatic single-field index).
@@ -157,3 +183,9 @@ the steps before the 59-day `input_expiring` mark (earliest about 2027-01-04 for
 only an operator release on the assignment leg can move a row.
 
 Off stops both paths at the next unit. Units already reset to `pending` take today's fence and are held again.
+
+## After the pilot
+
+The chief of staff's decision (2026-12-13), not built yet: the deletion rule stays strict for the pilot. Afterwards,
+rows deleted by a merge (`sync_merged_into`, smart-merge donors, record merges) stop counting as deletions nearby;
+only tombstones and deleted rows without a merge marker count.
