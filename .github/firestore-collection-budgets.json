@@ -600,8 +600,8 @@
       "reads_per_unit_budget": 256,
       "reads_per_day_budget": 2900000,
       "basis": "planning-bound",
-      "source": "#25918: request cap includes the minimum read for empty queries. Daily planning uses 240000 recordings/day from the native-close intake envelope times 10 billed document equivalents per recording for repeated list/detail views and retained holds. The view frequency is an assumption to verify with Firestore caller metrics, not a serving limit or measured traffic. 2026-12-12: read_held_units adds one page of at most 100 parked rows for an owner at the plan limit per subscription read, remembered 15 minutes: 1,000 owners at five uncached reads a day is 500,000/day.",
-      "reviewed": "2026-12-12"
+      "source": "#25918: request cap includes the minimum read for empty queries. Daily planning uses 240000 recordings/day from the native-close intake envelope times 10 billed document equivalents per recording for repeated list/detail views and retained holds. The view frequency is an assumption to verify with Firestore caller metrics, not a serving limit or measured traffic. 2026-12-13: read_held_units paginates up to 250 parked rows per indexed cursor page off the subscription hot path on postprocess_executor, single-flight per owner and remembered 15 minutes in Redis.",
+      "reviewed": "2026-12-13"
     },
     {
       "site": "backend/database/batch_pipeline_admission_view.py",
