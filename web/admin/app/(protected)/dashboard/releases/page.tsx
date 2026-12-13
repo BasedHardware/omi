@@ -68,14 +68,14 @@ function CrashRateCell({ row }: { row: ReleaseRow }) {
     pct >= 2
       ? "text-red-500"
       : pct >= 0.5
-        ? "text-amber-500"
-        : "text-emerald-500";
+      ? "text-amber-500"
+      : "text-emerald-500";
   return (
     <div className="flex flex-col">
       <span className={cn("font-mono font-semibold", color)}>
         {pct.toFixed(2)}%
       </span>
-      <span className="text-[11px] text-muted-foreground font-mono">
+      <span className="font-mono text-[11px] text-muted-foreground">
         {row.crash_count?.toLocaleString()} /{" "}
         {row.session_count?.toLocaleString()} sessions
       </span>
@@ -89,13 +89,13 @@ function RatingBadge({ rating }: { rating: number | null }) {
     rating >= 4
       ? "bg-emerald-500/15 text-emerald-500 border-emerald-500/30"
       : rating >= 2.5
-        ? "bg-amber-500/15 text-amber-500 border-amber-500/30"
-        : "bg-red-500/15 text-red-500 border-red-500/30";
+      ? "bg-amber-500/15 text-amber-500 border-amber-500/30"
+      : "bg-red-500/15 text-red-500 border-red-500/30";
   return (
     <span
       className={cn(
-        "inline-flex items-center justify-center rounded-md border px-2.5 py-1 font-mono font-bold text-base",
-        color,
+        "inline-flex items-center justify-center rounded-md border px-2.5 py-1 font-mono text-base font-bold",
+        color
       )}
     >
       {rating.toFixed(1)}
@@ -107,7 +107,7 @@ function FeedbackCell({ row }: { row: ReleaseRow }) {
   const fb = row.feedback_count ?? 0;
   const broken = row.broken_count ?? 0;
   if (fb === 0 && broken === 0) {
-    return <span className="text-muted-foreground text-xs">none</span>;
+    return <span className="text-xs text-muted-foreground">none</span>;
   }
   return (
     <div className="flex flex-col gap-0.5">
@@ -166,7 +166,7 @@ export default function ReleasesPage() {
   const { data, error, isLoading } = useSWR<ReleasesResponse>(
     token ? ["/api/omi/releases", token] : null,
     authenticatedFetcher,
-    { revalidateOnFocus: false, refreshInterval: 5 * 60 * 1000 },
+    { revalidateOnFocus: false, refreshInterval: 5 * 60 * 1000 }
   );
 
   if (isLoading) {
@@ -179,7 +179,7 @@ export default function ReleasesPage() {
 
   if (error) {
     return (
-      <div className="flex flex-col items-center justify-center py-24 gap-2">
+      <div className="flex flex-col items-center justify-center gap-2 py-24">
         <AlertTriangle className="h-8 w-8 text-red-500" />
         <p className="text-sm text-muted-foreground">
           Failed to load releases: {String(error?.message || error)}
@@ -190,12 +190,12 @@ export default function ReleasesPage() {
 
   const releases = data?.releases ?? [];
   const newestStableIndex = releases.findIndex(
-    (row) => row.channel === "stable",
+    (row) => row.channel === "stable"
   );
   const deployableCandidates =
     newestStableIndex >= 0 ? releases.slice(0, newestStableIndex) : releases;
   const newestStableCandidate = deployableCandidates.find(
-    (row) => row.stable_candidate && row.lifecycle_state === "stable_candidate",
+    (row) => row.stable_candidate && row.lifecycle_state === "stable_candidate"
   );
 
   return (
@@ -207,20 +207,22 @@ export default function ReleasesPage() {
           Stable candidate ready for explicit promotion: v
           {newestStableCandidate.version}
           {newestStableCandidate.stable_candidate_at
-            ? `, nominated ${formatDate(newestStableCandidate.stable_candidate_at)}`
+            ? `, nominated ${formatDate(
+                newestStableCandidate.stable_candidate_at
+              )}`
             : ""}
         </div>
       )}
 
       {data?.partial && (
         <div className="flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-500">
-          <AlertTriangle className="h-4 w-4 flex-shrink-0 mt-0.5" />
+          <AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0" />
           <span>
             {data.posthog_error
               ? `PostHog unavailable: ${data.posthog_error}`
               : data.appcast_error
-                ? `Beta appcast unavailable: ${data.appcast_error}`
-                : "Some metrics may be incomplete."}
+              ? `Beta appcast unavailable: ${data.appcast_error}`
+              : "Some metrics may be incomplete."}
           </span>
         </div>
       )}
@@ -243,7 +245,7 @@ export default function ReleasesPage() {
               <TableRow>
                 <TableCell
                   colSpan={7}
-                  className="text-center py-8 text-muted-foreground"
+                  className="py-8 text-center text-muted-foreground"
                 >
                   No releases found.
                 </TableCell>
@@ -262,7 +264,7 @@ export default function ReleasesPage() {
                     <ExternalLink className="h-3 w-3 opacity-40" />
                   </a>
                 </TableCell>
-                <TableCell className="text-muted-foreground text-xs">
+                <TableCell className="text-xs text-muted-foreground">
                   {formatDate(r.published_at)}
                 </TableCell>
                 <TableCell>
@@ -277,7 +279,7 @@ export default function ReleasesPage() {
                 <TableCell>
                   <LifecycleCell row={r} />
                 </TableCell>
-                <TableCell className="text-sm max-w-sm">
+                <TableCell className="max-w-sm text-sm">
                   {r.summary || (
                     <span className="text-muted-foreground">—</span>
                   )}

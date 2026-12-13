@@ -1,17 +1,24 @@
-'use client';
+"use client";
 
-import React, { useState } from 'react';
-import { useSummaryApps } from '@/hooks/useSummaryApps';
-import { AppsList } from '@/components/dashboard/apps-list';
-import { EditSummaryAppDrawer } from '@/components/dashboard/edit-summary-app-drawer';
-import { AddSummaryAppDialog } from '@/components/dashboard/add-summary-app-dialog';
-import { RemoveSummaryAppDialog } from '@/components/dashboard/remove-summary-app-dialog';
-import { Button } from '@/components/ui/button';
-import { Edit, Plus, Trash2 } from 'lucide-react';
-import { toast } from 'sonner';
+import React, { useState } from "react";
+import { useSummaryApps } from "@/hooks/useSummaryApps";
+import { AppsList } from "@/components/dashboard/apps-list";
+import { EditSummaryAppDrawer } from "@/components/dashboard/edit-summary-app-drawer";
+import { AddSummaryAppDialog } from "@/components/dashboard/add-summary-app-dialog";
+import { RemoveSummaryAppDialog } from "@/components/dashboard/remove-summary-app-dialog";
+import { Button } from "@/components/ui/button";
+import { Edit, Plus, Trash2 } from "lucide-react";
+import { toast } from "sonner";
 
 export default function SummaryAppsPage() {
-  const { summaryApps, isLoading, error, mutate, addSummaryApp, removeSummaryApp } = useSummaryApps();
+  const {
+    summaryApps,
+    isLoading,
+    error,
+    mutate,
+    addSummaryApp,
+    removeSummaryApp,
+  } = useSummaryApps();
   const [editingApp, setEditingApp] = useState<{
     id: string;
     name: string;
@@ -20,15 +27,18 @@ export default function SummaryAppsPage() {
   } | null>(null);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [isAddDialogOpen, setIsAddDialogOpen] = useState(false);
-  const [removingApp, setRemovingApp] = useState<{ id: string; name: string } | null>(null);
+  const [removingApp, setRemovingApp] = useState<{
+    id: string;
+    name: string;
+  } | null>(null);
   const [isRemoving, setIsRemoving] = useState(false);
 
   const handleEditApp = (app: any) => {
     setEditingApp({
       id: app.id,
-      name: app.name || '',
-      description: app.description || '',
-      memory_prompt: app.memory_prompt || '',
+      name: app.name || "",
+      description: app.description || "",
+      memory_prompt: app.memory_prompt || "",
     });
     setIsDrawerOpen(true);
   };
@@ -45,10 +55,10 @@ export default function SummaryAppsPage() {
   const handleAddApp = async (appId: string) => {
     try {
       await addSummaryApp(appId);
-      toast.success('App added successfully');
+      toast.success("App added successfully");
       mutate(); // Refresh the list
     } catch (err: any) {
-      toast.error(err?.message || 'Failed to add app');
+      toast.error(err?.message || "Failed to add app");
       throw err;
     }
   };
@@ -63,11 +73,11 @@ export default function SummaryAppsPage() {
     setIsRemoving(true);
     try {
       await removeSummaryApp(removingApp.id);
-      toast.success('App removed successfully');
+      toast.success("App removed successfully");
       mutate(); // Refresh the list
       setRemovingApp(null);
     } catch (err: any) {
-      toast.error(err?.message || 'Failed to remove app');
+      toast.error(err?.message || "Failed to remove app");
     } finally {
       setIsRemoving(false);
     }
@@ -75,23 +85,22 @@ export default function SummaryAppsPage() {
 
   // Custom render function for each app item with edit and remove buttons
   const renderAppItem = (app: any) => (
-    <div key={app.id} className="flex items-center justify-between p-4 border rounded-lg">
+    <div
+      key={app.id}
+      className="flex items-center justify-between rounded-lg border p-4"
+    >
       <div className="flex-1">
         <h3 className="font-semibold">{app.name}</h3>
-        <p className="text-sm text-muted-foreground mt-1">{app.description}</p>
+        <p className="mt-1 text-sm text-muted-foreground">{app.description}</p>
         {app.memory_prompt && (
-          <p className="text-xs text-muted-foreground mt-2 line-clamp-2">
+          <p className="mt-2 line-clamp-2 text-xs text-muted-foreground">
             Memory: {app.memory_prompt}
           </p>
         )}
       </div>
-      <div className="flex items-center gap-2 ml-4">
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => handleEditApp(app)}
-        >
-          <Edit className="h-4 w-4 mr-2" />
+      <div className="ml-4 flex items-center gap-2">
+        <Button variant="outline" size="sm" onClick={() => handleEditApp(app)}>
+          <Edit className="mr-2 h-4 w-4" />
           Edit
         </Button>
         <Button
@@ -100,7 +109,7 @@ export default function SummaryAppsPage() {
           onClick={() => handleRemoveApp(app)}
           className="text-destructive hover:text-destructive"
         >
-          <Trash2 className="h-4 w-4 mr-2" />
+          <Trash2 className="mr-2 h-4 w-4" />
           Remove
         </Button>
       </div>
@@ -112,26 +121,30 @@ export default function SummaryAppsPage() {
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-3xl font-bold tracking-tight">Summary Apps</h1>
-          <p className="text-muted-foreground mt-1">Manage conversation summarisation default apps</p>
+          <p className="mt-1 text-muted-foreground">
+            Manage conversation summarisation default apps
+          </p>
         </div>
         <Button onClick={() => setIsAddDialogOpen(true)}>
-          <Plus className="h-4 w-4 mr-2" />
+          <Plus className="mr-2 h-4 w-4" />
           Add App
         </Button>
       </div>
 
       {isLoading ? (
-        <div className="flex items-center justify-center min-h-[300px]">
-          <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary" />
+        <div className="flex min-h-[300px] items-center justify-center">
+          <div className="h-8 w-8 animate-spin rounded-full border-b-2 border-primary" />
         </div>
       ) : error ? (
-        <p className="text-destructive text-center py-4">Error: {(error as any)?.message || 'Failed to load'}</p>
+        <p className="py-4 text-center text-destructive">
+          Error: {(error as any)?.message || "Failed to load"}
+        </p>
       ) : !summaryApps || summaryApps.length === 0 ? (
-        <p className="text-center text-muted-foreground py-4">No summary apps configured.</p>
+        <p className="py-4 text-center text-muted-foreground">
+          No summary apps configured.
+        </p>
       ) : (
-        <div className="space-y-4">
-          {summaryApps.map(renderAppItem)}
-        </div>
+        <div className="space-y-4">{summaryApps.map(renderAppItem)}</div>
       )}
 
       <EditSummaryAppDrawer
@@ -152,11 +165,9 @@ export default function SummaryAppsPage() {
         isOpen={!!removingApp}
         onClose={() => setRemovingApp(null)}
         onConfirm={handleConfirmRemove}
-        appName={removingApp?.name || ''}
+        appName={removingApp?.name || ""}
         isRemoving={isRemoving}
       />
     </div>
   );
 }
-
-

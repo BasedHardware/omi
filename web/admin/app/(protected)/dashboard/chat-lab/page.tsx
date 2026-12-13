@@ -153,7 +153,7 @@ function TruncatableText({ text }: { text: string }) {
       {isLong && (
         <button
           onClick={() => setExpanded(!expanded)}
-          className="text-xs text-primary hover:underline mt-1 flex items-center gap-1"
+          className="mt-1 flex items-center gap-1 text-xs text-primary hover:underline"
         >
           {expanded ? (
             <>
@@ -186,13 +186,18 @@ export default function ChatLabPage() {
     const up = ratingsData.total_up;
     const down = ratingsData.total_down;
     const total = up + down;
-    return { total, up, down, pct: total > 0 ? Math.round((up / total) * 100) : 0 };
+    return {
+      total,
+      up,
+      down,
+      pct: total > 0 ? Math.round((up / total) * 100) : 0,
+    };
   }, [ratingsData]);
 
   const ratingsPeriodChange = latestPeriodChange(
     ratingsData?.weeks ?? [],
     (week) => week.thumbs_up + week.thumbs_down,
-    "vs previous week",
+    "vs previous week"
   );
 
   // --- Prompts ---
@@ -213,7 +218,9 @@ export default function ChatLabPage() {
   const selectedVersion = useMemo(() => {
     if (!promptsData?.versions?.length) return null;
     const id = selectedVersionId || promptsData.versions[0].id;
-    return promptsData.versions.find((v) => v.id === id) || promptsData.versions[0];
+    return (
+      promptsData.versions.find((v) => v.id === id) || promptsData.versions[0]
+    );
   }, [promptsData, selectedVersionId]);
 
   // Sync editor when version changes
@@ -256,7 +263,8 @@ export default function ChatLabPage() {
       setSaveDialogOpen(false);
       setNewVersionName("");
       globalMutate(
-        (key: unknown) => Array.isArray(key) && key[0] === "/api/omi/chat-lab/prompts"
+        (key: unknown) =>
+          Array.isArray(key) && key[0] === "/api/omi/chat-lab/prompts"
       );
     } catch (e) {
       console.error("Failed to save version:", e);
@@ -324,9 +332,13 @@ export default function ChatLabPage() {
   };
 
   // --- Evaluations ---
-  const [evaluations, setEvaluations] = useState<Record<string, EvaluationResult>>({});
+  const [evaluations, setEvaluations] = useState<
+    Record<string, EvaluationResult>
+  >({});
   const [runningAll, setRunningAll] = useState(false);
-  const [runningQuestions, setRunningQuestions] = useState<Set<string>>(new Set());
+  const [runningQuestions, setRunningQuestions] = useState<Set<string>>(
+    new Set()
+  );
 
   const evalKey = (questionId: string, versionId: string) =>
     `${questionId}::${versionId}`;
@@ -395,7 +407,8 @@ export default function ChatLabPage() {
   };
 
   const handleRunAll = async () => {
-    if (!token || !questionsData?.questions?.length || !currentVersionId) return;
+    if (!token || !questionsData?.questions?.length || !currentVersionId)
+      return;
     setRunningAll(true);
     const questions = questionsData.questions;
     for (const q of questions) {
@@ -423,8 +436,16 @@ export default function ChatLabPage() {
       const scores = questionsData.questions
         .map((q) => evaluations[evalKey(q.id, v.id)]?.ai_score)
         .filter((s): s is number => s != null && s > 0);
-      const avg = scores.length > 0 ? scores.reduce((a, b) => a + b, 0) / scores.length : 0;
-      return { id: v.id, name: v.name, avg: Math.round(avg * 10) / 10, count: scores.length };
+      const avg =
+        scores.length > 0
+          ? scores.reduce((a, b) => a + b, 0) / scores.length
+          : 0;
+      return {
+        id: v.id,
+        name: v.name,
+        avg: Math.round(avg * 10) / 10,
+        count: scores.length,
+      };
     });
   }, [versionColumns, evaluations, questionsData]);
 
@@ -448,7 +469,7 @@ export default function ChatLabPage() {
         <CardContent>
           {ratingsData?.weeks?.length ? (
             <>
-              <div className="flex gap-6 mb-4 text-sm">
+              <div className="mb-4 flex gap-6 text-sm">
                 <div className="flex items-center gap-2">
                   <ThumbsUp className="h-4 w-4 text-green-400" />
                   <span>{ratingsStats.up} positive</span>
@@ -463,7 +484,10 @@ export default function ChatLabPage() {
               </div>
               <ResponsiveContainer width="100%" height={250}>
                 <BarChart data={ratingsData.weeks}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
+                  <CartesianGrid
+                    strokeDasharray="3 3"
+                    stroke="hsl(var(--border))"
+                  />
                   <XAxis
                     dataKey="week"
                     stroke="hsl(var(--muted-foreground))"
@@ -495,12 +519,12 @@ export default function ChatLabPage() {
               </ResponsiveContainer>
             </>
           ) : ratingsLoading ? (
-            <div className="flex items-center justify-center h-[250px] text-muted-foreground">
-              <Loader2 className="h-6 w-6 animate-spin mr-2" />
+            <div className="flex h-[250px] items-center justify-center text-muted-foreground">
+              <Loader2 className="mr-2 h-6 w-6 animate-spin" />
               Loading ratings...
             </div>
           ) : (
-            <div className="flex items-center justify-center h-[250px] text-muted-foreground">
+            <div className="flex h-[250px] items-center justify-center text-muted-foreground">
               No ratings data available
             </div>
           )}
@@ -536,22 +560,22 @@ export default function ChatLabPage() {
         </CardHeader>
         <CardContent className="space-y-4">
           <div>
-            <label className="text-sm font-medium text-muted-foreground mb-1 block">
+            <label className="mb-1 block text-sm font-medium text-muted-foreground">
               Floating Bar Prefix
             </label>
             <textarea
-              className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 min-h-[80px] resize-y font-mono"
+              className="min-h-[80px] w-full resize-y rounded-md border border-input bg-background px-3 py-2 font-mono text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
               value={editFloatingPrefix}
               onChange={(e) => setEditFloatingPrefix(e.target.value)}
               placeholder="Enter floating bar prefix..."
             />
           </div>
           <div>
-            <label className="text-sm font-medium text-muted-foreground mb-1 block">
+            <label className="mb-1 block text-sm font-medium text-muted-foreground">
               Main Prompt
             </label>
             <textarea
-              className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 min-h-[300px] resize-y font-mono"
+              className="min-h-[300px] w-full resize-y rounded-md border border-input bg-background px-3 py-2 font-mono text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
               value={editPromptText}
               onChange={(e) => setEditPromptText(e.target.value)}
               placeholder="Enter main prompt..."
@@ -559,7 +583,7 @@ export default function ChatLabPage() {
           </div>
           <div className="flex gap-2">
             <Button onClick={() => setSaveDialogOpen(true)} disabled={saving}>
-              <Save className="h-4 w-4 mr-2" />
+              <Save className="mr-2 h-4 w-4" />
               Save as New Version
             </Button>
             <Button
@@ -568,9 +592,9 @@ export default function ChatLabPage() {
               disabled={generating}
             >
               {generating ? (
-                <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
               ) : (
-                <Sparkles className="h-4 w-4 mr-2" />
+                <Sparkles className="mr-2 h-4 w-4" />
               )}
               Generate Next Version
             </Button>
@@ -596,17 +620,14 @@ export default function ChatLabPage() {
             }}
           />
           <DialogFooter>
-            <Button
-              variant="outline"
-              onClick={() => setSaveDialogOpen(false)}
-            >
+            <Button variant="outline" onClick={() => setSaveDialogOpen(false)}>
               Cancel
             </Button>
             <Button
               onClick={handleSaveNewVersion}
               disabled={saving || !newVersionName.trim()}
             >
-              {saving && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
+              {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               Save
             </Button>
           </DialogFooter>
@@ -626,9 +647,9 @@ export default function ChatLabPage() {
                 disabled={refreshingQuestions}
               >
                 {refreshingQuestions ? (
-                  <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                 ) : (
-                  <RefreshCw className="h-4 w-4 mr-2" />
+                  <RefreshCw className="mr-2 h-4 w-4" />
                 )}
                 Refresh from Firestore
               </Button>
@@ -638,9 +659,9 @@ export default function ChatLabPage() {
                 disabled={runningAll || !questionsData?.questions?.length}
               >
                 {runningAll ? (
-                  <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                 ) : (
-                  <Play className="h-4 w-4 mr-2" />
+                  <Play className="mr-2 h-4 w-4" />
                 )}
                 Run All Questions
               </Button>
@@ -649,29 +670,30 @@ export default function ChatLabPage() {
         </CardHeader>
         <CardContent>
           {questionsLoading ? (
-            <div className="flex items-center justify-center h-[200px] text-muted-foreground">
-              <Loader2 className="h-6 w-6 animate-spin mr-2" />
+            <div className="flex h-[200px] items-center justify-center text-muted-foreground">
+              <Loader2 className="mr-2 h-6 w-6 animate-spin" />
               Loading questions...
             </div>
           ) : !questionsData?.questions?.length ? (
-            <div className="flex items-center justify-center h-[200px] text-muted-foreground">
-              No questions available. Click &quot;Refresh from Firestore&quot; to load.
+            <div className="flex h-[200px] items-center justify-center text-muted-foreground">
+              No questions available. Click &quot;Refresh from Firestore&quot;
+              to load.
             </div>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b">
-                    <th className="text-left py-3 px-3 font-medium text-muted-foreground min-w-[250px] sticky left-0 bg-card z-10">
+                    <th className="sticky left-0 z-10 min-w-[250px] bg-card px-3 py-3 text-left font-medium text-muted-foreground">
                       Question
                     </th>
-                    <th className="text-left py-3 px-3 font-medium text-muted-foreground min-w-[100px]">
+                    <th className="min-w-[100px] px-3 py-3 text-left font-medium text-muted-foreground">
                       Context
                     </th>
                     {versionColumns.map((v) => (
                       <th
                         key={v.id}
-                        className="text-left py-3 px-3 font-medium text-muted-foreground min-w-[300px]"
+                        className="min-w-[300px] px-3 py-3 text-left font-medium text-muted-foreground"
                         colSpan={1}
                       >
                         <div className="flex flex-col gap-1">
@@ -687,15 +709,15 @@ export default function ChatLabPage() {
                 <tbody>
                   {questionsData.questions.map((q) => (
                     <tr key={q.id} className="border-b hover:bg-muted/50">
-                      <td className="py-3 px-3 align-top sticky left-0 bg-card z-10">
+                      <td className="sticky left-0 z-10 bg-card px-3 py-3 align-top">
                         <div className="flex items-start gap-2">
                           {runningQuestions.has(q.id) && (
-                            <Loader2 className="h-4 w-4 animate-spin flex-shrink-0 mt-0.5" />
+                            <Loader2 className="mt-0.5 h-4 w-4 flex-shrink-0 animate-spin" />
                           )}
                           <span>{q.text}</span>
                         </div>
                       </td>
-                      <td className="py-3 px-3 align-top">
+                      <td className="px-3 py-3 align-top">
                         <Badge
                           variant="secondary"
                           className={contextBadgeClass(q.context_type)}
@@ -706,7 +728,7 @@ export default function ChatLabPage() {
                       {versionColumns.map((v) => {
                         const ev = evaluations[evalKey(q.id, v.id)];
                         return (
-                          <td key={v.id} className="py-3 px-3 align-top">
+                          <td key={v.id} className="px-3 py-3 align-top">
                             {ev ? (
                               <div className="space-y-2">
                                 <TruncatableText
@@ -717,10 +739,7 @@ export default function ChatLabPage() {
                                     <span className="text-xs text-muted-foreground">
                                       AI:
                                     </span>
-                                    <StarRating
-                                      value={ev.ai_score}
-                                      readonly
-                                    />
+                                    <StarRating value={ev.ai_score} readonly />
                                   </div>
                                   <div className="flex items-center gap-1">
                                     <span className="text-xs text-muted-foreground">
@@ -749,7 +768,7 @@ export default function ChatLabPage() {
                                 />
                               </div>
                             ) : (
-                              <span className="text-muted-foreground text-xs">
+                              <span className="text-xs text-muted-foreground">
                                 Not evaluated
                               </span>
                             )}
@@ -780,10 +799,7 @@ export default function ChatLabPage() {
                     ? Math.round(((v.avg - prev.avg) / prev.avg) * 100)
                     : null;
                 return (
-                  <div
-                    key={v.id}
-                    className="flex items-center gap-2 text-sm"
-                  >
+                  <div key={v.id} className="flex items-center gap-2 text-sm">
                     {prev && (
                       <span className="text-muted-foreground">&rarr;</span>
                     )}
@@ -810,7 +826,7 @@ export default function ChatLabPage() {
               })}
             </div>
             {versionAverages.some((v) => v.count === 0) && (
-              <p className="text-xs text-muted-foreground mt-2">
+              <p className="mt-2 text-xs text-muted-foreground">
                 Some versions have no scored evaluations yet.
               </p>
             )}

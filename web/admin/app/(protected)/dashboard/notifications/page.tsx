@@ -7,9 +7,11 @@ import PromptTester from "./prompt-tester";
 
 export default function NotificationsPage() {
   return (
-    <div className="p-6 space-y-6">
+    <div className="space-y-6 p-6">
       <div className="flex items-center justify-between">
-        <h1 className="text-3xl font-bold tracking-tight">Proactive Notifications</h1>
+        <h1 className="text-3xl font-bold tracking-tight">
+          Proactive Notifications
+        </h1>
       </div>
 
       <Card className="p-6">
@@ -19,9 +21,10 @@ export default function NotificationsPage() {
             Notification analytics
           </CardTitle>
         </CardHeader>
-        <CardContent className="px-0 pb-0 space-y-4">
+        <CardContent className="space-y-4 px-0 pb-0">
           <p className="text-sm text-muted-foreground">
-            Notification volume, adoption, DAU overlap, and floating-bar CTR charts are on the classic analytics dashboard.
+            Notification volume, adoption, DAU overlap, and floating-bar CTR
+            charts are on the classic analytics dashboard.
           </p>
           <Link
             href="/dashboard/classic"

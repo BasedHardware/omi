@@ -58,7 +58,10 @@ function StatusBadge({ job }: { job: OpsJob }) {
   if (!job.enabled) return <Badge variant="outline">Off</Badge>;
   if (!job.last_status)
     return (
-      <Badge variant="secondary" title="Not wrapped yet, or has not run since it was">
+      <Badge
+        variant="secondary"
+        title="Not wrapped yet, or has not run since it was"
+      >
         Not reporting
       </Badge>
     );
@@ -68,19 +71,32 @@ function StatusBadge({ job }: { job: OpsJob }) {
         OK
       </Badge>
     );
-  if (job.last_status === "skipped") return <Badge variant="outline">Skipped</Badge>;
-  return <Badge variant="destructive">{job.last_status === "error" ? "Error" : job.last_status}</Badge>;
+  if (job.last_status === "skipped")
+    return <Badge variant="outline">Skipped</Badge>;
+  return (
+    <Badge variant="destructive">
+      {job.last_status === "error" ? "Error" : job.last_status}
+    </Badge>
+  );
 }
 
 function History({ id }: { id: string }) {
   const { token } = useAuthToken();
-  const { data, error, isLoading } = useSWR<{ runs: OpsRun[]; events: OpsEvent[] }>(
-    token ? [`/api/omi/ops/jobs/history?id=${encodeURIComponent(id)}`, token] : null,
+  const { data, error, isLoading } = useSWR<{
+    runs: OpsRun[];
+    events: OpsEvent[];
+  }>(
+    token
+      ? [`/api/omi/ops/jobs/history?id=${encodeURIComponent(id)}`, token]
+      : null,
     authenticatedFetcher
   );
-  if (isLoading) return <p className="text-sm text-muted-foreground">Loading history…</p>;
+  if (isLoading)
+    return <p className="text-sm text-muted-foreground">Loading history…</p>;
   if (error || !data)
-    return <p className="text-sm text-destructive">Could not load the history.</p>;
+    return (
+      <p className="text-sm text-destructive">Could not load the history.</p>
+    );
   return (
     <div className="grid gap-6 md:grid-cols-[2fr_1fr]">
       <div>
@@ -99,15 +115,19 @@ function History({ id }: { id: string }) {
                     run.status === "ok"
                       ? "text-emerald-600"
                       : run.status === "skipped"
-                        ? "text-muted-foreground"
-                        : "text-destructive"
+                      ? "text-muted-foreground"
+                      : "text-destructive"
                   }
                 >
                   {run.status ?? "?"}
                   {(run.run_count ?? 1) > 1 ? ` ×${run.run_count}` : ""}
                 </span>
-                <span className="text-muted-foreground">{duration(run.duration_ms)}</span>
-                {run.summary ? <span className="min-w-0 break-words">{run.summary}</span> : null}
+                <span className="text-muted-foreground">
+                  {duration(run.duration_ms)}
+                </span>
+                {run.summary ? (
+                  <span className="min-w-0 break-words">{run.summary}</span>
+                ) : null}
               </li>
             ))}
           </ul>
@@ -126,7 +146,9 @@ function History({ id }: { id: string }) {
                   {ago(event.at)}
                   {event.actor ? ` by ${event.actor}` : ""}
                 </span>
-                {event.note ? <div className="text-muted-foreground">{event.note}</div> : null}
+                {event.note ? (
+                  <div className="text-muted-foreground">{event.note}</div>
+                ) : null}
               </li>
             ))}
           </ul>
@@ -161,7 +183,13 @@ export default function OpsJobsPage() {
   const counts = useMemo(
     () => ({
       all: jobs.length,
-      errors: jobs.filter((j) => j.enabled && j.last_status && j.last_status !== "ok" && j.last_status !== "skipped").length,
+      errors: jobs.filter(
+        (j) =>
+          j.enabled &&
+          j.last_status &&
+          j.last_status !== "ok" &&
+          j.last_status !== "skipped"
+      ).length,
       off: jobs.filter((j) => !j.enabled).length,
       silent: jobs.filter((j) => j.enabled && !j.last_status).length,
     }),
@@ -172,7 +200,16 @@ export default function OpsJobsPage() {
     const q = query.trim().toLowerCase();
     return jobs.filter((j) => {
       if (machine !== "all" && j.machine !== machine) return false;
-      if (filter === "errors" && !(j.enabled && j.last_status && j.last_status !== "ok" && j.last_status !== "skipped")) return false;
+      if (
+        filter === "errors" &&
+        !(
+          j.enabled &&
+          j.last_status &&
+          j.last_status !== "ok" &&
+          j.last_status !== "skipped"
+        )
+      )
+        return false;
       if (filter === "off" && j.enabled) return false;
       if (filter === "silent" && !(j.enabled && !j.last_status)) return false;
       if (!q) return true;
@@ -190,14 +227,20 @@ export default function OpsJobsPage() {
     try {
       const response = await fetchWithAuth("/api/omi/ops/jobs", {
         method: "PATCH",
-        body: JSON.stringify({ id: target.id, enabled, note: note.trim() || undefined }),
+        body: JSON.stringify({
+          id: target.id,
+          enabled,
+          note: note.trim() || undefined,
+        }),
       });
       if (!response.ok) throw new Error(String(response.status));
       await mutate(
         (current) =>
           current && {
             ...current,
-            jobs: current.jobs.map((j) => (j.id === target.id ? { ...j, enabled } : j)),
+            jobs: current.jobs.map((j) =>
+              j.id === target.id ? { ...j, enabled } : j
+            ),
           },
         { revalidate: true }
       );
@@ -222,11 +265,19 @@ export default function OpsJobsPage() {
         <div>
           <h1 className="text-3xl font-bold tracking-tight">Scheduled jobs</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Every scheduled job on the office machines. A job you switch off is skipped from its next run, within 15 minutes.
+            Every scheduled job on the office machines. A job you switch off is
+            skipped from its next run, within 15 minutes.
           </p>
         </div>
-        <Button variant="outline" size="sm" onClick={() => mutate()} disabled={isValidating}>
-          <RefreshCw className={`mr-2 h-4 w-4 ${isValidating ? "animate-spin" : ""}`} />
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => mutate()}
+          disabled={isValidating}
+        >
+          <RefreshCw
+            className={`mr-2 h-4 w-4 ${isValidating ? "animate-spin" : ""}`}
+          />
           Refresh
         </Button>
       </div>
@@ -234,11 +285,20 @@ export default function OpsJobsPage() {
       {data?.machines?.length ? (
         <div className="flex flex-wrap gap-3">
           {data.machines.map((m) => {
-            const stale = !m.last_sync_at || now - Date.parse(m.last_sync_at) > STALE_SYNC_MS;
+            const stale =
+              !m.last_sync_at ||
+              now - Date.parse(m.last_sync_at) > STALE_SYNC_MS;
             return (
-              <Card key={m.machine} className={stale ? "border-destructive" : undefined}>
+              <Card
+                key={m.machine}
+                className={stale ? "border-destructive" : undefined}
+              >
                 <CardContent className="flex items-center gap-3 px-4 py-3">
-                  <span className={`h-2.5 w-2.5 rounded-full ${stale ? "bg-destructive" : "bg-emerald-500"}`} />
+                  <span
+                    className={`h-2.5 w-2.5 rounded-full ${
+                      stale ? "bg-destructive" : "bg-emerald-500"
+                    }`}
+                  />
                   <div className="text-sm">
                     <div className="font-medium capitalize">{m.machine}</div>
                     <div className="text-muted-foreground">
@@ -261,7 +321,14 @@ export default function OpsJobsPage() {
             variant={filter === f ? "default" : "outline"}
             onClick={() => setFilter(f)}
           >
-            {{ all: "All", errors: "Failing", off: "Off", silent: "Not reporting" }[f]}
+            {
+              {
+                all: "All",
+                errors: "Failing",
+                off: "Off",
+                silent: "Not reporting",
+              }[f]
+            }
             <span className="ml-1.5 opacity-70">{counts[f]}</span>
           </Button>
         ))}
@@ -308,13 +375,18 @@ export default function OpsJobsPage() {
                 <TableHead className="hidden lg:table-cell">Schedule</TableHead>
                 <TableHead>Last run</TableHead>
                 <TableHead>Status</TableHead>
-                <TableHead className="hidden text-right lg:table-cell">Runs / errors</TableHead>
+                <TableHead className="hidden text-right lg:table-cell">
+                  Runs / errors
+                </TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {shown.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={7} className="py-8 text-center text-sm text-muted-foreground">
+                  <TableCell
+                    colSpan={7}
+                    className="py-8 text-center text-sm text-muted-foreground"
+                  >
                     No jobs match.
                   </TableCell>
                 </TableRow>
@@ -331,7 +403,9 @@ export default function OpsJobsPage() {
                           <Switch
                             checked={job.enabled}
                             disabled={!canWrite}
-                            aria-label={`${job.enabled ? "Switch off" : "Switch on"} ${job.name}`}
+                            aria-label={`${
+                              job.enabled ? "Switch off" : "Switch on"
+                            } ${job.name}`}
                             onCheckedChange={() => {
                               setNote("");
                               setPending(job);
@@ -355,9 +429,15 @@ export default function OpsJobsPage() {
                             </div>
                           </div>
                         </TableCell>
-                        <TableCell className="hidden capitalize md:table-cell">{job.machine}</TableCell>
-                        <TableCell className="hidden text-sm lg:table-cell">{job.schedule ?? ""}</TableCell>
-                        <TableCell className="whitespace-nowrap text-sm">{ago(job.last_run_at)}</TableCell>
+                        <TableCell className="hidden capitalize md:table-cell">
+                          {job.machine}
+                        </TableCell>
+                        <TableCell className="hidden text-sm lg:table-cell">
+                          {job.schedule ?? ""}
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap text-sm">
+                          {ago(job.last_run_at)}
+                        </TableCell>
                         <TableCell>
                           <StatusBadge job={job} />
                         </TableCell>
@@ -370,8 +450,12 @@ export default function OpsJobsPage() {
                           <TableCell colSpan={7} className="bg-muted/40 p-4">
                             {job.last_error_summary ? (
                               <p className="mb-3 text-sm">
-                                <span className="font-medium text-destructive">Last error</span>{" "}
-                                <span className="text-muted-foreground">{ago(job.last_error_at)}:</span>{" "}
+                                <span className="font-medium text-destructive">
+                                  Last error
+                                </span>{" "}
+                                <span className="text-muted-foreground">
+                                  {ago(job.last_error_at)}:
+                                </span>{" "}
                                 {job.last_error_summary}
                               </p>
                             ) : null}
@@ -388,7 +472,10 @@ export default function OpsJobsPage() {
         </div>
       )}
 
-      <AlertDialog open={pending !== null} onOpenChange={(o) => !o && !saving && setPending(null)}>
+      <AlertDialog
+        open={pending !== null}
+        onOpenChange={(o) => !o && !saving && setPending(null)}
+      >
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
@@ -415,7 +502,11 @@ export default function OpsJobsPage() {
                 confirmToggle();
               }}
             >
-              {saving ? "Saving…" : pending?.enabled ? "Switch off" : "Switch on"}
+              {saving
+                ? "Saving…"
+                : pending?.enabled
+                ? "Switch off"
+                : "Switch on"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

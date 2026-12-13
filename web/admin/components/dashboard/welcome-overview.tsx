@@ -11,7 +11,7 @@ import { useApps } from "@/hooks/useApps";
 import { useState } from "react";
 
 const Spinner = () => (
-  <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary mx-auto my-8"></div>
+  <div className="mx-auto my-8 h-8 w-8 animate-spin rounded-full border-b-2 border-primary"></div>
 );
 
 export function WelcomeOverview() {
@@ -26,7 +26,9 @@ export function WelcomeOverview() {
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-3xl font-bold tracking-tight">Welcome back!</h1>
-          <p className="text-muted-foreground mt-1">System overview and key metrics</p>
+          <p className="mt-1 text-muted-foreground">
+            System overview and key metrics
+          </p>
         </div>
       </div>
 
@@ -39,7 +41,7 @@ export function WelcomeOverview() {
       </Card>
 
       <div className="rounded-xl border bg-card">
-        <div className="p-6 space-y-4">
+        <div className="space-y-4 p-6">
           <div className="flex items-center justify-between">
             <h2 className="text-xl font-semibold">Latest Apps</h2>
             <Button variant="ghost" asChild>
@@ -49,11 +51,11 @@ export function WelcomeOverview() {
             </Button>
           </div>
           {isLoading ? (
-            <div className="flex items-center justify-center min-h-[200px]">
+            <div className="flex min-h-[200px] items-center justify-center">
               <Spinner />
             </div>
           ) : errorMessage ? (
-            <p className="text-destructive text-center py-4">{errorMessage}</p>
+            <p className="py-4 text-center text-destructive">{errorMessage}</p>
           ) : !apps || apps.length === 0 ? (
             <p>No apps found.</p>
           ) : (
