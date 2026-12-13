@@ -1412,6 +1412,8 @@ def test_ready_for_capacity_counts_only_due_admissible_ready_work(h):
     )
     assert h.store.ready_for_capacity(1, 100.0) == 2
     assert h.store.ready_for_capacity(2, 100.0) == 1
+    assert h.store.ready_for_capacity(1, 100.0, since=9.0) == 2
+    assert h.store.ready_for_capacity(1, 100.0, since=10.0) == 0  # due before the window: never counted
     empty = h.store.ready_for_capacity(0, 100.0)
     assert empty == 0 and type(empty) is int
 

@@ -101,7 +101,9 @@ class Store(Protocol):
     def protected_retries(self, now: float, limit: int, *, after=None) -> list[dict]: ...
     def oldest(self, priority: int, *, ready_only: bool) -> float | None: ...
     def oldest_retry(self, priority: int) -> float | None: ...
-    def ready_for_capacity(self, priority: int, now: float, *, cap: int | None = None) -> int: ...
+    def ready_for_capacity(
+        self, priority: int, now: float, *, cap: int | None = None, since: float | None = None
+    ) -> int: ...
     def control_candidate(
         self, priority: int, pool: str, now: float, *, worker_id: str = '', exclude=()
     ) -> str | None: ...
@@ -467,8 +469,10 @@ class FirestoreStore:
     def oldest(self, priority: int, *, ready_only: bool = False) -> float | None:
         return oldest(self.client, self.namespace, priority, ready_only=ready_only)
 
-    def ready_for_capacity(self, priority: int, now: float, *, cap: int | None = None) -> int:
-        return ready_for_capacity(self.client, self.namespace, priority, now, cap=cap)
+    def ready_for_capacity(
+        self, priority: int, now: float, *, cap: int | None = None, since: float | None = None
+    ) -> int:
+        return ready_for_capacity(self.client, self.namespace, priority, now, cap=cap, since=since)
 
     def oldest_admissible_ready(self, priority: int, now: float) -> float | None:
         return oldest_admissible_ready(self.client, self.namespace, priority, now)
@@ -1102,7 +1106,9 @@ def is_policy_hold(job: dict[str, Any], now: float | None = None) -> bool:
     )
 
 
-def ready_for_capacity(client: Any, namespace: str, priority: int, now: float, *, cap: int | None = None) -> int:
+def ready_for_capacity(
+    client: Any, namespace: str, priority: int, now: float, *, cap: int | None = None, since: float | None = None
+) -> int:
     """Count work awaiting a first/re-authorized attempt, never held legacy debt.
 
     New admission explicitly records unattempted; existing workers already
@@ -1115,6 +1121,8 @@ def ready_for_capacity(client: Any, namespace: str, priority: int, now: float, *
     ``min(true count, cap)`` and bills at most ``ceil(cap / 1000)`` reads. Callers pass a cap
     strictly above their decision threshold (``config.batch_ready_count_cap.above``).
     ``BATCH_READY_COUNT_CAP_ENABLED=false`` ignores it.
+
+    ``since`` counts only rows that came due after it, on the same index.
     """
     limit = ready_count_cap(cap)
     query = (
@@ -1125,6 +1133,8 @@ def ready_for_capacity(client: Any, namespace: str, priority: int, now: float, *
         .where('compute_decision.outcome', 'in', ['unattempted', 'allowed'])
         .where('available_at', '<=', now)
     )
+    if since is not None:
+        query = query.where('available_at', '>', since)
     if limit is not None:
         query = query.limit(limit)
     count = query.count().get()[0][0].value
