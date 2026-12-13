@@ -69,6 +69,7 @@ from utils.notification_dispatch import (
     dispatch_notification_async,
 )
 from utils import billing_recovery
+from utils import refunded_period
 from utils import payment_recovery_push
 from utils import local_currency
 from utils import trial_reminder
@@ -319,20 +320,24 @@ def _cancel_grace_window_open(stripe_sub: dict, now: int) -> bool:
     return stripe_sub.get('status') == 'canceled' and bool(period_end) and period_end > now
 
 
-def _latest_invoice_id(stripe_sub: dict) -> str | None:
-    latest = stripe_sub.get('latest_invoice')
-    if isinstance(latest, str):
-        return latest or None
-    if latest is not None and hasattr(latest, 'get'):
-        return latest.get('id')
+def _stripe_id(value) -> str | None:
+    if isinstance(value, str):
+        return value or None
+    if value is not None and hasattr(value, 'get'):
+        return value.get('id')
     return None
 
 
+def _latest_invoice_id(stripe_sub: dict) -> str | None:
+    return _stripe_id(stripe_sub.get('latest_invoice'))
+
+
 def _cancel_grace_period_paid(stripe_sub: dict) -> bool:
-    """Whether the current period's latest invoice is paid (Stripe IO; call off the event loop).
+    """Whether the current period's latest invoice is paid and kept (Stripe IO; call off the event loop).
 
     No latest invoice, or one that is open, void, uncollectible or draft, means the
-    period was not paid. A Stripe read failure raises so the webhook is retried
+    period was not paid; so does a refund of the time left after an early cancel
+    (``utils.refunded_period``). A Stripe read failure raises so the webhook is retried
     rather than granting or revoking on a guess.
     """
     latest = stripe_sub.get('latest_invoice')
@@ -345,7 +350,7 @@ def _cancel_grace_period_paid(stripe_sub: dict) -> bool:
             if e.code == 'resource_missing':
                 return False
             raise
-    return latest.get('status') == 'paid'
+    return latest.get('status') == 'paid' and not refunded_period.period_refunded(stripe_sub, latest)
 
 
 def _invoice_subscription_id(invoice: dict) -> str | None:
@@ -1847,6 +1852,8 @@ async def _restore_paid_cancel_grace(invoice: dict, subscription_obj: dict) -> N
     current = await run_blocking(db_executor, users_db.get_existing_user_subscription, uid)
     if current is None or current.stripe_subscription_id != subscription_id or is_paid_plan(current.plan):
         return
+    if await run_blocking(stripe_executor, refunded_period.period_refunded, subscription_obj, invoice):
+        return  # a late redelivery after the payment was refunded
     restored = _build_subscription_from_stripe_object(
         subscription_obj, grant_cancel_grace=True, now=now, period_paid=True
     )
@@ -1867,31 +1874,37 @@ async def _restore_paid_cancel_grace(invoice: dict, subscription_obj: dict) -> N
     )
 
 
-async def _end_unpaid_cancel_grace(event: dict) -> dict:
-    """End a paid-through grace whose period's invoice was voided or marked uncollectible.
+class _GraceUntouched(Exception):
+    """An invoice or refund event that leaves entitlement alone; carries the webhook response."""
+
+    def __init__(self, response: dict | None = None):
+        super().__init__('grace untouched')
+        self.response = response or {"status": "success"}
+
+
+async def _stored_cancel_grace(invoice_id: str | None, subscription_id: str | None):
+    """(uid, canceled subscription, stored grace row) when the user's stored row is still its paid grace.
 
     Acts only when the invoice is the latest invoice of a canceled subscription
     and that subscription is the user's stored paid subscription, so a voided
     invoice that a live subscription superseded (e.g. the monthly switch voiding
-    the old yearly invoice) never changes entitlement. The transaction checks
-    both the stored entitlement and deletion authority again before writing.
+    the old yearly invoice) or a replacement subscription never changes
+    entitlement. Raises _GraceUntouched otherwise; a Stripe read failure raises
+    so Stripe retries.
     """
-    invoice = event['data']['object']
-    invoice_id = invoice.get('id')
-    subscription_id = _invoice_subscription_id(invoice)
     if not subscription_id or not invoice_id:
-        return {"status": "success"}
+        raise _GraceUntouched()
     try:
         subscription_obj = await run_blocking(stripe_executor, lambda: stripe.Subscription.retrieve(subscription_id))
     except stripe.error.InvalidRequestError as e:
         if e.code == 'resource_missing':
-            return {"status": "success"}
+            raise _GraceUntouched() from None
         raise
     if subscription_obj.get('status') != 'canceled' or _latest_invoice_id(subscription_obj) != invoice_id:
-        return {"status": "success"}
+        raise _GraceUntouched()
     metadata = subscription_obj.get('metadata') or {}
     if metadata.get('app_id'):
-        return {"status": "success"}
+        raise _GraceUntouched()
     uid = metadata.get('uid')
     if not uid:
         customer_id = subscription_obj.get('customer')
@@ -1902,9 +1915,9 @@ async def _end_unpaid_cancel_grace(event: dict) -> dict:
         )
         uid = user.get('uid') if user else None
     if not uid:
-        return {"status": "success"}
+        raise _GraceUntouched()
     if await _deletion_webhook_blocks_entitlement(uid, subscription_id):
-        return {"status": "success", "message": "Account deletion is in progress."}
+        raise _GraceUntouched({"status": "success", "message": "Account deletion is in progress."})
     current = await run_blocking(db_executor, users_db.get_existing_user_subscription, uid)
     if (
         current is None
@@ -1913,8 +1926,65 @@ async def _end_unpaid_cancel_grace(event: dict) -> dict:
         or current.status != SubscriptionStatus.active
         or not is_paid_plan(current.plan)
     ):
-        return {"status": "success"}
+        raise _GraceUntouched()
+    return uid, subscription_obj, current
+
+
+async def _end_unpaid_cancel_grace(event: dict) -> dict:
+    """End a paid-through grace whose period's invoice was voided or marked uncollectible."""
+    invoice = event['data']['object']
+    try:
+        uid, subscription_obj, current = await _stored_cancel_grace(
+            invoice.get('id'), _invoice_subscription_id(invoice)
+        )
+    except _GraceUntouched as untouched:
+        return untouched.response
     basic = project_subscription(subscription_obj, None, get_basic_plan_limits())
+    return await _write_cancel_grace_end(event, uid, subscription_obj, current, basic)
+
+
+async def _end_refunded_cancel_grace(event: dict) -> dict:
+    """End a paid-through grace once a refund or credit note returns the period's unused time.
+
+    Support often cancels at once and refunds a minute later, after
+    customer.subscription.deleted already granted the grace. charge.refunded and
+    credit_note.created recompute the canceled subscription with the same builder;
+    a grace the refund does not cover stays, and a different active paid
+    subscription is left to its own events (the stale-downgrade shield).
+    """
+    invoice_id = _stripe_id(event['data']['object'].get('invoice'))
+    try:
+        if not invoice_id:
+            raise _GraceUntouched()
+        try:
+            invoice = await run_blocking(stripe_executor, stripe.Invoice.retrieve, invoice_id)
+        except stripe.error.InvalidRequestError as e:
+            if e.code == 'resource_missing':
+                raise _GraceUntouched() from None
+            raise
+        uid, subscription_obj, current = await _stored_cancel_grace(invoice_id, _invoice_subscription_id(invoice))
+    except _GraceUntouched as untouched:
+        return untouched.response
+    now = int(time.time())
+    period_paid = _cancel_grace_window_open(subscription_obj, now) and await run_blocking(
+        stripe_executor, _cancel_grace_period_paid, subscription_obj
+    )
+    rebuilt = _build_subscription_from_stripe_object(
+        subscription_obj, grant_cancel_grace=True, now=now, period_paid=period_paid
+    )
+    if rebuilt is None or is_paid_plan(rebuilt.plan):
+        return {"status": "success"}
+    active_paid = await run_blocking(stripe_executor, find_active_paid_subscription_for_user, uid)
+    if active_paid and active_paid.stripe_subscription_id != subscription_obj.get('id'):
+        logger.info(f"Refund for user {uid} leaves grace: active paid sub {active_paid.stripe_subscription_id} exists.")
+        return {"status": "success"}
+    return await _write_cancel_grace_end(event, uid, subscription_obj, current, rebuilt)
+
+
+async def _write_cancel_grace_end(
+    event: dict, uid: str, subscription_obj: dict, current: Subscription, basic: Subscription
+) -> dict:
+    """Store ``basic`` over the grace ``current``; the transaction rechecks the row and deletion authority."""
     try:
         outcome = await run_blocking(
             db_executor, users_db.update_user_subscription, uid, basic.model_dump(), expected_stripe_grace=current
@@ -1929,8 +1999,8 @@ async def _end_unpaid_cancel_grace(event: dict) -> dict:
     if outcome == 'applied':
         await run_blocking(db_executor, set_credits_invalidation_signal, uid)
         logger.info(
-            f"Ended paid-through grace for user {uid}: {event['type']} for invoice {invoice_id} "
-            f"of canceled sub {subscription_id}."
+            f"Ended paid-through grace for user {uid}: {event['type']} {event['data']['object'].get('id')} "
+            f"for canceled sub {subscription_obj.get('id')}."
         )
     return {"status": "success"}
 
@@ -2483,6 +2553,9 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
 
     if event['type'] in ('invoice.voided', 'invoice.marked_uncollectible'):
         return await _end_unpaid_cancel_grace(event)
+
+    if event['type'] in ('charge.refunded', 'credit_note.created'):
+        return await _end_refunded_cancel_grace(event)
 
     if event['type'] in ['invoice.paid', 'invoice.payment_succeeded']:
         invoice = event['data']['object']
