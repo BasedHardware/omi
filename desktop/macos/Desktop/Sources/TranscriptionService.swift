@@ -185,6 +185,21 @@ class TranscriptionService: @unchecked Sendable {
   private let audioBufferSize = 3200  // ~100ms of 16kHz 16-bit audio (16000 * 2 * 0.1)
   private let audioBufferLock = NSLock()
 
+  /// Reconnect replay buffer: PCM that arrived while the socket was down or still
+  /// handshaking, sent in order on the next open before any live audio. Guarded by
+  /// `audioBufferLock`. Same byte cap as `RealtimeOmniService` (~120 s at 16 kHz s16le);
+  /// past it the oldest chunks are dropped so a long outage cannot grow memory unboundedly.
+  /// `handleDisconnection` / `cleanupAndReconnect` keep it; `stop(discardBufferedAudio: true)` clears it.
+  private var pendingAudio: [Data] = []
+  private var pendingAudioBytes = 0
+  private var pendingAudioTruncatedBytes = 0
+  static let maxPendingAudioBytes = 3_840_000
+  /// Replayed chunks are coalesced into frames of at most this size (1 s) so a long
+  /// replay is a bounded number of socket sends.
+  private static let pendingAudioFlushFrameBytes = 32_000
+  /// Test seam: when set, receives each outgoing audio frame instead of the socket.
+  var audioFrameSinkForTesting: ((Data) -> Void)?
+
   // MARK: - Initialization
 
   /// Initialize the transcription service for streaming.
@@ -288,6 +303,9 @@ class TranscriptionService: @unchecked Sendable {
     if discardBufferedAudio {
       audioBufferLock.lock()
       audioBuffer = Data()
+      pendingAudio.removeAll()
+      pendingAudioBytes = 0
+      pendingAudioTruncatedBytes = 0
       audioBufferLock.unlock()
     } else {
       // Ordinary turn finalization flushes its final partial chunk. Owner
@@ -373,9 +391,13 @@ class TranscriptionService: @unchecked Sendable {
 
   /// Send audio data to the backend (buffered for efficiency)
   func sendAudio(_ data: Data) {
-    guard isConnected else { return }
-
     audioBufferLock.lock()
+    guard isConnected else {
+      // Socket down or reconnecting: keep the audio for replay instead of dropping it.
+      if shouldReconnect { deferAudioLocked(data) }
+      audioBufferLock.unlock()
+      return
+    }
     audioBuffer.append(data)
 
     // Send when buffer is full enough
@@ -386,6 +408,59 @@ class TranscriptionService: @unchecked Sendable {
       sendAudioChunk(chunk)
     } else {
       audioBufferLock.unlock()
+    }
+  }
+
+  /// Queue `data` for replay on the next open. Caller holds `audioBufferLock`.
+  private func deferAudioLocked(_ data: Data) {
+    let isNewGap = pendingAudio.isEmpty
+    // A partial live chunk from before the drop is older than `data`, so it goes first.
+    let partial = audioBuffer
+    audioBuffer = Data()
+    for chunk in [partial, data] where !chunk.isEmpty {
+      let expectedBytes = pendingAudioBytes + chunk.count
+      RealtimeOmniService.appendBoundedAudio(
+        chunk, to: &pendingAudio, bytes: &pendingAudioBytes, maxBytes: Self.maxPendingAudioBytes)
+      let dropped = expectedBytes - pendingAudioBytes
+      if dropped > 0 {
+        if pendingAudioTruncatedBytes == 0 {
+          log("TranscriptionService: audio_truncated replay buffer full, dropping oldest PCM")
+        }
+        pendingAudioTruncatedBytes += dropped
+      }
+    }
+    if isNewGap {
+      log("TranscriptionService: audio_deferred socket not connected, buffering PCM for replay")
+    }
+  }
+
+  /// Mark the socket open and replay deferred audio in order. Runs under
+  /// `audioBufferLock` so no live chunk from `sendAudio` can be sent ahead of it.
+  private func openAndFlushPendingAudio() {
+    audioBufferLock.lock()
+    isConnected = true
+    let replay = pendingAudio
+    let replayBytes = pendingAudioBytes
+    let truncatedBytes = pendingAudioTruncatedBytes
+    pendingAudio.removeAll()
+    pendingAudioBytes = 0
+    pendingAudioTruncatedBytes = 0
+    var frame = Data()
+    for chunk in replay {
+      if !frame.isEmpty, frame.count + chunk.count > Self.pendingAudioFlushFrameBytes {
+        sendAudioChunk(frame)
+        frame = Data()
+      }
+      frame.append(chunk)
+    }
+    if !frame.isEmpty { sendAudioChunk(frame) }
+    audioBufferLock.unlock()
+
+    if replayBytes > 0 || truncatedBytes > 0 {
+      let bytesPerSecond = Double(sampleRate * 2)
+      log(
+        "TranscriptionService: audio_flushed replayed_bytes=\(replayBytes) truncated_bytes=\(truncatedBytes) "
+          + "truncated_gap_s=\(String(format: "%.1f", Double(truncatedBytes) / bytesPerSecond))")
     }
   }
 
@@ -403,6 +478,10 @@ class TranscriptionService: @unchecked Sendable {
 
   /// Actually send an audio chunk to the backend
   private func sendAudioChunk(_ data: Data) {
+    if let sink = audioFrameSinkForTesting {
+      if isConnected { sink(data) }
+      return
+    }
     guard isConnected, let webSocketTask = webSocketTask else { return }
 
     let message = URLSessionWebSocketTask.Message.data(data)
@@ -602,9 +681,9 @@ class TranscriptionService: @unchecked Sendable {
     }
   }
 
-  private func handleWebSocketOpen() {
+  func handleWebSocketOpen() {
     guard !isConnected else { return }
-    isConnected = true
+    openAndFlushPendingAudio()
     reconnectAttempts = 0
     lastDataReceivedAt = Date()
     log("TranscriptionService: WebSocket opened (handshake complete)")
