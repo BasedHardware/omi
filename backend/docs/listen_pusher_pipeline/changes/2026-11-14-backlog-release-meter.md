@@ -231,6 +231,13 @@ below may be used only after that separate decision approves its values.
    to closed, and the legacy provider switch stays off. A future activation
    requires a separate scoped order and verification of every committer.
 
+   **Phase 2, `all` mode (2026-12-12, SCA-8765).** David approved `all` for every
+   owner (anx `event:ev-34ef2c376673b9773375`), with an empty owner list, at
+   5000/hour, then 15000 at +12h and 25000 at +24h. This replaces the 2 → 10 → 20
+   ladder in step 5 for this release. Stop on a fresh-lane oldest unit over 2h
+   on two consecutive reads, Firestore over $25/day above baseline, or release
+   spend over $200. Close with step 6 or `MODE=allowlist_only`.
+
 5. **Verify delivery, not just grants.** Take the aggregate readbacks below
    before and after. Verify the one owner's `result_ready` count falls and its
    projection completion count rises using count-only queries, without printing

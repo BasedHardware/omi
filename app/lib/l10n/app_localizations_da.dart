@@ -4564,9 +4564,6 @@ class AppLocalizationsDa extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'Ingen specifik dataadgang konfigureret.';
 
   @override
-  String get basicPlanDescription => '300 premium minutter + ubegrænset on-device';
-
-  @override
   String get minutes => 'minutter';
 
   @override
@@ -5833,10 +5830,6 @@ class AppLocalizationsDa extends AppLocalizations {
   String get cloudProvider => 'Cloud-udbyder';
 
   @override
-  String get premiumMinutesInfo =>
-      '300 premium-minutter om måneden. Vælg \"På enhed\" for ubegrænset gratis transskription.';
-
-  @override
   String get viewUsage => 'Se forbrug';
 
   @override
@@ -5912,10 +5905,6 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'Batteriforbrug vil øges betydeligt.';
-
-  @override
-  String get premiumMinutesMonth =>
-      '300 premium-minutter om måneden. Vælg \"På enhed\" for ubegrænset gratis transskription. ';
 
   @override
   String get audioProcessedLocally => 'Lyd behandles lokalt. Fungerer offline, mere privat, men bruger mere batteri.';
@@ -15318,12 +15307,7 @@ class AppLocalizationsDa extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'Du har brugt månedens $minutes minutter';
-  }
-
-  @override
-  String get freeCapBody => 'Omi optager stadig. Vælg, hvordan du vil fortsætte med at transskribere.';
+  String get freeCapBody => 'Omi optager stadig.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15336,6 +15320,12 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'Transskriberer dine ventende optagelser';
+
+  @override
+  String get planChoiceRowTitle => 'Omi optager stadig';
+
+  @override
+  String get planChoiceRowSubtitle => 'Vælg, hvordan du vil fortsætte med at transskribere';
 
   @override
   String get freeCapPhoneSubtitle => 'Gratis. Forbliver slået til, indtil du skifter tilbage.';
@@ -17315,4 +17305,112 @@ class AppLocalizationsDa extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'Disse optagelser er ikke tilgængelige til transskription i skyen lige nu. Prøv venligst igen senere.';
+
+  @override
+  String get checkingRecording => 'Kontrollerer optagelse…';
+
+  @override
+  String get noFailedRecordings => 'Ingen mislykkede optagelser';
+
+  @override
+  String get reprocessShort => 'Genbehandl';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count kilder',
+      one: '1 kilde',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'Projekter';
+
+  @override
+  String get taskProjectUnknown => 'Projektet er ikke tilgængeligt';
+
+  @override
+  String get taskProjectNew => 'Nyt projekt';
+
+  @override
+  String get taskProjectRename => 'Omdøb projekt';
+
+  @override
+  String get taskProjectArchive => 'Arkivér projekt';
+
+  @override
+  String get taskProjectRestore => 'Gendan projekt';
+
+  @override
+  String get taskProjectAnchor => 'Vælg en ikke-tildelt opgave for at starte dette projekt.';
+
+  @override
+  String get taskProjectName => 'Projektnavn';
+
+  @override
+  String get taskProjectMove => 'Flyt til projekt';
+
+  @override
+  String get taskProjectError => 'Projektet kunne ikke opdateres. Prøv igen.';
+
+  @override
+  String get taskProjectLoadError => 'Projekterne kunne ikke indlæses.';
+
+  @override
+  String get taskProjectPartial =>
+      'Nogle opgaver kunne ikke flyttes. Kontrollér, at projektet og opgaverne har det samme mål.';
+
+  @override
+  String get taskProjectArchived => 'Arkiveret';
+
+  @override
+  String get taskProjectMismatch => 'Vælg et åbent projekt med det samme mål.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'Føjet til $name';
+  }
+
+  @override
+  String get taskProjectCreateFailed =>
+      'Det nye projekt kunne ikke oprettes. Opgaven har muligvis allerede et projekt.';
+
+  @override
+  String get projectCreateAction => 'Opret projekt';
+
+  @override
+  String get projectFirstTask => 'Første opgave';
+
+  @override
+  String get projectChooseTask => 'Vælg en eksisterende opgave';
+
+  @override
+  String get projectNoProjects => 'Ingen projekter endnu';
+
+  @override
+  String get projectEmptyHint => 'Gruppér relaterede opgaver i et projekt, så de holdes samlet.';
+
+  @override
+  String get projectAlreadyExists => 'Der findes allerede et projekt med dette navn.';
+
+  @override
+  String get projectArchivedHint => 'Gendan dette projekt, før du tilføjer opgaver.';
+
+  @override
+  String get projectSavedTaskRetry => 'Opgaven er gemt. Prøv igen for at fuldføre oprettelsen af projektet.';
+
+  @override
+  String get projectUseTask => 'Brug denne opgave';
+
+  @override
+  String get projectChooseTitle => 'Vælg en opgave';
+
+  @override
+  String get projectCreatedFeedback => 'Projektet er oprettet';
+
+  @override
+  String get taskProjectPickerTitle => 'Projekt';
 }

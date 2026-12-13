@@ -4578,9 +4578,6 @@ class AppLocalizationsSr extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'Нема конфигурисаног специфичног приступа подаците.';
 
   @override
-  String get basicPlanDescription => '300 премиум минута + без ограничења на уређају';
-
-  @override
   String get minutes => 'минута';
 
   @override
@@ -5846,10 +5843,6 @@ class AppLocalizationsSr extends AppLocalizations {
   String get cloudProvider => 'Облачни провајдер';
 
   @override
-  String get premiumMinutesInfo =>
-      '300 премијум минута месечно. Изаберите „На уређају“ за неограничену бесплатну транскрипцију.';
-
-  @override
   String get viewUsage => 'Погледајте утрошак';
 
   @override
@@ -5926,10 +5919,6 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'Исцрпљивање батерије ће се значајно повећати.';
-
-  @override
-  String get premiumMinutesMonth =>
-      '300 премијум минута месечно. Изаберите „На уређају“ за неограничену бесплатну транскрипцију. ';
 
   @override
   String get audioProcessedLocally =>
@@ -15333,12 +15322,7 @@ class AppLocalizationsSr extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'Искористили сте $minutes минута за овај месец';
-  }
-
-  @override
-  String get freeCapBody => 'Omi и даље снима. Изаберите како да наставите са транскрипцијом.';
+  String get freeCapBody => 'Omi и даље снима.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15351,6 +15335,12 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'Транскрибује ваше снимке на чекању';
+
+  @override
+  String get planChoiceRowTitle => 'Omi и даље снима';
+
+  @override
+  String get planChoiceRowSubtitle => 'Изаберите како да наставите са транскрипцијом';
 
   @override
   String get freeCapPhoneSubtitle => 'Бесплатно. Остаје укључено док се не вратите.';
@@ -17327,4 +17317,111 @@ class AppLocalizationsSr extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'Ови снимци тренутно нису доступни за транскрипцију у облаку. Молим вас, покушајте касније.';
+
+  @override
+  String get checkingRecording => 'Провера снимања…';
+
+  @override
+  String get noFailedRecordings => 'Нема неуспешних снимака';
+
+  @override
+  String get reprocessShort => 'Поново обради';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count извора',
+      one: '1 извор',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'Пројекти';
+
+  @override
+  String get taskProjectUnknown => 'Пројекат није доступан';
+
+  @override
+  String get taskProjectNew => 'Нови пројекат';
+
+  @override
+  String get taskProjectRename => 'Преименуј пројекат';
+
+  @override
+  String get taskProjectArchive => 'Архивирај пројекат';
+
+  @override
+  String get taskProjectRestore => 'Обнови пројекат';
+
+  @override
+  String get taskProjectAnchor => 'Изаберите нераспоређен задатак да започнете овај пројекат.';
+
+  @override
+  String get taskProjectName => 'Назив пројекта';
+
+  @override
+  String get taskProjectMove => 'Премести у пројекат';
+
+  @override
+  String get taskProjectError => 'Ажурирање пројекта није успело. Покушајте поново.';
+
+  @override
+  String get taskProjectLoadError => 'Учитавање пројеката није успело.';
+
+  @override
+  String get taskProjectPartial =>
+      'Неки задаци нису могли бити премештени. Проверите да ли пројекат и задаци имају исти циљ.';
+
+  @override
+  String get taskProjectArchived => 'Архивиран';
+
+  @override
+  String get taskProjectMismatch => 'Изаберите отворени пројекат са истим циљем.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'Додат у $name';
+  }
+
+  @override
+  String get taskProjectCreateFailed => 'Прављење новог пројекта није успело. Овај задатак можда већ има пројекат.';
+
+  @override
+  String get projectCreateAction => 'Направи пројекат';
+
+  @override
+  String get projectFirstTask => 'Први задатак';
+
+  @override
+  String get projectChooseTask => 'Изабери постојећи задатак';
+
+  @override
+  String get projectNoProjects => 'Још нема пројеката';
+
+  @override
+  String get projectEmptyHint => 'Групишите повезане задатке у пројекат да буду заједно.';
+
+  @override
+  String get projectAlreadyExists => 'Пројекат са овим називом већ постоји.';
+
+  @override
+  String get projectArchivedHint => 'Вратите овај пројекат пре додавања задатака.';
+
+  @override
+  String get projectSavedTaskRetry => 'Задатак је сачуван. Покушајте поново да бисте завршили прављење пројекта.';
+
+  @override
+  String get projectUseTask => 'Користи овај задатак';
+
+  @override
+  String get projectChooseTitle => 'Изабери задатак';
+
+  @override
+  String get projectCreatedFeedback => 'Пројекат је направљен';
+
+  @override
+  String get taskProjectPickerTitle => 'Пројекат';
 }

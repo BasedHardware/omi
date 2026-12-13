@@ -4602,9 +4602,6 @@ class AppLocalizationsIt extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'Nessun accesso ai dati specifico configurato.';
 
   @override
-  String get basicPlanDescription => '300 minuti premium + illimitato sul dispositivo';
-
-  @override
   String get minutes => 'minuti';
 
   @override
@@ -5877,10 +5874,6 @@ class AppLocalizationsIt extends AppLocalizations {
   String get cloudProvider => 'Provider cloud';
 
   @override
-  String get premiumMinutesInfo =>
-      '300 minuti premium al mese. Scegli «Sul Dispositivo» per una trascrizione gratuita illimitata.';
-
-  @override
   String get viewUsage => 'Visualizza utilizzo';
 
   @override
@@ -5959,10 +5952,6 @@ class AppLocalizationsIt extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'Il consumo della batteria aumenterà significativamente.';
-
-  @override
-  String get premiumMinutesMonth =>
-      '300 minuti premium al mese. Scegli «Sul Dispositivo» per una trascrizione gratuita illimitata. ';
 
   @override
   String get audioProcessedLocally =>
@@ -15401,12 +15390,7 @@ class AppLocalizationsIt extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'Hai usato i $minutes minuti di questo mese';
-  }
-
-  @override
-  String get freeCapBody => 'Omi continua a registrare. Scegli come continuare la trascrizione.';
+  String get freeCapBody => 'Omi continua a registrare.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15419,6 +15403,12 @@ class AppLocalizationsIt extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'Trascrive le registrazioni in attesa';
+
+  @override
+  String get planChoiceRowTitle => 'Omi continua a registrare';
+
+  @override
+  String get planChoiceRowSubtitle => 'Scegli come continuare la trascrizione';
 
   @override
   String get freeCapPhoneSubtitle => 'Gratis. Resta attivo finché non torni indietro.';
@@ -17412,4 +17402,112 @@ class AppLocalizationsIt extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'Queste registrazioni non sono al momento disponibili per la trascrizione nel cloud. Riprova più tardi.';
+
+  @override
+  String get checkingRecording => 'Verifica della registrazione…';
+
+  @override
+  String get noFailedRecordings => 'Nessuna registrazione non riuscita';
+
+  @override
+  String get reprocessShort => 'Rielabora';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count fonti',
+      one: '1 fonte',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'Progetti';
+
+  @override
+  String get taskProjectUnknown => 'Progetto non disponibile';
+
+  @override
+  String get taskProjectNew => 'Nuovo progetto';
+
+  @override
+  String get taskProjectRename => 'Rinomina progetto';
+
+  @override
+  String get taskProjectArchive => 'Archivia progetto';
+
+  @override
+  String get taskProjectRestore => 'Ripristina progetto';
+
+  @override
+  String get taskProjectAnchor => 'Scegli un’attività non assegnata per avviare questo progetto.';
+
+  @override
+  String get taskProjectName => 'Nome progetto';
+
+  @override
+  String get taskProjectMove => 'Sposta nel progetto';
+
+  @override
+  String get taskProjectError => 'Impossibile aggiornare il progetto. Riprova.';
+
+  @override
+  String get taskProjectLoadError => 'Impossibile caricare i progetti.';
+
+  @override
+  String get taskProjectPartial =>
+      'Impossibile spostare alcune attività. Verifica che il progetto e le attività condividano lo stesso obiettivo.';
+
+  @override
+  String get taskProjectArchived => 'Archiviato';
+
+  @override
+  String get taskProjectMismatch => 'Scegli un progetto aperto con lo stesso obiettivo.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'Aggiunta a $name';
+  }
+
+  @override
+  String get taskProjectCreateFailed =>
+      'Impossibile creare un nuovo progetto. Questa attività potrebbe già avere un progetto.';
+
+  @override
+  String get projectCreateAction => 'Crea progetto';
+
+  @override
+  String get projectFirstTask => 'Prima attività';
+
+  @override
+  String get projectChooseTask => 'Scegli un\'attività esistente';
+
+  @override
+  String get projectNoProjects => 'Ancora nessun progetto';
+
+  @override
+  String get projectEmptyHint => 'Raggruppa le attività correlate in un progetto per tenerle insieme.';
+
+  @override
+  String get projectAlreadyExists => 'Esiste già un progetto con questo nome.';
+
+  @override
+  String get projectArchivedHint => 'Ripristina questo progetto prima di aggiungere attività.';
+
+  @override
+  String get projectSavedTaskRetry => 'Attività salvata. Riprova per completare la creazione del progetto.';
+
+  @override
+  String get projectUseTask => 'Usa questa attività';
+
+  @override
+  String get projectChooseTitle => 'Scegli un\'attività';
+
+  @override
+  String get projectCreatedFeedback => 'Progetto creato';
+
+  @override
+  String get taskProjectPickerTitle => 'Progetto';
 }

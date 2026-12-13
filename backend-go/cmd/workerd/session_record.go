@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
 	"net/http"
 	"slices"
 	"time"
@@ -87,13 +88,10 @@ type recordPublisher struct {
 	parked map[sessionprivacy.PublicationTarget]time.Time
 }
 
-func (p *recordPublisher) skip(target sessionprivacy.PublicationTarget, now time.Time) bool {
-	until, ok := p.parked[target]
-	if ok && now.After(until) {
-		delete(p.parked, target)
-		return false
-	}
-	return ok
+func (p *recordPublisher) sweep(now time.Time) {
+	maps.DeleteFunc(p.parked, func(_ sessionprivacy.PublicationTarget, until time.Time) bool {
+		return !now.Before(until)
+	})
 }
 
 func (p *recordPublisher) park(target sessionprivacy.PublicationTarget, now time.Time) {

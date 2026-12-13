@@ -4577,9 +4577,6 @@ class AppLocalizationsFi extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'Ei määritettyä tietojen käyttöoikeutta.';
 
   @override
-  String get basicPlanDescription => '300 premium-minuuttia + rajoittamaton laitteella';
-
-  @override
   String get minutes => 'minuuttia';
 
   @override
@@ -5846,10 +5843,6 @@ class AppLocalizationsFi extends AppLocalizations {
   String get cloudProvider => 'Pilvipalveluntarjoaja';
 
   @override
-  String get premiumMinutesInfo =>
-      '300 premium-minuuttia kuukaudessa. Valitse ”Laitteella” rajattomaan ilmaiseen litterointiin.';
-
-  @override
   String get viewUsage => 'Näytä käyttö';
 
   @override
@@ -5926,10 +5919,6 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'Akun kulutus kasvaa merkittävästi.';
-
-  @override
-  String get premiumMinutesMonth =>
-      '300 premium-minuuttia kuukaudessa. Valitse ”Laitteella” rajattomaan ilmaiseen litterointiin. ';
 
   @override
   String get audioProcessedLocally =>
@@ -15330,12 +15319,7 @@ class AppLocalizationsFi extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'Olet käyttänyt tämän kuun $minutes minuuttia';
-  }
-
-  @override
-  String get freeCapBody => 'Omi tallentaa yhä. Valitse, miten litterointi jatkuu.';
+  String get freeCapBody => 'Omi tallentaa yhä.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15348,6 +15332,12 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'Litteroi odottavat tallenteesi';
+
+  @override
+  String get planChoiceRowTitle => 'Omi tallentaa yhä';
+
+  @override
+  String get planChoiceRowSubtitle => 'Valitse, miten litterointi jatkuu';
 
   @override
   String get freeCapPhoneSubtitle => 'Ilmainen. Pysyy päällä, kunnes vaihdat takaisin.';
@@ -17333,4 +17323,111 @@ class AppLocalizationsFi extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'Nämä nauhoitukset eivät ole tällä hetkellä saatavilla pilvitranskriptiota varten. Yritä myöhemmin uudelleen.';
+
+  @override
+  String get checkingRecording => 'Tarkistetaan tallennusta…';
+
+  @override
+  String get noFailedRecordings => 'Ei epäonnistuneita tallenteita';
+
+  @override
+  String get reprocessShort => 'Käsittele uudelleen';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count lähdettä',
+      one: '1 lähde',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'Projektit';
+
+  @override
+  String get taskProjectUnknown => 'Projekti ei ole käytettävissä';
+
+  @override
+  String get taskProjectNew => 'Uusi projekti';
+
+  @override
+  String get taskProjectRename => 'Nimeä projekti uudelleen';
+
+  @override
+  String get taskProjectArchive => 'Arkistoi projekti';
+
+  @override
+  String get taskProjectRestore => 'Palauta projekti';
+
+  @override
+  String get taskProjectAnchor => 'Aloita tämä projekti valitsemalla tehtävä, jolla ei ole projektia.';
+
+  @override
+  String get taskProjectName => 'Projektin nimi';
+
+  @override
+  String get taskProjectMove => 'Siirrä projektiin';
+
+  @override
+  String get taskProjectError => 'Projektin päivitys epäonnistui. Yritä uudelleen.';
+
+  @override
+  String get taskProjectLoadError => 'Projektien lataaminen epäonnistui.';
+
+  @override
+  String get taskProjectPartial =>
+      'Joitakin tehtäviä ei voitu siirtää. Tarkista, että projektilla ja tehtävillä on sama tavoite.';
+
+  @override
+  String get taskProjectArchived => 'Arkistoitu';
+
+  @override
+  String get taskProjectMismatch => 'Valitse avoin projekti, jolla on sama tavoite.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'Lisätty projektiin $name';
+  }
+
+  @override
+  String get taskProjectCreateFailed => 'Uutta projektia ei voitu luoda. Tällä tehtävällä voi jo olla projekti.';
+
+  @override
+  String get projectCreateAction => 'Luo projekti';
+
+  @override
+  String get projectFirstTask => 'Ensimmäinen tehtävä';
+
+  @override
+  String get projectChooseTask => 'Valitse olemassa oleva tehtävä';
+
+  @override
+  String get projectNoProjects => 'Ei vielä projekteja';
+
+  @override
+  String get projectEmptyHint => 'Ryhmitä aiheeseen liittyvät tehtävät projektiin, jotta ne pysyvät yhdessä.';
+
+  @override
+  String get projectAlreadyExists => 'Projekti tällä nimellä on jo olemassa.';
+
+  @override
+  String get projectArchivedHint => 'Palauta tämä projekti ennen tehtävien lisäämistä.';
+
+  @override
+  String get projectSavedTaskRetry => 'Tehtävä tallennettiin. Yritä uudelleen viimeistelläksesi projektin luomisen.';
+
+  @override
+  String get projectUseTask => 'Käytä tätä tehtävää';
+
+  @override
+  String get projectChooseTitle => 'Valitse tehtävä';
+
+  @override
+  String get projectCreatedFeedback => 'Projekti luotiin';
+
+  @override
+  String get taskProjectPickerTitle => 'Projekti';
 }

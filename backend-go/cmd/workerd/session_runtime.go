@@ -240,15 +240,23 @@ func (s *sessionRuntime) tick(ctx context.Context, logger *slog.Logger, operatio
 
 func (s *sessionRuntime) publish(ctx context.Context) error {
 	now := time.Now()
-	targets, err := s.privacy.PublicationTargets(ctx, now, 32)
+	const batchSize = 32
+	s.records.sweep(now)
+	// Each parked key can displace at most one row in the ordered query.
+	targets, err := s.privacy.PublicationTargets(ctx, now, batchSize+len(s.records.parked))
 	if err != nil {
 		return err
 	}
 	var passErr error
+	remaining := batchSize
 	for _, target := range targets {
-		if s.records.skip(target, now) {
+		if _, parked := s.records.parked[target]; parked {
 			continue
 		}
+		if remaining == 0 {
+			break
+		}
+		remaining--
 		work, cancel := context.WithTimeout(ctx, 4*time.Second)
 		err := s.gpu.queue.Tenant(work, target.UID, func(scope *queue.Scope) error {
 			return scope.Subject(work, "session.publish", target.ID, func() error {

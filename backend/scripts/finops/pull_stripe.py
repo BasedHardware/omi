@@ -48,7 +48,6 @@ import argparse
 import base64
 import collections
 import datetime as dt
-import hashlib
 import json
 import os
 import pathlib
@@ -61,6 +60,7 @@ import urllib.request
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import auth_http  # noqa: E402
+from finops_uid import uid_hash  # noqa: E402
 
 CATALOG = HERE.parent.parent / "config" / "plan_catalog.json"
 ENV = pathlib.Path.home() / ".hermes/skills/omi/omi-stripe/references/.env"
@@ -563,11 +563,6 @@ def split_fees(get, window: list[str]) -> tuple[list[dict], str]:
     return aggregate_fees(get, window), "unavailable"
 
 
-def uid_hash(uid: str) -> str:
-    """The finops uid convention (`fs.uid_hash`, the gateway ledger): sha256(uid)[:16]."""
-    return hashlib.sha256(uid.strip().encode()).hexdigest()[:16]
-
-
 def trial_windows(subscriptions) -> dict:
     """Hashed per-user Stripe trial windows, for the unit-cost `trial` flag.
 
@@ -576,7 +571,8 @@ def trial_windows(subscriptions) -> dict:
     `incomplete`/`incomplete_expired`, and only subscriptions with a real trial interval. The
     owning uid is `metadata.uid`, which checkout and the subscription webhooks write; a trial
     without it cannot be joined to a user-day and is only counted in `unmapped_trial_subs`.
-    The raw uid is hashed in flight; no subscription or customer id is written.
+    The uid is stripped of surrounding whitespace and hashed in flight, so a padded
+    `metadata.uid` joins the canonical user-day key; no subscription, customer id or raw uid is written.
     """
     rows, unmapped = [], 0
     for s in subscriptions:

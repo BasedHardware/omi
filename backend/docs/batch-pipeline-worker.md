@@ -338,8 +338,8 @@ maximum per class across identical worker samplers, then sums the classes.
 Absent/stale/partial data stays unavailable; never replace it with zero or sum
 the same global queue once per replica.
 
-The **shadow** metric `omi_batch_pipeline_claimable_ready_units{priority}`
-counts admissible units reachable through the batch queue, without reserving
+The opt-in metric `omi_batch_pipeline_claimable_ready_units{priority}`
+estimates units reachable through the batch queue, without reserving
 a slot or authorizing compute. Compare it with the uncapped counts above.
 `omi_batch_pipeline_claimable_excluded_units{priority,reason}` counts distinct
 units behind a privacy or duration gate, at that gate, on a backed-off shard,
@@ -348,17 +348,37 @@ predecessor remains reachable. Repeat visits to a parked owner add no units.
 The census estimates reachable inventory over successive pulls. It does not
 predict pull order, concurrent claims, or subsequent admission decisions.
 
-One dedicated worker holds a 300-second census lease. Each pass has a 25-second
+One sampling worker renews a 480-second lease every 300 seconds. Each pass has a 90-second
 deadline and one read-only Firestore snapshot. A limited count scans at most
 16,385 matching index entries (up to 17 billed reads). Above 16,384 due rows
 the scan stops there. Otherwise the pass reads at most 16,384 projected job
 documents and 8,192 projected queue, shard and privacy documents, including
 missing keys. That is at most 24,593 reads per pass plus lease coordination.
-The sampler publishes all three classes together for less than 60 seconds
-from snapshot start. Gaps between samples are expected. Budget exhaustion,
-a broken chain, an incomplete read or lease loss leaves the series unavailable.
-The adapter matches the three classes and clock from the same source before
-deduplication. The live HPA continues to use the existing capacity signals.
+Between walks the holder reuses each complete capacity refresh. For each class
+it reports the larger of the last reachable count and current admissible count
+minus the last excluded count. Only that holder widens each limited aggregate
+by its class exclusions so a burst behind a saturated count remains visible.
+This adds no queries. Up to 16,384 excluded units across three classes can
+add at most 19 billed index reads per capped refresh. The original admissible
+gauge retains its cap. New blocked arrivals can temporarily overstate demand.
+An unblock or replacement without net growth can wait until the next census.
+
+The adapter needs fresh, recent and deep from one source, with
+`omi_batch_pipeline_claimable_refreshed_at_seconds` younger than 180 seconds
+and `omi_batch_pipeline_claimable_census_at_seconds` younger than 480 seconds.
+The former dates the capacity estimate and the latter dates its gate evidence.
+Same-token renewal keeps the previous complete census until replacement.
+A broken chain, exceeded read budget, failed walk or lost lease removes the
+signal. An incomplete capacity refresh never advances its clock. With a missing
+metric the HPA blocks scale-down and can still scale up on GPU-chain demand.
+
+Keep `autoscaling.useClaimableReady=false` until Release verifies the sampler,
+the adapter ConfigMap and external API, and seven days of continuous shadow
+coverage including peaks. Compare queue waits and fresh p50/p90 with the
+admissible baseline. Reject a regression or gaps at peak. Enable with
+`autoscaling.useClaimableReady=true` only after qualification. Revert the
+switch first if coverage drops or waits regress. The GPU-chain signal, targets,
+rate limits and replica bounds stay unchanged.
 
 Production values hold a twelve-worker on-demand GPU floor (2026-12-01; six
 from 11-20, four from 11-01, three before) so batch keeps GPUs through vendor

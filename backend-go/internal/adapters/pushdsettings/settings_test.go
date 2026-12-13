@@ -13,6 +13,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/webhookkeys"
 )
 
 var _ Reader = (*docstore.Reader)(nil)
@@ -107,10 +108,10 @@ func TestWebhookSecondsFollowPythonParsing(t *testing.T) {
 	} {
 		uid := redistest.Unique(t, "u")
 		if tc.status != "" {
-			b.set(t, "users:"+uid+":developer:webhook_status:audio_bytes", tc.status)
+			b.set(t, webhookkeys.EnumStatusKey(uid, webhookkeys.AudioBytes), tc.status)
 		}
 		if tc.setting != "" {
-			b.set(t, "users:"+uid+":developer:webhook:audio_bytes", tc.setting)
+			b.set(t, webhookkeys.EnumSettingKey(uid, webhookkeys.AudioBytes), tc.setting)
 		}
 		got, err := b.settings.Settings(t.Context(), uid)
 		if err != nil || seconds(got.WebhookSeconds) != tc.want {
@@ -187,8 +188,8 @@ func TestEveryFailedReadFailsTheSessionWithATypedError(t *testing.T) {
 	t.Parallel()
 	b := open(t)
 	uid := redistest.Unique(t, "secret-uid-")
-	b.set(t, "users:"+uid+":developer:webhook_status:audio_bytes", "true")
-	if _, err := b.redis.Do(t.Context(), "SADD", "users:"+uid+":developer:webhook:audio_bytes", "x"); err != nil {
+	b.set(t, webhookkeys.EnumStatusKey(uid, webhookkeys.AudioBytes), "true")
+	if _, err := b.redis.Do(t.Context(), "SADD", webhookkeys.EnumSettingKey(uid, webhookkeys.AudioBytes), "x"); err != nil {
 		t.Fatal(err)
 	}
 	_, err := b.settings.Settings(t.Context(), uid)
@@ -203,19 +204,5 @@ func TestEveryFailedReadFailsTheSessionWithATypedError(t *testing.T) {
 	cancel()
 	if _, err := b.settings.Settings(cancelled, redistest.Unique(t, "u")); err == nil {
 		t.Fatal("a cancelled read succeeded")
-	}
-}
-
-func TestPythonIntAcceptsWhatIntAccepts(t *testing.T) {
-	t.Parallel()
-	for in, want := range map[string]int{"3": 3, "\t+4\n": 4, "-1": -1, "0_0": 0, "1_000": 1000, "007": 7} {
-		if got, ok := PythonInt(in); !ok || got != want {
-			t.Errorf("%q: %d %v, want %d", in, got, ok, want)
-		}
-	}
-	for _, in := range []string{"", " ", "_1", "1_", "1__0", "1.5", "0x10", "+", "1e3"} {
-		if _, ok := PythonInt(in); ok {
-			t.Errorf("%q parsed", in)
-		}
 	}
 }

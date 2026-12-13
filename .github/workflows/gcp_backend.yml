@@ -22,6 +22,8 @@
 #   repair-traffic-only  Restore Cloud Run traffic to the serving revisions.
 #   recover-split       Restore the admitted inverse of a failed bound promotion.
 #   probe-app-icon      Check app-icon containment on the admitted Backend revision.
+#   go-batch-step0-handoff / go-batch-step0-handback
+#                       Run the protected owner custody operation in the serving Sync image.
 
 name: Deploy Backend to Cloud RUN
 
@@ -44,7 +46,7 @@ run-name: >-
       inputs.mode || github.event_name,
       inputs.cloud_run_service || 'all',
       inputs.release_sha || '',
-      inputs.environment == 'prod' && inputs.mode == 'build-only' && 'build' ||
+      inputs.environment == 'prod' && (inputs.mode == 'build-only' || inputs.mode == 'listend-image-only' || inputs.mode == 'workerd-image-only') && 'build' ||
         github.event.inputs.break_glass_lock == 'true' && 'break-glass' || 'prod-train',
       inputs.service_images == '' && 'default' || 'override',
       github.event.inputs.skip_eligibility_proof == 'true' && 'bypass' || 'proof',
@@ -95,6 +97,8 @@ on:
           - operator-qualify-publish
           - recover-split
           - probe-app-icon
+          - go-batch-step0-handoff
+          - go-batch-step0-handback
       deploy_targets:
         description: 'Deploy all backend surfaces or Cloud Run only'
         required: true
@@ -194,8 +198,12 @@ on:
 # no deploy lock: one group per source commit, which serializes only duplicate builds of
 # that commit (David, 2026-12-01 release delay audit: build-only runs held prod-train and
 # closed Listen slots). break_glass_lock therefore does not apply to prod build-only.
+# listend-image-only and workerd-image-only likewise only push immutable Go images
+# (<sha7>, plus workerd's content-addressed tree tag), so they dedupe per (artifact, source
+# commit) instead of queueing behind prod-train (David, 2026-12-12, ANX ev-54fa5edae12191f2857b).
+# workerd-install/rollback, which mutate GKE, keep prod-train.
 concurrency:
-  group: ${{ github.event.inputs.environment == 'prod' && github.event.inputs.mode == 'build-only' && format('build-backend-prod-{0}', github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'prod-train' || format('deploy-backend-stack-{0}', github.event.inputs.environment) }}
+  group: ${{ github.event.inputs.environment == 'prod' && github.event.inputs.mode == 'build-only' && format('build-backend-prod-{0}', github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && (github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only') && format('build-{0}-prod-{1}', github.event.inputs.mode, github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'prod-train' || format('deploy-backend-stack-{0}', github.event.inputs.environment) }}
   cancel-in-progress: false
 
 env:
@@ -1851,6 +1859,43 @@ jobs:
             "$probe_dir/token" "$CANDIDATE_REVISION" "$CANDIDATE_SOURCE")"
           printf '%s\n' "$receipt" | tee -a "$GITHUB_STEP_SUMMARY"
           test "$receipt" = "http_status=424 outcome=icon_generation_disabled"
+
+  go-batch-step0:
+    name: Move protected Go Batch Step 0 custody
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      github.repository == 'BasedHardware/omi' &&
+      inputs.environment == 'prod' &&
+      (inputs.mode == 'go-batch-step0-handoff' || inputs.mode == 'go-batch-step0-handback') &&
+      !inputs.break_glass_lock &&
+      !inputs.skip_eligibility_proof
+    environment: prod
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Require the original attempt
+        run: test "$GITHUB_RUN_ATTEMPT" = 1
+      - name: Checkout immutable workflow controls
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - name: Authenticate existing production workflow identity
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
+          service_account: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com
+      - name: Set up existing gcloud client
+        uses: google-github-actions/setup-gcloud@v3
+      - name: Execute protected owner operation using the serving Sync revision
+        env:
+          STEP0_MODE: ${{ inputs.mode }}
+          STEP0_PROJECT: ${{ vars.GCP_PROJECT_ID }}
+        run: bash .github/scripts/run_go_batch_step0.sh "${STEP0_MODE#go-batch-step0-}" "$STEP0_PROJECT" "$REGION"
 
   # SOURCE-ONLY PROPOSAL: contract remains closed until approved ingress IDs
   # and existing repository authorization evidence are reviewed and committed.
