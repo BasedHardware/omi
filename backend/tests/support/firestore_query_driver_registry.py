@@ -232,7 +232,7 @@ BODY_DIGEST = {
     'database.workstreams.FirestoreWorkstreams.list_for_goal': 'bd79c36663771be0de8291ef0e13a3b72f1c765a995427f3e56be3ebea1e66b3',
     'database.workstreams.FirestoreWorkstreams.list_open': 'd8ccef4a6a4fafbf57a4905c0b96e0640df502ef136d1d209b8af0c3176516dc',
     'database.lifecycle_metrics_queries._where': '51d3e38b20df6800101fbf671471d2538c487d9c702698c6a9ad221c43f89a79',
-    'database.batch_pipeline_store.FirestoreStore.ready_for_capacity': '4f2c98eae70c58a7556d13627d4c8186737d6a12b2d5f62538bdc2b3b53ea640',
+    'database.batch_pipeline_store.FirestoreStore.ready_for_capacity': 'bc3e99b5cb4b5c16a5798c797c156c0a2c64161d5f5ae37b2466365ddb10e9fa',
     'database.batch_pipeline_store.FirestoreStore.oldest_admissible_ready': '293687cc6708d7ab2f673cb2984e6bb8cbfe581fa526db8c1040fd011dc00107',
     'database.batch_pipeline_store.FirestoreStore.aged_ready': '6abad08ce99a709aa262fa609c2c64274f92f2522a28585d3fb0dfab5633ebe4',
     'database.batch_pipeline_projection_release.release_page': '15ce4bf78a33ea401c5eeb56e895c088a75ffc45471d268784f7f174e6474f30',
