@@ -26,8 +26,6 @@ import 'package:omi/pages/activity/activity_log_page.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
 import 'package:omi/pages/conversation_detail/page.dart';
 import 'package:omi/pages/conversations/on_the_way_page.dart';
-import 'package:omi/pages/held_audio/held_audio_cards.dart';
-import 'package:omi/pages/settings/usage_page.dart';
 import 'package:omi/providers/app_provider.dart';
 import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
@@ -52,9 +50,7 @@ import '../helpers/transcription_hold_wire.dart';
 import '../support/on_device_fakes.dart';
 import '../support/recording_analytics.dart';
 
-/// SCA-6157 C (contract v5), whole pages in a 393 x 852 iPhone frame, light and dark: Plan & Usage
-/// with audio waiting in the cloud (minutes left, none left, processing, nothing held), On the Way
-/// with audio kept on the phone, a waiting conversation's detail page, and Activity.
+/// On the Way, conversation detail and Activity in light and dark mode.
 /// Behaviour is asserted in every run; `--dart-define=OMI_HELD_AUDIO_PAGES_DIR=<dir>` also writes
 /// each page as a @3x PNG named `<page>-<state>-<light|dark>.png`.
 const _renderDir = String.fromEnvironment('OMI_HELD_AUDIO_PAGES_DIR');
@@ -62,7 +58,6 @@ const _allowanceEvent = 'Allowance Block Shown';
 const _heldAudioEventProperties = {'current_plan': 'basic', 'reason': 'plan_allowance_exhausted'};
 final _boundary = GlobalKey();
 
-/// Dec 2, 2026, 9:00 UTC: this month's over-limit audio processes free after Jan 1.
 final _now = DateTime.utc(2026, 12, 2, 9);
 
 class _FakeSync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvider {
@@ -76,6 +71,8 @@ class _FakeSync extends ChangeNotifier with WalDerivedSyncViews implements SyncP
   bool get isSyncing => false;
   @override
   bool get isRateLimited => false;
+  @override
+  bool get uploadsFailing => false;
   @override
   List<Wal> get allWals => wals;
   @override
@@ -118,12 +115,9 @@ Wal _heldUpload(DateTime start, int seconds) => Wal(
       allowanceHeldUntil: _s(DateTime.utc(2027, 1, 1)),
     );
 
-const _held = CloudHeldAudio(count: 14, seconds: 3 * 3600 + 5 * 60);
-
-UserSubscriptionResponse _subscription({required int remaining, CloudHeldAudio? held}) => allowanceSubscription(
+UserSubscriptionResponse _subscription({required int remaining}) => allowanceSubscription(
       remaining: remaining,
       reason: remaining == 0 ? 'plan_allowance_exhausted' : 'plan_within_allowance',
-      cloudHeldAudio: held,
     );
 
 UsageProvider _usage(UserSubscriptionResponse sub) {
@@ -244,14 +238,6 @@ Future<void> _shot(WidgetTester tester, String name, bool dark) async {
   });
 }
 
-/// Scrolls [target] into the middle of the page, the way a reader would reach it.
-Future<void> _reveal(WidgetTester tester, Finder target) async {
-  await tester.ensureVisible(target);
-  await tester.pump();
-  await Scrollable.ensureVisible(tester.element(target), alignment: .45);
-  await tester.pump(const Duration(milliseconds: 300));
-}
-
 void main() {
   late RecordingAnalytics analytics;
   setUpAll(() async {
@@ -272,80 +258,9 @@ void main() {
   for (final dark in [false, true]) {
     final mode = dark ? 'dark' : 'light';
 
-    group('Plan & Usage ($mode)', () {
-      for (final (state, remaining, held) in [
-        ('waiting', 25 * 60, _held),
-        ('waiting-no-minutes', 0, _held),
-        ('processing', 25 * 60, _held.copyWith(processing: true)),
-        ('processing-no-minutes', 0, _held.copyWith(processing: true)),
-        ('nothing-held', 25 * 60, null),
-      ]) {
-        testWidgets(state, (tester) async {
-          await withClock(Clock.fixed(_now), () async {
-            final usage = _usage(_subscription(remaining: remaining, held: held));
-            addTearDown(usage.dispose);
-            await _pumpPage(tester, const UsagePage(debugSkipFetch: true), dark: dark, providers: [
-              ChangeNotifierProvider<UsageProvider>.value(value: usage),
-              ChangeNotifierProvider<SyncProvider>.value(value: _FakeSync(const [])),
-            ]);
-            final card = find.byKey(const Key('cloud_held_audio_card'));
-            if (held == null) {
-              expect(card, findsNothing);
-              await tester.drag(find.byKey(const Key('usage_scroll_today')), const Offset(0, -2000));
-              await tester.pump(const Duration(milliseconds: 600));
-            } else {
-              expect(card, findsOneWidget);
-              await _reveal(tester, card);
-              expect(find.text('3h 5m waiting'), findsOneWidget);
-              if (held.processing) {
-                expect(find.text('Processing'), findsOneWidget);
-                expect(find.text('Process Now'), findsNothing);
-              } else {
-                expect(find.text('Saved on your phone. Our servers keep it 60\u00a0days.'), findsOneWidget);
-                expect(find.textContaining('Processes free'), findsNothing);
-                expect(find.text('Process Now'), remaining > 0 ? findsOneWidget : findsNothing);
-              }
-            }
-            if (state == 'waiting-no-minutes') {
-              expect(find.byKey(const Key('cloud_held_upgrade')), findsOneWidget);
-              expect(find.text('Upgrade to process now'), findsOneWidget);
-              analytics.expectSingle(_allowanceEvent, {'source': 'held_audio', ..._heldAudioEventProperties});
-            } else {
-              expect(analytics.propertiesOf(_allowanceEvent), isEmpty);
-            }
-            await _shot(tester, 'plan-usage-$state', dark);
-          });
-        });
-      }
-
-      // Evidence frame: on a 6.7" iPhone the whole page fits at its top, so the waiting card and
-      // the plan card above it both show in full (a 6.1" frame has to cut one of them).
-      testWidgets('waiting-no-minutes, whole page (6.7" iPhone)', (tester) async {
-        await withClock(Clock.fixed(_now), () async {
-          final usage = _usage(_subscription(remaining: 0, held: _held));
-          addTearDown(usage.dispose);
-          await _pumpPage(tester, const UsagePage(debugSkipFetch: true),
-              dark: dark,
-              size: const Size(430, 932),
-              topInset: 59,
-              providers: [
-                ChangeNotifierProvider<UsageProvider>.value(value: usage),
-                ChangeNotifierProvider<SyncProvider>.value(value: _FakeSync(const [])),
-              ]);
-          final card = find.byKey(const Key('cloud_held_audio_card'));
-          final tabs = tester.getRect(find.text('Today'));
-          final plan = tester.getRect(find.text('Free'));
-          expect(plan.top, greaterThan(tabs.bottom), reason: 'the plan card heading is not cut by the tabs');
-          expect(tester.getRect(card).bottom, lessThanOrEqualTo(932 - 16), reason: 'the waiting card shows in full');
-          expect(find.text('Upgrade to process now'), findsOneWidget);
-          await _shot(tester, 'plan-usage-waiting-no-minutes-whole', dark);
-        });
-      });
-    });
-
     testWidgets('On the Way: the on-phone queue ($mode)', (tester) async {
       await withClock(Clock.fixed(_now), () async {
-        final usage = _usage(_subscription(remaining: 0, held: _held));
+        final usage = _usage(_subscription(remaining: 0));
         addTearDown(usage.dispose);
         final controller = _controller();
         addTearDown(controller.dispose);
@@ -365,9 +280,7 @@ void main() {
         ]);
         expect(find.text('2h 10m on your phone'), findsOneWidget);
         expect(find.text('Process on Phone Now'), findsOneWidget);
-        expect(find.text('3h 5m waiting'), findsOneWidget);
-        await _reveal(tester, find.byKey(const Key('cloud_held_audio_card')));
-        analytics.expectSingle(_allowanceEvent, {'source': 'held_audio', ..._heldAudioEventProperties});
+        expect(find.byKey(const Key('on_the_way_allowance_held')), findsOneWidget);
         await _shot(tester, 'on-the-way-phone-queue', dark);
       });
     });
@@ -376,10 +289,10 @@ void main() {
   for (final (dark, remaining) in [(false, 0), (false, 25 * 60), (true, 0), (true, 25 * 60)]) {
     final mode = dark ? 'dark' : 'light';
     final exhausted = remaining == 0;
-    testWidgets('Conversation detail: ${exhausted ? 'Upgrade' : 'Process Now'} ($mode)', (tester) async {
+    testWidgets('Conversation detail: ${exhausted ? 'Upgrade' : 'Waiting'} ($mode)', (tester) async {
       await withClock(Clock.fixed(_now), () async {
         final held = _conversation('held-dec-1', DateTime.utc(2026, 12, 1, 15, 30), '', '🎙️', held: true);
-        final usage = _usage(_subscription(remaining: remaining, held: _held));
+        final usage = _usage(_subscription(remaining: remaining));
         final conversations = ConversationProvider(isSignedIn: () => false)
           ..conversations = [held]
           ..groupedConversations = {
@@ -426,17 +339,17 @@ void main() {
           expect(find.text('Process Now'), findsNothing);
           analytics.expectSingle(_allowanceEvent, {'source': 'held_recording_detail', ..._heldAudioEventProperties});
         } else {
-          expect(find.text('Process Now'), findsOneWidget);
-          expect(find.text('Upgrade'), findsOneWidget);
+          expect(find.text('Process Now'), findsNothing);
+          expect(find.text('Upgrade'), findsNothing);
           expect(analytics.propertiesOf(_allowanceEvent), isEmpty);
         }
-        await _shot(tester, exhausted ? 'conversation-detail-exhausted' : 'conversation-detail-process-now', dark);
+        await _shot(tester, exhausted ? 'conversation-detail-exhausted' : 'conversation-detail-waiting', dark);
       });
     });
 
     testWidgets('Activity: a waiting conversation, exhausted=$exhausted ($mode)', (tester) async {
       await withClock(Clock.fixed(_now), () async {
-        final usage = _usage(_subscription(remaining: remaining, held: _held));
+        final usage = _usage(_subscription(remaining: remaining));
         final store = PendingWorkStore(
           loadPending: () async => const ApiSuccess(PendingWorkSnapshot.disabled),
           loadAttention: () async => const ApiSuccess(AttentionItemsPage.disabled),
@@ -462,17 +375,30 @@ void main() {
             dark: dark,
             providers: [
               ChangeNotifierProvider<UsageProvider>.value(value: usage),
+              ChangeNotifierProvider<SyncProvider>.value(
+                value: _FakeSync([
+                  Wal(
+                    timerStart: _s(_now.subtract(const Duration(hours: 1))),
+                    codec: BleAudioCodec.opus,
+                    seconds: 75,
+                    status: WalStatus.uploaded,
+                    serverHeld: true,
+                    storage: WalStorage.disk,
+                  ),
+                ]),
+              ),
               ChangeNotifierProvider<ConversationProvider>.value(value: conversations),
             ]);
         await tester.pump(const Duration(milliseconds: 600));
         expect(find.byKey(const Key('activity_held_held-dec-1')), findsOneWidget);
+        expect(find.text('Transcription unavailable'), findsOneWidget);
         expect(find.textContaining('Waiting to process'), findsNWidgets(2));
         expect(find.textContaining('Processes free'), findsNothing);
         if (exhausted) {
           expect(find.text('Upgrade'), findsNWidgets(2));
           analytics.expectSingle(_allowanceEvent, {'source': 'held_recording', ..._heldAudioEventProperties});
         } else {
-          expect(find.text('Process Now'), findsNWidgets(2));
+          expect(find.text('Process Now'), findsNothing);
           expect(analytics.propertiesOf(_allowanceEvent), isEmpty);
           await _shot(tester, 'activity-waiting', dark);
         }
@@ -481,49 +407,9 @@ void main() {
     });
   }
 
-  testWidgets('duplicate cloud cards share one allowance event until the route is reopened', (tester) async {
-    final usage = _usage(_subscription(remaining: 0, held: _held));
-    addTearDown(usage.dispose);
-    const open = Key('open_held_audio');
-    final events = analytics.propertiesOf(_allowanceEvent);
-
-    await _pumpPage(
-      tester,
-      Scaffold(body: Builder(builder: (context) {
-        return TextButton(
-          key: open,
-          onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
-            builder: (_) => const Scaffold(
-              body: SingleChildScrollView(
-                child: Column(children: [CloudHeldAudioCard(), CloudHeldAudioCard()]),
-              ),
-            ),
-          )),
-          child: const Text('Open held audio'),
-        );
-      })),
-      dark: false,
-      providers: [ChangeNotifierProvider<UsageProvider>.value(value: usage)],
-    );
-
-    expect(events, isEmpty);
-    for (var opening = 1; opening <= 2; opening++) {
-      await tester.tap(find.byKey(open));
-      await tester.pumpAndSettle();
-      final cards = find.byKey(const Key('cloud_held_audio_card'));
-      expect(cards, findsNWidgets(2));
-      await _reveal(tester, cards.last);
-      expect(events, hasLength(opening));
-      expect(events.last, containsPair('source', 'held_audio'));
-      Navigator.of(tester.element(cards.first)).pop();
-      await tester.pumpAndSettle();
-      expect(events, hasLength(opening));
-    }
-  });
-
   group('On the Way: held audio with nothing else on its way', () {
-    Future<void> pumpOnTheWay(WidgetTester tester, {required List<Wal> wals, CloudHeldAudio? held}) async {
-      final usage = _usage(_subscription(remaining: 0, held: held));
+    Future<void> pumpOnTheWay(WidgetTester tester, {required List<Wal> wals}) async {
+      final usage = _usage(_subscription(remaining: 0));
       addTearDown(usage.dispose);
       final controller = _controller();
       addTearDown(controller.dispose);
@@ -542,15 +428,6 @@ void main() {
         await pumpOnTheWay(tester, wals: [_kept(DateTime.utc(2026, 12, 2, 7, 40), 50 * 60)]);
         expect(find.text('50m on your phone'), findsOneWidget);
         expect(find.text('Process on Phone Now'), findsOneWidget);
-        expect(find.text('All recordings are synced'), findsNothing);
-        expect(tester.takeException(), isNull);
-      });
-    });
-
-    testWidgets('only audio held in the cloud: its card shows, not All synced', (tester) async {
-      await withClock(Clock.fixed(_now), () async {
-        await pumpOnTheWay(tester, wals: const [], held: _held);
-        expect(find.text('3h 5m waiting'), findsOneWidget);
         expect(find.text('All recordings are synced'), findsNothing);
         expect(tester.takeException(), isNull);
       });

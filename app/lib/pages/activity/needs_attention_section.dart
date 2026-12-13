@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 
-import 'package:clock/clock.dart';
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 
 import 'package:provider/provider.dart';
@@ -15,13 +14,13 @@ import 'package:omi/pages/chat/widgets/content_blocks/conversation_link_blocks.d
 import 'package:omi/pages/conversations/home_rows.dart' show isFailedConversation;
 import 'package:omi/pages/conversations/recording_blocks.dart';
 import 'package:omi/pages/conversations/widgets/live_capture_card.dart';
-import 'package:omi/pages/held_audio/held_audio_cards.dart';
 import 'package:omi/pages/held_audio/held_audio_views.dart';
 import 'package:omi/pages/conversations/sync_pending_work.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/capture/capture_wedge_monitor.dart';
 import 'package:omi/services/pending_work/pending_work_store.dart';
+import 'package:omi/services/wals/wal.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/providers/transcription_pending_conversations.dart';
@@ -91,7 +90,7 @@ class _NeedsAttentionSectionState extends State<NeedsAttentionSection> {
     final store = widget.store;
     final failedConversations = widget.failedConversations;
     final hasEligibleHeld = context.select<UsageProvider?, bool>(
-      (usage) => failedConversations.any((c) => _offersHeldRecordingUpgrade(c, usage, clock.now())),
+      (usage) => failedConversations.any((c) => _offersHeldRecordingUpgrade(c, usage)),
     );
     if (hasEligibleHeld) {
       _heldAllowancePresentation ??= AllowanceBlockPresentation();
@@ -106,7 +105,10 @@ class _NeedsAttentionSectionState extends State<NeedsAttentionSection> {
         }
         final l = context.l10n;
         final dates = OmiDateFormat.of(context);
-        final recordings = NeedsAttentionSection._recordingCount(sync);
+        final attention = sync == null ? const <Wal>[] : SyncPendingWork.attention(sync);
+        final recordings = groupRecordingBlocks(attention).length;
+        final hasHeld = attention.any((w) => w.serverHeld);
+        final onlyHeld = hasHeld && attention.every((w) => w.serverHeld);
         final storage = monitor.storageAtRisk;
         final upload = monitor.uploadStall;
         final failingRecordings = NeedsAttentionSection._failingRecordings(sync);
@@ -177,13 +179,15 @@ class _NeedsAttentionSectionState extends State<NeedsAttentionSection> {
                       Divider(height: 1, thickness: 1, indent: 64, color: OmiColors.surface2),
                     _AttentionRow(
                       key: const Key('activity_attention_recordings'),
-                      title: l.syncCardNeedsAttention(recordings),
-                      subtitle: SyncPendingWork.attention(sync!).any((w) => w.serverHeld)
-                          ? l.transcriptionUnavailable
-                          : l.syncDetailsTitle,
+                      title: onlyHeld ? l.transcriptionUnavailable : l.syncCardNeedsAttention(recordings),
+                      subtitle: onlyHeld
+                          ? l.captureRecordingsCount(recordings)
+                          : hasHeld
+                              ? l.transcriptionUnavailable
+                              : l.syncDetailsTitle,
                       busy: false,
                       onRetry: null,
-                      onTap: () => openOfflineSyncDetails(context, sync),
+                      onTap: () => openOfflineSyncDetails(context, sync!),
                     ),
                   ],
                   if (acute != null) ...[
@@ -284,11 +288,8 @@ class _NeedsAttentionSectionState extends State<NeedsAttentionSection> {
   }
 }
 
-bool _offersHeldRecordingUpgrade(ServerConversation conversation, UsageProvider? usage, DateTime now) {
-  return usage?.hasAllowanceLeft != true &&
-      heldRecordingUpgradeLimitMinutes(conversation, usage) != null &&
-      !heldFreeProcessingStarted(conversation.startedAt ?? conversation.createdAt, now);
-}
+bool _offersHeldRecordingUpgrade(ServerConversation conversation, UsageProvider? usage) =>
+    usage?.hasAllowanceLeft != true && heldRecordingUpgradeLimitMinutes(conversation, usage) != null;
 
 /// Whether [c] failed in a way Try Again can change: not waiting on the plan's allowance, not
 /// already admitted for transcription, and not already sent back for transcription from this phone.
@@ -374,16 +375,11 @@ class _FailedConversationRowState extends State<_FailedConversationRow> {
     final admitted = c.isAdmittedForTranscription;
     final pending = TranscriptionPendingConversations.shows(c);
     final usage = held ? context.watch<UsageProvider?>() : null;
-    // SCA-6157 C: this month's minutes can process this conversation now.
-    // Contract v5: once its capture month has closed it processes free, so nothing is offered.
-    final now = clock.now();
-    final freeStarted = held && heldFreeProcessingStarted(at, now);
-    final canProcess = held && !freeStarted && (usage?.hasAllowanceLeft ?? false);
-    final canUpgrade = _offersHeldRecordingUpgrade(c, usage, now);
+    final canUpgrade = _offersHeldRecordingUpgrade(c, usage);
     final title = c.structured.title.trim();
     final hasTitle = !c.isLocked && title.isNotEmpty && !TranscriptionPendingConversations.replacesTitle(c);
     final status = switch ((held, admitted, pending)) {
-      (true, _, _) => heldRecordingStatus(l, at, now),
+      (true, _, _) => l.heldAudioWaitingStatus,
       (_, true, _) => l.homeStepTranscribing,
       (_, _, true) => l.summaryTranscriptionPendingTitle,
       _ when c.showsSummaryRetry => l.conversationSummaryFailed,
@@ -403,18 +399,12 @@ class _FailedConversationRowState extends State<_FailedConversationRow> {
       ].join(' · '),
       busy: _busy,
       waiting: held,
-      retryLabel: canProcess
-          ? l.processNow
-          : canUpgrade
-              ? l.upgrade
-              : null,
-      onRetry: canProcess
-          ? () => processHeldAudioWithMinutes(context, conversationId: c.id)
-          : canUpgrade
-              ? () => FreemiumSwitchHandler.openHeldRecordingUpgrade(context, source: 'held_recording')
-              : held || admitted || pending
-                  ? null
-                  : _retry,
+      retryLabel: canUpgrade ? l.upgrade : null,
+      onRetry: canUpgrade
+          ? () => FreemiumSwitchHandler.openHeldRecordingUpgrade(context, source: 'held_recording')
+          : held || admitted || pending
+              ? null
+              : _retry,
       onTap: () => widget.openConversation(context, c.id),
     );
     if (!canUpgrade || widget.heldPresentation == null) {

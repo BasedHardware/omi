@@ -105,10 +105,6 @@ abstract final class PhoneFirst {
 
   /// Headers for sync uploads: only a phone that can transcribe kept audio asks for it.
   static Map<String, String> headers() => capable ? const {header: '1'} : const {};
-
-  /// Headers for the subscription read, where the header asks for `cloud_held_audio` (contract §3).
-  /// Sent while phone-first is [active] in this process, capable or not, so the kill drops it too.
-  static Map<String, String> subscriptionHeaders() => active ? const {header: '1'} : const {};
 }
 
 /// A recording the server kept on this phone that still waits for on-device transcription.

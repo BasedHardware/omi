@@ -11,7 +11,6 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
-import 'package:omi/backend/http/api/users.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/models/transcription_allowance.dart';
@@ -157,15 +156,8 @@ void main() {
     TranscriptionPendingConversations.reset();
   });
 
-  UsageProvider minutesLeft(List<String?> processed) {
-    final usage = UsageProvider(
-      subscriptionRequest: () async => null,
-      cloudHeldProcessRequest: ({required idempotencyKey, conversationId}) async {
-        processed.add(conversationId);
-        return const CloudHeldProcessReleased(
-            releasedCount: 1, releasedSeconds: 600, leftCount: 0, leftSeconds: 0, remainingSeconds: 1200);
-      },
-    );
+  UsageProvider minutesLeft() {
+    final usage = UsageProvider(subscriptionRequest: () async => null);
     usage.debugSetSubscription(UserSubscriptionResponse(
       subscription: Subscription(plan: PlanType.basic, status: SubscriptionStatus.active),
       transcriptionSecondsUsed: 16200,
@@ -185,12 +177,10 @@ void main() {
       ..setCachedConversation(held);
   }
 
-  testWidgets('a held conversation with minutes left offers Process Now for that conversation (SCA-6157 C)',
-      (tester) async {
+  testWidgets('a held conversation stays visible without an unsupported processing action', (tester) async {
     final detail = heldDetailProvider();
     addTearDown(detail.dispose);
-    final processed = <String?>[];
-    final usage = minutesLeft(processed);
+    final usage = minutesLeft();
     addTearDown(usage.dispose);
     // Captured Nov 16; on Nov 20 its capture month is still open.
     await withClock(Clock.fixed(DateTime.utc(2026, 11, 20)), () async {
@@ -203,24 +193,19 @@ void main() {
     expect(find.text(l10n.heldAudioKeptNotice), findsOneWidget);
     expect(find.textContaining('Processes free'), findsNothing);
     expect(find.textContaining('Dec 1'), findsNothing);
-    await tester.tap(find.text(l10n.processNow));
-    await tester.pump();
-    await tester.pump();
-    expect(processed, [heldConversationId]);
-    expect(find.text(l10n.heldProcessStarted('10m')), findsOneWidget);
+    expect(find.text(l10n.processNow), findsNothing);
   });
 
-  testWidgets('once its capture month has closed a held conversation is processing free, with nothing to buy',
-      (tester) async {
+  testWidgets('a new month alone does not mean the server started processing', (tester) async {
     final detail = heldDetailProvider();
     addTearDown(detail.dispose);
-    final usage = minutesLeft([]);
+    final usage = minutesLeft();
     addTearDown(usage.dispose);
     await withClock(Clock.fixed(DateTime.utc(2026, 12, 3)), () async {
       await tester.pumpWidget(_app(detail, _summary, usage: usage));
     });
     final l10n = AppLocalizations.of(tester.element(find.byType(Scaffold)));
-    expect(find.text(l10n.cloudHeldAudioProcessing), findsOneWidget);
+    expect(find.text(l10n.heldAudioWaitingTitle), findsOneWidget);
     expect(find.text(l10n.processNow), findsNothing);
     expect(find.text(l10n.upgrade), findsNothing);
     expect(find.text(l10n.heldAudioUpgradeToProcess), findsNothing);

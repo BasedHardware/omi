@@ -50,10 +50,6 @@ BASE_URL_ROOTS = {'/v1/dev', '/v1/mcp'}
 # Known gaps already tracked with a follow-up owner. Add here ONLY with a note
 # naming the tracking PR/issue, exactly like the desktop inventories.
 KNOWN_MISSING_ROUTES: Set[str] = {
-    # Phone-first held audio (SCA-6157 C) shipped the Flutter call site ahead of
-    # its backend half. Owner: PR #27005, which adds the route, its response
-    # model and the regenerated app-client spec; remove this entry when it lands.
-    '/v1/users/cloud-held-audio/process',
     # Superwall transaction id report (#27946) ships its app call ahead of the backend route.
     # Owner: PR #27950, which adds the route and the regenerated app-client spec; remove this
     # entry when it lands. Until then the app's call fails silently (attribution only).
