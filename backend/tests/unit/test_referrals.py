@@ -4,7 +4,8 @@ from types import ModuleType, SimpleNamespace
 from typing import Iterator
 
 import pytest
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
 
 from routers import auth, referrals as referrals_router
 from utils.referrals import (
@@ -106,17 +107,28 @@ def test_referral_link_captures_secure_cookie_and_opens_signup_before_download(m
     assert events == [('referrer-123', 'Referral Link Captured', {'program': 'omi_pro_month_v1'})]
 
 
-def test_unknown_referral_link_does_not_emit_capture(monkeypatch):
+@pytest.mark.parametrize('uid', ['u', 'a' * 128])
+def test_referral_code_accepts_uid_length_boundaries(uid):
+    assert referrer_uid_from_code(create_referral_code(uid, secret=TEST_SECRET), secret=TEST_SECRET) == uid
+
+
+@pytest.mark.parametrize(
+    'code', ['invalid', 'ref1.é.' + 'a' * 43, 'ref1.YQ.' + 'é' * 43, 'ref1.' + 'a' * 172 + '.' + 'b' * 43]
+)
+def test_unknown_referral_link_does_not_emit_capture(monkeypatch, code):
     monkeypatch.setenv('ENCRYPTION_SECRET', TEST_SECRET.decode())
 
     with _loaded_referrals_router() as referrals:
         events = []
         monkeypatch.setattr(referrals, 'emit_posthog_event', lambda *event: events.append(event))
 
-        with pytest.raises(HTTPException) as error:
-            referrals.capture_referral('invalid')
+        app = FastAPI()
+        app.include_router(referrals.router)
+        with TestClient(app) as client:
+            response = client.get(f'/r/{code}', follow_redirects=False)
 
-    assert error.value.status_code == 404
+    assert response.status_code == 404
+    assert 'set-cookie' not in response.headers
     assert events == []
 
 

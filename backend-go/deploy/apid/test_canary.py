@@ -68,7 +68,7 @@ def test_enabled_publishes_only_the_neg_and_declares_the_stage(weight):
     assert pod["serviceAccountName"] == "apid" and pod["automountServiceAccountToken"] is False
     env = {v["name"]: v["value"] for v in container["env"]}
     assert env == {
-        "REDIS_DB_HOST": "redis-dark", "REDIS_DB_PORT": "6379",
+        "OMI_ENV_STAGE": "dev", "REDIS_DB_HOST": "redis-dark", "REDIS_DB_PORT": "6379",
         "FIRESTORE_PROJECT": "based-hardware", "FIRESTORE_DATABASE_ID": "omi-uc1",
         # The maintenance_notice overlay reads the flag store; without it the body loses parity.
         "OMI_FLAGS_FIRESTORE_PROJECT": "based-hardware", "OMI_FLAGS_FIRESTORE_DATABASE": "omi-flags",

@@ -204,6 +204,8 @@ void main() {
           recordings: [_phone(1800), copy, _phone(5400, storage: WalStorage.sdcard)]);
       expect(find.text(_status), findsOneWidget);
       expect(find.text('On this phone'), findsOneWidget);
+      // The last recording can be beyond the sliver's build cache on a phone.
+      await tester.scrollUntilVisible(find.text('On your device'), 200);
       expect(find.text('On your device'), findsOneWidget);
       expect(find.text('Waiting to sync'), findsNothing);
     });

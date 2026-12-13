@@ -396,6 +396,7 @@ async def run(lane, destination):
             os.environ,
             {
                 executor.OUTLINE_FLEX_SWITCH: 'on',
+                executor.SUMMARY_FLEX_SWITCH: 'on',
                 executor.BACKGROUND_FLEX_SWITCH: 'on',
                 'LLM_GATEWAY_FLEX_FIRST_LANES': 'off',
                 'OMI_SYNTHETIC_REPLAY_KEY': 'synthetic',

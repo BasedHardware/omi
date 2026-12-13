@@ -2369,15 +2369,15 @@ overlay:
           HOME_TRANSCRIPTION_MAX_AGE_SECONDS: {value: '86400', category: config}
           HOME_PROCESSING_MAX_AGE_SECONDS: {value: '21600', category: config}
           # Provider backlog release authority (#27639; David Zhang 2026-12-09):
-          # single fenced heartbeat writer on backend-integration, allowlist_only for priority
-          # affected accounts (private sha256 owner digests carried via live_only.yaml
-          # BATCH_PIPELINE_BACKLOG_RELEASE_OWNER_KEYS). Reach 0 is unlimited.
-          # Close: STATE closed (or WRITER disabled; the gate expires in 180s).
+          # single fenced heartbeat writer on backend-integration. Reach 0 is unlimited.
+          # Phase 2 (David Zhang 2026-12-10, anx event:ev-34ef2c376673b9773375; SCA-8765): MODE all
+          # for every owner (OWNER_KEYS stays empty), RATE 5000/h, then 15000 at +12h and 25000 at +24h.
+          # Close: STATE closed (or WRITER disabled; the gate expires in 180s), or MODE allowlist_only.
           BATCH_PIPELINE_BACKLOG_RELEASE_WRITER: {value: enabled, category: config}
           BATCH_PIPELINE_BACKLOG_RELEASE_STATE: {value: open, category: config}
-          BATCH_PIPELINE_BACKLOG_RELEASE_RATE_PER_HOUR: {value: '120', category: config}
+          BATCH_PIPELINE_BACKLOG_RELEASE_RATE_PER_HOUR: {value: '5000', category: config}
           BATCH_PIPELINE_BACKLOG_RELEASE_REACH_SECONDS: {value: '0', category: config}
-          BATCH_PIPELINE_BACKLOG_RELEASE_MODE: {value: allowlist_only, category: config}
+          BATCH_PIPELINE_BACKLOG_RELEASE_MODE: {value: all, category: config}
           # Off on backend-integration: this host has no HOSTED_DIARIZATION_API_URL (listed in forbidden_env),
           # so its batch final pass can only fall back. Keep the URL absent here or re-enable the pass.
           BATCH_FINAL_PASS_ENABLED: {value: 'false', category: ops_kill}
@@ -2693,10 +2693,19 @@ overlay:
           # deferred_budget, 3 distinct pairs in 45 minutes. Rollback: 'off' stops the pass before any read.
           SUMMARY_READY_PUSH_MODE: {value: 'on', category: rollout}
           # Experiment first-week-daily-silence-push (Nik, 2026-12-12): dry_run logs which new owners
-          # would be due each day and writes nothing. 'on' also needs the flag store rule, a PostHog
-          # capture key and the flag store binding on this job (product/experiments/first-week-daily-silence-push.md).
+          # would be due each day and writes nothing but its own de-dup key. 'on' is a one-line change
+          # after the dry run is read; it also needs the flag store rule (product/experiments/first-week-daily-silence-push.md).
           # Rollback: 'off' stops the pass before any read.
           FIRST_WEEK_SILENCE_PUSH_MODE: {value: 'dry_run', category: rollout}
+          # The experiment's arm enrollment. Its rule is the only flag store key this job reads (2026-12-12 audit).
+          OMI_FLAGS_FIRESTORE_PROJECT: {value: based-hardware, category: service_discovery}
+          OMI_FLAGS_FIRESTORE_DATABASE: {value: omi-flags, category: service_discovery}
+          # Public project token admitting only the experiment's exposure and outcomes; the job's
+          # POSTHOG_PROJECT_API_KEY family stays off (Secret Manager holds 'disabled'), so its other
+          # product events (Push Token Status) keep not sending. Rollback: set the token to 'disabled'
+          # (a present invalid token keeps the events off; deploys merge env, so never delete it).
+          # Jobs may not set POSTHOG_HOST; the client's default host takes US-cloud events.
+          POSTHOG_EXPERIMENT_CAPTURE_TOKEN: {value: phc_z3qUFhGUgYIOMYnfxVSrLmYISQvbgph8iREQv3sez3Y, category: telemetry}
           # The declined-trial push skipped at night, sent at 10:00 local, at most 200 a day. On since
           # 2026-12-09 (job deployed before the webhook services). Rollback: 'dry_run' or 'off'.
           TRIAL_DECLINE_PUSH_MODE: {value: 'on', category: rollout}

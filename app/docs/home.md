@@ -10,7 +10,7 @@ recordings saved on this phone, held audio and pending deletes. The page turns e
 
 | Row | Widget | Shown when |
 | --- | --- | --- |
-| Live | `HomeLiveRowView` | Anything is capturing. At most one, first in Today. The server's conversation in progress is drawn as its own `ConversationListItem` (live tile, "Listening" until titled, its length, no snippet); a call, Transcribe Later or a capture the server has not named yet get their own row. |
+| Live | `HomeLiveRowView` | A connected Omi waiting for audio verification says “Checking recording…” without a live mark. At most one row, first in Today. The server's conversation in progress is drawn as its own `ConversationListItem` (live tile, "Listening" until titled, elapsed window time and latest transcript line); a call, Transcribe Later or a capture the server has not named yet get their own row. |
 | Finishing up… | `HomeFinishingRowView` | After End, until the server's row for it is on Home (listed, or in the processing rows the list has not caught up with) or the finish settles. Follows the live row. Shows only the length and claims no step: the server's row, once there, says its own step in its place. Tapping says it opens when ready. |
 | Conversation | `ConversationListItem` | A listed conversation that is done, transcribing or writing. |
 | Saved recording | `RecordingListItem` | A recording from this phone while it is being sent or the server is processing it. |
