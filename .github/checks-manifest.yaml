@@ -1522,7 +1522,7 @@ checks:
     command: ["python3", ".github/scripts/test_install_android_ndk.py"]
     triggers: [".github/scripts/install_android_ndk.py", ".github/scripts/test_install_android_ndk.py", ".github/workflows/mobile-app-checks.yml", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
-    reason: "install_android_ndk.py owns the corrupt-archive recovery the workflow relies on (verify install, purge partial NDK + sdkmanager temp, retry once, per-attempt timeout); behavior must survive refactors of the jobs that call it"
+    reason: "install_android_ndk.py owns the corrupt-archive recovery the workflow relies on (verify install, purge partial NDK + sdkmanager temp, retry once, progress watchdog instead of a fixed wall clock); behavior must survive refactors of the jobs that call it"
   - id: resolve-desktop-changelog-sync-fixtures
     command: ["python3", ".github/scripts/test_resolve_desktop_changelog_sync.py"]
     triggers: [".github/scripts/resolve-desktop-changelog-sync.py", ".github/scripts/test_resolve_desktop_changelog_sync.py", ".github/workflows/desktop_auto_release.yml", ".github/checks-manifest.yaml"]

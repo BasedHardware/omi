@@ -925,7 +925,10 @@ jobs:
 
       - name: Install pinned Android NDK
         if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
-        # Cache-miss path: explicit install, corrupt-archive purge, one retry.
+        # Cache-miss path: explicit install, purge of partial state, one retry.
+        # The installer aborts an attempt only when it stops making progress:
+        # two fixed 240 s budgets killed attempt 1 of job 151207876125 twice
+        # while the extract was still advancing (run 49152664502).
         run: python3 .github/scripts/install_android_ndk.py --ndk-version "$NDK_VERSION"
       - name: Prepare secret-free local app inputs
         if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
