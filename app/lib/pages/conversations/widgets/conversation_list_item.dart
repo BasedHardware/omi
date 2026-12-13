@@ -747,8 +747,20 @@ class _ConversationListItemState extends State<ConversationListItem> {
           key: const ValueKey('conversation_row_status_live'),
           builder: (context) {
             Widget line(BuildContext context, String duration) {
-              // Keyed like the meta row's live length: the row's one live length, found the same way.
-              // An untitled live row already reads "Listening" as its title: the line under it says Live.
+              final conversation = widget.conversation;
+              if (widget.fromHomeLiveSlot && !conversation.isLocked) {
+                final latest = conversation.transcriptSegments.reversed
+                    .map((segment) => segment.text.trim())
+                    .where((text) => text.isNotEmpty)
+                    .firstOrNull;
+                if (latest != null) {
+                  return Text([if (duration.isNotEmpty) duration, latest].join(' · '),
+                      key: const Key('conversation_row_live_length'),
+                      style: style,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis);
+                }
+              }
               if (awaitsLiveTitle(widget.conversation, title: widget.conversation.structured.title.decodeString)) {
                 return Text([l10n.live, if (duration.isNotEmpty) duration].join(' · '),
                     key: const Key('conversation_row_live_length'), style: style, maxLines: 1);
@@ -757,7 +769,7 @@ class _ConversationListItemState extends State<ConversationListItem> {
                   key: const Key('conversation_row_live_length'), style: style, maxLines: 1);
             }
 
-            if (ExperimentalDesign.of(context)) {
+            if (widget.fromHomeLiveSlot || ExperimentalDesign.of(context)) {
               return LiveRunningLength.forConversation(
                 context,
                 conversation: widget.conversation,
