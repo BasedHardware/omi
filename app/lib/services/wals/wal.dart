@@ -820,9 +820,7 @@ class Wal implements CustodyIndexRow {
   /// The server answered `processing` with reason `batch_unit_held` for this uploaded recording:
   /// every unit it has not finished is held there for good (it heard audio, no recognizer produced
   /// words). The phone keeps its copy and keeps asking, slowly; a later answer settles it or clears
-  /// the mark. Display only: a held recording is not shown as waiting and is listed with the synced
-  /// recordings ([syncDisplayState]). Custody, deletion and retries never read it. It belongs to an
-  /// uploaded handle and is cleared with it.
+  /// the mark. It needs attention even though audio custody succeeded.
   bool _serverHeld;
   bool get serverHeld => _serverHeld;
   set serverHeld(bool value) {
@@ -1047,8 +1045,7 @@ class Wal implements CustodyIndexRow {
     if (isSyncing) return WalSyncDisplayState.syncing;
     switch (status) {
       case WalStatus.uploaded:
-        // Server-held: nothing more is coming, so it is shown as a synced recording, not a pending one.
-        return _serverHeld ? WalSyncDisplayState.synced : WalSyncDisplayState.uploaded;
+        return _serverHeld ? WalSyncDisplayState.transcriptionUnavailable : WalSyncDisplayState.uploaded;
       case WalStatus.synced:
         return WalSyncDisplayState.synced;
       case WalStatus.corrupted:

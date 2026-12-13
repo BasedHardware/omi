@@ -142,9 +142,7 @@ class WalListItem extends StatelessWidget {
 
   (Color, String) _rowStatus(BuildContext context, bool hasError, AutoUploadOff? uploadOff) {
     final l = context.l10n;
-    // Listed as synced, but the server produced no conversation from it.
-    if (wal.serverHeld) return (OmiColors.textTertiary, l.transcriptionUnavailable);
-    if (wal.status == WalStatus.uploaded && !wal.countsAsPendingWork()) {
+    if (wal.syncDisplayState == WalSyncDisplayState.uploaded && !wal.countsAsPendingWork()) {
       return (OmiColors.textSecondary, l.syncDetailsTranscribing);
     }
     if (wal.processing.isPhonePending) return (OmiColors.textTertiary, l.storageOnThisPhone);
@@ -156,6 +154,8 @@ class WalListItem extends StatelessWidget {
     // says which refusal it was even when this WAL is the last failed sync.
     if (hasError && state != WalSyncDisplayState.uploadRejected) return (OmiColors.danger, l.failedStatus);
     switch (state) {
+      case WalSyncDisplayState.transcriptionUnavailable:
+        return (OmiColors.textSecondary, l.transcriptionUnavailable);
       case WalSyncDisplayState.synced:
         return (OmiColors.textTertiary, l.statusProcessed);
       case WalSyncDisplayState.uploaded:
@@ -632,7 +632,8 @@ class _SyncPageState extends State<SyncPage> {
           : l.syncCardProcessing;
       subtitle = l.syncProcessingBackgroundHint;
     } else if (syncProvider.needsAttentionWalsCount > 0) {
-      title = l.syncCardNeedsAttention(_failed.attentionCount + _pending.attentionCount);
+      title = l.syncCardNeedsAttention(_failed.attentionCount + _pending.attentionCount + _synced.attentionCount);
+      if (_synced.attentionCount > 0) subtitle = l.transcriptionUnavailable;
     } else if (audio.hasWaiting && !audio.hasNewAudio) {
       // Only backup copies of conversations the server already has: nothing is on its way
       // (ruling David 2026-11-29), but they have not uploaded, so no completion claim either. The

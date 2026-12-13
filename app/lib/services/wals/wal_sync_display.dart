@@ -22,6 +22,7 @@ part of 'wal.dart';
 enum WalSyncDisplayState {
   syncing,
   uploaded,
+  transcriptionUnavailable,
   synced,
   waiting,
   retrying,
@@ -31,6 +32,10 @@ enum WalSyncDisplayState {
   unsupportedAudio,
   uploadRejected,
 }
+
+/// The audio reached the server. A transcript can still be missing.
+bool isAudioSynced(WalSyncDisplayState state) =>
+    state == WalSyncDisplayState.synced || state == WalSyncDisplayState.transcriptionUnavailable;
 
 /// Worst user-facing sync outcome across a set of WALs, so an aggregate
 /// indicator (the live-capture one) can name the state that matters instead
@@ -60,6 +65,7 @@ bool isRetryableSyncState(WalSyncDisplayState state) => state == WalSyncDisplayS
 /// Terminal for automatic uploads; SyncPendingWork.needsAttention and every
 /// row/bulk action read this one set so they cannot drift apart.
 bool isAttentionSyncState(WalSyncDisplayState state) =>
+    state == WalSyncDisplayState.transcriptionUnavailable ||
     state == WalSyncDisplayState.failed ||
     state == WalSyncDisplayState.corrupted ||
     state == WalSyncDisplayState.outsideRecoveryWindow ||
@@ -71,7 +77,9 @@ bool isAttentionSyncState(WalSyncDisplayState state) =>
 /// uploading — the refusal label belongs to the former, so the latter's audio
 /// is never deleted under it.
 bool walDeletionAllowed(Wal wal) =>
-    !wal.isSyncing && (isAttentionSyncState(wal.syncDisplayState) || wal.status == WalStatus.uploadRejected);
+    !wal.isSyncing &&
+    !wal.serverHeld &&
+    (isAttentionSyncState(wal.syncDisplayState) || wal.status == WalStatus.uploadRejected);
 
 /// Whether a deliberate retry of this recording can change its outcome. A
 /// `too_large` refusal (413) is deterministic — the same bytes are the same
@@ -89,6 +97,7 @@ int _syncOutcomeRank(WalSyncDisplayState state) => switch (state) {
       WalSyncDisplayState.outsideRecoveryWindow => 4,
       WalSyncDisplayState.unsupportedAudio => 4,
       WalSyncDisplayState.uploadRejected => 1,
+      WalSyncDisplayState.transcriptionUnavailable => 3,
       WalSyncDisplayState.retrying => 3,
       WalSyncDisplayState.syncing => 2,
       WalSyncDisplayState.uploaded => 1,
