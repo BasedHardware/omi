@@ -329,12 +329,25 @@ def test_under_the_release_kill_switch_an_earlier_upgrade_release_offers_the_pro
     assert backlog.rolls(october(), None) is True  # a tap is not gated by the release kill switch
 
 
-@pytest.mark.parametrize('holds_in_scope', ['older_only', 'newer_excluded', 'all_excluded'])
+@pytest.mark.parametrize(
+    'holds_in_scope', ['older_only', 'newer_excluded', 'all_excluded', 'carried_reservation', 'mid_page_downgrade']
+)
 async def test_a_rolled_choice_on_a_finite_plan_ends_even_after_a_scope_skip(summary, monkeypatch, holds_in_scope):
     # Real store: a newer out-of-scope hold sets scope_skipped before the older in-scope one stops the choice.
+    # A carried reservation finishes once and nothing else spends; a downgrade after the pass began stops
+    # at the next item.
+    carried = {'kind': 'audio', 'id': 'carried', 'at': 30, 'units': 1.0, 'queued_at': NOW - 10}
     client = summary(
-        october(period='2026-11', token='november', cutoff=NOW, rolled_into='2026-11', scope_skipped=False)
+        october(
+            period='2026-11',
+            token='november',
+            cutoff=NOW,
+            rolled_into='2026-11',
+            scope_skipped=False,
+            reserved=carried if holds_in_scope == 'carried_reservation' else {},
+        )
     )
+    plan = {'remaining': None if holds_in_scope == 'mid_page_downgrade' else 100.0}
     monkeypatch.setattr(store, 'read', lambda uid: deepcopy(client.rows[SUMMARY]))
     monkeypatch.setattr(worker.time, 'time', lambda: NOW)
     monkeypatch.setenv('STT_CAP_DISPATCH_ENFORCEMENT', 'true')
@@ -342,7 +355,7 @@ async def test_a_rolled_choice_on_a_finite_plan_ends_even_after_a_scope_skip(sum
     monkeypatch.setattr(funded, 'enabled', lambda uid, lane=None: True)
     monkeypatch.setattr(funded, 'paid_owner', lambda uid: True)
     monkeypatch.setattr(funded, 'allowance', lambda uid: SimpleNamespace(managed=True))
-    monkeypatch.setattr(funded, 'capacity', lambda allowance: (100.0, 1000.0))  # moved to Plus after the roll
+    monkeypatch.setattr(funded, 'capacity', lambda allowance: (plan['remaining'], 1000.0))  # Plus after the roll
     monkeypatch.setattr(worker, 'account_deletion_blocks_user_work', lambda uid: False)
     monkeypatch.setattr(worker.cap_hold, 'recovery_cooldown', lambda uid: True)
     monkeypatch.setattr(worker.cap_hold, 'remaining_seconds', lambda row: 60)
@@ -362,8 +375,15 @@ async def test_a_rolled_choice_on_a_finite_plan_ends_even_after_a_scope_skip(sum
         'older_only': [('audio', hold('selected', 10))],
         'newer_excluded': [('audio', hold('excluded', 20)), ('audio', hold('selected', 10))],
         'all_excluded': [('audio', hold('excluded', 20)), ('audio', hold('excluded-2', 10))],
+        'carried_reservation': [('audio', hold('selected', 10))],
+        'mid_page_downgrade': [('audio', hold('selected', 10))],
     }[holds_in_scope]
-    monkeypatch.setattr(worker, '_page', lambda uid, kind, cursor: holds if kind == 'audio' else [])
+
+    def page(uid, kind, cursor):
+        plan['remaining'] = 100.0  # the owner moves to Plus while this pass reads its page
+        return holds if kind == 'audio' else []
+
+    monkeypatch.setattr(worker, '_page', page)
 
     async def selected(uid, item):
         return not item['id'].startswith('excluded')
@@ -376,5 +396,6 @@ async def test_a_rolled_choice_on_a_finite_plan_ends_even_after_a_scope_skip(sum
         return worker.AttemptOutcome.COMPLETE
 
     monkeypatch.setattr(worker, '_process', process)
-    await worker.run(UID)
-    assert processed == [] and client.rows[SUMMARY]['state'] == 'waiting_choice'
+    await worker.run(UID, max_items=10)
+    expected = ['carried'] if holds_in_scope == 'carried_reservation' else []
+    assert processed == expected and client.rows[SUMMARY]['state'] == 'waiting_choice'

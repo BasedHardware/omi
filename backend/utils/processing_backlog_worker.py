@@ -303,23 +303,21 @@ async def run(
                 fence_lost.set()
                 return
 
-    async def carried_onto_finite_plan() -> bool:
-        if job.get('rolled_into') != job['period'] or job.get('trial_grant'):
+    def carried_choice() -> bool:
+        return job.get('rolled_into') == job['period'] and not job.get('trial_grant')
+
+    async def end_carried_choice() -> bool:
+        # Consent carried from an earlier month never spends a finite allowance: the owner moved
+        # to a finite plan after the roll, so the choice waits for a new tap. Clear any scope skip
+        # first, or finish() rewinds instead of ending.
+        if not await save({'scope_skipped': False}):
             return False
-        current = await run_blocking(db_executor, funded_processing.allowance, uid)
-        return bool(current.managed) and funded_processing.capacity(current)[0] is not None
+        return await finish()
 
     async def work(limit: int) -> bool:
         if cap_work_budget.exhausted():
             return False
         reserved = job.get('reserved') or {}
-        if not reserved and await carried_onto_finite_plan():
-            # Consent carried from an earlier month never spends a finite allowance: the owner moved
-            # to a finite plan after the roll, so the choice waits for a new tap. Clear any scope skip
-            # first, or finish() rewinds instead of ending. A carried reservation finishes first, once.
-            if not await save({'scope_skipped': False}):
-                return False
-            return await finish()
         # A reserved application attempt keeps its identity over crashes and
         # cooldowns. Never debit the user's chosen estimate twice.
         if reserved:
@@ -345,6 +343,12 @@ async def run(
                 return False
             elif limit == 1:
                 return True  # Resuming a reservation consumes this owner's turn.
+        if carried_choice():
+            # Checked before the page, after a carried reservation finished once, so a pass whose
+            # every hold is out of scope still ends; the per-item check below covers a mid-page move.
+            current = await run_blocking(db_executor, funded_processing.allowance, uid)
+            if current.managed and funded_processing.capacity(current)[0] is not None:
+                return await end_carried_choice()
         pages = await run_blocking(db_executor, _page, uid, 'audio', job.get('cursor_audio'))
         pages += await run_blocking(db_executor, _page, uid, 'text', job.get('cursor_text'))
         examined = [_candidate(kind, snap) for kind, snap in pages]
@@ -398,6 +402,8 @@ async def run(
             if item.get('state') in {'staging', 'sealing'}:
                 return False
             actual_remaining, _ = funded_processing.capacity(current)
+            if actual_remaining is not None and carried_choice():
+                return await end_carried_choice()
             if actual_remaining is not None:
                 # Cap-hold units handed to batch are debited only at projection; their open
                 # reservations stand in for that spend until the batch outcome is known.
