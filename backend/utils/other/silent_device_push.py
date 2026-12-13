@@ -28,7 +28,8 @@ are judged on the pass's clock at that moment; a worker that gets there after th
 takes nothing; and the clock is read once more between the claim and the send.
 
 An account the first-week experiment (utils/other/first_week_silence_push.py) holds in its test
-arm gets that rule's daily push during its first week and never this one.
+arm gets nothing from this pass on a day that rule serves it (``first_week.handles``), and every
+push that rule sends starts this push's 7-day gap.
 
 At most one push per silent spell and per 7 days: one Redis claim that lasts 7 days, longer than
 the spell's window. At most ``MAX_SENDS_PER_DAY`` accounts per UTC day, counted in Redis against
@@ -231,9 +232,9 @@ def _consider(uid: str, user: Mapping[str, Any], now: datetime, dry_run: bool, c
     refusal = account_refusal(fresh, at) or silence_refusal(newest, at)
     if refusal is not None:
         return refusal
-    # A test-arm account of the first-week experiment gets that rule's daily push in its first
-    # week, never this one as well (utils/other/first_week_silence_push.py).
-    if first_week.handles(uid, fresh.get('time_zone'), at):
+    # A test-arm account of the first-week experiment that rule serves today gets its daily push,
+    # never this one as well (utils/other/first_week_silence_push.py).
+    if first_week.handles(uid, at):
         return 'first_week_rule'
     silent_for = at - newest.last_activity_at
     if dry_run:

@@ -193,9 +193,12 @@ def _classify(row: dict, current: str, period_free: str | None, prior: frozenset
 
 
 class AllowanceHolds:
-    def __init__(self, store, entitlement, *, idle_until=0.0):
+    def __init__(self, store, entitlement, *, idle_until=0.0, grace=None):
         self.idle_until = idle_until
         self.store = store
+        # Optional ``grace(owner_row, now)``: may write the owner's one automatic
+        # grace credit before the entitlement read below sees it. Never raises.
+        self.grace = grace
         # Returns (generation, eligible). Resolver failures raise, leaving the
         # generation unacknowledged, so a transport fault cannot strand a month.
         self.entitlement = entitlement
@@ -283,6 +286,8 @@ class AllowanceHolds:
             # While draining an acknowledged generation, no repeated funded
             # allowance RPC per page. Dispatch still reauthorizes every unit.
             if not owner.get('draining'):
+                if self.grace is not None:
+                    self.grace(owner, now)
                 result = self.entitlement(owner['owner_id'], now, owner.get('generation'))
                 current, allowed = result
                 period_free = getattr(result, 'authority', None)

@@ -231,6 +231,12 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
               title: l10n.connectAnAgent,
             ),
             _row(
+              SettingsDestination.getOmiForMac,
+              key: 'settings_row_get_omi_for_mac',
+              icon: FontAwesomeIcons.laptop,
+              title: l10n.getOmiForMac,
+            ),
+            _row(
               SettingsDestination.privacyGroup,
               key: 'settings_group_privacy',
               icon: FontAwesomeIcons.shield,

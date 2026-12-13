@@ -58,6 +58,7 @@ from utils.batch_pipeline.metrics import QueueMetrics
 from utils.batch_pipeline.scheduler import Scheduler
 from database.batch_pipeline_recovery_discovery import RecoveryCaller
 from utils.batch_pipeline.allowance_hold import OWNER_BATCH_SIZE, AllowanceHolds, entitlement
+from utils.batch_pipeline.allowance_grace import AutoGrace
 from utils.batch_pipeline.retention import CLEANUP_LEASE_TTL_SECONDS, cleanup_completed_artifacts
 from utils.sync.stage import current_stage
 from utils.sync import reprocess
@@ -139,6 +140,7 @@ class Serving:
         self.idle_sample_due = 0.0
         self.idle_until = 0.0
         self.idle_promote_due = 0.0
+        self.allowance_grace = AutoGrace()
         self.allowance_hold_lock = Lock()
         # (monotonic instant, reads charged) pairs: the hourly read governor.
         # Per serving instance; the maintenance lease usually pins one leader.
@@ -323,7 +325,9 @@ class Serving:
                     self.idle_until = self.idle_sample_due
             except Exception as error:
                 logging.getLogger(__name__).warning('event=batch_idle_sample error=%s', type(error).__name__)
-        return AllowanceHolds(self.store, entitlement, idle_until=self.idle_until).tick(clock, owners=OWNER_BATCH_SIZE)
+        return AllowanceHolds(
+            self.store, entitlement, idle_until=self.idle_until, grace=self.allowance_grace.offer
+        ).tick(clock, owners=OWNER_BATCH_SIZE)
 
     def refresh_serving_fresh_guard(self) -> bool:
         """Use the same lease as the serving loop, which leaves expiry to its supervisor."""

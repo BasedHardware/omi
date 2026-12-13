@@ -39,7 +39,13 @@ the close + 2h deadline, and net spend against matched Standard traffic. Margin
 checks the first full 24-hour cohort window before authorizing expansion.
 Set either key to `off` to roll its arm back.
 
-SCA-6906 also uses the outline Flex switch for V3 summaries. Only eligible
+V3 summaries have their own gateway switch, `LLM_GATEWAY_BACKGROUND_SUMMARY_FLEX`
+(SCA-6906). It defaults off, so turning outline Flex on in the gateway leaves
+summaries on Standard. The backend still sends the summary budget while
+`LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX` is on in the backend; only the gateway
+summary switch spends it on Flex. The paired replay turns both gateway switches on.
+Release enables the summary switch separately, after Margin GO and a clean summary
+timeout-recovery readback. Only eligible
 finished background summaries in bounded Cloud Tasks deliveries can send a
 Flex budget. They have up to 57 seconds, including a 42-second Standard reserve.
 An explicit recording detail open can take over the model lease and use the
@@ -48,8 +54,9 @@ summary-specific budget header, which old backends do not send. Roll the
 foreground backend services to the preemption-capable revision before the
 background task handler starts sending the new header.
 `LLM_GATEWAY_FLEX_FIRST_LANES` does not admit either V3 summary lane.
-First-open generation gating is independent. Keep both the backend and gateway
-Flex switches off to roll back scoped V3 summary and outline dispatch.
+First-open generation gating is independent. Set the gateway summary switch off to
+roll back summary Flex alone. Keep the backend and both gateway Flex switches off
+to roll back scoped V3 summary and outline dispatch.
 
 The gateway now applies an explicit cache policy to
 `omi:auto:conversation-v3-outline` on its own (`backend/llm_gateway/config/cache_policies.yaml`),
