@@ -58,9 +58,6 @@ overlay:
         # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
         FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
         BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
-        # SCA-6348 ramp: late-sweep execution for a stable 10% of owners; 100 also opens the
-        # delayed conversation purge. Stop: set bpp_late_erasure_execute to 0 on every surface.
-        FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"bpp_late_erasure_execute":10,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":5,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":0,"usage_month_total":0}', category: rollout}
         CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED:
           value: 'off'
           category: rollout
@@ -451,7 +448,7 @@ overlay:
           value: 'true'
           category: rollout
         TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED:
-          value: 'true'
+          value: 'false'
           category: rollout
         TRANSCRIPTION_SHADOW_ENABLED:
           value: 'false'
@@ -545,7 +542,11 @@ overlay:
           category: rollout
     config_map:
       entries:
-        BATCH_FINAL_PASS_ENABLED: {source: literal, value: 'true'}
+        # 2026-12-10 (David): batch GPU final pass off. On David's 97 labelled owner clips the production
+        # first pass beat it (right speaker 65 vs 40; owner missed 9 vs 26; noise as speech 3 vs 10) and it
+        # completed ~63 corrections/day. Record: omi-workspace data/run-2026-12-10-speaker-firstpass-vs-final.
+        # Rollback: 'true' here and on the Cloud Run services below, then restart the GKE workloads.
+        BATCH_FINAL_PASS_ENABLED: {source: literal, value: 'false'}
         # 2026-11-30 (#26708): backend-listen schedules late-audio conversations and pusher schedules
         # merge survivors with this value, so the 120 s notes wait needs it on the GKE hosts too.
         SYNC_PROCESSING_QUIET_SECONDS: {source: literal, value: '120'}
@@ -740,6 +741,9 @@ overlay:
           LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
           # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
           FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
+          # SCA-3921: Device Signals exporter, runbook step 1 (scoped RELEASE_GO 2026-12-12; omi-uc1 TTLs on).
+          # No client sends these events yet; client cohorts are a separate go-ahead. Rollback: 'off'.
+          CLIENT_TELEMETRY_DEVICE_SIGNALS_EXPORT: {value: 'on', category: telemetry}
           # SCA-7232/SCA-7236: keep the exact-original WAL handoff dark on backend too (SCA-5807 keeps both
           # switches off in prod; backend-sync pins them). /v2/capture-receipts/upload is served here, and
           # the code default (on) refused every handoff and answered 503 before the coverage check.
@@ -845,7 +849,7 @@ overlay:
           RECORD_INTAKE_AGE_PRIORITY_ENABLED: {value: 'true', category: ops_kill}
           HOME_TRANSCRIPTION_MAX_AGE_SECONDS: {value: '86400', category: config}
           HOME_PROCESSING_MAX_AGE_SECONDS: {value: '21600', category: config}
-          BATCH_FINAL_PASS_ENABLED: {value: 'true', category: ops_kill}
+          BATCH_FINAL_PASS_ENABLED: {value: 'false', category: ops_kill}
           # Plan C3 prod activation: new sr- obligations bind to /v2/enrichment/run on the enrichment queue,
           # served by backend-integration. Rows keep the binding they were created with, so the kill switch
           # ENRICHMENT_ROUTE=sync_handler never strands work (the old /v2/sync-jobs/run binding stays accepted).
@@ -887,7 +891,7 @@ overlay:
           # Runtime inverse: enforce 0 + shadow 10 via the existing Release route,
           # or ops_kill_switches/privacy_decision_cache; source revert does not apply it.
           # Reconcile source after an inverse before another train reasserts this map.
-          FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"bpp_late_erasure_execute":10,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_bookmark":100,"conversation_list_bookmark_shadow":0,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":100,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":100,"usage_month_total":100,"privacy_negative_lookup_cache":0,"batch_timeliness_leader":100,"bpp_owner_memo_enforce":100}', category: rollout}
+          FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_bookmark":100,"conversation_list_bookmark_shadow":0,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":100,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":100,"usage_month_total":100,"privacy_negative_lookup_cache":0,"batch_timeliness_leader":100,"bpp_owner_memo_enforce":100}', category: rollout}
           FSR_USAGE_MONTH_TOTAL_EPOCH: {value: c2fs_20261026_r1, category: rollout}
           # Batch ladder 2026-10-29 (lead ruling 12:15Z): pin shadow 25 so a Cloud Run deploy
           # cannot reset the hand-applied ladder state again (11:13Z deploy reset incident);
@@ -942,7 +946,7 @@ overlay:
             value: 'true'
             category: rollout
           TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED:
-            value: 'true'
+            value: 'false'
             category: rollout
           TRANSCRIPTION_SHADOW_ENABLED:
             value: 'false'
@@ -1349,11 +1353,14 @@ overlay:
           HOME_TRANSCRIPTION_DEADLINE_SECONDS: {value: '7200', category: config}
           HOME_TRANSCRIPTION_QUEUE_HOLD_ENABLED: {value: 'true', category: ops_kill}
           SYNC_FUTURE_CAPTURE_CLAMP_ENABLED: {value: 'true', category: rollout}
+          # SCA-3376: coverage-ticket metadata precheck, registry ramp 5% (48 h) -> 25% (48 h) -> 100% on
+          # guard readback; expander Release. Needs ENCRYPTION_SECRET (present). Rollback: '0'.
+          SYNC_RECORD_COVERAGE_PRECHECK_PERCENT: {value: '5', category: rollout}
           RECORD_SEAL_REPAIR_FRESH_ENABLED: {value: 'true', category: ops_kill}
           RECORD_INTAKE_AGE_PRIORITY_ENABLED: {value: 'true', category: ops_kill}
           HOME_TRANSCRIPTION_MAX_AGE_SECONDS: {value: '86400', category: config}
           HOME_PROCESSING_MAX_AGE_SECONDS: {value: '21600', category: config}
-          BATCH_FINAL_PASS_ENABLED: {value: 'true', category: ops_kill}
+          BATCH_FINAL_PASS_ENABLED: {value: 'false', category: ops_kill}
           # Standing batch vendor route table (lead2 863cd6, David 49b7e4/065da8): compact JSON of
           # backend/deploy/batch-pipeline/vendor_route_table.prod.json (soniox-unsupported-1127), pinned
           # by tests/unit/test_batch_vendor_route_table_prod.py. Languages Parakeet cannot serve start on
@@ -1417,7 +1424,7 @@ overlay:
           # Runtime inverse: enforce 0 + shadow 10 via the existing Release route,
           # or ops_kill_switches/privacy_decision_cache; source revert does not apply it.
           # Reconcile source after an inverse before another train reasserts this map.
-          FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"bpp_late_erasure_execute":10,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":100,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":100,"usage_month_total":100,"privacy_negative_lookup_cache":0,"batch_timeliness_leader":100,"bpp_owner_memo_enforce":100}', category: rollout}
+          FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":100,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":100,"usage_month_total":100,"privacy_negative_lookup_cache":0,"batch_timeliness_leader":100,"bpp_owner_memo_enforce":100}', category: rollout}
           FSR_USAGE_MONTH_TOTAL_EPOCH: {value: c2fs_20261026_r1, category: rollout}
           # Batch ladder 2026-10-29 (lead ruling 12:15Z): pin shadow 25 so a Cloud Run deploy
           # cannot reset the hand-applied ladder state again (11:13Z deploy reset incident);
@@ -1479,7 +1486,7 @@ overlay:
             value: 'true'
             category: rollout
           TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED:
-            value: 'true'
+            value: 'false'
             category: rollout
           TRANSCRIPTION_SHADOW_ENABLED:
             value: 'false'
@@ -1884,7 +1891,7 @@ overlay:
           RECORD_INTAKE_AGE_PRIORITY_ENABLED: {value: 'true', category: ops_kill}
           HOME_TRANSCRIPTION_MAX_AGE_SECONDS: {value: '86400', category: config}
           HOME_PROCESSING_MAX_AGE_SECONDS: {value: '21600', category: config}
-          BATCH_FINAL_PASS_ENABLED: {value: 'true', category: ops_kill}
+          BATCH_FINAL_PASS_ENABLED: {value: 'false', category: ops_kill}
           # Standing batch vendor route table (lead2 863cd6, David 49b7e4/065da8): compact JSON of
           # backend/deploy/batch-pipeline/vendor_route_table.prod.json (soniox-unsupported-1127), pinned
           # by tests/unit/test_batch_vendor_route_table_prod.py. Languages Parakeet cannot serve start on
@@ -1931,7 +1938,7 @@ overlay:
           # shadow 10, negative/TTL60 caches 0 (Release 2026-11-17 reconciliation).
           # This does not admit backfill enforcement when the shared kill switch clears.
           # Monthly reader/epoch and every unrelated lever keep their existing values.
-          FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"bpp_late_erasure_execute":10,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":5,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":10,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":0,"usage_month_total":0,"privacy_negative_lookup_cache":0,"batch_timeliness_leader":0,"bpp_owner_memo_enforce":0}', category: rollout}
+          FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":5,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":10,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":0,"usage_month_total":0,"privacy_negative_lookup_cache":0,"batch_timeliness_leader":0,"bpp_owner_memo_enforce":0}', category: rollout}
           FSR_USAGE_MONTH_TOTAL_EPOCH: {value: c2fs_20261026_r1, category: rollout}
           # Batch ladder 2026-10-29 (lead ruling 12:15Z): pin shadow 25 so a Cloud Run deploy
           # cannot reset the hand-applied ladder state again (11:13Z deploy reset incident);
@@ -1985,7 +1992,7 @@ overlay:
             value: 'true'
             category: rollout
           TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED:
-            value: 'true'
+            value: 'false'
             category: rollout
           TRANSCRIPTION_SHADOW_ENABLED:
             value: 'false'
@@ -2251,6 +2258,9 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
+          # SCA-7791: progressive stuck-defer backoff rolled back after its first 6 h window: done/processed fell
+          # below baseline. Keep an explicit 'false'; deleting the line would leave the served 'true' in place.
+          ENRICHMENT_STUCK_DEFER_PROGRESSIVE_BACKOFF: {value: 'false', category: rollout}
           # Same image and main:app as backend, so it serves the same upload handler (SCA-7232).
           RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
           RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
@@ -2358,15 +2368,15 @@ overlay:
           HOME_TRANSCRIPTION_MAX_AGE_SECONDS: {value: '86400', category: config}
           HOME_PROCESSING_MAX_AGE_SECONDS: {value: '21600', category: config}
           # Provider backlog release authority (#27639; David Zhang 2026-12-09):
-          # single fenced heartbeat writer on backend-integration, allowlist_only for priority
-          # affected accounts (private sha256 owner digests carried via live_only.yaml
-          # BATCH_PIPELINE_BACKLOG_RELEASE_OWNER_KEYS). Reach 0 is unlimited.
-          # Close: STATE closed (or WRITER disabled; the gate expires in 180s).
+          # single fenced heartbeat writer on backend-integration. Reach 0 is unlimited.
+          # Phase 2 (David Zhang 2026-12-10, anx event:ev-34ef2c376673b9773375; SCA-8765): MODE all
+          # for every owner (OWNER_KEYS stays empty), RATE 5000/h, then 15000 at +12h and 25000 at +24h.
+          # Close: STATE closed (or WRITER disabled; the gate expires in 180s), or MODE allowlist_only.
           BATCH_PIPELINE_BACKLOG_RELEASE_WRITER: {value: enabled, category: config}
           BATCH_PIPELINE_BACKLOG_RELEASE_STATE: {value: open, category: config}
-          BATCH_PIPELINE_BACKLOG_RELEASE_RATE_PER_HOUR: {value: '120', category: config}
+          BATCH_PIPELINE_BACKLOG_RELEASE_RATE_PER_HOUR: {value: '5000', category: config}
           BATCH_PIPELINE_BACKLOG_RELEASE_REACH_SECONDS: {value: '0', category: config}
-          BATCH_PIPELINE_BACKLOG_RELEASE_MODE: {value: allowlist_only, category: config}
+          BATCH_PIPELINE_BACKLOG_RELEASE_MODE: {value: all, category: config}
           # Off on backend-integration: this host has no HOSTED_DIARIZATION_API_URL (listed in forbidden_env),
           # so its batch final pass can only fall back. Keep the URL absent here or re-enable the pass.
           BATCH_FINAL_PASS_ENABLED: {value: 'false', category: ops_kill}
@@ -2424,7 +2434,7 @@ overlay:
           # Runtime inverse: enforce 0 + shadow 10 via the existing Release route,
           # or ops_kill_switches/privacy_decision_cache; source revert does not apply it.
           # Reconcile source after an inverse before another train reasserts this map.
-          FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"bpp_late_erasure_execute":10,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_bookmark":100,"conversation_list_bookmark_shadow":0,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":100,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":100,"usage_month_total":100,"privacy_negative_lookup_cache":0,"batch_timeliness_leader":100,"bpp_owner_memo_enforce":100}', category: rollout}
+          FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_bookmark":100,"conversation_list_bookmark_shadow":0,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":100,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":100,"usage_month_total":100,"privacy_negative_lookup_cache":0,"batch_timeliness_leader":100,"bpp_owner_memo_enforce":100}', category: rollout}
           FSR_USAGE_MONTH_TOTAL_EPOCH: {value: c2fs_20261026_r1, category: rollout}
           # Batch ladder 2026-10-29 (lead ruling 12:15Z): pin shadow 25 so a Cloud Run deploy
           # cannot reset the hand-applied ladder state again (11:13Z deploy reset incident);
@@ -2681,6 +2691,28 @@ overlay:
           # UTC day. On since 2026-12-08 (Nik) after three dry-run ticks: 37 to 43 s a pass, no
           # deferred_budget, 3 distinct pairs in 45 minutes. Rollback: 'off' stops the pass before any read.
           SUMMARY_READY_PUSH_MODE: {value: 'on', category: rollout}
+          # Experiment first-week-daily-silence-push (Nik, 2026-12-12): dry_run logs which new owners
+          # would be due each day and writes nothing but its own de-dup key. 'on' is a one-line change
+          # after the dry run is read; it also needs the flag store rule (product/experiments/first-week-daily-silence-push.md).
+          # Rollback: 'off' stops the pass before any read.
+          FIRST_WEEK_SILENCE_PUSH_MODE: {value: 'dry_run', category: rollout}
+          # Experiment skip-day-silence-push (Nik, 2026-12-13): dry_run logs which owners past day 14
+          # would be due on silent days 1 to 3. Its only writes are Redis skip_day_silence_push:* keys:
+          # the wearer index and cursor, each account's time zone (tz:, 24 h), the pass heartbeat, the
+          # first-pendant cache (first:), day-long refusals (refused:) and its de-dup (dry_run:). 'on'
+          # needs Nik's go and the flag store rule (product/experiments/skip-day-silence-push.md).
+          # Rollback: 'off' stops the pass before any read.
+          SKIP_DAY_SILENCE_PUSH_MODE: {value: 'dry_run', category: rollout}
+          # The experiments' arm enrollment. Their two rules (first-week-daily-silence-push,
+          # skip-day-silence-push) are the only flag store keys this job reads (2026-12-12 audit).
+          OMI_FLAGS_FIRESTORE_PROJECT: {value: based-hardware, category: service_discovery}
+          OMI_FLAGS_FIRESTORE_DATABASE: {value: omi-flags, category: service_discovery}
+          # Public project token admitting only the experiment's exposure and outcomes; the job's
+          # POSTHOG_PROJECT_API_KEY family stays off (Secret Manager holds 'disabled'), so its other
+          # product events (Push Token Status) keep not sending. Rollback: set the token to 'disabled'
+          # (a present invalid token keeps the events off; deploys merge env, so never delete it).
+          # Jobs may not set POSTHOG_HOST; the client's default host takes US-cloud events.
+          POSTHOG_EXPERIMENT_CAPTURE_TOKEN: {value: phc_z3qUFhGUgYIOMYnfxVSrLmYISQvbgph8iREQv3sez3Y, category: telemetry}
           # The declined-trial push skipped at night, sent at 10:00 local, at most 200 a day. On since
           # 2026-12-09 (job deployed before the webhook services). Rollback: 'dry_run' or 'off'.
           TRIAL_DECLINE_PUSH_MODE: {value: 'on', category: rollout}

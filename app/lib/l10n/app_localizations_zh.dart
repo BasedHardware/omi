@@ -470,7 +470,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get integrations => '集成';
 
   @override
-  String get feedbackBug => '反馈 / Bug';
+  String get suggestFeature => '建议新功能';
 
   @override
   String get helpCenter => '帮助中心';
@@ -944,16 +944,6 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String minsUsedThisMonth(String used, int limit) {
     return '本月已用 $used/$limit 分钟';
-  }
-
-  @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '本月已用 $used/$limit 单词';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '本月获得 $used/$limit 条见解';
   }
 
   @override
@@ -4510,9 +4500,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get noSpecificDataAccessConfigured => '未配置特定数据访问。';
 
   @override
-  String get basicPlanDescription => '300 高级分钟 + 设备端无限';
-
-  @override
   String get minutes => '分钟';
 
   @override
@@ -5761,9 +5748,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get cloudProvider => '云服务提供商';
 
   @override
-  String get premiumMinutesInfo => '每月 300 分钟高级时长。选择“设备端”可无限免费转录。';
-
-  @override
   String get viewUsage => '查看使用量';
 
   @override
@@ -5837,9 +5821,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => '电池消耗将显著增加。';
-
-  @override
-  String get premiumMinutesMonth => '每月 300 分钟高级时长。选择“设备端”可无限免费转录。 ';
 
   @override
   String get audioProcessedLocally => '音频在本地处理。可离线使用，更私密，但消耗更多电量。';
@@ -10007,6 +9988,17 @@ class AppLocalizationsZh extends AppLocalizations {
       locale: localeName,
       other: '$count 个任务',
       one: '1 个任务',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String homeUnresolvedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '你有 $count 项未完成的任务',
+      one: '你有 1 项未完成的任务',
     );
     return '$_temp0';
   }
@@ -14989,6 +14981,19 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return '您的年付款项 $yearly 未能扣款成功。自 $date 起，我们会将您转为每月 $monthly 的月付套餐。如需保留年付套餐，请更新您的银行卡，或在 $settings 中取消。';
+  }
+
+  @override
+  String get monthlyMoveTitle => '您现已转为月付套餐';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return '已于 $date 扣款 $price，套餐按月续订。可在 $settings 中取消。如需退款，请发邮件至 $email。';
+  }
+
+  @override
   String get trialChargeDeclinedMessage => '您的 Omi 方案未能开始。更新银行卡即可开启。';
 
   @override
@@ -15078,12 +15083,7 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return '本月的 $minutes 分钟已用完';
-  }
-
-  @override
-  String get freeCapBody => 'Omi 仍在录音。选择继续转录的方式。';
+  String get freeCapBody => 'Omi 仍在录音。';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15096,6 +15096,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => '转录你等待中的录音';
+
+  @override
+  String get planChoiceRowTitle => 'Omi 仍在录音';
+
+  @override
+  String get planChoiceRowSubtitle => '选择继续转录的方式';
 
   @override
   String get freeCapPhoneSubtitle => '免费。在你切换回来之前保持开启。';
@@ -16987,4 +16993,154 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => '日历已同步';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => '无免费试用';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price，今天扣款';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Omi Pro 为你带来这些。';
+
+  @override
+  String get syncWaitingAutoRetry => '您的音频已保存在此手机上。Omi 将继续尝试自动上传。';
+
+  @override
+  String get syncBackupChecking => 'Omi 正在检查服务器是否已接收所有实时录制的音频。';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return '这将删除此录音中的全部 $count 个音频文件。';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration 在本手机上尚未确认转写';
+  }
+
+  @override
+  String get syncReviewRecordings => '查看录音';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return '将本手机上的 $duration 录音发送到 Omi 进行转写？这将使用云端分钟数。';
+  }
+
+  @override
+  String get syncSendToCloud => '发送到云端';
+
+  @override
+  String get syncKeepOnPhone => '保留在手机上';
+
+  @override
+  String get syncPhoneReviewFailed => '这些录音目前无法进行云端转写。请稍后再试。';
+
+  @override
+  String get checkingRecording => '正在检查录音…';
+
+  @override
+  String get noFailedRecordings => '暂无失败的录音';
+
+  @override
+  String get reprocessShort => '重新处理';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 个来源',
+      one: '1 个来源',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => '项目';
+
+  @override
+  String get taskProjectUnknown => '项目不可用';
+
+  @override
+  String get taskProjectNew => '新建项目';
+
+  @override
+  String get taskProjectRename => '重命名项目';
+
+  @override
+  String get taskProjectArchive => '归档项目';
+
+  @override
+  String get taskProjectRestore => '恢复项目';
+
+  @override
+  String get taskProjectAnchor => '选择一个未分配的任务来开始此项目。';
+
+  @override
+  String get taskProjectName => '项目名称';
+
+  @override
+  String get taskProjectMove => '移至项目';
+
+  @override
+  String get taskProjectError => '无法更新项目。请重试。';
+
+  @override
+  String get taskProjectLoadError => '无法加载项目。';
+
+  @override
+  String get taskProjectPartial => '部分任务无法移动。请检查项目与任务是否具有相同的目标。';
+
+  @override
+  String get taskProjectArchived => '已归档';
+
+  @override
+  String get taskProjectMismatch => '请选择一个目标相同的未归档项目。';
+
+  @override
+  String taskProjectAuto(String name) {
+    return '已添加到 $name';
+  }
+
+  @override
+  String get taskProjectCreateFailed => '无法创建新项目。该任务可能已有项目。';
+
+  @override
+  String get projectCreateAction => '创建项目';
+
+  @override
+  String get projectFirstTask => '首个任务';
+
+  @override
+  String get projectChooseTask => '选择现有任务';
+
+  @override
+  String get projectNoProjects => '暂无项目';
+
+  @override
+  String get projectEmptyHint => '将相关任务归入一个项目，集中管理。';
+
+  @override
+  String get projectAlreadyExists => '已存在同名项目。';
+
+  @override
+  String get projectArchivedHint => '请先恢复该项目，再添加任务。';
+
+  @override
+  String get projectSavedTaskRetry => '任务已保存。请重试以完成项目创建。';
+
+  @override
+  String get projectUseTask => '使用此任务';
+
+  @override
+  String get projectChooseTitle => '选择任务';
+
+  @override
+  String get projectCreatedFeedback => '项目已创建';
+
+  @override
+  String get taskProjectPickerTitle => '项目';
 }

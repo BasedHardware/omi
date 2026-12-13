@@ -35,6 +35,7 @@ import type {
   MergeConversationsResponse,
   CreateConversationResponse,
   ActionItemsResponse,
+  BatchDeleteActionItemsResponse,
   FairUseStatusResponse,
   StoreRecordingPermissionResponse,
   ClientFlagsResponse,
@@ -568,6 +569,38 @@ export async function deleteActionItem(id: string): Promise<void> {
     method: 'DELETE',
   });
   invalidateCache(invalidationPatterns.actionItems);
+}
+
+// Each vector mutation updates the same owner partition. Keep only one batch
+// in flight, bounded to 499 IDs so the server commits all deletes in one
+// Firestore write batch before vector and reminder cleanup.
+export async function deleteActionItemsBatch(ids: string[]): Promise<void> {
+  const unique = [...new Set(ids)];
+  if (!unique.length) return;
+
+  const pageSize = 499;
+  try {
+    for (let start = 0; start < unique.length; start += pageSize) {
+      const batch = unique.slice(start, start + pageSize);
+      const result = await fetchWithAuth<BatchDeleteActionItemsResponse>(
+        '/v1/action-items/batch-delete',
+        { method: 'POST', body: JSON.stringify({ ids: batch }) },
+      );
+      const deleted = new Set(result.deleted_ids);
+      if (
+        result.status !== 'Ok' ||
+        result.deleted_count !== batch.length ||
+        deleted.size !== batch.length ||
+        !batch.every((id) => deleted.has(id))
+      ) {
+        throw new Error('Incomplete batch deletion');
+      }
+    }
+  } finally {
+    // The database delete can commit before vector cleanup fails. Refresh
+    // once even on an ambiguous response, without replaying the mutation.
+    invalidateCache(invalidationPatterns.actionItems);
+  }
 }
 
 // ============================================================================

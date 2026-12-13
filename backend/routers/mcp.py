@@ -1,6 +1,6 @@
 from utils.mcp_dates import local_date_window, rest_datetime_window, localize_timestamps
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Sequence, Union
+from typing import Any, Dict, List, Literal, Optional, Sequence, Union
 
 from utils.external_list_reads import ExternalListCacheRoute, cached_external_list, lever_enabled
 from utils.other.list_budget import (
@@ -1136,8 +1136,10 @@ class SimpleChatMessage(BaseModel):
     type: Optional[str] = None
     created_at: Optional[datetime] = None
 
+    input_source: Optional[Literal["voice_upload"]] = None
 
-@router.get("/v1/mcp/chat", response_model=List[SimpleChatMessage], tags=["mcp"])
+
+@router.get("/v1/mcp/chat", response_model=List[SimpleChatMessage], response_model_exclude_unset=True, tags=["mcp"])
 def get_chat_messages(
     response: Response,
     limit: int = 50,
@@ -1155,6 +1157,37 @@ def get_chat_messages(
     )
     _next_cursor_header(response, result.get("next_cursor"))
     return result["messages"]
+
+
+class VoiceChatWake(BaseModel):
+    cursor: str
+    message_ids: List[str]
+
+
+@router.get("/v1/mcp/chat/wait", response_model=VoiceChatWake, tags=["mcp"])
+async def wait_for_voice_chat_messages(
+    request: Request,
+    response: Response,
+    after: str = Query("0-1", pattern=r"^[0-9]{1,19}-[0-9]{1,19}$"),
+    wait_seconds: int = Query(20, ge=1, le=50),
+    uid: str = Depends(get_uid_with_mcp_chat_read),
+):
+    """Wait for recent voice uploads on this account. Read message bodies through GET /v1/mcp/chat."""
+    from database.voice_chat_wake import WaitUnavailable, wait_for_voice
+    from dependencies import get_mcp_api_key_auth
+    from utils.scopes import has_scope
+
+    response.headers["Cache-Control"] = "private, no-store"
+    try:
+        cursor, ids = await wait_for_voice(uid, after, wait_seconds)
+    except WaitUnavailable:
+        raise HTTPException(status_code=503, detail="Voice wake temporarily unavailable", headers={"Retry-After": "5"})
+    if ids:
+        # Scope, key revocation, and deletion may change during the wait.
+        auth = await get_mcp_api_key_auth(request.headers.get("Authorization", ""), request, response)
+        if auth.uid != uid or not has_scope(auth.scopes, TOOL_REQUIRED_SCOPE["get_chat_messages"]):
+            raise HTTPException(status_code=403, detail="Chat access is no longer available")
+    return VoiceChatWake(cursor=cursor, message_ids=ids)
 
 
 # ---------------------------------------------------------------------------

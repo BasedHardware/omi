@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-cloud-minutes.png",
+      "platform": "mobile-ios",
+      "description": "Free with a cloud grant. Words and tasks remain in the activity grid. Only minutes show an available balance.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

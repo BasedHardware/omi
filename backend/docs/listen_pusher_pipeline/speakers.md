@@ -1222,3 +1222,38 @@ frames, one automatic notes-only refresh is claimed. A user title prevents both
 the claim and a concurrent refresh commit. An all-rejected pass may still refresh
 late OCR/calendar context, but rejected frame bytes never reach notes. This
 refresh does not run derived memory, app, embedding, or speech-learning jobs.
+
+### Pushd speaker learning
+
+Opcode `105` keeps its existing WebSocket shape. With `PUSHD_SPEAKER_LEARNING=live`, pushd hands each accepted request
+to the dedicated `speaker-learning` queue as an unnamed task scheduled 120 seconds out. The default `shadow` counts
+accepted requests without egress. Firestore's existing assignment generations and job leases control teaching
+identity and execution.
+
+Backend-sync accepts `POST /v1/speaker-learning-jobs/run` only with `SPEAKER_LEARNING_TASKS_ENABLED=true`, a
+verified OIDC identity equal to `SPEAKER_LEARNING_TASKS_INVOKER_SA`, the exact
+`SPEAKER_LEARNING_TASKS_HANDLER_URL` audience, and the `speaker-learning` queue header. The proactive app route
+uses `PUSHD_APP_INTEGRATIONS_INVOKER_SA`. Both new identities must be dedicated, and legacy routes may share theirs.
+Cloud Run must also accept the handler URL as an audience before activation.
+
+A version 1 `learn` body has `v`, `kind`, `uid`, `conversation_id`, `person_id`, `segment_ids` and `sample_rate`.
+A `retry` body has `v`, `kind`, `uid` and `conversation_id`. The receiver caps the body at 32 KiB, accepts
+1–200 segment IDs of 1–128 UTF-8 bytes each, and accepts integer sample rates of 8000–48000 Hz.
+Authenticated malformed tasks receive HTTP 200 with `invalid_payload` so Cloud Tasks discards them. See the
+[Cloud Tasks HTTP acknowledgement contract](https://docs.cloud.google.com/tasks/docs/reference/rest/v2/projects.locations.queues.tasks).
+
+An active deletion marker ends delivery before learning and all deliveries require a fresh marker read. Existing
+transaction fences protect publication during a concurrent wipe. Lease contention and interrupted work return
+503. Ordinary learning failures acknowledge the delivery and leave retries to the ledger's lifecycle triggers.
+After C4 commits a projection, `ProjectionApplied` schedules a wake five seconds out, coalescing only while a
+confirmed task is scheduled strictly after the refresh. The wake runs the learning ledger and requests
+completed-identity repair.
+
+The queue, scoped IAM, and identifier payload require approval before provisioning. The proposed queue settings are five
+dispatches per second, 20 concurrent dispatches, 150–600 seconds of retry backoff, eight attempts and a
+one-hour retry duration. The per-task dispatch deadline is 120 seconds. Before the canary, collect 24 hours of
+backend-sync learning outcomes with a positive stored count and a combined `embedding_failed` and `no_chunks`
+share within two percentage points of the same-day Python pusher share. Record that approval before setting
+`PUSHD_SPEAKER_LEARNING_READBACK=approved`. Measure the legacy opcode 105 volume and stored-outcome baseline
+before routing live traffic. The rollback routes sessions to Python and keeps the task handler available until
+the queue drains.

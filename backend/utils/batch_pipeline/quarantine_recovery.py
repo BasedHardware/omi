@@ -28,6 +28,7 @@ from config.batch_pipeline import (
     recovery_policy_refresh_enabled,
     second_multilingual_enabled,
 )
+from database.batch_pipeline_staging import ResultReservationUnavailable
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_policy import load_stage_policy, refresh_disabled_recovery
 from config.policy import kill_switch
@@ -430,18 +431,21 @@ class QuarantineRecovery:
                     job, outcome, measured, independent=independent, floor_limit_seconds=floor_limit
                 ):
                     continue
-                changed = self.protocol.settle(
-                    item.segment_id,
-                    token,
-                    self.clock(),
-                    uri,
-                    outcome=outcome,
-                    measured_held_vad_speech_seconds=measured,
-                    independent_silence=independent,
-                    speech_floor_limit_seconds=floor_limit,
-                    previous_token=previous,
-                )
-                return 'reconciled' if changed else 'held'
+                try:
+                    changed = self.protocol.settle(
+                        item.segment_id,
+                        token,
+                        self.clock(),
+                        uri,
+                        outcome=outcome,
+                        measured_held_vad_speech_seconds=measured,
+                        independent_silence=independent,
+                        speech_floor_limit_seconds=floor_limit,
+                        previous_token=previous,
+                    )
+                    return 'reconciled' if changed else 'held'
+                except ResultReservationUnavailable:
+                    continue
         return None
 
     def _fetch_recovery_audio(self, segment_id: str, token: str, item: WorkItem) -> tuple[bytes, str | None]:
@@ -530,20 +534,23 @@ class QuarantineRecovery:
                             )
                             else 'held'
                         )
-                    return (
-                        'reconciled'
-                        if self.protocol.settle(
-                            segment_id,
-                            token,
-                            self.clock(),
-                            uri,
-                            outcome=outcome,
-                            measured_held_vad_speech_seconds=measured,
-                            independent_silence=independent,
-                            speech_floor_limit_seconds=floor_limit,
+                    try:
+                        return (
+                            'reconciled'
+                            if self.protocol.settle(
+                                segment_id,
+                                token,
+                                self.clock(),
+                                uri,
+                                outcome=outcome,
+                                measured_held_vad_speech_seconds=measured,
+                                independent_silence=independent,
+                                speech_floor_limit_seconds=floor_limit,
+                            )
+                            else 'held'
                         )
-                        else 'held'
-                    )
+                    except ResultReservationUnavailable:
+                        pass
                 # Receipts contain counts, not the transcript. Requeue once
                 # under a new token; the normal task path rechecks funding and
                 # privacy before another call. Never run STT in this scan.

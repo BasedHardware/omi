@@ -114,6 +114,19 @@ def test_go_poll_keeps_legacy_artifact_retry_and_frame_experiment(ledger, monkey
     assert capable['result']['frame_outcomes_v1'] == []
 
 
+def test_go_completed_verdict_survives_disabled_frame_outcomes(ledger, monkeypatch):
+    row, _, _, _ = ledger
+    row['batch_go']['status'] = {
+        **VIEW,
+        'result': {**VIEW['result'], 'frame_outcomes_v1': [], 'speech_detected_no_text': True},
+    }
+    monkeypatch.setattr(go_batch_status, 'experiment', lambda *_: False)
+
+    result = sync._read_sync_job_status(JOB, UID, None)['result']
+
+    assert result == {**VIEW['result'], 'speech_detected_no_text': True}
+
+
 def test_python_handles_do_not_access_go_status(monkeypatch):
     read = Mock(side_effect=AssertionError('Go ledger lookup on Python handle'))
     legacy = Mock(return_value={'status': 'processing'})

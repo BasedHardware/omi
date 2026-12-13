@@ -27,7 +27,7 @@ type sessionGPU struct {
 	maxAttempts int
 }
 
-func (s sessionGPU) pull(ctx context.Context, request batch.PullRequest) ([]batchLeaseWire, error) {
+func (s sessionGPU) Pull(ctx context.Context, request batch.PullRequest) ([]batchLeaseWire, error) {
 	packed, err := s.store.ClaimGPU(ctx, request.Limit, request.BackfillSlots, request.MaxItemSeconds+0.5/16000, s.lease, s.attemptCap())
 	if err != nil {
 		return nil, err
@@ -81,11 +81,6 @@ func unitFunding(funding session.Funding) rules.Funding {
 	}
 }
 
-func (s sessionGPU) Delivered(context.Context, queue.Leased) (batch.ComputeLease, error) {
-	// The existing HTTP poll loop uses the packed SQL pull directly.
-	return batch.ComputeLease{}, session.ErrInvalid
-}
-
 func (s sessionGPU) Heartbeat(ctx context.Context, lease batch.ExternalLease) (batch.ExternalLease, error) {
 	err := s.scoped(ctx, lease, func(a queue.Admitting, key session.IdempotencyKey, token string) error {
 		var err error
@@ -100,6 +95,16 @@ func (s sessionGPU) Authorize(ctx context.Context, lease batch.ExternalLease) (b
 	err := s.scoped(ctx, lease, func(a queue.Admitting, key session.IdempotencyKey, token string) error {
 		var err error
 		grant.Allowed, err = s.store.Authorize(ctx, a, key, token)
+		return err
+	})
+	return grant, err
+}
+
+func (s sessionGPU) Recheck(ctx context.Context, lease batch.ExternalLease) (batch.ComputeGrant, error) {
+	var grant batch.ComputeGrant
+	err := s.scoped(ctx, lease, func(a queue.Admitting, key session.IdempotencyKey, token string) error {
+		var err error
+		grant.Allowed, err = s.store.RecheckGPU(ctx, a, key, token)
 		return err
 	})
 	return grant, err
@@ -143,6 +148,9 @@ func (s sessionGPU) fail(ctx context.Context, a queue.Admitting, key session.Ide
 
 func (s sessionGPU) release(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, report batch.Settlement, receipt *batch.SettlementReceipt) error {
 	changed, err := s.store.Release(ctx, a, key, token, report.RetryAfter)
+	if err == nil && !changed && report.Action == rules.ComputeDefer {
+		changed, err = s.store.DeferAuthorizedGPU(ctx, a, key, token, report.RetryAfter)
+	}
 	if err != nil {
 		return err
 	}
@@ -234,28 +242,33 @@ func absDifference(a, b float64) float64 { return max(a-b, b-a) }
 func speechResult(raw []byte, duration float64, receipt *batch.ResultReceipt) (session.Result, error) {
 	var payload struct {
 		Audio  float64           `json:"audio_seconds"`
-		Speech float64           `json:"speech_seconds"`
+		Speech *float64          `json:"speech_seconds"`
 		Words  []json.RawMessage `json:"words"`
 	}
-	if json.Unmarshal(raw, &payload) != nil || !(payload.Audio > 0 && absDifference(payload.Audio, duration) <= 0.1) ||
-		!(payload.Speech >= 0 && payload.Speech <= duration+1.0/16000) ||
-		receipt.SpeechSeconds != nil && absDifference(*receipt.SpeechSeconds, payload.Speech) > 1.0/16000 {
+	if json.Unmarshal(raw, &payload) != nil || payload.Speech == nil || payload.Words == nil {
+		return session.Result{}, session.ErrInvalid
+	}
+	speech := *payload.Speech
+	if !(payload.Audio > 0 && absDifference(payload.Audio, duration) <= 0.1) ||
+		!(speech >= 0 && speech <= payload.Audio && speech <= duration+1.0/16000) ||
+		receipt.SpeechSeconds != nil && absDifference(*receipt.SpeechSeconds, speech) > 1.0/16000 {
 		return session.Result{}, session.ErrInvalid
 	}
 	switch receipt.Outcome {
 	case rules.Success:
-		if payload.Speech > 0 && len(payload.Words) > 0 {
-			return session.Result{SpeechSeconds: payload.Speech, Payload: raw}, nil
+		if speech > 0 && len(payload.Words) > 0 {
+			return session.Result{SpeechSeconds: speech, Payload: raw}, nil
 		}
 	case rules.Silence:
-		if payload.Speech == 0 && len(payload.Words) == 0 {
+		if speech == 0 && len(payload.Words) == 0 {
 			return session.Result{}, nil
 		}
 	case rules.NoRecoverableSpeech:
 		// Keep the acoustic observation in receipt validation. Empty recognition
 		// contributes neither transcript nor speech usage.
 		if len(payload.Words) == 0 {
-			return session.Result{Failed: true}, nil
+			// Match the phone retention threshold in batch_pipeline_projection.
+			return session.Result{SpeechDetectedNoText: speech >= 2}, nil
 		}
 	}
 	return session.Result{}, session.ErrInvalid

@@ -266,9 +266,7 @@ UserSubscriptionResponse _surveySubscription(PlanType plan) => UserSubscriptionR
       transcriptionSecondsUsed: 0,
       transcriptionSecondsLimit: 0,
       wordsTranscribedUsed: 0,
-      wordsTranscribedLimit: 0,
       insightsGainedUsed: 0,
-      insightsGainedLimit: 0,
     );
 
 class _SurveyAnalytics implements AnalyticsAdapter {

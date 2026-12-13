@@ -47,6 +47,12 @@ func workerdHandlers(family *finalization.Service) map[string]queue.Handler {
 		family.Targets == nil || family.Integrations == nil {
 		return nil
 	}
+	// Serving prompts can select inline fanout, including on replay.
+	if family.NotesPrompt != nil || family.Folded != nil {
+		if _, err := finalization.RequireAtomicFanout(family.Documents); err != nil {
+			return nil
+		}
+	}
 	return map[string]queue.Handler{finalization.Kind: family}
 }
 

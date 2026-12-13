@@ -380,7 +380,7 @@ class TestFencedJobMutations:
             {'job_id': job_id, 'status': 'queued', 'lane': 'fresh', 'result': None},
             owner='2:recovery-owner',
         )
-        result = {'total_segments': 1, 'failed_segments': 0, 'provider': 'deepgram', 'model': 'nova-3'}
+        result = {'total_segments': 1, 'failed_segments': 0, 'speech_detected_no_text': True}
 
         ordinary = sync_jobs.fenced_finalize_sync_job(job_id, '2:recovery-owner', result, now=101.0)
         assert ordinary.outcome is sync_jobs.FencedSyncJobMutationOutcome.INVALID_STATE
@@ -393,6 +393,7 @@ class TestFencedJobMutations:
         )
         assert converged.applied is True
         assert converged.job['status'] == 'completed'
+        assert converged.job['result']['speech_detected_no_text'] is True
 
     def test_fenced_update_reports_missing_owner_and_missing_job_without_writing(self):
         redis_client = fakeredis.FakeRedis()

@@ -37,6 +37,7 @@ class FakeGrafana:
         self.writes = []
         self.ignore_writes = False
         self.contacts = [{'name': 'Omi - Services Alerting (Telegram)', 'type': 'telegram'}]
+        self.policies = None
         self.before_write = None
 
     def rules(self):
@@ -46,6 +47,8 @@ class FakeGrafana:
         if path.endswith('contact-points'):
             return self.contacts
         if method == 'GET':
+            if path.endswith('/policies') and self.policies is not None:
+                return self.policies
             if path.startswith('/api/folders/'):
                 return {'uid': path.rsplit('/', 1)[-1]}
             if path.startswith('/api/v1/provisioning/alert-rules/'):
@@ -800,7 +803,8 @@ def test_probe_datasources_cannot_be_narrowed_by_a_scope(provisioner, monkeypatc
     assert provisioner.main() == 1
 
 
-def test_queue_contacts_are_dedicated_and_cannot_shadow_the_redis_pilot(provisioner):
+@pytest.fixture
+def queue_contacts(provisioner):
     from scripts import redis_pager_route as routes
 
     url = 'https://fixture-pager.run.app' + routes.QUEUE_PUBLISH_PATH
@@ -819,7 +823,64 @@ def test_queue_contacts_are_dedicated_and_cannot_shadow_the_redis_pilot(provisio
         },
     }
     owner = {'name': routes.QUEUE_OWNER_RECEIVER, 'type': 'telegram', 'disableResolveMessage': False}
-    contacts = [phone, owner]
+    return [phone, owner]
+
+
+@pytest.mark.parametrize('contact_state', ['absent', 'valid', 'invalid'])
+def test_full_apply_queue_contact_gate(provisioner, queue_contacts, tmp_path, monkeypatch, capsys, contact_state):
+    desired = provisioner.load_rules(provisioner.RULES)
+    queue_uids = provisioner.QUEUE_OWNER_UIDS | provisioner.QUEUE_PAGE_INSTANCES.keys()
+    assert queue_uids <= desired.keys()
+    existing_uid = sorted(provisioner.QUEUE_PAGE_INSTANCES)[0]
+    previous = {**desired[existing_uid], 'title': 'previous title', 'provenance': 'api'}
+    api = FakeGrafana({existing_uid: previous})
+    backup = tmp_path / 'backup.json'
+    monkeypatch.delenv('PAGER_QUEUE_PUBLISHER_URL', raising=False)
+    if contact_state != 'absent':
+        phone = queue_contacts[0]
+        redis_url = phone['settings']['url'].removesuffix(provisioner.QUEUE_PUBLISH_PATH) + provisioner.PUBLISHER_PATH
+        api.contacts.extend([*queue_contacts, {'uid': provisioner.REDIS_CONTACT_UID, 'settings': {'url': redis_url}}])
+        api.policies = {'receiver': provisioner.RECEIVER}
+        if contact_state == 'invalid':
+            del phone['settings']['hmacConfig']
+
+    monkeypatch.setenv('MONITOR_GRAFANA_TOKEN', 'fixture-token')
+    monkeypatch.setattr(sys, 'argv', ['provision_monitoring_alerts.py', '--apply', '--backup-file', str(backup)])
+    monkeypatch.setitem(provisioner.main.__globals__, 'Grafana', lambda url, token: api)
+    monkeypatch.setitem(provisioner.reconcile.__globals__, 'probe_datasources', lambda api, canaries: [])
+    exit_code = provisioner.main()
+    output = capsys.readouterr()
+
+    if contact_state == 'invalid':
+        assert exit_code == 1
+        assert 'missing verified timestamped HMAC' in output.err
+        assert not backup.exists()
+        assert api.writes == []
+        return
+
+    deferred = queue_uids if contact_state == 'absent' else set()
+    applied = desired.keys() - {provisioner.REDIS_PAGER_UID} - deferred
+    assert exit_code == 0
+    assert set(api.live) == applied | {existing_uid}
+    assert {body['uid'] for _, _, body, _ in api.writes} == applied
+    assert not any(line.startswith('DRIFT ') for line in output.out.splitlines())
+    assert [line for line in output.out.splitlines() if line.startswith('DEFERRED ')] == [
+        f'DEFERRED {uid}: queue contact not installed' for uid in sorted(deferred)
+    ]
+    assert f'Verified {len(applied)} bulk-managed alert definitions; no drift' in output.out
+    snapshot = json.loads(backup.read_text())
+    assert snapshot['rules'] == [previous]
+    assert snapshot['created_uids'] == sorted(applied - {existing_uid})
+    if contact_state == 'absent':
+        assert api.live[existing_uid] == previous
+
+
+def test_queue_contacts_are_dedicated_and_cannot_shadow_the_redis_pilot(provisioner, queue_contacts):
+    from scripts import redis_pager_route as routes
+
+    contacts = queue_contacts
+    phone = contacts[0]
+    url = phone['settings']['url']
     page = 'omi-flow-no-drain-6-page'
     desired = provisioner.load_rules(provisioner.RULES)
     root = {'receiver': routes.TELEGRAM_RECEIVER}

@@ -33,7 +33,7 @@ type sessionReplay struct {
 	erased              map[string]bool
 	name, sha           string
 	claims              map[string]replayClaim
-	paused, reported    map[string]bool
+	paused              map[string]bool
 	completions         []replayCompletion
 	crash, publishFault string
 }
@@ -50,7 +50,7 @@ func openSessionReplay(ctx context.Context, k *replayDatabase, corpus batchstub.
 		retries: make(map[session.IdempotencyKey]replayRetry),
 		uploads: make(map[string]sessionUpload), chunks: make(map[session.IdempotencyKey]batchstub.SessionInput),
 		erased: make(map[string]bool),
-		claims: make(map[string]replayClaim), paused: make(map[string]bool), reported: make(map[string]bool),
+		claims: make(map[string]replayClaim), paused: make(map[string]bool),
 	}
 	r.attempts = r.SessionMaxAttempts()
 	if r.attempts <= 0 {
@@ -121,7 +121,12 @@ func (r *sessionReplay) admit(ctx context.Context, ref string) error {
 	if err != nil || len(expected) != sha256.Size || hex.EncodeToString(expected) != input.ContentDigest {
 		return errors.New("invalid fixture digest")
 	}
-	pcm, err := os.ReadFile("audio-" + input.ContentDigest)
+	// The corpus permits at most two hours of mono PCM16 at 16 kHz.
+	file, err := os.Open("audio-" + input.ContentDigest)
+	if err != nil {
+		return err
+	}
+	pcm, err := readFixture(file, 7200*16000*2)
 	if err != nil {
 		return err
 	}
@@ -182,6 +187,9 @@ func (r *sessionReplay) preparedAudio(input batchstub.SessionInput, pcm []byte, 
 }
 
 func (r *sessionReplay) seedTarget(ctx context.Context, in batchstub.SessionInput) error {
+	if len(in.Captures) == 0 {
+		return errors.New("missing replay target captures")
+	}
 	ref, err := docstore.Doc("users", in.Owner, "conversations", in.Target)
 	if err != nil {
 		return err

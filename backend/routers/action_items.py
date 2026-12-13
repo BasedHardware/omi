@@ -996,35 +996,6 @@ def get_conversation_action_items_count(conversation_id: str, uid: str = Depends
     return action_items_db.get_action_items_count_by_conversation(uid, conversation_id)
 
 
-class ConversationActionItemsDeleteResponse(BaseModel):
-    status: str
-    deleted_count: int
-
-
-@router.delete(
-    "/v1/conversations/{conversation_id}/action-items",
-    response_model=ConversationActionItemsDeleteResponse,
-    tags=['action-items'],
-)
-def delete_conversation_action_items(conversation_id: str, uid: str = Depends(auth.get_current_user_uid)):
-    """Delete all action items for a specific conversation."""
-    conversation = read_product_conversation(conversations_db.get_conversation, uid, conversation_id)
-    if not conversation or conversation.get('deleted', False):
-        raise HTTPException(status_code=404, detail="Conversation not found")
-    if conversation.get('is_locked', False):
-        raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
-
-    existing = action_items_db.get_action_items_by_conversation(uid, conversation_id)
-    existing_ids = [item['id'] for item in existing]
-
-    deleted_count = action_items_db.delete_action_items_for_conversation(uid, conversation_id)
-
-    if existing_ids:
-        delete_action_item_vectors_batch(uid, existing_ids)
-
-    return {"status": "Ok", "deleted_count": deleted_count}
-
-
 @router.post("/v1/action-items/batch", response_model=BatchCreateActionItemsResponse, tags=['action-items'])
 def create_action_items_batch(
     action_items: List[ActionItemCreateRequest],

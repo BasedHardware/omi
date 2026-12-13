@@ -415,4 +415,39 @@ void main() {
     final loaded = (await PreferencesWalServerCancelStore().load()).single;
     expect(loaded.toJson(), tombstone.toJson());
   });
+
+  test('grouped uploaded deletion records all selected targets before cancel so fenced replies never requeue them',
+      () async {
+    final store = _MemoryStore();
+    final calls = <String>[];
+    final sync = LocalWalSyncImpl(_Listener(),
+        now: () => now,
+        persistWals: (_) async {},
+        serverCancelStore: store,
+        serverCancel: (jobId) async {
+          calls.add(jobId);
+          return const SyncJobCancelResult(SyncJobCancelOutcome.erasurePending);
+        });
+    final first = await uploaded('a');
+    final second = await uploaded('b', offset: 10);
+    final unselectedSibling = await uploaded('c', offset: 20);
+    sync.testWals = [first, second, unselectedSibling];
+
+    final result = await sync.deleteUploadedJobWals([first, second], 'bp_job');
+
+    expect(result?.outcome, SyncJobCancelOutcome.erasurePending);
+    expect(calls, ['bp_job']);
+    expect(sync.testWals, [unselectedSibling]);
+    expect(File('${dir.path}/a.bin').existsSync(), isFalse);
+    expect(File('${dir.path}/b.bin').existsSync(), isFalse);
+    expect(File('${dir.path}/c.bin').existsSync(), isTrue);
+    expect(first.status, WalStatus.uploaded);
+    expect(second.status, WalStatus.uploaded);
+    expect(unselectedSibling.status, WalStatus.miss);
+    expect(unselectedSibling.jobId, isNull);
+    expect(store.rows.single.jobId, 'bp_job');
+    expect(store.rows.single.fenced, isTrue);
+    expect(store.rows.single.targetWalIds, {first.id, second.id});
+    await sync.stop();
+  });
 }

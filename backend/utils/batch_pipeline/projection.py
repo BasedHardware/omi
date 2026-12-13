@@ -57,7 +57,8 @@ from utils.batch_pipeline.projection_overlap import observed_namespace
 from utils.batch_pipeline.projection_sweep_shadow import SweepShadow
 from utils.batch_pipeline.projection_finish_page import FinishPage
 from utils.batch_pipeline.projection_stock_pace import StockPace
-from utils.batch_pipeline.projection_disposition import persist_disposition, mirror_assignment
+from utils.batch_pipeline.projection_disposition import persist_disposition, mirror_assignment, settle_deleted
+from utils.batch_pipeline.projection_park import park_head, park_reason, project_racer_alias
 from utils.batch_pipeline.projection_prefetch import NativeAudioPending
 from utils.batch_pipeline.projection_privacy import PRIVACY_HELD, settle_refusals
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason
@@ -612,9 +613,10 @@ class Projector:
         policy = ProjectionPolicy.from_dict(job['policy_parts']['projection'])
         item = WorkItem(**{key: job[key] for key in WorkItem.__dataclass_fields__ if key in job})
         if item.source_reuse_key:
-            from database.batch_pipeline_source_projection import project_alias
-
-            if project_alias(self.store, item, binding, self.clock(), policy=policy):
+            load = lambda: self._payload(item, entry, hint)  # noqa: E731
+            if project_racer_alias(
+                self.store, item, binding, self.clock(), policy=policy, job=job, entry=entry, load_payload=load
+            ):
                 return
         session = self.store.session(segment_id, binding, self.clock(), policy=policy)
         if job.get('_projection_privacy_deleted'):
@@ -644,7 +646,7 @@ class Projector:
             except BatchPrivacyBlocked as error:
                 if error.reason != BatchPrivacyReason.CONVERSATION_DELETED:
                     raise
-                persist_disposition(session, privacy_deleted=True)
+                settle_deleted(session, error)
                 return
         if entry['result']['outcome'] in {'silence', 'no_recoverable_speech'}:
             if entry['result']['outcome'] == 'no_recoverable_speech':
@@ -683,7 +685,7 @@ class Projector:
             except BatchPrivacyBlocked as error:
                 if error.reason != BatchPrivacyReason.CONVERSATION_DELETED:
                     raise
-                persist_disposition(session, privacy_deleted=True)
+                settle_deleted(session, error)
         else:
             with projection_phase('assignment', policy, unit_key=segment_id):
                 self.assign_parts(item, entry, binding, finish=finish, policy=policy, hint=hint, job=job)
@@ -1303,7 +1305,7 @@ class Projector:
                             fence_reason_field(error),
                         )
                     raise
-                receipt = persist_disposition(session, privacy_deleted=True)
+                receipt = settle_deleted(session, error)
             except PAYLOAD_CONTRACT_ERRORS as error:
                 if not payload_contract_violation(error):
                     raise
@@ -1516,7 +1518,7 @@ class Projector:
             walk = self._walk(owner_id, recovered=recovered, limit=limit, budget_seconds=budget_seconds)
         if walk.more and owner_drain_enabled():
             self.request_drain(owner_id, reason='targeted_wake')
-        logger.info(
+        logger.debug(
             'event=batch_projection action=owner_chain outcome=summary advanced=%d followups=%d stop=%s',
             len(walk.advanced),
             len(walk.followups),
@@ -1587,7 +1589,7 @@ class Projector:
                     projection_claim(self.store.store.namespace, owner_key(owner_id)),
                 )
                 if not acquired:
-                    logger.info('event=batch_projection action=owner_chain outcome=claim_busy')
+                    logger.debug('event=batch_projection action=owner_chain outcome=claim_busy')
                     return Walk([], [], stop='claim_busy')
             if prefetch is None and budget_seconds > 0:
                 prefetch = self.chain_prefetch(owner_id)
@@ -1742,6 +1744,14 @@ class Projector:
                 stop, blocked_head = 'privacy_blocked', (segment_id, getattr(snapshot, 'update_time', None))
                 break
             except ProjectionBlocked as error:
+                if binding is not None and park_reason(error):
+                    try:  # #28140: a gone-target head parks past its bound; the chain moves on.
+                        if park_head(self.store, segment_id, job, entry, binding, error, self.clock()):
+                            previous = segment_id
+                            advanced.append(segment_id)
+                            continue
+                    except Exception as park_error:
+                        failed(park_error)
                 stop = walk_block_stop(error, projection_block_reason(error))
                 if stop.startswith('blocked_privacy_'):
                     blocked_head = (segment_id, getattr(snapshot, 'update_time', None))

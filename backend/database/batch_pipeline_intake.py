@@ -19,7 +19,7 @@ from config.record_drain import record_intake_extended_fresh_enabled
 from config.record_latency import recent_record_end, record_fresh_merge_enabled, record_notes_eager_enabled
 from database.batch_pipeline_store import Store
 from database import batch_pipeline_allowance_hold as allowance_hold
-from database.batch_pipeline_staging import artifact_id, retire_upload_reservation
+from database.batch_pipeline_staging import artifact_id, result_attach_retirement_enabled, retire_upload_reservation
 from database import batch_pipeline_coalescing_completion as coalescing_completion
 from database.sync_ledger import LEDGER_RETENTION_DAYS, is_valid_completed_sync_content_result
 from utils.batch_pipeline.correctness_metrics import record as record_correctness
@@ -121,6 +121,7 @@ def admit(
     # throughout the roll. Only partial work requires the new field/readers.
     if not binding.partial_record:
         serialized_binding.pop('partial_record')
+    result_retirement = bool(source_aliases) and result_attach_retirement_enabled()
 
     def commit(tx) -> dict[str, Any]:
         created_units = 0
@@ -271,7 +272,7 @@ def admit(
                 from database.batch_pipeline_source_reuse import enqueue_alias, attach_alias_artifacts
 
                 created = enqueue_alias(tx, item, now, policy=admission, proposal=proposal)
-                attach_alias_artifacts(tx, item, proposal)
+                attach_alias_artifacts(tx, item, proposal, retirement=result_retirement)
             else:
                 if unit_enqueue is not None:
                     created = unit_enqueue(tx, item, now, policy=admission)

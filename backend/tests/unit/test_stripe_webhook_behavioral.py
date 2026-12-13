@@ -60,6 +60,7 @@ def _get_build_subscription_fn():
         'logger': _MagicMock(),
         'sanitize': lambda value: value,
         'prepaid_code_config': __import__('config.prepaid_code_redeem', fromlist=['is_prepaid_subscription']),
+        'prepaid_year': __import__('config.prepaid_year', fromlist=['year_end']),
     }
     exec(compile(func_source, '<payment.py>', 'exec'), namespace)
     return namespace['_build_subscription_from_stripe_object'], namespace

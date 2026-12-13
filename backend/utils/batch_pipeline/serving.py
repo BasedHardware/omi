@@ -45,6 +45,7 @@ from utils.executors import db_executor, run_blocking, start_background_task, sy
 from utils.batch_pipeline.contracts import PoolCapacity, WorkResult
 from config.batch_pipeline_leader import UPLOAD_COALESCING_SCAN, UPLOAD_COALESCING_SCAN_TTL
 from utils.batch_pipeline.leader import (
+    ARTIFACT_CLEANUP,
     QUEUE_METRICS,
     SERVING_LEGACY_METRICS,
     SERVING_MAINTENANCE,
@@ -57,7 +58,8 @@ from utils.batch_pipeline.metrics import QueueMetrics
 from utils.batch_pipeline.scheduler import Scheduler
 from database.batch_pipeline_recovery_discovery import RecoveryCaller
 from utils.batch_pipeline.allowance_hold import OWNER_BATCH_SIZE, AllowanceHolds, entitlement
-from utils.batch_pipeline.retention import cleanup_completed_artifacts
+from utils.batch_pipeline.allowance_grace import AutoGrace
+from utils.batch_pipeline.retention import CLEANUP_LEASE_TTL_SECONDS, cleanup_completed_artifacts
 from utils.sync.stage import current_stage
 from utils.sync import reprocess
 
@@ -99,6 +101,7 @@ class Serving:
         leader=None,
         legacy_metrics_leader=None,
         outbox=None,
+        cleanup_leader=None,
     ):
         self.store = store
         self.metrics = metrics
@@ -116,6 +119,8 @@ class Serving:
         # A non-serving legacy /metrics process still runs idempotent maintenance,
         # but must not hold the lease used by the serving supervisor.
         self.legacy_metrics_leader = legacy_metrics_leader
+        # Strict lease for artifact cleanup (SCA-8001): its pace is fleet-wide, so exactly one deleter.
+        self.cleanup_leader = cleanup_leader
         # Rule batch_followup_recent_read: the follow-up scheduler's read of recent commits runs only
         # where the last periodic pass held the maintenance lease (see ``reconcile``).
         self.recent_lead = projection_followup_recent.RecentLead()
@@ -135,6 +140,7 @@ class Serving:
         self.idle_sample_due = 0.0
         self.idle_until = 0.0
         self.idle_promote_due = 0.0
+        self.allowance_grace = AutoGrace()
         self.allowance_hold_lock = Lock()
         # (monotonic instant, reads charged) pairs: the hourly read governor.
         # Per serving instance; the maintenance lease usually pins one leader.
@@ -319,7 +325,9 @@ class Serving:
                     self.idle_until = self.idle_sample_due
             except Exception as error:
                 logging.getLogger(__name__).warning('event=batch_idle_sample error=%s', type(error).__name__)
-        return AllowanceHolds(self.store, entitlement, idle_until=self.idle_until).tick(clock, owners=OWNER_BATCH_SIZE)
+        return AllowanceHolds(
+            self.store, entitlement, idle_until=self.idle_until, grace=self.allowance_grace.offer
+        ).tick(clock, owners=OWNER_BATCH_SIZE)
 
     def refresh_serving_fresh_guard(self) -> bool:
         """Use the same lease as the serving loop, which leaves expiry to its supervisor."""
@@ -615,7 +623,10 @@ class Serving:
                         'event=batch_staging_reap outcome=retry exception_type=%s', type(error).__name__
                     )
             try:
-                self.cleanup(self.store, datetime.now(timezone.utc))
+                if self.cleanup_leader is None:
+                    self.cleanup(self.store, datetime.now(timezone.utc))
+                elif self.cleanup_leader.acquire():
+                    self.cleanup(self.store, datetime.now(timezone.utc), lease=self.cleanup_leader)
             except Exception as error:
                 logging.getLogger(__name__).error(
                     'event=batch_cleanup outcome=retry exception_type=%s', type(error).__name__
@@ -735,6 +746,9 @@ def _serving_for_stage(stage: str) -> Serving:
         # Supervisor ticks every 20s; a lapsed holder hands over within 60s.
         leader=LeaderLease(store, SERVING_MAINTENANCE, ttl_seconds=60),
         legacy_metrics_leader=LeaderLease(store, SERVING_LEGACY_METRICS, ttl_seconds=60),
+        # A cleanup pass's deletes end before this lease can lapse, and a new holder takes it only after it
+        # lapses, so two passes never overlap (retention.CLEANUP_LEASE_MARGIN_SECONDS).
+        cleanup_leader=LeaderLease(store, ARTIFACT_CLEANUP, ttl_seconds=CLEANUP_LEASE_TTL_SECONDS),
     )
 
 

@@ -5,6 +5,32 @@
   ],
   "events": [
     {
+      "id": "walSpeechRetentionObserved",
+      "wire_name": "WAL Speech Retention Observed",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "flaggedCount": {
+          "type": "int",
+          "wire_name": "flagged_count"
+        },
+        "flaggedEstimatedBytes": {
+          "type": "int",
+          "wire_name": "flagged_estimated_bytes"
+        },
+        "flaggedEarlyAgeRemovals": {
+          "type": "int",
+          "wire_name": "flagged_early_age_removals"
+        }
+      },
+      "consumers": [
+        "wal-speech-retention"
+      ],
+      "correlation": null
+    },
+    {
       "id": "onDeviceTranscriptionUsed",
       "wire_name": "On Device Transcription Used",
       "status": "active",
@@ -5807,7 +5833,13 @@
       "replaced_by": null,
       "phase": "point",
       "intent": null,
-      "properties": {},
+      "properties": {
+        "ownerAudience": {
+          "type": "int",
+          "wire_name": "owner_audience",
+          "optional": true
+        }
+      },
       "consumers": [
         "subscription-quiet-row"
       ],
@@ -5820,7 +5852,13 @@
       "replaced_by": null,
       "phase": "point",
       "intent": null,
-      "properties": {},
+      "properties": {
+        "ownerAudience": {
+          "type": "int",
+          "wire_name": "owner_audience",
+          "optional": true
+        }
+      },
       "consumers": [
         "subscription-quiet-row"
       ],
@@ -7559,6 +7597,107 @@
       "correlation": null
     },
     {
+      "id": "homeMacCardShown",
+      "wire_name": "Home Mac Card Shown",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {},
+      "consumers": [
+        "home-discovery-prompts"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "homeMacCardTapped",
+      "wire_name": "Home Mac Card Tapped",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {},
+      "consumers": [
+        "home-discovery-prompts"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "homeMacCardDismissed",
+      "wire_name": "Home Mac Card Dismissed",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {},
+      "consumers": [
+        "home-discovery-prompts"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "homeTasksCardShown",
+      "wire_name": "Home Tasks Card Shown",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "count": {
+          "type": "int",
+          "wire_name": "count"
+        }
+      },
+      "consumers": [
+        "home-discovery-prompts"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "homeTasksCardTapped",
+      "wire_name": "Home Tasks Card Tapped",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "count": {
+          "type": "int",
+          "wire_name": "count"
+        }
+      },
+      "consumers": [
+        "home-discovery-prompts"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "homeTasksCardDismissed",
+      "wire_name": "Home Tasks Card Dismissed",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {},
+      "consumers": [
+        "home-discovery-prompts"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "settingsGetMacTapped",
+      "wire_name": "Settings Get Mac Tapped",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {},
+      "consumers": [
+        "home-discovery-prompts"
+      ],
+      "correlation": null
+    },
+    {
       "id": "homeSampleConversationShown",
       "wire_name": "Home Sample Conversation Shown",
       "status": "active",
@@ -7784,6 +7923,84 @@
       },
       "consumers": [
         "paywall-decline-offer"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "paywallTrialTermsCheckout",
+      "wire_name": "Paywall Trial Terms Checkout",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "arm": {
+          "type": "enum",
+          "wire_name": "arm",
+          "values": [
+            "control",
+            "yearly_only"
+          ]
+        },
+        "interval": {
+          "type": "enum",
+          "wire_name": "interval",
+          "values": [
+            "month",
+            "year"
+          ]
+        },
+        "trial": {
+          "type": "bool",
+          "wire_name": "trial"
+        },
+        "outcome": {
+          "type": "enum",
+          "wire_name": "outcome",
+          "values": [
+            "purchased",
+            "cancelled",
+            "failed"
+          ]
+        }
+      },
+      "consumers": [
+        "paywall-trial-yearly-only"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "onboardingSecondPaywallShown",
+      "wire_name": "Onboarding Second Paywall Shown",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {},
+      "consumers": [
+        "onboarding-trial-paywall-placement"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "onboardingSecondPaywallAnswered",
+      "wire_name": "Onboarding Second Paywall Answered",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "outcome": {
+          "type": "enum",
+          "wire_name": "outcome",
+          "values": [
+            "purchased",
+            "closed"
+          ]
+        }
+      },
+      "consumers": [
+        "onboarding-trial-paywall-placement"
       ],
       "correlation": null
     }

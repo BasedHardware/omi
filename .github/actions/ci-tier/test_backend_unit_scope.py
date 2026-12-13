@@ -46,11 +46,20 @@ class Scope(unittest.TestCase):
             self.assertIn(name, reason)
 
     def test_changes_the_suite_does_not_cover_do_not_apply(self):
-        applies, reason = self.decide(["app/lib/pages/home/page.dart", "desktop/macos/Desktop/Sources/A.swift",
+        applies, reason = self.decide(["app/lib/pages/home/page.dart", "desktop/macos/Desktop/Tests/A.swift",
                                        "web/app/src/x.tsx", "docs/readme.md", ".github/scripts/ui-author-approval.cjs",
                                        "backendish/file.py", "scripts/pre-push.bak", "x/package.json"])
         self.assertFalse(applies)
         self.assertIn("none of 8", reason)
+
+    def test_first_party_client_rest_call_sites_apply(self):
+        # #27946: an app-only REST call-site edit skipped the suite on its pull
+        # request and first ran the Flutter inventory in the merge queue.
+        for name in ("app/lib/backend/http/api/payment.dart", "desktop/macos/Desktop/Sources/APIClient.swift",
+                     "desktop/windows/src/api/client.ts", "docs/api-reference/app-client-openapi.json"):
+            applies, reason = self.decide(["README.md", name])
+            self.assertTrue(applies, name)
+            self.assertIn(name, reason)
 
     def test_a_rename_out_of_the_suite_still_applies(self):
         # The files query prints previous_filename too, so the old path arrives as its own line.

@@ -12,6 +12,7 @@ from utils.device_tools import (
     DEVICE_TOOL_MIN_TIMEOUT_SECONDS,
     DEVICE_TOOL_STREAM_HEADROOM_SECONDS,
     MAX_DEVICE_TOOL_RESULT_BYTES,
+    DeviceToolGate,
     UnknownDeviceToolCall,
     build_device_tools,
     device_tool_inflight_key,
@@ -357,3 +358,40 @@ async def test_a_late_result_is_refused_once_the_wait_is_over(fake_redis):
     call_id = callback.requests[0]['call_id']
     with pytest.raises(UnknownDeviceToolCall):
         store_device_tool_result('uid-1', call_id, {'ok': True, 'status': 'sent'})
+
+
+@pytest.mark.asyncio
+async def test_a_closed_gate_refuses_every_device_tool_before_the_phone_sees_it(fake_redis):
+    callback = FakeCallback()
+    gate = DeviceToolGate()
+    gate.mark_handled('routing-app')
+    gate.mark_handled('later-app')
+    tools = build_device_tools('uid-1', set(DEVICE_TOOL_NAMES), callback, timeout_seconds=TEST_TIMEOUT, gate=gate)
+    arguments = {
+        'propose_message': {'to': ['+15550100'], 'text': 'hi'},
+        'search_contacts': {'query': 'infrastructure'},
+        'request_permission': {'type': 'contacts'},
+    }
+
+    results = [json.loads(await tool.ainvoke(arguments[tool.name])) for tool in tools]
+
+    assert {r['reason'] for r in results} == {'handled_by_app'}
+    assert {r['app_id'] for r in results} == {'routing-app'}
+    assert callback.requests == [] and fake_redis.store == {}
+
+
+@pytest.mark.asyncio
+async def test_an_open_gate_dispatches_as_before(fake_redis):
+    callback = FakeCallback()
+
+    async def answer(_uid, _call_id, _timeout):
+        return {'ok': True, 'contacts': []}
+
+    with patch.object(device_tools, '_await_device_tool_result', answer):
+        tool = build_device_tools(
+            'uid-1', {'search_contacts'}, callback, timeout_seconds=TEST_TIMEOUT, gate=DeviceToolGate()
+        )[0]
+        raw = await tool.ainvoke({'query': 'Ann'})
+
+    assert json.loads(raw) == {'ok': True, 'contacts': []}
+    assert [r['tool'] for r in callback.requests] == ['search_contacts']
