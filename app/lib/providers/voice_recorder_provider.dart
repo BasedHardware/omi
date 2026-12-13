@@ -139,11 +139,10 @@ class VoiceRecorderProvider extends ChangeNotifier {
     _audioSessionActive = false;
     try {
       await _audioSessionChannel.invokeMethod('deactivate');
-    } on MissingPluginException catch (e) {
-      Logger.debug('VoiceRecorderProvider: No audio session channel to deactivate: $e');
     } catch (e) {
-      // iOS refused (e.g. I/O still running): let onStop or close retry.
-      _audioSessionActive = true;
+      // No channel off iOS (MissingPluginException): nothing to retry. Otherwise
+      // iOS refused (e.g. I/O still running): onStop, close or dispose retries.
+      if (e is! MissingPluginException) _audioSessionActive = true;
       Logger.debug('VoiceRecorderProvider: Failed to deactivate audio session: $e');
     }
   }
