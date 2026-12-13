@@ -29,5 +29,27 @@ would interrupt Python maintenance and requires separate release approval.
    were absent. Verify exact equality before any separately approved resume.
    On drift or an incomplete snapshot, leave scheduling paused and escalate.
 
+## Single scheduler owner
+
+Exactly one scheduler may run messaging maintenance, Python or Go. Production's
+owner is Cloud Scheduler `messaging-maintenance-hourly`; the Go swap changes the
+container it runs and adds no scheduler. The GKE alternative
+(`backend/charts/messaging-maintenance`) declares `schedulerOwner`; its template
+refuses `enabled=true` unless the owner is `gke-cronjob`, and the reverse.
+`cutover.py` holds the deployer's offline checks, each tested in
+`test_contract.py`:
+
+- `scheduler_refusals`: the chart must keep `cloud-run-scheduler` with the
+  CronJob disabled, no CronJob may exist, exactly the one Scheduler job may
+  target the Job and it must be paused, and no execution may be running.
+- `template_refusals`: the template must be `/maintd messaging-cleanup-dry-run`
+  with exactly the unusable dry-run environment and no secret references; the
+  contract must grant no automatic deletion, resume or alternate CronJob.
+- `snapshot`, `stage`, `restore`: the four-field inverse. The snapshot records
+  absent fields; `restore(stage(live))` equals the live Job, and an incomplete
+  snapshot is refused.
+
+Any refusal leaves scheduling paused and goes to the release owner.
+
 The template grants no deletion authority. A change to the live cleanup command
 or its scheduling needs explicit approval.

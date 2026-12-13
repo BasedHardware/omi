@@ -14,3 +14,24 @@ resources:
     memory: 1Gi
 # A dedicated disposable Redis instance for the desktop readiness check.
 redisHost: redis-dark
+# The first Go API canary: GET /v2/desktop/update-policy only. Off and at weight 0
+# by default. canary.json and canary.py own the URL-map stages and the SLO gate;
+# weight here records the stage the deployer applied. Setting weight to 0 is the
+# instant inverse; enabled=false also removes the NEG endpoints.
+canary:
+  enabled: false
+  weight: 0
+  method: GET
+  path: /v2/desktop/update-policy
+  # Standalone NEG the api.omi.me apid backend service attaches.
+  negName: ""
+  # Existing Kubernetes service account with read access to the policy document
+  # and the flag store.
+  serviceAccountName: ""
+  # Primary store (prod: based-hardware / omi-uc1; apid refuses another prod database).
+  firestoreProject: ""
+  firestoreDatabase: ""
+  # Flag store for the maintenance_notice overlay Python applies on this route
+  # (prod: based-hardware / omi-flags). Without it the Go body drops the banner.
+  flagsFirestoreProject: ""
+  flagsFirestoreDatabase: ""
