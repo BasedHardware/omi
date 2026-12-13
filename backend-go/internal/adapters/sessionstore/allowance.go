@@ -16,11 +16,14 @@ import (
 )
 
 // A parked chunk has no wake time. Its only audio copy is staged under the
-// session-staging prefix, which the bucket lifecycle deletes at age 7 days, so
-// parking stamps a deadline below that age; an expired chunk fails and is no
-// longer offered as processable.
+// session-staging prefix, which the bucket lifecycle deletes at object age 7
+// days, so parking stamps a deadline 6 days after the earlier of admission and
+// staging; an expired chunk fails and is no longer offered as processable. A
+// reused staged object can predate admission: a GCS generation is the object's
+// creation time in microseconds, so it bounds the staging age.
 const parkedChunk = "(c.ready_at='infinity' OR c.allowance_deadline IS NOT NULL)"
-const parkTTL = "interval '6 days'"
+const parkDeadline = `LEAST(statement_timestamp()+interval '6 days',
+ CASE WHEN c.object_generation>1000000000000000 THEN to_timestamp(c.object_generation/1000000.0)+interval '6 days' END)`
 const heldChunk = `c.state='pending' AND NOT ` + byokChunk + ` AND
  (c.allowance_deadline IS NULL OR c.allowance_deadline>statement_timestamp()) AND
  (` + parkedChunk + ` OR (c.route='gpu' AND t.entitlement_check_at IS NOT NULL))`
@@ -125,7 +128,7 @@ func stampAdmission(ctx context.Context, tx pgx.Tx, uid string, keys []string, p
  SELECT chunk_key,blocked OR ($3 AND $4::bigint=0 AND seconds>$5) AS held FROM inputs
  ), stamped AS (
  UPDATE session_chunks c SET ready_at=CASE WHEN d.held THEN 'infinity' ELSE c.ready_at END,
- allowance_deadline=CASE WHEN d.held THEN statement_timestamp()+`+parkTTL+` ELSE c.allowance_deadline END,
+ allowance_deadline=CASE WHEN d.held THEN `+parkDeadline+` ELSE c.allowance_deadline END,
  metadata=CASE WHEN $4>0 THEN COALESCE(c.metadata,'{}'::jsonb)||jsonb_build_object('paid_until',$4)
  ELSE c.metadata END
  FROM decisions d WHERE c.uid=$1 AND c.chunk_key=d.chunk_key

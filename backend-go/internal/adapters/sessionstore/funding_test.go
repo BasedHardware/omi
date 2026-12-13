@@ -283,6 +283,37 @@ func TestParkedUploadExpiresBeforeStagingLifecycle(t *testing.T) {
 	}
 }
 
+func TestParkDeadlineFollowsAnOlderStagedObject(t *testing.T) {
+	s, q := testStore(t)
+	ctx := t.Context()
+	if err := q.HoldCondition(ctx, "owner", queue.Entitlement, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.Tenant(ctx, "owner", func(sc *queue.Scope) error {
+		meta, err := json.Marshal(session.Metadata{EngineEpoch: 1, Funding: session.PlatformFunded})
+		if err != nil {
+			return err
+		}
+		// A staged object reused from an earlier attempt three days ago.
+		staged := time.Now().Add(-3 * 24 * time.Hour).UnixMicro()
+		c := session.Chunk{UID: "owner", Key: session.Key("owner", 100, sha256.Sum256([]byte("clip"))), CaptureStart: 100,
+			CaptureEnd: 101, State: session.Pending, Route: session.GPU, Metadata: meta,
+			Object: session.ObjectRef{URI: "gs://test/a", Generation: staged}}
+		if _, _, err = s.Admit(ctx, sc.Admitting(), c); err != nil {
+			return err
+		}
+		var left float64
+		err = s.pool.QueryRow(ctx, `SELECT extract(epoch FROM allowance_deadline-statement_timestamp())
+			FROM session_chunks WHERE chunk_key=$1`, c.Key).Scan(&left)
+		if err != nil || left < 2.9*86400 || left > 3.1*86400 {
+			t.Fatalf("reused object park deadline in %v s, %v", left, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestLifecycleMixedTerminalUpload(t *testing.T) {
 	s, q := testStore(t)
 	ctx := t.Context()
