@@ -281,9 +281,10 @@ def _finish_pending_live_bridge(uid: str, conversation_id: str, *, require_pytho
         return conversation_id
     except SyncAssignmentConflict as error:
         if error.subtype == SyncAssignmentConflictReason.V3_CUSTODY and sync_bridge_custody_keeps_source(uid):
-            # Custody refuses to fold this source (audio or deletion custody) into the
-            # target, and the same rows refuse on every retry. Keep the source as its own
-            # record, as assignment already does without an explicit target (#28140).
+            # Custody refuses to fold this source into the target (any CustodyBlocked
+            # reason; most repeat on every retry). Keep the source as its own record, as
+            # assignment already does without an explicit target (#28140). The pending
+            # marker stays, so a later bridge can still fold it while custody allows.
             logger.info('event=sync_bridge outcome=kept_source reason=v3_custody')
             return conversation_id
         if error.subtype != SyncAssignmentConflictReason.CONTAINED_DONOR_NOT_CONTAINED:

@@ -768,7 +768,9 @@ def test_pending_bridge_custody_refusal_keeps_the_source(monkeypatch, caplog, pe
 
 @pytest.mark.parametrize('raw', [None, '', 'someone-else', 'u'])
 def test_an_unlisted_owner_keeps_the_refusal(monkeypatch, pending, raw):
-    if raw is not None:
+    if raw is None:
+        monkeypatch.delenv('SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS', raising=False)
+    else:
         monkeypatch.setenv('SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS', raw)  # 'u' is a raw uid, not a tag
     store, _, _, _ = pending
     _hold_custody_on_both_sides(store)
