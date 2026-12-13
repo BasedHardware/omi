@@ -10,12 +10,14 @@ from utils.transcription_allowance import TranscriptionAllowance
 @pytest.mark.parametrize(
     'phone,enabled,reason,status',
     [
-        (True, None, 'plan_allowance_exhausted', 202),
-        (False, None, 'plan_allowance_exhausted', 429),
-        (True, 'off', 'plan_allowance_exhausted', 429),
-        (False, 'off', 'subscription_inactive', 429),
-        (True, None, 'allowance_unavailable', 503),
-        (True, 'off', 'usage_invalid', 503),
+        ('1', None, 'plan_allowance_exhausted', 202),
+        (None, None, 'plan_allowance_exhausted', 429),
+        ('0', None, 'plan_allowance_exhausted', 429),
+        ('', None, 'plan_allowance_exhausted', 429),
+        ('1', 'off', 'plan_allowance_exhausted', 429),
+        (None, 'off', 'subscription_inactive', 429),
+        ('1', None, 'allowance_unavailable', 503),
+        ('1', 'off', 'usage_invalid', 503),
     ],
 )
 def test_refusal_precedes_staging_and_custody(client, monkeypatch, tmp_path, phone, enabled, reason, status):
@@ -32,7 +34,7 @@ def test_refusal_precedes_staging_and_custody(client, monkeypatch, tmp_path, pho
     monkeypatch.setattr(sync, 'archive_mobile_batch_raw_files', archive)
     response = client.post(
         '/v2/sync-local-files',
-        headers={'X-Omi-Phone-First': '1'} if phone else {},
+        headers={} if phone is None else {'X-Omi-Phone-First': phone},
         files=[('files', (_filename(-10), bytes(32), 'application/octet-stream'))],
     )
     assert response.status_code == status, response.text

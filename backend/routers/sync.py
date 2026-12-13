@@ -1069,7 +1069,9 @@ async def sync_local_files_v2(
             return JSONResponse(
                 status_code=503, headers={'Retry-After': '60'}, content={'code': 'allowance_unavailable'}
             )
-        if isinstance(x_omi_phone_first, str) and kill_switch('CLOUD_ADMISSION_REFUSE_UNENTITLED_ENABLED', log=False):
+        if (x_omi_phone_first or '').strip() == '1' and kill_switch(
+            'CLOUD_ADMISSION_REFUSE_UNENTITLED_ENABLED', log=False
+        ):
             return JSONResponse(status_code=202, content={'status': 'kept_on_device', 'reason_code': 'keep_on_device'})
         return JSONResponse(
             status_code=429,
