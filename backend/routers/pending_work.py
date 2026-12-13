@@ -179,11 +179,23 @@ def retry_all(
         return response, owned
 
     response, owned = run_transactional(db, reserve)
+    if not owned:
+        return response
+    by_id = {entry['id']: entry for entry in response['operations']}
     for item_id, operation in owned:
         try:
             run_claimed_retry(uid, item_id, operation, background_tasks)
         except Exception:
             logging.getLogger(__name__).error('Attention retry failed operation_id=%s', operation['operation_id'])
+            operation['state'] = 'failed'
+        by_id[item_id]['state'] = operation['state']
+
+    # Only the reserving request runs work. Persist its terminal receipt without recreating a deleted batch.
+    @firestore.transactional
+    def complete(transaction):
+        transaction.update(request_ref, {'response': response})
+
+    run_transactional(db, complete)
     return response
 
 
