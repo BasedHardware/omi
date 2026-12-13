@@ -13,6 +13,8 @@
 - An empty, unparsable or out-of-range value (above 300 s) falls back to 45 s and records a fallback.
 - `resolver_exit` gains `path` and `limit_s` (the effective limit, whole seconds).
 
+Contract: [speaker resolution in sync-and-recovery](../sync-and-recovery.md).
+
 ## Why
 
 On backend-sync, Dec 13 17:22-18:22Z (a ~10% log sample), 81 of 182 conversations with 40+ segments ran out of
