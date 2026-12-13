@@ -794,18 +794,20 @@ Missing-target placement needs `BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_ENABLED=
 `BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_RUN_ID`. A non-record unit whose capture ended at least 6 h ago then retries
 assignment once without the fence, on the ordinary missing-target path (a tombstone or privacy fence still
 supersedes). Release (scan, `held_expired` rows, nightly redrive) resets such a hold when its stored reason is
-`conflict` (or absent, on older holds; never a parked head), the policy requires the live target and the target doc
-and its tombstone are both absent; the scans pass the placement module in (`ProjectionReleaseStore(placement=...)`).
-Both paths first run `missing_target_placement_guard`, which keeps the unit held (`placement_*` subtype): a tombstone
-or soft-deleted conversation created within 12 h either side of the capture (`window_full` past 128 conversations),
-other conversations with content spanning 15% or more of it, or, forward only, a chain (same target, gaps under 120 s,
-read either side of the unit, counting words no conversation holds yet) under `MIN_HOME_WORDS` (150). Release takes a
-scrap back only beside this run's unedited row. A plan may only create rows or extend this run's unedited rows
-(`would_change_existing`). Created rows carry `recovery_run_id`, the historical tier (which every derived consumer
-refuses) and the idle `title_emoji` marker (up to 3 title calls while the stand-in title stays, overview kept), skip
-v3 intake, and stay `home_hidden` (`below_word_minimum`) under 150 words, rechecked on every join; ordinary speech
-joining one keeps it quiet. Held receipts store `hold_reason` and `hold_conflict_subtype`. Counter
-`omi_batch_pipeline_missing_target_placement_total{path,outcome}`. Run listing and undo: [change
+`conflict` on every held part (or absent, on older holds whose head waited on no error; never a parked head), the
+policy requires the live target and the target doc and its tombstone are both absent; the scans pass the placement
+module in (`ProjectionReleaseStore(placement=...)`). Both paths first run `missing_target_placement_guard`, which
+keeps the unit held (`placement_*` subtype): a tombstone or soft-deleted conversation created within 12 h either side
+of the capture (`window_full` past 128 conversations), other conversations with content spanning 15% or more of it,
+or, forward only, a chain (same target, gaps under 120 s, read either side of the unit, counting words no conversation
+holds yet) under `MIN_HOME_WORDS` (150). Release takes a scrap back only beside this run's unedited row. A plan may
+only create rows or extend this run's unedited rows (`would_change_existing`). Created rows carry `recovery_run_id`,
+the historical tier (which every derived consumer refuses) and the idle `title_emoji` marker (up to 3 title calls
+while the stand-in title stays, none under the Home gate, overview kept), skip v3 intake, and stay `home_hidden`
+(`below_word_minimum`) under 150 words, rechecked on every join; ordinary speech joining one keeps it quiet, and no
+ordinary row absorbs one. Held receipts store `hold_reason` and `hold_conflict_subtype`. Counter
+`omi_batch_pipeline_missing_target_placement_total{path,outcome}`. Run listing
+(`scripts/missing_target_placement_rows.py`) and undo: [change
 note](changes/2026-12-13-missing-live-target-placement.md).
 
 

@@ -31,21 +31,31 @@ nobody) and `BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_RUN_ID` (the pilot run id; 
 - **Release.** `ProjectionReleaseStore.release` resets a held unit to `pending` (the existing reset:
   `projection_redriven_at`, attempt count, deadline and expiry cleared) when the owner is admitted, the unit is not
   record-origin, the capture is settled, its recorded projection policy requires the live target, its stored hold
-  reason is `conflict` with subtype `live_target_not_persisted` or a rechecked `placement_*` refusal (a hold written
-  before reasons were stored, with neither field, qualifies too; `poison_head`, `payload_contract` and
-  `ambiguous_generation` holds, other conflict subtypes and parked heads (`projection_park_reason`, which store no
-  hold reason) never do), and the target doc and its tombstone are both
-  absent. The next projection takes the forward path. The release module does not import the placement module: the
-  projector's scan and the nightly redrive pass it in (`ProjectionReleaseStore(placement=...)`); without it nothing
-  is placed. For an admitted owner, an already `held_expired` row is no longer refused before this check by the
-  restorable-cap early return, but it can only take this placement: no ghost settle and no ordinary
-  release in that pass. Privacy refusals, binding and owner checks, `recovery_state`, operator intents, the
+  reason is `conflict` with subtype `live_target_not_persisted` or a rechecked `placement_*` refusal, and the target
+  doc and its tombstone are both absent (`missing_target_placement.releasable_hold`, `target_placeable`). The next
+  projection takes the forward path. The release module does not import the placement module: the projector's scan
+  and the nightly redrive pass it in (`ProjectionReleaseStore(placement=...)`); without it nothing is placed. For an
+  admitted owner, an already `held_expired` row is no longer refused before this check by the restorable-cap early
+  return, but it can only take this placement: no ghost settle, no ordinary release and no ghost count for a privacy
+  refusal in that pass. Privacy refusals, binding and owner checks, `recovery_state`, operator intents, the
   three-release cap, `expected_job` / `expected_entry` and the `input_expiring` rules are unchanged.
+  - A hold written before reasons were stored (neither field) qualifies too, unless the unit's chain head waited on
+    something other than an assignment conflict: `projection_blocked_since` set with a `projection_block_type` other
+    than `SyncAssignmentConflict`. That is a poison head held after a transient error; releasing it would restart its
+    24 h retry window in front of the owner's later units. A live-target hold whose head waited while the capture was
+    fresh carries the conflict stamp and still qualifies.
+  - `poison_head`, `payload_contract` and `ambiguous_generation` holds, other conflict subtypes and parked heads
+    (`projection_park_reason`, which store no hold reason) never qualify.
+  - Every held receipt must qualify, the summary and each held part, because a multipart summary names only its first
+    held part.
+  - A refusal found here is counted once, after the commit (`path=release`), and noted on the result row
+    (`placement_refusal`); a refusal the forward path stored or a pass already noted is not counted again, and a
+    release clears the note. Retried transactions count nothing twice.
 - **Stored hold reason.** A held receipt now stores `hold_reason` (`conflict`, `poison_head`, `payload_contract`,
-  `ambiguous_generation`) and, for an assignment conflict, `hold_conflict_subtype` (the bounded subtype token).
-  A multipart summary names its first held part. `disposition` stays `ambiguous_generation`, so the release gate and
-  the old-binary fence (`protocol_version: 2`, `lineage_quarantine_version: 1`) are unchanged. A release clears both
-  fields with the held receipt.
+  `ambiguous_generation`) and, for an assignment conflict, `hold_conflict_subtype` (the bounded subtype token). A
+  multipart summary names its first held part; release checks every held part. `disposition` stays
+  `ambiguous_generation`, so the release gate and the old-binary fence (`protocol_version: 2`,
+  `lineage_quarantine_version: 1`) are unchanged. A release clears both fields with the held receipt.
 - **Guard** (`utils/batch_pipeline/missing_target_placement_guard.py`). Before either path places a unit, bounded
   reads (`database/missing_target_placement_reads.py`) keep it held with a stored `placement_*` subtype and a counter
   outcome of the same name. The window is the job's `capture_at` + `duration_seconds`. When a rule is unsure (a full
@@ -71,9 +81,10 @@ nobody) and `BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_RUN_ID` (the pilot run id; 
     (64 units). Every unit of a chain finds the same chain, so the order the held scan reaches them in (by document
     name, and segment ids are hashes) does not change the decision. Words are counted with that module's
     `text_word_count` over this unit's transcript plus the committed results of the chain's units that no
-    conversation holds yet (a placed unit's words are already in a row), read until 150. A result that cannot be read
-    counts nothing. A unit beside this run's unedited row joins it and skips the rule. Release counts no words: it
-    takes a scrap hold back only when this run's unedited row is beside it, and the unit then joins that row.
+    conversation holds yet (a placed unit's words are already in a row), read until 150. A result that cannot be
+    read counts nothing, nor does a member held for a reason release never takes back (it never lands). A unit
+    beside this run's unedited row joins it and skips the rule. Release counts no words: it takes a scrap hold back
+    only when this run's unedited row is beside it, and the unit then joins that row.
   - `would_change_existing` / `user_edited` (inside the assignment transaction, `run_fence`): the plan may only
     create a conversation, or add a unit of the same chain to the conversation this run is building, when that row
     carries no user edit (`user_title`, `starred`, `folder_user_set`,
@@ -82,9 +93,9 @@ nobody) and `BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_RUN_ID` (the pilot run id; 
     absorb any other conversation is refused, so placement never writes to an existing conversation. A row of this
     run that the user has since edited is not one the guard expects a unit to join, so a unit beside it takes the
     scrap rule instead of starting a short row of its own. Release does not recheck these two.
-- **Grouping.** A release that admits a unit releases the other held units of its chain, before and after it
-  (`pull_group`), each with its own release checks. Released units may project in any order: the first creates the
-  row (its chain reaches 150 words) and the rest join it as this run's units.
+- **Grouping.** Release takes back one unit per transaction, each with its own checks; the held scan reaches a
+  chain's other units on its own pages. Released units skip the predecessor check, so they may project in any order:
+  the first creates the row (its chain reaches 150 words) and the rest join it as this run's units.
 - **Home.** Assignment keeps a placed row `home_hidden` with reason `below_word_minimum` (the v3 reason, so v3
   outline context skips it too) while its transcript is under 150 words, and lists it again once a join brings it
   to 150 (`assignment_policy.gate_placed_home`, every assignment write to the row, placed or ordinary speech). The
@@ -103,6 +114,8 @@ nobody) and `BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_RUN_ID` (the pilot run id; 
     summaries already did (`summary_eligible`).
   - Ordinary speech that later joins a placed row keeps it quiet: the tier, `terminal_no_derived_effects`, the
     idle marker and `summary_blocked_reason` stay (`assignment_policy.apply_idle_contribution`).
+  - An ordinary plan never absorbs a placed row as a donor (`assignment_policy.placed_donors`): assignment replans
+    without it, so its quiet speech never moves into a row without the mark.
 - **Title and summary.** Every created row gets the idle backlog's `title_emoji` marker (`config/batch_idle_backlog.py`)
   with `projected_at`, `overview: true` and the run id. The marker dates the row from its projection for the 72 h
   enrichment age gate, so the row is not parked, and buys an automatic title call
@@ -114,11 +127,18 @@ nobody) and `BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_RUN_ID` (the pilot run id; 
   - Why `title_emoji` needed a change: it drops the overview, and its open-time summary is refused (409
     `idle_backlog`), so rows would carry a title and no summary. `title_emoji_full_on_open` runs the full pipeline
     (tasks, memories) on first open. The `overview` flag is the only addition.
+  - One title over the whole chain: while the row is under the Home gate (`home_hidden_reason ==
+    below_word_minimum`) an `overview` marker claims no call, since a title then would describe the first piece
+    only and replacing the stand-in ends every later claim. The join that lifts the gate claims it.
   - Retries: an `overview` marker may claim up to 3 calls (`idle_backlog.title_attempts`), one per automatic trigger
     while the stand-in title is still there. A failed call (`path=title,outcome=failed`, logged with the run id) or
     a write a later join fenced out leaves the stand-in, so the row's next automatic trigger (a join, a recovery
-    pass) retries. After 3 the row keeps its stand-in title. List those rows (no `structured.overview`) after each
-    step. Other idle markers keep their one-shot claim.
+    pass) retries. After 3 the row keeps its stand-in title. Other idle markers keep their one-shot claim.
+  - A single-piece row whose call failed has no later trigger. After each step run
+    `scripts/missing_target_placement_rows.py --uid <uid> --run <run>`: it counts the run's rows as `titled`,
+    `waiting` (under the Home gate) or `untitled` and prints the untitled ids, never text. `--retitle` titles those
+    rows through minimal redrive's operator path (`title_new_conversation`: title and overview, fenced on the row's
+    sync revision).
 - **Telemetry.** `omi_batch_pipeline_missing_target_placement_total{path=forward|release|title,outcome}` and an
   `event=batch_missing_target_placement path=... outcome=...` log line, with no owner, unit or target id (the title
   failure line names the run id).
@@ -134,7 +154,7 @@ already reached `_target_restorable`. Both now reach the placement check for adm
 The guard adds per decision: one tombstone query, one conversation query by `created_at`, one conversation query
 by span, one jobs query (`state`, `owner_key`, `capture_at` range 30 min either side, 64 rows; existing index) and,
 on the forward path only, up to 63 chain members read (each its job, receipt and stored result; placed members count
-nothing) until 150 words are counted. A release that admits a unit also releases its chain, one transaction each.
+nothing) until 150 words are counted. Release counts no words and reads no chain members.
 
 ## List and undo a run
 
@@ -143,7 +163,8 @@ drained (no admitted unit still `pending` or mid-chain). A chain only joins rows
 changed mid-chain leaves the rest of that chain refused as `would_change_existing`. Placed units' result receipts name
 their conversation, and every row a run created carries its id.
 
-- List, per owner: `users/{uid}/conversations` where `recovery_run_id == <run>` (automatic single-field index).
+- List, per owner: `users/{uid}/conversations` where `recovery_run_id == <run>` (automatic single-field index;
+  `scripts/missing_target_placement_rows.py`).
   A fleet-wide `collection_group` listing needs a declared collection-group field index first.
 - Undo, per row: skip any row that now carries a user-edit marker (above) and report it. Delete the rest without a
   tombstone, as the v3 rederive undo does (`database/conversations_v3_rederive.py`), because the user never deleted
@@ -154,7 +175,8 @@ their conversation, and every row a run created carries its id.
 
 Nobody is switched on until every rule above passes its tests. The chief of staff approves each step. Each step sets
 a new `BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_RUN_ID`; `_OWNERS` holds tags only, never uids. After each step, list
-the run's rows, check each has a title and an overview, and look at Home on that account.
+the run's rows with `scripts/missing_target_placement_rows.py` (retitle any `untitled`), and look at Home on that
+account.
 
 1. **The QA account.** It holds no piece, so first make one: a desktop recording whose target is never saved.
    1. Server settings for the QA account: live cap hold on, legacy sync draining or dark, and
