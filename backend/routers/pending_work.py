@@ -142,10 +142,10 @@ def _claim_item(uid: str, item_id: str, idempotency_key: str | None = None) -> t
         raise HTTPException(status_code=409, detail='not_retryable') from error
 
 
-# Each claimed retry runs inline, serially, inside the 1500 s durable request budget, so one Retry All
-# claims at most this many (well under that budget even at several minutes per reprocess); the rest
-# are counted in `remaining` and stay retryable for the next tap.
-RETRY_ALL_LIMIT = 5
+# Each claimed retry runs inline and serially under its own 165 s reprocess budget, and this POST has
+# no path override of the 600 s HTTP_POST_TIMEOUT, so one Retry All claims at most three (495 s); the
+# rest are counted in `remaining` and stay retryable for the next tap.
+RETRY_ALL_LIMIT = 3
 
 
 @router.post('/v1/attention-items/retry-all', response_model=AttentionRetryAllResponse)

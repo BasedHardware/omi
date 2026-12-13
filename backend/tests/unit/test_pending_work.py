@@ -729,7 +729,11 @@ def test_retry_all_claims_a_bounded_batch_and_counts_the_rest(database, http_cli
 
     monkeypatch.setattr(store, 'claim_in_transaction', claim)
     body = http_client.post('/v1/attention-items/retry-all', json={'idempotency_key': 'bound'}).json()
-    assert len(claimed) == routes.RETRY_ALL_LIMIT <= 25
+    assert len(claimed) == routes.RETRY_ALL_LIMIT
+    # Serial claimed retries must finish inside prod's 600 s HTTP_POST_TIMEOUT (this route has no override).
+    from utils.other.request_deadline import REPROCESS_REQUEST_BUDGET_SECONDS
+
+    assert routes.RETRY_ALL_LIMIT * REPROCESS_REQUEST_BUDGET_SECONDS < 600
     assert reads == [{'limit': store.LIMIT, 'scan_limit': store.SCAN_LIMIT}]
     # Deferred items are a count, never per-item rows: the response and its stored receipt stay bounded.
     assert body == {'operations': [], 'remaining': total - routes.RETRY_ALL_LIMIT}
