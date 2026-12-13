@@ -18,9 +18,10 @@ SCRIPTS = ROOT / '.github/scripts'
 # because it boots an interpreter and imports yaml plus the listen runtime. CI's shard
 # runs one pytest process per core, so the spawn competes with the whole suite: run
 # 49126037264 attempt 1 shard 5/8 tripped a 5 s bound here and the same commit passed
-# on attempt 2. The budget only has to bound a hang (the per-file wall is 300 s), so
-# stay well above the measured start instead of re-flaking on runner load.
-SCRIPT_START_SECONDS = 60
+# on attempt 2. The budget only has to bound a hang, and this file spawns the producer
+# 16 times in one pytest process, so it also has to stay inside test.sh's 300 s
+# per-file wall: 16 x 15 s = 240 s. That is still 7x the measured cold start.
+SCRIPT_START_SECONDS = 15
 sys.path.insert(0, str(SCRIPTS))
 spec = importlib.util.spec_from_file_location('listen_overlay_evidence', SCRIPTS / 'listen_overlay_evidence.py')
 evidence = importlib.util.module_from_spec(spec)
