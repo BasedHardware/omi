@@ -2100,7 +2100,7 @@ checks:
     command: ["python3", "plugins/test_db_notion_state_token_consume.py"]
     triggers: ["plugins/db.py", "plugins/test_db_notion_state_token_consume.py"]
     lanes: ["local", "ci"]
-    reason: "the state-token helper rename moved the record's Redis key prefix, so a linking attempt issued before a rolling deploy would be rejected; consume must still redeem records under the retired prefix, exactly once"
+    reason: "a Notion linking-state record must live under the one Redis key prefix both the old and the new build consume, or the redirect lands on the other side of a rolling deploy and the callback is rejected; the suite pins old-write/new-consume and new-write/old-consume redemption, exactly once each"
   - id: hive-update-task-status-tests
     command: ["python3", "plugins/omi-hive-app/test_update_task_status.py"]
     triggers: ["plugins/omi-hive-app/**", ".github/checks-manifest.yaml"]

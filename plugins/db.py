@@ -555,17 +555,24 @@ def get_notion_database_id(uid: str) -> str:
     return _get_scalar(uid, 'notion_database_id')
 
 
+# Write prefix for single-use Notion linking-state records: it is the
+# previous release's prefix, so both this build and any previous revision
+# still serving traffic consume it natively. Holding each token under exactly
+# this one prefix — never a second copy — keeps redemption single-use on both
+# sides of a rolling deploy.
+_NOTION_STATE_KEY_PREFIX = 'notion_oauth_state:'
+
+# Prefix the deployed build's helper writes. Read-only here: in-flight records
+# already stored under it stay redeemable through the fallback below until
+# their TTL passes, and it is never written — each token exists under exactly
+# one prefix, so redemption stays single-use. A later PR removes this prefix
+# and the fallback once no serving revision writes it.
+_TRANSITIONAL_NOTION_STATE_KEY_PREFIX = 'notion_state_token:'
+
+
 def store_notion_state_token(state: str, signed_record: str, ttl: int):
     """Store a single-use Notion OAuth state record; it self-expires after ``ttl`` seconds."""
-    r.setex(f'notion_state_token:{state}', ttl, signed_record)
-
-
-# Key prefix written by the previous release's state store, retired by the
-# helper rename. Kept read-only: an in-flight linking attempt issued before a
-# rolling deploy lands on records under this prefix, and the consume below
-# must still redeem it. Never written here — each token exists under exactly
-# one prefix, so redemption stays single-use.
-_RETIRED_NOTION_STATE_KEY_PREFIX = 'notion_oauth_state:'
+    r.setex(f'{_NOTION_STATE_KEY_PREFIX}{state}', ttl, signed_record)
 
 
 def consume_notion_state_token(state: str) -> Optional[str]:
@@ -575,11 +582,12 @@ def consume_notion_state_token(state: str) -> Optional[str]:
     operation: a separate GET then DELETE lets concurrent callbacks carrying the
     same state each read the value before either delete runs. GETDEL removes it
     atomically, so only the first callback receives the record; every later one
-    sees None.
+    sees None. Records the deployed build wrote land on the transitional
+    prefix first read below.
     """
-    val = r.getdel(f'notion_state_token:{state}')
+    val = r.getdel(f'{_TRANSITIONAL_NOTION_STATE_KEY_PREFIX}{state}')
     if not val:
-        val = r.getdel(f'{_RETIRED_NOTION_STATE_KEY_PREFIX}{state}')
+        val = r.getdel(f'{_NOTION_STATE_KEY_PREFIX}{state}')
     return val.decode('utf-8') if val else None
 
 

@@ -3,7 +3,7 @@
   "id": "FC-storage-key-rename-orphans-in-flight-records",
   "family": "cross-boundary-contract",
   "violated_contract": "Renaming the key or prefix under which a stateful store keeps its records is a contract change with the previous release: every record written under the old key that can still be legitimately redeemed must stay reachable until its natural expiry, or each holder's in-flight operation fails for as long as a rolling deploy overlaps versions. The new build's read path must consume the retired key exactly as atomically as the current one.",
-  "canonical_prevention": "Treat a storage-key rename as a read-compatibility migration: keep a fallback read of the retired key on the miss path, consume it with the same atomic operation so redemption stays single-use, never write the retired key (dual writes let the other version redeem a second copy), and pin both directions in a hermetic suite over the real store helper that fails while the fallback is missing.",
+  "canonical_prevention": "Treat a storage-key rename as a two-sided contract with the previous release, not a read-compatibility one: while any previous revision can still serve, write each record under the one prefix both versions consume (the retired one, which the old build reads natively), reach any prefix a serving build may still have written through an atomic fallback read on the miss path so redemption stays single-use, never hold one token under two prefixes (dual writes let the other version redeem a second copy), and pin both directions — old-write/new-consume and new-write/old-consume — in a hermetic suite over the real store helper.",
   "canonical_prevention_artifact": [
     "plugins/db.py",
     "plugins/test_db_notion_state_token_consume.py"
