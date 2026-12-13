@@ -37,33 +37,22 @@ type Stats struct {
 	Busy, Empty, IPC, Elapsed   time.Duration
 }
 
-type ticket struct {
-	client Client
-	pcm    []byte
-}
-
-func (t ticket) dispatch(ctx context.Context, id uint64, lease Lease) (Reply, bool, error) {
-	checked, ok := lease.(CheckedLease)
-	if !ok {
-		return t.client.Infer(ctx, id, t.pcm, 0)
-	}
-	if err := checked.Authorize(ctx); err != nil {
-		return Reply{}, false, err
-	}
-	return t.client.infer(ctx, id, t.pcm, 0, checked)
+// A slot is returned exactly once, after every assigned attempt has settled.
+type slot struct {
+	client              Client
+	remaining           int
+	retire              bool
+	busy, wait, elapsed time.Duration
 }
 
 type event struct {
-	id      uint64
-	pcm     []byte
-	send    chan ticket
-	lost    <-chan struct{}
-	at      time.Time
-	client  *Client
-	retire  bool
-	reply   Reply
-	elapsed time.Duration
-	err     error
+	id   uint64
+	req  *request
+	send chan *slot
+	lost <-chan struct{}
+	at   time.Time
+	slot *slot
+	err  error
 }
 
 func prepare(ctx context.Context, lease Lease, u gpufeed.Unit) ([]byte, error) {
@@ -102,8 +91,10 @@ func attempt[L Lease](ctx context.Context, src Source[L], u gpufeed.Unit, c cloc
 		end.err = err
 		return
 	}
-	send := make(chan ticket)
-	events <- event{id: u.ID, pcm: pcm, send: send, lost: leaseCtx.Done(), at: c.Now()}
+	req := newRequest(leaseCtx, u.ID, pcm, lease)
+	defer req.lose()
+	send := make(chan *slot)
+	events <- event{id: u.ID, req: req, send: send, lost: leaseCtx.Done(), at: c.Now()}
 	select {
 	case <-leaseCtx.Done():
 		end.err = leaseCtx.Err()
@@ -112,10 +103,16 @@ func attempt[L Lease](ctx context.Context, src Source[L], u gpufeed.Unit, c cloc
 			end.err = context.DeadlineExceeded
 			return
 		}
-		end.client = &t.client
-		start := c.Now()
-		end.reply, end.retire, end.err = t.dispatch(leaseCtx, u.ID, lease)
-		end.elapsed = c.Now().Sub(start)
+		end.slot = t
+		if checked, ok := lease.(CheckedLease); ok {
+			req.err = checked.Authorize(leaseCtx)
+			if req.err == nil {
+				req.err = req.check()
+			}
+		}
+		close(req.ready)
+		<-req.done
+		end.err = req.err
 		if errors.Is(end.err, ErrInference) && leaseCtx.Err() == nil {
 			if reporter, ok := lease.(interface{ Fail(context.Context) error }); ok {
 				end.err = errors.Join(end.err, reporter.Fail(leaseCtx))
@@ -125,7 +122,7 @@ func attempt[L Lease](ctx context.Context, src Source[L], u gpufeed.Unit, c cloc
 			end.err = leaseCtx.Err()
 		}
 		if end.err == nil {
-			end.err = lease.Publish(leaseCtx, end.reply)
+			end.err = lease.Publish(leaseCtx, req.reply)
 		}
 	}
 }
@@ -140,27 +137,53 @@ type pool struct {
 func (p *pool) receive(e event) {
 	if e.send != nil {
 		p.waiting[e.id] = e
-		p.feed.Ready(e.id, e.pcm, e.at)
+		p.feed.Ready(e.id, e.req.pcm, e.at)
 		return
 	}
 	delete(p.waiting, e.id)
-	p.feed.Finish(e.id, e.retire)
-	if e.retire {
-		p.stats.Retired++
-	} else if e.client != nil {
-		p.idle = append(p.idle, *e.client)
+	p.feed.Finish(e.id)
+	if e.slot != nil {
+		e.slot.remaining--
+		if e.slot.remaining == 0 {
+			p.release(e.slot)
+		}
 	}
 	if e.err != nil {
 		p.stats.Dropped++
-		return
+	} else {
+		p.stats.Published++
 	}
-	p.stats.Published++
-	p.stats.Busy += e.reply.Busy
-	p.stats.Empty += e.reply.Wait
-	p.stats.IPC += e.elapsed - e.reply.Busy - e.reply.Wait
 }
 
-func (p *pool) dispatch(now time.Time) time.Duration {
+func (p *pool) release(s *slot) {
+	p.feed.ReleaseSlot(s.retire)
+	if s.retire {
+		p.stats.Retired++
+	} else {
+		p.idle = append(p.idle, s.client)
+	}
+	p.stats.Busy += s.busy
+	p.stats.Empty += s.wait
+	p.stats.IPC += s.elapsed - s.busy - s.wait
+}
+
+func (s *slot) run(batch []*request, c clock.Clock) {
+	start := c.Now()
+	for _, r := range batch {
+		<-r.ready
+	}
+	s.retire = s.client.exchange(batch)
+	s.elapsed = c.Now().Sub(start)
+	for _, r := range batch {
+		s.busy += r.reply.Busy
+		s.wait += r.reply.Wait
+	}
+	for _, r := range batch {
+		close(r.done)
+	}
+}
+
+func (p *pool) dispatch(now time.Time, c clock.Clock, wg *sync.WaitGroup) time.Duration {
 	for {
 		id, wake := p.feed.Expired(now)
 		if id != 0 {
@@ -170,18 +193,29 @@ func (p *pool) dispatch(now time.Time) time.Duration {
 			p.feed.Ready(id, nil, now)
 			continue
 		}
-		u, pcm, ok := p.feed.Take(now)
-		if !ok {
+		ids := p.feed.Take(now)
+		if len(ids) == 0 {
 			return wake
 		}
-		e := p.waiting[u.ID]
-		delete(p.waiting, u.ID)
 		n := len(p.idle) - 1
-		select {
-		case e.send <- ticket{p.idle[n], pcm}:
-			p.idle = p.idle[:n]
-		case <-e.lost: // Its terminal event will release the reservation.
+		s := &slot{client: p.idle[n]}
+		p.idle = p.idle[:n]
+		var batch []*request
+		for _, unit := range ids {
+			e := p.waiting[unit]
+			delete(p.waiting, unit)
+			select {
+			case e.send <- s:
+				batch = append(batch, e.req)
+			case <-e.lost: // The terminal event still releases this owner.
+			}
 		}
+		s.remaining = len(batch)
+		if len(batch) == 0 {
+			p.release(s)
+			continue
+		}
+		wg.Go(func() { s.run(batch, c) })
 	}
 }
 
@@ -193,7 +227,7 @@ func Run[L Lease](ctx context.Context, src Source[L], units []gpufeed.Unit, clie
 		return Stats{}, err
 	}
 	p := pool{feed: feed, waiting: make(map[uint64]event), idle: append([]Client(nil), clients...)}
-	events := make(chan event, 2*len(clients)*(limits.AheadPerConsumer+1))
+	events := make(chan event, 2*len(clients)*(limits.AheadPerConsumer+limits.BatchSize))
 	runCtx, stop := context.WithCancel(ctx)
 	var wg sync.WaitGroup
 	defer wg.Wait()
@@ -203,10 +237,17 @@ func Run[L Lease](ctx context.Context, src Source[L], units []gpufeed.Unit, clie
 		if ctx.Err() != nil {
 			return p.stats, ctx.Err()
 		}
+		// Coalesce only already-delivered readiness. Never wait for a full batch.
+		for range len(events) {
+			p.receive(<-events)
+		}
+		if feed.Done() {
+			break
+		}
 		if p.stats.Retired == len(clients) {
 			return p.stats, errors.New("no healthy consumers")
 		}
-		wake := p.dispatch(c.Now())
+		wake := p.dispatch(c.Now(), c, &wg)
 		// Integrate free slots only while no eligible work can be assigned.
 		idle, since := len(p.idle), c.Now()
 		for {

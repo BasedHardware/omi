@@ -7,6 +7,11 @@ go run ./cmd/gpufeed --bench
 go run ./cmd/gpufeed --workers 3 clip1.wav clip2.wav
 ```
 
+Use `--batch-size 1` for single-unit dispatch. The default is eight. A flight
+takes only units already ready when a slot opens, so its membership can differ
+from consecutive eight-unit chunks of a corpus. Parakeet packs windows across
+members, and different membership can change model output.
+
 Both commands use local simulator processes, one socket per process. Supply only
 approved local canonical PCM16 WAVs. No queue, cloud, model loading, persistent
 write, or deployment is connected. The corpus path changes PCM and duration
@@ -16,8 +21,9 @@ accounting. The simulator always charges a fixed kernel time per unit.
 
 | Rule | Test |
 | --- | --- |
-| Reserve PCM before starting I/O. Bound preparing plus ready by 1,800 seconds, 57,600,000 PCM bytes and four credits per live consumer. Each running consumer holds at most one additional unit. Treat input order as owner order. | `TestCreditAndOrdering` |
+| Reserve PCM before starting I/O. Bound preparing plus ready by 1,800 seconds, 57,600,000 PCM bytes and three flights of preparation credits per live consumer (minimum four units). Each running consumer holds one additional flight. Treat input order as owner order. | `TestCreditAndOrdering` |
 | Prefer fresh owner heads. Reserve one of multiple slots while a fresh head prepares. Steal ready work in 30-second duration buckets, then claim order. Promote the oldest within its priority class after 7.5 seconds. Expire at 15 seconds from authorization. | `TestFreshReservationBucketsAndExpiry`, `TestLongClipAgesAheadOfShortBucket` |
+| Dispatch up to eight eligible units on one slot without waiting to fill it. Preserve the last fresh slot. | `TestFlightCreditsAndShortDrain`, `TestFlightPreservesFreshReservation` |
 | Accept exact sample counts and only canonical, mono, uncompressed, little-endian 16 kHz PCM16. | `TestPCM` |
 | Use the same input trace for all three arms. | `TestTrace` |
 

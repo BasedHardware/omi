@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
+from types import SimpleNamespace
 import json
 import socket
 import struct
@@ -88,6 +89,93 @@ def test_real_pipeline_worker_preserves_model_contract(monkeypatch):
     assert result['payload']['words'][0]['word'] == 'hello'
     words.transcribe_batch.assert_called_once()
     diarize.assert_called_once()
-    assert runner.samples is runner.item is runner.payload is None
+    assert not runner.inputs and not runner.payloads
     with pytest.raises(ValueError):
         runner.infer(1, samples[:-1])
+
+
+def test_flight_one_model_call_mixed_results_and_crossed_cancel(monkeypatch):
+    monkeypatch.setenv('STT_CAP_OFFLINE_ENFORCEMENT', 'true')
+    entered, release = threading.Event(), threading.Event()
+    calls = []
+
+    def build(*, decode, persist):
+        def process_batch(items, *, authorize_dispatch):
+            calls.append([item.segment_id for item in items])
+            assert [runner.worker.language_of(item) for item in items] == ['de', 'en'] * 4
+            for item in items:
+                assert decode(item).tolist() == [int(item.segment_id) / 32768]
+            entered.set()
+            assert release.wait(3)
+            assert authorize_dispatch({'1', '2', '3'}) == {'1': None, '3': None}
+            results = []
+            for item in reversed(items):
+                if item.segment_id == '4':
+                    continue  # Missing terminal result must not shift its neighbors.
+                if item.segment_id == '5':
+                    results.append(worker.FailedWork('5', 0.5, None))
+                    continue
+                persist(item, {'id': item.segment_id})
+                results.append(worker.WorkResult(item.segment_id, 'memory:only', 'success'))
+            return results
+
+        return SimpleNamespace(process_batch=process_batch, timings=SimpleNamespace())
+
+    runner = worker.RealRunner(build_worker=build)
+    client, server = socket.socketpair()
+    with ThreadPoolExecutor(max_workers=1) as pool, server, client:
+        client.settimeout(5)
+        server.settimeout(5)
+        task = pool.submit(worker.serve, server, runner)
+        worker.respond(client, worker.FLIGHT, 8)
+        for unit in range(1, 9):
+            hints = json.dumps({'language': 'de' if unit % 2 else 'en', 'language_receipt_enabled': False}).encode()
+            worker.respond(
+                client, worker.CHECKED_WORK, unit, struct.pack('!I', len(hints)) + hints + struct.pack('<h', unit)
+            )
+        assert entered.wait(3)
+        worker.respond(client, worker.CANCEL, 2)
+        release.set()
+        for unit in (1, 3):
+            assert worker.header(client) == (0, worker.RECHECK, unit)
+            worker.respond(client, worker.GRANTED, unit)
+        for unit in range(1, 9):
+            size, kind, actual = worker.header(client)
+            assert actual == unit
+            if unit in (2, 4):
+                assert (size, kind) == (0, worker.CANCELLED if unit == 2 else worker.FAILED)
+                continue
+            assert kind == worker.RESULT
+            reply = json.loads(worker.read_exact(client, size))
+            assert (reply['busy_ns'] > 0) == (unit == 1)
+            if unit == 5:
+                assert reply['result']['outcome'] == 'fail'
+            else:
+                assert reply['result']['payload'] == {'id': str(unit)}
+        worker.respond(client, worker.CANCEL, 1)
+        client.shutdown(socket.SHUT_WR)
+        with pytest.raises(EOFError):
+            task.result(timeout=3)
+    assert calls == [list('12345678')]
+    assert not runner.inputs and not runner.payloads and not runner.languages
+
+
+@pytest.mark.parametrize('count', [1, 9])
+def test_flight_count_bounds(count):
+    client, server = socket.socketpair()
+    with client, server:
+        worker.respond(client, worker.FLIGHT, count)
+        with pytest.raises(ValueError, match='flight count'):
+            worker.serve(server, worker.Sim())
+
+
+def test_flight_pcm_budget_and_duplicate_handles(monkeypatch):
+    monkeypatch.setattr(worker, 'MAX_PCM', 10)
+    for unit in (1, 2):
+        client, server = socket.socketpair()
+        with client, server:
+            worker.respond(client, worker.FLIGHT, 2)
+            send(client, 1)
+            send(client, unit)
+            with pytest.raises(ValueError):
+                worker.serve(server, worker.Sim())

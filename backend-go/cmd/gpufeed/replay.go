@@ -13,9 +13,10 @@ import (
 )
 
 type replay struct {
-	language string
-	units    []gpufeed.Unit
-	paths    []string
+	batchSize int
+	language  string
+	units     []gpufeed.Unit
+	paths     []string
 }
 
 func inputs(n int, paths []string) (replay, error) {

@@ -18,6 +18,7 @@ import (
 func main() {
 	bench := flag.Bool("bench", false, "compare the serial Python pump and two/three Go-fed consumers")
 	n := flag.Int("units", 36, "synthetic unit count (positional WAV files override this)")
+	batchSize := flag.Int("batch-size", gpufeed.MaxBatchUnits, "maximum units per flight (1-8)")
 	workers := flag.Int("workers", 2, "independent consumer processes for a single replay")
 	mode := flag.String("mode", "sim", "sim or real (requires cached joint GPU image)")
 	language := flag.String("language", "", "declared language of approved local WAVs")
@@ -27,13 +28,15 @@ func main() {
 
 	var err error
 	switch {
+	case *batchSize < 1 || *batchSize > gpufeed.MaxBatchUnits:
+		err = errors.New("batch size must be in [1,8]")
 	case *mode != "sim" && *mode != "real", *mode == "real" && (*bench || *workers < 1 || *workers > 3), *mode == "sim" && (*remote || *language != ""):
 		err = errors.New("invalid mode or worker count")
 	case *remote:
 		if *language != "" || flag.NArg() != 0 {
 			err = errors.New("leased work cannot use local inputs")
 		} else {
-			err = devWindow(ctx, *workers)
+			err = devWindow(ctx, *workers, *batchSize)
 		}
 	case *mode == "real" && (flag.NArg() == 0 || *language == ""):
 		err = errors.New("real replay requires WAV files and --language")
@@ -41,6 +44,7 @@ func main() {
 		var r replay
 		r, err = inputs(*n, flag.Args())
 		r.language = *language
+		r.batchSize = *batchSize
 		if err == nil {
 			counts := []int{*workers}
 			if *bench {
@@ -97,7 +101,7 @@ func (r replay) measure(ctx context.Context, n int, baseline bool) (out gpuipc.S
 	if baseline {
 		return r.serial(ctx, workers.clients)
 	}
-	return gpuipc.Run(ctx, r, r.units, workers.clients, gpufeed.DefaultLimits(), clock.System{})
+	return gpuipc.Run(ctx, r, r.units, workers.clients, limitsFor(r.batchSize), clock.System{})
 }
 
 // Static per-process FIFO lanes model head-of-line blocking. The same PCM

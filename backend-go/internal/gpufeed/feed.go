@@ -11,6 +11,9 @@ import (
 // BytesPerSecond is 16 kHz, mono, signed little-endian PCM16.
 const BytesPerSecond = 32000
 
+// MaxBatchUnits is the maximum number of units in one model flight.
+const MaxBatchUnits = 8
+
 // Unit contains opaque, local handles. The input order is the owner's order.
 type Unit struct {
 	ID      uint64
@@ -21,14 +24,14 @@ type Unit struct {
 
 // Limits bound preparing + ready audio, independently of busy GPU slots.
 type Limits struct {
-	AudioSeconds, Bytes, AheadPerConsumer int
-	MaxAge                                time.Duration
+	AudioSeconds, Bytes, AheadPerConsumer, BatchSize int
+	MaxAge                                           time.Duration
 }
 
 // DefaultLimits matches the pipeline's 1800s lookahead. The age and depth
 // are prototype settings, not live lease or authorization policy.
 func DefaultLimits() Limits {
-	return Limits{1800, 1800 * BytesPerSecond, 4, 15 * time.Second}
+	return Limits{1800, 1800 * BytesPerSecond, 3 * MaxBatchUnits, MaxBatchUnits, 15 * time.Second}
 }
 
 type entry struct {
@@ -40,15 +43,15 @@ type entry struct {
 
 // Feed owns reservations from claim through terminal disposition.
 type Feed struct {
-	limits                    Limits
-	pending                   []Unit
-	active                    []*entry
-	consumers, busy, reserved int
+	limits                             Limits
+	pending                            []Unit
+	active                             []*entry
+	consumers, busy, running, reserved int
 }
 
 // New validates the window before making any claim.
 func New(units []Unit, consumers int, limits Limits) (*Feed, error) {
-	if consumers < 1 || limits.AheadPerConsumer < 1 || limits.MaxAge <= 0 || limits.AudioSeconds < 1 || limits.AudioSeconds > 1800 || limits.Bytes < 2 {
+	if limits.BatchSize < 1 || limits.BatchSize > MaxBatchUnits || consumers < 1 || limits.AheadPerConsumer < 1 || limits.MaxAge <= 0 || limits.AudioSeconds < 1 || limits.AudioSeconds > 1800 || limits.Bytes < 2 {
 		return nil, errors.New("invalid credits")
 	}
 	seen := make(map[uint64]bool)
@@ -69,7 +72,7 @@ func (f *Feed) Done() bool { return len(f.pending)+len(f.active) == 0 }
 // size *before* I/O. A slow owner cannot block other owners. Prefer fresh
 // owner heads, even if the cold backlog would otherwise consume every credit.
 func (f *Feed) Claim() (Unit, bool) {
-	if len(f.active)-f.busy >= f.consumers*f.limits.AheadPerConsumer {
+	if len(f.active)-f.running >= f.consumers*f.limits.AheadPerConsumer {
 		return Unit{}, false
 	}
 	seen := make(map[uint64]bool)
@@ -151,7 +154,29 @@ func (f *Feed) before(a, b *entry, now time.Time) bool {
 
 // Take steals from the shared ready set, preferring fresh then short buckets,
 // FIFO within a bucket. Reserve the last free slot while a fresh head prepares.
-func (f *Feed) Take(now time.Time) (Unit, []byte, bool) {
+func (f *Feed) Take(now time.Time) []uint64 {
+	if f.busy >= f.consumers {
+		return nil
+	}
+	var ids []uint64
+	for len(ids) < f.limits.BatchSize {
+		best := f.next(now)
+		if best == nil {
+			break
+		}
+		best.running = true
+		f.running++
+		f.reserved -= len(best.pcm)
+		best.pcm = nil
+		ids = append(ids, best.ID)
+	}
+	if len(ids) > 0 {
+		f.busy++
+	}
+	return ids
+}
+
+func (f *Feed) next(now time.Time) *entry {
 	var best *entry
 	freshPending := false
 	for _, a := range f.active {
@@ -168,30 +193,29 @@ func (f *Feed) Take(now time.Time) (Unit, []byte, bool) {
 	}
 	free := f.consumers - f.busy
 	if best == nil || free <= 0 || (free == 1 && f.consumers > 1 && freshPending && !best.Fresh) {
-		return Unit{}, nil, false
+		return nil
 	}
-	best.running = true
-	f.busy++
-	f.reserved -= len(best.pcm)
-	pcm := best.pcm
-	best.pcm = nil
-	return best.Unit, pcm, true
+	return best
 }
 
-// Finish releases an owner only after a terminal event. A failed connection
-// permanently removes that consumer's credits, leaving peers operational.
-func (f *Feed) Finish(id uint64, retire bool) {
+// ReleaseSlot returns one drained flight's credit, retiring broken connections.
+func (f *Feed) ReleaseSlot(retire bool) {
+	f.busy--
+	if retire {
+		f.consumers--
+	}
+}
+
+// Finish releases an owner only after a terminal event.
+func (f *Feed) Finish(id uint64) {
 	for i, a := range f.active {
 		if a.ID != id {
 			continue
 		}
 		if a.running {
-			f.busy--
+			f.running--
 		} else {
 			f.reserved -= 2 * a.Samples
-		}
-		if retire {
-			f.consumers--
 		}
 		f.active = slices.Delete(f.active, i, i+1)
 		return

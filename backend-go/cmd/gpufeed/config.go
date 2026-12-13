@@ -48,7 +48,14 @@ func workerEnv() []string {
 	return env
 }
 
-func devWindow(ctx context.Context, n int) (retErr error) {
+func limitsFor(size int) gpufeed.Limits {
+	limits := gpufeed.DefaultLimits()
+	limits.BatchSize = size
+	limits.AheadPerConsumer = max(4, 3*size)
+	return limits
+}
+
+func devWindow(ctx context.Context, n, size int) (retErr error) {
 	origin, audience := os.Getenv("GPUFEED_DEV_ORIGIN"), os.Getenv("GPUFEED_DEV_AUDIENCE")
 	if origin == "" || audience == "" || os.Getenv("ENVIRONMENT") != "dev" {
 		return errors.New("explicit dev environment, origin and audience required")
@@ -84,7 +91,7 @@ func devWindow(ctx context.Context, n int) (retErr error) {
 	if err = g.start(ctx, n, false); err != nil {
 		return err
 	}
-	window, err := client.Pull(ctx, n, n-1)
+	window, err := client.Pull(ctx, n*size, (n-1)*size)
 	if err != nil {
 		return err
 	}
@@ -92,7 +99,7 @@ func devWindow(ctx context.Context, n int) (retErr error) {
 	if len(window.Units) == 0 {
 		return errors.New("no dev work available")
 	}
-	stats, err := gpuipc.Run(ctx, window, window.Units, g.clients, gpufeed.DefaultLimits(), clock.System{})
+	stats, err := gpuipc.Run(ctx, window, window.Units, g.clients, limitsFor(size), clock.System{})
 	fmt.Printf("dev_claimed=%d published=%d dropped=%d retired=%d wall_s=%.4f\n", len(window.Units), stats.Published, stats.Dropped, stats.Retired, stats.Elapsed.Seconds())
 	if err == nil && stats.Published != len(window.Units) {
 		return errors.New("incomplete dev qualification")
