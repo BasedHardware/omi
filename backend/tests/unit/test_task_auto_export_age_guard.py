@@ -103,6 +103,7 @@ def test_both_first_processing_delivery_orders_skip_old_conversations(writer, mo
 
     monkeypatch.setattr(process_conversation, 'plan_replacement', planned)
     process_conversation._write_action_items('uid-1', conversation(finished_at=OLD))
+    assert writer == []
     process_conversation._write_action_items('uid-1', conversation(finished_at=RECENT))
     assert writer == [['t1']]
 
