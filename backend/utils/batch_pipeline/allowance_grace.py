@@ -26,6 +26,7 @@ from database import allowance_grace as grace_db
 from utils import support_credit
 from config.support_credit import FIELD
 from utils.batch_pipeline.allowance_hold import FREE_PLANS
+from utils.observability.reasons import AllowanceGraceOutcome, ReasonFamily, reason_label
 
 logger = logging.getLogger(__name__)
 
@@ -130,7 +131,7 @@ class AutoGrace:
             logger.warning('event=batch_allowance_auto_grace outcome=failed exception_type=%s', type(error).__name__)
             outcome = 'failed'
         if outcome:
-            GRACE.labels(outcome=outcome).inc()
+            GRACE.labels(outcome=reason_label(ReasonFamily.WORK_OUTCOME, outcome, AllowanceGraceOutcome)).inc()
         return outcome == 'granted'
 
     def _offer(self, owner: dict, now: float) -> str | None:
