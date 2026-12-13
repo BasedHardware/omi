@@ -1,6 +1,6 @@
 """Internal Scheduler entrypoint for the automatic summary retry sweep (SCA-6950)."""
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response
 
 from database.firestore_read_origin import read_origin
 from routers.pending_work import run_claimed_retry
@@ -12,5 +12,8 @@ router = APIRouter()
 
 @router.post('/v2/summary-auto-retry/sweep', include_in_schema=False)
 @read_origin('job:summary_auto_retry_sweep')
-async def sweep_summary_auto_retry(_retry_count: int = Depends(verify_cloud_tasks_oidc)):
-    return await run_pass(run_claimed_retry)
+async def sweep_summary_auto_retry(response: Response, _retry_count: int = Depends(verify_cloud_tasks_oidc)):
+    counts = await run_pass(run_claimed_retry)
+    if (counts.get('failed') or counts.get('error')) and not counts.get('succeeded'):
+        response.status_code = 503
+    return counts

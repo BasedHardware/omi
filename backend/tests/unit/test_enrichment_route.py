@@ -1580,9 +1580,11 @@ def _provider_sweep(monkeypatch, sweep, sweep_running=lambda *, now: (3, 0), swe
 
 @pytest.mark.parametrize('near_expiry', [2, None], ids=['current', 'legacy'])
 def test_maintenance_sweeps_the_outbox_and_admits_summary_debt(rows, monkeypatch, near_expiry):
+    from utils.conversations import final_pass_retry
     from services import summary_debt_repair
     from database.outbox import SweepCounts
 
+    monkeypatch.setattr(final_pass_retry, 'sweep', lambda **kw: 0)
     monkeypatch.setattr(ENRICHMENT_OUTBOX, 'sweep', lambda *, now, limit=100: SweepCounts(2, 0, 1, 0))
     _provider_sweep(monkeypatch, lambda *, now, limit=100: SweepCounts(4, 1, 2, 1))
     tick_counts = {'scanned': 5, 'admitted': 3, 'errors': 0, 'expired_seen': 2}
@@ -1621,7 +1623,7 @@ def test_maintenance_sweeps_the_outbox_and_admits_summary_debt(rows, monkeypatch
     }
 
 
-def test_maintenance_counts_a_summary_debt_failure_without_5xx(rows, client, monkeypatch):
+def test_maintenance_acknowledges_provider_progress_despite_summary_debt_failure(rows, client, monkeypatch):
     from services import summary_debt_repair
     from database.outbox import SweepCounts
 
