@@ -99,7 +99,10 @@ async def _fetch_and_score() -> Tuple[str, Dict[str, Any]]:
 
 
 def _refresh_needed(now: float) -> bool:
-    return monotonic() >= _cache["retry_at"] and (_cache["provider"] is None or now - _cache["ts"] > TTL_SECONDS)
+    # A cold-start fallback has a fresh timestamp but should retry at the failure deadline.
+    if _cache["retry_at"]:
+        return monotonic() >= _cache["retry_at"]
+    return _cache["provider"] is None or now - _cache["ts"] > TTL_SECONDS
 
 
 @router.get("/v1/auto/model-pick", response_model=AutoModelPick)

@@ -5,6 +5,7 @@ import httpx
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from routers import auto_model
 from routers.auto_model import router, _reset_cache, _score
 from utils.other.endpoints import get_current_user_uid
 
@@ -271,6 +272,32 @@ def test_auto_model_pick_cache_refresh_after_ttl(client, monkeypatch):
     assert resp2.json()["updated_at"] == 1000.0 + 86401.0
 
 
+def test_auto_model_pick_retries_cold_start_failure_after_backoff(client, monkeypatch):
+    tick = 100.0
+    attempts = 0
+
+    async def fetch():
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise httpx.TimeoutException("Score request timed out")
+        return "gptRealtime2", {"scores": {"gptRealtime2": 0.9}}
+
+    monkeypatch.setattr(auto_model, "monotonic", lambda: tick)
+    monkeypatch.setattr(auto_model, "_fetch_and_score", fetch)
+    fallback = client.get("/v1/auto/model-pick").json()
+    assert fallback["provider"] == "geminiFlashLive"
+    tick += auto_model.REFRESH_FAILURE_BACKOFF_SECONDS - 1
+    assert client.get("/v1/auto/model-pick").json() == fallback
+    assert attempts == 1
+
+    tick += 1
+    recovered = client.get("/v1/auto/model-pick").json()
+    assert recovered["provider"] == "gptRealtime2"
+    assert client.get("/v1/auto/model-pick").json() == recovered
+    assert attempts == 2
+
+
 def test_auto_model_pick_stale_cache_preserved_on_refresh_failure(client, monkeypatch):
     monkeypatch.setenv("ARTIFICIALANALYSIS_API_KEY", "test_key")
 
@@ -294,8 +321,6 @@ def test_auto_model_pick_stale_cache_preserved_on_refresh_failure(client, monkey
     resp1 = client.get("/v1/auto/model-pick")
     assert resp1.status_code == 200
     assert resp1.json()["provider"] == "gptRealtime2"
-
-    from routers import auto_model
 
     tick = [100.0]
     attempts = 0
