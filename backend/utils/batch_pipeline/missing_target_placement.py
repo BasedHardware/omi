@@ -21,6 +21,7 @@ layer never imports it.
 import logging
 
 from config.batch_pipeline import missing_target_placement_admits, missing_target_placement_run_id
+from config.policy import ProjectionPolicy
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_projection_protocol import PROJECTION_HEAD_BLOCK_TYPE, PROJECTION_HEAD_BLOCKED_SINCE
 from database.batch_pipeline_projection_release import PLACEMENT_REFUSAL_FIELD
@@ -29,6 +30,8 @@ from utils.batch_pipeline.contracts import WorkItem
 from utils.batch_pipeline.missing_target_placement_metrics import PLACEMENTS
 from utils.batch_pipeline.projection_hold_policy import capture_settled
 from utils.batch_pipeline.projection_park import PARK_REASON_FIELD
+from utils.batch_pipeline.projection_parts import split_result
+from utils.batch_pipeline.projection_segments import admitted_segments
 from utils.batch_pipeline.scheduler import owner_key
 from utils.sync.assignment_errors import SyncAssignmentConflict, SyncAssignmentConflictReason, SyncAssignmentSuperseded
 
@@ -132,10 +135,12 @@ def assign_or_place(assign, binding, job, projector):
 
 
 def _member_words(projector, segment_id: str) -> int | None:
-    """Words a chain member's committed result holds; None when it will not land beside this unit: already in a
-    conversation, held for good or for no stored reason, or unreadable."""
+    """Words a chain member would bring, counted as the unit's own are: each part's segments after sync admission
+    (``admitted_segments``, as ``build_incoming`` builds them), so a dropped silence marker or credit counts nothing.
+    None when it will not land beside this unit: already in a conversation, held for good or for no stored
+    reason, or unreadable."""
     try:
-        job, entry, _ = projector.store.read(segment_id)
+        job, entry, binding = projector.store.read(segment_id)
         result = entry.get('result') or {}
         if result.get('outcome') != 'success' or (entry.get('projection') or {}).get('state') == 'persisted':
             return None
@@ -144,7 +149,16 @@ def _member_words(projector, segment_id: str) -> int | None:
         ):
             return None  # Held for good, or for no stored reason: nothing shows it will land.
         item = WorkItem(**{key: job[key] for key in WorkItem.__dataclass_fields__ if key in job})
-        return guard.segment_words(projector.load_result(item, result['result_uri']).get('words'))
+        policy = ProjectionPolicy.from_dict(job['policy_parts']['projection'])
+        payload = projector.load_result(item, result['result_uri'])
+        total = 0
+        for part, part_payload in split_result(item, payload):
+            if part_payload['words']:
+                _, admitted, _ = admitted_segments(
+                    part, binding, part_payload, batch_segment_id=segment_id, policy=policy
+                )
+                total += guard.segment_words([{'text': segment.text} for segment in admitted])
+        return total
     except Exception as error:
         logger.warning(
             'event=batch_missing_target_placement path=forward outcome=words_unread error=%s', type(error).__name__

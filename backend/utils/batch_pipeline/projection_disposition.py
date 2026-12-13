@@ -71,8 +71,10 @@ def hold_conflict(session, error, job, now):
 
 
 def head_hold(error: BaseException) -> dict:
-    """The stored reason of a held chain head: an assignment conflict whose writer wait ran out keeps its
-    conflict and subtype, so release can tell a live-target wait from a poison head."""
+    """The stored reason of a held chain head: any assignment conflict that reaches ``_hold_failing_head`` stores
+    ``conflict`` and its subtype, a writer wait that ran out its bound and an immediately held subtype (such as
+    ``record_target_discarded``, which release ignores) alike; anything else is ``poison_head``. Release takes back
+    only a live-target subtype."""
     if isinstance(error, SyncAssignmentConflict):
         return {'hold_reason': 'conflict', 'conflict_subtype': error.subtype}
     return {'hold_reason': 'poison_head'}

@@ -31,6 +31,7 @@ from utils.batch_pipeline import missing_target_placement, missing_target_placem
 from utils.batch_pipeline.contracts import Priority, ProjectionBinding, WorkItem
 from utils.batch_pipeline.projection_park import PARK_REASON_FIELD
 from utils.batch_pipeline.scheduler import owner_key
+from utils.conversations.relevance_content import FLAG as MEDIA_NOISE
 from utils.sync.assignment_errors import SyncAssignmentConflict
 
 OWNER = 'synthetic-owner'
@@ -1292,6 +1293,83 @@ def test_a_chain_reaches_back_through_its_members(monkeypatch):
     assert lane.release(unit='third')
     lane.assign('third')
     assert lane.row('third')['projection']['state'] == 'persisted'
+
+
+@pytest.mark.parametrize('serving, placed', [(True, False), (False, True)])
+def test_a_member_counts_only_the_words_its_row_would_receive(monkeypatch, serving, placed):
+    """A has 149 words; its neighbour's only word is a silence marker. Where sync admission drops the marker, the
+    neighbour brings nothing and A stays a scrap; where admission keeps it, the row would hold it, and A lands with
+    150."""
+    lane = build_lane(monkeypatch, [('a', CAPTURE_AT, 10.0, 149), ('marker', CAPTURE_AT + 15, 10.0, 1)])
+    lane.payloads['gs://synthetic/result-marker']['words'] = [{'word': '[silence]', 'timestamp': [1.0, 2.0]}]
+    lane.held('a', 'marker')
+    if serving:
+        monkeypatch.setenv(MEDIA_NOISE, 'shadow')
+        monkeypatch.setenv(MEDIA_NOISE + '_SERVE_PERCENT', '100')
+    # Read and admitted, not dropped as unreadable: the marker lands, with no words where admission drops it.
+    assert missing_target_placement._member_words(lane.projector, 'marker') == (0 if serving else 1)
+    admit(monkeypatch)
+    assert lane.release(unit='a')
+    lane.assign('a')
+    if placed:
+        assert lane.row('a')['projection']['state'] == 'persisted'
+    else:
+        assert_held(lane, 'placement_scrap', unit='a')
+
+
+@pytest.mark.parametrize('gap, joined', [(119.0, True), (120.0, False)])
+@pytest.mark.parametrize('unit', ['a', 'b'])
+def test_a_gap_of_120_seconds_breaks_the_chain(monkeypatch, gap, joined, unit):
+    """A and B (100 words each) are linked only through C, held for good. Without C, the gap from A's end to B's
+    start decides, seen from either side: under ``CONTINUE_GAP_SECONDS`` one chain, at exactly 120 s two."""
+    units = [('a', CAPTURE_AT, 10.0, 100), ('c', CAPTURE_AT + 10, 110.0, 100), ('b', CAPTURE_AT + 10 + gap, 10.0, 100)]
+    lane = build_lane(monkeypatch, units)
+    lane.held('a', 'c', 'b')
+    lane.row('c')['projection'].update(hold_reason='poison_head', hold_conflict_subtype=None)
+    admit(monkeypatch)
+    assert lane.release(unit=unit)
+    lane.assign(unit)
+    if joined:
+        assert lane.row(unit)['projection']['state'] == 'persisted'
+    else:
+        assert_held(lane, 'placement_scrap', unit=unit)
+
+
+@pytest.mark.parametrize('beyond, joined', [(0, False), (1, True)])
+@pytest.mark.parametrize('side', ['after', 'before'])
+def test_a_members_deletion_window_includes_its_12_hour_edges(monkeypatch, side, beyond, joined):
+    """A deletion created exactly 12 h after the member's end, or before its start, keeps the member out; one second
+    further does not. Either way it lies outside the unit's own window."""
+    lane = build_lane(monkeypatch, [('a', CAPTURE_AT, 100.0, 100), ('b', CAPTURE_AT + 150, 300.0, 100)])
+    if side == 'after':
+        unit, created = 'a', CAPTURE_AT + 450 + WINDOW + beyond
+    else:
+        unit, created = 'b', CAPTURE_AT - WINDOW - beyond
+    tombstone(lane, 'deleted-elsewhere', created, created + 60)
+    lane.held('a', 'b')
+    admit(monkeypatch)
+    assert lane.release(unit=unit)
+    lane.assign(unit)
+    if joined:
+        assert lane.row(unit)['projection']['state'] == 'persisted'
+    else:
+        assert_held(lane, 'placement_scrap', unit=unit)
+
+
+@pytest.mark.parametrize('offset, joined', [(-1, False), (0, True)])
+def test_a_member_captured_before_tombstones_stored_their_times_never_lands(monkeypatch, offset, joined):
+    """Deletions near a capture before ``TOMBSTONE_CREATED_AT_SINCE`` cannot be ruled out, so such a member never
+    lands beside a later unit; one captured at the cutoff does."""
+    since = guard.TOMBSTONE_CREATED_AT_SINCE.timestamp()
+    lane = build_lane(monkeypatch, [('early', since + offset, 10.0, 100), ('a', since + 60, 10.0, 100)])
+    lane.held('early', 'a')
+    admit(monkeypatch)
+    assert lane.release(unit='a')
+    lane.assign('a')
+    if joined:
+        assert lane.row('a')['projection']['state'] == 'persisted'
+    else:
+        assert_held(lane, 'placement_scrap', unit='a')
 
 
 def words_of(row):

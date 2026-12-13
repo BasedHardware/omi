@@ -7,6 +7,7 @@ from config.policy import ProjectionPolicy
 from utils.batch_pipeline.contracts import projection_speech_spans
 from utils.batch_pipeline.projection_parts import bounded_projection_words, align_projection_words, stamp_speaker
 from utils.stt.pre_recorded import postprocess_words
+from utils.stt.transcript_admission import filter_admission
 
 
 def projection_segments(item, binding, payload, *, batch_segment_id=None, policy=None, owners=None):
@@ -71,3 +72,11 @@ def projection_strict_spans(item, payload):
     if payload.get('recovery_version') == 1 and not payload.get('speech_spans_source') and payload.get('speech_spans'):
         return projection_speech_spans(payload, item.duration_seconds)
     return ()
+
+
+def admitted_segments(item, binding, payload, *, batch_segment_id=None, policy=None):
+    """The part's segments, then those sync admission keeps (``filter_admission``) and its receipts: what a
+    projected conversation receives. Placement counts a chain member's words from the same segments."""
+    segments = projection_segments(item, binding, payload, batch_segment_id=batch_segment_id, policy=policy)
+    spans = projection_strict_spans(item, payload)
+    return segments, *filter_admission(item.owner_id, segments, origin='sync', projected=True, strict_spans=spans)
