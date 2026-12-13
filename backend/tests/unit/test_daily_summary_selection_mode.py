@@ -102,6 +102,8 @@ def _loaded_notifications() -> Iterator[Tuple[ModuleType, ModuleType, ModuleType
             send_notification_result=lambda *_a, **_k: 1,
         ),
         'utils.webhooks': _module('utils.webhooks', day_summary_webhook=no_async_work),
+        # The first-week silence pass reads its experiment rule there; the real module loads the Firestore SDK.
+        'utils.omi_flags': _module('utils.omi_flags', resolve=lambda *_a: None, rollout_hash=lambda *_a: 0.0),
         'database.daily_summaries': _module(
             'database.daily_summaries',
             get_daily_summary_by_date=lambda *_args: None,
@@ -772,3 +774,28 @@ def test_all_three_passes_run_in_order_and_only_the_trial_pass_skips_after_a_sil
 
         passes = ['silent_device'] + ([] if silent_hangs else ['trial_decline']) + ['summary_ready']
         assert calls == ['daily', 'summary'] + passes
+
+
+@pytest.mark.parametrize('mode, ran', [('off', False), ('dry_run', True), ('on', True)])
+def test_first_week_silence_pass_runs_last_and_only_when_switched_on(monkeypatch, mode, ran) -> None:
+    import utils.other.first_week_silence_push as first_week
+    import utils.other.summary_ready_push as summary_ready
+
+    monkeypatch.setenv(summary_ready.MODE_ENV, 'on')
+    monkeypatch.setenv(first_week.MODE_ENV, mode)
+    with _loaded_notifications() as (notifications, _db, _redis):
+        calls = _install_send_spies(notifications)
+
+        async def summary_pass(now=None) -> None:
+            calls.append('summary_ready')
+
+        async def first_week_pass(now=None) -> None:
+            calls.append('first_week_silence')
+            raise RuntimeError('firestore down')  # a failure costs neither the recap nor the job
+
+        monkeypatch.setattr(summary_ready, 'run_summary_ready_push', summary_pass)
+        monkeypatch.setattr(first_week, 'run_first_week_silence_push', first_week_pass)
+
+        asyncio.run(notifications.start_cron_job())
+
+        assert calls == ['daily', 'summary', 'summary_ready'] + (['first_week_silence'] if ran else [])

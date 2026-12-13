@@ -477,7 +477,7 @@ class AppLocalizationsKn extends AppLocalizations {
   String get integrations => 'ಸಮಾವೇಶ';
 
   @override
-  String get feedbackBug => 'ಅಭಿಪ್ರಾಯ / ದೋಷ';
+  String get suggestFeature => 'ವೈಶಿಷ್ಟ್ಯವನ್ನು ಸೂಚಿಸಿ';
 
   @override
   String get helpCenter => 'ಸಹಾಯ ಕೇಂದ್ರ';
@@ -955,16 +955,6 @@ class AppLocalizationsKn extends AppLocalizations {
   @override
   String minsUsedThisMonth(String used, int limit) {
     return '$used of $limit ನಿಮಿಷ ಈ ತಿಂಗಳು ಬಳಕೆ';
-  }
-
-  @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '$used of $limit ಪದ ಈ ತಿಂಗಳು ಬಳಕೆ';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '$used of $limit ಸೂಚನೆ ಈ ತಿಂಗಳು ಗುಳಿದ';
   }
 
   @override
@@ -4603,9 +4593,6 @@ class AppLocalizationsKn extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'ನಿರ್ದಿಷ್ಟ ಡೇಟಾ ಪ್ರವೇಶ ಸಂರೂಪಿತವಾಗಿಲ್ಲ.';
 
   @override
-  String get basicPlanDescription => '300 ಪ್ರೀಮಿಯಮ್ ನಿಮಿಷಗಳು + ಅನಿಯಮಿತ ಆನ್-ಡಿವೈಸ್';
-
-  @override
   String get minutes => 'ನಿಮಿಷಗಳು';
 
   @override
@@ -5878,10 +5865,6 @@ class AppLocalizationsKn extends AppLocalizations {
   String get cloudProvider => 'Cloud ಪೂರೈತೆ';
 
   @override
-  String get premiumMinutesInfo =>
-      'ತಿಂಗಳಿಗೆ 300 ಪ್ರೀಮಿಯಂ ನಿಮಿಷಗಳು. ಅನಿಯಮಿತ ಉಚಿತ ಟ್ರಾನ್ಸ್‌ಕ್ರಿಪ್ಶನ್‌ಗಾಗಿ \"ಸಾಧನದಲ್ಲಿ\" ಆಯ್ಕೆಮಾಡಿ.';
-
-  @override
   String get viewUsage => 'ಬಳಕೆ ವಿವರಿಸಿ';
 
   @override
@@ -5958,10 +5941,6 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'ಬ್ಯಾಟರಿ ಕ್ಷರಣವು ಗಮನಾರ್ಹವಾಗಿ ಹೆಚ್ಚುತ್ತದೆ.';
-
-  @override
-  String get premiumMinutesMonth =>
-      'ತಿಂಗಳಿಗೆ 300 ಪ್ರೀಮಿಯಂ ನಿಮಿಷಗಳು. ಅನಿಯಮಿತ ಉಚಿತ ಟ್ರಾನ್ಸ್‌ಕ್ರಿಪ್ಶನ್‌ಗಾಗಿ \"ಸಾಧನದಲ್ಲಿ\" ಆಯ್ಕೆಮಾಡಿ. ';
 
   @override
   String get audioProcessedLocally =>
@@ -10213,6 +10192,17 @@ class AppLocalizationsKn extends AppLocalizations {
       locale: localeName,
       other: '$count ಕಾರ್ಯಗಳು',
       one: '1 ಕಾರ್ಯ',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String homeUnresolvedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'ನಿಮ್ಮಲ್ಲಿ $count ಪೂರ್ಣಗೊಳ್ಳದ ಕಾರ್ಯಗಳಿವೆ',
+      one: 'ನಿಮ್ಮಲ್ಲಿ 1 ಪೂರ್ಣಗೊಳ್ಳದ ಕಾರ್ಯವಿದೆ',
     );
     return '$_temp0';
   }
@@ -15375,12 +15365,7 @@ class AppLocalizationsKn extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'ಈ ತಿಂಗಳ $minutes ನಿಮಿಷಗಳನ್ನು ಬಳಸಿದ್ದೀರಿ';
-  }
-
-  @override
-  String get freeCapBody => 'Omi ಇನ್ನೂ ರೆಕಾರ್ಡ್ ಮಾಡುತ್ತಿದೆ. ಟ್ರಾನ್ಸ್‌ಕ್ರಿಪ್ಷನ್ ಮುಂದುವರಿಸುವ ವಿಧಾನವನ್ನು ಆರಿಸಿ.';
+  String get freeCapBody => 'Omi ಇನ್ನೂ ರೆಕಾರ್ಡ್ ಮಾಡುತ್ತಿದೆ.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15393,6 +15378,12 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'ನಿಮ್ಮ ಕಾಯುತ್ತಿರುವ ರೆಕಾರ್ಡಿಂಗ್‌ಗಳನ್ನು ಟ್ರಾನ್ಸ್‌ಕ್ರೈಬ್ ಮಾಡುತ್ತದೆ';
+
+  @override
+  String get planChoiceRowTitle => 'Omi ಇನ್ನೂ ರೆಕಾರ್ಡ್ ಮಾಡುತ್ತಿದೆ';
+
+  @override
+  String get planChoiceRowSubtitle => 'ಟ್ರಾನ್ಸ್‌ಕ್ರಿಪ್ಷನ್ ಮುಂದುವರಿಸುವ ವಿಧಾನವನ್ನು ಆರಿಸಿ';
 
   @override
   String get freeCapPhoneSubtitle => 'ಉಚಿತ. ನೀವು ಹಿಂದಕ್ಕೆ ಬದಲಿಸುವವರೆಗೆ ಆನ್ ಆಗಿರುತ್ತದೆ.';
@@ -17375,4 +17366,111 @@ class AppLocalizationsKn extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'ಈ ರೆಕಾರ್ಡಿಂಗ್‌ಗಳು ಪ್ರಸ್ತುತ ಕ್ಲೌಡ್ ಟ್ರಾನ್ಸ್‌ಕ್ರಿಪ್ಶನ್‌ಗೆ ಲಭ್ಯವಿಲ್ಲ. ನಂತರದಲ್ಲಿ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.';
+
+  @override
+  String get checkingRecording => 'ರೆಕಾರ್ಡಿಂಗ್ ಪರಿಶೀಲಿಸಲಾಗುತ್ತಿದೆ…';
+
+  @override
+  String get noFailedRecordings => 'ವಿಫಲವಾದ ರೆಕಾರ್ಡಿಂಗ್‌ಗಳಿಲ್ಲ';
+
+  @override
+  String get reprocessShort => 'ಮರುಪ್ರಕ್ರಿಯೆ';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count ಮೂಲಗಳು',
+      one: '1 ಮೂಲ',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'ಪ್ರಾಜೆಕ್ಟ್‌ಗಳು';
+
+  @override
+  String get taskProjectUnknown => 'ಪ್ರಾಜೆಕ್ಟ್ ಲಭ್ಯವಿಲ್ಲ';
+
+  @override
+  String get taskProjectNew => 'ಹೊಸ ಪ್ರಾಜೆಕ್ಟ್';
+
+  @override
+  String get taskProjectRename => 'ಪ್ರಾಜೆಕ್ಟ್ ಮರುಹೆಸರಿಸಿ';
+
+  @override
+  String get taskProjectArchive => 'ಪ್ರಾಜೆಕ್ಟ್ ಆರ್ಕೈವ್ ಮಾಡಿ';
+
+  @override
+  String get taskProjectRestore => 'ಪ್ರಾಜೆಕ್ಟ್ ಮರುಸ್ಥಾಪಿಸಿ';
+
+  @override
+  String get taskProjectAnchor => 'ಈ ಪ್ರಾಜೆಕ್ಟ್ ಪ್ರಾರಂಭಿಸಲು ನಿಯೋಜಿಸದ ಕಾರ್ಯವನ್ನು ಆಯ್ಕೆ ಮಾಡಿ.';
+
+  @override
+  String get taskProjectName => 'ಪ್ರಾಜೆಕ್ಟ್ ಹೆಸರು';
+
+  @override
+  String get taskProjectMove => 'ಪ್ರಾಜೆಕ್ಟ್‌ಗೆ ಸರಿಸಿ';
+
+  @override
+  String get taskProjectError => 'ಪ್ರಾಜೆಕ್ಟ್ ನವೀಕರಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.';
+
+  @override
+  String get taskProjectLoadError => 'ಪ್ರಾಜೆಕ್ಟ್‌ಗಳನ್ನು ಲೋಡ್ ಮಾಡಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ.';
+
+  @override
+  String get taskProjectPartial =>
+      'ಕೆಲವು ಕಾರ್ಯಗಳನ್ನು ಸರಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ. ಪ್ರಾಜೆಕ್ಟ್ ಮತ್ತು ಕಾರ್ಯಗಳು ಒಂದೇ ಗುರಿಯನ್ನು ಹಂಚಿಕೊಂಡಿವೆಯೇ ಎಂದು ಪರಿಶೀಲಿಸಿ.';
+
+  @override
+  String get taskProjectArchived => 'ಆರ್ಕೈವ್ ಮಾಡಲಾಗಿದೆ';
+
+  @override
+  String get taskProjectMismatch => 'ಒಂದೇ ಗುರಿಯುಳ್ಳ ತೆರೆದ ಪ್ರಾಜೆಕ್ಟ್ ಅನ್ನು ಆಯ್ಕೆ ಮಾಡಿ.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return '$nameಗೆ ಸೇರಿಸಲಾಗಿದೆ';
+  }
+
+  @override
+  String get taskProjectCreateFailed => 'ಹೊಸ ಪ್ರಾಜೆಕ್ಟ್ ರಚಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ. ಈ ಕಾರ್ಯಕ್ಕೆ ಈಗಾಗಲೇ ಪ್ರಾಜೆಕ್ಟ್ ಇರಬಹುದು.';
+
+  @override
+  String get projectCreateAction => 'ಪ್ರಾಜೆಕ್ಟ್ ರಚಿಸಿ';
+
+  @override
+  String get projectFirstTask => 'ಮೊದಲ ಕಾರ್ಯ';
+
+  @override
+  String get projectChooseTask => 'ಇರುವ ಕಾರ್ಯವನ್ನು ಆಯ್ಕೆ ಮಾಡಿ';
+
+  @override
+  String get projectNoProjects => 'ಇನ್ನೂ ಯಾವುದೇ ಪ್ರಾಜೆಕ್ಟ್‌ಗಳಿಲ್ಲ';
+
+  @override
+  String get projectEmptyHint => 'ಸಂಬಂಧಿತ ಕಾರ್ಯಗಳನ್ನು ಒಟ್ಟಿಗೆ ಇಟ್ಟುಕೊಳ್ಳಲು ಪ್ರಾಜೆಕ್ಟ್‌ನಲ್ಲಿ ಗುಂಪುಗೂಡಿಸಿ.';
+
+  @override
+  String get projectAlreadyExists => 'ಈ ಹೆಸರಿನ ಪ್ರಾಜೆಕ್ಟ್ ಈಗಾಗಲೇ ಇದೆ.';
+
+  @override
+  String get projectArchivedHint => 'ಕಾರ್ಯಗಳನ್ನು ಸೇರಿಸುವ ಮೊದಲು ಈ ಪ್ರಾಜೆಕ್ಟ್ ಅನ್ನು ಮರುಸ್ಥಾಪಿಸಿ.';
+
+  @override
+  String get projectSavedTaskRetry => 'ಕಾರ್ಯ ಉಳಿಸಲಾಗಿದೆ. ಪ್ರಾಜೆಕ್ಟ್ ರಚನೆಯನ್ನು ಪೂರ್ಣಗೊಳಿಸಲು ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.';
+
+  @override
+  String get projectUseTask => 'ಈ ಕಾರ್ಯವನ್ನು ಬಳಸಿ';
+
+  @override
+  String get projectChooseTitle => 'ಕಾರ್ಯವನ್ನು ಆಯ್ಕೆ ಮಾಡಿ';
+
+  @override
+  String get projectCreatedFeedback => 'ಪ್ರಾಜೆಕ್ಟ್ ರಚಿಸಲಾಗಿದೆ';
+
+  @override
+  String get taskProjectPickerTitle => 'ಪ್ರಾಜೆಕ್ಟ್';
 }

@@ -563,10 +563,7 @@
     "@integrations": {
         "description": "Integrations menu item"
     },
-    "feedbackBug": "ಅಭಿಪ್ರಾಯ / ದೋಷ",
-    "@feedbackBug": {
-        "description": "Feedback menu item"
-    },
+    "suggestFeature": "ವೈಶಿಷ್ಟ್ಯವನ್ನು ಸೂಚಿಸಿ",
     "helpCenter": "ಸಹಾಯ ಕೇಂದ್ರ",
     "@helpCenter": {
         "description": "Help center menu item"
@@ -1095,28 +1092,6 @@
             },
             "limit": {
                 "type": "int"
-            }
-        }
-    },
-    "wordsUsedThisMonth": "{used} of {limit} ಪದ ಈ ತಿಂಗಳು ಬಳಕೆ",
-    "@wordsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
-            }
-        }
-    },
-    "insightsUsedThisMonth": "{used} of {limit} ಸೂಚನೆ ಈ ತಿಂಗಳು ಗುಳಿದ",
-    "@insightsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
             }
         }
     },
@@ -5298,10 +5273,6 @@
     "@noSpecificDataAccessConfigured": {
         "description": "Message shown when app has no specific data access"
     },
-    "basicPlanDescription": "300 ಪ್ರೀಮಿಯಮ್ ನಿಮಿಷಗಳು + ಅನಿಯಮಿತ ಆನ್-ಡಿವೈಸ್",
-    "@basicPlanDescription": {
-        "description": "Description of basic plan features in usage page"
-    },
     "minutes": "ನಿಮಿಷಗಳು",
     "@minutes": {
         "description": "Unit label for minutes"
@@ -7045,10 +7016,6 @@
     "@cloudProvider": {
         "description": "Tab label for cloud provider option"
     },
-    "premiumMinutesInfo": "ತಿಂಗಳಿಗೆ 300 ಪ್ರೀಮಿಯಂ ನಿಮಿಷಗಳು. ಅನಿಯಮಿತ ಉಚಿತ ಟ್ರಾನ್ಸ್‌ಕ್ರಿಪ್ಶನ್‌ಗಾಗಿ \"ಸಾಧನದಲ್ಲಿ\" ಆಯ್ಕೆಮಾಡಿ.",
-    "@premiumMinutesInfo": {
-        "description": "Info about premium minutes"
-    },
     "viewUsage": "ಬಳಕೆ ವಿವರಿಸಿ",
     "@viewUsage": {
         "description": "Link to view usage"
@@ -7155,10 +7122,6 @@
     "batteryDrainSignificantly": "ಬ್ಯಾಟರಿ ಕ್ಷರಣವು ಗಮನಾರ್ಹವಾಗಿ ಹೆಚ್ಚುತ್ತದೆ.",
     "@batteryDrainSignificantly": {
         "description": "Warning about battery drain"
-    },
-    "premiumMinutesMonth": "ತಿಂಗಳಿಗೆ 300 ಪ್ರೀಮಿಯಂ ನಿಮಿಷಗಳು. ಅನಿಯಮಿತ ಉಚಿತ ಟ್ರಾನ್ಸ್‌ಕ್ರಿಪ್ಶನ್‌ಗಾಗಿ \"ಸಾಧನದಲ್ಲಿ\" ಆಯ್ಕೆಮಾಡಿ. ",
-    "@premiumMinutesMonth": {
-        "description": "Description of premium minutes quota"
     },
     "audioProcessedLocally": "ಆಡಿಯೋ ಸ್ಥಳೀಯವಾಗಿ ಪ್ರಕ್ರಿಯೆಗೊಳ್ಳುತ್ತದೆ. ಮೊಬೈಲ್ ಇಂಟರ್‌ನೆಟ್ ಇಲ್ಲದೇ ಕೆಲಸ ಮಾಡುತ್ತದೆ, ಹೆಚ್ಚು ಖಾಸಗಿ, ಆದರೆ ಹೆಚ್ಚು ಬ್ಯಾಟರಿ ಬಳಕೆ ಮಾಡುತ್ತದೆ.",
     "@audioProcessedLocally": {
@@ -10620,6 +10583,7 @@
     "noPeopleYet": "ಇನ್ನೂ ಯಾವುದೇ ವ್ಯಕ್ತಿಗಳಿಲ್ಲ",
     "deleteTasksTitle": "{count, plural, =1{1 ಕಾರ್ಯವನ್ನು ಅಳಿಸುವುದೇ?} other{{count} ಕಾರ್ಯಗಳನ್ನು ಅಳಿಸುವುದೇ?}}",
     "tasksCountLabel": "{count, plural, =1{1 ಕಾರ್ಯ} other{{count} ಕಾರ್ಯಗಳು}}",
+    "homeUnresolvedTasks": "{count, plural, =1{ನಿಮ್ಮಲ್ಲಿ 1 ಪೂರ್ಣಗೊಳ್ಳದ ಕಾರ್ಯವಿದೆ} other{ನಿಮ್ಮಲ್ಲಿ {count} ಪೂರ್ಣಗೊಳ್ಳದ ಕಾರ್ಯಗಳಿವೆ}}",
     "sharedTasksAdded": "{count, plural, =1{ನಿಮ್ಮ ಪಟ್ಟಿಗೆ 1 ಕಾರ್ಯವನ್ನು ಸೇರಿಸಲಾಗಿದೆ} other{ನಿಮ್ಮ ಪಟ್ಟಿಗೆ {count} ಕಾರ್ಯಗಳನ್ನು ಸೇರಿಸಲಾಗಿದೆ}}",
     "sharedTasksAddButton": "{count, plural, =1{1 ಕಾರ್ಯ ಸೇರಿಸಿ} other{{count} ಕಾರ್ಯಗಳನ್ನು ಸೇರಿಸಿ}}",
     "sharedTasksTitle": "{name} {count, plural, =1{1 ಕಾರ್ಯವನ್ನು ಹಂಚಿಕೊಂಡಿದ್ದಾರೆ} other{{count} ಕಾರ್ಯಗಳನ್ನು ಹಂಚಿಕೊಂಡಿದ್ದಾರೆ}}",
@@ -12131,12 +12095,13 @@
     "syncTooOldExplanation": "This recording is older than Omi's sync window, so Omi can't transcribe it. Download the audio to keep it, then delete it here.",
     "freeMinutesUsedTitle": "{used}/{limit, plural, one{{limit} ಉಚಿತ ನಿಮಿಷವನ್ನು} other{{limit} ಉಚಿತ ನಿಮಿಷಗಳನ್ನು}} ಬಳಸಲಾಗಿದೆ",
     "freeMinutesResets": "{date} ರಂದು ಮರುಹೊಂದಿಕೆ",
-    "freeCapTitle": "ಈ ತಿಂಗಳ {minutes} ನಿಮಿಷಗಳನ್ನು ಬಳಸಿದ್ದೀರಿ",
-    "freeCapBody": "Omi ಇನ್ನೂ ರೆಕಾರ್ಡ್ ಮಾಡುತ್ತಿದೆ. ಟ್ರಾನ್ಸ್‌ಕ್ರಿಪ್ಷನ್ ಮುಂದುವರಿಸುವ ವಿಧಾನವನ್ನು ಆರಿಸಿ.",
+    "freeCapBody": "Omi ಇನ್ನೂ ರೆಕಾರ್ಡ್ ಮಾಡುತ್ತಿದೆ.",
     "omiProPlanName": "Omi Pro",
     "freeCapProUnlimited": "ಅನಿಯಮಿತ ಕ್ಲೌಡ್ ಟ್ರಾನ್ಸ್‌ಕ್ರಿಪ್ಷನ್",
     "freeCapProAccuracy": "ಅತ್ಯುತ್ತಮ ನಿಖರತೆ",
     "freeCapProWaiting": "ನಿಮ್ಮ ಕಾಯುತ್ತಿರುವ ರೆಕಾರ್ಡಿಂಗ್‌ಗಳನ್ನು ಟ್ರಾನ್ಸ್‌ಕ್ರೈಬ್ ಮಾಡುತ್ತದೆ",
+    "planChoiceRowTitle": "Omi ಇನ್ನೂ ರೆಕಾರ್ಡ್ ಮಾಡುತ್ತಿದೆ",
+    "planChoiceRowSubtitle": "ಟ್ರಾನ್ಸ್‌ಕ್ರಿಪ್ಷನ್ ಮುಂದುವರಿಸುವ ವಿಧಾನವನ್ನು ಆರಿಸಿ",
     "freeCapPhoneSubtitle": "ಉಚಿತ. ನೀವು ಹಿಂದಕ್ಕೆ ಬದಲಿಸುವವರೆಗೆ ಆನ್ ಆಗಿರುತ್ತದೆ.",
     "transcribingOnThisPhone": "ಈ ಫೋನ್‌ನಲ್ಲಿ ಟ್ರಾನ್ಸ್‌ಕ್ರೈಬ್ ಆಗುತ್ತಿದೆ",
     "getPro": "Pro ಪಡೆಯಿರಿ",
@@ -12687,5 +12652,37 @@
     "syncPhoneReviewBody": "ಈ ಫೋನ್‌ನ {duration} ರೆಕಾರ್ಡಿಂಗ್‌ಗಳನ್ನು ಟ್ರಾನ್ಸ್‌ಕ್ರಿಪ್ಶನ್‌ಗಾಗಿ Omi ಗೆ ಕಳುಹಿಸಬೇಕೆ? ಇದಕ್ಕೆ ಕ್ಲೌಡ್ ನಿಮಿಷಗಳು ಬಳಕೆಯಾಗುತ್ತವೆ.",
     "syncSendToCloud": "ಕ್ಲೌಡ್‌ಗೆ ಕಳುಹಿಸಿ",
     "syncKeepOnPhone": "ಫೋನ್‌ನಲ್ಲಿ ಉಳಿಸಿ",
-    "syncPhoneReviewFailed": "ಈ ರೆಕಾರ್ಡಿಂಗ್‌ಗಳು ಪ್ರಸ್ತುತ ಕ್ಲೌಡ್ ಟ್ರಾನ್ಸ್‌ಕ್ರಿಪ್ಶನ್‌ಗೆ ಲಭ್ಯವಿಲ್ಲ. ನಂತರದಲ್ಲಿ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ."
+    "syncPhoneReviewFailed": "ಈ ರೆಕಾರ್ಡಿಂಗ್‌ಗಳು ಪ್ರಸ್ತುತ ಕ್ಲೌಡ್ ಟ್ರಾನ್ಸ್‌ಕ್ರಿಪ್ಶನ್‌ಗೆ ಲಭ್ಯವಿಲ್ಲ. ನಂತರದಲ್ಲಿ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.",
+    "checkingRecording": "ರೆಕಾರ್ಡಿಂಗ್ ಪರಿಶೀಲಿಸಲಾಗುತ್ತಿದೆ…",
+    "noFailedRecordings": "ವಿಫಲವಾದ ರೆಕಾರ್ಡಿಂಗ್‌ಗಳಿಲ್ಲ",
+    "reprocessShort": "ಮರುಪ್ರಕ್ರಿಯೆ",
+    "chatSourcesCount": "{count, plural, =1{1 ಮೂಲ} other{{count} ಮೂಲಗಳು}}",
+    "taskProjects": "ಪ್ರಾಜೆಕ್ಟ್‌ಗಳು",
+    "taskProjectUnknown": "ಪ್ರಾಜೆಕ್ಟ್ ಲಭ್ಯವಿಲ್ಲ",
+    "taskProjectNew": "ಹೊಸ ಪ್ರಾಜೆಕ್ಟ್",
+    "taskProjectRename": "ಪ್ರಾಜೆಕ್ಟ್ ಮರುಹೆಸರಿಸಿ",
+    "taskProjectArchive": "ಪ್ರಾಜೆಕ್ಟ್ ಆರ್ಕೈವ್ ಮಾಡಿ",
+    "taskProjectRestore": "ಪ್ರಾಜೆಕ್ಟ್ ಮರುಸ್ಥಾಪಿಸಿ",
+    "taskProjectAnchor": "ಈ ಪ್ರಾಜೆಕ್ಟ್ ಪ್ರಾರಂಭಿಸಲು ನಿಯೋಜಿಸದ ಕಾರ್ಯವನ್ನು ಆಯ್ಕೆ ಮಾಡಿ.",
+    "taskProjectName": "ಪ್ರಾಜೆಕ್ಟ್ ಹೆಸರು",
+    "taskProjectMove": "ಪ್ರಾಜೆಕ್ಟ್‌ಗೆ ಸರಿಸಿ",
+    "taskProjectError": "ಪ್ರಾಜೆಕ್ಟ್ ನವೀಕರಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.",
+    "taskProjectLoadError": "ಪ್ರಾಜೆಕ್ಟ್‌ಗಳನ್ನು ಲೋಡ್ ಮಾಡಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ.",
+    "taskProjectPartial": "ಕೆಲವು ಕಾರ್ಯಗಳನ್ನು ಸರಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ. ಪ್ರಾಜೆಕ್ಟ್ ಮತ್ತು ಕಾರ್ಯಗಳು ಒಂದೇ ಗುರಿಯನ್ನು ಹಂಚಿಕೊಂಡಿವೆಯೇ ಎಂದು ಪರಿಶೀಲಿಸಿ.",
+    "taskProjectArchived": "ಆರ್ಕೈವ್ ಮಾಡಲಾಗಿದೆ",
+    "taskProjectMismatch": "ಒಂದೇ ಗುರಿಯುಳ್ಳ ತೆರೆದ ಪ್ರಾಜೆಕ್ಟ್ ಅನ್ನು ಆಯ್ಕೆ ಮಾಡಿ.",
+    "taskProjectAuto": "{name}ಗೆ ಸೇರಿಸಲಾಗಿದೆ",
+    "taskProjectCreateFailed": "ಹೊಸ ಪ್ರಾಜೆಕ್ಟ್ ರಚಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ. ಈ ಕಾರ್ಯಕ್ಕೆ ಈಗಾಗಲೇ ಪ್ರಾಜೆಕ್ಟ್ ಇರಬಹುದು.",
+    "projectCreateAction": "ಪ್ರಾಜೆಕ್ಟ್ ರಚಿಸಿ",
+    "projectFirstTask": "ಮೊದಲ ಕಾರ್ಯ",
+    "projectChooseTask": "ಇರುವ ಕಾರ್ಯವನ್ನು ಆಯ್ಕೆ ಮಾಡಿ",
+    "projectNoProjects": "ಇನ್ನೂ ಯಾವುದೇ ಪ್ರಾಜೆಕ್ಟ್‌ಗಳಿಲ್ಲ",
+    "projectEmptyHint": "ಸಂಬಂಧಿತ ಕಾರ್ಯಗಳನ್ನು ಒಟ್ಟಿಗೆ ಇಟ್ಟುಕೊಳ್ಳಲು ಪ್ರಾಜೆಕ್ಟ್‌ನಲ್ಲಿ ಗುಂಪುಗೂಡಿಸಿ.",
+    "projectAlreadyExists": "ಈ ಹೆಸರಿನ ಪ್ರಾಜೆಕ್ಟ್ ಈಗಾಗಲೇ ಇದೆ.",
+    "projectArchivedHint": "ಕಾರ್ಯಗಳನ್ನು ಸೇರಿಸುವ ಮೊದಲು ಈ ಪ್ರಾಜೆಕ್ಟ್ ಅನ್ನು ಮರುಸ್ಥಾಪಿಸಿ.",
+    "projectSavedTaskRetry": "ಕಾರ್ಯ ಉಳಿಸಲಾಗಿದೆ. ಪ್ರಾಜೆಕ್ಟ್ ರಚನೆಯನ್ನು ಪೂರ್ಣಗೊಳಿಸಲು ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.",
+    "projectUseTask": "ಈ ಕಾರ್ಯವನ್ನು ಬಳಸಿ",
+    "projectChooseTitle": "ಕಾರ್ಯವನ್ನು ಆಯ್ಕೆ ಮಾಡಿ",
+    "projectCreatedFeedback": "ಪ್ರಾಜೆಕ್ಟ್ ರಚಿಸಲಾಗಿದೆ",
+    "taskProjectPickerTitle": "ಪ್ರಾಜೆಕ್ಟ್"
 }

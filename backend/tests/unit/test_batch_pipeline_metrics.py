@@ -877,7 +877,7 @@ def test_owner_wait_is_split_by_bounded_queue_class():
     assert registry.get_sample_value(count, {'relet': 'false', 'priority': 'deep'}) is None
 
 
-def test_shadow_election_snapshot_expiry_and_failure_are_independent_of_capacity(monkeypatch):
+def test_claimable_election_refresh_expiry_and_failure_are_independent_of_capacity(monkeypatch):
     from collections import Counter
     from concurrent.futures import Future
     from utils.batch_pipeline import metrics as module
@@ -888,7 +888,12 @@ def test_shadow_election_snapshot_expiry_and_failure_are_independent_of_capacity
     monkeypatch.setattr(module.time, 'time', lambda: clock[0])
     monkeypatch.setenv('BATCH_PIPELINE_LEADER_LEASE_ENABLED', 'false')
     lease_store = MemoryStore()
-    leaders = [LeaderLease(lease_store, CLAIMABLE_CENSUS, ttl_seconds=300, clock=lambda: clock[0]) for _ in range(2)]
+    leaders = [
+        LeaderLease(
+            lease_store, CLAIMABLE_CENSUS, ttl_seconds=module.claimable_ready.CENSUS_TTL, clock=lambda: clock[0]
+        )
+        for _ in range(2)
+    ]
     registries = [CollectorRegistry(), CollectorRegistry()]
     samplers = [
         QueueMetrics(reg, capacity_sampling=True, claimable_leader=leader) for reg, leader in zip(registries, leaders)
@@ -920,18 +925,30 @@ def test_shadow_election_snapshot_expiry_and_failure_are_independent_of_capacity
     assert registries[0].get_sample_value(stamp, scope) == 100
     assert registries[0].get_sample_value(excluded, dict(labels, reason='privacy')) == 2
     assert registries[1].get_sample_value(ready, labels) is None
-    clock[0] += 60
+    census = 'omi_batch_pipeline_claimable_census_at_seconds'
+    for tick in (160, 220, 280, 340):
+        clock[0] = tick
+        samplers[0]._refresh_queue(store, tick)
+        assert sample.call_count == 1
+        assert registries[0].get_sample_value(ready, labels) == 6
+        assert registries[0].get_sample_value(stamp, scope) == tick
+        assert registries[0].get_sample_value(census, scope) == 100
+    # Failed aggregates do not re-date the last complete estimate.
+    store.ready_for_capacity.side_effect = RuntimeError()
+    clock[0] = 399
     samplers[0]._refresh_queue(store, clock[0])
-    assert sample.call_count == 1
+    assert registries[0].get_sample_value(stamp, scope) == 340
+    clock[0] = 340 + module.claimable_ready.CAPACITY_TTL
     assert registries[0].get_sample_value(ready, labels) is None
     assert registries[0].get_sample_value(stamp, scope) is None
     assert registries[0].get_sample_value(excluded, dict(labels, reason='privacy')) is None
-    clock[0] += 241
+    store.ready_for_capacity.side_effect = None
+    clock[0] = 100 + module.claimable_ready.CENSUS_TTL
     samplers[1]._refresh_queue(store, clock[0])
     assert registries[1].get_sample_value(ready, labels) == 1
     leaders[1].token = 'changed'
     assert registries[1].get_sample_value(ready, labels) is None
-    clock[0] += 301
+    clock[0] += module.claimable_ready.CENSUS_TTL
     sample.side_effect = TimeoutError('synthetic')
     samplers[0]._refresh_queue(store, clock[0])
     assert registries[0].get_sample_value(ready, labels) is None
@@ -987,3 +1004,63 @@ def test_claimable_discards_bad_or_invalidated_snapshot(monkeypatch, failure):
     monkeypatch.setattr(module.claimable_ready, 'sample', sample)
     shadow._run(Mock(), module.time.monotonic(), shadow.epoch)
     assert list(shadow.collect()) == []
+
+
+@pytest.mark.parametrize('priority', [Priority.FRESH, Priority.RECENT])
+def test_claimable_growth_above_saturated_cap_and_inflight_renewal(monkeypatch, priority):
+    from concurrent.futures import Future
+    from utils.batch_pipeline import metrics as module
+
+    clock = [100.0]
+    monkeypatch.setattr(module.time, 'monotonic', lambda: clock[0])
+    monkeypatch.setattr(module.time, 'time', lambda: clock[0])
+    monkeypatch.setenv('BATCH_READY_COUNT_HPA_CAP', '984')
+    leader = Mock(token='same')
+    registry = CollectorRegistry()
+    uncapped = Mock()
+    uncapped.is_current_holder.return_value = False
+    metrics = QueueMetrics(registry, capacity_sampling=True, claimable_leader=leader, uncapped_leader=uncapped)
+    monkeypatch.setattr(metrics, '_refresh_vendor_held', Mock())
+    store = Mock(spec=module.FirestoreStore)
+    store.oldest.return_value = store.oldest_retry.return_value = None
+    counts = {p: {} for p in module.claimable_ready.PRIORITIES}
+    counts[priority] = {None: 200, 'behind_privacy': 11_150}
+    sample = Mock(return_value=counts)
+    monkeypatch.setattr(module.claimable_ready, 'sample', sample)
+    pending = []
+
+    def submit(executor, func, *args):
+        future = Future()
+        pending.append(lambda: future.set_result(func(*args)))
+        return future
+
+    monkeypatch.setattr(module, 'submit_with_context', submit)
+    scope = {'worker_release': 'unscoped', 'namespace': 'unscoped'}
+    labels = dict(scope, priority=module.LABELS[priority])
+    ready = 'omi_batch_pipeline_claimable_ready_units'
+    total = 11_350
+    store.ready_for_capacity.side_effect = lambda p, now, cap=10**6: min(total, cap) if p == priority else 0
+    metrics._refresh_queue(store, clock[0])
+    assert registry.get_sample_value(ready, labels) is None
+    pending.pop()()
+    assert registry.get_sample_value(ready, labels) == 200
+    total += 1_200
+    for tick in (160, 220, 280, 340, 400):
+        clock[0] = tick
+        metrics._refresh_queue(store, tick)
+        assert registry.get_sample_value(ready, labels) == 984
+        assert registry.get_sample_value('omi_batch_pipeline_admissible_ready_units', labels) == 984
+        assert registry.get_sample_value('omi_batch_pipeline_claimable_census_at_seconds', scope) == 100
+    # The old generation remains visible during renewal. Neither its cap nor
+    # its last growth estimate can contaminate the replacement.
+    assert len(pending) == 1 and sample.call_count == 1
+    sample.return_value = {p: {} for p in counts}
+    pending.pop()()
+    assert registry.get_sample_value(ready, labels) == 0
+    assert registry.get_sample_value('omi_batch_pipeline_claimable_census_at_seconds', scope) == 400
+    # Even a fresh capacity heartbeat cannot extend the census deadline.
+    clock[0] = 400 + module.claimable_ready.CENSUS_TTL - 1
+    metrics._refresh_queue(store, clock[0])
+    assert registry.get_sample_value(ready, labels) == 984
+    clock[0] += 1
+    assert registry.get_sample_value(ready, labels) is None

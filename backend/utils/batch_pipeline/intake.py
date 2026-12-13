@@ -107,7 +107,7 @@ from utils.executors import db_executor, run_blocking, storage_executor, sync_ex
 from utils.metrics import OMI_PIPELINE_RECORD_WAIT_ANSWERS_TOTAL, OMI_PIPELINE_RECORD_WAIT_MEMO_HITS_TOTAL
 from utils.observability.fallback import record_fallback
 from utils.observability.stt_cap_dispatch import BATCH_ADMISSION_STAGE_SECONDS
-from utils.sync.admission_responses import sync_content_in_progress_response
+from utils.sync.admission_responses import privacy_blocked_response, sync_content_in_progress_response
 from utils.sync.stage import current_stage
 from utils.sync.capture import chunk_identity
 from utils.sync.deleted_conversation import (
@@ -1456,9 +1456,9 @@ async def accept_upload(
             status = await run_blocking(db_executor, durable_status, store, uid, outcome['job_id'])
             return start_response(status) if status else sync_content_in_progress_response(outcome['job_id'])
         return sync_content_in_progress_response(outcome.get('job_id'))
-    except BatchPrivacyBlocked:
+    except BatchPrivacyBlocked as error:
         future_capture_request.mark(FutureCaptureOutcome.PREFLIGHT_REFUSED)
-        return privacy_blocked_response()
+        return privacy_blocked_response(error)
     except Exception as error:
         return await _upload_failure_response(
             error, phase, started, decode is None, deterministic_key, uid, content_id, paths
@@ -1720,16 +1720,6 @@ def stranded_adopter(observed: dict, *, owner_job_present: bool | None = None):
         )
 
     return adopt
-
-
-def privacy_blocked_response() -> JSONResponse:
-    return JSONResponse(
-        status_code=409,
-        content={
-            'code': 'sync_batch_privacy_blocked',
-            'detail': 'Capture is unavailable for server processing',
-        },
-    )
 
 
 async def _repair_prior_upload(

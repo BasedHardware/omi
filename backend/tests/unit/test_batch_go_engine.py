@@ -21,6 +21,7 @@ from utils.batch_pipeline.audio import audio_unit, RATE
 from utils.batch_pipeline.contracts import Priority, ProjectionBinding, WorkItem
 from utils.batch_pipeline.provider_stt_admission import SttRoute, provider_enqueue
 from utils.batch_pipeline.scheduler import owner_key
+from utils.sync import capture_receipt_telemetry
 
 POLICY = BatchUnitPolicy(batch_enabled=True)
 NAMESPACE = 'batch_pipeline_test_edge'
@@ -283,6 +284,11 @@ def test_go_pinned_intake_refuses_private_cloud_sync_off_before_decoding(monkeyp
     )
     assert response.status_code == 409
     assert json.loads(response.body)['code'] == 'sync_batch_privacy_blocked'
+    assert getattr(response, capture_receipt_telemetry.MARKER_ATTR) == (
+        'sync_batch_privacy_blocked',
+        'recording_policy_changed',
+        '-',
+    )
 
 
 @pytest.mark.parametrize(

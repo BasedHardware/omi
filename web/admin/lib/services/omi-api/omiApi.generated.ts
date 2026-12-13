@@ -1666,11 +1666,6 @@ export interface ConversationActionItemsCountResponse {
   total: number;
 }
 
-export interface ConversationActionItemsDeleteResponse {
-  deleted_count: number;
-  status: string;
-}
-
 export interface ConversationActionItemsResponse {
   action_items: Array<ActionItemResponse>;
   conversation_id: string;
@@ -5651,6 +5646,7 @@ export interface SimpleActionItem {
 export interface SimpleChatMessage {
   created_at?: string | null;
   id: string;
+  input_source?: "voice_upload" | null;
   sender: string;
   text: string;
   type?: string | null;
@@ -7267,7 +7263,6 @@ export interface OmiApiSchemas {
   "ContinuationCheckpointUpsert": ContinuationCheckpointUpsert;
   "Conversation": Conversation;
   "ConversationActionItemsCountResponse": ConversationActionItemsCountResponse;
-  "ConversationActionItemsDeleteResponse": ConversationActionItemsDeleteResponse;
   "ConversationActionItemsResponse": ConversationActionItemsResponse;
   "ConversationAnalytics": ConversationAnalytics;
   "ConversationAudio": ConversationAudio;
@@ -9179,9 +9174,9 @@ export interface OmiApiPaths {
       };
     };
     delete: {
-      operationId: "delete_conversation_action_items_v1_conversations__conversation_id__action_items_delete";
+      operationId: "delete_action_item_v1_conversations__conversation_id__action_items_delete";
       responses: {
-        "200": ConversationActionItemsDeleteResponse;
+        "200": ConversationStatusResponse;
         "401": void;
         "404": void;
         "422": HTTPValidationError;
@@ -13371,6 +13366,16 @@ export interface OmiApiPaths {
       };
     };
   };
+  "/v2/payments/paywall-decline-offer": {
+    post: {
+      operationId: "paywall_decline_offer_v2_endpoint_v2_payments_paywall_decline_offer_post";
+      responses: {
+        "200": PaywallDeclineOfferResponse;
+        "401": void;
+        "422": HTTPValidationError;
+      };
+    };
+  };
   "/v2/payments/plans": {
     get: {
       operationId: "get_storefront_v2_payments_plans_get";
@@ -16204,13 +16209,14 @@ export async function set_action_item_status_v1_conversations__conversation_id__
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
-export async function delete_conversation_action_items_v1_conversations__conversation_id__action_items_delete(path: { conversation_id: string }, header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<ConversationActionItemsDeleteResponse> {
+export async function delete_action_item_v1_conversations__conversation_id__action_items_delete(path: { conversation_id: string }, header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: DeleteActionItemRequest, init?: OmiApiClientInit): Promise<ConversationStatusResponse> {
   const _base = init?.baseURL ?? "";
   const _path = `/v1/conversations/${path.conversation_id}/action-items`;
   const _search = "";
   const _res = await fetch(`${_base}${_path}${_search}`, {
     method: "DELETE",
     headers: {
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
       ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
       ...init?.headers,
       ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
@@ -16218,6 +16224,7 @@ export async function delete_conversation_action_items_v1_conversations__convers
       ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
       ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
     },
+    body: body ? JSON.stringify(body) : undefined,
   });
   if (!_res.ok) throw new OmiApiError(_res.status, _res);
   return _res.status === 204 ? (undefined as any) : await _res.json();
@@ -24410,6 +24417,30 @@ export async function report_message_v2_messages__message_id__report_post(path: 
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
+export async function paywall_decline_offer_v2_endpoint_v2_payments_paywall_decline_offer_post(query: { shown?: boolean }, header: { X_App_Platform?: string, X_App_Build?: string | null, X_Omi_Storefront_Region?: string | null, authorization?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<PaywallDeclineOfferResponse> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v2/payments/paywall-decline-offer`;
+  const _params = query ? Object.entries(query)
+    .filter(([, v]) => v !== undefined && v !== null)
+    .map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`).join('&') : '';
+  const _search = _params ? `?${_params}` : "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "POST",
+    headers: {
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_App_Build !== undefined ? { "X-App-Build": String(header.X_App_Build) } : {}),
+      ...(header.X_Omi_Storefront_Region !== undefined ? { "X-Omi-Storefront-Region": String(header.X_Omi_Storefront_Region) } : {}),
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
 export async function get_storefront_v2_payments_plans_get(query: { source?: string | null, trigger?: "proactive_agent" | "screen_context" | "usage_budget" | "mcp_daily_cap" | null, locale?: string | null }, header: { X_App_Platform?: string, X_App_Version?: string, X_Omi_Storefront_Region?: string | null, authorization?: string, X_Device_Id_Hash?: string }, init?: OmiApiClientInit): Promise<StorefrontResponse> {
   const _base = init?.baseURL ?? "";
   const _path = `/v2/payments/plans`;
@@ -25201,4 +25232,4 @@ export async function get_speech_profile_v4_speech_profile_get(header: { authori
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
-// Total: 572 client methods generated.
+// Total: 573 client methods generated.

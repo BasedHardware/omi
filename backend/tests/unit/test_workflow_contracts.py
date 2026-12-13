@@ -1728,9 +1728,11 @@ def test_gcp_diarizer_verify_rollout_asserts_the_digest_helm_deploys():
     steps = workflow["jobs"]["deploy"]["steps"]
 
     verify_step = next(step for step in steps if step.get("name") == "Verify rollout")
-    assert (
-        verify_step["env"]["EXPECTED_DIGEST"]
-        == "${{ steps.build.outputs.image_digest || steps.promote.outputs.image_digest }}"
+    # Prod batch-worker builds run in the provenance job (it alone holds attestations: write), so
+    # its output comes first; other services build in this job, and promotion supplies a digest.
+    assert verify_step["env"]["EXPECTED_DIGEST"] == (
+        "${{ needs.batch-worker-provenance.outputs.image_digest || steps.build.outputs.image_digest "
+        "|| steps.promote.outputs.image_digest }}"
     )
     # The message must be right for both paths: it reports what was expected, not what was built.
     assert "not the expected digest" in verify_step["run"]

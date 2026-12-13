@@ -93,6 +93,8 @@ class _FakeCapture extends ChangeNotifier implements CaptureProvider {
   @override
   DateTime? liveCaptureStartedAt;
   @override
+  DateTime? get liveWindowStartedAt => liveCaptureStartedAt;
+  @override
   String? liveCaptureSource;
   @override
   RecordingState recordingState = RecordingState.stop;

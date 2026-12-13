@@ -478,7 +478,7 @@ class AppLocalizationsLt extends AppLocalizations {
   String get integrations => 'Integracijos';
 
   @override
-  String get feedbackBug => 'Atsiliepimai / Klaida';
+  String get suggestFeature => 'Pasiūlyti funkciją';
 
   @override
   String get helpCenter => 'Pagalbos centras';
@@ -956,16 +956,6 @@ class AppLocalizationsLt extends AppLocalizations {
   @override
   String minsUsedThisMonth(String used, int limit) {
     return 'Šį mėnesį panaudota $used iš $limit min.';
-  }
-
-  @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return 'Šį mėnesį panaudota $used iš $limit žodžių';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return 'Šį mėnesį gauta $used iš $limit įžvalgų';
   }
 
   @override
@@ -4583,9 +4573,6 @@ class AppLocalizationsLt extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'Nenustatyta konkreti prieiga prie duomenų.';
 
   @override
-  String get basicPlanDescription => '300 premium minučių + neribota įrenginyje';
-
-  @override
   String get minutes => 'minučių';
 
   @override
@@ -5855,10 +5842,6 @@ class AppLocalizationsLt extends AppLocalizations {
   String get cloudProvider => 'Debesies tiekėjas';
 
   @override
-  String get premiumMinutesInfo =>
-      '300 premium minučių per mėnesį. Neribotai nemokamai transkripcijai pasirinkite „Įrenginyje“.';
-
-  @override
   String get viewUsage => 'Peržiūrėti naudojimą';
 
   @override
@@ -5935,10 +5918,6 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'Baterijos išsikrovimas žymiai padidės.';
-
-  @override
-  String get premiumMinutesMonth =>
-      '300 premium minučių per mėnesį. Neribotai nemokamai transkripcijai pasirinkite „Įrenginyje“. ';
 
   @override
   String get audioProcessedLocally =>
@@ -10200,6 +10179,17 @@ class AppLocalizationsLt extends AppLocalizations {
       locale: localeName,
       other: 'Užduočių: $count',
       one: '1 užduotis',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String homeUnresolvedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Neatliktos užduotys: $count',
+      one: 'Turite 1 neatliktą užduotį',
     );
     return '$_temp0';
   }
@@ -15346,12 +15336,7 @@ class AppLocalizationsLt extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'Išnaudojote šio mėnesio $minutes min.';
-  }
-
-  @override
-  String get freeCapBody => 'Omi vis dar įrašinėja. Pasirinkite, kaip tęsti transkribavimą.';
+  String get freeCapBody => 'Omi vis dar įrašinėja.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15364,6 +15349,12 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'Transkribuoja laukiančius įrašus';
+
+  @override
+  String get planChoiceRowTitle => 'Omi vis dar įrašinėja';
+
+  @override
+  String get planChoiceRowSubtitle => 'Pasirinkite, kaip tęsti transkribavimą';
 
   @override
   String get freeCapPhoneSubtitle => 'Nemokama. Lieka įjungta, kol perjungsite atgal.';
@@ -17344,4 +17335,112 @@ class AppLocalizationsLt extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'Šie įrašai šiuo metu neprieinami transkribavimui debesyje. Bandykite dar kartą vėliau.';
+
+  @override
+  String get checkingRecording => 'Tikrinamas įrašas…';
+
+  @override
+  String get noFailedRecordings => 'Nėra nepavykusių įrašų';
+
+  @override
+  String get reprocessShort => 'Perdoroti';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count šaltiniai',
+      one: '1 šaltinis',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'Projektai';
+
+  @override
+  String get taskProjectUnknown => 'Projektas neprieinamas';
+
+  @override
+  String get taskProjectNew => 'Naujas projektas';
+
+  @override
+  String get taskProjectRename => 'Pervadinti projektą';
+
+  @override
+  String get taskProjectArchive => 'Archyvuoti projektą';
+
+  @override
+  String get taskProjectRestore => 'Atkurti projektą';
+
+  @override
+  String get taskProjectAnchor => 'Pasirinkite nepriskirtą užduotį, kad pradėtumėte šį projektą.';
+
+  @override
+  String get taskProjectName => 'Projekto pavadinimas';
+
+  @override
+  String get taskProjectMove => 'Perkelti į projektą';
+
+  @override
+  String get taskProjectError => 'Nepavyko atnaujinti projekto. Bandykite dar kartą.';
+
+  @override
+  String get taskProjectLoadError => 'Nepavyko įkelti projektų.';
+
+  @override
+  String get taskProjectPartial =>
+      'Kai kurių užduočių nepavyko perkelti. Patikrinkite, ar projektas ir užduotys turi tą patį tikslą.';
+
+  @override
+  String get taskProjectArchived => 'Archyvuotas';
+
+  @override
+  String get taskProjectMismatch => 'Pasirinkite atvirą projektą su tokiu pačiu tikslu.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'Pridėta prie $name';
+  }
+
+  @override
+  String get taskProjectCreateFailed =>
+      'Nepavyko sukurti naujo projekto. Gali būti, kad ši užduotis jau turi projektą.';
+
+  @override
+  String get projectCreateAction => 'Sukurti projektą';
+
+  @override
+  String get projectFirstTask => 'Pirmoji užduotis';
+
+  @override
+  String get projectChooseTask => 'Pasirinkti esamą užduotį';
+
+  @override
+  String get projectNoProjects => 'Kol kas nėra projektų';
+
+  @override
+  String get projectEmptyHint => 'Susijusias užduotis grupuokite projekte, kad jos būtų kartu.';
+
+  @override
+  String get projectAlreadyExists => 'Projektas tokiu pavadinimu jau yra.';
+
+  @override
+  String get projectArchivedHint => 'Prieš pridėdami užduočių, atkurkite šį projektą.';
+
+  @override
+  String get projectSavedTaskRetry => 'Užduotis išsaugota. Bandykite dar kartą, kad užbaigtumėte projekto kūrimą.';
+
+  @override
+  String get projectUseTask => 'Naudoti šią užduotį';
+
+  @override
+  String get projectChooseTitle => 'Pasirinkti užduotį';
+
+  @override
+  String get projectCreatedFeedback => 'Projektas sukurtas';
+
+  @override
+  String get taskProjectPickerTitle => 'Projektas';
 }

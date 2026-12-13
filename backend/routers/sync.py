@@ -55,7 +55,6 @@ from utils.batch_pipeline.intake import (
     accept_upload as accept_batch_upload,
     get_durable_job_status,
     repair_upload_owner_matches,
-    privacy_blocked_response,
 )
 from utils.batch_pipeline.intake_outcome import IntakeRouteEvidence, record_upload_outcome
 from models.sync_job_status import (
@@ -114,6 +113,7 @@ from config.go_batch import session_log_configured
 from config.stt_cap_dispatch import offline_admission_enabled as cap_dispatch_enabled
 from utils.sync.cap_hold import hold_capture_if_exhausted
 from utils.sync.admission_responses import owner_cancelled_response, sync_finalization_retrying
+from utils.sync.admission_responses import privacy_blocked_response
 from utils.batch_pipeline.intake_support import sync_unavailable_response
 from utils.sync.assignment_errors import SyncAssignmentSuperseded
 from utils.analytics import record_sync_v1_usage as record_usage
@@ -886,7 +886,7 @@ async def sync_local_files_v2(
             return (
                 JSONResponse(status_code=200, content=deleted_conversation_result(0))
                 if is_conversation_deleted(error)
-                else privacy_blocked_response()
+                else privacy_blocked_response(error)
             )
         conversation_id = None  # No stale record wait, live-owner lookup or explicit binding for unknown time.
     if repair_identity is None and (recent_wait := await memoized_record_wait(uid, conversation_id)) is not None:
@@ -1198,7 +1198,7 @@ async def sync_local_files_v2(
                 return (
                     JSONResponse(status_code=200, content=deleted_conversation_result(0))
                     if is_conversation_deleted(error)
-                    else privacy_blocked_response()
+                    else privacy_blocked_response(error)
                 )
             # Old WALs may carry a live conversation stamp. Keep custody proof
             # authenticated against the submitted ID, but never use it as a
@@ -1728,8 +1728,8 @@ def release_sync_upload_hold(job_id: str, uid: str = Depends(auth.get_current_us
 
     try:
         release_for_open(FirestoreStore(f'batch_pipeline_{current_stage()}'), uid, job_id, time.time())
-    except BatchPrivacyBlocked:
-        return privacy_blocked_response()
+    except BatchPrivacyBlocked as error:
+        return privacy_blocked_response(error)
     return {'accepted': True}
 
 
@@ -1761,8 +1761,8 @@ def _read_sync_job_status(job_id: str, uid: str, x_omi_custody_repair_protocol: 
             if x_omi_custody_repair_protocol == '1'
             else get_durable_job_status(job_id, uid)
         )
-    except BatchPrivacyBlocked:
-        return privacy_blocked_response()
+    except BatchPrivacyBlocked as error:
+        return privacy_blocked_response(error)
     except Exception as error:
         if not is_transaction_retry_failure(error):
             raise

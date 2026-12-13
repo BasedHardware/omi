@@ -115,7 +115,8 @@ class _VersionedBucket:
             if name.startswith(prefix) and (versions or live)
         ]
         # Another eraser removes this generation between our listing and delete.
-        self.live.pop(self.vanish_on_list, None)
+        if self.vanish_on_list is not None and prefix == self.vanish_on_list[0]:
+            self.live.pop(self.vanish_on_list, None)
         return listed
 
     def _delete(self, name, generation, if_generation_match=None):
@@ -163,6 +164,7 @@ def test_erasure_deletes_every_stored_generation_not_only_the_live_copy(monkeypa
     recovery._erase('synthetic', SimpleNamespace(reference=reference), row)
 
     assert set(bucket.live) == {(sibling, 5), (sibling, 6)}
+    assert (row['metadata_path'], 3, 3) in bucket.deletes
     assert all(generation is not None and match == generation for _, generation, match in bucket.deletes)
     assert not any(name == sibling for name, _, _ in bucket.deletes)
 

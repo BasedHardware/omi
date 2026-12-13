@@ -35,6 +35,7 @@ from utils.memory.learned_today import memories_learned_payload, memory_review_c
 from utils.notifications import send_bulk_notification, send_notification_result
 from utils.other import daily_summary_metrics
 from utils.other import daily_summary_budget as summary_budget
+from utils.other.first_week_silence_push import run_first_week_silence_pass
 from utils.other.silent_device_push import MODE_OFF as SILENT_DEVICE_MODE_OFF
 from utils.other.silent_device_push import PASS_TIMEOUT_SECONDS as SILENT_DEVICE_PASS_TIMEOUT_SECONDS
 from utils.other.silent_device_push import mode as silent_device_push_mode
@@ -559,12 +560,12 @@ async def _acquire_notifications_job_run_lock(token: str) -> bool:
 
 
 async def _run_push_passes(run_locked: bool) -> None:
-    """The silent-device pass, the deferred trial decline pass, then the summary-ready pass, one
-    after the other in one task.
+    """The silent-device pass, the deferred trial decline pass, the summary-ready pass, then the
+    first-week silence pass, one after the other in one task.
 
     Each is off by env, and neither a failure nor a hang costs the recap. A silent-device pass
     that timed out may still hold its 8 workers, so the trial pass skips that tick: the two
-    never hold more than 8 workers between them. The run lock is held up to the three timeouts.
+    never hold more than 8 workers between them. The run lock is held up to the four timeouts.
     """
     if not run_locked:
         return  # no pass without the job's run lock
@@ -577,6 +578,7 @@ async def _run_push_passes(run_locked: bool) -> None:
             logger.error('silent_device_push pass failed error_type=%s', type(error).__name__)
     await _run_trial_decline_deferred_push(silent_timed_out)
     await run_summary_ready_pass(run_locked)
+    await run_first_week_silence_pass(run_locked)
 
 
 async def _run_trial_decline_deferred_push(silent_timed_out: bool) -> None:
@@ -958,7 +960,7 @@ def _backfill_recent_daily_summaries(uid, display_date, tz_name: Optional[str]) 
             generated += 1
 
 
-def _run_open_loops_daily_pass(uid, date_str, start_date_utc, end_date_utc, tz_name) -> None:
+def _run_open_loops_daily_pass(uid, date_str, start_date_utc, end_date_utc, tz_name, model_deadline=None) -> None:
     """The open-loops daily pass as a sibling step of the recap (fail-open).
 
     One structured result per user per local day, dispatched only after the
@@ -975,7 +977,17 @@ def _run_open_loops_daily_pass(uid, date_str, start_date_utc, end_date_utc, tz_n
     try:
         from utils.open_loops.daily import run_daily_pass
 
-        outcome = run_daily_pass(uid, date_str=date_str, start_utc=start_date_utc, end_utc=end_date_utc, tz=tz_name)
+        # The dispatcher hands the pass the absolute deadline it started the
+        # wait with; a direct caller gets one from here.
+        model_deadline = model_deadline or monotonic() + OPEN_LOOPS_PASS_BUDGET_SECONDS
+        outcome = run_daily_pass(
+            uid,
+            date_str=date_str,
+            start_utc=start_date_utc,
+            end_utc=end_date_utc,
+            tz=tz_name,
+            model_deadline=model_deadline,
+        )
         if outcome != 'ran':
             logger.info('open_loops_daily_pass_skipped uid=%s date=%s reason=%s', uid, date_str, outcome)
     except Exception as error:
@@ -1039,6 +1051,11 @@ def _start_open_loops_passes(pass_requests: List[Tuple[Any, ...]]) -> List['asyn
         uid, date_str, start_date_utc, end_date_utc, tz_name = request
         try:
             async with queue.slots:
+                # The budget starts when the slot is held, and the worker gets the
+                # same absolute deadline: a worker thread that opens late (the queue
+                # can outlive an abandoned awaiter) must not start a fresh budget
+                # the dispatcher no longer has.
+                deadline = monotonic() + OPEN_LOOPS_PASS_BUDGET_SECONDS
                 await asyncio.wait_for(
                     run_blocking(
                         open_loops_executor,
@@ -1048,6 +1065,7 @@ def _start_open_loops_passes(pass_requests: List[Tuple[Any, ...]]) -> List['asyn
                         start_date_utc,
                         end_date_utc,
                         tz_name,
+                        deadline,
                     ),
                     timeout=OPEN_LOOPS_PASS_BUDGET_SECONDS,
                 )

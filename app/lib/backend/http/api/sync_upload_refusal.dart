@@ -12,6 +12,10 @@ class SyncUploadRefusalBody {
   bool get invalidCaptureTime =>
       code == 'invalid_capture_time' || detail == 'Invalid sync file format: invalid timestamp';
 
+  /// The server's own body code when it is one of [syncUploadServerCodes], else null. Diagnostic
+  /// only: it reaches analytics as `server_code` and never decides custody or retries.
+  String? get serverCode => syncUploadServerCodes.contains(code) ? code : null;
+
   /// Only closed tokens can reach the WAL ledger or analytics.
   String get reasonCode {
     const tokens = {
@@ -108,4 +112,77 @@ int? syncRetryAfterSeconds(http.Response response) {
   final raw = response.headers['retry-after'];
   if (raw == null) return null;
   return int.tryParse(raw.trim());
+}
+
+/// Every body code the upload routes answer with: `BODY_CODES` in
+/// `backend/utils/sync/upload_response_attribution.py` (a test keeps this inside that list).
+/// A code outside it is dropped, so no server-written text can reach analytics as `server_code`.
+const syncUploadServerCodes = {
+  'audio_decode_failed',
+  'backfill_capacity',
+  'backfill_lookback_exceeded',
+  'capture_clock_identity_required',
+  'capture_manifest_mismatch',
+  'dispatch_hold',
+  'end_checkpoint_owner_mismatch',
+  'fair_use_restricted',
+  'invalid_capture_time',
+  'invalid_file',
+  'malformed_multipart',
+  'record_capture_byok_conflict',
+  'record_capture_pending',
+  'record_capture_privacy_blocked',
+  'sync_batch_privacy_blocked',
+  'sync_batch_unavailable',
+  'sync_content_in_progress',
+  'sync_content_retry_later',
+  'sync_dispatch_unavailable',
+  'sync_job_cancel_disabled',
+  'sync_ledger_fence_cutover',
+  'sync_repair_bundle_changed',
+  'sync_v1_retired',
+  'too_large',
+  'too_many_parts',
+};
+
+/// The server's body code on a refusal when it is one of [syncUploadServerCodes], else null.
+String? syncUploadRefusalServerCode(http.Response response) => switch (decodeSyncUploadRefusal(response)) {
+      ApiSuccess(:final data) => data.serverCode,
+      ApiFailure() => null,
+    };
+
+class SyncUploadHttpException implements Exception {
+  final int statusCode;
+  final String message;
+
+  /// A closed rejection token for 4xx, or a bounded server diagnostic for 5xx.
+  /// Only record_capture_pending changes the scope of the cooldown.
+  final String? reasonCode;
+
+  /// The server's `Retry-After` (delta-seconds) on a 5xx, when provided. The
+  /// sync dispatch and ledger-fence refusals carry one so the client pauses
+  /// instead of failing every remaining batch on the same gate; null when the
+  /// server gave no pacing guidance (e.g. platform-generated 503s).
+  final int? retryAfterSeconds;
+
+  /// Body pacing for one recording's wait; never an account cooldown.
+  final int? recordingWaitSeconds;
+
+  /// The body code of a 4xx refusal ([SyncUploadRefusalBody.serverCode]). Analytics only;
+  /// [reasonCode] stays the closed token the ledger and the cooldown read.
+  final String? serverCode;
+
+  const SyncUploadHttpException(this.statusCode, this.message,
+      {this.retryAfterSeconds, this.reasonCode, this.recordingWaitSeconds, this.serverCode});
+
+  factory SyncUploadHttpException.server(http.Response response) => SyncUploadHttpException(
+        response.statusCode,
+        'Server is temporarily unavailable',
+        retryAfterSeconds: syncRetryAfterSeconds(response),
+        reasonCode: syncUploadServerWaitReasonCode(response),
+        recordingWaitSeconds: syncUploadServerWaitSeconds(response),
+      );
+
+  @override
+  String toString() => 'SyncUploadHttpException(status=$statusCode): $message';
 }

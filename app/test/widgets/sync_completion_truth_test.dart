@@ -339,7 +339,7 @@ void main() {
 
   testWidgets('legacy Offline Sync never claims completion while a recording needs attention', (tester) async {
     await _pump(tester, const SyncPage(), WalStatus.corrupted);
-    expect(find.text('1 recording need attention'), findsOneWidget);
+    expect(find.text('Needs attention · 1 recording'), findsOneWidget);
     expect(find.text('All recordings synced'), findsNothing);
     expect(find.text('All caught up'), findsNothing);
     expect(tester.takeException(), isNull);

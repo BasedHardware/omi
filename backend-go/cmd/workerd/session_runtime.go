@@ -74,6 +74,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	}
 	codec := crypt.New(cfg.encryptionSecret)
 	objects := batchobjects.SessionObjects{Objects: storage.Objects, Bucket: s.bucket, Namespace: s.namespace, Codec: codec}
+	store.Plans = &sessionstore.PlanReader{Docs: docs, Clock: clock.System{}}
 	ops, intakes, steps := registerSessionMetrics(registry, store)
 	gpu := sessionGPU{logger: logger, queue: q, store: store, objects: objects, lease: cfg.policy.Lease, maxAttempts: cfg.policy.MaxAttempts}
 	writer := batchconv.SessionWriter{Docs: docs, Codec: codec, Clock: clock.System{},
@@ -139,7 +140,7 @@ func registerSessionMetrics(registry *prometheus.Registry, store *sessionstore.S
 		}
 	}
 	steps.WithLabelValues("publish", "handoff")
-	registry.MustRegister(operations, intakes, units, steps)
+	registry.MustRegister(operations, intakes, units, steps, newCustodyCollector(store, clock.System{}))
 	return operations, intakes, steps
 }
 
@@ -240,15 +241,23 @@ func (s *sessionRuntime) tick(ctx context.Context, logger *slog.Logger, operatio
 
 func (s *sessionRuntime) publish(ctx context.Context) error {
 	now := time.Now()
-	targets, err := s.privacy.PublicationTargets(ctx, now, 32)
+	const batchSize = 32
+	s.records.sweep(now)
+	// Each parked key can displace at most one row in the ordered query.
+	targets, err := s.privacy.PublicationTargets(ctx, now, batchSize+len(s.records.parked))
 	if err != nil {
 		return err
 	}
 	var passErr error
+	remaining := batchSize
 	for _, target := range targets {
-		if s.records.skip(target, now) {
+		if _, parked := s.records.parked[target]; parked {
 			continue
 		}
+		if remaining == 0 {
+			break
+		}
+		remaining--
 		work, cancel := context.WithTimeout(ctx, 4*time.Second)
 		err := s.gpu.queue.Tenant(work, target.UID, func(scope *queue.Scope) error {
 			return scope.Subject(work, "session.publish", target.ID, func() error {

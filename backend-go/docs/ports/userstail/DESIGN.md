@@ -1,6 +1,16 @@
 # userstail
 
-Dark HTTP unit on e3483f333da3. No binary wiring, migration, new worker or provider client. Python references below are relative to backend/routers at that revision.
+Only GET `/v1/users/me/subscription` and POST `/v1/users/processing-backlog/process` bind in the local full-mode `apid` allowlist. Both require the existing emulator gate and a migrated session database at `APID_DATABASE_URL`. The desktop deployment and read-only inventory admit neither route. Other tail routes remain dark. Python references below are relative to backend/routers at e3483f333da3.
+
+## Session audio
+
+The full-mode proof covers the session billing projection only. It cannot replace the production billing catalog, Stripe reconciliation or accounting for non-session usage. Before traffic, connect the account authority for new-free eligibility and reconcile usage across engines. A missing introductory grant never infers that an existing account is new from its first Go upload.
+
+Admission reads the server plan in a fenced tenant snapshot. An unexpired paid subscription can process immediately. An explicit `new_free_transcription_grant` on the owner document permits up to 18,000 seconds once per account. Ordinary free audio waits for a choice. The grant producer and Pro/on-device UI are outside this Go port. BYOK stays outside the platform allowance.
+
+The owner lock serializes duration reservations and explicit choices. Migration 011 keeps monthly totals and hashed request receipts under `owner_usage`. Deleting a conversation cannot refund the introductory grant or revive a request key. Owner erasure cascades to the reservations. Held chunks have no scheduled wake. Existing deadline receipts stay held. A UTC month change replenishes the 18,000-second free budget for a future tap only. GET never releases audio. POST releases whole funded chunks newest first, stamps the request digest, and preserves the tenant entitlement, privacy and deletion fences. A replay of a successful choice cannot include later uploads. Held totals group distinct chunks by session before limiting the recording page to twenty.
+
+The two custody gauges use indexed Postgres reads. Paid status uses the unexpired subscription term observed at admission or release. The missing-conversation count includes retained failed audio. A scrape fails if it exceeds two seconds or either query exceeds 100,000 candidates (old active chunks or unlinked sessions). No owner IDs are exported.
 
 ## Route ledger and duplicate check
 
@@ -120,7 +130,7 @@ The authenticated tenant comes only from apix.Call. The service callback accepts
 |Boundary|Five percent SHA-256 cohort, encrypted idempotent payloads, 128-entry timestamp index. Keep seven days and protect the last three hours.|capture_boundary_signals and capture_boundary_state/v1|
 |Conversation callback|Drop invalid payload, dispatch generation and kind, retry on failure.|Tasks|
 
-External implementations are intentionally absent. Before mounting, supply the service authorities, including operation-keyed idempotency via Call.Operation, app access, held-content admission, cache invalidation, deployment stage, clock, secrets and random admission IDs. Tests inject deterministic implementations for these boundaries. The HTTP shell owns authentication, deletion admission, deadlines, rate limits and reason metrics.
+For the remaining routes, before mounting, supply the service authorities, including operation-keyed idempotency via Call.Operation, app access, held-content admission, cache invalidation, deployment stage, clock, secrets and random admission IDs. Tests inject deterministic implementations for these boundaries. The HTTP shell owns authentication, deletion admission, deadlines, rate limits and reason metrics.
 
 ## Crash and race table
 

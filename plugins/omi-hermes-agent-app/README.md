@@ -10,7 +10,7 @@ Hermes remains the agent and permission boundary: its selected profile controls 
 Omi chat -> Omi Chat Tool -> this bridge -> Hermes Agent API server
 ```
 
-The bridge does not store prompts or responses. It validates Omi `uid` and `app_id`, keeps the Hermes API key server-side, and never approves a pending Hermes tool action.
+The bridge does not store prompts or responses. It verifies Transport v2 signatures and checks the signed `uid` and `app_id` against both allowlists, keeps the Hermes API key server-side, and never approves a pending Hermes tool action.
 
 ## 1. Prepare a dedicated Hermes profile
 
@@ -56,6 +56,8 @@ Required configuration:
 | Variable | Purpose |
 | --- | --- |
 | `HERMES_API_KEY` | Bearer key for the Hermes API server |
+| `OMI_PLUGIN_VERIFY_KEYS` | Transport v2 public keyring from the Omi operator, a JSON map of key IDs to base64url Ed25519 public keys |
+| `OMI_PLUGIN_REPLAY_DB_PATH` | Absolute SQLite file path in a writable persistent directory shared by all bridge workers on one host |
 | `OMI_ALLOWED_UIDS` | Comma-separated Omi user IDs accepted by the bridge |
 | `OMI_ALLOWED_APP_IDS` | Comma-separated Omi app IDs accepted by the bridge |
 
@@ -67,7 +69,9 @@ Optional configuration:
 | `HERMES_TIMEOUT_SECONDS` | `60` | Deadline for creating and polling a Hermes run; after expiry, the bridge allows up to 5 additional seconds to stop it cleanly |
 | `HERMES_OMI_INSTRUCTIONS` | Safe concise Omi prompt | Instructions layered over the Hermes system prompt |
 
-Both allowlists are mandatory. Missing allowlists fail closed with HTTP 503.
+Before switching an existing bridge, arrange Transport v2 registration of the app ID and HTTPS base URL with the Omi backend operator. Unregistered apps send unsigned requests, which this bridge rejects. Only the public keyring belongs on the bridge.
+
+For Docker, mount the replay directory writable by UID 65532. Use one host with a single persistent database so restarts and parallel workers share the same nonce history. Missing configuration or unavailable replay storage prevents forwarding (HTTP 503).
 
 ## 3. Give Omi a public HTTPS URL
 
@@ -121,7 +125,8 @@ In Omi mobile:
 4. Set the Chat Tools manifest URL to `https://your-bridge.example/.well-known/omi-tools.json`.
 5. Keep the app private while testing.
 6. Put the generated app ID in `OMI_ALLOWED_APP_IDS` and restart the bridge.
-7. Install the private app and ask Omi: `Ask Hermes what it can help me with.`
+7. Confirm the backend operator has enabled Transport v2 for that app and URL and supplied the public keyring.
+8. Install the private app and ask Omi: `Ask Hermes what it can help me with.`
 
 The manifest exposes one tool: `ask_hermes(request)`.
 
@@ -130,11 +135,13 @@ The manifest exposes one tool: `ask_hermes(request)`.
 - **Use a dedicated Hermes profile.** The Hermes API can use every tool enabled for that profile, including terminal and file tools.
 - **Do not expose the Hermes API server directly.** Only expose this narrow bridge.
 - **Approvals are never granted by the bridge.** If a run enters `waiting_for_approval`, the bridge stops it and tells the user to confirm in Hermes.
-- **Omi Chat Tool calls are not currently signed.** UID and app ID are caller-supplied routing identifiers and defense-in-depth filters, not cryptographic authentication. They do not prove that a request came from Omi. Until Omi provides signed requests, keep Hermes private, use the dedicated restricted/proposal-only profile, and enforce body and rate limits at the public edge.
+- **Preserve signed requests.** Forward `X-Omi-Plugin-Authorization` and `X-Omi-Idempotency-Key` unchanged. The bridge verifies the delivery against the UID, app ID, path, method, query, body and idempotency key. Missing, invalid or reused credentials return HTTP 401. Signed calls outside either allowlist return HTTP 403.
 - **Terminate TLS at the public edge.** Do not serve the bridge over plaintext internet connections, log request bodies, or forward public traffic directly to Hermes.
 - Keep the app private until end-to-end behavior and permissions have been reviewed.
 
 ## Test
+
+Run from this directory in the repository checkout. The tests use the backend signer with offline test keys and mock the Hermes API.
 
 ```bash
 python -m unittest -v test_main.py
