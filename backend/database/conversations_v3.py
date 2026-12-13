@@ -2275,7 +2275,8 @@ def commit_projection(
     def multipart_budget(row):
         # Preserve the original size quarantine when a locked inline row cannot split or its tail is too big.
         if sizes := row.get(transcript_multipart.DOCUMENT_OVERFLOW):
-            guard_sizes(*sizes, f"users/{uid}/conversations/{row['id']}")
+            field, document = sizes
+            guard_sizes(field, document, f"users/{uid}/conversations/{row['id']}")
         return Conflict('v3_multipart_budget')
 
     def prepare(row):
