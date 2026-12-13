@@ -3,7 +3,6 @@
 from __future__ import annotations
 from utils.conversations.layer import read_product as read_product_conversation
 
-import copy
 import hashlib
 import logging
 from typing import Any, Optional
@@ -129,23 +128,24 @@ def _claim_item(uid: str, item_id: str, idempotency_key: str | None = None) -> t
         raise HTTPException(status_code=409, detail='not_retryable') from error
 
 
-# One claim transaction stages about four writes per item; pages stay far below Firestore's 500.
-RETRY_ALL_PAGE = 25
+# One claim transaction stages about four writes per item and each claimed retry runs inline, so a
+# Retry All claims at most this many; the rest are returned unclaimed for the next tap.
+RETRY_ALL_LIMIT = 25
 
 
-def _retry_batch_ref(uid: str, key: str, page: int):
-    raw = key if page == 0 else f'{key}:{page}'
-    return (
+@router.post('/v1/attention-items/retry-all', response_model=AttentionRetryAllResponse)
+def retry_all(
+    request: RetryAllRequest, background_tasks: BackgroundTasks, uid: str = Depends(auth.get_current_user_uid)
+):
+    retryable = [item for item in store.list_items(uid) if item['retryable']]
+    items, deferred = retryable[:RETRY_ALL_LIMIT], retryable[RETRY_ALL_LIMIT:]
+    request_ref = (
         db.collection('users')
         .document(uid)
         .collection('processing_retry_batches')
-        .document(hashlib.sha256(raw.encode()).hexdigest())
+        .document(hashlib.sha256(request.idempotency_key.encode()).hexdigest())
     )
 
-
-def _retry_page(
-    uid: str, key: str, items: list[dict], request_ref: Any, pages: int, background_tasks, inline: bool
-) -> dict:
     @firestore.transactional
     def reserve(transaction):
         snapshot = request_ref.get(transaction=transaction)
@@ -171,31 +171,24 @@ def _retry_page(
                     uid,
                     store.items_ref(uid).document(item['id']),
                     staged_writes=writes,
-                    idempotency_key='batch:' + key,
+                    idempotency_key='batch:' + request.idempotency_key,
                 )
             except store.ClaimRejected:
                 continue
             operations.append({'id': item['id'], **_operation_response(operation)})
             if is_owner:
                 owned.append((item['id'], operation))
+        # Unclaimed items: clients that marked them in progress show them retryable again.
+        operations.extend({'id': item['id'], 'operation_id': '', 'state': 'not_claimed'} for item in deferred)
         for method, args, kwargs in writes:
             getattr(transaction, method)(*args, **kwargs)
         response = {'operations': operations}
-        transaction.set(request_ref, {'response': response, 'pages': pages})
+        transaction.set(request_ref, {'response': response})
         return response, owned
 
     response, owned = run_transactional(db, reserve)
     if not owned:
         return response
-    if not inline:
-        # Later pages are claimed now and run after the response, so one request does bounded paid work.
-        background_tasks.add_task(_run_owned, uid, request_ref, copy.deepcopy(response), owned, background_tasks)
-        return response
-    _run_owned(uid, request_ref, response, owned, background_tasks)
-    return response
-
-
-def _run_owned(uid: str, request_ref: Any, response: dict, owned: list, background_tasks) -> None:
     by_id = {entry['id']: entry for entry in response['operations']}
     for item_id, operation in owned:
         try:
@@ -211,24 +204,7 @@ def _run_owned(uid: str, request_ref: Any, response: dict, owned: list, backgrou
         transaction.update(request_ref, {'response': response})
 
     run_transactional(db, complete)
-
-
-@router.post('/v1/attention-items/retry-all', response_model=AttentionRetryAllResponse)
-def retry_all(
-    request: RetryAllRequest, background_tasks: BackgroundTasks, uid: str = Depends(auth.get_current_user_uid)
-):
-    retryable = [item for item in store.list_items(uid) if item['retryable']]
-    chunks = [retryable[i : i + RETRY_ALL_PAGE] for i in range(0, len(retryable), RETRY_ALL_PAGE)] or [[]]
-    # A replay keeps the page count its first request recorded, so it returns the same receipt.
-    first = _retry_batch_ref(uid, request.idempotency_key, 0).get()
-    pages = ((first.to_dict() or {}).get('pages') if first.exists else None) or len(chunks)
-    operations = []
-    for page in range(pages):
-        ref = _retry_batch_ref(uid, request.idempotency_key, page)
-        chunk = chunks[page] if page < len(chunks) else []
-        page_response = _retry_page(uid, request.idempotency_key, chunk, ref, pages, background_tasks, inline=page == 0)
-        operations.extend(page_response['operations'])
-    return {'operations': operations}
+    return response
 
 
 @router.post('/v1/attention-items/seen', status_code=204, response_class=Response, response_model=None)

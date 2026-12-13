@@ -710,37 +710,24 @@ def test_retry_all_failed_attempt_replay_and_new_batch_key(database, http_client
     assert len(calls) == 2
 
 
-def test_retry_all_claims_every_item_in_bounded_transactions(database, http_client, monkeypatch):
-    total = routes.RETRY_ALL_PAGE * 2 + 3
+def test_retry_all_claims_a_bounded_batch_and_returns_the_rest_unclaimed(database, http_client, monkeypatch):
+    total = routes.RETRY_ALL_LIMIT + 3
     items = [{'id': f'i{n}', 'conversation_id': f'c{n}', 'retryable': True} for n in range(total)]
     monkeypatch.setattr(store, 'list_items', lambda uid, **kwargs: items)
-    per_transaction = {}
+    claimed = []
 
     def claim(transaction, conv_ref, uid, item_ref, **kwargs):
-        per_transaction[id(transaction)] = per_transaction.get(id(transaction), 0) + 1
+        claimed.append(item_ref.id)
         raise store.ClaimRejected('not_retryable')
 
     monkeypatch.setattr(store, 'claim_in_transaction', claim)
     body = http_client.post('/v1/attention-items/retry-all', json={'idempotency_key': 'bound'}).json()
-    assert body == {'operations': []}
-    assert sum(per_transaction.values()) == total
-    assert max(per_transaction.values()) <= routes.RETRY_ALL_PAGE <= 25
-
-
-def test_retry_all_runs_only_the_first_page_inline(database, http_client, monkeypatch):
-    items = [
-        {'id': f'i{n}', 'conversation_id': f'c{n}', 'retryable': True} for n in range(routes.RETRY_ALL_PAGE * 2 + 1)
-    ]
-    monkeypatch.setattr(store, 'list_items', lambda uid, **kwargs: items)
-    pages = []
-
-    def page(uid, key, chunk, ref, count, tasks, inline):
-        pages.append((len(chunk), count, inline))
-        return {'operations': []}
-
-    monkeypatch.setattr(routes, '_retry_page', page)
-    assert http_client.post('/v1/attention-items/retry-all', json={'idempotency_key': 'k'}).status_code == 200
-    assert pages == [(25, 3, True), (25, 3, False), (1, 3, False)]
+    assert len(claimed) == routes.RETRY_ALL_LIMIT <= 25
+    assert body == {
+        'operations': [
+            {'id': f'i{n}', 'operation_id': '', 'state': 'not_claimed'} for n in range(routes.RETRY_ALL_LIMIT, total)
+        ]
+    }
 
 
 def test_sync_admission_always_indexes_jobs(monkeypatch):

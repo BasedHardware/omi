@@ -57,6 +57,8 @@ class AttentionRetryResponse(BaseModel):
 
 class AttentionRetryAllOperation(AttentionRetryResponse):
     id: str
+    # 'not_claimed': past this batch's bound; clients read any other state as not in progress.
+    state: Literal['in_progress', 'succeeded', 'failed', 'not_claimed']
 
 
 class AttentionRetryAllResponse(BaseModel):
