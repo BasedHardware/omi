@@ -299,8 +299,13 @@ def hpa_adapter_metric_names(hpas):
     return names
 
 
-def hpa_metric_read_paths(hpas):
-    """kubectl --raw read paths for every adapter-served metric the live HPAs consume."""
+def hpa_metric_read_paths(hpas, served_names):
+    """kubectl --raw read paths for the adapter-served metrics the live HPAs consume.
+
+    Only names in served_names produce a path: live HPAs may reference
+    reviewed held-back rules the adapter does not serve yet, and those reads
+    can never return items.
+    """
     paths = set()
     for hpa in hpas.get('items', []):
         namespace = hpa['metadata']['namespace']
@@ -308,10 +313,12 @@ def hpa_metric_read_paths(hpas):
             kind = metric.get('type')
             if kind == 'External':
                 name = metric['external']['metric']['name']
-                paths.add(f'/apis/external.metrics.k8s.io/v1beta1/namespaces/{namespace}/{name}')
+                if name in served_names:
+                    paths.add(f'/apis/external.metrics.k8s.io/v1beta1/namespaces/{namespace}/{name}')
             elif kind == 'Pods':
                 name = metric['pods']['metric']['name']
-                paths.add(f'/apis/custom.metrics.k8s.io/v1beta1/namespaces/{namespace}/pods/{name}')
+                if name in served_names:
+                    paths.add(f'/apis/custom.metrics.k8s.io/v1beta1/namespaces/{namespace}/pods/*/{name}')
     return sorted(paths)
 
 
@@ -324,11 +331,14 @@ def rollback_errors(target, configmap, deployment, apiservices, hpas):
     if len(maps) != 1:
         return ['Rollback target has no single adapter rules ConfigMap; HOLD the rollback']
     target_names = _rule_names(yaml.safe_load(maps[0]['data']['config.yaml']))
-    missing = _rule_names(yaml.safe_load(configmap['data']['config.yaml'])) - target_names
+    live_names = _rule_names(yaml.safe_load(configmap['data']['config.yaml']))
+    missing = live_names - target_names
     missing -= ROLLBACK_REMOVABLE_RULES
     if missing:
         errors.append(f'Rollback target drops live rules {sorted(missing)}; HOLD the rollback')
-    unserved = hpa_adapter_metric_names(hpas) - target_names
+    # Only metrics the live adapter serves can gate the rollback: HPAs may
+    # reference reviewed held-back rules before their rollout lands them.
+    unserved = (hpa_adapter_metric_names(hpas) & live_names) - target_names
     if unserved:
         errors.append(f'Rollback target drops rules live HPAs consume {sorted(unserved)}; HOLD the rollback')
     deployments = [obj for obj in target if obj['kind'] == 'Deployment']
@@ -366,9 +376,11 @@ def main():
     )
     args = parser.parse_args()
     if args.hpa_reads:
-        if args.hpas is None:
-            parser.error('--hpa-reads requires --hpas')
-        for path in hpa_metric_read_paths(json.load(args.hpas.open())):
+        if args.hpas is None or args.configmap is None:
+            parser.error('--hpa-reads requires --hpas and --configmap')
+        configmap = yaml.safe_load(args.configmap.read_text())
+        served = _rule_names(yaml.safe_load(configmap['data']['config.yaml']))
+        for path in hpa_metric_read_paths(json.load(args.hpas.open()), served):
             print(path)
         return False
     missing = [name for name in ('rendered', 'configmap', 'deployment', 'apiservices') if getattr(args, name) is None]

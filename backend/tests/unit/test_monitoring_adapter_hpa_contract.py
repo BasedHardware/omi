@@ -435,6 +435,10 @@ def test_rollback_refuses_a_target_dropping_a_consumed_removable_rule():
     # F1 trigger: a rollback target whose manifest lacks a rule a live HPA reads
     # must not pass the gate, removable or not.
     target, live, deployment, apiservices = _rollback_target_without(CLAIMABLE_RULE['name']['as'])
+    # The post-upgrade live ConfigMap serves the shadow claimable rule.
+    config = yaml.safe_load(live['data']['config.yaml'])
+    config['externalRules'].append(copy.deepcopy(CLAIMABLE_RULE))
+    live['data']['config.yaml'] = yaml.safe_dump(config)
     hpas = {
         'items': [
             _live_hpa(
@@ -446,6 +450,25 @@ def test_rollback_refuses_a_target_dropping_a_consumed_removable_rule():
     }
     errors = rollback_errors(target, live, deployment, apiservices, hpas)
     assert any('live HPAs consume' in error and CLAIMABLE_RULE['name']['as'] in error for error in errors)
+
+
+def test_rollback_ignores_a_consumed_rule_the_live_adapter_never_served():
+    # Live HPAs may reference a reviewed held-back rule before the combined
+    # rollout serves it; it cannot gate a rollback on either side.
+    rendered, live, deployment, apiservices = _comparison_inputs()
+    target = copy.deepcopy(rendered)
+    target[0]['data']['config.yaml'] = live['data']['config.yaml']
+    hpas = {
+        'items': [
+            _live_hpa(
+                'prod-omi-backend',
+                'record-seal-worker',
+                _external_hpa_metric('omi_record_seal_backlog'),
+            )
+        ]
+    }
+    assert 'omi_record_seal_backlog' in HELD_BACK_RULE_NAMES
+    assert rollback_errors(target, live, deployment, apiservices, hpas) == []
 
 
 def test_rollback_refuses_a_target_dropping_a_consumed_pods_metric():
@@ -464,6 +487,7 @@ def test_hpa_consumed_names_and_read_paths_cover_external_and_pods_metrics():
                 'prod-omi-diarizer',
                 _external_hpa_metric('diarizer_request_latency_p99'),
                 _pods_hpa_metric('omi_diarization_v2_queue_depth'),
+                _external_hpa_metric('omi_record_seal_backlog'),
                 {'type': 'Resource', 'resource': {'name': 'cpu'}},
             ),
             _live_hpa(
@@ -476,10 +500,17 @@ def test_hpa_consumed_names_and_read_paths_cover_external_and_pods_metrics():
     assert hpa_adapter_metric_names(hpas) == {
         'diarizer_request_latency_p99',
         'omi_diarization_v2_queue_depth',
+        'omi_record_seal_backlog',
         'backend_listen_requests_per_pod',
     }
-    assert hpa_metric_read_paths(hpas) == [
-        '/apis/custom.metrics.k8s.io/v1beta1/namespaces/prod-omi-backend/pods/omi_diarization_v2_queue_depth',
+    served = {
+        'diarizer_request_latency_p99',
+        'omi_diarization_v2_queue_depth',
+        'backend_listen_requests_per_pod',
+    }
+    # The held-back reference produces no read path; only served names poll.
+    assert hpa_metric_read_paths(hpas, served) == [
+        '/apis/custom.metrics.k8s.io/v1beta1/namespaces/prod-omi-backend/pods/*/omi_diarization_v2_queue_depth',
         '/apis/external.metrics.k8s.io/v1beta1/namespaces/prod-omi-backend/backend_listen_requests_per_pod',
         '/apis/external.metrics.k8s.io/v1beta1/namespaces/prod-omi-backend/diarizer_request_latency_p99',
     ]

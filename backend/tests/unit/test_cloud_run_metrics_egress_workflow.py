@@ -491,6 +491,7 @@ def test_upgrade_and_rollback_commands_are_pinned() -> None:
     assert '--for=condition=Available' in verify
     # The readback covers every adapter-served metric a live HPA consumes.
     assert '--hpa-reads --hpas "$ADAPTER_REVIEW_DIR/hpas.json"' in verify
+    assert '--configmap "$ADAPTER_REVIEW_DIR/configmap.yaml"' in verify
     assert 'get --raw "$metric_path"' in verify
     assert 'test -s "$RUNNER_TEMP/hpa-metric-paths.txt"' in verify
 
@@ -654,7 +655,7 @@ def test_rollback_gate_accepts_a_complete_earlier_revision(tmp_path) -> None:
         (
             '6',
             _adapter_manifest(),
-            {'items': [_hpa('prod-omi-diarizer', _pods('omi_diarization_v2_queue_depth'))]},
+            {'items': [_hpa('prod-omi-batch-pipeline', _pods('omi_batch_pipeline_claimable_ready_units'))]},
         ),
     ],
 )
@@ -662,6 +663,14 @@ def test_rollback_gate_holds_on_unsafe_targets(tmp_path, target, manifest, hpas)
     result = _run_rollback_gate(tmp_path, target, manifest, hpas)
     assert result.returncode != 0
     assert 'HOLD' in result.stderr + result.stdout
+
+
+def test_rollback_gate_ignores_a_consumed_rule_the_adapter_never_served(tmp_path) -> None:
+    # HPAs may reference a reviewed held-back rule before its rollout lands it;
+    # a metric the live adapter does not serve cannot gate the rollback.
+    hpas = {'items': [_hpa('record-seal-worker', _external('omi_record_seal_backlog'))]}
+    result = _run_rollback_gate(tmp_path, '6', hpas=hpas)
+    assert result.returncode == 0, result.stderr + result.stdout
 
 
 def _adapter_verify_env(tmp_path, hpas, unserved=()):
@@ -699,6 +708,17 @@ def _adapter_verify_env(tmp_path, hpas, unserved=()):
     review = tmp_path / 'review'
     review.mkdir()
     (review / 'hpas.json').write_text(json.dumps(hpas))
+    # The pre-change adapter rules capture: what the live adapter serves.
+    served = yaml.safe_dump(
+        {
+            'externalRules': [
+                {'name': {'as': 'backend_listen_requests_per_pod'}},
+                {'name': {'as': 'diarizer_request_latency_p99'}},
+            ],
+            'rules': [{'name': {'as': 'omi_diarization_v2_queue_depth'}}],
+        }
+    )
+    (review / 'configmap.yaml').write_text(yaml.safe_dump({'data': {'config.yaml': served}}))
     return {
         **os.environ,
         'PATH': str(bin_dir) + os.pathsep + os.environ['PATH'],
@@ -715,6 +735,8 @@ LIVE_HPAS = {
             'prod-omi-diarizer',
             _external('diarizer_request_latency_p99'),
             _pods('omi_diarization_v2_queue_depth'),
+            # Referenced but never served by the adapter: no read path.
+            _external('omi_record_seal_backlog'),
             {
                 'type': 'Resource',
                 'resource': {'name': 'cpu', 'target': {'type': 'Utilization', 'averageUtilization': 80}},
@@ -735,7 +757,10 @@ def test_adapter_verify_requires_every_consumed_metric_served(tmp_path) -> None:
     assert result.returncode == 0, result.stderr
     log = (tmp_path / 'kubectl.log').read_text()
     assert '/apis/external.metrics.k8s.io/v1beta1/namespaces/prod-omi-backend/diarizer_request_latency_p99' in log
-    assert '/apis/custom.metrics.k8s.io/v1beta1/namespaces/prod-omi-backend/pods/omi_diarization_v2_queue_depth' in log
+    assert (
+        '/apis/custom.metrics.k8s.io/v1beta1/namespaces/prod-omi-backend/pods/*/omi_diarization_v2_queue_depth' in log
+    )
+    assert 'omi_record_seal_backlog' not in log
     assert 'metrics.k8s.io' not in '\n'.join(line for line in log.splitlines() if 'cpu' in line)
 
 
