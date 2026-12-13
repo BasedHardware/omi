@@ -73,6 +73,37 @@ afterEach(() => {
 });
 
 describe("affiliate reads", () => {
+  it("reads the documented string balance without making up earned or paid totals", async () => {
+    upstream.mockResolvedValueOnce(
+      Response.json({ pending: [{ affiliate_id: "42", amount: "15.25" }] })
+    );
+    const response = await read("affiliate-payouts?action=pending");
+    expect(await response.json()).toMatchObject({
+      affiliates: [
+        {
+          affiliate_id: 42,
+          pending_amount: 15.25,
+          total_earned: null,
+          total_paid: null,
+        },
+      ],
+    });
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { reason: "missing balance", pending: [{ affiliate_id: 42 }] },
+    { reason: "invalid balance", pending: [{ ...payout, pending: "" }] },
+    { reason: "conflicting amounts", pending: [{ ...payout, amount: 29 }] },
+    { reason: "duplicate affiliate", pending: [payout, payout] },
+  ])("fails visibly for $reason on list and preflight", async ({ pending }) => {
+    upstream.mockImplementation(async () => Response.json({ pending }));
+    expect((await read("affiliate-payouts?action=pending")).status).toBe(502);
+    const response = await submit(confirmed);
+    expect(await response.json()).toMatchObject({ transfer_started: false });
+    expect(create).not.toHaveBeenCalled();
+  });
+
   it("loads one pending list and only fetches orders for the requested affiliate", async () => {
     upstream.mockResolvedValueOnce(
       Response.json({

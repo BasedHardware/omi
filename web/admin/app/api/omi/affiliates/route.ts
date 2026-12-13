@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireScope } from "@/lib/auth";
 import {
   goaffproGet,
+  pendingRows,
   GoAffProRateLimit,
   rateLimitResponse,
 } from "@/lib/goaffpro";
@@ -147,11 +148,9 @@ export async function GET(request: NextRequest) {
       if (delay) throw new GoAffProRateLimit(delay);
       if (statsRes.status === "rejected") throw statsRes.reason;
       if (pendingRes.status === "rejected") throw pendingRes.reason;
-      const balances = pendingRes.value.pending;
-      if (!Array.isArray(balances)) throw new Error("Missing balance list");
+      const balances = pendingRows(pendingRes.value.pending);
       const pendingEntry = balances.find(
-        (row: { affiliate_id: number | string }) =>
-          String(row.affiliate_id) === id
+        (row) => String(row.affiliate_id) === id
       );
       if (balances.length && !pendingEntry)
         throw new Error("Mismatched affiliate balance");
@@ -166,7 +165,7 @@ export async function GET(request: NextRequest) {
         affiliate,
         stats: {
           total_orders,
-          pending_amount: pendingEntry ? pendingEntry.pending ?? null : 0,
+          pending_amount: pendingEntry?.pending ?? 0,
           total_earned: pendingEntry?.total_earned ?? null,
           total_paid: pendingEntry?.total_paid ?? null,
         },

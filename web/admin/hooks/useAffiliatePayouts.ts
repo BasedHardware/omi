@@ -10,8 +10,8 @@ export interface AffiliatePayout {
   email: string;
   ref_code: string;
   pending_amount: number;
-  total_earned: number;
-  total_paid: number;
+  total_earned: number | null;
+  total_paid: number | null;
   payment_method: string;
   stripe_account_id: string | null;
   total_orders: number | null;

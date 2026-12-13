@@ -6,6 +6,55 @@ export class GoAffProRateLimit extends Error {
   }
 }
 
+// The store integration uses "pending" while the public GoAffPro schema
+// names this field "amount". Normalize once for reads AND transfer preflight.
+export function pendingRows(rows: unknown) {
+  if (!Array.isArray(rows)) throw new Error("Missing pending payouts");
+  const ids = new Set<number>();
+  return rows.map((row) => {
+    const id = Number(row?.affiliate_id);
+    if (
+      !Number.isSafeInteger(id) ||
+      id <= 0 ||
+      ids.has(id) ||
+      !/^\d+$/.test(String(row?.affiliate_id))
+    ) {
+      throw new Error("Invalid affiliate in pending payouts");
+    }
+    ids.add(id);
+    const balance = money(row.pending ?? row.amount);
+    if (
+      balance == null ||
+      (row.pending != null &&
+        row.amount != null &&
+        money(row.amount) !== balance)
+    ) {
+      throw new Error("Ambiguous pending balance");
+    }
+    return {
+      affiliate_id: id,
+      pending: balance,
+      total_earned: money(row.total_earned),
+      total_paid: money(row.total_paid),
+      name: row.name || `Affiliate #${id}`,
+      email: row.email,
+      ref_code: row.ref_code,
+      payment_method: row.payment_method,
+      payment_details_data: row.payment_details_data,
+      amounts: row.amounts,
+    };
+  });
+}
+
+function money(value: unknown) {
+  if (value == null) return null;
+  if (typeof value === "string" && /^-?\d+(?:\.\d+)?$/.test(value.trim()))
+    value = Number(value);
+  if (typeof value !== "number" || !Number.isFinite(value))
+    throw new Error("Invalid payout amount");
+  return value;
+}
+
 function seconds(value: unknown) {
   const delay = typeof value === "string" ? Number(value) : value;
   return typeof delay === "number" && Number.isFinite(delay) && delay > 0

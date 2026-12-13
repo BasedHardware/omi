@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireScope } from "@/lib/auth";
 import {
   goaffproGet,
+  pendingRows,
   goaffproPost,
   GoAffProRateLimit,
   rateLimitResponse,
@@ -87,79 +88,63 @@ export async function GET(request: NextRequest) {
       const pendingRes = await goaffproGet(
         `/admin/payments/pending?upto=${upto}`
       );
-      const pending = pendingRes.pending;
-      if (!Array.isArray(pending)) throw new Error("Missing pending payouts");
+      const pending = pendingRows(pendingRes.pending);
 
       // Keep the pending list to a single GoAffPro request.
       const enriched = await Promise.all(
         pending
-          .filter((p: { pending: number }) => p.pending >= 10) // minimum payout
-          .map(
-            async (p: {
-              affiliate_id: number;
-              name: string;
-              email: string;
-              pending: number;
-              total_earned: number;
-              total_paid: number;
-              payment_method: string;
-              payment_details_data: string;
-              ref_code: string;
-              amounts: { sales_commission: number; mlm_reward: number };
-            }) => {
-              // Check if affiliate has a valid Stripe account on our platform
-              let stripeAccountId: string | null = null;
-              let stripeVerified = false;
+          .filter((p) => p.pending >= 10)
+          .map(async (p) => {
+            // Check if affiliate has a valid Stripe account on our platform
+            let stripeAccountId: string | null = null;
+            let stripeVerified = false;
+            try {
+              const details =
+                typeof p.payment_details_data === "string"
+                  ? JSON.parse(p.payment_details_data)
+                  : p.payment_details_data || {};
+              for (const val of Object.values(details)) {
+                if (typeof val === "string" && val.startsWith("acct_")) {
+                  stripeAccountId = val;
+                  break;
+                }
+              }
+            } catch {
+              // Parse failed
+            }
+
+            // Verify the account actually exists on our Stripe platform
+            if (stripeAccountId) {
               try {
-                const details =
-                  typeof p.payment_details_data === "string"
-                    ? JSON.parse(p.payment_details_data)
-                    : p.payment_details_data || {};
-                for (const val of Object.values(details)) {
-                  if (typeof val === "string" && val.startsWith("acct_")) {
-                    stripeAccountId = val;
-                    break;
-                  }
+                const stripe = (await import("@/lib/stripe")).getStripeRead();
+                const account = await stripe.accounts.retrieve(stripeAccountId);
+                stripeVerified = !!(
+                  account.charges_enabled && account.details_submitted
+                );
+                if (!stripeVerified) {
+                  stripeAccountId = null; // Account exists but onboarding incomplete
                 }
               } catch {
-                // Parse failed
+                stripeAccountId = null; // Verification unavailable
               }
-
-              // Verify the account actually exists on our Stripe platform
-              if (stripeAccountId) {
-                try {
-                  const stripe = (await import("@/lib/stripe")).getStripeRead();
-                  const account = await stripe.accounts.retrieve(
-                    stripeAccountId
-                  );
-                  stripeVerified = !!(
-                    account.charges_enabled && account.details_submitted
-                  );
-                  if (!stripeVerified) {
-                    stripeAccountId = null; // Account exists but onboarding incomplete
-                  }
-                } catch {
-                  stripeAccountId = null; // Verification unavailable
-                }
-              }
-
-              return {
-                affiliate_id: Number(p.affiliate_id),
-                name: p.name,
-                email: p.email,
-                ref_code: p.ref_code,
-                pending_amount: Number(p.pending),
-                total_earned: p.total_earned,
-                total_paid: p.total_paid,
-                payment_method: p.payment_method,
-                stripe_account_id: stripeAccountId,
-                total_orders: null,
-                ad_orders: null,
-                organic_orders: null,
-                sales_commission: p.amounts?.sales_commission || 0,
-              };
             }
-          )
+
+            return {
+              affiliate_id: p.affiliate_id,
+              name: p.name,
+              email: p.email,
+              ref_code: p.ref_code,
+              pending_amount: p.pending,
+              total_earned: p.total_earned,
+              total_paid: p.total_paid,
+              payment_method: p.payment_method,
+              stripe_account_id: stripeAccountId,
+              total_orders: null,
+              ad_orders: null,
+              organic_orders: null,
+              sales_commission: p.amounts?.sales_commission || 0,
+            };
+          })
       );
 
       // Sort by pending amount descending
@@ -214,18 +199,17 @@ export async function POST(request: NextRequest) {
       const pendingRes = await goaffproGet(
         `/admin/payments/pending?affiliate_id=${affiliate_id}&upto=${upto}`
       );
-      const pendingEntry = (pendingRes.pending || []).find(
-        (entry: { affiliate_id: number | string }) =>
-          Number(entry.affiliate_id) === affiliate_id
+      const pendingEntry = pendingRows(pendingRes.pending).find(
+        (entry) => entry.affiliate_id === affiliate_id
       );
-      const amount = Number(pendingEntry?.pending);
-      if (!pendingEntry || !Number.isFinite(amount) || amount < 10) {
+      if (!pendingEntry || pendingEntry.pending < 10) {
         return authResult.json(
           { error: "No pending amount above minimum threshold" },
           { status: 400 }
         );
       }
 
+      const amount = pendingEntry.pending;
       // Extract Stripe account ID from affiliate's payment details
       let stripeAccountId: string | null = null;
       try {

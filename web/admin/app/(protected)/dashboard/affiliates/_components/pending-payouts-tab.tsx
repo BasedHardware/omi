@@ -174,7 +174,9 @@ export function PendingPayoutsTab() {
                       <span className="block text-xs text-muted-foreground lg:hidden">
                         Earned
                       </span>
-                      {formatCurrency(row.total_earned)}
+                      {row.total_earned == null
+                        ? "N/A"
+                        : formatCurrency(row.total_earned)}
                     </TableCell>
                   )}
                   {payable && (
@@ -182,7 +184,9 @@ export function PendingPayoutsTab() {
                       <span className="block text-xs text-muted-foreground lg:hidden">
                         Paid
                       </span>
-                      {formatCurrency(row.total_paid)}
+                      {row.total_paid == null
+                        ? "N/A"
+                        : formatCurrency(row.total_paid)}
                     </TableCell>
                   )}
                   <TableCell className="font-semibold lg:text-right">
