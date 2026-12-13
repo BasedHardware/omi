@@ -34,7 +34,7 @@ function liveStepNames(): string[] {
 }
 
 describe("STEP_DEFINITIONS vs SBOnboardingModel.swift", () => {
-  it("covers exactly the live 18 steps, then completed", () => {
+  it("covers exactly the live 19 steps, then completed", () => {
     const live = liveStepNames();
     expect(live).toEqual([
       "promise",
@@ -55,6 +55,7 @@ describe("STEP_DEFINITIONS vs SBOnboardingModel.swift", () => {
       "agents",
       "context",
       "capture",
+      "referral",
     ]);
 
     const flow = STEP_DEFINITIONS.filter((s) => s.key !== "completed");
@@ -169,7 +170,7 @@ describe("computeFunnelSteps", () => {
       ...prefix,
       ["a", "Onboarding Completed"],
     ]);
-    expect(byKey(steps, "capture")).toBe(1);
+    expect(byKey(steps, "referral")).toBe(1);
     expect(byKey(steps, "completed")).toBe(1);
   });
 });

@@ -48,6 +48,14 @@ vi.mock("@/lib/posthog", () => ({
   ),
   POSTHOG_SERVED_MAX_ROWS: 50_000,
 }));
+// k-factor reads the Firestore referral ledger alongside PostHog.
+vi.mock("@/lib/firebase/admin", () => ({
+  getDb: () => ({
+    collection: () => ({
+      where: () => ({ limit: () => ({ get: async () => ({ docs: [] }) }) }),
+    }),
+  }),
+}));
 
 const MACOS_FILTER = "$os_name = 'macOS'";
 const MOBILE_FILTER = "$os_name IN ('iOS', 'Android', 'iPadOS')";
@@ -159,14 +167,13 @@ describe("k-factor route", () => {
     expect(
       queries.some((q) => q.includes("min_ts") && q.includes(MACOS_FILTER))
     ).toBe(true);
-    // …while the server-emitted share-email event has no client OS and must
-    // not be OS-filtered.
-    const shares = queries.filter((q) =>
-      q.includes("Conversation Summary Shared")
+    // …while the server-emitted referral funnel and share-email events have
+    // no client OS and must not be OS-filtered.
+    const funnel = queries.filter((q) =>
+      q.includes("desktop_operator_month_v1")
     );
-    expect(shares.length).toBeGreaterThan(0);
-    for (const q of shares)
-      expect(q).toContain("OR event = 'Conversation Summary Shared')");
+    expect(funnel).toHaveLength(3);
+    for (const q of funnel) expect(q).not.toContain("$os_name");
   });
 });
 

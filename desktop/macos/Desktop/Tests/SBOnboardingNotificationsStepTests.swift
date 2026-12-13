@@ -43,30 +43,11 @@ final class SBOnboardingNotificationsStepTests: XCTestCase {
       SBOnboardingModel.migratedResumeStepRaw(savedRaw: 11, storedSchema: 0),
       SBOnboardingModel.Step.shortcutOpen.rawValue,
       "a legacy resume at shortcutOpen must still land on shortcutOpen, not on notifications")
-    // 16 was `capture`, the final step before `.referral` was added.
-    XCTAssertEqual(
-      SBOnboardingModel.migratedResumeStepRaw(savedRaw: 16, storedSchema: 0),
-      SBOnboardingModel.Step.capture.rawValue,
-      "a legacy resume at capture must not regress to the step before it")
-  }
-
-  /// `.referral` was retired from the end of `Step`. Its old slot (17 in version 1, 18 in
-  /// version 2) is outside the current enum, so without a fold it would restart onboarding
-  /// from `.promise`. It resumes at `.capture`, the step that used to lead into it.
-  func testARetiredReferralResumeStateFoldsBackOntoCapture() {
+    // 17 was `referral`, the final step.
     XCTAssertEqual(
       SBOnboardingModel.migratedResumeStepRaw(savedRaw: 17, storedSchema: 0),
-      SBOnboardingModel.Step.capture.rawValue)
-    XCTAssertEqual(
-      SBOnboardingModel.migratedResumeStepRaw(
-        savedRaw: 18, storedSchema: SBOnboardingModel.resumeStepSchemaVersion),
-      SBOnboardingModel.Step.capture.rawValue)
-    XCTAssertEqual(
-      SBOnboardingModel.migratedResumeStepRaw(
-        savedRaw: SBOnboardingModel.Step.capture.rawValue,
-        storedSchema: SBOnboardingModel.resumeStepSchemaVersion),
-      SBOnboardingModel.Step.capture.rawValue,
-      "a current-layout capture resume must be read verbatim")
+      SBOnboardingModel.Step.referral.rawValue,
+      "a legacy resume at the last step must not regress to the step before it")
   }
 
   func testLegacyResumeStateBeforeTheInsertionPointIsUnchanged() {
@@ -239,27 +220,17 @@ final class SBOnboardingNotificationsStepTests: XCTestCase {
 
   /// The regression the stamp exists for: run `begin()` twice over the same
   /// defaults. Without the stamp the second pass shifts an already-shifted
-  /// value, and a legacy `.context` (15 -> 16 -> 17) resumes one step late,
-  /// at `.capture`, skipping a step the user never answered.
+  /// value, and a legacy `.referral` (17 -> 18 -> 19) leaves `Step`'s range
+  /// entirely, restarting onboarding from `.promise`.
   func testASecondBeginDoesNotShiftAnAlreadyMigratedResumeState() {
     let appState = AppState()
-    XCTAssertEqual(resumedStep(fromPersistedRaw: 15, schema: nil, appState: appState), .context)
+    XCTAssertEqual(resumedStep(fromPersistedRaw: 17, schema: nil, appState: appState), .referral)
 
     let secondLaunch = SBOnboardingModel(
       appState: appState, chatProvider: ChatProvider(), onComplete: nil)
     secondLaunch.begin()
 
-    XCTAssertEqual(secondLaunch.step, .context)
-  }
-
-  /// A user who quit on the retired referral step resumes at capture, whose
-  /// choice now finishes onboarding, instead of restarting from `.promise`.
-  func testBeginResumesARetiredReferralStateAtCapture() {
-    let appState = AppState()
-    XCTAssertEqual(
-      resumedStep(
-        fromPersistedRaw: 18, schema: SBOnboardingModel.resumeStepSchemaVersion, appState: appState),
-      .capture)
+    XCTAssertEqual(secondLaunch.step, .referral)
   }
 
   /// The step that sat exactly at the insertion point is the one an off-by-one
