@@ -328,7 +328,7 @@ def test_codemagic_workflow_contract_accepts_current_production_configuration():
 
 
 def test_release_notes_require_verified_runtime_receipt():
-    document = yaml.safe_load((REPO_ROOT / "codemagic.yaml").read_text())
+    document = yaml.safe_load((REPO_ROOT / "codemagic.yaml").read_text(encoding="utf-8"))
     publication = next(step["script"] for step in document["workflows"]["omi-desktop-swift-release"]["scripts"] if step.get("name") == "Create GitHub release")
     notes_command = next(line for line in publication.splitlines() if line.startswith("CHANGELOG_MD="))
     assert '--runtime-smoke-result "$BUILD_DIR/desktop-smoke-result.json"' in notes_command
