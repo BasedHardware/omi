@@ -23,6 +23,7 @@ import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/home_provider.dart';
 import 'package:omi/providers/local_recordings_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
+import 'package:omi/services/experiments/pendant_absence.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/providers/usage_provider.dart';
@@ -46,6 +47,9 @@ UserSubscriptionResponse _response({
   String? stripeId = 'sub_monthly',
   PaymentIssue? issue,
   bool cancelAtPeriodEnd = false,
+  HeldAudioSummary? heldAudio,
+  ProcessingBacklog? backlog,
+  CloudHeldAudio? cloudHeld,
 }) =>
     UserSubscriptionResponse(
       subscription: Subscription(
@@ -60,6 +64,9 @@ UserSubscriptionResponse _response({
       insightsGainedUsed: 0,
       showSubscriptionUi: true,
       paymentIssue: issue,
+      heldAudio: heldAudio,
+      processingBacklog: backlog,
+      cloudHeldAudio: cloudHeld,
     );
 
 ServerConversation _conversation(String id, Duration age) => ServerConversation(
@@ -129,6 +136,53 @@ class _FakeWal extends Fake implements Wal {}
 
 final _free = _response(plan: PlanType.basic, stripeId: null);
 
+/// Each way a subscription read says the server holds or deferred this account's audio.
+final _serverHolds = <String, ({HeldAudioSummary? held, ProcessingBacklog? backlog, CloudHeldAudio? cloud})>{
+  'the server holds audio': (
+    held: const HeldAudioSummary(seconds: 1800, resetAt: 0, retainLive: false, count: 3),
+    backlog: null,
+    cloud: null,
+  ),
+  'an older held summary counts only seconds': (
+    held: const HeldAudioSummary(seconds: 1800, resetAt: 0, retainLive: false),
+    backlog: null,
+    cloud: null,
+  ),
+  'the processing backlog holds audio': (
+    held: null,
+    backlog: const ProcessingBacklog(state: 'capped', heldAudioCount: 2, heldAudioSeconds: 900),
+    cloud: null,
+  ),
+  'the processing backlog deferred conversations': (
+    held: null,
+    backlog: const ProcessingBacklog(state: 'waiting_choice', deferredConversations: 4),
+    cloud: null,
+  ),
+  'audio is held in the cloud': (held: null, backlog: null, cloud: const CloudHeldAudio(count: 1, seconds: 600)),
+};
+
+UserSubscriptionResponse _holding(
+  ({HeldAudioSummary? held, ProcessingBacklog? backlog, CloudHeldAudio? cloud}) hold, {
+  bool free = false,
+}) =>
+    _response(
+      plan: free ? PlanType.basic : PlanType.unlimitedV2,
+      stripeId: free ? null : 'sub_monthly',
+      heldAudio: hold.held,
+      backlog: hold.backlog,
+      cloudHeld: hold.cloud,
+    );
+
+/// A read that carries the fields with nothing in them: live retention on, no backlog.
+UserSubscriptionResponse _nothingHeld({bool free = false}) => _holding(
+      (
+        held: const HeldAudioSummary(seconds: 0, resetAt: 0, retainLive: true),
+        backlog: const ProcessingBacklog(state: 'none', budgetExhausted: false),
+        cloud: null,
+      ),
+      free: free,
+    );
+
 class _World {
   _World(UserSubscriptionResponse response) : usage = UsageProvider(subscriptionRequest: () async => response);
 
@@ -152,6 +206,7 @@ Future<_World> _pump(
   BtDevice? paired,
   BtDevice? remembered,
   BtDevice? connected,
+  DateTime? Function()? lastConnection,
   double textScale = 1,
   void Function(_World)? before,
   bool planRead = true,
@@ -172,6 +227,7 @@ Future<_World> _pump(
       return monthly;
     },
     rememberedDevice: () => remembered ?? _none,
+    lastPendantConnection: lastConnection,
     devicePage: () => const Scaffold(body: Text('device page')),
     readOwnerFlag: () async {
       world.ownerFlagReads++;
@@ -411,7 +467,38 @@ void main() {
     });
   });
 
-  group('every other owner, in the mobile-home-quiet-owner-row test', () {
+  group('shows nothing when the Omi recorded but nothing reached the list', () {
+    for (final hold in _serverHolds.entries) {
+      testWidgets('when ${hold.key}, and the plan is not read', (tester) async {
+        final world = await _pump(tester, response: _holding(hold.value));
+        expect(_row, findsNothing);
+        expect(world.monthlyReads, 0);
+        expect(await events(tester), isNot(contains('Subscription Quiet Row Shown')));
+      });
+    }
+
+    testWidgets('when the pendant connected in the last 5 days', (tester) async {
+      final world = await _pump(tester, lastConnection: () => _now.subtract(const Duration(days: 4, hours: 23)));
+      expect(_row, findsNothing);
+      expect(world.monthlyReads, 0);
+    });
+
+    testWidgets('when the app stored a pendant connection in the last 5 days', (tester) async {
+      SharedPreferencesUtil().uid = 'reader-uid';
+      PendantAbsence(now: () => _now.subtract(const Duration(days: 2))).recordConnection('reader-uid');
+      await _pump(tester);
+      expect(_row, findsNothing);
+    });
+
+    testWidgets('still shows with empty held fields and a pendant last connected 6 days ago', (tester) async {
+      SharedPreferencesUtil().uid = 'reader-uid';
+      PendantAbsence(now: () => _now.subtract(const Duration(days: 6))).recordConnection('reader-uid');
+      await _pump(tester, response: _nothingHeld());
+      expect(_row, findsOneWidget);
+    });
+  });
+
+  group('every other owner, in the mobile-home-quiet-owner-row-v2 test', () {
     setUp(() => SharedPreferencesUtil().uid = 'owner-uid');
 
     testWidgets('a paying monthly reader keeps today\'s row, outside the test', (tester) async {
@@ -460,6 +547,13 @@ void main() {
 
     testWidgets('a Stripe owner on a yearly, trial or discounted price is in the test', (tester) async {
       final world = await _pump(tester, monthly: false, ownerFlag: true);
+      expect(_row, findsOneWidget);
+      expect(world.exposures, ['test']);
+    });
+
+    testWidgets('still shows with empty held fields and a pendant last connected 6 days ago', (tester) async {
+      PendantAbsence(now: () => _now.subtract(const Duration(days: 6))).recordConnection('owner-uid');
+      final world = await _pump(tester, response: _nothingHeld(free: true), ownerFlag: true);
       expect(_row, findsOneWidget);
       expect(world.exposures, ['test']);
     });
@@ -543,6 +637,14 @@ void main() {
       'for a paid plan set to cancel': (t) => _pump(t, ownerFlag: true, response: _response(cancelAtPeriodEnd: true)),
       'when signed out': (t) async {
         SharedPreferencesUtil().uid = '';
+        return _pump(t, response: _free, ownerFlag: true);
+      },
+      for (final hold in _serverHolds.entries)
+        'when ${hold.key}': (t) => _pump(t, response: _holding(hold.value, free: true), ownerFlag: true),
+      'when the pendant connected in the last 5 days': (t) => _pump(t,
+          response: _free, ownerFlag: true, lastConnection: () => _now.subtract(const Duration(days: 4, hours: 23))),
+      'when the app stored a pendant connection in the last 5 days': (t) {
+        PendantAbsence(now: () => _now.subtract(const Duration(days: 2))).recordConnection('owner-uid');
         return _pump(t, response: _free, ownerFlag: true);
       },
     };

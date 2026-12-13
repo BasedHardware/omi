@@ -6,7 +6,7 @@ WITH exposure AS (
   FROM events
   WHERE event = '$experiment_exposure'
     AND timestamp >= toDateTime('2026-12-13 00:00:00')
-    AND toString(properties.$feature_flag) = 'mobile-home-quiet-owner-row'
+    AND toString(properties.$feature_flag) = 'mobile-home-quiet-owner-row-v2'
     AND toString(properties.$feature_flag_response) IN ('control', 'test')
   GROUP BY participant
   HAVING uniqExact(toString(properties.$feature_flag_response)) = 1
