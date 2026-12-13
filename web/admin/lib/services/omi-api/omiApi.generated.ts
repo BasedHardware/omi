@@ -695,6 +695,7 @@ export interface AttentionRetryAllOperation {
 
 export interface AttentionRetryAllResponse {
   operations: Array<AttentionRetryAllOperation>;
+  remaining?: number;
 }
 
 export interface AttentionRetryResponse {

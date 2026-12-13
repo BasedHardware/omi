@@ -4654,8 +4654,7 @@
             "enum": [
               "in_progress",
               "succeeded",
-              "failed",
-              "not_claimed"
+              "failed"
             ],
             "title": "State",
             "type": "string"
@@ -4677,6 +4676,11 @@
             },
             "title": "Operations",
             "type": "array"
+          },
+          "remaining": {
+            "default": 0,
+            "title": "Remaining",
+            "type": "integer"
           }
         },
         "required": [
