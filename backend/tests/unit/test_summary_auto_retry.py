@@ -432,3 +432,21 @@ def test_scheduler_reports_no_progress_and_counts_only_real_work(monkeypatch, ou
         assert value('last_success_timestamp_seconds') > 0
     elif outcomes:
         assert value('last_success_timestamp_seconds') == success
+
+
+def test_scheduler_reports_a_failed_scan_as_503(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from routers import summary_auto_retry as route
+
+    app = FastAPI()
+    app.include_router(route.router)
+    app.dependency_overrides[route.verify_cloud_tasks_oidc] = lambda: 0
+
+    def unreadable(*a, **kw):
+        raise RuntimeError('firestore unavailable')
+
+    monkeypatch.setattr(queue, 'due_page', unreadable)
+    result = TestClient(app).post('/v2/summary-auto-retry/sweep')
+    assert result.status_code == 503
+    assert result.json() == {'error': 1}

@@ -710,6 +710,18 @@ def test_retry_all_failed_attempt_replay_and_new_batch_key(database, http_client
     assert len(calls) == 2
 
 
+def test_retry_all_claims_at_most_one_bounded_page(database, http_client, monkeypatch):
+    seen = {}
+
+    def list_items(uid, **kwargs):
+        seen.update(kwargs)
+        return []
+
+    monkeypatch.setattr(store, 'list_items', list_items)
+    assert http_client.post('/v1/attention-items/retry-all', json={'idempotency_key': 'bound'}).status_code == 200
+    assert seen == {'limit': routes.RETRY_ALL_LIMIT} and routes.RETRY_ALL_LIMIT <= 25
+
+
 def test_sync_admission_always_indexes_jobs(monkeypatch):
     from database import sync_jobs
 

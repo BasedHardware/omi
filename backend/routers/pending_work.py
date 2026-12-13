@@ -128,11 +128,15 @@ def _claim_item(uid: str, item_id: str, idempotency_key: str | None = None) -> t
         raise HTTPException(status_code=409, detail='not_retryable') from error
 
 
+RETRY_ALL_LIMIT = 25
+
+
 @router.post('/v1/attention-items/retry-all', response_model=AttentionRetryAllResponse)
 def retry_all(
     request: RetryAllRequest, background_tasks: BackgroundTasks, uid: str = Depends(auth.get_current_user_uid)
 ):
-    items = [item for item in store.list_items(uid) if item['retryable']]
+    # Bounded: one transaction stages a few writes per claimed item and runs each paid retry inline.
+    items = [item for item in store.list_items(uid, limit=RETRY_ALL_LIMIT) if item['retryable']]
     request_ref = (
         db.collection('users')
         .document(uid)
