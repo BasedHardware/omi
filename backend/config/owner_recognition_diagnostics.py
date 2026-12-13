@@ -24,6 +24,8 @@ PROOF_REASONS = frozenset('''no_job no_result job_owner_mismatch job_unit_mismat
 
 GATES = frozenset(('global_disabled', 'skip_automatic_non_claimed', 'final_record_bypass', 'batch_authoritative'))
 STAGES = frozenset(('reference_read_s', 'artifact_decode_s', 'embedding_s', 'revalidation_s'))
+# The processing path that ran the resolver (utils/conversations/speaker_budget.py).
+RESOLVER_PATHS = frozenset(('end', 'summary', 'backfill', 'finalization', 'backlog', 'auto_retry', 'other'))
 
 REASONS = frozenset('''other enqueued no_prints unplaced queue_full already_labeled already_mapped missing_speaker
     no_pcm window_outside_buffer segment_shorter_than_minimum no_fresh_audio window_shorter_than_minimum
@@ -47,7 +49,15 @@ COUNTS = frozenset(
 )
 DURATIONS = (
     frozenset(
-        ('pcm_seconds', 'evidence_seconds', 'speech_seconds', 'elapsed_seconds', 'coverage', 'revalidation_wait_s')
+        (
+            'pcm_seconds',
+            'evidence_seconds',
+            'speech_seconds',
+            'elapsed_seconds',
+            'coverage',
+            'revalidation_wait_s',
+            'limit_s',
+        )
     )
     | STAGES
 )
@@ -69,6 +79,7 @@ CATEGORIES = {
         'unreconciled_extent',
     },
     'stop_stage': STAGES,
+    'path': RESOLVER_PATHS,
     'stop_reason': ENUM_VALUES,
 }
 

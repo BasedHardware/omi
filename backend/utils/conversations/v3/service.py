@@ -29,7 +29,7 @@ from uuid import NAMESPACE_URL, uuid5
 
 from google.cloud.firestore_v1 import FieldFilter
 
-from utils.conversations import end_checkpoint
+from utils.conversations import end_checkpoint, speaker_budget
 from config import reliability_experiments
 from config.conversations_v3 import (
     multipart_backfill_bound,
@@ -2601,6 +2601,7 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
                 fence.writer(uid, row['id'], token, native_binding=row.get(policy.NATIVE_MANUAL_BINDING)),
                 models.notes_mode(uid, backfilled=bool(row.get('backfilled')), background_lease=summary_lease),
                 live_tail.summarising(tail_text),
+                speaker_budget.path('end' if manual else 'backfill' if row.get('backfilled') else 'summary'),
             ):
                 result = process_conversation(
                     uid,
