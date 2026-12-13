@@ -41,4 +41,4 @@ wipe code in service while pinned jobs drain. Quarantine any pinned jobs that
 cannot drain before routing work to a pre-v2 image. Release must verify rollback
 custody before activating admission.
 
-See the [pipeline contract](../../listen_pusher_pipeline.mdx#keyed-managed-notes).
+See the [pipeline contract](../conversation-lifecycle.md#keyed-managed-notes).

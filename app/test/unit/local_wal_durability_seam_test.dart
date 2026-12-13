@@ -11,6 +11,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/services/audio_sources/audio_source.dart';
+import 'package:omi/services/capture/local_stt_custody.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
@@ -60,6 +61,59 @@ void main() {
       );
 
   List<File> audioFiles() => tempDir.listSync().whereType<File>().where((f) => f.path.endsWith('.bin')).toList();
+
+  for (final wasLocal in [true, false]) {
+    test('route cut from local=$wasLocal persists old custody including frames arriving during the write', () async {
+      final writing = Completer<void>(), finish = Completer<void>();
+      var pause = false;
+      final sync = LocalWalSyncImpl(_MockListener(),
+          freeDiskBytes: () async => 1 << 40,
+          persistWals: (wals) async {
+            expect(await WalFileManager.saveWals(wals), isTrue);
+            if (pause) {
+              pause = false;
+              writing.complete();
+              await finish.future;
+            }
+          });
+      addTearDown(() async {
+        if (!finish.isCompleted) finish.complete();
+        LocalSttCustody.selectedLocalRoute = false;
+        await sync.stop();
+      });
+      sync.start();
+      await sync.walReady;
+      await sync.onAudioCodecChanged(BleAudioCodec.opus);
+      sync.setDeviceInfo('devkit-1', 'Omi DevKit');
+      LocalSttCustody.selectedLocalRoute = wasLocal;
+      void capture(int start, int end) {
+        for (var i = start; i < end; i++) {
+          sync.onFrameCaptured(frame(i, 0));
+        }
+      }
+
+      capture(0, 50);
+      pause = true;
+      final seal = sync.sealForRouteChange();
+      await writing.future;
+      capture(50, 55);
+      finish.complete();
+      await seal;
+      // This is what a restart sees if killed before the preference write.
+      final before = await WalFileManager.loadWals();
+      expect(before.single.onDeviceOnly, wasLocal);
+      expect(before.single.totalFrames, 50);
+      LocalSttCustody.selectedLocalRoute = !wasLocal;
+      capture(55, 65);
+      await sync.sealForRouteChange();
+      final after = await WalFileManager.loadWals();
+      expect(after.map((w) => w.onDeviceOnly), [wasLocal, wasLocal, !wasLocal]);
+      expect(after.map((w) => w.totalFrames), [50, 5, 10]);
+      expect(after.map((w) => w.filePath).toSet(), hasLength(3));
+      expect(after.where(isAutoUploadEligible).fold<int>(0, (sum, w) => sum + w.totalFrames), wasLocal ? 10 : 55);
+      expect(sync.testFrames, isEmpty);
+    });
+  }
 
   for (final nextCodec in [BleAudioCodec.opus, BleAudioCodec.pcm16]) {
     test('packets arriving during a codec flush to $nextCodec survive on disk', () async {

@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from utils.conversations.v3 import late_absorb, outline, planner
+from utils.conversations.v3 import late_absorb, outline, planner, service, visibility
 
 NOW = datetime(2026, 11, 29, 12, tzinfo=timezone.utc)
 
@@ -116,6 +116,76 @@ def test_a_later_burst_joins_a_card_whose_late_rewrite_is_spent(rewrites):
     [card], fresh = split(kept)
     assert card.get('_absorbed_late')
     assert [s for w in fresh for s in starts(w) if s < 300] == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'counter, threshold, count',
+    [
+        pytest.param({}, 48, 1, id='missing'),
+        pytest.param({'v3_rewrites': None}, 48, 1, id='null'),
+        pytest.param({'v3_rewrites': 0}, 48, 1, id='zero'),
+        pytest.param({'v3_rewrites': 1}, 120, 2, id='one'),
+    ],
+)
+@pytest.mark.parametrize('reaches_threshold', [False, True], ids=['below-threshold', 'at-threshold'])
+async def test_late_speech_rewrite_is_counted_on_the_projected_card(
+    monkeypatch, counter, threshold, count, reaches_threshold
+):
+    monkeypatch.setenv('CONVERSATIONS_V3_ABSORB_LATE_SPEECH', 'on')
+    covered_words = 480
+    covered = {'id': 'covered', 'text': 'covered ' * covered_words, 'start': 0, 'end': 20, 'is_user': True}
+    coverage = NOW + timedelta(seconds=600)
+    existing, recordings = published(transcript_segments=[covered], summary_covers_through=coverage, **counter)
+    new_words = threshold if reaches_threshold else threshold - 1
+    recordings['r'].update(
+        id='r',
+        started_at=NOW,
+        source='omi',
+        recording=True,
+        transcript_segments=[
+            {'id': 'late', 'text': 'late ' * new_words, 'start': 270, 'end': 290, 'is_user': True},
+            {**covered, 'start': 300, 'end': 320},
+        ],
+    )
+    now = NOW + timedelta(hours=4)
+    groups = outline.stretches(recordings.values(), now)
+    entry = {'first_line': 1, 'title': 'One talk', 'line': 'You talked.', 'kind': 'conversation', 'emoji': '💬'}
+    monkeypatch.setattr(visibility, 'hydrate_recognition', lambda *_args: None)
+    [row] = await service._plan_projection(  # pyright: ignore[reportPrivateUsage]
+        'u',
+        groups,
+        [[{**entry, 'people': [], 'sections': []}]],
+        recordings,
+        existing,
+        {},
+        derive=False,
+        live=False,
+        on_open=False,
+        conversation_id=None,
+        custom_timing=False,
+        refine_locked=False,
+        cohesion=False,
+        silence_gap=outline.SILENCE,
+        owner_cuts=None,
+        now=now,
+        lock_delay=timedelta(minutes=5),
+        run_id=None,
+        first_open_gating=False,
+    )
+
+    assert row['id'] == 'p'
+    assert [segment['id'] for segment in row['transcript_segments']] == ['late', 'covered']
+    if reaches_threshold:
+        assert row['summary_covers_through'] is None
+        assert row['v3_process_pending'] is True
+        assert type(row['v3_rewrites']) is int
+        assert row['v3_rewrites'] == count
+        assert row[late_absorb.REWRITE_BASE_FIELD] == covered_words + new_words
+    else:
+        assert row['summary_covers_through'] == coverage
+        assert not row.get('v3_process_pending')
+        assert row.get('v3_rewrites') == counter.get('v3_rewrites')
 
 
 def test_nothing_joins_a_card_published_more_than_a_day_ago():

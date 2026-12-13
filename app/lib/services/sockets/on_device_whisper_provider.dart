@@ -190,7 +190,8 @@ class OnDeviceWhisperProvider implements ISttProvider {
     } else if (limit == null || _hotDeferrals < limit) {
       _hotDeferrals++;
       CustomSttLogService.instance.warning('OnDeviceWhisper', 'Phone is hot; transcription waits ($_hotDeferrals)');
-      throw const SttProviderFailure(SttFailureKind.retryable, 'phone_hot', retryAfter: hotRetryAfter);
+      throw const SttProviderFailure(SttFailureKind.retryable, SttProviderFailure.phoneHotReason,
+          retryAfter: hotRetryAfter);
     }
     final threads = hot ? warmDecodeThreads : threadsFor(thermal);
     final normalized = WhisperPcm.normalize(audioData);

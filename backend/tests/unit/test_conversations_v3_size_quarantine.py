@@ -249,11 +249,10 @@ def _commit_of(**rows):
     'oversized,expected',
     [
         ('da', ('a', 'b')),  # The seed's own row: the seed and the pendings that share it.
-        ('a', ('a', 'b')),  # The seed itself.
         ('settled', ('a', 'b')),  # A co-source the commit writes for the seed's row.
         ('dx', ()),  # Only a time sibling's row: no evidence against the seed.
-        ('s', ()),
         (None, ()),  # Unnamed (a property-size error): never attributable.
+        # A pending recording Firestore names is set aside on its own: test_conversations_v3_size_held_freeze.
     ],
 )
 def test_only_the_rejected_documents_seed_side_is_set_aside(oversized, expected):

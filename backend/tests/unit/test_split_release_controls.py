@@ -552,6 +552,43 @@ def interrupted_promotion(tmp_path, monkeypatch, request):
 
 
 @pytest.mark.parametrize(
+    ('settles_after', 'accepted'),
+    [(161, True), (canary.TRAFFIC_SETTLE_SECONDS + 30, False)],
+    ids=['slow-prod-step', 'never-settles'],
+)
+def test_traffic_move_waits_for_cloud_run_to_place_the_receiving_revision(monkeypatch, settles_after, accepted):
+    clock = [0.0]
+    monkeypatch.setattr(canary.time, 'monotonic', lambda: clock[0])
+    monkeypatch.setattr(canary.time, 'sleep', lambda seconds: clock.__setitem__(0, clock[0] + max(seconds, 1)))
+    donor = dict(type=canary.REVISION_TARGET, revision='backend-donor', percent=100)
+    doc = dict(
+        name='projects/example/locations/us-central1/services/backend',
+        uid='service-uid',
+        etag='original',
+        generation='7',
+        observedGeneration='7',
+        traffic=[donor],
+        trafficStatuses=[donor],
+    )
+
+    def cloud_request(method, url, *, timeout, body=None):
+        if method == 'PATCH':
+            doc.update(body, generation='8', etag='etag-8', reconciling=True)
+        elif doc.get('reconciling') and clock[0] >= settles_after:
+            doc.update(observedGeneration='8', trafficStatuses=doc['traffic'], reconciling=False)
+        return doc
+
+    transport = canary.CloudRunTraffic('example', 'us-central1', 'backend', cloud_request)
+    target = {'backend-candidate': 50, 'backend-donor': 50}
+    if accepted:
+        transport.replace(transport.read(), target)
+        assert transport.read().observed == target
+    else:
+        with pytest.raises(RuntimeError, match='traffic_move_not_observed'):
+            transport.replace(transport.read(), target)
+
+
+@pytest.mark.parametrize(
     'interrupted_promotion',
     [False, True],
     indirect=True,

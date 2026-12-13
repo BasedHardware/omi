@@ -14,13 +14,13 @@ import 'package:omi/pages/held_audio/held_audio_cards.dart';
 import 'package:omi/pages/held_audio/held_audio_views.dart';
 import 'package:omi/pages/conversations/recording_blocks.dart';
 import 'package:omi/pages/conversations/recording_display_date.dart';
+import 'package:omi/pages/conversations/widgets/phone_recordings.dart';
 import 'package:omi/pages/conversations/sync_pending_work.dart';
 import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/pending_work/pending_work_store.dart';
-import 'package:omi/services/phone_first/phone_first.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -93,12 +93,11 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
         final processing = context.watch<ConversationProvider?>()?.processingConversations ?? const [];
         final now = widget.clock?.call() ?? clock.now();
         final nowSeconds = now.millisecondsSinceEpoch ~/ 1000;
-        final localeName = OmiDateFormat.of(context).localeName;
         final uploadOff = autoUploadOffShown(syncing: p.syncState.isSyncing);
         final work = _PendingWork.collect(p, processing, store.pending, l,
             nowSeconds: nowSeconds,
             uploadOff: uploadOff,
-            heldStatus: (capturedAt) => heldRecordingStatus(l, localeName, capturedAt, now));
+            heldStatus: (capturedAt) => heldRecordingStatus(l, capturedAt, now));
         final stalled = p.derivedWals.stalledUploadsAt(nowSeconds: nowSeconds);
         // Recordings that failed or were refused recover without the user; they are not rows
         // here, but they keep the page from claiming everything is synced.
@@ -108,10 +107,10 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
         final cloudHeldDescribed = context.select<UsageProvider?, bool>((u) => u?.cloudHeldAudio != null);
         // Held audio is not pending work (a kept recording waits for the phone, cloud-held audio may
         // have no recording here), but its cards must show even when nothing else is on its way.
-        final heldAudio = cloudHeldDescribed || phoneKeptSeconds(p.allWals) > 0;
+        final phonePending = p.hasPhoneOnlyPending || p.derivedWals.hasPhoneKeptWaiting;
 
         final Widget body;
-        if (work.isEmpty && !quiet && stalled.isEmpty && !heldAudio) {
+        if (work.isEmpty && !quiet && stalled.isEmpty && !cloudHeldDescribed && !phonePending) {
           body = OmiEmptyState(icon: Icons.check_circle_outline, title: l.allRecordingsSynced);
         } else {
           final dates = dateFormat(context, widget.clock);
@@ -121,9 +120,8 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
           body = ListView(
             padding: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.xs, OmiSpacing.md, OmiSpacing.xxl),
             children: [
-              // Nothing uploads by itself while automatic upload is off: the page does not claim it,
-              // and the day's status says why. The Sync action lives on Offline Sync, not here.
-              if (pipeline.transferring || uploadOff == null || !work.waitsForManualSync)
+              // A general promise to upload would also read as applying to phone-only recordings.
+              if (pipeline.transferring || (!phonePending && (uploadOff == null || !work.waitsForManualSync)))
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.xxs),
                   child: Text(
@@ -135,6 +133,7 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
                     style: OmiType.subhead.copyWith(color: OmiColors.textSecondary),
                   ),
                 ),
+              PhoneRecordings(p),
               if (work.status != null) ...[
                 const SizedBox(height: OmiSpacing.xs),
                 Padding(
@@ -167,8 +166,7 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
                 const SizedBox(height: OmiSpacing.lg),
               ],
               // Audio kept on this phone, and audio waiting in the cloud: where it is and what the
-              // reader can do (SCA-6157 C). Held cloud audio processes free after the minutes renew
-              // (contract v5).
+              // reader can do (SCA-6157 C).
               const HeldAudioSection(padding: EdgeInsets.only(bottom: OmiSpacing.lg)),
               // A server that does not describe its held audio yet: the uploads still say what
               // happens to them, with the way out.
@@ -176,9 +174,8 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
                 OmiSettingsGroup(children: [
                   OmiSettingsRow(
                     key: const Key('on_the_way_allowance_held'),
-                    title: l.onTheWayCloudHeldTitle,
-                    subtitle:
-                        l.onTheWayCloudHeldSubtitle(heldFreeDateLabel(dates.localeName, heldFreeProcessingDate(now))),
+                    title: l.heldAudioWaitingTitle,
+                    subtitle: l.heldAudioKeptNotice,
                     onTap: () => openHeldAudioPlans(context),
                   ),
                 ]),
@@ -239,7 +236,7 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
                 ),
               ],
               // It says failed recordings keep retrying in the background: not while automatic upload is off.
-              if (uploadOff == null)
+              if (uploadOff == null && !phonePending)
                 Padding(
                   padding: const EdgeInsetsDirectional.fromSTEB(OmiSpacing.md, OmiSpacing.sm, OmiSpacing.md, 0),
                   child: Text(
@@ -298,7 +295,7 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
 class _PendingWork {
   _PendingWork(this.dated, this.undated);
 
-  /// The latest date by which allowance-held uploads will process, or 0 when none is held.
+  /// The latest hold timestamp reported by the upload receipts, or 0 when none is held.
   int get allowanceHeldUntil =>
       [...dated, ...undated].fold(0, (latest, item) => math.max(latest, item.allowanceHeldUntil));
 
@@ -349,7 +346,7 @@ class _PendingWork {
         item = heldUntil > nowSeconds
             ? _PendingItem.block(block,
                 start: start,
-                label: heldStart == null ? l.onTheWayCloudHeldTitle : heldStatus(heldStart),
+                label: heldStart == null ? l.heldAudioWaitingStatus : heldStatus(heldStart),
                 step: 2,
                 allowanceHeldUntil: heldUntil)
             : _PendingItem.block(block,

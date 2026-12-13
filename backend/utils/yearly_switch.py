@@ -8,7 +8,9 @@ reader stays on monthly (#23301).
 
 Only an active, renewing, undiscounted USD monthly subscription on Omi Pro's configured monthly
 price qualifies: no trial (#23298), no past_due, no scheduled cancellation or plan change, no
-discount (a coupon would carry onto the yearly invoice). No new prices, coupons or discounts.
+discount (a coupon would carry onto the yearly invoice). The only discount is the first-year price of
+the switch price test (``utils.yearly_switch_price_test``): a one-time coupon on the switch invoice, for
+the readers that test puts in its first-year arm; the renewal is the catalog price.
 
 The charge is the one the reader saw: the switch re-runs the preview at the same proration date
 and refuses unless the amount matches, and it carries an idempotency key bound to that preview.
@@ -20,6 +22,8 @@ from dataclasses import dataclass, replace
 from typing import Any, Optional
 
 import stripe
+
+from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +53,8 @@ class YearlySwitch:
     amount_due_today: Optional[int] = None
     renews_at: Optional[int] = None
     proration_date: Optional[int] = None
+    # The switch price test's first-year price (minor units), when this offer carries it.
+    first_year_amount: Optional[int] = None
 
 
 class _Refused(Exception):
@@ -206,13 +212,17 @@ def request_refusal(
 
 
 def charge_refusal(
-    sub: Any, target_price_id: str, proration_date: Optional[int], expected_amount_due: Optional[int]
+    sub: Any,
+    target_price_id: str,
+    proration_date: Optional[int],
+    expected_amount_due: Optional[int],
+    coupon: Optional[tuple[str, int]] = None,
 ) -> Optional[str]:
     """Re-runs the preview at the reader's proration date; refuses unless it charges what they saw."""
     if proration_date is None or expected_amount_due is None:
         return 'preview_required'
     try:
-        amount_due, _, _ = preview_invoice(sub, target_price_id, proration_date)
+        amount_due, _, _ = preview_invoice(sub, target_price_id, proration_date, coupon)
     except _Refused as refused:
         return refused.reason
     except Exception as exc:  # noqa: BLE001 - an unreadable preview never charges
@@ -221,22 +231,34 @@ def charge_refusal(
     return None if amount_due == expected_amount_due else 'preview_changed'
 
 
-def upgrade_refusal(sub: Any, request: Any) -> Optional[str]:
-    """POST upgrade-subscription ``switch_now`` guard: the offer's rules, then the re-run preview."""
+def upgrade_refusal(sub: Any, request: Any, coupon: Optional[tuple[str, int]] = None) -> Optional[str]:
+    """POST upgrade-subscription ``switch_now`` guard: the offer's rules, then the re-run preview.
+
+    ``coupon`` is (id, amount off) of the first-year price, already checked against this reader's arm.
+    """
     price_id, proration_date, expected = request.price_id, request.proration_date, request.expected_amount_due
     return request_refusal(sub, price_id, request.promotion_code, proration_date, expected) or charge_refusal(
-        sub, price_id, proration_date, expected
+        sub, price_id, proration_date, expected, coupon
     )
 
 
-def idempotency_key(subscription_id: str, proration_date: Optional[int]) -> str:
+def idempotency_key(subscription_id: str, proration_date: Optional[int], coupon_id: Optional[str] = None) -> str:
     """One charge per preview: a retried or doubled request replays Stripe's first result."""
-    return f'omi-yearly-switch-{subscription_id}-{proration_date}'
+    key = f'omi-yearly-switch-{subscription_id}-{proration_date}'
+    return f'{key}-{coupon_id}' if coupon_id else key
 
 
-def charge_params(subscription_id: str, proration_date: Optional[int]) -> dict[str, Any]:
+def charge_params(
+    subscription_id: str, proration_date: Optional[int], coupon_id: Optional[str] = None
+) -> dict[str, Any]:
     """Subscription.modify arguments that pin the switch to the preview upgrade_refusal accepted."""
-    return {'proration_date': proration_date, 'idempotency_key': idempotency_key(subscription_id, proration_date)}
+    params: dict[str, Any] = {
+        'proration_date': proration_date,
+        'idempotency_key': idempotency_key(subscription_id, proration_date, coupon_id),
+    }
+    if coupon_id:
+        params['discounts'] = [{'coupon': coupon_id}]
+    return params
 
 
 def proration_date_refusal(sub: Any, proration_date: Optional[int], now: Optional[int] = None) -> Optional[str]:
@@ -250,10 +272,13 @@ def proration_date_refusal(sub: Any, proration_date: Optional[int], now: Optiona
     return None
 
 
-def preview_invoice(sub: Any, price_id: str, proration_date: int) -> tuple[int, int, str]:
+def preview_invoice(
+    sub: Any, price_id: str, proration_date: int, coupon: Optional[tuple[str, int]] = None
+) -> tuple[int, int, str]:
     """Stripe's own invoice for the switch at ``proration_date``: (amount due, renewal, currency).
 
-    The same items and proration behavior as the switch itself, so the amount is the charge.
+    The same items, proration behavior and coupon as the switch itself, so the amount is the charge.
+    ``coupon`` is (id, amount off): the invoice must then carry exactly that discount and no other.
     """
     item_id = _get(_get(_get(sub, 'items'), 'data')[0], 'id')
     params: dict[str, Any] = {
@@ -265,14 +290,18 @@ def preview_invoice(sub: Any, price_id: str, proration_date: int) -> tuple[int, 
             'proration_date': proration_date,
         },
     }
+    if coupon:
+        params['discounts'] = [{'coupon': coupon[0]}]
     invoice = stripe.Invoice.create_preview(**params)
     currency = _get(invoice, 'currency')
     if currency not in SWITCH_CURRENCIES or _get(invoice, 'amount_due') is None:
         raise ValueError('preview_mismatch')
+    discounted = [int(_get(d, 'amount') or 0) for d in (_get(invoice, 'total_discount_amounts') or [])]
+    if coupon:
+        if len(_get(invoice, 'discounts') or []) != 1 or sum(discounted) != coupon[1]:
+            raise _Refused('discounted')
     # A customer-level coupon still discounts the yearly invoice: not an undiscounted switch.
-    if _get(invoice, 'discounts') or any(
-        int(_get(d, 'amount') or 0) for d in (_get(invoice, 'total_discount_amounts') or [])
-    ):
+    elif _get(invoice, 'discounts') or any(discounted):
         raise _Refused('discounted')
     ends = [
         int(_get(_get(line, 'period'), 'end') or 0)
@@ -285,15 +314,39 @@ def preview_invoice(sub: Any, price_id: str, proration_date: int) -> tuple[int, 
     return int(_get(invoice, 'amount_due')), renews_at, currency
 
 
-def _preview(sub: Any, offer: YearlySwitch, now: int) -> YearlySwitch:
-    amount_due, renews_at, currency = preview_invoice(sub, offer.price_id or '', now)
+def _preview(sub: Any, offer: YearlySwitch, now: int, coupon: Optional[tuple[str, int]] = None) -> YearlySwitch:
+    amount_due, renews_at, currency = preview_invoice(sub, offer.price_id or '', now, coupon)
     if currency != offer.currency:
         raise ValueError('preview_mismatch')
     return replace(offer, amount_due_today=amount_due, renews_at=renews_at, proration_date=now)
 
 
-def get_offer(subscription_id: Optional[str], preview: bool = False, now: Optional[int] = None) -> YearlySwitch:
-    """Never raises: a Stripe failure hides the offer instead of breaking Plans & Billing or Home."""
+def first_year_coupon(yearly_amount: Optional[int]) -> Optional[tuple[str, int]]:
+    """(coupon id, amount off) that brings this yearly price to the test's first-year price, or None."""
+    from utils import yearly_switch_price_test as price_test
+
+    refusal = price_test.coupon_refusal(yearly_amount)
+    if refusal:
+        record_fallback(
+            component='other',
+            from_mode='stripe_yearly_switch_first_year',
+            to_mode='full_price',
+            reason='unavailable',
+            outcome='degraded',
+            log=logger,
+        )
+        return None
+    return price_test.COUPON_ID, int(yearly_amount or 0) - price_test.FIRST_YEAR_AMOUNT
+
+
+def get_offer(
+    subscription_id: Optional[str], preview: bool = False, now: Optional[int] = None, first_year: bool = False
+) -> YearlySwitch:
+    """Never raises: a Stripe failure hides the offer instead of breaking Plans & Billing or Home.
+
+    ``first_year`` asks for the switch price test's first-year price; a coupon that does not bring the
+    yearly price to exactly that leaves the full-price offer.
+    """
     if not subscription_id:
         return _ineligible('no_subscription')
     now = int(now if now is not None else time.time())
@@ -303,9 +356,14 @@ def get_offer(subscription_id: Optional[str], preview: bool = False, now: Option
         if reason:
             return _ineligible(reason)
         offer = evaluate(sub, stripe.Price.retrieve(_target(sub)[1]), now)
-        if not offer.eligible or not preview:
+        if not offer.eligible:
             return offer
-        return _preview(sub, offer, now)
+        coupon = first_year_coupon(offer.yearly_amount) if first_year else None
+        if coupon:
+            offer = replace(offer, first_year_amount=int(offer.yearly_amount or 0) - coupon[1])
+        if not preview:
+            return offer
+        return _preview(sub, offer, now, coupon)
     except _Refused as refused:
         return _ineligible(refused.reason)
     except Exception as exc:  # noqa: BLE001 - the offer is optional

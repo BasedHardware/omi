@@ -8,7 +8,7 @@ predicate ``is_visible_conversation`` sees every field it decides on.
 from datetime import datetime
 from typing import Any, Dict, List, NamedTuple, Optional, Tuple, cast
 
-_USER_FIELDS = ['time_zone', 'notifications_enabled', 'fcm_token']
+_USER_FIELDS = ['time_zone', 'notifications_enabled', 'fcm_token', 'signup_platform_at']
 
 
 class EarlyConversation(NamedTuple):

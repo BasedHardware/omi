@@ -1,0 +1,117 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-12T22:00:00Z",
+    "faults": [],
+    "firestore": {},
+    "id_seed": 16,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "action-items-share-too-many",
+  "normalize": [
+    "validation-message"
+  ],
+  "python": {
+    "commit": "455c07b9e7d746b74086d57bd669256db37da279",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "action-items.share",
+    "action-items.validation"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": [
+        {
+          "ctx": {
+            "actual_length": 21,
+            "field_type": "List",
+            "max_length": 20
+          },
+          "input": [
+            "ai-0",
+            "ai-1",
+            "ai-2",
+            "ai-3",
+            "ai-4",
+            "ai-5",
+            "ai-6",
+            "ai-7",
+            "ai-8",
+            "ai-9",
+            "ai-10",
+            "ai-11",
+            "ai-12",
+            "ai-13",
+            "ai-14",
+            "ai-15",
+            "ai-16",
+            "ai-17",
+            "ai-18",
+            "ai-19",
+            "ai-20"
+          ],
+          "loc": [
+            "body",
+            "task_ids"
+          ],
+          "msg": "List should have at most 20 items after validation, not 21",
+          "type": "too_long"
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 422
+  },
+  "unit": "action-items",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-1"
+      ]
+    ],
+    "json": {
+      "task_ids": [
+        "ai-0",
+        "ai-1",
+        "ai-2",
+        "ai-3",
+        "ai-4",
+        "ai-5",
+        "ai-6",
+        "ai-7",
+        "ai-8",
+        "ai-9",
+        "ai-10",
+        "ai-11",
+        "ai-12",
+        "ai-13",
+        "ai-14",
+        "ai-15",
+        "ai-16",
+        "ai-17",
+        "ai-18",
+        "ai-19",
+        "ai-20"
+      ]
+    },
+    "method": "POST",
+    "path": "/v1/action-items/share",
+    "query": []
+  }
+}

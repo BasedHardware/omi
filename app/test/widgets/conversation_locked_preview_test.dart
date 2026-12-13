@@ -227,7 +227,7 @@ void main() {
     final routes = _Routes();
     await pumpRow(tester, observer: routes, body: HomeLockedRowView(row: lockedDay(1)));
     expect(find.text('1 recording waiting'), findsOneWidget);
-    expect(find.text('Kept safe until your allowance resets'), findsOneWidget);
+    expect(find.text('Kept safe · upgrade to process'), findsOneWidget);
     expect(find.text('Unlock'), findsNothing);
     final before = routes.pushed.length;
     await tester.tap(find.text('1 recording waiting'));

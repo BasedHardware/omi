@@ -294,7 +294,7 @@ bool canRetryFailedConversation(ServerConversation c) =>
     (isFailedConversation(c) || c.showsSummaryRetry) &&
     !c.isTranscriptionAllowanceHeld &&
     !c.isAdmittedForTranscription &&
-    !TranscriptionPendingConversations.contains(c.id);
+    !TranscriptionPendingConversations.shows(c);
 
 /// Try Again for a failed conversation: the existing fenced reprocess endpoint, with its answer
 /// applied to Home's list (a finished conversation, or the server's waiting state). Shows the
@@ -370,7 +370,7 @@ class _FailedConversationRowState extends State<_FailedConversationRow> {
     final l = context.l10n;
     final held = c.isTranscriptionAllowanceHeld;
     final admitted = c.isAdmittedForTranscription;
-    final pending = TranscriptionPendingConversations.contains(c.id);
+    final pending = TranscriptionPendingConversations.shows(c);
     final usage = held ? context.watch<UsageProvider?>() : null;
     // SCA-6157 C: this month's minutes can process this conversation now.
     // Contract v5: once its capture month has closed it processes free, so nothing is offered.
@@ -381,7 +381,7 @@ class _FailedConversationRowState extends State<_FailedConversationRow> {
     final title = c.structured.title.trim();
     final hasTitle = !c.isLocked && title.isNotEmpty && !TranscriptionPendingConversations.replacesTitle(c);
     final status = switch ((held, admitted, pending)) {
-      (true, _, _) => heldRecordingStatus(l, dates.localeName, at, now),
+      (true, _, _) => heldRecordingStatus(l, at, now),
       (_, true, _) => l.homeStepTranscribing,
       (_, _, true) => l.summaryTranscriptionPendingTitle,
       _ when c.showsSummaryRetry => l.conversationSummaryFailed,

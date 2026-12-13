@@ -113,7 +113,7 @@ Future<void> _runHome(
     scaffold: false,
     providers: [
       ChangeNotifierProvider<DeviceProvider>.value(
-        value: AuditDeviceProvider(connected: true, battery: 79, device: auditPendant),
+        value: AuditDeviceProvider(connected: live != AuditLive.idle, battery: 79, device: auditPendant),
       ),
       ChangeNotifierProvider<CaptureProvider>.value(value: AuditCaptureProvider(live)),
       ChangeNotifierProvider<ConversationProvider>.value(value: conversations),
