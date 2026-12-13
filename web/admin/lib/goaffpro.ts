@@ -100,12 +100,14 @@ export function goaffproPost(path: string, body: unknown) {
 // if the following GoAffPro call fails, even if the provider returns a 429.
 export function rateLimitResponse(
   auth: AdminIdentity,
-  error: GoAffProRateLimit
+  error: GoAffProRateLimit,
+  holds?: import("./affiliate-payout-claims").PayoutHold[]
 ) {
   return auth.json(
     {
       error: error.message,
       retry_after: error.seconds,
+      ...(holds ? { payout_holds: holds } : {}),
       transfer_started: false,
     },
     { status: 429, headers: { "Retry-After": String(error.seconds) } }

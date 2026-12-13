@@ -3,6 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { testIdentity } from "@/lib/__tests__/support/test-identity";
 import { GET as affiliates } from "../../affiliates/route";
 import { GET, POST } from "../route";
+import { FakeFirestore } from "@/lib/__tests__/support/fake-firestore";
+
+const database = vi.hoisted(() => ({ getDb: vi.fn() }));
+vi.mock("@/lib/firebase/admin", () => database);
 
 const { requireScope, retrieve, create } = vi.hoisted(() => ({
   requireScope: vi.fn(),
@@ -28,6 +32,14 @@ const transaction = {
   affiliate_id: 42,
 };
 const unpaid = () => Response.json({ transactions: [transaction] });
+const account = {
+  id: "acct_test42",
+  metadata: { affiliate_id: "42" },
+  charges_enabled: true,
+  details_submitted: true,
+  payouts_enabled: true,
+  capabilities: { transfers: "active" },
+};
 const confirmed = {
   expected_amount: 15.25,
   expected_destination: "acct_test42",
@@ -60,11 +72,10 @@ function submit(expected: Partial<typeof confirmed> = {}) {
 }
 
 beforeEach(() => {
+  database.getDb.mockReset().mockReturnValue(new FakeFirestore());
   vi.stubGlobal("fetch", upstream.mockReset());
   requireScope.mockReset().mockResolvedValue(testIdentity());
-  retrieve
-    .mockReset()
-    .mockResolvedValue({ charges_enabled: true, details_submitted: true });
+  retrieve.mockReset().mockResolvedValue(account);
   create.mockReset().mockResolvedValue({ id: "tr_test" });
 });
 
@@ -313,6 +324,18 @@ describe("affiliate transfers", () => {
   it.each([
     { reason: "unpaid list empty", transactions: [] },
     {
+      reason: "malformed transaction ID",
+      transactions: [{ ...transaction, tx_id: true }],
+    },
+    {
+      reason: "malformed account ID",
+      transactions: [{ ...transaction, affiliate_id: [42] }],
+    },
+    {
+      reason: "malformed amount",
+      transactions: [{ ...transaction, amount: [15.25] }],
+    },
+    {
       reason: "other affiliate",
       transactions: [{ ...transaction, affiliate_id: 100 }],
     },
@@ -350,7 +373,7 @@ describe("affiliate transfers", () => {
         .mockResolvedValueOnce(
           step === "pay" ? limited() : Response.json({ success: 1 })
         );
-      const response = await submit(step === "success" ? confirmed : undefined);
+      const response = await submit(confirmed);
       expect(response.ok).toBe(true);
       expect(create).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({
@@ -394,4 +417,121 @@ it("returns scope denials before contacting either provider", async () => {
   expect(upstream).not.toHaveBeenCalled();
   expect(retrieve).not.toHaveBeenCalled();
   expect(create).not.toHaveBeenCalled();
+});
+
+describe("shared payout receipts", () => {
+  it.each([
+    { id: "acct_different" },
+    { metadata: { affiliate_id: "17" } },
+    { metadata: {} },
+    { capabilities: { transfers: "inactive" } },
+    { payouts_enabled: false },
+  ])(
+    "shows no transfer and blocks confirmation for an unverified account %j",
+    async (changes) => {
+      feed();
+      retrieve.mockResolvedValue({ ...account, ...changes });
+      expect(
+        await (await read("affiliate-payouts?action=pending")).json()
+      ).toMatchObject({ affiliates: [{ stripe_account_id: null }] });
+      expect((await submit(confirmed)).status).toBe(400);
+      expect(create).not.toHaveBeenCalled();
+    }
+  );
+  it("does not pick the first of multiple destinations", async () => {
+    upstream.mockResolvedValueOnce(
+      Response.json({
+        pending: [
+          {
+            ...payout,
+            payment_details_data: { a: "acct_test42", b: "acct_next" },
+          },
+        ],
+      })
+    );
+    expect((await submit(confirmed)).status).toBe(400);
+    expect(retrieve).not.toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalled();
+  });
+  const feed = (transactions = [transaction], balance = 15.25) =>
+    upstream.mockImplementation(async (url: string) => {
+      const path = new URL(url).pathname;
+      if (path.endsWith("/payments/pending"))
+        return Response.json({ pending: [{ ...payout, pending: balance }] });
+      if (path.endsWith("/transactions/unpaid"))
+        return Response.json({ transactions });
+      if (path.endsWith("/transactions/pay"))
+        return Response.json({ success: 1 });
+      throw new Error("Unexpected endpoint");
+    });
+  it("allows just one operator to transfer even on simultaneous confirmation", async () => {
+    feed();
+    const attempts = await Promise.all([submit(confirmed), submit(confirmed)]);
+    expect(attempts.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect(await attempts.find((r) => r.status === 409)!.json()).toMatchObject({
+      review_required: true,
+      transfer_started: false,
+    });
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+  it("blocks overlapping transactions even when the total changes but allows a new set for the same amount", async () => {
+    feed();
+    expect((await submit(confirmed)).status).toBe(200);
+    feed([transaction, { ...transaction, tx_id: 12, amount: 5 }], 20.25);
+    expect(
+      (await submit({ ...confirmed, expected_amount: 20.25 })).status
+    ).toBe(409);
+    feed([{ ...transaction, tx_id: 12 }]);
+    expect((await submit(confirmed)).status).toBe(200);
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(create.mock.calls[1][1].idempotencyKey).not.toEqual(
+      create.mock.calls[0][1].idempotencyKey
+    );
+  });
+  it("retains an unknown transfer across a new session and a completely different feed", async () => {
+    feed();
+    create.mockRejectedValueOnce(new Error("Lost Stripe response"));
+    expect((await submit(confirmed)).status).toBe(500);
+    feed([{ ...transaction, tx_id: 77 }]);
+    const refreshed = await read("affiliate-payouts?action=pending");
+    expect(await refreshed.json()).toEqual({
+      affiliates: [],
+      payout_holds: [
+        {
+          affiliate_id: 42,
+          amount_cents: 1525,
+          opened_at: expect.any(String),
+          transfer_id: null,
+        },
+      ],
+    });
+    expect((await submit(confirmed)).status).toBe(409);
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+  it("shows the Stripe reference when GoAffPro is throttled after a transfer and on reload", async () => {
+    upstream
+      .mockResolvedValueOnce(Response.json({ pending: [payout] }))
+      .mockResolvedValueOnce(unpaid())
+      .mockResolvedValueOnce(limited())
+      .mockResolvedValueOnce(limited());
+    expect(await (await submit(confirmed)).json()).toMatchObject({
+      partial: true,
+    });
+    const status = await read("affiliate-payouts?action=pending");
+    expect(status.status).toBe(429);
+    expect(await status.json()).toMatchObject({
+      payout_holds: [{ affiliate_id: 42, transfer_id: "tr_test" }],
+    });
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+  it("cannot transfer without durable storage or a confirmed destination", async () => {
+    feed();
+    expect((await submit()).status).toBe(409);
+    database.getDb.mockImplementation(() => {
+      throw new Error("storage offline");
+    });
+    expect((await submit(confirmed)).status).toBe(502);
+    expect((await read("affiliate-payouts?action=pending")).status).toBe(502);
+    expect(create).not.toHaveBeenCalled();
+  });
 });

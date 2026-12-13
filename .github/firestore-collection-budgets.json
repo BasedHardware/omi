@@ -31,6 +31,16 @@
   },
   "budgets": [
     {
+      "collection": "affiliate_payout_claims",
+      "owner": "Omi Admin / Finance",
+      "unit": "one payout queue refresh or one transfer submission",
+      "reads_per_unit_budget": 101,
+      "reads_per_day_budget": 10100,
+      "basis": "planning-bound",
+      "source": "web/admin/lib/affiliate-payout-claims.ts caps an open-claim query at 101 documents. A create-only reservation uses no explicit reads. Recording and settling use one point read each per transaction attempt. The daily estimate assumes 100 operations at the larger bound. Validate with observed volume before rollout.",
+      "reviewed": "2026-12-13"
+    },
+    {
       "collection": "pushd_app_integration_requests",
       "owner": "Goal: Margin / SCA-8612",
       "unit": "one accepted pushd realtime transcript request",

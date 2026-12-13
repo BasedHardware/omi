@@ -2,7 +2,11 @@
 
 import { useState, useEffect, useCallback, useRef } from "react";
 import { formatCurrency } from "@/lib/utils";
-import { useAffiliateRequests } from "@/hooks/useAffiliateRequests";
+import type { PayoutHold } from "@/lib/affiliate-payout-claims";
+import {
+  AffiliateReadError,
+  useAffiliateRequests,
+} from "@/hooks/useAffiliateRequests";
 
 export interface AffiliatePayout {
   affiliate_id: number;
@@ -32,7 +36,21 @@ export function useAffiliatePayouts() {
   const [ordersError, setOrdersError] = useState<number | null>(null);
   const [transferring, setTransferring] = useState<number | null>(null);
   const [requiresRefresh, setRequiresRefresh] = useState(false);
-  const [outcomes, setOutcomes] = useState<Record<number, Outcome>>({});
+  const [localOutcomes, setOutcomes] = useState<Record<number, Outcome>>({});
+  const [holds, setHolds] = useState<PayoutHold[]>([]);
+  const outcomes = { ...localOutcomes };
+  for (const hold of holds) {
+    const receipt = hold.transfer_id
+      ? `Stripe transfer ${hold.transfer_id}`
+      : "Transfer status unknown";
+    const when = new Date(hold.opened_at).toLocaleString();
+    outcomes[hold.affiliate_id] = {
+      needsReview: true,
+      message: `Affiliate #${hold.affiliate_id} · ${formatCurrency(
+        hold.amount_cents / 100
+      )} · ${when}. ${receipt}. Check Stripe and GoAffPro. Do not pay again.`,
+    };
+  }
   const sending = useRef(false);
   const generation = useRef(0);
 
@@ -48,10 +66,17 @@ export function useAffiliatePayouts() {
         throw new Error("Missing affiliate list");
       if (request === generation.current) {
         setAffiliates(data.affiliates);
+        setHolds(Array.isArray(data.payout_holds) ? data.payout_holds : []);
         setRequiresRefresh(false);
       }
-    } catch {
+    } catch (failure) {
       if (request === generation.current) {
+        if (
+          failure instanceof AffiliateReadError &&
+          Array.isArray(failure.holds)
+        ) {
+          setHolds(failure.holds);
+        }
         setAffiliates([]);
         setError(
           "Pending payouts are unavailable. Refresh to check the latest balances."
@@ -125,6 +150,16 @@ export function useAffiliatePayouts() {
       const result = await response.json().catch(() => null);
       if (response.status === 429 || result?.retry_after) {
         wait(result?.retry_after ?? response.headers.get("Retry-After"));
+      }
+      if (response.status === 409 && result?.review_required) {
+        setOutcomes((previous) => ({
+          ...previous,
+          [id]: {
+            needsReview: true,
+            message: `A payout for ${row.name} is in progress or has already been submitted. Check Stripe and GoAffPro. Do not pay again.`,
+          },
+        }));
+        return;
       }
       if (!response.ok && result?.transfer_started === false) {
         if (response.status === 429)

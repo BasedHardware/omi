@@ -177,3 +177,49 @@ it("coalesces concurrent reads in Strict Mode but does not cache a later refresh
   });
   expect(fetchWithAuth).toHaveBeenCalledTimes(2);
 });
+
+it.each([200, 429, 502])(
+  "keeps an earlier transfer visible and out of the queue after reload (%i)",
+  async (status) => {
+    fetchWithAuth.mockResolvedValueOnce(
+      Response.json(
+        {
+          affiliates: [row],
+          payout_holds: [
+            {
+              affiliate_id: 42,
+              transfer_id: "tr_saved",
+              opened_at: "2026-12-13T02:50:00Z",
+              amount_cents: 1525,
+            },
+          ],
+        },
+        { status }
+      )
+    );
+    const { result } = renderHook(useAffiliatePayouts, { wrapper });
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.outcomes[42].message).toContain("tr_saved");
+    expect(result.current.outcomes[42].needsReview).toBe(true);
+    expect(result.current.affiliates).toEqual([]);
+  }
+);
+it("prevents a second attempt after another operator reserved the payment", async () => {
+  const result = await loaded();
+  const stale = result.current.affiliates[0];
+  fetchWithAuth.mockResolvedValueOnce(
+    Response.json(
+      { review_required: true, transfer_started: false },
+      { status: 409 }
+    )
+  );
+  await act(async () => {
+    await result.current.transfer(stale);
+  });
+  expect(result.current.outcomes[42].needsReview).toBe(true);
+  expect(result.current.affiliates).toEqual([]);
+  await act(async () => {
+    await result.current.transfer(stale);
+  });
+  expect(fetchWithAuth).toHaveBeenCalledTimes(2);
+});

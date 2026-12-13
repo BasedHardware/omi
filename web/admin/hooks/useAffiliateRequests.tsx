@@ -11,6 +11,14 @@ import React, {
 } from "react";
 import { useAuthFetch } from "@/hooks/useAuthToken";
 
+import type { PayoutHold } from "@/lib/affiliate-payout-claims";
+
+export class AffiliateReadError extends Error {
+  constructor(message: string, readonly holds?: PayoutHold[]) {
+    super(message);
+  }
+}
+
 // Both tabs use the same upstream quota. Hold a single deadline across tab
 // changes. Expiry only unlocks controls, it never replays a transfer.
 function useRequests() {
@@ -44,10 +52,16 @@ function useRequests() {
       const data = await response.json().catch(() => null);
       if (response.status === 429) {
         wait(data?.retry_after ?? response.headers.get("Retry-After"));
-        throw new Error("Affiliate data is unavailable. Refresh to try again.");
+        throw new AffiliateReadError(
+          "Affiliate data is unavailable. Refresh to try again.",
+          data?.payout_holds
+        );
       }
       if (!response.ok || !data)
-        throw new Error("Unable to load affiliate data. Try refreshing.");
+        throw new AffiliateReadError(
+          "Unable to load affiliate data. Try refreshing.",
+          data?.payout_holds
+        );
       return data;
     },
     [fetchWithAuth, paused, wait]
