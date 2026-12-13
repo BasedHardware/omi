@@ -596,5 +596,36 @@ def test_voice_stream_binds_the_stored_voice_message_to_the_turn(chat_environmen
         ]
         assert len(human_writes) == 1
         assert seen['voice_message_id'] == human_writes[0]['id']
+        assert 'typed_message_id' not in seen
+    finally:
+        _cleanup(saved)
+
+
+def test_typed_stream_binds_the_stored_typed_message_to_the_turn(chat_environment):
+    client, router_module, chat_utils, chat_db, saved = chat_environment
+    try:
+        seen = {}
+
+        async def answering_stream(*args, **kwargs):
+            seen.update(kwargs)
+            kwargs['callback_data']['answer'] = 'ok'
+            yield None
+
+        sys.modules['utils.chat_turn'].execute_chat_stream = answering_stream
+
+        response = client.post(
+            '/v2/messages',
+            json={'text': 'Ask infrastructure to check the test Samsung', 'device_tools': ['search_contacts']},
+            headers={'X-App-Platform': 'ios'},
+        )
+
+        assert response.status_code == 200
+        human_writes = [
+            call.args[1] for call in chat_db.add_message.call_args_list if call.args[1].get('sender') == 'human'
+        ]
+        assert len(human_writes) == 1
+        assert seen['typed_message_id'] == human_writes[0]['id']
+        assert seen.get('voice_message_id') is None
+        assert seen['device_tool_names'] == {'search_contacts'}
     finally:
         _cleanup(saved)
