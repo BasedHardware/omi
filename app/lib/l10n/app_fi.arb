@@ -294,8 +294,6 @@
     "insights": "Oivallukset",
     "memories": "Muistot",
     "minsUsedThisMonth": "{used}/{limit} min käytetty tässä kuussa",
-    "wordsUsedThisMonth": "{used}/{limit} sanaa käytetty tässä kuussa",
-    "insightsUsedThisMonth": "{used}/{limit} näkemystä saavutettu tässä kuussa",
     "visibility": "Näkyvyys",
     "visibilitySubtitle": "Hallitse mitä keskusteluja näkyy luettelossasi",
     "showShortConversations": "Näytä lyhyet keskustelut",

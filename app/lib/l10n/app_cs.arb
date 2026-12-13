@@ -294,8 +294,6 @@
     "insights": "Postřehy",
     "memories": "Vzpomínky",
     "minsUsedThisMonth": "Tento měsíc využito {used} z {limit} min",
-    "wordsUsedThisMonth": "Tento měsíc pochopeno {used} z {limit} slov",
-    "insightsUsedThisMonth": "Tento měsíc získáno {used} z {limit} přehledů",
     "visibility": "Viditelnost",
     "visibilitySubtitle": "Kontrolujte, které konverzace se zobrazují ve vašem seznamu",
     "showShortConversations": "Zobrazit krátké konverzace",

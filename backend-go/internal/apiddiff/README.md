@@ -44,3 +44,12 @@ and concrete. Query and header values are strings. For example
   request failure. With `--require-coverage`, any eligible route without a case
   (`uncovered`) also causes exit 1 after reporting. Exit 2 indicates invalid
   configuration, input or report I/O.
+
+## CI route coverage
+
+`make apiddiff` runs `--require-coverage --coverage-only` on the current
+unfiltered read-only dump and the committed `scripts/parity/read-only.jsonl`.
+Add a concrete synthetic request with each eligible route. Invalid, excluded
+or missing cases fail the gate. This mode accepts no origins or JSON report,
+opens no sockets and reports `covered` without claiming a response match.
+Use the two-origin command above or `scripts/parity/run.sh` for wire parity.

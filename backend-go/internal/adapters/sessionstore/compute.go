@@ -106,6 +106,16 @@ func (s *Store) Heartbeat(ctx context.Context, a queue.Admitting, key session.Id
 	return until, err
 }
 
+// Holds may outlive funding eligibility, but never the lease or privacy fence.
+const liveComputeReservation = `c.uid=$1 AND c.chunk_key=$2 AND c.reservation=$3 AND c.state='reserved'
+		  AND c.lease_until>statement_timestamp()
+		  AND s.uid=c.uid AND s.session_id=c.session_id AND s.deleted_at IS NULL
+		  AND NOT EXISTS (SELECT FROM session_owner_privacy p WHERE p.uid=c.uid AND p.refused)`
+
+// Admission and dispatch must check the same lease and current policy.
+const activeComputeReservation = liveComputeReservation + `
+          AND (c.route<>'gpu' OR COALESCE(c.metadata->>'funding'='byok',false) OR EXISTS (SELECT FROM queue_tenants t WHERE t.uid=c.uid AND t.entitlement_check_at IS NULL))`
+
 // Authorize is a one-shot grant. A repeated call, including a retry after an
 // ambiguous response, cannot return another grant.
 func (s *Store) Authorize(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string) (bool, error) {
@@ -113,13 +123,23 @@ func (s *Store) Authorize(ctx context.Context, a queue.Admitting, key session.Id
 		return false, err
 	}
 	tag, err := s.pool.Exec(ctx, `UPDATE session_chunks c SET authorized_at=statement_timestamp()
-		FROM sessions s WHERE c.uid=$1 AND c.chunk_key=$2 AND c.reservation=$3 AND c.state='reserved'
-		  AND c.lease_until>statement_timestamp() AND c.authorized_at IS NULL
-		  AND s.uid=c.uid AND s.session_id=c.session_id AND s.deleted_at IS NULL
-		  AND NOT EXISTS (SELECT FROM session_owner_privacy p WHERE p.uid=c.uid AND p.refused)
-          AND (c.route<>'gpu' OR COALESCE(c.metadata->>'funding'='byok',false) OR EXISTS (SELECT FROM queue_tenants t WHERE t.uid=c.uid AND t.entitlement_check_at IS NULL))`,
+		FROM sessions s WHERE c.authorized_at IS NULL AND `+activeComputeReservation,
 		a.Tenant(), key, token)
 	return tag.RowsAffected() == 1, err
+}
+
+// RecheckGPU validates a previously granted reservation without granting,
+// renewing or settling it. Unpaid reservations cannot dispatch.
+func (s *Store) RecheckGPU(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string) (bool, error) {
+	if err := a.Err(); err != nil {
+		return false, err
+	}
+	var valid bool
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS (
+        SELECT FROM session_chunks c, sessions s
+        WHERE c.route='gpu' AND c.authorized_at IS NOT NULL AND `+activeComputeReservation+`)`,
+		a.Tenant(), key, token).Scan(&valid)
+	return valid, err
 }
 
 // ExpireAuthorized settles abandoned paid reservations once, even if no
@@ -148,6 +168,20 @@ func (s *Store) Release(ctx context.Context, a queue.Admitting, key session.Idem
 	return tag.RowsAffected() == 1, err
 }
 
+// DeferAuthorizedGPU parks a held dispatch without charging the attempt.
+// Only GPU work has no external vendor call to reconcile after a grant.
+func (s *Store) DeferAuthorizedGPU(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, after time.Duration) (bool, error) {
+	if err := a.Err(); err != nil {
+		return false, err
+	}
+	tag, err := s.pool.Exec(ctx, `UPDATE session_chunks c SET state='pending',reservation=NULL,reserved_at=NULL,
+		lease_until=NULL,authorized_at=NULL,attempts=c.attempts-1,
+		ready_at=statement_timestamp()+$4::bigint*interval '1 microsecond'
+		FROM sessions s WHERE c.route='gpu' AND c.authorized_at IS NOT NULL AND `+liveComputeReservation,
+		a.Tenant(), key, token, after.Microseconds())
+	return tag.RowsAffected() == 1, err
+}
+
 // FailGPU records a definitive failed GPU report. A lease timeout or an
 // ambiguous provider response never reopens an authorized reservation.
 func (s *Store) FailGPU(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, maxAttempts int, terminal bool) (session.State, error) {
@@ -160,8 +194,7 @@ func (s *Store) FailGPU(ctx context.Context, a queue.Admitting, key session.Idem
         reservation=NULL,reserved_at=NULL,lease_until=NULL,authorized_at=NULL,
         ready_at=statement_timestamp()+LEAST(600, 5 * (1 << LEAST(GREATEST(attempts-1,0),7))) * interval '1 second'
         FROM sessions s
-        WHERE c.uid=$1 AND c.chunk_key=$2 AND c.reservation=$3 AND c.state='reserved' AND c.route='gpu'
-          AND c.lease_until>statement_timestamp() AND s.uid=c.uid AND s.session_id=c.session_id AND s.deleted_at IS NULL
+        WHERE c.route='gpu' AND `+liveComputeReservation+`
         RETURNING c.state`, a.Tenant(), key, token, maxAttempts, terminal).Scan(&state)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = session.ErrLease
