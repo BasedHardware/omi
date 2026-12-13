@@ -1612,10 +1612,11 @@ overlay:
             category: rollout
           CONVERSATION_RELEVANCE_JEV_PERCENT:
             value: '100'
-          # Speaker resolution gets 120 s instead of the 45 s default, on backend-sync only. At 45 s, 81 of 182
-          # long conversations (40+ segments) ran out of time in revalidation (Dec 13 17:22-18:22Z).
-          # Rollback: set '45'. Never '' (float('') fails every resolution) and never delete the line
-          # (Cloud Run keeps omitted entries).
+          # Speaker resolution may run up to 120 s instead of 45 s, on backend-sync only. Above 45 s it is capped
+          # so the v3 pass or request keeps 45 s for notes, and a user's End stays at 45 s
+          # (utils/conversations/speaker_budget.py). At 45 s, 81 of 182 long conversations (40+ segments) ran
+          # out of time in revalidation (Dec 13 17:22-18:22Z). Rollback: set '45'; never delete the line
+          # (Cloud Run keeps omitted entries). An empty or broken value falls back to 45.
           CONVERSATION_SPEAKER_RESOLUTION_BUDGET_SECONDS: {value: '120', category: config}
           NOTES_TIER_ESCALATION_ENABLED:
             value: 'true'
