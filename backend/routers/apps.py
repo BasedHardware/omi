@@ -1372,11 +1372,10 @@ def delete_app(app_id: str, uid: str = Depends(auth.get_current_user_uid)):
     return {'status': 'ok'}
 
 
-# Fields only the app owner may read; other viewers get None.
+# Fields only the app owner may read; other viewers get None. Chat and persona
+# prompts stay readable: the desktop client applies them when chatting with the app.
 _OWNER_ONLY_APP_FIELDS = (
     'email',
-    'persona_prompt',
-    'chat_prompt',
     'memory_prompt',
     'money_made',
     'payment_product_id',

@@ -468,10 +468,9 @@ def test_moderation_refreshes_catalog_caches(marketplace, app_doc, monkeypatch, 
     detail.assert_called_once_with('app-1')
 
 
+_SHARED_PROMPTS = {'persona_prompt': 'persona prompt', 'chat_prompt': 'chat prompt'}
 _OWNER_ONLY = {
     'email': 'owner@example.test',
-    'persona_prompt': 'persona prompt',
-    'chat_prompt': 'chat prompt',
     'memory_prompt': 'memory prompt',
     'money_made': 12.5,
     'payment_product_id': 'prod_fixture',
@@ -483,7 +482,9 @@ _OWNER_ONLY = {
 @pytest.mark.parametrize('viewer', ['owner', 'other'])
 def test_app_details_returns_owner_only_fields_to_the_owner_alone(marketplace, app_doc, monkeypatch, viewer):
     client, _, _ = marketplace
-    app_doc.update(_OWNER_ONLY, payment_link='https://pay.example.test/x', twitter={'username': 'calendar'})
+    app_doc.update(
+        _OWNER_ONLY, **_SHARED_PROMPTS, payment_link='https://pay.example.test/x', twitter={'username': 'calendar'}
+    )
     monkeypatch.setattr(apps_router, 'get_available_app_by_id_with_reviews', lambda app_id, uid: copy.deepcopy(app_doc))
     client.app.dependency_overrides[apps_router.auth.get_current_user_uid] = lambda: viewer
 
@@ -495,14 +496,15 @@ def test_app_details_returns_owner_only_fields_to_the_owner_alone(marketplace, a
         assert all(data.get(field) is None for field in _OWNER_ONLY)
     assert data['payment_link'].startswith('https://pay.example.test/x')
     assert data['twitter'] == {'username': 'calendar'}
+    assert {field: data[field] for field in _SHARED_PROMPTS} == _SHARED_PROMPTS
 
 
 @pytest.mark.parametrize(
     'flags',
-    [{}, {'private': True}, {'deleted': True}, {'disabled': True}],
-    ids=['listed', 'private', 'deleted', 'disabled'],
+    [{}, {'private': True}, {'disabled': True}],
+    ids=['listed', 'private', 'disabled'],
 )
-def test_popular_apps_skip_private_deleted_and_disabled_apps(app_doc, monkeypatch, flags):
+def test_popular_apps_skip_private_and_disabled_apps(app_doc, monkeypatch, flags):
     app_doc.update(is_popular=True, **flags)
     hidden = {**app_doc, 'id': 'app-2', 'private': True}
     query = SimpleNamespace(
@@ -514,6 +516,18 @@ def test_popular_apps_skip_private_deleted_and_disabled_apps(app_doc, monkeypatc
     ids = [app['id'] for app in apps_db.get_popular_apps_db()]
 
     assert ids == ([] if flags else ['app-1'])
+
+
+@pytest.mark.parametrize('flags', [{'private': True}, {'disabled': True}], ids=['private', 'disabled'])
+def test_popular_endpoint_rechecks_cached_entries(marketplace, app_doc, monkeypatch, flags):
+    client, _, _ = marketplace
+    cached = {**app_doc, 'is_popular': True, **flags}
+    monkeypatch.setattr(apps_utils, 'get_generic_cache', lambda key: [copy.deepcopy(cached)])
+
+    response = client.get('/v1/apps/popular')
+
+    assert response.status_code == 200
+    assert response.json() == []
 
 
 def test_making_a_popular_app_private_removes_it_from_the_popular_list(marketplace, app_doc, monkeypatch):

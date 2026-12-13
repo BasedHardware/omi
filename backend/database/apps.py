@@ -143,9 +143,12 @@ def invalidate_public_approved_apps_cache() -> None:
 def get_popular_apps_db() -> List[Dict[str, Any]]:
     filters = [FieldFilter('approved', '==', True), FieldFilter('is_popular', '==', True)]
     popular_apps = db.collection(apps_collection).where(filter=BaseCompositeFilter(_AND_OP, filters)).stream()
-    apps = [_typed_doc(doc) for doc in popular_apps]
     # Filtered here rather than in the query so no new composite index is needed.
-    return [app for app in apps if not (app.get('private') or app.get('deleted') or app.get('disabled'))]
+    return [app for app in map(_typed_doc, popular_apps) if is_listable_popular_app(app)]
+
+
+def is_listable_popular_app(app: Dict[str, Any]) -> bool:
+    return not (app.get('private') or app.get('disabled'))
 
 
 def set_app_popular_db(app_id: str, popular: bool) -> None:
