@@ -223,7 +223,7 @@ def discover_callers(root: Path, targets: frozenset[str]) -> dict[str, dict[str,
         paths.extend(Path(directory) / name for name in files if name.endswith('.py'))
     for path in sorted(paths):
         relative = path.relative_to(root)
-        source = path.read_text()
+        source = path.read_text(encoding='utf-8')
         if not re.search(r'\b(?:' + '|'.join(sorted(attr_names)) + r')\b', source):
             continue
         tree = ast.parse(source)

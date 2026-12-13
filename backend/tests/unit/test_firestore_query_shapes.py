@@ -432,7 +432,7 @@ def test_named_profiles_deep_copy_arguments_and_keep_export_provenance(monkeypat
 def test_registry_body_digests_are_frozen_literals():
     """BODY_DIGEST must be a literal dict matching every digest-pinned entry."""
     registry_path = BACKEND_ROOT / 'tests' / 'support' / 'firestore_query_driver_registry.py'
-    tree = ast.parse(registry_path.read_text())
+    tree = ast.parse(registry_path.read_text(encoding='utf-8'))
     digest_node = next(
         node.value
         for node in tree.body

@@ -687,7 +687,7 @@ def discover_target_references(
     for path in sorted(paths):
         relative = path.relative_to(root)
         module_dotted = relative.with_suffix('').as_posix().replace('/', '.')
-        source = path.read_text()
+        source = path.read_text(encoding='utf-8')
         if not any(re.search(rf'\b{re.escape(needle)}\b', source) for needle in needles):
             continue
         tree = ast.parse(source)
@@ -756,7 +756,7 @@ def discover_textual_registrations(paths: Iterable[str | Path], needles: Iterabl
         files = [candidate] if candidate.is_file() else sorted(p for p in candidate.rglob('*') if p.is_file())
         for path in files:
             try:
-                text = path.read_text()
+                text = path.read_text(encoding='utf-8')
             except (UnicodeDecodeError, OSError):
                 continue
             hits = [needle for needle in needles if needle in text]
@@ -769,7 +769,7 @@ def discover_textual_registrations(paths: Iterable[str | Path], needles: Iterabl
 def _source_function_nodes(path: str, mtime_ns: int, size: int) -> dict[str, ast.AST]:
     """Parse and index a stable source snapshot once for repeated digest checks."""
     del mtime_ns, size  # Included in the cache key to invalidate edited files.
-    tree = ast.parse(Path(path).read_text())
+    tree = ast.parse(Path(path).read_text(encoding='utf-8'))
     candidates: dict[str, ast.AST] = {}
     for node in tree.body:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
