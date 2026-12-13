@@ -587,6 +587,25 @@ def test_list_review_conflicts_self_heal_failure_fails_closed(monkeypatch):
     assert stored['candidate']['content'] == 'stale-private'
 
 
+def test_list_review_conflicts_skips_repairs_without_snapshot_version(monkeypatch):
+    uid = 'uid-unversioned-review'
+    now = datetime(2026, 7, 28, tzinfo=timezone.utc)
+    stale = _review('stale', impact=1.0, created_at=now, canonical=True)
+    database = _Firestore(_queue_store(uid, [stale]))
+    monkeypatch.setattr(review_queue, 'db', database)
+    init_snapshot = _Snapshot.__init__
+
+    def init_unversioned_snapshot(self, *args, **kwargs):
+        init_snapshot(self, *args, **kwargs)
+        self.update_time = None
+
+    monkeypatch.setattr(_Snapshot, '__init__', init_unversioned_snapshot)
+
+    assert review_queue.list_review_conflicts(uid, status='pending', limit=1) == []
+    assert database.store[f'users/{uid}/memory_review_queue/stale']['status'] == 'pending'
+    assert not any(operation == 'update' for operation, *_ in database.write_log)
+
+
 def test_list_review_conflicts_cursor_write_failure_is_not_silent(monkeypatch):
     uid = 'uid-legacy-review-cursor-failure'
     now = datetime(2026, 7, 28, tzinfo=timezone.utc)

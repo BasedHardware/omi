@@ -279,6 +279,8 @@ autoscaling:
   # of 6 has mean/max 6.0/6 and zero hot minutes (12.0/12 at a floor of 12). The historical 4/16 synthetic
   # 3.7x replay has mean/max 11.46/16 and six hot minutes.
   # See docs/batch-pipeline-hpa-frontier.md; the reverted 40/0.6 starved 35 min.
+  # Opt in only after the adapter serves the two-clock claimable rule.
+  useClaimableReady: false
   targetQueuedUnitsPerWorker: 41
   targetChainBusyPerWorker: "0.56"
   # Preserve stockout protection: the older replay does not faithfully model
