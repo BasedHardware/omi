@@ -254,7 +254,7 @@ func (s *Store) listCandidate(tx docstore.TenantReadTx, owner string, candidate 
 	}
 	row.ID = id
 	if opts.folder {
-		if err := applyVisibility(&row, opts.now, opts.archive); err != nil {
+		if err = applyVisibility(&row, opts.now, opts.archive); err != nil {
 			return Detail{}, err
 		}
 		return s.decodeFolderRow(owner, row, opts.archive)
@@ -335,7 +335,9 @@ func storedProjection(fields map[string]any) (storedDetail, error) {
 		retryable: projectedField[bool](fields, "summary_retryable", &valid),
 		coverage:  publicCoverage(fields), client: fields["client_processing"],
 	}
-	row.InlinePhotos, _ = fields["photos"].([]any)
+	if photos, ok := fields["photos"].([]any); ok {
+		row.InlinePhotos = photos
+	}
 	if updated := stamp("updated_at"); updated != nil {
 		row.UpdatedAt = *updated
 	}

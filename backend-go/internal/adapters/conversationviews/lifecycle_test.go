@@ -25,7 +25,10 @@ func TestLifecycleFolderKeep(t *testing.T) {
 			"relevance_decision": map[string]any{"verdict": verdict, "decided_by": "rule", "reason": "mic_check"}})
 	}
 	views, err := s.InFolder(t.Context(), call, "work", folders.Page{Limit: 5})
-	if err != nil || len(views) != 1 || views[0].Body.(map[string]any)["id"] != "keep" {
+	if err != nil || len(views) != 1 {
+		t.Fatalf("folder: %+v %v", views, err)
+	}
+	if body, ok := views[0].Body.(map[string]any); !ok || body["id"] != "keep" {
 		t.Fatalf("folder: %+v %v", views, err)
 	}
 }
@@ -113,7 +116,8 @@ func TestLifecycleOwnerViews(t *testing.T) {
 					t.Errorf("ledger %v", r)
 				}
 			case "local", "invalid", "stale":
-				if r["capture_coverage"] != "incomplete" || (r["client_processing"] != nil) != (r["id"] == "local") || r["structured"].(map[string]any)["title"] != "" {
+				note, ok := r["structured"].(map[string]any)
+				if !ok || r["capture_coverage"] != "incomplete" || (r["client_processing"] != nil) != (r["id"] == "local") || note["title"] != "" {
 					t.Errorf("display %v", r)
 				}
 			case "active":

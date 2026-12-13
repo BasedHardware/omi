@@ -24,13 +24,13 @@ func (row storedDetail) ownerFields(d *Detail, wait captureWait) {
 }
 
 func publicCoverage(fields map[string]any) string {
-	evidence, _ := fields["capture_evidence"].(map[string]any)
+	evidence, hasEvidence := fields["capture_evidence"].(map[string]any)
 	for _, raw := range []any{evidence["coverage"], fields["capture_coverage"]} {
 		switch raw {
 		case "incomplete":
-			lifetime, _ := evidence["lifetime"].(map[string]any)
+			lifetime, hasLifetime := evidence["lifetime"].(map[string]any)
 			conflicts, ok := evidence["conflicts"].([]any)
-			if evidence["coverage"] == "incomplete" && evidence["proof"] == "committed_transcript_v1" && lifetime["complete"] == true &&
+			if hasEvidence && hasLifetime && evidence["coverage"] == "incomplete" && evidence["proof"] == "committed_transcript_v1" && lifetime["complete"] == true &&
 				(evidence["conflicts"] == nil || ok && len(conflicts) == 0 || evidence["conflicts"] == int64(0)) {
 				return "mapped"
 			}
@@ -69,7 +69,9 @@ func boundTranscript(segments []Segment, digest string) bool {
 			user = "Y"
 		}
 		for _, v := range []string{speaker, strconv.Itoa(s.SpeakerID), user, person, s.Text} {
-			fmt.Fprintf(h, "%d\n%s", len(v), v)
+			if _, err := fmt.Fprintf(h, "%d\n%s", len(v), v); err != nil {
+				return false
+			}
 		}
 	}
 	return digest == fmt.Sprintf("%x", h.Sum(nil))
@@ -130,8 +132,8 @@ func (m projectionFields) list(k string, limit int, valid func(any) bool) bool {
 // A rejected projection never rejects its parent conversation.
 func clientProjection(raw any, segments []Segment) map[string]any {
 	p := projectionObject(raw, "schema_version", "transcript_sha256", "structure", "action_items", "provenance")
-	digest, _ := p["transcript_sha256"].(string)
-	if p["schema_version"] != int64(1) || !boundTranscript(segments, digest) {
+	digest, ok := p["transcript_sha256"].(string)
+	if !ok || p["schema_version"] != int64(1) || !boundTranscript(segments, digest) {
 		return nil
 	}
 	source := projectionObject(p["provenance"], "model_id", "runtime", "device_class", "generated_at")
@@ -150,8 +152,8 @@ func clientProjection(raw any, segments []Segment) map[string]any {
 		return s.text("heading", 120, true) && s.text("body_markdown", 4000, true)
 	}) || !note.list("events", 12, func(v any) bool {
 		e := projectionObject(v, "title", "description", "start", "duration")
-		n, _ := e["duration"].(int64)
-		return n >= 1 && n <= 1440 && e.stamp("start") && e.text("title", 200, true) && e.text("description", 1000, false)
+		n, valid := e["duration"].(int64)
+		return valid && n >= 1 && n <= 1440 && e.stamp("start") && e.text("title", 200, true) && e.text("description", 1000, false)
 	}) || !p.list("action_items", 25, func(v any) bool {
 		a := projectionObject(v, "description", "completed")
 		_, exists := a["completed"]

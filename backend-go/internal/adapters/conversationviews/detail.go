@@ -156,11 +156,12 @@ func (s *Store) readDetail(ctx context.Context, call apix.Call, query conversati
 		wait := row.wait
 		row.wait = captureWait{}
 		detail, err = s.decodeOwnerDetail(owner, row, version, includeDiscarded)
-		if err == nil && row.HasPhotos && !row.hasMalformedEnhancedTranscript() {
-			detail.Photos, err = readPhotos(tx, []string{"conversations", id})
+		if err != nil {
+			return err
 		}
-		if err == nil {
-			row.ownerFields(&detail, wait)
+		row.ownerFields(&detail, wait)
+		if row.HasPhotos && !row.hasMalformedEnhancedTranscript() {
+			detail.Photos, err = readPhotos(tx, []string{"conversations", id})
 		}
 		if err == nil && wait.present(&detail, row, query.Now) {
 			rows := []Detail{detail}
