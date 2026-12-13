@@ -15,7 +15,7 @@ diagnostics service and registers storage last, existing attributes keep their
 relative order. Backlog settings additions follow the original charging CCC, and
 diagnostics registers once, after storage. That is a change from the unreleased
 07f3866 candidate, which placed diagnostics before storage. Absolute handles can
-change; discover by UUID. From 3.0.25 these services register before
+change; discover by UUID. From 3.0.27 these services register before
 `bt_enable()`, in the same order, so the GATT hash computed when the Bluetooth
 settings load commits covers the whole database and bonded phones are not told
 it changed on every boot.
@@ -47,18 +47,20 @@ other application services, capture callbacks and workers are absent. A minimal
 connection callback invalidates only the recovery read cache. This avoids normal
 telemetry claiming initialized capture/battery/storage state. SAFE advertises the
 hardware-derived default `Omi XXXX` and publishes the full hardware ID in DIS,
-without loading application settings; from 3.0.25 it loads the Bluetooth settings
-subtree (identity, IRK and bond) because SMP requires an encrypted link, and
-advertises the identity address. From 3.0.25 normal mode advertises the same
+without loading application settings; from 3.0.27 automatic SAFE loads the
+Bluetooth settings subtree (identity, IRK and bond) so the owner's bonded phone
+can re-encrypt, and SAFE advertises the identity address. SMP stays open in
+SAFE: no pairing and no bond is needed to stage a signed image there, and SAFE
+accepts no new pairing (see `safe-mode.md`). From 3.0.27 normal mode advertises the same
 hardware-derived default and never a persisted name: the GAP Device Name is the
 fixed `CONFIG_BT_DEVICE_NAME` (`CONFIG_BT_DEVICE_NAME_DYNAMIC=n`) and the
 user-set name stays on the encrypted characteristic `14`. Both advertise the
 existing audio-service UUID, which alone does not establish capture availability.
 
-## Link security (3.0.25)
+## Link security (3.0.27)
 
 Every characteristic and CCC that carries user content or changes device state
-requires an encrypted link (`OMI_GATT_PERM_*` in `src/lib/core/ble_perm.h`,
+requires an encrypted link in normal mode (`OMI_GATT_PERM_*` in `src/lib/core/ble_perm.h`,
 `CONFIG_OMI_REQUIRE_BLE_ENCRYPTION`): button `25`, haptic `96`, audio `01`, `02`
 and optional `03`, settings `11` `12` `13` `15` `16` `14`, time sync `31` `32`,
 storage `81` `82`, the optional accelerometer, and MCUmgr SMP
@@ -79,8 +81,9 @@ for the link: LTK, IRK, key types and security flags compared field by field
 (the IRK's cached RPA is RAM-only and ignored). Until then the pendant answers
 ATT Insufficient Authorization. A new bond is admitted once its record is
 proven and dropped if it is not; a reconnect with a record that is missing,
-unreadable or holds another key is disconnected and keeps its record. In
-charger-hold SAFE on RAM settings a bond made in that session is admitted.
+unreadable or holds another key is disconnected and keeps its record. SAFE
+runs no admission: its only services are diagnostics, DIS, BAS and SMP, and SMP
+is open there.
 
 Pairing is LE Secure Connections, Just Works (Security Level 2; the pendant has
 no display or keypad), bonding required (`CONFIG_BT_BONDING_REQUIRED`). One bond
@@ -94,12 +97,11 @@ LED blue and closes once the new bond is verified in flash:
 - Moving to another phone: a double tap followed, within 5 s, by a 3 s hold
   clears the bond (it vibrates and blinks blue three times; red means the clear
   failed) and opens a 120 s window. The hold must start inside those 5 s.
-- SAFE recovery: entering SAFE by the charger hold opens a 300 s window for a
-  session-only key (see `safe-mode.md`).
+- SAFE never opens a window and accepts no pairing (see `safe-mode.md`).
 
 A bond that does not reach flash is dropped and the phone disconnected, so the
 pendant never keeps a key it would forget at the next boot. The first boot of
-3.0.25 clears any bond an earlier firmware left in NVS. `omibond/policy` records
+3.0.27 clears any bond an earlier firmware left in NVS. `omibond/policy` records
 it as PENDING before the deletion and DONE only once the deletion is verified in
 flash; the migration reruns until DONE, an unreadable or corrupt marker clears
 nothing, and no window opens before DONE. Zephyr's NVS settings loader drops

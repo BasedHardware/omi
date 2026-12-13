@@ -23,7 +23,9 @@ It checks that
   * the audio pusher's subscription check goes through audio_stream_ready(),
     which also requires an encrypted link and a CCC write on this connection,
     and button notifications hold a connection reference, check the link and
-    send through the protected value attribute.
+    send through the protected value attribute;
+  * only SAFE recovery opens the MCUmgr SMP service and installs the
+    refuse-every-pairing policy (docs/safe-mode.md), and it opens nothing else.
 """
 
 import re
@@ -53,6 +55,8 @@ REQUIRED_CONF = {
     "CONFIG_BT_SMP_SC_PAIR_ONLY": "y",
     "CONFIG_BT_PRIVACY": "y",
     "CONFIG_MCUMGR_TRANSPORT_BT_PERM_RW_ENCRYPT": "y",
+    # SAFE opens the SMP service's permissions in place: its attributes must be RAM.
+    "CONFIG_MCUMGR_TRANSPORT_BT_DYNAMIC_SVC_REGISTRATION": "y",
     "CONFIG_MCUMGR_GRP_ZBASIC": "n",
 }
 
@@ -76,6 +80,8 @@ NOT_SET_RE = re.compile(r"^# (CONFIG_\w+) is not set")
 AUDIO_SUBSCRIBED = "bt_gatt_is_subscribed(conn, &audio_service.attrs[1], BT_GATT_CCC_NOTIFY)"
 ADV_NAME_RE = re.compile(r"BT_DATA\(\s*BT_DATA_NAME_\w+\s*,\s*(\w+)")
 BUTTON_NOTIFY_RE = re.compile(r"bt_gatt_notify\((?:conn|tap->conn), &button_service\.attrs\[2\], ")
+# The one place plain permissions are written at run time: SAFE's SMP opening.
+RECOVERY_PERM_FUNCTION = "static uint16_t recovery_open_perm(uint16_t perm)"
 DEFAULT_NAME = "default_device_name"
 
 
@@ -87,13 +93,17 @@ def function_body(text: str, signature: str) -> str:
 def permission_violations(src: Path):
     found = []
     for path in sorted(src.rglob("*.c")):
-        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        text = path.read_text(encoding="utf-8", errors="replace")
+        lines = text.splitlines()
+        recovery = function_body(text, RECOVERY_PERM_FUNCTION).splitlines()
         for index, line in enumerate(lines):
             stripped = line.strip()
             if stripped.startswith("//") or stripped.startswith("*"):
                 continue
             if not PERM_RE.search(line):
                 continue
+            if path.name == "transport.c" and line in recovery:
+                continue  # checked by recovery_violations()
             context = "\n".join(lines[max(0, index - 8) : index + 1])
             names = UUID_RE.findall(context)
             if names and names[-1] in ALLOWED:
@@ -225,6 +235,42 @@ def pairing_violations(transport: Path):
     return found
 
 
+def recovery_violations(transport: Path):
+    """SAFE keeps an open update channel. Nothing else may open an attribute or
+    swap the pairing policy for the recovery one, and SAFE opens SMP alone."""
+    text = transport.read_text(encoding="utf-8")
+    found = []
+    safe = function_body(text, "int transport_start_safe(void)")
+    if not safe:
+        return [f"{transport}: transport_start_safe() is missing"]
+    for call in ("register_recovery_pairing_policy();", "open_recovery_update_channel();"):
+        if text.count(call) != 1 or call not in safe:
+            found.append(f"{transport}: {call[:-1]} may be called only once, from transport_start_safe()")
+    if safe.find("register_recovery_pairing_policy();") > safe.find("bt_le_adv_start("):
+        found.append(f"{transport}: SAFE must refuse pairing before it advertises")
+    policy = function_body(text, "static int register_recovery_pairing_policy(void)")
+    if "bt_conn_auth_cb_register(&pairing_auth_callbacks)" not in policy:
+        found.append(f"{transport}: SAFE must install pairing_accept, which refuses every pairing outside a window")
+    if "open_pairing_window(" in safe or "set_enrollment_ready(" in safe:
+        found.append(f"{transport}: SAFE must never open a pairing window")
+    opener = function_body(text, "static uint8_t recovery_open_smp_attr(")
+    writes = [line for line in text.splitlines() if re.search(r"->perm\s*=[^=]", line)]
+    if len(writes) != 1 or writes[0] not in opener.splitlines():
+        found.append(f"{transport}: only recovery_open_smp_attr() may change an attribute's permissions")
+    for needed in (
+        "bt_uuid_cmp(attr->user_data, &smp_service_uuid.uuid) == 0",
+        "if (scan->in_service) {",
+        "recovery_open_perm(attr->perm)",
+    ):
+        if needed not in opener:
+            found.append(f"{transport}: recovery_open_smp_attr() must open the SMP service only: missing {needed}")
+    if "BT_UUID_128_ENCODE(0x8d53dc1d, 0x1db7, 0x4cd3, 0x868b, 0x8a527460aa84)" not in text:
+        found.append(f"{transport}: smp_service_uuid must be the MCUmgr SMP service")
+    if text.count("recovery_open_perm(") != 2:
+        found.append(f"{transport}: recovery_open_perm() may be used only by recovery_open_smp_attr()")
+    return found
+
+
 def button_violations(button: Path):
     text = button.read_text(encoding="utf-8")
     found = []
@@ -284,10 +330,11 @@ def main() -> int:
         + audio_gate_violations(root / "src/lib/core/transport.c")
         + name_violations(root / "src")
         + pairing_violations(root / "src/lib/core/transport.c")
+        + recovery_violations(root / "src/lib/core/transport.c")
         + button_violations(root / "src/lib/core/button.c")
     )
     if not found:
-        print("firmware BLE link security: permissions, bonding and pairing config, name privacy, pairing hook, audio and button gates intact")
+        print("firmware BLE link security: permissions, bonding and pairing config, name privacy, pairing hook, SAFE opening, audio and button gates intact")
         return 0
 
     print("CV1 BLE link security regressed:")

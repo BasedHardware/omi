@@ -253,10 +253,11 @@ static void bt_id_get(bt_addr_le_t *a, size_t *n) { (void)a; *n = 0; }
 static int bt_id_create(void *a, void *b) { (void)a; (void)b; ++identities; return 0; }
 static int bt_enable(void *cb) { (void)cb; return enable_error; }
 static void log_local_ble_addresses(void) {}
-/* Pairing policy and recovery enrollment live outside the extracted SAFE seam. */
-static unsigned policy_registrations, recovery_enrollments, bt_settings_ends;
-static int register_pairing_policy(void) { ++policy_registrations; return 0; }
-static void safe_recovery_enrollment(void) { ++recovery_enrollments; }
+/* The recovery pairing policy and the SMP opening live outside the extracted SAFE seam. */
+static unsigned policy_registrations, channel_opens, bt_settings_ends;
+static int policy_error, channel_error;
+static int register_recovery_pairing_policy(void) { ++policy_registrations; return policy_error; }
+static int open_recovery_update_channel(void) { ++channel_opens; return channel_error; }
 void safe_mode_bt_settings_end(void) { ++bt_settings_ends; }
 static int bt_gatt_service_register(struct bt_gatt_service *service) {
     ++registrations; registered = service; return register_error;
@@ -343,9 +344,8 @@ int main(void) {
     assert(recovery_diagnostics_read(&conn, NULL, packet, 16, 96) == 0);
     assert(recovery_diagnostics_read(&conn, NULL, packet, 16, 97) == -7);
     assert(transport_start_safe() == 0 && advertising_started && boot_identity_prepares == 1);
-    /* The pairing policy is in place before advertising; recovery enrollment
-     * runs only once the pendant advertises. */
-    assert(policy_registrations == 1 && recovery_enrollments == 1);
+    /* SAFE refuses pairing and opens its update channel before it advertises. */
+    assert(policy_registrations == 1 && channel_opens == 1);
     /* The SAFE settings guard is released only once the Bluetooth load returned. */
     assert(bt_settings_ends == 1);
     assert(connection_callbacks == &recovery_callbacks);
@@ -357,7 +357,7 @@ int main(void) {
     safe_active = false;
     assert(ensure_local_ble_identity() == 0 && settings_reads == 2);
     enable_error = -5;
-    assert(transport_start_safe() == -5 && registrations == 1 && recovery_enrollments == 1);
+    assert(transport_start_safe() == -5 && registrations == 1 && channel_opens == 1);
     assert(bt_settings_ends == 1); /* a failed enable keeps the guard armed */
     enable_error = 0; load_error = -5;
     assert(transport_start_safe() == -5 && bt_settings_ends == 1); /* failed BT load keeps guard armed */
@@ -366,8 +366,16 @@ int main(void) {
     fallback_active = false; rejected_records = 1;
     assert(transport_start_safe() == 0 && bt_settings_ends == 1); /* a rejected bond record keeps it armed */
     rejected_records = 0;
+    /* An SMP service that could not be opened does not stop recovery advertising. */
+    advertising_started = false; channel_error = -2;
+    assert(transport_start_safe() == 0 && advertising_started && registrations == 4);
+    channel_error = 0;
+    /* Without the pairing refusal in place SAFE does not advertise. */
+    advertising_started = false; policy_error = -5;
+    assert(transport_start_safe() == -5 && !advertising_started && registrations == 4);
+    policy_error = 0;
     register_error = -12;
-    assert(transport_start_safe() == -12 && registrations == 4 && recovery_enrollments == 3);
+    assert(transport_start_safe() == -12 && registrations == 5);
     return 0;
 }
 '''

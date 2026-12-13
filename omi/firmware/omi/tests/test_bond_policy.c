@@ -578,9 +578,44 @@ static void schedule_advertising_address_check(void)
 #define BT_GATT_PERM_WRITE_AUTHEN (1U << 5)
 #define BT_GATT_PERM_READ_LESC (1U << 7)
 #define BT_GATT_PERM_WRITE_LESC (1U << 8)
+struct bt_uuid {
+    uint32_t value;
+};
+struct bt_uuid_128 {
+    struct bt_uuid uuid;
+};
+#define BT_UUID_128_ENCODE(w32, w1, w2, w3, w48) (w32)
+#define BT_UUID_INIT_128(v)                                                                                            \
+    {                                                                                                                  \
+        .uuid = {(v) }                                                                                                 \
+    }
+static const struct bt_uuid uuid_primary = {0x2800}, uuid_secondary = {0x2801}, uuid_chrc = {0x2803},
+                            uuid_ccc = {0x2902}, uuid_value = {0x1234};
+#define BT_UUID_GATT_PRIMARY (&uuid_primary)
+#define BT_UUID_GATT_SECONDARY (&uuid_secondary)
+static int bt_uuid_cmp(const struct bt_uuid *a, const struct bt_uuid *b)
+{
+    return a->value == b->value ? 0 : 1;
+}
 struct bt_gatt_attr {
+    const struct bt_uuid *uuid;
+    void *user_data;
     uint16_t perm;
 };
+#define BT_GATT_ITER_CONTINUE 1
+typedef uint8_t (*bt_gatt_attr_func_t)(const struct bt_gatt_attr *attr, uint16_t handle, void *user_data);
+/* The registered table SAFE walks: set by the test. */
+static struct bt_gatt_attr *gatt_db;
+static size_t gatt_db_count;
+static void bt_gatt_foreach_attr(uint16_t start, uint16_t end, bt_gatt_attr_func_t func, void *user_data)
+{
+    for (size_t i = 0; i < gatt_db_count; i++) {
+        uint16_t handle = (uint16_t) (i + 1);
+        if (handle >= start && handle <= end) {
+            (void) func(&gatt_db[i], handle, user_data);
+        }
+    }
+}
 struct bt_gatt_authorization_cb {
     bool (*read_authorize)(struct bt_conn *conn, const struct bt_gatt_attr *attr);
     bool (*write_authorize)(struct bt_conn *conn, const struct bt_gatt_attr *attr);
@@ -673,18 +708,6 @@ static enum bt_security_err admit_everything(struct bt_conn *conn, const struct 
     (void) conn;
     (void) feat;
     return BT_SECURITY_ERR_SUCCESS;
-}
-
-static bool fallback;
-static bool settings_fallback_active(void)
-{
-    return fallback;
-}
-
-static bool manual_entry;
-static bool safe_mode_manual_entry(void)
-{
-    return manual_entry;
 }
 
 #include "pairing_policy.inc"
@@ -786,8 +809,6 @@ static void reboot(void)
     corrupt_at = -1;
     delete_errors = 0;
     unpair_loses_delete = false;
-    manual_entry = false;
-    fallback = false;
     ram_settings = false;
     now_ms += 1000;
 }
@@ -1169,61 +1190,90 @@ static void test_manual_clear(void)
     CHECK(protected_open(&phone_b));
 }
 
+/* SAFE (docs/safe-mode.md) keeps its update channel open and makes no bond:
+ * it opens the SMP service alone, refuses every pairing, runs no admission and
+ * leaves the stored bond exactly as it found it. */
 static void test_safe_recovery(void)
 {
+    static const struct bt_conn_auth_cb other = {.pairing_accept = admit_everything};
+    static struct bt_uuid smp_uuid = {0x8d53dc1d}, audio_uuid = {0x19b10000}, storage_uuid = {0x30295780};
+    const uint16_t enc_rw = BT_GATT_PERM_READ_ENCRYPT | BT_GATT_PERM_WRITE_ENCRYPT;
+    /* As built: audio before the SMP service, storage after it. */
+    struct bt_gatt_attr built[] = {
+        {&uuid_primary, &audio_uuid, BT_GATT_PERM_READ},
+        {&uuid_chrc, NULL, BT_GATT_PERM_READ},
+        {&uuid_value, NULL, BT_GATT_PERM_READ_ENCRYPT},
+        {&uuid_ccc, NULL, enc_rw},
+        {&uuid_primary, &smp_uuid, BT_GATT_PERM_READ},
+        {&uuid_chrc, NULL, BT_GATT_PERM_READ},
+        {&uuid_value, NULL, BT_GATT_PERM_WRITE_ENCRYPT},
+        {&uuid_ccc, NULL, enc_rw},
+        {&uuid_secondary, &storage_uuid, BT_GATT_PERM_READ},
+        {&uuid_value, NULL, enc_rw | BT_GATT_PERM_READ_AUTHEN | BT_GATT_PERM_WRITE_LESC},
+    };
+    struct bt_gatt_attr db[sizeof(built) / sizeof(built[0])];
+
     factory();
     CHECK(boot_normal());
     CHECK(transport_tap_opens_pairing());
     pair(&phone_a, true);
     drop_link(&phone_a);
 
-    /* Automatic SAFE on the stored bond: no window; the owner's reconnect is
-     * admitted once its record is proven. */
+    /* Automatic SAFE with the stored bond loaded. Whatever was registered
+     * before is replaced, and neither admission nor GATT authorization runs. */
     reboot();
-    CHECK(register_pairing_policy() == 0);
-    safe_recovery_enrollment();
-    CHECK(!enrollment_ready() && !transport_pairing_window_open());
+    memcpy(db, built, sizeof(db));
+    gatt_db = db;
+    gatt_db_count = sizeof(db) / sizeof(db[0]);
+    CHECK(bt_conn_auth_cb_register(&other) == 0);
+    CHECK(register_recovery_pairing_policy() == 0);
+    CHECK(auth_cb == &pairing_auth_callbacks && gatt_auth == NULL && conn_cb == NULL && info_cb == NULL);
+
+    /* Only the SMP service opens; its declarations keep their plain read. */
+    CHECK(open_recovery_update_channel() == 0);
+    CHECK(db[4].perm == BT_GATT_PERM_READ && db[5].perm == BT_GATT_PERM_READ);
+    CHECK(db[6].perm == BT_GATT_PERM_WRITE);
+    CHECK(db[7].perm == (BT_GATT_PERM_READ | BT_GATT_PERM_WRITE));
+    for (int i = 0; i < 4; i++) {
+        CHECK(db[i].perm == built[i].perm);
+    }
+    CHECK(db[8].perm == built[8].perm && db[9].perm == built[9].perm);
+    CHECK(open_recovery_update_channel() == 0); /* idempotent */
+    CHECK(db[6].perm == BT_GATT_PERM_WRITE && db[9].perm == built[9].perm);
+
+    /* Nobody pairs in SAFE: not a new phone, not the owner's, and a tap
+     * opens nothing. */
     CHECK(pair_request(&phone_b, PAIRING_AUTH_REQ_BONDING) == BT_SECURITY_ERR_PAIR_NOT_ALLOWED);
-    reconnect(&phone_a, true);
-    CHECK(protected_open(&phone_a));
-    drop_link(&phone_a);
+    CHECK(pair_request(&phone_a, PAIRING_AUTH_REQ_BONDING) == BT_SECURITY_ERR_PAIR_NOT_ALLOWED);
+    CHECK(!transport_tap_opens_pairing() && !transport_pairing_window_open() && !enrollment_ready());
+    CHECK(pairing_conn == NULL && admitted_conn == NULL && !disconnect_requested);
+    CHECK(stored_keys_count() == 1 && ram_bond_count == 1 && marker() == BOND_POLICY_DONE);
 
-    /* Charger hold: RAM settings, the stored bond untouched, one phone
-     * admitted for this session only. */
+    /* SAFE on RAM keys (charger hold, or the settings guard tripped): no bond
+     * was loaded, still nobody pairs, and flash is untouched. */
     reboot();
-    manual_entry = true;
-    fallback = true;
-    ram_settings = true;
-    ram_bond_count = 0; /* nothing was loaded from flash */
-    CHECK(register_pairing_policy() == 0);
-    safe_recovery_enrollment();
-    CHECK(transport_pairing_window_open());
-    now_ms += PAIRING_WINDOW_NORMAL_MS; /* the recovery window is longer */
-    CHECK(transport_pairing_window_open());
-    pair(&phone_b, true);
-    CHECK(protected_open(&phone_b) && !disconnect_requested && !transport_pairing_window_open());
-    ram_settings = false;
-    CHECK(stored_keys_count() == 1 && marker() == BOND_POLICY_DONE); /* flash untouched */
-
-    /* A charger hold whose settings did not fall back opens nothing: no
-     * durable enrollment in SAFE. */
-    reboot();
-    manual_entry = true;
-    CHECK(register_pairing_policy() == 0);
-    safe_recovery_enrollment();
-    CHECK(!transport_pairing_window_open());
-
-    /* RAM settings without the hold open nothing. */
-    reboot();
-    fallback = true;
     ram_settings = true;
     ram_bond_count = 0;
-    CHECK(register_pairing_policy() == 0);
-    safe_recovery_enrollment();
-    CHECK(!transport_pairing_window_open());
+    CHECK(register_recovery_pairing_policy() == 0);
+    CHECK(pair_request(&phone_b, PAIRING_AUTH_REQ_BONDING) == BT_SECURITY_ERR_PAIR_NOT_ALLOWED);
+    CHECK(!transport_tap_opens_pairing() && !transport_pairing_window_open());
+    ram_settings = false;
+    CHECK(stored_keys_count() == 1 && marker() == BOND_POLICY_DONE);
 
-    /* Back in normal mode the stored owner bond is still the owner. */
+    /* A table without the SMP service is reported and nothing is changed. */
+    memcpy(db, built, sizeof(db));
+    gatt_db_count = 4;
+    CHECK(open_recovery_update_channel() == -ENOENT);
+    for (int i = 0; i < 4; i++) {
+        CHECK(db[i].perm == built[i].perm);
+    }
+    gatt_db = NULL;
+    gatt_db_count = 0;
+
+    /* Back in normal mode SMP needs the admitted owner again. */
     CHECK(boot_normal() && ram_bond_count == 1);
+    current = &phone_b;
+    CHECK(protected_closed(&phone_b));
     reconnect(&phone_a, true);
     CHECK(protected_open(&phone_a));
 }

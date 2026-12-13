@@ -1797,10 +1797,12 @@ static int ensure_local_ble_identity(void)
 {
 #if defined(CONFIG_BT_SETTINGS)
     /* Load only the Bluetooth subtree: the identity, its IRK and the bond.
-     * The host cannot advertise until this load commits, and SAFE needs the
-     * same identity and bond as normal mode, because SMP requires an encrypted
-     * link. Application settings stay out: normal mode loaded them in
-     * app_settings_init(), and SAFE must not load them. */
+     * The host cannot advertise until this load commits, and automatic SAFE
+     * needs the same identity and bond as normal mode: the owner's phone
+     * encrypts a link to a pendant it is bonded with, and a pendant that had
+     * forgotten the key would be refused by that phone. Application settings
+     * stay out: normal mode loaded them in app_settings_init(), and SAFE must
+     * not load them. */
     int err = bond_store_load_subtree("bt");
     if (err && err != -ENOENT) {
         LOG_ERR("Failed to load BT settings (err %d)", err);
@@ -2325,8 +2327,13 @@ void pusher(void)
 // action on the pendant opened (pairing_window.h). Protected attributes, CCCs,
 // notifications and MCUmgr SMP need an admitted link: encrypted, with this
 // peer's bond verified in flash by an error-reporting read (bond_store.h).
-// Physically authorized SAFE recovery on RAM settings admits a bond made in
-// that session; nothing else is admitted without a stored record.
+// Nothing is admitted without a stored record.
+//
+// SAFE recovery (docs/safe-mode.md) is the one exception to the SMP rule: it
+// serves no application data, creates no bond, and keeps its update channel
+// open as before, so a pendant that cannot run its application can be repaired
+// by a phone that holds no bond (register_recovery_pairing_policy(),
+// open_recovery_update_channel()).
 
 static pairing_window_t pairing_window;
 static struct k_spinlock pairing_lock;
@@ -2489,9 +2496,6 @@ static int clear_bonds_durably(void)
     if (transport_has_bond()) {
         return -EIO;
     }
-    if (settings_fallback_active()) {
-        return 0; /* SAFE on RAM settings: nothing was ever stored. */
-    }
     /* bt_unpair() drops delete errors and skips a key it never loaded (one
      * whose record stopped reading): delete stored bonds by name, without
      * reading their values, then prove that none is left. */
@@ -2552,8 +2556,7 @@ static bool stored_key_matches(const struct bt_keys *ram, const uint8_t *stored,
 
 /* 1 when this peer's bond is held by the host and its flash record holds the
  * same key (what the next boot loads), 0 when either is absent, a negative
- * errno when the record cannot be read or holds another key. On RAM settings
- * (SAFE recovery) the host table is the only store. */
+ * errno when the record cannot be read or holds another key. */
 static int peer_bond_state(struct bt_conn *conn)
 {
     const bt_addr_le_t *peer = bt_conn_get_dst(conn);
@@ -2562,9 +2565,6 @@ static int peer_bond_state(struct bt_conn *conn)
     struct bt_keys *keys = match.found ? bt_keys_find_addr(BT_ID_DEFAULT, peer) : NULL;
     if (keys == NULL) {
         return 0;
-    }
-    if (settings_fallback_active()) {
-        return 1;
     }
     char name[BOND_STORE_KEY_NAME_LEN + 1];
     bond_store_key_name(peer->a.val, peer->type, name, sizeof(name));
@@ -2778,19 +2778,73 @@ static bool complete_bond_migration(void)
     return false;
 }
 
-/* SAFE: the charger hold on this boot is the physical authorization, and SAFE
- * then runs on RAM settings (settings_fallback.c). The stored bond is neither
- * read nor changed; one phone may pair in a 300 s window and keeps a
- * session-only key for the recovery update. Every other SAFE boot reuses the
- * stored bond and opens no window. Durable enrollment happens in normal mode. */
-static void safe_recovery_enrollment(void)
+/* SAFE creates no bond: no pairing window ever opens in it, so every pairing
+ * request is refused. A phone whose bond automatic SAFE loaded still
+ * re-encrypts with its stored key; any other phone stays on a plain link. No
+ * admission runs: SAFE must not drop a link over a bond it cannot prove. */
+static int register_recovery_pairing_policy(void)
 {
-    if (!safe_mode_manual_entry() || !settings_fallback_active()) {
-        set_enrollment_ready(false);
-        return;
+    (void) bt_conn_auth_cb_register(NULL);
+    return bt_conn_auth_cb_register(&pairing_auth_callbacks);
+}
+
+/* MCUmgr SMP: 8D53DC1D-1DB7-4CD3-868B-8A527460AA84 (service declaration,
+ * characteristic declaration, value, CCC). */
+#define SMP_SERVICE_UUID_VAL BT_UUID_128_ENCODE(0x8d53dc1d, 0x1db7, 0x4cd3, 0x868b, 0x8a527460aa84)
+#define SMP_SERVICE_ATTR_COUNT 4
+
+static const struct bt_uuid_128 smp_service_uuid = BT_UUID_INIT_128(SMP_SERVICE_UUID_VAL);
+
+static uint16_t recovery_open_perm(uint16_t perm)
+{
+    if ((perm & PROTECTED_READ_PERMS) != 0) {
+        perm = (uint16_t) ((perm & ~PROTECTED_READ_PERMS) | BT_GATT_PERM_READ);
     }
-    set_enrollment_ready(true);
-    (void) open_pairing_window(PAIRING_WINDOW_RECOVERY_MS);
+    if ((perm & PROTECTED_WRITE_PERMS) != 0) {
+        perm = (uint16_t) ((perm & ~PROTECTED_WRITE_PERMS) | BT_GATT_PERM_WRITE);
+    }
+    return perm;
+}
+
+struct recovery_smp_scan {
+    bool in_service;
+    int attrs;
+};
+
+static uint8_t recovery_open_smp_attr(const struct bt_gatt_attr *attr, uint16_t handle, void *user_data)
+{
+    ARG_UNUSED(handle);
+    struct recovery_smp_scan *scan = user_data;
+    if (bt_uuid_cmp(attr->uuid, BT_UUID_GATT_PRIMARY) == 0 || bt_uuid_cmp(attr->uuid, BT_UUID_GATT_SECONDARY) == 0) {
+        scan->in_service = bt_uuid_cmp(attr->user_data, &smp_service_uuid.uuid) == 0;
+    }
+    if (scan->in_service) {
+        /* The SMP service is registered at run time, so its attributes are
+         * writable RAM (the BUILD_ASSERT below); every other service is left
+         * exactly as built. */
+        ((struct bt_gatt_attr *) attr)->perm = recovery_open_perm(attr->perm);
+        scan->attrs++;
+    }
+    return BT_GATT_ITER_CONTINUE;
+}
+
+/* The image is built with encrypted SMP (CONFIG_MCUMGR_TRANSPORT_BT_PERM_RW_ENCRYPT)
+ * for normal mode. Recovery lifts that on the registered SMP service only, and
+ * only for this boot; MCUboot still accepts nothing but a signed image. */
+#if defined(CONFIG_MCUMGR_TRANSPORT_BT)
+BUILD_ASSERT(IS_ENABLED(CONFIG_MCUMGR_TRANSPORT_BT_DYNAMIC_SVC_REGISTRATION),
+             "SAFE opens the SMP service's permissions in place: it must be registered at run time");
+#endif
+
+static int open_recovery_update_channel(void)
+{
+    struct recovery_smp_scan scan = {0};
+    bt_gatt_foreach_attr(0x0001, 0xffff, recovery_open_smp_attr, &scan);
+    if (scan.attrs != SMP_SERVICE_ATTR_COUNT) {
+        LOG_ERR("SAFE: SMP service not opened (%d attributes found)", scan.attrs);
+        return -ENOENT;
+    }
+    return 0;
 }
 
 bool transport_tap_opens_pairing(void)
@@ -2967,10 +3021,13 @@ int transport_start_safe(void)
     } else if (!settings_fallback_active()) {
         safe_mode_bt_settings_end();
     }
-    err = register_pairing_policy();
+    err = register_recovery_pairing_policy();
     if (err) {
         return err;
     }
+    /* Not fatal: a phone whose bond was loaded can still update over its
+     * encrypted link, and refusing to advertise would help nobody. */
+    (void) open_recovery_update_channel();
     log_local_ble_addresses();
     err = bt_gatt_service_register(&safe_diagnostics_service);
     if (err) {
@@ -2991,11 +3048,6 @@ int transport_start_safe(void)
                           safe_sd,
                           ARRAY_SIZE(safe_sd));
     advertising_started = !err;
-    if (!err) {
-        /* Only once the pendant is reachable: the window would otherwise
-         * expire before the owner's phone can see it. */
-        safe_recovery_enrollment();
-    }
     return err;
 }
 

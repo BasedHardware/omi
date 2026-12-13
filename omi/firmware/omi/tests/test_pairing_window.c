@@ -34,7 +34,7 @@ int main(void)
     check(!pairing_window_admits(&w, 1000 + PAIRING_WINDOW_NORMAL_MS, bonding), "the window expires");
     check(!pairing_window_admits(&w, 1000, bonding), "an expired window stays closed");
 
-    check(pairing_window_open(&w, 5000, PAIRING_WINDOW_RECOVERY_MS), "recovery window opens");
+    check(pairing_window_open(&w, 5000, PAIRING_WINDOW_NORMAL_MS), "window opens again");
     pairing_window_close(&w);
     check(!pairing_window_admits(&w, 5001, bonding), "the window closes once a bond is durable");
 

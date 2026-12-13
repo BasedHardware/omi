@@ -42,7 +42,7 @@ trap 'rm -rf "$out"' EXIT
 "$out/test_bond_store"
 # The pairing policy block from transport.c, verbatim.
 awk '/^\/\/ Pairing policy$/{f=1} /^int transport_off\(\)/{f=0} f' "$here/../src/lib/core/transport.c" >"$out/pairing_policy.inc"
-if ! grep -q "static void safe_recovery_enrollment" "$out/pairing_policy.inc"; then
+if ! grep -q "static int register_recovery_pairing_policy" "$out/pairing_policy.inc"; then
     echo "run_ble_policy_tests: pairing policy block not found in transport.c" >&2
     exit 1
 fi

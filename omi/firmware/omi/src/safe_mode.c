@@ -686,12 +686,7 @@ void safe_mode_run(void)
     bool released = false;
     for (;;) {
         watchdog_feed();
-        /* Blue while a recovery pairing window is open, red otherwise. */
-        if (transport_pairing_window_open()) {
-            set_led_blue(true);
-        } else {
-            set_led_red(true);
-        }
+        set_led_red(true);
         k_msleep(50);
         led_off();
         k_msleep(950);
