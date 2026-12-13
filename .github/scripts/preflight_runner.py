@@ -45,6 +45,7 @@ WINDOWS_ERROR_ACCESS_DENIED = 5
 WINDOWS_JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9
 WINDOWS_JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
 WINDOWS_CHILD_BOOTSTRAP_FLAG = "--windows-child-bootstrap"
+WINDOWS_CHILD_READY = "1"
 
 
 def wait_for_stream_writable(stream: TextIO) -> None:
@@ -219,7 +220,8 @@ def child_launch_command(command: list[str]) -> list[str]:
 
 def run_windows_child_bootstrap(command: list[str]) -> int:
     """Forward stdin after the Job Object assignment barrier is released."""
-    if not command:
+    # EOF alone can also mean the parent died before assigning the job.
+    if not command or sys.stdin.buffer.read(1) != WINDOWS_CHILD_READY.encode("ascii"):
         return 2
     return subprocess.run(command, input=sys.stdin.buffer.read()).returncode
 
@@ -261,9 +263,10 @@ def run_with_time_budget(command: list[str], seconds: float) -> int:
                     child.kill()
                     raise
                 assert child.stdin is not None
+                child.stdin.write(WINDOWS_CHILD_READY)
                 child.stdin.close()
             try:
-                return child.wait(timeout=seconds)
+                status = child.wait(timeout=seconds)
             except subprocess.TimeoutExpired:
                 signal_child(child, signal.SIGTERM, windows_job=job)
                 try:
@@ -271,6 +274,11 @@ def run_with_time_budget(command: list[str], seconds: float) -> int:
                 except subprocess.TimeoutExpired:
                     child.kill()
                 return 124
+            # Only our own deadline may defer the step to CI.
+            if status == 124:
+                print("FAIL: command exited with status 124 before the pre-push deadline", file=sys.stderr)
+                return 1
+            return status
     finally:
         if job:
             job.close()
@@ -583,11 +591,12 @@ def run_owned(
             start_new_session=HAS_PROCESS_GROUPS,
             creationflags=(subprocess.CREATE_NEW_PROCESS_GROUP if IS_WINDOWS else 0),
         )
+        assert child.stdin is not None
         if windows_job is not None:
             windows_job.assign(child.pid)
-        if child.stdin:
-            child.stdin.write(stdin_data)
-            child.stdin.close()
+            child.stdin.write(WINDOWS_CHILD_READY)
+        child.stdin.write(stdin_data)
+        child.stdin.close()
         assert child.stdout is not None
         with log_path.open("a", encoding="utf-8") as log:
             for line in child.stdout:

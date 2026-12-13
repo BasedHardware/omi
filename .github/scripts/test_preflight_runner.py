@@ -412,6 +412,11 @@ class LaunchContractTests(unittest.TestCase):
         result = self.run_budgeted_hook(10, "exit 17")
         self.assertEqual(result.returncode, 17, result.stderr)
 
+    def test_child_exit_124_is_a_failure_not_a_budget_timeout(self) -> None:
+        result = self.run_budgeted_hook(10, "exit 124")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("exited with status 124", result.stderr)
+
     def test_invalid_budget_does_not_launch_tests(self) -> None:
         for value in ("nan", "inf", "-1"):
             argv = ["preflight_runner.py", "--time-budget", value, "bash", "test.sh"]
@@ -439,6 +444,48 @@ class LaunchContractTests(unittest.TestCase):
             child.kill.assert_called_once_with()
             child.stdin.close.assert_not_called()
             job.return_value.close.assert_called_once_with()
+
+    def test_unreleased_windows_bootstrap_never_launches_the_command(self) -> None:
+        # An interrupt or a dead parent can close stdin before job assignment.
+        for payload in (b"", b"?"):
+            with self.subTest(payload=payload):
+                result = subprocess.run(
+                    [
+                        sys.executable,
+                        str(MODULE_PATH),
+                        runner.WINDOWS_CHILD_BOOTSTRAP_FLAG,
+                        sys.executable,
+                        "-c",
+                        "print('unexpected worker')",
+                    ],
+                    input=payload,
+                    capture_output=True,
+                    timeout=10,
+                )
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertEqual(result.stdout, b"")
+
+    def test_runner_passes_only_ref_input_to_the_command(self) -> None:
+        refs = f"refs/heads/main {'a' * 40} refs/heads/main {'0' * 40}\n"
+        with tempfile.TemporaryDirectory() as state_dir:
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    str(MODULE_PATH),
+                    "--",
+                    sys.executable,
+                    "-c",
+                    "import sys; print('refs:', sys.stdin.read(), end='')",
+                ],
+                cwd=REPO_ROOT,
+                env={**os.environ, "OMI_PREFLIGHT_STATE_DIR": state_dir},
+                input=refs,
+                capture_output=True,
+                encoding="utf-8",
+                timeout=15,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("refs: " + refs, result.stdout)
 
     @unittest.skipUnless(os.name == "nt", "native Windows process-tree contract")
     def test_budget_stops_test_process_holding_the_output_pipe(self) -> None:
