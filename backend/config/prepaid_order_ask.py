@@ -1,14 +1,20 @@
-"""Ask once before a new app plan when the account already paid for a Shopify Pro year. Off by default.
+"""Ask once before a new app plan when the account already paid for Omi Pro on Shopify. Off by default.
 
-A buyer of a Pro year on Shopify gets a single-use code by email (Sky Pilot). Some never open it and then
-start a trial or buy Pro in the app, so they pay twice. Before a new Stripe Checkout the server looks up
-fully paid Pro-year orders for the account's email and refuses the first attempt with a sentence that says
-to use the code. A second attempt by the same account within ``ASKED_TTL_SECONDS`` goes through.
+A Shopify buyer of a paid Pro term (a year, 3 months or a month) gets a single-use code by email (Sky Pilot). Some
+never used it and then started a trial or bought Pro in the app, so they paid twice. Support now switches such plans
+on itself: an hourly job (``omi-support-audit/tools/paid-twice/switch_on.py``) activates every paid, unused Shopify
+Pro order whose email has a verified Omi account once its Omi is delivered, and turns the code off. Before a new
+Stripe Checkout the server looks for such an order and refuses the first attempt with a sentence that says it will be
+switched on. A second attempt by the same account within ``ASKED_TTL_SECONDS`` goes through.
 
-Nothing links an order to its code: the codes are a pre-minted pool and their Stripe metadata carries no
-order or email. So "unused" is a guess: the account holds no subscription carrying that order
-(``shopify_order``) and fewer redeemed Shopify codes than paid Pro years. Orders younger than
-``MIN_ORDER_AGE_SECONDS`` are left out.
+The rule mirrors every skip of that job (``switch_on.py:19-72``, ``daily.py:34-36``) so the sentence's promise holds;
+whatever the server cannot decide lets the purchase through. This module judges the orders and subscriptions; the
+account checks (one usable account for the email, an app profile, no deletion, no app plan) are reads in
+``utils/prepaid_order_ask.py``. The job reads each code's state from Sky Pilot, which the server cannot: any code
+redeemed on the account (any promotion code at an app Checkout, a Shopify plan coupon, or Support's markers) counts
+as this order's, the safe direction. An order a subscription carries (``shopify_order``) is used. Orders younger than
+``MIN_ORDER_AGE_SECONDS`` are left out. Delivery only picks the sentence: the job also asks the carrier's tracker
+(``arrived.py``), which the server cannot, so a shipped part fulfilled more than ``DELIVERED_AFTER_SECONDS`` ago counts too.
 
 An owner is admitted when ``PREPAID_ORDER_ASK_ENABLED`` is on and the owner is on ``PREPAID_ORDER_ASK_OWNERS``
 (owner tags, the first 12 hex of sha256(uid), comma-separated; ``*`` admits everyone; kept in Secret Manager,
@@ -21,6 +27,8 @@ import hashlib
 import math
 import os
 import re
+import unicodedata
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Mapping, Optional, Sequence
 
@@ -36,15 +44,32 @@ ASKED_TTL_SECONDS = 24 * 3600
 # Buyers within a day of their order usually type the code on the Stripe page themselves, so only older orders ask.
 MIN_ORDER_AGE_SECONDS = 24 * 3600
 CODE = 'prepaid_year_unused'
+# Support's job reads orders created from here on (switch_on.py:23); it never switches on an older one.
+SUPPORT_JOB_SINCE = datetime(2026, 10, 1, tzinfo=timezone.utc)
+# Shopify misses many carriers' deliveries (12 of 15 older "undelivered" orders had arrived): a shipped part fulfilled
+# this long ago counts as delivered (Support, Dec 13 2026).
+DELIVERED_AFTER_SECONDS = 21 * 24 * 3600
 
-# Shopify line titles of a Pro year (Omi Unlimited is Pro's earlier name). Months, free months and gift cards
-# are not a year.
-_YEAR_TITLE = re.compile(r'^omi (pro|unlimited)\b.*\b(1st year|yearly plan)\b', re.IGNORECASE)
-# Older prepaid-year coupon (``once``): its discount leaves the subscription after the first invoice, so the
-# metadata markers below are what still show the redemption.
-_PREPAID_COUPON_IDS = prepaid_year.COUPON_IDS | {'PchpQw20'}
-# Subscription metadata that shows a Shopify code (or Support's grant for an order) was used on the account.
+# Coupons behind Shopify plan codes: the year (repeating, and the older ``once`` one), the first 3 months, the
+# first month, and an unlabelled "Omi Pro Shopify" one. A ``once`` discount leaves the subscription after the first
+# invoice, so the metadata markers below are what still show those redemptions.
+_SHOPIFY_PLAN_COUPON_IDS = prepaid_year.COUPON_IDS | {'PchpQw20', 'B5XN4vco', '31HHBoYp', '7Yu36kA7'}
+# Subscription metadata that shows a code (or Support's grant) was used on the account.
 _CODE_MARKERS = ('redeemed_promotion_code_id', 'prepaid_code_redemption', 'manual_redemption')
+# A subscription in one of these is an app plan (switch_on.py:71).
+LIVE_STATUSES = ('active', 'trialing', 'past_due', 'unpaid', 'paused')
+_TERM_WORDS = {'year': 'a year', '3 months': '3 months', 'month': 'a month'}
+
+
+@dataclass(frozen=True)
+class Verdict:
+    # unused, or why the purchase goes through: no_paid_plan, not_paid, disputed, too_new, free_month,
+    # term_unknown, gift, surname_unknown, has_plan, code_used
+    outcome: str
+    order_name: str = ''
+    term: str = ''
+    delivered: bool = False
+    created: Optional[datetime] = None
 
 
 def enabled() -> bool:
@@ -74,14 +99,14 @@ def owner_admitted(uid: str) -> bool:
     return percent > 0 and cohort_bucket(uid, COHORT_SALT) < percent
 
 
-def is_prepaid_year_coupon(coupon_id: object) -> bool:
-    return coupon_id in _PREPAID_COUPON_IDS
+def is_shopify_plan_coupon(coupon_id: object) -> bool:
+    return coupon_id in _SHOPIFY_PLAN_COUPON_IDS
 
 
-def _amount(line: Mapping[str, Any]) -> float:
+def _money(value: Any) -> float:
     try:
-        return float(((line.get('discountedTotalSet') or {}).get('shopMoney') or {}).get('amount') or 0)
-    except (TypeError, ValueError):
+        return float(((value or {}).get('shopMoney') or {}).get('amount') or 0)
+    except (TypeError, ValueError, AttributeError):
         return 0.0
 
 
@@ -90,54 +115,132 @@ def _quantity(line: Mapping[str, Any]) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
 
 
-def year_units(order: Mapping[str, Any]) -> int:
-    """Pro years still on the order that someone paid for (refunded or removed lines have no current quantity)."""
-    lines = ((order.get('lineItems') or {}).get('nodes')) or []
-    return sum(
-        _quantity(line)
-        for line in lines
-        if isinstance(line, Mapping)
-        and line.get('requiresShipping') is False
-        and _YEAR_TITLE.match(str(line.get('title') or ''))
-        and _amount(line) > 0
+def _title(line: Mapping[str, Any]) -> str:
+    return str(line.get('title') or '')
+
+
+def _lines(order: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    nodes = (order.get('lineItems') or {}).get('nodes') or []
+    return [line for line in nodes if isinstance(line, Mapping)]
+
+
+def is_plan_line(line: Mapping[str, Any]) -> bool:
+    """A digital Omi line still on the order (switch_on.py:19). Includes free months and the odd digital band."""
+    title = _title(line)
+    return (
+        not line.get('requiresShipping')
+        and 'Omi' in title
+        and 'Protection' not in title
+        and 'Gift Card' not in title
+        and _quantity(line) > 0
     )
+
+
+def _paid_plan_lines(order: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    return [line for line in _lines(order) if is_plan_line(line) and 'Free Month' not in _title(line)]
+
+
+def term(titles: Sequence[str]) -> Optional[str]:
+    """The paid Pro term these line titles name (daily.py:34-36), or None. Free months never count."""
+    text = ' '.join(title for title in titles if 'Free Month' not in title)
+    if 'Year' in text or '12 Months' in text:
+        return 'year'
+    if '3 Months' in text:
+        return '3 months'
+    if 'Month' in text:
+        return 'month'
+    return None
+
+
+def order_email(order: Mapping[str, Any]) -> str:
+    return str(order.get('email') or (order.get('customer') or {}).get('email') or '').strip().casefold()
+
+
+def _time(value: object) -> Optional[datetime]:
+    try:
+        moment = datetime.fromisoformat(str(value or ''))
+    except ValueError:
+        return None
+    return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
+
+
+def old_enough(order: Mapping[str, Any], now: datetime) -> bool:
+    """The order is at least ``MIN_ORDER_AGE_SECONDS`` old. An unreadable creation time counts as too new."""
+    created = _time(order.get('createdAt'))
+    return created is not None and (now - created).total_seconds() >= MIN_ORDER_AGE_SECONDS
 
 
 def _order_key(name: object) -> str:
     return str(name or '').strip().lstrip('#')
 
 
-def old_enough(order: Mapping[str, Any], now: datetime) -> bool:
-    """The order is at least ``MIN_ORDER_AGE_SECONDS`` old. An unreadable creation time counts as too new."""
-    try:
-        created = datetime.fromisoformat(str(order.get('createdAt') or ''))
-    except ValueError:
-        return False
-    if created.tzinfo is None:
-        created = created.replace(tzinfo=timezone.utc)
-    return (now - created).total_seconds() >= MIN_ORDER_AGE_SECONDS
-
-
-def paid_year_orders(orders: Sequence[Mapping[str, Any]], email: str, now: datetime) -> list[tuple[str, int]]:
-    """(order name, Pro years) of this email's fully paid orders at least a day old, newest first. Fully paid:
-    Shopify reads PAID (not partly paid, not partly or fully refunded) and the order is not cancelled."""
+def plan_orders(orders: Sequence[Mapping[str, Any]], email: str) -> list[Mapping[str, Any]]:
+    """This email's orders with a plan line created since Support's job start (switch_on.py:23), newest first.
+    Shopify's search matches loosely; only the exact order email counts."""
     wanted = (email or '').strip().casefold()
     if not wanted:
         return []
     found = []
     for order in orders:
-        # Shopify's search matches loosely; only the exact order email counts.
-        if str(order.get('email') or '').strip().casefold() != wanted:
+        created = _time(order.get('createdAt'))
+        if order_email(order) != wanted or created is None or created < SUPPORT_JOB_SINCE:
             continue
-        if order.get('displayFinancialStatus') != 'PAID' or order.get('cancelledAt'):
+        if _order_key(order.get('name')) and any(is_plan_line(line) for line in _lines(order)):
+            found.append((created, order))
+    found.sort(key=lambda pair: pair[0], reverse=True)
+    return [order for _, order in found]
+
+
+def _surname(value: object) -> set[str]:
+    """daily.py:22 ``norm``: ASCII letters and spaces, lowercase, as words."""
+    text = unicodedata.normalize('NFKD', str(value or '')).encode('ascii', 'ignore').decode().lower()
+    return set(re.sub(r'[^a-z ]', '', text).split())
+
+
+def _ships(order: Mapping[str, Any]) -> bool:
+    return any(line.get('requiresShipping') and _quantity(line) for line in _lines(order))
+
+
+def gift_sign(order: Mapping[str, Any]) -> bool:
+    """switch_on.py:63-64: a Gift line, two or more Omis, two or more paid plans, or shipped to another surname."""
+    lines = _lines(order)
+    if any('Gift' in _title(line) for line in lines):
+        return True
+    devices = sum(
+        _quantity(line)
+        for line in lines
+        if _title(line).strip().lower() == 'omi' or _title(line).startswith('Omi Gift Bundle')
+    )
+    if devices >= 2 or sum(_quantity(line) for line in _paid_plan_lines(order)) >= 2:
+        return True
+    own = _surname((order.get('billingAddress') or {}).get('lastName') or (order.get('customer') or {}).get('lastName'))
+    shipped = _surname((order.get('shippingAddress') or {}).get('lastName'))
+    return bool(own and shipped and not own & shipped)
+
+
+def surname_unknown(order: Mapping[str, Any]) -> bool:
+    """A shipped order without a readable shipping surname: the server cannot run the job's surname check (a token
+    without customer-name access reads it as null), so it does not promise anything."""
+    return _ships(order) and not _surname((order.get('shippingAddress') or {}).get('lastName'))
+
+
+def delivered(order: Mapping[str, Any], now: datetime) -> bool:
+    """Nothing to ship (switch_on.py:58), or a fulfillment with a shipped line that Shopify shows delivered
+    (arrived.py:9-14) or that was fulfilled more than ``DELIVERED_AFTER_SECONDS`` ago."""
+    if not _ships(order):
+        return True
+    for fulfillment in order.get('fulfillments') or []:
+        if not isinstance(fulfillment, Mapping):
             continue
-        if not old_enough(order, now):
+        items = (fulfillment.get('fulfillmentLineItems') or {}).get('nodes') or []
+        if not any(((item or {}).get('lineItem') or {}).get('requiresShipping') for item in items):
             continue
-        units = year_units(order)
-        if units and _order_key(order.get('name')):
-            found.append((str(order.get('createdAt') or ''), str(order['name']), units))
-    found.sort(reverse=True)
-    return [(name, units) for _, name, units in found]
+        if fulfillment.get('deliveredAt') or fulfillment.get('displayStatus') == 'DELIVERED':
+            return True
+        fulfilled = _time(fulfillment.get('createdAt'))
+        if fulfilled is not None and (now - fulfilled).total_seconds() > DELIVERED_AFTER_SECONDS:
+            return True
+    return False
 
 
 def _discount_coupons(subscription: Mapping[str, Any]) -> list[object]:
@@ -150,40 +253,65 @@ def _discount_coupons(subscription: Mapping[str, Any]) -> list[object]:
     return coupons
 
 
-def unused_order(
+def judge(
     orders: Sequence[Mapping[str, Any]], subscriptions: Sequence[Mapping[str, Any]], email: str, now: datetime
-) -> Optional[str]:
-    """The newest fully paid Pro-year order this account seems not to have used, or None.
-
-    An order a subscription carries (metadata ``shopify_order``, Support's grants and extensions) is used. Every
-    other subscription that redeemed a Shopify code (a code marker or the prepaid-year coupon) uses one paid year,
-    since the server cannot tell which order a code came from."""
-    paid = paid_year_orders(orders, email, now)
-    if not paid:
-        return None
+) -> Verdict:
+    """Whether Support's job would switch a Shopify plan of this verified email on, as far as the server can see."""
     held = set()
-    redeemed = 0
+    code_used = has_plan = False
     for subscription in subscriptions:
         metadata = subscription.get('metadata') or {}
         if not isinstance(metadata, Mapping):
             metadata = {}
+        has_plan = has_plan or subscription.get('status') in LIVE_STATUSES
         if _order_key(metadata.get('shopify_order')):
             held.add(_order_key(metadata.get('shopify_order')))
         elif any(metadata.get(key) for key in _CODE_MARKERS) or any(
-            is_prepaid_year_coupon(coupon) for coupon in _discount_coupons(subscription)
+            is_shopify_plan_coupon(coupon) for coupon in _discount_coupons(subscription)
         ):
-            redeemed += 1
-    remaining = [(name, units) for name, units in paid if _order_key(name) not in held]
-    if sum(units for _, units in remaining) <= redeemed:
-        return None
-    return remaining[0][0]
+            code_used = True
+    found = plan_orders(orders, email)
+    open_orders = [order for order in found if _order_key(order.get('name')) not in held]
+    if not open_orders:
+        return Verdict('code_used' if found else 'no_paid_plan')
+    order = open_orders[0]
+    paid = _paid_plan_lines(order)
+    status = order.get('displayFinancialStatus')
+    if not paid or sum(_money(line.get('discountedTotalSet')) for line in paid) <= 0:
+        return Verdict('no_paid_plan')
+    if order.get('cancelledAt') or status != 'PAID' or _money(order.get('totalRefundedSet')) > 0:
+        return Verdict('not_paid')
+    if order.get('disputes'):
+        return Verdict('disputed')
+    if not old_enough(order, now):
+        return Verdict('too_new')
+    if any('Free Month' in _title(line) and _quantity(line) for line in _lines(order)):
+        return Verdict('free_month')  # the job leaves these to a person (switch_on.py:60)
+    plan_term = term([_title(line) for line in paid])
+    if plan_term is None:
+        return Verdict('term_unknown')
+    if len(open_orders) > 1 or gift_sign(order):
+        return Verdict('gift')  # several open plan orders on one email is a gift sign too (switch_on.py:64)
+    if surname_unknown(order):
+        return Verdict('surname_unknown')
+    if has_plan:
+        return Verdict('has_plan')
+    if code_used:
+        return Verdict('code_used')
+    return Verdict('unused', str(order.get('name')), plan_term, delivered(order, now), _time(order.get('createdAt')))
 
 
-def ask_detail(order_name: str, email_verified: bool) -> str:
-    """The refusal sentence. The order number only for a verified email: an unverified address may not be the
-    buyer's."""
-    order = f' with order #{_order_key(order_name)}' if email_verified and _order_key(order_name) else ''
+def ask_detail(order_name: str, plan_term: str, is_delivered: bool) -> str:
+    """Support's sentence: what was paid, not to pay again, and when Support's job switches it on."""
+    paid = f'You already paid for {_TERM_WORDS[plan_term]} of Omi Pro with order #{_order_key(order_name)}, '
+    if is_delivered:
+        return (
+            paid
+            + "so please don't pay again. We'll switch it on for you, usually within an hour. "
+            + ("If it isn't on by then, write to help@omi.me.")
+        )
     return (
-        f'You already paid for a year of Omi Pro{order}. Use the code from your order email and pay nothing. '
-        'If that year is for someone else, tap again to continue.'
+        paid
+        + "so please don't pay again. We'll switch it on for you after your Omi is delivered. "
+        + ("If it isn't on a day after delivery, write to help@omi.me.")
     )

@@ -74,6 +74,7 @@ def _install_stub_modules() -> None:
         "utils.overage",
         "utils.executors",
         "utils.log_sanitizer",
+        "utils.prepaid_order_ask",
     ]:
         sys.modules[mod_name] = types.ModuleType(mod_name)
 
@@ -180,6 +181,9 @@ def _install_stub_modules() -> None:
 
     sanitizer_mod = sys.modules["utils.log_sanitizer"]
     sanitizer_mod.sanitize = lambda x: x
+
+    prepaid_ask_mod = sys.modules["utils.prepaid_order_ask"]
+    prepaid_ask_mod.checkout_refusal = _shared_mock(return_value=None)
 
     users_db_mod = sys.modules["database.users"]
     users_db_mod.get_stripe_connect_account_id = _shared_mock()

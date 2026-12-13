@@ -434,9 +434,10 @@ open_loops_executor = MonitoredThreadPoolExecutor(
     name="open_loops", max_workers=4, max_queue_size=64, thread_name_prefix="openloops"
 )
 
-# Checkout's prepaid-year ask (utils/prepaid_order_ask.py): Firebase, Shopify and Stripe reads that the request
-# abandons after 1.5 s and lets the purchase through. A stalled call keeps its worker until its own timeout, so the
-# pool is small and bounded: once full, further asks fail open instead of waiting or holding the Stripe pool.
+# Checkout's prepaid-plan ask (utils/prepaid_order_ask.py): Firebase, Firestore, Shopify and Stripe reads that the
+# request abandons after 1.5 s and lets the purchase through. Shopify and Stripe calls stop at 3 s; the Firebase Auth
+# calls have no timeout of their own, so a stalled call can keep its worker longer. The pool is small and bounded:
+# once full, further asks fail open instead of waiting or holding the Stripe pool.
 prepaid_order_ask_executor = MonitoredThreadPoolExecutor(
     name="prepaid_order_ask", max_workers=4, max_queue_size=8, thread_name_prefix="prepaid-order-ask"
 )

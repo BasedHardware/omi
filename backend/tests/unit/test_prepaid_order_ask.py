@@ -1,13 +1,16 @@
-"""Checkout's prepaid-year ask: refuse a new trial or plan once when the account already paid for a Shopify Pro year
-whose code looks unused; a second attempt within 24 h goes through; any lookup failure lets the purchase through."""
+"""Checkout's prepaid-plan ask: refuse a new trial or plan once when the account already paid on Shopify for Omi Pro
+that Support's hourly job will switch on; a second attempt within 24 h goes through; every order or account the job
+would skip, and any lookup failure, lets the purchase through."""
 
+import json
 import os
 import sys
 import threading
 import time
+from concurrent.futures import TimeoutError as FutureTimeoutError
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import httpx
 import pytest
@@ -22,6 +25,14 @@ from routers.payment import CreateCheckoutRequest  # noqa: E402
 
 EMAIL = 'buyer@example.com'
 NOW = datetime(2026, 12, 13, 12, 0, tzinfo=timezone.utc)
+DELIVERED = (
+    'You already paid for a year of Omi Pro with order #12345, so please don\'t pay again. '
+    'We\'ll switch it on for you, usually within an hour. If it isn\'t on by then, write to help@omi.me.'
+)
+BEFORE_DELIVERY = (
+    'You already paid for a year of Omi Pro with order #12345, so please don\'t pay again. '
+    'We\'ll switch it on for you after your Omi is delivered. If it isn\'t on a day after delivery, write to help@omi.me.'
+)
 
 
 def _iso(moment):
@@ -37,14 +48,45 @@ def _line(title='Omi Pro: 1st Year', amount='199.00', quantity=1, ships=False):
     }
 
 
-def _order(name='#12345', status='PAID', email=EMAIL, lines=None, cancelled=None, created='2026-11-20T10:00:00Z'):
+def _omi(quantity=1):
+    return _line('Omi', '89.00', quantity=quantity, ships=True)
+
+
+def _fulfillment(status='DELIVERED', delivered_at='2026-11-25T00:00:00Z', created='2026-11-22T00:00:00Z', ships=True):
+    return {
+        'displayStatus': status,
+        'deliveredAt': delivered_at,
+        'createdAt': created,
+        'fulfillmentLineItems': {'nodes': [{'lineItem': {'requiresShipping': ships}}]},
+    }
+
+
+def _order(
+    name='#12345',
+    status='PAID',
+    email=EMAIL,
+    lines=None,
+    cancelled=None,
+    created='2026-11-20T10:00:00Z',
+    refunded='0.00',
+    disputes=(),
+    fulfillments=None,
+    billing='Doe',
+    shipping='Doe',
+):
     return {
         'name': name,
         'email': email,
         'createdAt': created,
         'cancelledAt': cancelled,
         'displayFinancialStatus': status,
-        'lineItems': {'nodes': lines if lines is not None else [_line(), _line('Omi', '89.00', ships=True)]},
+        'disputes': list(disputes),
+        'customer': {'email': email, 'lastName': billing},
+        'billingAddress': {'lastName': billing},
+        'shippingAddress': {'lastName': shipping} if shipping is not None else None,
+        'totalRefundedSet': {'shopMoney': {'amount': refunded}},
+        'fulfillments': fulfillments if fulfillments is not None else [_fulfillment()],
+        'lineItems': {'nodes': lines if lines is not None else [_line(), _omi()]},
     }
 
 
@@ -94,8 +136,14 @@ class World:
         self.subscriptions = list(subscriptions)
         self.email = email
         self.verified = verified
+        self.accounts = None  # None: exactly this enabled account
+        self.profile = (True, 'basic')
+        self.live_on_email = False
+        self.discounted = False
+        self.discount_reads = []
         self.shopify_calls = 0
         self.stripe_calls = 0
+        self.account_calls = 0
 
     def shopify(self, email):
         self.shopify_calls += 1
@@ -105,14 +153,26 @@ class World:
         self.stripe_calls += 1
         return self.subscriptions
 
+    def discounted_since(self, subscriptions, since):
+        self.discount_reads.append(since)
+        return self.discounted
+
+    def accounts_with_email(self, email):
+        self.account_calls += 1
+        return self.accounts if self.accounts is not None else [('uid_1', False)]
+
 
 @pytest.fixture
 def world():
-    state = World([_order()])
+    state = World([_order(created=_iso(datetime.now(timezone.utc) - timedelta(days=20)))])
     with (
         patch.object(ask.auth_db, 'get_email_and_verified', side_effect=lambda uid: (state.email, state.verified)),
         patch.object(ask, '_shopify_orders', side_effect=lambda email: state.shopify(email)),
         patch.object(ask, '_stripe_subscriptions', side_effect=lambda uid: state.stripe(uid)),
+        patch.object(ask.auth_db, 'accounts_with_email', side_effect=lambda email: state.accounts_with_email(email)),
+        patch.object(ask.asked_db, 'app_profile_plan', side_effect=lambda uid: state.profile),
+        patch.object(ask, '_live_plan_on_email', side_effect=lambda email: state.live_on_email),
+        patch.object(ask, '_discounted_since', side_effect=state.discounted_since),
     ):
         yield state
 
@@ -121,18 +181,26 @@ def _count(outcome):
     return ask.CHECKS.labels(outcome=outcome)._value.get()
 
 
+def _judge(orders, subscriptions=(), now=NOW):
+    return ask_config.judge(orders, list(subscriptions), EMAIL, now)
+
+
 # ---------------------------------------------------------------- the ask, once
 
 
-def test_first_attempt_is_refused_with_the_order_number(switch_on, redis, world):
-    assert ask.checkout_refusal('uid_1') == {
-        'detail': (
-            'You already paid for a year of Omi Pro with order #12345. Use the code from your order email and pay '
-            'nothing. If that year is for someone else, tap again to continue.'
-        ),
-        'code': 'prepaid_year_unused',
-    }
+def test_first_attempt_is_refused_with_supports_sentence(switch_on, redis, world):
+    before = _count('asked')
+    assert ask.checkout_refusal('uid_1') == {'detail': DELIVERED, 'code': 'prepaid_year_unused'}
+    assert _count('asked') == before + 1
     assert redis.exists('prepaid_order_ask:uid_1')
+
+
+def test_omi_not_delivered_yet_gets_the_before_delivery_sentence(switch_on, redis, world):
+    recent = _iso(datetime.now(timezone.utc) - timedelta(days=3))
+    world.orders = [_order(created=recent, fulfillments=[_fulfillment('IN_TRANSIT', None, recent)])]
+    before = _count('asked_undelivered')
+    assert ask.checkout_refusal('uid_1') == {'detail': BEFORE_DELIVERY, 'code': 'prepaid_year_unused'}
+    assert _count('asked_undelivered') == before + 1
 
 
 def test_second_attempt_within_24h_goes_through_without_a_lookup(switch_on, redis, world):
@@ -153,53 +221,28 @@ def test_after_24h_it_asks_again(switch_on, redis, world):
 def test_another_account_is_asked_on_its_own(switch_on, redis, world, monkeypatch):
     monkeypatch.setenv('PREPAID_ORDER_ASK_OWNERS', '*')
     assert ask.checkout_refusal('uid_1')
+    world.accounts = [('uid_2', False)]
     assert ask.checkout_refusal('uid_2')
 
 
-def test_code_already_used_passes(switch_on, redis, world):
-    world.subscriptions = [
-        {'status': 'trialing', 'metadata': {'uid': 'uid_1', 'redeemed_promotion_code_id': 'promo_x'}}
-    ]
-    before = _count('code_used')
-    assert ask.checkout_refusal('uid_1') is None
-    assert _count('code_used') == before + 1
-    assert not redis.exists('prepaid_order_ask:uid_1')
+def test_a_concurrent_attempt_that_lost_the_marker_race_goes_through(switch_on, redis, world):
+    # Both attempts saw no marker; only the one that set it is refused.
+    before = _count('asked_before')
+    with (
+        patch.object(asked_db, 'asked', return_value=False),
+        patch.object(asked_db, 'mark_asked', return_value=False),
+    ):
+        assert ask.checkout_refusal('uid_1') is None
+    assert _count('asked_before') == before + 1
 
 
-@pytest.mark.parametrize('status', ['PARTIALLY_PAID', 'PARTIALLY_REFUNDED', 'REFUNDED', 'PENDING', 'AUTHORIZED'])
-def test_order_not_fully_paid_or_refunded_passes(switch_on, redis, world, status):
-    world.orders = [_order(status=status)]
-    assert ask.checkout_refusal('uid_1') is None
-    assert world.stripe_calls == 0
-
-
-def test_refunded_year_line_passes(switch_on, redis, world):
-    world.orders = [_order(lines=[_line(quantity=0)])]
-    assert ask.checkout_refusal('uid_1') is None
-
-
-def test_order_younger_than_a_day_passes(switch_on, redis, world):
-    world.orders = [_order(created=_iso(datetime.now(timezone.utc) - timedelta(hours=23, minutes=59)))]
-    before = _count('no_paid_year')
-    assert ask.checkout_refusal('uid_1') is None
-    assert _count('no_paid_year') == before + 1
-    assert world.stripe_calls == 0
-    assert not redis.exists('prepaid_order_ask:uid_1')
-
-
-def test_order_a_day_old_asks(switch_on, redis, world):
-    world.orders = [_order(created=_iso(datetime.now(timezone.utc) - timedelta(hours=24)))]
-    assert ask.checkout_refusal('uid_1')['code'] == 'prepaid_year_unused'
-
-
-def test_unverified_email_gets_the_sentence_without_the_order_number(switch_on, redis, world):
+def test_unverified_email_passes_without_reading_orders(switch_on, redis, world):
     world.verified = False
-    detail = ask.checkout_refusal('uid_1')['detail']
-    assert detail == (
-        'You already paid for a year of Omi Pro. Use the code from your order email and pay nothing. '
-        'If that year is for someone else, tap again to continue.'
-    )
-    assert '12345' not in detail
+    before = _count('unverified')
+    assert ask.checkout_refusal('uid_1') is None
+    assert _count('unverified') == before + 1
+    assert world.shopify_calls == 0
+    assert not redis.exists('prepaid_order_ask:uid_1')
 
 
 def test_account_without_email_passes(switch_on, redis, world):
@@ -208,12 +251,98 @@ def test_account_without_email_passes(switch_on, redis, world):
     assert world.shopify_calls == 0
 
 
-def test_prepaid_year_code_typed_at_checkout_is_the_code_being_used(switch_on, redis, world):
-    typed = {'id': 'promo_1', 'coupon': {'id': 'omi_shopify_pro_year_20261102'}}
+def test_no_plan_order_passes_without_reading_stripe(switch_on, redis, world):
+    world.orders = [_order(lines=[_omi()])]
+    before = _count('no_paid_plan')
+    assert ask.checkout_refusal('uid_1') is None
+    assert _count('no_paid_plan') == before + 1
+    assert world.stripe_calls == 0
+
+
+@pytest.mark.parametrize(
+    'typed',
+    [
+        {'id': 'promo_1', 'coupon': {'id': 'omi_shopify_pro_year_20261102'}},
+        {'id': 'promo_1', 'coupon': 'B5XN4vco'},
+        {'id': 'promo_1', 'promotion': {'coupon': '31HHBoYp'}},
+        SimpleNamespace(to_dict=lambda: {'id': 'promo_1', 'coupon': {'id': 'PchpQw20'}}),
+    ],
+)
+def test_shopify_plan_code_typed_at_checkout_is_the_code_being_used(switch_on, redis, world, typed):
+    before = _count('using_code')
     assert ask.checkout_refusal('uid_1', promotion=typed) is None
+    assert _count('using_code') == before + 1
     assert world.shopify_calls == 0
+
+
+def test_another_typed_code_still_asks(switch_on, redis, world):
     other = {'id': 'promo_2', 'promotion': {'coupon': 'some_other_coupon'}}
     assert ask.checkout_refusal('uid_1', promotion=other)
+
+
+# ---------------------------------------------------------------- the job's account checks
+
+
+@pytest.mark.parametrize(
+    'accounts',
+    [[('uid_1', False), ('uid_9', False)], [('uid_1', True)], [('uid_9', False)], []],
+    ids=['two accounts with the email', 'disabled', 'another account', 'none'],
+)
+def test_account_the_job_cannot_use_passes(switch_on, redis, world, accounts):
+    world.accounts = accounts
+    before = _count('account_not_usable')
+    assert ask.checkout_refusal('uid_1') is None
+    assert _count('account_not_usable') == before + 1
+    assert not redis.exists('prepaid_order_ask:uid_1')
+
+
+def test_account_without_an_app_profile_passes(switch_on, redis, world):
+    world.profile = (False, None)
+    before = _count('no_app_profile')
+    assert ask.checkout_refusal('uid_1') is None
+    assert _count('no_app_profile') == before + 1
+
+
+def test_account_being_deleted_passes(switch_on, redis, world):
+    # tests/conftest.py stubs the deletion reader to "none" for unit tests once they start, so patch it here.
+    before = _count('account_deleting')
+    with patch.object(ask.account_deletion_marker, 'get_user_deletion_wipe_status', return_value='pending'):
+        assert ask.checkout_refusal('uid_1') is None
+    assert _count('account_deleting') == before + 1
+
+
+@pytest.mark.parametrize('plan', ['unlimited', 'unlimited_v2', 'operator'])
+def test_account_with_an_app_plan_in_firestore_passes(switch_on, redis, world, plan):
+    world.profile = (True, plan)
+    assert ask.checkout_refusal('uid_1') is None
+
+
+@pytest.mark.parametrize('plan', [None, 'basic'])
+def test_basic_or_unset_plan_asks(switch_on, redis, world, plan):
+    world.profile = (True, plan)
+    assert ask.checkout_refusal('uid_1')
+
+
+def test_live_plan_on_another_customer_with_the_email_passes(switch_on, redis, world):
+    world.live_on_email = True
+    before = _count('has_plan')
+    assert ask.checkout_refusal('uid_1') is None
+    assert _count('has_plan') == before + 1
+
+
+def test_discounted_invoice_after_the_order_is_a_used_code(switch_on, redis, world):
+    world.discounted = True
+    before = _count('code_used')
+    assert ask.checkout_refusal('uid_1') is None
+    assert _count('code_used') == before + 1
+    assert world.account_calls == 0
+    assert world.discount_reads == [ask_config._time(world.orders[0]['createdAt'])]
+
+
+def test_account_checks_run_only_for_an_order_that_would_ask(switch_on, redis, world):
+    world.orders = [_order(status='PARTIALLY_REFUNDED')]
+    assert ask.checkout_refusal('uid_1') is None
+    assert world.account_calls == 0
 
 
 # ---------------------------------------------------------------- never lose a sale
@@ -259,6 +388,18 @@ def test_lookup_timeout_passes_and_is_counted(switch_on, redis, world, monkeypat
     assert not redis.exists('prepaid_order_ask:uid_1')
 
 
+def test_timeout_cancels_the_waiting_lookup(switch_on, redis, world):
+    future = MagicMock()
+    future.result.side_effect = FutureTimeoutError()
+    with (
+        patch.object(ask.prepaid_order_ask_executor, 'submit', return_value=future),
+        patch.object(ask, 'record_fallback'),
+    ):
+        assert ask.checkout_refusal('uid_1') is None
+    future.result.assert_called_once_with(timeout=ask_config.LOOKUP_TIMEOUT_SECONDS)
+    future.cancel.assert_called_once_with()
+
+
 @pytest.mark.parametrize('reason', ['http_error', 'transport_error', 'unconfigured', 'malformed', 'unavailable'])
 def test_lookup_error_passes_and_is_counted(switch_on, redis, world, reason):
     before = _count('failed_open')
@@ -271,9 +412,12 @@ def test_lookup_error_passes_and_is_counted(switch_on, redis, world, reason):
     assert fallback.call_args.kwargs['reason'] == reason
 
 
-def test_unexpected_error_passes_and_is_counted(switch_on, redis, world):
+@pytest.mark.parametrize(
+    'target', ['get_email_and_verified', 'accounts_with_email'], ids=['firebase email', 'firebase accounts']
+)
+def test_unexpected_error_passes_and_is_counted(switch_on, redis, world, target):
     with (
-        patch.object(ask.auth_db, 'get_email_and_verified', side_effect=RuntimeError('firebase down')),
+        patch.object(ask.auth_db, target, side_effect=RuntimeError('firebase down')),
         patch.object(ask, 'record_fallback') as fallback,
     ):
         assert ask.checkout_refusal('uid_1') is None
@@ -308,28 +452,162 @@ def test_saturated_pool_passes_and_is_counted(switch_on, redis, world):
     assert fallback.call_args.kwargs['reason'] == 'capacity_full'
 
 
+def test_pool_that_cannot_take_work_passes_and_is_counted(switch_on, redis, world):
+    # A shut-down executor raises RuntimeError from submit: that must not become a 500 at Checkout.
+    before = _count('failed_open')
+    with (
+        patch.object(
+            ask.prepaid_order_ask_executor,
+            'submit',
+            side_effect=RuntimeError('cannot schedule new futures after shutdown'),
+        ),
+        patch.object(ask, 'record_fallback') as fallback,
+    ):
+        assert ask.checkout_refusal('uid_1') is None
+    assert _count('failed_open') == before + 1
+    assert fallback.call_args.kwargs['reason'] == 'enqueue_failed'
+
+
 # ---------------------------------------------------------------- the rule (pure)
 
 
-def test_only_fully_paid_pro_year_lines_count():
-    assert ask_config.year_units(_order()) == 1
-    for title in ('Omi Unlimited: 1st Year', 'Omi Pro Yearly Plan', 'Omi Unlimited Yearly Plan (Bundle)'):
-        assert ask_config.year_units(_order(lines=[_line(title)])) == 1
-    for title in ('Omi Pro: 1st Month', 'Omi Pro: First 3 Months', 'Omi Pro: Free Month (Q4 offer)', 'Omi Gift Card'):
-        assert ask_config.year_units(_order(lines=[_line(title)])) == 0
-    assert ask_config.year_units(_order(lines=[_line(amount='0.00')])) == 0
-    assert ask_config.year_units(_order(lines=[_line(ships=True)])) == 0
-    assert ask_config.year_units(_order(lines=[_line(quantity=2)])) == 2
+@pytest.mark.parametrize(
+    'title, term',
+    [
+        ('Omi Pro: 1st Year', 'year'),
+        ('Omi Unlimited: 1st Year', 'year'),
+        ('Omi Pro Yearly Plan', 'year'),
+        ('Omi Unlimited Yearly Plan (Bundle)', 'year'),
+        ('Omi Pro: First 3 Months', '3 months'),
+        ('Omi Pro: 1st Month', 'month'),
+        ('Omi Unlimited: 1st Month (2nd Device)', 'month'),
+    ],
+)
+def test_paid_terms_from_real_line_titles(title, term):
+    verdict = _judge([_order(lines=[_line(title), _omi()])])
+    assert (verdict.outcome, verdict.term) == ('unused', term)
+
+
+@pytest.mark.parametrize('term, words', [('year', 'a year'), ('3 months', '3 months'), ('month', 'a month')])
+def test_sentence_names_the_term(term, words):
+    assert ask_config.ask_detail('#12345', term, True).startswith(
+        f'You already paid for {words} of Omi Pro with order #12345,'
+    )
+    assert ask_config.ask_detail('#12345', term, False).startswith(
+        f'You already paid for {words} of Omi Pro with order #12345,'
+    )
+
+
+def test_free_month_never_counts():
+    assert _judge([_order(lines=[_line('Omi Pro: Free Month (Q4 offer)', '0.00'), _omi()])]).outcome == 'no_paid_plan'
+    assert ask_config.term(['Omi Pro: Free Month (Q4 offer)']) is None
+    # Even a priced free-month line is not a paid term (switch_on.py:48, :51).
+    priced = [_line('Omi Pro: Free Month (Q4 offer)', '5.00'), _omi()]
+    assert _judge([_order(lines=priced)]).outcome == 'no_paid_plan'
+    # A paid term next to a free month is left to a person (switch_on.py:60).
+    both = [_line(), _line('Omi Pro: Free Month (Q4 offer)', '0.00'), _omi()]
+    assert _judge([_order(lines=both)]).outcome == 'free_month'
+
+
+def test_free_plan_only_and_unknown_term_pass():
+    assert _judge([_order(lines=[_line(amount='0.00'), _omi()])]).outcome == 'no_paid_plan'
+    assert _judge([_order(lines=[_line('Omi Wrist Band', '19.00')])]).outcome == 'term_unknown'
+
+
+def test_plan_line_follows_the_jobs_test():
+    assert ask_config.is_plan_line(_line())
+    # requiresShipping missing or None counts as digital, as `not l['requiresShipping']` does.
+    assert ask_config.is_plan_line({**_line(), 'requiresShipping': None})
+    assert ask_config.is_plan_line({k: v for k, v in _line().items() if k != 'requiresShipping'})
+    for line in (
+        _line(ships=True),
+        _line(quantity=0),
+        _line('Omi Protection Plan (2 Years)'),
+        _line('Omi Gift Card'),
+        _line('Pro: 1st Year'),
+    ):
+        assert not ask_config.is_plan_line(line)
+
+
+@pytest.mark.parametrize(
+    'changes',
+    [
+        {'status': 'PARTIALLY_PAID'},
+        {'status': 'PARTIALLY_REFUNDED'},
+        {'status': 'REFUNDED'},
+        {'status': 'VOIDED'},
+        {'status': 'PENDING'},
+        {'status': 'AUTHORIZED'},
+        {'refunded': '10.00'},
+        {'cancelled': '2026-11-21T00:00:00Z'},
+    ],
+)
+def test_order_not_fully_paid_or_refunded_passes(changes):
+    assert _judge([_order(**changes)]).outcome == 'not_paid'
+
+
+def test_disputed_order_passes():
+    assert _judge([_order(disputes=[{'status': 'NEEDS_RESPONSE'}])]).outcome == 'disputed'
+    assert _judge([_order(disputes=[{'status': 'WON'}])]).outcome == 'disputed'
+
+
+@pytest.mark.parametrize(
+    'lines',
+    [
+        [_line('Omi Gift Bundle: Omi + 12 Months of Omi Pro', '249.00', ships=True), _line()],
+        [_line(), _line('Gift wrap', '5.00', ships=True), _omi()],
+        [_line(), _omi(quantity=2)],
+        [_line(), _omi(), _omi()],
+        [_line(quantity=2), _omi()],
+        [_line(), _line('Omi Pro: 1st Month'), _omi()],
+    ],
+    ids=['gift bundle', 'gift item', 'two Omis', 'two Omi lines', 'two plans', 'two plan lines'],
+)
+def test_gift_signs_pass(lines):
+    assert _judge([_order(lines=lines)]).outcome == 'gift'
+
+
+def test_shipped_to_another_surname_is_a_gift_sign():
+    assert _judge([_order(billing='Doe', shipping='Smith')]).outcome == 'gift'
+    # Any shared word, accents and case aside, is the same family (daily.py:22).
+    assert _judge([_order(billing='García López', shipping='lopez')]).outcome == 'unused'
+    # The customer's surname stands in for a missing billing one (switch_on.py:63).
+    order = _order(billing=None, shipping='Smith')
+    order['customer']['lastName'] = 'Doe'
+    assert _judge([order]).outcome == 'gift'
+    order['customer']['lastName'] = None
+    assert _judge([order]).outcome == 'unused'
+
+
+def test_unreadable_shipping_surname_passes():
+    # The server cannot run the job's surname check, so it does not promise.
+    assert _judge([_order(shipping=None)]).outcome == 'surname_unknown'
+    assert _judge([_order(shipping='')]).outcome == 'surname_unknown'
+    # Nothing shipped: no surname to compare, as in the job.
+    assert _judge([_order(shipping=None, lines=[_line()], fulfillments=[])]).outcome == 'unused'
+
+
+def test_several_open_plan_orders_on_one_email_is_a_gift_sign():
+    orders = [_order('#11111', created='2026-10-05T00:00:00Z'), _order('#22222', created='2026-11-01T00:00:00Z')]
+    assert _judge(orders).outcome == 'gift'
+    # Support's own grant for one of them leaves a single open order (switch_on.py:39 counts unhandled orders).
+    held = [{'status': 'canceled', 'metadata': {'shopify_order': '#11111', 'source': 'omi-support-agent'}}]
+    verdict = _judge(orders, held)
+    assert (verdict.outcome, verdict.order_name) == ('unused', '#22222')
+
+
+def test_only_orders_since_the_jobs_start_count():
+    assert ask_config.SUPPORT_JOB_SINCE == datetime(2026, 10, 1, tzinfo=timezone.utc)
+    assert _judge([_order(created='2026-09-30T23:59:59Z')]).outcome == 'no_paid_plan'
+    assert _judge([_order(created='2026-10-01T00:00:00Z')]).outcome == 'unused'
 
 
 def test_only_orders_at_least_a_day_old_count():
     assert ask_config.MIN_ORDER_AGE_SECONDS == 24 * 3600
-    young = _order(created=_iso(NOW - timedelta(hours=23, minutes=59)))
-    day_old = _order(created=_iso(NOW - timedelta(hours=24)))
-    assert ask_config.paid_year_orders([young], EMAIL, NOW) == []
-    assert ask_config.unused_order([young], [], EMAIL, NOW) is None
-    assert ask_config.paid_year_orders([day_old], EMAIL, NOW) == [('#12345', 1)]
-    assert ask_config.unused_order([day_old], [], EMAIL, NOW) == '#12345'
+    young = _order(created=_iso(NOW - timedelta(hours=23, minutes=59)), fulfillments=[])
+    day_old = _order(created=_iso(NOW - timedelta(hours=24)), fulfillments=[])
+    assert _judge([young]).outcome == 'too_new'
+    assert _judge([day_old]).outcome == 'unused'
     # Shopify sends UTC with an offset; a time without one reads as UTC; an unreadable time counts as too new.
     assert ask_config.old_enough({'createdAt': '2026-12-12T04:00:00-08:00'}, NOW)
     assert not ask_config.old_enough({'createdAt': '2026-12-12T12:01:00'}, NOW)
@@ -337,50 +615,72 @@ def test_only_orders_at_least_a_day_old_count():
     assert not ask_config.old_enough({}, NOW)
 
 
-def test_a_young_second_order_does_not_ask_while_the_older_one_is_used():
-    orders = [
-        _order('#11111', created='2026-10-01T00:00:00Z'),
-        _order('#22222', created=_iso(NOW - timedelta(hours=2))),
-    ]
-    used = [{'metadata': {'redeemed_promotion_code_id': 'promo_1'}}]
-    assert ask_config.unused_order(orders, used, EMAIL, NOW) is None
-    assert ask_config.unused_order(orders, used, EMAIL, NOW + timedelta(days=1)) == '#22222'
-
-
-def test_cancelled_order_does_not_count():
-    assert ask_config.paid_year_orders([_order(cancelled='2026-11-21T00:00:00Z')], EMAIL, NOW) == []
-
-
 def test_only_the_exact_order_email_matches():
     # Shopify's order search matches loosely; the server compares the whole address.
-    assert ask_config.paid_year_orders([_order(email='other.buyer@example.com')], EMAIL, NOW) == []
-    assert ask_config.paid_year_orders([_order(email='Buyer@Example.com')], EMAIL, NOW) == [('#12345', 1)]
+    assert _judge([_order(email='other.buyer@example.com')]).outcome == 'no_paid_plan'
+    assert _judge([_order(email='Buyer@Example.com')]).outcome == 'unused'
+    # The customer's email stands in for an empty order email (switch_on.py:27).
+    order = _order(email=None)
+    order['customer']['email'] = EMAIL
+    assert _judge([order]).outcome == 'unused'
+
+
+def test_delivery_picks_the_sentence():
+    def is_delivered(**changes):
+        return ask_config.delivered(_order(**changes), NOW)
+
+    assert is_delivered()  # Shopify shows it delivered
+    assert is_delivered(fulfillments=[_fulfillment('IN_TRANSIT', '2026-12-01T00:00:00Z')])
+    two_days_ago = _iso(NOW - timedelta(days=2))
+    assert is_delivered(fulfillments=[_fulfillment('DELIVERED', None, two_days_ago)])
+    assert is_delivered(fulfillments=[_fulfillment('IN_TRANSIT', '2026-12-12T00:00:00Z', two_days_ago)])
+    assert not is_delivered(fulfillments=[_fulfillment('IN_TRANSIT', None, two_days_ago)])
+    assert is_delivered(lines=[_line()], fulfillments=[])  # only the plan bought
+    assert not is_delivered(fulfillments=[])  # not shipped yet
+    # Shopify misses many carriers' deliveries: fulfilled more than 21 days ago counts as delivered.
+    assert ask_config.DELIVERED_AFTER_SECONDS == 21 * 24 * 3600
+    stale = _iso(NOW - timedelta(days=21, seconds=1))
+    assert is_delivered(fulfillments=[_fulfillment('IN_TRANSIT', None, stale)])
+    assert not is_delivered(fulfillments=[_fulfillment('IN_TRANSIT', None, _iso(NOW - timedelta(days=21)))])
+    # A delivered fulfillment of digital lines only says nothing about the Omi (arrived.py:9).
+    assert not is_delivered(fulfillments=[_fulfillment(ships=False)])
+    # An unreadable fulfillment time is not old.
+    assert not is_delivered(fulfillments=[_fulfillment('IN_TRANSIT', None, 'soon')])
 
 
 def test_a_subscription_carrying_the_order_holds_it():
-    subscriptions = [{'status': 'trialing', 'metadata': {'shopify_order': '#12345', 'manual_extension': '1'}}]
-    assert ask_config.unused_order([_order()], subscriptions, EMAIL, NOW) is None
+    subscriptions = [{'status': 'canceled', 'metadata': {'shopify_order': '#12345', 'manual_extension': '1'}}]
+    assert _judge([_order()], subscriptions).outcome == 'code_used'
 
 
-def test_support_grant_with_prepaid_marker_holds_its_order_only():
-    orders = [_order('#12345'), _order('#22222', created='2026-12-01T00:00:00Z')]
-    subscriptions = [{'metadata': {'shopify_order': '#12345', 'prepaid_code_redemption': '1'}}]
-    assert ask_config.unused_order(orders, subscriptions, EMAIL, NOW) == '#22222'
+@pytest.mark.parametrize('marker', ['redeemed_promotion_code_id', 'prepaid_code_redemption', 'manual_redemption'])
+def test_any_redeemed_code_on_the_account_counts_as_used(marker):
+    assert _judge([_order()], [{'status': 'canceled', 'metadata': {marker: 'x'}}]).outcome == 'code_used'
 
 
-def test_prepaid_year_coupon_discount_counts_as_a_used_code():
-    subscriptions = [{'discounts': [{'coupon': {'id': 'omi_shopify_pro_year_20261102'}}], 'metadata': {}}]
-    assert ask_config.unused_order([_order()], subscriptions, EMAIL, NOW) is None
-    other = [{'discounts': [{'coupon': {'id': 'some_other_coupon'}}], 'metadata': {}}]
-    assert ask_config.unused_order([_order()], other, EMAIL, NOW) == '#12345'
+@pytest.mark.parametrize('coupon', ['omi_shopify_pro_year_20261102', 'PchpQw20', 'B5XN4vco', '31HHBoYp', '7Yu36kA7'])
+def test_shopify_plan_coupon_discount_counts_as_a_used_code(coupon):
+    for shape in ({'coupon': {'id': coupon}}, {'source': {'coupon': coupon}}):
+        assert _judge([_order()], [{'status': 'canceled', 'discounts': [shape], 'metadata': {}}]).outcome == 'code_used'
+    assert _judge([_order()], [{'status': 'canceled', 'discount': {'coupon': coupon}}]).outcome == 'code_used'
 
 
-def test_two_paid_years_and_one_used_code_still_asks_with_the_newest_order():
-    orders = [_order('#11111', created='2026-10-01T00:00:00Z'), _order('#22222', created='2026-12-01T00:00:00Z')]
-    subscriptions = [{'metadata': {'redeemed_promotion_code_id': 'promo_1'}}]
-    assert ask_config.unused_order(orders, subscriptions, EMAIL, NOW) == '#22222'
-    subscriptions.append({'metadata': {'manual_redemption': 'intercom-1'}})
-    assert ask_config.unused_order(orders, subscriptions, EMAIL, NOW) is None
+def test_another_coupon_is_not_a_used_code():
+    other = [{'status': 'canceled', 'discounts': [{'coupon': {'id': 'some_other_coupon'}}], 'metadata': {}}]
+    assert _judge([_order()], other).outcome == 'unused'
+
+
+@pytest.mark.parametrize('status', ['active', 'trialing', 'past_due', 'unpaid', 'paused'])
+def test_live_subscription_passes(status):
+    assert _judge([_order()], [{'status': status, 'metadata': {}}]).outcome == 'has_plan'
+    # Support's own live grant for an older order still means the account has a plan (switch_on.py:71).
+    grant = {'status': status, 'metadata': {'shopify_order': '#11111'}}
+    assert _judge([_order(), _order('#11111', created='2026-10-05T00:00:00Z')], [grant]).outcome == 'has_plan'
+
+
+@pytest.mark.parametrize('status', ['canceled', 'incomplete', 'incomplete_expired'])
+def test_ended_subscription_without_a_code_still_asks(status):
+    assert _judge([_order()], [{'status': status, 'metadata': {}}]).outcome == 'unused'
 
 
 def test_owner_admission(monkeypatch):
@@ -413,7 +713,19 @@ def test_shopify_read_is_one_query_by_exact_email(monkeypatch):
     assert sent['url'] == 'https://shop.example/admin/api/2026-10/graphql.json'
     assert sent['headers']['X-Shopify-Access-Token'] == 'token'
     assert sent['json']['variables'] == {'q': f'email:"{EMAIL}"'}
-    assert sent['json']['query'].startswith('query(')
+    query = sent['json']['query']
+    assert query.startswith('query(') and 'mutation' not in query
+    for field in ('disputes', 'totalRefundedSet', 'deliveredAt', 'createdAt', 'shippingAddress', 'billingAddress'):
+        assert field in query
+
+
+@pytest.mark.parametrize('email', ['a"b@example.com', 'a\\b@example.com'])
+def test_email_that_would_break_the_search_reads_nothing(monkeypatch, email):
+    monkeypatch.setenv('SHOPIFY_STORE_DOMAIN', 'shop.example')
+    monkeypatch.setenv('SHOPIFY_ORDERS_READ_TOKEN', 'token')
+    with patch.object(ask, '_http_client') as client:
+        assert ask._shopify_orders(email) == []
+    client.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -441,21 +753,99 @@ def test_shopify_unconfigured_is_a_lookup_failure(monkeypatch):
     assert excinfo.value.reason == 'unconfigured'
 
 
+class _ReadOnly:
+    """A Stripe resource service that only answers reads; any write lands in __getattr__."""
+
+    def __init__(self, **reads):
+        self.calls = []
+        for name, result in reads.items():
+            setattr(self, name, self._record(name, result))
+
+    def _record(self, name, result):
+        def call(params):
+            self.calls.append((name, params))
+            return result
+
+        return call
+
+    def __getattr__(self, name):
+        raise AssertionError(f'unexpected Stripe call {name}')
+
+
 def test_stripe_read_is_a_search_by_uid_only(monkeypatch):
-    calls = []
+    subscriptions = _ReadOnly(search=SimpleNamespace(data=[SimpleNamespace(to_dict=lambda: {'id': 'sub_1'})]))
+    monkeypatch.setattr(ask.stripe, 'api_key', 'sk_test_read')
+    with patch.object(ask, '_stripe_client', return_value=SimpleNamespace(subscriptions=subscriptions)):
+        assert ask._stripe_subscriptions("uid_1'") == [{'id': 'sub_1'}]
+    assert subscriptions.calls == [
+        ('search', {'query': "metadata['uid']:'uid_1\\''", 'limit': 100, 'expand': ['data.discounts']})
+    ]
 
-    class Subscriptions:
-        def search(self, params):
-            calls.append(params)
-            return SimpleNamespace(data=[SimpleNamespace(to_dict=lambda: {'id': 'sub_1'})])
 
-        def __getattr__(self, name):  # any write would land here
-            raise AssertionError(f'unexpected Stripe call {name}')
+@pytest.mark.parametrize(
+    'statuses, live',
+    [([], False), (['canceled', 'incomplete_expired'], False), (['canceled', 'past_due'], True), (['paused'], True)],
+)
+def test_live_plan_on_email_reads_customers_by_the_lowercased_email(monkeypatch, statuses, live):
+    customer = {'id': 'cus_1', 'subscriptions': {'data': [{'status': status} for status in statuses]}}
+    customers = _ReadOnly(list=SimpleNamespace(data=[SimpleNamespace(to_dict=lambda: customer)]))
+    monkeypatch.setattr(ask.stripe, 'api_key', 'sk_test_read')
+    with patch.object(ask, '_stripe_client', return_value=SimpleNamespace(customers=customers)):
+        assert ask._live_plan_on_email(' Buyer@Example.com ') is live
+    assert customers.calls == [('list', {'email': EMAIL, 'limit': 20, 'expand': ['data.subscriptions']})]
+
+
+def test_discounted_since_reads_each_customers_invoices_after_the_order(monkeypatch):
+    since = datetime(2026, 11, 20, 10, 0, tzinfo=timezone.utc)
+    pages = {
+        'cus_1': [{'total_discount_amounts': [{'amount': 0}]}, {'total_discount_amounts': []}],
+        'cus_2': [{'total_discount_amounts': [{'amount': 2999, 'discount': 'di_1'}]}],
+    }
+
+    class Invoices(_ReadOnly):
+        def list(self, params):
+            self.calls.append(('list', params))
+            return SimpleNamespace(data=[SimpleNamespace(to_dict=lambda i=i: i) for i in pages[params['customer']]])
 
     monkeypatch.setattr(ask.stripe, 'api_key', 'sk_test_read')
-    with patch.object(ask, '_stripe_client', return_value=SimpleNamespace(subscriptions=Subscriptions())):
-        assert ask._stripe_subscriptions("uid_1'") == [{'id': 'sub_1'}]
-    assert calls == [{'query': "metadata['uid']:'uid_1\\''", 'limit': 100, 'expand': ['data.discounts']}]
+    invoices = Invoices()
+    subscriptions = [{'customer': 'cus_2'}, {'customer': 'cus_1'}, {'customer': 'cus_1'}, {'customer': None}]
+    with patch.object(ask, '_stripe_client', return_value=SimpleNamespace(invoices=invoices)):
+        assert ask._discounted_since(subscriptions, since) is True
+        assert invoices.calls == [
+            ('list', {'customer': 'cus_1', 'created': {'gt': int(since.timestamp())}, 'limit': 100}),
+            ('list', {'customer': 'cus_2', 'created': {'gt': int(since.timestamp())}, 'limit': 100}),
+        ]
+        assert ask._discounted_since([{'customer': 'cus_1'}], since) is False
+        invoices.calls.clear()
+        assert ask._discounted_since([], since) is False
+        assert invoices.calls == []
+
+
+def test_stripe_reads_without_a_key_are_unconfigured(monkeypatch):
+    monkeypatch.setattr(ask.stripe, 'api_key', None)
+    monkeypatch.delenv('STRIPE_API_KEY', raising=False)
+    for read in (lambda: ask._stripe_subscriptions('uid_1'), lambda: ask._live_plan_on_email(EMAIL)):
+        with pytest.raises(ask.LookupFailed) as excinfo:
+            read()
+        assert excinfo.value.reason == 'unconfigured'
+
+
+def test_app_profile_plan_reads_one_field_of_the_user_document():
+    reads = []
+
+    def document(uid):
+        def get(fields):
+            reads.append((uid, fields))
+            return SimpleNamespace(exists=uid != 'uid_gone', to_dict=lambda: {'subscription': {'plan': 'basic'}})
+
+        return SimpleNamespace(get=get)
+
+    fake_db = SimpleNamespace(collection=lambda name: SimpleNamespace(document=document) if name == 'users' else None)
+    with patch.object(asked_db, 'db', fake_db):
+        assert asked_db.app_profile_plan('uid_1') == (True, 'basic')
+        assert asked_db.app_profile_plan('uid_gone') == (False, None)
+    assert reads == [('uid_1', ['subscription.plan']), ('uid_gone', ['subscription.plan'])]
 
 
 # ---------------------------------------------------------------- the endpoint
@@ -486,9 +876,7 @@ def _checkout(promotion_code=None):
 def test_endpoint_refuses_the_first_tap_and_opens_checkout_on_the_second(switch_on, redis, world):
     result, created = _checkout()
     assert result.status_code == 400
-    body = __import__('json').loads(result.body)
-    assert body['code'] == 'prepaid_year_unused'
-    assert body['detail'].startswith('You already paid for a year of Omi Pro with order #12345.')
+    assert json.loads(result.body) == {'detail': DELIVERED, 'code': 'prepaid_year_unused'}
     assert created == []
     result, created = _checkout()
     assert result['session_id'] == 'cs_test'

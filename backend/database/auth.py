@@ -26,6 +26,12 @@ def get_email_and_verified(uid: str) -> tuple[Optional[str], bool]:
     return user.email, user.email_verified is True
 
 
+def accounts_with_email(email: str) -> list[tuple[str, bool]]:
+    """(uid, disabled) of every Firebase account with this email. Errors propagate to the caller."""
+    result: Any = auth.get_users([auth.EmailIdentifier(email)])  # type: ignore[reportUnknownMemberType]
+    return [(user.uid, user.disabled is True) for user in result.users]
+
+
 def get_user_from_uid(uid: str) -> Optional[Dict[str, Any]]:
     try:
         raw_user: Any = _firebase_get_user(uid) if uid else None
