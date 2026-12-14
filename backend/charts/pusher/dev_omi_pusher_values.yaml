@@ -636,13 +636,13 @@ podDisruptionBudget:
   minAvailable: "80%"
   # maxUnavailable: "20%"
 
-# Zero-drop rolls: keep every serving pod until its replacement is Ready, and
-# surge four at a time because each old pod now drains for ~3.5 min.
+# Zero-drop rolls: keep every serving pod until its replacement is Ready. Dev
+# runs one replica on its dedicated pool, so one surge pod is enough here.
 strategy:
   type: RollingUpdate
   rollingUpdate:
     maxUnavailable: 0
-    maxSurge: 4
+    maxSurge: 1
 
 # preStop: /__internal/drain flips /ready at T+0, waits 20 s for NEG
 # deregistration, then asks each Listen->Pusher socket to close with 1012 at a
