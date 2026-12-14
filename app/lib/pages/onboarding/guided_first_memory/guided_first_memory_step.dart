@@ -254,6 +254,7 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
       editsOpened: 0,
       seconds: 0,
     ));
+    GuidedFirstMemoryEvents.current.firstMemorySkipped(phase: 'starting');
     widget.onDone(made: false);
   }
 
@@ -272,6 +273,8 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
     }
     _starting = false;
     _listeningSince = DateTime.now();
+    // Only once listening began: a fallback to today's step sends today's own Started.
+    GuidedFirstMemoryEvents.current.firstMemoryStarted();
     _openQuestion(_Screen.name);
   }
 
@@ -320,6 +323,12 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
       heardAnything: heard,
     );
     _finishedAt = clock.now();
+    if (heard) {
+      final said = _capture.heardText.value.trim();
+      GuidedFirstMemoryEvents.current.firstMemoryCompleted(words: said.isEmpty ? 0 : said.split(RegExp(r'\s+')).length);
+    } else {
+      GuidedFirstMemoryEvents.current.firstMemorySkipped(phase: 'listening');
+    }
     GuidedFirstMemoryEvents.current.emit(OnboardingGuidedFirstMemoryQuestionsFinished(
       answeredCount: _answered.length,
       skippedCount: _skipped.length,

@@ -67,6 +67,13 @@ class _Events extends GuidedFirstMemoryEvents {
   @override
   void emit(RegisteredEvent event) => sent.add(event);
 
+  /// Today's first-memory events, by name.
+  final firstMemoryEvents = <String, Map<String, Object>>{};
+
+  @override
+  void firstMemory(String event, Map<String, Object> properties) =>
+      firstMemoryEvents[event] = {...properties, 'guided': true};
+
   List<String> get names => [for (final e in sent) e.wireName];
 
   Map<String, Object> only(String name) => sent.singleWhere((e) => e.wireName == name).properties;
@@ -902,6 +909,49 @@ void main() {
       expect(events.names, [left]);
       expect(events.only(left), containsPair('exit', 'not_now'));
       expect(events.only(left), containsPair('screen', 'welcome'));
+      expect(events.firstMemoryEvents.keys, ['Onboarding First Memory Skipped']);
+      expect(events.firstMemoryEvents['Onboarding First Memory Skipped'], {'phase': 'starting', 'guided': true});
+    });
+
+    testWidgets('memory text is decoded as on the other memory screens', (tester) async {
+      // The server can send UTF-8 bytes read as Latin-1 ("cafÃ©"); Omi's memory screens decode it.
+      await pumpStep(tester, [
+        () => GuidedMemoryLookup(ok: true, memories: [_memory('m1', 'You love cafÃ© lattes')])
+      ]);
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('You love café lattes'), findsOneWidget);
+      expect(find.text('You love cafÃ© lattes'), findsNothing);
+      await _leave(tester);
+    });
+
+    testWidgets('today\'s first-memory events are sent too, so both groups chart the same way', (tester) async {
+      await pumpStep(tester, [_found]);
+      expect(events.firstMemoryEvents.keys, ['Onboarding First Memory Started', 'Onboarding First Memory Completed']);
+      expect(events.firstMemoryEvents['Onboarding First Memory Started'],
+          {'result': 'listening', 'source': 'device', 'guided': true});
+      final completed = events.firstMemoryEvents['Onboarding First Memory Completed']!;
+      expect(completed['words'], greaterThan(0));
+      expect(completed, containsPair('guided', true));
+      await _leave(tester);
+    });
+
+    testWidgets('nothing heard: Started, then Skipped while listening, never Completed', (tester) async {
+      await tester.pumpWidget(_app(GuidedFirstMemoryStep(
+        deviceConnected: true,
+        capture: _Capture(),
+        onDone: ({required bool made}) {},
+      )));
+      final l10n = AppLocalizations.of(tester.element(find.byType(GuidedFirstMemoryStep)));
+      await tester.tap(find.text(l10n.guidedFirstMemoryLetsGo));
+      await tester.pump();
+      for (var i = 0; i < 4; i++) {
+        await tester.tap(find.byKey(const Key('guided_first_memory_skip')));
+        await tester.pump();
+      }
+      expect(events.firstMemoryEvents.keys, ['Onboarding First Memory Started', 'Onboarding First Memory Skipped']);
+      expect(events.firstMemoryEvents['Onboarding First Memory Skipped'], {'phase': 'listening', 'guided': true});
+      await _leave(tester);
     });
   });
 

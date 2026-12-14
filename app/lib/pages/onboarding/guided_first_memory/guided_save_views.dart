@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'package:provider/provider.dart';
 
+import 'package:omi/widgets/extensions/string.dart';
 import 'package:omi/backend/schema/memory.dart';
 import 'package:omi/pages/memories/widgets/memory_edit_sheet.dart';
 import 'package:omi/pages/onboarding/guided_first_memory/first_memory_results.dart';
@@ -215,12 +216,12 @@ class _MemoryRow extends StatelessWidget {
       decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.mdAll),
       child: Row(
         children: [
-          Expanded(child: Text(memory.content, style: OmiType.headline)),
+          Expanded(child: Text(memory.content.decodeString, style: OmiType.headline)),
           const SizedBox(width: OmiSpacing.sm),
           // "Edit: <memory>", so a screen reader knows which memory each Edit opens.
           Semantics(
             button: true,
-            label: l10n.guidedFirstMemoryEditMemory(memory.content),
+            label: l10n.guidedFirstMemoryEditMemory(memory.content.decodeString),
             excludeSemantics: true,
             onTap: () => _edit(context),
             child: OmiButton.tertiary(
