@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
@@ -202,7 +203,18 @@ func TestPublishBoundsConcurrentSubjects(t *testing.T) {
 			SELECT 'a', i::text,1,2 FROM generate_series(1,40) i`); err != nil {
 		t.Fatal(err)
 	}
-	tx, err := b.pool.Begin(ctx)
+	// CI can have exactly four pool connections. Keep both the test lock
+	// and its observer off that pool so all four workers can reach the lock.
+	observer, err := pgx.ConnectConfig(ctx, b.pool.Config().ConnConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if closeErr := observer.Close(t.Context()); closeErr != nil {
+			t.Error(closeErr)
+		}
+	}()
+	tx, err := observer.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,7 +226,7 @@ func TestPublishBoundsConcurrentSubjects(t *testing.T) {
 	go func() { result <- s.publish(ctx) }()
 	var blocked int
 	for blocked < 4 && ctx.Err() == nil {
-		err = b.pool.QueryRow(ctx, `SELECT count(*) FROM pg_locks WHERE relation='sessions'::regclass
+		err = tx.QueryRow(ctx, `SELECT count(*) FROM pg_locks WHERE relation='sessions'::regclass
 			AND database=(SELECT oid FROM pg_database WHERE datname=current_database()) AND NOT granted
 			AND mode='RowExclusiveLock'`).Scan(&blocked)
 		if err != nil {
