@@ -60,6 +60,30 @@ class _Capture implements ActivationCapture {
   }
 }
 
+/// A capture that times its words, as the real one does: [say] adds words spoken now, [rewrite]
+/// replaces the whole text the way the server's words replace the phone's.
+class _TimedCapture extends _Capture implements TimedLiveText {
+  _TimedCapture() : super(conversationId: 'conv-1');
+
+  final List<(DateTime, String)> _words = [];
+
+  void say(String text) {
+    _words.add((DateTime.now(), text));
+    live.value = _words.map((w) => w.$2).join(' ');
+  }
+
+  /// Keeps each piece's time but changes the text, e.g. a sentence shown twice for a moment.
+  void rewrite(List<String> texts) {
+    for (var i = 0; i < texts.length && i < _words.length; i++) {
+      _words[i] = (_words[i].$1, texts[i]);
+    }
+    live.value = _words.map((w) => w.$2).join(' ');
+  }
+
+  @override
+  String liveTextSince(DateTime since) => _words.where((w) => !w.$1.isBefore(since)).map((w) => w.$2).join(' ');
+}
+
 /// Keeps what the step reports instead of sending it.
 class _Events extends GuidedFirstMemoryEvents {
   final sent = <RegisteredEvent>[];
@@ -484,6 +508,40 @@ void main() {
     expect(outcome, isNull);
     expect(capture.finishes, 1);
     expect(capture.cancels, 0);
+    await _leave(tester);
+  });
+
+  testWidgets('each question shows only its own words, even when the text is rewritten', (tester) async {
+    // On a real pendant the box showed a sentence twice for a moment while the server's words
+    // replaced the phone's. Cut by length, part of the first answer showed up in the third question.
+    final capture = _TimedCapture();
+    await tester.pumpWidget(_app(GuidedFirstMemoryStep(
+      deviceConnected: true,
+      capture: capture,
+      onDone: ({required bool made}) {},
+    )));
+    var l10n = AppLocalizations.of(tester.element(find.byType(GuidedFirstMemoryStep)));
+    await tester.tap(find.text(l10n.guidedFirstMemoryLetsGo));
+    await tester.pump();
+    capture.say('You can call me Sam.');
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('guided_first_memory_next')));
+    await tester.pump();
+    l10n = AppLocalizations.of(tester.element(find.byType(GuidedFirstMemoryStep)));
+    await tester.tap(find.text(l10n.tasks));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('guided_first_memory_next')));
+    await tester.pump();
+    // The third question is open; the first answer's text grows as it is rewritten.
+    capture.rewrite(['You can call me Sam. Uh, you can call me Sam.']);
+    await tester.pump();
+    expect(find.textContaining('call me Sam'), findsNothing);
+    final done = find.byKey(const Key('guided_first_memory_next'));
+    expect(tester.widget<OmiButton>(done).onPressed, isNull, reason: 'old words never turn Done on');
+    capture.say('I need to buy milk tonight.');
+    await tester.pump();
+    expect(find.textContaining('buy milk tonight'), findsOneWidget);
+    expect(tester.widget<OmiButton>(done).onPressed, isNotNull);
     await _leave(tester);
   });
 

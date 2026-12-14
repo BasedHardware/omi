@@ -116,6 +116,14 @@ abstract class VoiceSampleProgress {
   ValueListenable<double> get voiceProgress;
 }
 
+/// A capture that can say when each of its words was spoken, so a step that asks several questions
+/// in one recording shows each question only its own words. Cutting [ActivationCapture.liveText] by
+/// length is not safe: the server's words replace the phone's, so the text can shrink or grow.
+abstract class TimedLiveText {
+  /// The words of [ActivationCapture.liveText] that started at or after [since], in the same order.
+  String liveTextSince(DateTime since);
+}
+
 /// A capture that can end the recording that made [ActivationCapture.start] return
 /// [ActivationStart.busy], so the voice page can listen after it ("End Conversation and Teach").
 abstract class EndsRecordingInProgress {
@@ -128,7 +136,8 @@ abstract class EndsRecordingInProgress {
   Future<bool> endRecordingInProgress();
 }
 
-class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgress, EndsRecordingInProgress {
+class PipelineActivationCapture
+    implements ActivationCapture, VoiceSampleProgress, EndsRecordingInProgress, TimedLiveText {
   factory PipelineActivationCapture(BuildContext context, {bool expectDevice = false, bool standalone = false}) {
     final capture = context.read<CaptureProvider>();
     final live = context.read<ConversationsV3Provider?>();
@@ -351,15 +360,39 @@ class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgres
     _live.value = [_heard, _phoneWords(segments)].where((t) => t.isNotEmpty).join(' ');
   }
 
-  /// The phone recogniser's words since the dictation began that the server's words do not cover
-  /// yet. Display only: this never starts or stops the recogniser.
-  String _phoneWords(List<TranscriptSegment> segments) {
+  @override
+  String liveTextSince(DateTime since) {
+    if (!_listening) return '';
+    final segments = _capture.segments;
+    final start = segments.length < _startIndex ? 0 : _startIndex;
+    final origin = _capture.liveTranscriptStartedAt;
+    // The server's words are timed from the conversation's start; untimed ones (no start known
+    // yet, or a broken time, as LivePreviewCoverage skips) cannot be placed, so they stay out
+    // rather than show under the wrong question.
+    final server = origin == null
+        ? ''
+        : segments
+            .skip(start)
+            .where(
+                (s) => s.start.isFinite && !origin.add(Duration(microseconds: (s.start * 1e6).round())).isBefore(since))
+            .map((s) => s.text.trim())
+            .where((t) => t.isNotEmpty)
+            .join(' ');
+    final listening = _listeningSince;
+    final phone = _phoneWords(segments, since: listening == null || since.isAfter(listening) ? since : listening);
+    return [server, phone].where((t) => t.isNotEmpty).join(' ');
+  }
+
+  /// The phone recogniser's words since the dictation began (or since [since], when untimed words
+  /// cannot be placed and stay out) that the server's words do not cover yet. Display only: this
+  /// never starts or stops the recogniser.
+  String _phoneWords(List<TranscriptSegment> segments, {DateTime? since}) {
     final preview = _preview;
-    final since = _listeningSince;
-    if (preview == null || since == null) return '';
+    final from = since ?? _listeningSince;
+    if (preview == null || from == null) return '';
     final lines = preview.lines.where((line) {
       final at = line.startedAt ?? line.firstSeenAt;
-      return at == null || !at.isBefore(since);
+      return at == null ? since == null : !at.isBefore(from);
     }).toList();
     if (lines.isEmpty) return '';
     return LivePreviewCoverage.uncovered(lines, segments, _capture.liveTranscriptStartedAt)

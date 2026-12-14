@@ -114,6 +114,9 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
 
   /// Where the live words stood when the current question opened: each question shows only its own.
   int _questionStart = 0;
+
+  /// When the open question appeared: its words are the ones spoken after this.
+  DateTime? _questionOpenedAt;
   final ValueNotifier<String> _questionWords = ValueNotifier('');
 
   /// Batch-only sessions send no live words (#27555), so steady voice on a question also lets it move on.
@@ -179,13 +182,23 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
     }
   }
 
+  /// This question's words: by when they were spoken where the capture can say
+  /// ([TimedLiveText]), since the live text is rewritten as the server's words replace the phone's;
+  /// otherwise by length, from where the text stood when the question opened.
   void _onWords() {
-    final text = _capture.liveText.value;
+    final capture = _capture;
+    final opened = _questionOpenedAt;
+    if (capture is TimedLiveText && opened != null) {
+      _questionWords.value = (capture as TimedLiveText).liveTextSince(opened).trim();
+      return;
+    }
+    final text = capture.liveText.value;
     _questionWords.value = text.length <= _questionStart ? '' : text.substring(_questionStart).trimLeft();
   }
 
   void _openQuestion(_Screen screen, {bool food = false}) {
     _questionStart = _capture.liveText.value.length;
+    _questionOpenedAt = DateTime.now();
     _questionWords.value = '';
     _listenForVoice(screen != _Screen.help);
     setState(() {

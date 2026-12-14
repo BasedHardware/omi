@@ -411,6 +411,51 @@ void main() {
       await page.cancel();
     });
 
+    test('words since a moment: each guided question gets only what was said after it opened', () async {
+      final conversations = ConversationProvider(isSignedIn: () => false);
+      final page = PipelineActivationCapture.withProviders(capture, conversations, HomeProvider(),
+          expectDevice: true, standalone: true);
+      expect(await page.start(), ActivationStart.listening);
+      await pumpEventQueue();
+      final began = DateTime.now();
+      capture.conversationStartedAt = began;
+      TranscriptSegment said(String id, String text, double start) => TranscriptSegment(
+            id: id,
+            text: text,
+            speaker: 'SPEAKER_00',
+            isUser: true,
+            personId: null,
+            translations: [],
+            start: start,
+            end: start + 2,
+          );
+      // The first answer at 0 s; the third question opened at 8 s and its answer began at 10 s.
+      capture.segments = [said('s1', 'Love pizza and anything spicy.', 0), said('s2', 'Call the plumber.', 10)];
+      // The phone's words for the first answer, not yet replaced, and new ones for the third.
+      engine.emit('p1', 'Uh pizza and anything spicy', false,
+          startedAt: began.add(const Duration(seconds: 1)), endedAt: began.add(const Duration(seconds: 3)));
+      engine.emit('p2', 'on Monday', false,
+          startedAt: began.add(const Duration(seconds: 13)), endedAt: began.add(const Duration(seconds: 14)));
+      await pumpEventQueue();
+      final third = began.add(const Duration(seconds: 8));
+      expect(page.liveTextSince(third), 'Call the plumber. on Monday',
+          reason: 'the first answer, repeated while the server catches up, stays with the first question');
+      expect(page.liveTextSince(began), contains('Love pizza'));
+      // Rewritten text: the server's words replace the phone's and the full text shrinks; still by time.
+      capture.segments = [said('s1', 'Love pizza.', 0), said('s2', 'Call the plumber on Monday.', 10)];
+      capture.notifyListeners();
+      await pumpEventQueue();
+      expect(page.liveTextSince(third), startsWith('Call the plumber on Monday.'));
+      expect(page.liveTextSince(third), isNot(contains('pizza')));
+      // A segment with a broken time cannot be placed: left out, never a crash.
+      capture.segments = [...capture.segments, said('s3', 'Lost in time.', double.nan)];
+      capture.notifyListeners();
+      await pumpEventQueue();
+      expect(page.liveTextSince(third), isNot(contains('Lost in time')));
+      await page.cancel();
+      expect(page.liveTextSince(third), '', reason: 'nothing once it stopped listening');
+    });
+
     test("the server's words lead; the dictation is matched on them alone", () async {
       final conversations = ConversationProvider(isSignedIn: () => false);
       final page = PipelineActivationCapture.withProviders(capture, conversations, HomeProvider(),
