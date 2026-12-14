@@ -107,10 +107,9 @@ def test_enrichment_pool_covers_all_from_segments_workers():
     assert executors.from_segments_enrichment_executor._max_workers >= upstream_workers
 
 
-def test_eight_active_mac_enrichments_do_not_saturate_an_ios_enrichment(monkeypatch):
-    monkeypatch.setattr(request_deadline, 'FROM_SEGMENTS_REQUEST_BUDGET_SECONDS', 2.0)
-    mac_workers = executors.macos_from_segments_executor._max_workers
-    all_entered = threading.Barrier(mac_workers + 1)
+def test_full_mac_and_default_enrichments_do_not_saturate_an_ios_enrichment():
+    held_workers = executors.from_segments_executor._max_workers + executors.macos_from_segments_executor._max_workers
+    all_entered = threading.Barrier(held_workers + 1)
     release = threading.Event()
     errors: list[BaseException] = []
 
@@ -119,7 +118,7 @@ def test_eight_active_mac_enrichments_do_not_saturate_an_ios_enrichment(monkeypa
             route_budget = from_segments_request_deadline()
             await anext(route_budget)
             try:
-                call_from_segments_enrichment(lambda: (all_entered.wait(timeout=5), release.wait(timeout=5)))
+                call_from_segments_enrichment(lambda: (all_entered.wait(timeout=10), release.wait(timeout=10)))
             finally:
                 await route_budget.aclose()
 
@@ -128,26 +127,64 @@ def test_eight_active_mac_enrichments_do_not_saturate_an_ios_enrichment(monkeypa
         except BaseException as exc:
             errors.append(exc)
 
-    threads = [threading.Thread(target=hold_enrichment) for _ in range(mac_workers)]
+    threads = [threading.Thread(target=hold_enrichment) for _ in range(held_workers)]
     for thread in threads:
         thread.start()
     try:
-        all_entered.wait(timeout=5)
+        all_entered.wait(timeout=10)
 
         async def run_ios() -> str:
             route_budget = from_segments_request_deadline()
             await anext(route_budget)
+            tight = set_request_deadline(2.0)
             try:
                 return call_from_segments_enrichment(lambda: 'ios-ok')
             finally:
+                reset_request_deadline(tight)
                 await route_budget.aclose()
 
         assert asyncio.run(run_ios()) == 'ios-ok'
     finally:
+        all_entered.abort()
         release.set()
         for thread in threads:
             thread.join(timeout=5)
     assert errors == []
+
+
+def test_get_structured_steps_reraises_enrichment_saturation_instead_of_500(monkeypatch):
+    from models.conversation import Conversation
+    from models.structured import Structured
+    from models.transcript_segment import TranscriptSegment
+    from utils.conversations import process_conversation
+    from utils.conversations.processing_steps import run_inline
+
+    def saturated(*_args, **_kwargs):
+        raise executors.ExecutorSaturatedError('full')
+
+    monkeypatch.setattr(executors.from_segments_enrichment_executor, 'submit', saturated)
+    conversation = Conversation(
+        id='conv-sat',
+        created_at=datetime(2026, 12, 14, 0, 0, tzinfo=timezone.utc),
+        started_at=datetime(2026, 12, 14, 0, 0, tzinfo=timezone.utc),
+        finished_at=datetime(2026, 12, 14, 0, 5, tzinfo=timezone.utc),
+        language='en',
+        structured=Structured(),
+        transcript_segments=[
+            TranscriptSegment(text='hello world', speaker='SPEAKER_00', speaker_id=0, is_user=True, start=0.0, end=2.0)
+        ],
+    )
+
+    async def run() -> None:
+        route_budget = from_segments_request_deadline()
+        await anext(route_budget)
+        try:
+            with pytest.raises(FromSegmentsEnrichmentSaturated):
+                run_inline(process_conversation._get_structured_steps('uid1', 'en', conversation))
+        finally:
+            await route_budget.aclose()
+
+    asyncio.run(run())
 
 
 def test_unset_budget_changes_nothing():

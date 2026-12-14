@@ -271,6 +271,7 @@ from utils.llm.clients import generate_embedding
 from utils.notifications import send_notification
 from utils.other.from_segments_timing import mark_from_segments_persisted
 from utils.other.request_deadline import (
+    FromSegmentsEnrichmentSaturated,
     RequestDeadlineExceeded,
     call_from_segments_enrichment,
     future_result_within_request_deadline,
@@ -832,6 +833,7 @@ def _get_structured_steps(
         ConversationAbsorbed,
         SyncConversationPersistenceFenced,
         RequestDeadlineExceeded,
+        FromSegmentsEnrichmentSaturated,
         V3Conflict,
         v3_service.models.BackfillNotesDeletionBlocked,
         v3_service.models.BackfillNotesAdmissionTimeout,

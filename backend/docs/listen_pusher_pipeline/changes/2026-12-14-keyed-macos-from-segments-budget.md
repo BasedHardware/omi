@@ -19,8 +19,13 @@ gets no slot within the HTTP budget answers the same 503 as before and holds
 no claim. The shared read-only `from_segments_enrichment` pool is raised from
 8 workers / 4 queue slots to 20 workers / 8 queue slots so every active worker
 across `from_segments` (8), `ios_from_segments` (4), and `macos_from_segments`
-(8) has a slot plus headroom for abandoned reads. During the 10% rollout step,
-any rise in `from_segments_enrichment_saturated` on iOS uploads stops the roll.
+(8) has a slot plus headroom for abandoned reads. `_get_structured_steps` now
+re-raises `FromSegmentsEnrichmentSaturated` instead of mapping it to HTTP 500,
+so enrichment saturation rolls back the claim and emits
+`from_segments_enrichment_saturated`. During the 10% Cloud Run revision traffic
+split, any rise in `from_segments_enrichment_saturated` on iOS uploads stops
+the roll (rollback is reverting the revision, not toggling
+`FROM_SEGMENTS_CONTINUED_PROCESSING_MODE`).
 
 `FROM_SEGMENTS_CONTINUED_PROCESSING_MODE` keeps its meaning: it selects the
 async notes path for its cohort and is not needed for this budget.
