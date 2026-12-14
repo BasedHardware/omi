@@ -1,6 +1,7 @@
 """Project Home visibility from classification, wearer evidence, and validated Finish intent."""
 
 import logging
+import math
 import re
 from datetime import datetime, timedelta, timezone
 
@@ -242,9 +243,20 @@ def with_short_beside_hidden(rows, existing):
     return rows
 
 
+def _timestamp(value):
+    """Parse a timezone-aware ``datetime`` or positive finite epoch seconds into UTC ``datetime``, else ``None``."""
+    if isinstance(value, datetime):
+        return value if value.tzinfo is not None else None
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value > 0:
+        return datetime.fromtimestamp(value, timezone.utc)
+    return None
+
+
 def _settled_on_home(card, now):
-    """Whether the stored ``card`` is a finished automatic conversation that Home lists under a real title and whose
-    own end is more than ``SETTLED_AGE`` ago. Missing, naive or reversed times: False, so the card is judged as new."""
+    """Whether the stored ``card`` is a completed automatic conversation that Home has listed under a real title
+    for more than ``SETTLED_AGE``. Uses wall-clock settlement age (``summary_completed_at``, else
+    ``v3_first_title_at``) so offline-sync cards written minutes ago from older audio are still judged fresh;
+    older rows lacking both stamps fall back to ``finished_at``. Missing, naive, malformed or reversed times: False."""
     from database.conversations import is_visible_conversation
 
     if not card or not default_on(KEEP_SETTLED_ENV) or (span := _span(card)) is None:
@@ -254,12 +266,20 @@ def _settled_on_home(card, now):
         return False
     if start > end or now - end <= SETTLED_AGE:
         return False
+    for stamp_field in ('summary_completed_at', 'v3_first_title_at'):
+        if (raw := card.get(stamp_field)) is not None:
+            settled_at = _timestamp(raw)
+            if settled_at is None or now - settled_at <= SETTLED_AGE:
+                return False
+            break
     structured = card.get('structured') if isinstance(card.get('structured'), dict) else {}
     title = str(card.get('user_title') or '').strip() or str(structured.get('title') or '').strip()
     return (
         bool(card.get('v3_derived'))
         and card.get('home_hidden') is False
-        and card.get('status') in {'completed', 'processing'}
+        and card.get('status') == 'completed'
+        and not card.get('v3_process_pending')
+        and not card.get('v3_backfill_process_pending')
         and card.get('data_protection_level') not in {'private', 'e2ee'}
         and not card.get('v3_unlocked')
         and not card.get('manual_end')
@@ -357,7 +377,13 @@ def keep_settled(rows, existing, now):
         row.update({field: prior.get(field) for field in ('home_hidden', 'home_hidden_reason', 'kind')})
         kept[row['id']] = row
     for row in rows:
-        if (owner := kept.get(row.get(planner.HOME_OWNER_FIELD))) is not None:
+        if (
+            (owner := kept.get(row.get(planner.HOME_OWNER_FIELD))) is not None
+            and not row.get('deleted')
+            and not row.get('discarded')
+            and not row.get('sync_merged_into')
+            and row.get('data_protection_level') not in {'private', 'e2ee'}
+        ):
             row.update({field: owner.get(field) for field in ('home_hidden', 'home_hidden_reason')})
     if kept:
         logger.info('event=v3_settled_card_kept path=rebuild rows=%d', len(kept))

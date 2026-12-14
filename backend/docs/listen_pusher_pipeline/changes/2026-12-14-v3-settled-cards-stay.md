@@ -7,10 +7,14 @@ again with the junk rules of December 3 to 9, so a titled card the person had se
 If they would hide a settled card, its stored `home_hidden`, `home_hidden_reason` and `kind` come back. A card is
 settled when its stored row is all of these:
 
-- a finished automatic v3 conversation (no manual End, not open, not unlocked) that Home lists, by Home's own
-  predicate `is_visible_conversation`;
+- a completed automatic v3 conversation (`status == 'completed'`, no notes owed via `v3_process_pending` or
+  `v3_backfill_process_pending`, no manual End, not open, not unlocked) that Home lists, by Home's own predicate
+  `is_visible_conversation`;
 - titled, and the title is not a placeholder such as "Unclear speech";
-- ended more than 24 hours ago, by its own `finished_at`. Missing, naive or reversed times count as fresh.
+- on Home for more than 24 hours by wall-clock settlement age (`summary_completed_at`, else `v3_first_title_at`,
+  falling back to `finished_at` only on older rows lacking both stamps) and ended more than 24 hours ago. Missing,
+  naive, malformed or reversed times count as fresh, so offline-sync cards written minutes ago from older audio are
+  still judged fresh.
 
 `visibility.neighbour_patches` (a full card lands beside a stored short this pass does not plan) uses the same test.
 

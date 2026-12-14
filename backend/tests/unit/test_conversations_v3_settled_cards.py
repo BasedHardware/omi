@@ -309,8 +309,59 @@ def test_a_continuation_shows_as_its_kept_owner_does():
     owner = {**deepcopy(stored), 'home_hidden': True, 'home_hidden_reason': BELOW}
     part = card('part', NOW - SETTLED, words(30), structured={'title': ''}, home_hidden=True, home_hidden_reason=BELOW)
     part[planner.HOME_OWNER_FIELD] = 'old'
-    visibility.keep_settled([owner, part], {'old': stored}, NOW)
-    assert [row['home_hidden'] for row in (owner, part)] == [False, False]
+    gone = card(
+        'gone',
+        NOW - SETTLED,
+        words(30),
+        structured={'title': ''},
+        home_hidden=True,
+        home_hidden_reason=BELOW,
+        deleted=True,
+    )
+    gone[planner.HOME_OWNER_FIELD] = 'old'
+    visibility.keep_settled([owner, part, gone], {'old': stored}, NOW)
+    assert [row['home_hidden'] for row in (owner, part, gone)] == [False, False, True]
+
+
+@pytest.mark.parametrize(
+    'extra',
+    [
+        {'status': 'processing', 'v3_process_pending': True},
+        {'status': 'processing'},
+        {'v3_process_pending': True},
+        {'v3_backfill_process_pending': True},
+        {'summary_completed_at': (NOW - timedelta(minutes=1)).timestamp()},
+        {'summary_completed_at': (NOW - timedelta(hours=24)).timestamp()},
+        {'v3_first_title_at': NOW - timedelta(minutes=1)},
+        {'summary_completed_at': True},
+        {'summary_completed_at': float('nan')},
+        {'summary_completed_at': 'bad'},
+        {'v3_first_title_at': datetime(2026, 12, 10, 12, 0)},  # naive datetime fails closed
+    ],
+)
+def test_sync_backlog_card_from_old_audio_written_minutes_ago_is_still_judged_fresh(extra):
+    """3-day-old offline audio that just landed or still owes notes must not skip fragment cleanup."""
+    at = ended(timedelta(days=3))
+    stored = card('backlog', at, words(40), home_hidden_reason=BELOW, **extra)
+    late = full(at, text=words(200, 'other'), start=60.0)
+    assert rebuild(stored, beside=[late])['home_hidden'] is True
+    # neighbour_patches only considers status == 'completed' unplanned shorts.
+    assert list(neighbour(stored, late)) == (['backlog'] if stored['status'] == 'completed' else [])
+
+
+@pytest.mark.parametrize(
+    'extra',
+    [
+        {'summary_completed_at': (NOW - timedelta(hours=25)).timestamp()},
+        {'v3_first_title_at': NOW - timedelta(hours=25)},
+    ],
+)
+def test_sync_backlog_card_settled_for_more_than_a_day_by_wall_clock_stays(extra):
+    at = ended(timedelta(days=3))
+    stored = card('backlog', at, words(40), home_hidden_reason=BELOW, **extra)
+    late = full(at, text=words(200, 'other'), start=60.0)
+    assert rebuild(stored, beside=[late])['home_hidden'] is False
+    assert list(neighbour(stored, late)) == []
 
 
 def neighbour(stored, late, now=NOW):
