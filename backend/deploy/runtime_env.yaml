@@ -4696,6 +4696,7 @@ environments:
             CONVERSATIONS_V3_HOME_LIST_SHORT:
               value: 'on'
               category: config
+            CONVERSATIONS_V3_HEAD_SET_ASIDE: {value: 'on', category: rollout}
             CONVERSATIONS_V3_FAST_FINISH:
               value: 'on'
               category: ops_kill
@@ -5397,6 +5398,7 @@ environments:
             CONVERSATIONS_V3_HOME_LIST_SHORT:
               value: 'on'
               category: config
+            CONVERSATIONS_V3_HEAD_SET_ASIDE: {value: 'on', category: rollout}
             BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
             BATCH_ADMISSION_GUARDED_UNIT_PROVIDER_ENABLED:
               value: 'true'
@@ -6121,6 +6123,7 @@ environments:
             CONVERSATIONS_V3_HOME_LIST_SHORT:
               value: 'on'
               category: config
+            CONVERSATIONS_V3_HEAD_SET_ASIDE: {value: 'on', category: rollout}
             CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED: {value: 'off', category: rollout}
             BATCH_PIPELINE_FOLLOWUP_CLAIMED_SIBLING_SKIP_ENABLED:
               value: 'false'
@@ -6754,6 +6757,7 @@ environments:
             CONVERSATIONS_V3_HOME_LIST_SHORT:
               value: 'on'
               category: config
+            CONVERSATIONS_V3_HEAD_SET_ASIDE: {value: 'on', category: rollout}
             CONVERSATIONS_V3_FAST_FINISH:
               value: 'on'
               category: ops_kill
