@@ -45,12 +45,12 @@ def _matcher(snapshot: dict) -> dict:
     return matched[0]
 
 
-def _fallthrough(matcher: dict) -> str:
+def _fallthrough(matcher: dict, path: str = PATH, rules: list | None = None) -> str:
     """The service the path reaches with no exact rule: longest matching `/*` prefix, else the default."""
     best, service = -1, matcher.get('defaultService')
-    for r in matcher.get('pathRules', []):
+    for r in matcher.get('pathRules', []) if rules is None else rules:
         for p in r['paths']:
-            if p.endswith('/*') and PATH.startswith(p[:-1]) and len(p) > best:
+            if p.endswith('/*') and path.startswith(p[:-1]) and len(p) > best:
                 if 'service' not in r:
                     raise ValueError('a weighted wildcard rule covers the canary path')
                 best, service = len(p), r['service']
@@ -110,12 +110,18 @@ def gate(observation: dict, revision: str, weight: int) -> dict:
     The observation covers one window of the api.omi.me load balancer for the canary path,
     split by arm, for exactly one apid revision. Any breach rolls back, even on thin data.
     """
-    slo = CONTRACT['slo']
-    if weight not in STAGES[1:]:
+    return evaluate(observation, revision, weight, in_scope=observation.get('path') == PATH,
+                    stages=STAGES, slo=CONTRACT['slo'], inverse=CONTRACT['inverseWeight'])
+
+
+def evaluate(observation: dict, revision: str, weight: int, *, in_scope: bool, stages: tuple, slo: dict,
+             inverse: int, thin_extra: tuple = ()) -> dict:
+    """The gate shared by the update-policy canary and the domain-unit waves (wave_plan.py)."""
+    if weight not in stages[1:]:
         raise ValueError('the gate runs only at a positive stage')
     if not re.fullmatch(r'[a-f0-9]{40}', revision):
         raise ValueError('revision is the 40-hex omi_image_revision label of the canary pods')
-    if observation.get('path') != PATH or observation.get('weight') != weight:
+    if not in_scope or observation.get('weight') != weight:
         raise ValueError('observation is for another route or stage')
     if observation.get('revisions') != [revision]:
         # Mixed or foreign revisions cannot be attributed: refuse rather than guess.
@@ -151,7 +157,7 @@ def gate(observation: dict, revision: str, weight: int) -> dict:
     if _count(non_get['status_405']) + preflights != _count(non_get['requests']):
         breaches.append('method')
     if breaches:
-        return {'decision': 'ROLLBACK', 'to_weight': CONTRACT['inverseWeight'], 'reasons': breaches}
+        return {'decision': 'ROLLBACK', 'to_weight': inverse, 'reasons': breaches}
     thin = [] if reference else ['baseline']
     if _count(observation['window_minutes']) < slo['minWindowMinutes']:
         thin.append('window')
@@ -159,11 +165,12 @@ def gate(observation: dict, revision: str, weight: int) -> dict:
         thin.append('requests')
     if parity['samples'] == 0:
         thin.append('parity')
+    thin.extend(thin_extra)
     if thin:
         return {'decision': 'HOLD', 'to_weight': weight, 'reasons': thin}
-    if weight == STAGES[-1]:
+    if weight == stages[-1]:
         return {'decision': 'SERVING', 'to_weight': weight, 'reasons': []}
-    return {'decision': 'ADVANCE', 'to_weight': STAGES[STAGES.index(weight) + 1], 'reasons': []}
+    return {'decision': 'ADVANCE', 'to_weight': stages[stages.index(weight) + 1], 'reasons': []}
 
 
 def main(argv: list[str]) -> int:
