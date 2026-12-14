@@ -5219,5 +5219,7 @@
     "projectUseTask": "Използвайте тази задача",
     "projectChooseTitle": "Избор на задача",
     "projectCreatedFeedback": "Проектът е създаден",
-    "taskProjectPickerTitle": "Проект"
+    "taskProjectPickerTitle": "Проект",
+    "syncDetailsWaitingToUpload": "Waiting to upload",
+    "syncDetailsOnDeviceOnly": "On-device only"
 }

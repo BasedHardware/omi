@@ -5219,5 +5219,7 @@
     "projectUseTask": "Folosește această sarcină",
     "projectChooseTitle": "Alege o sarcină",
     "projectCreatedFeedback": "Proiectul a fost creat",
-    "taskProjectPickerTitle": "Proiect"
+    "taskProjectPickerTitle": "Proiect",
+    "syncDetailsWaitingToUpload": "Waiting to upload",
+    "syncDetailsOnDeviceOnly": "On-device only"
 }

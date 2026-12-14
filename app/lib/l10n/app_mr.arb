@@ -12693,5 +12693,7 @@
     "projectUseTask": "हे कार्य वापरा",
     "projectChooseTitle": "कार्य निवडा",
     "projectCreatedFeedback": "प्रोजेक्ट तयार झाला",
-    "taskProjectPickerTitle": "प्रोजेक्ट"
+    "taskProjectPickerTitle": "प्रोजेक्ट",
+    "syncDetailsWaitingToUpload": "Waiting to upload",
+    "syncDetailsOnDeviceOnly": "On-device only"
 }

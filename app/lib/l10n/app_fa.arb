@@ -12693,5 +12693,7 @@
     "projectUseTask": "استفاده از این وظیفه",
     "projectChooseTitle": "انتخاب وظیفه",
     "projectCreatedFeedback": "پروژه ایجاد شد",
-    "taskProjectPickerTitle": "پروژه"
+    "taskProjectPickerTitle": "پروژه",
+    "syncDetailsWaitingToUpload": "Waiting to upload",
+    "syncDetailsOnDeviceOnly": "On-device only"
 }

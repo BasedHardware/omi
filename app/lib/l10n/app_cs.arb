@@ -5219,5 +5219,7 @@
     "projectUseTask": "Použít tento úkol",
     "projectChooseTitle": "Zvolit úkol",
     "projectCreatedFeedback": "Projekt vytvořen",
-    "taskProjectPickerTitle": "Projekt"
+    "taskProjectPickerTitle": "Projekt",
+    "syncDetailsWaitingToUpload": "Waiting to upload",
+    "syncDetailsOnDeviceOnly": "On-device only"
 }

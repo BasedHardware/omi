@@ -12693,5 +12693,7 @@
     "projectUseTask": "اس کام کا استعمال کریں",
     "projectChooseTitle": "کام منتخب کریں",
     "projectCreatedFeedback": "پروجیکٹ بنا دیا گیا",
-    "taskProjectPickerTitle": "پروجیکٹ"
+    "taskProjectPickerTitle": "پروجیکٹ",
+    "syncDetailsWaitingToUpload": "Waiting to upload",
+    "syncDetailsOnDeviceOnly": "On-device only"
 }

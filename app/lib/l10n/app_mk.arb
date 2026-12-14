@@ -12693,5 +12693,7 @@
     "projectUseTask": "Користи ја оваа задача",
     "projectChooseTitle": "Избери задача",
     "projectCreatedFeedback": "Проектот е креиран",
-    "taskProjectPickerTitle": "Проект"
+    "taskProjectPickerTitle": "Проект",
+    "syncDetailsWaitingToUpload": "Waiting to upload",
+    "syncDetailsOnDeviceOnly": "On-device only"
 }

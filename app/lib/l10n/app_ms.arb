@@ -5219,5 +5219,7 @@
     "projectUseTask": "Guna tugasan ini",
     "projectChooseTitle": "Pilih Tugasan",
     "projectCreatedFeedback": "Projek dicipta",
-    "taskProjectPickerTitle": "Projek"
+    "taskProjectPickerTitle": "Projek",
+    "syncDetailsWaitingToUpload": "Waiting to upload",
+    "syncDetailsOnDeviceOnly": "On-device only"
 }

@@ -92,24 +92,25 @@ class _SyncDetailsSheetState extends State<SyncDetailsSheet> {
       onDevice = dur(backlog.seconds);
     }
 
+    // The user's pipeline only: pendant, upload, transcription, plus untranscribed phone-only audio.
+    // Backup copies of saved conversations are internal custody (ruling David 2026-12-14): they
+    // are never shown as waiting, only exported for support. A server or account error is named
+    // as one instead of reading as audio waiting to upload.
     final rightNow = <(String, String)>[
       (l.syncDetailsYourOmi, device.isConnected ? l.connected : l.disconnected),
-      (l.syncDetailsWaitingOnOmi, onDevice),
-      // Copies of conversations the server already created are their own calm line, so a
-      // backlog of copies never reads as hours of missing audio. A server or account error is
-      // named as one instead of reading as audio waiting on the phone.
+      (l.storageOnYourOmi, onDevice),
       (
         sync.uploadsFailing && amounts.waitingOnPhoneSeconds > 0
             ? l.syncDetailsCouldNotUpload
-            : l.syncDetailsWaitingOnPhone,
+            : l.syncDetailsWaitingToUpload,
         dur(amounts.waitingOnPhoneSeconds)
       ),
-      if (sync.hasPhoneOnlyPending)
-        (l.onDeviceAudioWaiting, sync.phoneOnlyPendingSeconds > 0 ? dur(sync.phoneOnlyPendingSeconds) : l.unknown),
-      if (backupSeconds > 0) (l.syncDetailsBeingChecked, dur(backupSeconds)),
       (l.syncDetailsTranscribing, dur(amounts.processingSeconds)),
+      if (sync.hasPhoneOnlyPending)
+        (l.syncDetailsOnDeviceOnly, sync.phoneOnlyPendingSeconds > 0 ? dur(sync.phoneOnlyPendingSeconds) : l.unknown),
     ];
     final forSupport = <(String, String)>[
+      if (backupSeconds > 0) (l.syncDetailsBeingChecked, dur(backupSeconds)),
       if (speed != null && speed > 0) (l.syncDetailsTransferSpeed, '${speed.toStringAsFixed(speed < 10 ? 1 : 0)} KB/s'),
       (l.syncDetailsAudioFiles, '${sync.allWals.length}'),
       if (uploadedFiles > 0) (l.syncDetailsUploadedFilesAwaitingResults, '$uploadedFiles'),

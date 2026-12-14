@@ -12693,5 +12693,7 @@
     "projectUseTask": "Uporabi to nalogo",
     "projectChooseTitle": "Izberi nalogo",
     "projectCreatedFeedback": "Projekt je ustvarjen",
-    "taskProjectPickerTitle": "Projekt"
+    "taskProjectPickerTitle": "Projekt",
+    "syncDetailsWaitingToUpload": "Waiting to upload",
+    "syncDetailsOnDeviceOnly": "On-device only"
 }

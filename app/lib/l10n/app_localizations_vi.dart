@@ -17485,4 +17485,10 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Dự án';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Waiting to upload';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'On-device only';
 }

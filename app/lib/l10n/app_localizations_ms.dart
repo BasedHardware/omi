@@ -17530,4 +17530,10 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Projek';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Waiting to upload';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'On-device only';
 }

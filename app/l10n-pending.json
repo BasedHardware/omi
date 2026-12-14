@@ -1,0 +1,14 @@
+{
+  "strings": [
+    {
+      "key": "syncDetailsWaitingToUpload",
+      "en": "Waiting to upload",
+      "description": "Row label in the Sync details sheet ('Right now' list): audio already on this phone that has not uploaded to the cloud yet. Its value is a duration like '20m'."
+    },
+    {
+      "key": "syncDetailsOnDeviceOnly",
+      "en": "On-device only",
+      "description": "Row label in the Sync details sheet ('Right now' list), shown only when some audio exists only on this phone and has no confirmed transcription yet. Its value is a duration like '20m'."
+    }
+  ]
+}

@@ -12693,5 +12693,7 @@
     "projectUseTask": "இந்தப் பணியைப் பயன்படுத்தவும்",
     "projectChooseTitle": "பணியைத் தேர்ந்தெடுக்கவும்",
     "projectCreatedFeedback": "ப்ராஜெக்ட் உருவாக்கப்பட்டது",
-    "taskProjectPickerTitle": "ப்ராஜெக்ட்"
+    "taskProjectPickerTitle": "ப்ராஜெக்ட்",
+    "syncDetailsWaitingToUpload": "Waiting to upload",
+    "syncDetailsOnDeviceOnly": "On-device only"
 }

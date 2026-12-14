@@ -5219,5 +5219,7 @@
     "projectUseTask": "Använd den här uppgiften",
     "projectChooseTitle": "Välj en uppgift",
     "projectCreatedFeedback": "Projektet har skapats",
-    "taskProjectPickerTitle": "Projekt"
+    "taskProjectPickerTitle": "Projekt",
+    "syncDetailsWaitingToUpload": "Waiting to upload",
+    "syncDetailsOnDeviceOnly": "On-device only"
 }

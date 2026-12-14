@@ -5261,5 +5261,7 @@
     "projectUseTask": "Brug denne opgave",
     "projectChooseTitle": "Vælg en opgave",
     "projectCreatedFeedback": "Projektet er oprettet",
-    "taskProjectPickerTitle": "Projekt"
+    "taskProjectPickerTitle": "Projekt",
+    "syncDetailsWaitingToUpload": "Waiting to upload",
+    "syncDetailsOnDeviceOnly": "On-device only"
 }

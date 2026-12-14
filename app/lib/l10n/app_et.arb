@@ -5219,5 +5219,7 @@
     "projectUseTask": "Kasutage seda ülesannet",
     "projectChooseTitle": "Valige ülesanne",
     "projectCreatedFeedback": "Projekt loodi",
-    "taskProjectPickerTitle": "Projekt"
+    "taskProjectPickerTitle": "Projekt",
+    "syncDetailsWaitingToUpload": "Waiting to upload",
+    "syncDetailsOnDeviceOnly": "On-device only"
 }

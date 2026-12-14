@@ -5219,5 +5219,7 @@
     "projectUseTask": "使用此任务",
     "projectChooseTitle": "选择任务",
     "projectCreatedFeedback": "项目已创建",
-    "taskProjectPickerTitle": "项目"
+    "taskProjectPickerTitle": "项目",
+    "syncDetailsWaitingToUpload": "Waiting to upload",
+    "syncDetailsOnDeviceOnly": "On-device only"
 }

@@ -5219,5 +5219,7 @@
     "projectUseTask": "Usar esta tarea",
     "projectChooseTitle": "Elegir una tarea",
     "projectCreatedFeedback": "Proyecto creado",
-    "taskProjectPickerTitle": "Proyecto"
+    "taskProjectPickerTitle": "Proyecto",
+    "syncDetailsWaitingToUpload": "Waiting to upload",
+    "syncDetailsOnDeviceOnly": "On-device only"
 }

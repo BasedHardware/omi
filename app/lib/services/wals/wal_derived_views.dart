@@ -267,7 +267,8 @@ class WalDerivedViews {
 
   /// Phone-only copies linked to a saved conversation ([WalProcessing.phoneBackup]). They wait
   /// for transcript coverage, not for transcription, so they are backups, never audio waiting.
-  /// Like cloud copies being checked, they still prevent a claim that everything was synced.
+  /// Display treats them as internal custody (ruling David 2026-12-14): only the Sync details
+  /// support export counts them.
   bool get hasPhoneBackups => _backupCount > 0;
   int get phoneBackupSeconds => _backupSeconds;
 

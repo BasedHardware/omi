@@ -12693,5 +12693,7 @@
     "projectUseTask": "Выкарыстаць гэту задачу",
     "projectChooseTitle": "Выберыце задачу",
     "projectCreatedFeedback": "Праект створаны",
-    "taskProjectPickerTitle": "Праект"
+    "taskProjectPickerTitle": "Праект",
+    "syncDetailsWaitingToUpload": "Waiting to upload",
+    "syncDetailsOnDeviceOnly": "On-device only"
 }

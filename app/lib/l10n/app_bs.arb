@@ -12693,5 +12693,7 @@
     "projectUseTask": "Koristi ovaj zadatak",
     "projectChooseTitle": "Odaberi zadatak",
     "projectCreatedFeedback": "Projekat je kreiran",
-    "taskProjectPickerTitle": "Projekat"
+    "taskProjectPickerTitle": "Projekat",
+    "syncDetailsWaitingToUpload": "Waiting to upload",
+    "syncDetailsOnDeviceOnly": "On-device only"
 }

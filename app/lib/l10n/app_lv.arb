@@ -5219,5 +5219,7 @@
     "projectUseTask": "Izmantot šo uzdevumu",
     "projectChooseTitle": "Izvēlēties uzdevumu",
     "projectCreatedFeedback": "Projekts izveidots",
-    "taskProjectPickerTitle": "Projekts"
+    "taskProjectPickerTitle": "Projekts",
+    "syncDetailsWaitingToUpload": "Waiting to upload",
+    "syncDetailsOnDeviceOnly": "On-device only"
 }

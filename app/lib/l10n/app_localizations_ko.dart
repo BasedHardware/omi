@@ -17236,4 +17236,10 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => '프로젝트';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Waiting to upload';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'On-device only';
 }

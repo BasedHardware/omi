@@ -12693,5 +12693,7 @@
     "projectUseTask": "এই কাজটি ব্যবহার করুন",
     "projectChooseTitle": "একটি কাজ বেছে নিন",
     "projectCreatedFeedback": "প্রজেক্ট তৈরি হয়েছে",
-    "taskProjectPickerTitle": "প্রজেক্ট"
+    "taskProjectPickerTitle": "প্রজেক্ট",
+    "syncDetailsWaitingToUpload": "Waiting to upload",
+    "syncDetailsOnDeviceOnly": "On-device only"
 }

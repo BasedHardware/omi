@@ -5219,5 +5219,7 @@
     "projectUseTask": "Dùng nhiệm vụ này",
     "projectChooseTitle": "Chọn nhiệm vụ",
     "projectCreatedFeedback": "Đã tạo dự án",
-    "taskProjectPickerTitle": "Dự án"
+    "taskProjectPickerTitle": "Dự án",
+    "syncDetailsWaitingToUpload": "Waiting to upload",
+    "syncDetailsOnDeviceOnly": "On-device only"
 }

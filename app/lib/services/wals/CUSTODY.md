@@ -398,6 +398,18 @@ server processing, confirmed/retained audio, on-device and Transcribe Later queu
 these figures. `UploadHealth` is display only: it never changes retries, custody or deletion.
 Guard: `test/unit/audio_pipeline_status_test.dart`, `test/unit/upload_health_test.dart`.
 
+Backup copies are internal custody, never user work (ruling David 2026-12-14, superseding the
+2026-11-29 clause that kept "All recordings synced" back while backup copies remained). A backup
+copy is a cloud copy being checked (`walIsConversationCopy`: linked to a saved conversation or held
+by `record_capture_pending`) or a phone-only copy linked to one (`WalProcessing.phoneBackup`). When
+on the pendant, waiting to upload, transcribing and untranscribed phone-only audio are all zero,
+Offline Sync and On the Way show the synced state even with backup copies on disk; neither lists
+them as pending. Sync details shows only Your Omi, On your Omi, Waiting to upload, Transcribing and,
+when untranscribed phone-only audio exists, On-device only (never `phoneBackup`); backup-copy
+duration goes only into "Copy details for support". Display only: disk custody, retention,
+deletion, `WalProcessing`, upload eligibility and the record-wait pacing above are unchanged, and
+backup copies still upload. Guard: `test/widgets/sync_display_truth_render_test.dart`.
+
 ## Offline Sync cleanup acceptance (#24783)
 
 - [x] Saved Custom STT coverage uses the recorded session mode, independent of later preferences.

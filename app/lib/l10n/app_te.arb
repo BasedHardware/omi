@@ -12693,5 +12693,7 @@
     "projectUseTask": "ఈ పనిని ఉపయోగించండి",
     "projectChooseTitle": "పనిని ఎంచుకోండి",
     "projectCreatedFeedback": "ప్రాజెక్ట్ సృష్టించబడింది",
-    "taskProjectPickerTitle": "ప్రాజెక్ట్"
+    "taskProjectPickerTitle": "ప్రాజెక్ట్",
+    "syncDetailsWaitingToUpload": "Waiting to upload",
+    "syncDetailsOnDeviceOnly": "On-device only"
 }

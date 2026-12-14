@@ -5312,5 +5312,7 @@
     "projectUseTask": "Használd ezt a feladatot",
     "projectChooseTitle": "Feladat kiválasztása",
     "projectCreatedFeedback": "Projekt létrehozva",
-    "taskProjectPickerTitle": "Projekt"
+    "taskProjectPickerTitle": "Projekt",
+    "syncDetailsWaitingToUpload": "Waiting to upload",
+    "syncDetailsOnDeviceOnly": "On-device only"
 }
