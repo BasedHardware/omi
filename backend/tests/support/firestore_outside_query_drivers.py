@@ -96,15 +96,6 @@ _driver(
     serving=False,
 )
 
-_driver(
-    'utils.enrichment.unpark.discover_held_backlog',
-    base={'namespace': 'batch_pipeline_prod', 'since': T0.timestamp()},
-    domains={'after': [None, {'committed_at': T0.timestamp(), 'path': 'batch_pipeline_prod_results/segment'}]},
-    neutrals={'limit': (128, 'bounds the operator discovery page only')},
-    profile='operational-enrichment-held-backlog-unpark',
-    serving=False,
-)
-
 
 _driver(
     'utils.batch_pipeline.no_speech.discover',

@@ -1109,6 +1109,6 @@
   },
   "backend/utils/enrichment/held_backlog.py:collection": {
     "policy": "both",
-    "reason": "The age gate's held-backlog exemption reads only the recording field of the outbox row's own conversation, by exact ID from the row key, to skip hidden v3 recording rows; no content is read."
+    "reason": "The pilot checks its own conversation by exact ID. It excludes v3 recordings, deleted, locked, redirected or non-Python rows and checks for an existing summary before reserving a lease. No transcript is read."
   }
 }

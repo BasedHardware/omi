@@ -63,33 +63,50 @@ after apply has matched the digest is fenced inside the transaction. Keep the
 input cursor until the page is settled, then use the output file as
 `--after-file` with a different `--next-file`. An empty page resets the cursor.
 
-## Held backlog exemption (rule `held_backlog_summaries`, off)
+## Held backlog summary pilot (off)
 
-Speech the provider backlog gate releases is days or weeks old. On the legacy path
-each released piece becomes a conversation with a stand-in title, and its row
-parks here, so Home files it as noise. The per-account rule
-`held_backlog_summaries` exempts those conversations for paid owners:
+Only a **new** legacy conversation created from a late result that spent a
+backlog token or waited at least a day ready behind the merge head can qualify.
+The projection stamps its first outbox row only while the owner's
+`held_backlog_summaries` flag is enabled. Coalescing an append removes the
+marker. Leave parked history alone. No unpark, replay, paid expansion or
+change to the normal 72-hour rule is authorized.
 
-- **Marker.** When the rule admits the owner, the batch projection stamps
-  `held_backlog_capture=true` on the enrichment row of a conversation it
-  *created* (never an append) from a held result: the result took a backlog gate
-  token (`backlog_release`), or its transcript sat ready a day before merge
-  committed it (a result queued behind a held head). Logic:
-  `utils/enrichment/held_backlog.py`.
-- **Exemption.** Where this gate would park a marked row, it does not when the
-  rule is on for the owner, the commercial plan is paid (active, or inside a paid
-  period; promotions never count) and the conversation is not a v3 recording
-  row. An unreadable plan parks as before. Counter:
-  `omi_enrichment_age_gate_held_backlog_total{outcome}`.
-- **Rows parked before the rule.** Add `--held-backlog-since <ISO time>` to the
-  unpark script. Discovery then pages the result log's catch-up commits since
-  that time (index `fresh_capture, committed_at`) instead of the parked index,
-  and plans only outbox rows of conversations a held result created. The age
-  window check is replaced by the same exemption (`experiment_off`, `unpaid`,
-  `v3_recording` refusals), the digest names
-  `enrichment-held-backlog-unpark-v1`, and apply unparks with the marker so the
-  worker gate does not park the row again. Turn the rule on for the owners first.
-- **Home.** A re-woken legacy row stays in Home's noise bucket until its summary
-  lands; the summary clears the stand-in provenance and the row reads `ready`.
-- **Rollback.** Remove the rule's accounts. Marked rows that have not run park
-  at their next wake; summaries already written stay.
+### Before enabling
+
+Release owns SCA-8765. Keep the experiment off until every eligible producer
+and consumer is on the reviewed build, with the same route, pricing and retry
+limits. Demonstrate that **every** billable pilot dispatch needs a committed
+claim. Bound one whole attempt including all model calls, nested retries,
+fallbacks and input/output limits. Reserve a separate worst-case overhead for
+the bounded cohort and window including failed checks, reads, contention,
+writes, tasks and measurement. Averages cannot serve as upper bounds.
+If a bound or the dispatch proof is missing, stop here.
+
+After the separate production write approval, provision the single durable
+Firestore document `held_summary_pilot/paid_legacy_v1` once. Use the exact
+40-character `release_sha`, `route=legacy_enrichment_v1`, the verified
+cost and dispatch evidence digest `proof_sha256`, a Unix `expires_at`,
+`enabled=true`, and integer micro-US dollars for `overhead_micro_usd`,
+`dispatch_micro_usd` and `reserved_micro_usd` (zero only at first creation).
+Do not rotate the document or reset the amounts. Keep pricing, overhead and
+attempt charge fixed. A build, price or route change requires a new proof
+and must carry forward the full accumulated liability.
+
+### Operation and stop
+
+Enable only for the approved paid cohort. The privacy-fenced direct claim
+rechecks the stored subscription, recording type, ownership, current summary
+and budget before awarding a lease. Each new attempt reserves its full charge
+in that transaction, up to **$20 total including overhead**. Timeouts, retries,
+process restarts and rollback never refund previous charges. Other claim
+routes park expired candidates. Existing ordinary enrichment is unchanged.
+
+Stop by disabling the ledger, then the flag. A leased attempt may finish
+within its reservation. Drain old consumers before changing routes or builds.
+Never use a prior permissive build with the flag enabled. Leave completed
+summaries in place. At +1h and +24h Pipeline (SCA-2015) reports fixed-cohort
+counts for created, reserved attempts, summarized, Home-visible, failed,
+actual all-in spend and outstanding liability. Reconcile duplicates by
+conversation. A candidate counter or a lease is not evidence of visibility.
+Bring results to David before any expansion. Review by 2026-12-27.

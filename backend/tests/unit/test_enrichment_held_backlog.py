@@ -10,20 +10,11 @@ from config.policy import ProjectionPolicy
 from config.reliability_experiments import HELD_BACKLOG_SUMMARIES_FLAG_KEY
 from database.batch_pipeline_projection import ProjectionStore
 from tests.unit.test_batch_pipeline_projection import binding  # noqa: F401
-from tests.unit.test_enrichment_age_gate_unpark import (  # noqa: F401
-    CONVERSATION_PATH,
-    KEY as UNPARK_KEY,
-    NOW,
-    ROW_PATH,
-    UID,
-    apply,
-    no_writes,
-    source,
-)
 from tests.unit.test_enrichment_route import rows, KEY  # noqa: F401
 from tests.unit.test_sync_reprocess_coalesce import state  # noqa: F401
-from utils.enrichment import age_gate, held_backlog, unpark
+from utils.enrichment import age_gate, held_backlog
 
+NOW = 1_800_000_000
 DAY = 24 * 3600
 
 
@@ -63,16 +54,6 @@ def test_only_created_conversations_are_marked_never_appends():
         ],
     }
     assert not held_backlog.created_by(rollover, 'a') and held_backlog.created_by(rollover, 'b')
-    entry = {
-        'projection_parts': {
-            '0': {'conversation_id': 'x', 'created': True},
-            '1': {'conversation_id': 'y', 'created': False},
-            '2': rollover,
-        }
-    }
-    assert held_backlog.created_outputs(entry) == ['x', 'b']
-    assert held_backlog.created_outputs({'projection': {'conversation_id': 'z', 'created': True}}) == ['z']
-    assert held_backlog.created_outputs({}) == []
 
 
 def _old_marked(rows, now, **extra):
@@ -190,152 +171,160 @@ def test_projection_never_marks_an_append_or_a_fresh_result(binding, monkeypatch
 
 
 @pytest.fixture
-def held_source(source, on, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(unpark.held_backlog, 'paid', lambda uid, **_: True)
-    source.rows[CONVERSATION_PATH]['created_at'] = NOW - 30 * DAY
-    source.rows[ROW_PATH]['first_pending_at'] = NOW - 30 * DAY
-    return source
+def pilot(monkeypatch):
+    monkeypatch.setenv('OMI_RELIABILITY_EXPERIMENTS', HELD_BACKLOG_SUMMARIES_FLAG_KEY)
+    monkeypatch.setenv('ENRICHMENT_MAX_AGE_HOURS', '72')
+    monkeypatch.setenv('OMI_BACKEND_RELEASE_SHA', 'a' * 40)
+    budget = dict(
+        enabled=True,
+        release_sha='a' * 40,
+        route='legacy_enrichment_v1',
+        proof_sha256='b' * 64,
+        expires_at=NOW + DAY,
+        overhead_micro_usd=1_000_000,
+        dispatch_micro_usd=100_000,
+        reserved_micro_usd=18_800_000,
+    )
+    client = Mock()
+    ledger = Mock()
+    client.collection.side_effect = lambda key: ledger if key == held_backlog.PILOT_COLLECTION else users
+    users = Mock()
+    source = users.document.return_value.collection.return_value.document.return_value.get.return_value
+    source.exists = True
+    source.to_dict.return_value = {}
+    ref = ledger.document.return_value
+    ref.get.return_value.to_dict.side_effect = lambda: dict(budget)
+    paid_read = Mock(return_value=(_subscription('unlimited_v2'), {}))
+    monkeypatch.setattr(held_backlog.users_db, 'get_existing_user_subscription_and_fields', paid_read)
+    return SimpleNamespace(client=client, budget=budget, ref=ref, source=source, paid_read=paid_read)
 
 
-def held_plan(client):
-    return unpark.plan_unpark(client, [UNPARK_KEY], now=NOW, max_age_seconds=age_gate.max_age_seconds(), held=True)
+def _reserve(pilot, **changes):
+    transaction = Mock()
+    row = {'uid': 'u', 'conversation_id': 'c', held_backlog.FIELD: True, 'version': 1, **changes}
+    ok = held_backlog.reserve(row, pilot.client, transaction, now=NOW)
+    if not ok:
+        transaction.update.assert_not_called()
+    return ok
 
 
-def test_held_unpark_wakes_an_old_parked_row_with_the_marker(held_source):
-    old = unpark.plan_unpark(held_source, [UNPARK_KEY], now=NOW, max_age_seconds=age_gate.max_age_seconds())
-    assert unpark.summary(old)['dispositions'] == {'outside_age_window': 1}
-    result = held_plan(held_source)
-    report = unpark.summary(result)
-    assert report['operation'] == unpark.HELD_OPERATION and report['dispositions'] == {'eligible': 1}
-    assert result['plan_sha256'] != old['plan_sha256']
-    assert no_writes(held_source)
-    wake = Mock()
-    assert apply(held_source, result, wake) == {'unparked': 1}
-    persisted = held_source.rows[ROW_PATH]
-    assert persisted[held_backlog.FIELD] is True and persisted['age_gate_parked'] is False
-    assert persisted['first_pending_at'] == NOW - 30 * DAY
-    assert wake.call_args.args[0] == persisted
-    # The worker's gate sees the marker and keeps it: no re-park.
-    assert age_gate.expiration_patch(persisted, held_source, now=NOW) is None
+@pytest.mark.parametrize(
+    'bad',
+    [
+        {'enabled': False},
+        {'enabled': 1},
+        {'release_sha': 'c' * 40},
+        {'route': 'other'},
+        {'proof_sha256': None},
+        {'expires_at': NOW},
+        {'expires_at': float('nan')},
+        {'overhead_micro_usd': 0},
+        {'dispatch_micro_usd': False},
+        {'dispatch_micro_usd': 0},
+        {'reserved_micro_usd': -1},
+        {'reserved_micro_usd': 18_900_001},
+        {'reserved_micro_usd': 0.0},
+    ],
+)
+def test_budget_rejects_unverified_or_excess_spend(pilot, bad):
+    pilot.budget.update(bad)
+    assert not _reserve(pilot)
 
 
-@pytest.mark.parametrize('case', ['experiment_off', 'unpaid', 'v3_recording'])
-def test_held_unpark_refuses_rows_the_gate_would_park_again(held_source, monkeypatch, case):
-    if case == 'experiment_off':
-        monkeypatch.delenv('OMI_RELIABILITY_EXPERIMENTS')
-    if case == 'unpaid':
-        monkeypatch.setattr(unpark.held_backlog, 'paid', lambda uid, **_: False)
-    if case == 'v3_recording':
-        held_source.rows[CONVERSATION_PATH]['recording'] = True
-    result = held_plan(held_source)
-    assert unpark.summary(result)['dispositions'] == {case: 1}
-    assert apply(held_source, result) == {case: 1}
-    assert no_writes(held_source)
+def test_budget_is_never_created_or_reset(pilot, monkeypatch):
+    monkeypatch.delenv('OMI_BACKEND_RELEASE_SHA')
+    assert not _reserve(pilot)
+    monkeypatch.setenv('OMI_BACKEND_RELEASE_SHA', 'a' * 40)
+    pilot.budget.clear()
+    assert not _reserve(pilot)
 
 
-class _Snap:
-    def __init__(self, path, data):
-        self.id = path.split('/')[-1]
-        self.reference = SimpleNamespace(path=path)
-        self.exists = data is not None
-        self._data = data
-
-    def to_dict(self):
-        return dict(self._data) if self._data is not None else None
-
-
-class _Query:
-    def __init__(self, snaps):
-        self.snaps, self.filters = snaps, []
-
-    def where(self, *, filter):
-        self.filters.append((filter.field_path, filter.op_string, filter.value))
-        return self
-
-    def order_by(self, *_a, **_k):
-        return self
-
-    def select(self, _fields):
-        return self
-
-    def limit(self, _n):
-        return self
-
-    def start_after(self, _cursor):
-        return self
-
-    def stream(self):
-        return list(self.snaps)
+@pytest.mark.parametrize(
+    'bad',
+    [
+        {'recording': True},
+        {'deleted': True},
+        {'is_deleted': True},
+        {'is_locked': True},
+        {'sync_merged_into': 'another'},
+        {'discarded': True},
+        {'finalization_engine': 'go'},
+        {'go_finalization_custody': {'epoch': 1}},
+        {'structured': {'overview': 'already delivered'}},
+    ],
+)
+def test_current_source_can_veto_reservation(pilot, bad):
+    pilot.source.to_dict.return_value = bad
+    assert not _reserve(pilot)
 
 
-def test_held_discovery_returns_created_held_conversations_only():
+def test_rechecks_plan_marker_and_scope(pilot, monkeypatch):
+    assert not _reserve(pilot, **{held_backlog.FIELD: False})
+    assert not _reserve(pilot, version=2)
+    assert not _reserve(pilot, effects_only=True)
+    assert not _reserve(pilot, summary_seen=True)
+    assert not _reserve(pilot, summary_repair=True)
+    assert not _reserve(pilot, age_gate_parked=True)
+    pilot.source.exists = False
+    assert not _reserve(pilot)
+    pilot.source.exists = True
+    pilot.paid_read.return_value = (_subscription('basic'), {})
+    assert not _reserve(pilot)
+    pilot.paid_read.return_value = (_subscription('unlimited_v2'), {})
+    monkeypatch.delenv('OMI_RELIABILITY_EXPERIMENTS')
+    assert not _reserve(pilot)
+
+
+def test_lease_and_charge_share_transaction_and_retries_exhaust_lifetime_cap(rows, pilot, monkeypatch):  # noqa: F811
+    from database.outbox import Claim, Outcome
+    from database.outbox_firestore import FirestoreEnrichmentOutbox
+    from utils.enrichment import custody
+
+    old = _old_marked(rows, NOW, **{held_backlog.FIELD: True})
+    token = old['task_token']
+    store = FirestoreEnrichmentOutbox(client=pilot.client)
+
+    def fenced(key, operation, **kwargs):
+        tx = Mock()
+        updated, result = operation(rows[0][key], transaction=tx)
+        if result[0] is None:
+            assert updated['lease_until'] > NOW
+            assert pilot.paid_read.call_args.kwargs['transaction'] is tx
+            assert pilot.ref.get.call_args.kwargs['transaction'] is tx
+            tx.update.assert_called_once_with(
+                pilot.ref, {'reserved_micro_usd': pilot.budget['reserved_micro_usd'] + 100_000}
+            )
+            pilot.budget.update(tx.update.call_args.args[1])
+        else:
+            tx.update.assert_not_called()
+        rows[0][key] = updated
+        return result
+
+    monkeypatch.setattr(custody, 'mutate_with_privacy_fence', fenced)
+    assert isinstance(store.claim_key(KEY, token, 120, now=NOW), Claim)
+    assert store.claim_key(KEY, token, 120, now=NOW + 1) == Outcome.BUSY
+    assert isinstance(store.claim_key(KEY, token, 120, now=NOW + 121), Claim)
+    assert pilot.budget['reserved_micro_usd'] == 19_000_000
+    assert store.claim_key(KEY, token, 120, now=NOW + 242) == Outcome.STALE
+    assert age_gate.parked(rows[0][KEY])
+    assert pilot.budget['reserved_micro_usd'] == 19_000_000
+
+
+def test_alternate_route_cannot_issue_pilot_lease(rows, pilot, monkeypatch):  # noqa: F811
+    from database.outbox import Outcome
+    from database.outbox_firestore import ENRICHMENT_OUTBOX
     from utils.enrichment import outbox
 
-    results = [
-        (
-            'r1',
-            {
-                'owner_id': 'o',
-                'segment_id': 's1',
-                'late_capture': True,
-                'backlog_release': True,
-                'committed_at': 5.0,
-                'projection': {'conversation_id': 'c1', 'created': True},
-            },
-        ),
-        (
-            'r2',
-            {
-                'owner_id': 'o',
-                'segment_id': 's2',
-                'late_capture': True,
-                'committed_at': 10 * DAY,
-                'projection': {'conversation_id': 'c2', 'created': True},
-            },
-        ),
-        (
-            'r3',
-            {
-                'owner_id': 'o',
-                'segment_id': 's3',
-                'late_capture': True,
-                'committed_at': 10 * DAY,
-                'projection': {'conversation_id': 'c3', 'created': True},
-            },
-        ),
-        (
-            'r4',
-            {
-                'owner_id': 'o',
-                'segment_id': 's4',
-                'late_capture': True,
-                'backlog_release': True,
-                'committed_at': 6.0,
-                'projection': {'conversation_id': 'c1', 'created': False},
-            },
-        ),
-        (
-            'r5',
-            {
-                'owner_id': 'o',
-                'segment_id': 's5',
-                'late_capture': False,
-                'backlog_release': True,
-                'committed_at': 7.0,
-                'projection': {'conversation_id': 'c5', 'created': True},
-            },
-        ),
-    ]
-    jobs = {'s2': {'ready_at': 1.0, 'fresh_capture': False}, 's3': {'ready_at': 10 * DAY - 60, 'fresh_capture': False}}
-    query = _Query([_Snap(f'ns_results/{rid}', data) for rid, data in results])
-    client = SimpleNamespace(
-        collection=lambda name: query if name == 'ns_results' else SimpleNamespace(document=lambda sid: sid),
-        get_all=lambda refs, field_paths: [_Snap(f'ns_jobs/{sid}', jobs.get(sid)) for sid in refs],
-        document=lambda path: path,
-    )
-    ids, cursor = unpark.discover_held_backlog(client, namespace='ns', since=1.0, limit=8)
-    assert ids == [outbox.key('o', 'c1'), outbox.key('o', 'c2')]
-    assert cursor == {'committed_at': 7.0, 'path': 'ns_results/r5'}
-    assert ('fresh_capture', '==', False) in query.filters and ('committed_at', '>=', 1.0) in query.filters
-    with pytest.raises(ValueError):
-        unpark.discover_held_backlog(client, namespace='ns', since=0, limit=8)
+    monkeypatch.setattr(outbox, 'owns_runtime', lambda: False)
+    row = _old_marked(rows, NOW, **{held_backlog.FIELD: True})
+    assert ENRICHMENT_OUTBOX.claim_key(KEY, row['task_token'], 120, now=NOW) == Outcome.STALE
+    assert age_gate.parked(rows[0][KEY])
+    pilot.ref.get.assert_not_called()
+
+
+def test_append_removes_marker_before_wake(rows, on):  # noqa: F811
+    from database.outbox_firestore import ENRICHMENT_OUTBOX
+
+    _old_marked(rows, NOW, **{held_backlog.FIELD: True})
+    ENRICHMENT_OUTBOX.enqueue(KEY, 'u', {'conversation_id': 'c', 'language': 'en'}, NOW, now=NOW)
+    assert not rows[0][KEY].get(held_backlog.FIELD)

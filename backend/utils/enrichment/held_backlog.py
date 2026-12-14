@@ -1,9 +1,8 @@
-"""Paid owners' held backlog conversations skip the enrichment age gate (experiment ``held_backlog_summaries``).
+"""Budgeted first summaries for new paid legacy conversations from held speech.
 
 The provider backlog gate releases speech the server held for days or weeks. On the legacy path each
 released piece becomes a conversation with a stand-in title, and its enrichment row is parked by the
-72 h age gate, so it never gets a summary and Home files it as noise. With the experiment on for a
-paid owner, such a conversation is summarized like a fresh one.
+72 h age gate, so it never gets a summary and Home files it as noise. The experiment nominates a candidate. Only a budgeted claim may bypass the gate.
 
 The marker is durable provenance on the enrichment outbox row, stamped by the projection that
 created the conversation from a held result: the result took a backlog gate token
@@ -15,6 +14,8 @@ are hidden and their builder writes the visible notes.
 
 import logging
 import math
+import os
+import re
 import time
 from typing import Any
 
@@ -23,6 +24,7 @@ from prometheus_client import Counter
 from config import reliability_experiments
 from config.plan_catalog import PAID_PLAN_IDS
 from database import users as users_db
+from models.finalization_owner import python_owns_finalization
 from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
@@ -64,20 +66,6 @@ def created_by(receipt: dict, conversation_id: str) -> bool:
     return receipt.get('conversation_id') == conversation_id and receipt.get('created') is True
 
 
-def created_outputs(entry: dict) -> list[str]:
-    """Conversation ids a result-log entry's projection receipts created, in receipt order."""
-    parts = entry.get('projection_parts')
-    receipts = list(parts.values()) if isinstance(parts, dict) and parts else [entry.get('projection') or {}]
-    found: list[str] = []
-    for receipt in receipts:
-        outputs = receipt.get('size_rollover_outputs') or [receipt]
-        for output in outputs:
-            cid = output.get('conversation_id')
-            if output.get('created') is True and isinstance(cid, str) and cid and cid not in found:
-                found.append(cid)
-    return found
-
-
 def enabled(uid: str | None) -> bool:
     return bool(uid) and reliability_experiments.enabled(FLAG, uid)
 
@@ -93,17 +81,24 @@ def mark(payload: dict, receipt: dict, session: Any, binding: Any) -> dict:
     return payload
 
 
-def paid(uid: str, *, now: float, firestore_client: Any | None = None) -> bool:
+def paid(uid: str, *, now: float, firestore_client: Any | None = None, transaction=None) -> bool:
     """The commercial subscription is a paid plan that is active or inside a paid period. Promotions never count.
 
     An unreadable plan keeps the gate (the row parks as before) and is counted.
     """
 
     try:
-        subscription, _ = users_db.get_existing_user_subscription_and_fields_cached(
-            uid, (), firestore_client=firestore_client
-        )
+        if transaction is None:
+            subscription, _ = users_db.get_existing_user_subscription_and_fields_cached(
+                uid, (), firestore_client=firestore_client
+            )
+        else:
+            subscription, _ = users_db.get_existing_user_subscription_and_fields(
+                uid, (), firestore_client=firestore_client, transaction=transaction
+            )
     except Exception:
+        if transaction is not None:
+            raise  # Preserve contention retries and abort the entire claim on read failure.
         record_fallback(
             component='other',
             from_mode='held_backlog_plan_read',
@@ -113,7 +108,7 @@ def paid(uid: str, *, now: float, firestore_client: Any | None = None) -> bool:
             log=logger,
         )
         return False
-    if subscription is None:
+    if subscription is None or 'status' not in getattr(subscription, 'model_fields_set', {'status'}):
         return False
     plan = getattr(subscription.plan, 'value', subscription.plan)
     status = getattr(subscription.status, 'value', subscription.status)
@@ -134,7 +129,7 @@ def recording(row: dict, client) -> bool:
         .document(row['conversation_id'])
         .get(field_paths=['recording'])
     )
-    return bool(snapshot.exists and (snapshot.to_dict() or {}).get('recording'))
+    return not snapshot.exists or bool((snapshot.to_dict() or {}).get('recording'))
 
 
 def exempt(row: dict, client, *, now: float | None = None) -> bool:
@@ -152,6 +147,102 @@ def exempt(row: dict, client, *, now: float | None = None) -> bool:
     if recording(row, client):
         EXEMPT.labels(outcome='v3_recording').inc()
         return False
-    EXEMPT.labels(outcome='exempt').inc()
-    logger.info('event=enrichment_age_gate outcome=exempt reason=held_backlog')
+    EXEMPT.labels(outcome='candidate').inc()
+    return True
+
+
+PILOT_CAP_MICRO_USD = 20_000_000
+PILOT_COLLECTION = 'held_summary_pilot'
+PILOT_ID = 'paid_legacy_v1'
+
+
+def reserve(row: dict, client, transaction, *, now: float) -> bool:
+    """Last read in the privacy-fenced claim. Charge one whole attempt, including nested retries.
+
+    Release must provision the singleton once, after bounding overhead and the most expensive
+    route on this build. Never initialize, rotate, reset or refund it from a worker.
+    """
+    uid, cid = row.get('uid'), row.get('conversation_id')
+    if (
+        transaction is None
+        or row.get(FIELD) is not True
+        or type(row.get('version')) is not int
+        or row['version'] != 1  # Coalescing and redirect transfers both advance the obligation.
+        or not uid
+        or not cid
+        or any(row.get(key) for key in ('summary_seen', 'summary_repair', 'effects_only', 'age_gate_parked', 'dormant'))
+        or not enabled(uid)
+    ):
+        return False
+    sha = os.getenv('OMI_BACKEND_RELEASE_SHA', '')
+    if not re.fullmatch('[a-f0-9]{40}', sha):
+        return False
+    ref = client.collection(PILOT_COLLECTION).document(PILOT_ID)
+    budget = ref.get(transaction=transaction).to_dict() or {}
+    overhead, reserved, charge = (
+        budget.get(key) for key in ('overhead_micro_usd', 'reserved_micro_usd', 'dispatch_micro_usd')
+    )
+    expires = budget.get('expires_at')
+    proof = budget.get('proof_sha256')
+    if (
+        budget.get('enabled') is not True
+        or budget.get('release_sha') != sha
+        or budget.get('route') != 'legacy_enrichment_v1'
+        or not isinstance(proof, str)
+        or not re.fullmatch('[a-f0-9]{64}', proof)
+        or not _number(expires)
+        or expires <= now
+        or not all(type(value) is int for value in (overhead, reserved, charge))
+        or min(overhead, charge) <= 0
+        or reserved < 0
+        or overhead + reserved + charge > PILOT_CAP_MICRO_USD
+    ):
+        return False
+    if not paid(uid, now=now, firestore_client=client, transaction=transaction):
+        return False
+
+    from utils.conversations.summary_delivery import present
+
+    source = (
+        client.collection('users')
+        .document(uid)
+        .collection('conversations')
+        .document(cid)
+        .get(
+            transaction=transaction,
+            field_paths=[
+                'recording',
+                'deleted',
+                'is_deleted',
+                'is_locked',
+                'discarded',
+                'sync_merged_into',
+                'finalization_engine',
+                'finalization_owner_epoch',
+                'go_finalization_custody',
+                'structured.overview',
+                'structured.sections',
+            ],
+        )
+    )
+    data = source.to_dict() or {}
+    if (
+        not source.exists
+        or not python_owns_finalization(data)
+        or any(
+            data.get(key)
+            for key in (
+                'recording',
+                'deleted',
+                'is_deleted',
+                'is_locked',
+                'discarded',
+                'sync_merged_into',
+                'go_finalization_custody',
+            )
+        )
+        or present(data.get('structured'))
+    ):
+        return False
+    transaction.update(ref, {'reserved_micro_usd': reserved + charge})
     return True

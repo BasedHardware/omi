@@ -397,12 +397,9 @@ EXPERIMENTS = {
         'itself is released.'
     ),
     HELD_BACKLOG_SUMMARIES_FLAG_KEY: (
-        'Enrichment age gate (utils/enrichment/held_backlog.py). A conversation that a batch projection created from '
-        'speech the server held (the result took a backlog gate token, or its transcript sat ready a day before '
-        'merge committed it) carries held_backlog_capture on its enrichment row, and for a paid owner that row is '
-        'not parked by the 72 h age gate: it gets a title and summary like fresh speech. Appends into an existing '
-        'conversation are not marked, v3 recording rows are skipped, and an unreadable plan parks as before. Off, '
-        'nothing is stamped and every such row parks as age_gate_72h.'
+        'Nominate new held legacy conversations for a paid first-summary pilot. Each age-gate exception requires '
+        'a privacy-fenced budget reservation including retries under the shared $20 lifetime cap. Off by default. '
+        'Never unpark history or include appends or v3 recordings.'
     ),
 }
 

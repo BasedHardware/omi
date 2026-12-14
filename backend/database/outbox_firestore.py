@@ -20,6 +20,7 @@ from __future__ import annotations
 from datetime import datetime
 import json
 import re
+import time
 import uuid
 from typing import TYPE_CHECKING, Any, Callable, Literal, Mapping
 
@@ -408,9 +409,12 @@ class FirestoreEnrichmentOutbox:
                 new['record_notes_producers'] = producers
             elif old and old.get('dormant') and not outbox.ownership_parked(old):
                 new.pop('record_notes_producers', None)
-            if payload.get(held_backlog.FIELD) is True and not new.get('age_gate_parked'):
-                # Sticky provenance: later appends coalesce into this row and keep it.
+            # Only the initial projection can opt a new conversation into the pilot.
+            # A coalesced append or reopened obligation must not inherit that authority.
+            if old is None and payload.get(held_backlog.FIELD) is True:
                 new[held_backlog.FIELD] = True
+            else:
+                new.pop(held_backlog.FIELD, None)
             provenance = payload.get('record_notes_processing_hold') if record_notes_eager_enabled() else None
             if isinstance(provenance, dict):
                 # Carry provenance without treating a notes wake as new content.
@@ -534,11 +538,15 @@ class FirestoreEnrichmentOutbox:
                 return old, (Outcome.STALE, None)
             if old.get('lease_until', 0) > now:
                 return old, (Outcome.BUSY, None)
-            if not demand_enabled:
-                # Without a separate scheduler decision, park or claim in one CAS.
-                expired = age_gate.expiration_patch(old, self._bound_client, now=now, load_created_at=load_created_at)
-                if expired:
-                    return expired, (Outcome.STALE, expired)
+            park = None
+            if not demand_enabled or old.get(held_backlog.FIELD) is True:
+                # Preflight can nominate a candidate. Only this transaction may
+                # exchange a historical park for a budgeted, privacy-fenced lease.
+                park = age_gate.expiration_patch(
+                    old, self._bound_client, now=now, load_created_at=load_created_at, allow_pilot=False
+                )
+                if park and (transaction is None or old.get(held_backlog.FIELD) is not True or age_gate.parked(old)):
+                    return park, (Outcome.STALE, park)
             row = dict(old)
             outbox.stamp_claim_policy(row, cache, stamps)
             if row.get('sync_hold') and not outbox.processing_hold.enabled_for(row):
@@ -590,6 +598,8 @@ class FirestoreEnrichmentOutbox:
             ):
                 # callback_source releases this durable pending pin before Python runs.
                 held_source = source_snapshot
+            if park and not held_backlog.reserve(row, self._client(), transaction, now=max(now, time.time())):
+                return park, (Outcome.STALE, park)
             row.update(lease_until=now + lease_seconds, owner=owner, claim_attempts=attempt)
             return row, (None, row)
 

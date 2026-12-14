@@ -906,30 +906,6 @@
       "basis": "planning-bound",
       "source": "backend/utils/batch_pipeline/claimable_ready.py: leader-only read-only shadow census shares a hard MAX_POINTS=8192 projected point-read cap per 300s pass (288 passes/day, <= 2,359,296 reads/day) across queue, control, pendant journal and privacy authority snapshots.",
       "reviewed": "2026-12-11"
-    },
-    {
-      "site": "backend/utils/enrichment/unpark.py",
-      "expression": "results",
-      "collection_pattern": "batch_pipeline_*_results",
-      "owner": "Goal: Churn (held backlog summaries, operator-run)",
-      "unit": "one held-backlog discovery page (at most 128 results)",
-      "reads_per_unit_budget": 128,
-      "reads_per_day_budget": 300000,
-      "basis": "planning-bound",
-      "source": "backend/scripts/unpark_enrichment_age_gate.py --held-backlog-since: operator-invoked, read-only discovery of catch-up results (fresh_capture false) committed since a given time, in pages of at most 128 results plus one batched job read per result without a backlog gate token. A Dec 13 2026 read-only prod run over the first 100 minutes after the provider backlog gate opened read 153 pages (about 11,800 results/hour), so one daily pass over the previous day is about 285,000 result reads and at most as many job reads. Never a serving path; repeat passes over the same window need explicit operator accounting.",
-      "reviewed": "2026-12-13"
-    },
-    {
-      "site": "backend/utils/enrichment/unpark.py",
-      "expression": "f'{namespace}_jobs'",
-      "collection_pattern": "batch_pipeline_*_jobs",
-      "owner": "Goal: Churn (held backlog summaries, operator-run)",
-      "unit": "one held-backlog discovery page (at most 128 job reads)",
-      "reads_per_unit_budget": 128,
-      "reads_per_day_budget": 300000,
-      "basis": "planning-bound",
-      "source": "backend/scripts/unpark_enrichment_age_gate.py --held-backlog-since: operator-invoked, read-only discovery of catch-up results (fresh_capture false) committed since a given time, in pages of at most 128 results plus one batched job read per result without a backlog gate token. A Dec 13 2026 read-only prod run over the first 100 minutes after the provider backlog gate opened read 153 pages (about 11,800 results/hour), so one daily pass over the previous day is about 285,000 result reads and at most as many job reads. Never a serving path; repeat passes over the same window need explicit operator accounting.",
-      "reviewed": "2026-12-13"
     }
   ],
   "exempt": [

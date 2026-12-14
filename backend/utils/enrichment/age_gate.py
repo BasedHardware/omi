@@ -110,7 +110,9 @@ def conversation_created_at(row, client, *, transaction=None):
     return data.get('created_at')
 
 
-def expiration_patch(row, client, *, now: float, load_created_at: Callable[[], object] | None = None):
+def expiration_patch(
+    row, client, *, now: float, load_created_at: Callable[[], object] | None = None, allow_pilot: bool = True
+):
     """Return a parking update for the caller's current, unleased row."""
     if parked(row):
         return park_row(row, now=now) if needs_park_repair(row) else None
@@ -118,7 +120,7 @@ def expiration_patch(row, client, *, now: float, load_created_at: Callable[[], o
     if seconds == 0 or now <= seconds or first_week_open(row, now=now):
         return None
     if expired(row, now=now):
-        return None if held_backlog.exempt(row, client, now=now) else park_row(row, now=now)
+        return None if allow_pilot and held_backlog.exempt(row, client, now=now) else park_row(row, now=now)
     if load_created_at is None:
         if client is None:
             from utils.enrichment import outbox
@@ -129,7 +131,7 @@ def expiration_patch(row, client, *, now: float, load_created_at: Callable[[], o
         created_at = load_created_at()
     if expired(row, created_at, now=now):
         # Experiment held_backlog_summaries: a paid owner's held backlog conversation is summarized.
-        return None if held_backlog.exempt(row, client, now=now) else park_row(row, now=now)
+        return None if allow_pilot and held_backlog.exempt(row, client, now=now) else park_row(row, now=now)
     return None
 
 
