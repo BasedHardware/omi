@@ -1,15 +1,50 @@
 import 'package:awesome_notifications/awesome_notifications.dart';
 
 import 'package:omi/app_globals.dart';
+import 'package:omi/backend/schema/action_item.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
 
 /// Shared handler for action item notifications
 class ActionItemNotificationHandler {
   static final _awesomeNotifications = AwesomeNotifications();
+  static const _channelKey = 'channel';
 
-  /// Schedule a local notification for an action item reminder
-  /// Schedules notification 1 hour before the due time
+  /// Stable notification ID for a task. `String.hashCode` is salted per process,
+  /// so a reminder scheduled before a restart could not be cancelled after it.
+  /// FNV-1a, kept to 31 bits because both platforms store a signed 32-bit int.
+  static int notificationIdFor(String actionItemId) {
+    var hash = 0x811c9dc5;
+    for (final unit in actionItemId.codeUnits) {
+      hash = ((hash ^ unit) * 0x01000193) & 0xffffffff;
+    }
+    return hash & 0x7fffffff;
+  }
+
+  /// The reminder fires at the task's due time; a due time already passed has none.
+  static DateTime? reminderTimeFor(DateTime dueAt, {DateTime? now}) {
+    final local = dueAt.toLocal();
+    return local.isAfter(now ?? DateTime.now()) ? local : null;
+  }
+
+  /// Schedules or cancels the on-device reminder so it matches [item]: an open task
+  /// with a future due time has one, anything else has none.
+  static Future<void> syncReminder(ActionItemWithMetadata item) async {
+    final dueAt = item.dueAt;
+    if (item.completed || dueAt == null || reminderTimeFor(dueAt) == null) {
+      await cancelNotification(item.id);
+      return;
+    }
+    await scheduleNotification(
+      actionItemId: item.id,
+      description: item.description,
+      dueAtIso: dueAt.toUtc().toIso8601String(),
+      channelKey: _channelKey,
+    );
+  }
+
+  /// Schedule a local notification for an action item reminder at its due time.
+  /// Rescheduling the same task replaces its pending reminder (same ID).
   static Future<void> scheduleNotification({
     required String actionItemId,
     required String description,
@@ -22,23 +57,16 @@ class ActionItemNotificationHandler {
         return;
       }
 
-      final dueAt = DateTime.parse(dueAtIso).toLocal();
-      // Schedule notification 1 hour before due time
-      final reminderTime = dueAt.subtract(const Duration(hours: 1));
-
-      // Only schedule if reminder time is in the future
-      if (reminderTime.isBefore(DateTime.now())) {
-        Logger.debug('[ActionItem] Reminder time is in the past, skipping: $actionItemId');
+      final reminderTime = reminderTimeFor(DateTime.parse(dueAtIso));
+      if (reminderTime == null) {
+        Logger.debug('[ActionItem] Due time is in the past, skipping: $actionItemId');
         return;
       }
-
-      // Use action item ID hash as notification ID
-      final notificationId = actionItemId.hashCode;
 
       final ctx = globalNavigatorKey.currentContext;
       await _awesomeNotifications.createNotification(
         content: NotificationContent(
-          id: notificationId,
+          id: notificationIdFor(actionItemId),
           channelKey: channelKey,
           title: '⏰ ${ctx?.l10n.actionItemReminderTitle ?? 'Omi Reminder'}',
           body: description,
@@ -57,8 +85,7 @@ class ActionItemNotificationHandler {
   /// Cancel a scheduled notification for an action item
   static Future<void> cancelNotification(String actionItemId) async {
     try {
-      final notificationId = actionItemId.hashCode;
-      await _awesomeNotifications.cancel(notificationId);
+      await _awesomeNotifications.cancel(notificationIdFor(actionItemId));
     } catch (e) {
       Logger.debug('[ActionItem] Error cancelling notification: $e');
     }

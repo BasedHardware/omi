@@ -997,6 +997,12 @@ checks:
     lanes: ["local", "ci"]
     platforms: ["linux", "macos"]
     reason: "Ray-Ban DAT launch collision requires the Meta and mcumgr SwiftProtobuf copies to remain in mutually exclusive iOS pod graphs"
+  - id: ios-push-registration-channel
+    command: ["ruby", "app/ios/test/push_registration_channel_test.rb"]
+    triggers: ["app/ios/Runner/AppDelegate.swift", "app/lib/services/notifications/notification_service_fcm.dart", "app/ios/test/push_registration_channel_test.rb", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    platforms: ["linux", "macos"]
+    reason: "Production iOS logs: APNs token stayed unavailable through every retry under UIScene; Dart re-requests registerForRemoteNotifications over com.omi/push_registration"
   - id: ios-bgtask-launch-registration
     command: ["ruby", "app/ios/test/bgtask_launch_registration_test.rb"]
     triggers: ["app/ios/Runner/AppDelegate.swift", "app/ios/Runner/OnDeviceOverflowPlugin.swift", "app/ios/Runner.xcodeproj/project.pbxproj", "app/packages/flutter_background_service_ios/**", "app/pubspec.yaml", "app/ios/test/bgtask_launch_registration_test.rb", ".github/checks-manifest.yaml"]
