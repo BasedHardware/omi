@@ -235,7 +235,10 @@ class ProductV3Ops:
         from routers import conversations_v3_tasks as routes
         from testing.pipeline_lab.v3.tasks import MEMORY_PATH
 
-        request = Request({'type': 'http', 'method': 'POST', 'path': task.path, 'headers': []})
+        # The two names Cloud Tasks sends with every delivery: a pass that spends its budget re-creates itself on
+        # the delivering queue under a name derived from the delivered one.
+        headers = [(b'x-cloudtasks-queuename', task.queue.encode()), (b'x-cloudtasks-taskname', task.name.encode())]
+        request = Request({'type': 'http', 'method': 'POST', 'path': task.path, 'headers': headers})
         stage = 'memory' if task.path == MEMORY_PATH else str(task.payload.get('stage') or task.payload.get('lane'))
         with capture_scope(task.payload.get('cid'), 'v3_' + stage):
             try:
