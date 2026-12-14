@@ -33,14 +33,15 @@ class ActionItemNotificationHandler {
   }
 
   /// Schedules or cancels the on-device reminder so it matches [item]: an open task
-  /// with a future due time has one, anything else has none.
-  static Future<void> syncReminder(ActionItemWithMetadata item) async {
+  /// with a future due time has one, anything else has none. False when the reminder
+  /// could not be scheduled (notifications not allowed, or an error), so a later sync retries.
+  static Future<bool> syncReminder(ActionItemWithMetadata item) async {
     final dueAt = item.dueAt;
     if (item.completed || dueAt == null || reminderTimeFor(dueAt) == null) {
       await cancelNotification(item.id);
-      return;
+      return true;
     }
-    await scheduleNotification(
+    return scheduleNotification(
       actionItemId: item.id,
       description: item.description,
       dueAtIso: dueAt.toUtc().toIso8601String(),
@@ -50,7 +51,8 @@ class ActionItemNotificationHandler {
 
   /// Schedule a local notification for an action item reminder at its due time.
   /// Rescheduling the same task replaces its pending reminder (same ID).
-  static Future<void> scheduleNotification({
+  /// True when the reminder was scheduled or its due time has passed.
+  static Future<bool> scheduleNotification({
     required String actionItemId,
     required String description,
     required String dueAtIso,
@@ -59,13 +61,13 @@ class ActionItemNotificationHandler {
     try {
       final allowed = await _awesomeNotifications.isNotificationAllowed();
       if (!allowed) {
-        return;
+        return false;
       }
 
       final reminderTime = reminderTimeFor(DateTime.parse(dueAtIso));
       if (reminderTime == null) {
         Logger.debug('[ActionItem] Due time is in the past, skipping: $actionItemId');
-        return;
+        return true;
       }
 
       final ctx = globalNavigatorKey.currentContext;
@@ -82,8 +84,10 @@ class ActionItemNotificationHandler {
         ),
         schedule: NotificationCalendar.fromDate(date: reminderTime),
       );
+      return true;
     } catch (e) {
       Logger.debug('[ActionItem] Error scheduling notification: $e');
+      return false;
     }
   }
 
@@ -166,16 +170,17 @@ class ActionItemNotificationHandler {
 
 /// Keeps the device's task reminders in step with the tasks one provider holds, so a task's
 /// reminder does not depend on a background push reaching the phone. Remembers what each
-/// reminder was last synced from, so an unchanged refresh reschedules nothing.
+/// reminder was last synced from, so an unchanged refresh reschedules nothing; a reminder that
+/// could not be scheduled (for example, notifications were off) is retried on the next sync.
 class TaskReminders {
   TaskReminders({
-    Future<void> Function(ActionItemWithMetadata item)? sync,
+    Future<bool> Function(ActionItemWithMetadata item)? sync,
     Future<void> Function(String id)? cancel,
-  })  : _sync = sync ?? (PlatformService.isMobile ? ActionItemNotificationHandler.syncReminder : (_) async {}),
+  })  : _sync = sync ?? (PlatformService.isMobile ? ActionItemNotificationHandler.syncReminder : (_) async => true),
         _cancel =
             cancel ?? (PlatformService.isMobile ? ActionItemNotificationHandler.cancelNotification : (_) async {});
 
-  final Future<void> Function(ActionItemWithMetadata item) _sync;
+  final Future<bool> Function(ActionItemWithMetadata item) _sync;
   final Future<void> Function(String id) _cancel;
   final Map<String, (bool, DateTime?, String)> _synced = {};
 
@@ -184,7 +189,9 @@ class TaskReminders {
       final state = (item.completed, item.dueAt, item.description);
       if (_synced[item.id] == state) continue;
       _synced[item.id] = state;
-      unawaited(_sync(item));
+      unawaited(_sync(item).then((ok) {
+        if (!ok && _synced[item.id] == state) _synced.remove(item.id);
+      }));
     }
   }
 

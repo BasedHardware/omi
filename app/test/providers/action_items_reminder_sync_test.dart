@@ -15,6 +15,7 @@ void main() {
   late List<ActionItemWithMetadata> synced;
   late List<String> cancelled;
   late List<ActionItemWithMetadata> rows;
+  var allowed = true;
 
   ActionItemsProvider provider() {
     synced = [];
@@ -50,13 +51,22 @@ void main() {
       },
       deleteActionItemRequest: (_) async => true,
       bulkDeleteActionItemsRequest: (ids) async => ids,
-      taskReminders: TaskReminders(sync: (item) async => synced.add(item), cancel: (id) async => cancelled.add(id)),
+      taskReminders: TaskReminders(
+        sync: (item) async {
+          synced.add(item);
+          return allowed;
+        },
+        cancel: (id) async => cancelled.add(id),
+      ),
     );
     addTearDown(p.dispose);
     return p;
   }
 
-  setUp(() => rows = []);
+  setUp(() {
+    rows = [];
+    allowed = true;
+  });
 
   test('creating a task due in five minutes schedules its reminder on the device', () async {
     final p = provider();
@@ -81,6 +91,23 @@ void main() {
     rows = [rows[0].copyWith(dueAt: later), rows[1]];
     await p.fetchActionItems();
     expect(synced.map((i) => (i.id, i.dueAt)).last, ('a', later), reason: 'a web reschedule is picked up on refresh');
+  });
+
+  test('a reminder that could not be scheduled is retried on the next refresh', () async {
+    rows = [ActionItemWithMetadata(id: 'a', description: 'A', completed: false, dueAt: soon)];
+    allowed = false;
+    final p = provider();
+    await p.ensureLoaded();
+    await pumpEventQueue();
+    expect(synced, hasLength(1));
+
+    allowed = true;
+    await p.fetchActionItems();
+    await pumpEventQueue();
+    expect(synced, hasLength(2), reason: 'notifications were turned on since the last sync');
+
+    await p.fetchActionItems();
+    expect(synced, hasLength(2));
   });
 
   test('rescheduling, renaming and completing resync the reminder from the server row', () async {
