@@ -545,6 +545,14 @@ class BatchIntakeOutcome(StrEnum):
     BATCH = 'batch'
 
 
+class ProjectionTimingHoldReason(StrEnum):
+    """Timing refusals recorded on batch projection quarantine receipts."""
+
+    UNKNOWN = 'unknown'
+    SEGMENT_OVER_CAP = 'segment_over_cap'
+    TRANSCRIPT_CLOCK = 'transcript_clock'
+
+
 class AdmissionHoldReason(StrEnum):
     """Closed reasons a compute-admission lease was held at defer time.
 

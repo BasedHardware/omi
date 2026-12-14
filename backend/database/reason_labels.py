@@ -21,6 +21,7 @@ class ReasonFamily(StrEnum):
     RECORDING_ROTATION = 'recording_rotation'
     WORK_OUTCOME = 'work_outcome'
     QUARANTINE = 'quarantine'
+    PROJECTION_TIMING_HOLD = 'projection_timing_hold'
     FALLBACK = 'fallback'
     GATEWAY_FLEX_FALLBACK = 'gateway_flex_fallback'
     RETRY = 'retry'
