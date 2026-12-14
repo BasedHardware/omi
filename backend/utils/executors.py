@@ -394,6 +394,17 @@ batch_identity_revalidation_executor = MonitoredThreadPoolExecutor(
     wait_on_saturation=True,
     thread_name_prefix="batch-identity-revalidation",
 )
+# Reference lookups before that decoding. Apart from revalidation, so one long
+# conversation's lookups cannot hold up another's last check before saving.
+# Each run also reads on its own thread: N runs in a process make at most
+# N + 8 lookups at once, and one run at most 9.
+batch_identity_lookup_executor = MonitoredThreadPoolExecutor(
+    name="batch_identity_lookup",
+    max_workers=BATCH_IDENTITY_REVALIDATION_WORKERS,
+    max_queue_size=64,
+    wait_on_saturation=True,
+    thread_name_prefix="batch-identity-lookup",
+)
 # Optional playback discovery cannot consume mandatory custody/readback workers.
 # Its process coordinator admits at most two calls; this pool has no queue.
 playback_metadata_executor = MonitoredThreadPoolExecutor(
@@ -458,6 +469,7 @@ _ALL_EXECUTORS = [
     erasure_executor,
     storage_executor,
     batch_identity_revalidation_executor,
+    batch_identity_lookup_executor,
     playback_metadata_executor,
     playback_debt_executor,
     speaker_tag_verify_executor,

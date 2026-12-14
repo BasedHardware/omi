@@ -480,7 +480,11 @@ def test_receipt_sources_are_the_rows_own_v3_recordings():
 
 
 def _recordings(monkeypatch, rows):
-    monkeypatch.setattr(batch, 'source_recording_fence', lambda uid, rid: deepcopy(rows.get(rid)))
+    monkeypatch.setattr(
+        batch,
+        'source_recording_fences',
+        lambda uid, rids, *, timeout: {rid: deepcopy(rows[rid]) for rid in rids if rid in rows},
+    )
 
 
 def _at(seconds):

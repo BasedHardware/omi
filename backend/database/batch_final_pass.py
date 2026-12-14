@@ -22,6 +22,19 @@ def source_recording_fence(uid, recording_id, *, firestore_client=None, transact
     return (snapshot.to_dict() or {}) if snapshot.exists else None
 
 
+def source_recording_fences(uid, recording_ids, *, timeout, firestore_client=None) -> dict:
+    """``source_recording_fence`` of several recordings in one bounded read. A recording that is gone has no entry."""
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    recordings = client.collection('users').document(uid).collection('conversations')
+    snapshots = client.get_all(
+        [recordings.document(recording_id) for recording_id in recording_ids],
+        field_paths=list(SOURCE_FENCE_FIELDS),
+        timeout=timeout,
+        retry=None,
+    )
+    return {snapshot.id: snapshot.to_dict() or {} for snapshot in snapshots if snapshot.exists}
+
+
 class ReferenceUnavailable(ValueError):
     """A valid owner reference whose lifecycle prevents this pass."""
 
