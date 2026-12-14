@@ -71,6 +71,10 @@ class GuidedFirstMemoryStep extends StatefulWidget {
   /// Steady voice on a spoken question that counts as an answer when no live words come back.
   static const voiceToGo = Duration(seconds: 1);
 
+  /// [voiceToGo] must fall inside this much of the latest sound, so short noises spread over a
+  /// long wait never add up to an answer.
+  static const voiceWindow = Duration(seconds: 2);
+
   /// How often the sound meter is sampled while a spoken question is open.
   static const voiceTick = Duration(milliseconds: 100);
 
@@ -115,7 +119,9 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
   /// Batch-only sessions send no live words (#27555), so steady voice on a question also lets it move on.
   final ValueNotifier<bool> _questionVoice = ValueNotifier(false);
   Timer? _voiceTimer;
-  int _voicedTicks = 0;
+
+  /// The latest [GuidedFirstMemoryStep.voiceWindow] of meter samples, oldest first: true at speaking level.
+  final List<bool> _recentTicks = [];
 
   /// Any question heard [GuidedFirstMemoryStep.voiceToGo] of voice, so the recording is worth keeping.
   bool _heardVoice = false;
@@ -188,18 +194,21 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
     });
   }
 
-  /// Counts sound-meter samples at speaking level; [GuidedFirstMemoryStep.voiceToGo] of them is an answer.
+  /// Watches the sound meter: [GuidedFirstMemoryStep.voiceToGo] at speaking level inside the latest
+  /// [GuidedFirstMemoryStep.voiceWindow] is an answer. Each question starts again from zero.
   void _listenForVoice(bool spoken) {
     _voiceTimer?.cancel();
     _voiceTimer = null;
-    _voicedTicks = 0;
+    _recentTicks.clear();
     _questionVoice.value = false;
     if (!spoken) return;
     const tick = GuidedFirstMemoryStep.voiceTick;
+    final windowTicks = GuidedFirstMemoryStep.voiceWindow.inMilliseconds ~/ tick.inMilliseconds;
+    final neededTicks = GuidedFirstMemoryStep.voiceToGo.inMilliseconds ~/ tick.inMilliseconds;
     _voiceTimer = Timer.periodic(tick, (timer) {
-      if (_capture.level.value < GuidedFirstMemoryStep.speechLevel) return;
-      _voicedTicks++;
-      if (tick * _voicedTicks < GuidedFirstMemoryStep.voiceToGo) return;
+      _recentTicks.add(_capture.level.value >= GuidedFirstMemoryStep.speechLevel);
+      if (_recentTicks.length > windowTicks) _recentTicks.removeAt(0);
+      if (_recentTicks.where((voiced) => voiced).length < neededTicks) return;
       timer.cancel();
       _heardVoice = true;
       _questionVoice.value = true;

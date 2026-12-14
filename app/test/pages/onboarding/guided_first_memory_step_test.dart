@@ -480,6 +480,54 @@ void main() {
     await _leave(tester);
   });
 
+  testWidgets('short loud noises spread over two minutes never add up to an answer', (tester) async {
+    // On a real pendant, bumps and clicks reached speaking level for a moment now and then while
+    // nobody talked; added up over two minutes they used to turn Done on.
+    final capture = _Capture();
+    await tester.pumpWidget(_app(GuidedFirstMemoryStep(
+      deviceConnected: true,
+      capture: capture,
+      onDone: ({required bool made}) {},
+    )));
+    final l10n = AppLocalizations.of(tester.element(find.byType(GuidedFirstMemoryStep)));
+    await tester.tap(find.text(l10n.guidedFirstMemoryLetsGo));
+    await tester.pump();
+    OmiButton next() => tester.widget<OmiButton>(find.byKey(const Key('guided_first_memory_next')));
+    for (var i = 0; i < 40; i++) {
+      capture.audio.value = 0.9; // a bump: loud, but only 0.3 s
+      await tester.pump(const Duration(milliseconds: 300));
+      capture.audio.value = 0;
+      await tester.pump(const Duration(milliseconds: 2700));
+    }
+    expect(next().onPressed, isNull, reason: '12 s of short noises in 2 minutes is not a person talking');
+    // A real sentence still turns Next on.
+    capture.audio.value = 0.6;
+    await tester.pump(const Duration(milliseconds: 1100));
+    expect(next().onPressed, isNotNull);
+    await _leave(tester);
+  });
+
+  testWidgets('talk with natural pauses still counts', (tester) async {
+    final capture = _Capture();
+    await tester.pumpWidget(_app(GuidedFirstMemoryStep(
+      deviceConnected: true,
+      capture: capture,
+      onDone: ({required bool made}) {},
+    )));
+    final l10n = AppLocalizations.of(tester.element(find.byType(GuidedFirstMemoryStep)));
+    await tester.tap(find.text(l10n.guidedFirstMemoryLetsGo));
+    await tester.pump();
+    // "You can... call me... Sam": 0.4 s of voice, 0.2 s pause, three times.
+    for (var i = 0; i < 3; i++) {
+      capture.audio.value = 0.6;
+      await tester.pump(const Duration(milliseconds: 400));
+      capture.audio.value = 0;
+      await tester.pump(const Duration(milliseconds: 200));
+    }
+    expect(tester.widget<OmiButton>(find.byKey(const Key('guided_first_memory_next'))).onPressed, isNotNull);
+    await _leave(tester);
+  });
+
   testWidgets('room noise below speaking level never counts as an answer', (tester) async {
     final capture = _Capture();
     await tester.pumpWidget(_app(GuidedFirstMemoryStep(
