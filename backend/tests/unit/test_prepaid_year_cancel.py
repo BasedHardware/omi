@@ -322,7 +322,7 @@ def pro_price(monkeypatch):
 
 
 def _row(canceled):
-    kept_until = payment._cancel_grace_end(canceled, NOW, ZERO_INVOICE)
+    kept_until = payment.cancel_grace_reads.grace_end(canceled, NOW, ZERO_INVOICE)
     return payment._build_subscription_from_stripe_object(
         canceled, grant_cancel_grace=True, now=NOW, kept_until=kept_until
     )
@@ -368,9 +368,17 @@ async def test_late_invoice_paid_follows_the_same_rule(monkeypatch, pro_price, c
     monkeypatch.setattr(payment.memories_db, 'unlock_all_memories', Mock())
     monkeypatch.setattr(payment.action_items_db, 'unlock_all_action_items', Mock())
     monkeypatch.setattr(payment, 'set_credits_invalidation_signal', Mock())
+    monkeypatch.setattr(payment, 'find_active_paid_subscription_for_user', Mock(return_value=None))
 
     await payment._restore_paid_cancel_grace(ZERO_INVOICE, _canceled_now(coupon=coupon, marker=marker))
 
     assert write.called is (restored_to is not None)
     if restored_to:
         assert write.call_args.args[1]['current_period_end'] == restored_to
+
+
+def test_the_later_of_two_year_codes_is_the_year_end():
+    years = [{'coupon': {'id': COUPON}, 'end': end} for end in (YEAR_END, YEAR_END + 30 * 86400, None)]
+    for discounts in (years, years[::-1]):
+        assert prepaid_year.year_end({'discount': None, 'discounts': discounts}) == YEAR_END + 30 * 86400
+        assert prepaid_year.year_end({'discount': discounts[0], 'discounts': discounts}) == YEAR_END + 30 * 86400
