@@ -11,10 +11,11 @@ settled when its stored row is all of these:
   `v3_backfill_process_pending`, no manual End, not open, not unlocked) that Home lists, by Home's own predicate
   `is_visible_conversation`;
 - titled, and the title is not a placeholder such as "Unclear speech";
-- on Home for more than 24 hours by wall-clock settlement age (`summary_completed_at`, else `v3_first_title_at`,
-  falling back to `finished_at` only on older rows lacking both stamps) and ended more than 24 hours ago. Missing,
-  naive, malformed or reversed times count as fresh, so offline-sync cards written minutes ago from older audio are
-  still judged fresh.
+- on Home for more than 24 hours by wall-clock settlement age across every present stamp (`summary_completed_at`,
+  `v3_first_title_at`, `terminal_family_at`) and ended more than 24 hours ago. Unstamped `backfilled` rows count as
+  fresh; older non-backfilled rows lacking all three stamps fall back to `finished_at`. Missing, naive, malformed or
+  reversed times count as fresh, so offline-sync and backfilled cards written minutes ago from older audio are still
+  judged fresh.
 
 `visibility.neighbour_patches` (a full card lands beside a stored short this pass does not plan) uses the same test.
 

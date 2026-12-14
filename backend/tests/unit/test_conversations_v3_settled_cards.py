@@ -309,18 +309,37 @@ def test_a_continuation_shows_as_its_kept_owner_does():
     owner = {**deepcopy(stored), 'home_hidden': True, 'home_hidden_reason': BELOW}
     part = card('part', NOW - SETTLED, words(30), structured={'title': ''}, home_hidden=True, home_hidden_reason=BELOW)
     part[planner.HOME_OWNER_FIELD] = 'old'
-    gone = card(
-        'gone',
-        NOW - SETTLED,
-        words(30),
-        structured={'title': ''},
-        home_hidden=True,
-        home_hidden_reason=BELOW,
-        deleted=True,
-    )
-    gone[planner.HOME_OWNER_FIELD] = 'old'
-    visibility.keep_settled([owner, part, gone], {'old': stored}, NOW)
-    assert [row['home_hidden'] for row in (owner, part, gone)] == [False, False, True]
+    guarded_specs = [
+        ('gone', {'deleted': True}),
+        ('disc', {'discarded': True}),
+        ('merged', {'sync_merged_into': 'other'}),
+        ('priv', {'data_protection_level': 'private'}),
+        ('e2ee', {'data_protection_level': 'e2ee'}),
+        ('unavail', {'home_hidden_reason': 'source_unavailable'}),
+    ]
+    guarded = []
+    for cid, extra in guarded_specs:
+        row = card(
+            cid,
+            NOW - SETTLED,
+            words(30),
+            structured={'title': ''},
+            home_hidden=True,
+            home_hidden_reason=extra.get('home_hidden_reason', BELOW),
+            **{k: v for k, v in extra.items() if k != 'home_hidden_reason'},
+        )
+        row[planner.HOME_OWNER_FIELD] = 'old'
+        guarded.append(row)
+    visibility.keep_settled([owner, part, *guarded], {'old': stored}, NOW)
+    assert [owner['home_hidden'], part['home_hidden']] == [False, False]
+    assert [(row['id'], row['home_hidden'], row['home_hidden_reason']) for row in guarded] == [
+        ('gone', True, BELOW),
+        ('disc', True, BELOW),
+        ('merged', True, BELOW),
+        ('priv', True, BELOW),
+        ('e2ee', True, BELOW),
+        ('unavail', True, 'source_unavailable'),
+    ]
 
 
 @pytest.mark.parametrize(
@@ -333,14 +352,19 @@ def test_a_continuation_shows_as_its_kept_owner_does():
         {'summary_completed_at': (NOW - timedelta(minutes=1)).timestamp()},
         {'summary_completed_at': (NOW - timedelta(hours=24)).timestamp()},
         {'v3_first_title_at': NOW - timedelta(minutes=1)},
+        {'terminal_family_at': NOW - timedelta(minutes=1)},
+        {'v3_first_title_at': NOW - timedelta(hours=25), 'terminal_family_at': NOW - timedelta(minutes=1)},
+        {'backfilled': True},
+        {'backfilled': True, 'terminal_family_at': NOW - timedelta(minutes=1)},
         {'summary_completed_at': True},
         {'summary_completed_at': float('nan')},
         {'summary_completed_at': 'bad'},
         {'v3_first_title_at': datetime(2026, 12, 10, 12, 0)},  # naive datetime fails closed
+        {'terminal_family_at': datetime(2026, 12, 10, 12, 0)},  # naive datetime fails closed
     ],
 )
 def test_sync_backlog_card_from_old_audio_written_minutes_ago_is_still_judged_fresh(extra):
-    """3-day-old offline audio that just landed or still owes notes must not skip fragment cleanup."""
+    """3-day-old offline or backfilled audio that just landed or still owes notes must not skip fragment cleanup."""
     at = ended(timedelta(days=3))
     stored = card('backlog', at, words(40), home_hidden_reason=BELOW, **extra)
     late = full(at, text=words(200, 'other'), start=60.0)
@@ -354,6 +378,8 @@ def test_sync_backlog_card_from_old_audio_written_minutes_ago_is_still_judged_fr
     [
         {'summary_completed_at': (NOW - timedelta(hours=25)).timestamp()},
         {'v3_first_title_at': NOW - timedelta(hours=25)},
+        {'terminal_family_at': NOW - timedelta(hours=25)},
+        {'backfilled': True, 'terminal_family_at': NOW - timedelta(hours=25)},
     ],
 )
 def test_sync_backlog_card_settled_for_more_than_a_day_by_wall_clock_stays(extra):
