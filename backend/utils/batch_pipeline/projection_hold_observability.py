@@ -6,6 +6,7 @@ from typing import Literal, get_args
 from prometheus_client import Counter
 
 from config.policy.kill_switches import kill_switch
+from utils.observability.reasons import ProjectionTimingHoldReason, ReasonFamily, reason_label
 
 HoldReason = Literal[
     'ambiguous_generation',
@@ -26,8 +27,12 @@ logger = logging.getLogger(__name__)
 
 
 def log_projection_hold(reason: HoldReason) -> None:
-    if reason in ('segment_over_cap', 'transcript_clock'):
-        TIMING_HOLDS.labels(reason=reason).inc()
+    if reason in (ProjectionTimingHoldReason.SEGMENT_OVER_CAP, ProjectionTimingHoldReason.TRANSCRIPT_CLOCK):
+        TIMING_HOLDS.labels(
+            reason=reason_label(
+                ReasonFamily.PROJECTION_TIMING_HOLD, ProjectionTimingHoldReason(reason), ProjectionTimingHoldReason
+            )
+        ).inc()
     if kill_switch('BATCH_PIPELINE_PROJECTION_HOLD_LOG_ENABLED', log=False):
         if reason not in HOLD_REASONS:
             raise ValueError('unregistered projection hold reason')
