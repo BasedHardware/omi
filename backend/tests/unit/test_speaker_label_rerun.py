@@ -753,3 +753,428 @@ def test_past_runs_start_a_minute_apart(stored):
     assert labels.offer_past(UID, ['c1', 'c2'], execute=True) == {'enqueued': 2}
     starts = [payload['queued_at'] for _, _, _, payload, _ in stored.enqueued]
     assert starts[1] - starts[0] == labels.PAST_SPACING_SECONDS
+
+
+# Memory arming (v3_memory_pending) on unknown -> known owner discovery
+
+
+def _cas_world(monkeypatch, *, level='standard', extra=None, resolver=None):
+    from database import conversations_v3_processing as v3_processing
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreSnapshot
+    from utils.conversations.v3 import triggers
+
+    store = StrictFirestore()
+    updated_at = datetime(2026, 12, 13, 20, tzinfo=timezone.utc)
+    revision = [updated_at]
+    monkeypatch.setattr(StrictFirestoreSnapshot, 'update_time', property(lambda s: revision[0]), raising=False)
+    monkeypatch.setattr(identity_updates_db, 'get_firestore_client', lambda: store)
+    monkeypatch.setattr(conversations_db, 'invalidate_people_stats_cache', lambda *a: None)
+    monkeypatch.setenv('SPEAKER_LABEL_RERUN_ENABLED', 'true')
+    monkeypatch.setenv('SPEAKER_LABEL_RERUN_OWNERS', TAG)
+    monkeypatch.setattr(labels, '_take_daily_slot', lambda counter, now: True)
+
+    wakes = []
+    monkeypatch.setattr(triggers, 'enqueue_memory', lambda uid, **kw: wakes.append((uid, kw)) or True)
+
+    raw = _stored(
+        v3_derived=True,
+        v3_notes_written=True,
+        data_protection_level=level,
+        finalization_engine='python',
+        finalization_owner_epoch=1,
+    )
+    if extra:
+        raw.update(extra)
+    path = ('users', UID, conversations_db.conversations_collection, 'c1')
+    encoded = conversations_db.encode_conversation_for_write(UID, dict(raw), level, allow_offload=False)
+    # Preserve non-codec v3 metadata fields that encode_conversation_for_write omits when only coding payload.
+    for key, value in raw.items():
+        if key not in encoded:
+            encoded[key] = value
+    store.rows[path] = encoded
+
+    def read_conv(uid, cid):
+        if (uid, cid) != (UID, 'c1') or path not in store.rows:
+            return None
+        row = conversations_db.prepare_conversation_for_read(dict(store.rows[path]), uid)
+        row['updated_at'] = updated_at
+        return row
+
+    monkeypatch.setattr(conversations_db, 'get_conversation', read_conv)
+
+    def default_resolve(uid, conversation, **kwargs):
+        conversation.speaker_resolution = ConversationSpeakers(status='resolved', version=1)
+        conversation.transcript_segments[0].is_user = True
+        conversation.transcript_segments[0].speaker_identity_status = 'user'
+        conversation.transcript_segments[0].speaker_match_source = 'conversation_voice'
+        conversation.transcript_segments[0].speaker_label_source = 'auto'
+        return True
+
+    monkeypatch.setattr(stage, 'resolve_speakers_for_processing', resolver or default_resolve)
+
+    def run_now():
+        decoded = read_conv(UID, 'c1')
+        membership = transcript_membership(decoded['transcript_segments'])
+        return labels.run(UID, 'c1', membership, int(time.time()) - 300)['outcome']
+
+    def expected_hash(segments):
+        row = read_conv(UID, 'c1')
+        row['transcript_segments'] = segments
+        return v3_processing.processing_hash(row)
+
+    return SimpleNamespace(
+        store=store,
+        path=path,
+        revision=revision,
+        wakes=wakes,
+        run_now=run_now,
+        read_conv=read_conv,
+        expected_hash=expected_hash,
+    )
+
+
+@pytest.mark.parametrize('level', ['standard', 'enhanced'])
+def test_unknown_to_known_owner_on_eligible_v3_card_arms_memory_atomically_and_wakes(env, monkeypatch, level):
+    world = _cas_world(monkeypatch, level=level)
+    assert world.run_now() == 'committed'
+    stored_row = world.store.rows[world.path]
+    decoded = world.read_conv(UID, 'c1')
+    assert decoded['speaker_resolution']['status'] == 'resolved'
+    assert decoded['transcript_segments'][0]['is_user'] is True
+    want_hash = world.expected_hash(decoded['transcript_segments'])
+    assert stored_row['v3_memory_pending'] is True
+    assert stored_row['v3_memory_hash'] == want_hash
+    assert stored_row['v3_memory_attempts'] == 0
+    assert stored_row['v3_memory_claim_until'] is None
+    assert world.wakes == [(UID, {})]
+    assert not stored_row.get('v3_created_pending')
+    assert not stored_row.get('v3_process_pending')
+
+
+def test_already_known_owner_before_rerun_does_not_arm_memory(env, monkeypatch):
+    def resolve_more(uid, conversation, **kwargs):
+        conversation.speaker_resolution = ConversationSpeakers(status='resolved', version=1)
+        conversation.transcript_segments[1].is_user = True
+        return True
+
+    conv = _conversation([0, 1, 2])
+    conv.transcript_segments[0].is_user = True
+    conv.transcript_segments[0].speaker_identity_status = 'user'
+    conv.transcript_segments[0].speaker_match_source = 'conversation_voice'
+    world = _cas_world(
+        monkeypatch,
+        extra={'transcript_segments': [s.model_dump() for s in conv.transcript_segments]},
+        resolver=resolve_more,
+    )
+    assert world.run_now() == 'committed'
+    stored_row = world.store.rows[world.path]
+    assert world.read_conv(UID, 'c1')['transcript_segments'][1]['is_user'] is True
+    assert 'v3_memory_pending' not in stored_row
+    assert world.wakes == []
+
+
+def test_still_unknown_owner_after_rerun_does_not_arm_memory(env, monkeypatch):
+    def resolve_other_person(uid, conversation, **kwargs):
+        conversation.speaker_resolution = ConversationSpeakers(status='resolved', version=1)
+        conversation.transcript_segments[0].is_user = False
+        conversation.transcript_segments[0].person_id = 'person-1'
+        conversation.transcript_segments[0].speaker_identity_status = 'not_user'
+        return True
+
+    world = _cas_world(monkeypatch, resolver=resolve_other_person)
+    assert world.run_now() == 'committed'
+    stored_row = world.store.rows[world.path]
+    assert world.read_conv(UID, 'c1')['transcript_segments'][0]['person_id'] == 'person-1'
+    assert 'v3_memory_pending' not in stored_row
+    assert world.wakes == []
+
+
+@pytest.mark.parametrize(
+    'marker_kind',
+    [
+        'already_extracted_same_hash',
+        'already_armed_same_hash',
+        'already_armed_no_hash',
+        'memory_done',
+        'memories_extracted',
+    ],
+)
+def test_memory_arm_is_idempotent_and_never_rearms_same_content(env, monkeypatch, marker_kind):
+    from database import conversations_v3_processing as v3_processing
+
+    base_world = _cas_world(monkeypatch)
+    base_conv = base_world.read_conv(UID, 'c1')
+    resolved_segments = [dict(s) for s in base_conv['transcript_segments']]
+    resolved_segments[0].update(
+        is_user=True,
+        speaker_identity_status='user',
+        speaker_match_source='conversation_voice',
+        speaker_label_source='auto',
+    )
+    resolved_hash = v3_processing.processing_hash({**base_conv, 'transcript_segments': resolved_segments})
+
+    if marker_kind == 'already_extracted_same_hash':
+        extra = {'v3_memory_pending': False, 'v3_memory_hash': resolved_hash, 'v3_memory_attempts': 1}
+    elif marker_kind == 'already_armed_same_hash':
+        extra = {'v3_memory_pending': True, 'v3_memory_hash': resolved_hash, 'v3_memory_attempts': 2}
+    elif marker_kind == 'already_armed_no_hash':
+        extra = {'v3_memory_pending': True, 'v3_memory_attempts': 2}
+    elif marker_kind == 'memory_done':
+        extra = {'v3_memory_done': True}
+    else:
+        extra = {'v3_memories_extracted': True}
+
+    world = _cas_world(monkeypatch, extra=extra)
+    assert world.run_now() == 'committed'
+    stored_row = world.store.rows[world.path]
+    assert world.wakes == []
+    assert stored_row.get('v3_memory_pending') is extra.get('v3_memory_pending')
+    assert stored_row.get('v3_memory_attempts') == extra.get('v3_memory_attempts')
+
+
+def test_prior_unknown_owner_extraction_is_rearmed_on_owner_discovery(env, monkeypatch):
+    from database import conversations_v3_processing as v3_processing
+
+    probe = _cas_world(monkeypatch)
+    old_hash = v3_processing.processing_hash(probe.read_conv(UID, 'c1'))
+    world = _cas_world(
+        monkeypatch,
+        extra={
+            'v3_memory_pending': False,
+            'v3_memory_hash': old_hash,
+            'v3_memory_attempts': 1,
+            'l1_llm_input_hash': 'prior-unknown-l1-digest',
+        },
+    )
+    assert world.run_now() == 'committed'
+    stored_row = world.store.rows[world.path]
+    decoded = world.read_conv(UID, 'c1')
+    assert stored_row['v3_memory_pending'] is True
+    assert stored_row['v3_memory_hash'] == world.expected_hash(decoded['transcript_segments'])
+    assert stored_row['v3_memory_hash'] != old_hash
+    assert stored_row['v3_memory_attempts'] == 0
+    assert world.wakes == [(UID, {})]
+
+
+def test_inflight_old_hash_extraction_is_fenced_with_new_hash(env, monkeypatch):
+    from datetime import timedelta
+    from database import conversations_v3_processing as v3_processing
+
+    probe = _cas_world(monkeypatch)
+    old_hash = v3_processing.processing_hash(probe.read_conv(UID, 'c1'))
+    world = _cas_world(
+        monkeypatch,
+        extra={
+            'v3_memory_pending': True,
+            'v3_memory_hash': old_hash,
+            'v3_memory_attempts': 1,
+            'v3_memory_claim_until': datetime(2026, 12, 13, 20, 5, tzinfo=timezone.utc) + timedelta(minutes=5),
+        },
+    )
+    assert world.run_now() == 'committed'
+    stored_row = world.store.rows[world.path]
+    decoded = world.read_conv(UID, 'c1')
+    new_hash = world.expected_hash(decoded['transcript_segments'])
+    assert stored_row['v3_memory_pending'] is True
+    assert stored_row['v3_memory_hash'] == new_hash
+    assert stored_row['v3_memory_attempts'] == 0
+    assert stored_row['v3_memory_claim_until'] is None
+    assert world.wakes == [(UID, {})]
+
+
+@pytest.mark.parametrize(
+    'extra',
+    [
+        {'v3_derived': False},
+        {'backfilled': True},
+        {'processing_tier': 'historical'},
+        {'home_hidden': True},
+        {
+            'home_hidden_reason': 'below_word_minimum',
+            'transcript_segments': [
+                {
+                    'id': 's0',
+                    'text': ' '.join(['word'] * 160),
+                    'speaker': 'SPEAKER_0',
+                    'speaker_id': 0,
+                    'speaker_id_scope': 'sync:0',
+                    'is_user': False,
+                    'start': 0.0,
+                    'end': 8.0,
+                }
+            ],
+        },
+        {'data_protection_level': 'private'},
+        {'data_protection_level': 'e2ee'},
+        {'terminal_no_derived_effects': True},
+        {'v3_process_failed': True},
+        {'v3_process_pending': True},
+        {'v3_unlocked': True},
+        {'v3_end_record': True},
+        {'kind': 'media'},
+        {'content_kind': 'noise'},
+        {'structured': {'title_provenance': 'server_minimum'}},
+        {'relevance_decision': {'verdict': 'discard'}},
+        {'finalization_engine': 'go', 'finalization_owner_epoch': 1},
+    ],
+)
+def test_ineligible_rows_commit_labels_without_arming_memory(env, monkeypatch, extra):
+    world = _cas_world(monkeypatch, extra=extra)
+    assert world.run_now() == 'committed'
+    stored_row = world.store.rows[world.path]
+    assert world.read_conv(UID, 'c1')['transcript_segments'][0]['is_user'] is True
+    assert 'v3_memory_pending' not in stored_row
+    assert world.wakes == []
+
+
+def test_cas_refusal_writes_neither_segments_nor_memory_pending_and_sends_no_wake(env, monkeypatch):
+    from datetime import timedelta
+
+    world = _cas_world(monkeypatch)
+
+    # Concurrent edit advances the document revision after get_conversation read.
+    def read_stale(uid, cid):
+        row = conversations_db.prepare_conversation_for_read(dict(world.store.rows[world.path]), uid)
+        row['updated_at'] = world.revision[0] - timedelta(seconds=10)
+        return row
+
+    monkeypatch.setattr(conversations_db, 'get_conversation', read_stale)
+    membership = transcript_membership(read_stale(UID, 'c1')['transcript_segments'])
+    assert labels.run(UID, 'c1', membership)['outcome'] == 'cas_refused'
+    stored_row = world.store.rows[world.path]
+    decoded = conversations_db.prepare_conversation_for_read(dict(stored_row), UID)
+    assert decoded['transcript_segments'][0]['is_user'] is False
+    assert 'v3_memory_pending' not in stored_row
+    assert world.wakes == []
+
+
+def test_cas_soft_deleted_in_store_refuses_both_segments_and_memory_pending(env, monkeypatch):
+    world = _cas_world(monkeypatch)
+    stale_row = world.read_conv(UID, 'c1')
+    membership = transcript_membership(stale_row['transcript_segments'])
+    monkeypatch.setattr(conversations_db, 'get_conversation', lambda uid, cid: stale_row)
+    world.store.rows[world.path]['deleted'] = True
+    assert labels.run(UID, 'c1', membership)['outcome'] == 'cas_refused'
+    assert 'v3_memory_pending' not in world.store.rows[world.path]
+    assert world.wakes == []
+
+
+def test_memory_arm_and_drain_trigger_zero_notifications_webhooks_exports_or_summary_rewrites(env, monkeypatch):
+    from database import conversations_v3_processing as v3_processing
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreSnapshot
+    from utils.conversations import process_conversation as pc
+    from utils.conversations.v3 import created, memory as v3_memory
+    import utils.app_integrations as app_integrations
+    import utils.notifications as notifications
+
+    monkeypatch.setattr(
+        StrictFirestoreSnapshot, 'id', property(lambda s: s.reference.id if s.reference else 'c1'), raising=False
+    )
+    world = _cas_world(
+        monkeypatch,
+        extra={
+            'transcript_segments': [
+                {
+                    'id': 's0',
+                    'text': 'My name is Sam and I design kitchens in Leeds for clients every week and keep detailed project notes.',
+                    'speaker': 'SPEAKER_0',
+                    'speaker_id': 0,
+                    'speaker_id_scope': 'sync:0',
+                    'is_user': False,
+                    'start': 0.0,
+                    'end': 8.0,
+                }
+            ]
+        },
+    )
+    assert world.run_now() == 'committed'
+    assert world.store.rows[world.path]['v3_memory_pending'] is True
+    assert world.wakes == [(UID, {})]
+
+    # Now drain the armed v3_memory_pending obligation and assert zero side-effects beyond memory extraction.
+    monkeypatch.setattr(v3_processing.store, 'get_firestore_client', lambda: world.store)
+    monkeypatch.setattr(v3_processing, 'acquire_memory_lock', lambda uid, token: True)
+    monkeypatch.setattr(v3_processing, 'release_memory_lock', lambda uid, token: None)
+    monkeypatch.setattr(v3_processing, 'require_memory_source_active', lambda *a, **kw: None)
+    monkeypatch.setattr(
+        v3_processing,
+        'pending_memory',
+        lambda uid, **kw: (
+            [
+                (
+                    'c1',
+                    world.store.rows[world.path].get('v3_memory_hash'),
+                    int(world.store.rows[world.path].get('v3_memory_attempts') or 0),
+                )
+            ]
+            if world.store.rows[world.path].get('v3_memory_pending')
+            else []
+        ),
+    )
+    monkeypatch.setattr(
+        v3_processing.store,
+        'user_conversations',
+        lambda client, uid: client.collection('users')
+        .document(uid)
+        .collection(conversations_db.conversations_collection),
+    )
+
+    extracted_calls = []
+    monkeypatch.setattr(v3_memory, 'extract_memories', lambda uid, conv, **kw: extracted_calls.append((uid, conv)))
+    forbidden = Mock(side_effect=AssertionError('must never be called'))
+    monkeypatch.setattr(app_integrations, 'trigger_external_integrations', forbidden)
+    monkeypatch.setattr(notifications, 'send_notification', forbidden)
+    monkeypatch.setattr(notifications, 'send_notification_async', forbidden)
+    monkeypatch.setattr(created, 'deliver', forbidden)
+    monkeypatch.setattr(pc, 'process_conversation', forbidden)
+    monkeypatch.setattr(pc, '_save_action_items', forbidden)
+
+    import asyncio
+
+    assert asyncio.run(v3_memory.run_task(UID)) == 'done'
+    assert len(extracted_calls) == 1
+    assert extracted_calls[0][1].transcript_segments[0].is_user is True
+    assert world.store.rows[world.path]['v3_memory_pending'] is False
+    assert not world.store.rows[world.path].get('v3_created_pending')
+    assert not world.store.rows[world.path].get('v3_process_pending')
+    assert forbidden.call_count == 0
+
+
+def test_memory_wake_failure_keeps_committed_labels_and_pending_marker(env, monkeypatch):
+    from utils.conversations.v3 import triggers
+
+    world = _cas_world(monkeypatch)
+    fallbacks = Mock()
+    monkeypatch.setattr(labels, 'record_fallback', fallbacks)
+    monkeypatch.setattr(triggers, 'enqueue_memory', Mock(side_effect=RuntimeError('tasks down')))
+    assert world.run_now() == 'committed'
+    assert world.store.rows[world.path]['v3_memory_pending'] is True
+    assert world.read_conv(UID, 'c1')['transcript_segments'][0]['is_user'] is True
+    assert fallbacks.call_args.kwargs['from_mode'] == 'speaker_label_rerun_memory'
+
+
+def test_manual_assignment_overlay_owner_is_hashed_and_armed_in_cas(env, monkeypatch):
+    def resolve_non_owner_only(uid, conversation, **kwargs):
+        conversation.speaker_resolution = ConversationSpeakers(status='resolved', version=1)
+        return True
+
+    world = _cas_world(
+        monkeypatch,
+        extra={'manual_speaker_assignments': {'speakers': {'0': {'is_user': True}}}},
+        resolver=resolve_non_owner_only,
+    )
+    assert world.run_now() == 'committed'
+    decoded = world.read_conv(UID, 'c1')
+    assert decoded['transcript_segments'][0]['is_user'] is True
+    assert world.store.rows[world.path]['v3_memory_pending'] is True
+    assert world.store.rows[world.path]['v3_memory_hash'] == world.expected_hash(decoded['transcript_segments'])
+    assert world.wakes == [(UID, {})]
+
+
+def test_off_by_default_runs_nothing_and_arms_no_memory(env, monkeypatch):
+    world = _cas_world(monkeypatch)
+    monkeypatch.delenv('SPEAKER_LABEL_RERUN_ENABLED', raising=False)
+    membership = transcript_membership(world.read_conv(UID, 'c1')['transcript_segments'])
+    assert labels.run(UID, 'c1', membership)['outcome'] == 'skipped_off'
+    assert 'v3_memory_pending' not in world.store.rows[world.path]
+    assert world.wakes == []

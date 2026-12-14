@@ -8,9 +8,12 @@ resolves again with the full ceiling (``speaker_budget`` path ``labels``).
 
 It writes only when the voices resolve, and only speaker fields, through the row-revision CAS of
 ``persist_speaker_resolution_if_current``: any write meanwhile (a rename, a new pass, a deletion) refuses it, and
-the person's own names are applied on top. No summary, tasks, memories, pushes, mail or webhooks. No final pass
-(``final_pass_runner`` is a no-op) and no owner-profile repair. Speaker evidence the resolver stores as a child
-document may be written by a run whose CAS is then refused; it never changes the conversation row.
+the person's own names are applied on top. When an eligible, visible v3-derived conversation transitions from
+owner-unknown to owner-known (and was not already armed or extracted for that resolved content), it atomically
+arms ``v3_memory_pending`` in the same CAS transaction and wakes the v3 memory stage. No summary rewrite, tasks,
+pushes, mail, webhooks or ``v3_created_pending``. No final pass (``final_pass_runner`` is a no-op) and no
+owner-profile repair. Speaker evidence the resolver stores as a child document may be written by a run whose CAS
+is then refused; it never changes the conversation row.
 
 Cost is bounded per UTC day twice in Redis: queued runs at offer time and started runs (retries included).
 
@@ -260,6 +263,92 @@ def _take_run_slot() -> str:
         return 'skipped_cap_unavailable'  # Fails closed: no count, no run.
 
 
+def _segment_is_owner(segment: Any) -> bool:
+    if isinstance(segment, Mapping):
+        return segment.get('is_user') is True and not segment.get('person_id')
+    return getattr(segment, 'is_user', None) is True and not getattr(segment, 'person_id', None)
+
+
+def _eligible_for_memory_arm(current: Mapping[str, Any], after_segments: list[dict[str, Any]]) -> bool:
+    from config import historical_tier
+    from database import conversations as conversations_db
+    from models.finalization_owner import python_owns_finalization
+    from utils.conversations.admission import PASSIVE_CONTENT_KINDS, PASSIVE_KINDS
+    from utils.conversations.fragment_visibility import is_relevance_discarded
+    from utils.conversations.minimum_derived import no_side_calls
+    from utils.conversations.v3 import policy
+    from utils.conversations.v3.word_floor import BELOW_MINIMUM_REASONS
+
+    if not current or not python_owns_finalization(current) or not policy.memory_eligible(current):
+        return False
+    if current.get('status') != 'completed' or conversations_db.is_soft_deleted(current):
+        return False
+    if current.get('sync_merged_into') or is_relevance_discarded(current):
+        return False
+    if not conversations_db.is_visible_conversation(current, hide_home=True, presentation=True):
+        return False
+    if current.get('data_protection_level') in ('private', 'e2ee') or not current.get('private_cloud_sync_enabled'):
+        return False
+    if current.get('backfilled') or historical_tier.is_historical(current):
+        return False
+    if current.get('terminal_no_derived_effects') or current.get('home_hidden_reason') in BELOW_MINIMUM_REASONS:
+        return False
+    if current.get('v3_process_pending') or current.get('v3_unlocked') or current.get(policy.END_RECORD):
+        return False
+    if current.get('kind') in PASSIVE_KINDS or current.get('content_kind') in PASSIVE_CONTENT_KINDS:
+        return False
+    return not no_side_calls({**current, 'transcript_segments': after_segments})
+
+
+def _memory_patch_for_rerun(
+    current: Mapping[str, Any],
+    get_before_segments: Any,
+    after_segments: list[dict[str, Any]],
+) -> Optional[dict[str, Any]]:
+    """Arm ``v3_memory_pending`` only on an eligible v3 row transitioning owner unknown -> known, idempotently."""
+    from database import conversations_v3_processing as v3_processing
+
+    if not _eligible_for_memory_arm(current, after_segments):
+        return None
+    if current.get('v3_memory_done') or current.get('v3_memories_extracted'):
+        return None
+    if not any(_segment_is_owner(segment) for segment in after_segments):
+        return None
+    before_segments = get_before_segments()
+    if any(_segment_is_owner(segment) for segment in before_segments):
+        return None
+    content_hash = v3_processing.processing_hash({**current, 'transcript_segments': after_segments})
+    if current.get('v3_memory_hash') == content_hash:
+        return None
+    if current.get(v3_processing.MEMORY_PENDING_FIELD) is True:
+        before_hash = v3_processing.processing_hash({**current, 'transcript_segments': before_segments})
+        if current.get('v3_memory_claim_until') is None or current.get('v3_memory_hash') != before_hash:
+            return None
+    return v3_processing.memory_patch(content_hash)
+
+
+def _wake_memory(uid: str) -> None:
+    from utils.conversations.v3 import triggers
+
+    try:
+        triggers.enqueue_memory(uid)
+    except Exception as error:
+        _count('memory', 'wake_failed')
+        record_fallback(
+            component='other',
+            from_mode='speaker_label_rerun_memory',
+            to_mode='redrive_sweep',
+            reason='enqueue_failed',
+            outcome='degraded',
+            log=logger,
+        )
+        logger.warning(
+            'event=speaker_label_rerun stage=memory_wake outcome=failed owner=%s exception_type=%s',
+            config.owner_tag(uid),
+            type(error).__name__,
+        )
+
+
 def run(uid: str, conversation_id: str, membership: str, queued_at: Optional[int] = None) -> dict:
     """One labels-only run. Returns ``{'outcome': ...}``; never raises."""
     from database import conversations as conversations_db
@@ -270,6 +359,7 @@ def run(uid: str, conversation_id: str, membership: str, queued_at: Optional[int
     if queued_at is not None:
         QUEUE_AGE_SECONDS.observe(max(0.0, time.time() - (queued_at + config.delay_seconds())))
     outcome = 'failed'
+    armed = [False]
     started = time.monotonic()
     try:
         if not config.owner_admitted(uid):
@@ -299,8 +389,18 @@ def run(uid: str, conversation_id: str, membership: str, queued_at: Optional[int
         if status != 'resolved':
             outcome = 'not_resolved'
             return {'outcome': outcome}
+
+        def on_memory_armed() -> None:
+            armed[0] = True
+            _count('memory', 'armed')
+            _wake_memory(uid)
+
         committed = identity_updates_db.persist_speaker_resolution_if_current(
-            uid, conversation.model_dump(), expected_updated_at=raw['updated_at']
+            uid,
+            conversation.model_dump(),
+            expected_updated_at=raw['updated_at'],
+            memory_patch_builder=_memory_patch_for_rerun,
+            on_memory_armed=on_memory_armed,
         )
         outcome = 'committed' if committed else 'cas_refused'
         return {'outcome': outcome}
@@ -310,8 +410,9 @@ def run(uid: str, conversation_id: str, membership: str, queued_at: Optional[int
     finally:
         _count('run', outcome)
         logger.info(
-            'event=speaker_label_rerun stage=run outcome=%s owner=%s elapsed_s=%.1f',
+            'event=speaker_label_rerun stage=run outcome=%s memory_armed=%s owner=%s elapsed_s=%.1f',
             outcome,
+            str(armed[0]).lower(),
             config.owner_tag(uid),
             time.monotonic() - started,
         )
@@ -321,7 +422,7 @@ def _slots() -> threading.BoundedSemaphore:
     global _SLOTS
     with _SLOTS_LOCK:
         if _SLOTS is None:
-            _SLOTS = threading.BoundedSemaphore(config.concurrency())
+            _SLOTS = threading.BoundedSemaphore(config.concurrency())  # pyright: ignore[reportConstantRedefinition]
         return _SLOTS
 
 
@@ -330,7 +431,12 @@ def parse_task(payload: object) -> Optional[tuple[str, str, str, Optional[int]]]
         return None
     uid, conversation_id, membership = payload.get('uid'), payload.get('conversation_id'), payload.get('membership')
     queued_at = payload.get('queued_at')
-    if not all(isinstance(value, str) and 0 < len(value) <= 128 for value in (uid, conversation_id)):
+    if (
+        not isinstance(uid, str)
+        or not isinstance(conversation_id, str)
+        or not 0 < len(uid) <= 128
+        or not 0 < len(conversation_id) <= 128
+    ):
         return None
     if not isinstance(membership, str) or not re.fullmatch('[0-9a-f]{64}', membership):
         return None

@@ -18,9 +18,17 @@
   retry) run on the bounded `speaker_label_offer` executor; a full queue drops the offer.
 - The task reads the stored row and runs the resolver again with the full ceiling (`speaker_budget` path `labels`,
   120 s on backend-sync, with no notes reserve). It runs without the final pass and without owner-profile repair.
-- It writes only a resolved result, and only speaker fields, through `persist_speaker_resolution_if_current`: any
-  write meanwhile refuses it, and the person's own names are applied on top. No summary, tasks, memories, pushes,
-  mail or webhooks.
+- It writes only a resolved result, and only speaker fields (plus `v3_memory_pending` / `v3_memory_hash` when
+  arming memory extraction below), through `persist_speaker_resolution_if_current`: any write meanwhile refuses it,
+  and the person's own names are applied on top.
+- **Memory arming on owner discovery:** when an eligible, completed, visible v3-derived conversation (not
+  deleted, discarded, locked, private, e2ee, backfilled, historical, `terminal_no_derived_effects`, passive,
+  `server_minimum`, or `v3_process_pending`) transitions from owner-unknown (no `is_user=True` segment) before the
+  rerun to owner-known (at least one `is_user=True` segment) after it, and was not already armed or extracted for
+  that resolved content (`v3_memory_hash`, `v3_memory_pending`, `v3_memory_done`, `v3_memories_extracted`), the same
+  CAS transaction atomically arms `v3_memory_pending` and wakes the v3 memory stage (`triggers.enqueue_memory`).
+  If the owner was already known before the rerun or stays unknown after it, nothing is armed. Zero summary
+  rewrites, tasks, `v3_created_pending`, pushes, mail or webhooks.
 - It skips a row that is not completed, is deleted, discarded or locked, is a desktop or phone recording, has
   private cloud off, was split by the final pass, is already resolved, or whose transcript changed since the offer.
   The source, private-cloud and split checks also run at offer time, so such rows use no cap slot.
