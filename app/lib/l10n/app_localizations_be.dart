@@ -17528,4 +17528,10 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Праект';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Чакае загрузкі';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Толькі на прыладзе';
 }

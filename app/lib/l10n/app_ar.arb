@@ -5221,5 +5221,7 @@
     "projectUseTask": "استخدام هذه المهمة",
     "projectChooseTitle": "اختيار مهمة",
     "projectCreatedFeedback": "تم إنشاء المشروع",
-    "taskProjectPickerTitle": "المشروع"
+    "taskProjectPickerTitle": "المشروع",
+    "syncDetailsWaitingToUpload": "في انتظار الرفع",
+    "syncDetailsOnDeviceOnly": "على الجهاز فقط"
 }

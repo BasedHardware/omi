@@ -17492,4 +17492,10 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'प्रोजेक्ट';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'अपलोडसाठी प्रतीक्षेत';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'फक्त डिव्हाइसवर';
 }

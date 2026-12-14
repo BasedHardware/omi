@@ -17542,4 +17542,10 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Project';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Wacht op upload';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Alleen op apparaat';
 }

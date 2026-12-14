@@ -17487,4 +17487,10 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Projekt';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Čaká na nahranie';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Iba v zariadení';
 }

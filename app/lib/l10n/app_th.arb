@@ -5221,5 +5221,7 @@
     "projectUseTask": "ใช้งานนี้",
     "projectChooseTitle": "เลือกงาน",
     "projectCreatedFeedback": "สร้างโปรเจกต์แล้ว",
-    "taskProjectPickerTitle": "โปรเจกต์"
+    "taskProjectPickerTitle": "โปรเจกต์",
+    "syncDetailsWaitingToUpload": "กำลังรออัปโหลด",
+    "syncDetailsOnDeviceOnly": "อยู่ในอุปกรณ์เท่านั้น"
 }

@@ -5221,5 +5221,7 @@
     "projectUseTask": "이 작업 사용",
     "projectChooseTitle": "작업 선택",
     "projectCreatedFeedback": "프로젝트가 생성되었습니다",
-    "taskProjectPickerTitle": "프로젝트"
+    "taskProjectPickerTitle": "프로젝트",
+    "syncDetailsWaitingToUpload": "업로드 대기 중",
+    "syncDetailsOnDeviceOnly": "기기에만 저장됨"
 }

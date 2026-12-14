@@ -5221,5 +5221,7 @@
     "projectUseTask": "Deze taak gebruiken",
     "projectChooseTitle": "Kies een taak",
     "projectCreatedFeedback": "Project gemaakt",
-    "taskProjectPickerTitle": "Project"
+    "taskProjectPickerTitle": "Project",
+    "syncDetailsWaitingToUpload": "Wacht op upload",
+    "syncDetailsOnDeviceOnly": "Alleen op apparaat"
 }

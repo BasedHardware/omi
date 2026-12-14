@@ -5221,5 +5221,7 @@
     "projectUseTask": "इस कार्य का उपयोग करें",
     "projectChooseTitle": "कार्य चुनें",
     "projectCreatedFeedback": "प्रोजेक्ट बनाया गया",
-    "taskProjectPickerTitle": "प्रोजेक्ट"
+    "taskProjectPickerTitle": "प्रोजेक्ट",
+    "syncDetailsWaitingToUpload": "अपलोड होने की प्रतीक्षा में",
+    "syncDetailsOnDeviceOnly": "केवल डिवाइस पर"
 }
