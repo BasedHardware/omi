@@ -4,6 +4,13 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:omi/utils/logger.dart';
 
+class SyncTransferLeaseUnavailable implements Exception {
+  const SyncTransferLeaseUnavailable();
+
+  @override
+  String toString() => 'Android recording sync keep-alive is unavailable';
+}
+
 /// Mobile refcount around bounded native recording-transfer execution.
 ///
 /// Acquiring the first ref starts [SyncTransferForegroundService] (dataSync FGS
@@ -24,7 +31,7 @@ class SyncTransferKeepAlive {
     // Production uses the channel for both directions. Tests that replace the
     // native start/stop calls need no binary messenger unless they explicitly
     // inject a handler installer.
-    if (_isIOS() && (installNativeHandler != null || (start == null && stop == null))) {
+    if ((_isAndroid() || _isIOS()) && (installNativeHandler != null || (start == null && stop == null))) {
       (installNativeHandler ?? channel.setMethodCallHandler)(_handleNativeCall);
     }
   }
@@ -43,17 +50,19 @@ class SyncTransferKeepAlive {
 
   int _refs = 0;
   int _leaseGeneration = 0;
+  Future<bool>? _androidStart;
 
   /// Visible to tests and diagnostics.
   int get refCount => _refs;
 
-  bool get isHeld => _refs > 0;
+  bool get isHeld => _refs > 0 && _androidStart == null;
 
   Future<dynamic> _handleNativeCall(MethodCall call) async {
     if (call.method != 'expired') return null;
-    _leaseGeneration++;
-    _refs = 0;
     final arguments = call.arguments;
+    final generation = arguments is Map ? arguments['generation'] : null;
+    if (generation != null && generation != _leaseGeneration) return null;
+    _retireLease();
     final reason = arguments is Map ? arguments['reason'] : null;
     Logger.debug('SyncTransferKeepAlive: native lease ended (${reason ?? 'expired'})');
     return null;
@@ -64,37 +73,66 @@ class SyncTransferKeepAlive {
   Future<Future<void> Function()> acquireScoped() async {
     final generation = _leaseGeneration;
     _refs++;
-    if (_refs == 1) await _invokeStart();
+    if (_isAndroid()) {
+      if (_refs == 1) _androidStart = _invokeStart(generation);
+      final start = _androidStart;
+      if (start != null) {
+        final accepted = await start;
+        if (generation != _leaseGeneration) throw const SyncTransferLeaseUnavailable();
+        _androidStart = null;
+        if (!accepted) {
+          _retireLease();
+          throw const SyncTransferLeaseUnavailable();
+        }
+      }
+    } else if (_refs == 1) {
+      await _invokeStart(generation);
+    }
 
     var released = false;
     return () async {
       if (released || generation != _leaseGeneration) return;
       released = true;
       _refs--;
-      if (_refs == 0) await _invokeStop();
+      if (_refs == 0) {
+        _retireLease();
+        await _invokeStop();
+      }
     };
   }
 
   /// Drop every ref and stop the native service. Used by cancel and dispose so
   /// the notification cannot outlive the transfer the user just stopped.
   Future<void> releaseAll() async {
-    _leaseGeneration++;
-    if (_refs == 0) return;
-    _refs = 0;
-    await _invokeStop();
+    final hadRefs = _refs > 0;
+    _retireLease();
+    if (hadRefs) await _invokeStop();
   }
 
-  Future<void> _invokeStart() async {
-    if (!_isAndroid() && !_isIOS()) return;
+  void _retireLease() {
+    _leaseGeneration++;
+    _refs = 0;
+    _androidStart = null;
+  }
+
+  Future<bool> _invokeStart(int generation) async {
+    if (!_isAndroid() && !_isIOS()) return true;
     try {
       final start = _start;
       if (start != null) {
         await start();
-        return;
+        return true;
+      }
+      if (_isAndroid()) {
+        final accepted = await channel.invokeMethod<bool>('start', {'generation': generation});
+        if (accepted != true) Logger.debug('SyncTransferKeepAlive: Android refused the native lease');
+        return accepted == true;
       }
       await channel.invokeMethod<void>('start');
+      return true;
     } catch (error) {
       Logger.debug('SyncTransferKeepAlive: start failed: $error');
+      return false;
     }
   }
 

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/services/wals/recording_transfer_coordinator.dart';
+import 'package:omi/services/wals/sync_transfer_keep_alive.dart';
 import 'package:omi/services/wals/sync_wake_scope.dart';
 import 'package:omi/utils/reliability_experiments.dart';
 import 'package:omi/services/wals/pendant_ring_custody.dart' show ringDrainRecoveryEnabled;
@@ -533,6 +534,32 @@ void main() {
 
       expect(released, 1);
       expect(harness.scheduledCooldowns, hasLength(1));
+    });
+
+    test('a refused Android lease leaves WALs queued until a later wake', () async {
+      final refused = Completer<void>();
+      var starts = 0;
+      final harness = _TransferHarness(
+        acquireTransferLease: () async {
+          starts++;
+          if (starts == 1) await refused.future;
+          return () async {};
+        },
+      );
+      addTearDown(harness.dispose);
+
+      final initial = harness.coordinator.wake(WakeTrigger.startup);
+      final coalesced = harness.coordinator.wake(WakeTrigger.connectivityRestored);
+      refused.completeError(const SyncTransferLeaseUnavailable());
+      await Future.wait([initial, coalesced]);
+      expect(starts, 1);
+      expect(harness.drainedWalIds, isEmpty);
+      expect(harness.backlog, ['wal-1']);
+      expect(harness.scheduledCooldowns, isEmpty);
+
+      await harness.coordinator.wake(WakeTrigger.foregrounded);
+      expect(starts, 2);
+      expect(harness.drainedWalIds, ['wal-1']);
     });
 
     for (final hook in ['start', 'finish']) {

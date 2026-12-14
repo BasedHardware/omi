@@ -1248,13 +1248,11 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     if (!_isCurrent(generation)) return null;
     _admittedWorkGeneration = generation;
     _uploadedWalIdsAtSyncStart = uploadedWals.map((w) => w.id).toSet();
-    final release = await _keepAlive.acquireScoped();
-    if (!_isCurrent(generation) || cancelled?.call() == true) {
-      await release();
-      return null;
-    }
+    Future<void> Function()? release;
     final work = _syncWorkToken = lagWork.begin(LagWork.sync);
     try {
+      release = await _keepAlive.acquireScoped();
+      if (!_isCurrent(generation) || cancelled?.call() == true) return null;
       _updateSyncState(_syncState.toSyncing(), generation);
 
       // Check for SD card WALs - if present, log two-phase sync
@@ -1367,7 +1365,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
       lagWork.end(work);
       if (_syncWorkToken == work) _syncWorkToken = 0;
       if (_phaseWorkGeneration == generation) _endPhaseWork();
-      await release();
+      await release?.call();
       // Use the admitted token, never a fresh `_sessionGeneration` read: a
       // finally refresh that recaptured would load this session's WAL list
       // into the account that replaced it, and `_recordNewlyAcceptedUploads`
@@ -1738,11 +1736,11 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
       return;
     }
 
-    _admittedWorkGeneration = generation;
-    _updateSyncState(_syncState.toSyncing(), generation);
-
     final release = await _keepAlive.acquireScoped();
     try {
+      if (!_isCurrent(generation)) return;
+      _admittedWorkGeneration = generation;
+      _updateSyncState(_syncState.toSyncing(), generation);
       await _walService.getSyncs().syncWal(wal: wal, progress: this);
       await _refreshWals(generation);
       _updateSyncState(_syncState.toIdle(), generation);
