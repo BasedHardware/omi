@@ -38,7 +38,7 @@ from config.summary_guarantee import FIRST_WEEK_FORCED_POLICY_FIELD, first_week_
 from database import record_notes_hold
 from database import users as users_db
 from models.finalization_owner import CUSTODY_FIELD, ENGINE_FIELD
-from utils.enrichment import held_backlog
+from config import held_backlog
 from utils.observability.fallback import record_fallback
 from utils.observability.queue_flow import record_queue_rows
 from utils.observability.queue_flow_transaction import stage_queue_rows
@@ -510,7 +510,7 @@ class FirestoreEnrichmentOutbox:
             if blocked:
                 return Outcome.DISCARDED
         if demand_enabled:
-            if age_gate.park_if_expired(row_id, wake_token, now=now, client=self._bound_client):
+            if age_gate.park_if_expired(row_id, wake_token, now=now, client=self._bound_client, allow_pilot=False):
                 return Outcome.STALE
             if not admit(row_id, now=now, token=wake_token):
                 return Outcome.DEFERRED  # Demand processing owns this row's next wake.
@@ -598,7 +598,7 @@ class FirestoreEnrichmentOutbox:
             ):
                 # callback_source releases this durable pending pin before Python runs.
                 held_source = source_snapshot
-            if park and not held_backlog.reserve(row, self._client(), transaction, now=max(now, time.time())):
+            if park and not age_gate.reserve_held(row, self._client(), transaction, now=max(now, time.time())):
                 return park, (Outcome.STALE, park)
             row.update(lease_until=now + lease_seconds, owner=owner, claim_attempts=attempt)
             return row, (None, row)

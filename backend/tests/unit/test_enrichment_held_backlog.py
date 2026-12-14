@@ -7,6 +7,7 @@ from unittest.mock import Mock
 import pytest
 from google.api_core.exceptions import Aborted
 
+from config import held_backlog as policy
 from config.policy import ProjectionPolicy
 from config.reliability_experiments import HELD_BACKLOG_SUMMARIES_FLAG_KEY
 from database.batch_pipeline_projection import ProjectionStore
@@ -15,9 +16,9 @@ from database.outbox_firestore import ENRICHMENT_OUTBOX, FirestoreEnrichmentOutb
 from database.read_boundary import MalformedDocError
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_batch_pipeline_projection import binding  # noqa: F401
-from tests.unit.test_enrichment_route import rows, KEY  # noqa: F401
+from tests.unit.test_enrichment_route import client, rows, KEY  # noqa: F401
 from tests.unit.test_sync_reprocess_coalesce import state  # noqa: F401
-from utils.enrichment import age_gate, custody, held_backlog, outbox
+from utils.enrichment import age_gate, consumer, custody, held_backlog, outbox
 from utils.sync import reprocess
 
 NOW = 1_800_000_000
@@ -43,12 +44,12 @@ def on(monkeypatch):
     ],
 )
 def test_held_is_a_gate_token_or_a_day_ready_behind_the_merge_head(entry, job, expected):
-    assert held_backlog.held(entry, job) is expected
+    assert policy.held(entry, job) is expected
 
 
 def test_only_created_conversations_are_marked_never_appends():
-    assert held_backlog.created_by({'conversation_id': 'c', 'created': True}, 'c')
-    assert not held_backlog.created_by({'conversation_id': 'c', 'created': False}, 'c')
+    assert policy.created_by({'conversation_id': 'c', 'created': True}, 'c')
+    assert not policy.created_by({'conversation_id': 'c', 'created': False}, 'c')
     rollover = {
         'conversation_id': 'a',
         'created': False,
@@ -57,7 +58,7 @@ def test_only_created_conversations_are_marked_never_appends():
             {'conversation_id': 'b', 'created': True},
         ],
     }
-    assert not held_backlog.created_by(rollover, 'a') and held_backlog.created_by(rollover, 'b')
+    assert not policy.created_by(rollover, 'a') and policy.created_by(rollover, 'b')
 
 
 def _old_marked(rows, now, **extra):
@@ -66,11 +67,36 @@ def _old_marked(rows, now, **extra):
     return row
 
 
+def test_http_preflight_reaches_direct_budgeted_claim(rows, pilot, client, monkeypatch):  # noqa: F811
+    now = time.time()
+    held_backlog.time.time = lambda: now
+    pilot.budget['expires_at'] = now + DAY
+    pilot.paid_read.return_value = (_subscription('unlimited_v2', end=now + DAY), {})
+    row = _old_marked(rows, now, due_at=0, **{policy.FIELD: True})
+    tx = Mock()
+    process = Mock(return_value=None)
+
+    def fenced(key, operation, **kwargs):
+        updated, result = operation(rows[0][key], transaction=tx)
+        rows[0][key] = updated
+        return result
+
+    monkeypatch.setattr(ENRICHMENT_OUTBOX, '_client', lambda: pilot.client)
+    monkeypatch.setattr(custody, 'mutate_with_privacy_fence', fenced)
+    monkeypatch.setattr(consumer.EnrichmentConsumer, '_callback', lambda _: process)
+    response = client.post(
+        '/v2/enrichment/run', json={'kind': 'enrichment', 'key': KEY, 'task_token': row['task_token']}
+    )
+    assert response.status_code == 200
+    tx.update.assert_called_once_with(pilot.ref, {'reserved_micro_usd': 18_900_000})
+    process.assert_called_once()
+
+
 def test_demand_parks_expired_marker_before_it_can_schedule_another_wake(rows, pilot, monkeypatch):  # noqa: F811
     monkeypatch.setattr('config.demand_processing.enabled', lambda *args: True)
     admit = Mock(return_value=False)
     monkeypatch.setattr('utils.conversations.demand_processing.admit', admit)
-    row = _old_marked(rows, NOW, due_at=NOW + 60, **{held_backlog.FIELD: True})
+    row = _old_marked(rows, NOW, due_at=NOW + 60, **{policy.FIELD: True})
     assert ENRICHMENT_OUTBOX.claim_key(KEY, row['task_token'], 120, now=NOW) == Outcome.STALE
     assert age_gate.parked(rows[0][KEY])
     admit.assert_not_called()
@@ -82,7 +108,7 @@ def test_demand_parks_expired_marker_before_it_can_schedule_another_wake(rows, p
 def test_every_other_old_row_still_parks(rows, on, monkeypatch, case):  # noqa: F811
     monkeypatch.setenv('ENRICHMENT_MAX_AGE_HOURS', '72')
     now = time.time()
-    _old_marked(rows, now, **({} if case == 'unmarked' else {held_backlog.FIELD: True}))
+    _old_marked(rows, now, **({} if case == 'unmarked' else {policy.FIELD: True}))
     if case == 'experiment_off':
         monkeypatch.delenv('OMI_RELIABILITY_EXPERIMENTS')
     if case == 'coalesced':
@@ -96,9 +122,9 @@ def test_every_other_old_row_still_parks(rows, on, monkeypatch, case):  # noqa: 
 def test_demand_parks_an_expired_creation_time_too(rows, on, monkeypatch):  # noqa: F811
     monkeypatch.setenv('ENRICHMENT_MAX_AGE_HOURS', '72')
     now = time.time()
-    rows[0][KEY].update(first_pending_at=now - 60, **{held_backlog.FIELD: True})
+    rows[0][KEY].update(first_pending_at=now - 60, **{policy.FIELD: True})
     monkeypatch.setattr(age_gate, 'conversation_created_at', lambda *_: now - 30 * DAY)
-    assert age_gate.park_if_expired(KEY, rows[0][KEY]['task_token'], now=now) is True
+    assert age_gate.park_if_expired(KEY, rows[0][KEY]['task_token'], now=now, allow_pilot=False) is True
 
 
 def _subscription(plan, status='active', end=NOW + 3600):
@@ -125,7 +151,7 @@ def test_paid_is_the_commercial_plan(pilot, subscription, expected):
 
 
 def test_preflight_has_no_pilot_reads(rows, pilot):  # noqa: F811
-    row = _old_marked(rows, NOW, **{held_backlog.FIELD: True})
+    row = _old_marked(rows, NOW, **{policy.FIELD: True})
     assert age_gate.expiration_patch(row, pilot.client, now=NOW) is None
     pilot.client.collection.assert_not_called()
     pilot.paid_read.assert_not_called()
@@ -155,7 +181,7 @@ def test_projection_marks_only_a_created_held_conversation(binding, monkeypatch,
         monkeypatch.setenv('OMI_RELIABILITY_EXPERIMENTS', HELD_BACKLOG_SUMMARIES_FLAG_KEY)
     created = {'state': 'persisted', 'conversation_id': 'c', 'created': True}
     row = _mark(binding, monkeypatch, entry=RELEASED, receipt=created)
-    assert row.get(held_backlog.FIELD) is (True if enabled else None)
+    assert row.get(policy.FIELD) is (True if enabled else None)
 
 
 @pytest.mark.parametrize(
@@ -167,7 +193,7 @@ def test_projection_marks_only_a_created_held_conversation(binding, monkeypatch,
 )
 def test_projection_never_marks_an_append_or_a_fresh_result(binding, monkeypatch, entry, receipt):  # noqa: F811
     monkeypatch.setenv('OMI_RELIABILITY_EXPERIMENTS', HELD_BACKLOG_SUMMARIES_FLAG_KEY)
-    assert held_backlog.FIELD not in _mark(binding, monkeypatch, entry=entry, receipt=receipt)
+    assert policy.FIELD not in _mark(binding, monkeypatch, entry=entry, receipt=receipt)
 
 
 @pytest.fixture
@@ -202,7 +228,7 @@ def pilot(monkeypatch):
 
 def _reserve(pilot, **changes):
     transaction = Mock()
-    row = {'uid': 'u', 'conversation_id': 'c', held_backlog.FIELD: True, 'version': 1, **changes}
+    row = {'uid': 'u', 'conversation_id': 'c', policy.FIELD: True, 'version': 1, **changes}
     ok = held_backlog.reserve(row, pilot.client, transaction, now=NOW)
     if not ok:
         transaction.update.assert_not_called()
@@ -260,7 +286,7 @@ def test_current_source_can_veto_reservation(pilot, bad):
 
 
 def test_rechecks_plan_marker_and_scope(pilot, monkeypatch):
-    assert not _reserve(pilot, **{held_backlog.FIELD: False})
+    assert not _reserve(pilot, **{policy.FIELD: False})
     assert not _reserve(pilot, version=2)
     assert not _reserve(pilot, effects_only=True)
     assert not _reserve(pilot, summary_seen=True)
@@ -277,7 +303,7 @@ def test_rechecks_plan_marker_and_scope(pilot, monkeypatch):
 
 
 def test_lease_and_charge_share_transaction_and_retries_exhaust_lifetime_cap(rows, pilot, monkeypatch):  # noqa: F811
-    old = _old_marked(rows, NOW, **{held_backlog.FIELD: True})
+    old = _old_marked(rows, NOW, **{policy.FIELD: True})
     token = old['task_token']
     store = FirestoreEnrichmentOutbox(client=pilot.client)
 
@@ -309,16 +335,16 @@ def test_lease_and_charge_share_transaction_and_retries_exhaust_lifetime_cap(row
 
 def test_alternate_route_cannot_issue_pilot_lease(rows, pilot, monkeypatch):  # noqa: F811
     monkeypatch.setattr(outbox, 'owns_runtime', lambda: False)
-    row = _old_marked(rows, NOW, **{held_backlog.FIELD: True})
+    row = _old_marked(rows, NOW, **{policy.FIELD: True})
     assert ENRICHMENT_OUTBOX.claim_key(KEY, row['task_token'], 120, now=NOW) == Outcome.STALE
     assert age_gate.parked(rows[0][KEY])
     pilot.ref.get.assert_not_called()
 
 
 def test_append_removes_marker_before_wake(rows, on):  # noqa: F811
-    _old_marked(rows, NOW, **{held_backlog.FIELD: True})
+    _old_marked(rows, NOW, **{policy.FIELD: True})
     ENRICHMENT_OUTBOX.enqueue(KEY, 'u', {'conversation_id': 'c', 'language': 'en'}, NOW, now=NOW)
-    assert not rows[0][KEY].get(held_backlog.FIELD)
+    assert not rows[0][KEY].get(policy.FIELD)
 
 
 def test_malformed_plan_parks_without_debit_but_contention_aborts_claim(pilot, monkeypatch):
@@ -336,7 +362,7 @@ def test_slow_final_read_past_expiry_neither_debits_nor_leases(rows, pilot, monk
         pilot.budget['expires_at'] = NOW + 1
     else:
         pilot.paid_read.return_value = (_subscription('unlimited_v2', end=NOW + 1), {})
-    row = _old_marked(rows, NOW, **{held_backlog.FIELD: True})
+    row = _old_marked(rows, NOW, **{policy.FIELD: True})
     tx = Mock()
     store = FirestoreEnrichmentOutbox(client=pilot.client)
 

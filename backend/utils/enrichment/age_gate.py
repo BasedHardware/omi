@@ -9,7 +9,8 @@ import uuid
 
 from config import enrichment as enrichment_config
 from config.summary_guarantee import first_week_open
-from utils.enrichment import held_backlog
+from config import held_backlog
+from utils.enrichment.held_backlog import reserve as reserve_held
 
 logger = logging.getLogger(__name__)
 REASON = 'age_gate_72h'
@@ -138,12 +139,13 @@ def record_parked() -> None:
     logger.info('event=enrichment_age_gate outcome=parked reason=%s', REASON)
 
 
-def park_if_expired(row_id: str, token: str | None, *, now: float | None = None, client=None) -> bool:
+def park_if_expired(
+    row_id: str, token: str | None, *, now: float | None = None, client=None, allow_pilot: bool = True
+) -> bool:
     """CAS park only this unleased wake. True means it is durably parked.
 
-    Demand admission can schedule another wake before reaching a claim. It cannot
-    reserve pilot funds, so even a marked row must park here if expired. A
-    missing timestamp cannot prove that work is historical.
+    HTTP preflight can nominate a marked row for a budgeted direct claim. Demand
+    admission must disable this exemption before it can schedule another wake.
     """
     seconds = max_age_seconds()
     current = time.time() if now is None else now
@@ -162,7 +164,7 @@ def park_if_expired(row_id: str, token: str | None, *, now: float | None = None,
             return old, True
         if old.get('dormant') or not owns_wake or not unleased:
             return old, False
-        updated = expiration_patch(old, client, now=current, allow_pilot=False)
+        updated = expiration_patch(old, client, now=current, allow_pilot=allow_pilot)
         return (updated, True) if updated else (old, False)
 
     result = outbox.mutate_row(row_id, update, client=client)

@@ -23,7 +23,8 @@ from config.batch_pipeline import projection_followup_page_enabled, projection_s
 from config.firestore_read_levers import lever_enabled
 from config.record_latency import recent_native_record_notes, record_notes_eager_enabled
 from config.reliability_experiments import enabled as experiment
-from utils.enrichment import held_backlog, outbox as reprocess
+from config import held_backlog
+from utils.enrichment import outbox as reprocess
 from database.outbox_firestore import FirestoreEnrichmentOutbox
 from config.sync_reprocess import settle_seconds
 from utils.batch_pipeline.held_terminal import assignment_held_without_recovery, held_without_recovery
@@ -520,8 +521,7 @@ class ProjectionStore:
                 return result, finished, session.write_receipt(transaction, receipt)
             # A merge-promoted row keeps its admission class for dispatch and fair-use.
             backfill = session.job.get('admitted_priority', session.job.get('priority')) != 0
-            # The enrichment obligation and its exactly-once projection
-            # receipt commit together, fenced against account deletion.
+            # Commit enrichment and its exactly-once receipt together behind the account deletion fence.
             completed = receipt.get('size_rollover_enriched', [])
             output_id = next(cid for cid in output_ids if cid not in completed)
             result = outbox.enqueue(
