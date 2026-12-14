@@ -84,6 +84,9 @@ class GuidedFirstMemoryStep extends StatefulWidget {
   /// How long Saving waits for memories before it says "still writing" (or "couldn't load").
   static const saveWindow = Duration(seconds: 45);
 
+  /// How long with no audio arriving before the box says Omi can't hear yet.
+  static const noAudioAfter = Duration(seconds: 15);
+
   /// When Saving also offers Continue, so nobody is stuck watching it.
   static const continueAfter = Duration(seconds: 15);
 
@@ -114,6 +117,12 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
 
   /// Where the live words stood when the current question opened: each question shows only its own.
   int _questionStart = 0;
+
+  /// True after [GuidedFirstMemoryStep.noAudioAfter] with no audio arriving at all: the box says Omi
+  /// can't hear yet instead of "Listening" (a quiet room still sends quiet audio, so it never shows
+  /// for silence alone).
+  final ValueNotifier<bool> _noAudio = ValueNotifier(false);
+  Timer? _audioWatch;
 
   /// When the open question appeared: its words are the ones spoken after this.
   DateTime? _questionOpenedAt;
@@ -160,11 +169,13 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
   void dispose() {
     _capture.liveText.removeListener(_onWords);
     _voiceTimer?.cancel();
+    _audioWatch?.cancel();
     _continueTimer?.cancel();
     _saveWatcher?.removeListener(_onSaveState);
     _saveWatcher?.dispose();
     _questionWords.dispose();
     _questionVoice.dispose();
+    _noAudio.dispose();
     // System back or a relaunch mid-step: never leave a recording behind.
     if (!_left) unawaited(_capture.cancel());
     super.dispose();
@@ -286,6 +297,7 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
     }
     _starting = false;
     _listeningSince = DateTime.now();
+    _watchAudio();
     // Only once listening began: a fallback to today's step sends today's own Started.
     GuidedFirstMemoryEvents.current.firstMemoryStarted();
     _openQuestion(_Screen.name);
@@ -323,10 +335,29 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
     }
   }
 
+  /// Checks once a second whether any audio arrived; only a capture that counts its audio
+  /// ([CountsAudioArrival]) can tell, so any other keeps saying "Listening".
+  void _watchAudio() {
+    final capture = _capture;
+    if (capture is! CountsAudioArrival) return;
+    final counter = capture as CountsAudioArrival;
+    var seen = counter.audioArrivals;
+    var quiet = Duration.zero;
+    const every = Duration(seconds: 1);
+    _audioWatch?.cancel();
+    _audioWatch = Timer.periodic(every, (_) {
+      final now = counter.audioArrivals;
+      quiet = now == seen ? quiet + every : Duration.zero;
+      seen = now;
+      _noAudio.value = quiet >= GuidedFirstMemoryStep.noAudioAfter;
+    });
+  }
+
   void _complete() {
     if (_left) return;
     _left = true;
     _voiceTimer?.cancel();
+    _audioWatch?.cancel();
     final heard =
         _heardVoice || _capture.heardText.value.trim().isNotEmpty || _capture.liveText.value.trim().isNotEmpty;
     _answers = GuidedAnswers(
@@ -594,11 +625,24 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
         const SizedBox(height: OmiSpacing.xs),
         ...hint,
         const SizedBox(height: OmiSpacing.lg),
-        LiveTranscriptBox(
-          text: _questionWords,
-          level: _capture.level,
-          listening: true,
-          source: context.l10n.guidedFirstMemoryListening,
+        ValueListenableBuilder<bool>(
+          valueListenable: _noAudio,
+          builder: (context, noAudio, _) => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Screen readers hear the change too, once, when it starts.
+              if (noAudio)
+                Semantics(
+                    liveRegion: true, label: context.l10n.onboardingActNoAudioOmi, child: const SizedBox.shrink()),
+              LiveTranscriptBox(
+                key: const Key('guided_first_memory_live_words'),
+                text: _questionWords,
+                level: _capture.level,
+                listening: !noAudio,
+                source: noAudio ? context.l10n.onboardingActNoAudioOmi : context.l10n.guidedFirstMemoryListening,
+              ),
+            ],
+          ),
         ),
       ],
       [

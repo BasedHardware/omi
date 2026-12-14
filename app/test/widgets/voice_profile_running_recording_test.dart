@@ -573,6 +573,17 @@ void main() {
       expect(capture.deviceAudioTap, isNull);
     });
 
+    test('counts each piece of audio from the Omi, quiet or loud, so "nothing arrives" can be told apart', () async {
+      final capture = _Capture(state: RecordingState.deviceRecord, source: 'omi');
+      final page = _page(capture, expectDevice: true);
+      expect(await page.start(), ActivationStart.listening);
+      expect(page.audioArrivals, 0);
+      capture.deviceAudioTap!(List<int>.filled(20, 0)); // silence: a small packet
+      capture.deviceAudioTap!(List<int>.filled(120, 7)); // speech: a bigger one
+      expect(page.audioArrivals, 2);
+      await page.cancel();
+    });
+
     test('first run still closes the audio from before the step (unboxing) as before', () async {
       final capture = _Capture(state: RecordingState.deviceRecord, source: 'omi', heard: true);
       final firstRun = PipelineActivationCapture.withProviders(

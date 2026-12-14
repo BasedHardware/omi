@@ -124,6 +124,15 @@ abstract class TimedLiveText {
   String liveTextSince(DateTime since);
 }
 
+/// A capture that counts the live audio coming in, so a step can tell "nothing arrives" (the Omi is
+/// off, far away, or busy sending older recordings) from a quiet room, which still sends quiet audio.
+abstract class CountsAudioArrival {
+  /// How many pieces of live audio have arrived since [ActivationCapture.start]; it only grows. Only
+  /// the live audio stream counts: older recordings come over the separate storage stream
+  /// (`getBleStorageBytesListener`), never through the device audio tap.
+  int get audioArrivals;
+}
+
 /// A capture that can end the recording that made [ActivationCapture.start] return
 /// [ActivationStart.busy], so the voice page can listen after it ("End Conversation and Teach").
 abstract class EndsRecordingInProgress {
@@ -137,7 +146,7 @@ abstract class EndsRecordingInProgress {
 }
 
 class PipelineActivationCapture
-    implements ActivationCapture, VoiceSampleProgress, EndsRecordingInProgress, TimedLiveText {
+    implements ActivationCapture, VoiceSampleProgress, EndsRecordingInProgress, TimedLiveText, CountsAudioArrival {
   factory PipelineActivationCapture(BuildContext context, {bool expectDevice = false, bool standalone = false}) {
     final capture = context.read<CaptureProvider>();
     final live = context.read<ConversationsV3Provider?>();
@@ -312,6 +321,10 @@ class PipelineActivationCapture
   @override
   ValueListenable<double> get level => _level;
 
+  @override
+  int get audioArrivals => _audioArrivals;
+  int _audioArrivals = 0;
+
   /// Eases toward [target] so the meter moves with speech without flickering.
   void _meter(double target) {
     final next = _level.value * 0.6 + target.clamp(0.0, 1.0) * 0.4;
@@ -431,6 +444,7 @@ class PipelineActivationCapture
       if (_device) {
         final keepVoice = _learnsVoice;
         _capture.deviceAudioTap = (packet) {
+          _audioArrivals++;
           _meter(_packetLevel(packet));
           if (!keepVoice) return;
           final pcm = _pendantPcm(packet);

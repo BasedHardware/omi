@@ -84,6 +84,14 @@ class _TimedCapture extends _Capture implements TimedLiveText {
   String liveTextSince(DateTime since) => _words.where((w) => !w.$1.isBefore(since)).map((w) => w.$2).join(' ');
 }
 
+/// A capture that counts its audio, as the real one does: [arrive] is one piece of audio coming in.
+class _CountingCapture extends _Capture implements CountsAudioArrival {
+  @override
+  int audioArrivals = 0;
+
+  void arrive() => audioArrivals++;
+}
+
 /// Keeps what the step reports instead of sending it.
 class _Events extends GuidedFirstMemoryEvents {
   final sent = <RegisteredEvent>[];
@@ -543,6 +551,69 @@ void main() {
     expect(find.textContaining('buy milk tonight'), findsOneWidget);
     expect(tester.widget<OmiButton>(done).onPressed, isNotNull);
     await _leave(tester);
+  });
+
+  group('no audio arriving', () {
+    Future<_CountingCapture> listen(WidgetTester tester) async {
+      final capture = _CountingCapture();
+      await tester.pumpWidget(_app(GuidedFirstMemoryStep(
+        deviceConnected: true,
+        capture: capture,
+        onDone: ({required bool made}) {},
+      )));
+      final l10n = AppLocalizations.of(tester.element(find.byType(GuidedFirstMemoryStep)));
+      await tester.tap(find.text(l10n.guidedFirstMemoryLetsGo));
+      await tester.pump();
+      return capture;
+    }
+
+    String cantHear(WidgetTester tester) =>
+        AppLocalizations.of(tester.element(find.byType(GuidedFirstMemoryStep))).onboardingActNoAudioOmi;
+    String listening(WidgetTester tester) =>
+        AppLocalizations.of(tester.element(find.byType(GuidedFirstMemoryStep))).guidedFirstMemoryListening;
+
+    testWidgets('after 15 s with no audio at all, the box says Omi can\'t hear yet; audio brings Listening back',
+        (tester) async {
+      // On a real pendant still sending older recordings, the box said "Listening" for over two minutes
+      // while nothing said reached it.
+      final capture = await listen(tester);
+      await tester.pump(const Duration(seconds: 14));
+      expect(find.text(listening(tester)), findsOneWidget);
+      expect(find.text(cantHear(tester)), findsNothing);
+      await tester.pump(const Duration(seconds: 2));
+      expect(find.text(cantHear(tester)), findsOneWidget);
+      expect(find.text(listening(tester)), findsNothing);
+      capture.arrive();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text(listening(tester)), findsOneWidget);
+      expect(find.text(cantHear(tester)), findsNothing);
+      await _leave(tester);
+    });
+
+    testWidgets('a quiet room still sends audio: never "can\'t hear"', (tester) async {
+      final capture = await listen(tester);
+      for (var i = 0; i < 60; i++) {
+        capture.arrive(); // quiet audio: level stays 0, but it arrives
+        await tester.pump(const Duration(seconds: 1));
+      }
+      expect(find.text(cantHear(tester)), findsNothing);
+      expect(find.text(listening(tester)), findsOneWidget);
+      await _leave(tester);
+    });
+
+    testWidgets('a capture that cannot count its audio keeps saying Listening', (tester) async {
+      await tester.pumpWidget(_app(GuidedFirstMemoryStep(
+        deviceConnected: true,
+        capture: _Capture(),
+        onDone: ({required bool made}) {},
+      )));
+      final l10n = AppLocalizations.of(tester.element(find.byType(GuidedFirstMemoryStep)));
+      await tester.tap(find.text(l10n.guidedFirstMemoryLetsGo));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 30));
+      expect(find.text(l10n.onboardingActNoAudioOmi), findsNothing);
+      await _leave(tester);
+    });
   });
 
   testWidgets('short loud noises spread over two minutes never add up to an answer', (tester) async {
