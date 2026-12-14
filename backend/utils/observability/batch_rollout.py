@@ -25,9 +25,14 @@ SESSION = Counter(
 CLOSED_BUCKETS = (30, 60, 120, 180, 300, 600, 1800, 3600, 14400, 43200, 86400, 172800, 345600, 604800)
 CLOSED_TO_SUMMARY = Histogram(
     'omi_batch_rollout_closed_to_summary_seconds',
-    'First usable durable Batch summary after both admission and conversation finish',
+    'First usable durable Batch summary after the verified last-speech clock',
     ('engine', 'serving_revision'),
     buckets=CLOSED_BUCKETS,
+)
+CLOSE_CLOCK = Counter(
+    'omi_batch_rollout_close_clock_total',
+    'Close clock evidence at the first usable durable Batch summary',
+    ('engine', 'outcome', 'serving_revision'),
 )
 SUMMARY_SOURCE: ContextVar[tuple[str, float] | None] = ContextVar('batch_rollout_summary_source', default=None)
 
@@ -42,6 +47,8 @@ handback_error = FAILURES.labels('python', 'handback_error', _REVISION)
 
 for _engine in ('go', 'python'):
     CLOSED_TO_SUMMARY.labels(_engine, _REVISION)
+    for _outcome in ('observed', 'missing_clock', 'finish_mismatch', 'invalid_clock'):
+        CLOSE_CLOCK.labels(_engine, _outcome, _REVISION)
     for _outcome in ('ok', 'error'):
         SESSION.labels(_engine, _outcome, _REVISION)
 
@@ -50,5 +57,7 @@ def observe_session(engine: str, outcome: str) -> None:
     SESSION.labels(engine, outcome, _REVISION).inc()
 
 
-def observe_closed_to_summary(engine: str, seconds: float) -> None:
-    CLOSED_TO_SUMMARY.labels(engine, _REVISION).observe(seconds)
+def observe_closed_to_summary(engine: str, outcome: str, seconds: float | None) -> None:
+    CLOSE_CLOCK.labels(engine, outcome, _REVISION).inc()
+    if seconds is not None:
+        CLOSED_TO_SUMMARY.labels(engine, _REVISION).observe(seconds)

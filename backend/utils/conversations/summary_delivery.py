@@ -687,12 +687,7 @@ def merge_result(existing: Row, write: Row, uid: str, *, now: float | None = Non
         if go_accepted is not None and isinstance(finished, datetime) and finished.timestamp() <= current:
             go_batch_latency = max(0, current - max(go_accepted, finished.timestamp()))
         batch_source = batch_rollout.SUMMARY_SOURCE.get()
-        batch_finish = _timestamp(finished)
-        batch_closed = (
-            (batch_source[0], current - max(batch_source[1], batch_finish))
-            if rich and batch_source and batch_finish is not None and max(batch_source[1], batch_finish) <= current
-            else None
-        )
+        batch_closed = _batch_close_clock(existing, current, batch_source) if rich and batch_source else None
         ordinary_sync = (
             closed_latency is not None
             and not existing.get('sync_batch_session_id')
@@ -715,6 +710,21 @@ def merge_result(existing: Row, write: Row, uid: str, *, now: float | None = Non
             unsummarized=None if rich else 'discarded',
         )
     return None
+
+
+def _batch_close_clock(
+    row: Mapping[str, Any], current: float, source: tuple[str, float]
+) -> tuple[str, str, float | None]:
+    engine, accepted = source
+    speech = _timestamp(row.get('last_speech_at'))
+    finished = _timestamp(row.get('finished_at'))
+    if speech is None or finished is None:
+        return engine, 'missing_clock', None
+    if max(speech, finished, accepted) > current:
+        return engine, 'invalid_clock', None
+    if speech != finished:
+        return engine, 'finish_mismatch', None
+    return engine, 'observed', current - speech
 
 
 def python_ordinary_sync_source(row: Mapping[str, Any], *, status: str) -> bool:

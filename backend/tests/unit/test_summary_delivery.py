@@ -107,10 +107,13 @@ def test_post_speech_latency_excludes_time_before_acceptance_and_open_speech(ena
 
 
 @pytest.mark.parametrize('engine', ['go', 'python'])
-def test_batch_closed_to_summary_observes_after_durable_receipt(engine):
+@pytest.mark.parametrize('speech,outcome', [(1800, 'observed'), (1790, 'finish_mismatch'), (None, 'missing_clock')])
+def test_batch_closed_to_summary_observes_after_durable_receipt(engine, speech, outcome):
     from utils.observability import batch_rollout
 
     row = {**debt(), 'finished_at': datetime.fromtimestamp(1800, timezone.utc)}
+    if speech is not None:
+        row['last_speech_at'] = datetime.fromtimestamp(speech, timezone.utc)
     write = {'status': 'completed', 'summary_output_present': True}
     labels = {'engine': engine, 'serving_revision': batch_rollout._REVISION}
 
@@ -126,10 +129,11 @@ def test_batch_closed_to_summary_observes_after_durable_receipt(engine):
     token = batch_rollout.SUMMARY_SOURCE.set((engine, 1850))
     try:
         receipt = delivery.merge_result(row, write, 'u', now=2000)
+        assert receipt['batch_rollout_closed'][:2] == (engine, outcome)
         assert sample('count') == count
         delivery.emit(receipt)
-        assert sample('count') == count + 1
-        assert sample('sum') == seconds + 150
+        assert sample('count') == count + (outcome == 'observed')
+        assert sample('sum') == seconds + (200 if outcome == 'observed' else 0)
         assert delivery.merge_result({**row, **write}, dict(write), 'u', now=2010) is None
     finally:
         batch_rollout.SUMMARY_SOURCE.reset(token)
