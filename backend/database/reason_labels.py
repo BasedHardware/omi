@@ -68,6 +68,7 @@ class ReasonFamily(StrEnum):
     BATCH_REALTIME_WEBHOOK = 'batch_realtime_webhook'
     BATCH_CLEANUP = 'batch_cleanup'
     PUSHER_TRIGGER_AUTH = 'pusher_trigger_auth'
+    SPEAKER_LABEL_RERUN = 'speaker_label_rerun'
 
 
 REASON_UNKNOWN_TOTAL = Counter(

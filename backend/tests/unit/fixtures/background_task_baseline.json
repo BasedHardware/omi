@@ -15,6 +15,13 @@
       "why": "End lock priority (2026-12-03): removes the two-second Redis key that says an End is waiting for an account's builder lock, right after the wait took that lock. Not awaited on purpose: nothing may suspend or fail between the claim and the pass's release guard, or the lock would stay held for its 240 s life. Losing it at SIGKILL is safe: the key expires by itself within two seconds, and a leftover marker can consume the remaining yield allowance (up to four passes in the fixed 60-second window opened by the first yield)."
     },
     {
+      "path": "utils/conversations/speaker_label_rerun.py",
+      "function": "offer",
+      "kind": "submit_with_context",
+      "count": 1,
+      "why": "Off-by-default background labels-only speaker rerun (#28452): submits the bounded Redis-cap + Cloud Tasks enqueue onto speaker_label_offer_executor after a 45 s End or v3 summary resolver runs out of time so the request path never blocks on Redis/Cloud Tasks. Losing an offer at SIGKILL is safe: the conversation and its transcript are already durably persisted, no custody or billing depends on the offer, and any missed timed-out row simply remains in its pre-#28452 state (and remains eligible for offer_past)."
+    },
+    {
       "path": "services/users/account_deletion.py",
       "function": "enqueue_deletion_wipe",
       "kind": "submit_with_context",

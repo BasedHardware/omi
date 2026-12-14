@@ -39,6 +39,7 @@ from utils.executor_marks import no_provider_call
 from utils.executors import ExecutorSaturatedError, speaker_label_offer_executor, submit_with_context
 from utils.observability import owner_recognition_diagnostics as owner_diagnostics
 from utils.observability.fallback import record_fallback
+from utils.observability.reasons import ReasonFamily, SpeakerLabelRerunOutcome, reason_label
 
 logger = logging.getLogger(__name__)
 
@@ -76,7 +77,10 @@ _SLOTS_LOCK = threading.Lock()
 
 
 def _count(stage: str, outcome: str) -> None:
-    OUTCOMES.labels(stage=stage, outcome=outcome).inc()
+    OUTCOMES.labels(
+        stage=stage,
+        outcome=reason_label(ReasonFamily.SPEAKER_LABEL_RERUN, outcome, SpeakerLabelRerunOutcome),
+    ).inc()
 
 
 def _membership(segments) -> str:

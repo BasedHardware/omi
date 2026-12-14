@@ -1319,6 +1319,42 @@ class BatchRealtimeWebhookOutcome(StrEnum):
     ERROR = 'error'
 
 
+class SpeakerLabelRerunOutcome(StrEnum):
+    """``omi_speaker_label_rerun_total{stage,outcome}``: closed outcomes for background labels-only speaker reruns."""
+
+    UNKNOWN = 'unknown'
+    ENQUEUED = 'enqueued'
+    WOULD_ENQUEUE = 'would_enqueue'
+    DUPLICATE = 'duplicate'
+    DUPLICATE_SLOT_KEPT = 'duplicate_slot_kept'
+    CAPPED = 'capped'
+    UNCONFIGURED = 'unconfigured'
+    SATURATED = 'saturated'
+    FAILED = 'failed'
+    ARMED = 'armed'
+    WAKE_FAILED = 'wake_failed'
+    COMMITTED = 'committed'
+    CAS_REFUSED = 'cas_refused'
+    NOT_RESOLVED = 'not_resolved'
+    RECEIPT_UNAVAILABLE = 'receipt_unavailable'
+    DROPPED_BUSY = 'dropped_busy'
+    SKIPPED_OFF = 'skipped_off'
+    SKIPPED_CAP = 'skipped_cap'
+    SKIPPED_CAP_UNAVAILABLE = 'skipped_cap_unavailable'
+    SKIPPED_ID_MISMATCH = 'skipped_id_mismatch'
+    SKIPPED_ALREADY_RESOLVED = 'skipped_already_resolved'
+    SKIPPED_TRANSCRIPT_CHANGED = 'skipped_transcript_changed'
+    SKIPPED_MISSING = 'skipped_missing'
+    SKIPPED_NOT_COMPLETED = 'skipped_not_completed'
+    SKIPPED_DELETED = 'skipped_deleted'
+    SKIPPED_DISCARDED = 'skipped_discarded'
+    SKIPPED_LOCKED = 'skipped_locked'
+    SKIPPED_CHANNEL_SOURCE = 'skipped_channel_source'
+    SKIPPED_PRIVATE_CLOUD_DISABLED = 'skipped_private_cloud_disabled'
+    SKIPPED_MISSING_REVISION = 'skipped_missing_revision'
+    SKIPPED_SPLIT_BY_FINAL_PASS = 'skipped_split_by_final_pass'
+
+
 def exception_class_name(value: object) -> str | None:
     """Extract the exception class from a bare or provider-prefixed chat error."""
     if isinstance(value, str):
