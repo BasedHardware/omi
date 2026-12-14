@@ -510,8 +510,8 @@
     },
     "BATCH_PIPELINE_STRICT_VAD_SHADOW_PERCENT": {
       "owner": "Pipeline lead",
-      "review_by": "2026-12-06",
-      "reason": "shadow readout pending; ramp or retire decision on SCA-3850"
+      "review_by": "2026-12-28",
+      "reason": "Retired to 0 after workerSilenceDispositionEnabled shipped at 100%; retain rollback read briefly before deleting the dead shadow code path"
     },
     "BATCH_PIPELINE_SWEEP_AGE_GATE": {
       "owner": "omi-pipeline",

@@ -9279,6 +9279,7 @@
             }
         }
     },
+    "mcpSignInNeeded": "Гэтаму падключэнню патрэбны новы ўваход.",
     "mcpConnectionFailed": "Не ўдалося падключыцца да MCP-сервера",
     "authorizingMcpServer": "Аўтарызацыя…",
     "whereDidYouHearAboutOmi": "Як вы пра нас даведаліся?",

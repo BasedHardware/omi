@@ -2404,6 +2404,7 @@
     "connectExternalAiTools": "Externe KI-Tools verbinden",
     "mcpServerUrl": "MCP Server URL",
     "mcpServerConnected": "{count} Tools erfolgreich verbunden",
+    "mcpSignInNeeded": "Für diese Verbindung ist eine neue Anmeldung nötig.",
     "mcpConnectionFailed": "Verbindung zum MCP-Server fehlgeschlagen",
     "authorizingMcpServer": "Autorisierung…",
     "whereDidYouHearAboutOmi": "Wie hast du uns gefunden?",

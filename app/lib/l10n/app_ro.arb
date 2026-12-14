@@ -2413,6 +2413,7 @@
     "connectExternalAiTools": "Conectează instrumente AI externe",
     "mcpServerUrl": "MCP Server URL",
     "mcpServerConnected": "{count} instrumente conectate cu succes",
+    "mcpSignInNeeded": "Această conexiune necesită o nouă autentificare.",
     "mcpConnectionFailed": "Conectarea la serverul MCP a eșuat",
     "authorizingMcpServer": "Se autorizează…",
     "whereDidYouHearAboutOmi": "Cum ne-ai găsit?",

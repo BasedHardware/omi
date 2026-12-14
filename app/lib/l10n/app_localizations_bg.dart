@@ -7665,6 +7665,9 @@ class AppLocalizationsBg extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'Тази връзка изисква ново влизане.';
+
+  @override
   String get mcpConnectionFailed => 'Неуспешно свързване с MCP сървър';
 
   @override

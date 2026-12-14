@@ -12,14 +12,10 @@ from config.refactor_modes import default_on
 # The newest audio an owner hears soon after a trial starts. Later audio waits for idle GPUs.
 PRIORITY_HOURS = 2.5
 OWNER_HOURS_PER_DAY = 5.0
-# Idle means the units that came due today stay below the HPA's 4-replica floor (32 per replica):
+# Idle means claimable ready units stay below the HPA's 4-replica floor (32 per replica):
 # fresh + recent + deep never exceeds 96 of the 128 that would add a GPU. Measured 2026-11-02.
 IDLE_MAX_FRESH_RECENT_READY = 64
 IDLE_MAX_DEEP_READY = 32
-# A queue whose head the privacy fence refuses stays ready forever and no GPU can take it (#27923:
-# 11,170 such units on 2026-12-13 kept this gate shut day and night). Real backlog always has units
-# that came due today, so only those decide.
-IDLE_DUE_WINDOW_SECONDS = 24 * 3600.0
 IDLE_SAMPLE_SECONDS = 30.0
 IDLE_SAMPLE_MAX_AGE_SECONDS = 120.0
 

@@ -7642,6 +7642,9 @@ class AppLocalizationsLt extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'Šiam ryšiui reikia prisijungti iš naujo.';
+
+  @override
   String get mcpConnectionFailed => 'Nepavyko prisijungti prie MCP serverio';
 
   @override

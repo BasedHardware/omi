@@ -65,9 +65,13 @@ typical-cohort receipt. Roll back new-admission isolation with `=off`; accepted
 work retains its saved policy. The workspace preflight vendors the pure source
 and verifies its bytes against the serving release before applying exclusion.
 
-On the selected always-CPU backend host, `BATCH_PIPELINE_SERVING_ENABLED=true` starts a supervised
-20-second reconciliation loop. It recovers leases/retries, drains ordered log
-entries, projects C's durable outbox and refreshes queue-age metrics. Configure
+On production `backend-integration` and `backend-sync`,
+`BATCH_PIPELINE_SERVING_ENABLED=true` starts a supervised 20-second
+reconciliation loop. Sync has CPU allocated between requests and, under its
+two-worker profile, starts the loops only in its elected local maintenance
+process. Backfill stays off because it has request-based CPU and a zero minimum.
+The loop recovers leases/retries, drains ordered log entries, projects C's durable
+outbox and refreshes queue-age metrics. Configure
 an explicit prod/dev runtime stage, customer data-plane project, shared encryption
 secret and `BUCKET_BATCH_PIPELINE` durable artifact bucket. This bucket must not
 inherit the legacy syncing bucket's one-day lifecycle for pending objects.
@@ -334,7 +338,7 @@ Merging config is not a deployment or a successful production E2E receipt.
 | Consumer | Deployed host / setting |
 | --- | --- |
 | `routers/sync.py` → `intake.accept_upload` → `database.batch_pipeline_intake.admit` → `config.batch_pipeline.enabled_for` | Cloud Run `backend`, `backend-sync`, `backend-sync-backfill`, `backend-integration`, and the same backend image on GKE `backend-listen`; identical David-only gate on each |
-| `main.py` → `start_serving_from_env` → recovery/projection/cleanup | Only Cloud Run `backend-integration`; existing deployment has minimum three instances and CPU throttling disabled. Other CPU hosts keep the pump off |
+| `main.py` → `start_serving_from_env` → recovery/projection/cleanup | Cloud Run `backend-integration` (minimum three, CPU throttling disabled) and prod `backend-sync` (minimum zero, CPU throttling disabled); Sync's two-worker profile starts loops only in its elected local maintenance process. `backend-sync-backfill` stays off with request-based CPU and minimum zero |
 | `compute_client.from_env` | Dedicated GPU worker; HTTPS base `https://backend-sync-hhibjajaja-uc.a.run.app`, exact same OIDC audience |
 | `routers/batch_pipeline.verify_worker` → spend admission | Only Cloud Run `backend-sync` is configured to accept `batch-pipeline-worker@based-hardware.iam.gserviceaccount.com` with that audience |
 | `diarizer.batch_pipeline_runtime` | Separate prod worker chart, fixed4 with scaler off until qualification. The prepared OD/Spot cutover has each HPA1–12 on fresh admissible queued-unit counts (total2–24), requiring a measured target and approval; worker's own upload-admission gate stays false. |

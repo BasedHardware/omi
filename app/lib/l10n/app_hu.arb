@@ -2506,6 +2506,7 @@
     "connectExternalAiTools": "Külső AI eszközök csatlakoztatása",
     "mcpServerUrl": "MCP Server URL",
     "mcpServerConnected": "{count} eszköz sikeresen csatlakoztatva",
+    "mcpSignInNeeded": "Ehhez a kapcsolathoz újra be kell jelentkezni.",
     "mcpConnectionFailed": "Nem sikerült csatlakozni az MCP szerverhez",
     "authorizingMcpServer": "Engedélyezés…",
     "whereDidYouHearAboutOmi": "Hogyan találtál ránk?",

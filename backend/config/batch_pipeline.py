@@ -265,7 +265,7 @@ def admission_parallel_calls_enabled() -> bool:
 
 
 def dispatch_overlap_enabled() -> bool:
-    return os.getenv('BATCH_PIPELINE_DISPATCH_OVERLAP_ENABLED', 'false').strip().lower() == 'true'
+    return os.getenv('BATCH_PIPELINE_DISPATCH_OVERLAP_ENABLED', 'true').strip().lower() != 'false'
 
 
 def idle_poll_max_seconds() -> float:
@@ -461,13 +461,13 @@ def worker_validation_disposition_enabled() -> bool:
     )
 
 
-STRICT_VAD_SHADOW_PERCENT_DEFAULT = 10.0
+STRICT_VAD_SHADOW_PERCENT_DEFAULT = 0.0
 
 
 def strict_vad_shadow_percent() -> float:
     """Sampled share of the CPU strict-VAD shadow; 0 disables, 100 restores full."""
     try:
-        value = float(os.getenv('BATCH_PIPELINE_STRICT_VAD_SHADOW_PERCENT', '10').strip())
+        value = float(os.getenv('BATCH_PIPELINE_STRICT_VAD_SHADOW_PERCENT', '0').strip())
     except ValueError:
         return STRICT_VAD_SHADOW_PERCENT_DEFAULT
     if not math.isfinite(value):

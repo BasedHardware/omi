@@ -1784,6 +1784,15 @@ environments:
             BUCKET_SCREEN_FRAMES:
               category: storage_retention
               value: based-hardware-prod-screen-frames
+            BUCKET_CHAT_FILES:
+              category: storage_retention
+              value: ''
+            BUCKET_MEMORIES_RECORDINGS:
+              category: storage_retention
+              value: ''
+            BUCKET_OMIGLASS:
+              category: storage_retention
+              value: ''
             CONVERSATION_RELEVANCE_JEV_PERCENT:
               category: ops_kill
               value: '0'
@@ -5129,7 +5138,7 @@ environments:
             BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED:
               value: 'off'
               category: ops_kill
-            BATCH_PIPELINE_SERVING_ENABLED: {value: 'false', category: rollout}
+            BATCH_PIPELINE_SERVING_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_WORKER_ENABLED:
               value: 'false'
               category: ops_kill
@@ -5312,6 +5321,15 @@ environments:
             BUCKET_SCREEN_FRAMES:
               category: storage_retention
               value: based-hardware-prod-screen-frames
+            BUCKET_CHAT_FILES:
+              category: storage_retention
+              value: 39o4cj6tj7rcgcoy_chat_files
+            BUCKET_MEMORIES_RECORDINGS:
+              category: storage_retention
+              value: ''
+            BUCKET_OMIGLASS:
+              category: storage_retention
+              value: omi_glass_images
             CONVERSATION_RELEVANCE_JEV_PERCENT:
               category: ops_kill
               value: '100'
@@ -5623,6 +5641,12 @@ environments:
               value: '120'
               category: config
             NOTES_TIER_ESCALATION_ENABLED: {value: 'true', category: rollout}
+            BATCH_PIPELINE_RECOVERY_TASK_AUDIENCE:
+              value: https://backend-integration-hhibjajaja-uc.a.run.app
+              category: service_auth
+            BATCH_PIPELINE_RECOVERY_TASKS_QUEUE:
+              value: batch-quarantine-recovery
+              category: reliability
             SYNC_BACKFILL_ROUTING_ENABLED: {value: 'true', category: rollout}
             SYNC_BACKFILL_TASKS_HANDLER_URL:
               env_var: SYNC_BACKFILL_TASKS_HANDLER_URL
@@ -6294,6 +6318,12 @@ environments:
               value: '100'
               category: ops_kill
             NOTES_TIER_ESCALATION_ENABLED: {value: 'true', category: rollout}
+            BATCH_PIPELINE_RECOVERY_TASK_AUDIENCE:
+              value: https://backend-integration-hhibjajaja-uc.a.run.app
+              category: service_auth
+            BATCH_PIPELINE_RECOVERY_TASKS_QUEUE:
+              value: batch-quarantine-recovery
+              category: reliability
             SYNC_BACKFILL_ROUTING_ENABLED: {value: 'true', category: rollout}
             SYNC_BACKFILL_TASKS_HANDLER_URL:
               env_var: SYNC_BACKFILL_TASKS_HANDLER_URL

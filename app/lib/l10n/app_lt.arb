@@ -2413,6 +2413,7 @@
     "connectExternalAiTools": "Prijungti išorinius AI įrankius",
     "mcpServerUrl": "MCP Server URL",
     "mcpServerConnected": "Sėkmingai prijungta {count} įrankių",
+    "mcpSignInNeeded": "Šiam ryšiui reikia prisijungti iš naujo.",
     "mcpConnectionFailed": "Nepavyko prisijungti prie MCP serverio",
     "authorizingMcpServer": "Autorizuojama…",
     "whereDidYouHearAboutOmi": "Kaip mus radote?",

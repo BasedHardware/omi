@@ -7675,6 +7675,9 @@ class AppLocalizationsMk extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'За оваа врска е потребна нова најава.';
+
+  @override
   String get mcpConnectionFailed => 'Неуспешна врска со MCP сервер';
 
   @override

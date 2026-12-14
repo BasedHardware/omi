@@ -9279,6 +9279,7 @@
             }
         }
     },
+    "mcpSignInNeeded": "اس کنکشن کے لیے دوبارہ سائن ان کرنا ہوگا۔",
     "mcpConnectionFailed": "MCP سرور سے منسلک ہونا ناکام",
     "authorizingMcpServer": "اختیار دیا جا رہا ہے…",
     "whereDidYouHearAboutOmi": "آپ نے ہم سے کہاں سنا؟",

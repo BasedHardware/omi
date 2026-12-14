@@ -2404,6 +2404,7 @@
     "connectExternalAiTools": "Connecta eines d'IA externes",
     "mcpServerUrl": "MCP Server URL",
     "mcpServerConnected": "{count} eines connectades correctament",
+    "mcpSignInNeeded": "Aquesta connexió necessita un inici de sessió nou.",
     "mcpConnectionFailed": "No s'ha pogut connectar al servidor MCP",
     "authorizingMcpServer": "Autoritzant…",
     "whereDidYouHearAboutOmi": "Com ens has trobat?",

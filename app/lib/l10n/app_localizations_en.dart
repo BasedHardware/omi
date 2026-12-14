@@ -7634,6 +7634,9 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'This connection needs a new sign-in.';
+
+  @override
   String get mcpConnectionFailed => 'Failed to connect to MCP server';
 
   @override

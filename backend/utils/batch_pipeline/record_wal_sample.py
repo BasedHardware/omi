@@ -305,7 +305,74 @@ def _manifest(bucket, uid, cid, media, listed, budget, *, positions=False):
         )
     if cursor + (32 if live['encrypted'] == 'true' else 0) != media.size:
         raise ValueError('manifest does not cover live object length')
+    manifest.clear()
+    del raw
     return result
+
+
+_NON_OPUS_LIVE_FORMATS = frozenset({'pcm16le', 'pcm8-u8', 'flac'})
+_NON_OPUS_LIVE_CODECS = frozenset({'pcm16', 'pcm8', 'flac'})
+
+
+def _is_non_opus_live_object(item) -> bool:
+    """True for server-decoded/derived objects (e.g. pcm16le, flac) in ``raw-live/``."""
+    live = item.metadata or {}
+    fmt = live.get('format')
+    codec = live.get('codec')
+    if fmt == WAL_FORMAT or codec == 'opus':
+        return False
+    return fmt in _NON_OPUS_LIVE_FORMATS or codec in _NON_OPUS_LIVE_CODECS
+
+
+def _list_bounded(bucket, prefix, max_entries, budget):
+    """List up to ``max_entries`` objects under ``prefix``, charging one object read per page."""
+    items = []
+    page_size = min(max_entries + 1, 1000)
+    budget.begin()
+    iterator = bucket.list_blobs(
+        prefix=prefix,
+        page_size=page_size,
+        timeout=budget.timeout(2),
+        retry=None,
+    )
+    for page_index, page in enumerate(iterator.pages):
+        if page_index > 0:
+            budget.begin()
+        budget.timeout(2)
+        items.extend(page)
+        if len(items) > max_entries:
+            raise ArtifactReadLimit('WAL sample inventory object count')
+    return items
+
+
+def read_opus_manifest_inventory(uid, cid, budget, *, versions=None, max_listed=MAX_PACKS, max_packs=MAX_PACKS):
+    """Read only canonical Opus packs and their manifests, skipping derived pcm16le/flac objects."""
+    bucket = get_private_cloud_sync_bucket()
+    media = _list_bounded(bucket, f'raw-live/{uid}/{cid}/', max_listed, budget)
+    opus_media = [item for item in media if not _is_non_opus_live_object(item)]
+    if not opus_media:
+        return [], False
+    if len(opus_media) > max_packs:
+        raise ArtifactReadLimit('WAL packet diff pack count')
+    manifests = _list_bounded(bucket, f'audio-outbox/{uid}/{cid}/', max_listed, budget)
+    needed = {media_name(item.name, uid) for item in opus_media}
+    prefix = f'audio-outbox/{uid}/'
+    by_name = {}
+    for manifest in manifests:
+        name = manifest.name[len(prefix) :].rsplit('/', 1)[0]
+        if name not in needed:
+            continue
+        if name in by_name:
+            raise ValueError('conflicting live manifests')
+        by_name[name] = manifest
+    runs = []
+    for item in opus_media:
+        manifest = by_name[media_name(item.name, uid)]
+        run = _manifest(bucket, uid, cid, item, manifest, budget, positions=False)
+        runs.append(run)
+        if versions is not None:
+            versions.append((item, manifest, run))
+    return sorted(runs, key=lambda run: run[0].start), False
 
 
 def read_manifest_inventory(uid, cid, check_alternate_sources, budget, *, versions=None, positions=False):

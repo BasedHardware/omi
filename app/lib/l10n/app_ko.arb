@@ -2413,6 +2413,7 @@
     "connectExternalAiTools": "외부 AI 도구 연결",
     "mcpServerUrl": "MCP Server URL",
     "mcpServerConnected": "{count}개 도구가 성공적으로 연결되었습니다",
+    "mcpSignInNeeded": "이 연결은 다시 로그인해야 합니다.",
     "mcpConnectionFailed": "MCP 서버 연결에 실패했습니다",
     "authorizingMcpServer": "인증 중…",
     "whereDidYouHearAboutOmi": "어떻게 알게 되셨나요?",

@@ -908,6 +908,18 @@
       "reviewed": "2026-12-11"
     },
     {
+      "site": "backend/utils/batch_pipeline/claimable_ready.py",
+      "expression": "f'{view.namespace}_jobs'",
+      "collection_pattern": "batch_pipeline_*_jobs",
+      "owner": "Goal: Margin",
+      "unit": "one bounded IdleGate claimable-queue probe (cached 30s per backend-sync instance)",
+      "reads_per_unit_budget": 1024,
+      "reads_per_day_budget": 1474560,
+      "basis": "planning-bound",
+      "source": "backend/utils/batch_pipeline/claimable_ready.py: within_limits runs only when IdleGate raw ready_for_capacity counts exceed the idle threshold and shares a hard IDLE_PROBE_MAX_POINTS=1024 projected point-read cap per probe across control, queue, job and privacy authority snapshots. Triggered by the 2-minute cap-hold-durable-redrive sweep with a 30s per-instance cache (<= 1,440 probes/day, <= 1,474,560 reads/day planning bound; measured 317 reads/probe on live prod).",
+      "reviewed": "2026-12-14"
+    },
+    {
       "site": "backend/database/missing_target_placement_reads.py",
       "expression": "f'{namespace}_jobs'",
       "collection_pattern": "batch_pipeline_*_jobs",
