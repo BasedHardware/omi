@@ -877,7 +877,8 @@ BUILD_ONLY_OTHER_MODES = {
                         "workerd-install-batchshadow", "workerd-rollback-batchshadow",
                         "apid-install", "apid-rollback",
                         "repair-traffic-only", "operator-qualify-publish",
-                        "recover-split", "probe-app-icon"),
+                        "recover-split", "probe-app-icon", "plan-pipeline-ledger-ttl",
+                        "enable-pipeline-ledger-ttl"),
 }
 
 
