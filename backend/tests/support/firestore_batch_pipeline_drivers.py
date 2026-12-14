@@ -576,15 +576,6 @@ def entries():
             domains={'namespace': namespaces, 'priority': [0, 1, 2, 3]},
         ),
         DriverEntry(
-            'database.batch_pipeline_store.session_staging_oldest',
-            domains={'namespace': namespaces},
-            neutrals={
-                'limit': (128, 'bounded session-staging prefix scan'),
-                'invalid_clocks': (None, 'in-memory accumulator only'),
-                'unclocked_inputs': (None, 'in-memory accumulator only'),
-            },
-        ),
-        DriverEntry(
             'database.batch_pipeline_store.timeliness_sample',
             domains={
                 'namespace': namespaces,

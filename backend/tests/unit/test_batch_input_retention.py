@@ -62,7 +62,7 @@ def runtime(monkeypatch):
 def seed(setup, leg='gpu'):
     client, store, binding, *_ = setup
     job = row(client)
-    job.update(audio_uri=URI, enqueued_at=ENQUEUED, held_deadline_at=NOW_TERMINAL + 86400)
+    job.update(audio_uri=URI, input_age_deleted=True, enqueued_at=ENQUEUED, held_deadline_at=NOW_TERMINAL + 86400)
     if leg == 'assignment':
         job.update(state='committed', recovery_state='held', result={'result_uri': 'gs://synthetic/result'})
         client.rows['batch_pipeline_prod_results', 'bad'] = {
@@ -217,6 +217,7 @@ def test_expiring_gpu_reuses_exact_bundle_client_reupload(setup, monkeypatch):
     monkeypatch.setattr(batch_pipeline_store, 'service_frontier', lambda *a, **kw: 0.0)
     client, store, binding = seed(setup)
     RecoveryStore(store).expire_held('bad', NOW_TERMINAL)
+    assert row(client)['input_age_deleted'] is True
     repair = ArtifactMissingStore(store)
     assert set(repair.reupload_snapshot(binding.owner_id, binding.content_id)[2]) == {'bad'}
     snapshot = deepcopy(row(client))
@@ -225,6 +226,7 @@ def test_expiring_gpu_reuses_exact_bundle_client_reupload(setup, monkeypatch):
     good = deepcopy(row(client, 'results', 'good'))
     repair.restore_reupload(binding.owner_id, binding.content_id, {'bad': snapshot}, {'bad': uri}, NOW_TERMINAL + 1)
     assert row(client)['audio_uri'] == uri and row(client)['state'] == 'ready'
+    assert 'input_age_deleted' not in row(client)
     assert row(client)['audio_staged_at'] == NOW_TERMINAL + 1
     assert row(client)['enqueued_at'] == ENQUEUED
     row(client).update(state='quarantined', recovery_state='failed_held')
@@ -267,6 +269,7 @@ def test_bad_clocks_are_visible_in_the_age_sample_and_exported_count(monkeypatch
         'recovery_state': 'held',
         'quarantine_reason': 'worker_failed',
         'audio_uri': URI,
+        'input_age_deleted': True,
         'enqueued_at': enqueued,
         'audio_staged_at': stamp,
     }
@@ -290,7 +293,13 @@ def test_bad_clocks_are_visible_in_the_age_sample_and_exported_count(monkeypatch
 
 
 def test_metric_uses_current_object_and_does_not_mask_older_legacy_input():
-    base = {'state': 'quarantined', 'recovery_state': 'held', 'quarantine_reason': 'worker_failed', 'audio_uri': URI}
+    base = {
+        'state': 'quarantined',
+        'recovery_state': 'held',
+        'quarantine_reason': 'worker_failed',
+        'audio_uri': URI,
+        'input_age_deleted': True,
+    }
     assert _sample(jobs=[{**base, 'enqueued_at': 1, 'audio_staged_at': NOW}])['held_oldest']['staged_input'] == NOW
     assert (
         _sample(jobs=[{**base, 'enqueued_at': 1, 'audio_staged_at': NOW}, {**base, 'enqueued_at': 2}])['held_oldest'][
@@ -322,7 +331,13 @@ def test_terminal_assignment_is_not_automatically_released_but_operator_uses_exi
 def test_enqueue_proxy_export_is_all_epoch_staging_only_and_excludes_record_pending(monkeypatch):
     from utils.batch_pipeline import metrics as metrics_module
 
-    base = {'state': 'quarantined', 'recovery_state': 'held', 'quarantine_reason': 'worker_failed', 'audio_uri': URI}
+    base = {
+        'state': 'quarantined',
+        'recovery_state': 'held',
+        'quarantine_reason': 'worker_failed',
+        'audio_uri': URI,
+        'input_age_deleted': True,
+    }
     sample = _sample(
         jobs=[
             {**base, 'enqueued_at': 1},
@@ -354,6 +369,7 @@ def test_staging_age_scan_fails_sample_instead_of_publishing_false_zero():
                     'quarantine_reason': 'worker_failed',
                     'enqueued_at': index + 1,
                     'audio_uri': 'gs://other/audio',
+                    'input_age_deleted': True,
                 }
                 for index in range(129)
             ]

@@ -62,11 +62,12 @@ from database.batch_pipeline_transaction_labels import (
 from utils.sync.stage import collection_name
 from utils.batch_pipeline.artifact_reads import ArtifactReadBudget
 from utils.batch_pipeline.input_retention import (
-    STAGING_BUCKET,
+    INPUT_AGE_DELETED_FIELD,
     age_deleted,
     held_input_leg,
     invalid_staged_clock,
     staged_enqueue,
+    sync_input_age_deleted,
 )
 from utils.observability.fallback import record_fallback
 
@@ -225,7 +226,10 @@ class FirestoreTransaction:
     def put(self, table: str, key: str, value: dict) -> None:
         if table == 'conversations':
             raise ValueError('conversation admission requires a field patch, never a document set')
-        self.writes[(table, key)] = deepcopy(value)
+        copied = deepcopy(value)
+        if table == 'jobs':
+            sync_input_age_deleted(copied)
+        self.writes[(table, key)] = copied
 
     def patch(self, table: str, key: str, fields: dict) -> None:
         outbox.validate_batch_patch(table, fields)
@@ -1375,57 +1379,6 @@ def _index_not_ready(error: FailedPrecondition) -> bool:
     return 'requires an index' in message or ('index' in message and ('not ready' in message or 'building' in message))
 
 
-def session_staging_oldest(
-    client: Any,
-    namespace: str,
-    *,
-    limit: int = 128,
-    invalid_clocks: set[str] | None = None,
-    unclocked_inputs: set[str] | None = None,
-) -> tuple[float | None, bool]:
-    """Bounded oldest age across ``session-staging/`` prefixes using the single-field ``audio_uri`` index.
-
-    Used when held or allowance streams overflow on kept ``owners/`` rows so those kept rows cannot
-    hide an expiring ``session-staging/`` input or fail the timeliness sample.
-    """
-    jobs = client.collection(f'{namespace}_jobs')
-    stage_prefixes = (
-        (f'gs://{STAGING_BUCKET}/batch-pipeline/{namespace}/session-staging/',)
-        if namespace in {'batch_pipeline_prod', 'batch_pipeline_dev'}
-        else (
-            f'gs://{STAGING_BUCKET}/batch-pipeline/{namespace}/session-staging/',
-            f'gs://{STAGING_BUCKET}/batch-pipeline/batch_pipeline_prod/session-staging/',
-        )
-    )
-    prefixes = (*stage_prefixes, f'gs://{STAGING_BUCKET}/session-staging/')
-    oldest: float | None = None
-    truncated = False
-    for prefix in prefixes:
-        # '/' (47) -> '0' (48) forms the tight UTF-8 prefix upper bound.
-        upper = prefix[:-1] + '0'
-        docs = list(
-            jobs.where('audio_uri', '>=', prefix)
-            .where('audio_uri', '<', upper)
-            .order_by('audio_uri')
-            .limit(limit)
-            .stream()
-        )
-        if len(docs) >= limit:
-            truncated = True
-        for doc in docs:
-            job = doc.to_dict() or {}
-            if not held_input_leg(job) or not age_deleted(job):
-                continue
-            if invalid_staged_clock(job) and invalid_clocks is not None:
-                invalid_clocks.add(doc.id)
-                if staged_enqueue(job) is None and unclocked_inputs is not None:
-                    unclocked_inputs.add(doc.id)
-            stamp = staged_enqueue(job)
-            if stamp is not None:
-                oldest = stamp if oldest is None else min(oldest, stamp)
-    return oldest, truncated
-
-
 @read_origin('job:batch_pipeline_store:timeliness_sample')
 def timeliness_sample(
     client: Any,
@@ -1452,15 +1405,13 @@ def timeliness_sample(
     by that field), and live ``vendor_held`` units are walked apart from active work. Results carry no enqueue
     time, so the projection leg reads the jobs behind its oldest committed rows; its counts clock from
     ``committed_at``, a lower bound. ``truncated`` names a leg whose bounded prefix may hide an older unit;
-    an allowance staged-input index that is not ready degrades only its own stream and marks ``staged_input``.
+    any staged-input index that is not ready degrades only its own stream and marks ``staged_input``.
     """
     jobs = client.collection(f'{namespace}_jobs')
     results = client.collection(f'{namespace}_results')
     due = now - sla
     invalid_staged_clocks: set[str] = set()
     unclocked_staged_inputs: set[str] = set()
-    kept_overflow = False
-    session_probe_truncated = False
 
     def first(query, field):
         docs = list(query.order_by(field).limit(1).stream())
@@ -1469,19 +1420,14 @@ def timeliness_sample(
     def first_valid_clock(query, field, predicate=None, clock=None):
         # Metrics-only: a malformed clock must not mask a later dated held row.
         # Keep limit(1) on each RPC: valid stock still costs one document read.
-        nonlocal kept_overflow
         query = query.order_by(field).limit(1)
         examined = 0
-        saw_kept = False
         oldest = None
         while docs := list(query.stream()):
             # Do not publish a false healthy zero or run an unbounded fleet scan.
             # The existing sample-error/staleness path reports incomplete ages.
             examined += 1
             if predicate is not None and examined > 128:
-                if saw_kept:
-                    kept_overflow = True
-                    return oldest
                 raise RuntimeError('staged input age scan incomplete')
             doc = docs[0]
             job = doc.to_dict()
@@ -1489,10 +1435,14 @@ def timeliness_sample(
                 invalid_staged_clocks.add(doc.id)
                 if age_deleted(job) and staged_enqueue(job) is None:
                     unclocked_staged_inputs.add(doc.id)
-            if clock is not None and held_input_leg(job) and not age_deleted(job) and staged_enqueue(job) is not None:
-                saw_kept = True
             started = job.get(field)
-            if clock is not None and oldest is not None and isinstance(started, (int, float)) and started >= oldest:
+            if (
+                clock is not None
+                and oldest is not None
+                and isinstance(started, (int, float))
+                and not isinstance(started, bool)
+                and started >= oldest
+            ):
                 return oldest  # A restage cannot predate its admission; later admissions cannot win.
             if (
                 isinstance(started, (int, float))
@@ -1611,19 +1561,25 @@ def timeliness_sample(
         quarantined_oldest = first(quarantined.where('enqueued_at', '>=', epoch), 'enqueued_at')
     staged_queries = (
         *(
-            (None, jobs.where('state', '==', state).where('recovery_state', 'in', ['held', 'failed_held']))
+            (
+                f'{state}_held',
+                jobs.where('state', '==', state)
+                .where('recovery_state', 'in', ['held', 'failed_held'])
+                .where(INPUT_AGE_DELETED_FIELD, '==', True),
+            )
             for state in ('quarantined', 'committed')
         ),
-        ('allowance_held', jobs.where('state', '==', 'allowance_held')),
+        ('allowance_held', jobs.where('state', '==', 'allowance_held').where(INPUT_AGE_DELETED_FIELD, '==', True)),
         (
             'allowance_retry',
             jobs.where('state', '==', 'retry')
             .where('compute_decision.outcome', '==', 'held')
-            .where('compute_decision.reason', '==', 'allowance_exhausted'),
+            .where('compute_decision.reason', '==', 'allowance_exhausted')
+            .where(INPUT_AGE_DELETED_FIELD, '==', True),
         ),
     )
     staged = []
-    allowance_stream_missing = False
+    staged_stream_missing = False
     for stream, query in staged_queries:
         try:
             staged.append(
@@ -1637,11 +1593,11 @@ def timeliness_sample(
                 )
             )
         except FailedPrecondition as error:
-            # An allowance index that is missing or still building must not stale
-            # every other series. Its age is then incomplete, so mark it truncated.
-            if stream is None or not _index_not_ready(error):
+            # An unbuilt staged-input index must not stale every other series.
+            # Its age is then incomplete, so mark staged_input truncated.
+            if not _index_not_ready(error):
                 raise
-            allowance_stream_missing = True
+            staged_stream_missing = True
             logger.warning(
                 'event=batch_timeliness_sample action=query outcome=degraded stream=%s reason=index_not_ready',
                 stream,
@@ -1654,15 +1610,6 @@ def timeliness_sample(
                 outcome='degraded',
                 log=logger,
             )
-    if kept_overflow:
-        session_oldest, session_probe_truncated = session_staging_oldest(
-            client,
-            namespace,
-            invalid_clocks=invalid_staged_clocks,
-            unclocked_inputs=unclocked_staged_inputs,
-        )
-        if session_oldest is not None:
-            staged.append(session_oldest)
     sample: dict[str, Any] = {
         # Bounded-prefix observations, not a distinct-row fleet census.
         'staged_input_clock_invalid': len(invalid_staged_clocks),
@@ -1697,7 +1644,7 @@ def timeliness_sample(
         'truncated': {
             'uncommitted': any(truncated for _, truncated in walks),
             'projection': projection_truncated,
-            'staged_input': bool(unclocked_staged_inputs) or allowance_stream_missing or session_probe_truncated,
+            'staged_input': bool(unclocked_staged_inputs) or staged_stream_missing,
         },
     }
     return sample

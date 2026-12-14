@@ -56,15 +56,17 @@ The existing timeliness exporter emits
 (`session-staging/`, `input_retention.age_deleted`) GPU worker quarantine,
 committed assignment holds, `allowance_held`, and exhausted-allowance `retry`
 across all epochs, using the current object anchor above while excluding kept
-`owners/` holds. A fresh restage cannot mask an older legacy `session-staging/`
-input. When any held or allowance `enqueued_at` stream fills its 128-row prefix
-with kept `owners/` rows, `timeliness_sample` scans the `session-staging/`
-`audio_uri` prefixes (`batch-pipeline/*/session-staging/` and `session-staging/`,
-bounded at 128 rows per prefix via the single-field `audio_uri` index) so kept
-rows never hide an older expiring `session-staging/` row or fail the timeliness
-sample. An incomplete non-kept bounded scan still fails the sample rather than
-publishing a healthy age, and if a `session-staging/` prefix scan itself reaches
-128 rows, `omi_batch_timeliness_scan_truncated{leg="staged_input"}` is set to 1.
+`owners/` holds. Every `staged_queries` stream filters on the sparse write-time
+marker `input_age_deleted == True` (stamped whenever `age_deleted(job)` is
+true and cleared whenever a repair or update replaces `audio_uri` with a kept
+prefix) and orders by `enqueued_at`, so kept `owners/` holds never consume scan
+budget or hide an older expiring `session-staging/` input, and a fresh restage
+cannot mask an older legacy `session-staging/` input. An incomplete bounded
+scan (>128 consecutive rows with `input_age_deleted == True` lacking a valid
+held-input match/clock) still fails the sample rather than publishing a false
+healthy zero, while any unbuilt `staged_input` index (`index_not_ready`)
+degrades only `staged_input` and sets
+`omi_batch_timeliness_scan_truncated{leg="staged_input"}` to 1.
 The warning `omi-batch-staged-input-age` fires above 51 days for 10 minutes. A sample
 must be younger than 900 seconds; absent/stale data is unknown, covered by the
 existing sampler-stale alert. No GCS reads or additional timer are introduced.
@@ -127,16 +129,21 @@ rather than silently falling back to the slow name cursor; missing or building
 (`outcome=degraded reason=index_not_ready`, recording `omi_fallback_total`) while
 preserving its cursor so pre-existing GPU/assignment expiry continues undisturbed.
 
-The legacy stream reuses `*_batch_timeliness_assignment_held`. Replacement
-streams require the prod/dev `*_batch_staged_input_age` composite indexes
-on `(state, recovery_state, audio_staged_at, __name__)`, plus the allowance-hold
-and exhausted-allowance retry staging-input composites (`*_batch_staged_allowance_*`)
-declared in `database/batch_pipeline_indexes.py` and `firestore.indexes.json`.
+The legacy sweep stream reuses `*_batch_timeliness_assignment_held`. Replacement
+streams require the prod/dev `*_batch_staged_input_age` composite indexes on
+`(state, recovery_state, audio_staged_at, __name__)`, plus the allowance-hold
+and exhausted-allowance retry staging-input composites
+(`*_batch_staged_allowance_*`) and the sparse `input_age_deleted == True`
+age-gauge composites (`*_batch_staged_input_deleted_age`,
+`*_batch_staged_allowance_deleted_age`,
+`*_batch_staged_allowance_retry_deleted_age`) declared in
+`database/batch_pipeline_indexes.py` and `firestore.indexes.json`.
 The repository index guard/deploy gate must establish them READY before this
 serving rollout. Follow the [index apply/deploy workflow](../../../.github/agent-docs/firestore-queries-and-indexes.md#apply-and-deploy)
 for production approval and READY verification. This lane does not create live
-indexes or backfill Firestore;
-legacy documents remain queryable through their existing enqueue index.
+indexes or backfill Firestore; legacy documents without `input_age_deleted` are
+kept `owners/` inputs or pre-cutover rows, and legacy held-sweep queries
+continue using their existing enqueue index.
 
 `BATCH_INPUT_EXPIRING_ENABLED` is a default-on kill switch in
 `config/refactor_modes.py`; `false`, `off`, `0` or `no` restores the previous held

@@ -290,7 +290,10 @@ def test_kept_audio_past_day_59_does_not_fire_staged_input_age_alert_while_sessi
     assert b.evaluate(rule, {'A': {(): [kept_age]}}) == {(): 0.0}
 
     session_age = exported_age(
-        [*kept_jobs, {'state': 'allowance_held', 'audio_uri': URI, 'enqueued_at': now - 52 * DAY}]
+        [
+            *kept_jobs,
+            {'state': 'allowance_held', 'audio_uri': URI, 'input_age_deleted': True, 'enqueued_at': now - 52 * DAY},
+        ]
     )
     assert session_age == 52 * DAY > WARNING_SECONDS
     assert b.evaluate(rule, {'A': {(): [session_age]}}) == {(): 1.0}
