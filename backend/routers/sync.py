@@ -2207,6 +2207,30 @@ async def _defer_merge_for_destructive_operation(payload: dict):
     )
 
 
+async def _mark_unavailable_or_defer(payload: dict, task_retry_count: int, mark, *args) -> JSONResponse | None:
+    """Persist a terminal playback verdict; None means the caller may ack.
+
+    Acking the task without the marker leaves /urls pending, and the named
+    task's tombstone blocks a re-enqueue. A destructive-operation fence on the
+    marker write therefore defers the task, or asks Cloud Tasks to retry while
+    it still has attempts. On the last attempt a retry buys nothing, so the
+    caller's own ack stands.
+    """
+    from database.legal_holds import DestructiveOperationInProgress
+
+    try:
+        await run_blocking(storage_executor, mark, *args)
+        return None
+    except DestructiveOperationInProgress:
+        logger.info('audio_merge: unavailable marker deferred reason=destructive_operation')
+        deferred = await _defer_merge_for_destructive_operation(payload)
+        if deferred is not None:
+            return deferred
+        if task_retry_count < get_sync_tasks_max_attempts() - 1:
+            return JSONResponse(status_code=503, content={'status': 'retry'})
+        return None
+
+
 async def _defer_audio_merge(payload: dict, deferrals: int, reason: str) -> JSONResponse | None:
     delay = min(60 * 2**deferrals, 900)
     try:
@@ -2341,15 +2365,16 @@ async def _handle_audio_merge_job(request: Request, task_retry_count: int):
             logger.warning(f'audio_merge: chunks missing conv={conversation_id} file={audio_file_id}, dropping')
             # Persist the verdict or /urls reports pending forever and clients
             # poll to exhaustion (named-task tombstones block re-enqueues too)
-            try:
-                await run_blocking(
-                    storage_executor, mark_playback_unavailable, uid, conversation_id, audio_file_id, 'chunks_missing'
-                )
-            except DestructiveOperationInProgress:
-                logger.info(
-                    f'audio_merge: unavailable marker deferred reason=destructive_operation '
-                    f'conv={conversation_id} file={audio_file_id}'
-                )
+            if retry := await _mark_unavailable_or_defer(
+                payload,
+                task_retry_count,
+                mark_playback_unavailable,
+                uid,
+                conversation_id,
+                audio_file_id,
+                'chunks_missing',
+            ):
+                return retry
             return JSONResponse(status_code=200, content={'status': 'dropped', 'reason': 'chunks_missing'})
         except Exception as e:
             if isinstance(e, DestructiveOperationInProgress):
@@ -2362,20 +2387,16 @@ async def _handle_audio_merge_job(request: Request, task_retry_count: int):
                 # Same pending-forever trap as chunks_missing: a consumed task
                 # leaves a tombstone that blocks re-enqueue. Mark unavailable so
                 # clients stop polling; the 30-day lifecycle grants a retry.
-                try:
-                    await run_blocking(
-                        storage_executor,
-                        mark_playback_unavailable,
-                        uid,
-                        conversation_id,
-                        audio_file_id,
-                        'merge_failed',
-                    )
-                except DestructiveOperationInProgress:
-                    logger.info(
-                        f'audio_merge: unavailable marker deferred reason=destructive_operation '
-                        f'conv={conversation_id} file={audio_file_id}'
-                    )
+                if retry := await _mark_unavailable_or_defer(
+                    payload,
+                    task_retry_count,
+                    mark_playback_unavailable,
+                    uid,
+                    conversation_id,
+                    audio_file_id,
+                    'merge_failed',
+                ):
+                    return retry
                 return JSONResponse(status_code=200, content={'status': 'failed_final'})
             logger.warning(
                 f'audio_merge: attempt {task_retry_count + 1} failed conv={conversation_id} '
@@ -2385,15 +2406,10 @@ async def _handle_audio_merge_job(request: Request, task_retry_count: int):
 
         if not mp3_data:
             logger.warning(f'audio_merge: no audio data conv={conversation_id} file={audio_file_id}, dropping')
-            try:
-                await run_blocking(
-                    storage_executor, mark_playback_unavailable, uid, conversation_id, audio_file_id, 'empty_audio'
-                )
-            except DestructiveOperationInProgress:
-                logger.info(
-                    f'audio_merge: unavailable marker deferred reason=destructive_operation '
-                    f'conv={conversation_id} file={audio_file_id}'
-                )
+            if retry := await _mark_unavailable_or_defer(
+                payload, task_retry_count, mark_playback_unavailable, uid, conversation_id, audio_file_id, 'empty_audio'
+            ):
+                return retry
             return JSONResponse(status_code=200, content={'status': 'dropped', 'reason': 'empty_audio'})
 
         try:
@@ -2413,20 +2429,16 @@ async def _handle_audio_merge_job(request: Request, task_retry_count: int):
             max_attempts = get_sync_tasks_max_attempts()
             if task_retry_count >= max_attempts - 1:
                 logger.error(f'audio_merge_failed_final conv={conversation_id} file={audio_file_id}: {e}')
-                try:
-                    await run_blocking(
-                        storage_executor,
-                        mark_playback_unavailable,
-                        uid,
-                        conversation_id,
-                        audio_file_id,
-                        'merge_failed',
-                    )
-                except DestructiveOperationInProgress:
-                    logger.info(
-                        f'audio_merge: unavailable marker deferred reason=destructive_operation '
-                        f'conv={conversation_id} file={audio_file_id}'
-                    )
+                if retry := await _mark_unavailable_or_defer(
+                    payload,
+                    task_retry_count,
+                    mark_playback_unavailable,
+                    uid,
+                    conversation_id,
+                    audio_file_id,
+                    'merge_failed',
+                ):
+                    return retry
                 return JSONResponse(status_code=200, content={'status': 'failed_final'})
             logger.warning(
                 f'audio_merge: attempt {task_retry_count + 1} failed conv={conversation_id} '
@@ -2624,19 +2636,16 @@ async def _run_conversation_merge_job(payload: dict, task_retry_count: int):
             return JSONResponse(status_code=200, content={'status': 'unavailable', 'reason': 'piece_readiness_expired'})
         except FileNotFoundError:
             logger.warning(f'audio_merge: conversation chunks missing conv={conversation_id}, dropping')
-            try:
-                await run_blocking(
-                    storage_executor,
-                    mark_conversation_playback_unavailable,
-                    uid,
-                    conversation_id,
-                    fingerprint,
-                    'chunks_missing',
-                )
-            except DestructiveOperationInProgress:
-                logger.info(
-                    f'audio_merge: unavailable marker deferred reason=destructive_operation conv={conversation_id}'
-                )
+            if retry := await _mark_unavailable_or_defer(
+                payload,
+                task_retry_count,
+                mark_conversation_playback_unavailable,
+                uid,
+                conversation_id,
+                fingerprint,
+                'chunks_missing',
+            ):
+                return retry
             return JSONResponse(status_code=200, content={'status': 'dropped', 'reason': 'chunks_missing'})
         except Exception as e:
             if isinstance(e, DestructiveOperationInProgress):
@@ -2646,19 +2655,16 @@ async def _run_conversation_merge_job(payload: dict, task_retry_count: int):
             max_attempts = get_sync_tasks_max_attempts()
             if task_retry_count >= max_attempts - 1:
                 logger.error(f'audio_merge_failed_final conversation artifact conv={conversation_id}: {e}')
-                try:
-                    await run_blocking(
-                        storage_executor,
-                        mark_conversation_playback_unavailable,
-                        uid,
-                        conversation_id,
-                        fingerprint,
-                        'merge_failed',
-                    )
-                except DestructiveOperationInProgress:
-                    logger.info(
-                        f'audio_merge: unavailable marker deferred reason=destructive_operation conv={conversation_id}'
-                    )
+                if retry := await _mark_unavailable_or_defer(
+                    payload,
+                    task_retry_count,
+                    mark_conversation_playback_unavailable,
+                    uid,
+                    conversation_id,
+                    fingerprint,
+                    'merge_failed',
+                ):
+                    return retry
                 return JSONResponse(status_code=200, content={'status': 'failed_final'})
             logger.warning(
                 f'audio_merge: conversation attempt {task_retry_count + 1} failed conv={conversation_id}, will retry: {e}'
