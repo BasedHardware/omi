@@ -635,6 +635,22 @@
                 "value": "right"
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "oldest wait for missing audio"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              }
+            ]
           }
         ]
       },
@@ -704,6 +720,28 @@
           "legendFormat": "stale orphan recovery {{outcome}}",
           "range": true,
           "refId": "D"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "max(listen_finalization_archive_waits and on(pod) (listen_finalization_summary_last_success_timestamp_seconds == scalar(max(listen_finalization_summary_last_success_timestamp_seconds))))",
+          "legendFormat": "waiting for missing audio",
+          "range": true,
+          "refId": "E"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "max(listen_finalization_oldest_archive_wait_age_seconds and on(pod) (listen_finalization_summary_last_success_timestamp_seconds == scalar(max(listen_finalization_summary_last_success_timestamp_seconds))))",
+          "legendFormat": "oldest wait for missing audio",
+          "range": true,
+          "refId": "F"
         }
       ],
       "title": "Capture finalization durable projection and nonterminal work",

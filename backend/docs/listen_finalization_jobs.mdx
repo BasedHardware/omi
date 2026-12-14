@@ -214,12 +214,19 @@ Both aggregations run only on the existing summary publisher at startup and on
 the reconciliation cadence above (60 seconds by default with production values),
 never on a request path. They download aggregate results, not job documents;
 Firestore COUNT reads scale with matching index entries (about one billed read
-per 1,000). Oldest ages read at most one indexed row per status. Dead-letter age
+per 1,000). Oldest ages read one indexed row per status. The exception is `queued`: a job waiting for
+missing audio (`last_failure_code = live_archive_uncommitted`) can wait for days by design, so the
+read walks the queue oldest first and skips such a job while its recheck is on time. On time means
+`reconcile_after_at` is at most 15 minutes past, and a worker last looked (`leased_at`) at most
+1 hour 15 minutes ago. A wait that stopped being rechecked still counts as old. The walk uses
+the existing status/created-at index and reads at most 1,000 rows. At that cap the age is that of the
+last row read: it can be too high, but it never hides an older job. Dead-letter age
 uses the stored `terminal_at` status-entry timestamp; historical rows missing it
 remain counted in stock but cannot contribute a known time in dead_letter.
 Blocked-BYOK has no `blocked_at` or `status_changed_at` in the job writer, and
 `updated_at` is mutable bookkeeping, so its age explicitly remains since
-`created_at`, not time in blocked_byok. Queued/leased clocks are unchanged.
+`created_at`, not time in blocked_byok. Queued/leased jobs age since `created_at`; a missing-audio
+wait ages since `live_archive_wait_started_at`.
 Aggregate replicated gauges with `max()`, never `sum()`. The status/terminal-at
 age index and status/failure-code/terminal-at window index are declared in the
 Firestore registry and generated manifest; the rollout lead must verify READY
@@ -229,7 +236,9 @@ Operational signals:
 
 | Metric | Action threshold |
 | --- | --- |
-| `listen_finalization_oldest_nonterminal_age_seconds` | Oldest `queued` + `leased` job (system-owned work); alert on sustained age above the queue/lease budget. |
+| `listen_finalization_oldest_nonterminal_age_seconds` | Oldest `queued` + `leased` job (system-owned work), without missing-audio waits whose recheck is on time; alert on sustained age above the queue/lease budget. |
+| `listen_finalization_archive_waits` | Queued jobs waiting for missing audio, overdue ones included. No alert. 1,000 is the read cap and means "at least 1,000". |
+| `listen_finalization_oldest_archive_wait_age_seconds` | Longest of those waits; a lower bound at the read cap. No alert: days are normal for a socket that never commits its audio. |
 | `listen_finalization_oldest_blocked_byok_age_seconds` | Informational above 3 days; page above 7 days (both sustained 15 minutes). Reconnect with valid user keys before the 14-day abandonment bound. |
 | `listen_finalization_jobs{status="queued"}` / `{status="leased"}` | Alert on sustained backlog, not a single recovery. |
 | `listen_finalization_retries_total` | Investigate a rate increase with queue/worker error rates. |

@@ -556,6 +556,8 @@ STATES = (
             stamped=True,
             metric='listen_finalization_oldest_nonterminal_age_seconds',
             alert=Alert('omi-capture-oldest-nonterminal', 'agent'),
+            note='Missing-audio waits with an on-time recheck are left out of the alerted age; '
+            'listen_finalization_oldest_archive_wait_age_seconds shows them',
         ),
         row(
             'finalization',

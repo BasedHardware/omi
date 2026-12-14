@@ -1383,6 +1383,20 @@ _add(
     )
 )
 _add(DriverEntry('database.conversation_finalization_jobs.get_finalization_job_summary'))
+for _queue_age_read, _queue_age_reason in (
+    (
+        'oldest_queued_age_seconds',
+        'Called by the summary; later pages only add start_after on the same created_at order.',
+    ),
+    ('archive_wait_stock', 'Called by the summary; two equalities, unordered and capped.'),
+):
+    _add(
+        CoveredByEntry(
+            f'database.finalization_queue_age.{_queue_age_read}',
+            ('database.conversation_finalization_jobs.get_finalization_job_summary',),
+            _queue_age_reason,
+        )
+    )
 _add(DriverEntry('database.transcript_part_retirement.sweep_due_parts', base={'now': T0}))
 
 _add(

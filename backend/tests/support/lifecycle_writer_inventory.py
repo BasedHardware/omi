@@ -1865,6 +1865,7 @@ FIELD_SITES = {
         ),
         ('scan_in_progress_conversations', 'status', "'in_progress'", ('finished_before', 'status')),
     ],
+    'database/finalization_queue_age.py': [('oldest_queued_age_seconds', 'status', "'queued'", ('status',))],
     'database/conversation_merge_jobs.py': [
         ('admit.commit', 'status', "'merging'", ('merge_job_id', 'status')),
         (

@@ -91,9 +91,9 @@ from utils.conversations.recovery import (
 
 from utils.observability.queue_flow import record_queue_rows
 from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
-from database.conversation_finalization_schema import FINALIZATION_HISTORY_TTL
-from database.conversation_finalization_schema import FINALIZATION_JOBS_COLLECTION
-from database import native_finish_transcript
+from database.conversation_finalization_schema import FINALIZATION_HISTORY_TTL, FINALIZATION_JOBS_COLLECTION
+from database.conversation_finalization_schema import LIVE_ARCHIVE_IDLE_RECHECK_INTERVAL, LIVE_ARCHIVE_UNCOMMITTED
+from database import finalization_queue_age, native_finish_transcript
 
 CONVERSATIONS_COLLECTION = 'conversations'
 # This projection starts at the first release that writes terminal outcomes.
@@ -109,14 +109,12 @@ TERMINAL_JOB_STATUSES = frozenset({'completed', 'dead_letter'})
 NONTERMINAL_JOB_STATUSES = frozenset({'queued', 'leased', 'blocked_byok'})
 DEFAULT_LEASE_SECONDS = 1500
 DEFAULT_RECONCILE_STALE_SECONDS = 300
-LIVE_ARCHIVE_UNCOMMITTED = 'live_archive_uncommitted'
 LIVE_ARCHIVE_RECHECK_INTERVAL = timedelta(seconds=10)
 LIVE_ARCHIVE_FAST_RECHECK_WINDOW = timedelta(minutes=10)
 LIVE_ARCHIVE_SLOW_RECHECK_INTERVAL = timedelta(minutes=1)
 # A socket silent for an hour rarely commits. Minutely rechecks of those jobs would fill the
 # reconcile passes and hold up every other due retry.
 LIVE_ARCHIVE_SLOW_RECHECK_WINDOW = timedelta(hours=1)
-LIVE_ARCHIVE_IDLE_RECHECK_INTERVAL = timedelta(hours=1)
 
 
 OWNERSHIP_RECHECK_INTERVAL = timedelta(hours=1)
@@ -3824,7 +3822,8 @@ def get_finalization_job_summary(*, firestore_client: Any = None) -> dict[str, f
 
     Only this startup/periodic summary performs the two server-side COUNTs;
     no job documents are downloaded for stock or the rolling abandonment count.
-    Other totals retain fixed shard reads; ages read one indexed row per status.
+    Other totals retain fixed shard reads. Ages read one indexed row per status,
+    except queued: it skips scheduled missing-audio waits within a fixed cap.
     """
     client = _client(firestore_client)
     now = _now()
@@ -3886,11 +3885,11 @@ def get_finalization_job_summary(*, firestore_client: Any = None) -> dict[str, f
         .get()
     )
 
-    # One indexed oldest-row read per status, independent of terminal history.
-    oldest_age_seconds = 0.0
+    # Ordered by age, independent of terminal history.
+    oldest_age_seconds = finalization_queue_age.oldest_queued_age_seconds(jobs_collection, now)
     oldest_blocked_byok_age_seconds = 0.0
     oldest_dead_letter_age_seconds = 0.0
-    for status in sorted(NONTERMINAL_JOB_STATUSES | {'dead_letter'}):
+    for status in sorted(NONTERMINAL_JOB_STATUSES - {'queued'} | {'dead_letter'}):
         clock = 'terminal_at' if status == 'dead_letter' else 'created_at'
         spec = (
             FINALIZATION_OLDEST_DEAD_LETTER_QUERY if status == 'dead_letter' else FINALIZATION_OLDEST_NONTERMINAL_QUERY
@@ -3926,4 +3925,5 @@ def get_finalization_job_summary(*, firestore_client: Any = None) -> dict[str, f
         'oldest_nonterminal_age_seconds': oldest_age_seconds,
         'oldest_blocked_byok_age_seconds': oldest_blocked_byok_age_seconds,
         'oldest_dead_letter_age_seconds': oldest_dead_letter_age_seconds,
+        **finalization_queue_age.archive_wait_stock(jobs_collection, now),
     }
