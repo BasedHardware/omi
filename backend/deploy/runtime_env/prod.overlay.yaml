@@ -791,6 +791,9 @@ overlay:
           CONVERSATIONS_V3_LIVE_TITLE: {value: 'on', category: ops_kill}
           # Owner decision 2026-12-02: a short automatic conversation stays on Home after it ends.
           CONVERSATIONS_V3_HOME_LIST_SHORT: {value: 'on', category: config}
+          # SCA-9094 (#27657): set aside a v3 head that keeps tripping a closure budget or planning a deleted id.
+          # Needs SIZE_QUARANTINE and BOUNDED_PENDING (default on). Rollback: 'off'.
+          CONVERSATIONS_V3_HEAD_SET_ASIDE: {value: 'on', category: rollout}
           CONVERSATIONS_V3_FAST_FINISH: {value: 'on', category: ops_kill}
           CONVERSATIONS_V3_FAST_FINISH_CHUNKED: {value: 'on', category: ops_kill}
           CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED:
@@ -1302,6 +1305,9 @@ overlay:
           CONVERSATIONS_V3_FAST_FINISH: {value: 'on', category: ops_kill}
           # Owner decision 2026-12-02: a short automatic conversation stays on Home after it ends.
           CONVERSATIONS_V3_HOME_LIST_SHORT: {value: 'on', category: config}
+          # SCA-9094 (#27657): set aside a v3 head that keeps tripping a closure budget or planning a deleted id.
+          # Needs SIZE_QUARANTINE and BOUNDED_PENDING (default on). Rollback: 'off'.
+          CONVERSATIONS_V3_HEAD_SET_ASIDE: {value: 'on', category: rollout}
           BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
           BATCH_ADMISSION_GUARDED_UNIT_PROVIDER_ENABLED: {value: 'true', category: config}
           BATCH_ADMISSION_LANGUAGE_SAMPLE_ENABLED: {value: 'false', category: rollout}
@@ -1870,6 +1876,9 @@ overlay:
           CONVERSATIONS_V3_LIVE_TITLE: {value: 'on', category: ops_kill}
           # Owner decision 2026-12-02: a short automatic conversation stays on Home after it ends.
           CONVERSATIONS_V3_HOME_LIST_SHORT: {value: 'on', category: config}
+          # SCA-9094 (#27657): set aside a v3 head that keeps tripping a closure budget or planning a deleted id.
+          # Needs SIZE_QUARANTINE and BOUNDED_PENDING (default on). Rollback: 'off'.
+          CONVERSATIONS_V3_HEAD_SET_ASIDE: {value: 'on', category: rollout}
           CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED:
             value: 'off'
             category: rollout
@@ -2318,6 +2327,9 @@ overlay:
           CONVERSATIONS_V3_LIVE_TITLE: {value: 'off', category: ops_kill}
           # Owner decision 2026-12-02: a short automatic conversation stays on Home after it ends.
           CONVERSATIONS_V3_HOME_LIST_SHORT: {value: 'on', category: config}
+          # SCA-9094 (#27657): set aside a v3 head that keeps tripping a closure budget or planning a deleted id.
+          # Needs SIZE_QUARANTINE and BOUNDED_PENDING (default on). Rollback: 'off'.
+          CONVERSATIONS_V3_HEAD_SET_ASIDE: {value: 'on', category: rollout}
           CONVERSATIONS_V3_FAST_FINISH: {value: 'on', category: ops_kill}
           CONVERSATIONS_V3_FAST_FINISH_CHUNKED: {value: 'on', category: ops_kill}
           # SCA-5555: widen long Finish on the record-admission carrier. The Redis reservation
