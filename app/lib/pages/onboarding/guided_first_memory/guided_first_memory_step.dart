@@ -615,7 +615,7 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
     );
   }
 
-  /// The voice bar under the live words: why it is there while it fills, then only "Got your voice".
+  /// The voice bar just above the live words: why it is there while it fills, then only "Got your voice".
   /// It never holds up Next or Done.
   Widget _voiceBar(ValueListenable<double> goal) => ValueListenableBuilder<double>(
         valueListenable: goal,
@@ -623,15 +623,23 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
           key: const Key('guided_first_memory_voice'),
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const SizedBox(height: OmiSpacing.sm),
-            if (value < 1) ...[
-              Text(
-                context.l10n.guidedFirstMemoryLearningVoice,
-                style: OmiType.footnote.copyWith(color: OmiColors.textSecondary),
-              ),
-              const SizedBox(height: OmiSpacing.xs),
-            ],
+            // Slides shut when the bar is full, so the box below never jumps.
+            AnimatedSize(
+              duration: const Duration(milliseconds: 250),
+              curve: Curves.easeOut,
+              alignment: Alignment.topCenter,
+              child: value < 1
+                  ? Padding(
+                      padding: const EdgeInsets.only(bottom: OmiSpacing.xs),
+                      child: Text(
+                        context.l10n.guidedFirstMemoryLearningVoice,
+                        style: OmiType.footnote.copyWith(color: OmiColors.textSecondary),
+                      ),
+                    )
+                  : const SizedBox(width: double.infinity),
+            ),
             bar!,
+            const SizedBox(height: OmiSpacing.md),
           ],
         ),
         child: VoiceProgressBar(progress: goal, halfwayLabel: context.l10n.guidedFirstMemoryAlmost),
@@ -659,6 +667,8 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
         const SizedBox(height: OmiSpacing.xs),
         ...hint,
         const SizedBox(height: OmiSpacing.lg),
+        // Above the live words: read before speaking, and still in view while the words come in.
+        if (_voiceGoal case final goal?) _voiceBar(goal),
         ValueListenableBuilder<bool>(
           valueListenable: _noAudio,
           builder: (context, noAudio, _) => Column(
@@ -678,7 +688,6 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
             ],
           ),
         ),
-        if (_voiceGoal case final goal?) _voiceBar(goal),
       ],
       [
         ListenableBuilder(

@@ -592,6 +592,9 @@ void main() {
       await tester.pump();
       expect(barValue(tester), 0.4);
       expect(find.text(l10nOf(tester).firstMemoryKeepTalking), findsOneWidget);
+      final box = find.byKey(const Key('guided_first_memory_live_words'));
+      expect(tester.getBottomLeft(bar).dy, lessThanOrEqualTo(tester.getTopLeft(box).dy),
+          reason: 'the line and bar sit above the live words, read before speaking');
       capture.voice.value = 0.5;
       await tester.pump();
       expect(find.text(l10nOf(tester).guidedFirstMemoryAlmost), findsOneWidget, reason: 'half full: almost there');
@@ -614,6 +617,36 @@ void main() {
       await tester.pump();
       expect(find.text(l10nOf(tester).firstMemoryGotYourVoice), findsOneWidget);
       expect(find.text(l10nOf(tester).guidedFirstMemoryLearningVoice), findsNothing);
+      await _leave(tester);
+    });
+
+    testWidgets('largest text on the smallest phone: both spoken questions with the bar never overflow',
+        (tester) async {
+      const size = Size(375, 667);
+      tester.view.physicalSize = size * 3;
+      tester.view.devicePixelRatio = 3;
+      addTearDown(tester.view.reset);
+      final capture = _VoiceCapture();
+      await tester.pumpWidget(_app(MediaQuery(
+        data: const MediaQueryData(size: size, textScaler: TextScaler.linear(2)),
+        child: GuidedFirstMemoryStep(deviceConnected: true, capture: capture, onDone: ({required bool made}) {}),
+      )));
+      await _tapVisible(tester, find.text(l10nOf(tester).guidedFirstMemoryLetsGo));
+      await tester.pump();
+      capture.live.value = 'You can call me Sam.';
+      capture.voice.value = 0.4;
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      await _tapVisible(tester, find.byKey(const Key('guided_first_memory_next')));
+      await tester.pump();
+      await _tapVisible(tester, find.text(l10nOf(tester).tasks));
+      await tester.pump();
+      await _tapVisible(tester, find.byKey(const Key('guided_first_memory_next')));
+      await tester.pump();
+      capture.voice.value = 1; // the line slides shut
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(tester.takeException(), isNull);
+      expect(find.byKey(const Key('guided_first_memory_voice')), findsOneWidget);
       await _leave(tester);
     });
 

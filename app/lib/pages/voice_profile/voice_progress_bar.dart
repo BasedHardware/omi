@@ -33,29 +33,36 @@ class VoiceProgressBar extends StatelessWidget {
           liveRegion: done,
           value: '${(value * 100).round()}%',
           child: ExcludeSemantics(
-            child: Row(
-              children: [
-                Expanded(
-                  child: ClipRRect(
-                    borderRadius: OmiRadius.pillAll,
-                    child: LinearProgressIndicator(
-                      value: value,
-                      minHeight: 4,
-                      backgroundColor: OmiColors.surface2,
-                      color: OmiColors.success,
+            // The label may take up to 60% of the width and wraps past it, so large text never runs off the
+            // screen; at normal sizes it fits on one line and the bar fills the rest.
+            child: LayoutBuilder(
+              builder: (context, box) => Row(
+                children: [
+                  Expanded(
+                    child: ClipRRect(
+                      borderRadius: OmiRadius.pillAll,
+                      child: LinearProgressIndicator(
+                        value: value,
+                        minHeight: 4,
+                        backgroundColor: OmiColors.surface2,
+                        color: OmiColors.success,
+                      ),
                     ),
                   ),
-                ),
-                const SizedBox(width: OmiSpacing.sm),
-                if (done) ...[
-                  Icon(Icons.check_circle_rounded, size: 16, color: OmiColors.success),
-                  const SizedBox(width: OmiSpacing.xxs),
+                  const SizedBox(width: OmiSpacing.sm),
+                  if (done) ...[
+                    Icon(Icons.check_circle_rounded, size: 16, color: OmiColors.success),
+                    const SizedBox(width: OmiSpacing.xxs),
+                  ],
+                  ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: box.maxWidth * 0.6),
+                    child: Text(
+                      label,
+                      style: OmiType.caption.copyWith(color: done ? OmiColors.success : OmiColors.textSecondary),
+                    ),
+                  ),
                 ],
-                Text(
-                  label,
-                  style: OmiType.caption.copyWith(color: done ? OmiColors.success : OmiColors.textSecondary),
-                ),
-              ],
+              ),
             ),
           ),
         );
