@@ -34,7 +34,8 @@ _VECTOR_FAMILIES = (
 _VECTOR_SETTLE_SECONDS = 5.0
 _GCS_LIST_TIMEOUT_SECONDS = 15.0
 _T7_PASS_BUDGET_SECONDS = 60.0
-_OVERDUE_SCAN_INTERVAL_SECONDS = 3600.0
+# Shorter than the 3600s alert alignment window so an active overdue incident does not flap open/closed.
+_OVERDUE_SCAN_INTERVAL_SECONDS = 3000.0
 _RECHECK_STALLED_AFTER = timedelta(days=2)
 _last_overdue_scan_at: float | None = None
 
@@ -73,7 +74,10 @@ def _check_storage(uid: str, *, include_expiring: bool) -> tuple[list[str], list
     """Return (checked, nonempty, unreadable) bucket names; one unreadable bucket does not hide the others."""
     if _offline():
         return [], [], []
-    gcs = getattr(storage_util, '_get_storage_client')()
+    try:
+        gcs = getattr(storage_util, '_get_storage_client')()
+    except Exception as exc:
+        return [], [], [f'gcs:client:{type(exc).__name__}']
     owner_of = getattr(storage_util, '_owner_uid_from_sync_path')
     checked: set[str] = set()
     nonempty: set[str] = set()
@@ -242,6 +246,12 @@ def run_due_t7_checks(
             outcome = recheck_db.record_t7_recheck(uid, result, firestore_client=firestore_client, now=ts)
         except Exception as exc:
             logger.error('event=account_deletion_recheck_failed stage=t7 error_type=%s', type(exc).__name__)
+            try:
+                recheck_db.defer_t7_recheck(
+                    uid, retry_at=ts + recheck_db.RECHECK_SKIP_DELAY, firestore_client=firestore_client
+                )
+            except Exception:
+                pass
             continue
         summary[outcome] += 1
         if outcome in (recheck_db.RECHECK_STATUS_RESIDUAL, recheck_db.RECHECK_STATUS_ERROR):

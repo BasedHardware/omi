@@ -136,6 +136,7 @@ def defer_t7_recheck(uid: str, *, retry_at: datetime, firestore_client: Any = No
             return False
         data = snap.to_dict() or {}
         if data.get('wipe_status') != 'completed' or data.get('post_delete_t7_status') != RECHECK_STATUS_PENDING:
+            transaction.update(doc_ref, {'post_delete_t7_due_at': firestore.DELETE_FIELD})
             return False
         current_due = data.get('post_delete_t7_due_at')
         if is_aware_datetime(current_due) and current_due >= retry_at:

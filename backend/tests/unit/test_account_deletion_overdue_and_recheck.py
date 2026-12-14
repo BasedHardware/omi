@@ -246,6 +246,20 @@ def test_an_unreadable_bucket_is_reported_without_hiding_the_others(stores):
     assert result['probe_errors'] == ['gcs:recordings:PermissionError']
 
 
+def test_a_broken_storage_client_is_reported_without_hiding_firestore_or_vectors(stores, monkeypatch):
+    def boom():
+        raise RuntimeError('credentials expired')
+
+    monkeypatch.setattr(recheck.storage_util, '_get_storage_client', boom)
+    stores.vectors = {'ns1'}
+    result = recheck.verify_account_deletion(UID, firestore_client=_UserTree(True))
+
+    assert result['firestore_root_exists'] is True
+    assert result['vector_nonempty_namespaces'] == ['ns1']
+    assert result['probe_errors'] == ['gcs:client:RuntimeError']
+    assert result['clean'] is False and result['residual'] is True
+
+
 def test_vectors_are_checked_in_the_shared_and_the_partitioned_copy(stores):
     partition = PartitionKey('index', 'ns1', UID).partition_namespace
     stores.vectors = {'ns1', partition}
@@ -399,6 +413,60 @@ def test_checks_that_stay_due_for_days_raise_the_alarm(monkeypatch, caplog):
     with caplog.at_level('ERROR', logger=recheck.logger.name):
         recheck.run_due_t7_checks(now=NOW)
     assert 'stage=t7_stalled due=1' in caplog.text
+
+
+def test_recently_completed_deferred_row_is_not_stalled(monkeypatch, caplog):
+    row = _due_row(
+        uid=UID,
+        wipe_completed_at=NOW - timedelta(days=7, hours=2),
+        post_delete_t7_due_at=NOW - timedelta(minutes=1),
+    )
+    monkeypatch.setattr(recheck_db, 'list_due_t7_rechecks', lambda **_kw: [row])
+    monkeypatch.setattr(recheck_db, 'record_t7_recheck', lambda *_a, **_kw: 'clean')
+    monkeypatch.setattr(recheck, 'verify_account_deletion', lambda *_a, **_kw: CLEAN)
+    with caplog.at_level('ERROR', logger=recheck.logger.name):
+        recheck.run_due_t7_checks(now=NOW)
+    assert 'stage=t7_stalled' not in caplog.text
+
+
+def test_raising_t7_row_is_deferred_so_it_cannot_starve_newer_rows(monkeypatch, caplog):
+    row = _due_row(uid=UID)
+    db = StrictFirestore({('account_deletions', UID): _due_row()})
+    monkeypatch.setattr(recheck_db, 'list_due_t7_rechecks', lambda **_kw: [row])
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError('transient failure')
+
+    monkeypatch.setattr(recheck, 'verify_account_deletion', boom)
+    with caplog.at_level('ERROR', logger=recheck.logger.name):
+        recheck.run_due_t7_checks(firestore_client=db, now=NOW)
+    assert 'stage=t7 error_type=RuntimeError' in caplog.text
+    assert db.rows[('account_deletions', UID)]['post_delete_t7_due_at'] == NOW + recheck_db.RECHECK_SKIP_DELAY
+
+
+def test_reopened_deletion_drops_due_date_on_record_or_defer():
+    db = StrictFirestore(
+        {
+            ('account_deletions', 'reopened-record'): _due_row(wipe_status='running'),
+            ('account_deletions', 'reopened-defer'): _due_row(wipe_status='failed'),
+            ('account_deletions', 'already-later'): _due_row(post_delete_t7_due_at=NOW + timedelta(hours=2)),
+        }
+    )
+
+    assert recheck_db.record_t7_recheck('reopened-record', CLEAN, firestore_client=db, now=NOW) == 'skipped'
+    assert db.rows[('account_deletions', 'reopened-record')]['post_delete_t7_due_at'] is firestore.DELETE_FIELD
+
+    assert (
+        recheck_db.defer_t7_recheck('reopened-defer', retry_at=NOW + recheck_db.RECHECK_SKIP_DELAY, firestore_client=db)
+        is False
+    )
+    assert db.rows[('account_deletions', 'reopened-defer')]['post_delete_t7_due_at'] is firestore.DELETE_FIELD
+
+    assert (
+        recheck_db.defer_t7_recheck('already-later', retry_at=NOW + recheck_db.RECHECK_SKIP_DELAY, firestore_client=db)
+        is False
+    )
+    assert db.rows[('account_deletions', 'already-later')]['post_delete_t7_due_at'] == NOW + timedelta(hours=2)
 
 
 def test_one_broken_monitor_is_loud_and_does_not_stop_the_other(monkeypatch, caplog):
