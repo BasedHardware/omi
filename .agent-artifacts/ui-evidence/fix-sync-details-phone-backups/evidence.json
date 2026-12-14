@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-sync-details-phone-backups.png",
+      "platform": "mobile-ios",
+      "description": "Sync details: 20m of untranscribed phone audio waiting, 2h of linked copies under backup copies of saved conversations",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-offline-sync-phone-backups.png",
+      "platform": "mobile-ios",
+      "description": "Offline Sync with only linked phone copies: calm title, no completion claim, backup line",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}
