@@ -720,7 +720,9 @@ class Projector:
                 return None
             span = (int(part.capture_at), int(part.capture_at + max(float(word['timestamp'][1]) for word in words)))
             future = db_executor.submit(
-                carry_read_origin(conversations_db.get_closest_conversation_to_timestamps), binding.owner_id, *span
+                carry_read_origin(conversations_db.get_closest_fenced_conversation_to_timestamps),
+                binding.owner_id,
+                *span,
             )
         except Exception:
             return None
@@ -1078,10 +1080,37 @@ class Projector:
             binding, item.segment_id, index, part, assigned, receipt, job, entry, self.clock()
         )
 
+    def _resolve_part_context(self, item, part, binding, manifest, policy):
+        from utils.batch_pipeline.context import ResolvedContext, resolve_context
+
+        context = ResolvedContext(binding.target_conversation_id)
+        if manifest is not None and item.requires_compute_admission:
+            with projection_phase('context', policy, unit_key=item.segment_id):
+                context = resolve_context(
+                    item,
+                    binding,
+                    manifest,
+                    self.store.client,
+                    projection_item=part,
+                    require_lineage_fence=self.require_lineage_fence,
+                )
+        # A target the resolver discovered (not the intake's own binding, not a
+        # record unit, not a repair under a proven lineage fence) may be dropped
+        # in-transaction when recording policy denies it. No read here: the
+        # assignment transaction already loads the row.
+        discovered_target = (
+            not binding.record_origin
+            and not binding.native_record
+            and not self.require_lineage_fence
+            and context.target_id is not None
+            and context.target_id != binding.target_conversation_id
+        )
+        return context, discovered_target
+
     def assign_parts(self, item, entry, binding, *, finish=True, policy=None, hint=None, job=None):
         policy = policy or self.store.policy(item.segment_id)
-        from database.conversations import get_closest_conversation_to_timestamps
-        from utils.batch_pipeline.context import ResolvedContext, resolve_context, require_repair_manifest
+        from database.conversations import get_closest_fenced_conversation_to_timestamps
+        from utils.batch_pipeline.context import require_repair_manifest
         from utils.batch_pipeline.projection_parts import split_result
 
         try:
@@ -1161,17 +1190,7 @@ class Projector:
                     and item.capture_time_trust != 'untrusted'
                 ):
                     pending_candidate = self._start_candidate(binding, part, part_payload)
-                context = ResolvedContext(binding.target_conversation_id)
-                if manifest is not None and item.requires_compute_admission:
-                    with projection_phase('context', policy, unit_key=item.segment_id):
-                        context = resolve_context(
-                            item,
-                            binding,
-                            manifest,
-                            self.store.client,
-                            projection_item=part,
-                            require_lineage_fence=self.require_lineage_fence,
-                        )
+                context, discovered_target = self._resolve_part_context(item, part, binding, manifest, policy)
                 frame_spans: list[int] | None = None
                 if not part_payload['words']:
                     receipt = session.persist_empty()
@@ -1204,6 +1223,8 @@ class Projector:
                         incoming['_batch_redrive_target'] = True
                     if context.binding_reason is not None and context.target_id:
                         incoming['_sync_lineage_binding'] = context.binding_reason
+                    if discovered_target:
+                        incoming['_sync_discovered_target'] = True
                     if context.lineage_eligible:
                         incoming['_sync_lineage_eligible'] = True
                     from utils.capture.batch_coverage import admit_projection, record_projection
@@ -1230,7 +1251,7 @@ class Projector:
                             deadline = hint.deadline if hint is not None else None
                             found, candidate = self._parallel_candidate(pending_candidate, span, deadline)
                             if not found:
-                                candidate = get_closest_conversation_to_timestamps(binding.owner_id, *span)
+                                candidate = get_closest_fenced_conversation_to_timestamps(binding.owner_id, *span)
                     if not incoming['transcript_segments']:
                         receipt = session.persist_empty()
                     else:
@@ -1263,10 +1284,12 @@ class Projector:
                                 after_assign=persisted,
                                 retry_contention=policy.projection_contention,
                                 timing=policy.projection_timing,
+                                exclude_recording_denied=True,
                                 **self._index_options(hint),
                             )
                         finally:
                             incoming.pop(v3_manual_cuts.ATTACH_KEY, None)
+                            incoming.pop('_sync_discovered_target', None)
                             self._mirror_assignment(session)
                         v3_triggers.committed_sync_assignment(binding.owner_id, assigned[0])
                         incoming.pop('_sync_lineage_eligible', None)
