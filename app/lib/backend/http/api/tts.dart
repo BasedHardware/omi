@@ -76,7 +76,7 @@ TtsSynthesisRequest synthesizeSpeechStream({
   Future<TtsAudioStream?> send() async {
     try {
       final response = await makeRawApiCall(
-        url: '${Env.apiBaseUrl}v2/tts/synthesize',
+        url: '${Env.apiBaseUrl}v2/tts/synthesize${outputFormat == 'pcm_16000' ? '/pcm' : ''}',
         headers: const {},
         method: 'POST',
         body: jsonEncode(body),
@@ -138,11 +138,21 @@ Future<Uint8List?> synthesizeSpeech({
   );
   final audio = await request.response;
   if (audio == null) return null;
+  return collectTtsAudio(audio, outputFormat: outputFormat);
+}
+
+/// Validate the wearable format before reading or handing any bytes to BLE.
+Future<Uint8List?> collectTtsAudio(TtsAudioStream audio, {required String outputFormat}) async {
+  final pcm = outputFormat == 'pcm_16000';
+  if (pcm && audio.contentType.split(';').first.trim().toLowerCase() != 'audio/pcm') {
+    await audio.cancel();
+    return null;
+  }
 
   final builder = BytesBuilder(copy: false);
   await for (final chunk in audio.bytes) {
     builder.add(chunk);
   }
   final bytes = builder.takeBytes();
-  return bytes.isEmpty ? null : bytes;
+  return bytes.isEmpty || (pcm && bytes.length.isOdd) ? null : bytes;
 }

@@ -94289,6 +94289,95 @@
         ]
       }
     },
+    "/v2/tts/synthesize/pcm": {
+      "post": {
+        "description": "Synthesize raw PCM for the DevKit speaker.",
+        "operationId": "tts_synthesize_pcm_v2_tts_synthesize_pcm_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TtsSynthesizeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "audio/pcm": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Signed little-endian mono PCM at 16 kHz."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Tts Synthesize",
+        "tags": [
+          "tts"
+        ]
+      }
+    },
     "/v2/voice-message/transcribe": {
       "post": {
         "description": "Transcribe audio and return the transcript text.\n\nAccepts two content types:\n- multipart/form-data: file upload with optional 'language' form field (mobile)\n- application/octet-stream: raw PCM bytes with query params (desktop PTT)\n\nReturns {\"transcript\": \"...\", \"language\": \"...\"}.",

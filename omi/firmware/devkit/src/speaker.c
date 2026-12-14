@@ -61,6 +61,8 @@ static int play_pcm_block(size_t bytes)
     // transmission. The bound covers the maximum 312.5 ms audio block.
     int allocated = k_mem_slab_alloc(&mem_slab, &rx_buffer, K_MSEC(1000));
     if (allocated < 0) {
+        if (result == 0)
+            i2s_trigger(audio_speaker, I2S_DIR_TX, I2S_TRIGGER_DROP);
         rx_buffer = NULL;
         return allocated;
     }
@@ -222,14 +224,16 @@ int speak(uint16_t len, const void *buf, struct bt_conn *conn)
 {
     if (atomic_get(&playing))
         return -EBUSY;
-    if (rx_buffer == NULL)
-        return -EIO;
     if (current_length == 0) {
         if (len != 4)
             return -EINVAL;
         uint32_t size = sys_get_le32(buf);
         if (size == 0 || size > MAX_BLOCK_SIZE / 2 || (size & 1))
             return -EINVAL;
+        // The worker may have timed out waiting for DMA to return the
+        // block. Retry on a new header without ever blocking Bluetooth RX.
+        if (rx_buffer == NULL && k_mem_slab_alloc(&mem_slab, &rx_buffer, K_NO_WAIT) != 0)
+            return -EAGAIN;
         current_length = size;
         offset = 0;
         return len;

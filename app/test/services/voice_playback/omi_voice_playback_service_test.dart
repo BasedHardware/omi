@@ -762,6 +762,29 @@ void main() {
     });
   });
 
+  for (final gotPcm in [false, true]) {
+    test('wearable falls back to system voice when ${gotPcm ? 'BLE fails' : 'PCM is unavailable'}', () async {
+      SharedPreferencesUtil().voiceResponseMode = 3;
+      var deviceAttempts = 0;
+      await install(
+        synthesize: (_, {voiceId}) async => gotPcm ? Uint8List.fromList([1, 0, 1, 0]) : null,
+        playOnDevice: (_) async {
+          deviceAttempts++;
+          return false;
+        },
+      );
+      await service.beginResponse(messageId: 'device-fallback');
+      service.updateStreamingResponse(messageId: 'device-fallback', fullText: _firstSentence, isFinal: true);
+      await pumpEventQueue();
+      await releaseDelays();
+      await flush();
+
+      expect(deviceAttempts, gotPcm ? 1 : 0);
+      expect(plays, isEmpty);
+      expect(spoken, [_firstSentence]);
+    });
+  }
+
   test('omi device mode skips when the wearable speaker is unavailable', () async {
     SharedPreferencesUtil().voiceResponseMode = 3;
     deviceReady = false;

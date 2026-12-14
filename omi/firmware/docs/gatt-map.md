@@ -193,7 +193,7 @@ CV1 also sends a little-endian 16-bit sequence ID and a little-endian 32-bit
 end checkpoint (the same encoding as the legacy characteristic). The CV1 END
 is queued behind the captured audio frame; a zero checkpoint means the
 ordering could not be proved. When a higher tap count is configured, the
-recognizer waits for the ~350 ms gap (plus one poll) before committing.
+recognizer waits for the gap before committing (CV1: 600 ms, DevKit: 350 ms, plus polling).
 Presses over 300 ms do not count as taps; the three-second power-off hold stays
 on the legacy path. The legacy `23BA7925` events remain available to older apps.
 Bit 9 belongs to device naming and must never identify progressive taps. Device-name duplicates #14289, #23938 and #13704 must converge;

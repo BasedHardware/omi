@@ -27,11 +27,18 @@ struct tap_sequence {
  * taps report nothing so power-off stays on the legacy path.
  */
 static inline enum tap_sequence_event
-tap_sequence_update(struct tap_sequence *seq, bool pressed, uint32_t now_ms, uint8_t *count)
+tap_sequence_update_with_gap(struct tap_sequence *seq, bool pressed, uint32_t now_ms, uint32_t gap_ms, uint8_t *count)
 {
     if (pressed && !seq->pressed) {
         seq->pressed = true;
         seq->press_ms = now_ms;
+        // If the previous sequence expired between polls, start tracking the
+        // new press but complete the older gesture before reporting a new tap.
+        if (seq->count > 0 && now_ms - seq->release_ms > gap_ms) {
+            *count = seq->count;
+            seq->count = 0;
+            return TAP_SEQUENCE_END;
+        }
         return TAP_SEQUENCE_NONE;
     }
 
@@ -57,13 +64,19 @@ tap_sequence_update(struct tap_sequence *seq, bool pressed, uint32_t now_ms, uin
         return TAP_SEQUENCE_NONE;
     }
 
-    if (seq->count > 0 && now_ms - seq->release_ms > TAP_SEQUENCE_GAP_MS) {
+    if (seq->count > 0 && now_ms - seq->release_ms > gap_ms) {
         *count = seq->count;
         seq->count = 0;
         return TAP_SEQUENCE_END;
     }
 
     return TAP_SEQUENCE_NONE;
+}
+
+static inline enum tap_sequence_event
+tap_sequence_update(struct tap_sequence *seq, bool pressed, uint32_t now_ms, uint8_t *count)
+{
+    return tap_sequence_update_with_gap(seq, pressed, now_ms, TAP_SEQUENCE_GAP_MS, count);
 }
 
 #endif

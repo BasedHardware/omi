@@ -484,7 +484,7 @@ static void test_progressive_end_waits_for_captured_frame(void)
     uint8_t sequence_hi = progressive_payload[3];
 
     simulated_audio_frame = 42;
-    for (int i = 0; i < 10; i++) {
+    for (int i = 0; i < 16; i++) {
         step_poll(BUTTON_CHECK_INTERVAL);
     }
     CHECK(progressive_notify_count == 2);

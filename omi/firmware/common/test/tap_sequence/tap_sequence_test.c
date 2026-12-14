@@ -67,12 +67,28 @@ static void expect_events(const char *name, const int *expected, int pairs)
     }
 }
 
+static void test_cv1_legacy_gap(void)
+{
+    struct tap_sequence cv1 = {0};
+    uint8_t count = 0;
+    int ok = tap_sequence_update_with_gap(&cv1, true, 0, 600, &count) == TAP_SEQUENCE_NONE;
+    ok &= tap_sequence_update_with_gap(&cv1, false, 80, 600, &count) == TAP_SEQUENCE_TAP && count == 1;
+    ok &= tap_sequence_update_with_gap(&cv1, false, 500, 600, &count) == TAP_SEQUENCE_NONE;
+    ok &= tap_sequence_update_with_gap(&cv1, true, 530, 600, &count) == TAP_SEQUENCE_NONE;
+    ok &= tap_sequence_update_with_gap(&cv1, false, 610, 600, &count) == TAP_SEQUENCE_TAP && count == 2;
+    ok &= tap_sequence_update_with_gap(&cv1, false, 1211, 600, &count) == TAP_SEQUENCE_END && count == 2;
+    if (!ok)
+        failures++;
+    printf("%s CV1 keeps a 450 ms double tap\n", ok ? "ok  " : "FAIL");
+}
+
 int main(void)
 {
+    test_cv1_legacy_gap();
     reset(0);
     hold(true, 120);
     hold(false, 600);
-    expect_events("single tap reports the tap then the end", (int[]) {TAP_SEQUENCE_TAP, 1, TAP_SEQUENCE_END, 1}, 2);
+    expect_events("single tap reports the tap then the end", (int[]){TAP_SEQUENCE_TAP, 1, TAP_SEQUENCE_END, 1}, 2);
 
     reset(0);
     hold(true, 120);
@@ -80,7 +96,7 @@ int main(void)
     hold(true, 120);
     hold(false, 600);
     expect_events("double tap counts up and ends once",
-                  (int[]) {TAP_SEQUENCE_TAP, 1, TAP_SEQUENCE_TAP, 2, TAP_SEQUENCE_END, 2},
+                  (int[]){TAP_SEQUENCE_TAP, 1, TAP_SEQUENCE_TAP, 2, TAP_SEQUENCE_END, 2},
                   3);
 
     reset(0);
@@ -90,7 +106,7 @@ int main(void)
     }
     hold(false, 600);
     expect_events(
-        "triple tap", (int[]) {TAP_SEQUENCE_TAP, 1, TAP_SEQUENCE_TAP, 2, TAP_SEQUENCE_TAP, 3, TAP_SEQUENCE_END, 3}, 4);
+        "triple tap", (int[]){TAP_SEQUENCE_TAP, 1, TAP_SEQUENCE_TAP, 2, TAP_SEQUENCE_TAP, 3, TAP_SEQUENCE_END, 3}, 4);
 
     reset(0);
     hold(true, 120);
@@ -112,21 +128,20 @@ int main(void)
     hold(true, 1000);
     hold(false, 600);
     expect_events(
-        "a hold after a tap ends the sequence while still held", (int[]) {TAP_SEQUENCE_TAP, 1, TAP_SEQUENCE_END, 1}, 2);
+        "a hold after a tap ends the sequence while still held", (int[]){TAP_SEQUENCE_TAP, 1, TAP_SEQUENCE_END, 1}, 2);
 
     reset(0);
     hold(true, 1000);
     hold(false, 600);
-    expect_events("a hold on its own reports nothing", (int[]) {0}, 0);
+    expect_events("a hold on its own reports nothing", (int[]){0}, 0);
 
     reset(UINT32_MAX - 200);
     hold(true, 120);
     hold(false, 160);
     hold(true, 120);
     hold(false, 600);
-    expect_events("timing survives uptime wraparound",
-                  (int[]) {TAP_SEQUENCE_TAP, 1, TAP_SEQUENCE_TAP, 2, TAP_SEQUENCE_END, 2},
-                  3);
+    expect_events(
+        "timing survives uptime wraparound", (int[]){TAP_SEQUENCE_TAP, 1, TAP_SEQUENCE_TAP, 2, TAP_SEQUENCE_END, 2}, 3);
 
     if (failures) {
         printf("%d failure(s)\n", failures);

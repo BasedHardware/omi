@@ -13,6 +13,7 @@
 #define I2S_TRIGGER_DRAIN 2
 #define I2S_TRIGGER_DROP 3
 #define K_MSEC(x) (x)
+#define K_NO_WAIT 0
 struct bt_conn {
     int refs;
 };
@@ -81,8 +82,9 @@ static int i2s_trigger(int device, int direction, int command)
 static int k_mem_slab_alloc(int *slab, void **buffer, int deadline)
 {
     (void) slab;
-    assert(dma_owns && !notified && rx_buffer == NULL);
-    assert(deadline == 1000);
+    assert(dma_owns && rx_buffer == NULL);
+    assert(deadline == 1000 || deadline == K_NO_WAIT);
+    assert(deadline != K_NO_WAIT || notified);
     if (allocation_error)
         return allocation_error;
     dma_owns = false;
@@ -147,8 +149,19 @@ int main(void)
             allocation_error = -ETIMEDOUT;
         play_pending_block();
         assert(notified && !success && conn.refs == 0);
-        if (failure == 2)
+        if (failure == 2) {
+            assert(trigger_count == 3 && triggers[2] == I2S_TRIGGER_DROP);
             assert(rx_buffer == NULL);
+            assert(speak(4, tiny, &conn) == -EAGAIN);
+            assert(!playing && current_length == 0 && conn.refs == 0);
+            allocation_error = 0; // DMA releases the block before the next header.
+            assert(speak(4, tiny, &conn) == 4);
+            assert(speak(4, data, &conn) == 4);
+            trigger_count = 0;
+            notified = false;
+            play_pending_block();
+            assert(notified && success && conn.refs == 0);
+        }
     }
     puts("speaker PCM validation, DMA ownership, drain completion and error paths passed");
     return 0;

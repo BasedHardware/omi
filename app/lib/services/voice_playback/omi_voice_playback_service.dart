@@ -600,7 +600,8 @@ class OmiVoicePlaybackService {
               await _speakFallback(pending.text);
             }
           } else {
-            _chunksDropped++;
+            _fallbackReason = VoiceReplyPlaybackFallbackReason.noResponse;
+            await _speakFallback(pending.text);
           }
         } on TtsUnavailableException catch (e) {
           if (token != _lifecycleToken || !_lifecycleOpen) break;
@@ -666,6 +667,10 @@ class OmiVoicePlaybackService {
     final token = _lifecycleToken;
     final startedAt = _now();
     try {
+      if (_routeToOmiDevice) {
+        await _activateSession();
+        if (token != _lifecycleToken || !_lifecycleOpen) return;
+      }
       if (debugHooks != null) {
         final speak = debugHooks!.speak;
         if (speak == null) {
@@ -914,6 +919,14 @@ class OmiVoicePlaybackService {
       return synthesize(text: text, outputFormat: outputFormat);
     }
     return synthesizeSpeech(text: text, outputFormat: outputFormat);
+  }
+
+  /// Check the saved device without reconnecting it just to populate Settings.
+  Future<bool> hasConnectedOmiDeviceSpeaker() async {
+    final deviceId = SharedPreferencesUtil().btDevice.id;
+    if (deviceId.isEmpty || !ServiceManager.isInitialized) return false;
+    final connection = ServiceManager.instance().device.connectionFor(deviceId);
+    return connection != null && await connection.isConnected() && connection.supportsPcmSpeakerPlayback;
   }
 
   Future<bool> _probeOmiDeviceSpeaker() async {

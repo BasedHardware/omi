@@ -355,7 +355,8 @@ void check_button_level(struct k_work *work_item)
     int64_t now = k_uptime_get();
     if (button_gesture_fsm.state != OMI_BTN_WAIT_RELEASE) {
         uint8_t tap_count = 0;
-        enum tap_sequence_event event = tap_sequence_update(&tap_seq, pressed, (uint32_t) now, &tap_count);
+        enum tap_sequence_event event =
+            tap_sequence_update_with_gap(&tap_seq, pressed, (uint32_t) now, DOUBLE_TAP_WINDOW, &tap_count);
         if (event != TAP_SEQUENCE_NONE) {
             notify_tap_sequence(event, tap_count);
         }

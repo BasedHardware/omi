@@ -13558,6 +13558,16 @@ export interface OmiApiPaths {
       };
     };
   };
+  "/v2/tts/synthesize/pcm": {
+    post: {
+      operationId: "tts_synthesize_pcm_v2_tts_synthesize_pcm_post";
+      responses: {
+        "200": unknown;
+        "401": void;
+        "422": HTTPValidationError;
+      };
+    };
+  };
   "/v2/voice-message/transcribe": {
     post: {
       operationId: "transcribe_voice_message_v2_voice_message_transcribe_post";
