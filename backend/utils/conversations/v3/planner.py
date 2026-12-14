@@ -1359,7 +1359,8 @@ def _join_trailing(window, owners, lines, existing, ownership, now):
     (``CONVERSATIONS_V3_ONE_STRETCH_MERGE``): one wear stretch is one card even when the card locked before the rest
     of the stretch landed. The tail joins line to line across pauses shorter than the silence boundary, never past
     another card, an End, or ``ONE_STRETCH_CAP`` from the card's start, and never onto a card already past the main
-    size budget (``SIZE_EXTENDED_FIELD``); dictation, media and background never join. Before the window finishes,
+    size budget (``SIZE_EXTENDED_FIELD``); dictation, media and background never join, and neither does a window
+    the outline failed to plan (``outline.fallback``: one window for the whole stretch, which a later outline splits). Before the window finishes,
     only speech that ended a silence boundary ago joins: a late batch or sync landing after the card locked (it
     would otherwise open its own card and lock beside it). Recent speech of a stretch still being spoken keeps its
     live tail open, as before.
@@ -1369,6 +1370,7 @@ def _join_trailing(window, owners, lines, existing, ownership, now):
         last is None
         or last == len(owners) - 1
         or window.get('_keep_unmatched_together')
+        or window.get('_outline_failed')
         or window.get('kind') != 'conversation'
     ):
         return

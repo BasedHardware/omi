@@ -20,10 +20,10 @@ def turns(count, *, every=30, start=0):
     ]
 
 
-def plan(segments, *, kind='conversation', now=NOW + timedelta(hours=4)):
+def plan(segments, *, kind='conversation', now=NOW + timedelta(hours=4), **extra):
     row = {'id': 'r', 'started_at': NOW, 'source': 'omi', 'recording': True, 'transcript_segments': segments}
     groups = outline.stretches([row], now)
-    entry = {'first_line': 1, 'title': 'Twilio talk', 'line': 'A talk.', 'kind': kind, 'emoji': '💬'}
+    entry = {'first_line': 1, 'title': 'Twilio talk', 'line': 'A talk.', 'kind': kind, 'emoji': '💬', **extra}
     return planner.windows(groups, [[{**entry, 'people': [], 'sections': []}] for _ in groups])
 
 
@@ -86,6 +86,16 @@ def test_ended_dictation_media_background_and_deleted_cards_take_nothing(extra):
 def test_a_passive_or_dictation_tail_never_joins(kind):
     existing, recordings = published()
     kept = planner.preserve_finished_windows(plan(turns(30), kind=kind), existing, recordings, absorb_late=True)
+    assert (None, 10) in cards(kept)
+
+
+def test_a_window_the_outline_failed_to_plan_never_joins():
+    # outline.fallback plans the whole stretch as one conversation; a later outline splits it, which a join would
+    # prevent for good.
+    existing, recordings = published()
+    kept = planner.preserve_finished_windows(
+        plan(turns(30), _outline_failed=True), existing, recordings, absorb_late=True
+    )
     assert (None, 10) in cards(kept)
 
 

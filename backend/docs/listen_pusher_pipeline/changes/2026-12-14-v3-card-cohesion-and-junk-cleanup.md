@@ -18,6 +18,8 @@ title. Late speech before or inside a published card already joined it (`late_ab
 - the planned window is a `conversation`, and either it is finished or the tail's speech ended at least the silence
   boundary (5 min) ago. A late sync settles from its landing, so its window is still open when it lands; without
   this it would open its own card and lock beside the earlier one;
+- the window comes from a real outline: a window the outline failed to plan (`outline.fallback`, one window for the
+  whole stretch) never joins, since a later outline splits it and a join would make the failure permanent;
 - the card is a locked `conversation` whose outline also called it one, with no End, and is less than a day old;
 - the tail joins line to line while each pause is shorter than the silence boundary (5 min);
 - the tail never runs past another card's start, over a line another row owns, or more than 90 minutes from the
