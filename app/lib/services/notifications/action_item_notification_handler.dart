@@ -71,7 +71,7 @@ class ActionItemNotificationHandler {
       }
 
       final ctx = globalNavigatorKey.currentContext;
-      await _awesomeNotifications.createNotification(
+      return await _awesomeNotifications.createNotification(
         content: NotificationContent(
           id: notificationIdFor(actionItemId),
           channelKey: channelKey,
@@ -84,7 +84,6 @@ class ActionItemNotificationHandler {
         ),
         schedule: NotificationCalendar.fromDate(date: reminderTime),
       );
-      return true;
     } catch (e) {
       Logger.debug('[ActionItem] Error scheduling notification: $e');
       return false;
