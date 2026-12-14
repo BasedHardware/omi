@@ -30,7 +30,7 @@ const (
 func unported() []string {
 	return []string{
 		"audio-bytes apps (trigger_realtime_audio_bytes)",
-		"private-cloud custody windows (opcodes 203/204: the session does not yet drive the GCS writer)",
+		"private-cloud custody recovery policy (RecoveryPolicy / resolve_batch_policy)",
 	}
 }
 
@@ -50,6 +50,8 @@ type adapterConfig struct {
 	// privateBucket and encryptionSecret are read only when PUSHD_CUSTODY=live.
 	privateBucket    string
 	encryptionSecret string
+	// record is the C2 producer-token configuration, read only when PUSHD_CUSTODY=live.
+	record recordSettings
 }
 
 var projectID = regexp.MustCompile(`^[a-z][a-z0-9-]{4,28}[a-z0-9]$`)
@@ -232,5 +234,13 @@ func (a *adapterConfig) readCustody(lookup lookupEnv) error {
 	if err := crypt.Check(a.encryptionSecret); err != nil {
 		return fmt.Errorf("PUSHD_CUSTODY=live needs ENCRYPTION_SECRET: %w", err)
 	}
-	return checkCustodyGates(lookup)
+	if err := checkCustodyGates(lookup); err != nil {
+		return err
+	}
+	record, err := readRecordSettings(lookup)
+	if err != nil {
+		return err
+	}
+	a.record = record
+	return nil
 }
