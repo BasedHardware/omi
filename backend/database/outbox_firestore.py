@@ -535,7 +535,7 @@ class FirestoreEnrichmentOutbox:
         committed_version: list[tuple[DocumentReference, datetime]] = []
 
         held_source = None
-        held_decision = None  # The final transaction attempt's held-summary grant or denial.
+        held_decision: list[held_credits.Grant | str | None] = [None]  # Final attempt's held-summary grant or denial.
 
         def claim(
             old,
@@ -543,8 +543,9 @@ class FirestoreEnrichmentOutbox:
             source_snapshot: DocumentSnapshot | None = None,
             transaction: firestore.Transaction | None = None,
         ):
-            nonlocal held_source, held_decision
-            held_source = held_decision = None
+            nonlocal held_source
+            held_source = None
+            held_decision[0] = None
             expired_sources.clear()
             claim_owner.clear()
             stamps.clear()
@@ -614,10 +615,11 @@ class FirestoreEnrichmentOutbox:
                 held_source = source_snapshot
             if park:
                 charged_at = max(now, time.time())
-                held_decision = held_credits.reserve(row, self._client(), transaction, now=charged_at)
-                if not isinstance(held_decision, held_credits.Grant):
+                decision = held_credits.reserve(row, self._client(), transaction, now=charged_at)
+                held_decision[0] = decision
+                if not isinstance(decision, held_credits.Grant):
                     return park, (Outcome.STALE, park)
-                row[held_credits.CHARGES_FIELD] = held_credits.charge_record(held_decision, charged_at)
+                row[held_credits.CHARGES_FIELD] = held_credits.charge_record(decision, charged_at)
             row.update(lease_until=now + lease_seconds, owner=owner, claim_attempts=attempt)
             return row, (None, row)
 
@@ -642,7 +644,8 @@ class FirestoreEnrichmentOutbox:
         outcome, row = result
         if outcome in (Outcome.BUSY, Outcome.DEFERRED):
             record_queue_rows('enrichment_outbox', 'noop')
-        held_credits.record_claim(held_decision)
+        decision = held_decision[0]
+        held_credits.record_claim(decision)
         outbox.record_summary_stamps(stamps)
         if expired_sources:
             record_notes_hold.record_timeout(self._client(), claim_owner[0], expired_sources, now=now)
@@ -660,7 +663,7 @@ class FirestoreEnrichmentOutbox:
             row_id,
             committed_version[0] if committed_version else None,
             held_source,
-            held_decision if isinstance(held_decision, held_credits.Grant) else None,
+            decision if isinstance(decision, held_credits.Grant) else None,
         )
 
     def claim(self, n: int, lease_seconds: float, *, now: float) -> list[Claim]:

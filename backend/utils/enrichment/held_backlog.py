@@ -211,7 +211,7 @@ def _count(row: dict, revision) -> int:
 
 def _campaign(snapshot) -> dict | None:
     data = snapshot.to_dict() if snapshot.exists else None
-    if not isinstance(data, dict) or set(data) != CAMPAIGN_FIELDS or data['enabled'] is not True:
+    if not isinstance(data, dict) or frozenset(data) != CAMPAIGN_FIELDS or data['enabled'] is not True:
         return None
     amounts = [data[key] for key in ('ceiling_micro_usd', 'overhead_micro_usd', 'debited_micro_usd')]
     if any(type(value) is not int or value < 0 for value in amounts):

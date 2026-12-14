@@ -852,3 +852,18 @@ def test_the_bounded_transport_caps_output_and_disables_sdk_retries():
     direct = ChatOpenAI(model='gpt-6-luna', api_key='synthetic', base_url='http://direct.invalid/v1')
     with pytest.raises(RuntimeError, match='managed gateway'):
         asyncio.run(copy(direct))
+
+
+def test_nested_track_usage_preserves_held_backlog_summary_feature():
+    from utils.llm.usage_tracker import Features, get_current_context, track_usage
+
+    with track_usage('u1', Features.HELD_BACKLOG_SUMMARY):
+        with track_usage('u1', Features.CONVERSATION_DISCARD):
+            ctx = get_current_context()
+            assert ctx is not None and ctx.feature == Features.HELD_BACKLOG_SUMMARY
+        with track_usage('u1', Features.CONVERSATION_STRUCTURE):
+            ctx = get_current_context()
+            assert ctx is not None and ctx.feature == Features.HELD_BACKLOG_SUMMARY
+        with track_usage('u2', Features.CONVERSATION_STRUCTURE):
+            ctx = get_current_context()
+            assert ctx is not None and ctx.feature == Features.CONVERSATION_STRUCTURE

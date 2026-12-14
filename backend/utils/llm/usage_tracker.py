@@ -238,7 +238,13 @@ def track_usage(uid: str, feature: str) -> Iterator[UsageContext]:
         uid: User ID
         feature: Feature name (e.g., "chat", "conversation_processing", "rag")
     """
-    ctx = UsageContext(uid=uid, feature=feature)
+    prev = _usage_context.get()
+    effective_feature = (
+        prev.feature
+        if prev is not None and prev.uid == uid and prev.feature == Features.HELD_BACKLOG_SUMMARY
+        else feature
+    )
+    ctx = UsageContext(uid=uid, feature=effective_feature)
     token = _usage_context.set(ctx)
     try:
         yield ctx

@@ -42,8 +42,11 @@ from utils.workers.consumer import Result, Role, run_push
 from utils.sync import processing_hold
 from utils.sync.assignment_errors import SyncAssignmentConflict, SyncAssignmentConflictReason
 from database.firestore_transaction_retry import is_transaction_retry_failure
-from utils.enrichment import early_abort
+from utils.enrichment import early_abort, held_backlog
 from config import held_backlog as held_backlog_policy
+from utils.conversations.processing_trigger import held_summary_authorized
+from utils.conversations.summary_delivery import field as summary_field, present as summary_present
+from utils.llm import usage_tracker
 
 logger = logging.getLogger(__name__)
 
@@ -218,13 +221,8 @@ class EnrichmentConsumer:
 
     def _held_summary(self, uid: str, conversation_id: str, language: str):
         """The one bounded, summary-only attempt a committed held-backlog charge paid for."""
-        from utils.conversations.processing_trigger import held_summary_authorized
-        from utils.conversations.summary_delivery import field, present
-        from utils.enrichment import held_backlog
-        from utils.llm.usage_tracker import Features, track_usage
-
         try:
-            with held_summary_authorized(), track_usage(uid, Features.HELD_BACKLOG_SUMMARY):
+            with held_summary_authorized(), usage_tracker.track_usage(uid, usage_tracker.Features.HELD_BACKLOG_SUMMARY):
                 output = self._callback()(uid, conversation_id, language)
         except held_backlog_policy.OverBound:
             held_backlog.record('denied', 'too_long')
@@ -232,9 +230,9 @@ class EnrichmentConsumer:
         except BaseException:
             held_backlog.record('failed')
             raise
-        if output is not None and field(output, 'discarded', False):
+        if output is not None and summary_field(output, 'discarded', False):
             held_backlog.record('discarded')
-        elif output is not None and present(field(output, 'structured')):
+        elif output is not None and summary_present(summary_field(output, 'structured')):
             held_backlog.record('persisted')
         else:
             held_backlog.record('failed')
