@@ -770,7 +770,13 @@ def _log_background_failure(name: str, future: "Future[Any]") -> None:
     # grouping the account state as a crash at the openai SDK frame.
     halt_class = getattr(error, 'omi_byok_halt_class', None)
     if isinstance(halt_class, str) and halt_class:
-        logger.warning('background task %s halted reason=%s', name, halt_class)
+        logger.warning(
+            'background task %s halted reason=%s: byok=true failure_class=%s route=background_task/%s',
+            name,
+            halt_class,
+            halt_class,
+            name,
+        )
         return
     # A BYOK provider failure is the user's own provider account state, not a
     # server fault: one structured WARNING, never a traceback at ERROR.
@@ -787,7 +793,7 @@ def _log_background_failure(name: str, future: "Future[Any]") -> None:
 
 
 def _classify_byok_halt_in_context(fn: Callable[P, T]) -> Callable[P, T]:
-    """Run *fn* and, on failure, classify a raw BYOK quota halt while the
+    """Run *fn* and, on failure, classify a raw BYOK provider failure while the
     task's propagated contextvars (validated BYOK keys) are still live.
 
     The conversation boundary answers the same classification as a typed 429;
@@ -807,8 +813,9 @@ def _classify_byok_halt_in_context(fn: Callable[P, T]) -> Callable[P, T]:
             # into the GPU worker runtime image closure.
             gateway_error_contract = importlib.import_module('utils.llm.gateway_error_contract')
 
-            if gateway_error_contract.is_byok_quota_error(error):
-                setattr(error, 'omi_byok_halt_class', 'byok_quota')
+            failure = gateway_error_contract.classify_byok_provider_failure(error)
+            if failure is not None:
+                setattr(error, 'omi_byok_halt_class', failure.failure_class)
             raise
 
     return run
