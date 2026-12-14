@@ -1040,7 +1040,7 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
             "Each item has a description, completion status, and optional due date. Use this to know what the "
             "user needs to do or has committed to. created_at is when Omi extracted the item, which can be days "
             "after the conversation when audio synced late; source_started_at is when that conversation was "
-            "captured (null without a readable source). Pages stop at the response budget; follow next_cursor. "
+            "captured (null when it has no source or the source is gone). Pages stop at the response budget; follow next_cursor. "
             "timezone formats due_at. due.instant keeps its stored wire form."
         ),
         annotations=_read_annotations("Get action items"),
