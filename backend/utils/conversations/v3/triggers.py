@@ -150,6 +150,7 @@ def enqueue(
     finish_wake=None,
     owed_since=None,
     continuation=None,
+    outline_open_id=None,
 ):
     """``source`` names the call site that asks for the wake (``wake_attribution.WAKE_SOURCES``). Each
     create attempt is counted once in ``omi_conversations_v3_wakes_total``; it changes nothing else.
@@ -193,6 +194,10 @@ def enqueue(
         if continuation not in COALESCED_CONTINUATIONS:
             raise ValueError('unknown_continuation')
         task_id = f'{prefix}-{minute}-unvisited' if continuation == 'unvisited' else f'{prefix}-backoff-{scheduled}'
+    if outline_open_id is not None:
+        # A completed fallback has no pending recording marker. Keep the explicit open's target on retry.
+        payload.update(stage='outline_open', cid=outline_open_id)
+        wake_key = f'outline-open:{outline_open_id}'
     if wake_key:
         # A builder continuation: an earlier same-minute wake may run (busy) under this pass's lease.
         task_id += '-wake-' + hashlib.sha256(wake_key.encode()).hexdigest()[:32]
@@ -345,6 +350,29 @@ def enqueue_summary(uid, row, *, source, user_ended=False):
         wake_attribution.wake(source, 'error')
         raise
     wake_attribution.wake(source, 'created' if created else 'deduped')
+    return created
+
+
+def enqueue_continuation(uid, payload, *, queue_name, task_name, retry):
+    """The same reconcile task again, due now, for a delivery that settled a summary and then spent its pass
+    budget. Without it the queue retries that delivery after its backoff (30 s or more), once per summary of a
+    backlog. Named by the delivery's task name and retry count: a second delivery of the same attempt is refused
+    instead of starting another pass. True when this call created the task, False when the name was refused;
+    raises when the task cannot be created."""
+    if queue_name not in {queue(), *(queue(kind) for kind in handoff.SUFFIXES)}:
+        raise ValueError('continuation_queue_unknown')
+    if not task_name:
+        raise ValueError('continuation_task_unnamed')
+    owner = hashlib.sha256(uid.encode()).hexdigest()[:32]
+    attempt = hashlib.sha256(f'{task_name}:{retry}'.encode()).hexdigest()[:32]
+    try:
+        created = enqueue_named_task(
+            queue_name, task_base() + RECONCILE_PATH, f'conversations-v3-{owner}-continue-{attempt}', payload
+        )
+    except Exception:
+        wake_attribution.wake('budget_continuation', 'error')
+        raise
+    wake_attribution.wake('budget_continuation', 'created' if created else 'deduped')
     return created
 
 

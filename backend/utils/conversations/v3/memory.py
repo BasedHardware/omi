@@ -52,7 +52,8 @@ def _extract(uid, cid, row):
     )
     # The same usage scope the summary pass runs its derived effects under.
     with funded_processing.processing_usage_scope(uid):
-        extract_memories(uid, conversation, effect_source=effect_source)
+        # A provider failure must leave the marker owed, not finish it as extracted.
+        extract_memories(uid, conversation, effect_source=effect_source, raise_when_extractor_unavailable=True)
 
 
 async def extract(uid, cid):

@@ -27,6 +27,7 @@ from database.batch_pipeline_privacy import (
 )
 from database.batch_pipeline_projection_privacy import HOLD_REASONS, checkpoint, completed_checkpoint_fields
 from database.batch_pipeline_projection_protocol import (
+    DeletedTargetRefused,
     ProjectionBlocked,
     ProjectionPredecessorPending,
     ProjectionReplay,
@@ -389,7 +390,14 @@ class ProjectionSession:
             self._source_deletion_transaction = transaction
         else:
             if settling_deletion:
-                raise ProjectionBlocked('privacy disposition requires a source deletion tombstone')
+                # Every input passed: the refusing deletion was an output, never proof for this row.
+                raise DeletedTargetRefused('privacy disposition requires a source deletion tombstone')
+        # After the account guard, so an account-level reason still wins: a revoked journal
+        # generation settles as RECORDING_PRIVACY_CHANGED, a hold reason.
+        if self.job.get('journal_generation') is not None:
+            from database.pendant_journal_intake import check_journal_generation
+
+            check_journal_generation(self.client, transaction, self.binding.owner_id, self.job['journal_generation'])
         for output in sorted(outputs):
             try:
                 self.guard(transaction, [output])

@@ -77,6 +77,8 @@ the chunk row as cost evidence. GPU leases label it `funding: byok`.
 | Funding comes from the proof, never the body, and a retry keeps the first decision | `TestSessionAdmissionStampsFundingFromProofOnly` |
 | GPU leases carry the admission funding | `TestSessionUnitCarriesAdmissionFunding` |
 | BYOK chunks bypass the entitlement hold and owner metering; platform chunks keep both | `TestBYOKChunksBypassEntitlementHoldAndMetering`, `TestBYOKVendorAndExpiredGrantsAreNotMetered` in sessionstore |
+| A six-minute vendor pass has 30 seconds for settlement before expiry, with one paid outcome | `TestVendorSettlementRacesExpiry` |
+| Soniox cleanup follows the committed transcript. Expiry and replay settle it once without another send. | `TestVendorReceiptSurvivesRelease` |
 | Reserved vendor sends use the managed key and refuse owner keys before any request, without leaking a key | `TestReservedSendsUseTheManagedCredential`, `TestReservedSendsRefuseOwnerKeysWithoutNetworkOrLeak` in speech |
 
 ## Preflight
@@ -102,9 +104,9 @@ DSNs, bucket objects or remote error text. The exit status is zero only for `pas
 | `vendor_modulate_key`, `vendor_soniox_key` | session | Presence only |
 | `tls_erase_keypair`, `tls_intake_keypair` | `ERASE_PORT` / `INTAKE_PORT` set | Loads the key pair and checks the validity window |
 
-Every session check fails `invalid` before any remote call when the session runtime would
-refuse its own configuration (`sessionWiringValid`: edge key of at least 32 bytes, staging
-bucket and namespace, `GO_BATCH_COMPUTE_AUDIENCE` and `GO_BATCH_COMPUTE_SUBJECT`).
+Serving and preflight share session validation. Invalid edge, staging, compute, BYOK,
+native record, vendor key or summary dispatch settings fail the config check before
+any remote calls. Enabled sessions require both vendor keys.
 
 `permission_denied` means the identity lacks a role. `permission_or_not_found` is the
 summary queue answering with no permissions: Cloud Tasks reports a missing queue that way
@@ -118,10 +120,10 @@ about the wiring. These probes never run from
 | Rule | Test |
 | --- | --- |
 | Preflight probes only the surfaces the environment turns on | `TestPreflightSkipsSurfacesTheEnvironmentLeavesOff`, `TestPreflightProbesEveryConfiguredSurface` |
-| Session checks apply the session runtime's own predicate before any remote call | `TestPreflightAppliesTheSessionRuntimePredicate` |
+| Session checks apply the session runtime's own predicate before any remote call | `TestSessionConfigPreflightAndRuntimeAgree` |
 | Failures map to closed causes and exit nonzero; transient faults are `unverified` | `TestPreflightReportsClosedCausesAndExitsNonzero`, `TestClassifyProbeSeparatesTransientFromWiringFaults`, `TestSessionSchemaErrorKeepsConnectionAndPrivilegeCauses` |
 | Each probe is bounded even when a client ignores its context | `TestPreflightBoundsEachProbe` |
-| The report never carries secrets, key lengths or remote text | `TestPreflightOutputLeaksNoSecretsOrRemoteText`, `TestPreflightFailsMissingVendorKeyWithoutReadingIt`, `TestPreflightInvalidConfigurationReportsOnlyAClosedCause` |
+| The report never carries secrets, key lengths or remote text | `TestPreflightOutputLeaksNoSecretsOrRemoteText`, `TestPreflightInvalidConfigurationReportsOnlyAClosedCause` |
 | Storage and Cloud Tasks probes are read-only | `TestStagingProbeIsReadOnlyAndNeedsObjectPermissions`, `TestSummaryQueueProbeOnlyTestsPermissions`, `TestPreflightMarkerReadWritesNothing` |
 | Schema probes follow real migrations | `TestPreflightSchemaProbesFollowRealMigrations` |
 
@@ -151,6 +153,42 @@ registry still requires the complete set of serving ports.
 | Default-off composition and explicit config | `TestWorkerdFinalizationGatewayIsOptIn` |
 | F10. One notes POST across a lost response and a retryable bare 404 during recovery | `TestF10WorkerdRecoversNotesThroughKeyedGateway` |
 | F10. The durable creation time enforces the paid replay cutoff | `TestF10WorkerdRefusesPaidSubmissionAtOriginalJobCutoff` |
+
+## Session publication
+
+Each workerd pass groups eligible sessions by time from capture end to latest
+intake. Zero through ten minutes is fresh. Other sessions catch up. Each
+group gets 16 attempts, with unused slots available to the other group.
+Owners take turns within each group. At most four distinct sessions run at
+once. A failed attempt waits 30 seconds before this replica tries again.
+The recording rollover delay remains ten minutes.
+
+Discovery checks four windows of up to 128 sessions each. Two cover recent
+intake and the oldest dirty results. A third walks unsummarized sessions by
+intake up to the start of its sweep. This keeps new arrivals from delaying
+the next sweep after a failed upload drains without a dirty clock. The fourth walks
+session keys, including ties and later results on summarized sessions. It
+advances past attempted and ineligible work but retains eligible overflow
+for the next pass. A restart resets cursors,
+owner turns and cooldowns. The session revision, privacy checks, subject lock
+and handback barrier still govern every attempt.
+
+Use `omi_go_batch_publication_selected_age_seconds` by cohort for selection
+age and count, and `omi_go_batch_publication_retry_deferred_total` for
+deferred failures. Selection includes retries and initialization and does
+not prove a transcript reached a conversation.
+
+| Rule | Test |
+| --- | --- |
+| Failed writes wait while fresh and catch-up sessions progress | `TestPublishPassProtectsFreshAndRetriesAfterFailure` |
+| A slow pass cannot let older failures monopolize one owner | `TestPublishSlowPoisonDoesNotStarveSameOwner` |
+| Erasure leaves a peer intact and rejects stale replay after restart | `TestPublicationEraseRaceKeepsPeerAndRefusesStaleReplay` |
+| Drained uploads retire beyond the recent intake window and the summarized archive | `TestPublishRetiresDrainedOutsideRecentWindow` |
+| A session that fails after discovery is revisited during continuous intake | `TestPublishRevisitsLateDrainUnderContinuousIntake` |
+| An idle class lends its slots and owners rotate | `TestPublishRotatesOwnersAndBorrowsVacancies` |
+| A quiet owner progresses behind a failing prefix during fresh ingest | `TestPublishWalkReachesQuietOwnerDuringFreshIngest` |
+| Handback waits for the exact outstanding revision | `TestPublishHandbackWaitsForSelectedRevision` |
+| At most four concurrent subjects and 32 attempts | `TestPublishBoundsConcurrentSubjects` |
 
 ## Native recording sessions
 

@@ -72,7 +72,7 @@ class AdvanceDispatchTests(unittest.TestCase):
         self.assertEqual(variables["TRAIN_PLATFORM"], "android")
         self.assertEqual(variables["TRAIN_PIN_IOS"], "skip")
         self.assertEqual(variables["TRAIN_CAPTURE_HEALTH_OVERRIDE"], "why")
-        wait.assert_called_once_with("b-1", "t", step_name=dispatcher.WATCH_STEP, timeout_minutes=25)
+        wait.assert_called_once_with("b-1", "t", step_name=dispatcher.WATCH_STEP, timeout_minutes=120)
 
     def test_main_fails_without_a_token_and_before_any_codemagic_request(self):
         with patch.dict(os.environ, {"CODEMAGIC_API_TOKEN": ""}), patch.object(dispatcher, "_api_post") as post:

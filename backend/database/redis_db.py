@@ -674,6 +674,20 @@ def set_user_webhook_db(uid: str, wtype: str, url: str) -> None:
     r.set(f'users:{uid}:developer:webhook:{wtype}', url)
 
 
+def set_user_webhook_url_only_db(uid: str, wtype: str, url: str) -> None:
+    # Seed a missing switch before publishing the URL, without overwriting an existing choice.
+    with r.pipeline(transaction=True) as pipe:
+        pipe.set(f'users:{uid}:developer:webhook_status:{wtype}', 'false', nx=True)
+        pipe.set(f'users:{uid}:developer:webhook:{wtype}', url)
+        pipe.execute()
+
+
+def initialize_user_webhook_status_db(uid: str, wtype: str, enabled: bool) -> bool:
+    # A stale legacy initializer must not overwrite a concurrent explicit save or switch.
+    r.set(f'users:{uid}:developer:webhook_status:{wtype}', str(enabled).lower(), nx=True)
+    return user_webhook_status_db(uid, wtype) is True
+
+
 def disable_user_webhook_db(uid: str, wtype: str) -> None:
     r.set(f'users:{uid}:developer:webhook_status:{wtype}', str(False).lower())
 
@@ -995,7 +1009,12 @@ def set_auth_code(auth_code: str, firebase_token: str, ttl: int = 300) -> None:
 
 @try_catch_decorator
 def consume_auth_code(auth_code: str) -> Optional[str]:
-    """Take the stored authorization grant once."""
+    """Consume a single-use auth code, returning its data exactly once.
+
+    Redeeming must be one atomic operation: a separate GET then DELETE lets two
+    concurrent exchanges of the same code each read the value before either
+    delete runs. GETDEL removes it atomically, so a later exchange sees None.
+    """
     token = r.getdel(f'auth_code:{auth_code}')
     return token.decode('utf-8') if token else None
 

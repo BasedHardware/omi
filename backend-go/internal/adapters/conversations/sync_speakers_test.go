@@ -13,7 +13,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
-	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
 
 func TestCaptureSyncSpeakersPreservesBatchAuthorityAndWithdrawsConflictingSyncClaims(t *testing.T) {
@@ -182,7 +182,7 @@ func TestStageOwnerIdentityCommitsTheStagedTranscriptAndFencesErasure(t *testing
 	bench := docstoretest.Open(t)
 	store := Store{Docs: bench.Store, Codec: crypt.New("synthetic conversations test key")}
 	ref := Ref{Owner: "fixture-owner", ID: "fixture-conversation"}
-	live := queue.GuardedForTest(t, ref.Owner, "finalization")
+	live := queuetest.Guarded(t, ref.Owner, "finalization")
 	path, pathErr := docstore.Doc("users", ref.Owner, "conversations", ref.ID)
 	if pathErr != nil {
 		t.Fatal(pathErr)

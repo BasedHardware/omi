@@ -3,6 +3,7 @@ package httpx_test
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -102,7 +103,10 @@ func TestDoClassifiesEachFailure(t *testing.T) {
 				Value string `json:"value"`
 			}
 			fault := client(t, tc.handler).Do(t.Context(), httpx.Request{Method: http.MethodPost, Path: "/x", Body: tc.body, Out: &out})
-			if fault == nil || *fault != tc.want {
+			if tc.want.Kind == httpx.FaultTransport && !errors.Is(fault.Cause(), io.ErrUnexpectedEOF) {
+				t.Fatalf("truncated response cause = %v", fault.Cause())
+			}
+			if fault == nil || fault.Kind != tc.want.Kind || fault.Status != tc.want.Status || fault.Code != tc.want.Code || fault.RetryAfter != tc.want.RetryAfter {
 				t.Fatalf("got %+v, want %+v", fault, tc.want)
 			}
 		})

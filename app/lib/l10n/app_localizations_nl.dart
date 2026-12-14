@@ -292,7 +292,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'Dit combineert $count gesprekken tot één. Alle inhoud wordt samengevoegd en opnieuw gegenereerd.';
+    return 'Dit combineert $count gesprekken tot één. De oorspronkelijke gesprekken worden verwijderd en kunnen niet worden hersteld.';
   }
 
   @override
@@ -478,7 +478,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get integrations => 'Integraties';
 
   @override
-  String get feedbackBug => 'Feedback / Fout';
+  String get suggestFeature => 'Een functie voorstellen';
 
   @override
   String get helpCenter => 'Helpcentrum';
@@ -957,16 +957,6 @@ class AppLocalizationsNl extends AppLocalizations {
   @override
   String minsUsedThisMonth(String used, int limit) {
     return '$used van $limit min gebruikt deze maand';
-  }
-
-  @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '$used van $limit woorden gebruikt deze maand';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '$used van $limit inzichten verkregen deze maand';
   }
 
   @override
@@ -4596,9 +4586,6 @@ class AppLocalizationsNl extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'Geen specifieke gegevenstoegang geconfigureerd.';
 
   @override
-  String get basicPlanDescription => '300 premium minuten + onbeperkt op apparaat';
-
-  @override
   String get minutes => 'minuten';
 
   @override
@@ -5869,10 +5856,6 @@ class AppLocalizationsNl extends AppLocalizations {
   String get cloudProvider => 'Cloud-provider';
 
   @override
-  String get premiumMinutesInfo =>
-      '300 premium minuten per maand. Kies Op apparaat voor onbeperkte gratis transcriptie.';
-
-  @override
   String get viewUsage => 'Bekijk gebruik';
 
   @override
@@ -5949,10 +5932,6 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'Batterijverbruik zal aanzienlijk toenemen.';
-
-  @override
-  String get premiumMinutesMonth =>
-      '300 premium minuten per maand. Kies Op apparaat voor onbeperkte gratis transcriptie. ';
 
   @override
   String get audioProcessedLocally =>
@@ -7674,6 +7653,9 @@ class AppLocalizationsNl extends AppLocalizations {
   String mcpServerConnected(int count) {
     return '$count tools succesvol verbonden';
   }
+
+  @override
+  String get mcpSignInNeeded => 'Voor deze verbinding moet je opnieuw inloggen.';
 
   @override
   String get mcpConnectionFailed => 'Kan geen verbinding maken met MCP-server';
@@ -10206,6 +10188,17 @@ class AppLocalizationsNl extends AppLocalizations {
       locale: localeName,
       other: '$count taken',
       one: '1 taak',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String homeUnresolvedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Je hebt $count openstaande taken',
+      one: 'Je hebt 1 openstaande taak',
     );
     return '$_temp0';
   }
@@ -15277,6 +15270,19 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'Je jaarbetaling van $yearly is niet gelukt. Op of na $date zetten we je over naar het maandabonnement voor $monthly per maand. Werk je kaart bij om je jaarabonnement te houden, of zeg op via $settings.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'Je hebt nu het maandabonnement';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return 'Op $date is $price afgeschreven en het abonnement wordt maandelijks verlengd. Zeg op via $settings. Mail voor een terugbetaling naar $email.';
+  }
+
+  @override
   String get trialChargeDeclinedMessage => 'Je Omi-abonnement is niet gestart. Werk je kaart bij om het aan te zetten.';
 
   @override
@@ -15367,12 +15373,7 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'Je hebt de $minutes minuten van deze maand gebruikt';
-  }
-
-  @override
-  String get freeCapBody => 'Omi neemt nog steeds op. Kies hoe je verder wilt transcriberen.';
+  String get freeCapBody => 'Omi neemt nog steeds op.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15385,6 +15386,12 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'Transcribeert je wachtende opnames';
+
+  @override
+  String get planChoiceRowTitle => 'Omi neemt nog steeds op';
+
+  @override
+  String get planChoiceRowSubtitle => 'Kies hoe je verder wilt transcriberen';
 
   @override
   String get freeCapPhoneSubtitle => 'Gratis. Blijft aan tot je terugschakelt.';
@@ -15981,7 +15988,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi neemt momenteel een gesprek op. Rond dat eerst af en kom daarna terug om Omi je stem te leren.';
+      'Omi neemt momenteel een gesprek op. Open het bovenaan Home, tik op ‘Gesprek beëindigen’ en kom daarna terug om Omi je stem te leren.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -16329,7 +16336,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Niet in de lijst? Zet het apparaat aan, houd het dicht bij je telefoon en koppel het als nieuw apparaat.';
+      'Apparaten die al op deze telefoon zijn ingesteld, staan in de lijst hierboven en verschijnen niet wanneer je een nieuw apparaat koppelt. Staat het niet in de lijst? Zet het aan, houd het dicht bij je telefoon en koppel het vervolgens.';
 
   @override
   String get voiceSetupTitle => 'Leer Omi stemmen herkennen';
@@ -17233,6 +17240,58 @@ class AppLocalizationsNl extends AppLocalizations {
       'Prima. Vrijdag om 10 uur is vrij. Bel ons voor woensdag, dan houden we die voor u vrij.';
 
   @override
+  String phoneOnlySavePreparing(int done, int total) {
+    final intl.NumberFormat doneNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String doneString = doneNumberFormat.format(done);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+
+    return 'Voorbereiden $doneString van $totalString';
+  }
+
+  @override
+  String phoneOnlySavePartial(int saved, int total, int failed) {
+    final intl.NumberFormat savedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String savedString = savedNumberFormat.format(saved);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+    final intl.NumberFormat failedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String failedString = failedNumberFormat.format(failed);
+
+    return '$savedString van $totalString bestanden opgeslagen. $failedString konden niet worden gelezen.';
+  }
+
+  @override
+  String phoneOnlySaveNoSpace(int gigabytes) {
+    final intl.NumberFormat gigabytesNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String gigabytesString = gigabytesNumberFormat.format(gigabytes);
+
+    return 'Niet genoeg vrije ruimte. Voor het opslaan van deze audio is ongeveer $gigabytesString GB nodig.';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count opnamen kunnen niet aan je account worden gekoppeld',
+      one: '1 opname kan niet aan je account worden gekoppeld',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Deze komen mogelijk van een ander account dat op deze telefoon is gebruikt.',
+      one: 'Deze komt mogelijk van een ander account dat op deze telefoon is gebruikt.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get phoneOnlyDownloadAll => 'Alles downloaden';
 
   @override
@@ -17243,4 +17302,238 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'Telefoon warm, gepauzeerd';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'Krijg $days extra dagen gratis. Je proefperiode loopt nu tot $date.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'Krijg $days extra dagen gratis';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'Klaar. Je gratis proefperiode loopt nu tot $date.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '$price/mnd in je eerste jaar';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '$price/mnd in je volgende jaar';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'Jaarlijks gefactureerd: $amount op $date, daarna $renewal per jaar. Vandaag wordt er niets afgeschreven.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'Je abonnement wordt jaarlijks. Jaarlijks gefactureerd: $amount op $date, daarna $renewal per jaar. Vandaag wordt er niets afgeschreven.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return 'Blijf voor $price/mnd';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'Klaar. $amount wordt afgeschreven op $date.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount, gefactureerd op $date';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'Dat is $price/mnd voor een jaar, daarna $renewal per jaar. Vandaag wordt er niets afgeschreven.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'Je abonnement wordt jaarlijks. Dat is $price/mnd voor een jaar, daarna $renewal per jaar. Vandaag wordt er niets afgeschreven.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'Mijn abonnement behouden';
+
+  @override
+  String get deviceCalendarTitle => 'Apparaatagenda';
+
+  @override
+  String get deviceCalendarConnectBody => 'Synchroniseer agenda\'s van dit apparaat voor vergadernotities en chat.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Agendatoegang staat uit. Zet deze aan in Instellingen.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Geen agenda\'s op dit apparaat.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'Op dit apparaat';
+
+  @override
+  String get deviceCalendarSynced => 'Agenda gesynchroniseerd';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Geen gratis proefperiode';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, vandaag afgeschreven';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Dit krijg je met Omi Pro.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'Je audio is opgeslagen op deze telefoon. Omi blijft proberen het automatisch te uploaden.';
+
+  @override
+  String get syncBackupChecking => 'Omi controleert of de server alle live opgenomen audio heeft ontvangen.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'Hiermee worden alle $count audiobestanden in deze opname verwijderd.';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration op deze telefoon zonder bevestigde transcriptie';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Opnames beoordelen';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Wil je $duration aan opnames van deze telefoon naar Omi sturen voor transcriptie? Dit gebruikt cloudminuten.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Naar cloud verzenden';
+
+  @override
+  String get syncKeepOnPhone => 'Op telefoon houden';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Deze opnames zijn nu niet beschikbaar voor cloudtranscriptie. Probeer het later opnieuw.';
+
+  @override
+  String get checkingRecording => 'Opname wordt gecontroleerd…';
+
+  @override
+  String get noFailedRecordings => 'Geen mislukte opnames';
+
+  @override
+  String get reprocessShort => 'Opnieuw verwerken';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count bronnen',
+      one: '1 bron',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'Projecten';
+
+  @override
+  String get taskProjectUnknown => 'Project niet beschikbaar';
+
+  @override
+  String get taskProjectNew => 'Nieuw project';
+
+  @override
+  String get taskProjectRename => 'Project hernoemen';
+
+  @override
+  String get taskProjectArchive => 'Project archiveren';
+
+  @override
+  String get taskProjectRestore => 'Project herstellen';
+
+  @override
+  String get taskProjectAnchor => 'Kies een niet-toegewezen taak om dit project te starten.';
+
+  @override
+  String get taskProjectName => 'Projectnaam';
+
+  @override
+  String get taskProjectMove => 'Verplaats naar project';
+
+  @override
+  String get taskProjectError => 'Kan het project niet bijwerken. Probeer het opnieuw.';
+
+  @override
+  String get taskProjectLoadError => 'Kan de projecten niet laden.';
+
+  @override
+  String get taskProjectPartial =>
+      'Sommige taken konden niet worden verplaatst. Controleer of het project en de taken hetzelfde doel delen.';
+
+  @override
+  String get taskProjectArchived => 'Gearchiveerd';
+
+  @override
+  String get taskProjectMismatch => 'Kies een open project met hetzelfde doel.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'Toegevoegd aan $name';
+  }
+
+  @override
+  String get taskProjectCreateFailed => 'Kan geen nieuw project maken. Deze taak heeft mogelijk al een project.';
+
+  @override
+  String get projectCreateAction => 'Project maken';
+
+  @override
+  String get projectFirstTask => 'Eerste taak';
+
+  @override
+  String get projectChooseTask => 'Kies een bestaande taak';
+
+  @override
+  String get projectNoProjects => 'Nog geen projecten';
+
+  @override
+  String get projectEmptyHint => 'Groepeer gerelateerde taken in een project om ze bij elkaar te houden.';
+
+  @override
+  String get projectAlreadyExists => 'Er bestaat al een project met deze naam.';
+
+  @override
+  String get projectArchivedHint => 'Herstel dit project voordat je taken toevoegt.';
+
+  @override
+  String get projectSavedTaskRetry => 'Taak opgeslagen. Probeer het opnieuw om het maken van het project af te ronden.';
+
+  @override
+  String get projectUseTask => 'Deze taak gebruiken';
+
+  @override
+  String get projectChooseTitle => 'Kies een taak';
+
+  @override
+  String get projectCreatedFeedback => 'Project gemaakt';
+
+  @override
+  String get taskProjectPickerTitle => 'Project';
 }

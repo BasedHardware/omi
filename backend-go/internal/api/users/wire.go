@@ -1,0 +1,187 @@
+// Package users translates settings between the client wire format and Go domain types.
+package users
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+
+	"github.com/BasedHardware/omi/backend-go/internal/api/users/rules"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+)
+
+type answer map[string]any
+
+func output(a answer) apix.Output                { return apix.Output{Body: a} }
+func nothing(apix.Input) (struct{}, *apix.Error) { return struct{}{}, nil }
+
+func decodeBody[T any](in apix.Input, dst *T) *apix.Error {
+	if len(in.Body) == 0 || string(in.Body) == "null" {
+		return invalid("", "missing", nil)
+	}
+	var err = json.Unmarshal(in.Body, dst)
+	if err == nil {
+		return nil
+	}
+	if syntax, ok := errors.AsType[*json.SyntaxError](err); ok {
+		return apix.BadJSON(syntax.Offset - 1)
+	}
+	if wrong, ok := errors.AsType[*json.UnmarshalTypeError](err); ok {
+		return invalid(wrong.Field, wrong.Type.Kind().String()+"_type", wrong.Value)
+	}
+	return invalid("", "model_attributes_type", nil)
+}
+
+func invalid(field, kind string, input any) *apix.Error {
+	loc := []any{"body"}
+	if field != "" {
+		loc = append(loc, field)
+	}
+	msg := map[string]string{
+		"missing": "Field required", "string_type": "Input should be a valid string", "bool_type": "Input should be a valid boolean",
+		"int64_type": "Input should be a valid integer", "float64_type": "Input should be a valid number", "slice_type": "Input should be a valid list",
+		"model_attributes_type": "Input should be a valid dictionary or object to extract fields from",
+		"extra_forbidden":       "Extra inputs are not permitted", "string_too_short": "String should have at least 1 character",
+		"string_too_long": "String should have at most 4000 characters", "greater_than_equal": "Input should be greater than or equal to 3",
+		"less_than_equal": "Input should be less than or equal to 100000000",
+		"literal_error":   "Input should be 'uncomfortable_to_wear', 'forgot_or_no_habit', 'charging_is_a_hassle', 'not_useful_enough', 'device_problem', 'other' or 'note_only'",
+	}[kind]
+	if field == "accuracy" && kind == "greater_than_equal" {
+		msg = "Input should be greater than or equal to 0"
+	}
+	if field == "capture_source" && kind == "literal_error" {
+		msg = "Input should be 'current_position', 'last_known_position', 'manual' or 'integration'"
+	}
+	switch kind {
+	case "int64_type":
+		kind = "int_type"
+	case "float64_type":
+		kind = "float_type"
+	case "slice_type":
+		kind = "list_type"
+	}
+	return apix.Invalid(apix.Issue{Loc: loc, Type: kind, Msg: msg, Input: input})
+}
+
+func decodeLanguage(in apix.Input) (Patch, *apix.Error) {
+	var body struct {
+		Language *string `json:"language"`
+	}
+	if err := decodeBody(in, &body); err != nil {
+		return Patch{}, err
+	}
+	if body.Language == nil {
+		return Patch{}, invalid("language", "missing", map[string]any{})
+	}
+	code, single := rules.Language(*body.Language)
+	if code == "" {
+		return Patch{}, &apix.Error{Status: 400, Reason: reasonLanguage, Detail: "A supported language code is required"}
+	}
+	return Patch{Language: code, Single: &single}, nil
+}
+
+func decodePreferences(in apix.Input) (Patch, *apix.Error) {
+	var body struct {
+		Single     *bool     `json:"single_language_mode"`
+		Vocabulary *[]string `json:"vocabulary"`
+	}
+	if err := decodeBody(in, &body); err != nil {
+		return Patch{}, err
+	}
+	if body.Vocabulary != nil && len(*body.Vocabulary) > 100 {
+		return Patch{}, &apix.Error{Status: 400, Reason: reasonVocabulary, Detail: "Custom vocabulary is limited to 100 terms"}
+	}
+	return Patch{Single: body.Single, Vocabulary: body.Vocabulary}, nil
+}
+
+func decodeOnboarding(in apix.Input) (Patch, *apix.Error) {
+	var body struct {
+		Completed       *bool   `json:"completed"`
+		DeviceCompleted *bool   `json:"device_onboarding_completed"`
+		Source          *string `json:"acquisition_source"`
+	}
+	if err := decodeBody(in, &body); err != nil {
+		return Patch{}, err
+	}
+	return Patch{Onboarding: &Onboarding{Completed: body.Completed, DeviceCompleted: body.DeviceCompleted, Source: body.Source}}, nil
+}
+
+func decodeRecording(in apix.Input) (Patch, *apix.Error) {
+	value, issues := apix.QueryBool(in, "value")
+	if issues != nil {
+		return Patch{}, apix.Invalid(issues...)
+	}
+	return Patch{Recording: &value}, nil
+}
+
+func decodeConsent(in apix.Input) (bool, *apix.Error) {
+	var body struct {
+		Enabled    *bool `json:"enabled"`
+		Disclosure bool  `json:"disclosure_accepted"`
+	}
+	if err := decodeBody(in, &body); err != nil {
+		return false, err
+	}
+	if body.Enabled == nil {
+		return false, invalid("enabled", "missing", map[string]any{})
+	}
+	if *body.Enabled && !body.Disclosure {
+		return false, &apix.Error{Status: 422, Reason: reasonDisclosure, Detail: "location context requires accepting the provider disclosure"}
+	}
+	return *body.Enabled, nil
+}
+
+func (p Ports) profile(ctx context.Context, call apix.Call, _ struct{}) (answer, error) {
+	v, err := p.Store.ReadProfile(ctx, call)
+	if errors.Is(err, ErrProfileMissing) {
+		return nil, &apix.Error{Status: 410, Reason: reasonProfileMissing, Detail: "User not found"}
+	}
+	if err != nil {
+		return nil, err
+	}
+	uid := call.Tenant()
+	if v.UID != nil {
+		uid = *v.UID
+	}
+	result := answer{
+		"uid": uid, "email": v.Email, "name": v.Name, "time_zone": v.TimeZone, "created_at": v.CreatedAt,
+		"motivation": v.Motivation, "use_case": v.UseCase, "job": v.Job, "company": v.Company,
+		"data_protection_level": v.DataProtectionLevel, "migration_status": v.MigrationStatus,
+	}
+	if v.Language != nil {
+		result["language"] = *v.Language
+	}
+	if v.StoreRecordingPermission != nil {
+		result["store_recording_permission"] = *v.StoreRecordingPermission
+	}
+	if v.Onboarding != nil {
+		result["onboarding"] = v.Onboarding
+	}
+	return result, nil
+}
+
+func language(s Settings, _ string) (answer, error) {
+	var value any
+	if s.Language != "" {
+		value = s.Language
+	}
+	return answer{"language": value}, nil
+}
+
+func preferences(s Settings, _ string) (answer, error) {
+	return answer{"language": s.Language, "single_language_mode": s.Preferences.Single,
+		"uses_custom_stt": s.Preferences.UsesCustomSTT, "custom_stt_since": s.Preferences.CustomSTTSince,
+		"vocabulary": append([]string{}, s.Preferences.Vocabulary...)}, nil
+}
+
+func recording(s Settings, _ string) (answer, error) {
+	return answer{"store_recording_permission": s.Recording != nil && *s.Recording}, nil
+}
+
+func privateSync(s Settings, _ string) (answer, error) {
+	return answer{"private_cloud_sync_enabled": s.PrivateSync == nil || *s.PrivateSync}, nil
+}
+
+func training(s Settings, _ string) (answer, error) {
+	return answer{"opted_in": s.TrainingOptedIn, "status": s.TrainingStatus}, nil
+}

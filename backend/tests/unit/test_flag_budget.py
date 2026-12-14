@@ -55,6 +55,7 @@ BUDGET_PATH = BACKEND_DIR / 'config' / 'flag_budget.json'
 FEATURE_FLAGS_PATH = BACKEND_DIR.parent / 'config' / 'feature-flags.yaml'
 SEED_BUDGET = 165  # 2026-10-25 seed; lower it when the surface shrinks, never raise it.
 HELPER_KILL_SWITCHES = {
+    'CLOUD_ADMISSION_GATE_ENABLED',
     'BATCH_RESULT_PROTOCOL_GUARD_ENABLED',
     'MCP_CONVERSATION_FETCH_DEFAULT_MAX_SEGMENTS',
     'BATCH_ORIGINAL_IDENTITY_EVIDENCE_ENABLED',
@@ -237,8 +238,8 @@ def test_helper_kill_switch_budget_entries_match_the_live_registry():
         'SERVER_BATCH_UNSUPPORTED_LANGUAGES',
         rollout_name,
         'BATCH_PIPELINE_SERVING_PROJECTION_SWEEP',
-        'BATCH_PIPELINE_PROJECTION_PUMP_ENABLED',
         'BATCH_PIPELINE_PROJECTION_GHOST_SETTLE_ENABLED',
+        'BATCH_PIPELINE_PROJECTION_GONE_TARGET_HEAD_ENABLED',
         'BATCH_PIPELINE_PROJECTION_HOLD_LOG_ENABLED',
         'BATCH_TIMELINESS_ALL_TIME_COUNTS_ENABLED',
         'BATCH_PIPELINE_PROJECTION_RESTORABLE_CAP_EXPIRY_ENABLED',
@@ -269,14 +270,6 @@ def test_helper_kill_switch_budget_entries_match_the_live_registry():
     for name in helper_names:
         assert isinstance(flags[name]['owner'], str) and flags[name]['owner'].strip()
         assert flags[name]['owner'].strip().casefold() != 'dazheng'
-    pump_name = 'BATCH_PIPELINE_PROJECTION_PUMP_ENABLED'
-    assert names[pump_name]['owner'] == 'omi-pipeline / lead2'
-    assert names[pump_name]['review_by'] == '2026-12-05'
-    assert flags[pump_name]['kind'] == 'env'
-    assert flags[pump_name]['lifecycle'] == 'config_switch'
-    assert flags[pump_name]['decision'] == 'keep'
-    assert 'review_by' not in flags[pump_name]
-    assert flags[pump_name]['fail'] == 'closed'
     sweep_name = 'BATCH_PIPELINE_SERVING_PROJECTION_SWEEP'
     assert names[sweep_name]['owner'] == 'omi-pipeline / lead2'
     assert names[sweep_name]['review_by'] == '2026-12-05'
@@ -348,6 +341,9 @@ def test_helper_kill_switch_budget_entries_match_the_live_registry():
         elif name == 'BATCH_PIPELINE_RETAINED_DIGEST_HOLD_ENABLED':
             assert entry['owner'] == flag['owner'] == 'Goal: Pipeline'
             assert entry['review_by'] == '2026-12-19'
+        elif name == 'CLOUD_ADMISSION_GATE_ENABLED':
+            assert entry['owner'] == flag['owner'] == 'Goal: Pipeline'
+            assert entry['review_by'] == '2026-12-26'
         elif name == 'BATCH_SOURCE_RACER_UNSETTLED_LEDGER_ENABLED':
             assert entry['owner'] == flag['owner'] == 'Goal: Pipeline'
             assert entry['review_by'] == '2027-01-15'
@@ -400,6 +396,11 @@ def test_helper_kill_switch_budget_entries_match_the_live_registry():
             assert flag['lifecycle'] == 'config_switch'
             assert flag['fail'] == 'open'
             assert '500' in flag['summary'] and '120' in flag['summary']
+        elif name == 'CLOUD_ADMISSION_GATE_ENABLED':
+            assert flag['lifecycle'] == 'config_switch'
+            assert flag['ramp']['done_by'] == entry['review_by']
+            assert flag['fail'] == 'closed'
+            assert flag['summary'].startswith('Default off')
         elif name.startswith('PUSHER_RECORD_CLOSE_NOTIFY_ENABLED'):
             default = (
                 'Default 100'

@@ -13,8 +13,7 @@ Three layers, evaluated deterministically with zero third-party dependencies:
      top Play Vitals errorIssues signatures.
    - Thin-sample admission (`stage="admit"`): allows initial production admission when
      Play Vitals has <20 users yet (upstream CI smoke in `mobile-app-checks.yml`
-     gates the build before upload). On rollout hops (`stage="hop"`), holds until
-     Play Vitals has >=20 users.
+     gates the build before upload). Clean thin hops can advance at the train deadline.
    - Any thin window (<20 users) whose observed crash/ANR rate is already above
      the absolute floor halts admission and holds hops, even when another
      window is eligible and calm.
@@ -22,22 +21,21 @@ Three layers, evaluated deterministically with zero third-party dependencies:
    - When `CRASHLYTICS_BQ_PROJECT` is unset, reports `not_enabled` without blocking.
    - When `CRASHLYTICS_BQ_PROJECT` is set, queries the exported `firebase_crashlytics`
      / `firebase_sessions` tables for per-build crash-free session rate (halting on
-     breach, holding if the dataset/metrics are unreadable or not yet populated).
+     breach, holding on query errors, allowing thin hop samples).
 3. Capture & recording health (PostHog, shared with `mobile_capture_health.py`):
    - Reweights BOTH `Capture Wedge Detected` AND `Device Session Ended` by `100 / omi_sample_pct`
      for rate comparisons while enforcing all sample-size floors on raw observed user counts.
-   - Thin-sample rule (`stage="admit"`): allows initial production admission even with
-     <20 observed pendant users when no regression is present; enforces statistical
-     checks on rollout hops (`stage="hop"`).
+   - Confirmed capture loss stops admission and expansion. A thin sample alone
+     does not stop a hop. PostHog errors hold until the train's shared deadline.
 
 Overrides:
-- `TRAIN_CAPTURE_HEALTH_OVERRIDE`: bypasses ONLY `capture_health` holds/halts; never
-  bypasses Play Vitals or Crashlytics crash/ANR halts.
-- `TRAIN_HEALTH_OVERRIDE`: explicit unified override for any check.
+- `TRAIN_CAPTURE_HEALTH_OVERRIDE` applies to capture admission only.
+- Neither override bypasses a hop capture breach or its unreadable-data wait.
 
 Verdict actions:
 - `proceed`: healthy (or admitted under the thin-sample rule).
-- `hold`:    unreadable API / missing telemetry; pause advancement, do NOT halt live rollout.
+- `hold`:    required store metrics unreadable, Play sample waiting, or admission
+             telemetry unavailable. Only explicitly bounded hop holds expire.
 - `halt`:    confirmed regression breach; block admission and auto-halt/pause live rollout.
 
 Also provides `sync_posthog_canary_builds()` to keep the `canaryBuilds` exemption
@@ -612,7 +610,8 @@ def judge_play_vitals(
             name="play_vitals",
             action="hold",
             reason=f"Android {build} Play Vitals thin sample ({users} users < {VITALS_MIN_USERS}){obs_note}; holding hop until Play Vitals has >= {VITALS_MIN_USERS} users",
-            details={"build": build, "distinct_users": users, "baseline_build": base_vc, "stage": stage},
+            details={"build": build, "distinct_users": users, "baseline_build": base_vc, "stage": stage,
+                     "thin_only": not breaching},
         )
 
     crash_limit = max((base_row.crash_rate or 0.0) * CRASH_RATE_MULTIPLE, CRASH_RATE_FLOOR) if base_row else CRASH_RATE_FLOOR
@@ -761,9 +760,8 @@ def check_crashlytics_bq(
     Once `CRASHLYTICS_BQ_PROJECT` is configured, queries exported Crashlytics
     sessions & fatal crashes by build_number:
     - halts on crash-rate breach (> max(2x baseline, 2.5%) with >= 20 sessions),
-    - holds if the dataset/table is missing, unreadable, or lacks usable metrics
-      on `stage="hop"`,
-    - never returns `proceed` from dataset existence alone.
+    - holds on query errors, but a thin sample alone never holds a hop,
+    - compares hops with the nearest sampled older build.
     """
     env = os.environ if env is None else env
     project = (env.get("CRASHLYTICS_BQ_PROJECT") or "").strip()
@@ -854,7 +852,9 @@ def check_crashlytics_bq(
     cand = by_build.get(str(build))
     if cand is None or cand[1] < CRASHLYTICS_MIN_SESSIONS:
         seen = cand[1] if cand else 0
-        # When Crashlytics BQ is explicitly enabled, never proceed without usable session metrics.
+        if stage == "hop":
+            return CheckResult("crashlytics_bq", "proceed", f"iOS {build}: thin sample ({seen} installs), no confirmed regression")
+        # Admission still requires usable metrics when configured.
         return CheckResult(
             name="crashlytics_bq",
             action="hold",
@@ -877,7 +877,7 @@ def check_crashlytics_bq(
             if bv.isdigit() and int(bv) < int(build) and t >= CRASHLYTICS_MIN_SESSIONS
         ]
         if older:
-            base_b, base_rate, _ = max(older, key=lambda item: (item[2], int(item[0])))
+            base_b, base_rate, _ = max(older, key=lambda item: int(item[0]))
 
     limit = max((base_rate or 0.0) * CRASHLYTICS_CRASH_RATE_MULTIPLE, CRASHLYTICS_CRASH_RATE_FLOOR)
     details = {
@@ -891,6 +891,8 @@ def check_crashlytics_bq(
         "baseline_crash_rate": base_rate,
         "limit": limit,
     }
+    if stage == "hop" and base_rate is None:
+        return CheckResult("crashlytics_bq", "proceed", f"iOS {build}: no sampled previous build for comparison", details)
     if cand_rate > limit:
         return CheckResult(
             name="crashlytics_bq",
@@ -941,7 +943,7 @@ def judge_capture_health(
         details["warning"] = warning
 
     if row is None or weighted_pendant <= 0:
-        if observed_wedge >= int(CAPTURE_MIN_WEDGE_USERS):
+        if stage == "admit" and observed_wedge >= int(CAPTURE_MIN_WEDGE_USERS):
             return CheckResult(
                 name="capture_health",
                 action="hold",
@@ -960,8 +962,8 @@ def judge_capture_health(
             )
         return CheckResult(
             name="capture_health",
-            action="hold",
-            reason=f"{os_name} {build}: no pendant sessions in last {hours}h; waiting before expanding rollout",
+            action="proceed",
+            reason=f"{os_name} {build}: no pendant sessions in last {hours}h; thin capture sample",
             details=details,
         )
 
@@ -1010,11 +1012,6 @@ def judge_capture_health(
         return CheckResult(name="capture_health", action="halt", reason="; ".join(parts), details=details)
 
     if observed < CAPTURE_MIN_PENDANT_USERS:
-        if stage == "hop":
-            parts.append(
-                f"thin sample (obs {observed} < {CAPTURE_MIN_PENDANT_USERS}); holding hop until sample meets floor"
-            )
-            return CheckResult(name="capture_health", action="hold", reason="; ".join(parts), details=details)
         parts.append(f"thin sample (obs {observed} < {CAPTURE_MIN_PENDANT_USERS}); no regression observed")
     return CheckResult(name="capture_health", action="proceed", reason="; ".join(parts), details=details)
 
@@ -1035,13 +1032,11 @@ def check_capture_health(
         if runner is None:
             key = (env.get(capture_health.KEY_ENV) or "").strip()
             if not key:
-                # If PostHog key isn't wired into this workflow yet:
-                # - Android still has Play Vitals; hold on hop unless overridden, admit only if Play Vitals passed?
-                # Fail closed as `hold` so missing config is never silently invisible.
                 return CheckResult(
                     name="capture_health",
                     action="hold",
                     reason=f"{capture_health.KEY_ENV} is not configured; capture health unreadable",
+                    details={"unreadable": True},
                 )
             runner = capture_health.posthog_runner(
                 key,
@@ -1055,6 +1050,7 @@ def check_capture_health(
             name="capture_health",
             action="hold",
             reason=f"capture health unreadable ({exc}); holding without halting live rollout",
+            details={"unreadable": True},
         )
 
 
@@ -1191,7 +1187,7 @@ def evaluate_build(
     posthog_runner: capture_health.QueryRunner | None = None,
     bq_query: Callable[[str, str], list[dict[str, Any]]] | None = None,
 ) -> HealthVerdict:
-    """Evaluate a single mobile build and return a deterministic HealthVerdict."""
+    """Take the worst store and capture result before applying any stage-age deadline."""
     env = os.environ if env is None else env
     platform_norm = platform.lower().strip()
     if platform_norm not in ("android", "ios"):
@@ -1213,7 +1209,7 @@ def evaluate_build(
     cap_result = check_capture_health(platform_norm, build_str, stage=stage, env=env, runner=posthog_runner)
     capture_override = (env.get(CAPTURE_OVERRIDE_ENV) or "").strip()
     capture_overridden = False
-    if cap_result.action != "proceed" and capture_override:
+    if stage == "admit" and cap_result.action != "proceed" and capture_override:
         capture_overridden = True
         cap_result = CheckResult(
             name=cap_result.name,
@@ -1226,7 +1222,7 @@ def evaluate_build(
     worst = max((c.action for c in checks), key=lambda a: ACTION_ORDER[a])
     summary = " | ".join(f"[{c.name}:{c.action}] {c.reason}" for c in checks)
     unified_override = (env.get(UNIFIED_OVERRIDE_ENV) or "").strip()
-    if worst != "proceed" and unified_override:
+    if worst != "proceed" and unified_override and not (stage == "hop" and cap_result.action != "proceed"):
         override_tag = f"{UNIFIED_OVERRIDE_ENV}={unified_override!r}"
         return HealthVerdict(
             platform=platform_norm,

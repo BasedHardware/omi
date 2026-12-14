@@ -144,6 +144,9 @@ if not isinstance(getattr(sys.modules['database._client'], '__file__', None), st
 sys.modules['dependencies'].get_uid_from_mcp_api_key = MagicMock(return_value='user-1')
 sys.modules['dependencies'].get_current_user_id = MagicMock(return_value='user-1')
 sys.modules['dependencies'].require_mcp_scope = MagicMock(side_effect=lambda scope: MagicMock(name=f"require_{scope}"))
+sys.modules['dependencies'].require_mcp_scope_auth = MagicMock(
+    side_effect=lambda scope: MagicMock(name=f"require_auth_{scope}")
+)
 sys.modules['utils.other.endpoints'].with_rate_limit = MagicMock(side_effect=lambda dependency, _policy: dependency)
 sys.modules['utils.other.endpoints'].with_rate_limit_context = MagicMock(
     side_effect=lambda dependency, _policy: dependency
@@ -893,9 +896,13 @@ class TestChat:
 
     @patch('utils.mcp_server.handlers.other.chat_db')
     def test_tool(self, mock_db):
-        mock_db.get_messages.return_value = [{'id': 'm1', 'text': 'hi', 'sender': 'ai', 'type': 'text'}]
+        mock_db.get_messages.return_value = [
+            {'id': 'm1', 'text': 'hi', 'sender': 'ai', 'type': 'text'},
+            {'id': 'm2', 'text': 'hi', 'sender': 'human', 'type': 'text', 'server_input_source': 'voice_upload'},
+        ]
         result = sse.execute_tool(UID, 'get_chat_messages', {'limit': 10})
-        assert result['messages'][0]['sender'] == 'ai'
+        assert 'input_source' not in result['messages'][0]
+        assert result['messages'][1]['input_source'] == 'voice_upload'
 
 
 class TestPeople:
@@ -1168,7 +1175,8 @@ class TestDailySummaries:
     @patch('utils.mcp_server.handlers.other.daily_summaries_db')
     def test_rest(self, mock_db):
         mock_db.get_daily_summaries.return_value = [{'date': '2026-06-11', 'content': 'Worked on MCP'}]
-        result = rest.get_daily_summaries(SimpleNamespace(headers={}), uid=UID)
+        auth = SimpleNamespace(uid=UID, app_id='mcp-app', key_id='mcp-key', scopes=['conversations.read'])
+        result = rest.get_daily_summaries(SimpleNamespace(headers={}), auth=auth)
         assert result[0]['date'] == '2026-06-11'
 
     @patch('utils.mcp_server.handlers.other.daily_summaries_db')

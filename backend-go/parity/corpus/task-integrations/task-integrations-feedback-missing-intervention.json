@@ -1,0 +1,65 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-01T12:00:00Z",
+    "firestore": {},
+    "id_seed": 38019,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "task-integrations-feedback-missing-intervention",
+  "normalize": [],
+  "python": {
+    "commit": "d757bc0be5b0ccdaa69d4be961b102379375c0ad",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "feedback-attribution"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": "Intervention not found"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 6,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 404
+  },
+  "unit": "task-integrations",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-1"
+      ],
+      [
+        "Idempotency-Key",
+        "new-receipt"
+      ],
+      [
+        "X-Account-Generation",
+        "0"
+      ]
+    ],
+    "json": {
+      "action": "dismiss",
+      "intervention_id": "intervention_5ba10a74401d54ffc5ca1f34dd448be5",
+      "reason": "not_useful",
+      "subject_id": "task-1",
+      "subject_kind": "task"
+    },
+    "method": "POST",
+    "path": "/v1/task-intelligence/feedback",
+    "query": []
+  }
+}

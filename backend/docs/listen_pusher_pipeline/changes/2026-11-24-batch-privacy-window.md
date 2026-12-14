@@ -195,19 +195,15 @@ scenario assumes much wider proven sink coverage and GPU connectivity.
    comparisons at both `probe` and `lease` and zero `mismatch_outside_window`
    on `omi_batch_pipeline_privacy_tokenless_write_shadow_total`. Keep erasure
    execution, cache and audit at `0` throughout shadow qualification.
-3. Release enables `bpp_late_erasure_execute=100` after the posted staged-audio
-   clearance, clean shadow readback, and isolated qualification. Verify the
-   production Firestore history window and SDK path, measure queued intents
-   and their age, budget the second owner-wide discovery scan, and confirm
-   that the dead-letter alerts have been provisioned and see their sources.
-   Before setting `bpp_late_erasure_execute` above `0`, require the
-   [paired zero-stock gate](#paired-zero-stock-gate).
-   SCA-6348 opens it in steps: first `10` (a stable 10% of owners) with
-   `BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS=account_deleted` on every
-   reconciler and purge-consumer host, then `100` on David's decision. A
-   share below `100` leaves the delayed conversation purge and operator
-   migration re-drives closed. Rollback is `0` on the same hosts; completed
-   erasures cannot be undone.
+3. SCA-8216 stopped the SCA-6348 ramp. Keep `bpp_late_erasure_execute`
+   absent (default `0`) and `BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS=account_deleted`
+   on every reconciler and purge-consumer host. Resuming requires a newly
+   approved bound, the posted staged-audio clearance, clean shadow readback,
+   and isolated qualification. Verify the production Firestore history window
+   and SDK path, measure queued intents and their age, budget the second
+   owner-wide discovery scan, and confirm the dead-letter alerts see their
+   sources. Require the [paired zero-stock gate](#paired-zero-stock-gate).
+   Completed erasures cannot be undone.
 4. When execution is verified, set `bpp_tokenless_write_shadow=0` on the
    scoped integration canary and enable the approved
    `bpp_tokenless_write_cache` cohort with `bpp_tokenless_write_audit=100`.

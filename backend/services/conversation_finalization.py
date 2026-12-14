@@ -72,6 +72,16 @@ REPLAY_OLDEST_OVERDUE_AGE = Gauge(
     'Age of the oldest overdue replay obligation; aggregate replicas with max(), not sum()',
     ['queue'],
 )
+ARCHIVE_WAITS = Gauge(
+    'listen_finalization_archive_waits',
+    'Queued jobs waiting for missing audio; replicated per process, read the pod with the newest summary',
+    registry=None,
+)
+OLDEST_ARCHIVE_WAIT_AGE = Gauge(
+    'listen_finalization_oldest_archive_wait_age_seconds',
+    'Longest time a job has waited for missing audio; replicated per process, read the pod with the newest summary',
+    registry=None,
+)
 REPLAY_OUTCOMES = Counter('listen_finalization_replay_outcomes_total', 'Finalization replay outcomes', ['outcome'])
 # Closed literal labels keep aggregate outcome cardinality fixed.
 REPLAY_OUTCOME_METRICS = {
@@ -886,10 +896,12 @@ def _publish_job_metrics(*, firestore_client: Any = None) -> None:
     LISTEN_FINALIZATION_OLDEST_NONTERMINAL_AGE_SECONDS.set(float(summary['oldest_nonterminal_age_seconds']))
     LISTEN_FINALIZATION_OLDEST_BLOCKED_BYOK_AGE_SECONDS.set(float(summary['oldest_blocked_byok_age_seconds']))
     LISTEN_FINALIZATION_OLDEST_DEAD_LETTER_AGE_SECONDS.set(float(summary['oldest_dead_letter_age_seconds']))
+    ARCHIVE_WAITS.set(float(summary['archive_waits']))
+    OLDEST_ARCHIVE_WAIT_AGE.set(float(summary['oldest_archive_wait_age_seconds']))
     LISTEN_FINALIZATION_BYOK_SESSION_ABANDONED_LAST_24H.set(float(summary['byok_abandoned_last_24h']))
     for state in ('accepted', 'success', 'failure', 'stale', 'nonterminal', 'blocked_byok', 'terminal_unknown'):
         LISTEN_FINALIZATION_DURABLE_JOBS.labels(state=state).set(float(summary[state]))
     for status in ('queued', 'leased', 'blocked_byok', 'dead_letter'):
         LISTEN_FINALIZATION_JOB_STATUS.labels(status=status).set(float(summary[status]))
     LISTEN_FINALIZATION_SUMMARY_LAST_SUCCESS_TIMESTAMP_SECONDS.set(time.time())
-    register_listen_finalization_summary_metrics()
+    register_listen_finalization_summary_metrics(ARCHIVE_WAITS, OLDEST_ARCHIVE_WAIT_AGE)

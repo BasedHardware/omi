@@ -832,7 +832,7 @@ def _assert_batch_write_allowed_live(
         return snapshot
 
     try:
-        return _live_walk(
+        return live_walk(
             client,
             transaction,
             uid,
@@ -855,7 +855,7 @@ def _assert_batch_write_allowed_live(
             walk_out['read_times'] = read
 
 
-def _live_walk(
+def live_walk(
     client,
     transaction,
     uid,

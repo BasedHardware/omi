@@ -816,8 +816,25 @@ class TestCallbackEndpoints:
 class TestTokenEdgeCases:
     """Test token endpoint edge cases: malformed data, single-use codes, credentials-as-dict."""
 
-    def test_token_uses_the_grant_consumption_helper(self):
-        """The route takes its grant through the single-use storage operation."""
+    def test_custom_token_requires_completed_provider_sign_in(self, monkeypatch):
+        import asyncio
+
+        monkeypatch.setenv('FIREBASE_API_KEY', 'test-key')
+        response = MagicMock(status_code=200)
+        response.json.return_value = {'localId': 'fixture-user'}
+        client = MagicMock(post=AsyncMock(return_value=response))
+        with patch.object(auth_module, 'get_auth_client', return_value=client), patch.object(
+            firebase_auth_stub, 'create_custom_token', create=True
+        ) as mint:
+            with pytest.raises(ValueError, match='did not complete'):
+                asyncio.get_event_loop().run_until_complete(
+                    auth_module._generate_custom_token('google', 'fixture-provider-token')
+                )
+
+            mint.assert_not_called()
+
+    def test_token_consumes_code_atomically(self):
+        """Auth code is single-use — one atomic consume, no get/delete pair."""
         import asyncio
 
         code_data = json.dumps(
@@ -825,7 +842,7 @@ class TestTokenEdgeCases:
         )
         request = MagicMock()
 
-        with patch('routers.auth.consume_auth_code', return_value=code_data) as consume:
+        with patch('routers.auth.consume_auth_code', return_value=code_data) as mock_consume:
             asyncio.get_event_loop().run_until_complete(
                 auth_token(
                     request=request,
@@ -835,7 +852,7 @@ class TestTokenEdgeCases:
                     use_custom_token=False,
                 )
             )
-            consume.assert_called_once_with('the-code')
+            mock_consume.assert_called_once_with('the-code')
 
     def test_token_rejects_expired_code(self):
         """Expired/missing code returns 400."""
