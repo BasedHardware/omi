@@ -6,7 +6,7 @@ from typing import Any, Callable, Iterable
 from config.conversations_v3 import memory_hygiene_enabled, owner_perspective_guard_enabled
 from database import memories as memories_db
 from database.memory_list_index import memory_passes_list_visibility
-from utils.conversations import followups_section, quality_text
+from utils.conversations import admission, followups_section, quality_text
 from utils.conversations.v3 import retitle
 from utils.conversations.v3.policy import field, flag
 from utils.summary_quality import valid_title
@@ -19,7 +19,12 @@ def notes_inputs(conversation: Any) -> dict[str, str]:
         return {}
     segments = list(field(conversation, 'transcript_segments') or ())
     authorized = quality_text.authorized_owner_segments(segments)
-    state = quality_text.OWNER_PRESENT if authorized else quality_text.OWNER_UNIDENTIFIED
+    if authorized:
+        state = quality_text.OWNER_PRESENT
+    elif admission.short_manual_self_note(conversation):
+        state = quality_text.OWNER_SELF_NOTE
+    else:
+        state = quality_text.OWNER_UNIDENTIFIED
     rule = quality_text.notes_owner_rule(state)
     if authorized and len(authorized) < len(segments):
         # The compact transcript can reuse a cluster label across owner and non-owner turns.
