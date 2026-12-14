@@ -129,7 +129,7 @@ String _normalizeForSearch(String value) {
 }
 
 /// Opens the sheet that names the speaker of [segmentId] (a person, a new person, or "You"),
-/// titled with the conversation's dense speaker number.
+/// titled with the conversation's dense speaker number when that line has one.
 Future<void> showNameSpeakerSheet(
   BuildContext context, {
   required int speakerId,
@@ -155,7 +155,7 @@ Future<void> showNameSpeakerSheet(
 }) {
   return showOmiSheet<void>(
     context: context,
-    title: unresolvedSpeakers
+    title: unresolvedSpeakers || segments.any((s) => s.id == segmentId && s.isUnplacedSpeech)
         ? context.l10n.nameSpeakerTitle
         : context.l10n.tagSpeaker(TranscriptSegment.getDisplaySpeakerId(speakerId, segments)),
     builder: (_) => NameSpeakerBottomSheet(

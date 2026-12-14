@@ -2757,6 +2757,7 @@ sys.exit(1)
 
 _GCLOUD_STUB = """#!/usr/bin/env python3
 import json, os, sys
+from pathlib import Path
 args = sys.argv[1:]
 if args[:3] == ['container', 'images', 'describe']:
     ref = args[3]
@@ -2774,7 +2775,13 @@ if args[:2] == ['auth', 'print-access-token']:
     print('stub-token')
     sys.exit(0)
 if 'indexes' in args and 'composite' in args and 'list' in args:
-    sys.stdout.write(os.environ.get('STUB_GCLOUD_INDEXES', '[]'))
+    first = os.environ.get('STUB_GCLOUD_FIRST_INDEXES')
+    if first and Path(first).is_file():
+        path = Path(first)
+        sys.stdout.write(path.read_text())
+        path.unlink()
+    else:
+        sys.stdout.write(os.environ.get('STUB_GCLOUD_INDEXES', '[]'))
     sys.exit(0)
 sys.exit(1)
 """
@@ -3093,9 +3100,11 @@ def _run_composite(
     tmp_path: Path,
     *,
     live_indexes,
+    first_live_indexes=None,
     source_sha='e' * 40,
     head_sha=None,
     verify_credential_project='false',
+    creating_wait_seconds='0',
     run_validate_step=False,
     project='dev-project',
     database='(default)',
@@ -3127,14 +3136,13 @@ def _run_composite(
     _stub_bin(tmp_path)
     credentials_path = tmp_path / 'credentials.json'
     credentials_path.write_text('{}', encoding='utf-8')
-    indexes_file = tmp_path / 'live-indexes.json'
-    indexes_file.write_text(json.dumps(live_indexes), encoding='utf-8')
 
     substitutions = {
         'inputs.source_sha': source_sha,
         'inputs.project_id': project,
         'inputs.database': database,
         'inputs.verify_credential_project': verify_credential_project,
+        'inputs.creating_wait_seconds': creating_wait_seconds,
         'inputs.artifact_suffix': '',
         'runner.temp': str(runner_temp),
         'github.run_id': '1',
@@ -3152,6 +3160,10 @@ def _run_composite(
         'STUB_GCLOUD_INDEXES': json.dumps(live_indexes),
         'GITHUB_WORKSPACE': str(workspace),
     }
+    if first_live_indexes is not None:
+        first_indexes_file = tmp_path / 'first-live-indexes.json'
+        first_indexes_file.write_text(json.dumps(first_live_indexes), encoding='utf-8')
+        env['STUB_GCLOUD_FIRST_INDEXES'] = str(first_indexes_file)
 
     steps = {step['name']: step for step in _composite_run_steps()}
 
@@ -3200,6 +3212,18 @@ def test_firestore_readiness_composite_executes_hermetically(tmp_path):
     check, _ = _run_composite(tmp_path / 'ready', live_indexes=ready_live)
     assert check.returncode == 0, check.stderr
     assert 'Firestore index readiness passed' in check.stdout
+
+    creating_case = tmp_path / 'creating-then-ready'
+    check, _ = _run_composite(
+        creating_case,
+        live_indexes=ready_live,
+        first_live_indexes=[{**ready_live[0], 'state': 'CREATING'}],
+        creating_wait_seconds='2',
+    )
+    assert check.returncode == 0, check.stderr
+    assert 'Waiting for Firestore index builds' in check.stdout
+    assert 'Firestore index readiness passed' in check.stdout
+    assert not list((creating_case / 'runner-temp').glob('firestore-schema-proposal-*.json'))
 
     check, validated = _run_composite(tmp_path / 'missing', live_indexes=[], run_validate_step=True)
     assert check.returncode == 1
@@ -3404,25 +3428,26 @@ def _blobless_workflow_documents(workflows: list[Path]) -> dict[str, dict]:
     """Parse only the workflows whose text can declare a blobless checkout.
 
     The sweep has to cover every workflow, but a full parse of all ~94 files
-    costs 1.2-1.7s of call-phase CPU against a 1.0s fast-unit fail limit, so
+    costs 0.84-1.99s of call-phase CPU against a 1.0s fast-unit fail limit, so
     runner contention alone tripped the duration guard: Backend Unit Tests run
     49323324718 attempt 1, shard 1/1, measured 1.65s in the shard and 1.22s in
-    isolation, and the same commit passed on attempt 2. Counting covered files
-    by reading their text keeps the sweep exhaustive while parsing only the
-    ones that can still produce a gap.
+    isolation, and the same commit passed on attempt 2. Reading each workflow's
+    text first, and parsing the rest with CSafeLoader, keeps the sweep
+    exhaustive while parsing only the files that can still produce a gap.
 
-    The filter is sound, not a sample: every step that
-    ``_blobless_checkout_recovery_gaps`` inspects has the literal ``blob:none``
-    in its parsed ``filter`` value, and that value is written in the file, so a
-    workflow whose text lacks the literal has no such step -- not even through
-    an expression or a matrix value, which are also spelled out in the text.
+    The filter is sound, not a sample: every step
+    ``_blobless_checkout_recovery_gaps`` inspects carries the literal
+    ``blob:none`` in its parsed ``filter`` value, and that value is written in
+    the file -- an expression or matrix entry that selects it is spelled out
+    there too -- so a workflow whose text lacks the literal has no such step.
     """
     documents: dict[str, dict] = {}
+    loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
     for path in workflows:
         text = path.read_text(encoding="utf-8")
         if "blob:none" not in text:
             continue
-        document = yaml.safe_load(text)
+        document = yaml.load(text, Loader=loader)
         if isinstance(document, dict):
             documents[path.name] = document
     return documents
