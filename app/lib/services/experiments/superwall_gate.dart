@@ -35,8 +35,11 @@ abstract final class SuperwallGate {
 
   static bool _readCached(String key) => AnalyticsManager().isBooleanFeatureEnabledCached(key);
 
-  static Future<bool?> _readResolvedFresh(String key) =>
-      AnalyticsManager().resolvedBooleanFeatureFlag(key, refresh: true);
+  static Future<bool?> _readResolvedFresh(String key) async {
+    final analytics = AnalyticsManager();
+    if (!await analytics.reloadFeatureFlags()) return null;
+    return analytics.isBooleanFeatureEnabledCached(key);
+  }
 
   static String? _freshUid;
   static Stopwatch? _sinceFresh;
