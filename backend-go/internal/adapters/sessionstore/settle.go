@@ -12,6 +12,60 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
+// RecordVendorReceipt commits the normalized reply under the one-shot grant
+// before the vendor copy is removed. Accounting stays in settle.
+func (s *Store) RecordVendorReceipt(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, result session.Result) error {
+	if err := a.Err(); err != nil {
+		return err
+	}
+	if !result.Paid || result.Failed || result.Payload == nil || !(result.SpeechSeconds > 0 && result.SpeechSeconds <= 7200) {
+		return session.ErrInvalid
+	}
+	tag, err := s.pool.Exec(ctx, `UPDATE session_chunks SET result=$4,speech_seconds=$5,paid=true
+		WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND state='reserved' AND authorized_at IS NOT NULL
+		  AND route IN ('soniox','modulate') AND result IS NULL AND $5 <= capture_end_s-capture_start_s+0.0000625`,
+		a.Tenant(), key, token, result.Payload, result.SpeechSeconds)
+	if err == nil && tag.RowsAffected() == 0 {
+		return session.ErrLease
+	}
+	return err
+}
+
+// ReplayVendorReceipt settles one saved reply without another grant or upload.
+// An empty route limits the expiry sweep to abandoned reservations.
+func (s *Store) ReplayVendorReceipt(ctx context.Context, route session.Route) (bool, error) {
+	var changed bool
+	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		var uid, token string
+		var key session.IdempotencyKey
+		var result session.Result
+		err := tx.QueryRow(ctx, `SELECT uid,chunk_key,reservation,result,speech_seconds,paid FROM session_chunks
+			WHERE state='reserved' AND authorized_at IS NOT NULL AND result IS NOT NULL
+			  AND (route=$1 OR ($1='' AND lease_until<=statement_timestamp()))
+			ORDER BY lease_until LIMIT 1 FOR UPDATE SKIP LOCKED`, route).
+			Scan(&uid, &key, &token, &result.Payload, &result.SpeechSeconds, &result.Paid)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		changed, err = settle(ctx, tx, uid, key, token, result)
+		if err != nil || !changed {
+			return err
+		}
+		// The original worker may never reach its staging delete. Commit
+		// the owner-scoped purge obligation with the recovered result.
+		_, err = tx.Exec(ctx, `UPDATE session_chunks SET staging_purge_at=statement_timestamp()
+			WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND object_uri IS NOT NULL`, uid, key, token)
+		return err
+	})
+	if changed && err == nil && s.ObserveCompleted != nil {
+		s.ObserveCompleted("complete", 1)
+	}
+	return changed && err == nil, err
+}
+
 // Settle applies the result, dirty revision and accounting as one transaction.
 func (s *Store) Settle(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, result session.Result) (bool, error) {
 	if err := a.Err(); err != nil {
@@ -42,10 +96,11 @@ func settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyK
 	var sid string
 	var byok bool
 	err := tx.QueryRow(ctx, `UPDATE session_chunks c SET state=$4,result=$5,speech_seconds=$6,paid=$7,
-		lease_until=NULL,settled_at=clock_timestamp()
+		metadata=CASE WHEN $8 THEN COALESCE(metadata,'{}'::jsonb) || '{"speech_detected_no_text":true}'::jsonb ELSE metadata END,
+        lease_until=NULL,settled_at=clock_timestamp()
 		WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND state='reserved' AND authorized_at IS NOT NULL
 		  AND $6 <= capture_end_s-capture_start_s+0.0000625
-		RETURNING session_id,`+byokChunk, uid, key, token, state, result.Payload, result.SpeechSeconds, result.Paid).Scan(&sid, &byok)
+		RETURNING session_id,`+byokChunk, uid, key, token, state, result.Payload, result.SpeechSeconds, result.Paid, result.SpeechDetectedNoText).Scan(&sid, &byok)
 	if errors.Is(err, pgx.ErrNoRows) {
 		var same bool
 		readErr := tx.QueryRow(ctx, `SELECT COALESCE(reservation=$3 AND settled_at IS NOT NULL,false) FROM session_chunks

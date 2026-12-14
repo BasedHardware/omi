@@ -105,8 +105,6 @@ _MANAGED_MODEL_PROFILE: Dict[str, Tuple[str, str]] = {
     'open_loop_card': (LUNA_MODEL, 'openai'),
     # Open-loop daily pass: one structured status/ranking call per user per day.
     'open_loop_daily': (LUNA_MODEL, 'openai'),
-    # The distinct fallback provider is configured on the managed gateway only.
-    'open_loop_daily_fallback': (LUNA_MODEL, 'openai'),
     # Operator minimal sync redrive: one title + short overview per new row.
     'sync_redrive_title': (LUNA_MODEL, 'openai'),
     # Live episodes: one small call per moment over a few-hundred-token state.
@@ -144,6 +142,15 @@ _BYOK_GEMINI_ROUTES: Dict[str, Tuple[str, str]] = {
 
 # The public Luna model also serves requests with an OpenAI user key.
 BYOK_OPENAI_MODEL = LUNA_MODEL
+
+# OpenRouter removes endpoints the account's data policy excludes, and answers a
+# route with no remaining endpoint as a 404 before any model runs (SCA-5512).
+# The BYOK OpenRouter fallback model is a Google model whose only endpoint is
+# Google AI Studio, so an account that enforces ZDR cannot serve it at all.
+# This retry model keeps a ZDR-eligible endpoint that is never the first-party
+# Google surface, so notes still run on the user's own key.
+# https://openrouter.ai/docs/features/zdr
+BYOK_OPENROUTER_ZDR_NOTES_MODEL = 'openai/gpt-5-mini'
 _BYOK_MODEL_PROFILE = {**_MANAGED_MODEL_PROFILE, **_BYOK_GEMINI_ROUTES}
 MODEL_QOS_PROFILES: Dict[str, Dict[str, Tuple[str, str]]] = {
     'premium': dict(_MANAGED_MODEL_PROFILE),

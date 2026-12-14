@@ -380,7 +380,7 @@ class TestFencedJobMutations:
             {'job_id': job_id, 'status': 'queued', 'lane': 'fresh', 'result': None},
             owner='2:recovery-owner',
         )
-        result = {'total_segments': 1, 'failed_segments': 0, 'provider': 'deepgram', 'model': 'nova-3'}
+        result = {'total_segments': 1, 'failed_segments': 0, 'speech_detected_no_text': True}
 
         ordinary = sync_jobs.fenced_finalize_sync_job(job_id, '2:recovery-owner', result, now=101.0)
         assert ordinary.outcome is sync_jobs.FencedSyncJobMutationOutcome.INVALID_STATE
@@ -393,6 +393,7 @@ class TestFencedJobMutations:
         )
         assert converged.applied is True
         assert converged.job['status'] == 'completed'
+        assert converged.job['result']['speech_detected_no_text'] is True
 
     def test_fenced_update_reports_missing_owner_and_missing_job_without_writing(self):
         redis_client = fakeredis.FakeRedis()
@@ -1116,6 +1117,7 @@ def _load_sync_router_for_fast_path():
         sys.modules[mod_name] = MagicMock()
 
     sys.modules['database.legal_holds'].DestructiveOperationInProgress = actual_destructive_operation_in_progress
+    sys.modules['utils.sync.capture_manifest'].RECOVERY_HEADER = 'X-Omi-Wal-Coverage-Recovery'
 
     # utils.conversations is a namespace package on disk (no __init__.py), so the
     # sync pipeline's submodule imports resolve only through a real __path__.

@@ -45,6 +45,9 @@ class LocalRecordingsProvider extends ChangeNotifier {
   bool get isLoading => _isLoading;
   List<LocalRecording> _recordings = [];
   List<LocalRecording> get recordings => _recordings;
+  bool _hasOwnerUnknownAudio = false;
+  bool get hasOwnerUnknownAudio => _hasOwnerUnknownAudio;
+  int _exportAvailabilityGeneration = 0;
   final Map<String, Wal> _rows = {};
   final Future<void> Function(SyncLocalFilesResponse)? _surfaceOverride;
   SyncLocalFilesResponse? _lastCompletion;
@@ -275,22 +278,52 @@ class LocalRecordingsProvider extends ChangeNotifier {
     return _audio.shareWalsAsAudio(wals);
   }
 
+  Future<List<OrphanAudioExportFile>> _readOwnerUnknownAudio() =>
+      _ownerUnknownOverride?.call() ?? ownerUnknownAudioForExport(_ledger);
+
+  /// Activity checks availability without taking custody or building WAVs. Export reads a fresh
+  /// census when tapped, since the files can change after this check.
+  Future<void> refreshExportAvailability() async {
+    if (_disposed || (!_subscribed && _ledgerOverride == null)) return;
+    final generation = ++_exportAvailabilityGeneration;
+    final session = _ledger.sessionGeneration;
+    final uid = SharedPreferencesUtil().uid;
+    final available = uid.isNotEmpty && (await _readOwnerUnknownAudio()).isNotEmpty;
+    if (_disposed ||
+        generation != _exportAvailabilityGeneration ||
+        session != _ledger.sessionGeneration ||
+        uid != SharedPreferencesUtil().uid) {
+      return;
+    }
+    if (_hasOwnerUnknownAudio == available) return;
+    _hasOwnerUnknownAudio = available;
+    notifyListeners();
+  }
+
   /// Save All, the phone's one audio export: the audio of [recordings] plus every owner_unknown file
   /// on this phone (David's 2026-12-08 decision, REQ-004), as WAV files in one share sheet. Reads
   /// only: nothing is adopted, uploaded or deleted. A file that cannot be decoded is skipped and
-  /// counted, and [onPartial] runs before the share sheet opens when any was; orphan reclaim is held
-  /// off for the whole export. Throws when there is nothing to save.
+  /// counted in the result; [onProgress] reports files built of the total. Orphan reclaim is held off
+  /// for the whole export. Files no record matches to the signed-in account may be another
+  /// account's, so [confirmUnmatched] is asked first with how many there are; when it declines,
+  /// nothing is built and the result reads as a closed share sheet.
+  /// Throws when there is nothing to save, and [AudioExportNoSpace] when the phone lacks room.
   Future<({ShareResultStatus status, int saved, int skipped})> saveAllAudio(List<LocalRecording> recordings,
-      {void Function(int skipped)? onPartial}) async {
+      {required Future<bool> Function(int count) confirmUnmatched,
+      void Function(int done, int total)? onProgress}) async {
     final wals = [
       for (final r in recordings)
         if (_walFor(r) case final wal? when _audio.canPlayOrShare(wal)) wal,
     ];
     // Reclaim waits until the WAVs are built: a file listed here is never unlinked mid-export.
     return _ledger.holdingReclaimForExport(() async {
-      final orphans = await (_ownerUnknownOverride ?? () => ownerUnknownAudioForExport(_ledger))();
+      final orphans = await _readOwnerUnknownAudio();
       if (wals.isEmpty && orphans.isEmpty) throw StateError('No audio on this phone to save');
-      return _audio.shareLocalAudio(wals, orphans, onPartial: onPartial);
+      final unmatched = orphans.where((f) => !f.matchesAccount).length;
+      if (unmatched > 0 && !await confirmUnmatched(unmatched)) {
+        return (status: ShareResultStatus.dismissed, saved: 0, skipped: 0);
+      }
+      return _audio.shareLocalAudio(wals, orphans, onProgress: onProgress);
     });
   }
 
@@ -314,6 +347,8 @@ class LocalRecordingsProvider extends ChangeNotifier {
 
   void clearUserData() {
     _generation++;
+    _exportAvailabilityGeneration++;
+    _hasOwnerUnknownAudio = false;
     _refreshInFlight = null;
     _isLoading = false;
     _rows.clear();

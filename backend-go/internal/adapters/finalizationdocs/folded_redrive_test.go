@@ -85,7 +85,7 @@ func TestFoldedRedrivePreservesPaidCheckpointAndRejectsReservedReceipt(t *testin
 	job["go_sync_reference_operations"] = document{"op_fixture": "settled"}
 	put(t, bench, conversationPath, source)
 	// Reopen Firestore first to model a crash before the SQL redrive.
-	guard := queue.AdmittingForTest(t, req.Ref.Owner)
+	guard := queuetest.Admitting(t, req.Ref.Owner)
 	if err := store.PrepareRedrive(t.Context(), guard, intent, parked.Token, parked.BudgetRequeues); err != nil {
 		t.Fatalf("prepare redrive: %v", err)
 	}

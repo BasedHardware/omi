@@ -42,6 +42,12 @@ class _LocalSyncs {
   final LocalWalSyncImpl phone;
 
   Future<List<Wal>> getAllWals() => phone.getAllWals();
+
+  final deleted = <Wal>[];
+  Future<void> deleteWal(Wal wal) async {
+    deleted.add(wal);
+    phone.testWals = (await phone.getAllWals()).where((w) => !identical(w, wal)).toList();
+  }
 }
 
 class _WalService implements IWalService {
@@ -162,6 +168,44 @@ void main() {
         device: 'omi',
         filePath: 'too_old_audio.bin',
       );
+
+  for (final racing in [false, true]) {
+    testWidgets('group swipe confirms the whole selection and preserves newly syncing audio (race: $racing)',
+        (tester) async {
+      final a = makeWal(WalStatus.miss)..timerStart = 1790730000;
+      final b = makeWal(WalStatus.miss)
+        ..timerStart = 1790730060
+        ..filePath = 'second.bin';
+      final other = makeWal(WalStatus.miss)
+        ..timerStart = 1790720000
+        ..filePath = 'unrelated.bin';
+      localSync.testWals = [a, b, other];
+      final syncs = _LocalSyncs(localSync);
+      final sync = provider =
+          SyncProvider(walService: _WalService(syncs), uploadGate: _offlineGate(), startBackgroundSync: false);
+      await sync.initialized;
+      await tester.pumpWidget(_app(
+          CustomScrollView(slivers: [
+            AnimatedBuilder(
+                animation: sync, builder: (_, __) => OptimizedWalsListWidget(wals: sync.derivedWals.legacyPending)),
+          ]),
+          sync));
+      await tester.pumpAndSettle();
+      expect(find.byType(Dismissible), findsNWidgets(2));
+      await tester.drag(find.byType(Dismissible).first, const Offset(-700, 0));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('This deletes all 2 audio files'), findsOneWidget);
+      if (racing) a.isSyncing = true;
+      await tester.tap(find.text('Delete').last);
+      // The racing member keeps spinning after the dialog closes.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(syncs.deleted, racing ? [b] : [b, a]);
+      expect(sync.allWals, racing ? [a, other] : [other]);
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('legacy inventory groups untrusted dates without losing duration or source', (tester) async {
     tester.view.physicalSize = const Size(360, 640);

@@ -240,7 +240,7 @@ jobs:
       - sdk-rust
       - web-checks
       - windows-preflight-portability
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}
     timeout-minutes: 10
     steps:
       # Reporting code comes from the workflow revision, including branch validation;

@@ -2112,14 +2112,27 @@ FIELD_INDEXING_EXEMPTIONS: tuple[tuple[str, str], ...] = (
     ('screen_activity', 'windowTitle'),
     ('conversations', 'live_transcript_replay_receipt'),
     ('transcript_parts', 'parts'),
+    # Immutable transcript bytes are loaded by part ID. Retirement uses its own timestamp.
+    ('transcript_parts', 'blob'),
     # Internal, bounded metadata read by document ID only; descendants inherit.
     ('conversations', 'owner_recognition_diagnostics'),
     # Lease observations are projected from an existing owner index.
     ('batch_pipeline_prod_jobs', 'packing_observation'),
     ('batch_pipeline_dev_jobs', 'packing_observation'),
+    # Read by document ID or projection only. Keep projection_binding indexed for
+    # enrichment redrive's equality filter on projection_binding.target_conversation_id.
+    ('batch_pipeline_prod_jobs', 'policy'),
+    ('batch_pipeline_prod_jobs', 'policy_parts'),
+    ('batch_pipeline_prod_results', 'projection'),
 )
 
 FIELD_INDEX_REQUIREMENTS: tuple[FieldIndexRequirement, ...] = MESSAGING_FIELD_REQUIREMENTS + (
+    FieldIndexRequirement(
+        'conversations_record_pushd_tokens_held_group_ascending',
+        'conversations',
+        'record_pushd_tokens_held',
+        ('ASCENDING',),
+    ),
     FieldIndexRequirement('conversations_v3_pending_sweep', 'conversations', 'v3_pending', ('ASCENDING',)),
     FieldIndexRequirement('conversations_v3_processing_sweep', 'conversations', 'v3_process_pending', ('ASCENDING',)),
     FieldIndexRequirement('conversations_v3_memory_sweep', 'conversations', 'v3_memory_pending', ('ASCENDING',)),

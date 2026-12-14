@@ -11,6 +11,7 @@ import 'package:omi/pages/settings/connect_agent/connect_agent_page.dart';
 import 'package:omi/services/agent_connect/agent_card_gate.dart';
 import 'package:omi/services/notifications/recap_notification_ask.dart';
 import 'package:omi/ui/ui.dart';
+import 'package:omi/utils/analytics/analytics_manager.dart';
 
 import '../../../helpers/daily_summary_fixtures.dart';
 import '../../../helpers/render_shells.dart';
@@ -32,6 +33,16 @@ void main() {
 
   Future<void> shoot(WidgetTester tester, String name) => captureRenderFrame(tester, name, outputDir: legacyOutput);
 
+  Future<void> pumpUnenrolledAgentHome(
+    WidgetTester tester, {
+    Brightness brightness = Brightness.dark,
+    Set<AiTool>? tools,
+  }) async {
+    addTearDown(AnalyticsManager.resetForTesting);
+    await AnalyticsManager().optOutTracking();
+    await pumpHomeShell(tester, brightness: brightness, showAgentCard: true, agentCardTools: tools);
+  }
+
   Future<FakeAgentBackend> pump(
     WidgetTester tester,
     FakeAgentBackend backend, {
@@ -47,7 +58,7 @@ void main() {
   }
 
   testWidgets('H1 Home agent card', (tester) async {
-    await pumpHomeShell(tester, showAgentCard: true);
+    await pumpUnenrolledAgentHome(tester);
     expect(find.byKey(const ValueKey('home_agent_card')), findsOneWidget);
     await shoot(tester, 'h1-home-agent-card');
   });
@@ -55,11 +66,10 @@ void main() {
   testWidgets('H1L Home agent card, light, after answering Claude', (
     tester,
   ) async {
-    await pumpHomeShell(
+    await pumpUnenrolledAgentHome(
       tester,
       brightness: Brightness.light,
-      showAgentCard: true,
-      agentCardTools: {AiTool.claude},
+      tools: {AiTool.claude},
     );
     expect(find.byKey(const ValueKey('home_agent_card')), findsOneWidget);
     await shoot(tester, 'h1l-home-agent-card-light');
@@ -68,10 +78,9 @@ void main() {
   testWidgets('H2 gear callout after dismissing the card, light', (
     tester,
   ) async {
-    await pumpHomeShell(
+    await pumpUnenrolledAgentHome(
       tester,
       brightness: Brightness.light,
-      showAgentCard: true,
     );
     await tester.drag(
       find.byKey(const ValueKey('home_agent_card')),

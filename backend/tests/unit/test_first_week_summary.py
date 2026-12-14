@@ -368,7 +368,7 @@ def test_production_first_week_flag_matches_pr1_scope():
     # The key stays declared there as an ops kill switch, so a rollback to 'false'
     # is a manifest-only change; every other service stays off until census.
     pr1 = ('backend-integration', 'backend-sync')
-    services = ('backend', 'backend-sync-backfill', 'backend-projection-pump')
+    services = ('backend', 'backend-sync-backfill')
     for service in pr1:
         assert value(cloud_run['services'][service]['env']) in {'true', 'false'}, service
     for service in services:
@@ -473,7 +473,6 @@ def test_campaign_off_subscription_writer_round_trips_paid_since_at_user_level(m
     monkeypatch.setattr(users_db, 'db', Client())
     monkeypatch.setattr(users_db, 'invalidate_subscription', lambda _uid: None)
     monkeypatch.setenv(guarantee.FIRST_WEEK_ENABLED_ENV, 'true')
-    monkeypatch.setattr('config.referral_campaign.campaign_enabled', lambda: False)
 
     users_db.update_user_subscription.__wrapped__(
         'uid',
@@ -566,7 +565,6 @@ def test_subscription_writer_preserves_trial_origin_through_past_due(monkeypatch
     monkeypatch.setattr(users_db, 'run_transactional', lambda _client, function, **_kwargs: function(Transaction()))
     monkeypatch.setattr(users_db, 'db', Client())
     monkeypatch.setattr(users_db, 'invalidate_subscription', lambda _uid: None)
-    monkeypatch.setattr('config.referral_campaign.campaign_enabled', lambda: False)
     monkeypatch.setenv(guarantee.FIRST_WEEK_ENABLED_ENV, 'true')
 
     def write(payment_status, *, paid_since=None, period_start=PAID):
@@ -623,7 +621,6 @@ def test_campaign_off_flag_off_writer_keeps_subscription_payload_unchanged(monke
 
     monkeypatch.setattr(users_db, 'db', Client())
     monkeypatch.setattr(users_db, 'invalidate_subscription', lambda _uid: None)
-    monkeypatch.setattr('config.referral_campaign.campaign_enabled', lambda: False)
     monkeypatch.setenv(guarantee.FIRST_WEEK_ENABLED_ENV, 'false')
     incoming = {
         'plan': 'unlimited',

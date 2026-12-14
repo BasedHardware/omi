@@ -1,0 +1,46 @@
+{
+  "path": "/v1/mcp/action-items?limit=2&completed=y&due_start_date=2026-01-01T00:00:00Z&offset=98",
+  "scopes": [
+    "goals.read",
+    "action_items.read"
+  ],
+  "status": 200,
+  "body": [
+    {
+      "id": "visible",
+      "description": "🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂...",
+      "completed": true,
+      "created_at": null,
+      "due_at": null,
+      "completed_at": null,
+      "conversation_id": "conv-1",
+      "source": "conversation",
+      "updated_at": null,
+      "deleted": null
+    }
+  ],
+  "rows": [
+    {
+      "id": "deleted",
+      "deleted": true
+    },
+    {
+      "id": "visible",
+      "description": "🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂",
+      "completed": true,
+      "conversation_id": "conv-1",
+      "source": null,
+      "is_locked": true
+    },
+    {
+      "id": "broken",
+      "conversation_id": 77
+    },
+    {
+      "id": "lookahead"
+    }
+  ],
+  "next": "eyJ2IjoxLCJrIjoicmVzdF9nZXRfYWN0aW9uX2l0ZW1zIiwidSI6InVpZC10ZXN0LW1jcCIsInAiOnsib2Zmc2V0IjoxMDB9LCJmIjoiNWZlZTRjNDYwNDQxOGFmYiJ9",
+  "offset": 98,
+  "limit": 3
+}

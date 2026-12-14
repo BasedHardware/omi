@@ -49,6 +49,7 @@ from database.batch_privacy_write_authority import authorize_buffered_writes, ch
 from database.batch_pipeline_transaction_attempt import note_direct_reads as _note_direct_reads, prepare_transaction
 from database.batch_pipeline_recovery import defer_privacy_blocked_record, quarantine_fenced
 from database.batch_pipeline_recovery import defer_privacy_blocked_overflow
+from database.guarded_scan import GuardedScan
 from database.firestore_transaction_retry import (
     FirestoreContentionExhausted,
     run_with_transaction_contention_retry,
@@ -59,6 +60,7 @@ from database.batch_pipeline_transaction_labels import (
     pull_operation as pull_operation,
 )
 from utils.sync.stage import collection_name
+from utils.batch_pipeline.artifact_reads import ArtifactReadBudget
 from utils.batch_pipeline.input_retention import held_input_leg, invalid_staged_clock, staged_enqueue
 from utils.observability.fallback import record_fallback
 
@@ -100,7 +102,9 @@ class Store(Protocol):
     def protected_retries(self, now: float, limit: int, *, after=None) -> list[dict]: ...
     def oldest(self, priority: int, *, ready_only: bool) -> float | None: ...
     def oldest_retry(self, priority: int) -> float | None: ...
-    def ready_for_capacity(self, priority: int, now: float, *, cap: int | None = None) -> int: ...
+    def ready_for_capacity(
+        self, priority: int, now: float, *, cap: int | None = None, since: float | None = None
+    ) -> int: ...
     def control_candidate(
         self, priority: int, pool: str, now: float, *, worker_id: str = '', exclude=()
     ) -> str | None: ...
@@ -179,6 +183,20 @@ class FirestoreTransaction:
                 .document(content_id)
             )
         return self.client.collection(f'{self.namespace}_{table}').document(key)
+
+    def _prefetch(self, table: str, keys) -> None:
+        """Populate this snapshot's point-read cache. BatchGet returns rows in arbitrary order."""
+        if self.read_budget is None:
+            raise ValueError('prefetch requires a budgeted snapshot')
+        refs = [self._ref(table, key) for key in dict.fromkeys(keys)]
+        if not refs:
+            return
+        for snapshot in self.client.get_all(
+            refs, transaction=self.transaction, timeout=self.read_budget.timeout(10), retry=None
+        ):
+            address = (table, snapshot.id)
+            self.exists[address] = snapshot.exists
+            self.cache[address] = snapshot.to_dict() or {}
 
     def get(self, table: str, key: str) -> dict:
         address = (table, key)
@@ -264,12 +282,33 @@ class FirestoreTransaction:
     def check_privacy(self, uid: str, conversation_ids=(), expected_generation: int | None = None) -> int:
         return self._check_privacy(uid, conversation_ids, expected_generation)
 
+    def _check_journal_generation(self, uid: str, generation: int | None) -> None:
+        """Refuse a journal job whose generation was revoked, as authorize_buffered_writes does at flush."""
+        if generation is None:
+            return
+        from database.pendant_journal_intake import check_journal_generation
+
+        self.direct_reads.add('pendant_journal_owner')
+        check_journal_generation(self.client, self.transaction, uid, generation)
+
     def _probe_write_privacy(self, uid: str, conversation_ids=(), expected_generation: int | None = None) -> int:
         self.direct_reads.add('privacy')
         return self._check_privacy(uid, conversation_ids, expected_generation, site='probe')
 
     def _check_privacy(self, uid, conversation_ids, expected_generation, *, site=None):
         ids = tuple(conversation_ids)
+        if getattr(self.transaction, '_read_only', False) is True:
+            # Write certificates and token minting require a read-write transaction.
+            return assert_batch_write_allowed(
+                self.client,
+                self.transaction,
+                uid,
+                conversation_ids=ids,
+                expected_generation=expected_generation,
+                read_budget=self.read_budget,
+                allow_token_mint=False,
+                cert_site=None,
+            )
         generation = check_cached_write(
             self.client,
             self.transaction,
@@ -380,6 +419,14 @@ class FirestoreStore:
         self._require_stage()
         return self._client if self._client is not None else get_data_plane_firestore_client()
 
+    def run_read_only(self, body, *, deadline: float | None = None):
+        """One strongly consistent snapshot, without transaction retries or a commit."""
+        # The snapshot runner itself imports FirestoreTransaction.
+        from database.batch_pipeline_reads import read_snapshot
+
+        budget = ArtifactReadBudget(deadline if deadline is not None else time.monotonic() + 10, 0, 0)
+        return read_snapshot(self, body, budget)
+
     def run(self, body, *, before_attempt=None):
         client = self.client
         last_view: list[FirestoreTransaction] = []
@@ -448,14 +495,19 @@ class FirestoreStore:
     def due(self, state: str, now: float, limit: int = 100) -> list[str]:
         return due(self.client, self.namespace, state, now, limit)
 
+    def due_page(self, state: str, now: float, limit: int = 100, after=None) -> list[tuple[str, Any]]:
+        return due_page(self.client, self.namespace, state, now, limit, after)
+
     def protected_retries(self, now: float, limit: int, *, after=None) -> list[dict]:
         return protected_capture_page(self.client, self.namespace, 'retry', now, limit, after=after)
 
     def oldest(self, priority: int, *, ready_only: bool = False) -> float | None:
         return oldest(self.client, self.namespace, priority, ready_only=ready_only)
 
-    def ready_for_capacity(self, priority: int, now: float, *, cap: int | None = None) -> int:
-        return ready_for_capacity(self.client, self.namespace, priority, now, cap=cap)
+    def ready_for_capacity(
+        self, priority: int, now: float, *, cap: int | None = None, since: float | None = None
+    ) -> int:
+        return ready_for_capacity(self.client, self.namespace, priority, now, cap=cap, since=since)
 
     def oldest_admissible_ready(self, priority: int, now: float) -> float | None:
         return oldest_admissible_ready(self.client, self.namespace, priority, now)
@@ -521,6 +573,11 @@ class FirestoreStore:
                     conversation_ids=ids,
                     expected_generation=binding.privacy_generation,
                 )
+                # A revoked journal generation leaves the account privacy row unchanged.
+                if job.get('journal_generation') is not None:
+                    from database.pendant_journal_intake import check_journal_generation
+
+                    check_journal_generation(self.client, transaction, binding.owner_id, job['journal_generation'])
             except BatchPrivacyBlocked:
                 batch_pipeline_queue_flow.stage_job(transaction, job, {**job, 'recovery_state': 'cancelled'})
                 transaction.update(ref, {'recovery_state': 'cancelled'})
@@ -964,16 +1021,31 @@ def ready_predecessor(
     return docs[0].to_dict() if len(docs) == 1 else None
 
 
+# A row the promotion leaves waiting (no lease_recovery mark, a raising row) never blocks the rows
+# behind it: the scan reads past it and resumes after it on the next drain pass (SCA-7909).
+PROMOTE_SCAN = GuardedScan('record_recovery_promotion', page_size=100, max_pages=2)
+
+
 def promote_record_recoveries(client: Any, namespace: str, now: float, limit: int = 100, *, budget: Any = None) -> int:
-    """Resume accepted bytes from the active repair path even after mode rollback."""
+    """Resume accepted bytes from the active repair path even after mode rollback.
+
+    The caller's ``budget.check()`` raises ``BudgetExhausted`` (a ``BaseException``), which ends the pass
+    through the per-row guard; any other row failure is counted and the scan moves on.
+    """
     if budget is not None:
         budget.check()
-    promoted = 0
-    for segment in due(client, namespace, record_recovery_gate.WAITING_STATE, now, limit):
+
+    def promote(row: tuple[str, Any]) -> bool:
         if budget is not None:
             budget.check()
-        promoted += record_recovery_gate.promote(client, namespace, segment, now)
-    return promoted
+        return bool(record_recovery_gate.promote(client, namespace, row[0], now))
+
+    return PROMOTE_SCAN.run(
+        lambda after, size: due_page(client, namespace, record_recovery_gate.WAITING_STATE, now, size, after),
+        promote,
+        key=lambda row: (row[1], row[0]),
+        page_size=min(limit, PROMOTE_SCAN.page_size),
+    ).progressed
 
 
 def due(
@@ -999,6 +1071,23 @@ def due(
         .stream()
     )
     return [doc.id for doc in docs]
+
+
+def due_page(
+    client: Any, namespace: str, state: str, now: float, limit: int = 100, after: Any = None
+) -> list[tuple[str, Any]]:
+    """``due`` with a cursor: ``(id, due field)`` oldest first, after ``after`` (the last pair reversed).
+
+    The explicit ``__name__`` order is the implicit order of the inequality, so it needs no new index.
+    """
+    if state not in {'leased', 'retry', record_recovery_gate.WAITING_STATE}:
+        raise ValueError('only recoverable states may be paged')
+    field = 'lease_until' if state == 'leased' else 'available_at'
+    query = client.collection(f'{namespace}_jobs').where('state', '==', state).where(field, '<=', now).order_by(field)
+    if after is not None:
+        query = query.order_by('__name__').start_after({field: after[0], '__name__': after[1]})
+    docs = query.limit(max(1, min(limit, 100))).stream()
+    return [(doc.id, (doc.to_dict() or {}).get(field)) for doc in docs]
 
 
 # Bounded FIFO prefix walked past policy holds and dispositioned rows. An
@@ -1052,7 +1141,9 @@ def is_policy_hold(job: dict[str, Any], now: float | None = None) -> bool:
     )
 
 
-def ready_for_capacity(client: Any, namespace: str, priority: int, now: float, *, cap: int | None = None) -> int:
+def ready_for_capacity(
+    client: Any, namespace: str, priority: int, now: float, *, cap: int | None = None, since: float | None = None
+) -> int:
     """Count work awaiting a first/re-authorized attempt, never held legacy debt.
 
     New admission explicitly records unattempted; existing workers already
@@ -1065,6 +1156,8 @@ def ready_for_capacity(client: Any, namespace: str, priority: int, now: float, *
     ``min(true count, cap)`` and bills at most ``ceil(cap / 1000)`` reads. Callers pass a cap
     strictly above their decision threshold (``config.batch_ready_count_cap.above``).
     ``BATCH_READY_COUNT_CAP_ENABLED=false`` ignores it.
+
+    ``since`` counts only rows that came due after it, on the same index.
     """
     limit = ready_count_cap(cap)
     query = (
@@ -1075,6 +1168,8 @@ def ready_for_capacity(client: Any, namespace: str, priority: int, now: float, *
         .where('compute_decision.outcome', 'in', ['unattempted', 'allowed'])
         .where('available_at', '<=', now)
     )
+    if since is not None:
+        query = query.where('available_at', '>', since)
     if limit is not None:
         query = query.limit(limit)
     count = query.count().get()[0][0].value

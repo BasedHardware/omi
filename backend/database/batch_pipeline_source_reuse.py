@@ -10,7 +10,13 @@ from datetime import datetime, timezone
 from typing import Any
 
 from config.batch_pipeline import FRESH_CAPTURE_LAG_SECONDS
-from database.batch_pipeline_staging import artifact_id, retire_upload_reservation
+from database.batch_pipeline_staging import (
+    ResultReservationUnavailable,
+    artifact_id,
+    check_result_generation,
+    check_result_reservation,
+    retire_upload_reservation,
+)
 from database.batch_pipeline_projection_protocol import ProjectionBlocked
 from utils.batch_pipeline.retention import RECEIPT_RETENTION
 from utils.batch_pipeline.result_protocol import stamp
@@ -34,6 +40,20 @@ class SourceReuseUnavailable(ProjectionBlocked):
     """A recorded dependency must wait for reuse or its durable paid fallback."""
 
 
+class CanonicalSourceUnavailable(SourceReuseUnavailable):
+    """A racer (own computed result) waits on a canonical that cannot be aliased yet."""
+
+    park_reason = 'canonical_source_unavailable'
+
+    def __init__(self, *args, empty_evidence: bool | None = True):
+        super().__init__(*args)
+        self.empty_evidence = empty_evidence
+
+
+# Results that carry no transcript. A racer with one of these loses nothing by aliasing an empty canonical.
+EMPTY_OUTCOMES = frozenset({'silence', 'no_recoverable_speech'})
+
+
 def dependencies(job, receipt=None):
     binding = job.get('projection_binding') or {}
     return sorted(
@@ -53,7 +73,7 @@ def dependencies(job, receipt=None):
 
 
 def current(
-    tx, item: WorkItem, now: float, *, expected=None, require_artifacts=True, settled_ledger=True
+    tx, item: WorkItem, now: float, *, expected=None, require_artifacts=True, settled_ledger=True, empty_racer=False
 ) -> dict[str, Any] | None:
     """Fresh transactional source, generation, deletion, result and accounting proof.
 
@@ -62,7 +82,12 @@ def current(
     upload's settled accounting, so an upload still processing other units
     (``RACER_LEDGER_STATUSES``) under the same job does not hold the racer's
     whole owner chain. Zero-charge admission aliases keep the settled proof.
+
+    ``empty_racer`` is only for a racer whose own result has no transcript: it
+    may alias a ``no_recoverable_speech`` canonical, which has no output either.
+    Without it the racer waited on that terminal canonical forever (#28140).
     """
+    outcomes = {'success', 'silence', 'no_recoverable_speech'} if empty_racer else {'success', 'silence'}
     key = item.source_reuse_key
     row = tx.get(TABLE, receipt_id(key)) if key else {}
     stamp = datetime.fromtimestamp(now, timezone.utc)
@@ -103,7 +128,7 @@ def current(
         )
         or ledger.get('status') not in ({'completed'} if settled_ledger else RACER_LEDGER_STATUSES)
         or ledger.get('job_id') != binding.get('job_id')
-        or (job.get('result') or {}).get('outcome') not in {'success', 'silence'}
+        or (job.get('result') or {}).get('outcome') not in outcomes
     ):
         return None
     if require_artifacts:
@@ -229,10 +254,10 @@ def claim(session, transaction, receipt):
     )
 
 
-def attach_alias_artifacts(tx, item, proposal):
+def attach_alias_artifacts(tx, item, proposal, *, retirement: bool):
     """Keep every own artifact discoverable from canonical source/output erasure."""
     job = tx.get('jobs', item.segment_id)
-    for uri in (item.audio_uri, proposal['result_uri']):
+    for kind, uri in (('audio', item.audio_uri), ('result', proposal['result_uri'])):
         key = artifact_id(item.segment_id, uri)
         artifact = tx.get('artifacts', key)
         if (
@@ -242,6 +267,12 @@ def attach_alias_artifacts(tx, item, proposal):
             or artifact.get('erasure_requested')
         ):
             raise SourceReuseUnavailable('source alias artifact reservation unavailable')
+        if retirement and kind == 'result' and artifact.get('result_reservation_id'):
+            try:
+                check_result_reservation(artifact, item.segment_id, uri, item.owner_id, item.privacy_generation)
+                check_result_generation(artifact, uri)
+            except ResultReservationUnavailable as error:
+                raise SourceReuseUnavailable('source alias result reservation unavailable') from error
         artifact['source_conversation_ids'] = job['source_conversation_ids']
         retire_upload_reservation(artifact)
         tx.put('artifacts', key, artifact)

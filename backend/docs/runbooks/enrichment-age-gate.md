@@ -62,3 +62,54 @@ dry-run on the same input before approving again. A concurrent token change
 after apply has matched the digest is fenced inside the transaction. Keep the
 input cursor until the page is settled, then use the output file as
 `--after-file` with a different `--next-file`. An empty page resets the cursor.
+
+## Held backlog summary pilot (off)
+
+Only a **new** legacy conversation created from a late result that spent a
+backlog token or waited at least a day ready behind the merge head can qualify.
+The projection stamps its first outbox row only while the owner's
+`held_backlog_summaries` flag is enabled. Coalescing an append removes the
+marker. Leave parked history alone. No unpark, replay, paid expansion or
+change to the normal 72-hour rule is authorized.
+
+### Before enabling
+
+Release owns SCA-8765. Keep the experiment off until every eligible producer
+and consumer is on the reviewed build, with the same route, pricing and retry
+limits. Demonstrate that **every** billable pilot dispatch needs a committed
+claim. Bound one whole attempt including all model calls, nested retries,
+fallbacks and input/output limits. Reserve a separate worst-case overhead for
+the bounded cohort and window including preflight, denied or aborted claims,
+all retries, reads, writes, tasks and measurement. Preflight nominates from
+existing metadata. Each direct transaction attempt adds up to three point
+reads (ledger, plan and source). Unmarked rows add none. Check expiry again
+after the last read before staging a debit. Averages cannot serve as upper bounds.
+If a bound or the dispatch proof is missing, stop here.
+
+After the separate production write approval, provision the single durable
+Firestore document `held_summary_pilot/paid_legacy_v1` once. Use the exact
+40-character `release_sha`, `route=legacy_enrichment_v1`, the verified
+cost and dispatch evidence digest `proof_sha256`, a Unix `expires_at`,
+`enabled=true`, and integer micro-US dollars for `overhead_micro_usd`,
+`dispatch_micro_usd` and `reserved_micro_usd` (zero only at first creation).
+Do not rotate the document or reset the amounts. Keep pricing, overhead and
+attempt charge fixed. A build, price or route change requires a new proof
+and must carry forward the full accumulated liability.
+
+### Operation and stop
+
+Enable only for the approved paid cohort. The privacy-fenced direct claim
+rechecks the stored subscription, recording type, ownership, current summary
+and budget before awarding a lease. Each new attempt reserves its full charge
+in that transaction, up to **$20 total including overhead**. Timeouts, retries,
+process restarts and rollback never refund previous charges. Other claim
+routes park expired candidates. Existing ordinary enrichment is unchanged.
+
+Stop by disabling the ledger, then the flag. A leased attempt may finish
+within its reservation. Drain old consumers before changing routes or builds.
+Never use a prior permissive build with the flag enabled. Leave completed
+summaries in place. At +1h and +24h Pipeline (SCA-2015) reports fixed-cohort
+counts for created, reserved attempts, summarized, Home-visible, failed,
+actual all-in spend and outstanding liability. Reconcile duplicates by
+conversation. A candidate counter or a lease is not evidence of visibility.
+Bring results to David before any expansion. Review by 2026-12-27.

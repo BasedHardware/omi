@@ -143,10 +143,11 @@ type Conversation struct {
 
 // Result carries settled recognition output and usage evidence.
 type Result struct {
-	Payload       json.RawMessage
-	SpeechSeconds float64
-	Paid          bool
-	Failed        bool
+	SpeechDetectedNoText bool
+	Payload              json.RawMessage
+	SpeechSeconds        float64
+	Paid                 bool
+	Failed               bool
 }
 
 var (

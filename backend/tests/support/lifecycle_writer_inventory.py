@@ -7,8 +7,16 @@ FIELD_SITES = {
         ('routes.answer', 'status', "'held'", ('status', 'version')),
         ('routes.answer', 'status', "'invalid'", ('status', 'version')),
         ('routes.answer', 'status', "'retry'", ('status', 'version')),
+        ('routes.answer', 'status', "'retry'", ('status', 'version')),
         ('routes.upload', 'status', "'retry'", ('status', 'version')),
         ('routes.upload', 'status', "'too_large'", ('status', 'version')),
+    ],
+    # Epoch registration opens the owner generation; admission completes a journal dispatch obligation.
+    'utils/batch_pipeline/pendant_journal_service.py': [
+        ('capability.lookup', 'state', "'open'", ('generation', 'registrations', 'state')),
+    ],
+    'utils/batch_pipeline/pendant_journal_worker.py': [
+        ('process.complete', 'state', "'admitted'", ('batch_job', 'state')),
     ],
     # Each returned state describes a source range in the response payload.
     'utils/batch_pipeline/pendant_journal_transport.py': [
@@ -1857,6 +1865,7 @@ FIELD_SITES = {
         ),
         ('scan_in_progress_conversations', 'status', "'in_progress'", ('finished_before', 'status')),
     ],
+    'database/finalization_queue_age.py': [('_walk', 'status', 'status', ('status',))],
     'database/conversation_merge_jobs.py': [
         ('admit.commit', 'status', "'merging'", ('merge_job_id', 'status')),
         (
@@ -2714,9 +2723,6 @@ FIELD_SITES = {
         )
     ],
     'database/redis_db.py': [('set_migration_status', 'status', 'status', ('status',))],
-    'database/referral_campaign.py': [
-        ('claim_months.apply', 'status', "'active'", ('campaign_id', 'ends_at', 'starts_at', 'status'))
-    ],
     'database/review_memory_hygiene.py': [
         (
             'record_change.apply',
@@ -4529,22 +4535,6 @@ FIELD_SITES = {
         ('PusherRecordBarrier.__init__', 'record_upload_failed', 'False', ('record_upload_failed',)),
         ('PusherRecordBarrier.hold_recording', 'record_upload_failed', 'True', ('record_upload_failed',)),
     ],
-    'utils/referral_campaign.py': [
-        (
-            'effective_subscription_payload',
-            'status',
-            "'active'",
-            ('cancel_at_period_end', 'current_period_end', 'current_period_start', 'plan', 'status'),
-        )
-    ],
-    'utils/referrals.py': [
-        (
-            'referral_claim_patch',
-            'status',
-            "'active'",
-            ('cancel_at_period_end', 'current_period_end', 'current_period_start', 'plan', 'status'),
-        )
-    ],
     'utils/social.py': [
         (
             '_create_or_update_persona',
@@ -4837,10 +4827,6 @@ FIELD_SITES = {
     'utils/conversations/empty_capture.py': [
         # Expired-placeholder wire copy, not a stored terminal transition.
         ('project', 'status', "'completed'", ('status', 'structured', 'summary_retryable')),
-    ],
-    'utils/conversations/home_step.py': [
-        # A failure past Home's age cutoff: list wire copy only, never stored (HOME_FAILURE_AGE_CUTOFF_ENABLED).
-        ('_aged_wire', 'status', "'completed'", ('status',)),
     ],
 }
 
