@@ -110,6 +110,27 @@ void main() {
     store.endStored(key.owner, end, {...end});
     expect(store.hasReplayWork(key.owner), isFalse);
   });
+  test('End waits for a short Opus fragment and the next epoch starts at ordinal zero', () {
+    final source = store.start(key, fragmentFloor: 94);
+    expect(store.append(source, 9, 0, [0xf8, ...List.filled(93, 0xff)]), isTrue);
+    expect(store.endAt(source, 9), isFalse);
+    expect(store.nextEnd(key.owner, key.generation), isNull);
+    expect(store.append(source, 10, 1, List.filled(66, 0xfe)), isTrue);
+    expect(store.endAt(source, 10), isTrue);
+    final firstEnd = store.nextEnd(key.owner, key.generation)!;
+    expect(firstEnd, containsPair('end', 1));
+    expect(store.nextPage(key.owner, key.generation, live: false).single.count, 1);
+    expect(store.append(source, 11, 0, packet), isFalse);
+
+    final nextKey = (owner: key.owner, device: key.device, epoch: 'ef' * 16, generation: key.generation);
+    final nextSource = store.start(nextKey, fragmentFloor: 94);
+    expect(store.append(nextSource, 11, 0, packet), isTrue);
+    expect(store.endAt(nextSource, 11), isTrue);
+    store.endStored(key.owner, firstEnd, {...firstEnd});
+    final nextEnd = store.nextEnd(key.owner, key.generation)!;
+    expect(nextEnd, containsPair('epoch', nextKey.epoch));
+    expect(nextEnd, containsPair('end', 1));
+  });
   test('gaps keep ambiguous original without promising a completed frame', () {
     final source = store.start(key);
     expect(store.append(source, 1, 0, [0xf8, ...List.filled(17, 0)]), isTrue);

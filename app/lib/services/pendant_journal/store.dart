@@ -107,9 +107,12 @@ class PendantJournalStore {
       });
 
   // A firmware End records only an independently witnessed frame boundary.
-  void endAt(int source, int counter) => _db.execute(
-      'UPDATE sources SET closed=1,end_state=CASE WHEN fragment IS NULL THEN 1 ELSE 0 END WHERE id=? AND closed=0 AND counter=?',
-      [source, counter]);
+  bool endAt(int source, int counter) => _transaction(() {
+        _db.execute(
+            'UPDATE sources SET closed=1,end_state=1 WHERE id=? AND closed=0 AND counter=? AND fragment IS NULL',
+            [source, counter]);
+        return _db.updatedRows == 1;
+      });
 
   Map<String, dynamic>? nextEnd(String owner, int generation) {
     final rows = _db.select(

@@ -27,11 +27,14 @@ class PendantJournal {
   PendantJournalStore? _store;
   JournalKey? _key;
   int? _source;
+  bool _awaitingFrameStart = true;
   Object? _controller;
   int _revision = 0;
   Timer? _wake;
+  Timer? _renewal;
   Future<void>? _sending;
   bool Function()? _allowed;
+  bool Function()? _eligible;
   bool Function()? _stream;
   int _httpUntil = 0;
   int _retryAfter = 0;
@@ -72,7 +75,10 @@ class PendantJournal {
     if (!identical(controller, _controller)) return;
     _revision++;
     _allowed = null;
+    _eligible = null;
     _stream = null;
+    _renewal?.cancel();
+    _renewal = null;
     _wake?.cancel();
     _wake = null;
     final source = _source;
@@ -122,7 +128,6 @@ class PendantJournal {
     dynamic capability, {
     required String owner,
     required String device,
-    required String firmware,
     required bool Function() eligible,
     required bool Function() stream,
   }) async {
@@ -189,14 +194,14 @@ class PendantJournal {
       if (!current() || states.single != 'missing') return;
       _key = key;
       _allowed = current;
+      _eligible = eligible;
       _stream = stream;
       // Refuse a reused epoch as a new writer, but recover previous pending
       // ranges even when this login currently has no new source to write.
-      final qualified = firmware.isNotEmpty &&
-          firmware != 'Unknown' &&
-          capability['firmware'] == firmware &&
-          capability['profile'] == 'omi-gatt-mtu100-opus320-v1';
-      _source = store.start(key, fragmentFloor: qualified ? 94 : 17);
+      // The Omi Opus BLE path sends audio only at ATT MTU >= 100.
+      // ATT notification and Omi fragment headers consume three bytes each.
+      _source = store.start(key, fragmentFloor: 100 - 3 - 3);
+      _awaitingFrameStart = true;
     } catch (_) {
       Logger.debug('Pendant journal writer unavailable');
     }
@@ -205,13 +210,14 @@ class PendantJournal {
     unawaited(drain());
   }
 
-  bool append(Object controller, int counter, int fragment, List<int> bytes, {required bool end}) {
+  bool append(Object controller, int counter, int fragment, List<int> bytes) {
     final source = _source;
     if (source == null || !identical(controller, _controller)) return false;
     if (!(_allowed?.call() ?? false)) {
       disconnect(controller);
       return false;
     }
+    if (_awaitingFrameStart && fragment != 0) return false;
     try {
       if (!_store!.append(source, counter, fragment, bytes)) {
         _source = null;
@@ -223,16 +229,47 @@ class PendantJournal {
       Logger.debug('Pendant journal storage unavailable');
       return false;
     }
-    if (end) {
-      try {
-        _store!.endAt(source, counter);
-      } catch (_) {
-        Logger.debug('Pendant journal End pending');
-      } finally {
-        _source = null;
-      }
-    }
+    _awaitingFrameStart = false;
     return true;
+  }
+
+  bool endAt(Object controller, int counter) {
+    final source = _source;
+    if (source == null || !identical(controller, _controller)) return false;
+    try {
+      if (!_store!.endAt(source, counter)) return false;
+      _source = null;
+      unawaited(drain());
+      return true;
+    } catch (_) {
+      Logger.debug('Pendant journal End pending');
+      return false;
+    }
+  }
+
+  Future<void> renewAfterEnd(
+    Object controller, {
+    required bool Function() currentSocket,
+  }) async {
+    final key = _key;
+    final authorized = _allowed;
+    final eligible = _eligible;
+    final stream = _stream;
+    final revision = _revision;
+    if (key == null || authorized == null || eligible == null || stream == null || !identical(controller, _controller)) return;
+    bool current() => revision == _revision && _source == null && authorized() && currentSocket();
+    final offer = await register(key.owner, key.device, current);
+    if (!current()) return;
+    if (offer == null) {
+      _renewal = Timer(const Duration(seconds: 10), () {
+        if (current()) unawaited(renewAfterEnd(controller, currentSocket: currentSocket));
+      });
+      return;
+    }
+    // The new epoch gets its own writer. Both epochs remain drainable by owner
+    // and generation, including the terminal short page of the earlier epoch.
+    await advertise(controller, offer,
+        owner: key.owner, device: key.device, eligible: eligible, stream: stream);
   }
 
   void _sealWriter() {

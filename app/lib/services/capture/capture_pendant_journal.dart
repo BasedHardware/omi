@@ -38,7 +38,6 @@ extension _PendantJournalCapture on CaptureController {
       await lane.advertise(this, offer,
           owner: owner,
           device: key,
-          firmware: device.firmwareRevision,
           eligible: eligible,
           stream: () =>
               WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed ||
@@ -54,8 +53,16 @@ extension _PendantJournalCapture on CaptureController {
         barrier.barrier == EndBarrier.pendantMarker &&
         barrier.targetPacket != null &&
         barrier.closedBy(counter);
-    final accepted = PendantJournal.instance.append(this, counter, fragment, payload, end: exact);
-    if (accepted && exact) barrier.complete(EndLane.pending);
+    final journal = PendantJournal.instance;
+    final accepted = journal.append(this, counter, fragment, payload);
+    if (accepted && exact && journal.endAt(this, counter)) {
+      final socket = _socket;
+      final generation = _socketEventGeneration;
+      _pendingEnd = null;
+      _completeEndBoundary(barrier, EndLane.pending);
+      unawaited(journal.renewAfterEnd(this,
+          currentSocket: () => socket != null && _isCurrentSocketListener(socket, generation)));
+    }
     return accepted;
   }
 }
