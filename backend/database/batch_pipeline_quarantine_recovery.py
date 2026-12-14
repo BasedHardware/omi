@@ -35,6 +35,7 @@ from utils.batch_pipeline.contracts import (
 )
 from utils.batch_pipeline.scheduler import Scheduler, owner_key
 from utils.batch_pipeline.input_retention import (
+    age_deleted,
     held_input_leg,
     input_expiring,
     staged_at,
@@ -228,7 +229,7 @@ class RecoveryStore(RecoveryFence):
                 type(quarantined_at) not in (float, int)
                 or not 0 < quarantined_at < before
                 or staged is None
-                or now - staged >= TERMINAL_SECONDS
+                or (age_deleted(job) and now - staged >= TERMINAL_SECONDS)
                 or not Scheduler.held_requeue_eligible(tx, job, now, allow_dead=False)
             ):
                 return False
@@ -903,7 +904,10 @@ class RecoveryStore(RecoveryFence):
 
 
 def expire_input_in_transaction(tx, job, now):
-    """Use the existing held scan and content/privacy CAS; never delete retained artifacts."""
+    """Use the existing held scan and content/privacy CAS; never delete retained artifacts.
+
+    Only an input the bucket still deletes by age can expire. Kept inputs stay held at any age.
+    """
     from config.refactor_modes import batch_input_expiring_enabled
     from utils.batch_pipeline.input_retention import held_input_leg, staged_enqueue, TERMINAL_SECONDS, REASON
     from utils.batch_pipeline.held_terminal import assignment_held_without_recovery
@@ -915,6 +919,7 @@ def expire_input_in_transaction(tx, job, now):
     lease = job.get('lease_until', 0)
     if (
         stamp is None
+        or not age_deleted(job)
         or not leg
         or not math.isfinite(now)
         or now < stamp + TERMINAL_SECONDS

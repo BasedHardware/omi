@@ -326,6 +326,21 @@
       ]
     },
     {
+      "id": "pipeline_ledger_ttl_route",
+      "risk": "high",
+      "sources": [
+        ".github/workflows/gcp_backend.yml"
+      ],
+      "tests": [
+        "tests/unit/test_pipeline_ledger_ttl_workflow.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "TTL planning is main-scoped and uses read-only GitHub permissions without Google authentication",
+        "TTL activation requires the protected prod environment and writes only omi-uc1/pipeline_ledger.expires_at with ACTIVE readback"
+      ]
+    },
+    {
       "id": "sync_cloud_tasks",
       "risk": "high",
       "sources": [

@@ -347,10 +347,12 @@ from_segments_executor = MonitoredThreadPoolExecutor(
     thread_name_prefix="from-segments",
 )
 # Isolate read-only enrichment calls which can outlive their stage waiter.
+# Covers every active from_segments (8), ios_from_segments (4), and
+# macos_from_segments (8) worker plus headroom for abandoned reads.
 from_segments_enrichment_executor = MonitoredThreadPoolExecutor(
     name="from_segments_enrichment",
-    max_workers=8,
-    max_queue_size=4,
+    max_workers=20,
+    max_queue_size=8,
     wait_on_saturation=True,
     thread_name_prefix="from-segments-enrichment",
 )
@@ -362,6 +364,14 @@ ios_from_segments_executor = MonitoredThreadPoolExecutor(
     max_queue_size=4,
     wait_on_saturation=True,
     thread_name_prefix="ios-from-segments",
+)
+# The same for keyed macOS uploads, kept apart so long Mac notes cannot hold up iOS.
+macos_from_segments_executor = MonitoredThreadPoolExecutor(
+    name="macos_from_segments",
+    max_workers=8,
+    max_queue_size=4,
+    wait_on_saturation=True,
+    thread_name_prefix="macos-from-segments",
 )
 # Optional per-window LID must not hold the shared sync coordination pool.
 # Bound outstanding calls; run_blocking awaits capacity without blocking a loop.
@@ -467,6 +477,7 @@ _ALL_EXECUTORS = [
     from_segments_executor,
     from_segments_enrichment_executor,
     ios_from_segments_executor,
+    macos_from_segments_executor,
     record_language_executor,
     postprocess_executor,
     cleanup_executor,
@@ -759,7 +770,13 @@ def _log_background_failure(name: str, future: "Future[Any]") -> None:
     # grouping the account state as a crash at the openai SDK frame.
     halt_class = getattr(error, 'omi_byok_halt_class', None)
     if isinstance(halt_class, str) and halt_class:
-        logger.warning('background task %s halted reason=%s', name, halt_class)
+        logger.warning(
+            'background task %s halted reason=%s: byok=true failure_class=%s route=background_task/%s',
+            name,
+            halt_class,
+            halt_class,
+            name,
+        )
         return
     # A BYOK provider failure is the user's own provider account state, not a
     # server fault: one structured WARNING, never a traceback at ERROR.
@@ -776,7 +793,7 @@ def _log_background_failure(name: str, future: "Future[Any]") -> None:
 
 
 def _classify_byok_halt_in_context(fn: Callable[P, T]) -> Callable[P, T]:
-    """Run *fn* and, on failure, classify a raw BYOK quota halt while the
+    """Run *fn* and, on failure, classify a raw BYOK provider failure while the
     task's propagated contextvars (validated BYOK keys) are still live.
 
     The conversation boundary answers the same classification as a typed 429;
@@ -796,8 +813,9 @@ def _classify_byok_halt_in_context(fn: Callable[P, T]) -> Callable[P, T]:
             # into the GPU worker runtime image closure.
             gateway_error_contract = importlib.import_module('utils.llm.gateway_error_contract')
 
-            if gateway_error_contract.is_byok_quota_error(error):
-                setattr(error, 'omi_byok_halt_class', 'byok_quota')
+            failure = gateway_error_contract.classify_byok_provider_failure(error)
+            if failure is not None:
+                setattr(error, 'omi_byok_halt_class', failure.failure_class)
             raise
 
     return run

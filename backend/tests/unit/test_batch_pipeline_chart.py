@@ -854,9 +854,9 @@ def test_gpu_efficiency_levers_ship_on_with_helm_kill_switches(value, env_name, 
 
 
 @pytest.mark.parametrize(
-    'arguments,expected', [((), 'false'), (('--set', 'worker.dispatchOverlapEnabled=true'), 'true')]
+    'arguments,expected', [((), 'true'), (('--set', 'worker.dispatchOverlapEnabled=false'), 'false')]
 )
-def test_dispatch_overlap_renders_as_an_opt_in(arguments, expected):
+def test_dispatch_overlap_ships_on_with_helm_kill_switch(arguments, expected):
     result = render(*enabled_arguments(), *arguments)
     assert result.returncode == 0, result.stderr
     deployment = next(doc for doc in yaml.safe_load_all(result.stdout) if doc and doc['kind'] == 'Deployment')
