@@ -5552,6 +5552,12 @@ environments:
               value: omi-flags
               category: service_discovery
             OMI_FLAGS_SOURCE: {value: posthog, category: rollout}
+            CAP_HOLD_RECOVERY_AUDIO_HOURS_PER_HOUR:
+              value: '20'
+              category: config
+            CAP_HOLD_RECOVERY_HOLDS_PER_HOUR:
+              value: '3000'
+              category: config
             SUMMARY_DEBT_REPAIR_ENABLED: {value: 'false', category: rollout}
             BUCKET_AUDIO_CANONICAL_REGIONAL: {value: omi-audio-canonical-uc1, category: rollout}
             AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '0', category: rollout}

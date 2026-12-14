@@ -1432,6 +1432,10 @@ overlay:
           # since batch serves at 100 and no non-serving owner remains. Rollback: '25'.
           BATCH_PIPELINE_SHADOW_PERCENT: {value: '0', category: rollout}
           STT_CAP_DISPATCH_ENFORCEMENT: {value: 'true', category: rollout}
+          # Companion cap for #28512: pace held-audio recovery below the 60 h/h and 12000/h code defaults.
+          # Rollback: remove both lines (restores 60 audio hours/h and 12000 holds/h).
+          CAP_HOLD_RECOVERY_AUDIO_HOURS_PER_HOUR: {value: '20', category: config}
+          CAP_HOLD_RECOVERY_HOLDS_PER_HOUR: {value: '3000', category: config}
           SUMMARY_DEBT_REPAIR_ENABLED: {value: 'false', category: rollout}
           # Explicit shared-speech rollback; GKE hosts remain off.
           BATCH_PIPELINE_ENABLED:
