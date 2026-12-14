@@ -49,10 +49,16 @@ func TestRecoveryIndependentOfSendEligibility(t *testing.T) {
 	id := Receipt{ConversationID: "cid", Revision: 1, AppID: "market"}
 	original := Attempt{Receipt: id, Disposition: Accepted, RecordUsage: true, ClaimToken: 7}
 	settled := map[Receipt]Settlement{id: {Disposition: Accepted, Pending: &original}}
-	for _, state := range []string{"disabled", "cleared", "locked", "discarded", "removed"} {
+	for _, state := range []string{"disabled", "cleared", "locked", "discarded", "historical", "removed"} {
 		t.Run(state, func(t *testing.T) {
 			t.Parallel()
-			event := Event{ConversationID: "cid", Revision: 1, Locked: state == "locked", Discarded: state == "discarded"}
+			event := Event{
+				ConversationID: "cid",
+				Revision:       1,
+				Locked:         state == "locked",
+				Discarded:      state == "discarded",
+				Historical:     state == "historical",
+			}
 			targets := []Target{{AppID: "market", Enabled: state != "disabled", Created: true, URL: "https://example.invalid"}}
 			if state == "cleared" {
 				targets[0].URL = ""
@@ -69,5 +75,18 @@ func TestRecoveryIndependentOfSendEligibility(t *testing.T) {
 				t.Fatalf("report=%+v err=%v", report, err)
 			}
 		})
+	}
+}
+
+func TestPlanDeliverySkipsHistoricalEvents(t *testing.T) {
+	t.Parallel()
+	targets := []Target{{AppID: "market", Enabled: true, Created: true, URL: "https://example.invalid"}}
+	ordinary, _, err := planDelivery(Event{ConversationID: "cid", Revision: 1}, targets)
+	if err != nil || len(ordinary) != 1 {
+		t.Fatalf("ordinary event destinations=%v err=%v, want 1", ordinary, err)
+	}
+	historical, _, err := planDelivery(Event{ConversationID: "cid", Revision: 1, Historical: true}, targets)
+	if err != nil || len(historical) != 0 {
+		t.Fatalf("historical event destinations=%v err=%v, want 0", historical, err)
 	}
 }
