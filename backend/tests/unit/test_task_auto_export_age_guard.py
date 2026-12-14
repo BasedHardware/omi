@@ -1,4 +1,4 @@
-"""Automatic task export skips conversations that ended over 7 days ago.
+"""Automatic task export skips conversations that ended over 3 days ago.
 
 A backlog drain turns weeks-old audio into conversations today. Their tasks stay in Omi, but neither
 automatic export path (first processing, automatic refresh) may write them into the user's task app,
@@ -29,8 +29,8 @@ from utils.conversations.task_export_age import (
 )
 
 NOW = datetime.now(timezone.utc)
-OLD = NOW - timedelta(days=8)
-RECENT = NOW - timedelta(days=1)
+OLD = NOW - timedelta(days=3, hours=1)
+RECENT = NOW - timedelta(days=2, hours=23)
 
 
 def skipped(path):
@@ -87,7 +87,7 @@ def writer(monkeypatch):
         ({'started_at': OLD}, False),  # only a start: still the conversation's own time
     ],
 )
-def test_first_processing_exports_only_conversations_that_ended_within_7_days(writer, times, exported):
+def test_first_processing_exports_only_conversations_that_ended_within_3_days(writer, times, exported):
     before = skipped('process_conversation')
     process_conversation._write_action_items('uid-1', conversation(**times))
     assert writer == ([['t1']] if exported else [])
@@ -139,7 +139,7 @@ def deliver(monkeypatch):
 
 
 @pytest.mark.parametrize(('ended_at', 'exported'), [(OLD, False), (RECENT, True), (None, True)])
-def test_refresh_exports_only_conversations_that_ended_within_7_days(deliver, ended_at, exported):
+def test_refresh_exports_only_conversations_that_ended_within_3_days(deliver, ended_at, exported):
     rows, exports = deliver
     before = skipped('refresh')
     refresh._deliver('uid-1', 'conv-1', rows, ended_at)
