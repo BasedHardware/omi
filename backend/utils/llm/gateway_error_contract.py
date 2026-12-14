@@ -62,6 +62,21 @@ _INVALID_KEY_MARKERS = (
 # ``openrouter_credits`` is quota (never retried into success), the rest are the
 # account's own rate limits.
 _OPENROUTER_RATE_LIMIT_SOURCES = frozenset({'requester_rates', 'free-tier_rates', 'provider_rates'})
+# OpenRouter's stable spellings when the user's own workspace/account settings
+# block the requested model (BYOK-only workspace without matching provider keys,
+# or guardrail / ZDR data-policy restrictions); direct-lane BYOK raises 404.
+_OPENROUTER_ACCOUNT_RESTRICTION_STEPS = frozenset({'Add BYOK Endpoints', 'Filter by Guardrails'})
+_OPENROUTER_ACCOUNT_RESTRICTION_REASONS = frozenset({'model-ignored-by-guardrail', 'zdr-violation-by-account'})
+_OPENROUTER_ACCOUNT_RESTRICTION_MARKERS = (
+    'restricted to byok capacity',
+    'matching your guardrail restrictions and data policy',
+    'matching your data policy',
+    'model blocked by guardrail',
+    'zdr violation (account settings)',
+)
+# OpenRouter's per-API-key spend cap raises HTTP 403 with ``openrouter_key_limit``
+# (unlike credit exhaustion on 402); only the user can raise or remove the cap.
+_OPENROUTER_KEY_LIMIT_MARKERS = ('key limit exceeded', 'openrouter_key_limit')
 # Google AI Studio's stable wording for depleted prepaid credits on the Gemini
 # OpenAI-compatible endpoint (2026-10: Google moved this account state from 429
 # to a plain 402, and the wording is the only classifier — no machine-readable
@@ -154,7 +169,16 @@ def _byok_key_in_use(provider: str) -> bool:
     return has_validated_byok_keys() and bool(get_byok_key(provider))
 
 
-def _openrouter_limit_source(error: BaseException) -> str | None:
+def _error_status_code(error: BaseException) -> int | None:
+    status_code = getattr(error, 'status_code', None)
+    if isinstance(status_code, int):
+        return status_code
+    response = getattr(error, 'response', None)
+    response_status = getattr(response, 'status_code', None)
+    return response_status if isinstance(response_status, int) else None
+
+
+def _openrouter_metadata(error: BaseException) -> Mapping[str, object] | None:
     body = getattr(error, 'body', None)
     if not isinstance(body, Mapping):
         return None
@@ -162,10 +186,44 @@ def _openrouter_limit_source(error: BaseException) -> str | None:
     if not isinstance(provider_error, Mapping):
         return None
     metadata = provider_error.get('metadata')
-    if not isinstance(metadata, Mapping):
+    return metadata if isinstance(metadata, Mapping) else None
+
+
+def _openrouter_limit_source(error: BaseException) -> str | None:
+    metadata = _openrouter_metadata(error)
+    if metadata is None:
         return None
-    source = _string_value(metadata.get('limit_source'))
-    return source
+    return _string_value(metadata.get('limit_source'))
+
+
+def is_openrouter_account_restriction_error(error: BaseException) -> bool:
+    """Whether *error* is an OpenRouter 404 caused by the user's account/workspace rules."""
+    if _error_status_code(error) != 404:
+        return False
+    metadata = _openrouter_metadata(error)
+    if metadata is not None:
+        if _string_value(metadata.get('failed_routing_step')) in _OPENROUTER_ACCOUNT_RESTRICTION_STEPS:
+            return True
+        reasons = metadata.get('ineligibility_reasons')
+        if isinstance(reasons, (list, tuple)):
+            for entry in reasons:
+                if (
+                    isinstance(entry, Mapping)
+                    and _string_value(entry.get('reason')) in _OPENROUTER_ACCOUNT_RESTRICTION_REASONS
+                ):
+                    return True
+    text = _lowered_error_text(error)
+    return any(marker in text for marker in _OPENROUTER_ACCOUNT_RESTRICTION_MARKERS)
+
+
+def is_openrouter_key_limit_error(error: BaseException) -> bool:
+    """Whether *error* is an OpenRouter 403 per-API-key spend-limit rejection."""
+    if _error_status_code(error) != 403:
+        return False
+    if _openrouter_limit_source(error) == 'openrouter_key_limit':
+        return True
+    text = _lowered_error_text(error)
+    return any(marker in text for marker in _OPENROUTER_KEY_LIMIT_MARKERS)
 
 
 def classify_byok_provider_failure(error: BaseException) -> ByokProviderFailure | None:
@@ -226,9 +284,13 @@ def classify_byok_provider_failure(error: BaseException) -> ByokProviderFailure 
 
     if is_openai_sdk:
         if status_code == 402 and _byok_key_in_use('openrouter'):
-            if any(marker in _lowered_error_text(error) for marker in _OPENROUTER_CREDIT_EXHAUSTED_MARKERS):
+            limit_source = _openrouter_limit_source(error)
+            if limit_source == 'openrouter_in_flight_budget':
+                return ByokProviderFailure(BYOK_RATE_LIMIT_FAILURE_CLASS, 'openrouter')
+            if limit_source == 'openrouter_credits' or any(
+                marker in _lowered_error_text(error) for marker in _OPENROUTER_CREDIT_EXHAUSTED_MARKERS
+            ):
                 return ByokProviderFailure(BYOK_QUOTA_FAILURE_CLASS, 'openrouter')
-            return None
         if status_code == 402 and _byok_key_in_use('gemini'):
             # Gemini's OpenAI-compatible endpoint has no machine-readable
             # metadata for the depleted-prepayment state; the wording is the
@@ -243,6 +305,10 @@ def classify_byok_provider_failure(error: BaseException) -> ByokProviderFailure 
             and _GEMINI_FREE_TIER_UNAVAILABLE_MARKER in _lowered_error_text(error)
         ):
             return ByokProviderFailure(BYOK_INVALID_KEY_FAILURE_CLASS, 'gemini')
+        if status_code == 403 and _byok_key_in_use('openrouter') and is_openrouter_key_limit_error(error):
+            return ByokProviderFailure(BYOK_QUOTA_FAILURE_CLASS, 'openrouter')
+        if status_code == 404 and _byok_key_in_use('openrouter') and is_openrouter_account_restriction_error(error):
+            return ByokProviderFailure(BYOK_INVALID_KEY_FAILURE_CLASS, 'openrouter')
         if status_code == 429:
             text = _lowered_error_text(error)
             if _byok_key_in_use('openai') and any(marker in text for marker in _OPENAI_QUOTA_EXHAUSTED_MARKERS):

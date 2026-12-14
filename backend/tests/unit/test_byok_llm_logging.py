@@ -105,6 +105,50 @@ def test_classify_byok_llm_error_ignores_transient_rate_limit():
     assert classify_byok_llm_error(_HTTPError("rate limit reached, retry later", 429)) is None
 
 
+def test_classify_byok_llm_error_openrouter_account_restriction_and_key_limit():
+    from utils.llm.byok_errors import classify_byok_llm_error
+
+    workspace_404 = _HTTPError(
+        "No endpoints found that can be served by your own provider keys. This workspace is restricted to BYOK capacity.",
+        404,
+    )
+    guardrail_404 = _HTTPError(
+        "0 endpoints out of 1 requested are available matching your guardrail restrictions and data policy.",
+        404,
+    )
+    unrelated_404 = _HTTPError("No endpoints found for unknown/model.", 404)
+    key_limit_403 = _HTTPError("Key limit exceeded (total limit). openrouter_key_limit", 403)
+
+    assert classify_byok_llm_error(workspace_404) == 'permission'
+    assert classify_byok_llm_error(guardrail_404) == 'permission'
+    assert classify_byok_llm_error(unrelated_404) is None
+    assert classify_byok_llm_error(key_limit_403) == 'quota'
+
+
+@patch('utils.llm.byok_errors.get_byok_uid', return_value='user-1')
+@patch('utils.llm.byok_errors.get_byok_key', return_value='sk-or-user')
+@patch('utils.llm.byok_errors._send_byok_llm_error_notification')
+def test_handle_llm_error_downgrades_openrouter_workspace_404_and_notifies(
+    mock_send_notification, mock_get_key, mock_get_uid
+):
+    from utils.llm.byok_errors import handle_llm_error
+
+    error = _HTTPError(
+        "No endpoints found that can be served by your own provider keys. This workspace is restricted to BYOK capacity.",
+        404,
+    )
+    with patch('utils.llm.byok_errors.logger.error') as mock_error:
+        with patch('utils.llm.byok_errors.logger.warning') as mock_warn:
+            handle_llm_error(error, 'openrouter', feature='conv_structure', model='google/gemini-3-flash')
+
+    mock_error.assert_not_called()
+    warn_args = mock_warn.call_args.args
+    assert 'byok=true' in warn_args[0]
+    assert warn_args[1] == 'byok_invalid_key'
+    assert warn_args[2] == 'openrouter'
+    mock_send_notification.assert_called_once_with('user-1', 'openrouter', 'permission')
+
+
 @pytest.mark.parametrize(
     ('failure_class', 'status_code'),
     [('provider_402_omi_paid', 400), ('provider_429_omi_paid', 502)],

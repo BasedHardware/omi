@@ -31,7 +31,11 @@ except ImportError:
 
 from utils.byok import get_byok_key, get_byok_uid
 from utils.executors import storage_executor, submit_with_context
-from utils.llm.gateway_error_contract import is_gemini_byok_invalid_key_error
+from utils.llm.gateway_error_contract import (
+    is_gemini_byok_invalid_key_error,
+    is_openrouter_account_restriction_error,
+    is_openrouter_key_limit_error,
+)
 from utils.log_sanitizer import sanitize
 
 logger = logging.getLogger(__name__)
@@ -68,7 +72,11 @@ def classify_byok_llm_error(error: Exception) -> Optional[str]:
 
     if status_code == 401 or error_name == 'AuthenticationError':
         return 'invalid'
+    if is_openrouter_key_limit_error(error):
+        return 'quota'
     if status_code == 403 or error_name == 'PermissionDeniedError':
+        return 'permission'
+    if is_openrouter_account_restriction_error(error):
         return 'permission'
     # The managed Omi gateway normalizes upstream status codes, but preserves its
     # bounded failure_class in the response body. Classify those codes regardless
