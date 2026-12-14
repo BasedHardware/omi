@@ -32,6 +32,8 @@ from database import conversations_v3 as store, conversations_v3_leases as lease
 from database import conversations_v3_processing as writers  # noqa: E402
 from database.account_deletion_marker import ACCOUNT_DELETION_COLLECTION  # noqa: E402
 from database.conversation_tombstones import COLLECTION as TOMBSTONES  # noqa: E402
+from models.memory_contracts import MemoryExtractionError  # noqa: E402
+from utils.conversations import processing_retry  # noqa: E402
 from routers import conversations_v3_tasks as route  # noqa: E402
 from utils.conversations import finalizer, lifecycle, process_conversation as processor  # noqa: E402
 from utils.conversations.processing_metrics import RETRYABLE_PROCESSING_RESPONSES_TOTAL  # noqa: E402
@@ -1270,6 +1272,53 @@ async def test_a_failed_extraction_releases_its_claim_and_raises_for_the_queue_t
     assert (row['v3_memory_pending'], row['v3_memory_attempts'], row['v3_memory_claim_until']) == (True, 1, None)
     assert await memory.run_task(UID, 'c') == 'done'
     assert stage.extracted == [('c', 1)]
+
+
+@pytest.mark.asyncio
+async def test_a_provider_failure_inside_extraction_keeps_the_memory_owed(monkeypatch, stage):
+    # Inline finalization swallows a strict extractor failure; the stage must not
+    # then finish the marker as extracted and lose this conversation's memories.
+    stage.rows[C] = derived(
+        **writers.memory_patch('h1'),
+        created_at=AT,
+        started_at=AT,
+        transcript_segments=[
+            {
+                'text': 'The project review is on Friday and we need to finish the agenda.',
+                'is_user': True,
+                'start': 0,
+                'end': 12,
+            }
+        ],
+    )
+    monkeypatch.setattr(memory, '_extract', stage.real_extract)
+    memory_service = MagicMock()
+    monkeypatch.setattr(processor, 'MemoryService', lambda **_: memory_service)
+    monkeypatch.setattr(processor, '_memory_extraction_client', lambda _: store.get_firestore_client())
+    monkeypatch.setattr(processor, 'serving_for', lambda *args: False)
+    monkeypatch.setattr(processor.l1_admission, 'skip', lambda *args: False)
+    monkeypatch.setattr(processor, '_sweep_owned_writer_mode', lambda uid: None)
+    monkeypatch.setattr(sync_reprocess, 'dedupe_enabled', lambda: False)
+    monkeypatch.setattr(processor.users_db, 'get_user_language_preference', lambda uid: 'en')
+    monkeypatch.setattr(processor.notification_db, 'get_user_time_zone', lambda uid: 'UTC')
+    monkeypatch.setattr(processor, 'get_user_name', lambda uid: 'Test User')
+    monkeypatch.setattr(processor, 'conversation_transcript_and_speaker_map', lambda *args: ('', {}))
+    monkeypatch.setattr(processor, 'rich_roster_inputs', lambda *args: (None, False))
+    monkeypatch.setattr(processor, 'conversation_known_spellings', lambda uid: '')
+    monkeypatch.setattr(processor, '_rejected_memory_examples_for_l1', lambda *args, **kwargs: [])
+    model = MagicMock()
+    model.invoke.side_effect = TimeoutError('provider timeout')
+    monkeypatch.setattr(working_observations, 'get_llm', lambda *args, **kwargs: model)
+
+    with pytest.raises(MemoryExtractionError) as raised:
+        await memory.run_task(UID, 'c')
+
+    # The provider fault stays on the chain, so the stage route answers its typed retry.
+    assert processing_retry.retryable_provider_failure_class(raised.value) == 'timeout'
+    model.invoke.assert_called_once()
+    memory_service.replace_conversation_memories.assert_not_called()
+    row = stage.rows[C]
+    assert (row['v3_memory_pending'], row['v3_memory_attempts'], row['v3_memory_claim_until']) == (True, 1, None)
 
 
 @pytest.mark.asyncio
