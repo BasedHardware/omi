@@ -9279,6 +9279,7 @@
             }
         }
     },
+    "mcpSignInNeeded": "Kailangan ng bagong pag-sign in para sa koneksyong ito.",
     "mcpConnectionFailed": "Nabigo ang pagkonekta sa MCP server",
     "authorizingMcpServer": "Nag-authorize…",
     "whereDidYouHearAboutOmi": "Paano ka nakahanap sa amin?",

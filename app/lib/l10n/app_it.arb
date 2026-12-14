@@ -2413,6 +2413,7 @@
     "connectExternalAiTools": "Connetti strumenti AI esterni",
     "mcpServerUrl": "MCP Server URL",
     "mcpServerConnected": "{count} strumenti connessi con successo",
+    "mcpSignInNeeded": "Questa connessione richiede un nuovo accesso.",
     "mcpConnectionFailed": "Connessione al server MCP non riuscita",
     "authorizingMcpServer": "Autorizzazione…",
     "whereDidYouHearAboutOmi": "Come ci hai trovato?",

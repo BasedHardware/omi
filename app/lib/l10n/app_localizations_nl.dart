@@ -7655,6 +7655,9 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'Voor deze verbinding moet je opnieuw inloggen.';
+
+  @override
   String get mcpConnectionFailed => 'Kan geen verbinding maken met MCP-server';
 
   @override

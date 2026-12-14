@@ -2448,6 +2448,7 @@
     "connectExternalAiTools": "Подключить внешние инструменты ИИ",
     "mcpServerUrl": "MCP Server URL",
     "mcpServerConnected": "Успешно подключено инструментов: {count}",
+    "mcpSignInNeeded": "Для этого подключения нужно войти заново.",
     "mcpConnectionFailed": "Не удалось подключиться к серверу MCP",
     "authorizingMcpServer": "Авторизация…",
     "whereDidYouHearAboutOmi": "Как вы о нас узнали?",

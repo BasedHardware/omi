@@ -7690,6 +7690,9 @@ class AppLocalizationsEl extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'Αυτή η σύνδεση χρειάζεται νέα είσοδο.';
+
+  @override
   String get mcpConnectionFailed => 'Αποτυχία σύνδεσης με τον διακομιστή MCP';
 
   @override

@@ -7658,6 +7658,9 @@ class AppLocalizationsBe extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'Гэтаму падключэнню патрэбны новы ўваход.';
+
+  @override
   String get mcpConnectionFailed => 'Не ўдалося падключыцца да MCP-сервера';
 
   @override

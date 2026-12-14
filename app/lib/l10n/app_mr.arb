@@ -9279,6 +9279,7 @@
             }
         }
     },
+    "mcpSignInNeeded": "या कनेक्शनसाठी पुन्हा साइन इन करणे आवश्यक आहे.",
     "mcpConnectionFailed": "MCP सर्व्हरशी जोडणे अयशस्वी झाले",
     "authorizingMcpServer": "अधिकृत केत आहे…",
     "whereDidYouHearAboutOmi": "तू आमच्याकडे कसे आला?",

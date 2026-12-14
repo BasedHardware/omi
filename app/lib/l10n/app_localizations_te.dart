@@ -7682,6 +7682,9 @@ class AppLocalizationsTe extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'ఈ కనెక్షన్ కోసం మళ్లీ సైన్ ఇన్ చేయాలి.';
+
+  @override
   String get mcpConnectionFailed => 'MCP సర్వర్‌కు కనెక్ట్ చేయడం విఫలమైంది';
 
   @override

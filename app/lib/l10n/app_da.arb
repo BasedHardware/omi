@@ -2446,6 +2446,7 @@
     "connectExternalAiTools": "Forbind eksterne AI-værktøjer",
     "mcpServerUrl": "MCP Server URL",
     "mcpServerConnected": "{count} værktøjer forbundet",
+    "mcpSignInNeeded": "Denne forbindelse kræver et nyt login.",
     "mcpConnectionFailed": "Kunne ikke oprette forbindelse til MCP-server",
     "authorizingMcpServer": "Autoriserer…",
     "whereDidYouHearAboutOmi": "Hvordan fandt du os?",

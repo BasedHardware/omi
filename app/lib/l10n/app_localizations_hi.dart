@@ -7617,6 +7617,9 @@ class AppLocalizationsHi extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'इस कनेक्शन के लिए फिर से साइन इन करना होगा।';
+
+  @override
   String get mcpConnectionFailed => 'MCP सर्वर से कनेक्ट करने में विफल';
 
   @override

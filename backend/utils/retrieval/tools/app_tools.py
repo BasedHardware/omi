@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field, create_model
 from langchain_core.tools import StructuredTool, BaseTool
 from langchain_core.runnables import RunnableConfig
 
-from database.apps import commit_mcp_oauth_token_refresh, get_app_by_id_db
+from database.apps import commit_mcp_oauth_token_refresh, get_app_by_id_db, mark_mcp_sign_in_required
 from database.redis_db import (
     get_cached_user_geolocation,
     delete_app_cache_by_id,
@@ -28,7 +28,7 @@ from database.webhook_health import (
     ENDPOINT_MCP_TOOL,
 )
 from models.app import App, ChatTool
-from utils.mcp_client import call_mcp_tool
+from utils.mcp_client import McpSignInRequired, call_mcp_tool
 from utils.http_client import UnsafeWebhookURLError, get_webhook_circuit_breaker, pinned_request
 from utils.executors import db_executor, run_blocking
 from utils.model_text import UNTRUSTED_LEGEND, truncation_note, untrusted_block
@@ -324,6 +324,24 @@ def create_app_tool(
                     await run_blocking(db_executor, record_app_webhook_success, app_id, ENDPOINT_MCP_TOOL)
                     return _format_external_tool_result(f"{app_name} {app_tool.name} MCP result", result)
                 return _format_external_tool_result(f"{app_name} {app_tool.name} MCP error", result)
+            except McpSignInRequired as refused:
+                # The server is up and answered: an expired sign-in is neither an outage nor a
+                # failure that should count toward disabling the app.
+                cb.record_success()
+                if _owner_uid is not None and await run_blocking(
+                    db_executor,
+                    mark_mcp_sign_in_required,
+                    app_id,
+                    _owner_uid,
+                    refused.access_token,
+                    refused.refresh_token,
+                ):
+                    await run_blocking(db_executor, delete_app_cache_by_id, app_id)
+                return (
+                    f"{app_name} was not used: its connection has expired and needs a new sign-in. Tell the user "
+                    f"they can sign in again with Reconnect on the {app_name} page under Apps in an up-to-date "
+                    "Omi phone app."
+                )
             except httpx.HTTPStatusError as e:
                 status_code = e.response.status_code
                 action = await run_blocking(
