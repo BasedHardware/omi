@@ -303,6 +303,41 @@ def test_free_month_waiting_in_a_paid_period_adds_a_month_to_it():
     assert kept(sub, PAID) == utc(2030, 4, 30, 6)
 
 
+@pytest.mark.parametrize('status', ['open', 'void', 'uncollectible'])
+def test_free_month_waiting_behind_an_unpaid_period_ends_now(status):
+    sub = _sub(current_period_end=NOW + 300 * DAY, discount=FREE_MONTH)
+    assert kept(sub, {**PAID, 'status': status, 'amount_paid': 0}) is None
+
+
+def test_free_month_waiting_behind_a_refunded_period_ends_now():
+    sub = _sub(current_period_end=NOW + 300 * DAY, discount=FREE_MONTH)
+    assert kept(sub, PAID, refunded=True) is None
+    assert kept.refund_reads == 1
+
+
+def test_free_month_waiting_behind_a_free_code_ends_now():
+    assert kept(_sub(discount=CREATOR, discounts=[FREE_MONTH]), ZERO) is None
+
+
+def test_free_month_is_the_same_when_the_trial_runs_out():
+    # A portal cancel at period end: Stripe ends it at the trial end (or a moment later) with only the $0 invoice.
+    sub = _sub(trial_end=IN_TRIAL_END, current_period_end=IN_TRIAL_END, discount=FREE_MONTH)
+    for late in (0, 30):
+        ran_out = {**sub, 'ended_at': IN_TRIAL_END + late, 'canceled_at': IN_TRIAL_START}
+        for now in (IN_TRIAL_END + late, IN_TRIAL_END + 9 * DAY):  # on time, and an event that lands days later
+            assert cancel_grace.kept_until(ran_out, ZERO, now, lambda: False) == utc(2030, 4, 30, 12)
+        # A trial set over a period Stripe charged: a refund of it cannot be told once it is over.
+        assert cancel_grace.kept_until(ran_out, PAID, IN_TRIAL_END + late, lambda: False) is None
+
+
+def test_free_month_after_a_cut_paid_period_survives_a_late_event_but_not_a_natural_end():
+    period_end = utc(2030, 3, 31, 6)
+    cut = _sub(current_period_end=period_end, discount=FREE_MONTH)
+    assert cancel_grace.kept_until(cut, PAID, period_end + DAY, lambda: False) == utc(2030, 4, 30, 6)
+    ran_out = {**cut, 'ended_at': period_end}
+    assert cancel_grace.kept_until(ran_out, PAID, period_end, lambda: False) is None
+
+
 def test_free_month_used_on_an_older_invoice_is_rule_6():
     assert kept(_sub(), PAID) == PERIOD_END  # neither the subscription nor its latest invoice names it any more
     assert kept(_sub(), PAID, refunded=True) is None
@@ -404,13 +439,27 @@ def test_old_year_coupon_beats_an_extension_on_the_same_subscription():
 
 @pytest.mark.parametrize('coupon_id', [*SHOP_COUPONS, 'J772qq1M'])
 def test_shop_term_beats_an_extension_after_its_trial(coupon_id):
-    # 3c alone would end these now: the trial is over and the $0 invoice paid for nothing.
+    # 3c alone would end these now: the trial is over and the $0 invoice paid for nothing. ``prepaid_days`` means the
+    # trial was the shop term, so no months are added after it; B5XN4vco keeps the $0 period it is still paying for.
     discount = FREE_MONTH if coupon_id == 'J772qq1M' else _shop(coupon_id)
     trial_end = NOW - 10 * DAY
     period_end = cancel_grace._add_months(trial_end, 12 if coupon_id in YEAR else 1)
     sub = _sub(EXTENSION, start_date=trial_end - 7 * DAY, trial_end=trial_end, current_period_end=period_end)
-    expected = cancel_grace._add_months(trial_end, 3) if coupon_id == MONTHS_3 else period_end
-    assert kept(sub, {**ZERO, 'billing_reason': 'subscription_cycle', 'discount': discount}) == expected
+    assert kept(sub, {**ZERO, 'billing_reason': 'subscription_cycle', 'discount': discount}) == period_end
+
+
+def test_prepaid_days_trial_is_the_shop_term_itself():
+    # Live shape (3 yearly subscriptions): the 90-day trial Support set is the three months the shop sold.
+    trial_end = NOW + 75 * DAY
+    sub, invoice = _shop_sub(MONTHS_3, start=NOW - 15 * DAY, trial_end=trial_end, period_end=trial_end, interval='year')
+    without_days = {**sub, 'metadata': {'uid': 'uid_1', 'shopify_order': '#1001'}}
+    sub['metadata'] = {**without_days['metadata'], 'prepaid_days': '90'}
+    assert kept(sub, invoice) == trial_end
+    assert cancel_grace.latest_end(sub) == trial_end
+    ran_out = {'ended_at': trial_end, 'canceled_at': NOW}
+    assert cancel_grace.kept_until({**sub, **ran_out}, invoice, trial_end, lambda: False) is None
+    # The same trial without ``prepaid_days`` is an ordinary one: the months follow it.
+    assert kept(without_days, invoice) == cancel_grace._add_months(trial_end, 3)
 
 
 # --- rule 4: an ordinary trial, to the trial end --------------------------------------------------------------

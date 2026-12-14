@@ -1941,13 +1941,14 @@ async def _end_unpaid_cancel_grace(event: dict) -> dict:
 
 
 async def _end_refunded_cancel_grace(event: dict) -> dict:
-    """End a paid-through grace once a refund or credit note returns the period's unused time.
+    """End or shorten a paid-through grace once a refund or credit note returns the period's unused time.
 
     Support often cancels at once and refunds a minute later, after
     customer.subscription.deleted already granted the grace. charge.refunded and
     credit_note.created recompute the canceled subscription with the same builder;
-    a grace the refund does not cover stays, and a different active paid
-    subscription is left to its own events (the stale-downgrade shield).
+    a grace the refund does not cover stays, one with an earlier date left (a paid
+    Shopify month under a refunded year) is cut to it, never lengthened, and a different
+    active paid subscription is left to its own events (the stale-downgrade shield).
     """
     invoice_id = _stripe_id(event['data']['object'].get('invoice'))
     try:
@@ -1969,7 +1970,9 @@ async def _end_refunded_cancel_grace(event: dict) -> dict:
     rebuilt = _build_subscription_from_stripe_object(
         subscription_obj, grant_cancel_grace=True, now=now, kept_until=kept_until
     )
-    if rebuilt is None or is_paid_plan(rebuilt.plan):
+    if rebuilt is None:
+        return {"status": "success"}
+    if is_paid_plan(rebuilt.plan) and (rebuilt.current_period_end or 0) >= (current.current_period_end or 0):
         return {"status": "success"}
     active_paid = await run_blocking(stripe_executor, find_active_paid_subscription_for_user, uid)
     if active_paid and active_paid.stripe_subscription_id != subscription_obj.get('id'):
@@ -1981,7 +1984,8 @@ async def _end_refunded_cancel_grace(event: dict) -> dict:
 async def _write_cancel_grace_end(
     event: dict, uid: str, subscription_obj: dict, current: Subscription, basic: Subscription
 ) -> dict:
-    """Store ``basic`` over the grace ``current``; the transaction rechecks the row and deletion authority."""
+    """Store ``basic`` (or the same plan to an earlier date) over the grace ``current``; the transaction rechecks
+    the row and deletion authority."""
     try:
         outcome = await run_blocking(
             db_executor, users_db.update_user_subscription, uid, basic.model_dump(), expected_stripe_grace=current
