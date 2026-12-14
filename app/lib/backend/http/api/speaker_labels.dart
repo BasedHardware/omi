@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:omi/backend/http/api/conversations.dart' show decodeConversationDetail;
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/schema/gen/people_wire.g.dart' as wire;
 import 'package:omi/backend/schema/person.dart';
@@ -87,7 +88,7 @@ Future<ApiResult<ServerConversation>> rejectConversationLine(
       }),
     ),
     send: send,
-    decode: (body) => ServerConversation.fromJson(_object(body)),
+    decode: decodeConversationDetail,
   );
 }
 
