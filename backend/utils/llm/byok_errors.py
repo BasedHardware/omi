@@ -37,7 +37,6 @@ from utils.llm.gateway_error_contract import (
     is_openrouter_account_restriction_error,
     is_openrouter_key_limit_error,
 )
-from utils.llm.provider_route_errors import openrouter_route_reroute_pending, provider_route_exclusion
 from utils.log_sanitizer import sanitize
 
 logger = logging.getLogger(__name__)
@@ -111,13 +110,13 @@ def handle_llm_error(
     # A ZDR/guardrail route exclusion on the first attempt of a reroutable notes
     # call is retried immediately on a ZDR-eligible model (SCA-5512). Suppress
     # premature warnings and push notifications until the fallback also fails.
-    if (
-        source == 'byok'
-        and provider == 'openrouter'
-        and openrouter_route_reroute_pending()
-        and provider_route_exclusion(error) is not None
-    ):
-        return
+    # Lazy import keeps byok_errors free of provider_route_errors -> model_config -> langchain_openai
+    # at module import time for lightweight routers/tests that stub openai.
+    if source == 'byok' and provider == 'openrouter':
+        from utils.llm.provider_route_errors import openrouter_route_reroute_pending, provider_route_exclusion
+
+        if openrouter_route_reroute_pending() and provider_route_exclusion(error) is not None:
+            return
     reason = classify_byok_llm_error(error) if source == 'byok' else None
     byok_failure = classify_byok_provider_failure(error) if source == 'byok' and reason is None else None
     uid = get_byok_uid()
