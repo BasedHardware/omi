@@ -244,6 +244,7 @@ def validate_lock(name: str, text: str, contract: LockContract) -> list[str]:
             "reconcile_composite_indexes": contract.group,
             "reconcile_development_composite_indexes": "firestore-schema-development",
             "apply_field_exemptions": "firestore-schema-prod",
+            "prune_composite_indexes": "firestore-schema-prod",
         }
         for job, group in writers.items():
             block = job_block(text, job) or []
@@ -1292,7 +1293,8 @@ def _self_test_firestore_schema_job_locks() -> None:
         f"  {job}:\n    concurrency:\n      group: {lock}\n      cancel-in-progress: false\n"
         for job, lock in (("reconcile_composite_indexes", group),
                           ("reconcile_development_composite_indexes", "firestore-schema-development"),
-                          ("apply_field_exemptions", "firestore-schema-prod"))
+                          ("apply_field_exemptions", "firestore-schema-prod"),
+                          ("prune_composite_indexes", "firestore-schema-prod"))
     )
     if validate_lock(name, fixture, LOCK_CONTRACTS[name]):
         raise PolicyError("matching schema writer job locks rejected")

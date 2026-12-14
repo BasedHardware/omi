@@ -27,17 +27,28 @@ on:
           - development
           - prod
       confirmation:
-        description: 'Type APPLY_FIRESTORE_INDEXES or APPLY_FIRESTORE_FIELD_EXEMPTIONS for the selected operation'
+        description: 'Type APPLY_FIRESTORE_INDEXES, APPLY_FIRESTORE_FIELD_EXEMPTIONS, or APPLY_FIRESTORE_COMPOSITE_PRUNE'
         required: true
         type: string
       operation:
-        description: 'Choose the schema operation; field exemptions must target prod'
+        description: 'Choose the schema operation. Field exemptions and composite pruning require prod.'
         required: true
         default: 'composite-indexes'
         type: choice
         options:
           - composite-indexes
           - field-exemptions
+          - composite-prune
+      expected_count:
+        description: 'Expected number of unmanaged composite indexes (required for composite-prune)'
+        type: string
+      prune_apply:
+        description: 'Delete composite-prune candidates. Leave unchecked for a dry run.'
+        type: boolean
+        default: false
+      prune_digest:
+        description: 'PRUNE_DIGEST from the reviewed dry run (required to apply composite-prune)'
+        type: string
 
 # Jobs opt in to the permissions they need. The rejection job needs none.
 permissions: {}
@@ -327,6 +338,91 @@ jobs:
       - run: |
           echo "Field exemptions affect the shared production data plane; select the prod environment."
           exit 1
+
+  reject_invalid_composite_prune_target:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.event.inputs.operation == 'composite-prune' &&
+      (github.ref != 'refs/heads/main' || github.event.inputs.environment != 'prod')
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo "Composite pruning requires a dispatch from main targeting prod."
+          exit 1
+
+  prune_composite_indexes:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.event.inputs.operation == 'composite-prune' &&
+      github.event.inputs.environment == 'prod'
+    environment: prod
+    concurrency:
+      group: firestore-schema-prod
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      CONFIRMATION: ${{ github.event.inputs.confirmation }}
+      EXPECTED_COUNT: ${{ inputs.expected_count }}
+      PRUNE_APPLY: ${{ inputs.prune_apply }}
+      PRUNE_DIGEST: ${{ inputs.prune_digest }}
+      PYTHONPATH: backend
+    steps:
+      - name: Validate composite-prune inputs
+        run: |
+          set -euo pipefail
+          if [[ "$CONFIRMATION" != "APPLY_FIRESTORE_COMPOSITE_PRUNE" || ! "$EXPECTED_COUNT" =~ ^[0-9]+$ ]]; then
+            echo "Composite pruning requires APPLY_FIRESTORE_COMPOSITE_PRUNE and a nonnegative expected_count."
+            exit 1
+          fi
+          if [[ "$PRUNE_APPLY" == "true" && ! "$PRUNE_DIGEST" =~ ^[a-f0-9]{64}$ ]]; then
+            echo "Composite prune apply requires the PRUNE_DIGEST from the reviewed dry run."
+            exit 1
+          fi
+
+      - name: Checkout dispatched Firestore control plane
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Verify dispatched Firestore control plane
+        run: |
+          set -euo pipefail
+          checked_sha="$(git rev-parse HEAD)"
+          if [[ "$checked_sha" != "$GITHUB_SHA" ]]; then
+            echo "Expected dispatched commit $GITHUB_SHA, checked out $checked_sha."
+            exit 1
+          fi
+          receipt="SCHEMA_SOURCE source=$checked_sha operation=composite-prune mode=cumulative-dispatch"
+          echo "$receipt"
+          echo "$receipt" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Google Auth for Firestore composite pruning
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
+          service_account: omi-ci-schema-prod@based-hardware.iam.gserviceaccount.com
+
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@v3
+
+      - name: Show unmanaged production composites
+        if: ${{ !inputs.prune_apply }}
+        run: |
+          python3 backend/scripts/prune_firestore_composite_indexes.py \
+            --dry-run --expected-count "$EXPECTED_COUNT"
+
+      - name: Delete unmanaged production composites
+        if: ${{ inputs.prune_apply }}
+        run: |
+          python3 backend/scripts/prune_firestore_composite_indexes.py \
+            --apply --expected-count "$EXPECTED_COUNT" --expected-digest "$PRUNE_DIGEST" \
+            --confirmation "$CONFIRMATION"
 
   apply_field_exemptions:
     # This destructive operation is manual-only, prod-environment protected,
