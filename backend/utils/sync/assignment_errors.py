@@ -31,6 +31,7 @@ class SyncAssignmentConflictReason(StrEnum):
     PLACEMENT_NEAR_EXISTING = 'placement_near_existing'
     PLACEMENT_UNCLEAR = 'placement_unclear'
     PLACEMENT_SCRAP = 'placement_scrap'
+    PLACEMENT_UNREADABLE = 'placement_unreadable'
     PLACEMENT_WOULD_CHANGE_EXISTING = 'placement_would_change_existing'
 
 
@@ -57,6 +58,7 @@ SYNC_ASSIGNMENT_CONFLICT_STRUCTURAL = frozenset(
         SyncAssignmentConflictReason.PLACEMENT_NEAR_EXISTING.value,
         SyncAssignmentConflictReason.PLACEMENT_UNCLEAR.value,
         SyncAssignmentConflictReason.PLACEMENT_SCRAP.value,
+        SyncAssignmentConflictReason.PLACEMENT_UNREADABLE.value,
         SyncAssignmentConflictReason.PLACEMENT_WOULD_CHANGE_EXISTING.value,
     }
 )

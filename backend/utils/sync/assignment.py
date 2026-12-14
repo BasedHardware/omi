@@ -595,8 +595,9 @@ def assign_in_transaction(
                 else None
             )
             if late_audio_intake_enabled():
-                # An empty live stub's wall-clock end proves no recorded speech. A populated target contributes its
-                # placed span, never its old processing-time end, to temporal candidate discovery.
+                # An empty live stub's wall-clock end proves no recorded speech.
+                # A populated target contributes its placed span, never its old
+                # processing-time end, to temporal candidate discovery.
                 if target_span:
                     extent['started_at'] = min(extent['started_at'], target_span[0])
                 target_end = sync_recorded_end(plan_target, target_span)
@@ -661,10 +662,12 @@ def assign_in_transaction(
         )
         processed_ids = {cid for cid, raw in matched.items() if merge_before_processing.already_processed(raw)}
         if absorb_contained_processed_donor and plan_target_id and own_id in processed_ids and own_id != canonical:
-            # The bridge proved containment on its own read. Re-prove it on the rows this transaction will actually
-            # merge; a donor that grew past the target is refused whole, never partially merged. This runs regardless
-            # of the merge-before-processing flag: the absorb flag alone authorizes the irreversible merge, so it
-            # cannot depend on a second gate to re-check containment.
+            # The bridge proved containment on its own read. Re-prove it on the
+            # rows this transaction will actually merge; a donor that grew past
+            # the target is refused whole, never partially merged. This runs
+            # regardless of the merge-before-processing flag: the absorb flag
+            # alone authorizes the irreversible merge, so it cannot depend on a
+            # second gate to re-check containment.
             donor_row = decode(own_anchor) if own_anchor is not None else incoming
             target_row = decode(plan_target) if plan_target is not None else None
             if target_row is None or not span_contained(
@@ -673,7 +676,6 @@ def assign_in_transaction(
                 raise SyncAssignmentConflict(
                     'contained donor span changed', subtype=Reason.CONTAINED_DONOR_NOT_CONTAINED
                 )
-        protected_donors = set()
         if merge_before_processing.enabled():
             if not plan_target_id and not receipt_owner and processed_ids:
                 # Completed notes are never a donor. Parent: the retry anchor, else the earliest one this audio touches.
@@ -686,12 +688,20 @@ def assign_in_transaction(
             protected_donors = processed_ids - {canonical}
             if absorb_contained_processed_donor and plan_target_id and own_id in protected_donors:
                 protected_donors = protected_donors - {own_id}
-        # A placed row's quiet speech never folds into a row without its mark (missing-target placement).
-        protected_donors |= placed_donors(matched, canonical, incoming)
-        if protected_donors:
-            # Replan from the incoming interval, so excluded rows cannot bridge to disconnected raw candidates.
+            if protected_donors:
+                # Replan from the incoming interval, so excluded processed rows
+                # cannot bridge to otherwise disconnected raw candidates.
+                return plan(
+                    excluded | protected_donors,
+                    segment_indices,
+                    isolated_id=isolated_id,
+                    speech_interval=speech_interval,
+                    custody_anchor=custody_anchor,
+                )
+        if placed := placed_donors(matched, canonical, incoming):
+            # A placed row's quiet speech never folds into a row without its mark (missing-target placement).
             return plan(
-                excluded | protected_donors,
+                excluded | placed,
                 segment_indices,
                 isolated_id=isolated_id,
                 speech_interval=speech_interval,

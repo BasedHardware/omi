@@ -5,8 +5,7 @@ import logging
 from database.batch_pipeline_projection_protocol import DeletedTargetRefused, ProjectionReplay
 from utils.observability.fallback import record_fallback
 from utils.batch_pipeline.projection_hold_observability import HoldReason, log_projection_hold
-from utils.batch_pipeline.projection_hold_policy import log_conflict_hold, quarantines_assignment_conflict
-from utils.sync.assignment_errors import SyncAssignmentConflict, bounded_sync_assignment_subtype
+from utils.sync.assignment_errors import bounded_sync_assignment_subtype
 
 logger = logging.getLogger(__name__)
 
@@ -58,26 +57,6 @@ def persist_disposition(
     else:
         logger.info('event=batch_projection action=assignment outcome=superseded')
     return receipt
-
-
-def hold_conflict(session, error, job, now):
-    """Hold a conflict the lane no longer retries, storing its subtype; re-raise one it still retries."""
-    if not quarantines_assignment_conflict(error, job, now=now):
-        raise error
-    receipt = persist_disposition(session, quarantined=True, hold_reason='conflict', conflict_subtype=error.subtype)
-    if receipt.get('state') == 'quarantined':
-        log_conflict_hold(error)
-    return receipt
-
-
-def head_hold(error: BaseException) -> dict:
-    """The stored reason of a held chain head: any assignment conflict that reaches ``_hold_failing_head`` stores
-    ``conflict`` and its subtype, a writer wait that ran out its bound and an immediately held subtype (such as
-    ``record_target_discarded``, which release ignores) alike; anything else is ``poison_head``. Release takes back
-    only a live-target subtype."""
-    if isinstance(error, SyncAssignmentConflict):
-        return {'hold_reason': 'conflict', 'conflict_subtype': error.subtype}
-    return {'hold_reason': 'poison_head'}
 
 
 def settle_deleted(session, error):

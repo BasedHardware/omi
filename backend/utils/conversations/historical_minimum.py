@@ -14,7 +14,6 @@ from typing import Any, NamedTuple
 
 from config import historical_tier
 from models.conversation import Conversation
-from utils.batch_pipeline.missing_target_placement_metrics import PLACEMENTS
 from utils.conversations.deterministic_minimum import build_deterministic_minimum_structured
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.projection_payload import omit_null_processing_state, strip_client_processing
@@ -77,8 +76,6 @@ class IdlePolicy(NamedTuple):
     exempt: bool = False
     # The marker keeps the overview the title call returns (missing-target placement's recovered rows).
     overview: bool = False
-    # That marker's placement run, named when its title call fails.
-    run: str | None = None
 
 
 def idle_policy(uid, conversation, trigger, first_open_at):
@@ -109,13 +106,7 @@ def idle_policy(uid, conversation, trigger, first_open_at):
     exempt = first_exempt or (mode == 'full' and trigger in _FULL_IDLE_TRIGGERS)
     authorize_idle_dispatch(uid, conversation.id, full=exempt, title=claim)
     return IdlePolicy(
-        mode,
-        automatic and mode != 'full',
-        opened_at is not None,
-        claim,
-        exempt,
-        marker.get('overview') is True,
-        marker.get('run'),
+        mode, automatic and mode != 'full', opened_at is not None, claim, exempt, marker.get('overview') is True
     )
 
 
@@ -134,11 +125,5 @@ def apply_idle_minimum(uid, conversation, write, policy):
             write['structured'] = conversation.structured.model_dump()
         except Exception as error:
             logging.getLogger(__name__).warning('event=idle_backlog_title error=%s', type(error).__name__)
-            if policy.overview:
-                # The stand-in title stays, so the next automatic trigger claims a retry (bounded by the claim).
-                PLACEMENTS.labels('title', 'failed').inc()
-                logging.getLogger(__name__).warning(
-                    'event=batch_missing_target_placement path=title outcome=failed run=%s', policy.run
-                )
     conversation.deferred = policy.mode == 'title_emoji_full_on_open'
     write.update(deferred=conversation.deferred, summary_blocked_reason='idle_backlog', _idle_automatic=True)

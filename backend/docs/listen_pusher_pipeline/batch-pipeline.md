@@ -788,31 +788,23 @@ heads; rows already held stay held. [Change note](changes/2026-12-13-projection-
 ### Held backlog units whose live target never persisted
 
 Under `require_live_target`, a unit whose named target conversation does not exist raises `live_target_not_persisted`.
-On the backfill lane that is held at once, and release needs the target to exist, so the hold can only expire.
-Missing-target placement needs `BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_ENABLED=true`, the owner's tag
-`sha256(uid)[:12]` (or `*`) in `BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_OWNERS` and a
-`BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_RUN_ID`. A non-record unit whose capture ended at least 6 h ago then retries
-assignment once without the fence, on the ordinary missing-target path (a tombstone or privacy fence still
-supersedes). Release (scan, `held_expired` rows, nightly redrive) resets such a hold when its stored reason is
-`conflict` on every held part (or absent, on older holds written per part whose head waited on no error but the
-conflict, or on the unit hold a fresh capture's expired conflict wait left; never a parked head), the policy requires
-the live target and the target doc and its tombstone are both absent; the scans pass the placement module in
-(`ProjectionReleaseStore(placement=...)`). Both paths first ask `missing_target_placement_guard`, whose one decision
-also judges every neighbour it counts. A unit stays held (`placement_*` subtype) when a tombstone or soft-deleted
-conversation was created within 12 h either side (except a row this run's own merge absorbed into its live row), any
-conversation other than this run's own lies within 120 s, it is unclear (untrusted clock, over 120 s long, another
-source, device or lock state within 120 s, the same audio held twice), a read page is full, or, forward only, its
-chain of such clean units (gaps under 120 s, starts within 10 min) holds under `MIN_HOME_WORDS` (150). Release takes a
-scrap back only beside a piece this run already landed. A plan may only create rows or
-extend this run's unedited rows (`would_change_existing`). Created rows carry `recovery_run_id`, the historical tier
-(which every derived consumer refuses) and the idle `title_emoji` marker (up to 3 title calls while the stand-in title
-stays, none under the Home gate, overview kept), skip v3 intake, and stay `home_hidden` (`below_word_minimum`) under
-150 words, rechecked on every join; ordinary speech joining one keeps it quiet, and no ordinary row absorbs one. Held
-receipts store `hold_reason` and `hold_conflict_subtype`. Counter
-`omi_batch_pipeline_missing_target_placement_total{path,outcome}`. Run listing
-(`scripts/missing_target_placement_rows.py`; after a drained step a row still under 150 words is undone) and undo:
-[change note](changes/2026-12-13-missing-live-target-placement.md).
+On the backfill lane that is held at once, and ordinary release needs the target to exist, so the hold can only
+expire. One operator command, `scripts/missing_target_release.py`, releases one admitted account's such units in time
+order; the held scan and the nightly redrive never do. It needs
+`BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_ENABLED=true`, the owner's tag `sha256(uid)[:12]` in
+`BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_OWNERS` (no wildcard) and one fixed
+`BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_RUN_ID` for the whole pilot, the same on the projection service. A released
+non-record unit whose capture ended at least 6 h ago then retries assignment once without the fence, on the ordinary
+missing-target path (a tombstone or privacy fence still supersedes).
 
+`missing_target_placement_guard` first decides whether it may land, and judges every neighbour it counts the same way.
+A unit stays held (`placement_*` subtype) near a deletion (12 h) or another conversation (120 s), when it is unclear,
+when a read page is full, or when its chain holds under `MIN_HOME_WORDS` (150). An unreadable transcript of a landed
+neighbour stops the account. A plan may only create rows or extend this run's unedited rows. Created rows carry
+`recovery_run_id` and the historical tier, skip v3 intake, get one title and summary, and stay `home_hidden`
+(`below_word_minimum`) under 150 words. Held receipts store `hold_reason` and `hold_conflict_subtype`. Counter
+`omi_batch_pipeline_missing_target_placement_total{outcome}`. Report, undo and pilot:
+[change note](changes/2026-12-13-missing-live-target-placement.md).
 
 ## Batch empty-ASR custody
 

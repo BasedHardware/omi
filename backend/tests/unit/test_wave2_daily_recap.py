@@ -115,16 +115,6 @@ def test_all_gated_day_declines_instead_of_storing_an_empty_recap(producer):
     producer.release.assert_called_once()
 
 
-def test_a_day_of_only_historical_rows_is_not_recapped(producer):
-    """Quiet recovery: historical-tier rows, the ones a missing-target placement recovered among them, never feed a
-    recap."""
-    producer.rows[:] = [{'id': 'placed', 'revision': 1, 'processing_tier': 'historical', 'recovery_run_id': 'pilot-1'}]
-    record, created, decline = generate()
-    assert record is None and created is False
-    assert decline == notif.DAILY_SUMMARY_DECLINE_NOTHING_TO_SUMMARIZE
-    producer.model.assert_not_called()
-
-
 def test_day_not_over_is_pending_without_model(producer):
     future = datetime.now(timezone.utc) + timedelta(hours=2)
     notif._generate_and_store_daily_summary('synthetic-owner', '2099-01-01', future - timedelta(days=1), future)

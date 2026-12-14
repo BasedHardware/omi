@@ -7,7 +7,6 @@ recipient queries, including their partial-read and retry contracts.
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from config import historical_tier
 from config.refactor_modes import cohort_configured, serving_for, shadow_or_serve
 from database.account_deletion_marker import account_deletion_blocks_user_work
 import database.conversations as conversations_db
@@ -151,9 +150,7 @@ def generate(
             # derived output is not evidence that nothing was recorded.
             _state(n, uid, date_str, existing, 'not_generated', fingerprint)
             return None, False, n.DAILY_SUMMARY_DECLINE_NOTHING_TO_SUMMARIZE
-        # Historical-tier rows (recovered speech among them) never enter a recap.
-        rows = [row for row in rows if not row.get('is_locked') and not historical_tier.is_historical(row)]
-        conversations = n.deserialize_conversations(rows)
+        conversations = n.deserialize_conversations([row for row in rows if not row.get('is_locked')])
         conversations = [c for c in conversations if not c.discarded]
         if not conversations or not any(c.transcript_segments for c in conversations):
             _state(n, uid, date_str, existing, 'pending', fingerprint)

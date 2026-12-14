@@ -83,6 +83,7 @@ RELEASABLE_SUBTYPES = frozenset(
         Reason.PLACEMENT_NEAR_EXISTING.value,
         Reason.PLACEMENT_UNCLEAR.value,
         Reason.PLACEMENT_SCRAP.value,
+        Reason.PLACEMENT_UNREADABLE.value,
     }
 )
 V3_INTAKE_FIELDS = ('v3_pending', 'v3_pending_since', SPEECH_LANDED_FIELD)
@@ -303,7 +304,7 @@ def quiet(incoming: dict, run: str, now: float, owner_id: str) -> None:
     incoming['terminal_no_derived_effects'] = True
     marker = incoming.get('_batch_idle_marker') or {}
     incoming['_batch_idle_marker'] = dict(
-        mode=TITLE_MODE, period=marker.get('period'), opened_at=None, projected_at=now, overview=True, run=run
+        mode=TITLE_MODE, period=marker.get('period'), opened_at=None, projected_at=now, overview=True
     )
     if incoming.get('recording'):
         incoming['recording'] = None

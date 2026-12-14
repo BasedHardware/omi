@@ -160,8 +160,6 @@ def test_record_origin_dispatches_only_without_a_live_stream(monkeypatch, sinks,
         ({}, {'segments': []}, 'skipped_empty'),
         ({}, {'binding': _binding(is_locked=True)}, 'skipped_locked'),
         ({}, {'conversation': {'id': 'conv-1', 'is_locked': True}}, 'skipped_locked'),
-        # Historical-tier speech (missing-target placement's recovered rows among it) is never streamed.
-        ({}, {'conversation': {'id': 'conv-1', 'processing_tier': 'historical'}}, 'skipped_historical'),
         ({}, {'entry': {'projection_redriven_at': 1234.0}}, 'skipped_redrive'),
         ({}, {'receipt': {'silent_redrive': True}}, 'skipped_redrive'),
         ({}, {'part': SimpleNamespace(capture_at=NOW - 9000.0, duration_seconds=30.0)}, 'skipped_stale'),

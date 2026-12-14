@@ -58,7 +58,6 @@ from utils.batch_pipeline.projection_sweep_shadow import SweepShadow
 from utils.batch_pipeline.projection_finish_page import FinishPage
 from utils.batch_pipeline.projection_stock_pace import StockPace
 from utils.batch_pipeline.projection_disposition import persist_disposition, mirror_assignment, settle_deleted
-from utils.batch_pipeline.projection_disposition import head_hold, hold_conflict
 from utils.batch_pipeline import missing_target_placement
 from utils.batch_pipeline.projection_park import park_head, park_reason, project_racer_alias
 from utils.batch_pipeline.projection_prefetch import NativeAudioPending
@@ -82,7 +81,7 @@ from utils.batch_pipeline.metrics import (
     record_silent_read_skip,
 )
 from utils.batch_pipeline.recovery_disposition import result_outcome
-from utils.batch_pipeline.projection_hold_policy import quarantines_assignment_conflict
+from utils.batch_pipeline.projection_hold_policy import quarantines_assignment_conflict, log_conflict_hold
 from database.batch_pipeline_projection_claim import projection_claim
 from utils.batch_pipeline.scheduler import owner_key
 from utils.batch_pipeline.voice_evidence import prepare as prepare_voice_evidence
@@ -679,7 +678,13 @@ class Projector:
             except SyncAssignmentSuperseded:
                 self.supersede(session)
             except SyncAssignmentConflict as error:
-                receipt = hold_conflict(session, error, job, self.clock())
+                if not quarantines_assignment_conflict(error, job, now=self.clock()):
+                    raise
+                receipt = persist_disposition(
+                    session, quarantined=True, hold_reason='conflict', conflict_subtype=error.subtype
+                )
+                if receipt.get('state') == 'quarantined':
+                    log_conflict_hold(error)
             except BatchPrivacyBlocked as error:
                 if error.reason != BatchPrivacyReason.CONVERSATION_DELETED:
                     raise
@@ -970,7 +975,6 @@ class Projector:
             after_id=self.release_after,
             now=self.clock(),
             deadline=time.monotonic() + RELEASE_TICK_SECONDS if enabled else None,
-            placement=missing_target_placement,
         )
         if settled and kill_switch('BATCH_PIPELINE_PROJECTION_GHOST_SETTLE_WAKE_ENABLED'):
             self.owe_followups(settled)
@@ -1036,12 +1040,12 @@ class Projector:
                 error_type(note_error),
             )
 
-    def _hold_failing_head(self, segment_id: str, job: dict, binding: ProjectionBinding, error) -> bool:
-        """Hold a failing head (``head_hold``): quarantine_held receipt, audio retained, watermark advanced."""
+    def _hold_failing_head(self, segment_id: str, job: dict, binding: ProjectionBinding) -> bool:
+        """Hold a poison head: quarantine_held receipt, audio retained, watermark advanced."""
         try:
             policy = ProjectionPolicy.from_dict(job['policy_parts']['projection'])
             session = self.store.session(segment_id, binding, self.clock(), policy=policy)
-            persist_disposition(session, quarantined=True, **head_hold(error))
+            persist_disposition(session, quarantined=True, hold_reason='poison_head')
             return True
         except Exception as error:
             logger.error(
@@ -1060,7 +1064,7 @@ class Projector:
         fences keep their own, more precise dispositions and never pass here.
         """
         if head_holds_without_retry(error, job, now=self.clock()) or head_retry_bound_exceeded(entry, self.clock()):
-            return self._hold_failing_head(segment_id, job, binding, error)
+            return self._hold_failing_head(segment_id, job, binding)
         self._note_head_blocked(segment_id, error)
         return False
 
@@ -1246,6 +1250,7 @@ class Projector:
                                 self.assign_conversation or conversations_db.assign_sync_conversation,
                                 binding,
                                 job,
+                                entry,
                                 self,
                             )(
                                 binding.owner_id,
@@ -1295,7 +1300,13 @@ class Projector:
             except SyncAssignmentSuperseded:
                 receipt = self.supersede(session)
             except SyncAssignmentConflict as error:
-                receipt = hold_conflict(session, error, job, self.clock())
+                if not quarantines_assignment_conflict(error, job, now=self.clock()):
+                    raise
+                receipt = persist_disposition(
+                    session, quarantined=True, hold_reason='conflict', conflict_subtype=error.subtype
+                )
+                if receipt.get('state') == 'quarantined':
+                    log_conflict_hold(error)
             except BatchPrivacyBlocked as error:
                 if error.reason != BatchPrivacyReason.CONVERSATION_DELETED:
                     if policy.projection_contention:

@@ -912,12 +912,36 @@
       "expression": "f'{namespace}_jobs'",
       "collection_pattern": "batch_pipeline_*_jobs",
       "owner": "Goal: Pipeline",
-      "unit": "one missing-target placement decision (a forward refusal or a release recheck of an admitted owner's held unit)",
+      "unit": "one missing-target placement decision (a released unit of an admitted owner, or one judged by the release command)",
       "basis": "planning-bound",
       "reviewed": "2026-12-13",
       "reads_per_unit_budget": 256,
-      "reads_per_day_budget": 47185920,
-      "source": "committed_between: one indexed page of at most UNIT_PAGE=256 committed units in the 18 minutes either side of the unit (every unit its chain may count, with that unit's own surroundings). Only admitted owners' units reach it. Release decisions are bounded by the held scan (128 rows/min, 184,320/day) x 256 = 47,185,920/day at fleet scale; the pilot (<=25 owners) is far below. Chain members' words are read from their own job and result documents through the projection store, not here."
+      "reads_per_day_budget": 20480000,
+      "source": "committed_between: one indexed page of at most UNIT_PAGE=256 committed units in the 18 minutes either side of the unit (every unit its chain may count, with that unit's own surroundings). Only admitted owners' units reach it. Only the operator command reaches it, one account at a time: at most 80,000 decisions a day (the pilot's 17,812 units, each judged up to 4 times: dry run, release, projection, report) x 256 = 20,480,000/day. Chain members' words are read from their own job and result documents through the projection store, not here."
+    },
+    {
+      "site": "backend/scripts/missing_target_release.py",
+      "expression": "f'{store.store.namespace}_jobs'",
+      "collection_pattern": "batch_pipeline_*_jobs",
+      "owner": "Goal: Pipeline",
+      "unit": "one operator command pass over one allowlisted account (held_pieces)",
+      "basis": "planning-bound",
+      "reviewed": "2026-12-13",
+      "reads_per_unit_budget": 20000,
+      "reads_per_day_budget": 200000,
+      "source": "held_pieces in backend/scripts/missing_target_release.py: operator-invoked CLI, never called from serving, one allowlisted account per invocation. Scans one owner's recovery_state=='held' jobs with projected fields (capture_at, result.outcome) at start and in report(). The entire 25-account pilot holds 17,812 units combined (<= 20,000 reads per pass); up to 10 full-pilot-equivalent passes/day (dry run, apply, resume, report) <= 200,000 reads/day."
+    },
+    {
+      "site": "backend/scripts/missing_target_release.py",
+      "expression": "f'{store.store.namespace}_results'",
+      "collection_pattern": "batch_pipeline_*_results",
+      "owner": "Goal: Pipeline",
+      "unit": "one operator command pass over one allowlisted account (waiting_pieces)",
+      "basis": "planning-bound",
+      "reviewed": "2026-12-13",
+      "reads_per_unit_budget": 1000,
+      "reads_per_day_budget": 100000,
+      "source": "waiting_pieces in backend/scripts/missing_target_release.py: operator-invoked CLI, never called from serving, one allowlisted account per invocation. Scans one owner's projection_state=='pending' results with projected fields (capture_at, projection_redriven_at) at start and in report(). At most --window (default 4) pieces are in flight from this command plus ordinary pending backlog for that owner (<= 1,000 reads per pass, <= 100 passes/day = 100,000 reads/day)."
     }
   ],
   "exempt": [

@@ -1400,17 +1400,17 @@
     "BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_ENABLED": {
       "owner": "Goal: Pipeline",
       "review_by": "2027-02-01",
-      "reason": "Missing live-target placement for held backlog units: default off, owner list or *; delete with the switch once the held missing-target stock is placed and the rule runs for every owner"
+      "reason": "Missing live-target placement for held backlog units: default off, explicit owner list; delete with the switch once the pilot's held missing-target stock is placed"
     },
     "BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_OWNERS": {
       "owner": "Goal: Pipeline",
       "review_by": "2027-02-01",
-      "reason": "Missing live-target placement for held backlog units: default off, owner list or *; delete with the switch once the held missing-target stock is placed and the rule runs for every owner"
+      "reason": "Missing live-target placement for held backlog units: default off, explicit owner list; delete with the switch once the pilot's held missing-target stock is placed"
     },
     "BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_RUN_ID": {
       "owner": "Goal: Pipeline",
       "review_by": "2027-02-01",
-      "reason": "Missing live-target placement for held backlog units: the pilot run id stamped on every conversation placement creates (list and undo by run); empty runs nothing; delete with the switch"
+      "reason": "Missing live-target placement for held backlog units: the pilot run id stamped on every conversation placement creates, one for the whole pilot; empty runs nothing; delete with the switch"
     }
   },
   "retired_history": "docs/history/retired-pipeline-flags.json",

@@ -22,7 +22,6 @@ from database.batch_pipeline_quarantine_recovery import (
 )
 from database.batch_pipeline_projection import ProjectionStore
 from database.batch_pipeline_projection_release import ProjectionReleaseStore, expired_page_ids
-from utils.batch_pipeline import missing_target_placement
 from utils.batch_pipeline.input_retention import held_input_leg, invalid_staged_clock
 from utils.batch_pipeline.parked_sweep import ParkedSweep
 
@@ -193,7 +192,7 @@ class ProjectionHeldDeadLetter:
             # bounded pass takes more than a day. Only completed passes restart.
             after = state.get('after_id') if not state.get('redrive_done', True) else None
             page = expired_page_ids(self.store.client, self.store.namespace, PAGE_SIZE, after)
-            projection = ProjectionReleaseStore(ProjectionStore(self.store), placement=missing_target_placement)
+            projection = ProjectionReleaseStore(ProjectionStore(self.store))
             deadline = time.monotonic() + 5.0
             processed = 0
             for sid in page:

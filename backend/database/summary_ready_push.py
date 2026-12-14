@@ -8,8 +8,6 @@ predicate ``is_visible_conversation`` sees every field it decides on.
 from datetime import datetime
 from typing import Any, Dict, List, NamedTuple, Optional, Tuple, cast
 
-from config import historical_tier
-
 _USER_FIELDS = ['time_zone', 'notifications_enabled', 'fcm_token', 'signup_platform_at']
 
 
@@ -31,8 +29,6 @@ class EarlyConversation(NamedTuple):
     title: str
     topics: int
     tasks: int
-    # Historical tier (recovered speech among it): old speech, never announced.
-    historical: bool = False
 
 
 def _client(firestore_client: Any) -> Any:
@@ -77,7 +73,6 @@ def _early_conversation(doc_id: str, fields: Dict[str, Any]) -> Optional[EarlyCo
         title=title.strip() if isinstance(title, str) else '',
         topics=len(sections) if isinstance(sections, list) else 0,
         tasks=len(action_items) if isinstance(action_items, list) else 0,
-        historical=historical_tier.is_historical(fields),
     )
 
 

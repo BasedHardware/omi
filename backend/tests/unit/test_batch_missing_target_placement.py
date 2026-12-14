@@ -5,6 +5,7 @@ strict Firestore fake.
 """
 
 import hashlib
+import operator
 import random
 
 from copy import deepcopy
@@ -24,7 +25,7 @@ from config.batch_pipeline import PLACEMENT_RUN_FIELD as RUN_FIELD
 from config.policy import ProjectionPolicy
 from database import conversations, missing_target_placement_reads as reads
 from database.batch_pipeline_projection_release import ProjectionReleaseStore
-from database.conversation_idle_policy import OVERVIEW_TITLE_ATTEMPTS, TITLE_CLAIM_LEASE_SECONDS, claim_operator_title
+from database.conversation_idle_policy import OVERVIEW_TITLE_ATTEMPTS
 from database.sync_ledger import sync_content_ledger_ref
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_batch_pipeline_owner_chain_projection import SUCCESS_PAYLOAD
@@ -53,10 +54,8 @@ NAMESPACE = 'batch_pipeline_missing_target_test'
 BACKEND = Path(__file__).resolve().parents[2]
 
 
-def counted(path, outcome):
-    sample = REGISTRY.get_sample_value(
-        'omi_batch_pipeline_missing_target_placement_total', {'path': path, 'outcome': outcome}
-    )
+def counted(outcome):
+    sample = REGISTRY.get_sample_value('omi_batch_pipeline_missing_target_placement_total', {'outcome': outcome})
     return sample or 0.0
 
 
@@ -135,7 +134,7 @@ class QueryFake:
             actual = self.value(row, field)
             if actual is None or not self.comparable(actual, value):
                 return False
-            if not {'==': actual == value, '>=': actual >= value, '<=': actual <= value}[op]:
+            if not getattr(operator, {'==': 'eq', '>=': 'ge', '<=': 'le', '<': 'lt', '>': 'gt'}[op])(actual, value):
                 return False
         return all(self.value(row, field) is not None for field, _ in self.orders)
 
@@ -227,6 +226,9 @@ def build_lane(monkeypatch, units):
             'committed_at': capture_at + 1,
             'projection_state': 'pending',
             'result': result,
+            # Released by the command, which alone lets projection place a unit.
+            'projection_redriven_at': capture_at,
+            'projection_release_attempts': 0,
         }
         client.rows[sync_content_ledger_ref(client, OWNER, binding.content_id).path] = {
             'dispatch_protocol': 'batch_v1',
@@ -281,9 +283,15 @@ def build_lane(monkeypatch, units):
         return client.rows[(namespace + '_results', unit)]
 
     def release(now=None, unit=segment):
-        return ProjectionReleaseStore(projector.store, placement=missing_target_placement).release(
-            unit, clock['now'] if now is None else now
-        )
+        return missing_target_placement.release(projector.store, unit, now or clock['now'], apply=True) is None
+
+    def why(unit=segment):
+        """The command's dry run: the reason it gives, with nothing written."""
+        client.transaction()  # Settles the fake's pending unions first.
+        before = deepcopy(client.rows)
+        reason = missing_target_placement.release(projector.store, unit, clock['now'], apply=False)
+        assert client.rows == before
+        return reason
 
     def held(*units_to_hold):
         """Hold the units with the switch off (today's behavior), then restore the environment."""
@@ -332,13 +340,13 @@ def assert_held(lane, subtype=None, unit=None):
 # Forward path
 
 
-@pytest.mark.parametrize('owners', [tag(OWNER), '*', f'someone-else, {tag(OWNER).upper()}'])
+@pytest.mark.parametrize('owners', [tag(OWNER), f'someone-else, {tag(OWNER).upper()}'])
 def test_admitted_backlog_unit_is_placed_by_its_own_time(lane, monkeypatch, owners):
     admit(monkeypatch, owners)
-    before = counted('forward', 'placed')
+    before = counted('placed')
     lane.assign()
     assert_placed(lane)
-    assert counted('forward', 'placed') == before + 1
+    assert counted('placed') == before + 1
     # A replay never appends again.
     placed = deepcopy(lane.conversations_of_owner())
     lane.assign()
@@ -354,14 +362,15 @@ def test_admitted_backlog_unit_is_placed_by_its_own_time(lane, monkeypatch, owne
         {'owners': 'someone-else'},
         {'owners': ' , '},
         {'owners': OWNER},  # a raw uid is not a tag
+        {'owners': '*'},  # there is no wildcard
     ],
 )
 def test_switch_off_or_owner_not_admitted_keeps_the_hold(lane, monkeypatch, scope):
     admit(monkeypatch, **scope)
-    before = counted('forward', 'placed')
+    before = counted('placed')
     lane.assign()
     assert_held(lane)
-    assert counted('forward', 'placed') == before
+    assert counted('placed') == before
 
 
 def test_fresh_capture_keeps_the_live_target_wait(lane, monkeypatch):
@@ -382,7 +391,7 @@ def test_unknown_capture_age_is_never_settled(lane, monkeypatch, capture):
 
 
 def test_record_origin_unit_keeps_the_fence(lane, monkeypatch):
-    admit(monkeypatch, '*')
+    admit(monkeypatch)
     record = replace(lane.binding, record_origin=True)
     assert not missing_target_placement.admits(record, lane.job, SETTLED)
     lane.client.rows[lane.job_key]['projection_binding'] = asdict(record)
@@ -409,26 +418,26 @@ def test_deletion_between_the_refusal_and_the_retry_wins(lane, monkeypatch):
         return conversations.assign_sync_conversation(*args, **kwargs)
 
     lane.projector.assign_conversation = assign_then_delete
-    before = counted('forward', 'privacy')
+    before = counted('privacy')
     lane.assign()
     assert calls == ['target', 'target']
     receipt = lane.row()['projection']
     assert receipt['disposition'] == 'superseded' and receipt['privacy_reason'] == 'conversation_deleted'
     assert not lane.conversations_of_owner()
-    assert counted('forward', 'privacy') == before + 1
+    assert counted('privacy') == before + 1
 
 
 def test_other_conflicts_are_never_retried(monkeypatch):
-    admit(monkeypatch, '*')
+    admit(monkeypatch)
     error = SyncAssignmentConflict('synthetic', subtype='record_target_missing')
     assign = Mock(side_effect=error)
     binding = ProjectionBinding(OWNER, 'job', 'content', ('unit',), target_conversation_id='target')
     job = {'capture_at': CAPTURE_AT, 'duration_seconds': DURATION}
     incoming = {'_batch_require_live_target': True}
     with pytest.raises(SyncAssignmentConflict):
-        missing_target_placement.assign_or_place(assign, binding, job, SimpleNamespace(clock=lambda: SETTLED))(
-            OWNER, incoming
-        )
+        missing_target_placement.assign_or_place(
+            assign, binding, job, {'projection_redriven_at': 1}, SimpleNamespace(clock=lambda: SETTLED)
+        )(OWNER, incoming)
     assert assign.call_count == 1
     assert incoming == {'_batch_require_live_target': True}
 
@@ -463,6 +472,19 @@ def test_multipart_summary_names_the_first_held_part(lane):
     assert row['projection']['hold_conflict_subtype'] == 'live_target_not_persisted'
 
 
+def test_the_summary_takes_no_subtype_from_a_later_part(lane):
+    from utils.batch_pipeline.projection_disposition import persist_disposition
+
+    holds = ({'hold_reason': 'payload_contract'}, {'hold_reason': 'conflict', 'conflict_subtype': 'scope'})
+    for index, hold in enumerate(holds):
+        session = lane.projector.store.session(
+            'unit', lane.binding, SETTLED, policy=ProjectionPolicy(), part_index=index, part_count=2
+        )
+        persist_disposition(session, quarantined=True, **hold)
+    summary = lane.row()['projection']
+    assert summary['hold_reason'] == 'payload_contract' and 'hold_conflict_subtype' not in summary
+
+
 def test_unbounded_subtype_is_stored_as_other(lane):
     from utils.batch_pipeline.projection_disposition import persist_disposition
 
@@ -478,90 +500,15 @@ def test_release_resets_a_missing_target_hold_and_projection_places_it(lane, mon
     lane.held()
     assert not lane.release()  # Switch off: today's behavior.
     admit(monkeypatch)
-    before = counted('release', 'released')
     assert lane.release(SETTLED + 1)
     row = lane.row()
     assert row['projection_state'] == 'pending'
     assert row['projection_redriven_at'] == SETTLED + 1
     assert row['projection_release_attempts'] == 1
     assert not lane.client.rows[lane.job_key].get('recovery_state')
-    assert counted('release', 'released') == before + 1
     lane.assign()
     assert_placed(lane)
     assert lane.row()['projection_release_attempts'] == 0
-
-
-@pytest.mark.parametrize('scan', ['automatic', 'nightly'])
-def test_release_resets_an_expired_missing_target_hold(lane, monkeypatch, scan):
-    monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_RESTORABLE_CAP_EXPIRY_ENABLED', 'true')
-    lane.held()
-    deadline = lane.row()['held_deadline_at']
-    release = ProjectionReleaseStore(lane.projector.store, placement=missing_target_placement)
-    assert not release.release('unit', deadline + 1)
-    assert release.expired
-    assert lane.row()['held_expired_reason'] == 'held_expired'
-    # Expired rows stay put for owners the switch does not admit.
-    assert not lane.release(deadline + 2)
-    assert not ProjectionReleaseStore(lane.projector.store, placement=missing_target_placement).release(
-        'unit', deadline + 86400 * 2, dead_before=deadline + 86400
-    )
-    admit(monkeypatch)
-    if scan == 'automatic':
-        assert lane.release(deadline + 3)
-    else:
-        assert ProjectionReleaseStore(lane.projector.store, placement=missing_target_placement).release(
-            'unit', deadline + 86400 * 2, dead_before=deadline + 86400
-        )
-    row = lane.row()
-    assert row['projection_state'] == 'pending'
-    assert row['held_expired_reason'] is None and row['held_expired_at'] is None
-    lane.assign()
-    assert_placed(lane)
-
-
-def test_release_places_a_hold_that_has_not_expired_before_its_deadline_stamps(lane, monkeypatch):
-    lane.held()
-    deadline = lane.row()['held_deadline_at']
-    admit(monkeypatch)
-    release = ProjectionReleaseStore(lane.projector.store, placement=missing_target_placement)
-    assert release.release('unit', deadline + 1)
-    assert not release.expired
-    assert lane.row().get('held_expired_reason') is None
-
-
-def test_the_projectors_held_scan_places_through_the_placement_hook(lane, monkeypatch):
-    from database import batch_pipeline_projection_release as release_module
-
-    lane.held()
-    admit(monkeypatch)
-    # The strict fake has no held-page queries; the scan's own release and its hook are what run.
-    pages = iter([[lane.segment]])
-    monkeypatch.setattr(release_module, 'held_page_ids', lambda *a, **k: next(pages, []))
-    monkeypatch.setattr(release_module, 'assignment_held_page_ids', lambda *a, **k: next(pages, []))
-    assert lane.projector.release_held_scan()['released'] == 1
-    lane.assign()
-    assert_placed(lane)
-
-
-def test_the_nightly_redrive_places_through_the_placement_hook(monkeypatch):
-    from utils.batch_pipeline import held_dead_letter
-
-    stores = []
-
-    class Release:
-        def __init__(self, store, **options):
-            stores.append(options)
-
-        def release(self, *args, **kwargs):
-            return True
-
-    monkeypatch.setattr(held_dead_letter, 'ProjectionReleaseStore', Release)
-    monkeypatch.setattr(held_dead_letter, 'ProjectionStore', lambda store: store)
-    monkeypatch.setattr(held_dead_letter, 'expired_page_ids', lambda *args: ['held'])
-    transaction = SimpleNamespace(get=lambda *args: {}, put=lambda *args: None)
-    store = SimpleNamespace(run=lambda body: body(transaction), client=None, namespace=NAMESPACE)
-    assert held_dead_letter.ProjectionHeldDeadLetter(store).tick(3 * 86400) == 1
-    assert stores == [{'placement': missing_target_placement}]
 
 
 def unchanged_after_release(lane, now=None):
@@ -570,114 +517,33 @@ def unchanged_after_release(lane, now=None):
     return {key for key in set(before) | set(lane.client.rows) if before.get(key) != lane.client.rows.get(key)}
 
 
-def test_release_leaves_a_privacy_refused_hold_alone(lane, monkeypatch):
+@pytest.mark.parametrize(
+    'why, change',
+    [
+        ('privacy', lambda lane, row, job: row.update(projection_privacy_refusal={'reason': 'account_deleted'})),
+        ('not_admitted', lambda lane, row, job: lane.monkeypatch.setenv(OWNERS, 'someone-else')),
+        ('target_exists', lambda lane, row, job: lane.client.rows.update({lane.target_key: {'status': 'processing'}})),
+        ('target_deleted', lambda lane, row, job: lane.client.rows.update({lane.tombstone_key: {'deleted_at': 1}})),
+        ('other_hold', lambda lane, row, job: job['projection_binding'].update(record_origin=True)),
+        ('other_hold', lambda lane, row, job: job.update(policy_parts={'projection': ProjectionPolicy().to_dict()})),
+        # A parked head stores no hold reason, like a hold from before reasons, but its park reason refuses it.
+        ('other_hold', lambda lane, row, job: row.update({PARK_REASON_FIELD: 'deleted_target'})),
+        *(
+            ('other_hold', lambda lane, row, job, hold=hold: row['projection'].update(hold))
+            for hold in (
+                {'hold_reason': 'conflict', 'hold_conflict_subtype': 'lineage_ownership_ambiguous'},
+                {'hold_reason': 'poison_head', 'hold_conflict_subtype': None},
+                {'hold_reason': 'payload_contract', 'hold_conflict_subtype': 'live_target_not_persisted'},
+            )
+        ),
+    ],
+)
+def test_release_leaves_every_other_hold_alone(lane, monkeypatch, why, change):
     lane.held()
-    lane.client.rows[lane.result_key]['projection_privacy_refusal'] = {'version': 1, 'reason': 'account_deleted'}
+    as_stored_before_reasons(lane, lane.segment)
     admit(monkeypatch)
-    assert not unchanged_after_release(lane)
-
-
-def test_an_expired_privacy_refused_hold_stays_out_of_ghost_counts(lane, monkeypatch):
-    """An admitted owner's expired row is open to placement only; a privacy refusal there is no ghost sighting."""
-    monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_RESTORABLE_CAP_EXPIRY_ENABLED', 'true')
-    lane.held()
-    deadline = lane.row()['held_deadline_at']
-    assert not ProjectionReleaseStore(lane.projector.store, placement=missing_target_placement).release(
-        'unit', deadline + 1
-    )
-    lane.client.rows[lane.result_key]['projection_privacy_refusal'] = {'version': 1, 'reason': 'account_deleted'}
-    admit(monkeypatch)
-    before = deepcopy(lane.client.rows)
-    release = ProjectionReleaseStore(lane.projector.store, placement=missing_target_placement)
-    assert not release.release('unit', deadline + 2)
-    assert (release.ghost_skip, release.ghost_age, release.expired) == (None, None, False)
-    assert lane.client.rows == before
-
-
-def test_release_leaves_a_non_admitted_owner_alone(lane, monkeypatch):
-    lane.held()
-    admit(monkeypatch, 'someone-else')
-    assert not unchanged_after_release(lane)
-
-
-@pytest.mark.parametrize('status', ['in_progress', 'processing'])
-def test_release_leaves_an_existing_unfinished_target_alone(lane, monkeypatch, status):
-    lane.held()
-    lane.client.rows[lane.target_key] = {'id': 'target', 'status': status, 'data_protection_level': 'standard'}
-    admit(monkeypatch)
-    assert not unchanged_after_release(lane)
-
-
-def test_release_leaves_a_tombstoned_target_alone(lane, monkeypatch):
-    lane.held()
-    lane.client.rows[lane.tombstone_key] = {'deleted_at': 1}
-    admit(monkeypatch)
-    assert not unchanged_after_release(lane)
-
-
-@pytest.mark.parametrize('operator', [False, True])
-def test_release_keeps_the_input_expiring_rule(lane, monkeypatch, operator):
-    lane.held()
-    lane.client.rows[lane.job_key].update(state='dead', dead_letter_reason='input_expiring', input_expiring_leg='gpu')
-    admit(monkeypatch)
-    before = deepcopy(lane.client.rows)
-    assert not ProjectionReleaseStore(lane.projector.store, placement=missing_target_placement).release(
-        'unit', SETTLED, operator=operator
-    )
-    assert lane.client.rows == before
-
-
-def test_release_leaves_record_origin_and_other_stored_holds_alone(lane, monkeypatch):
-    lane.held()
-    admit(monkeypatch, '*')
-    lane.client.rows[lane.result_key]['projection']['hold_conflict_subtype'] = 'lineage_ownership_ambiguous'
-    assert not unchanged_after_release(lane)
-    lane.client.rows[lane.result_key]['projection']['hold_conflict_subtype'] = 'live_target_not_persisted'
-    lane.client.rows[lane.job_key]['projection_binding'] = asdict(replace(lane.binding, record_origin=True))
-    assert not unchanged_after_release(lane)
-
-
-def test_release_leaves_a_unit_whose_policy_never_required_the_live_target(lane, monkeypatch):
-    lane.held()
-    lane.client.rows[lane.job_key]['policy_parts'] = {'projection': ProjectionPolicy().to_dict()}
-    for field in ('hold_reason', 'hold_conflict_subtype'):  # held before reasons were stored
-        lane.client.rows[lane.result_key]['projection'].pop(field)
-    admit(monkeypatch)
-    assert not unchanged_after_release(lane)
-
-
-@pytest.mark.parametrize('subtype', [None, 'live_target_not_persisted'])
-@pytest.mark.parametrize('reason', ['poison_head', 'payload_contract', 'ambiguous_generation', 'sibling'])
-def test_release_leaves_holds_that_are_not_assignment_conflicts_alone(lane, monkeypatch, reason, subtype):
-    lane.held()
-    receipt = lane.client.rows[lane.result_key]['projection']
-    receipt['hold_reason'] = reason
-    receipt['hold_conflict_subtype'] = subtype
-    if subtype is None:
-        receipt.pop('hold_conflict_subtype')
-    admit(monkeypatch)
-    assert not unchanged_after_release(lane)
-
-
-def test_release_places_a_hold_stored_before_hold_reasons(lane, monkeypatch):
-    lane.held()
-    for field in ('hold_reason', 'hold_conflict_subtype'):
-        lane.client.rows[lane.result_key]['projection'].pop(field)
-    admit(monkeypatch)
-    assert lane.release()
-    lane.assign()
-    assert_placed(lane)
-
-
-@pytest.mark.parametrize('reason', ['canonical_source_unavailable', 'deleted_target'])
-def test_release_leaves_a_parked_head_alone(lane, monkeypatch, reason):
-    """A parked head stores no hold reason, like a hold from before reasons, but its park reason refuses it."""
-    lane.held()
-    for field in ('hold_reason', 'hold_conflict_subtype'):
-        lane.client.rows[lane.result_key]['projection'].pop(field)
-    lane.client.rows[lane.result_key][PARK_REASON_FIELD] = reason
-    admit(monkeypatch)
-    assert not unchanged_after_release(lane)
+    change(lane, lane.row(), lane.client.rows[lane.job_key])
+    assert not unchanged_after_release(lane) and lane.why() == why
 
 
 @pytest.mark.parametrize(
@@ -717,10 +583,9 @@ def test_a_multipart_unit_with_any_part_held_for_another_reason_stays_held(lane,
     later = {**CONFLICT_PART, 'hold_reason': reason, 'hold_conflict_subtype': None}
     lane.client.rows[lane.result_key]['projection_parts'] = {'0': dict(CONFLICT_PART), '1': later}
     admit(monkeypatch)
-    assert not unchanged_after_release(lane)
-    assert missing_target_placement.releasable_hold(
-        {'projection_parts': {'0': CONFLICT_PART, '1': dict(CONFLICT_PART), '2': {'state': 'ready'}}}, CONFLICT_PART
-    )
+    assert not unchanged_after_release(lane) and lane.why() == 'other_hold'
+    parts = {'0': CONFLICT_PART, '1': dict(CONFLICT_PART), '2': {'state': 'ready'}}
+    assert missing_target_placement.releasable_hold({'projection': CONFLICT_PART, 'projection_parts': parts})
 
 
 @pytest.mark.parametrize('hold', ['poison_head', 'payload_contract'])
@@ -732,7 +597,7 @@ def test_a_unit_hold_from_before_reasons_is_never_taken_or_counted(monkeypatch, 
     lane.held('a')
     job, _, binding = lane.projector.store.read('b')
     if hold == 'poison_head':
-        assert lane.projector._hold_failing_head('b', job, binding, RuntimeError('poison'))
+        assert lane.projector._hold_failing_head('b', job, binding)
     else:
         item = WorkItem(**{key: job[key] for key in WorkItem.__dataclass_fields__ if key in job})
         policy = ProjectionPolicy.from_dict(job['policy_parts']['projection'])
@@ -749,48 +614,29 @@ def test_a_unit_hold_from_before_reasons_is_never_taken_or_counted(monkeypatch, 
     assert not lane.conversations_of_owner()
 
 
-def expire_head_wait(lane, error=None):
+def expire_head_wait(lane):
     """Fail the head, then again past its 24 h retry bound, through ``resolve_failing_head``; switch off."""
     for attempt in range(2):
-        failure = error
-        if failure is None:
-            with pytest.raises(SyncAssignmentConflict) as raised:
-                lane.assign()
-            failure = raised.value
+        with pytest.raises(SyncAssignmentConflict) as raised:
+            lane.assign()
+        failure = raised.value
         job, entry, binding = lane.projector.store.read(lane.segment)
         assert lane.projector.resolve_failing_head(lane.segment, job, entry, binding, failure) is bool(attempt)
         lane.clock['now'] += projection.PROJECTION_HEAD_RETRY_SECONDS + 1
     return failure
 
 
-@pytest.mark.parametrize('stored', [True, False])
-def test_a_fresh_capture_whose_writer_wait_ran_out_is_placed(lane, monkeypatch, stored):
-    """A fresh capture's live-target wait is held at its 24 h bound on a unit receipt (``_hold_failing_head``). The
-    hold stores the conflict and its subtype, and release places it. A hold from before reasons stored neither, but
-    its head keeps the conflict's stamp, and that admits it."""
+def test_a_fresh_capture_whose_writer_wait_ran_out_before_reasons_is_placed(lane, monkeypatch):
+    """Its live-target wait was held at the 24 h bound on a unit receipt with no reason, but its head keeps the
+    conflict's stamp, and that admits it. Such a hold written today says ``poison_head`` and stays."""
     lane.client.rows[lane.job_key]['fresh_capture'] = True
     assert expire_head_wait(lane).subtype == 'live_target_not_persisted'
-    assert_held(lane, 'live_target_not_persisted')
-    receipt = lane.row()['projection']
-    assert receipt['hold_reason'] == 'conflict' and 'part_index' not in receipt
-    assert lane.row()['projection_block_type'] == 'SyncAssignmentConflict'
-    if not stored:
-        as_stored_before_reasons(lane, lane.segment)
     admit(monkeypatch)
+    assert lane.why() == 'other_hold' and lane.row()['projection']['hold_reason'] == 'poison_head'
+    as_stored_before_reasons(lane, lane.segment)
     assert lane.release()
     lane.assign()
     assert_placed(lane)
-
-
-def test_a_unit_hold_whose_head_waited_on_another_error_stays_held(lane, monkeypatch):
-    """A head that waited on a transient error and then ran out its bound is a poison head on a unit receipt. Before
-    reasons it stored none, and its stamp names that error, so release leaves it held."""
-    expire_head_wait(lane, TimeoutError())
-    assert lane.row()['projection']['hold_reason'] == 'poison_head'
-    as_stored_before_reasons(lane, lane.segment)
-    assert lane.row()['projection_block_type'] == 'TimeoutError'
-    admit(monkeypatch)
-    assert not unchanged_after_release(lane)
 
 
 def as_stored_before_reasons(lane, unit):
@@ -798,28 +644,6 @@ def as_stored_before_reasons(lane, unit):
     for receipt in (row['projection'], *(row.get('projection_parts') or {}).values()):
         for field in ('hold_reason', 'hold_conflict_subtype'):
             receipt.pop(field, None)
-
-
-def test_a_chain_held_before_reasons_lands_as_one_listed_row(monkeypatch):
-    """A hold from before reasons proves nothing about its words, so a neighbour counts none of them. Release still
-    takes each back (it was held per part); one comes back as a scrap with its reason stored, and the chain lands
-    as one listed row."""
-    lane = build_lane(monkeypatch, [('a', CAPTURE_AT, 10.0, 100), ('b', CAPTURE_AT + 20, 10.0, 100)])
-    lane.held('a', 'b')
-    for unit in ('a', 'b'):
-        as_stored_before_reasons(lane, unit)
-    admit(monkeypatch)
-    assert lane.release(unit='a')
-    lane.assign('a')
-    assert_held(lane, 'placement_scrap', unit='a')
-    assert lane.release(unit='b')
-    lane.assign('b')
-    placed = lane.row('b')['projection']['conversation_id']
-    assert lane.release(unit='a')
-    lane.assign('a')
-    assert lane.row('a')['projection']['conversation_id'] == placed
-    assert set(lane.conversations_of_owner()) == {placed}
-    assert not lane.conversations_of_owner()[placed].get('home_hidden')
 
 
 @pytest.mark.parametrize('order', [('a', 'b'), ('b', 'a')])
@@ -836,27 +660,8 @@ def test_a_member_beside_an_existing_conversation_counts_no_words(monkeypatch, o
         if lane.release(unit=unit):
             lane.assign(unit)
     assert_held(lane, 'placement_scrap', unit='a')
-    assert lane.row('b')['placement_refusal'] == 'placement_near_existing'
+    assert lane.why('b') == 'near_existing'
     assert lane.conversations_of_owner() == {'other': other}
-
-
-@pytest.mark.parametrize('order', [('a', 'b'), ('b', 'a')])
-def test_a_member_that_will_not_land_breaks_the_chain(monkeypatch, order):
-    """A and B (80 words each) are joined only through C, which another conversation keeps held. Without C they are
-    243 s apart: two chains of 80 words, both held as scraps."""
-    units = [('a', CAPTURE_AT, 1.0, 80), ('c', CAPTURE_AT + 115, 10.0, 50), ('b', CAPTURE_AT + 244, 1.0, 80)]
-    lane = build_lane(monkeypatch, units)
-    existing(lane, 'phone', CAPTURE_AT + 122, CAPTURE_AT + 123, source='phone')
-    phone = deepcopy(lane.client.rows[('users', OWNER, 'conversations', 'phone')])
-    lane.held('a', 'c', 'b')
-    admit(monkeypatch)
-    for unit in order:
-        assert lane.release(unit=unit)
-        lane.assign(unit)
-        assert_held(lane, 'placement_scrap', unit=unit)
-    assert not lane.release(unit='c')
-    assert lane.row('c')['placement_refusal'] == 'placement_near_existing'
-    assert lane.conversations_of_owner() == {'phone': phone}
 
 
 @pytest.mark.parametrize('kind', ['tombstone', 'soft_deleted'])
@@ -874,7 +679,7 @@ def test_a_chain_member_deleted_near_counts_no_words(monkeypatch, kind):
     lane.assign('a')
     assert_held(lane, 'placement_scrap', unit='a')
     assert not lane.release(unit='b')
-    assert lane.row('b')['placement_refusal'] == 'placement_deleted_nearby'
+    assert lane.why('b') == 'deleted_nearby'
     assert not any(row.get(RUN_FIELD) for row in lane.conversations_of_owner().values())
 
 
@@ -931,66 +736,11 @@ def test_a_chain_is_checked_with_one_read_of_each_kind(monkeypatch):
     assert len(read) == len(set(read)) == len(UNITS)
 
 
-def test_a_release_takes_back_only_its_own_unit(monkeypatch):
-    """The held scan visits every unit of a chain on its own; one release never adds a chain's worth of work to
-    a scan page or its deadline."""
-    lane = build_lane(monkeypatch, SCRAPS)
-    lane.held(*UNITS)
-    admit(monkeypatch)
-    released = counted('release', 'released')
-    assert lane.release(unit=UNITS[5])
-    assert [lane.row(unit)['projection_state'] for unit in UNITS].count('pending') == 1
-    assert lane.row(UNITS[5])['projection_state'] == 'pending'
-    assert counted('release', 'released') == released + 1
-
-
-def test_a_refusal_found_on_release_is_counted_once(lane, monkeypatch):
-    """Counted after the commit, once: the row notes it, so later scan passes do not count it again; a release
-    clears the note."""
-    lane.held()  # a live-target hold: nothing counted a placement refusal for it yet
-    tombstone(lane, 'deleted-elsewhere', CAPTURE_AT - 3600, CAPTURE_AT + 86400)
-    admit(monkeypatch)
-    refused = counted('release', 'deleted_nearby')
-    assert unchanged_after_release(lane) == {lane.result_key}
-    assert lane.row()['placement_refusal'] == 'placement_deleted_nearby'
-    assert counted('release', 'deleted_nearby') == refused + 1
-    assert not unchanged_after_release(lane)
-    assert counted('release', 'deleted_nearby') == refused + 1
-    del lane.client.rows[('users', OWNER, 'deleted_conversations', 'deleted-elsewhere')]
-    assert lane.release()
-    assert lane.row()['placement_refusal'] is None
-
-
-def test_a_retried_release_counts_only_what_its_committed_attempt_found(lane, monkeypatch):
-    """An attempt lost to contention leaves no refusal behind: the deletion it saw is gone by the retry, which
-    places the unit and counts only the release."""
-    lane.held()
-    gone = ('users', OWNER, 'deleted_conversations', 'deleted-elsewhere')
-    tombstone(lane, gone[3], CAPTURE_AT - 3600, CAPTURE_AT + 86400)
-    admit(monkeypatch)
-    store, rows = lane.projector.store, lane.client.rows
-    run = store.run
-
-    def contended(operation, **options):
-        before = deepcopy(rows)
-        run(operation, **options)  # lost: none of its writes land
-        rows.clear()
-        rows.update({key: value for key, value in before.items() if key != gone})
-        return run(operation, **options)
-
-    monkeypatch.setattr(store, 'run', contended)
-    refused, released = counted('release', 'deleted_nearby'), counted('release', 'released')
-    assert lane.release()
-    assert (counted('release', 'deleted_nearby'), counted('release', 'released')) == (refused, released + 1)
-    assert lane.row().get('placement_refusal') is None
-
-
 @pytest.mark.parametrize('service', ['backend_integration', 'backend_sync', 'sync'])
-@pytest.mark.parametrize('path', sorted(missing_target_placement.OUTCOMES))
-def test_placement_counter_survives_every_cloud_run_scrape_filter(service, path):
+def test_placement_counter_survives_every_cloud_run_scrape_filter(service):
     config = yaml.safe_load((BACKEND / f'deploy/cloud_run_gmp_{service}.yaml').read_text())
-    for outcome in missing_target_placement.OUTCOMES[path]:
-        labels = {'__name__': 'omi_batch_pipeline_missing_target_placement_total', 'path': path, 'outcome': outcome}
+    for outcome in missing_target_placement.OUTCOMES:
+        labels = {'__name__': 'omi_batch_pipeline_missing_target_placement_total', 'outcome': outcome}
         for rule in config['spec']['endpoints'][0]['metricRelabeling']:
             value = ';'.join(labels.get(label, '') for label in rule['sourceLabels'])
             matched = re.fullmatch(rule['regex'], value) is not None
@@ -1014,12 +764,11 @@ def test_speech_in_another_conversation_the_user_deleted_stays_held(lane, monkey
     # The user deleted a different conversation that began an hour before this capture and ran over it.
     tombstone(lane, 'deleted-elsewhere', CAPTURE_AT - 3600, CAPTURE_AT + 2 * 86400)
     admit(monkeypatch)
-    forward, release = counted('forward', 'deleted_nearby'), counted('release', 'deleted_nearby')
+    forward = counted('deleted_nearby')
     lane.assign()
     assert_held(lane, 'placement_deleted_nearby')
-    assert counted('forward', 'deleted_nearby') == forward + 1
+    assert counted('deleted_nearby') == forward + 1
     assert not unchanged_after_release(lane)
-    assert counted('release', 'deleted_nearby') == release  # counted once, by the forward path that stored it
 
 
 WINDOW = guard.DELETION_WINDOW_SECONDS
@@ -1062,12 +811,11 @@ def test_a_soft_deleted_conversation_within_12_hours_holds_the_unit(lane, monkey
         'deleted': True,
     }
     admit(monkeypatch)
-    forward, release = counted('forward', 'deleted_nearby'), counted('release', 'deleted_nearby')
+    forward = counted('deleted_nearby')
     lane.assign()
     assert_held(lane, 'placement_deleted_nearby')
-    assert counted('forward', 'deleted_nearby') == forward + 1
+    assert counted('deleted_nearby') == forward + 1
     assert not unchanged_after_release(lane)
-    assert counted('release', 'deleted_nearby') == release  # counted once, by the forward path that stored it
 
 
 @pytest.mark.parametrize('start, end', [(-13 * 3600, 5), (-13 * 3600, 0), (DURATION, 13 * 3600 + DURATION)])
@@ -1091,12 +839,11 @@ def test_a_full_page_of_conversations_around_the_capture_holds_it_with_its_own_r
             'created_at': moment(CAPTURE_AT - 3 * 3600 - index)
         }
     admit(monkeypatch)
-    forward, release = counted('forward', 'window_full'), counted('release', 'window_full')
+    forward = counted('window_full')
     lane.assign()
     assert_held(lane, 'placement_window_full')
-    assert counted('forward', 'window_full') == forward + 1
+    assert counted('window_full') == forward + 1
     assert not unchanged_after_release(lane)
-    assert counted('release', 'window_full') == release  # counted once, by the forward path that stored it
 
 
 def test_tombstone_times_are_trusted_from_12_hours_after_their_first_production_deploy():
@@ -1148,7 +895,7 @@ def test_a_unit_within_the_grouping_gap_of_another_conversation_stays_held(lane,
     existing(lane, 'other', CAPTURE_AT + low, CAPTURE_AT + high, **fields)
     before_row = deepcopy(lane.client.rows[('users', OWNER, 'conversations', 'other')])
     admit(monkeypatch)
-    forward, release = counted('forward', 'near_existing'), counted('release', 'near_existing')
+    forward = counted('near_existing')
     lane.assign()
     assert lane.conversations_of_owner()['other'] == before_row
     if not held:
@@ -1156,35 +903,14 @@ def test_a_unit_within_the_grouping_gap_of_another_conversation_stays_held(lane,
         return
     assert_held(lane, 'placement_near_existing')
     assert set(lane.conversations_of_owner()) == {'other'}
-    assert counted('forward', 'near_existing') == forward + 1
+    assert counted('near_existing') == forward + 1
     assert not unchanged_after_release(lane)
-    assert counted('release', 'near_existing') == release  # counted once, by the forward path that stored it
 
 
 # Rule 3: neighbours group first; a conversation under the Home word minimum is never created
 
 # Twelve one-second pieces of 13 words: 156 words together, a scrap each alone.
 SCRAPS = [(f'piece-{index:02d}', CAPTURE_AT + index * 1.5, 1.0, 13) for index in range(12)]
-
-
-def test_short_adjacent_units_become_one_conversation(monkeypatch):
-    lane = build_lane(monkeypatch, SCRAPS)
-    units = [unit[0] for unit in SCRAPS]
-    lane.held(*units)
-    admit(monkeypatch)
-    released = counted('release', 'released')
-    # The held scan visits each unit on its own; the chain decides where each lands, whatever the order.
-    for unit in units:
-        assert lane.release(unit=unit)
-    assert counted('release', 'released') == released + len(units)
-    assert all(lane.row(unit)['projection_state'] == 'pending' for unit in units)
-    for unit in units:
-        lane.assign(unit)
-    owned = lane.conversations_of_owner()
-    assert len(owned) == 1
-    ((conversation_id, conversation),) = owned.items()
-    assert conversation[RUN_FIELD] == RUN
-    assert {lane.row(unit)['projection']['conversation_id'] for unit in units} == {conversation_id}
 
 
 def test_the_scrap_floor_is_the_home_word_minimum():
@@ -1197,24 +923,15 @@ def test_the_scrap_floor_is_the_home_word_minimum():
 def test_a_lone_unit_under_the_home_word_minimum_stays_held(monkeypatch, words, held):
     lane = build_lane(monkeypatch, [('piece', CAPTURE_AT, DURATION, words)])
     admit(monkeypatch)
-    forward = counted('forward', 'scrap')
+    forward = counted('scrap')
     lane.assign()
     if not held:
         assert_placed(lane)
         return
     assert_held(lane, 'placement_scrap')
-    assert counted('forward', 'scrap') == forward + 1
+    assert counted('scrap') == forward + 1
     # Release counts no words: with no row of this run beside it, a scrap stays held.
-    released = counted('release', 'scrap')
     assert not unchanged_after_release(lane)
-    assert counted('release', 'scrap') == released  # counted once, by the forward path that stored it
-
-
-def test_words_not_audio_length_decide_a_scrap(monkeypatch):
-    lane = build_lane(monkeypatch, [('quiet', CAPTURE_AT, 110.0, 40)])
-    admit(monkeypatch)
-    lane.assign()
-    assert_held(lane, 'placement_scrap')
 
 
 def test_a_scrap_beyond_the_grouping_gap_stays_held(monkeypatch):
@@ -1366,7 +1083,7 @@ def test_an_unclear_neighbour_is_never_counted(monkeypatch, order, why, subtype)
     assert lane.row('b')['projection']['state'] == 'quarantined'
     assert not any(row.get(RUN_FIELD) for row in lane.conversations_of_owner().values())
     if subtype:
-        assert lane.row('b')['placement_refusal'] == subtype
+        assert lane.why('b') == subtype.removeprefix('placement_')
 
 
 def test_speech_not_audio_links_a_neighbour(monkeypatch):
@@ -1551,7 +1268,7 @@ def test_only_a_row_this_run_absorbed_into_its_own_live_row_is_no_deletion(monke
         lane.assign('late')
         assert words_of(rows[survivor]) == 380
     else:
-        assert lane.row('late')['placement_refusal'] == 'placement_deleted_nearby'
+        assert lane.why('late') == 'deleted_nearby'
 
 
 def test_a_deletion_anywhere_along_this_runs_merges_wins(monkeypatch):
@@ -1588,7 +1305,7 @@ def test_a_chunk_deleted_mid_run_never_comes_back(monkeypatch):
     tombstone(lane, conversation_id, row['created_at'].timestamp(), lane.clock['now'])
     for unit in UNITS[4:]:
         assert not lane.release(unit=unit)
-        assert lane.row(unit)['placement_refusal'] == 'placement_deleted_nearby'
+        assert lane.why(unit) == 'deleted_nearby'
     assert not lane.conversations_of_owner()
 
 
@@ -1722,7 +1439,7 @@ def test_a_member_is_counted_as_build_incoming_builds_it(monkeypatch, case, expe
     speech = missing_target_placement._neighbour_speech(
         lane.projector, missing_target_placement._survey(lane.projector.store, job, RUN)
     )
-    found = speech({'segment_id': 'm'})
+    found = speech({'segment_id': 'm', 'capture_at': CAPTURE_AT})
     assert [found] == (built or [(found[0], found[1], 0)])
 
 
@@ -1826,19 +1543,6 @@ UNITS = [unit[0] for unit in SCRAPS]
 ORDERS = [[*range(5, 12), *range(5)], [11, 0, 6, 3, 9, 1, 10, 4, 7, 2, 8, 5]]
 
 
-def test_a_chain_released_middle_first_lands_as_one_listed_conversation(monkeypatch):
-    lane = build_lane(monkeypatch, SCRAPS)
-    lane.held(*UNITS)
-    admit(monkeypatch)
-    # The scan reaches the middle of the chain first; each unit goes back on its own visit.
-    for unit in UNITS[5:] + UNITS[:5]:
-        assert lane.release(unit=unit)
-    for unit in UNITS[5:] + UNITS[:5]:
-        lane.assign(unit)
-    conversation = assert_one_conversation(lane, UNITS)
-    assert words_of(conversation) == 156 and listed_on_home(conversation)
-
-
 @pytest.mark.parametrize('order', ORDERS)
 def test_a_chain_lands_as_one_conversation_whatever_order_its_units_release_in(monkeypatch, order):
     lane = build_lane(monkeypatch, SCRAPS)
@@ -1852,30 +1556,6 @@ def test_a_chain_lands_as_one_conversation_whatever_order_its_units_release_in(m
         assert listed_on_home(row) is (words_of(row) >= guard.MIN_HOME_WORDS)
     conversation = assert_one_conversation(lane, UNITS)
     assert words_of(conversation) == 156 and listed_on_home(conversation)
-
-
-def test_a_chain_under_the_minimum_stays_held_whatever_order_its_units_release_in(monkeypatch):
-    short = SCRAPS[:11]  # 143 words
-    lane = build_lane(monkeypatch, short)
-    lane.held(*UNITS[:11])
-    admit(monkeypatch)
-    for index in (5, 0, 10, 3, 8, 1, 9, 4, 7, 2, 6):
-        assert lane.release(unit=UNITS[index])
-        lane.assign(UNITS[index])
-        assert_held(lane, 'placement_scrap', unit=UNITS[index])
-    assert not lane.conversations_of_owner()
-
-
-def test_a_placed_conversation_stays_off_home_until_it_holds_the_minimum(monkeypatch):
-    lane = build_lane(monkeypatch, SCRAPS)
-    admit(monkeypatch)
-    for count, unit in enumerate(UNITS, 1):
-        lane.assign(unit)
-        (row,) = lane.conversations_of_owner().values()
-        short = count * 13 < guard.MIN_HOME_WORDS
-        assert row.get('home_hidden') is short
-        assert row.get('home_hidden_reason') == ('below_word_minimum' if short else None)
-        assert listed_on_home(row) is not short
 
 
 @pytest.mark.parametrize('edit', [{'user_title': 'Renamed'}, {'starred': True}])
@@ -1895,45 +1575,6 @@ def test_a_scrap_beside_a_conversation_the_user_edited_stays_held(monkeypatch, e
     assert lane.client.rows[key] == edited
     for unit in UNITS[6:]:
         assert not lane.release(unit=unit)
-
-
-def test_a_held_scrap_joins_this_runs_row_once_one_lands_beside_it(monkeypatch):
-    lane = build_lane(monkeypatch, SCRAPS)
-    early, late = UNITS[:5], UNITS[5:]
-    for unit in late:  # still being transcribed
-        lane.client.rows[(NAMESPACE + '_jobs', unit)]['state'] = 'running'
-    admit(monkeypatch)
-    for unit in early:
-        lane.assign(unit)
-        assert_held(lane, 'placement_scrap', unit=unit)  # 65 words is all the chain has so far
-    refused = counted('release', 'scrap')
-    assert not lane.release(unit=early[0])
-    assert counted('release', 'scrap') == refused  # the forward path counted it
-    for unit in late:
-        lane.client.rows[(NAMESPACE + '_jobs', unit)]['state'] = 'committed'
-    for unit in late:
-        lane.assign(unit)  # the held scraps count toward the chain: 156 words
-    (row,) = lane.conversations_of_owner().values()
-    assert words_of(row) == 91 and not listed_on_home(row)
-    for unit in early:  # this run's row is beside each now
-        assert lane.release(unit=unit)
-    for unit in early:
-        lane.assign(unit)
-    conversation = assert_one_conversation(lane, UNITS)
-    assert words_of(conversation) == 156 and listed_on_home(conversation)
-
-
-def test_chain_members_held_for_good_count_no_words(monkeypatch):
-    """A member held for a reason release never takes back never lands, so its words never reach the row."""
-    lane = build_lane(monkeypatch, SCRAPS)
-    lane.held(*UNITS)
-    for unit in UNITS[6:]:
-        lane.row(unit)['projection'].update(hold_reason='poison_head', hold_conflict_subtype=None)
-    admit(monkeypatch)
-    assert lane.release(unit=UNITS[0])
-    lane.assign(UNITS[0])  # 13 + 5 x 13 words of live-target holds; the 6 poison-held members add nothing
-    assert_held(lane, 'placement_scrap', unit=UNITS[0])
-    assert not lane.conversations_of_owner()
 
 
 def test_a_chain_landing_piece_by_piece_is_titled_once_over_all_of_it(monkeypatch):
@@ -2042,7 +1683,7 @@ def test_each_placed_row_gets_one_title_and_summary_and_nothing_else(lane, monke
     lane.assign()
     ((conversation_id, row),) = lane.conversations_of_owner().items()
     marker = row['idle_backlog']
-    assert marker['mode'] == 'title_emoji' and marker['overview'] is True and marker['run'] == RUN
+    assert marker['mode'] == 'title_emoji' and marker['overview'] is True
     assert marker['conversation_id'] == conversation_id and not marker['opened_at']
     assert row['processing_tier'] == 'historical' and row['summary_blocked_reason'] == 'idle_backlog'
     assert row['structured']['title_provenance'] == 'server_minimum' and row['structured']['title']
@@ -2075,7 +1716,6 @@ def test_a_failed_title_call_is_retried_a_bounded_number_of_times(lane, monkeypa
     good = '{"title": "Launch plan", "overview": "They set dates."}'
     replies = [good if attempt == succeeds_on else '{"title": "No summary"}' for attempt in range(1, 6)]
     calls = title_replies(monkeypatch, replies)
-    failed = counted('title', 'failed')
     claims = [process_automatically(lane, monkeypatch, conversation_id).claim_title for _ in range(5)]
     row = lane.conversations_of_owner()[conversation_id]
     if succeeds_on:
@@ -2085,95 +1725,6 @@ def test_a_failed_title_call_is_retried_a_bounded_number_of_times(lane, monkeypa
         assert claims == [True, True, True, False, False]  # three attempts, then the stand-in stays
         assert row['structured']['title_provenance'] == 'server_minimum'
     assert len(calls) == row['idle_backlog']['title_attempts'] == claims.count(True)
-    assert counted('title', 'failed') == failed + (succeeds_on or 4) - 1
-
-
-def test_the_post_step_listing_finds_placed_rows_still_without_a_summary(monkeypatch, capsys):
-    """A single-piece row whose title call failed has no later join to retry it: the post-step listing names it,
-    and ``--retitle`` takes the title claim and titles it through minimal redrive's operator title path. A row
-    still waiting once the step has drained is a failure to undo."""
-    from scripts import missing_target_placement_rows as listing
-
-    lone, done = ('lone', CAPTURE_AT + 3600, DURATION), ('done', CAPTURE_AT + 7200, DURATION)
-    lane = build_lane(monkeypatch, [*SCRAPS, lone, done])
-    lane.held(*UNITS, 'lone', 'done')
-    admit(monkeypatch)
-    for unit in (UNITS[0], 'lone', 'done'):  # the first piece of a chain still landing, and two lone rows
-        assert lane.release(unit=unit)
-        lane.assign(unit)
-    ids = {unit: lane.row(unit)['projection']['conversation_id'] for unit in (UNITS[0], 'lone', 'done')}
-    calls = title_replies(
-        monkeypatch, ['{"title": "Launch plan", "overview": "They set dates."}', '{"title": "No summary"}']
-    )
-    process_automatically(lane, monkeypatch, ids['done'])
-    process_automatically(lane, monkeypatch, ids['lone'])  # fails; nothing triggers this row again
-    for other in ({}, {RUN_FIELD: f'{RUN}-later'}):  # an ordinary row, and one from another run
-        lane.client.rows[('users', OWNER, 'conversations', f'other{len(other)}')] = {**other, 'structured': {}}
-    rows = listing.run_rows(QueryFake(lane.client.rows), OWNER, RUN)
-    assert {row['id']: listing.status(row) for row in rows} == {
-        ids[UNITS[0]]: 'waiting',
-        ids['lone']: 'untitled',
-        ids['done']: 'titled',
-    }
-    retitled = []
-    monkeypatch.setattr(listing, 'get_firestore_client', lambda: QueryFake(lane.client.rows))
-    monkeypatch.setattr(listing, 'title_new_conversation', lambda uid, cid: retitled.append((uid, cid)) or 'titled')
-    assert listing.main(['--uid', OWNER, '--run', RUN]) == 0 and not retitled
-    out = capsys.readouterr().out
-    assert f'untitled {ids["lone"]}' in out and f'waiting {ids[UNITS[0]]}' in out
-    assert listing.main(['--uid', OWNER, '--run', RUN, '--drained']) == 1
-    # The automatic call claimed a moment ago may still be running: the operator claim waits out its lease.
-    assert listing.main(['--uid', OWNER, '--run', RUN, '--retitle']) == 0 and not retitled
-    lone_row = lane.client.rows[('users', OWNER, 'conversations', ids['lone'])]
-    lone_row['idle_backlog']['title_claimed_at'] -= timedelta(seconds=TITLE_CLAIM_LEASE_SECONDS)
-    assert listing.main(['--uid', OWNER, '--run', RUN, '--retitle']) == 0
-    assert retitled == [(OWNER, ids['lone'])]
-    # The operator claim spends every automatic attempt, so no automatic call races it.
-    assert lone_row['idle_backlog']['title_attempts'] == OVERVIEW_TITLE_ATTEMPTS
-    process_automatically(lane, monkeypatch, ids['lone'])
-    assert len(calls) == 2
-    # Only a stand-in title outside the Home gate is claimed: never a titled row, never a waiting one.
-    done_row = lane.client.rows[('users', OWNER, 'conversations', ids['done'])]
-    done_row['idle_backlog']['title_claimed_at'] -= timedelta(seconds=TITLE_CLAIM_LEASE_SECONDS)
-    assert not any(claim_operator_title(OWNER, ids[unit]) for unit in (UNITS[0], 'done'))
-
-
-def test_the_listing_flags_a_title_a_later_piece_of_its_chain_never_reached(monkeypatch):
-    """The first piece to land with the minimum is titled at once, so a later piece that joins is not in its title.
-    The claim stores the end of the speech it covered, and the listing flags the row."""
-    from scripts import missing_target_placement_rows as listing
-
-    lane = build_lane(monkeypatch, [('a', CAPTURE_AT, 10.0), ('b', CAPTURE_AT + 20, 10.0, 40)])
-    lane.held('a', 'b')
-    admit(monkeypatch)
-    assert lane.release(unit='a')
-    lane.assign('a')
-    placed = lane.row('a')['projection']['conversation_id']
-    title_replies(monkeypatch, ['{"title": "Launch plan", "overview": "They set dates."}'])
-    process_automatically(lane, monkeypatch, placed)
-    (row,) = listing.run_rows(QueryFake(lane.client.rows), OWNER, RUN)
-    assert listing.status(row) == 'titled'
-    assert lane.release(unit='b')
-    lane.assign('b')
-    assert lane.row('b')['projection']['conversation_id'] == placed
-    (row,) = listing.run_rows(QueryFake(lane.client.rows), OWNER, RUN)
-    assert listing.status(row) == 'titled_early'
-
-
-def test_a_row_whose_processing_hold_skipped_its_title_is_listed_untitled(lane, monkeypatch):
-    """The processing hold's unchanged, late_cap and immaterial outcomes settle the hold and claim no title: the row
-    keeps its stand-in title, and the listing names it untitled for ``--retitle``."""
-    from scripts import missing_target_placement_rows as listing
-
-    admit(monkeypatch)
-    lane.assign()
-    ((placed, row),) = lane.conversations_of_owner().items()
-    assert conversations.complete_sync_processing_hold(
-        OWNER, placed, row.get('sync_content_revision'), None, firestore_client=lane.client
-    )
-    assert row['structured']['title_provenance'] == 'server_minimum'
-    (listed,) = listing.run_rows(QueryFake(lane.client.rows), OWNER, RUN)
-    assert listing.status(listed) == 'untitled'
 
 
 @pytest.mark.parametrize('words, listed', [(guard.MIN_HOME_WORDS - 1, False), (guard.MIN_HOME_WORDS, True)])

@@ -11,7 +11,6 @@ from weakref import WeakValueDictionary
 
 import httpx
 
-from config import historical_tier
 from database.redis_db import (
     get_user_webhook_db,
     user_webhook_status_db,
@@ -327,8 +326,7 @@ def _build_conversation_webhook_payload_sync(uid: str, memory: Conversation) -> 
 
 
 async def conversation_created_webhook(uid, memory: Conversation):
-    # Historical-tier rows (recovered speech among them) never announce themselves.
-    if memory.is_locked or historical_tier.is_historical(memory):
+    if memory.is_locked:
         return
 
     toggled = await run_blocking(db_executor, user_webhook_status_db, uid, WebhookType.memory_created)

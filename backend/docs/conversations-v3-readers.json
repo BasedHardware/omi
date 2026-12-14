@@ -1109,7 +1109,7 @@
   },
   "backend/utils/batch_pipeline/missing_target_placement.py:collection": {
     "policy": "storage",
-    "reason": "Release precheck: reads the owner-scoped named live target and its deletion tombstone by id, only to confirm both are absent before a held unit is reset for recorded-time placement; never returns conversation content."
+    "reason": "Operator release precheck: reads the owner-scoped named live target and its deletion tombstone by id, only to confirm both are absent before a held unit is reset for recorded-time placement; never returns conversation content."
   },
   "backend/database/missing_target_placement_reads.py:collection": {
     "policy": "both",
@@ -1119,8 +1119,8 @@
     "policy": "both",
     "reason": "Placement fence: inside the assignment transaction, reads by id the owner's rows the plan would change, to refuse any row placement did not create or that carries a user edit; never returns conversation content."
   },
-  "backend/scripts/missing_target_placement_rows.py:collection": {
+  "backend/scripts/missing_target_release.py:collection": {
     "policy": "operator",
-    "reason": "Offline operator listing after a placement pilot step: one owner's rows of one placement run (recovery_run_id), summary presence and Home gate only, to find placed rows still without a title and summary; never returns conversation content."
+    "reason": "Operator release of one account's held missing-target units: lists that owner's cards of one placement run (recovery_run_id) by state, and undo or redo sets only their Home flag; never returns conversation content."
   }
 }

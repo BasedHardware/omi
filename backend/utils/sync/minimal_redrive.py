@@ -154,7 +154,7 @@ def generate_title(uid: str, transcript: str) -> tuple[str, str]:
     return title[:120], overview[:600]
 
 
-def title_new_conversation(uid: str, conversation_id: str) -> str:
+def _title_new_conversation(uid: str, conversation_id: str) -> str:
     data = conversations_db.get_conversation(uid, conversation_id)
     if (
         not data
@@ -196,7 +196,7 @@ def finalize(uid: str, response: dict) -> None:
     """
     response.pop('_merged', None)
     created = set(response.get('new_memories') or ()) - set(response.get(_FENCED_IDS) or ())
-    outcomes = [title_new_conversation(uid, conversation_id) for conversation_id in sorted(created)]
+    outcomes = [_title_new_conversation(uid, conversation_id) for conversation_id in sorted(created)]
     logger.info(
         'event=sync_minimal_redrive_finalize created=%d updated=%d titled=%d deterministic=%d',
         len(created),
