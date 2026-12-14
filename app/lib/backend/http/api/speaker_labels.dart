@@ -61,30 +61,35 @@ typedef SpeakerLineRejectionCall = Future<ApiResult<ServerConversation>> Functio
 /// because the line's id already picks it out. That request has no "not this person" answer, so
 /// [SpeakerRejection.notPerson] clears the name.
 Future<ApiResult<ServerConversation>> rejectConversationLine(
-        String conversationId, TranscriptSegment line, SpeakerRejection kind,
-        {ApiSend? send}) =>
-    executeApi<ServerConversation>(
-      request: ApiRequest(
-        url: '${Env.apiBaseUrl}v1/conversations/${Uri.encodeComponent(conversationId)}/assign-speaker/'
-            '${line.speakerId}?${Uri(queryParameters: {
-              'assign_type': switch (kind) {
-                SpeakerRejection.notMe => 'is_user',
-                SpeakerRejection.notPerson => 'person_id',
-                SpeakerRejection.notAPerson => 'not_a_person',
-              },
-              'value': kind == SpeakerRejection.notMe ? 'false' : 'null',
-              'use_for_speech_training': 'false',
-              'start': '0',
-              'end': '1000000000',
-            }).query}',
-        method: 'PATCH',
-        body: jsonEncode({
-          'segment_ids': [line.id]
-        }),
-      ),
-      send: send,
-      decode: (body) => ServerConversation.fromJson(_object(body)),
-    );
+    String conversationId, TranscriptSegment line, SpeakerRejection kind,
+    {ApiSend? send}) {
+  final (type, value) = switch (kind) {
+    SpeakerRejection.notMe => ('is_user', 'false'),
+    SpeakerRejection.notPerson => ('person_id', null),
+    SpeakerRejection.notAPerson => ('not_a_person', null),
+  };
+  return executeApi<ServerConversation>(
+    request: ApiRequest(
+      url: '${Env.apiBaseUrl}v1/conversations/${Uri.encodeComponent(conversationId)}/assign-speaker/'
+          '${line.speakerId}?${Uri(queryParameters: {
+            'assign_type': type,
+            'value': value ?? 'null',
+            'use_for_speech_training': 'false',
+            'start': '0',
+            'end': '1000000000',
+          }).query}',
+      method: 'PATCH',
+      // The server reads the answer from the query but refuses a body without it.
+      body: jsonEncode({
+        'segment_ids': [line.id],
+        'assign_type': type,
+        'value': value,
+      }),
+    ),
+    send: send,
+    decode: (body) => ServerConversation.fromJson(_object(body)),
+  );
+}
 
 /// One person, with the server's current voice-learning state.
 Future<ApiResult<Person>> getPerson(String personId) => executeApi(

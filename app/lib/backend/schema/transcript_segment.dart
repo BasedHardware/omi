@@ -48,6 +48,9 @@ class TranscriptSegment {
   /// How this label was made: `manual`, `auto`, `carried`, or null for an unnamed speaker.
   String? speakerLabelSource;
 
+  /// Somebody put this name here, or said it is them.
+  bool get hasManualName => speakerLabelSource == 'manual' && (isUser || (personId?.isNotEmpty ?? false));
+
   TranscriptSegment({
     required this.id,
     required this.text,

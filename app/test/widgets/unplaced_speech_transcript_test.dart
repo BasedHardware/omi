@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -12,6 +13,8 @@ import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/conversation_speakers.dart';
+import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/backend/schema/message_event.dart';
 import 'package:omi/backend/schema/person.dart';
 import 'package:omi/backend/schema/recording_speakers.dart';
 import 'package:omi/backend/schema/structured.dart';
@@ -30,11 +33,13 @@ import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/capture/capture_external_actions.dart';
 import 'package:omi/services/capture/capture_seams.dart';
 import 'package:omi/services/capture/local_segment_store.dart';
+import 'package:omi/services/sockets/transcription_service.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/widgets/transcript.dart';
 
 import '../helpers/recording_speaker_fixtures.dart';
+import '../support/capture/capture_replay_world.dart';
 
 /// Speech the batch diarizer placed with no voice, on the screens that show it. Its speaker id can
 /// also be a real voice's, so a name, a count or a correction must never cross between the two.
@@ -113,23 +118,30 @@ class _Ble implements CaptureBleListeners {
 
 class _Saves extends NoopCaptureExternalActions {
   final named = <(List<String>, String, (String, String)?)>[];
+  Completer<void>? held;
   @override
   Future<bool> assignSpeaker(String conversationId, List<String> segmentIds, String personId,
       {int? speakerId, (String, String)? voice}) async {
     named.add((segmentIds, personId, voice));
+    await held?.future;
     return true;
   }
 }
 
 /// A capture in progress; nothing reaches the device or the network.
 class _Live extends CaptureProvider {
-  _Live({super.externalActions, super.excludeSpeaker, super.excludeLine})
+  _Live(
+      {super.externalActions,
+      super.excludeSpeaker,
+      super.excludeLine,
+      super.openSocket,
+      Future<void> Function()? refresh})
       : super(
           walService: _WalService(),
           connectivity: CaptureConnectivityBoundary(
               initiallyConnected: true, changes: const Stream.empty(), isConnected: () => true),
           bleListeners: _Ble(),
-          inProgressConversationLoader: () async {},
+          inProgressConversationLoader: refresh ?? () async {},
           localSegmentStore: LocalSegmentStore.disabled(),
         );
   @override
@@ -337,9 +349,11 @@ void main() {
         expect(request.method, 'PATCH');
         expect((url.queryParameters['start'], url.queryParameters['use_for_speech_training']), ('0', 'false'));
         expect(double.parse(url.queryParameters['end']!), greaterThan(24 * 3600 * 365));
-        expect(jsonDecode(request.body), {
-          'segment_ids': ['g']
-        });
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        expect(body['segment_ids'], ['g']);
+        // The server's body model (`BulkAssignSegmentsRequest`) requires the answer here too.
+        expect(body['assign_type'], url.queryParameters['assign_type']);
+        expect(body['value'] ?? 'null', url.queryParameters['value']);
       }
       expect([
         for (final request in requests)
@@ -356,13 +370,24 @@ void main() {
     late _Saves saves;
     late List<List<String>> excludedVoices;
     late List<String> excludedLines;
+    late ApiResult<ServerConversation> lineAnswer;
+    Completer<void>? lineHeld;
+    late ScriptedPureSocket socket;
+    late int refreshes;
 
-    Future<_Live> pump(WidgetTester tester, List<TranscriptSegment> rows) async {
+    setUp(() {
+      lineAnswer = ApiSuccess(_conversation([]));
+      lineHeld = null;
+      refreshes = 0;
+    });
+
+    _Live capturing(List<TranscriptSegment> rows) {
       saves = _Saves();
       excludedVoices = [];
       excludedLines = [];
       final capture = _Live(
         externalActions: saves,
+        refresh: () async => refreshes++,
         excludeSpeaker: (_, ids) async {
           excludedVoices.add(ids);
           return true;
@@ -370,10 +395,29 @@ void main() {
         excludeLine: (_, line, kind) async {
           expect(kind, SpeakerRejection.notAPerson);
           excludedLines.add(line.id);
-          return ApiSuccess(_conversation([]));
+          await lineHeld?.future;
+          return lineAnswer;
+        },
+        openSocket: (
+            {required codec,
+            required sampleRate,
+            required language,
+            required force,
+            source,
+            clientConversationId,
+            customSttConfig,
+            geolocation}) async {
+          final service = TranscriptSegmentSocketService.withSocket(sampleRate, codec, language, socket);
+          await service.start();
+          return service;
         },
       );
       capture.applyInProgressConversation(_conversation(rows));
+      return capture;
+    }
+
+    Future<_Live> pump(WidgetTester tester, List<TranscriptSegment> rows) async {
+      final capture = capturing(rows);
       tester.view.physicalSize = const Size(800, 1800);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
@@ -448,6 +492,162 @@ void main() {
       expect(excludedVoices.single, ['a', 'a2']);
       expect(excludedLines, isEmpty);
       await close(tester, capture);
+    });
+
+    List<TranscriptSegment> named({String? gapPerson = 'maya'}) => [
+          voice('a', 5, 0, personId: 'maya', source: 'manual'),
+          gap('g', 5, 10, personId: gapPerson, source: gapPerson == null ? null : 'manual'),
+          gap('h', 5, 20),
+          voice('a2', 5, 30, personId: 'maya', source: 'manual'),
+        ];
+
+    Future<void> answerNotAPerson(WidgetTester tester) async {
+      await tester.tap(find.byKey(const ValueKey('edit_speaker_label_g')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('name_speaker_not_a_person')));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('a refused "Not a Person" on an unplaced line is not shown as saved', (tester) async {
+      lineAnswer = const ApiFailure(ApiProblem(ApiProblemKind.rejected));
+      final capture = await pump(tester, named());
+      final before = people(capture);
+      await answerNotAPerson(tester);
+      expect(excludedLines, ['g']);
+      expect(people(capture), before);
+      expect(capture.taggingSegmentIds, isEmpty);
+      expect(find.byKey(const Key('name_speaker_not_a_person')), findsOneWidget, reason: 'the sheet stays to retry');
+      // Nothing is held back later either.
+      capture.applyInProgressConversation(_conversation(named()));
+      expect(people(capture)['g'], 'maya');
+      await close(tester, capture);
+    });
+
+    for (final (how, lose) in <(String, void Function(_Live))>[
+      ('is deleted', (capture) => capture.onMessageEventReceived(SegmentsDeletedEvent(segmentIds: ['g']))),
+      (
+        'is missing from a refresh',
+        (capture) => capture.applyInProgressConversation(_conversation([named().first, named().last])),
+      ),
+      (
+        'is placed with the voice',
+        (capture) => capture.applyInProgressConversation(
+            _conversation([named().first, voice('g', 5, 10, personId: 'maya', source: 'manual'), named().last])),
+      ),
+    ]) {
+      testWidgets('"Not a Person" asks for nothing when the unplaced line $how while its sheet is open',
+          (tester) async {
+        final capture = await pump(tester, named());
+        await tester.tap(find.byKey(const ValueKey('edit_speaker_label_g')));
+        await tester.pumpAndSettle();
+        lose(capture);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('name_speaker_not_a_person')));
+        await tester.pumpAndSettle();
+        expect([...excludedLines, ...excludedVoices], isEmpty);
+        expect((people(capture)['a'], people(capture)['a2']), ('maya', 'maya'));
+        await close(tester, capture);
+      });
+    }
+
+    testWidgets('a name Omi applies to the voice by itself skips unplaced lines with its id', (tester) async {
+      final capture = await pump(tester, [voice('a', 5, 0), ...named().skip(1).take(2)]);
+      await answerNotAPerson(tester);
+      capture.onMessageEventReceived(
+          SpeakerLabelSuggestionEvent(speakerId: 5, personId: 'maya', personName: 'Maya', segmentId: 'a'));
+      await tester.pumpAndSettle();
+      expect(people(capture), {'a': 'maya', 'g': null, 'h': null});
+      await close(tester, capture);
+    });
+
+    testWidgets('an answer on an unplaced line outlasts older payloads and yields to a newer name', (tester) async {
+      final capture = await pump(tester, named());
+      final beforeAnswer = capture.debugSnapshotEpoch;
+      await answerNotAPerson(tester);
+      expect(people(capture)['g'], isNull);
+      final afterAnswer = capture.debugSnapshotEpoch + 1;
+
+      capture.applyInProgressConversation(_conversation(named(gapPerson: null)), requestEpoch: afterAnswer);
+      capture.applyInProgressConversation(_conversation(named()), requestEpoch: beforeAnswer);
+      expect(people(capture)['g'], isNull, reason: 'a refresh asked for before the answer, landing last');
+      capture.onSegmentReceived([named()[1]]);
+      await tester.pumpAndSettle(const Duration(seconds: 1));
+      expect(people(capture)['g'], isNull, reason: 'and an older line from the socket');
+      expect(refreshes, 1, reason: 'which asks the server who is right');
+      expect(people(capture)['a'], 'maya');
+
+      capture.applyInProgressConversation(_conversation(named()));
+      expect(people(capture)['g'], 'maya', reason: 'named again since, on another device');
+      await close(tester, capture);
+    });
+
+    testWidgets('naming an unplaced line again after "Not a Person" keeps the new name', (tester) async {
+      final capture = await pump(tester, named());
+      await answerNotAPerson(tester);
+      saves.held = Completer<void>();
+      final renamed = capture.assignSpeakerToConversation(5, 'maya', 'Maya', ['g'], applyToSpeaker: true);
+      capture.onSegmentReceived([voice('b', 6, 40)]);
+      await tester.pump();
+      expect(people(capture)['g'], 'maya', reason: 'while it is being saved');
+      saves.held!.complete();
+      expect(await renamed, isTrue);
+      capture.onSegmentReceived([voice('b2', 6, 50)]);
+      await tester.pumpAndSettle();
+      expect(people(capture)['g'], 'maya');
+      await close(tester, capture);
+    });
+
+    testWidgets('"Is this Maya?" is asked on the voice, not on unplaced speech, and survives its answer',
+        (tester) async {
+      final capture = await pump(tester, [voice('a', 5, 0), ...named().skip(1).take(2)]);
+      // The live page asks beside a line once the recording has photos.
+      capture.photos = [ConversationPhoto(id: 'photo', base64: '', createdAt: DateTime(2026))];
+      // One question is kept per speaker id: the line's first, then the voice's.
+      for (final (id, asked) in [('h', false), ('a', true)]) {
+        capture.onMessageEventReceived(SpeakerLabelSuggestionEvent(
+            speakerId: 5, personId: '', personName: 'Maya', segmentId: id, suggestedPersonId: 'maya'));
+        await tester.pumpAndSettle();
+        expect(capture.suggestionsBySegmentId.keys, [id]);
+        expect(find.byKey(ValueKey('suggestion_$id')), asked ? findsOneWidget : findsNothing);
+      }
+      await answerNotAPerson(tester);
+      expect(find.byKey(const ValueKey('suggestion_a')), findsOneWidget);
+      await close(tester, capture);
+    });
+
+    testWidgets('"Not a Person" on an unplaced line forgets the name chosen for it, not the one for the voice',
+        (tester) async {
+      final capture = await pump(tester, [voice('a', 5, 0), gap('g', 5, 10)]);
+      for (final id in ['a', 'g']) {
+        expect(await capture.assignSpeakerToConversation(5, 'maya', 'Maya', [id], applyToSpeaker: true), isTrue);
+      }
+      await tester.pumpAndSettle();
+      await answerNotAPerson(tester);
+      capture.onSegmentReceived([
+        gap('g2', 5, 20)..speaker = 'BATCH_UNASSIGNED_unit_g',
+        voice('a2', 5, 30),
+      ]);
+      await tester.pumpAndSettle();
+      expect(people(capture), {'a': 'maya', 'g': null, 'g2': null, 'a2': 'maya'});
+      await close(tester, capture);
+    });
+
+    test('"Not a Person" on an unplaced line marks and reports only that line', () async {
+      socket = ScriptedPureSocket();
+      final capture = capturing(const []);
+      addTearDown(capture.dispose);
+      await capture.changeAudioRecordProfile(audioCodec: BleAudioCodec.opus, sampleRate: 16000);
+      capture.applyInProgressConversation(_conversation(named()));
+      lineHeld = Completer<void>();
+      final answer = capture.assignSpeakerToConversation(5, '', '', ['g'], notAPerson: true, lineOnly: true);
+      expect(capture.taggingSegmentIds, ['g']);
+      lineHeld!.complete();
+      expect(await answer, isTrue);
+      expect(capture.taggingSegmentIds, isEmpty);
+      final sent = [for (final text in socket.sentText) jsonDecode(text) as Map<String, dynamic>]
+          .singleWhere((message) => message['type'] == 'speaker_assigned');
+      expect(sent['assign_type'], 'not_a_person');
+      expect(sent['segment_ids'], ['g']);
     });
   });
 }
