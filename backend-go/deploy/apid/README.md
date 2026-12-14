@@ -53,6 +53,21 @@ redisPasswordSecret: {name: prod-omi-backend-secrets, key: REDIS_DB_PASSWORD}
 redisPort: "13151"  # literal in every prod chart; the ConfigMap has no port key
 ```
 
+`values-prod.yaml` carries that wiring at two replicas with the canary enabled at
+weight 0. Release installs it only through `.github/workflows/gcp_backend.yml`:
+
+1. `mode=apid-image-only` builds `Dockerfile.apid` for linux/amd64 from the admitted
+   SHA and pushes `gcr.io/based-hardware/apid` (`<sha7>` and a `tree-v1-<tree20>` tag
+   reused while `backend-go/` is unchanged). The run summary names the digest.
+2. `mode=apid-install` with `apid_digest` checks that the image carries the admitted
+   revision or backend-go tree and that the `prod-omi-apid` account exists, then runs
+   `helm upgrade --install prod-omi-apid` with `--set canary.weight=0
+   --set trafficEnabled=false` after `values-prod.yaml`, and verifies 2/2 ready pods
+   on that digest and the `prod-apid-neg` annotation. It sends no traffic.
+3. `mode=apid-rollback` with `apid_helm_revision` restores an earlier weight-0 revision.
+
+Install and rollback hold `prod-train`; the image publish does not.
+
 Firestore access is read-only. The canary route reads
 `desktop_update_policy/current` in `based-hardware` / `omi-uc1` and the
 `omi_flags` collection (for `maintenance_notice`) in `based-hardware` /
