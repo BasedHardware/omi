@@ -291,7 +291,8 @@ _WalIdentity? _identity(String owner, Wal wal) {
       wal.holdForUser ||
       wal.onDeviceOnly ||
       wal.isSyncing ||
-      (wal.status != WalStatus.miss && (wal.status != WalStatus.synced || wal.syncedAt != 0)) ||
+      (wal.status != WalStatus.miss &&
+          (wal.status != WalStatus.synced || wal.syncedAt != 0 && !wal.releasedByTranscriptOnly)) ||
       (wal.storage != WalStorage.disk && wal.storage != WalStorage.mem) ||
       !captureEvidenceWalClaimable(wal)) {
     return null;
