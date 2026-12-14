@@ -401,7 +401,7 @@ class FirestoreEnrichmentOutbox:
                 stamps=stamps,
             )(old)
             batch_accepted = payload.get('batch_rollout_accepted_at')
-            if type(batch_accepted) in (int, float) and batch_accepted > 0:
+            if batch_accepted is not None and type(batch_accepted) in (int, float) and batch_accepted > 0:
                 previous = (
                     old.get('batch_rollout_accepted_at') or 0
                     if old and not old.get('dormant') and old.get('batch_rollout_engine') == 'python'

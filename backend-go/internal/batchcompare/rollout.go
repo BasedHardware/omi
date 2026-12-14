@@ -19,13 +19,13 @@ type RolloutEvidence struct {
 	Summaries         map[string][]RolloutSummary    `json:"summaries"`
 }
 
-// Each durable unit may have several receipts across retries or custody epochs.
+// RolloutSettlement records a unit outcome for one attempt or custody epoch.
 type RolloutSettlement struct {
 	Outcome string    `json:"outcome"`
 	At      time.Time `json:"at"`
 }
 
-// A billed operation has one replay receipt ID and zero, one or several
+// RolloutOperation has one replay receipt ID and zero, one or several
 // distinct beneficiary units. Zero beneficiaries preserves residual billing.
 type RolloutOperation struct {
 	Receipt string   `json:"receipt"`
@@ -34,17 +34,20 @@ type RolloutOperation struct {
 	Units   []string `json:"units"`
 }
 
+// RolloutSummary records the source, stored finish, and first durable summary clocks.
 type RolloutSummary struct {
 	CaptureEnd time.Time `json:"capture_end"`
 	Finished   time.Time `json:"finished_at"`
 	Durable    time.Time `json:"durable_at"`
 }
 
+// RolloutCosts counts billed Firestore operations.
 type RolloutCosts struct {
 	Reads  uint64 `json:"reads"`
 	Writes uint64 `json:"writes"`
 }
 
+// RolloutSide contains one engine's aggregate replay evidence.
 type RolloutSide struct {
 	Completed           int          `json:"completed_units"`
 	Failed              int          `json:"failed_units"`
@@ -63,6 +66,7 @@ type RolloutSide struct {
 	Buckets             []uint64     `json:"closed_to_summary_cumulative_buckets"`
 }
 
+// RolloutReport compares matched aggregate evidence from both engines.
 type RolloutReport struct {
 	Python           RolloutSide `json:"python"`
 	Go               RolloutSide `json:"go"`
@@ -73,16 +77,15 @@ type RolloutReport struct {
 	BucketSeconds    []int64     `json:"finite_bucket_seconds"`
 }
 
-var rolloutBuckets = [...]int64{30, 60, 120, 180, 300, 600, 1800, 3600, 14400, 43200, 86400, 172800, 345600, 604800}
-
 // CompareRollout returns only aggregate evidence. The input receipts and
 // correlation keys must remain on the worker.
 func CompareRollout(python, goEvidence RolloutEvidence) (RolloutReport, error) {
-	p, pUnits, pCloses, err := summarizeRollout(python)
+	buckets := []int64{30, 60, 120, 180, 300, 600, 1800, 3600, 14400, 43200, 86400, 172800, 345600, 604800}
+	p, pUnits, pCloses, err := summarizeRollout(python, buckets)
 	if err != nil {
 		return RolloutReport{}, err
 	}
-	g, gUnits, gCloses, err := summarizeRollout(goEvidence)
+	g, gUnits, gCloses, err := summarizeRollout(goEvidence, buckets)
 	if err != nil {
 		return RolloutReport{}, err
 	}
@@ -100,7 +103,7 @@ func CompareRollout(python, goEvidence RolloutEvidence) (RolloutReport, error) {
 		Python: p, Go: g, MatchedUnits: matchedUnits, MatchedCloses: matchedCloses, CostQualified: costQualified,
 		LatencyQualified: matchedCloses && p.InvalidClocks == 0 && g.InvalidClocks == 0 &&
 			p.Summaries == len(pCloses) && g.Summaries == len(gCloses),
-		BucketSeconds: rolloutBuckets[:],
+		BucketSeconds: buckets,
 	}, nil
 }
 
@@ -109,8 +112,8 @@ func (s *RolloutSide) setCostRatios() {
 	s.WritesPerCompleted = new(float64(s.CompletedCost.Writes) / float64(s.Completed))
 }
 
-func summarizeRollout(e RolloutEvidence) (RolloutSide, map[string]string, map[string]time.Time, error) {
-	side := RolloutSide{Buckets: make([]uint64, len(rolloutBuckets)+1)}
+func summarizeRollout(e RolloutEvidence, buckets []int64) (RolloutSide, map[string]string, map[string]time.Time, error) {
+	side := RolloutSide{Buckets: make([]uint64, len(buckets)+1)}
 	states := make(map[string]string, len(e.Units))
 	for unit, receipts := range e.Units {
 		if unit == "" {
@@ -133,31 +136,36 @@ func summarizeRollout(e RolloutEvidence) (RolloutSide, map[string]string, map[st
 	if err := side.account(e, states); err != nil {
 		return side, nil, nil, err
 	}
-	closes := make(map[string]time.Time, len(e.Summaries))
-	for key, summaries := range e.Summaries {
+	closes, err := side.observeSummaries(e.Summaries, buckets)
+	return side, states, closes, err
+}
+
+func (s *RolloutSide) observeSummaries(receipts map[string][]RolloutSummary, buckets []int64) (map[string]time.Time, error) {
+	closes := make(map[string]time.Time, len(receipts))
+	for key, summaries := range receipts {
 		if key == "" {
-			return side, nil, nil, errors.New("missing canonical close key")
+			return nil, errors.New("missing canonical close key")
 		}
 		first := firstDurable(summaries)
 		closes[key] = first.CaptureEnd
 		if first.CaptureEnd.IsZero() || first.Durable.Before(first.CaptureEnd) || !first.Finished.Equal(first.CaptureEnd) {
-			side.InvalidClocks++
+			s.InvalidClocks++
 			continue
 		}
-		side.Summaries++
+		s.Summaries++
 		elapsed := first.Durable.Sub(first.CaptureEnd)
-		bucket := len(rolloutBuckets)
-		for i, boundary := range rolloutBuckets {
+		bucket := len(buckets)
+		for i, boundary := range buckets {
 			if elapsed <= time.Duration(boundary)*time.Second {
 				bucket = i
 				break
 			}
 		}
-		for i := bucket; i < len(side.Buckets); i++ {
-			side.Buckets[i]++
+		for i := bucket; i < len(s.Buckets); i++ {
+			s.Buckets[i]++
 		}
 	}
-	return side, states, closes, nil
+	return closes, nil
 }
 
 func rolloutUnitState(receipts []RolloutSettlement) (string, error) {
@@ -241,7 +249,7 @@ func (s *RolloutSide) allocate(op RolloutOperation, states map[string]string) er
 		if uint64(i) < op.Count%n {
 			amount++
 		}
-		dest := &s.Unattributed
+		var dest *RolloutCosts
 		switch states[unit] {
 		case "settled":
 			dest = &s.CompletedCost

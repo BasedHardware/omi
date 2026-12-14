@@ -1,3 +1,4 @@
+# LIFECYCLE: permanent
 """Application telemetry for the Go Batch rollback guard."""
 
 import os
