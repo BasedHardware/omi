@@ -9279,6 +9279,7 @@
             }
         }
     },
+    "mcpSignInNeeded": "За ову везу потребна је нова пријава.",
     "mcpConnectionFailed": "Неуспело повезивање на MCP сервер",
     "authorizingMcpServer": "Аутентификовање…",
     "whereDidYouHearAboutOmi": "Како си сазнао за нас?",

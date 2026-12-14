@@ -1353,9 +1353,9 @@ overlay:
           HOME_TRANSCRIPTION_DEADLINE_SECONDS: {value: '7200', category: config}
           HOME_TRANSCRIPTION_QUEUE_HOLD_ENABLED: {value: 'true', category: ops_kill}
           SYNC_FUTURE_CAPTURE_CLAMP_ENABLED: {value: 'true', category: rollout}
-          # SCA-3376: coverage-ticket metadata precheck, registry ramp 5% (48 h) -> 25% (48 h) -> 100% on
+          # SCA-3376: coverage-ticket metadata precheck, registry ramp 5% (48 h, clean) -> 25% (48 h) -> 100% on
           # guard readback; expander Release. Needs ENCRYPTION_SECRET (present). Rollback: '0'.
-          SYNC_RECORD_COVERAGE_PRECHECK_PERCENT: {value: '5', category: rollout}
+          SYNC_RECORD_COVERAGE_PRECHECK_PERCENT: {value: '25', category: rollout}
           RECORD_SEAL_REPAIR_FRESH_ENABLED: {value: 'true', category: ops_kill}
           RECORD_INTAKE_AGE_PRIORITY_ENABLED: {value: 'true', category: ops_kill}
           HOME_TRANSCRIPTION_MAX_AGE_SECONDS: {value: '86400', category: config}
@@ -1432,6 +1432,10 @@ overlay:
           # since batch serves at 100 and no non-serving owner remains. Rollback: '25'.
           BATCH_PIPELINE_SHADOW_PERCENT: {value: '0', category: rollout}
           STT_CAP_DISPATCH_ENFORCEMENT: {value: 'true', category: rollout}
+          # Companion cap for #28512: pace held-audio recovery below the 60 h/h and 12000/h code defaults.
+          # Rollback: remove both lines (restores 60 audio hours/h and 12000 holds/h).
+          CAP_HOLD_RECOVERY_AUDIO_HOURS_PER_HOUR: {value: '20', category: config}
+          CAP_HOLD_RECOVERY_HOLDS_PER_HOUR: {value: '3000', category: config}
           SUMMARY_DEBT_REPAIR_ENABLED: {value: 'false', category: rollout}
           # Explicit shared-speech rollback; GKE hosts remain off.
           BATCH_PIPELINE_ENABLED:
@@ -1565,6 +1569,14 @@ overlay:
             value: ''
           BUCKET_SCREEN_FRAMES:
             value: based-hardware-prod-screen-frames
+          BUCKET_CHAT_FILES:
+            value: 39o4cj6tj7rcgcoy_chat_files
+          # Keep empty until backend-runtime@based-hardware.iam.gserviceaccount.com has
+          # roles/storage.objectAdmin on gs://memories-recordings.
+          BUCKET_MEMORIES_RECORDINGS:
+            value: ''
+          BUCKET_OMIGLASS:
+            value: omi_glass_images
           LISTEN_FINALIZATION_DISPATCH_MODE:
             value: cloud_tasks
             category: reliability
@@ -1653,9 +1665,17 @@ overlay:
           BATCH_PIPELINE_REQUIRE_LIVE_TARGET_ENABLED:
             value: 'false'
             category: rollout
+          # SCA-4917: Sync serving loops on; admission and shadow percent stay 0 (David, anx ev_f2bc8da1, 2026-12-12T17:13Z). Rollback: 'false'.
           BATCH_PIPELINE_SERVING_ENABLED:
-            value: 'false'
+            value: 'true'
             category: rollout
+          # Recovery dispatch is sent to Integration's fenced handler and isolated queue.
+          BATCH_PIPELINE_RECOVERY_TASK_AUDIENCE:
+            value: https://backend-integration-hhibjajaja-uc.a.run.app
+            category: service_auth
+          BATCH_PIPELINE_RECOVERY_TASKS_QUEUE:
+            value: batch-quarantine-recovery
+            category: reliability
           BATCH_PIPELINE_SPEECH_EMPTY_MULTILINGUAL_ENABLED:
             value: 'true'
             category: rollout
@@ -2134,6 +2154,13 @@ overlay:
           BATCH_PIPELINE_SERVING_ENABLED:
             value: 'false'
             category: rollout
+          # Keep recovery dispatch pointed at Integration even while Backfill serving stays off.
+          BATCH_PIPELINE_RECOVERY_TASK_AUDIENCE:
+            value: https://backend-integration-hhibjajaja-uc.a.run.app
+            category: service_auth
+          BATCH_PIPELINE_RECOVERY_TASKS_QUEUE:
+            value: batch-quarantine-recovery
+            category: reliability
           BATCH_PIPELINE_SPEECH_EMPTY_MULTILINGUAL_ENABLED:
             value: 'true'
             category: rollout

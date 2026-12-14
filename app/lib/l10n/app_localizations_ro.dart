@@ -7674,6 +7674,9 @@ class AppLocalizationsRo extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'Această conexiune necesită o nouă autentificare.';
+
+  @override
   String get mcpConnectionFailed => 'Conectarea la serverul MCP a eșuat';
 
   @override

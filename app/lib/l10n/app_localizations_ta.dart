@@ -7697,6 +7697,9 @@ class AppLocalizationsTa extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'இந்த இணைப்புக்கு மீண்டும் உள்நுழைய வேண்டும்.';
+
+  @override
   String get mcpConnectionFailed => 'MCP சேவையகத்துடன் இணைக்க முடியவில்லை';
 
   @override

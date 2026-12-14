@@ -19,6 +19,7 @@ from utils.processing_backlog import choose, is_active, rolls
 from utils.conversations import speaker_budget
 from utils.conversations.process_conversation import process_conversation
 from utils.conversations.processing_trigger import ProcessingTrigger
+from utils.conversations.v3 import Conflict as V3Conflict
 from utils.executors import db_executor, postprocess_executor, storage_executor, run_blocking
 from utils.sync import cap_hold, cap_hold_recovery, cap_hold_reservations, cap_work_budget
 from config.backlog_release import enabled as release_enabled, upgrade_release_rolls
@@ -146,6 +147,10 @@ def _process_text(uid, identity) -> AttemptOutcome:
         return AttemptOutcome.DEFERRED if result.processing_deferred else AttemptOutcome.COMPLETE
     except FinalizationOwnedElsewhere:
         return AttemptOutcome.DEFERRED
+    except V3Conflict as error:
+        if str(error) != 'account_deletion':
+            raise
+        return AttemptOutcome.RETRY
     finally:
         store.release_item(uid, identity, lease)
 

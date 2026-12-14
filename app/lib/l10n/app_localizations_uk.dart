@@ -7651,6 +7651,9 @@ class AppLocalizationsUk extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'Для цього підключення потрібно увійти знову.';
+
+  @override
   String get mcpConnectionFailed => 'Не вдалося підключитися до сервера MCP';
 
   @override

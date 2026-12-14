@@ -716,10 +716,18 @@ def test_page_class_success_rules_pair_numerator_and_denominator_from_one_emitte
 
 
 def test_finalization_queue_rules_read_the_replicated_series_correctly():
-    """The age gauge aggregates with max; the dead-letter counter with increase."""
+    """The age reads the pod with the newest summary, since a pod that lost the lease keeps its last age."""
     for export_name, rules in _all_rule_exports().items():
         age_expr = rules["omi-capture-oldest-nonterminal"]["data"][0]["model"]["expr"]
-        assert age_expr == "max(listen_finalization_oldest_nonterminal_age_seconds)", export_name
+        assert age_expr == (
+            "max(last_over_time(listen_finalization_oldest_nonterminal_age_seconds[30m]) and on(pod) "
+            "(last_over_time(listen_finalization_summary_last_success_timestamp_seconds[30m]) == "
+            "scalar(max(last_over_time(listen_finalization_summary_last_success_timestamp_seconds[30m])))))"
+        ), export_name
+        assert rules["omi-capture-oldest-nonterminal"]["data"][0]["relativeTimeRange"]["from"] == 1800, export_name
+        panel = next(p for p in json.loads(RESILIENCE_DASHBOARD.read_text())["panels"] if p["id"] == 9)
+        (drawn,) = [t["expr"] for t in panel["targets"] if "oldest_nonterminal" in t["expr"]]
+        assert drawn == age_expr, export_name
         dead_expr = rules["omi-capture-dead-letter-surge"]["data"][0]["model"]["expr"]
         assert dead_expr == "sum(increase(listen_finalization_dead_letter_total[1h]))", export_name
 
@@ -2135,6 +2143,31 @@ def test_finalization_latched_states_have_dwell_stock_and_daily_loss_alerts():
             assert rule['annotations']['safe_next_action']
             assert rule['notification_settings']['receiver'] == 'Omi - Services Alerting (Telegram)'
             assert ('mute_time_intervals' in rule['notification_settings']) == (tier != 'page')
+
+
+def test_missing_audio_waits_warn_and_have_their_own_panel():
+    uid = 'omi-finalization-archive-waits'
+    summary = 'last_over_time(listen_finalization_summary_last_success_timestamp_seconds[30m])'
+    queries = [
+        f'max(last_over_time({metric}[30m]) and on(pod) ({summary} == scalar(max({summary}))))'
+        for metric in ('listen_finalization_oldest_archive_wait_age_seconds', 'listen_finalization_archive_waits')
+    ]
+    assert uid in json.loads((MONITORING / 'live-alert-gate.json').read_text())['uids']
+    for export_name, rules in _all_rule_exports().items():
+        rule = rules[uid]
+        assert [node['model'].get('expr') for node in rule['data'][:2]] == queries, export_name
+        assert rule['data'][2]['model']['expression'] == '$A > 86400 || $B > 50'
+        assert (rule['condition'], rule['for'], rule['isPaused']) == ('D', '1h', False)
+        # The gauges first appear with the backend-listen deploy that follows the rule import.
+        assert rule['noDataState'] == 'OK'
+        assert rule['labels'] == {**rules['omi-finalization-dead-letter-age']['labels'], 'alert_identity': uid}
+        assert rule['labels']['severity'] == 'warning'
+        assert rule['annotations']['__panelId__'] == '21'
+    panels = {panel['id']: panel for panel in json.loads(RESILIENCE_DASHBOARD.read_text())['panels']}
+    assert [target['expr'] for target in panels[21]['targets']] == queries[::-1]
+    (age_axis,) = panels[21]['fieldConfig']['overrides']
+    assert age_axis['matcher']['options'] == panels[21]['targets'][1]['legendFormat']
+    assert {'id': 'custom.axisPlacement', 'value': 'right'} in age_axis['properties']
 
 
 def test_lifecycle_pages_use_new_cohorts_freshness_and_imported_blind_companions():

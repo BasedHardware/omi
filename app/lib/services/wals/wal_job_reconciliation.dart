@@ -238,6 +238,7 @@ extension _WalJobCompletion on LocalWalSyncImpl {
                 heldChanged |= w.holdForUser;
                 if (s.result?.speechDetectedNoText == true) w.markSpeechDetectedNoText();
                 w.status = WalStatus.synced;
+                w.audioEvidence = WalAudioEvidence.serverAudio;
                 w.holdForUser = false;
                 w.jobId = null;
                 if (w.syncedAt == 0) w.syncedAt = _now().millisecondsSinceEpoch ~/ 1000;

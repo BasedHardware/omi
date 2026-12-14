@@ -7639,6 +7639,9 @@ class AppLocalizationsFa extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'این اتصال به ورود دوباره نیاز دارد.';
+
+  @override
   String get mcpConnectionFailed => 'اتصال به سرور MCP ناموفق بود';
 
   @override

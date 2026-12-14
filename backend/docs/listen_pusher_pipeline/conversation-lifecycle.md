@@ -679,7 +679,7 @@ backend-sync-backfill, backend-integration, pusher and backend-listen. The conte
 count kept_existing, added_new, transferred_from_donor, skipped_duplicate and disabled.
 
 Automatic export on first processing and on refresh skips conversations that ended more
-than 7 days ago, judged by the conversation's own clock (`recorded_end`, else
+than 3 days ago, judged by the conversation's own clock (`recorded_end`, else
 `finished_at`, else `started_at`), never processing time. Tasks stay in Omi; manual
 creation and manual export are unaffected; an untrusted or unreadable clock exports as
 before. `ACTION_ITEM_AUTO_EXPORT_AGE_GUARD_ENABLED` (default on) turns the guard off.

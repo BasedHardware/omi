@@ -7634,6 +7634,9 @@ class AppLocalizationsEt extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'See ühendus vajab uut sisselogimist.';
+
+  @override
   String get mcpConnectionFailed => 'MCP serveriga ühendamine ebaõnnestus';
 
   @override

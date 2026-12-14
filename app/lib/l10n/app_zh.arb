@@ -2416,6 +2416,7 @@
     "connectExternalAiTools": "连接外部 AI 工具",
     "mcpServerUrl": "MCP Server URL",
     "mcpServerConnected": "已成功连接 {count} 个工具",
+    "mcpSignInNeeded": "此连接需要重新登录。",
     "mcpConnectionFailed": "连接 MCP 服务器失败",
     "authorizingMcpServer": "正在授权…",
     "whereDidYouHearAboutOmi": "你是怎么知道我们的？",

@@ -7637,6 +7637,9 @@ class AppLocalizationsFi extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'Tämä yhteys vaatii uuden kirjautumisen.';
+
+  @override
   String get mcpConnectionFailed => 'MCP-palvelimeen yhdistäminen epäonnistui';
 
   @override

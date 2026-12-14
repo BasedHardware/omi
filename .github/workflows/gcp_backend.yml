@@ -22,11 +22,17 @@
 #                       The same job for release prod-omi-batchshadow (chart backend-go/deploy/batchshadowd,
 #                       same workerd image, same CI identity). Install renders an activation values
 #                       file (enabled: true) that release-identity.sh also receives.
+#   apid-image-only     Publish only the admitted linux/amd64 apid image (Dockerfile.apid).
+#   apid-install        helm upgrade --install prod-omi-apid at apid_digest with the
+#                       update-policy canary enabled at weight 0: NEG endpoints only, no traffic.
+#   apid-rollback       helm rollback prod-omi-apid to apid_helm_revision (a weight-0 revision).
 #   repair-traffic-only  Restore Cloud Run traffic to the serving revisions.
 #   recover-split       Restore the admitted inverse of a failed bound promotion.
 #   probe-app-icon      Check app-icon containment on the admitted Backend revision.
 #   go-batch-step0-handoff / go-batch-step0-handback
 #                       Run the protected owner custody operation in the serving Sync image.
+#   plan-pipeline-ledger-ttl  Show the exact production TTL target without Google credentials.
+#   enable-pipeline-ledger-ttl  Enable that policy after the protected prod approval.
 
 name: Deploy Backend to Cloud RUN
 
@@ -50,7 +56,7 @@ run-name: >-
       inputs.mode || github.event_name,
       inputs.cloud_run_service || 'all',
       inputs.release_sha || '',
-      inputs.environment == 'prod' && (inputs.mode == 'build-only' || inputs.mode == 'listend-image-only' || inputs.mode == 'workerd-image-only') && 'build' ||
+      inputs.environment == 'prod' && (inputs.mode == 'build-only' || inputs.mode == 'listend-image-only' || inputs.mode == 'workerd-image-only' || inputs.mode == 'apid-image-only') && 'build' ||
         github.event.inputs.break_glass_lock == 'true' && 'break-glass' || 'prod-train',
       inputs.service_images == '' && 'default' || 'override',
       github.event.inputs.skip_eligibility_proof == 'true' && 'bypass' || 'proof',
@@ -97,12 +103,17 @@ on:
           - workerd-rollback
           - workerd-install-batchshadow
           - workerd-rollback-batchshadow
+          - apid-image-only
+          - apid-install
+          - apid-rollback
           - repair-traffic-only
           - operator-qualify-publish
           - recover-split
           - probe-app-icon
           - go-batch-step0-handoff
           - go-batch-step0-handback
+          - plan-pipeline-ledger-ttl
+          - enable-pipeline-ledger-ttl
       deploy_targets:
         description: 'Deploy all backend surfaces or Cloud Run only'
         required: true
@@ -164,6 +175,14 @@ on:
         description: 'workerd-rollback only. Helm revision of prod-omi-workerd to restore.'
         required: false
         default: ''
+      apid_digest:
+        description: 'apid-install only. sha256 digest of gcr.io/based-hardware/apid from apid-image-only.'
+        required: false
+        default: ''
+      apid_helm_revision:
+        description: 'apid-rollback only. Helm revision of prod-omi-apid to restore.'
+        required: false
+        default: ''
       # Break-glass: the eligibility proof requires a *successful* Release
       # Eligibility push-run on this exact SHA. A flaky or red check therefore
       # poisons that SHA permanently -- rerunning does not retroactively make
@@ -202,12 +221,13 @@ on:
 # no deploy lock: one group per source commit, which serializes only duplicate builds of
 # that commit (David, 2026-12-01 release delay audit: build-only runs held prod-train and
 # closed Listen slots). break_glass_lock therefore does not apply to prod build-only.
-# listend-image-only and workerd-image-only likewise only push immutable Go images
-# (<sha7>, plus workerd's content-addressed tree tag), so they dedupe per (artifact, source
-# commit) instead of queueing behind prod-train (David, 2026-12-12, ANX ev-54fa5edae12191f2857b).
-# workerd-install/rollback, which mutate GKE, keep prod-train.
+# listend-image-only, workerd-image-only and apid-image-only likewise only push immutable Go
+# images (<sha7>, plus workerd's and apid's content-addressed tree tags), so they dedupe per
+# (artifact, source commit) instead of queueing behind prod-train (David, 2026-12-12, ANX
+# ev-54fa5edae12191f2857b). workerd-install/rollback and apid-install/rollback, which mutate
+# GKE, keep prod-train.
 concurrency:
-  group: ${{ github.event.inputs.environment == 'prod' && github.event.inputs.mode == 'build-only' && format('build-backend-prod-{0}', github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && (github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only') && format('build-{0}-prod-{1}', github.event.inputs.mode, github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'prod-train' || format('deploy-backend-stack-{0}', github.event.inputs.environment) }}
+  group: ${{ github.event.inputs.environment == 'prod' && github.event.inputs.mode == 'build-only' && format('build-backend-prod-{0}', github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && (github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'apid-image-only') && format('build-{0}-prod-{1}', github.event.inputs.mode, github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'prod-train' || format('deploy-backend-stack-{0}', github.event.inputs.environment) }}
   cancel-in-progress: false
 
 env:
@@ -250,6 +270,98 @@ env:
   X_OAUTH_REDIRECT_URI: ${{ vars.X_OAUTH_REDIRECT_URI }}
 
 jobs:
+  plan-pipeline-ledger-ttl:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'BasedHardware/omi' &&
+      github.ref == 'refs/heads/main' &&
+      (inputs.mode == 'plan-pipeline-ledger-ttl' || inputs.mode == 'enable-pipeline-ledger-ttl')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Validate TTL dispatch
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ && "$RELEASE_SHA" != 0000000000000000000000000000000000000000 ]] || {
+            echo '::error::TTL requires a non-zero, lowercase full release_sha.'
+            exit 1
+          }
+          jq -e '.inputs |
+            .environment == "prod" and .deploy_targets == "cloud-run-only" and
+            .cloud_run_service == "all" and
+            .break_glass_lock == "false" and .skip_eligibility_proof == "false" and
+            .deploy_gateway == "false" and
+            ([.release_branch, .service_images, .break_glass_confirm, .break_glass_reason]
+              | all(. == "" or . == null)) and
+            (.requested_by | test("[^[:space:]]"))' "$GITHUB_EVENT_PATH" >/dev/null
+      - name: Checkout main workflow controls and history
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          fetch-depth: 0
+          sparse-checkout: |
+            .github/scripts/verify_backend_release_admission.py
+          sparse-checkout-cone-mode: false
+      - name: Verify release eligibility and show the TTL policy target
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
+        run: |
+          set -euo pipefail
+          test "$WORKFLOW_SHA" = "$GITHUB_SHA"
+          test "$(git cat-file -t "$RELEASE_SHA")" = commit
+          git merge-base --is-ancestor "$RELEASE_SHA" "$WORKFLOW_SHA"
+          git diff --quiet "$RELEASE_SHA" "$WORKFLOW_SHA" -- \
+            .github/workflows/gcp_backend.yml .github/scripts/verify_backend_release_admission.py || {
+              echo '::error::The main workflow or admission controls differ from the pinned release_sha.'
+              exit 1
+            }
+          proof="$RUNNER_TEMP/pipeline-ledger-release-proof.json"
+          gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/release-eligibility.yml/runs?event=push&branch=main&status=completed&head_sha=${RELEASE_SHA}&per_page=100" > "$proof"
+          python3 .github/scripts/verify_backend_release_admission.py \
+            --sha "$RELEASE_SHA" --repository "$GITHUB_REPOSITORY" --workflow-runs "$proof"
+          printf 'SHA: %s\n\nProposed change: enable TTL on `projects/based-hardware/databases/omi-uc1/collectionGroups/pipeline_ledger/fields/expires_at`.\n' \
+            "$RELEASE_SHA" >> "$GITHUB_STEP_SUMMARY"
+
+  enable-pipeline-ledger-ttl:
+    needs: plan-pipeline-ledger-ttl
+    if: inputs.mode == 'enable-pipeline-ledger-ttl'
+    environment: prod
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      id-token: write
+    steps:
+      - name: Authenticate with the existing production deploy identity
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
+          service_account: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com
+          create_credentials_file: false
+          token_format: access_token
+        id: auth
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@v3
+      - name: Enable and verify the production pipeline ledger TTL
+        env:
+          CLOUDSDK_AUTH_ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
+        run: |
+          set -euo pipefail
+          target=(--project=based-hardware --database=omi-uc1 --collection-group=pipeline_ledger)
+          gcloud firestore fields ttls update expires_at "${target[@]}" --enable-ttl --quiet
+          gcloud firestore fields ttls list "${target[@]}" --format=json |
+            jq -er '.[] | select(
+              .name == "projects/based-hardware/databases/omi-uc1/collectionGroups/pipeline_ledger/fields/expires_at" and
+              .ttlConfig.state == "ACTIVE"
+            ) | [.name, .ttlConfig.state] | @tsv' | tee -a "$GITHUB_STEP_SUMMARY"
+
   validate-production-boundary:
     permissions:
       contents: read
@@ -267,7 +379,10 @@ jobs:
       github.event.inputs.mode == 'workerd-install' ||
       github.event.inputs.mode == 'workerd-rollback' ||
       github.event.inputs.mode == 'workerd-install-batchshadow' ||
-      github.event.inputs.mode == 'workerd-rollback-batchshadow'
+      github.event.inputs.mode == 'workerd-rollback-batchshadow' ||
+      github.event.inputs.mode == 'apid-image-only' ||
+      github.event.inputs.mode == 'apid-install' ||
+      github.event.inputs.mode == 'apid-rollback'
     runs-on: ubuntu-latest
     steps:
       - name: Reject unsupported production deployment boundary before side effects
@@ -322,7 +437,7 @@ jobs:
           if [[ "$CLOUD_RUN_SERVICE" != all ]]; then
             [[ "$WORKFLOW_MODE" == deploy && "$DEPLOY_TARGETS" == cloud-run-only && "$DEPLOY_ENVIRONMENT" == prod && "$BREAK_GLASS_LOCK" != true && "$SKIP_ELIGIBILITY" != true ]] || exit 1
           fi
-          if [[ "$WORKFLOW_MODE" == listend-image-only || "$WORKFLOW_MODE" == workerd-* ]]; then
+          if [[ "$WORKFLOW_MODE" == listend-image-only || "$WORKFLOW_MODE" == workerd-* || "$WORKFLOW_MODE" == apid-* ]]; then
             if [[ "$DEPLOY_ENVIRONMENT" != prod || "$SKIP_ELIGIBILITY" == true || "$BREAK_GLASS_LOCK" == true ]]; then
               echo "$WORKFLOW_MODE requires prod and normal release admission." >&2
               exit 1
@@ -573,7 +688,7 @@ jobs:
     needs: validate-production-boundary
     if: >-
       github.ref == 'refs/heads/main' &&
-      (github.event.inputs.mode == 'deploy' || github.event.inputs.mode == 'build-only' || github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow')
+      (github.event.inputs.mode == 'deploy' || github.event.inputs.mode == 'build-only' || github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow' || github.event.inputs.mode == 'apid-image-only' || github.event.inputs.mode == 'apid-install' || github.event.inputs.mode == 'apid-rollback')
     environment: ${{ github.event.inputs.environment == 'prod' && 'prod' || 'development' }}
     permissions:
       actions: 'read'
@@ -732,6 +847,7 @@ jobs:
           database: ${{ github.event.inputs.environment == 'prod' && 'omi-uc1' || vars.FIRESTORE_DATABASE_ID || '(default)' }}
           workload_identity_provider: ${{ github.event.inputs.environment == 'prod' && 'projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github' || 'projects/1031333818730/locations/global/workloadIdentityPools/omi-gha-deploy-dev/providers/github' }}
           service_account: omi-ci-index-check@based-hardware.iam.gserviceaccount.com
+          creating_wait_seconds: ${{ inputs.environment == 'prod' && inputs.mode == 'build-only' && '2400' || '0' }}
 
   # Kept out of firestore_readiness on purpose: that job is a least-privilege
   # release-proof boundary (actions:read/contents:read plus the id-token the
@@ -1587,6 +1703,362 @@ jobs:
             echo "- **Install failed; restored Helm revision \`$REVISION\`.**"
             echo "- Helm rollback never changes the database. If the restored image rejects the current migration checksums, fix forward."
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # SCA-9016: the apid image, published like workerd's. The build context is backend-go/ only,
+  # so its git tree identifies the image and a later admitted SHA with the same tree reuses
+  # the published digest. Dockerfile.apid's optional build_ca secret is only for a local
+  # build proxy; BuildKit skips the unset mount, so the hosted runner uses the image's CAs.
+  publish-apid:
+    name: Build and publish apid production image
+    needs: [validate-production-boundary, firestore_readiness]
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      inputs.mode == 'apid-image-only' &&
+      inputs.environment == 'prod' &&
+      needs.firestore_readiness.outputs.break_glass == 'false'
+    environment: prod
+    permissions:
+      contents: 'read'
+      id-token: 'write'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout admitted apid source
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.firestore_readiness.outputs.admitted_sha }}
+          persist-credentials: false
+
+      - name: Google Auth (WIF)
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
+          service_account: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com
+
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@v3
+        with:
+          project_id: ${{ vars.GCP_PROJECT_ID }}
+
+      - name: Configure Docker for GCR
+        run: gcloud auth configure-docker --quiet
+
+      - name: Publish admitted apid image
+        env:
+          ADMITTED_SHA: ${{ needs.firestore_readiness.outputs.admitted_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$ADMITTED_SHA" =~ ^[a-f0-9]{40}$ && "$(git rev-parse HEAD)" == "$ADMITTED_SHA" ]]
+          repository="gcr.io/based-hardware/apid"
+          image="$repository:${ADMITTED_SHA:0:7}"
+          # Bump recipe when the build invocation below changes, so old images are not reused.
+          recipe=v1
+          tree="$(git rev-parse "$ADMITTED_SHA:backend-go")"
+          [[ "$tree" =~ ^[a-f0-9]{40}$ ]]
+          tree_image="$repository:tree-$recipe-${tree:0:20}"
+
+          describe() {
+            gcloud container images describe "$1" --format='value(image_summary.digest)' 2>"$RUNNER_TEMP/apid-describe.err"
+          }
+          missing() {
+            grep -qF "[$1] is not found or is not a valid name" "$RUNNER_TEMP/apid-describe.err"
+          }
+          label() {
+            # A failed read is fatal and named, never mistaken for a mismatch.
+            if ! docker buildx imagetools inspect "$repository@$1" \
+                --format "{{ index .Image.Config.Labels \"$2\" }}" 2>"$RUNNER_TEMP/apid-label.err"; then
+              echo "::error::Could not read the $2 label of the apid image." >&2
+              cat "$RUNNER_TEMP/apid-label.err" >&2
+              return 1
+            fi
+          }
+
+          outcome=''
+          if digest="$(describe "$tree_image")"; then
+            [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+            if [[ "$(label "$digest" omi.apid.backend-go-tree)" != "$tree" ]]; then
+              echo "::error::Existing apid tree tag has a different backend-go tree."
+              exit 1
+            fi
+            # Keep the per-SHA tag reachable for this admitted SHA too.
+            if [[ -z "$(describe "$image")" ]]; then
+              missing "$image" || { cat "$RUNNER_TEMP/apid-describe.err" >&2; exit 1; }
+              gcloud container images add-tag --quiet "$repository@$digest" "$image"
+            fi
+            outcome=reused
+          elif ! missing "$tree_image"; then
+            cat "$RUNNER_TEMP/apid-describe.err" >&2
+            exit 1
+          elif digest="$(describe "$image")"; then
+            [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+            if [[ "$(label "$digest" org.opencontainers.image.revision)" != "$ADMITTED_SHA" ||
+                  "$(label "$digest" omi.apid.backend-go-tree)" != "$tree" ]]; then
+              echo "::error::Existing apid SHA tag has a different source revision or backend-go tree."
+              exit 1
+            fi
+            gcloud container images add-tag --quiet "$repository@$digest" "$tree_image"
+            outcome=existing
+          elif missing "$image"; then
+            docker build --platform linux/amd64 --label "org.opencontainers.image.revision=$ADMITTED_SHA" \
+              --label "omi.apid.backend-go-tree=$tree" \
+              --tag "$image" --file backend-go/Dockerfile.apid backend-go
+            docker push "$image"
+            digest="$(gcloud container images describe "$image" --format='value(image_summary.digest)')"
+            [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+            gcloud container images add-tag --quiet "$repository@$digest" "$tree_image"
+            outcome=built
+          else
+            cat "$RUNNER_TEMP/apid-describe.err" >&2
+            exit 1
+          fi
+
+          image_revision="$(label "$digest" org.opencontainers.image.revision)"
+          [[ "$(label "$digest" omi.apid.backend-go-tree)" == "$tree" ]] ||
+            { echo "::error::Published apid image does not carry backend-go tree $tree." >&2; exit 1; }
+          {
+            echo "### Apid production image published"
+            echo "- Admitted SHA: \`$ADMITTED_SHA\`"
+            echo "- Image revision: \`$image_revision\` ($outcome)"
+            echo "- backend-go tree: \`$tree\`"
+            echo "- Image: \`$repository@$digest\`"
+            echo "- Install at weight 0: \`gh workflow run gcp_backend.yml --ref main -f environment=prod -f mode=apid-install -f release_sha=$ADMITTED_SHA -f apid_digest=$digest -f requested_by=<lane>\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # SCA-9016: the CI route for the apid chart. apid-install sets canary.weight=0 and
+  # trafficEnabled=false on the command line after values-prod.yaml, so a run can publish the
+  # standalone NEG's endpoints but never admit traffic: only canary.py's URL-map plan routes
+  # requests, and that is a separate, separately approved step.
+  apid-helm:
+    name: Install or roll back prod apid at weight 0
+    needs: [validate-production-boundary, firestore_readiness]
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (inputs.mode == 'apid-install' || inputs.mode == 'apid-rollback') &&
+      inputs.environment == 'prod' &&
+      needs.firestore_readiness.outputs.break_glass == 'false'
+    environment: prod
+    permissions:
+      contents: 'read'
+      id-token: 'write'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      NAMESPACE: prod-omi-backend
+      # The mode allowlists the release; no other release can be named.
+      RELEASE: prod-omi-apid
+      CHART: backend-go/deploy/apid
+      REPOSITORY: gcr.io/based-hardware/apid
+      SERVICE_ACCOUNT: prod-omi-apid
+      NEG: prod-apid-neg
+      ACTION: ${{ inputs.mode == 'apid-install' && 'install' || 'rollback' }}
+    steps:
+      - name: Validate apid inputs
+        env:
+          APID_DIGEST: ${{ inputs.apid_digest }}
+          APID_HELM_REVISION: ${{ inputs.apid_helm_revision }}
+        run: |
+          set -euo pipefail
+          if [[ "$ACTION" == install ]]; then
+            [[ "$APID_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]] || { echo '::error::apid_digest must be sha256:<64 hex>.' >&2; exit 1; }
+            [[ -z "$APID_HELM_REVISION" ]] || { echo '::error::apid_helm_revision applies only to apid-rollback.' >&2; exit 1; }
+          else
+            [[ "$APID_HELM_REVISION" =~ ^[1-9][0-9]*$ ]] || { echo '::error::apid_helm_revision must be a Helm revision number.' >&2; exit 1; }
+            [[ -z "$APID_DIGEST" ]] || { echo '::error::apid_digest applies only to apid-install.' >&2; exit 1; }
+          fi
+
+      - name: Checkout admitted apid source
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.firestore_readiness.outputs.admitted_sha }}
+          persist-credentials: false
+
+      - name: Install Helm
+        uses: azure/setup-helm@v5
+        with:
+          version: v4.2.4
+
+      - name: Render the weight-0 release
+        if: env.ACTION == 'install'
+        env:
+          APID_DIGEST: ${{ inputs.apid_digest }}
+        run: |
+          set -euo pipefail
+          helm lint "$CHART" -f "$CHART/values-prod.yaml" --set-string "image.digest=$APID_DIGEST"
+          helm template "$RELEASE" "$CHART" --namespace "$NAMESPACE" -f "$CHART/values-prod.yaml" \
+            --set-string "image.digest=$APID_DIGEST" --set canary.weight=0 --set trafficEnabled=false \
+            > "$RUNNER_TEMP/apid.yaml"
+          # The rendered release must name exactly this image, account, NEG and stage 0.
+          python3 -c 'import yaml' 2>/dev/null || python3 -m pip install -q PyYAML==6.0.3
+          python3 - "$RUNNER_TEMP/apid.yaml" "$REPOSITORY@$APID_DIGEST" "$SERVICE_ACCOUNT" "$NEG" <<'PY'
+          import json, sys, yaml
+          path, image, account, neg = sys.argv[1:]
+          docs = {d["kind"]: d for d in yaml.safe_load_all(open(path)) if d}
+          pod = docs["Deployment"]["spec"]["template"]["spec"]
+          route = json.loads(docs["ConfigMap"]["data"]["route.json"])
+          annotation = json.loads(docs["Service"]["metadata"]["annotations"]["cloud.google.com/neg"])
+          assert docs["Deployment"]["spec"]["replicas"] == 2, "replicas"
+          assert [c["image"] for c in pod["containers"]] == [image], "image"
+          assert pod["serviceAccountName"] == account, "service account"
+          assert annotation == {"exposed_ports": {"8080": {"name": neg}}}, "neg"
+          assert route["weight"] == 0 and route["inverse"] == {"weight": 0}, "weight"
+          PY
+
+      - name: Google Auth (WIF)
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
+          service_account: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com
+
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@v3
+        with:
+          project_id: ${{ vars.GCP_PROJECT_ID }}
+
+      - name: Configure Docker for GCR
+        run: gcloud auth configure-docker --quiet
+
+      - name: Verify the image was built from the admitted source
+        if: env.ACTION == 'install'
+        env:
+          ADMITTED_SHA: ${{ needs.firestore_readiness.outputs.admitted_sha }}
+          APID_DIGEST: ${{ inputs.apid_digest }}
+        run: |
+          set -euo pipefail
+          tree="$(git rev-parse "$ADMITTED_SHA:backend-go")"
+          labels="$(docker buildx imagetools inspect "$REPOSITORY@$APID_DIGEST" --format '{{ json .Image.Config.Labels }}')"
+          revision="$(jq -r '."org.opencontainers.image.revision" // ""' <<< "$labels")"
+          image_tree="$(jq -r '."omi.apid.backend-go-tree" // ""' <<< "$labels")"
+          # A tree-tag reuse keeps an earlier revision label; its backend-go tree must then match.
+          if [[ "$revision" != "$ADMITTED_SHA" && "$image_tree" != "$tree" ]]; then
+            echo "::error::$REPOSITORY@$APID_DIGEST is neither revision $ADMITTED_SHA nor backend-go tree $tree." >&2
+            exit 1
+          fi
+          { echo "### Apid image"; echo "- \`$REPOSITORY@$APID_DIGEST\` revision \`$revision\`, tree \`$image_tree\`"; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Get GKE credentials
+        uses: google-github-actions/get-gke-credentials@v3
+        with:
+          cluster_name: ${{ vars.GKE_CLUSTER }}
+          location: ${{ env.REGION }}
+          project_id: ${{ vars.GCP_PROJECT_ID }}
+
+      - name: Refuse while the URL map routes traffic to apid
+        run: |
+          set -euo pipefail
+          # Helm weight 0 is only the declared stage; the URL map is what routes requests. A positive
+          # stage must be inverted with the separately approved canary.py plan --to-weight 0 first.
+          map="$(jq -r .urlMap "$CHART/canary.json")"
+          gcloud compute url-maps describe "$map" --global --project based-hardware --format=json > "$RUNNER_TEMP/url-map.json"
+          weight="$(python3 -c 'import json, sys; sys.path.insert(0, sys.argv[1]); import canary
+          print(canary.current_weight(json.load(open(sys.argv[2]))))' "$CHART" "$RUNNER_TEMP/url-map.json")"
+          [[ "$weight" == 0 ]] ||
+            { echo "::error::$map routes ${weight}% of the update-policy path to apid; apply the canary.py inverse first." >&2; exit 1; }
+          echo "- URL map \`$map\`: update-policy falls through to the backend incumbent (weight 0)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Record current release
+        id: before
+        env:
+          APID_HELM_REVISION: ${{ inputs.apid_helm_revision }}
+        run: |
+          set -euo pipefail
+          # The chart never creates the account; Workload Identity is bound to it separately.
+          if [[ "$ACTION" == install ]]; then
+            kubectl -n "$NAMESPACE" get "serviceaccount/$SERVICE_ACCOUNT" -o name ||
+              { echo "::error::ServiceAccount $NAMESPACE/$SERVICE_ACCOUNT must exist before apid-install." >&2; exit 1; }
+          fi
+          if ! status_err="$(helm -n "$NAMESPACE" status "$RELEASE" 2>&1 >/dev/null)"; then
+            # A first install has nothing to restore; any other read failure refuses.
+            if [[ "$status_err" == *"release: not found"* && "$ACTION" == install ]]; then
+              echo "revision=0" >> "$GITHUB_OUTPUT"
+              { echo "### Prod apid before"; echo "- No Helm release: first install"; } >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "::error::Cannot read the $RELEASE Helm release: $status_err" >&2
+            exit 1
+          fi
+          revision="$(helm -n "$NAMESPACE" history "$RELEASE" --max 1 -o json | jq -r '.[-1].revision')"
+          [[ "$revision" =~ ^[1-9][0-9]*$ ]] || { echo "::error::Cannot read the current $RELEASE revision." >&2; exit 1; }
+          image="$(kubectl -n "$NAMESPACE" get "deployment/$RELEASE" -o jsonpath='{.spec.template.spec.containers[0].image}')"
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+          { echo "### Prod apid before"; echo "- Helm revision: \`$revision\`"; echo "- Image: \`$image\`"; } >> "$GITHUB_STEP_SUMMARY"
+          helm -n "$NAMESPACE" history "$RELEASE" --max 5
+          if [[ "$ACTION" == rollback ]]; then
+            # A rollback may only restore a revision that admitted no traffic either.
+            helm -n "$NAMESPACE" get values "$RELEASE" --revision "$APID_HELM_REVISION" --all -o json |
+              jq -e '(.canary.weight // 0) == 0 and (.trafficEnabled // false) == false' >/dev/null ||
+              { echo "::error::Revision $APID_HELM_REVISION is not a weight-0 apid revision; refusing to restore it." >&2; exit 1; }
+          fi
+
+      - name: Install chart at weight 0
+        id: install
+        if: env.ACTION == 'install'
+        env:
+          APID_DIGEST: ${{ inputs.apid_digest }}
+        run: |
+          set -euo pipefail
+          # canary.weight and trafficEnabled are pinned here, after values-prod.yaml, on purpose.
+          helm upgrade --install "$RELEASE" "$CHART" --namespace "$NAMESPACE" \
+            -f "$CHART/values-prod.yaml" --set-string "image.digest=$APID_DIGEST" \
+            --set canary.weight=0 --set trafficEnabled=false \
+            --rollback-on-failure --wait --timeout 5m
+
+      - name: Roll back to requested revision
+        if: env.ACTION == 'rollback'
+        env:
+          APID_HELM_REVISION: ${{ inputs.apid_helm_revision }}
+        run: |
+          set -euo pipefail
+          helm -n "$NAMESPACE" rollback "$RELEASE" "$APID_HELM_REVISION" --wait --timeout 5m
+
+      - name: Verify rollout, image and NEG
+        env:
+          APID_DIGEST: ${{ inputs.apid_digest }}
+        run: |
+          set -euo pipefail
+          kubectl -n "$NAMESPACE" rollout status "deployment/$RELEASE" --timeout=5m
+          image="$(kubectl -n "$NAMESPACE" get "deployment/$RELEASE" -o jsonpath='{.spec.template.spec.containers[0].image}')"
+          ready="$(kubectl -n "$NAMESPACE" get "deployment/$RELEASE" -o jsonpath='{.status.readyReplicas}/{.spec.replicas}')"
+          neg="$(kubectl -n "$NAMESPACE" get "service/$RELEASE" -o jsonpath='{.metadata.annotations.cloud\.google\.com/neg}')"
+          route="$(kubectl -n "$NAMESPACE" get "configmap/$RELEASE-canary-route" -o jsonpath='{.data.route\.json}' 2>/dev/null || true)"
+          [[ "${ready%/*}" == "${ready#*/}" ]] || { echo "::error::Only $ready apid replicas are ready." >&2; exit 1; }
+          if [[ "$ACTION" == install ]]; then
+            [[ "$image" == "$REPOSITORY@$APID_DIGEST" ]] ||
+              { echo "::error::Deployment serves $image, not $REPOSITORY@$APID_DIGEST." >&2; exit 1; }
+            [[ "$ready" == 2/2 ]] || { echo "::error::Expected 2/2 apid replicas ready, got $ready." >&2; exit 1; }
+            jq -e --arg neg "$NEG" '. == {exposed_ports: {"8080": {name: $neg}}}' <<< "$neg" >/dev/null ||
+              { echo "::error::Service/$RELEASE does not publish the standalone NEG $NEG: $neg" >&2; exit 1; }
+            jq -e '.weight == 0' <<< "$route" >/dev/null ||
+              { echo "::error::The declared canary stage is not 0: $route" >&2; exit 1; }
+          fi
+          revision="$(helm -n "$NAMESPACE" history "$RELEASE" --max 1 -o json | jq -r '.[-1].revision')"
+          {
+            echo "### Prod $RELEASE after (${{ inputs.mode }})"
+            echo "- Helm revision: \`$revision\` (before: \`${{ steps.before.outputs.revision }}\`)"
+            echo "- Image: \`$image\`"
+            echo "- Ready: \`$ready\`"
+            echo "- NEG annotation: \`${neg:-none}\`; declared stage: \`${route:-none}\`"
+            echo "- No URL-map change: this run sends no traffic to apid."
+            if [[ "${{ steps.before.outputs.revision }}" =~ ^[1-9][0-9]*$ ]]; then
+              echo "- Roll back: \`gh workflow run gcp_backend.yml --ref main -f environment=prod -f mode=apid-rollback -f release_sha=<admitted sha> -f apid_helm_revision=${{ steps.before.outputs.revision }} -f requested_by=<lane>\`"
+            else
+              echo "- Roll back: first install, so there is no prior revision; removing the release is a separate Release decision."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Restore prior revision after a failed install
+        if: failure() && env.ACTION == 'install' && steps.install.outcome == 'success'
+        env:
+          REVISION: ${{ steps.before.outputs.revision }}
+        run: |
+          set -euo pipefail
+          if [[ "$REVISION" == 0 ]]; then
+            # First install at weight 0: nothing to restore. Leave the release for inspection.
+            echo "- **First install failed verification; no prior revision to restore. No traffic reaches apid.**" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          helm -n "$NAMESPACE" rollback "$RELEASE" "$REVISION" --wait --timeout 5m
+          kubectl -n "$NAMESPACE" rollout status "deployment/$RELEASE" --timeout=5m
+          echo "- **Install failed verification; restored Helm revision \`$REVISION\`.**" >> "$GITHUB_STEP_SUMMARY"
 
   # Plan B B2 release train: build-only from main also publishes every role image
   # (backend/Dockerfile.roles targets and listen-edge) from the admitted SHA,

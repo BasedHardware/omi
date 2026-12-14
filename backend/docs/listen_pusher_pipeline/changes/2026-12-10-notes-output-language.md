@@ -14,6 +14,13 @@ historical digest. Both agent cache-prefix variants advance to v10. Validated
 notes-16 and earlier checkpoints remain reusable for identical inputs; no saved
 notes are rewritten and no completed model work is repurchased.
 
+When reprocessing identical inputs reuses a validated checkpoint, it returns
+the notes as saved. Notes generated under notes-16 or earlier in the wrong
+language stay in that language, and saved notes-17 results retain the sections
+that survived the original post-generation filter. Checkpoint reuse preserves
+the saved notes and skips the model call. Reprocess has no option to force
+regeneration of a matching checkpoint for this language fix.
+
 Verification checklist:
 
 - [x] Reproduce the missing agent instruction in both lookup modes.

@@ -9279,6 +9279,7 @@
             }
         }
     },
+    "mcpSignInNeeded": "ఈ కనెక్షన్ కోసం మళ్లీ సైన్ ఇన్ చేయాలి.",
     "mcpConnectionFailed": "MCP సర్వర్‌కు కనెక్ట్ చేయడం విఫలమైంది",
     "authorizingMcpServer": "అధికారం ఇస్తోంది…",
     "whereDidYouHearAboutOmi": "మీరు amin గురించి ఎలా తెలుసుకున్నారు?",

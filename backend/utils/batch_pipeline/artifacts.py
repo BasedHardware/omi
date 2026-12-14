@@ -26,7 +26,13 @@ from utils.batch_pipeline.contracts import WorkItem
 from utils.batch_pipeline import leaf_timings
 from utils.batch_pipeline import voice_centroids
 from utils.batch_pipeline.artifact_reads import ArtifactReadLimit
-from utils.batch_pipeline.source_audio import MAGIC as RECORD_MAGIC, materialize, read_reference
+from utils.batch_pipeline.source_audio import (
+    MAGIC as RECORD_MAGIC,
+    MAX_REFERENCES,
+    InvalidRetainedManifest,
+    materialize,
+    read_reference,
+)
 from config.record_wal_storage import canonical_regional_bucket
 from database.storage_transport_errors import TIMEOUT_ERRORS as STORAGE_TIMEOUT_ERRORS
 from config.refactor_modes import default_on
@@ -466,6 +472,33 @@ class ArtifactStore:
 
     def load_record_plan(self, item: WorkItem, uri: str) -> dict:
         return json.loads(self._read(item, uri, 'audio', RESULT_LIMIT))
+
+    def load_record_references(self, item: WorkItem, *, read_budget=None) -> list[dict[str, Any]]:
+        """Read and verify only a staged record job's OMIRECORD1 source reference table (no audio decode)."""
+        body = self._read(item, item.audio_uri, 'audio', RESULT_LIMIT, read_budget=read_budget)
+        if not body.startswith(RECORD_MAGIC):
+            raise InvalidRetainedManifest('record job audio is not a retained source manifest')
+        try:
+            manifest = json.loads(body[len(RECORD_MAGIC) :])
+        except ValueError:
+            raise InvalidRetainedManifest('retained audio manifest is not JSON') from None
+        finally:
+            del body
+        references = manifest.get('references') if isinstance(manifest, dict) else None
+        if (
+            not isinstance(references, list)
+            or not isinstance(manifest.get('context'), dict)
+            or not 1 <= len(references) <= MAX_REFERENCES
+            or manifest.get('owner_id') != item.owner_id
+            or manifest.get('conversation_id') != item.conversation_id
+            or manifest.get('capture_at') != item.capture_at
+        ):
+            raise InvalidRetainedManifest('retained audio manifest binding mismatch')
+        result = [dict(ref) for ref in references if isinstance(ref, dict)]
+        manifest.clear()
+        if len(result) != len(references):
+            raise InvalidRetainedManifest('malformed retained audio manifest')
+        return result
 
     def fetch_audio(self, item: WorkItem, *, read_budget=None, confirm_retained_digest=False) -> bytes:
         body = self._read(item, item.audio_uri, 'audio', AUDIO_LIMIT, read_budget=read_budget)
