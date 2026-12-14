@@ -174,6 +174,19 @@ def test_symlink_out_of_the_run_directory_is_refused(tmp_path):
     assert run.overview()['scenarios'] == ['one']
 
 
+def test_compare_json_symlink_outside_the_run_directory_is_reported(tmp_path):
+    root = tmp_path / 'run'
+    make_run(root / 'base', {'one': 'failed'})
+    make_run(root / 'head', {'one': 'passed'})
+    write(tmp_path / 'compare.json', {'schema': 1})
+    os.symlink(tmp_path / 'compare.json', root / 'compare.json')
+
+    view = scenario_view.RunDir(root).overview()
+    assert view['compare'] is None
+    assert view['missing'] == [{'file': 'compare.json', 'problem': 'outside the run directory'}]
+    assert view['scenarios'] == ['one']
+
+
 # ---- server -------------------------------------------------------------------------------------
 
 

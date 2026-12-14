@@ -467,8 +467,8 @@ Output: `DIR/<arm>/` (a `scenario run` layout per arm: `base/` and `head/` in th
 
 A conversation differs when its recordings, visibility, hidden reason, words or manual end differ (final
 state). Exit 0 when no arm differs from the baseline, 1 when an outcome or a conversation differs, 2 when an arm
-errored, a metric extractor failed, or the arms could not be set up. `view DIR` shows a compare whose arms are
-named `base` and `head`; for other names open one arm's directory (`view DIR/<arm>`).
+errored, a metric extractor failed, or the arms could not be set up. `view DIR` opens all arms of a compare
+run. Use the arm picker to compare any other arm against the baseline.
 
 **Harness drift.** Every arm runs *this checkout's* harness: its checks, budget counting, verdicts and
 scenario files, vendored into each ref's worktree. `compare.json` `harness` (and a `WARNING` line) says, per

@@ -67,7 +67,10 @@ class RunDir:
         if not self.root.is_dir():
             raise NotFound(f'{root} is not a directory')
 
-        self.compare, self.compare_problem = _read_json(self._inside(self.root / 'compare.json'))
+        try:
+            self.compare, self.compare_problem = _read_json(self._inside(self.root / 'compare.json'))
+        except BadRequest:
+            self.compare, self.compare_problem = None, 'outside the run directory'
         self.arms = self._compare_arms()
 
     def _compare_arms(self) -> tuple[str, ...]:
