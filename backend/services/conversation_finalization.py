@@ -54,7 +54,6 @@ from utils.metrics import (
     register_listen_finalization_summary_metrics,
 )
 from database import finalization_due_marker_sweep as due_marker_sweep
-from database.finalization_queue_age import QueueAges
 from utils.observability.fallback import record_fallback
 from utils.observability.finalization import finalization_diagnostic_id
 from utils.observability.journeys import (
@@ -67,7 +66,6 @@ from utils.lifecycle_metrics import PhaseMetrics
 
 logger = logging.getLogger(__name__)
 _byok_phase_metrics = PhaseMetrics('omi_finalization_byok', ['state'])
-_queue_ages = QueueAges()
 
 REPLAY_OLDEST_OVERDUE_AGE = Gauge(
     'listen_finalization_replay_oldest_overdue_age_seconds',
@@ -889,7 +887,7 @@ def _publish_job_metrics(*, firestore_client: Any = None) -> None:
         now, lambda: blocked_byok(firestore_client if firestore_client is not None else get_firestore_client(), now)
     )
     try:
-        summary = jobs_db.get_finalization_job_summary(firestore_client=firestore_client, queue_ages=_queue_ages)
+        summary = jobs_db.get_finalization_job_summary(firestore_client=firestore_client)
     except Exception:
         logger.exception('listen finalization metrics query failed')
         return

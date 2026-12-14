@@ -6,7 +6,6 @@ from unittest.mock import MagicMock
 import pytest
 from prometheus_client import CollectorRegistry, generate_latest as generate_registry_latest
 
-from database.finalization_queue_age import QueueAges
 from services import conversation_finalization
 from utils import metrics
 from utils.observability import journeys
@@ -133,9 +132,6 @@ def test_listener_projects_the_closed_durable_finalization_states(monkeypatch):
     assert 'listen_finalization_oldest_blocked_byok_age_seconds 42.0' in exported
     assert 'listen_finalization_oldest_dead_letter_age_seconds 604801.0' in exported
     assert 'listen_finalization_byok_session_abandoned_last_24h 3.0' in exported
-    # One reader for the life of the process, or the walk and the wait stock would be read on every run.
-    readers = [call.kwargs['queue_ages'] for call in get_summary.call_args_list]
-    assert isinstance(readers[0], QueueAges) and readers[0] is readers[1]
     assert conversation_finalization.ARCHIVE_WAITS.collect()[0].samples[0].value == 4
     assert conversation_finalization.OLDEST_ARCHIVE_WAIT_AGE.collect()[0].samples[0].value == 259200
     backlog.labels.assert_any_call(status='dead_letter')

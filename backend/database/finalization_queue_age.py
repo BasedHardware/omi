@@ -19,8 +19,6 @@ from database.firestore_index_registry import FINALIZATION_OLDEST_NONTERMINAL_QU
 # Covers a reconcile pass, a slow task queue and one lost task.
 ARCHIVE_RECHECK_GRACE = timedelta(minutes=15)
 QUEUE_AGE_READ_CAP = 1000
-WALK_INTERVAL = timedelta(minutes=1)
-STOCK_INTERVAL = timedelta(minutes=5)
 
 
 def _wait_started_at(job: Mapping[str, Any]) -> datetime | None:
@@ -44,77 +42,46 @@ def is_scheduled_archive_wait(job: Mapping[str, Any], now: datetime) -> bool:
     return now <= min(due, checked + LIVE_ARCHIVE_IDLE_RECHECK_INTERVAL) + ARCHIVE_RECHECK_GRACE
 
 
-def _age_seconds(since: datetime | None, now: datetime) -> float:
-    return max(0.0, (now - since).total_seconds()) if since is not None else 0.0
+def oldest_queued_age_seconds(jobs_collection: Any, now: datetime) -> float:
+    """Walk the queue oldest first, in growing pages, to the first job that is not a scheduled wait.
 
-
-def _walk_past_waits(query: Any, head: Any, now: datetime) -> datetime | None:
-    """Return ``created_at`` of the first job behind ``head`` that is not a scheduled wait, or None without one.
-
-    At the cap it returns the last row read: every job not yet seen is younger, so the age can be too high but
-    never hides an older job.
+    Reads one row when the head is ordinary work. At the cap it returns the age of the last row read: every job
+    not yet seen is younger, so the number can be too high but never hides an older job.
     """
-    last, created_at, page_size, read = head, None, 10, 1
+    query = FINALIZATION_OLDEST_NONTERMINAL_QUERY.build(
+        jobs_collection, {'status': 'queued'}, field_filter_factory=FieldFilter
+    ).order_by('created_at')
+    page_size, read, age = 1, 0, 0.0
     while True:
-        snapshots = list(query.start_after(last).limit(page_size).stream())
+        snapshots = list(query.limit(page_size).stream())
         for snapshot in snapshots:
             job = snapshot.to_dict() or {}
-            created_at = parse_timestamp(job.get('created_at')) or created_at
+            created_at = parse_timestamp(job.get('created_at'))
+            if created_at is not None:
+                age = max(0.0, (now - created_at).total_seconds())
             if not is_scheduled_archive_wait(job, now):
-                return created_at
+                return age
         read += len(snapshots)
         if len(snapshots) < page_size:
-            return None
+            return 0.0
         if read >= QUEUE_AGE_READ_CAP:
-            return created_at
-        last = snapshots[-1]
+            return age
+        query = query.start_after(snapshots[-1])
         page_size = min(page_size * 10, QUEUE_AGE_READ_CAP - read)
 
 
-class QueueAges:
-    """One process's queue reads. Only timestamps are kept between runs, so a reused age keeps growing.
+def archive_wait_stock(jobs_collection: Any, now: datetime) -> dict[str, float | int]:
+    """Count queued waits, overdue ones included, and the longest wait. Both are lower bounds at the cap.
 
-    The reconcile lease moves between processes. A process without a recent read of its own always reads, so it
-    never publishes another holder's number or an empty start value.
+    Two equalities without an order need no composite index: Firestore merges the automatic field indexes.
     """
-
-    def __init__(self) -> None:
-        self._walk: tuple[datetime, datetime | None] | None = None
-        self._stock: tuple[datetime, int, datetime | None] | None = None
-
-    def oldest_queued_age_seconds(self, jobs_collection: Any, now: datetime) -> float:
-        """Age of the oldest queued job that is not a scheduled wait.
-
-        Every run reads the oldest row. If that is ordinary work, its age is exact. Only behind a scheduled wait
-        does the read walk on, at most once per ``WALK_INTERVAL``. A reused walk can be wrong for that long: a job
-        that has finished since still counts, and a job that became the oldest since is not seen yet.
-        """
-        query = FINALIZATION_OLDEST_NONTERMINAL_QUERY.build(
-            jobs_collection, {'status': 'queued'}, field_filter_factory=FieldFilter
-        ).order_by('created_at')
-        head = next(iter(query.limit(1).stream()), None)
-        if head is None:
-            return 0.0
-        job = head.to_dict() or {}
-        if not is_scheduled_archive_wait(job, now):
-            return _age_seconds(parse_timestamp(job.get('created_at')), now)
-        if self._walk is None or not timedelta(0) <= now - self._walk[0] < WALK_INTERVAL:
-            self._walk = (now, _walk_past_waits(query, head, now))
-        return _age_seconds(self._walk[1], now)
-
-    def archive_wait_stock(self, jobs_collection: Any, now: datetime) -> dict[str, float | int]:
-        """Count queued waits, overdue ones included, and the longest wait; read once per ``STOCK_INTERVAL``.
-
-        Both are lower bounds at the cap. Two equalities without an order need no composite index: Firestore
-        merges the automatic field indexes.
-        """
-        if self._stock is None or not timedelta(0) <= now - self._stock[0] < STOCK_INTERVAL:
-            query = (
-                jobs_collection.where(filter=FieldFilter('status', '==', 'queued'))
-                .where(filter=FieldFilter('last_failure_code', '==', LIVE_ARCHIVE_UNCOMMITTED))
-                .limit(QUEUE_AGE_READ_CAP)
-            )
-            started = [at for row in query.stream() if (at := _wait_started_at(row.to_dict() or {})) is not None]
-            self._stock = (now, len(started), min(started, default=None))
-        _read_at, count, oldest = self._stock
-        return {'archive_waits': count, 'oldest_archive_wait_age_seconds': _age_seconds(oldest, now)}
+    query = (
+        jobs_collection.where(filter=FieldFilter('status', '==', 'queued'))
+        .where(filter=FieldFilter('last_failure_code', '==', LIVE_ARCHIVE_UNCOMMITTED))
+        .limit(QUEUE_AGE_READ_CAP)
+    )
+    started = [at for snapshot in query.stream() if (at := _wait_started_at(snapshot.to_dict() or {})) is not None]
+    return {
+        'archive_waits': len(started),
+        'oldest_archive_wait_age_seconds': max(0.0, (now - min(started)).total_seconds()) if started else 0.0,
+    }

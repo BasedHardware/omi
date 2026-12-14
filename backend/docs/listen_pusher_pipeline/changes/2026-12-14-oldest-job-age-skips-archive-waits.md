@@ -10,7 +10,7 @@ stopped being rechecked still counts as old. The alert, its one-hour limit and i
 Two new gauges keep the waits visible on the Resilience / Fallbacks dashboard:
 `listen_finalization_archive_waits` and `listen_finalization_oldest_archive_wait_age_seconds`.
 
-Rules, read cap, cap behavior and read reuse: `../../listen_finalization_jobs.mdx` ("Reconciliation and runbook").
+Rules, read cap and cap behavior: `../../listen_finalization_jobs.mdx` ("Reconciliation and runbook").
 
 No flag and no new Firestore index. The gauges come from the process that runs the finalization reconcile loop, so
 the change takes effect when that service is deployed. The Go worker is unchanged.
