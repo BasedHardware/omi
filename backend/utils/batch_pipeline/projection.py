@@ -85,8 +85,13 @@ from utils.batch_pipeline.projection_hold_policy import quarantines_assignment_c
 from database.batch_pipeline_projection_claim import projection_claim
 from utils.batch_pipeline.scheduler import owner_key
 from utils.batch_pipeline.voice_evidence import prepare as prepare_voice_evidence
-from utils.batch_pipeline.projection_segments import projection_segments, projection_strict_spans
+from utils.batch_pipeline.projection_segments import (
+    ProjectionSegmentOverCap,
+    projection_segments,
+    projection_strict_spans,
+)
 from utils.batch_pipeline.realtime_webhooks import dispatch_batch_realtime_webhooks
+from utils.batch_pipeline.word_validation import BatchValidationError, ValidationReason
 from utils.sync.assignment_errors import (
     SyncAssignmentConflict,
     SyncAssignmentSuperseded,
@@ -1339,7 +1344,12 @@ class Projector:
         assignment conflict: quarantine receipt, watermark advance, recovery
         owns the unit, audio retained."""
         session = session or self.store.session(item.segment_id, binding, self.clock(), policy=policy)
-        receipt = persist_disposition(session, quarantined=True, hold_reason='payload_contract')
+        hold_reason = 'payload_contract'
+        if isinstance(error, ProjectionSegmentOverCap):
+            hold_reason = 'segment_over_cap'
+        elif isinstance(error, BatchValidationError) and error.reason == ValidationReason.WORD_CLOCK.value:
+            hold_reason = 'transcript_clock'
+        receipt = persist_disposition(session, quarantined=True, hold_reason=hold_reason)
         logger.warning(
             'event=batch_projection action=assignment outcome=payload_contract_quarantined exception_type=%s%s',
             error_type(error),
