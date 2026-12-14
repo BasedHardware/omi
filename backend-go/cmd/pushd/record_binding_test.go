@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"io/fs"
+	"maps"
 	"testing"
 	"time"
 
@@ -23,13 +24,8 @@ func TestRecordSettingsFollowPythonsEnvironment(t *testing.T) {
 	t.Parallel()
 	base := map[string]string{"HOSTNAME": "prod-omi-pushd-0", "OMI_ENV_STAGE": "prod"}
 	with := func(extra map[string]string) map[string]string {
-		values := map[string]string{}
-		for k, v := range base {
-			values[k] = v
-		}
-		for k, v := range extra {
-			values[k] = v
-		}
+		values := maps.Clone(base)
+		maps.Copy(values, extra)
 		return values
 	}
 	s, err := readRecordSettings(env(base))
@@ -102,7 +98,11 @@ func TestRecordStoreRefusesWithoutAProducerIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := tokens.(recordStore).Producer; got.Pod != "prod-omi-pushd-0" || got.StartedAt != 1050 {
+	store, ok := tokens.(recordStore)
+	if !ok {
+		t.Fatalf("tokens = %T", tokens)
+	}
+	if got := store.Producer; got.Pod != "prod-omi-pushd-0" || got.StartedAt != 1050 {
 		t.Fatalf("producer = %+v", got)
 	}
 }

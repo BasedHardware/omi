@@ -22,11 +22,8 @@ import (
 	"testing"
 	"time"
 
-	"cloud.google.com/go/firestore"
 	"google.golang.org/api/option"
 	gcs "google.golang.org/api/storage/v1"
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/pushdcustody"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/pushdowner"
@@ -125,9 +122,12 @@ func TestIntegratedCustodyReadsPerWindowAndRelease(t *testing.T) {
 	m := newMetrics()
 	fenceDocs := openHarnessStore(t, project, host, custodyAccounting(m))
 	tokenDocs := openHarnessStore(t, project, host, custodyTokenAccounting(m))
-	raw := rawHarnessClient(t, project, host)
+	raw := openHarnessStore(t, project, host, docstore.Accounting{Enabled: func(context.Context) bool { return false }})
 	for _, cid := range []string{"c", "lost"} {
-		if _, err := raw.Doc("users/u/conversations/"+cid).Set(t.Context(), map[string]any{"record_lane_owner": "batch_live_v1"}); err != nil {
+		ref := conversationRef(t, cid)
+		if err := raw.Fenced(t.Context(), harnessOwner("u"), "u", func(tx *docstore.Tx) error {
+			return tx.Set(ref, map[string]any{"record_lane_owner": "batch_live_v1"})
+		}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -164,13 +164,13 @@ func TestIntegratedCustodyReadsPerWindowAndRelease(t *testing.T) {
 	}
 	token := c.minted["c"]
 	held := rowOf(t, raw, "c")
-	if sessions, _ := held["record_upload_sessions"].(map[string]any); sessions[token] == nil || held["record_pushd_tokens_held"] != true {
+	if sessions := mapField(held, "record_upload_sessions"); sessions[token] == nil || held["record_pushd_tokens_held"] != true {
 		t.Fatalf("the exact token and inventory marker must be held while the socket lives: %v", held)
 	}
 	c.tail(ctx)
 	c.drain(ctx)
 	released := rowOf(t, raw, "c")
-	if sessions, _ := released["record_upload_sessions"].(map[string]any); len(sessions) != 0 || released["record_pushd_tokens_held"] != nil ||
+	if sessions := mapField(released, "record_upload_sessions"); len(sessions) != 0 || released["record_pushd_tokens_held"] != nil ||
 		value(m.custodySeals.WithLabelValues("sealed")) != 1 {
 		t.Fatalf("after the drain the token is cleared, the marker removed and the record sealed: %v", released)
 	}
@@ -193,8 +193,8 @@ func TestIntegratedCustodyReadsPerWindowAndRelease(t *testing.T) {
 	if err := r.shutdown(ctx, time.Second); err != nil {
 		t.Fatal(err)
 	}
-	sessions, _ := rowOf(t, raw, "lost")["record_upload_sessions"].(map[string]any)
-	producer, _ := sessions[lostToken].(map[string]any)
+	sessions := mapField(rowOf(t, raw, "lost"), "record_upload_sessions")
+	producer := mapField(sessions, lostToken)
 	if len(sessions) != 1 || producer["abandoned_at"] == nil {
 		t.Fatalf("the settled socket's exact token must carry abandoned_at: %v", sessions)
 	}
@@ -254,28 +254,40 @@ func openHarnessStore(t *testing.T, project, host string, accounting docstore.Ac
 	return docs
 }
 
-func rawHarnessClient(t *testing.T, project, host string) *firestore.Client {
+// harnessOwner is the docstore.Live of the harness's owner.
+type harnessOwner string
+
+func (o harnessOwner) Tenant() string { return string(o) }
+func (harnessOwner) Err() error       { return nil }
+
+func conversationRef(t *testing.T, cid string) docstore.Ref {
 	t.Helper()
-	raw, err := firestore.NewClient(t.Context(), project, option.WithEndpoint(host), option.WithoutAuthentication(),
-		option.WithGRPCDialOption(grpc.WithTransportCredentials(insecure.NewCredentials())))
+	ref, err := docstore.Doc("users", "u", "conversations", cid)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		if closeErr := raw.Close(); closeErr != nil {
-			t.Error(closeErr)
-		}
-	})
-	return raw
+	return ref
 }
 
-func rowOf(t *testing.T, raw *firestore.Client, cid string) map[string]any {
+// mapField is fields[key] as a map, or nil when absent or another type.
+func mapField(fields map[string]any, key string) map[string]any {
+	if value, ok := fields[key].(map[string]any); ok {
+		return value
+	}
+	return nil
+}
+
+func rowOf(t *testing.T, raw *docstore.Store, cid string) map[string]any {
 	t.Helper()
-	snap, err := raw.Doc("users/u/conversations/" + cid).Get(t.Context())
-	if err != nil {
+	ref := conversationRef(t, cid)
+	var fields map[string]any
+	if err := raw.FencedRead(t.Context(), harnessOwner("u"), "u", func(tx *docstore.Tx) error {
+		_, err := tx.Get(ref, &fields)
+		return err
+	}); err != nil {
 		t.Fatal(err)
 	}
-	return snap.Data()
+	return fields
 }
 
 // acceptingStorage is the GCS JSON API's multipart insert, accepting every create with a new
