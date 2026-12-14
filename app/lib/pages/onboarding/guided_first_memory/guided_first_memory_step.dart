@@ -129,6 +129,9 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
 
   /// Null on the save screen when nothing was heard: nothing to save.
   GuidedSaveWatcher? _saveWatcher;
+
+  /// When Let's Go started listening; the saved screen finds the memories made after it.
+  DateTime? _listeningSince;
   Timer? _continueTimer;
   bool _showContinue = false;
   bool _done = false;
@@ -259,6 +262,7 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
       return;
     }
     _starting = false;
+    _listeningSince = DateTime.now();
     _openQuestion(_Screen.name);
   }
 
@@ -324,7 +328,8 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
       // Closes the recording now so it is summarized, as today's step does; the watcher then asks for
       // its memories.
       watcher.addListener(_onSaveState);
-      watcher.start(_capture.finish(timeout: GuidedFirstMemoryStep.saveWindow));
+      watcher.start(_capture.finish(timeout: GuidedFirstMemoryStep.saveWindow),
+          since: _listeningSince ?? DateTime.now());
       _saveWatcher = watcher;
       _continueTimer = Timer(GuidedFirstMemoryStep.continueAfter, () {
         if (mounted) setState(() => _showContinue = true);

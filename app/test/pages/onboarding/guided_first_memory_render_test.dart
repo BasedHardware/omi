@@ -43,7 +43,7 @@ class _Source implements GuidedMemorySource {
   final GuidedMemoryLookup lookup;
 
   @override
-  Future<GuidedMemoryLookup> memoriesFor(String conversationId) async => lookup;
+  Future<GuidedMemoryLookup> memoriesFor({required DateTime since, String? conversationId}) async => lookup;
 }
 
 Memory _memory(String id, String content) => Memory(

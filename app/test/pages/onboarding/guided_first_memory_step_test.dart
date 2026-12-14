@@ -80,7 +80,7 @@ class _Source implements GuidedMemorySource {
   int asks = 0;
 
   @override
-  Future<GuidedMemoryLookup> memoriesFor(String conversationId) async {
+  Future<GuidedMemoryLookup> memoriesFor({required DateTime since, String? conversationId}) async {
     final next = script[asks < script.length ? asks : script.length - 1];
     asks++;
     return next();
@@ -624,14 +624,14 @@ void main() {
       await _leave(tester);
     });
 
-    testWidgets('Omi could not tell which talk it was: almost there at once, without a false promise', (tester) async {
+    testWidgets('the phone never learned the talk\'s id: the memories are still found by time and shown',
+        (tester) async {
       final source = await pumpStep(tester, [_found], capture: _Capture());
       await tester.pump();
-      final l10n = l10nOf(tester);
-      expect(find.text(l10n.guidedFirstMemoryAlmostName('Sam')), findsOneWidget);
-      expect(find.text(l10n.guidedFirstMemoryStillNote), findsNothing);
-      expect(find.byKey(const Key('guided_first_memory_primary')), findsOneWidget);
-      expect(source.asks, 0);
+      await tester.pump();
+      expect(source.asks, greaterThan(0));
+      expect(find.text('You like to be called Sam'), findsOneWidget);
+      expect(find.text(l10nOf(tester).guidedFirstMemoryAlmostName('Sam')), findsNothing);
       await _leave(tester);
     });
 

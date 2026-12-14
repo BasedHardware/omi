@@ -1,4 +1,4 @@
-// Loads the memories Omi saved from the guided first memory's conversation, for the save screen.
+// Loads the memories Omi saved from the guided first memory's recording, for the save screen.
 // A failed load is reported as failed, never as "nothing saved", so a reader is never told wrongly.
 import 'dart:async';
 
@@ -21,29 +21,39 @@ class GuidedMemoryLookup {
 
 /// Where the guided recording's memories come from.
 abstract class GuidedMemorySource {
-  Future<GuidedMemoryLookup> memoriesFor(String conversationId);
+  /// The memories the recording that started listening at [since] made. [conversationId] is the
+  /// recording's id when the phone learned it: an extra way in, never the only one.
+  Future<GuidedMemoryLookup> memoriesFor({required DateTime since, String? conversationId});
 }
 
-/// The reader's memories from Omi's server that came from [conversationId], oldest first.
+/// The reader's memories from Omi's server that came from the guided recording, oldest first.
+///
+/// The server stores the finished conversation under a new id, so the phone's id rarely matches.
+/// A memory counts when it came from a conversation and was made after listening started, or when
+/// its conversation id is the one the phone has.
 class ServerGuidedMemorySource implements GuidedMemorySource {
   ServerGuidedMemorySource({this.send});
 
   /// Tests stand in for the network.
   final Future<http.Response?> Function(String url, Map<String, String> headers)? send;
 
+  /// The phone's and the server's clocks can differ a little.
+  static const clockSlack = Duration(seconds: 30);
+
   @override
-  Future<GuidedMemoryLookup> memoriesFor(String conversationId) async {
+  Future<GuidedMemoryLookup> memoriesFor({required DateTime since, String? conversationId}) async {
     // A new reader has few memories and the list is newest first, so one page holds these.
     final result = await getMemoriesResult(limit: 50, send: send);
     if (!result.ok) return const GuidedMemoryLookup(ok: false);
+    final from = since.subtract(clockSlack);
+    final id = conversationId?.trim() ?? '';
     final memories = result.memories
         // An edited fact can come back as a new memory; the one it replaced is marked, not deleted.
-        .where((memory) =>
-            memory.conversationId == conversationId &&
-            !memory.deleted &&
-            memory.invalidAt == null &&
-            (memory.supersededBy ?? '').trim().isEmpty)
-        .toList()
+        .where((memory) {
+      final source = memory.conversationId?.trim() ?? '';
+      final fromThisTalk = (id.isNotEmpty && source == id) || (source.isNotEmpty && !memory.createdAt.isBefore(from));
+      return fromThisTalk && !memory.deleted && memory.invalidAt == null && (memory.supersededBy ?? '').trim().isEmpty;
+    }).toList()
       ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
     return GuidedMemoryLookup(ok: true, memories: memories);
   }
@@ -52,7 +62,7 @@ class ServerGuidedMemorySource implements GuidedMemorySource {
 /// Sample memories for the demo capture ([DemoActivationCapture]); never touches the network.
 class DemoGuidedMemorySource implements GuidedMemorySource {
   @override
-  Future<GuidedMemoryLookup> memoriesFor(String conversationId) async {
+  Future<GuidedMemoryLookup> memoriesFor({required DateTime since, String? conversationId}) async {
     if (conversationId != DemoActivationCapture.conversationId) return const GuidedMemoryLookup(ok: true);
     final now = DateTime.now();
     return GuidedMemoryLookup(ok: true, memories: [
@@ -95,8 +105,9 @@ enum GuidedSaveState {
   nothingSaved,
 }
 
-/// Waits for the recording to close, then asks for its memories until some arrive or the wait ends
-/// (ux-contract §17.9: no wait without an end; §17.2: a failure is never shown as empty).
+/// Waits for the recording to close, then asks for its memories until some arrive or [giveUpAfter]
+/// ends the wait (ux-contract §17.9: no wait without an end; §17.2: a failure is never shown as
+/// empty). It asks by time, so a recording whose id the phone never learned still finds them.
 class GuidedSaveWatcher extends ChangeNotifier {
   GuidedSaveWatcher({
     required this.source,
@@ -124,10 +135,11 @@ class GuidedSaveWatcher extends ChangeNotifier {
   List<Memory> _memories = const [];
   List<Memory> get memories => _memories;
 
-  /// Whether memories that arrive now will still show up here. False once the asks stopped, or
-  /// when Omi could not tell which conversation the talk became.
-  bool get stillChecking => _conversationId != null && !_stopped;
+  /// Whether memories that arrive now will still show up here. False once the asks stopped.
+  bool get stillChecking => !_stopped;
 
+  /// When the recording started listening: memories made after it are this recording's.
+  DateTime? _since;
   String? _conversationId;
   bool _lastAskOk = true;
   bool _asking = false;
@@ -138,8 +150,9 @@ class GuidedSaveWatcher extends ChangeNotifier {
   Timer? _giveUpTimer;
   Timer? _nextAsk;
 
-  /// Starts the wait; [finishing] is the capture's one finish().
-  void start(Future<ActivationResult> finishing) {
+  /// Starts the wait; [finishing] is the capture's one finish(), [since] when it started listening.
+  void start(Future<ActivationResult> finishing, {required DateTime since}) {
+    _since = since;
     _openWindow();
     finishing.then(_finished, onError: (Object _) => _finished(null));
   }
@@ -156,9 +169,8 @@ class GuidedSaveWatcher extends ChangeNotifier {
   /// row not shown before, it is the edited one, so the answer replaces the list. When it brings
   /// nothing new, rows it lacks are kept, so a row never vanishes while the server catches up.
   Future<void> refresh() async {
-    final id = _conversationId;
-    if (id == null || _disposed) return;
-    final lookup = await _lookup(id);
+    if (_since == null || _disposed) return;
+    final lookup = await _lookup();
     if (_disposed || !lookup.ok || lookup.memories.isEmpty) return;
     final shown = {for (final m in _memories) m.id};
     final fresh = {for (final m in lookup.memories) m.id};
@@ -189,23 +201,16 @@ class GuidedSaveWatcher extends ChangeNotifier {
       _setState(GuidedSaveState.nothingSaved);
       return;
     }
+    // Often null when the recording took longer than finish() waits: the asks go by time anyway.
     _conversationId = result?.conversationId;
-    if (_conversationId == null) {
-      // Omi could not tell which conversation the talk became, so nothing here can find its
-      // memories: say so now instead of waiting. They still land in Memories.
-      _stop();
-      _setState(GuidedSaveState.stillWriting);
-      return;
-    }
     _askNow();
   }
 
   Future<void> _askNow() async {
-    final id = _conversationId;
-    if (id == null || _asking || _stopped || _disposed) return;
+    if (_since == null || _asking || _stopped || _disposed) return;
     _nextAsk?.cancel();
     _asking = true;
-    final lookup = await _lookup(id);
+    final lookup = await _lookup();
     _asking = false;
     if (_disposed) return;
     _lastAskOk = lookup.ok;
@@ -219,9 +224,9 @@ class GuidedSaveWatcher extends ChangeNotifier {
     _nextAsk = Timer(_quiet ? quietEvery : checkEvery, _askNow);
   }
 
-  Future<GuidedMemoryLookup> _lookup(String id) async {
+  Future<GuidedMemoryLookup> _lookup() async {
     try {
-      return await source.memoriesFor(id);
+      return await source.memoriesFor(since: _since!, conversationId: _conversationId);
     } catch (_) {
       return const GuidedMemoryLookup(ok: false);
     }

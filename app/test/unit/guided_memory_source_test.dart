@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:fake_async/fake_async.dart';
@@ -17,21 +18,24 @@ class _Env extends Fake implements EnvFields {
   String get apiBaseUrl => 'https://example.test/';
 }
 
-Memory _memory(String id, String conversationId, {int second = 0, bool deleted = false, String? supersededBy}) =>
+/// Listening started at 9:00:00 in these tests; [second] counts from there.
+final _since = DateTime.utc(2026, 12, 12, 9);
+
+Memory _memory(String id, String? conversationId, {int second = 0, bool deleted = false, String? supersededBy}) =>
     Memory(
       id: id,
       uid: 'reader',
       content: 'memory $id',
       category: MemoryCategory.interesting,
-      createdAt: DateTime.utc(2026, 12, 12, 9, 0, second),
-      updatedAt: DateTime.utc(2026, 12, 12, 9, 0, second),
+      createdAt: _since.add(Duration(seconds: second)),
+      updatedAt: _since.add(Duration(seconds: second)),
       conversationId: conversationId,
       visibility: MemoryVisibility.private,
       deleted: deleted,
       supersededBy: supersededBy,
     );
 
-Map<String, dynamic> _row(String id, String conversationId,
+Map<String, dynamic> _row(String id, String? conversationId,
         {int second = 0, bool deleted = false, String? supersededBy}) =>
     _memory(id, conversationId, second: second, deleted: deleted, supersededBy: supersededBy).toJson();
 
@@ -41,11 +45,15 @@ class _Source implements GuidedMemorySource {
 
   final List<List<Memory>> script;
   int asks = 0;
+  DateTime? lastSince;
+  String? lastConversationId;
 
   @override
-  Future<GuidedMemoryLookup> memoriesFor(String conversationId) async {
+  Future<GuidedMemoryLookup> memoriesFor({required DateTime since, String? conversationId}) async {
     final next = script[asks < script.length ? asks : script.length - 1];
     asks++;
+    lastSince = since;
+    lastConversationId = conversationId;
     return GuidedMemoryLookup(ok: true, memories: next);
   }
 }
@@ -58,27 +66,48 @@ void main() {
     await SharedPreferencesUtil.init();
   });
 
-  test('keeps only this conversation’s memories, oldest first, without deleted or replaced ones', () async {
-    final source = ServerGuidedMemorySource(
-      send: (url, headers) async => http.Response(
-        jsonEncode([
-          _row('late', 'conv-1', second: 5),
-          _row('other', 'conv-2'),
-          _row('gone', 'conv-1', deleted: true),
-          _row('old-text', 'conv-1', supersededBy: 'late'),
-          _row('early', 'conv-1', second: 1),
-        ]),
-        200,
-      ),
-    );
-    final lookup = await source.memoriesFor('conv-1');
+  ServerGuidedMemorySource serverWith(List<Map<String, dynamic>> rows) =>
+      ServerGuidedMemorySource(send: (url, headers) async => http.Response(jsonEncode(rows), 200));
+
+  test('finds the memories by time when the server saved the talk under a new conversation id', () async {
+    // The phone holds the live recording's id; the server wrote the finished talk as conv-new.
+    final source = serverWith([
+      _row('late', 'conv-new', second: 95),
+      _row('early', 'conv-new', second: 40),
+    ]);
+    final lookup = await source.memoriesFor(since: _since, conversationId: 'conv-live');
     expect(lookup.ok, isTrue);
     expect(lookup.memories.map((m) => m.id), ['early', 'late']);
   });
 
+  test('keeps only memories from a conversation made after listening began, without deleted or replaced ones',
+      () async {
+    final source = serverWith([
+      _row('kept', 'conv-new', second: 5),
+      _row('before', 'conv-old', second: -120),
+      _row('typed', null, second: 10),
+      _row('gone', 'conv-new', second: 6, deleted: true),
+      _row('old-text', 'conv-new', second: 7, supersededBy: 'kept'),
+    ]);
+    final lookup = await source.memoriesFor(since: _since);
+    expect(lookup.memories.map((m) => m.id), ['kept']);
+  });
+
+  test('a small clock difference between phone and server still counts', () async {
+    final source = serverWith([_row('skewed', 'conv-new', second: -20)]);
+    final lookup = await source.memoriesFor(since: _since);
+    expect(lookup.memories.map((m) => m.id), ['skewed']);
+  });
+
+  test('the conversation id still matches when it is known, as an extra way in', () async {
+    final source = serverWith([_row('by-id', 'conv-1', second: -300)]);
+    final lookup = await source.memoriesFor(since: _since, conversationId: 'conv-1');
+    expect(lookup.memories.map((m) => m.id), ['by-id']);
+  });
+
   test('a failed load is a failure, never an empty list', () async {
     final source = ServerGuidedMemorySource(send: (url, headers) async => http.Response('', 404));
-    final lookup = await source.memoriesFor('conv-1');
+    final lookup = await source.memoriesFor(since: _since, conversationId: 'conv-1');
     expect(lookup.ok, isFalse);
   });
 
@@ -89,7 +118,7 @@ void main() {
 
     GuidedSaveWatcher found(FakeAsync clock, List<List<Memory>> script) {
       final watcher = GuidedSaveWatcher(source: _Source(script));
-      watcher.start(Future.value(const ActivationResult(transcript: 'hi', conversationId: 'conv-1')));
+      watcher.start(Future.value(const ActivationResult(transcript: 'hi', conversationId: 'conv-1')), since: _since);
       clock.flushMicrotasks();
       expect(watcher.state, GuidedSaveState.found);
       return watcher;
@@ -121,18 +150,44 @@ void main() {
       });
     });
 
-    test('no conversation id: still writing at once, no asks, and no "show up here" promise', () {
+    test('no conversation id: it still asks by time and shows the memories', () {
       fakeAsync((clock) {
         final source = _Source([
+          [],
           [m1],
         ]);
         final watcher = GuidedSaveWatcher(source: source);
-        watcher.start(Future.value(const ActivationResult(transcript: 'hi')));
+        watcher.start(Future.value(const ActivationResult(transcript: 'hi')), since: _since);
         clock.flushMicrotasks();
+        expect(watcher.state, GuidedSaveState.saving);
+        expect(watcher.stillChecking, isTrue);
+        clock.elapse(const Duration(seconds: 3));
+        expect(watcher.state, GuidedSaveState.found);
+        expect(source.lastSince, _since);
+        expect(source.lastConversationId, isNull);
+        watcher.dispose();
+      });
+    });
+
+    test('a recording that closes after the 45 s window keeps being asked about until the 2 minute end', () {
+      fakeAsync((clock) {
+        final source = _Source([
+          [],
+          [],
+          [m1],
+        ]);
+        final finishing = Completer<ActivationResult>();
+        final watcher = GuidedSaveWatcher(source: source);
+        watcher.start(finishing.future, since: _since);
+        clock.elapse(const Duration(seconds: 50));
         expect(watcher.state, GuidedSaveState.stillWriting);
-        expect(watcher.stillChecking, isFalse);
-        clock.elapse(const Duration(minutes: 3));
-        expect(source.asks, 0);
+        // finish() gave up without an id; the memories still arrive and show.
+        finishing.complete(const ActivationResult(transcript: 'hi'));
+        clock.flushMicrotasks();
+        expect(watcher.stillChecking, isTrue);
+        clock.elapse(const Duration(seconds: 25));
+        expect(watcher.state, GuidedSaveState.found);
+        expect(watcher.memories.map((m) => m.id), ['m1']);
         watcher.dispose();
       });
     });
@@ -142,7 +197,7 @@ void main() {
         final watcher = GuidedSaveWatcher(source: _Source([[]]));
         var notified = 0;
         watcher.addListener(() => notified++);
-        watcher.start(Future.value(const ActivationResult(transcript: 'hi', conversationId: 'conv-1')));
+        watcher.start(Future.value(const ActivationResult(transcript: 'hi', conversationId: 'conv-1')), since: _since);
         clock.elapse(const Duration(seconds: 50));
         expect(watcher.state, GuidedSaveState.stillWriting);
         expect(watcher.stillChecking, isTrue);
