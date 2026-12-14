@@ -588,6 +588,11 @@ overlay:
         STT_PRERECORDED_MODEL:
           source: literal
           value: parakeet,modulate-velma-2
+        # SCA-4790 PR1 producer activation (David 2026-12-12, confirmed 2026-12-14) is
+        # scoped to the listen deployment, not this shared map: pusher mounts the same
+        # configmap via envFrom and was not approved, so listen carries the true value
+        # in backend/charts/backend-listen/prod_omi_backend_listen_values.yaml, whose
+        # explicit env overrides envFrom. Rollback: set that chart value to 'false'.
         FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED:
           source: literal
           value: 'false'
@@ -866,7 +871,10 @@ overlay:
           # subscription. Unset queue keeps the fresh binding; 0 hours disables.
           ENRICHMENT_FIRST_WEEK_TASKS_QUEUE: {value: enrichment-first-week, category: reliability}
           FIRST_WEEK_SUMMARY_DEADLINE_HOURS: {value: '168', category: config}
-          FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'false', category: ops_kill}
+          # PR1 producer activation (David 2026-12-12, confirmed 2026-12-14): the main
+          # app server writes paid_since and creates conversations, so it serves the
+          # guarantee as well. Rollback: set false.
+          FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'true', category: ops_kill}
           FIRST_WEEK_FORCED_CLOSE_ENABLED: {value: 'false', category: ops_kill}
           FIRST_WEEK_CLOSE_RESERVE_HOURS: {value: '24', category: config}
           FIRST_WEEK_REPAIR_ADMISSION_LIMIT: {value: '4', category: config}

@@ -967,6 +967,16 @@ env:
     value: 'true'
   - name: LISTEN_FINALIZATION_ORPHAN_STALE_SECONDS
     value: "900"
+  # SCA-4790 PR1 producer activation (David 2026-12-12, confirmed 2026-12-14): listen
+  # creates the conversations that carry the stored first-week window, so it serves the
+  # guarantee. Explicit env overrides envFrom, which keeps the shared
+  # prod-omi-backend-config value false for pusher (not approved). Rollback: 'false'.
+  - name: FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED
+    value: 'true'
+  # The window length is stated here too so the documented '0 disables stamping' lever
+  # reaches every host that serves the guarantee, not only the Cloud Run producers.
+  - name: FIRST_WEEK_SUMMARY_DEADLINE_HOURS
+    value: "168"
 
 resources:
   # We usually recommend not to specify default resources and to leave this as a conscious
