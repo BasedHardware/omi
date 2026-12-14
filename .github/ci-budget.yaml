@@ -2268,13 +2268,13 @@
       "budget_p50_minutes": 5,
       "display_name": "apply_field_exemptions",
       "expected_runs_class": "non-pr-or-unsampled",
-      "expected_runs_per_day": 0.1,
+      "expected_runs_per_day": 0.01,
       "if": "github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.event.inputs.operation == 'field-exemptions' && github.event.inputs.environment == 'prod'",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "No executable PR path: existing event/ref conditions remain main/manual-only. The workflow-level budget validator requires a positive PR sentinel for every job once a PR trigger exists; 0.1/day conservatively accounts for these skipped jobs.",
+      "rationale": "No executable PR path: existing event/ref conditions remain main/manual-only. SCA-9153 uses a 0.01/day inventory sentinel because this job has no PR execution path.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2283,7 +2283,7 @@
       "runs_on": "ubuntu-latest"
     },
     "gcp_firestore_indexes.yml/check_pr_prod_indexes": {
-      "budget_p50_minutes": 2,
+      "budget_p50_minutes": 2.1,
       "display_name": "check_pr_prod_indexes",
       "expected_runs_class": "planned-index-prs",
       "expected_runs_per_day": 2,
@@ -2292,7 +2292,7 @@
       "matrix_size": 1,
       "needs": "plan_pr_indexes",
       "owner": "CI maintainers",
-      "rationale": "SCA-2225: credential-free local add-only validation using trusted main controls and candidate declarations as data. contents: read only; no GCP authentication, gcloud calls, production reads or schema writes. The 2/day frequency is a planning sentinel, not observed demand or a schedule; the 2-minute budget covers local validation only. Production readiness remains pending a separately approved dispatch and source-pinned readiness proof.",
+      "rationale": "SCA-2225: credential-free local add-only validation using trusted main controls and candidate declarations as data. contents: read only; no GCP authentication, gcloud calls, production reads or schema writes. The 2/day frequency is a planning sentinel, not observed demand or a schedule; the 2-minute budget covers local validation only. Production readiness remains pending a separately approved dispatch and source-pinned readiness proof. SCA-9153 records the dispatch input change with a six-second forecast allowance at the existing PR cadence.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2301,7 +2301,7 @@
       "runs_on": "ubuntu-latest"
     },
     "gcp_firestore_indexes.yml/plan_pr_indexes": {
-      "budget_p50_minutes": 1,
+      "budget_p50_minutes": 1.1,
       "display_name": "plan_pr_indexes",
       "expected_runs_class": "planned-index-prs",
       "expected_runs_per_day": 2,
@@ -2310,7 +2310,25 @@
       "matrix_size": 1,
       "needs": [],
       "owner": "Backend schema maintainers",
-      "rationale": "Credential-free JSON diff on registry/manifest PR events; two index PR updates/day budget.",
+      "rationale": "Credential-free JSON diff on registry/manifest PR events; two index PR updates/day budget. SCA-9153 records the dispatch input change with a six-second forecast allowance at the existing PR cadence.",
+      "reusable": null,
+      "runner": "linux",
+      "runner_counts": {
+        "linux": 1
+      },
+      "runs_on": "ubuntu-latest"
+    },
+    "gcp_firestore_indexes.yml/prune_composite_indexes": {
+      "budget_p50_minutes": 15,
+      "display_name": "prune_composite_indexes",
+      "expected_runs_class": "non-pr-or-unsampled",
+      "expected_runs_per_day": 0.01,
+      "if": "github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.event.inputs.operation == 'composite-prune' && github.event.inputs.environment == 'prod'",
+      "matrix": {},
+      "matrix_size": 1,
+      "needs": [],
+      "owner": "CI maintainers",
+      "rationale": "SCA-9153: Release dispatches the dry run and apply on demand. The PR budget uses a 0.01/day sentinel for this manual-only job. Estimated p50 covers cloud setup and sequential index deletes.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2322,13 +2340,13 @@
       "budget_p50_minutes": 5,
       "display_name": "reconcile_composite_indexes",
       "expected_runs_class": "non-pr-manual-planning-sentinel",
-      "expected_runs_per_day": 0.2,
+      "expected_runs_per_day": 0.01,
       "if": "github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.event.inputs.operation == 'composite-indexes'",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Explicit typed-confirmed dispatch only; production push is local validation outside writer concurrency (SCA-2225 run 43613610960). Same create-only reconcile/readiness operations and timeout; no added schema cadence. Manual dev uses the automatic dev writer lock. Inventory-only planning sentinel 0.2/day accounts for both manual environment paths, not measured demand or a new dispatch schedule; production automatic writes are removed.",
+      "rationale": "Explicit typed-confirmed dispatch only; production push is local validation outside writer concurrency (SCA-2225 run 43613610960). Same create-only reconcile/readiness operations and timeout; no added schema cadence. Manual dev uses the automatic dev writer lock. SCA-9153 uses a 0.01/day inventory sentinel because this job has no PR execution path.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2340,13 +2358,31 @@
       "budget_p50_minutes": 5,
       "display_name": "reconcile_development_composite_indexes",
       "expected_runs_class": "non-pr-or-unsampled",
-      "expected_runs_per_day": 0.1,
+      "expected_runs_per_day": 0.01,
       "if": "github.ref == 'refs/heads/main' && github.event_name == 'push'",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "No executable PR path: existing event/ref conditions remain main/manual-only. The workflow-level budget validator requires a positive PR sentinel for every job once a PR trigger exists; 0.1/day conservatively accounts for these skipped jobs.",
+      "rationale": "No executable PR path: existing event/ref conditions remain main/manual-only. SCA-9153 uses a 0.01/day inventory sentinel because this job has no PR execution path.",
+      "reusable": null,
+      "runner": "linux",
+      "runner_counts": {
+        "linux": 1
+      },
+      "runs_on": "ubuntu-latest"
+    },
+    "gcp_firestore_indexes.yml/reject_invalid_composite_prune_target": {
+      "budget_p50_minutes": 1,
+      "display_name": "reject_invalid_composite_prune_target",
+      "expected_runs_class": "non-pr-or-unsampled",
+      "expected_runs_per_day": 0.01,
+      "if": "github.event_name == 'workflow_dispatch' && github.event.inputs.operation == 'composite-prune' && (github.ref != 'refs/heads/main' || github.event.inputs.environment != 'prod')",
+      "matrix": {},
+      "matrix_size": 1,
+      "needs": [],
+      "owner": "CI maintainers",
+      "rationale": "SCA-9153: An invalid manual dispatch fails in one credential-free step. The PR budget uses a 0.01/day sentinel for this manual-only job.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2358,13 +2394,13 @@
       "budget_p50_minutes": 5,
       "display_name": "reject_nonprod_field_exemptions",
       "expected_runs_class": "non-pr-or-unsampled",
-      "expected_runs_per_day": 0.1,
+      "expected_runs_per_day": 0.01,
       "if": "github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.event.inputs.operation == 'field-exemptions' && github.event.inputs.environment != 'prod'",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "No executable PR path: existing event/ref conditions remain main/manual-only. The workflow-level budget validator requires a positive PR sentinel for every job once a PR trigger exists; 0.1/day conservatively accounts for these skipped jobs.",
+      "rationale": "No executable PR path: existing event/ref conditions remain main/manual-only. SCA-9153 uses a 0.01/day inventory sentinel because this job has no PR execution path.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2376,13 +2412,13 @@
       "budget_p50_minutes": 5,
       "display_name": "validate_merged_prod_indexes",
       "expected_runs_class": "non-pr-or-unsampled",
-      "expected_runs_per_day": 0.1,
+      "expected_runs_per_day": 0.01,
       "if": "github.ref == 'refs/heads/main' && github.event_name == 'push'",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "Release system owner (SCA-2225)",
-      "rationale": "Local manifest validation and explicit pending owner/deadline replace the production push writer that blocked pinned reconcile run 43613610960; zero GCP calls, no cloud credentials or schema lock. This job has no pull-request path. The 0.1/day entry is the positive sentinel required by the workflow-level budget validator.",
+      "rationale": "Local manifest validation and explicit pending owner/deadline replace the production push writer that blocked pinned reconcile run 43613610960; zero GCP calls, no cloud credentials or schema lock. This job has no pull-request path. SCA-9153 uses a 0.01/day inventory sentinel because this job has no PR execution path.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -6767,7 +6803,7 @@
     "gcp_firestore_indexes.yml": {
       "name": "Reconcile Firestore Indexes",
       "owner": "CI maintainers",
-      "rationale": "Pull requests plan additive index changes locally, and main pushes validate the production declarations locally and report pending reconciliation. Both checks run without cloud credentials or a schema writer lock. Production reconciliation runs only through confirmed manual dispatches under the shared production schema writer lock. Development push reconciliation uses its own writer lock.",
+      "rationale": "Pull requests plan additive index changes locally, and main pushes validate the production declarations locally and report pending reconciliation. Both checks run without cloud credentials or a schema writer lock. Production reconciliation runs only through confirmed manual dispatches under the shared production schema writer lock. Development push reconciliation uses its own writer lock. SCA-9153 adds a main-only production dispatch for composite pruning under the existing prod lock and a rejection job for invalid manual targets.",
       "triggers": {
         "pull_request": {
           "branches": [
@@ -6796,7 +6832,7 @@
         "workflow_dispatch": {
           "inputs": {
             "confirmation": {
-              "description": "Type APPLY_FIRESTORE_INDEXES or APPLY_FIRESTORE_FIELD_EXEMPTIONS for the selected operation",
+              "description": "Type APPLY_FIRESTORE_INDEXES, APPLY_FIRESTORE_FIELD_EXEMPTIONS, or APPLY_FIRESTORE_COMPOSITE_PRUNE",
               "required": "true",
               "type": "string"
             },
@@ -6810,15 +6846,25 @@
               "required": "true",
               "type": "choice"
             },
+            "expected_count": {
+              "description": "Expected number of unmanaged composite indexes (required for composite-prune)",
+              "type": "string"
+            },
             "operation": {
               "default": "composite-indexes",
-              "description": "Choose the schema operation; field exemptions must target prod",
+              "description": "Choose the schema operation. Field exemptions and composite pruning require prod.",
               "options": [
                 "composite-indexes",
-                "field-exemptions"
+                "field-exemptions",
+                "composite-prune"
               ],
               "required": "true",
               "type": "choice"
+            },
+            "prune_apply": {
+              "default": "false",
+              "description": "Delete composite-prune candidates. Leave unchecked for a dry run.",
+              "type": "boolean"
             }
           }
         }
