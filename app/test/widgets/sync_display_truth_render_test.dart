@@ -295,6 +295,15 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
 
+    // A copy retrying after a transient upload failure is still custody: the card claims synced, so
+    // the Pending list must not show it either.
+    await _pump(tester, const AutoSyncPage(), WalStatus.miss,
+        recordings: [phone(7200, 9 * 3600, conversationId: 'conv-1')..retryCount = 1]);
+    expect(find.text('All recordings synced'), findsOneWidget);
+    expect(find.textContaining('9h'), findsNothing, reason: 'a retrying copy is not listed under Pending');
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+
     await _pump(tester, const AutoSyncPage(), WalStatus.miss,
         recordings: [phone(7200, 9 * 3600, conversationId: 'conv-1'), phone(600, 20 * 60)]);
     expect(find.text('20m ready to sync'), findsOneWidget, reason: 'copies never inflate the ready amount');

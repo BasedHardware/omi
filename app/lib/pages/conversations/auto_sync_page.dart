@@ -82,13 +82,16 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
         // Compute the lists once per build and pass them down — the
         // SliverList.builder uses them via index, so filtering again inside
         // itemBuilder would re-sort+re-filter on every visible row.
-        // A waiting backup copy of a saved conversation is internal custody, not pending user work
-        // (ruling David 2026-12-14): it stays on disk and still uploads, but is not listed here.
+        // A waiting or retrying backup copy of a saved conversation is internal custody, not pending
+        // user work (ruling David 2026-12-14): it stays on disk and still uploads, but is not listed
+        // here, matching the status card's readyWals. A failed copy still lists under its attention title.
         final toSync = hasAnyRecording
             ? syncProvider.displaySortedWals
                 .where((w) =>
                     w.syncDisplayState != WalSyncDisplayState.synced &&
-                    !(w.syncDisplayState == WalSyncDisplayState.waiting && walIsConversationCopy(w)))
+                    !((w.syncDisplayState == WalSyncDisplayState.waiting ||
+                            w.syncDisplayState == WalSyncDisplayState.retrying) &&
+                        walIsConversationCopy(w)))
                 .toList()
             : const <Wal>[];
         final filteredWals = !hasAnyRecording
