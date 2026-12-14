@@ -24,6 +24,7 @@ from config.plan_catalog import PAID_PLAN_IDS
 from database import users as users_db
 from database.read_boundary import MalformedDocError
 from models.finalization_owner import python_owns_finalization
+from utils.conversations.summary_delivery import present
 from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
@@ -78,7 +79,7 @@ def mark(payload: dict, receipt: dict, session: Any, binding: Any) -> dict:
     return payload
 
 
-def paid(uid: str, *, now: float, firestore_client, transaction) -> bool:
+def _paid_through(uid: str, *, firestore_client, transaction) -> float | None:
     """A malformed plan parks the row. Transient failures abort the claim transaction."""
     try:
         subscription, _ = users_db.get_existing_user_subscription_and_fields(
@@ -93,13 +94,13 @@ def paid(uid: str, *, now: float, firestore_client, transaction) -> bool:
             outcome='degraded',
             log=logger,
         )
-        return False
+        return None
     if subscription is None or 'status' not in getattr(subscription, 'model_fields_set', {'status'}):
-        return False
+        return None
     plan = getattr(subscription.plan, 'value', subscription.plan)
-    status = getattr(subscription.status, 'value', subscription.status)
+    # Match get_user_valid_subscription: an active status cannot extend a paid period.
     end = subscription.current_period_end
-    return plan in PAID_PLAN_IDS and (status == 'active' or (_number(end) and end >= now))
+    return end if plan in PAID_PLAN_IDS and _number(end) else None
 
 
 def candidate(row: dict) -> bool:
@@ -154,10 +155,9 @@ def reserve(row: dict, client, transaction, *, now: float) -> bool:
         or overhead + reserved + charge > PILOT_CAP_MICRO_USD
     ):
         return False
-    if not paid(uid, now=now, firestore_client=client, transaction=transaction):
+    paid_through = _paid_through(uid, firestore_client=client, transaction=transaction)
+    if paid_through is None or paid_through < now:
         return False
-
-    from utils.conversations.summary_delivery import present
 
     source = (
         client.collection('users')
@@ -201,7 +201,8 @@ def reserve(row: dict, client, transaction, *, now: float) -> bool:
     ):
         return False
     # A slow plan or source read must not admit an expired attempt.
-    if time.time() >= expires:
+    checked_at = time.time()
+    if checked_at >= expires or checked_at > paid_through:
         return False
     transaction.update(ref, {'reserved_micro_usd': reserved + charge})
     return True

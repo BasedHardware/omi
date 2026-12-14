@@ -5,14 +5,20 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from google.api_core.exceptions import Aborted
 
 from config.policy import ProjectionPolicy
 from config.reliability_experiments import HELD_BACKLOG_SUMMARIES_FLAG_KEY
 from database.batch_pipeline_projection import ProjectionStore
+from database.outbox import Claim, Outcome
+from database.outbox_firestore import ENRICHMENT_OUTBOX, FirestoreEnrichmentOutbox
+from database.read_boundary import MalformedDocError
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_batch_pipeline_projection import binding  # noqa: F401
 from tests.unit.test_enrichment_route import rows, KEY  # noqa: F401
 from tests.unit.test_sync_reprocess_coalesce import state  # noqa: F401
-from utils.enrichment import age_gate, held_backlog
+from utils.enrichment import age_gate, custody, held_backlog, outbox
+from utils.sync import reprocess
 
 NOW = 1_800_000_000
 DAY = 24 * 3600
@@ -92,7 +98,7 @@ def test_created_time_branch_is_exempt_too(rows, on, monkeypatch):  # noqa: F811
     assert age_gate.park_if_expired(KEY, rows[0][KEY]['task_token'], now=now) is False
 
 
-def _subscription(plan, status='active', end=None):
+def _subscription(plan, status='active', end=NOW + 3600):
     return SimpleNamespace(plan=plan, status=status, current_period_end=end)
 
 
@@ -101,17 +107,18 @@ def _subscription(plan, status='active', end=None):
     [
         (_subscription('unlimited_v2'), True),
         (_subscription('operator'), True),
+        (_subscription('unlimited_v2', end=NOW), True),
+        (_subscription('unlimited_v2', end=NOW - 1), False),
+        (_subscription('unlimited_v2', end=None), False),
         (_subscription('unlimited', 'inactive', NOW + 60), True),
         (_subscription('unlimited', 'inactive', NOW - 60), False),
         (_subscription('basic'), False),
         (None, False),
     ],
 )
-def test_paid_is_the_commercial_plan(monkeypatch, subscription, expected):
-    monkeypatch.setattr(
-        held_backlog.users_db, 'get_existing_user_subscription_and_fields', lambda *a, **k: (subscription, {})
-    )
-    assert held_backlog.paid('u', now=NOW, transaction=Mock(), firestore_client=Mock()) is expected
+def test_paid_is_the_commercial_plan(pilot, subscription, expected):
+    pilot.paid_read.return_value = (subscription, {})
+    assert _reserve(pilot) is expected
 
 
 def test_preflight_has_no_pilot_reads(rows, pilot):  # noqa: F811
@@ -122,9 +129,6 @@ def test_preflight_has_no_pilot_reads(rows, pilot):  # noqa: F811
 
 
 def _mark(binding, monkeypatch, *, entry, receipt):  # noqa: F811
-    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
-    from utils.sync import reprocess
-
     client = StrictFirestore()
     store = ProjectionStore(Mock(client=client))
     session = Mock()
@@ -270,10 +274,6 @@ def test_rechecks_plan_marker_and_scope(pilot, monkeypatch):
 
 
 def test_lease_and_charge_share_transaction_and_retries_exhaust_lifetime_cap(rows, pilot, monkeypatch):  # noqa: F811
-    from database.outbox import Claim, Outcome
-    from database.outbox_firestore import FirestoreEnrichmentOutbox
-    from utils.enrichment import custody
-
     old = _old_marked(rows, NOW, **{held_backlog.FIELD: True})
     token = old['task_token']
     store = FirestoreEnrichmentOutbox(client=pilot.client)
@@ -305,10 +305,6 @@ def test_lease_and_charge_share_transaction_and_retries_exhaust_lifetime_cap(row
 
 
 def test_alternate_route_cannot_issue_pilot_lease(rows, pilot, monkeypatch):  # noqa: F811
-    from database.outbox import Outcome
-    from database.outbox_firestore import ENRICHMENT_OUTBOX
-    from utils.enrichment import outbox
-
     monkeypatch.setattr(outbox, 'owns_runtime', lambda: False)
     row = _old_marked(rows, NOW, **{held_backlog.FIELD: True})
     assert ENRICHMENT_OUTBOX.claim_key(KEY, row['task_token'], 120, now=NOW) == Outcome.STALE
@@ -317,17 +313,12 @@ def test_alternate_route_cannot_issue_pilot_lease(rows, pilot, monkeypatch):  # 
 
 
 def test_append_removes_marker_before_wake(rows, on):  # noqa: F811
-    from database.outbox_firestore import ENRICHMENT_OUTBOX
-
     _old_marked(rows, NOW, **{held_backlog.FIELD: True})
     ENRICHMENT_OUTBOX.enqueue(KEY, 'u', {'conversation_id': 'c', 'language': 'en'}, NOW, now=NOW)
     assert not rows[0][KEY].get(held_backlog.FIELD)
 
 
 def test_malformed_plan_parks_without_debit_but_contention_aborts_claim(pilot, monkeypatch):
-    from google.api_core.exceptions import Aborted
-    from database.read_boundary import MalformedDocError
-
     monkeypatch.setattr(held_backlog, 'record_fallback', Mock())
     pilot.paid_read.side_effect = MalformedDocError(document_path='synthetic', error_types=(), error_fields=())
     assert not _reserve(pilot)
@@ -336,17 +327,18 @@ def test_malformed_plan_parks_without_debit_but_contention_aborts_claim(pilot, m
         _reserve(pilot)
 
 
-def test_slow_final_read_past_expiry_neither_debits_nor_leases(rows, pilot, monkeypatch):  # noqa: F811
-    from database.outbox import Outcome
-    from database.outbox_firestore import FirestoreEnrichmentOutbox
-    from utils.enrichment import custody
-
+@pytest.mark.parametrize('deadline', ['pilot', 'subscription'])
+def test_slow_final_read_past_expiry_neither_debits_nor_leases(rows, pilot, monkeypatch, deadline):  # noqa: F811
+    if deadline == 'pilot':
+        pilot.budget['expires_at'] = NOW + 1
+    else:
+        pilot.paid_read.return_value = (_subscription('unlimited_v2', end=NOW + 1), {})
     row = _old_marked(rows, NOW, **{held_backlog.FIELD: True})
     tx = Mock()
     store = FirestoreEnrichmentOutbox(client=pilot.client)
 
     def slow_read():
-        held_backlog.time.time = lambda: pilot.budget['expires_at']
+        held_backlog.time.time = lambda: NOW + 2
         return {}
 
     def fenced(key, operation, **kwargs):
