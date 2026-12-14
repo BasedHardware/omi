@@ -4017,6 +4017,7 @@ FIELD_SITES = {
         ('create_memories', 'status', "'error'", ('error', 'index', 'status')),
         ('create_memories', 'status', "'error'", ('error', 'index', 'status')),
         ('create_memories', 'status', "'error'", ('error', 'index', 'status')),
+        ('create_memories', 'status', "'error'", ('error', 'index', 'status')),
     ],
     # Read-only recap date coverage response. These are display statuses.
     'utils/mcp_server/handlers/other.py': [
