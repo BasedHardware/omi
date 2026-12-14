@@ -3,6 +3,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:omi/services/auth/auth_token_result.dart' show AuthSessionSnapshot;
+import 'package:omi/backend/schema/gen/flags_wire.g.dart' show GeneratedClientFlag;
+import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
@@ -133,6 +136,63 @@ void main() {
     } catch (_) {
       // No connectivity plugin in tests; the services the pairing page reads are created first.
     }
+  });
+
+  /// Opens the flow fresh, at [resumeStep] when given, with a flag request that counts its asks.
+  Future<int Function()> openCountingAsks(WidgetTester tester, {int? resumeStep}) async {
+    tester.view.physicalSize = const Size(2400, 2556);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    SharedPreferences.setMockInitialValues({});
+    await SharedPreferencesUtil.init();
+    SharedPreferencesUtil().uid = _uid;
+    SharedPreferencesUtil().givenName = 'Sam';
+    if (resumeStep != null) {
+      await SharedPreferencesUtil().saveInt('onboarding/pocket/v3/resumeStep/$_uid', resumeStep);
+    }
+    var asks = 0;
+    const session = AuthSessionSnapshot(ownerUid: _uid, generation: 1);
+    GuidedFirstMemoryGate.debugConfigure(
+      session: () => session,
+      isCurrent: (s) => s.ownerUid == session.ownerUid && s.generation == session.generation,
+      fetch: () async {
+        asks++;
+        return const ApiSuccess([GeneratedClientFlag(key: GuidedFirstMemoryGate.enabledFlag, enabled: true)]);
+      },
+      sessionChanges: () => const Stream<int>.empty(),
+    );
+    addTearDown(GuidedFirstMemoryGate.debugReset);
+    await tester.pumpWidget(MultiProvider(
+      providers: [
+        ChangeNotifierProvider<DeviceProvider>(create: (_) => DeviceProvider()),
+        ChangeNotifierProvider<CaptureProvider>(create: (_) => _IdleCapture()),
+        ChangeNotifierProvider<ConversationProvider>(create: (_) => _NoConversations()),
+        ChangeNotifierProvider<HomeProvider>(create: (_) => _OfflineHomeProvider()),
+        ChangeNotifierProvider<OnboardingProvider>(create: (_) => OnboardingProvider()),
+      ],
+      child: MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: PocketOnboardingFlow(onComplete: ({required bool paywallShown}) async => true),
+      ),
+    ));
+    await tester.pump();
+    return () => asks;
+  }
+
+  testWidgets('the flag is asked for as the flow opens, before pairing', (tester) async {
+    // With a pendant already connected the pairing page closes at once; an ask made only there
+    // came back after the first-memory step had opened, so the reader got today's step.
+    final asks = await openCountingAsks(tester);
+    expect(asks(), 1);
+    expect(GuidedFirstMemoryGate.enabled, isTrue);
+    await _close(tester);
+  });
+
+  testWidgets('a run already past the first-memory step does not ask for the flag', (tester) async {
+    final asks = await openCountingAsks(tester, resumeStep: 6);
+    expect(asks(), 0);
+    await _close(tester);
   });
 
   testWidgets('flag off (the default): today’s first-memory step, unchanged', (tester) async {

@@ -113,11 +113,20 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
     final resumed = isResumable(saved);
     _index = _resolve(resumed ? saved : first);
     if (resumed && _index != saved) SharedPreferencesUtil().saveInt(resumeKey(uid), _index);
-    _askGuidedGate(_index);
+    // Asked as the flow opens: with a pendant already connected the pairing page closes at once, and
+    // an ask made only there answers after the first-memory step has opened. Whether a pendant is
+    // connected is still checked when that step opens, so nobody else gets the guided step.
+    if (_guidedStillAhead(uid)) GuidedFirstMemoryGate.refreshIfDue();
   }
 
-  /// Asks for the guided step's flag while the reader pairs, so the answer is in before the
-  /// first-memory step opens.
+  /// The first-memory step has not been decided yet: the run is at the name page or before that
+  /// step, and no choice is saved. Past it, the flag changes nothing, so it is not asked for.
+  bool _guidedStillAhead(String uid) =>
+      (_index == kNamePage || _index <= kFirstMemoryPage) &&
+      SharedPreferencesUtil().getString(guidedChoiceKey(uid)).isEmpty;
+
+  /// Asks again while the reader pairs (when the first answer is old enough), so the answer is
+  /// fresh before the first-memory step opens.
   void _askGuidedGate(int index) {
     if (index == kPairingPage) GuidedFirstMemoryGate.refreshIfDue();
   }
