@@ -1184,6 +1184,36 @@ def test_invoice_only_renews_creator_app(lane, monkeypatch, kind):
     assert lane.current is None
 
 
+@pytest.mark.parametrize('kind', EVENTS)
+@pytest.mark.parametrize('status', ['active', 'past_due', 'canceled'])
+@pytest.mark.parametrize('with_uid', [True, False])
+def test_creator_app_subscription_event_leaves_consumer_row_untouched(lane, monkeypatch, kind, status, with_uid):
+    monkeypatch.setattr(payment.stripe.Invoice, 'retrieve', lambda *_: pytest.fail('no invoice read expected'))
+    # Without a uid the guard must still run before the Stripe-customer user lookup.
+    monkeypatch.setattr(
+        payment.users_db, 'get_user_by_stripe_customer_id', lambda *_: pytest.fail('no customer lookup expected')
+    )
+    lane.current = _live_paid()
+    before = lane.current.model_dump_json()
+    lane.event = event(kind, status)
+    lane.event['data']['object']['metadata']['app_id'] = 'creator-fixture'
+    if not with_uid:
+        del lane.event['data']['object']['metadata']['uid']
+    lane.event['data']['object']['latest_invoice'] = 'in-creator'
+    assert run(lane) == {'status': 'success'}
+    assert lane.current.model_dump_json() == before
+    assert lane.calls == []
+
+
+def test_creator_app_isolation_off_restores_consumer_write(lane, monkeypatch):
+    monkeypatch.setenv('CREATOR_APP_SUBSCRIPTION_ISOLATION_ENABLED', 'false')
+    lane.event = event(EVENTS[1], 'active', PlanType.unlimited_v2)
+    lane.event['data']['object']['metadata']['app_id'] = 'creator-fixture'
+    assert run(lane) == {'status': 'success'}
+    assert lane.current.plan == PlanType.unlimited_v2
+    assert 'write' in [name for name, _ in lane.calls]
+
+
 def test_invalid_signature_is_400_before_any_effect(lane, monkeypatch):
     from fastapi import HTTPException
 
