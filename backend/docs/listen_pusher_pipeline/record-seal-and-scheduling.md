@@ -308,6 +308,9 @@ separate control, with its existing default of 900 seconds.
 
 `BATCH_INPUT_EXPIRING_ENABLED` defaults on via `config/refactor_modes.py`;
 `false` is the kill for new day-59 transitions in the existing held sweep.
+The transition applies only to inputs under `session-staging/`, the one prefix the
+bucket still deletes by age. Every other held or parked input is kept and stays
+releasable at any age (#27930, `input_retention.age_deleted`).
 Eligible GPU-quarantined and assignment-held staging inputs use `audio_staged_at`
 for replacement objects with a finite positive numeric clock, else `enqueued_at`
 as the earlier admission/staging proxy, including when the replacement clock is
@@ -315,7 +318,7 @@ present but malformed. Two unusable clocks never authorize `input_expiring`.
 Exact-bundle repair stamps the new object time without changing original enqueue.
 The kill is explicitly true in base/prod runtime bindings and listen/worker charts. At 59 days the job retains its audio,
 results and paid history as `state=dead`, `dead_letter_reason=input_expiring`,
-with `input_expiring_at` and `input_expiring_leg` (`gpu` or `assignment`).
+with `input_expiring_at` and `input_expiring_leg` (`gpu`, `assignment` or `allowance`).
 Before the ordinary held name page, two indexed urgency streams (legacy enqueue
 and current restage clocks, limit 128 each) use independent age cursors. The
 restage-clock composites are declared in the index registry and generated
