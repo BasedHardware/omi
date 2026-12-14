@@ -1257,6 +1257,20 @@
       ]
     },
     {
+      "id": "app_client_schema_inventory",
+      "risk": "high",
+      "sources": [
+        "app/lib/backend/**"
+      ],
+      "tests": [
+        "tests/unit/test_app_client_schema_inventory.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "Flutter backend client changes run the schema inventory contract before merge"
+      ]
+    },
+    {
       "id": "flutter_rest_client_inventory",
       "risk": "high",
       "sources": [
