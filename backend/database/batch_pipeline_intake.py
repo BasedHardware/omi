@@ -18,6 +18,7 @@ from config.record_seal_rules import token_lease_mode
 from config.record_drain import record_intake_extended_fresh_enabled
 from config.record_latency import recent_record_end, record_fresh_merge_enabled, record_notes_eager_enabled
 from database.batch_pipeline_store import Store
+from database.batch_engine_pin import require_python_admission
 from database import batch_pipeline_allowance_hold as allowance_hold
 from database.batch_pipeline_staging import artifact_id, result_attach_retirement_enabled, retire_upload_reservation
 from database import batch_pipeline_coalescing_completion as coalescing_completion
@@ -230,6 +231,27 @@ def admit(
             if row.get('record_lane_owner') != expected:
                 tx.patch('conversations', key, {'record_lane_owner': expected})
             record_lane_owner = expected
+        # The reservation, barrier and ledger must agree in this transaction.
+        # record_origin alone also describes ordinary desktop sync uploads.
+        native_reservation = False
+        if binding.native_record and binding.record_origin and reserved_recording and binding.target_conversation_id:
+            parent_content = record_identity(binding.owner_id, binding.target_conversation_id)[0]
+            native_reservation = (
+                pending.get('record_content_id') == parent_content
+                and pending.get('privacy_generation') == binding.privacy_generation
+                and all(item.conversation_id == binding.target_conversation_id for item in items)
+            )
+        if native_reservation and partial_parent:
+            # A page has its own content ID. Its parent may have been claimed
+            # by Go since the drain checked the coordinator.
+            parent = tx.get('content', f"{binding.owner_id}/{pending['record_content_id']}")
+            if parent.get('engine') == 'go' or 'batch_go' in parent:
+                return {'outcome': 'busy', 'job_id': parent.get('job_id')}
+        if binding.native_record and enqueue is not None:
+            # The provider outbox bypasses the GPU ring.
+            require_python_admission(
+                tx.get('owners', owner_key(binding.owner_id)), reserved_recording=native_reservation
+            )
         park_allowance = (
             intake_refusal is not None
             and enqueue is None
@@ -281,6 +303,8 @@ def admit(
                         tx, item, now, policy=admission, park_allowance=True, **item_ring
                     )
                 else:
+                    if native_reservation and enqueue is None:
+                        unit_ring = {**unit_ring, 'reserved_recording': True}
                     created = enqueue_item(tx, item, now, policy=admission, **unit_ring)
                 if getattr(item, 'source_reuse_key', None):
                     marked = tx.get('jobs', item.segment_id)

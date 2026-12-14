@@ -23,7 +23,7 @@ configuration=$(gcloud run revisions describe "$revision" "${scope[@]}" --format
     $name + "=" + $secret + ":1";
   select(.spec.serviceAccountName == "backend-runtime@based-hardware.iam.gserviceaccount.com") |
   # Sync also runs a metrics sidecar. Select the application by its immutable repository.
-  ([.spec.containers[] | select(.image | test("^gcr[.]io/based-hardware/backend@sha256:[a-f0-9]{64}$"))] |
+  ([.spec.containers[] | select(.image | test("^(gcr[.]io/based-hardware|us-docker[.]pkg[.]dev/based-hardware/gcr[.]io)/backend@sha256:[a-f0-9]{64}$"))] |
     select(length == 1) | .[0]) as $backend |
   (.metadata.annotations."run.googleapis.com/network-interfaces" | fromjson |
     select(length == 1) | .[0]) as $vpc |

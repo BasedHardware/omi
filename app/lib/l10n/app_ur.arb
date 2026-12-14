@@ -327,7 +327,7 @@
     "@mergeConversations": {
         "description": "Merge dialog title"
     },
-    "mergeConversationsMessage": "یہ {count} بات چیتوں کو ایک میں ملاتا ہے۔ تمام مواد ملایا اور دوبارہ تیار کیا جائے گا۔",
+    "mergeConversationsMessage": "یہ {count} بات چیتوں کو ایک میں ملاتا ہے۔ اصل بات چیتیں حذف کر دی جائیں گی اور انہیں بحال نہیں کیا جا سکے گا۔",
     "@mergeConversationsMessage": {
         "description": "Merge confirmation message",
         "placeholders": {
@@ -9279,6 +9279,7 @@
             }
         }
     },
+    "mcpSignInNeeded": "اس کنکشن کے لیے دوبارہ سائن ان کرنا ہوگا۔",
     "mcpConnectionFailed": "MCP سرور سے منسلک ہونا ناکام",
     "authorizingMcpServer": "اختیار دیا جا رہا ہے…",
     "whereDidYouHearAboutOmi": "آپ نے ہم سے کہاں سنا؟",
@@ -12075,6 +12076,9 @@
     "referralClaimShort": "حاصل کریں",
     "paymentDeclinedTitle": "آپ کا کارڈ مسترد ہو گیا",
     "paymentDeclinedMonthlyMessage": "کارڈ اپ ڈیٹ کریں، یا {plan} ماہانہ {price} میں واپس حاصل کریں",
+    "paymentDeclinedAutoMonthlyMessage": "آپ کی {yearly} کی سالانہ ادائیگی مکمل نہیں ہو سکی۔ {date} کو یا اس کے بعد ہم آپ کو {monthly} ماہانہ والے ماہانہ پلان پر منتقل کر دیں گے۔ سالانہ پلان پر رہنے کے لیے اپنا کارڈ اپ ڈیٹ کریں، یا {settings} میں منسوخ کریں۔",
+    "monthlyMoveTitle": "اب آپ ماہانہ پلان پر ہیں",
+    "monthlyMoveMessage": "{date} کو {price} چارج کیے گئے اور یہ ہر ماہ تجدید ہوتا ہے۔ {settings} میں منسوخ کریں۔ رقم کی واپسی کے لیے {email} پر لکھیں۔",
     "trialChargeDeclinedMessage": "آپ کا Omi پلان شروع نہیں ہوا۔ اسے آن کرنے کے لیے اپنا کارڈ اپ ڈیٹ کریں۔",
     "paymentDeclinedMessage": "{plan} واپس حاصل کرنے کے لیے کارڈ اپ ڈیٹ کریں",
     "hasLinkedTasksLabel": "منسلک کام موجود ہیں",
@@ -12294,7 +12298,7 @@
     "firstMemoryFreeTalkPhone": "بس بات کریں۔ فی الحال Omi آپ کے فون کے ذریعے سن رہا ہے۔",
     "consentPromiseEncrypted": "منتقلی اور محفوظ ہونے کے دوران خفیہ کردہ۔",
     "deviceUploadingQueue": "{duration} اپ لوڈ ہو رہا ہے",
-    "voiceProfileRecordingInProgress": "Omi ابھی ایک گفتگو ریکارڈ کر رہا ہے۔ پہلے اسے مکمل کریں، پھر Omi کو اپنی آواز سکھانے کے لیے واپس آئیں۔",
+    "voiceProfileRecordingInProgress": "Omi ابھی ایک گفتگو ریکارڈ کر رہا ہے۔ ہوم کے سب سے اوپر اسے کھولیں اور “بات چیت ختم کریں” پر ٹیپ کریں، پھر Omi کو اپنی آواز سکھانے کے لیے واپس آئیں۔",
     "speakerClipStop": "کلپ روکیں",
     "localAudioKeepAlwaysSubtitle": "ہر ریکارڈنگ اس فون پر رہتی ہے۔",
     "firstMemoryTranscriptPlaceholder": "آپ کی باتیں بولتے وقت یہاں نظر آئیں گی۔",
@@ -12614,6 +12618,11 @@
     "homeSampleConversationLine1": "السلام علیکم، ڈینٹل کلینک سے بات کر رہے ہیں۔ ہمیں آپ کی جمعرات کی صفائی کا وقت بدلنا ہوگا۔",
     "homeSampleConversationLine2": "جمعہ ہو سکتا ہے۔ میں دیکھ کر آپ کو واپس کال کرتا ہوں۔",
     "homeSampleConversationLine3": "ٹھیک ہے۔ جمعہ 10 بجے خالی ہے۔ بدھ تک کال کریں تو ہم اسے رکھ لیں گے۔",
+    "phoneOnlySavePreparing": "تیار ہو رہا ہے {done}/{total}",
+    "phoneOnlySavePartial": "محفوظ کی گئیں: {saved}/{total} فائلیں۔ نہیں پڑھی جا سکیں: {failed}۔",
+    "phoneOnlySaveNoSpace": "کافی خالی جگہ نہیں ہے۔ اس آڈیو کو محفوظ کرنے کے لیے تقریباً {gigabytes} GB خالی جگہ درکار ہے۔",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{1 ریکارڈنگ آپ کے اکاؤنٹ سے میل نہیں کھاتی} other{{count} ریکارڈنگز آپ کے اکاؤنٹ سے میل نہیں کھاتیں}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{یہ اس فون پر استعمال ہونے والے کسی دوسرے اکاؤنٹ کی ہو سکتی ہے۔} other{یہ اس فون پر استعمال ہونے والے کسی دوسرے اکاؤنٹ کی ہو سکتی ہیں۔}}",
     "phoneOnlyDownloadAll": "تمام ڈاؤن لوڈ کریں",
     "captureCheckSttKey": "API کی چیک کریں",
     "captureSttAudioRefused": "کچھ آڈیو ٹرانسکرپٹ نہیں ہوئی",

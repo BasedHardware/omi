@@ -259,6 +259,10 @@
     "policy": "storage",
     "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
   },
+  "backend/database/record_pushd_inventory.py:collection_group": {
+    "policy": "storage",
+    "reason": "Hourly custody rollback counts one indexed producer marker per row; bounded reconciliation projects document paths and rechecks the producer map transactionally."
+  },
   "backend/database/record_seal_worker.py:collection": {
     "policy": "storage",
     "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
@@ -1102,5 +1106,9 @@
   "backend/utils/sync/held_local_replay.py:get_conversation": {
     "policy": "both",
     "reason": "Owner-authenticated local replay of allowance-held batch audio: reads one owner-scoped recording or conversation by id to rejoin live-lane held segments (including hidden recording=true docs) and perform deterministic client_session_id deduplication."
+  },
+  "backend/utils/enrichment/held_backlog.py:collection": {
+    "policy": "both",
+    "reason": "The pilot checks its own conversation by exact ID. It excludes v3 recordings, deleted, locked, redirected or non-Python rows and checks for an existing summary before reserving a lease. No transcript is read."
   }
 }

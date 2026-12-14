@@ -97,7 +97,7 @@ extension DeviceChunkPersistence on LocalWalSync {
 
   Future<Wal> persistDeviceChunk({
     required Wal source,
-    required List<List<int>> frames,
+    required Iterable<List<int>> frames,
     required int timerStart,
     required int admittedGeneration,
     required int Function() nextCollisionSequence,
@@ -120,8 +120,11 @@ extension DeviceChunkPersistence on LocalWalSync {
     // Legacy windowed ring chunks carry no ring id but need a file digest so a
     // content receipt can be validated (legacy_ring_receipts.dart).
     bool stampFileDigest = false,
+    // LittleFS prepares its restart proof after the file flush and before the index commit.
+    Future<void> Function(Wal)? beforeRegistration,
   }) async {
-    if (frames.isEmpty) throw StateError('refusing to persist an empty chunk');
+    final frameCount = frames.length;
+    if (frameCount == 0) throw StateError('refusing to persist an empty chunk');
     final data = encodeWalFrames(frames);
     if (!await ensureStorageAdmission(bytes: data.length, admittedGeneration: admittedGeneration)) {
       throw StateError('storage admission refused (cap/disk reserve)');
@@ -160,8 +163,8 @@ extension DeviceChunkPersistence on LocalWalSync {
           status: WalStatus.miss,
           device: source.device,
           deviceModel: deviceModel ?? source.deviceModel,
-          seconds: seconds ?? (fps > 0 ? frames.length ~/ fps : 0),
-          totalFrames: frames.length,
+          seconds: seconds ?? (fps > 0 ? frameCount ~/ fps : 0),
+          totalFrames: frameCount,
           originalStorage: originalStorage,
           recordingSessionId: recordingSessionId,
           downloadRingId: downloadRingId,
@@ -175,6 +178,7 @@ extension DeviceChunkPersistence on LocalWalSync {
           clockRun: clockRun,
           onDeviceOnly: phoneOnly,
           capturedOnDeviceOnly: phoneOnly ? true : null);
+      if (beforeRegistration != null) await beforeRegistration(wal);
       await addExternalWal(wal, admittedGeneration: admittedGeneration);
       if (!await hasDurableWal(wal, admittedGeneration: admittedGeneration)) {
         throw StateError('WAL not durable after registration');

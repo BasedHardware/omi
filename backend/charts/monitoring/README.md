@@ -727,6 +727,17 @@ all live rules. The linked prerequisite documents these remaining live HOLDs.
 The prod NLLB external rule is intentionally absent: the live NLLB HPA uses CPU,
 and adding a metric should be a separate reviewed change.
 
+**Agent-runnable path (SCA-8856):** dispatch `Deploy Cloud Run Metrics Egress`
+from `main` with `adapter_only=true`. As `omi-ci-monitoring-prod@` it captures
+the live ConfigMap, Deployment and APIServices plus the deployed Helm revision,
+runs `diff_prod_adapter.py --require-live-config` on that revision's stored
+manifest and `diff_prod_adapter.py` on the chart 4.14.2 render, writes the prior
+revision and rollback command to the run summary, then runs the atomic
+`helm upgrade` and reads back the Listen rule, metric and HPA. Every other job
+skips. Roll back with `adapter_rollback_revision=<revision>` from that summary.
+The gates hold on a missing APIService, unreviewed rule drift or unadopted Helm
+ownership; adoption itself stays a reviewed manual step.
+
 ### Grafana Dashboards
 
 Grafana: prod at `https://monitor.omi.me/`, dev at `https://monitor.omiapi.com/`. See "Current Dashboards" above for the full inventory.

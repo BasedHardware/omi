@@ -26,6 +26,10 @@ class _Usage extends UsageProvider {
 
   int cancels = 0;
   int refreshes = 0;
+  int catalogLoads = 0;
+
+  @override
+  Future<void> loadAvailablePlans() async => catalogLoads++;
 
   @override
   Future<void> fetchSubscription({bool fresh = false}) async => refreshes++;
@@ -205,6 +209,7 @@ void main() {
     expect(usage.refreshes, 1);
     expect((await events(tester, 'Subscription Cancel Offer Accepted')).single,
         {'offer': 'yearly_first_year_199', 'outcome': 'applied'});
+    expect(usage.catalogLoads, 1);
   });
 
   testWidgets('paid yearly, too expensive: the next year per month, billed on the renewal date', (tester) async {

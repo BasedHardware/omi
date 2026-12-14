@@ -246,7 +246,7 @@ def _handle_tool_call(
             )
             raise
         detail: Any = exc.detail
-        if isinstance(detail, dict) and detail.get('error') in {'mcp_daily_cap', 'usage_budget_exhausted'}:
+        if isinstance(detail, dict) and detail.get('error') in {'mcp_daily_cap', 'cloud_admission_refused'}:
             payload = _tool_error_payload(detail['error'], str(detail))
             payload['_meta'] = {'omi_usage': detail}
             # Metrics only: the sampled PostHog event has never covered capped calls.

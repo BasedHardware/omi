@@ -29,6 +29,14 @@ after `ensureStorageAdmission`. None of them uploads, polls or deletes on its ow
 | Pendant ring / multi-file / SD / flash drains | chunks written by `persistDeviceChunk` | auto | server binds by time and device |
 | Native recordings (`native_recording_intake.dart`) | `audio_omibatch*` files written by iOS/Android native code | see below | see below |
 
+LittleFS multi-file sync uses a temporary packet spool while its durable WAL writer runs. It
+reserves the maximum remaining spool bytes through the same disk-admission gate before requesting
+BLE data, enforces that limit per packet, and releases the reservation after cleanup. WAL service
+startup removes leftover spool audio after a killed transfer. Spool bytes confer no custody or
+permission to delete the pendant copy. An owner-scoped pending cursor records the expected chunk
+before index registration. After a restart, the cursor can advance only when the durable index
+and the matching file digest prove the chunk was registered.
+
 An ordinary live pendant shutdown can retain a tail even when every frame was sent over the socket.
 When automatic cloud sync is allowed, that tail joins the pending WAL queue and stays off Home's manual list.
 The transfer coordinator wakes after the file and index commit. A socket send alone leaves the retention
@@ -56,7 +64,8 @@ provider's scan: keeping that dependency would strand overflow once Home becomes
    fails if any other file under `lib/` does. It also forbids direct `uploadLocalFilesV2`,
    `fetchSyncJobStatus`, and the custody endpoint path outside the ledger and HTTP-client namespace.
 2. **Delete only on confirmation.** A custody file is deleted only when its upload job completes,
-   when the live transcript covers it (`confirmSessionTranscription`), when the user deletes it,
+   when the live transcript covers it (`confirmSessionTranscription`; kept longer and deleted last,
+   see [transcript-only releases](#transcript-only-releases)), when the user deletes it,
    or when a Watch copy is proven redundant (invariant 5), when a pendant playback copy (never
    custody; [below](#pendant-playback-copies)) ages out, or under the narrowly scoped
    [stranded-orphan exception](#stranded-orphan-reclaim) to INV-CAP-1. Undo on Home's recording bar is a user
@@ -152,6 +161,7 @@ retention applies (ruling David 2026-11-29):
 - **Uploads with speech and no recovered text** keep their synced phone audio for 60 days after
   server confirmation under either age policy. A positive job verdict protects all member WALs.
   Under the recent-audio cap or low disk, those copies are evicted after other eligible copies.
+- **Transcript-only releases** do not expire at the normal age under either policy; see below.
 - **Playback copies** age out after 7 days under every policy, "Always" and the kill switch
   included. A copy whose file is missing is dropped at the next sweep.
 
@@ -164,6 +174,35 @@ Under every policy, retention never deletes:
   because from-segments uploads text only.
 
 Deletion still goes through `_deleteWal`. Guard: `test/unit/local_audio_retention_test.dart`.
+
+### Transcript-only releases
+
+Coverage by the saved transcript tolerates 30 s without text at each edge and in every gap
+(`walTranscriptPauseToleranceSeconds`), so it can hide words the server never received. It still
+suppresses the repair upload, but it is no proof that the server holds the sound.
+`Wal.audioEvidence` (index key `audio_evidence`) records what is known:
+
+- `transcript_only`: released by coverage alone.
+- `server_audio`: exact receipts audited against the local frames, or a completed upload or upload job.
+  The receipt journal holds only some minutes of audio, so the proof is copied to the row when it is
+  seen, with the release flag on or off. Proof can also arrive after the release. Evidence never
+  releases or uploads anything by itself.
+- Absent: nothing has judged the row, or an app version without the field wrote it. A released row of
+  a conversation with no accepted upload (`uploaded_at == 0`) then counts as transcript-only. It stays
+  `synced`, so it is never uploaded again.
+
+Retention treats a transcript-only file differently in three ways:
+
+- It expires 60 days after the recording ended (`serverSyncLookbackSeconds`). Past that the server
+  refuses the audio, so the file can no longer repair a conversation.
+- The size cap and low disk take it last: playback copies, proven files, uploads with speech and no
+  text, then these, oldest first.
+- The legacy sweep has no cap of its own, so the files it keeps past its age must fit the same 2 GB and
+  low-disk limits. Low disk while recording frees them at once under either policy.
+
+`WAL Speech Retention Observed` counts those removed before 60 days (`transcript_only_early_removals`).
+User deletes, "Free up space" and "Always" are unchanged. On-device recordings (`onDeviceOnly`) keep
+their own rules. Guard: `test/unit/wal_transcript_only_release_test.dart`.
 
 ## Pendant playback copies
 
@@ -262,7 +301,7 @@ both go there; the server erases a legacy upload's cap holds.
 | Invariant | Behavioral guard under `app/test/` |
 |---|---|
 | 1 | `unit/local_recordings_auto_upload_test.dart` (lib source scan) |
-| 2 | `unit/l5_capture_committed_test.dart`, `unit/local_wal_sync_test.dart` (discardRecording), `unit/wal_upload_resilience_test.dart`, WAL reconcile/retention tests, `unit/watch_custody_dedupe_test.dart`, `unit/native_completion_surface_test.dart` |
+| 2 | `unit/l5_capture_committed_test.dart`, `unit/wal_transcript_only_release_test.dart`, `unit/local_wal_sync_test.dart` (discardRecording), `unit/wal_upload_resilience_test.dart`, WAL reconcile/retention tests, `unit/watch_custody_dedupe_test.dart`, `unit/native_completion_surface_test.dart` |
 | 3 | `unit/local_recordings_owner_test.dart` |
 | 4 | `unit/local_recordings_auto_upload_test.dart`, `unit/sync_poll_storm_test.dart` |
 | 5 | `unit/watch_custody_dedupe_test.dart` |
@@ -568,7 +607,12 @@ if the server rejects a later attempt past its lookback, the existing
 failed, and every audio byte remains retained until explicit user deletion.
 
 At most 200 oldest eligible files enter `miss` custody per pass, at most 400 per
-rolling 24 hours, and pending rows across all buckets never rise above 720.
+rolling 24 hours, and rows this phone may still upload (`inProgress`, `miss`,
+`uploadRejected`) across all buckets never rise above 720. `uploaded` rows do not
+count: the server already holds their bytes and owes only a verdict, and a server
+processing backlog must not stop adoption while orphans age out. Terminal rows
+(`corrupted`, `outsideRecoveryWindow`, `unsupportedAudio`) never upload again and
+do not count either.
 Timestamped reservations fsync to a device-local budget file before row admission; a crash/failure may spend budget
 without adoption, conservatively delaying the next pass. A torn budget blocks
 adoption; logout cannot clear this budget with account preferences. Each nonempty pass
@@ -642,7 +686,11 @@ surfaced as its held rows; `owner_unknown` remains an aggregate diagnostic.
 Save All, the phone's one audio export, also saves them as WAV files (David's 2026-12-08
 decision for REQ-004, SCA-8066). `orphan_audio_export.dart` takes its own read-only census:
 it adopts nothing, spends no recovery budget, writes no dry-run report, reclaim journal or
-frame cache, and the files stay where they are with their custody unchanged.
+frame cache, and the files stay where they are with their custody unchanged. Audio only a
+quarantined index lists is exported unless that index names another account for it. Only a
+quarantined row naming the signed-in account proves a file is theirs; every other exported
+file (`owner_unknown`, unadopted batch, unowned quarantined row) may be another account's, so
+Save All asks once, with their count, before building any WAV, and Cancel saves nothing.
 
 ## Stranded orphan reclaim
 

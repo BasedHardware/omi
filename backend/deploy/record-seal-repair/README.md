@@ -127,6 +127,11 @@ SDK stdout/stderr is suppressed; IDs, exceptions, paths and plan digests are
 never output. `log-metrics.json` defines rows by disposition and seal-age
 distribution and proof-reason counts; lead installs these metrics through the normal monitoring path.
 Metric filters/labels are allowlisted and fixture-tested against private tokens.
+Apply and check them with `backend/scripts/messaging_operations.py
+record-seal-repair-log-metrics`. Logging accepts a value extractor only on a
+DISTRIBUTION, so the five per-row counters carry none (each row line counts 1)
+and `omi_record_seal_repair_invalid_clock_rows` is a DELTA distribution of the
+per-run count: query its `_sum`.
 
 Rollback: set `recordSealRepair.runtimeEnabled=false` (registered env kill
 switch `RECORD_SEAL_REPAIR_ENABLED=false`), or remove only this job with

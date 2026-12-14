@@ -33,6 +33,15 @@ from database.reason_labels import (
 REASON_VALUE_MAX_LENGTH = 40
 
 
+class CloudAdmissionReason(StrEnum):
+    UNKNOWN = 'unknown'
+    ADMITTED = 'admitted'
+    UNENTITLED = 'plan_allowance_exhausted'
+    INACTIVE = 'subscription_inactive'
+    UNAVAILABLE = 'allowance_unavailable'
+    INVALID_USAGE = 'usage_invalid'
+
+
 class ServerBatchSuppressionReason(StrEnum):
     UNKNOWN = 'unknown'
     SUPPRESSED = 'suppressed'
@@ -165,6 +174,18 @@ class PusherPcmErrorReason(StrEnum):
     ACQUIRE = 'acquire'
     RELEASE = 'release'
     LATE_STORAGE = 'late_storage'
+
+
+class PusherTriggerAuthOutcome(StrEnum):
+    """``omi_pusher_trigger_auth_total{outcome}``: one per trigger-stream handshake (SCA-8182)."""
+
+    UNKNOWN = 'unknown'
+    VERIFIED = 'verified'
+    UNVERIFIED_NO_SECRET = 'unverified_no_secret'
+    UNVERIFIED_NO_HEADER = 'unverified_no_header'
+    REJECTED_MISMATCH = 'rejected_mismatch'
+    REJECTED_NO_HEADER = 'rejected_no_header'
+    REJECTED_NO_SECRET = 'rejected_no_secret'
 
 
 class AppReviewConfigReason(StrEnum):
@@ -1294,6 +1315,7 @@ class BatchRealtimeWebhookOutcome(StrEnum):
     SKIPPED_NO_CONSUMER = 'skipped_no_consumer'
     SKIPPED_DEDUPE = 'skipped_dedupe'
     DROPPED_FULL = 'dropped_full'
+    DROPPED_SHUTDOWN = 'dropped_shutdown'
     ERROR = 'error'
 
 

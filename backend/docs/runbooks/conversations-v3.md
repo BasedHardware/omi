@@ -101,7 +101,12 @@ conversation's summary.
 Cloud Tasks reconcile deliveries share a 120-second monotonic budget across builder passes, inline
 summaries and subsequent work. Outline and notes model waits use the remaining budget. Admission of
 additional work pauses at a safe boundary, and the route returns HTTP 409 `policy_defer` to retry the
-original payload. Leases stay with admitted synchronous work until it settles, so an in-flight transaction
+original payload. A delivery that settled a summary before the budget ran out instead re-creates the same
+payload, due now, on the queue that delivered it, and answers 200 `continued`; a refused name, a failed create
+or missing Cloud Tasks headers keep the 409
+([change note](../listen_pusher_pipeline/changes/2026-12-13-budget-yield-continuation.md)). Rows a user ended
+are written first on every lane, so an End that lands during such a chain is written on the next pass.
+Leases stay with admitted synchronous work until it settles, so an in-flight transaction
 or derived effect can extend the response past 120 seconds. Settled outline cache entries and durable
 processing markers let the next delivery resume. Watch
 `omi_conversations_v3_reconciles_total{outcome="budget_yield"}` alongside task wall time and retry rates.
@@ -254,7 +259,8 @@ the own-word floor. Validated manual finishes remain visible at every setting.
 conversation under either word minimum listed on Home when it stands alone. With the default-on
 `CONVERSATIONS_V3_HOME_FRAGMENT_FILTER`, an uncertain-background fragment under 20 own words stays hidden, and a
 completed full card can hide an already-loaded neighbouring short. Turn that switch off to restore the prior rules
-on subsequent passes. The row keeps its reason (`below_word_minimum` or
+on subsequent passes. `CONVERSATIONS_V3_KEEP_SETTLED_CARDS` (default on) keeps a completed titled card that has been on Home for more
+than 24 hours on Home through a rebuild. The row keeps its reason (`below_word_minimum` or
 `uncertain_background_below_word_minimum`), gets the same notes as when it was hidden and owes no
 conversation-created delivery. Media and recognized background stay hidden. To roll back, set the five
 prod overlay entries to `off`; deleting them leaves the value on the service.
@@ -683,6 +689,29 @@ readback reports both terms: Firestore reads per attempt, and lake object GETs o
 budget is spent run at the origin bound, as for any parked owner today. Admit owners one at a time first. A
 step expected to exceed 10M reads a day (more than about six listed owners) needs the Firestore cost owner
 (SCA-2173).
+
+**Production is set to 16 batches** (since 2026-12-13, all four loaders), so that a closure whose stored speech splits into more
+than six batches can be saved. The figures above are the code default's, 6. At 16:
+- rows: the allowance is the bound (1,024 + 2,048 = 3,072), not 16 x 449;
+- load: at most 2 x 3,072 + 1 derived documents and 400 sources, about 6.5k reads;
+- commit: each batch reads the closure again, 16 x (3,072 + 2), and looks its own rows up among the deleted
+  conversations, 3,072 in all. That is about 52k, three times at most, plus one read back of the stored rows (3,072):
+  about 160k;
+- an attempt: about 166k. Twenty attempts: **about 3.3M Firestore reads per listed owner per day**. If all
+  16 x 449 = 7,184 slots held new conversations, which are also looked up among the stored ones, it would be about 204k
+  and **4.1M**. `tests/unit/test_conversations_v3_locked_save.py` keeps the production values under 10M;
+- lake GETs: about 7k per attempt and 0.14M per day, still zero while rows are inline.
+
+So at most **two** listed owners fit under 10M reads a day, not six: a third needs the Firestore cost owner (SCA-2173).
+
+A 16-batch save is 16 transactions. It can stop between two of them (instance gone, lease lost). What is stored by then
+is whole conversations with their claims, and every recording stays owed until the last batch, so the next pass finishes
+without a duplicate. **Way back:** setting the limit to 6 again is safe at any moment, halfway included: the commit counts the
+whole closure's batches before its first transaction, so it parks and writes nothing, as it did before, and
+raising the limit again resumes. `tests/integration/test_conversations_v3_locked_save_interrupted_firestore.py` runs each
+case. The builder holds its lease for the whole save, so another pass of the owner answers `busy` meanwhile. Opening a
+conversation the builder still owes starts an on-open pass under the same limit; the summary stream waits for it
+8 seconds at most, as for any owner, then serves the stored row.
 
 The row clamp is an upper bound from sources and the lease only: removals, absorption redirects (up to 16 writes),
 retire, retired and settle writes, and the byte and pointer splits on prepared rows are not known at load

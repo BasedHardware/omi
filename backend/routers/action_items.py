@@ -11,6 +11,7 @@ from typing import Annotated, Optional, List
 from datetime import datetime, timezone
 
 import database.action_items as action_items_db
+from database.account_deletion_marker import account_deletion_blocks_user_work
 import database.conversations as conversations_db
 import database.redis_db as redis_db
 from database.firestore_transaction_retry import FirestoreContentionExhausted
@@ -1090,6 +1091,16 @@ def share_action_items(request: ShareTasksRequest, uid: str = Depends(auth.get_c
     return {"url": build_share_url(f"/tasks/{token}"), "token": token}
 
 
+def _enforce_task_share_owner_active(sender_uid: str) -> None:
+    try:
+        if account_deletion_blocks_user_work(sender_uid):
+            raise HTTPException(status_code=404, detail="Share link expired or not found")
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Shared tasks unavailable") from exc
+
+
 @router.get("/v1/action-items/shared/{token}", response_model=SharedActionItemsResponse, tags=['action-items'])
 def get_shared_action_items(token: str):
     """Public endpoint — get shared task preview (no auth required)."""
@@ -1098,6 +1109,7 @@ def get_shared_action_items(token: str):
         raise HTTPException(status_code=404, detail="Share link expired or not found")
 
     sender_uid = share_data['uid']
+    _enforce_task_share_owner_active(sender_uid)
     task_ids = share_data['task_ids']
 
     # Fetch tasks — only expose description + due_at, skip locked items
@@ -1131,6 +1143,7 @@ def accept_shared_action_items(request: AcceptSharedTasksRequest, uid: str = Dep
         raise HTTPException(status_code=400, detail="Cannot accept your own shared tasks")
 
     sender_uid = share_data['uid']
+    _enforce_task_share_owner_active(sender_uid)
     task_ids = share_data['task_ids']
 
     # Pre-validate: check which items exist and which are locked

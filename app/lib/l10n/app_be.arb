@@ -327,7 +327,7 @@
     "@mergeConversations": {
         "description": "Merge dialog title"
     },
-    "mergeConversationsMessage": "Гэта аб'яднае {count} размоў у адну. Усё змесціва будзе аб'яднана і перагенеравана.",
+    "mergeConversationsMessage": "Гэта аб'яднае {count} размоў у адну. Арыгінальныя размовы будуць выдалены, і іх нельга будзе аднавіць.",
     "@mergeConversationsMessage": {
         "description": "Merge confirmation message",
         "placeholders": {
@@ -9279,6 +9279,7 @@
             }
         }
     },
+    "mcpSignInNeeded": "Гэтаму падключэнню патрэбны новы ўваход.",
     "mcpConnectionFailed": "Не ўдалося падключыцца да MCP-сервера",
     "authorizingMcpServer": "Аўтарызацыя…",
     "whereDidYouHearAboutOmi": "Як вы пра нас даведаліся?",
@@ -12075,6 +12076,9 @@
     "referralClaimShort": "Атрымаць",
     "paymentDeclinedTitle": "Вашу картку адхілілі",
     "paymentDeclinedMonthlyMessage": "Абнавіце картку або вярніце {plan} за {price} у месяц",
+    "paymentDeclinedAutoMonthlyMessage": "Ваш гадавы плацеж {yearly} не прайшоў. {date} ці пазней мы пераведзём вас на месячны тарыф за {monthly} у месяц. Абнавіце картку, каб застацца на гадавым, або скасуйце ў {settings}.",
+    "monthlyMoveTitle": "Цяпер у вас месячны тарыф",
+    "monthlyMoveMessage": "{date} спісана {price}, падпіска працягваецца штомесяц. Скасаваць можна ў {settings}. Каб вярнуць грошы, напішыце на {email}.",
     "trialChargeDeclinedMessage": "Ваш план Omi не пачаўся. Абнавіце картку, каб уключыць яго.",
     "paymentDeclinedMessage": "Абнавіце картку, каб вярнуць {plan}",
     "hasLinkedTasksLabel": "Ёсць звязаныя задачы",
@@ -12294,7 +12298,7 @@
     "firstMemoryFreeTalkPhone": "Проста гаварыце. Пакуль Omi слухае праз ваш тэлефон.",
     "consentPromiseEncrypted": "Шыфруюцца пры перадачы і захоўванні.",
     "deviceUploadingQueue": "Загружаецца {duration}",
-    "voiceProfileRecordingInProgress": "Omi зараз запісвае размову. Спачатку завяршыце яе, а потым вярніцеся, каб навучыць Omi вашаму голасу.",
+    "voiceProfileRecordingInProgress": "Omi зараз запісвае размову. Адкрыйце яе ўверсе на старонцы «Галоўная» і націсніце «Завяршыць размову», а потым вярніцеся, каб навучыць Omi вашаму голасу.",
     "speakerClipStop": "Спыніць фрагмент",
     "localAudioKeepAlwaysSubtitle": "Усе запісы застаюцца на гэтым тэлефоне.",
     "firstMemoryTranscriptPlaceholder": "Вашы словы будуць з'яўляцца тут, пакуль вы гаворыце.",
@@ -12614,6 +12618,11 @@
     "homeSampleConversationLine1": "Добры дзень, гэта стаматалогія. Нам трэба перанесці вашу чыстку ў чацвер.",
     "homeSampleConversationLine2": "Пятніца можа падысці. Я праверу і ператэлефаную.",
     "homeSampleConversationLine3": "Добра. У пятніцу а 10 ёсць час. Патэлефануйце да серады, і мы яго пакінем.",
+    "phoneOnlySavePreparing": "Падрыхтоўка {done} з {total}",
+    "phoneOnlySavePartial": "Захавана: {saved} з {total} файлаў. Не ўдалося прачытаць: {failed}.",
+    "phoneOnlySaveNoSpace": "Недастаткова вольнага месца. Каб захаваць гэта аўдыя, патрэбна каля {gigabytes} ГБ.",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{1 запіс немагчыма звязаць з вашым акаўнтам} other{Запісы, якія немагчыма звязаць з вашым акаўнтам: {count}}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{Ён можа быць з іншага акаўнта, які выкарыстоўваўся на гэтым тэлефоне.} other{Яны могуць быць з іншага акаўнта, які выкарыстоўваўся на гэтым тэлефоне.}}",
     "phoneOnlyDownloadAll": "Загрузіць усё",
     "captureCheckSttKey": "Праверка API-ключа",
     "captureSttAudioRefused": "Частка аўдыё без транскрыпцыі",

@@ -335,7 +335,14 @@ class Scheduler:
 
     @staticmethod
     def enqueue_in_transaction(
-        tx: Transaction, item: WorkItem, now: float, *, policy=None, park_allowance: bool = False, service_priority=None
+        tx: Transaction,
+        item: WorkItem,
+        now: float,
+        *,
+        policy=None,
+        park_allowance: bool = False,
+        service_priority=None,
+        reserved_recording: bool = False,
     ) -> bool:
         if item.priority == Priority.BACKLOG or service_priority == Priority.BACKLOG:
             raise ValueError('only held audio may enter the idle backlog')
@@ -365,7 +372,7 @@ class Scheduler:
         policy = policy or resolve_batch_policy(item.owner_id)
         key = owner_key(item.owner_id)
         owner = tx.get('owners', key)
-        require_python_admission(owner)
+        require_python_admission(owner, reserved_recording=reserved_recording)
         watermark = owner.get('watermark')
         job = {
             # Unstamped work keeps the legacy document shape; readers default to None.
@@ -1401,10 +1408,10 @@ class Scheduler:
         owner = tx.get('owners', job['owner_key'])
         owner['revision'] = owner.get('revision', 0) + 1
         if job.get('state') == 'quarantine_parked':
-            from utils.batch_pipeline.input_retention import staged_enqueue, TERMINAL_SECONDS
+            from utils.batch_pipeline.input_retention import age_deleted, staged_enqueue, TERMINAL_SECONDS
 
             staged = staged_enqueue(job)
-            if staged is None or now - staged >= TERMINAL_SECONDS:
+            if staged is None or (age_deleted(job) and now - staged >= TERMINAL_SECONDS):
                 return None
             job.pop('quarantine_parked_at', None)
             job.pop('recovery_state', None)
