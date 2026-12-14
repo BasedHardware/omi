@@ -32,10 +32,12 @@ except ImportError:
 from utils.byok import get_byok_key, get_byok_uid
 from utils.executors import storage_executor, submit_with_context
 from utils.llm.gateway_error_contract import (
+    classify_byok_provider_failure,
     is_gemini_byok_invalid_key_error,
     is_openrouter_account_restriction_error,
     is_openrouter_key_limit_error,
 )
+from utils.llm.provider_route_errors import openrouter_route_reroute_pending, provider_route_exclusion
 from utils.log_sanitizer import sanitize
 
 logger = logging.getLogger(__name__)
@@ -106,7 +108,18 @@ def handle_llm_error(
 ) -> None:
     """Log LLM failures with source context."""
     source = get_llm_error_source(provider)
+    # A ZDR/guardrail route exclusion on the first attempt of a reroutable notes
+    # call is retried immediately on a ZDR-eligible model (SCA-5512). Suppress
+    # premature warnings and push notifications until the fallback also fails.
+    if (
+        source == 'byok'
+        and provider == 'openrouter'
+        and openrouter_route_reroute_pending()
+        and provider_route_exclusion(error) is not None
+    ):
+        return
     reason = classify_byok_llm_error(error) if source == 'byok' else None
+    byok_failure = classify_byok_provider_failure(error) if source == 'byok' and reason is None else None
     uid = get_byok_uid()
     status_code = _get_status_code(error)
     # App execution passes its failure to the request boundary, which logs a
@@ -122,12 +135,17 @@ def handle_llm_error(
             _send_byok_llm_error_notification(uid, provider, reason)
         return
 
-    if source == 'byok' and reason:
+    if source == 'byok' and (reason or byok_failure is not None):
         # The user's own provider account is in a state only they can fix
-        # (quota, rejected key, denied permission). One structured WARNING —
-        # never ERROR, no provider error body, no traceback — so severity>=ERROR
-        # keeps counting only Omi-side faults.
-        failure_class = {'quota': 'byok_quota', 'invalid': 'byok_invalid_key', 'permission': 'byok_invalid_key'}[reason]
+        # (quota, rejected key, denied permission, or account rate limit). One
+        # structured WARNING — never ERROR, no provider error body, no traceback
+        # — so severity>=ERROR keeps counting only Omi-side faults.
+        if reason:
+            failure_class = {'quota': 'byok_quota', 'invalid': 'byok_invalid_key', 'permission': 'byok_invalid_key'}[
+                reason
+            ]
+        else:
+            failure_class = byok_failure.failure_class
         logger.warning(
             'byok provider failure is user account state, not a server fault: byok=true failure_class=%s '
             'provider=%s route=llm/%s operation=%s uid=%s',

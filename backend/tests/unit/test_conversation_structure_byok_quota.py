@@ -701,6 +701,7 @@ def test_openrouter_account_restrictions_stay_loud_500_on_server_paid_key(caplog
         (404, _OPENROUTER_BYOK_WORKSPACE_404_BODY),
         (404, _OPENROUTER_GUARDRAIL_404_BODY),
         (404, _OPENROUTER_ZDR_404_BODY),
+        (404, _OPENROUTER_DATA_POLICY_404_BODY),
         (403, _OPENROUTER_KEY_LIMIT_403_BODY),
         (402, _OPENROUTER_IN_FLIGHT_BUDGET_402_BODY),
     ):
@@ -710,8 +711,50 @@ def test_openrouter_account_restrictions_stay_loud_500_on_server_paid_key(caplog
         assert mapped.status_code == 500
         assert mapped.detail == GENERIC_CONVERSATION_PROCESSING_ERROR_DETAIL
 
-    assert len([r for r in caplog.records if r.levelno >= logging.ERROR]) == 5
+    assert len([r for r in caplog.records if r.levelno >= logging.ERROR]) == 6
     assert not [r for r in caplog.records if r.levelno == logging.WARNING and "byok=true" in r.getMessage()]
+
+
+def test_openrouter_metadata_only_classifies_without_message_markers(byok_openrouter_key):
+    step_only = _openrouter_error(
+        {
+            "error": {
+                "message": "Request rejected",
+                "code": 404,
+                "metadata": {"failed_routing_step": "Add BYOK Endpoints"},
+            }
+        },
+        status_code=404,
+    )
+    reason_only = _openrouter_error(
+        {
+            "error": {
+                "message": "Request rejected",
+                "code": 404,
+                "metadata": {"ineligibility_reasons": [{"reason": "zdr-violation-by-account", "endpoint_count": 1}]},
+            }
+        },
+        status_code=404,
+    )
+    key_limit_only = _openrouter_error(
+        {"error": {"message": "Request rejected", "code": 403, "metadata": {"limit_source": "openrouter_key_limit"}}},
+        status_code=403,
+    )
+    assert classify_byok_provider_failure(step_only) == ("byok_invalid_key", "openrouter")
+    assert classify_byok_provider_failure(reason_only) == ("byok_invalid_key", "openrouter")
+    assert classify_byok_provider_failure(key_limit_only) == ("byok_quota", "openrouter")
+
+
+def test_dual_openrouter_and_gemini_byok_keys_do_not_shadow_gemini_402():
+    set_validated_byok_keys({"openrouter": "sk-or-byok-unit", "gemini": "AIza-byok-unit"}, "uid_dual_byok")
+    try:
+        gemini_err = _gemini_error(_GEMINI_PREPAYMENT_DEPLETED_BODY)
+        assert classify_byok_provider_failure(gemini_err) == ("byok_quota", "gemini")
+        unrelated_402 = _openrouter_error({"error": {"message": "Payment required", "code": 402}}, status_code=402)
+        assert classify_byok_provider_failure(unrelated_402) is None
+    finally:
+        set_validated_byok_keys({}, "uid_dual_byok")
+        set_byok_uid(None)
 
 
 def test_unrelated_openrouter_404_and_403_stay_loud_500(byok_openrouter_key):

@@ -149,6 +149,44 @@ def test_handle_llm_error_downgrades_openrouter_workspace_404_and_notifies(
     mock_send_notification.assert_called_once_with('user-1', 'openrouter', 'permission')
 
 
+def test_handle_llm_error_downgrades_openrouter_in_flight_budget_without_notification(monkeypatch):
+    import httpx
+    import openai
+
+    from utils.byok import set_byok_uid, set_validated_byok_keys
+    from utils.llm import byok_errors
+
+    body = {
+        'error': {
+            'message': 'This request would exceed your available credits given your current in-flight requests.',
+            'code': 402,
+            'metadata': {'limit_source': 'openrouter_in_flight_budget', 'reason': 'in_flight_budget_exhausted'},
+        }
+    }
+    request = httpx.Request('POST', 'https://openrouter.ai/api/v1/chat/completions')
+    response = httpx.Response(402, request=request, json=body)
+    error = openai.APIStatusError(f'Error code: 402 - {body}', response=response, body=body)
+
+    notify = MagicMock()
+    monkeypatch.setattr(byok_errors, '_send_byok_llm_error_notification', notify)
+    set_validated_byok_keys({'openrouter': 'sk-or-user'}, 'user-1')
+    try:
+        with patch.object(byok_errors.logger, 'error') as mock_error, patch.object(
+            byok_errors.logger, 'warning'
+        ) as mock_warn:
+            byok_errors.handle_llm_error(error, 'openrouter', feature='conv_structure', model='google/gemini-3-flash')
+    finally:
+        set_validated_byok_keys({}, 'user-1')
+        set_byok_uid(None)
+
+    mock_error.assert_not_called()
+    notify.assert_not_called()
+    warn_args = mock_warn.call_args.args
+    assert 'byok=true' in warn_args[0]
+    assert warn_args[1] == 'byok_rate_limit'
+    assert warn_args[2] == 'openrouter'
+
+
 @pytest.mark.parametrize(
     ('failure_class', 'status_code'),
     [('provider_402_omi_paid', 400), ('provider_429_omi_paid', 502)],

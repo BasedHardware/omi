@@ -77,6 +77,13 @@ _OPENROUTER_ACCOUNT_RESTRICTION_MARKERS = (
 # OpenRouter's per-API-key spend cap raises HTTP 403 with ``openrouter_key_limit``
 # (unlike credit exhaustion on 402); only the user can raise or remove the cap.
 _OPENROUTER_KEY_LIMIT_MARKERS = ('key limit exceeded', 'openrouter_key_limit')
+# OpenRouter's in-flight credit ceiling raises HTTP 402 with
+# ``openrouter_in_flight_budget`` (transient until in-flight requests settle).
+_OPENROUTER_IN_FLIGHT_BUDGET_MARKERS = (
+    'openrouter_in_flight_budget',
+    'in_flight_budget_exhausted',
+    'exceed your available credits given your current in-flight requests',
+)
 # Google AI Studio's stable wording for depleted prepaid credits on the Gemini
 # OpenAI-compatible endpoint (2026-10: Google moved this account state from 429
 # to a plain 402, and the wording is the only classifier — no machine-readable
@@ -171,15 +178,23 @@ def _byok_key_in_use(provider: str) -> bool:
 
 def _error_status_code(error: BaseException) -> int | None:
     status_code = getattr(error, 'status_code', None)
-    if isinstance(status_code, int):
+    if isinstance(status_code, int) and not isinstance(status_code, bool):
         return status_code
     response = getattr(error, 'response', None)
     response_status = getattr(response, 'status_code', None)
-    return response_status if isinstance(response_status, int) else None
+    return response_status if isinstance(response_status, int) and not isinstance(response_status, bool) else None
 
 
 def _openrouter_metadata(error: BaseException) -> Mapping[str, object] | None:
     body = getattr(error, 'body', None)
+    if not isinstance(body, Mapping):
+        response = getattr(error, 'response', None)
+        if response is not None:
+            try:
+                parsed = response.json()
+            except Exception:
+                parsed = None
+            body = parsed if isinstance(parsed, Mapping) else None
     if not isinstance(body, Mapping):
         return None
     provider_error = body.get('error', body)
@@ -250,7 +265,7 @@ def classify_byok_provider_failure(error: BaseException) -> ByokProviderFailure 
         if failure_class == 'byok_auth':
             return ByokProviderFailure(BYOK_INVALID_KEY_FAILURE_CLASS, 'gateway')
 
-    status_code = getattr(error, 'status_code', None)
+    status_code = _error_status_code(error)
     body = getattr(error, 'body', None)
     gateway_error = body.get('error', body) if isinstance(body, Mapping) else None
     if (
@@ -285,10 +300,13 @@ def classify_byok_provider_failure(error: BaseException) -> ByokProviderFailure 
     if is_openai_sdk:
         if status_code == 402 and _byok_key_in_use('openrouter'):
             limit_source = _openrouter_limit_source(error)
-            if limit_source == 'openrouter_in_flight_budget':
+            text = _lowered_error_text(error)
+            if limit_source == 'openrouter_in_flight_budget' or any(
+                marker in text for marker in _OPENROUTER_IN_FLIGHT_BUDGET_MARKERS
+            ):
                 return ByokProviderFailure(BYOK_RATE_LIMIT_FAILURE_CLASS, 'openrouter')
             if limit_source == 'openrouter_credits' or any(
-                marker in _lowered_error_text(error) for marker in _OPENROUTER_CREDIT_EXHAUSTED_MARKERS
+                marker in text for marker in _OPENROUTER_CREDIT_EXHAUSTED_MARKERS
             ):
                 return ByokProviderFailure(BYOK_QUOTA_FAILURE_CLASS, 'openrouter')
         if status_code == 402 and _byok_key_in_use('gemini'):
