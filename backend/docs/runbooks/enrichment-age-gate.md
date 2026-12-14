@@ -63,53 +63,71 @@ after apply has matched the digest is fenced inside the transaction. Keep the
 input cursor until the page is settled, then use the output file as
 `--after-file` with a different `--next-file`. An empty page resets the cursor.
 
-## Held backlog summary pilot (off)
+## Held backlog summaries (`held_backlog_summaries`, off)
 
 Only a **new** legacy conversation created from a late result that spent a
 backlog token or waited at least a day ready behind the merge head can qualify.
 The projection stamps its first outbox row only while the owner's
 `held_backlog_summaries` flag is enabled. Coalescing an append removes the
-marker. Leave parked history alone. No unpark, replay, paid expansion or
-change to the normal 72-hour rule is authorized.
+marker. Parked history stays parked. No unpark, replay or change to the normal
+72-hour rule is authorized.
 
-### Before enabling
+### What one exception buys
 
-Release owns SCA-8765. Keep the experiment off until every eligible producer
-and consumer is on the reviewed build, with the same route, pricing and retry
-limits. Demonstrate that **every** billable pilot dispatch needs a committed
-claim. Bound one whole attempt including all model calls, nested retries,
-fallbacks and input/output limits. Reserve a separate worst-case overhead for
-the bounded cohort and window including preflight, denied or aborted claims,
-all retries, reads, writes, tasks and measurement. Preflight nominates from
-existing metadata. Each direct transaction attempt adds up to three point
-reads (ledger, plan and source). Unmarked rows add none. Check expiry again
-after the last read before staging a debit. Averages cannot serve as upper bounds.
-If a bound or the dispatch proof is missing, stop here.
+The privacy-fenced direct claim is the only admission authority. Its last reads
+recheck the paid plan (and refuse BYOK owners), the source conversation and the
+prepaid credit. They then charge one attempt (`ATTEMPT_MICRO_USD`, $0.10) in the
+same commit as the lease. The source must be Python-owned and unsummarized, with
+no user edits. It must not be locked, deleted, discarded, local-only,
+privacy-restricted, empty-output-blocked, a v3 recording or derived card, an
+idle-backlog row, a merge survivor, a redirect or live-owner work, and it must
+be at most two hours long. Each revision allows at most two charges.
+Timeouts, crashes and rollback never refund a charge.
 
-After the separate production write approval, provision the single durable
-Firestore document `held_summary_pilot/paid_legacy_v1` once. Use the exact
-40-character `release_sha`, `route=legacy_enrichment_v1`, the verified
-cost and dispatch evidence digest `proof_sha256`, a Unix `expires_at`,
-`enabled=true`, and integer micro-US dollars for `overhead_micro_usd`,
-`dispatch_micro_usd` and `reserved_micro_usd` (zero only at first creation).
-Do not rotate the document or reset the amounts. Keep pricing, overhead and
-attempt charge fixed. A build, price or route change requires a new proof
-and must carry forward the full accumulated liability.
+The lease carries the committed charge into the consumer, which runs
+`ProcessingTrigger.HELD_BACKLOG_SUMMARY`. Relevance is assessed as for any sync
+append. The historical placeholder short-circuit is bypassed for this trigger
+only. The run is first-party and summary-only: no apps, memories, tasks,
+reminders, folders, goals, webhooks or lazy effects. A transcript over 200,000
+characters is refused before any model call. The notes call makes one managed
+dispatch with an 8,192-token output cap. It has no agentic writer, escalation,
+route reroute or SDK retry. `tests/unit/test_enrichment_held_backlog.py`
+recomputes the $0.10 price from the rate card. Claims fail closed while
+`conv_structure` or `conv_discard` route anywhere but the priced model. Provider
+cost is recorded under usage feature `held_backlog_summary`.
 
-### Operation and stop
+### Campaign and spend ceiling
 
-Enable only for the approved paid cohort. The privacy-fenced direct claim
-rechecks the stored subscription, recording type, ownership, current summary
-and budget before awarding a lease. Each new attempt reserves its full charge
-in that transaction, up to **$20 total including overhead**. Timeouts, retries,
-process restarts and rollback never refund previous charges. Other claim
-routes park expired candidates. Existing ordinary enrichment is unchanged.
+Spend comes from `held_summary_credits/paid_legacy_v1`, which has exactly
+`enabled` (bool), `ceiling_micro_usd`, `overhead_micro_usd` and
+`debited_micro_usd` (integers). Release creates it once with the approved
+**$20 lifetime ceiling including overhead** (`ceiling_micro_usd=20000000`), the
+overhead reserve and `debited_micro_usd=0`, then turns on the flag for the
+approved cohort. Workers move blocks of eight attempts from the ceiling into
+`paid_legacy_v1-prepaid-NN` shards and charge attempts from a shard. Below 256
+attempts of capacity there is one exact shard. Larger ceilings spread over up
+to 16 shards, so the campaign document is written once per block, not once per
+attempt. Nothing is pinned to a build: a deploy keeps spending the same credit.
+Workers never create, reset or refund the campaign. A missing or malformed
+campaign admits nothing.
 
-Stop by disabling the ledger, then the flag. A leased attempt may finish
-within its reservation. Drain old consumers before changing routes or builds.
-Never use a prior permissive build with the flag enabled. Leave completed
-summaries in place. At +1h and +24h Pipeline (SCA-2015) reports fixed-cohort
-counts for created, reserved attempts, summarized, Home-visible, failed,
-actual all-in spend and outstanding liability. Reconcile duplicates by
-conversation. A candidate counter or a lease is not evidence of visibility.
-Bring results to David before any expansion. Review by 2026-12-27.
+Raising the ceiling is the only change needed to spend more, and it needs a
+separate approval. Lowering it stops new refills but does not claw back
+credit already moved into shards. Each committed claim reads at most four
+documents (plan, source, campaign, shard).
+
+### Operation, measurement and stop
+
+`omi_held_backlog_summary_total{outcome,reason}` counts `eligible`, `admitted`,
+`denied` (by reason), `duplicate` (a summary already landed, so nothing was
+charged), `persisted`, `discarded` and `failed`.
+`omi_held_backlog_summary_charged_micro_usd_total` counts charges. Neither has
+user or conversation labels. At +1h and +24h Pipeline (SCA-2015) reports created,
+charged, summarized, Home-visible and failed conversations and actual provider
+spend against charges. A lease or a charge is not evidence of visibility. Bring
+results to David before any expansion. Review by 2026-12-27.
+
+Stop by turning the flag off: no new exception is admitted, and leases already
+running finish within their charge. Parking, ordinary enrichment, demand
+scheduling and the legacy runner's refusal are unchanged. Setting `enabled=false`
+on the campaign also stops new charges. Leave completed summaries in place.

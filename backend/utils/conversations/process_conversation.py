@@ -2945,7 +2945,9 @@ def _process_conversation_steps(
     # context and floors) but is historical: like silent backfill it takes no derived effects.
     historical_tier = historical_minimum.historical_tier.is_historical(conversation)
     v3_backfilled = v3_policy.flag(conversation, 'v3_derived') and v3_policy.flag(conversation, 'backfilled')
-    historical = silent_backfill or historical_tier or v3_backfilled
+    held_summary = historical_minimum.held_summary(conversation, trigger)  # first-party, summary-only seam
+    first_party_only = first_party_only or held_summary
+    historical = silent_backfill or historical_tier or v3_backfilled or held_summary
     backlog_authorized = trigger in {
         ProcessingTrigger.BACKLOG_CHOICE,
         ProcessingTrigger.FIRST_WEEK_FORCED_CLOSE,
