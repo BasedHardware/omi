@@ -18,8 +18,8 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Mapping, Sequence
-from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
+import functools
 import logging
 import math
 import threading
@@ -42,6 +42,7 @@ from utils.batch_pipeline.record_wal_sample import (
     read_opus_manifest_inventory,
     read_staged_packets,
     recheck_manifest_inventory,
+    run_parallel_io,
 )
 from utils.batch_pipeline.source_audio import InvalidRetainedManifest
 from utils.executors import run_blocking, start_background_task, storage_executor, sync_executor
@@ -226,46 +227,17 @@ def _load_job_source_tables(
     jobs, store_artifacts: Any, budget: ArtifactReadBudget
 ) -> list[tuple[WorkItem, Any, list[dict[str, Any]]]] | None:
     items = [WorkItem.from_dict(dict(job)) for job in jobs]
-    if len(items) == 1:
-        try:
-            capture_at, refs = store_artifacts.load_record_source_table(items[0], read_budget=budget)
-        except InvalidRetainedManifest:
-            return None
-        return [(items[0], capture_at, refs)]
-    loaded: list[tuple[WorkItem, Any, list[dict[str, Any]]] | None] = [None] * len(items)
-    worker_count = min(4, len(items))
-    pool = ThreadPoolExecutor(max_workers=worker_count, thread_name_prefix='wal-diff-refs')
-    futures = {}
     try:
-        for idx, item in enumerate(items):
-            budget.timeout(2)
-            fut = pool.submit(store_artifacts.load_record_source_table, item, read_budget=budget)
-            futures[fut] = (idx, item)
-        pending = set(futures)
-        while pending:
-            done, pending = wait(pending, timeout=budget.timeout(60), return_when=FIRST_EXCEPTION)
-            if not done:
-                raise ArtifactReadLimit('artifact read deadline')
-            for fut in done:
-                if fut.exception() is not None:
-                    for other in pending:
-                        other.cancel()
-                    fut.result()
-            for fut in done:
-                idx, item = futures[fut]
-                capture_at, refs = fut.result()
-                loaded[idx] = (item, capture_at, refs)
+        if len(items) == 1:
+            capture_at, refs = store_artifacts.load_record_source_table(items[0], read_budget=budget)
+            return [(items[0], capture_at, refs)]
+        tables = run_parallel_io(
+            [functools.partial(store_artifacts.load_record_source_table, item, read_budget=budget) for item in items],
+            budget,
+        )
     except InvalidRetainedManifest:
-        for fut in futures:
-            fut.cancel()
         return None
-    except BaseException:
-        for fut in futures:
-            fut.cancel()
-        raise
-    finally:
-        pool.shutdown(wait=False, cancel_futures=True)
-    return [entry for entry in loaded if entry is not None]
+    return [(item, capture_at, refs) for item, (capture_at, refs) in zip(items, tables)]
 
 
 def _derive_slices(

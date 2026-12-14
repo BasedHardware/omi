@@ -2136,3 +2136,213 @@ def test_hung_workers_and_single_sided_listing_timeout_do_not_block_teardown(mon
         assert time.monotonic() - started < 1.0
     finally:
         release_refs.set()
+
+
+def test_shared_parallel_io_pool_bounds_concurrency_across_verdicts_and_stalls(monkeypatch, tmp_path):
+    uid = 'u1'
+    archive = _MemoryBucket('omi-private-cloud-sync')
+    staging = _MemoryBucket('omi-staging-test')
+    artifacts = _artifact_store(staging, generation=7)
+    monkeypatch.setattr(record_wal_sample, 'get_private_cloud_sync_bucket', lambda: archive)
+    monkeypatch.setattr(pd, 'private_archive_bucket', lambda: archive.name)
+    monkeypatch.setattr(pd.authority_reads, 'authority', lambda *_args, **_kwargs: (7, _closed_row()))
+
+    def _chunk_job(cid: str, seg: str, cap: float, n_frames: int) -> dict:
+        return _stage_record_job(
+            artifacts,
+            uid,
+            cid,
+            seg,
+            cap,
+            n_frames / 16000.0,
+            [
+                {
+                    'bucket': archive.name,
+                    'path': f'chunks/{uid}/{cid}/1000.000.opus.enc',
+                    'start_frame': 0,
+                    'frames': n_frames,
+                    'sample_rate': 16000,
+                }
+            ],
+        )
+
+    # Verdict 1 (c1): 4 live packs; pack-1..3 stall while pack-0 fails fast -> returns check_failed promptly.
+    for idx in range(4):
+        _add_live_opus_pack(archive, uid, 'c1', f'p1-{idx}', [bytes((0xF8, 10 + idx))], 1000.0 + idx * 0.02)
+    j1 = _chunk_job('c1', 's1', 1000.0, 4 * 320)
+    wal1 = tmp_path / 'audio_omi_opus_16000_1_fs320_1001.bin'
+    wal1.write_bytes(_make_opus_pack_bytes([bytes((0xF8, 10 + i)) for i in range(4)]))
+
+    # Verdict 2 (c2): 2 live packs (4 packets each -> anchorable) + 2 jobs so _load_job_source_tables uses pool.
+    c2_p0 = [bytes((0xF8, 20 + i)) for i in range(4)]
+    c2_p1 = [bytes((0xF8, 24 + i)) for i in range(4)]
+    _add_live_opus_pack(archive, uid, 'c2', 'p2-0', c2_p0, 1000.0)
+    _add_live_opus_pack(archive, uid, 'c2', 'p2-1', c2_p1, 1000.08)
+    j2 = [_chunk_job('c2', 's2-a', 1000.0, 4 * 320), _chunk_job('c2', 's2-b', 1000.08, 4 * 320)]
+    wal2 = tmp_path / 'audio_omi_opus_16000_1_fs320_1002.bin'
+    wal2.write_bytes(_make_opus_pack_bytes(c2_p0 + c2_p1))
+
+    # Verdict 3 (c3): 4 live packs occupying all 4 workers of the shared pool until released.
+    for idx in range(4):
+        _add_live_opus_pack(archive, uid, 'c3', f'p3-{idx}', [bytes((0xF8, 30 + idx))], 1000.0 + idx * 0.02)
+    j3 = _chunk_job('c3', 's3', 1000.0, 4 * 320)
+    wal3 = tmp_path / 'audio_omi_opus_16000_1_fs320_1003.bin'
+    wal3.write_bytes(_make_opus_pack_bytes([bytes((0xF8, 30 + i)) for i in range(4)]))
+
+    # Verdict 4 (c4): 2 jobs submitted while all 4 pool workers are occupied; expires before starting.
+    j4 = [_chunk_job('c4', 's4-a', 1000.0, 320), _chunk_job('c4', 's4-b', 1000.02, 320)]
+    wal4 = tmp_path / 'audio_omi_opus_16000_1_fs320_1004.bin'
+    wal4.write_bytes(_make_opus_pack_bytes([bytes((0xF8, 40))]))
+
+    cond = threading.Condition()
+    active = 0
+    max_active = 0
+    v1_stalled = 0
+    v1_stalls_ready = threading.Event()
+    release_v1_stalls = threading.Event()
+    v3_stalled = 0
+    v3_stalls_ready = threading.Event()
+    release_v3_stalls = threading.Event()
+    v4_executed = threading.Event()
+
+    orig_manifest = record_wal_sample._manifest
+    orig_load_source_table = artifacts.load_record_source_table
+
+    def _enter():
+        nonlocal active, max_active
+        with cond:
+            active += 1
+            max_active = max(max_active, active)
+
+    def _exit():
+        nonlocal active
+        with cond:
+            active -= 1
+            cond.notify_all()
+
+    def tracked_manifest(bucket, m_uid, m_cid, item, manifest, budget, **kwargs):
+        nonlocal v1_stalled, v3_stalled
+        _enter()
+        try:
+            if m_cid == 'c1':
+                if item.name.endswith('p1-0/0.bin'):
+                    assert v1_stalls_ready.wait(timeout=2.0)
+                    raise ValueError('fast manifest failure')
+                with cond:
+                    v1_stalled += 1
+                    if v1_stalled == 3:
+                        v1_stalls_ready.set()
+                release_v1_stalls.wait(timeout=5.0)
+            elif m_cid == 'c3':
+                with cond:
+                    v3_stalled += 1
+                    if v3_stalled == 4:
+                        v3_stalls_ready.set()
+                release_v3_stalls.wait(timeout=5.0)
+            elif m_cid == 'c2':
+                time.sleep(0.01)
+            return orig_manifest(bucket, m_uid, m_cid, item, manifest, budget, **kwargs)
+        finally:
+            _exit()
+
+    def tracked_source_table(item, *, read_budget=None):
+        _enter()
+        try:
+            if item.conversation_id == 'c4':
+                v4_executed.set()
+            elif item.conversation_id == 'c2':
+                time.sleep(0.01)
+            return orig_load_source_table(item, read_budget=read_budget)
+        finally:
+            _exit()
+
+    monkeypatch.setattr(record_wal_sample, '_manifest', tracked_manifest)
+    monkeypatch.setattr(artifacts, 'load_record_source_table', tracked_source_table)
+
+    try:
+        # Part A: Verdict 1 fails fast while 3 workers remain stalled; Verdict 2 runs inside the 4-worker cap.
+        v1_started = time.monotonic()
+        res1 = pd.verdict(
+            [str(wal1)],
+            uid,
+            'c1',
+            'omi',
+            'd1',
+            object(),
+            pd.ArtifactReadBudget(float('inf'), pd.MAX_MANIFEST_TOTAL, pd.MAX_OBJECTS),
+            jobs=[j1],
+            artifacts=artifacts,
+        )
+        assert res1.state == 'check_failed'
+        assert time.monotonic() - v1_started < 1.0
+        with cond:
+            assert active == 3
+
+        res2 = pd.verdict(
+            [str(wal2)],
+            uid,
+            'c2',
+            'omi',
+            'd1',
+            object(),
+            pd.ArtifactReadBudget(float('inf'), pd.MAX_MANIFEST_TOTAL, pd.MAX_OBJECTS),
+            jobs=j2,
+            artifacts=artifacts,
+        )
+        assert res2.state == 'matched'
+        assert max_active <= 4
+
+        release_v1_stalls.set()
+        with cond:
+            assert cond.wait_for(lambda: active == 0, timeout=2.0)
+
+        # Part B: Verdict 3 occupies all 4 workers; Verdict 4 cannot start beyond the cap,
+        # times out promptly, and its cancelled/aborted queued work never runs after stalls release.
+        v3_started = time.monotonic()
+        res3 = pd.verdict(
+            [str(wal3)],
+            uid,
+            'c3',
+            'omi',
+            'd1',
+            object(),
+            pd.ArtifactReadBudget(v3_started + 0.08, pd.MAX_MANIFEST_TOTAL, pd.MAX_OBJECTS),
+            jobs=[j3],
+            artifacts=artifacts,
+        )
+        assert res3.state == 'timed_out'
+        assert time.monotonic() - v3_started < 1.0
+        assert v3_stalls_ready.wait(timeout=2.0)
+        with cond:
+            assert active == 4
+
+        v4_started = time.monotonic()
+        res4 = pd.verdict(
+            [str(wal4)],
+            uid,
+            'c4',
+            'omi',
+            'd1',
+            object(),
+            pd.ArtifactReadBudget(v4_started + 0.05, pd.MAX_MANIFEST_TOTAL, pd.MAX_OBJECTS),
+            jobs=j4,
+            artifacts=artifacts,
+        )
+        assert res4.state == 'timed_out'
+        assert time.monotonic() - v4_started < 1.0
+        assert not v4_executed.is_set()
+
+        release_v3_stalls.set()
+        with cond:
+            assert cond.wait_for(lambda: active == 0, timeout=2.0)
+        # Drain all 4 shared pool workers so any dequeued task would have had a chance to run.
+        drain_barrier = threading.Barrier(4)
+        drain_futs = [record_wal_sample.parallel_io_executor().submit(drain_barrier.wait, 2.0) for _ in range(4)]
+        for fut in drain_futs:
+            fut.result()
+        assert not v4_executed.is_set()
+    finally:
+        release_v1_stalls.set()
+        release_v3_stalls.set()
+        with cond:
+            cond.wait_for(lambda: active == 0, timeout=2.0)

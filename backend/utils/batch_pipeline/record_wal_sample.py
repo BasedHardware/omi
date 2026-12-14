@@ -1,10 +1,11 @@
 """One time-boxed, counts-only alignment probe for native record uploads."""
 
 import asyncio
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from collections import Counter
 from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
 from dataclasses import dataclass
+import functools
 import hashlib
 import json
 import os
@@ -350,43 +351,85 @@ def _list_bounded(bucket, prefix, max_entries, budget):
     return items
 
 
+_PARALLEL_IO_WORKERS = 4
+_parallel_io_lock = threading.Lock()
+_parallel_io_pool: ThreadPoolExecutor | None = None
+
+
+def parallel_io_executor() -> ThreadPoolExecutor:
+    """Return the shared, lazily-initialized 4-worker pool for record-WAL parallel reads."""
+    global _parallel_io_pool
+    pool = _parallel_io_pool
+    if pool is None:
+        with _parallel_io_lock:
+            pool = _parallel_io_pool
+            if pool is None:
+                pool = ThreadPoolExecutor(
+                    max_workers=_PARALLEL_IO_WORKERS,
+                    thread_name_prefix='record-wal-io',
+                )
+                _parallel_io_pool = pool
+    return pool
+
+
+def run_parallel_io(tasks: Sequence[Callable[[], Any]], budget: ArtifactReadBudget) -> list[Any]:
+    """Run bounded leaf I/O callables on ``parallel_io_executor()`` under ``budget``.
+
+    Never tears down the shared pool on error/timeout so still-running GCS/Firestore
+    workers keep occupying their slot until they finish, capping process-wide parallel reads.
+    """
+    if not tasks:
+        return []
+    abort = threading.Event()
+    pool = parallel_io_executor()
+    futures = {}
+    results: list[Any] = [None] * len(tasks)
+
+    def _run(task: Callable[[], Any]) -> Any:
+        if abort.is_set() or time.monotonic() >= budget.deadline:
+            raise ArtifactReadLimit('artifact read deadline')
+        return task()
+
+    try:
+        for idx, task in enumerate(tasks):
+            budget.timeout(2)
+            fut = pool.submit(_run, task)
+            futures[fut] = idx
+        pending = set(futures)
+        while pending:
+            done, pending = wait(pending, timeout=budget.timeout(60), return_when=FIRST_EXCEPTION)
+            if not done:
+                raise ArtifactReadLimit('artifact read deadline')
+            for fut in done:
+                if fut.exception() is not None:
+                    fut.result()
+            for fut in done:
+                results[futures[fut]] = fut.result()
+        return results
+    finally:
+        abort.set()
+        for fut in futures:
+            fut.cancel()
+
+
 def read_opus_manifest_inventory(
     uid, cid, budget, *, versions=None, max_listed=MAX_PACKS, max_packs=MAX_PACKS, max_workers=4
 ):
     """Read only canonical Opus packs and their manifests, skipping derived pcm16le/flac objects."""
     bucket = get_private_cloud_sync_bucket()
     if max_workers > 1:
-        pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix='wal-diff-list')
-        media_future = pool.submit(_list_bounded, bucket, f'raw-live/{uid}/{cid}/', max_listed, budget)
-        manifests_future = pool.submit(_list_bounded, bucket, f'audio-outbox/{uid}/{cid}/', max_listed, budget)
-        try:
-            done, pending = wait(
-                (media_future, manifests_future),
-                timeout=budget.timeout(60),
-                return_when=FIRST_EXCEPTION,
-            )
-            for fut in done:
-                if fut.exception() is not None:
-                    for other in pending:
-                        other.cancel()
-                    fut.result()
-            if pending:
-                for other in pending:
-                    other.cancel()
-                raise ArtifactReadLimit('artifact read deadline')
-        except BaseException:
-            media_future.cancel()
-            manifests_future.cancel()
-            raise
-        finally:
-            pool.shutdown(wait=False, cancel_futures=True)
-        media = media_future.result()
+        media, manifests = run_parallel_io(
+            [
+                functools.partial(_list_bounded, bucket, f'raw-live/{uid}/{cid}/', max_listed, budget),
+                functools.partial(_list_bounded, bucket, f'audio-outbox/{uid}/{cid}/', max_listed, budget),
+            ],
+            budget,
+        )
         opus_media = [item for item in media if not _is_non_opus_live_object(item)]
         if not opus_media:
             return [], False
         if len(opus_media) > max_packs:
             raise ArtifactReadLimit('WAL packet diff pack count')
-        manifests = manifests_future.result()
     else:
         media = _list_bounded(bucket, f'raw-live/{uid}/{cid}/', max_listed, budget)
         opus_media = [item for item in media if not _is_non_opus_live_object(item)]
@@ -406,44 +449,22 @@ def read_opus_manifest_inventory(
             raise ValueError('conflicting live manifests')
         by_name[name] = manifest
     pairs = [(idx, item, by_name[media_name(item.name, uid)]) for idx, item in enumerate(opus_media)]
-    ordered_entries: list[tuple[Any, Any, list] | None] = [None] * len(pairs)
     if len(pairs) > 1 and max_workers > 1:
-        worker_count = min(max_workers, len(pairs))
-        pool = ThreadPoolExecutor(max_workers=worker_count, thread_name_prefix='wal-diff-manifest')
-        futures = {}
-        try:
-            for idx, item, manifest in pairs:
-                budget.timeout(2)
-                fut = pool.submit(_manifest, bucket, uid, cid, item, manifest, budget, positions=False)
-                futures[fut] = (idx, item, manifest)
-            pending = set(futures)
-            while pending:
-                done, pending = wait(pending, timeout=budget.timeout(60), return_when=FIRST_EXCEPTION)
-                if not done:
-                    raise ArtifactReadLimit('artifact read deadline')
-                for fut in done:
-                    if fut.exception() is not None:
-                        for other in pending:
-                            other.cancel()
-                        fut.result()
-                for fut in done:
-                    idx, item, manifest = futures[fut]
-                    ordered_entries[idx] = (item, manifest, fut.result())
-        except BaseException:
-            for fut in futures:
-                fut.cancel()
-            raise
-        finally:
-            pool.shutdown(wait=False, cancel_futures=True)
+        runs_by_pair = run_parallel_io(
+            [
+                functools.partial(_manifest, bucket, uid, cid, item, manifest, budget, positions=False)
+                for _idx, item, manifest in pairs
+            ],
+            budget,
+        )
+        ordered_entries = [(item, manifest, run) for (_idx, item, manifest), run in zip(pairs, runs_by_pair)]
     else:
-        for idx, item, manifest in pairs:
-            run = _manifest(bucket, uid, cid, item, manifest, budget, positions=False)
-            ordered_entries[idx] = (item, manifest, run)
+        ordered_entries = [
+            (item, manifest, _manifest(bucket, uid, cid, item, manifest, budget, positions=False))
+            for _idx, item, manifest in pairs
+        ]
     runs = []
-    for entry in ordered_entries:
-        if entry is None:
-            continue
-        item, manifest, run = entry
+    for item, manifest, run in ordered_entries:
         if not run:
             continue
         runs.append(run)

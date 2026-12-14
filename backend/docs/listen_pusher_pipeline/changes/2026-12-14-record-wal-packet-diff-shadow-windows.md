@@ -18,9 +18,11 @@
   logs a static allowlisted `reason=...` without raw exception strings.
 - **Zero HTTP latency in `shadow` mode & thread-safe bounded parallel GCS reads.** Added `threading.Lock` to
   `ArtifactReadBudget`, parallelized `read_opus_manifest_inventory()` (`raw-live/` + `audio-outbox/` listings and
-  `max_workers=4` manifest downloads) and `_derive_slices()` (`max_workers=4`), and split shadow execution in
-  `live_upload.py` / `record_wal_packet_diff.py` into local-only `prepare_shadow` before `_covered()` and detached
-  `launch_shadow` on `storage_executor` after `_covered()` (always releasing `_slot` in `finally`).
+  manifest downloads) and `_load_job_source_tables()` via a shared lazily-initialized process-wide 4-worker pool
+  (`parallel_io_executor()` / `run_parallel_io()` with per-call `abort` + cancellation so in-flight reads hold pool
+  capacity until finished), and split shadow execution in `live_upload.py` / `record_wal_packet_diff.py` into local-only
+  `prepare_shadow` before `_covered()` and detached `launch_shadow` on `storage_executor` after `_covered()` (always
+  releasing `_slot` in `finally`).
 
 ## Why
 
