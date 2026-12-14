@@ -124,7 +124,9 @@ class HeartbeatAuthority:
         if row is None:
             return False
         LAST_HEARTBEAT.set(row['updated_at'])
-        self._observe_spend(Gate.parse(row))
+        written = Gate.parse(row)
+        if written is not None:
+            self._observe_spend(written)
         return True
 
     def _observe_spend(self, gate: Gate) -> None:

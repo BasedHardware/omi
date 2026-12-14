@@ -1062,8 +1062,8 @@ class OrderedMerge:
                 entry['fresh_first'] = True
             if released:
                 entry['recovered_release'] = True
-            if backlog.get('gate') is not None:
-                backlog['refusal'] = backlog_release.spend(tx, backlog['gate'])
+            if (open_gate := backlog.get('gate')) is not None:
+                backlog['refusal'] = backlog_release.spend(tx, open_gate)
                 if backlog['refusal']:
                     return None
                 entry['backlog_release'] = True
