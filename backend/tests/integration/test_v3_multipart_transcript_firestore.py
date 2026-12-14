@@ -1305,7 +1305,7 @@ def test_multipart_detail_cursor_tracks_transcript_and_skips_stale_children(stor
         children.document(key).set({'blob': blob})
         return key
 
-    options = {'conversation_id': card.id, 'max_segments': 1}
+    options = {'conversation_id': card.id, 'max_segments': 1, 'format': 'segments'}
 
     def read(expected_reads, cursor=None, error=None, *, concurrent_writes=0):
         transcript_pointer.clear_memo()
