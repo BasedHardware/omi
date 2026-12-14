@@ -96,6 +96,9 @@ cloud_run:
     SHARE_EMAIL_FROM_ADDRESS: staging-no-send@based-hardware-dev.invalid
     BUCKET_BATCH_PIPELINE: based-hardware-dev-staging-batch
     BUCKET_SCREEN_FRAMES: based-hardware-dev-staging-batch
+    BUCKET_CHAT_FILES: ''
+    BUCKET_MEMORIES_RECORDINGS: ''
+    BUCKET_OMIGLASS: ''
     BATCH_PIPELINE_API_URL: '{run_url:backend-sync}'
     BATCH_PIPELINE_RECOVERY_TASK_AUDIENCE: '{run_url:backend-integration}'
     BATCH_PIPELINE_WORKER_AUDIENCE: '{run_url:backend-sync}'

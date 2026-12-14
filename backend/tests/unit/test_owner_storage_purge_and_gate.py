@@ -90,25 +90,37 @@ def test_owner_prefix_purge_removes_private_and_non_private_uid_objects(monkeypa
             {
                 f'syncing/{uid}/job/input.bin',
                 'syncing/other/job/input.bin',
+                f'_incident-hold-1022/syncing/{uid}/job/held.bin',
+                '_incident-hold-1022/syncing/other/job/held.bin',
                 f'/tmp/{uid}_request.wav',
                 '/tmp/other_request.wav',
             }
         ),
         'chat': _Bucket({f'{uid}/chat.txt', 'other/chat.txt'}),
+        'frames': _Bucket({f'{uid}/frame1.jpg', 'other/frame1.jpg'}),
+        'glass': _Bucket({f'{uid}/photo1.jpg', 'other/photo1.jpg'}),
     }
     monkeypatch.setattr(storage_mod, 'speech_profiles_bucket', 'speech')
     monkeypatch.setattr(storage_mod, 'private_cloud_sync_bucket', 'private')
     monkeypatch.setattr(storage_mod, 'syncing_local_bucket', 'sync')
     monkeypatch.setattr(storage_mod, 'chat_files_bucket', 'chat')
+    monkeypatch.setattr(storage_mod, 'screen_frames_bucket', 'frames')
+    monkeypatch.setattr(storage_mod, 'omiglass_bucket', 'glass')
     monkeypatch.setattr(storage_mod, '_get_storage_client', lambda: _Client(buckets))
 
     deleted = storage_mod.delete_all_user_storage_objects(uid)
 
-    assert deleted == 9
+    assert deleted == 12
     assert buckets['speech'].names == {'other/speech.wav'}
     assert buckets['private'].names == {'chunks/other/keep.opus'}
-    assert buckets['sync'].names == {'syncing/other/job/input.bin', '/tmp/other_request.wav'}
+    assert buckets['sync'].names == {
+        'syncing/other/job/input.bin',
+        '_incident-hold-1022/syncing/other/job/held.bin',
+        '/tmp/other_request.wav',
+    }
     assert buckets['chat'].names == {'other/chat.txt'}
+    assert buckets['frames'].names == {'other/frame1.jpg'}
+    assert buckets['glass'].names == {'other/photo1.jpg'}
 
 
 def test_owner_prefix_purge_removes_diagnostic_ticket_lookup(monkeypatch):

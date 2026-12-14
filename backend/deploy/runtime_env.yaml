@@ -1780,6 +1780,15 @@ environments:
             BUCKET_SCREEN_FRAMES:
               category: storage_retention
               value: based-hardware-prod-screen-frames
+            BUCKET_CHAT_FILES:
+              category: storage_retention
+              value: ''
+            BUCKET_MEMORIES_RECORDINGS:
+              category: storage_retention
+              value: ''
+            BUCKET_OMIGLASS:
+              category: storage_retention
+              value: ''
             CONVERSATION_RELEVANCE_JEV_PERCENT:
               category: ops_kill
               value: '0'
@@ -5308,6 +5317,15 @@ environments:
             BUCKET_SCREEN_FRAMES:
               category: storage_retention
               value: based-hardware-prod-screen-frames
+            BUCKET_CHAT_FILES:
+              category: storage_retention
+              value: 39o4cj6tj7rcgcoy_chat_files
+            BUCKET_MEMORIES_RECORDINGS:
+              category: storage_retention
+              value: memories-recordings
+            BUCKET_OMIGLASS:
+              category: storage_retention
+              value: omi_glass_images
             CONVERSATION_RELEVANCE_JEV_PERCENT:
               category: ops_kill
               value: '100'

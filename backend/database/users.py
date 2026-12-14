@@ -2653,9 +2653,24 @@ def _s4_get_user_subscription_uncached(
     sub_to_store = default_subscription.model_dump()
     sub_to_store.pop('features', None)
     sub_to_store.pop('limits', None)
+    client = firestore_client or db
+
+    @transactional
+    def _provision_default(transaction) -> bool:
+        try:
+            require_active_account(transaction, client, uid)
+        except ConversationEffectFenced:
+            return False
+        existing = user_ref.get(field_paths=['subscription'], transaction=transaction)
+        if existing.exists and 'subscription' in (existing.to_dict() or {}):
+            return False
+        transaction.set(user_ref, {'subscription': sub_to_store}, merge=True)
+        return True
+
     with writing('subscription_cache', uid):
-        user_ref.set({'subscription': sub_to_store}, merge=True)
-    observe_subscription(uid, default_subscription)
+        written = run_transactional(client, _provision_default, transient=True)
+    if written:
+        observe_subscription(uid, default_subscription)
     return default_subscription
 
 

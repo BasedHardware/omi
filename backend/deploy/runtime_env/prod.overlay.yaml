@@ -1565,6 +1565,12 @@ overlay:
             value: ''
           BUCKET_SCREEN_FRAMES:
             value: based-hardware-prod-screen-frames
+          BUCKET_CHAT_FILES:
+            value: 39o4cj6tj7rcgcoy_chat_files
+          BUCKET_MEMORIES_RECORDINGS:
+            value: memories-recordings
+          BUCKET_OMIGLASS:
+            value: omi_glass_images
           LISTEN_FINALIZATION_DISPATCH_MODE:
             value: cloud_tasks
             category: reliability

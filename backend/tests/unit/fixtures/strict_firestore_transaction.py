@@ -113,12 +113,17 @@ class StrictFirestoreDocument:
 
     def get(
         self,
-        transaction: StrictFirestoreTransaction | None = None,
+        transaction: StrictFirestoreTransaction | list[str] | None = None,
         *,
         field_paths: list[str] | None = None,
         timeout: float | None = None,
         retry: Any = None,
     ) -> StrictFirestoreSnapshot:
+        # Real DocumentReference.get takes field_paths as its first positional
+        # argument; accept a positional field_paths list here too.
+        if isinstance(transaction, list) and field_paths is None:
+            field_paths = transaction
+            transaction = None
         # Callers on bounded-read boundaries (canonical apply control) pass
         # ``retry=None`` to disable the SDK's own retry deadline; model the kwarg.
         if timeout is not None:
@@ -133,6 +138,8 @@ class StrictFirestoreDocument:
             supported_field_paths = [field for field in field_paths if field != 'recording']
             if supported_field_paths not in (
                 ['deleted'],
+                ['subscription'],
+                ['subscription', 'stripe_renewal_state'],
                 ['v3_recording_ids'],
                 ['claims', 'deleted_spans', 'deleted', 'is_locked'],
                 ['v3_manual_end', 'deleted', 'v3_finish_requested', 'v3_finalization_finish_observed_at'],
@@ -521,7 +528,7 @@ class StrictFirestoreTransaction:
         payload = deepcopy(data)
         self.sets.append((ref.path, payload))
         if merge:
-            if (ref.path[0] in ('app_review_config', 'legal_holds') and len(ref.path) == 2) or (
+            if (ref.path[0] in ('app_review_config', 'legal_holds', 'users') and len(ref.path) == 2) or (
                 len(ref.path) == 4
                 and ref.path[0] == 'users'
                 and ref.path[2] in ('memory_historical_overrides', 'summary_auto_retry')
