@@ -290,7 +290,7 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return '$count개의 대화를 하나로 결합합니다. 모든 내용이 병합되고 재생성됩니다.';
+    return '$count개의 대화를 하나로 결합합니다. 원래 대화는 삭제되며 복원할 수 없습니다.';
   }
 
   @override
@@ -15711,7 +15711,8 @@ class AppLocalizationsKo extends AppLocalizations {
   String get voiceProfileNotesOnTheWay => '메모가 홈으로 전송되고 있습니다';
 
   @override
-  String get voiceProfileRecordingInProgress => 'Omi가 지금 대화를 녹음하고 있습니다. 먼저 녹음을 마친 다음 돌아와서 Omi에게 목소리를 알려주세요.';
+  String get voiceProfileRecordingInProgress =>
+      'Omi가 지금 대화를 녹음하고 있습니다. 홈 맨 위에서 대화를 열고 \'대화 종료\'를 탭한 다음 돌아와서 Omi에게 목소리를 알려주세요.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -16966,6 +16967,28 @@ class AppLocalizationsKo extends AppLocalizations {
     final String gigabytesString = gigabytesNumberFormat.format(gigabytes);
 
     return '여유 공간이 부족합니다. 이 오디오를 저장하려면 약 ${gigabytesString}GB의 여유 공간이 필요합니다.';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '녹음 $count개를 내 계정과 연결할 수 없습니다',
+      one: '녹음 1개를 내 계정과 연결할 수 없습니다',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '이 휴대폰에서 사용된 다른 계정의 녹음일 수 있습니다.',
+      one: '이 휴대폰에서 사용된 다른 계정의 녹음일 수 있습니다.',
+    );
+    return '$_temp0';
   }
 
   @override

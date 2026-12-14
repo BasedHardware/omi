@@ -57,8 +57,12 @@ def read_pin(owner: Mapping) -> EnginePin:
     return EnginePin(engine, epoch)
 
 
-def require_python_admission(owner: Mapping) -> None:
+def require_python_admission(owner: Mapping, *, reserved_recording: bool = False) -> None:
     pin = read_pin(owner)
+    # Protected session uploads and already-reserved native captures have
+    # distinct custody. Neither external handoff nor the reverse seal opts in.
+    if reserved_recording and pin.admits_go and EXTERNAL_PIN not in owner:
+        return
     if pin.engine != 'python':
         raise GoAdmissionRequired(pin)
 

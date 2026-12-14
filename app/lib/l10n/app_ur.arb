@@ -327,7 +327,7 @@
     "@mergeConversations": {
         "description": "Merge dialog title"
     },
-    "mergeConversationsMessage": "یہ {count} بات چیتوں کو ایک میں ملاتا ہے۔ تمام مواد ملایا اور دوبارہ تیار کیا جائے گا۔",
+    "mergeConversationsMessage": "یہ {count} بات چیتوں کو ایک میں ملاتا ہے۔ اصل بات چیتیں حذف کر دی جائیں گی اور انہیں بحال نہیں کیا جا سکے گا۔",
     "@mergeConversationsMessage": {
         "description": "Merge confirmation message",
         "placeholders": {
@@ -12297,7 +12297,7 @@
     "firstMemoryFreeTalkPhone": "بس بات کریں۔ فی الحال Omi آپ کے فون کے ذریعے سن رہا ہے۔",
     "consentPromiseEncrypted": "منتقلی اور محفوظ ہونے کے دوران خفیہ کردہ۔",
     "deviceUploadingQueue": "{duration} اپ لوڈ ہو رہا ہے",
-    "voiceProfileRecordingInProgress": "Omi ابھی ایک گفتگو ریکارڈ کر رہا ہے۔ پہلے اسے مکمل کریں، پھر Omi کو اپنی آواز سکھانے کے لیے واپس آئیں۔",
+    "voiceProfileRecordingInProgress": "Omi ابھی ایک گفتگو ریکارڈ کر رہا ہے۔ ہوم کے سب سے اوپر اسے کھولیں اور “بات چیت ختم کریں” پر ٹیپ کریں، پھر Omi کو اپنی آواز سکھانے کے لیے واپس آئیں۔",
     "speakerClipStop": "کلپ روکیں",
     "localAudioKeepAlwaysSubtitle": "ہر ریکارڈنگ اس فون پر رہتی ہے۔",
     "firstMemoryTranscriptPlaceholder": "آپ کی باتیں بولتے وقت یہاں نظر آئیں گی۔",
@@ -12620,6 +12620,8 @@
     "phoneOnlySavePreparing": "تیار ہو رہا ہے {done}/{total}",
     "phoneOnlySavePartial": "محفوظ کی گئیں: {saved}/{total} فائلیں۔ نہیں پڑھی جا سکیں: {failed}۔",
     "phoneOnlySaveNoSpace": "کافی خالی جگہ نہیں ہے۔ اس آڈیو کو محفوظ کرنے کے لیے تقریباً {gigabytes} GB خالی جگہ درکار ہے۔",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{1 ریکارڈنگ آپ کے اکاؤنٹ سے میل نہیں کھاتی} other{{count} ریکارڈنگز آپ کے اکاؤنٹ سے میل نہیں کھاتیں}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{یہ اس فون پر استعمال ہونے والے کسی دوسرے اکاؤنٹ کی ہو سکتی ہے۔} other{یہ اس فون پر استعمال ہونے والے کسی دوسرے اکاؤنٹ کی ہو سکتی ہیں۔}}",
     "phoneOnlyDownloadAll": "تمام ڈاؤن لوڈ کریں",
     "captureCheckSttKey": "API کی چیک کریں",
     "captureSttAudioRefused": "کچھ آڈیو ٹرانسکرپٹ نہیں ہوئی",

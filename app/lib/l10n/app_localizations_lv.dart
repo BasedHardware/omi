@@ -292,7 +292,7 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'Tas apvienos $count sarunas vienā. Viss saturs tiks apvienots un ģenerēts no jauna.';
+    return 'Tas apvienos $count sarunas vienā. Sākotnējās sarunas tiks dzēstas, un tās nevarēs atjaunot.';
   }
 
   @override
@@ -15972,7 +15972,7 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi pašlaik ieraksta sarunu. Vispirms pabeidziet to, pēc tam atgriezieties, lai mācītu Omi savu balsi.';
+      'Omi pašlaik ieraksta sarunu. Atveriet to sadaļas Sākums augšdaļā un pieskarieties „Beigt sarunu”, pēc tam atgriezieties, lai mācītu Omi savu balsi.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -17247,6 +17247,28 @@ class AppLocalizationsLv extends AppLocalizations {
     final String gigabytesString = gigabytesNumberFormat.format(gigabytes);
 
     return 'Nepietiek brīvas vietas. Lai saglabātu šo audio, nepieciešami aptuveni $gigabytesString GB.';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Ieraksti, kurus nevar sasaistīt ar jūsu kontu: $count',
+      one: 'Ierakstu nevar sasaistīt ar jūsu kontu',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Tie var būt no cita konta, kas izmantots šajā tālrunī.',
+      one: 'Tas var būt no cita konta, kas izmantots šajā tālrunī.',
+    );
+    return '$_temp0';
   }
 
   @override

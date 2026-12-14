@@ -16,6 +16,7 @@ from prometheus_client import REGISTRY
 from config import go_batch
 from config.record_audio import record_identity
 from database.batch_engine_pin import EnginePin
+from database.batch_pipeline_privacy import privacy_owner_key
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore
 from utils.batch_pipeline import go_native_record, go_session, go_session_intake
 from utils.batch_pipeline.go_transport import GoAdmissionRefused, GoAdmissionUnavailable
@@ -26,6 +27,8 @@ CID = 'synthetic-conversation'
 CONTENT, SEGMENT = record_identity(OWNER, CID)
 FENCE = ('content', f'{OWNER}/{CONTENT}')
 JOB = ('jobs', SEGMENT)
+PIN = ('owners', privacy_owner_key(OWNER))
+TARGET = ('conversations', f'{OWNER}/{CID}')
 SEALED = datetime(2026, 12, 10, 12, 0, tzinfo=timezone.utc)
 NOW = 1_800_000_000.0
 
@@ -120,6 +123,8 @@ class ClientStore(MemoryStore):
 def store_with(pending=None, fence=None):
     store = ClientStore()
     store.rows[JOB] = pending or pending_row()
+    store.rows[PIN] = {'batch_engine': 'go', 'batch_engine_epoch': 9}
+    store.rows[TARGET] = conversation(status='completed', record_audio_closed=True)
     if fence is not None:
         store.rows[FENCE] = fence
     return store
@@ -361,8 +366,20 @@ def test_a_python_owned_recording_never_moves(cohort, monkeypatch):
     assert asyncio.run(go_native_record.route(store, pending_row(), conversation(), units(), reader(), now=NOW)) is None
 
 
-def test_pin_must_already_be_go(cohort, monkeypatch):
+def test_forward_handoff_admits_native_records(cohort, monkeypatch):
+    store = store_with()
+    store.rows[PIN]['batch_engine'] = 'to_go'
     monkeypatch.setattr(go_session_intake, 'owner_pin', lambda uid, store=None: EnginePin('to_go', 9))
+    posts = []
+    monkeypatch.setattr(go_session, '_call', workerd(posts))
+    result = asyncio.run(go_native_record.route(store, pending_row(), conversation(), units(), reader(), now=NOW))
+    assert result and result['outcome'] == 'go'
+    assert len(posts) == 1 and store.rows[FENCE]['engine_epoch'] == 9
+
+
+@pytest.mark.parametrize('engine', ['python', 'to_python'])
+def test_reverse_pin_does_not_route(cohort, monkeypatch, engine):
+    monkeypatch.setattr(go_session_intake, 'owner_pin', lambda uid, store=None: EnginePin(engine, 9))
     monkeypatch.setattr(go_session, '_call', lambda *args, **kwargs: pytest.fail('no workerd call'))
     store = store_with()
     assert asyncio.run(go_native_record.route(store, pending_row(), conversation(), units(), reader(), now=NOW)) is None
@@ -461,6 +478,7 @@ def test_reseal_of_a_go_owned_recording_routes_the_new_revision_to_go(cohort, mo
         go_session, '_call', workerd(posts, status=lambda handle: {'job_id': handle, 'status': 'completed'})
     )
     store, _ = go_owned_store()
+    store.rows[TARGET]['record_upload_revision'] = 4
     current = conversation(record_upload_revision=4)
     proven = asyncio.run(go_native_record.resume(store, store.rows[JOB], current, now=NOW))
     assert proven is not None
@@ -546,6 +564,7 @@ def test_reseal_is_held_while_the_prior_go_session_can_still_publish(cohort, mon
     reply = prior if isinstance(prior, Exception) else {'job_id': 'bp_go_' + 'a' * 64, **prior}
     monkeypatch.setattr(go_session, '_call', workerd(posts, status=lambda handle: reply))
     store, marker = go_owned_store()
+    store.rows[TARGET]['record_upload_revision'] = 4
     current = conversation(record_upload_revision=4)
     assert asyncio.run(go_native_record.resume(store, store.rows[JOB], current, now=NOW)) == {'outcome': 'go_held'}
     assert posts == []
@@ -555,6 +574,7 @@ def test_reseal_is_held_while_the_prior_go_session_can_still_publish(cohort, mon
 def test_claim_replaces_only_the_exact_fence_proven_terminal(cohort):
     claim = getattr(go_native_record, '_claim')
     store, marker = go_owned_store()
+    store.rows[TARGET]['record_upload_revision'] = 4
     new = {**marker, 'handle': H2, 'claim_token': T2, 'upload_revision': 4}
     lease = NOW + go_native_record.SUBMIT_LEASE_SECONDS
     # No proof, a different handle, or the right handle with another claim's token: never.
@@ -724,6 +744,7 @@ def test_reseal_never_reads_an_in_flight_prior_as_terminal(cohort, monkeypatch):
     lease = NOW + go_native_record.SUBMIT_LEASE_SECONDS
     store, _ = go_owned_store(state='submitting', lease=lease)
     monkeypatch.setattr(go_session, '_call', lambda *args, **kwargs: pytest.fail('no workerd call'))
+    store.rows[TARGET]['record_upload_revision'] = 4
     current = conversation(record_upload_revision=4)
     assert asyncio.run(go_native_record.resume(store, store.rows[JOB], current, now=NOW + 5)) == {'outcome': 'go_held'}
     assert store.rows[FENCE]['job_id'] == H1
@@ -747,6 +768,7 @@ def test_verified_terminal_replacement_needs_the_ledger_to_still_hold_it(cohort,
         go_session, '_call', workerd(posts, status=lambda handle: {'job_id': handle, 'status': 'completed'})
     )
     store, _ = go_owned_store()
+    store.rows[TARGET]['record_upload_revision'] = 4
     current = conversation(record_upload_revision=4)
     proven = asyncio.run(go_native_record.resume(store, dict(store.rows[JOB]), current, now=NOW))
     assert proven is not None and proven['verified_terminal_handle'] == H1
@@ -1000,6 +1022,7 @@ def test_race_b_reseal_never_reads_an_ambiguous_prior_absent_as_terminal(cohort,
     reply = None if prior is None else {'job_id': H1, 'status': prior}
     monkeypatch.setattr(go_session, '_call', workerd([], status=lambda handle: reply))
     store, _ = go_owned_store(state='ambiguous')
+    store.rows[TARGET]['record_upload_revision'] = 4
     current = conversation(record_upload_revision=4)
     result = asyncio.run(go_native_record.resume(store, store.rows[JOB], current, now=NOW + 10**6))
     if terminal:
@@ -1064,6 +1087,7 @@ def test_race_b_crash_after_send_absent_never_hands_back(cohort, monkeypatch, po
 def test_race_b_crash_after_send_absent_never_reseals(cohort, monkeypatch, poll_at, outcome):
     posts = []
     store, fence = crash_after_send(monkeypatch, posts, lambda handle: None)
+    store.rows[TARGET]['record_upload_revision'] = 4
     current = conversation(record_upload_revision=4)
     result = asyncio.run(go_native_record.resume(store, dict(store.rows[JOB]), current, now=poll_at))
     assert result == {'outcome': 'go_held'}
@@ -1126,3 +1150,43 @@ def test_race_b_only_the_owners_submit_path_may_hand_back_a_submitting_fence(mon
     assert real(store, OWNER, CONTENT, SEGMENT, H1, T2, NOW + 1, owner=True) == 'lost'
     assert real(store, OWNER, CONTENT, SEGMENT, H1, T1, NOW + 1, owner=True) == 'handed_back'
     assert store.rows[FENCE] == {}
+
+
+@pytest.mark.parametrize('engine,epoch', [('to_python', 9), ('python', 10), ('go', 11)])
+def test_pin_changes_during_preparation_prevent_stale_claim(cohort, monkeypatch, engine, epoch):
+    store = store_with()
+    store.rows[PIN] = {'batch_engine': engine, 'batch_engine_epoch': epoch}
+    monkeypatch.setattr(go_session, '_call', lambda *args, **kwargs: pytest.fail('stale Go submit'))
+    assert asyncio.run(go_native_record.route(store, pending_row(), conversation(), units(), reader(), now=NOW)) is None
+    assert FENCE not in store.rows and go_native_record.MARKER not in store.rows[JOB]
+
+
+@pytest.mark.parametrize('engine,external', [('to_python', False), ('to_go', True), ('go', True)])
+def test_native_reservation_does_not_open_reverse_or_external_fence(monkeypatch, engine, external):
+    from config.batch_pipeline import Priority
+    from config.policy import BatchUnitPolicy
+    from database.batch_engine_pin import EXTERNAL_PIN, GoAdmissionRequired
+    from database.batch_pipeline_intake import admit
+    from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem
+
+    monkeypatch.setenv('BATCH_PIPELINE_RECORD_PROTOCOL_READY', 'true')
+    store = store_with()
+    store.rows[PIN]['batch_engine'] = engine
+    if external:
+        store.rows[PIN][EXTERNAL_PIN] = True
+    item = WorkItem(
+        SEGMENT, OWNER, 100, 'gs://fixture/audio#1', 1, Priority.FRESH, conversation_id=CID, privacy_generation=4
+    )
+    binding = ProjectionBinding(
+        OWNER,
+        'bp_' + CONTENT,
+        CONTENT,
+        (SEGMENT,),
+        target_conversation_id=CID,
+        privacy_generation=4,
+        record_origin=True,
+        native_record=True,
+    )
+    with pytest.raises(GoAdmissionRequired):
+        admit(cast(Any, store), [item], binding, NOW, namespace='synthetic', policy=BatchUnitPolicy(batch_enabled=True))
+    assert FENCE not in store.rows and store.rows[JOB]['state'] == 'record_pending'

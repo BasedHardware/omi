@@ -58,6 +58,7 @@ import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/services/wals/wal_frame_encoder.dart';
 import 'package:omi/services/wals/device_capture_clock.dart';
+import 'package:omi/services/wals/storage_download_checkpoint.dart';
 import 'package:omi/services/wals/wal_backlog_telemetry.dart';
 import 'package:omi/services/telemetry/client_telemetry.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
@@ -1160,6 +1161,11 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
           if (!_walReady.isCompleted) _walReady.complete();
           return;
         }
+      }
+      await StorageDownloadCheckpoint.recoverAtStartup(loaded);
+      if (!_isCurrent(generation)) {
+        if (!_walReady.isCompleted) _walReady.complete();
+        return;
       }
       _admitLoadedWals(loaded);
       _initialIndexAdmissionPending = false;
@@ -2393,6 +2399,21 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
 
   Future<void> _admissionQueue = Future.value();
   final List<int> _admissionReservations = [];
+  final Map<Object, int> _spoolReservations = {};
+
+  @override
+  Future<void Function()?> reserveStorageSpool(int bytes, {required int admittedGeneration}) async {
+    final reservation = Object();
+    if (!await _enqueueAdmission(() => _checkStorageAdmissionLocked(
+          bytes: bytes,
+          admittedGeneration: admittedGeneration,
+          failClosedOnUnknownSpace: true,
+          spoolReservation: reservation,
+        ))) {
+      return null;
+    }
+    return () => _spoolReservations.remove(reservation);
+  }
 
   Future<T> _enqueueAdmission<T>(Future<T> Function() op) {
     final prev = _admissionQueue;
@@ -2441,63 +2462,6 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         failClosedOnUnknownSpace: failClosedOnUnknownSpace,
       ),
     );
-  }
-
-  Future<bool> _checkStorageAdmissionLocked({
-    required int bytes,
-    required int admittedGeneration,
-    required bool failClosedOnUnknownSpace,
-  }) async {
-    if (!_isCurrent(admittedGeneration)) return false;
-    final retained = _pendingDiskWalCount + _admissionReservations.length;
-    String? blockReason;
-    var unknownSpaceDiagnostic = false;
-    final free = await _freeDiskBytes();
-    if (!_isCurrent(admittedGeneration)) return false;
-    _maybeFreeRetainedAudio(free);
-    if (free == null) {
-      if (failClosedOnUnknownSpace) {
-        blockReason = 'disk_space_unknown';
-      } else {
-        unknownSpaceDiagnostic = true;
-      }
-    } else {
-      final reserved = _admissionReservations.fold<int>(0, (a, b) => a + b);
-      if (free - reserved - bytes < minFreeDiskReserveBytes) {
-        blockReason = 'disk_reserve';
-      }
-    }
-    if (blockReason == null) {
-      _admissionReservations.add(bytes);
-      if (_retentionRisk?.reason == 'disk_reserve') _retentionRisk = null;
-      if (unknownSpaceDiagnostic) {
-        DebugLogManager.logEvent('wal_admission_space_unknown', {
-          'policy': 'admission_count_cap',
-          'retained_count': retained,
-          'reason': 'disk_space_unknown',
-          'proposed_bytes': bytes,
-        });
-      }
-      return true;
-    }
-
-    _admissionBlockedCount++;
-    _retentionRisk = WalRetentionRisk(
-      engagedAt: _retentionRisk?.engagedAt ?? _now(),
-      retainedCount: retained,
-      blockedCount: _admissionBlockedCount,
-      reason: blockReason,
-    );
-    DebugLogManager.logEvent('wal_admission_blocked', {
-      'policy': 'admission_count_cap',
-      'cap': maxRetainedCaptureWalCount,
-      'retained_count': retained,
-      'blocked_count': _admissionBlockedCount,
-      'reason': blockReason,
-      'proposed_bytes': bytes,
-    });
-    _notifyUpdated(admittedGeneration);
-    return false;
   }
 
   @override

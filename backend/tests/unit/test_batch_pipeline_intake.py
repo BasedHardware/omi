@@ -691,20 +691,14 @@ def allowance_upload(store, sibling_state='allowance_held'):
 
 
 @pytest.mark.parametrize('sibling_state', ['allowance_held', 'committed'])
-def test_an_upload_parked_on_the_allowance_says_when_without_writes(cohort, monkeypatch, sibling_state):
-    from utils.sync import held_audio_summary
-
+def test_held_upload_has_no_automatic_release_eta(cohort, sibling_state):
     store = MemoryStore()
     allowance_upload(store, sibling_state)
     before = dict(store.rows)
-    from utils.batch_pipeline import intake as intake_module
-
-    monkeypatch.setattr(intake_module.time, 'time', lambda: 1_764_400_000)
-    monkeypatch.setattr(held_audio_summary, 'next_utc_month_start', lambda now=None: 1_764_547_200)
     status = durable_status(store, 'synthetic-owner', 'bp_first')
     assert status['status'] == ('queued' if sibling_state == 'allowance_held' else 'processing')
     assert status['reason_code'] == 'allowance_held'
-    assert status['retry_after'] == 147_200 and status['poll_after_ms'] == 300000
+    assert status.get('retry_after') is None and status['poll_after_ms'] == 300000
     assert store.rows == before
 
 

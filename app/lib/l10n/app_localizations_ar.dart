@@ -290,7 +290,7 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'سيؤدي هذا إلى دمج $count محادثة في واحدة. سيتم دمج وإعادة إنشاء جميع المحتويات.';
+    return 'سيؤدي هذا إلى دمج $count محادثة في واحدة. سيتم حذف المحادثات الأصلية ولا يمكن استعادتها.';
   }
 
   @override
@@ -15850,7 +15850,8 @@ class AppLocalizationsAr extends AppLocalizations {
   String get voiceProfileNotesOnTheWay => 'ملاحظاتك في طريقها إلى الصفحة الرئيسية';
 
   @override
-  String get voiceProfileRecordingInProgress => 'يسجّل Omi محادثة الآن. أنهِها أولًا، ثم عُد لتعليم Omi صوتك.';
+  String get voiceProfileRecordingInProgress =>
+      'يسجّل Omi محادثة الآن. افتحها من أعلى «الرئيسية» واضغط «إنهاء المحادثة»، ثم عُد لتعليم Omi صوتك.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -17109,6 +17110,28 @@ class AppLocalizationsAr extends AppLocalizations {
     final String gigabytesString = gigabytesNumberFormat.format(gigabytes);
 
     return 'لا توجد مساحة فارغة كافية. يحتاج حفظ هذا الصوت إلى نحو $gigabytesString غيغابايت.';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'تسجيلات تعذّرت مطابقتها مع حسابك: $count',
+      one: 'تعذّرت مطابقة تسجيل واحد مع حسابك',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'قد تكون من حساب آخر استُخدم على هذا الهاتف.',
+      one: 'قد يكون من حساب آخر استُخدم على هذا الهاتف.',
+    );
+    return '$_temp0';
   }
 
   @override

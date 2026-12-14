@@ -359,7 +359,9 @@ def test_unlimited_transcription_plan_skips_monthly_usage_scan(monkeypatch, subs
     monthly_usage.assert_not_called()
 
 
-def test_bounded_transcription_plan_reads_monthly_usage_and_enforces_cap(monkeypatch, subscription_module):
+def test_free_never_reads_monthly_usage(monkeypatch, subscription_module):
+    monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', 'true')
+    monkeypatch.setattr(subscription_module.cloud_admission_grace, 'read_funding', lambda *a, **k: (None, None))
     monkeypatch.setattr(subscription_module.users_db, 'is_byok_active', lambda uid: False, raising=False)
     monkeypatch.setattr(subscription_module, 'get_byok_key', lambda provider: None)
     monkeypatch.setattr(
@@ -375,7 +377,7 @@ def test_bounded_transcription_plan_reads_monthly_usage_and_enforces_cap(monkeyp
     monkeypatch.setattr(subscription_module, 'get_monthly_usage_for_subscription', monthly_usage)
 
     assert subscription_module.has_transcription_credits('uid') is False
-    monthly_usage.assert_called_once_with('uid')
+    monthly_usage.assert_not_called()
 
 
 def test_zero_transcription_allowance_is_exhausted_not_unlimited(monkeypatch, subscription_module):
@@ -401,6 +403,8 @@ def test_malformed_transcription_allowance_fails_loudly(monkeypatch, subscriptio
 
 
 def _stub_remaining_deps(monkeypatch, subscription_module, plan, used_seconds):
+    monkeypatch.setattr(subscription_module.cloud_admission_grace, 'read_funding', lambda *a, **k: (None, None))
+    monkeypatch.setattr(subscription_module.credits, 'read_credit', lambda *a, **k: None)
     monkeypatch.setattr(subscription_module.users_db, 'is_byok_active', lambda uid: False, raising=False)
     monkeypatch.setattr(subscription_module, 'get_byok_key', lambda provider: None)
     monkeypatch.setattr(

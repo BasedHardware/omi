@@ -291,7 +291,7 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'See ühendab $count vestlust üheks. Kogu sisu ühendatakse ja luuakse uuesti.';
+    return 'See ühendab $count vestlust üheks. Algsed vestlused kustutatakse ja neid ei saa taastada.';
   }
 
   @override
@@ -15935,7 +15935,7 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi salvestab praegu vestlust. Lõpeta see esmalt ja tule siis tagasi, et õpetada Omile oma häält.';
+      'Omi salvestab praegu vestlust. Ava see Avalehe ülaosas ja puuduta „Lõpeta vestlus“, siis tule tagasi, et õpetada Omile oma häält.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -17208,6 +17208,28 @@ class AppLocalizationsEt extends AppLocalizations {
     final String gigabytesString = gigabytesNumberFormat.format(gigabytes);
 
     return 'Vaba ruumi pole piisavalt. Selle heli salvestamiseks on vaja umbes $gigabytesString GB.';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count salvestist ei saa sinu kontoga siduda',
+      one: '1 salvestist ei saa sinu kontoga siduda',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Need võivad pärineda teiselt kontolt, mida selles telefonis kasutati.',
+      one: 'See võib pärineda teiselt kontolt, mida selles telefonis kasutati.',
+    );
+    return '$_temp0';
   }
 
   @override

@@ -29,6 +29,14 @@ after `ensureStorageAdmission`. None of them uploads, polls or deletes on its ow
 | Pendant ring / multi-file / SD / flash drains | chunks written by `persistDeviceChunk` | auto | server binds by time and device |
 | Native recordings (`native_recording_intake.dart`) | `audio_omibatch*` files written by iOS/Android native code | see below | see below |
 
+LittleFS multi-file sync uses a temporary packet spool while its durable WAL writer runs. It
+reserves the maximum remaining spool bytes through the same disk-admission gate before requesting
+BLE data, enforces that limit per packet, and releases the reservation after cleanup. WAL service
+startup removes leftover spool audio after a killed transfer. Spool bytes confer no custody or
+permission to delete the pendant copy. An owner-scoped pending cursor records the expected chunk
+before index registration. After a restart, the cursor can advance only when the durable index
+and the matching file digest prove the chunk was registered.
+
 An ordinary live pendant shutdown can retain a tail even when every frame was sent over the socket.
 When automatic cloud sync is allowed, that tail joins the pending WAL queue and stays off Home's manual list.
 The transfer coordinator wakes after the file and index commit. A socket send alone leaves the retention
@@ -647,7 +655,11 @@ surfaced as its held rows; `owner_unknown` remains an aggregate diagnostic.
 Save All, the phone's one audio export, also saves them as WAV files (David's 2026-12-08
 decision for REQ-004, SCA-8066). `orphan_audio_export.dart` takes its own read-only census:
 it adopts nothing, spends no recovery budget, writes no dry-run report, reclaim journal or
-frame cache, and the files stay where they are with their custody unchanged.
+frame cache, and the files stay where they are with their custody unchanged. Audio only a
+quarantined index lists is exported unless that index names another account for it. Only a
+quarantined row naming the signed-in account proves a file is theirs; every other exported
+file (`owner_unknown`, unadopted batch, unowned quarantined row) may be another account's, so
+Save All asks once, with their count, before building any WAV, and Cancel saves nothing.
 
 ## Stranded orphan reclaim
 

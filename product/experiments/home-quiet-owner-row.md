@@ -4,9 +4,16 @@ Home's quiet row ("No recordings in 5 days", "Check your Omi.", a chevron, tap o
 page; `QuietPayerRow`) shows today only to paying monthly readers. This test shows the same row to
 half of every other owner in the same situation. No new card, copy, dismiss control, push or email.
 
-`mobile-home-quiet-owner-row` splits each account 50/50 using the first byte of SHA-256 over
-`mobile-home-quiet-owner-row.arm.v1.<uid>` (below 128 is `control`) after the Omi store admits the
+`mobile-home-quiet-owner-row-v2` splits each account 50/50 using the first byte of SHA-256 over
+`mobile-home-quiet-owner-row-v2.arm.v1.<uid>` (below 128 is `control`) after the Omi store admits the
 account. PostHog records results under the same key with its assignment flag at 0%.
+
+**Why v2.** The first build of this test (key `mobile-home-quiet-owner-row`, already in the store
+pipeline with 1.0.610) showed the row to owners whose Omi did record but whose recordings were held
+on the server, for example a free owner over the allowance with the pendant disconnected at app open.
+The row now also hides for server-held or deferred audio and for a pendant connected in the last 5
+days, and reads the new key. The old key is retired and was never enabled; it stays off for good (no
+Omi flag store rule, no PostHog rollout), so older builds never show the unguarded row to owners.
 
 | Account | In the test | Home |
 |---|---|---|
@@ -15,8 +22,11 @@ account. PostHog records results under the same key with its assignment flag at 
 | A paid plan whose interval the app cannot read (billed by Google Play, set to cancel, not active, subscription screens hidden), an unread or failed plan read, a payment issue | no | nothing (today) |
 
 **Eligible opportunity.** All of today's non-plan conditions hold: no payment issue; an Omi pendant
-is paired (a remembered pairing counts) and is neither connected nor connecting; the conversation
-list has loaded, unfiltered and without failing, and its newest conversation is older than 5 days;
+is paired (a remembered pairing counts) and is neither connected nor connecting; the app has not seen
+the pendant connect in the last 5 days (the pendant connection time it already stores, recorded for
+the consumer pendant); the conversation list has loaded, unfiltered and without failing, and its
+newest conversation is older than 5 days; the subscription read shows no audio held or deferred on
+the server (held audio, processing backlog held audio or deferred conversations, cloud-held audio);
 nothing is being recorded or on its way to a conversation (capture, processing, held recordings,
 pendant audio waiting to sync, a live v3 window). In addition the plan is read and is not a paid
 monthly price, the account is signed in, the rule is on, and the Home tab is selected with the app
@@ -25,7 +35,7 @@ the app session; an off, failed or late answer shows nothing and is read again a
 opportunity (entering Home or returning to the app).
 
 **Exposure.** Both arms emit `$feature_flag_called` (`$feature_flag` =
-`mobile-home-quiet-owner-row`, response `control` or `test`) once per app session at the
+`mobile-home-quiet-owner-row-v2`, response `control` or `test`) once per app session at the
 opportunity. The test arm draws the existing row; control draws nothing. The row leaves by itself
 when a conversation arrives or the Omi connects. `Subscription Quiet Row Shown` and `Tapped` carry
 `owner_audience=1` for an owner in the test arm; the property is absent for a paying monthly reader

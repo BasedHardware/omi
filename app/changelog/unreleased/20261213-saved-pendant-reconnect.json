@@ -1,0 +1,4 @@
+{
+  "change": "Reconnecting to a saved pendant now starts a fresh attempt if Bluetooth is stuck waiting",
+  "platforms": ["android"]
+}

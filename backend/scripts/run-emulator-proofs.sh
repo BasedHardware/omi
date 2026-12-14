@@ -142,6 +142,8 @@ run_proof "v3 reconcile write elision (unchanged pass, Home receipts, kill switc
 run_proof "v3 locked-closure allowance (heavy closure custody, kill switches, batch cap, per-batch lease renewal, refinement, Home visibility on first contact)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_conversations_v3_locked_closure_cost_firestore.py \
   -k "rows_1156_sources_20 or kill_switch or outlives_its_lease or batch_cap or four_line_windows or first_contact"
+run_proof "v3 locked-closure save stopped between batches (dead process, lost lease, new upload, limit lowered halfway)" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_conversations_v3_locked_save_interrupted_firestore.py
 # Two accounts in one database, one admitted to outline_keep_stored: the same stories, everything stored
 # compared after every builder pass. The suite's own docstring lists what is real and what is faked.
 run_proof "v3 outline_keep_stored against the baseline (late pieces, speaker writes, app open, failed outline, bounds, live capture)" \

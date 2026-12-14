@@ -327,7 +327,7 @@
     "@mergeConversations": {
         "description": "Merge dialog title"
     },
-    "mergeConversationsMessage": "இது {count} உரையாடல்களை ஒன்றாக ஒருங்கிணைக்கும். அனைத்து உள்ளடக்கம் ஒருங்கிணைக்கப்பட்டு மீண்டும் உருவாக்கப்படும்.",
+    "mergeConversationsMessage": "இது {count} உரையாடல்களை ஒன்றாக ஒருங்கிணைக்கும். அசல் உரையாடல்கள் நீக்கப்படும், அவற்றை மீட்டெடுக்க முடியாது.",
     "@mergeConversationsMessage": {
         "description": "Merge confirmation message",
         "placeholders": {
@@ -12297,7 +12297,7 @@
     "firstMemoryFreeTalkPhone": "பேசத் தொடங்குங்கள். இப்போதைக்கு Omi உங்கள் ஃபோன் மூலம் கேட்கிறது.",
     "consentPromiseEncrypted": "அனுப்பும்போதும் சேமிக்கும்போதும் குறியாக்கம் செய்யப்படும்.",
     "deviceUploadingQueue": "{duration} பதிவேற்றப்படுகிறது",
-    "voiceProfileRecordingInProgress": "Omi இப்போது உரையாடலைப் பதிவுசெய்கிறது. முதலில் அதை முடித்துவிட்டு, உங்கள் குரலை Omi-க்குக் கற்பிக்க மீண்டும் வாருங்கள்.",
+    "voiceProfileRecordingInProgress": "Omi இப்போது உரையாடலைப் பதிவுசெய்கிறது. முகப்பின் மேலே அதைத் திறந்து “உரையாடல் முடிக்கவும்” என்பதைத் தட்டவும், பிறகு உங்கள் குரலை Omi-க்குக் கற்பிக்க மீண்டும் வாருங்கள்.",
     "speakerClipStop": "கிளிப்பை நிறுத்து",
     "localAudioKeepAlwaysSubtitle": "ஒவ்வொரு பதிவும் இந்த ஃபோனில் இருக்கும்.",
     "firstMemoryTranscriptPlaceholder": "நீங்கள் பேசும்போது உங்கள் வார்த்தைகள் இங்கே தோன்றும்.",
@@ -12620,6 +12620,8 @@
     "phoneOnlySavePreparing": "தயாராகிறது {done}/{total}",
     "phoneOnlySavePartial": "சேமிக்கப்பட்டவை: {saved}/{total} கோப்புகள். படிக்க முடியாதவை: {failed}.",
     "phoneOnlySaveNoSpace": "போதுமான இடம் இல்லை. இந்த ஆடியோவைச் சேமிக்க சுமார் {gigabytes} GB இடம் தேவை.",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{1 பதிவை உங்கள் கணக்குடன் பொருத்த முடியவில்லை} other{{count} பதிவுகளை உங்கள் கணக்குடன் பொருத்த முடியவில்லை}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{இது இந்த ஃபோனில் பயன்படுத்தப்பட்ட வேறொரு கணக்கிலிருந்து வந்திருக்கலாம்.} other{இவை இந்த ஃபோனில் பயன்படுத்தப்பட்ட வேறொரு கணக்கிலிருந்து வந்திருக்கலாம்.}}",
     "phoneOnlyDownloadAll": "அனைத்தையும் பதிவிறக்கவும்",
     "captureCheckSttKey": "API விசையைச் சரிபார்க்கவும்",
     "captureSttAudioRefused": "சில ஆடியோவுக்கு எழுத்துப்பெயர்ப்பு இல்லை",

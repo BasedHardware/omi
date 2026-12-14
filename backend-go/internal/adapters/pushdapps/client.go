@@ -56,19 +56,29 @@ type response struct {
 
 // New validates configuration and mints a dedicated OIDC token for the backend-sync route.
 func New(ctx context.Context, cfg Config) (*Client, error) {
+	endpoint, tokens, timeout, transport, err := open(ctx, cfg, endpointPath)
+	if err != nil {
+		return nil, err
+	}
+	return newWithTransport(endpoint, tokens, timeout, transport), nil
+}
+
+// open validates that cfg.URL is the HTTPS backend-sync route at path and builds the
+// OIDC token source and SSRF-safe transport both clients use.
+func open(ctx context.Context, cfg Config, path string) (string, oauth2.TokenSource, time.Duration, http.RoundTripper, error) {
 	if strings.TrimSpace(cfg.Audience) == "" {
-		return nil, errors.New("pushd app integrations: OIDC audience is required")
+		return "", nil, 0, nil, errors.New("pushd app integrations: OIDC audience is required")
 	}
 	u, err := url.Parse(strings.TrimSpace(cfg.URL))
-	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != endpointPath {
-		return nil, errors.New("pushd app integrations: URL must be the HTTPS backend-sync route")
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != path {
+		return "", nil, 0, nil, errors.New("pushd app integrations: URL must be the HTTPS backend-sync route")
 	}
 	if cfg.Timeout <= 0 {
 		cfg.Timeout = 60 * time.Second
 	}
 	tokens, err := idtoken.NewTokenSource(ctx, cfg.Audience)
 	if err != nil {
-		return nil, errors.New("pushd app integrations: OIDC token source unavailable")
+		return "", nil, 0, nil, errors.New("pushd app integrations: OIDC token source unavailable")
 	}
 	transport := &http.Transport{
 		DialContext:       safehttp.PublicDial(&net.Resolver{}, &net.Dialer{Timeout: 2 * time.Second}),
@@ -76,17 +86,18 @@ func New(ctx context.Context, cfg Config) (*Client, error) {
 		MaxIdleConns:      24,
 		IdleConnTimeout:   30 * time.Second,
 	}
-	return newWithTransport(u.String(), tokens, cfg.Timeout, transport), nil
+	return u.String(), tokens, cfg.Timeout, transport, nil
 }
 
 func newWithTransport(endpoint string, tokens oauth2.TokenSource, timeout time.Duration, transport http.RoundTripper) *Client {
-	return &Client{
-		url: endpoint, tokens: tokens,
-		http: &http.Client{
-			Transport:     transport,
-			Timeout:       timeout,
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		},
+	return &Client{url: endpoint, tokens: tokens, http: noRedirectClient(timeout, transport)}
+}
+
+func noRedirectClient(timeout time.Duration, transport http.RoundTripper) *http.Client {
+	return &http.Client{
+		Transport:     transport,
+		Timeout:       timeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 }
 

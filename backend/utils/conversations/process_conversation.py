@@ -1295,10 +1295,15 @@ def extract_memories(
     conversation: Conversation,
     *,
     effect_source: ConversationEffectSource | None = None,
+    raise_when_extractor_unavailable: bool = False,
 ) -> None:
     """Extract one conversation's memories through the selected memory system.
 
     Finalization workers and legacy async callers share this admission boundary.
+    Inline finalization keeps going when the extractor fails. A caller that
+    holds a durable retry obligation (the v3 memory stage) passes
+    ``raise_when_extractor_unavailable`` so that failure stays retryable
+    instead of reading as "extracted, nothing to remember".
     """
     if no_side_calls(conversation) or exclude_from_derived(uid, conversation, consumer='memories'):
         return
@@ -1362,6 +1367,9 @@ def extract_memories(
         )
     finally:
         parity_capture.persist()
+    if raise_when_extractor_unavailable and result is not None and result.extractor_error is not None:
+        # Chain the provider fault so the stage route classifies it as retryable.
+        raise MemoryExtractionError("canonical_memory_extraction") from result.extractor_error
     if result is not None and result.count > 0:
         emit_conversation_memories_extracted(
             uid, conversation.id, result, source_platform=getattr(conversation, 'client_platform', None) or 'unknown'
@@ -1745,7 +1753,7 @@ def _canonical_extraction_unavailable(
         outcome='degraded',
     )
     record_finalization_failure(FinalizationFailureReason.provider)
-    return ConversationMemoryExtractionResult(count=0, source=source, path=PATH_CANONICAL)
+    return ConversationMemoryExtractionResult(count=0, source=source, path=PATH_CANONICAL, extractor_error=exc)
 
 
 def _rejected_memory_examples_for_l1(uid: str, *, db_client: Any) -> Tuple[str, ...]:

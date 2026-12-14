@@ -1915,16 +1915,16 @@
       "runs_on": "${{ (inputs.mode == 'evidence' || inputs.mode == 'image-only') && 'ubuntu-22.04' || 'ubuntu-latest' }}"
     },
     "gcp_backend_pusher.yml/deploy": {
-      "budget_p50_minutes": 9,
+      "budget_p50_minutes": 10,
       "display_name": "deploy",
       "expected_runs_class": "non-pr-or-unsampled",
       "expected_runs_per_day": 1,
-      "if": "inputs.pusher_verify_helm_revision == '' && (inputs.pusher_image_only == '' || inputs.pusher_image_only == 'disabled')",
+      "if": "github.event_name == 'workflow_dispatch' && inputs.pusher_verify_helm_revision == '' && (inputs.pusher_image_only == '' || inputs.pusher_image_only == 'disabled')",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Manual prod/dev deploy, about one dispatch a day. SCA-4763 adds a one-replica canary inverse server dry-run (read-only admission probe) after canary readiness, one more minute. The canary_only input stops before shared-config apply and Helm, so that branch costs less than the budget; no PR or scheduled runs. The SCA-6392 verify-only dispatch skips this job, and the manual-lane budget carries a one-minute forecast margin until the split is sampled.",
+      "rationale": "Manual prod/dev deploy, about one dispatch a day. SCA-4763 adds a one-replica canary inverse server dry-run (read-only admission probe) after canary readiness, one more minute. The canary_only input stops before shared-config apply and Helm, so that branch costs less than the budget; no PR or scheduled runs. The SCA-6392 verify-only dispatch skips this job, and the manual-lane budget carries a one-minute forecast margin until the split is sampled. SCA-8005 records a one-minute planning margin for the shared workflow trigger change. This job remains dispatch-only.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -1933,16 +1933,16 @@
       "runs_on": "ubuntu-latest"
     },
     "gcp_backend_pusher.yml/pusher-image-only": {
-      "budget_p50_minutes": 23,
+      "budget_p50_minutes": 34,
       "display_name": "pusher-image-only",
       "expected_runs_class": "non-pr",
-      "expected_runs_per_day": 1,
-      "if": "inputs.pusher_verify_helm_revision == '' && inputs.pusher_image_only != '' && inputs.pusher_image_only != 'disabled'",
+      "expected_runs_per_day": 1.44,
+      "if": "github.repository == 'BasedHardware/omi' && github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch' && inputs.pusher_verify_helm_revision == '' && inputs.pusher_image_only != '' && inputs.pusher_image_only != 'disabled') ||\n (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&\n  github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' &&\n  github.event.workflow_run.head_repository.full_name == github.repository))",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "Omi Release",
-      "rationale": "Manual protected production Pusher only. SCA-4763 replaces the isolated rehearsal with live server dry-runs and GitHub API verification of the non-secret evidence input; preview and canary verification stay read-only. The forecast covers one guarded rollout wait per run (forward, the single reverse after a failed post-move gate, or rollback); the 220-minute job ceiling is that one 160-minute wait plus checks, receipts and paging. No PR or scheduled runs. The SCA-6392 verify-only dispatch skips this job, and the manual-lane budget carries a one-minute forecast margin until the split is sampled.",
+      "rationale": "Manual protected production Pusher only. SCA-4763 replaces the isolated rehearsal with live server dry-runs and GitHub API verification of the non-secret evidence input; preview and canary verification stay read-only. The forecast covers one guarded rollout wait per run (forward, the single reverse after a failed post-move gate, or rollback); the 220-minute job ceiling is that one 160-minute wait plus checks, receipts and paging. No PR or scheduled runs. The SCA-6392 verify-only dispatch skips this job, and the manual-lane budget carries a one-minute forecast margin until the split is sampled. SCA-8005 adds at most one automatic job per successful main development qualification. The added forecast matches the existing development qualification forecast of 0.44 runs per day; ordinary promotions use the existing image-only steps, with one bounded reverse on a guard trip. SCA-8005 budgets up to eleven minutes for previous pod drain, the automatic candidate measurement window and metric delivery.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -1951,16 +1951,16 @@
       "runs_on": "ubuntu-latest"
     },
     "gcp_backend_pusher.yml/pusher-verify-only": {
-      "budget_p50_minutes": 5,
+      "budget_p50_minutes": 6,
       "display_name": "pusher-verify-only",
       "expected_runs_class": "non-pr",
       "expected_runs_per_day": 1,
-      "if": "inputs.pusher_verify_helm_revision != ''",
+      "if": "github.event_name == 'workflow_dispatch' && inputs.pusher_verify_helm_revision != ''",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "Omi Release",
-      "rationale": "Manual Release evidence reads only. Budget covers checkout, WIF, GKE reads, and local ConfigMap rendering. No PR or scheduled runs.",
+      "rationale": "Manual Release evidence reads only. Budget covers checkout, WIF, GKE reads, and local ConfigMap rendering. No PR or scheduled runs. SCA-8005 records a one-minute planning margin for the shared workflow trigger change. This job remains dispatch-only.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -1969,7 +1969,7 @@
       "runs_on": "ubuntu-latest"
     },
     "gcp_backend_pusher_auto_deploy.yml/deploy": {
-      "budget_p50_minutes": 8,
+      "budget_p50_minutes": 9,
       "display_name": "deploy",
       "expected_runs_class": "non-pr-or-unsampled",
       "expected_runs_per_day": 0.44,
@@ -1978,7 +1978,7 @@
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Unobserved in one-day PR sample; conservative 5-minute placeholder. 2026-10-21 plan B B2: pusher/Dockerfile now copies backend/omi_logging.py, so that file joins the qualification trigger closure; main-push only, the one-minute bump records the trigger change. 2026-10-22 plan B B3: a qualification may name the backend-pusher role image, so backend/Dockerfile.roles joins the trigger closure; expected runs stay main-push-driven with no PR runs, and the one-minute bump records the trigger change. SCA-4763: the canary inverse helper (.github/scripts/pusher_canary_inverse.py) and its import (.github/scripts/pusher_image_rehearsal.py) join the trigger closure because source admission binds them; both change rarely, main-push only with no PR runs, and the one-minute bump records the trigger change. Later SCA-4763 fix: the protected verifier (.github/scripts/pusher_image_only.py) and the live-template derivation (backend/scripts/pusher_canary_from_live.py) join the same closure for the same reason; expected runs move from 0 to 0.05/day to record the widened trigger, still main-push only. SCA-6744 adds a conservative forecast of about one extra development qualification every three weeks for edits to the Listen route reader and its guard dependency. SCA-6392 adds 0.3 runs per day based on eight alert changes in a 30-day main history that missed the existing trigger. SCA-6392 trigger parity: every CONTROL_PATHS entry in verify_pusher_promotion_evidence.py now starts this lane (all of backend/scripts, the listen/monitoring/dashboard values and gate JSON, release-eligibility.yml with its composite actions, and all of release_fixtures), which is 26 of the last 250 main pushes. SCA-6392 trigger parity also covers the composed runtime_env.yaml manifest and its composer, whose Pusher projection admission compares separately from CONTROL_PATHS. SCA-6392 trigger parity also covers the composed runtime_env.yaml manifest and its composer, whose Pusher projection admission compares separately from CONTROL_PATHS.",
+      "rationale": "Unobserved in one-day PR sample; conservative 5-minute placeholder. 2026-10-21 plan B B2: pusher/Dockerfile now copies backend/omi_logging.py, so that file joins the qualification trigger closure; main-push only, the one-minute bump records the trigger change. 2026-10-22 plan B B3: a qualification may name the backend-pusher role image, so backend/Dockerfile.roles joins the trigger closure; expected runs stay main-push-driven with no PR runs, and the one-minute bump records the trigger change. SCA-4763: the canary inverse helper (.github/scripts/pusher_canary_inverse.py) and its import (.github/scripts/pusher_image_rehearsal.py) join the trigger closure because source admission binds them; both change rarely, main-push only with no PR runs, and the one-minute bump records the trigger change. Later SCA-4763 fix: the protected verifier (.github/scripts/pusher_image_only.py) and the live-template derivation (backend/scripts/pusher_canary_from_live.py) join the same closure for the same reason; expected runs move from 0 to 0.05/day to record the widened trigger, still main-push only. SCA-6744 adds a conservative forecast of about one extra development qualification every three weeks for edits to the Listen route reader and its guard dependency. SCA-6392 adds 0.3 runs per day based on eight alert changes in a 30-day main history that missed the existing trigger. SCA-6392 trigger parity: every CONTROL_PATHS entry in verify_pusher_promotion_evidence.py now starts this lane (all of backend/scripts, the listen/monitoring/dashboard values and gate JSON, release-eligibility.yml with its composite actions, and all of release_fixtures), which is 26 of the last 250 main pushes. SCA-6392 trigger parity also covers the composed runtime_env.yaml manifest and its composer, whose Pusher projection admission compares separately from CONTROL_PATHS. SCA-6392 trigger parity also covers the composed runtime_env.yaml manifest and its composer, whose Pusher projection admission compares separately from CONTROL_PATHS. SCA-8005 binds the shared request guard policy to qualification; one minute of planning margin records the main-only trigger expansion.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2095,16 +2095,16 @@
       "runs_on": "ubuntu-latest"
     },
     "gcp_diarizer.yml/batch-worker-provenance": {
-      "budget_p50_minutes": 5,
+      "budget_p50_minutes": 6,
       "display_name": "batch-worker-provenance",
       "expected_runs_class": "non-pr",
       "expected_runs_per_day": 0,
-      "if": "github.event.inputs.environment == 'prod' && github.event.inputs.service == 'batch-pipeline-worker' && inputs.mode != 'worker-depth-only' && inputs.mode != 'worker-env-primary' && inputs.mode != 'worker-env-only' && inputs.mode != 'worker-env-fixture-inverse' && github.event.inputs.image_digest == '' && inputs.worker_dry_run != true",
+      "if": "github.event.inputs.environment == 'prod' && github.event.inputs.service == 'batch-pipeline-worker' && inputs.mode != 'worker-depth-only' && inputs.mode != 'worker-env-primary' && inputs.mode != 'worker-env-only' && inputs.mode != 'worker-env-fixture-inverse' && inputs.mode != 'worker-t4-repin' && github.event.inputs.image_digest == '' && inputs.worker_dry_run != true",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "SCA-8610 (pushd custody C0, SCA-8598 rev 5): manual prod batch-pipeline-worker rebuilds move their image build and push here so only this job holds attestations: write for Sigstore build provenance; the deploy job keeps attestations: read. No new trigger: it runs only on a manual prod batch-worker dispatch that rebuilds (no image_digest, no dry-run, no depth or env mode), at most the existing ~1 dispatch/day. The 5-minute p50 is a planning placeholder; the build minutes were already in the deploy job's budget, which is unchanged.",
+      "rationale": "SCA-8610 (pushd custody C0, SCA-8598 rev 5): manual prod batch-pipeline-worker rebuilds move their image build and push here so only this job holds attestations: write for Sigstore build provenance; the deploy job keeps attestations: read. No new trigger: it runs only on a manual prod batch-worker dispatch that rebuilds (no image_digest, no dry-run, no depth or env mode), at most the existing ~1 dispatch/day. The 5-minute p50 is a planning placeholder; the build minutes were already in the deploy job's budget, which is unchanged. The T4 mode is explicitly excluded and its operation input is checked by the shared validator before registry writes; reserve one minute of admission headroom, with no additional provenance dispatches.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2116,7 +2116,7 @@
       "budget_p50_minutes": 28,
       "display_name": "deploy",
       "expected_runs_class": "non-pr-or-unsampled",
-      "expected_runs_per_day": 2,
+      "expected_runs_per_day": 4,
       "if": "!cancelled() && inputs.mode != 'worker-env-only' && inputs.mode != 'worker-env-fixture-inverse' && (needs.batch-worker-provenance.result == 'success' || needs.batch-worker-provenance.result == 'skipped')",
       "matrix": {},
       "matrix_size": 1,
@@ -2124,7 +2124,7 @@
         "batch-worker-provenance"
       ],
       "owner": "CI maintainers",
-      "rationale": "Manual prod/dev deploy, about one dispatch a day; B5 (2026-10-19) adds only the break_glass_lock dispatch input, no new trigger. 2026-10-24 adds the diarizer-batch service option (W1: a CI path for the prod-omi-diarizer-batch Helm release, still manual-only dispatch); the one-minute bump records the trigger change; SCA-2149: opt-in preserve-live dispatch inputs add bounded inventory/dry-run/CAS/spec verification calls; reserve one minute p50 headroom, no new automatic runs or jobs; SCA-2160 review repair: isolate the helper in a single-file immutable checkout and route rollback through the same writer; reserve one further minute for the additional checkout, with no new job or automatic trigger; SCA-2944 (David 2026-11-19): the worker_dry_run input adds a no-write dry-run step (server dry-runs only, no build or push) on manual dispatch; one minute p50 headroom records the trigger change, with no new job or automatic trigger; SCA-3276 forecasts up to two additional manual dispatches on a rollout day (one API-server plan and one apply) alongside the existing daily dispatch budget. The p50 estimate and PR minute caps are unchanged. SCA-2225 reserves one minute of p50 planning headroom for the dispatch inventory change at the existing manual run forecast. SCA-6559 assigns one of the three manual dispatches on a rehearsal day to the mutually exclusive env rehearsal job. SCA-6559 reserves one minute of p50 planning headroom for the dispatch contract change. Fixture inverse dispatch skips this job. SCA-5990 reserves one minute of p50 planning headroom for the worker-env-primary dispatch contract change at the existing manual run forecast. SCA-8610 (pushd custody C0) adds the producer-proof admission step before every image write and waits on the batch-worker-provenance job (which skips outside prod batch-worker rebuilds); one minute of p50 headroom covers admission, which pulls and probes each distinct digest only once the floor file exists. No new trigger or automatic run.",
+      "rationale": "Manual prod/dev deploy, about one dispatch a day; B5 (2026-10-19) adds only the break_glass_lock dispatch input, no new trigger. 2026-10-24 adds the diarizer-batch service option (W1: a CI path for the prod-omi-diarizer-batch Helm release, still manual-only dispatch); the one-minute bump records the trigger change; SCA-2149: opt-in preserve-live dispatch inputs add bounded inventory/dry-run/CAS/spec verification calls; reserve one minute p50 headroom, no new automatic runs or jobs; SCA-2160 review repair: isolate the helper in a single-file immutable checkout and route rollback through the same writer; reserve one further minute for the additional checkout, with no new job or automatic trigger; SCA-2944 (David 2026-11-19): the worker_dry_run input adds a no-write dry-run step (server dry-runs only, no build or push) on manual dispatch; one minute p50 headroom records the trigger change, with no new job or automatic trigger; SCA-3276 forecasts up to two additional manual dispatches on a rollout day (one API-server plan and one apply) alongside the existing daily dispatch budget. The p50 estimate and PR minute caps are unchanged. SCA-2225 reserves one minute of p50 planning headroom for the dispatch inventory change at the existing manual run forecast. SCA-6559 assigns one of the three manual dispatches on a rehearsal day to the mutually exclusive env rehearsal job. SCA-6559 reserves one minute of p50 planning headroom for the dispatch contract change. Fixture inverse dispatch skips this job. SCA-5990 reserves one minute of p50 planning headroom for the worker-env-primary dispatch contract change at the existing manual run forecast. SCA-8610 (pushd custody C0) adds the producer-proof admission step before every image write and waits on the batch-worker-provenance job (which skips outside prod batch-worker rebuilds); one minute of p50 headroom covers admission, which pulls and probes each distinct digest only once the floor file exists. No new trigger or automatic run. The T4 repin reserves two additional manual dispatches on a rollout day for its server rehearsal and apply.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -6221,7 +6221,7 @@
     "gcp_backend_pusher.yml": {
       "name": "Deploy Backend Pusher to GKE",
       "owner": "CI maintainers",
-      "rationale": "SCA-4763 adds the non-secret pusher_image_only_evidence dispatch input and the pusher_canary_only stop under the existing manual trigger and prod-train lock. SCA-6392 adds the mutually exclusive Helm evidence dispatch under the existing production environment. No PR or scheduled runs.",
+      "rationale": "SCA-4763 adds the non-secret pusher_image_only_evidence dispatch input and the pusher_canary_only stop under the existing manual trigger and prod-train lock. SCA-6392 adds the mutually exclusive Helm evidence dispatch under the existing production environment. No PR or scheduled runs. SCA-8005 adds production image-only promotion on a successful main development qualification.",
       "triggers": {
         "workflow_dispatch": {
           "inputs": {
@@ -6317,13 +6317,24 @@
               "type": "boolean"
             }
           }
+        },
+        "workflow_run": {
+          "branches": [
+            "main"
+          ],
+          "types": [
+            "completed"
+          ],
+          "workflows": [
+            "Auto Deploy Backend Pusher to GKE (Development)"
+          ]
         }
       }
     },
     "gcp_backend_pusher_auto_deploy.yml": {
       "name": "Auto Deploy Backend Pusher to GKE (Development)",
       "owner": "CI maintainers",
-      "rationale": "Initial workflow inventory. 2026-10-21 plan B B2: backend/omi_logging.py added to the pusher source-closure paths. 2026-10-22 plan B B3: backend/Dockerfile.roles added \u2014 a qualification may name the backend-pusher role image, so its image definition joins the bake trigger closure. SCA-4763: the canary inverse helper and pusher_image_rehearsal.py added, so a change to the code that produces the canary inverse receipt requires a fresh qualification; later SCA-4763 fix: pusher_image_only.py and pusher_canary_from_live.py join the closure because source admission compares them, so a verifier change must re-qualify main. SCA-6744 adds the Listen route reader and guard to the main-push closure so the prior dev receipt is replaced when the listener source controls change. Retired dev monitor.omiapi.com alert-route steps and verify_pusher_live_alert_route.py push path. SCA-6392 also qualifies main after changes to monitoring alert definitions because source admission binds that directory. SCA-6392 adds verify_pusher_image_revision_label.py to the closure: the guard that reads the pushed digest's source revision label gates the receipt, so a change to it must re-qualify main. SCA-6392 trigger parity: every CONTROL_PATHS entry in verify_pusher_promotion_evidence.py now starts this lane (all of backend/scripts, the listen/monitoring/dashboard values and gate JSON, release-eligibility.yml with its composite actions, and all of release_fixtures), which is 26 of the last 250 main pushes.",
+      "rationale": "Initial workflow inventory. 2026-10-21 plan B B2: backend/omi_logging.py added to the pusher source-closure paths. 2026-10-22 plan B B3: backend/Dockerfile.roles added \u2014 a qualification may name the backend-pusher role image, so its image definition joins the bake trigger closure. SCA-4763: the canary inverse helper and pusher_image_rehearsal.py added, so a change to the code that produces the canary inverse receipt requires a fresh qualification; later SCA-4763 fix: pusher_image_only.py and pusher_canary_from_live.py join the closure because source admission compares them, so a verifier change must re-qualify main. SCA-6744 adds the Listen route reader and guard to the main-push closure so the prior dev receipt is replaced when the listener source controls change. Retired dev monitor.omiapi.com alert-route steps and verify_pusher_live_alert_route.py push path. SCA-6392 also qualifies main after changes to monitoring alert definitions because source admission binds that directory. SCA-6392 adds verify_pusher_image_revision_label.py to the closure: the guard that reads the pushed digest's source revision label gates the receipt, so a change to it must re-qualify main. SCA-6392 trigger parity: every CONTROL_PATHS entry in verify_pusher_promotion_evidence.py now starts this lane (all of backend/scripts, the listen/monitoring/dashboard values and gate JSON, release-eligibility.yml with its composite actions, and all of release_fixtures), which is 26 of the last 250 main pushes. SCA-8005 requalifies when the shared request guard policy changes.",
       "triggers": {
         "push": {
           "branches": [
@@ -6351,6 +6362,7 @@
             "backend/Dockerfile.roles",
             ".dockerignore",
             "backend/scripts/**",
+            "backend/cloud-run-guard.json",
             "backend/deploy/runtime_env.yaml",
             "backend/deploy/compose_runtime_env.py",
             "backend/deploy/runtime_env/**",
@@ -6466,7 +6478,7 @@
     "gcp_diarizer.yml": {
       "name": "Deploy Diarizer to GKE",
       "owner": "CI maintainers",
-      "rationale": "B5 prod-train lock and worker digest promotion (2026-10-19): break_glass_lock and image_digest dispatch inputs added. 2026-10-24: diarizer-batch service option added so the prod-omi-diarizer-batch Helm release has a CI deploy path (W1); triggers otherwise unchanged; SCA-2149 adds opt-in preserve_live_worker and admitted worker_live_baseline dispatch inputs; manual-only trigger and runner unchanged; SCA-2160 adds the guarded worker_rollback_receipt dispatch input; rollback reuses the existing prod environment and shared writer; SCA-2944 (David 2026-11-19) adds the worker_dry_run input: a server-dry-run-only preserve-live run under the same prod-train lock that never writes, builds or pushes; SCA-3276 adds a production-only depth mode with separate manual plan and apply dispatches under the existing prod-train lock. Both use the same deploy job and runner. There are no new automatic triggers. SCA-2225 adds the publish-only choice to the existing manual worker dispatch. SCA-6559 adds a manual rehearsal choice under the existing production batch lock. SCA-6559 adds a standalone inverse choice to the same manual rehearsal job, with the existing prod gate, runner and batch lock. SCA-5990 adds the worker-env-primary choice and the worker_env_change input: a primary-only env CAS with manual plan and apply dispatches in the existing deploy job, runner and batch lock. There are no new automatic triggers.",
+      "rationale": "B5 prod-train lock and worker digest promotion (2026-10-19): break_glass_lock and image_digest dispatch inputs added. 2026-10-24: diarizer-batch service option added so the prod-omi-diarizer-batch Helm release has a CI deploy path (W1); triggers otherwise unchanged; SCA-2149 adds opt-in preserve_live_worker and admitted worker_live_baseline dispatch inputs; manual-only trigger and runner unchanged; SCA-2160 adds the guarded worker_rollback_receipt dispatch input; rollback reuses the existing prod environment and shared writer; SCA-2944 (David 2026-11-19) adds the worker_dry_run input: a server-dry-run-only preserve-live run under the same prod-train lock that never writes, builds or pushes; SCA-3276 adds a production-only depth mode with separate manual plan and apply dispatches under the existing prod-train lock. Both use the same deploy job and runner. There are no new automatic triggers. SCA-2225 adds the publish-only choice to the existing manual worker dispatch. SCA-6559 adds a manual rehearsal choice under the existing production batch lock. SCA-6559 adds a standalone inverse choice to the same manual rehearsal job, with the existing prod gate, runner and batch lock. SCA-5990 adds the worker-env-primary choice and the worker_env_change input: a primary-only env CAS with manual plan and apply dispatches in the existing deploy job, runner and batch lock. There are no new automatic triggers. The dormant T4 repin adds a default-plan, explicit-apply mode to the existing manual dispatch under the shared batch lock.",
       "triggers": {
         "workflow_dispatch": {
           "inputs": {
@@ -6523,11 +6535,12 @@
             },
             "mode": {
               "default": "standard",
-              "description": "Production batch worker: publish an image, run a depth or primary env CAS, or rehearse the canonical env or fixture inverse",
+              "description": "Production batch worker: publish, depth or primary env CAS, env rehearsal, or dormant T4 repin",
               "options": [
                 "standard",
                 "worker-depth-only",
                 "worker-env-primary",
+                "worker-t4-repin",
                 "worker-env-only",
                 "worker-env-fixture-inverse",
                 "publish-only"
@@ -6556,13 +6569,22 @@
               "required": "true",
               "type": "choice"
             },
+            "t4_operation": {
+              "default": "plan",
+              "description": "Dormant T4 repin only: server rehearsal (plan), or rehearse and repin (apply)",
+              "options": [
+                "plan",
+                "apply"
+              ],
+              "type": "choice"
+            },
             "target_depth": {
               "description": "Worker depth mode only: target literal depth (3 or 4)",
               "type": "string"
             },
             "worker_dry_run": {
               "default": "false",
-              "description": "Preserve-live only, under the shared lock; never writes, builds or pushes. Without a rollback receipt: forward admission plus a no-op prior-image admission (inverse not verified). With worker_rollback_receipt: server dry-run of the real inverse CAS",
+              "description": "Preserve-live or T4 repin: rehearse server admission under the shared lock with no writes, builds or pushes. Preserve-live alone supports the receipt-bound inverse rehearsal",
               "required": "false",
               "type": "boolean"
             },
@@ -6576,7 +6598,7 @@
             },
             "worker_live_baseline": {
               "default": "",
-              "description": "Preserve-live only: admitted JSON from worker_image_only.py inventory (target identity/spec hash and all shared-image consumer bindings)",
+              "description": "Preserve-live or T4 repin: admitted JSON from worker_image_only.py inventory (target identity/spec hash and all shared-image consumer bindings)",
               "required": "false"
             },
             "worker_rollback_receipt": {

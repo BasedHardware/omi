@@ -1693,7 +1693,7 @@ def _resolve_original_batch(uid, conversation, *, receipt, deadline, max_embeddi
             valid_vectors=len(evidence.vectors),
         )
         owner_diagnostics.owner_matches(result)
-        if evidence.successful:
+        if evidence.successful and evidence.upload_fits():
             # Bounded per-conversation encrypted cache, with existing erasure.
             # Never publish original-unit centroids as enrollment candidates.
             upload_speaker_embedding_cache(uid, conversation.id, encode_cache(cache, seconds))
