@@ -259,7 +259,8 @@ the own-word floor. Validated manual finishes remain visible at every setting.
 conversation under either word minimum listed on Home when it stands alone. With the default-on
 `CONVERSATIONS_V3_HOME_FRAGMENT_FILTER`, an uncertain-background fragment under 20 own words stays hidden, and a
 completed full card can hide an already-loaded neighbouring short. Turn that switch off to restore the prior rules
-on subsequent passes. The row keeps its reason (`below_word_minimum` or
+on subsequent passes. `CONVERSATIONS_V3_KEEP_SETTLED_CARDS` (default on) keeps a completed titled card that has been on Home for more
+than 24 hours on Home through a rebuild. The row keeps its reason (`below_word_minimum` or
 `uncertain_background_below_word_minimum`), gets the same notes as when it was hidden and owes no
 conversation-created delivery. Media and recognized background stay hidden. To roll back, set the five
 prod overlay entries to `off`; deleting them leaves the value on the service.
