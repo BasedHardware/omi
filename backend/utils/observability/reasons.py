@@ -63,6 +63,27 @@ class ServerBatchSuppressionReason(StrEnum):
 class MemoryL1Reason(StrEnum):
     NOISE = 'noise'
     SHORT_OWNER_SPEECH = 'short_owner_speech'
+    VOICE_WORK = 'voice_work'
+    UNKNOWN = 'unknown'
+
+
+class MemoryGateReason(StrEnum):
+    """Why an extracted memory candidate was dropped before persistence."""
+
+    THIRD_PARTY = 'third_party'
+    DUPLICATE = 'duplicate'
+    SPEC = 'spec'
+    UNCORROBORATED_IDENTITY = 'uncorroborated_identity'
+    CLAIM_DUPLICATE = 'claim_duplicate'
+    CLAIM_CONFLICT = 'claim_conflict'
+    UNKNOWN = 'unknown'
+
+
+class CalendarLinkReason(StrEnum):
+    """Why an overlapping calendar event was not linked to a conversation automatically."""
+
+    AMBIENT = 'ambient'
+    REMOTE_UNRELATED = 'remote_unrelated'
     UNKNOWN = 'unknown'
 
 

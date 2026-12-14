@@ -280,7 +280,7 @@ from utils.other.request_deadline import (
 from utils.webhooks import conversation_created_webhook
 from utils.notifications import send_action_item_data_message, sync_action_item_reminder
 from utils.task_sync import auto_sync_action_items_batch
-from utils.conversations.task_export_age import conversation_ended_at, skip_old_export
+from utils.conversations.task_export_age import conversation_ended_at, skip_old_creation, skip_old_export
 from utils.task_intelligence import conversation_capture
 from utils.conversations.action_item_refresh import preserve as preserve_refresh_tasks
 from utils.conversations.action_item_extraction import action_items_for_write, filter_extracted_items
@@ -1805,6 +1805,7 @@ def _extract_memories_canonical(
     source_captured_at = getattr(conversation, "started_at", None) or getattr(conversation, "created_at", None)
     capture_candidates: List[Tuple[Memory, List[str], str, List[str], bool]] = []
     capture_decisions_by_memory_object: Dict[int, Tuple[str, bool]] = {}
+    gate_user_name: Optional[str] = None
 
     # Relative dates in delayed external content must resolve against capture
     # time, not the worker's current wall clock.  Keep this date grounding on
@@ -1867,6 +1868,7 @@ def _extract_memories_canonical(
     else:
         raw_user_name = get_user_name(uid)
         user_name = raw_user_name.strip() if isinstance(raw_user_name, str) and raw_user_name.strip() else "the user"
+        gate_user_name = user_name
         prompt_prefix: Optional[ConversationPromptPrefix] = None
         if conversation.started_at or conversation.created_at:
             person_ids = conversation.get_person_ids()
@@ -2072,7 +2074,17 @@ def _extract_memories_canonical(
         if (
             not norm
             or proposition_key in seen_norm
-            or memory_gate.drop(memory, candidate_attribution, candidate_subject_entity_id)
+            or memory_gate.drop(
+                memory,
+                candidate_attribution,
+                candidate_subject_entity_id,
+                user_name=gate_user_name,
+                evidence_segments=(
+                    _l1_quote_matched_segments(evidence_quotes, conversation.transcript_segments)
+                    if has_candidate_subject
+                    else None
+                ),
+            )
         ):
             continue
         seen_norm.add(proposition_key)
@@ -2294,6 +2306,9 @@ def _write_action_items(uid: str, conversation: Conversation, trigger: Optional[
     action_items_data = action_items_for_write(
         uid, conversation, now, conversation_capture.canonical_conversation_fields
     )
+    # Before any write or delete: an old conversation's existing tasks stay exactly as they were.
+    if skip_old_creation(conversation, trigger, action_items_data):
+        return
 
     if preserve_refresh_tasks(uid, conversation, action_items_data, trigger, upsert_action_item_vectors_batch):
         return
@@ -2788,10 +2803,10 @@ def _enrich_meeting_context(uid: str, conversation: Any) -> Optional[CalendarMee
         mapped = _meeting_context_from_redis_mapping(uid, conversation)
         if mapped is not None:
             return mapped
-        return _meeting_context_from_time_overlap(uid, started_at, finished_at)
+        return _meeting_context_from_time_overlap(uid, started_at, finished_at, conversation)
 
     def _calendar() -> Optional[CalendarMeetingContext]:
-        linked = asyncio.run(get_overlapping_calendar_event(uid, started_at, finished_at))
+        linked = asyncio.run(get_overlapping_calendar_event(uid, started_at, finished_at, conversation=conversation))
         return context_from_calendar_link(linked) if linked else None
 
     def _screen() -> Optional[CalendarMeetingContext]:
