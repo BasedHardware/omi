@@ -15,6 +15,7 @@ import 'package:omi/pages/onboarding/guided_first_memory/first_memory_results.da
 import 'package:omi/pages/onboarding/guided_first_memory/guided_first_memory_events.dart';
 import 'package:omi/pages/onboarding/guided_first_memory/guided_first_memory_step.dart';
 import 'package:omi/pages/voice_profile/activation_capture.dart';
+import 'package:omi/ui/omi_tokens.dart';
 import 'package:omi/providers/memories_provider.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 
@@ -466,6 +467,55 @@ void main() {
     await tester.pump();
     expect(find.text(l10n.guidedFirstMemoryNameQuestion), findsWidgets);
     expect(capture.starts, 1);
+  });
+
+  testWidgets('Back shows the earlier answer with Next on; speaking again replaces it, never mixes', (tester) async {
+    final capture = _Capture();
+    final key = GlobalKey<GuidedFirstMemoryStepState>();
+    await tester.pumpWidget(_app(GuidedFirstMemoryStep(
+      key: key,
+      deviceConnected: true,
+      capture: capture,
+      onDone: ({required bool made}) {},
+    )));
+    final l10n = AppLocalizations.of(tester.element(find.byType(GuidedFirstMemoryStep)));
+    Finder said(String text) => find.textContaining(text, findRichText: true);
+    bool nextOn() => tester.widget<OmiButton>(find.byKey(const Key('guided_first_memory_next'))).onPressed != null;
+    await tester.tap(find.text(l10n.guidedFirstMemoryLetsGo));
+    await tester.pump();
+    capture.live.value = 'You can call me Sam.';
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('guided_first_memory_next')));
+    await tester.pump();
+    await tester.tap(find.text(l10n.tasks));
+    await tester.pump();
+
+    expect(key.currentState!.goBack(), isTrue);
+    await tester.pump();
+    expect(said('You can call me Sam.'), findsOneWidget, reason: 'the earlier answer is still there');
+    expect(nextOn(), isTrue, reason: 'no need to say it again');
+    Color? colorOf(String text) => tester.widget<Text>(find.text(text)).style?.color;
+    expect(colorOf('You can call me Sam.'), OmiColors.textSecondary, reason: 'the earlier answer shows in grey');
+
+    capture.live.value = 'You can call me Sam. Call me Sammy.';
+    await tester.pump();
+    expect(said('Call me Sammy.'), findsOneWidget);
+    expect(said('You can call me Sam.'), findsNothing, reason: 'new words replace the old answer');
+    expect(colorOf('Call me Sammy.'), isNot(OmiColors.textSecondary), reason: 'new words are in the usual color');
+    capture.live.value = 'You can call me Sam.'; // the words are rewritten for a moment
+    await tester.pump();
+    expect(said('You can call me Sam.'), findsNothing, reason: 'the earlier answer never comes back');
+    capture.live.value = 'You can call me Sam. Call me Sammy.';
+    await tester.pump();
+
+    await tester.tap(find.byKey(const Key('guided_first_memory_next')));
+    await tester.pump();
+    expect(tester.widget<OmiFilterChip>(find.widgetWithText(OmiFilterChip, l10n.tasks)).selected, isTrue);
+    await tester.tap(find.byKey(const Key('guided_first_memory_next')));
+    await tester.pump();
+    expect(said('Call me Sammy.'), findsNothing, reason: 'question 3 never shows question 1\'s words');
+    expect(nextOn(), isFalse, reason: 'question 3 was not answered yet');
+    await _leave(tester);
   });
 
   testWidgets('a visible Back shows on questions 2 and 3 only, and steps back one question', (tester) async {

@@ -7,8 +7,14 @@ import 'package:omi/utils/l10n_extensions.dart';
 /// The words as they come in, in a box that is there from the start: a sound meter and a
 /// placeholder until the first words arrive, then only the end of the text, earlier lines fading out.
 class LiveTranscriptBox extends StatelessWidget {
-  const LiveTranscriptBox(
-      {super.key, required this.text, required this.level, required this.listening, required this.source});
+  const LiveTranscriptBox({
+    super.key,
+    required this.text,
+    required this.level,
+    required this.listening,
+    required this.source,
+    this.earlier,
+  });
 
   final ValueListenable<String> text;
   final ValueListenable<double> level;
@@ -16,6 +22,20 @@ class LiveTranscriptBox extends StatelessWidget {
 
   /// "Listening through your Omi" or "... phone": where the words come from.
   final String source;
+
+  /// True while [text] is an earlier answer shown again, not words being heard now: it shows in grey,
+  /// and turns the usual color once new words arrive. Null: always the usual color.
+  final ValueListenable<bool>? earlier;
+
+  Widget _words(String value) {
+    final earlier = this.earlier;
+    Text words(bool old) => Text(
+          value,
+          style: OmiType.body.copyWith(height: 1.45, color: old ? OmiColors.textSecondary : null),
+        );
+    if (earlier == null) return words(false);
+    return ValueListenableBuilder<bool>(valueListenable: earlier, builder: (context, old, _) => words(old));
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -75,7 +95,7 @@ class LiveTranscriptBox extends StatelessWidget {
                         child: SingleChildScrollView(
                           reverse: true,
                           physics: const NeverScrollableScrollPhysics(),
-                          child: Text(value, style: OmiType.body.copyWith(height: 1.45)),
+                          child: _words(value),
                         ),
                       ),
                     ),

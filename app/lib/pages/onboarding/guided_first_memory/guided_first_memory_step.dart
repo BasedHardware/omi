@@ -135,6 +135,14 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
   DateTime? _questionOpenedAt;
   final ValueNotifier<String> _questionWords = ValueNotifier('');
 
+  /// Each spoken question's last answer, so coming back to it shows that answer (and Next) until the
+  /// reader speaks again; new words then replace it, never mix with it.
+  final Map<GuidedQuestion, String> _lastAnswer = {};
+  String _shownBefore = '';
+
+  /// True while the box shows [_shownBefore] (grey), false once new words arrive.
+  final ValueNotifier<bool> _showingEarlier = ValueNotifier(false);
+
   /// Batch-only sessions send no live words (#27555), so steady voice on a question also lets it move on.
   final ValueNotifier<bool> _questionVoice = ValueNotifier(false);
   Timer? _voiceTimer;
@@ -181,6 +189,7 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
     _saveWatcher?.removeListener(_onSaveState);
     _saveWatcher?.dispose();
     _questionWords.dispose();
+    _showingEarlier.dispose();
     _questionVoice.dispose();
     _noAudio.dispose();
     // System back or a relaunch mid-step: never leave a recording behind.
@@ -206,18 +215,32 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
   void _onWords() {
     final capture = _capture;
     final opened = _questionOpenedAt;
+    final String fresh;
     if (capture is TimedLiveText && opened != null) {
-      _questionWords.value = (capture as TimedLiveText).liveTextSince(opened).trim();
-      return;
+      fresh = (capture as TimedLiveText).liveTextSince(opened).trim();
+    } else {
+      final text = capture.liveText.value;
+      fresh = text.length <= _questionStart ? '' : text.substring(_questionStart).trimLeft();
     }
-    final text = capture.liveText.value;
-    _questionWords.value = text.length <= _questionStart ? '' : text.substring(_questionStart).trimLeft();
+    // New words replace the earlier answer for good: it never comes back, even while words are rewritten.
+    if (fresh.isNotEmpty) _shownBefore = '';
+    _questionWords.value = fresh.isEmpty ? _shownBefore : fresh;
+    _showingEarlier.value = fresh.isEmpty && _shownBefore.isNotEmpty;
   }
 
   void _openQuestion(_Screen screen, {bool food = false}) {
+    final leaving = _questionWords.value.trim();
+    if (leaving.isNotEmpty && _screen != _Screen.welcome) _lastAnswer[_current] = leaving;
     _questionStart = _capture.liveText.value.length;
     _questionOpenedAt = DateTime.now();
-    _questionWords.value = '';
+    final next = switch (screen) {
+      _Screen.name => GuidedQuestion.name,
+      _Screen.help => GuidedQuestion.help,
+      _ => food ? GuidedQuestion.food : GuidedQuestion.oneThing,
+    };
+    _shownBefore = screen == _Screen.name || screen == _Screen.oneThing ? _lastAnswer[next] ?? '' : '';
+    _questionWords.value = _shownBefore;
+    _showingEarlier.value = _shownBefore.isNotEmpty;
     _listenForVoice(screen != _Screen.help);
     setState(() {
       _screen = screen;
@@ -685,6 +708,7 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
               LiveTranscriptBox(
                 key: const Key('guided_first_memory_live_words'),
                 text: _questionWords,
+                earlier: _showingEarlier,
                 level: _capture.level,
                 listening: !noAudio,
                 source: noAudio ? context.l10n.onboardingActNoAudioOmi : context.l10n.guidedFirstMemoryListening,
