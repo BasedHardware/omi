@@ -3,14 +3,14 @@ package mcpkeys
 import (
 	"slices"
 
+	mcpscopes "github.com/BasedHardware/omi/backend-go/internal/api/mcpoauth/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/api/mcprest/rules"
 )
 
 func defaultScopes() []string {
-	return []string{
-		"action_items.read", "action_items.write", "chat.read", "conversations.read", "goals.read",
-		"memories.read", "memories.write", "people.read", "people.rename", "screen_activity.read",
-	}
+	scopes := mcpscopes.DefaultScopes()
+	slices.Sort(scopes)
+	return scopes
 }
 
 func scopeList(value any) ([]any, bool) {
@@ -29,7 +29,7 @@ func scopeList(value any) ([]any, bool) {
 }
 
 func supported(scope string) bool {
-	return scope == "people.cleanup" || slices.Contains(defaultScopes(), scope)
+	return slices.Contains(mcpscopes.SupportedScopes(), scope)
 }
 
 func normalizeScopes(raw any, explicit bool) []string {
