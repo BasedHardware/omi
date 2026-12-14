@@ -1,11 +1,10 @@
 """Transactional reservation for the paid held-backlog summary pilot."""
 
 import logging
-import os
 import re
 import time
 
-from config.held_backlog import candidate, finite_number
+from config.held_backlog import candidate, finite_number, worker_release_sha
 from config.plan_catalog import PAID_PLAN_IDS
 from database import users as users_db
 from database.read_boundary import MalformedDocError
@@ -54,8 +53,8 @@ def reserve(row: dict, client, transaction, *, now: float) -> bool:
     if transaction is None or not candidate(row):
         return False
     uid, cid = row['uid'], row['conversation_id']
-    sha = os.getenv('OMI_BACKEND_RELEASE_SHA', '')
-    if not re.fullmatch('[a-f0-9]{40}', sha):
+    sha = worker_release_sha()
+    if sha is None:
         return False
     ref = client.collection(PILOT_COLLECTION).document(PILOT_ID)
     budget = ref.get(transaction=transaction).to_dict() or {}

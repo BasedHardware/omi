@@ -268,6 +268,18 @@ def test_budget_rejects_unverified_or_excess_spend(pilot, bad):
     assert not _reserve(pilot)
 
 
+def test_claim_requires_the_worker_release_even_when_other_stamps_match(pilot, monkeypatch):
+    monkeypatch.setenv('GIT_SHA', pilot.budget['release_sha'])
+    monkeypatch.setenv('OMI_BACKEND_RELEASE_SHA', 'a' * 7)
+    assert not _reserve(pilot)
+    pilot.ref.get.assert_not_called()
+    monkeypatch.setenv('OMI_BACKEND_RELEASE_SHA', 'c' * 40)
+    assert not _reserve(pilot)
+    pilot.paid_read.assert_not_called()
+    monkeypatch.setenv('OMI_BACKEND_RELEASE_SHA', pilot.budget['release_sha'])
+    assert _reserve(pilot)
+
+
 def test_budget_is_never_created_or_reset(pilot, monkeypatch):
     monkeypatch.delenv('OMI_BACKEND_RELEASE_SHA')
     assert not _reserve(pilot)

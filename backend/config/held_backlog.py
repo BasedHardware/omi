@@ -13,6 +13,8 @@ are hidden and their builder writes the visible notes.
 """
 
 import math
+import os
+import re
 from typing import Any, TypeGuard
 
 from config import reliability_experiments
@@ -21,6 +23,12 @@ FIELD = 'held_backlog_capture'
 FLAG = reliability_experiments.HELD_BACKLOG_SUMMARIES_FLAG_KEY
 # A ready transcript that waited this long for merge was held by the server, not late from the device.
 MERGE_HELD_SECONDS = 24 * 3600
+
+
+def worker_release_sha() -> str | None:
+    """Bind the cost proof to the claiming worker's release stamp, even for jobs admitted on older builds."""
+    sha = os.getenv('OMI_BACKEND_RELEASE_SHA', '')
+    return sha if re.fullmatch('[a-f0-9]{40}', sha) else None
 
 
 def finite_number(value: object) -> TypeGuard[int | float]:
