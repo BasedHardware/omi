@@ -284,6 +284,20 @@ def test_manual_end_short_note_keeps_personal_extraction_despite_a_voiceprint_mi
         assert admission.blocks_personal_extraction(automatic, consumer)
 
 
+def test_manual_end_keeps_the_zero_owner_guard_on_a_long_or_labelled_capture():
+    # A manual Finish over a meeting the owner never spoke in is still a conclusive zero-owner card.
+    resolved = {'status': 'resolved', 'owner_profile_compared': True}
+    meeting = [segment(' '.join(['word'] * 200), status='no_match')]
+    other = [segment('remind me to call the exterminator', status='not_user')]
+    two_voices = [segment('remind me to call', status='no_match'), segment('sure', status='no_match', sid='s2')]
+    two_voices[1]['speaker'] = 'SPEAKER_01'
+    for segments in (meeting, other, two_voices):
+        row = card(manual_end=True, transcript_segments=segments, speaker_resolution=resolved)
+        assert not admission.short_manual_self_note(row)
+        for consumer in admission.PERSONAL_CONSUMERS:
+            assert admission.blocks_personal_extraction(row, consumer)
+
+
 @pytest.mark.parametrize(
     'passive', [{'kind': 'media'}, {'kind': 'background'}, {'content_kind': 'media'}, {'home_hidden': True}]
 )

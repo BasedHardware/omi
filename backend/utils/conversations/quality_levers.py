@@ -6,9 +6,8 @@ from typing import Any, Callable, Iterable
 from config.conversations_v3 import memory_hygiene_enabled, owner_perspective_guard_enabled
 from database import memories as memories_db
 from database.memory_list_index import memory_passes_list_visibility
-from utils.conversations import followups_section, quality_text
+from utils.conversations import admission, followups_section, quality_text
 from utils.conversations.v3 import retitle
-from utils.conversations.v3.word_floor import MIN_HOME_WORDS, text_word_count
 from utils.conversations.v3.policy import field, flag
 from utils.summary_quality import valid_title
 
@@ -22,7 +21,7 @@ def notes_inputs(conversation: Any) -> dict[str, str]:
     authorized = quality_text.authorized_owner_segments(segments)
     if authorized:
         state = quality_text.OWNER_PRESENT
-    elif _self_note(conversation, segments):
+    elif admission.short_manual_self_note(conversation):
         state = quality_text.OWNER_SELF_NOTE
     else:
         state = quality_text.OWNER_UNIDENTIFIED
@@ -36,18 +35,6 @@ def notes_inputs(conversation: Any) -> dict[str, str]:
             rule += ' Owner turns have no segment IDs. Use neutral phrasing where attribution is ambiguous.'
     extra = followups_section.rules(conversation)
     return {'quality_rules': rule + ' ' + extra if extra else rule}
-
-
-def _self_note(conversation: Any, segments: list) -> bool:
-    """A short manual Finish with one voice and no explicit non-owner label: a voiceprint miss on a few seconds
-    of speech is no reason to write the owner's own note in the third person."""
-    if not flag(conversation, 'manual_end') or not segments:
-        return False
-    if any(field(s, 'speaker_identity_status') == 'not_user' for s in segments):
-        return False
-    voices = {field(s, 'speaker_id') if field(s, 'speaker_id') is not None else field(s, 'speaker') for s in segments}
-    words = sum(text_word_count(str(field(s, 'text') or '')) for s in segments)
-    return len(voices) == 1 and words < MIN_HOME_WORDS
 
 
 def synthesized_title(conversation: Any, current: str, proposed: Any) -> str:

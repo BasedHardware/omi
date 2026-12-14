@@ -8,11 +8,12 @@ used third-person wording ("An exterminator was mentioned").
 
 Changes:
 
-- `admission.blocks_personal_extraction`: a card with `manual_end is True` skips the zero-owner guard. The guard
-  still applies to automatic cards. R-20261026-02 (`excluded_by_r20261026_02`) runs first and is unchanged, so a
-  manual End on a media, background or hidden card is still kept out of the life graph.
-- `quality_levers.notes_inputs`: a manual End with one voice, no `not_user` label and fewer than `MIN_HOME_WORDS`
-  words gets the `OWNER_SELF_NOTE` grounding rule. The notes are written in second person and treat
+- `admission.blocks_personal_extraction`: a short manual note (`admission.short_manual_self_note`: `manual_end is
+  True`, one voice, no `not_user` label, fewer than `MIN_HOME_WORDS` words) skips the zero-owner guard. The guard
+  still applies to automatic cards and to a long or multi-voice manual capture, such as a meeting the owner never
+  spoke in. R-20261026-02 (`excluded_by_r20261026_02`) runs first and is unchanged, so a manual End on a media,
+  background or hidden card is still kept out of the life graph.
+- `quality_levers.notes_inputs`: the same short manual note gets the `OWNER_SELF_NOTE` grounding rule. The notes are written in second person and treat
   "remind me to …" as the owner's task. Every other card with no identified owner keeps the neutral rule.
 - `v3.models.short_tasks` (automatic v3 cards with 20 to 149 words): the model now gets the capture's local start
   time and timezone, so it can resolve relative times ("tomorrow at 9"). The returned `due_at` values go through
@@ -22,6 +23,6 @@ Changes:
 Rollback: revert this change. `CONVERSATIONS_V3_QUALITY_GUARDS=off` still turns off the whole zero-owner guard, and
 `CONVERSATIONS_V3_OWNER_PERSPECTIVE_GUARD=off` still turns off the notes grounding rules.
 
-Tests: `test_conversations_surgical_daily_synthesis.py` (a manual note keeps its tasks; automatic cards and passive
-manual cards stay blocked), `test_conversations_v3_quality_levers.py` (self-note rule) and
+Tests: `test_conversations_surgical_daily_synthesis.py` (a manual note keeps its tasks; automatic cards, long or
+labelled manual captures and passive manual cards stay blocked), `test_conversations_v3_quality_levers.py` (self-note rule) and
 `test_conversations_followups_and_voice_work.py` (`short_tasks` time anchor and UTC `due_at`).
