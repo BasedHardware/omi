@@ -591,6 +591,13 @@ void main() {
       capture.voice.value = 0.4;
       await tester.pump();
       expect(barValue(tester), 0.4);
+      expect(find.text(l10nOf(tester).firstMemoryKeepTalking), findsOneWidget);
+      capture.voice.value = 0.5;
+      await tester.pump();
+      expect(find.text(l10nOf(tester).guidedFirstMemoryAlmost), findsOneWidget, reason: 'half full: almost there');
+      expect(find.text(l10nOf(tester).firstMemoryKeepTalking), findsNothing);
+      capture.voice.value = 0.4;
+      await tester.pump();
       await tester.tap(find.byKey(const Key('guided_first_memory_next')));
       await tester.pump();
       expect(bar, findsNothing, reason: 'no talking on the chips question');

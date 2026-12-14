@@ -7,9 +7,13 @@ import 'package:omi/utils/l10n_extensions.dart';
 /// "Keep talking…" filling toward a good voice sample, then a check mark and "Got your voice". Shared by
 /// today's first-memory step and the guided one, so both show the reader the same progress.
 class VoiceProgressBar extends StatelessWidget {
-  const VoiceProgressBar({super.key, required this.progress});
+  const VoiceProgressBar({super.key, required this.progress, this.halfwayLabel});
 
   final ValueListenable<double> progress;
+
+  /// Shown in place of "Keep talking…" once the bar is half full, so the reader feels close to done.
+  /// Null keeps "Keep talking…" all the way (today's step).
+  final String? halfwayLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -18,7 +22,11 @@ class VoiceProgressBar extends StatelessWidget {
       valueListenable: progress,
       builder: (context, value, _) {
         final done = value >= 1;
-        final label = done ? l10n.firstMemoryGotYourVoice : l10n.firstMemoryKeepTalking;
+        final label = done
+            ? l10n.firstMemoryGotYourVoice
+            : value >= 0.5 && halfwayLabel != null
+                ? halfwayLabel!
+                : l10n.firstMemoryKeepTalking;
         return Semantics(
           key: const Key('first_memory_voice_progress'),
           label: label,

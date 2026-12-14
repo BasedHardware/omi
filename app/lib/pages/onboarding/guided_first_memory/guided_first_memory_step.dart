@@ -634,7 +634,7 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
             bar!,
           ],
         ),
-        child: VoiceProgressBar(progress: goal),
+        child: VoiceProgressBar(progress: goal, halfwayLabel: context.l10n.guidedFirstMemoryAlmost),
       );
 
   /// Example answers stand out a little from the hints: they show the shape of an answer.
