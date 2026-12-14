@@ -28,16 +28,17 @@ Future<FreeCapChoice?> showFreeCapSheet(
   UserSubscriptionResponse? subscription,
   UsageProvider? usage,
 }) {
+  var popped = false;
   return showOmiSheet<FreeCapChoice>(
     context: context,
     title: context.l10n.planChoiceRowSubtitle,
+    padding: EdgeInsets.zero,
     builder: (sheetContext) {
-      var popped = false;
       FreeCapSheet sheet() => FreeCapSheet(
             offer: usage == null ? null : freeCapUpgradeOffer(usage),
             loading: usage != null && freeCapPricesLoading(usage),
             onChoice: (choice) {
-              if (popped) return;
+              if (popped || ModalRoute.of(sheetContext)?.isCurrent != true) return;
               popped = true;
               Navigator.of(sheetContext).pop(choice);
             },
@@ -59,32 +60,47 @@ Future<FreeCapChoice?> showFreeCapSheet(
 typedef FreeCapOffer = ({PaywallPrice price, int? trialDays});
 
 FreeCapOffer? freeCapUpgradeOffer(UsageProvider usage) {
-  if (usage.subscription?.paymentIssue?.isTrialChargeDeclined == true) return null;
+  final sub = usage.subscription?.subscription;
+  if (sub == null ||
+      sub.plan.isPaid ||
+      sub.plan.isUnknown ||
+      sub.cancelAtPeriodEnd ||
+      usage.subscription?.paymentIssue?.isTrialChargeDeclined == true ||
+      (usage.buysThroughPlay && !usage.playBilledPurchaser)) {
+    return null;
+  }
   final offer = PaywallOffer.forUsage(usage);
   final price = offer?.yearly ?? offer?.monthly;
   if (price == null) return null;
-  final eligible = usage.subscription?.trialEligible == true;
+  final eligible =
+      !usage.subscriptionStale && usage.subscription?.trialEligible == true && usage.subscription?.paymentIssue == null;
   final int? trialDays;
   if (usage.playBilledPurchaser) {
-    trialDays = eligible && (price.trialDays ?? 0) > 0 ? price.trialDays : null;
-  } else {
+    final playTrial = price.trialDisplay;
     trialDays =
-        eligible && PaywallExperiment.current.variant == PaywallVariant.trial ? TrialPaywallPage.trialDays : null;
+        eligible && playTrial != null && playTrial.isNotEmpty && (price.trialDays ?? 0) > 0 ? price.trialDays : null;
+  } else {
+    trialDays = eligible && price.interval == 'year' && PaywallExperiment.current.variant == PaywallVariant.trial
+        ? TrialPaywallPage.trialDays
+        : null;
   }
   return (price: price, trialDays: trialDays);
 }
 
 /// The reader's prices are still on their way (Play's offers for a Play-billed reader, the server
-/// catalog otherwise).
-bool freeCapPricesLoading(UsageProvider usage) =>
-    usage.billingProviderPending || (usage.playBilledPurchaser ? usage.playOffersLoading : usage.isLoadingPlans);
+/// catalog otherwise). Declined trial charges open the card portal directly, never waiting on plans.
+bool freeCapPricesLoading(UsageProvider usage) {
+  if (usage.subscription?.paymentIssue?.isTrialChargeDeclined == true) return false;
+  return usage.billingProviderPending || (usage.playBilledPurchaser ? usage.playOffersLoading : usage.isLoadingPlans);
+}
 
 /// Fetches the prices the sheet's offer line and the paywall behind Upgrade read, only when they are
 /// missing: Play's offers for a Play-billed reader, the server catalog otherwise.
 void loadFreeCapPrices(UsageProvider usage) {
+  if (usage.subscription?.paymentIssue?.isTrialChargeDeclined == true) return;
   if (usage.playBilledPurchaser) {
     if (usage.playOffers == null) usage.retryPlayOffers();
-  } else if (!usage.billingProviderUnknown && usage.availablePlans == null) {
+  } else if (!usage.billingProviderUnknown && !usage.buysThroughPlay && usage.availablePlans == null) {
     unawaited(usage.loadAvailablePlans());
   }
 }
@@ -106,7 +122,7 @@ class _FreeCapSheetState extends State<FreeCapSheet> {
   bool _chosen = false;
 
   void _choose(FreeCapChoice choice) {
-    if (_chosen) return;
+    if (_chosen || (widget.loading && choice == FreeCapChoice.upgrade)) return;
     _chosen = true;
     widget.onChoice(choice);
   }
@@ -119,9 +135,14 @@ class _FreeCapSheetState extends State<FreeCapSheet> {
       return l10n.upgradeToPro;
     }
     final trialPrice = offer.price.trialDisplay;
-    final formatted =
-        trialPrice != null && trialPrice.isNotEmpty ? trialPrice : formatBillingPrice(0, offer.price.currency);
-    return l10n.paywallTrialCta(formatted);
+    if (trialPrice != null && trialPrice.isNotEmpty) {
+      return l10n.paywallTrialCta(trialPrice);
+    }
+    // Google Play prices carry Play's formatted display string; never invent an app-formatted zero.
+    if (offer.price.display != null) {
+      return l10n.upgradeToPro;
+    }
+    return l10n.paywallTrialCta(formatBillingPrice(0, offer.price.currency));
   }
 
   @override
@@ -133,46 +154,55 @@ class _FreeCapSheetState extends State<FreeCapSheet> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(l10n.freeCapBody, style: OmiType.callout.copyWith(color: OmiColors.textSecondary, height: 1.4)),
-          const SizedBox(height: OmiSpacing.lg),
-          Column(
-            key: const Key('free_cap_pro'),
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(l10n.omiProPlanName, style: OmiType.headline),
-              const SizedBox(height: OmiSpacing.sm),
-              for (final line in [l10n.freeCapProUnlimited, l10n.freeCapProAccuracy, l10n.freeCapProWaiting])
-                Padding(
-                  padding: const EdgeInsets.only(bottom: OmiSpacing.xs),
-                  child: Row(
-                    children: [
-                      Icon(Icons.check, size: 16, color: OmiColors.textPrimary),
-                      const SizedBox(width: OmiSpacing.sm),
-                      Expanded(child: Text(line, style: OmiType.subhead)),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(l10n.freeCapBody, style: OmiType.callout.copyWith(color: OmiColors.textSecondary, height: 1.4)),
+                const SizedBox(height: OmiSpacing.lg),
+                Column(
+                  key: const Key('free_cap_pro'),
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(l10n.omiProPlanName, style: OmiType.headline),
+                    const SizedBox(height: OmiSpacing.sm),
+                    for (final line in [l10n.freeCapProUnlimited, l10n.freeCapProAccuracy, l10n.freeCapProWaiting])
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: OmiSpacing.xs),
+                        child: Row(
+                          children: [
+                            Icon(Icons.check, size: 16, color: OmiColors.textPrimary),
+                            const SizedBox(width: OmiSpacing.sm),
+                            Expanded(child: Text(line, style: OmiType.subhead)),
+                          ],
+                        ),
+                      ),
+                    const SizedBox(height: OmiSpacing.sm),
+                    OmiButton(
+                      key: const Key('free_cap_upgrade'),
+                      label: _upgradeLabel(context),
+                      expand: true,
+                      maxLines: null,
+                      isLoading: widget.loading,
+                      onPressed: () => _choose(FreeCapChoice.upgrade),
+                    ),
+                    if (offer != null || widget.loading) ...[
+                      const SizedBox(height: OmiSpacing.xs),
+                      ExcludeSemantics(
+                        excluding: offer == null || widget.loading,
+                        child: Text(
+                          offer == null || widget.loading ? '' : _offerLabel(context, offer),
+                          key: const Key('free_cap_price'),
+                          textAlign: TextAlign.center,
+                          style: OmiType.footnote,
+                        ),
+                      ),
                     ],
-                  ),
-                ),
-              const SizedBox(height: OmiSpacing.sm),
-              OmiButton(
-                key: const Key('free_cap_upgrade'),
-                label: _upgradeLabel(context),
-                expand: true,
-                maxLines: null,
-                onPressed: widget.loading ? null : () => _choose(FreeCapChoice.upgrade),
-              ),
-              if (offer != null || widget.loading) ...[
-                const SizedBox(height: OmiSpacing.xs),
-                ExcludeSemantics(
-                  excluding: offer == null,
-                  child: Text(
-                    offer == null ? '' : _offerLabel(context, offer),
-                    key: const Key('free_cap_price'),
-                    textAlign: TextAlign.center,
-                    style: OmiType.footnote,
-                  ),
+                  ],
                 ),
               ],
-            ],
+            ),
           ),
           const SizedBox(height: OmiSpacing.md),
           OmiSettingsGroup(

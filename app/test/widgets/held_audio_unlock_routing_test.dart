@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -10,6 +12,7 @@ import 'package:omi/models/subscription.dart';
 import 'package:omi/models/transcription_allowance.dart';
 import 'package:omi/pages/conversations/home/home_locked_row.dart';
 import 'package:omi/pages/conversations/home/home_model.dart';
+import 'package:omi/pages/held_audio/held_audio_views.dart';
 import 'package:omi/pages/home/widgets/plan_choice_row.dart';
 import 'package:omi/pages/on_device/free_cap_sheet.dart';
 import 'package:omi/pages/paywall/trial_paywall_page.dart';
@@ -19,6 +22,7 @@ import 'package:omi/providers/user_provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
+import 'package:omi/widgets/freemium_switch_dialog.dart';
 
 import '../spine/c7_registry_test.dart' show RecordingAdapter;
 
@@ -159,6 +163,60 @@ void main() {
         TranscriptionAllowanceSnapshot(mode: 'on_device', reason: 'plan_allowance_exhausted', remainingSeconds: 0);
     final adapter = await _tapUnlock(tester, _atCap(trialEligible: true, allowance: capAllowance), doubleTap: true);
     expect(find.byType(FreeCapSheet), findsOneWidget);
+    expect(await _sources(adapter, 'Paywall Opened'), ['held_audio']);
+  });
+
+  testWidgets('concurrent calls across Unlock, PlanChoiceRow, and openHeldAudioPlansAsync open only one sheet',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(430, 2400));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    const capAllowance =
+        TranscriptionAllowanceSnapshot(mode: 'on_device', reason: 'plan_allowance_exhausted', remainingSeconds: 0);
+    final usage = _atCap(trialEligible: true, allowance: capAllowance);
+    addTearDown(usage.dispose);
+    final adapter = RecordingAdapter();
+    AnalyticsManager.configure(adapter);
+    await AnalyticsManager.init();
+    final day1 = HomeLockedRow(
+      day: DateTime(2026, 12, 7),
+      held: const [HeldAudioRecording(id: 'held-1', startedAt: 1796600000, seconds: 600)],
+    );
+    late BuildContext homeContext;
+    await tester.pumpWidget(MultiProvider(
+      providers: [
+        ChangeNotifierProvider<UsageProvider>.value(value: usage),
+        ChangeNotifierProvider<UserProvider>(create: (_) => UserProvider()),
+      ],
+      child: MaterialApp(
+        theme: buildOmiTheme(brightness: Brightness.light),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: const [Locale('en')],
+        home: Scaffold(
+          body: Builder(
+            builder: (context) {
+              homeContext = context;
+              return Column(
+                children: [
+                  PlanChoiceRow(choice: PlanChoice.of(usage)!, onAnswered: () {}),
+                  HomeLockedRowView(row: day1),
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+    ));
+    await tester.pump();
+
+    // Fire Unlock, adjacent PlanChoice, and legacy direct paywall in the same turn before awaits resolve.
+    unawaited(FreemiumSwitchHandler.openHeldRecordingUpgrade(homeContext, source: 'held_audio'));
+    unawaited(PlanChoiceRow.open(homeContext));
+    unawaited(openHeldAudioPlansAsync(homeContext));
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.byType(FreeCapSheet), findsOneWidget);
+    expect(find.byType(TrialPaywallPage), findsNothing);
     expect(await _sources(adapter, 'Paywall Opened'), ['held_audio']);
   });
 }

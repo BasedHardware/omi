@@ -183,7 +183,7 @@ class OmiSheetScaffold extends StatelessWidget {
                       child: title == null
                           ? const SizedBox.shrink()
                           : Padding(
-                              padding: EdgeInsets.only(top: largeText ? OmiSpacing.xs : 0),
+                              padding: EdgeInsets.symmetric(vertical: largeText ? OmiSpacing.xs : 0),
                               child: Semantics(
                                 header: true,
                                 child: Text(

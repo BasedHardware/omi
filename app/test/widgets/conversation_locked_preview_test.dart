@@ -60,6 +60,7 @@ void main() {
     bool locked = true,
     Brightness brightness = Brightness.light,
     double textScale = 1,
+    Locale locale = const Locale('en'),
     NavigatorObserver? observer,
     Widget? body,
   }) async {
@@ -84,10 +85,11 @@ void main() {
           ChangeNotifierProvider<UsageProvider>.value(value: usage),
         ],
         child: MaterialApp(
+          locale: locale,
           theme: buildOmiTheme(brightness: brightness),
           navigatorObservers: [if (observer != null) observer],
           localizationsDelegates: AppLocalizations.localizationsDelegates,
-          supportedLocales: const [Locale('en')],
+          supportedLocales: AppLocalizations.supportedLocales,
           builder: (context, child) => MediaQuery(
             data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(textScale)),
             child: child!,
@@ -234,6 +236,23 @@ void main() {
       expect(tester.getRect(unlockButton).height,
           greaterThan(tester.renderObject<RenderParagraph>(find.text('Unlock')).size.height),
           reason: 'Unlock pill must expand taller than its AX5 label instead of clipping at 44pt');
+      expect(tester.takeException(), isNull);
+    }
+    for (final entry in {
+      const Locale('de'): ('1 Aufnahme wartet', 'Sicher aufbewahrt · zum Lesen freischalten', 'Freischalten'),
+      const Locale('ru'): (
+        '1 ожидающая запись',
+        'Надёжно сохранено · разблокируйте, чтобы прочитать',
+        'Разблокировать',
+      ),
+    }.entries) {
+      await pumpRow(tester, locale: entry.key, textScale: 53 / 17, body: HomeLockedRowView(row: lockedDay(1)));
+      final (titleText, subText, btnText) = entry.value;
+      expect(tester.getRect(find.text(btnText)).top, greaterThanOrEqualTo(tester.getRect(find.text(subText)).bottom));
+      for (final text in [titleText, subText, btnText]) {
+        expect(tester.renderObject<RenderParagraph>(find.text(text)).didExceedMaxLines, isFalse,
+            reason: '$text in ${entry.key.languageCode} must not truncate at AX5');
+      }
       expect(tester.takeException(), isNull);
     }
     await tester.pumpWidget(const SizedBox.shrink());
