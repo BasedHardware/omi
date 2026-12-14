@@ -1,0 +1,73 @@
+# One card per wear stretch, and less junk on Home
+
+Owner feedback for December 7 to 13 found one continuous session spread over 4 to 18 cards, eleven minutes of
+"Takk." on a card, a cough between Japanese fragments listed on Home, short cards carrying a summary of a different
+talk, product videos listed as conversations, and agent instructions repeated as "Follow-ups mentioned". Five
+deterministic rules in the [conversations v3](../conversations-v3.md) builder address them. Each rule is on by
+default and has its own kill switch. Every rule is read on each pass, so an env change takes effect on the next pass.
+None of them adds a model call or changes the outline prompt.
+
+## A continuation joins its locked card (`CONVERSATIONS_V3_ONE_STRETCH_MERGE`)
+
+`planner._join_sitdown` already joins neighbouring conversation chapters of one stretch. Splits remained across a
+lock. A card locks before the rest of its stretch lands, because batch and sync transcripts arrive minutes late.
+`preserve_finished_windows` then made the unowned tail of the same planned window a new card, usually with the same
+title. Late speech before or inside a published card already joined it (`late_absorb.absorb_unowned`).
+`planner._join_trailing` now does the same for speech after the card, under these conditions:
+
+- the planned window is finished and is a `conversation`;
+- the card is a locked `conversation` whose outline also called it one, with no End, and is less than a day old;
+- the tail joins line to line while each pause is shorter than the silence boundary (5 min);
+- the tail never runs past another card's start, over a line another row owns, or more than 90 minutes from the
+  card's start, and never joins a card already past the main size budget (`v3_size_extended`).
+
+A joined tail rewrites the notes only when it is large enough for `late_absorb.late_rewrite` (100 words or 10% of
+the card), the same budget as late speech before a card. Duplicate tail cards published before this change stay as
+they are.
+
+The card grows (`_absorbed_late`) and takes its late notes rewrite under `late_absorb.late_rewrite`. A stretch that
+is still being spoken keeps its live tail open, as before.
+
+## Recognizer loops and sparse script (`CONVERSATIONS_V3_JUNK_LOOP_GUARDS`)
+
+- `pre_filter`: a clause of one or two words said 8 or more times in a row by speakers other than the owner keeps
+  one copy. This applies inside a segment and across consecutive segments that say nothing else. Runs of 3 to 7
+  copies ("yeah. yeah. yeah.") are backchannel and stay. Clauses of three or more words keep the existing rule of 3.
+- `visibility.hide_fragments`: a listed short card counts only its non-script words against the 20-word fragment
+  floor when it has no recognised or hand-labelled owner speech, is not in a language written in unspaced script,
+  and has unspaced-script letters arriving slower than 1.5 a second (`pre_filter.ISLAND_MAX_RATE`) over the card.
+  This covers the cards where speaker resolution abstained, which `pre_filter`'s islands leave in. The transcript
+  keeps the text.
+
+## Notes that describe speech the card lost (`CONVERSATIONS_V3_STALE_OVERVIEW_RESET`)
+
+A rebuilt open card keeps its id when a re-plan shrinks or moves it. If its new span covers less than half of
+`[started_at, summary_covers_through]`, `planner.build` does the following:
+
+- drops the overview, sections, participants and gist;
+- takes the outline title again;
+- clears `summary_covers_through` and `v3_notes_written`.
+
+The card then owes fresh notes, or shows the outline's own line when it is under the notes minimum. Locked,
+ended, backfilled and user-curated cards (a user title, a star, photos) never reset. Log: `event=v3_stale_notes_reset`.
+
+## Background the outline describes as a recording is media (`CONVERSATIONS_V3_MEDIA_FROM_OUTLINE_WORDS`)
+
+A `background` chapter whose own outline title or line names a recording is passed to `visibility.project` as
+`media`. Such words include video, advertisement, broadcast, podcast, documentary, audio guide, narration, music,
+film, and train or station announcement (`planner._MEDIA_WORDS`). The card is hidden, kept, retrievable and out of
+the life graph. Before this rule, the wearer-uncertain rule promoted such a chapter to a listed conversation. The
+stored `outline_kind` stays as the outline said, and a card stored as such media stays media when a later pass
+re-plans it from its stored title. "Video call" is not media. The word list is English, so a non-English outline
+line keeps its kind.
+
+## No follow-ups on dictation (`CONVERSATIONS_V3_FOLLOWUPS_SKIP_DICTATION`)
+
+David, 2026-12-14: "If I already told an agent something, it means we probably don't need a follow-up on it." A
+`voice_work` card no longer receives the "Follow-ups mentioned" rule, and `followups_section.enforce` drops the
+section. The voice-work task rule (H12) is unchanged.
+
+## Rollback
+
+Set the switch to `off` on the services that run the v3 builder and notes. Cards already joined or reset stay as
+written. The next rebuild applies the old rule.

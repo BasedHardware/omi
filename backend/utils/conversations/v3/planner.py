@@ -4,7 +4,10 @@ from config.conversations_v3 import (
     SPEECH_LANDED_FIELD,
     absorb_late_speech_enabled,
     home_lists_short,
+    media_from_outline_words_enabled,
+    one_stretch_merge_enabled,
     quality_guards_enabled,
+    stale_overview_reset_enabled,
     surgical_cohesion_enabled,
     transcript_size_cap_enabled,
     uncertain_background_min_words,
@@ -28,6 +31,7 @@ from utils.conversations.v3.word_floor import text_word_count
 
 import json
 import logging
+import re
 
 from collections.abc import Iterator
 from copy import deepcopy
@@ -40,6 +44,8 @@ from utils.conversations.final_pass_split import unsplit_lines
 from utils.conversations import speaker_grouping_storage as grouping_storage
 
 CAP = timedelta(hours=2)
+# A conversation's continuation joins its locked card (``_join_trailing``) only while the card stays this short.
+ONE_STRETCH_CAP = timedelta(minutes=90)
 # The estimate below over-counts stored speech several times. Twice main's original 900 KiB keeps ordinary long
 # conversations whole; every row is still sized with the commit codec before it is written, and a stretch with a
 # row that would not store is planned with MAIN_TRANSCRIPT_BUDGET instead (v3/size_check).
@@ -722,6 +728,53 @@ def ending_cut(finished_at, cuts, silence_gap):
     return cut if cut is not None and cut - finished_at < silence_gap else None
 
 
+# Words with which the outline itself says a passive chapter is a recording, not people in the room. The outline's
+# own title and line, never the transcript: a background chapter that names one is media (``media_kind``).
+_MEDIA_WORDS = re.compile(
+    r'\b(?:videos?(?! ?(?:calls?|chats?|meetings?|conferenc\w*))|advert(?:isement)?s?|commercials?|broadcasts?|podcasts?|audiobooks?|documentar(?:y|ies)|trailers?|'
+    r'voice-?overs?|narrations?|narrators?|audio (?:guide|tour)s?|museum audio|livestreams?|sign-?offs?|lyrics|songs?|'
+    r'music|television|tv|films?|movies?|gameplay|game (?:audio|clip)s?|performers?|comedians?|'
+    r'(?:train|station|platform|subway|airport|flight|boarding|public address) announcements?)\b',
+    re.IGNORECASE,
+)
+# Notes fields a rebuilt card drops with the notes it no longer matches (``_notes_lost_span``).
+_NOTES_FIELDS = ('overview', 'sections', 'participants', 'gist')
+
+
+def media_kind(window, existing=None):
+    """The window's kind for Home: ``media`` for a ``background`` chapter whose outline title or line names a
+    recording (``CONVERSATIONS_V3_MEDIA_FROM_OUTLINE_WORDS``), so wearer uncertainty never lists it as a
+    conversation. Hidden like every media card, kept and retrievable. A card stored as such media stays media
+    when a later pass re-plans it from its stored title. Every other kind is the outline's."""
+    kind = window.get('outline_kind', window['kind'])
+    if kind != 'background' or not media_from_outline_words_enabled():
+        return kind
+    if (existing or {}).get('kind') == 'media' and (existing or {}).get('outline_kind') == 'background':
+        return 'media'
+    described = f"{window.get('title') or ''} {window.get('line') or ''}"
+    return 'media' if _MEDIA_WORDS.search(described) else kind
+
+
+def _notes_lost_span(existing, start, end):
+    """Whether a rebuilt card no longer holds most of the speech its notes summarized: its new span covers under
+    half of ``[started_at, summary_covers_through]`` (a split or shrink, or a card that moved off that speech).
+    Its overview and sections then describe another card's talk (``CONVERSATIONS_V3_STALE_OVERVIEW_RESET``)."""
+    began, covers = existing.get('started_at'), existing.get('summary_covers_through')
+    if (
+        not stale_overview_reset_enabled()
+        or not isinstance(began, datetime)
+        or not isinstance(covers, datetime)
+        or existing.get('manual_end')
+        or existing.get('backfilled')
+        or user_curated(existing)
+    ):
+        return False
+    summarized = covers - began
+    if summarized <= timedelta(0):
+        return False
+    return min(end, covers) - max(start, began) < summarized / 2
+
+
 def build(uid, window, recordings, existing=None, *, allocated=None):
     lines = window['lines']
     start, end = lines[0]['start'], max(line['end'] for line in lines)
@@ -845,6 +898,14 @@ def build(uid, window, recordings, existing=None, *, allocated=None):
         )
     prior = existing or {}
     structured = prior.get('structured', {})
+    # A rebuilt card that lost the speech its notes describe is written again from its own outline.
+    stale_notes = bool(existing and not retained and _notes_lost_span(existing, start, end))
+    if stale_notes:
+        logger.info('event=v3_stale_notes_reset')
+        structured = {k: v for k, v in structured.items() if k not in _NOTES_FIELDS}
+        prior = {**prior, 'structured': structured, 'title_locked': False}
+        for key in ('summary_covers_through', 'v3_notes_written'):
+            prior.pop(key, None)
     preview = bool(window.get('_title_preview') or prior.get('v3_unlocked'))
     title_locked = bool(prior.get('title_locked') and (not preview or prior.get('user_title')))
     title = (prior.get('user_title') if preview else None) or (
@@ -890,7 +951,7 @@ def build(uid, window, recordings, existing=None, *, allocated=None):
         # Passive, manual and wearer-recognition rules still apply to the current projection.
         words = max(words, visibility.MIN_HOME_WORDS)
     kind, hidden, reason = visibility.project(
-        outline_kind,
+        media_kind(window, existing),
         recordings,
         {line['conversation_id'] for line in lines},
         words=words,
@@ -916,6 +977,7 @@ def build(uid, window, recordings, existing=None, *, allocated=None):
         hidden, reason = True, quality_hide
     row: dict[str, Any] = {
         **(existing or {}),
+        **({'summary_covers_through': None, 'v3_notes_written': False} if stale_notes else {}),
         'id': cid,
         'v3_derived': True,
         'manual_end': manual_end,
@@ -991,7 +1053,7 @@ def build(uid, window, recordings, existing=None, *, allocated=None):
         'recording_pieces': pieces,
         'audio_files': files,
         'structured': {
-            **(existing or {}).get('structured', {}),
+            **structured,
             'title': title or '',
             # A manual Finish publishes its name before notes. The outline's one-line
             # topic is not the summary the user is waiting for.
@@ -1028,7 +1090,7 @@ def build(uid, window, recordings, existing=None, *, allocated=None):
             row[SIZE_EXTENDED_FIELD] = True  # kept across live rewrites: the prior's fields carry into each build
     if prior.get(policy.LIVE_TITLE_STATE) == 'published' and not keep_live_title:
         row[policy.LIVE_TITLE_STATE] = 'attempted'
-    if not (existing or {}).get('summary_covers_through'):
+    if not prior.get('summary_covers_through'):
         row['structured']['sections'] = [
             {'heading': str(s.get('title') or '')[:120], 'body_markdown': ''}
             for s in section_clip.own(window.get('sections'), lines)
@@ -1292,6 +1354,52 @@ def _absorb_unowned(owners, now=None, lines=None, recordings=None):
     return absorb_unowned(owners, now, lines, recordings, absorbing=_absorbing)
 
 
+def _join_trailing(window, owners, lines, existing, ownership, now):
+    """Speech after a locked conversation card that the outline planned into the same conversation joins that card
+    (``CONVERSATIONS_V3_ONE_STRETCH_MERGE``): one wear stretch is one card even when the card locked before the rest
+    of the stretch landed. The tail joins line to line across pauses shorter than the silence boundary, never past
+    another card, an End, or ``ONE_STRETCH_CAP`` from the card's start, and never onto a card already past the main
+    size budget (``SIZE_EXTENDED_FIELD``); dictation, media and background never join. A stretch still being spoken
+    keeps its live tail open, as before.
+    """
+    last = next((i for i in reversed(range(len(owners))) if owners[i] is not None), None)
+    if (
+        last is None
+        or last == len(owners) - 1
+        or not window.get('finished')
+        or window.get('_keep_unmatched_together')
+        or window.get('kind') != 'conversation'
+    ):
+        return
+    owner = owners[last]
+    if (
+        not _absorbing(owner, now, burst=True)
+        or owner.get('manual_end')
+        or owner.get(SIZE_EXTENDED_FIELD)
+        or owner.get('kind') != 'conversation'
+        or owner.get('outline_kind', 'conversation') != 'conversation'
+    ):
+        return
+    later = [
+        row['started_at']
+        for row in existing.values()
+        if row['id'] != owner['id'] and row.get('started_at') and row['started_at'] >= owner['finished_at']
+    ]
+    stop = min(later) if later else None
+    end = max(line['end'] for line, held in zip(lines, owners) if held is owner)
+    for index in range(last + 1, len(lines)):
+        line = lines[index]
+        if (
+            ownership.owner_of(line) is not None
+            or line['start'] - end >= SILENCE
+            or line['end'] - owner['started_at'] > ONE_STRETCH_CAP
+            or (stop is not None and line['end'] > stop)
+        ):
+            return
+        owners[index] = owner
+        end = max(end, line['end'])
+
+
 def preserve_finished_windows(
     planned,
     existing,
@@ -1400,6 +1508,8 @@ def preserve_finished_windows(
                     reach=ABSORB_REACH,
                     cap=CAP,
                 )
+                if one_stretch_merge_enabled():
+                    _join_trailing(window, filled, window['lines'], existing, ownership, now)
             absorbed = {owner['id'] for before, owner in zip(owners, filled) if before is None and owner is not None}
             owners = filled
         for line, owner in zip(window['lines'], owners):

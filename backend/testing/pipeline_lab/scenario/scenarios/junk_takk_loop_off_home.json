@@ -1,0 +1,161 @@
+{
+  "name": "junk_takk_loop_off_home",
+  "description": "Quiet-audio recognizer loop, synthetic (incident shape 02-junk-noise-hallucination/07: eleven minutes of \"Takk.\" made a card). Non-owner speech says the one-word clause \"Takk.\" about forty times across seventeen segments, with a laugh and an \"Okay.\" between. The run collapses to one copy (pre_filter SHORT_REPEAT_MIN_RUN, CONVERSATIONS_V3_JUNK_LOOP_GUARDS), so the card falls under the 20-word fragment floor and leaves Home; the conversation and its recording are kept.",
+  "origins": [
+    {
+      "id": "O",
+      "source": "omi"
+    }
+  ],
+  "recordings": [
+    {
+      "id": "T",
+      "origin": "O",
+      "session": "S1",
+      "audio": [
+        0,
+        690
+      ],
+      "transcript_at": 750,
+      "speech": [
+        {
+          "at": 1,
+          "end": 40,
+          "text": "Takk. Takk. Takk. Takk. Takk. Takk. Takk. Takk. Takk. Takk. フフフ。 Takk. Okay. Takk.",
+          "speaker": "SPEAKER_00",
+          "is_user": false
+        },
+        {
+          "at": 41,
+          "end": 43,
+          "text": "Takk.",
+          "speaker": "SPEAKER_00",
+          "is_user": false
+        },
+        {
+          "at": 81,
+          "end": 83,
+          "text": "Takk.",
+          "speaker": "SPEAKER_00",
+          "is_user": false
+        },
+        {
+          "at": 121,
+          "end": 123,
+          "text": "Takk.",
+          "speaker": "SPEAKER_00",
+          "is_user": false
+        },
+        {
+          "at": 161,
+          "end": 163,
+          "text": "Takk.",
+          "speaker": "SPEAKER_00",
+          "is_user": false
+        },
+        {
+          "at": 201,
+          "end": 203,
+          "text": "Takk.",
+          "speaker": "SPEAKER_00",
+          "is_user": false
+        },
+        {
+          "at": 241,
+          "end": 243,
+          "text": "Takk.",
+          "speaker": "SPEAKER_00",
+          "is_user": false
+        },
+        {
+          "at": 281,
+          "end": 283,
+          "text": "Takk.",
+          "speaker": "SPEAKER_00",
+          "is_user": false
+        },
+        {
+          "at": 321,
+          "end": 323,
+          "text": "Takk.",
+          "speaker": "SPEAKER_00",
+          "is_user": false
+        },
+        {
+          "at": 361,
+          "end": 363,
+          "text": "Takk.",
+          "speaker": "SPEAKER_00",
+          "is_user": false
+        },
+        {
+          "at": 401,
+          "end": 403,
+          "text": "Takk.",
+          "speaker": "SPEAKER_00",
+          "is_user": false
+        },
+        {
+          "at": 441,
+          "end": 443,
+          "text": "Takk.",
+          "speaker": "SPEAKER_00",
+          "is_user": false
+        },
+        {
+          "at": 481,
+          "end": 483,
+          "text": "Takk.",
+          "speaker": "SPEAKER_00",
+          "is_user": false
+        },
+        {
+          "at": 521,
+          "end": 523,
+          "text": "Takk.",
+          "speaker": "SPEAKER_00",
+          "is_user": false
+        },
+        {
+          "at": 561,
+          "end": 563,
+          "text": "Takk.",
+          "speaker": "SPEAKER_00",
+          "is_user": false
+        },
+        {
+          "at": 620,
+          "end": 625,
+          "text": "Takk. Okay.",
+          "speaker": "SPEAKER_00",
+          "is_user": false
+        },
+        {
+          "at": 680,
+          "end": 689,
+          "text": "Takk. Takk.",
+          "speaker": "SPEAKER_00",
+          "is_user": false
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "label": "loop_card_kept_off_home",
+      "conversation_of": "T",
+      "recordings": [
+        "T"
+      ],
+      "on_home": false,
+      "max_words": 20,
+      "holders": 1
+    },
+    {
+      "label": "no_loop_on_home",
+      "quality": {
+        "consecutive_repeat_loops_shown": 0
+      }
+    }
+  ]
+}

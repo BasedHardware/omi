@@ -5,7 +5,7 @@ import math
 import re
 from datetime import datetime, timedelta, timezone
 
-from config.conversations_v3 import home_lists_short
+from config.conversations_v3 import home_lists_short, junk_loop_guards_enabled
 from config.refactor_modes import default_on
 
 from utils.conversations.admission import fragment_title, user_curated
@@ -161,6 +161,37 @@ def _owner_speech(segment):
     return segment.get('is_user') is True or segment.get('speaker_identity_status') == 'user'
 
 
+def _fragment_words(row):
+    """``_words`` as ``hide_fragments`` weighs them (``CONVERSATIONS_V3_JUNK_LOOP_GUARDS``): a card with no recognised
+    or hand-labelled owner speech, in a language not written in unspaced script, whose unspaced-script letters come
+    slower than ``pre_filter.ISLAND_MAX_RATE`` a second over the card, counts only its other words. That is the sparse
+    script a recognizer writes over near-silence (``pre_filter``'s islands), here also when speaker resolution
+    abstained, so the transcript keeps it but Home does not list it as speech. Real speech in that script is denser."""
+    from utils.conversations.v3 import pre_filter
+    from utils.conversations.v3.word_floor import text_word_count
+
+    words = _words(row)
+    span = _span(row)
+    language = str(row.get('language') or '').lower().replace('_', '-').split('-')[0]
+    segments = [s for s in row.get('transcript_segments') or [] if isinstance(s, dict)]
+    if (
+        not junk_loop_guards_enabled()
+        or span is None
+        or language in pre_filter.UNSPACED_LANGUAGES
+        or any(
+            pre_filter.default_is_owner(s) or s.get('speaker_label_source') in pre_filter.MANUAL_LABEL_SOURCES
+            for s in segments
+        )
+    ):
+        return words
+    split = [pre_filter.script_split(str(s.get('text') or '')) for s in segments]
+    script = sum(letters for letters, _ in split)
+    seconds = (span[1] - span[0]).total_seconds()
+    if not script or seconds <= 0 or script / seconds >= pre_filter.ISLAND_MAX_RATE:
+        return words
+    return sum(text_word_count(rest) for _, rest in split)
+
+
 def _title_key(row):
     structured = row.get('structured') or {}
     title = structured.get('title') if isinstance(structured, dict) else None
@@ -169,7 +200,7 @@ def _title_key(row):
 
 def hide_fragments(rows, existing, reach=SHORT_BESIDE_REACH):
     """Hide a listed automatic short conversation of this pass that is a fragment by itself: under
-    ``UNCERTAIN_FRAGMENT_WORDS`` own words (the floor the uncertain-background rule already applies), or with no
+    ``UNCERTAIN_FRAGMENT_WORDS`` own words (``_fragment_words``; the uncertain-background floor), or with no
     owner speech and the title of a media conversation within ``reach`` (the same audio, split off). A manual end
     and a card carrying an action item stay listed. The row keeps its reason. Returns the ids it hid."""
     planned = {row.get('id') for row in rows}
@@ -187,7 +218,7 @@ def hide_fragments(rows, existing, reach=SHORT_BESIDE_REACH):
             continue
         start, end = span
         key = _title_key(row)
-        if _words(row) < UNCERTAIN_FRAGMENT_WORDS or (
+        if _fragment_words(row) < UNCERTAIN_FRAGMENT_WORDS or (
             key
             and not any(_owner_speech(s) for s in row.get('transcript_segments') or [])
             and any(other == key and m[0] - reach < end and start < m[1] + reach for other, m in media)

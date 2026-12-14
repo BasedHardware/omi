@@ -1,0 +1,274 @@
+"""Card cleanup for conversations v3: short recognizer loops, sparse script noise on Home, stale inherited notes,
+media named by the outline, and no follow-ups on dictation to an agent.
+
+Synthetic rows only; no model calls or customer fixtures.
+"""
+
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from utils.conversations import followups_section
+from utils.conversations.v3 import outline, planner, pre_filter, visibility
+
+T0 = datetime(2026, 12, 13, 21, 31, tzinfo=timezone.utc)
+
+
+def said(text, start, end, **extra):
+    return {'text': text, 'start': start, 'end': end, 'is_user': False, 'speaker': 'SPEAKER_00', **extra}
+
+
+# --- c. one- and two-word recognizer loops ---------------------------------------------------------------------------
+
+
+def takk_card():
+    # The 12-13 shape: eleven minutes of "Takk." in seventeen segments, a laugh and an "Okay." in between.
+    segments = [said('Takk. ' * 10 + 'フフフ。 Takk. Okay. Takk.', 0.0, 40.0)]
+    segments += [said('Takk.', 40.0 + 40 * i, 42.0 + 40 * i) for i in range(14)]
+    segments += [said('Takk. Okay.', 620.0, 625.0), said('Takk. Takk.', 680.0, 690.0)]
+    return segments
+
+
+def test_long_run_of_a_one_word_clause_keeps_one_copy():
+    kept, removed = pre_filter.collapse_segments(takk_card())
+    assert [s['text'] for s in kept] == ['Takk. フフフ。 Takk. Okay. Takk.', 'Takk.', 'Takk. Okay.', 'Takk. Takk.']
+    assert removed == 22
+
+
+def test_takk_card_leaves_home_as_a_fragment():
+    kept, _ = pre_filter.collapse_segments(takk_card())
+    row = card('takk', 690, kept)
+    assert visibility.hide_fragments([row], {}) == ['takk']
+
+
+@pytest.mark.parametrize('text', ['yeah. yeah. yeah.', 'Okay. ' * 7, 'Thank you. ' * 7])
+def test_backchannel_under_the_run_length_stays(text):
+    assert pre_filter.collapse_text(text) == (text, 0)
+
+
+def test_two_word_clause_loop_collapses():
+    assert pre_filter.collapse_text('Thank you. ' * 8) == ('Thank you.', 7)
+
+
+def test_owner_short_loop_is_never_collapsed():
+    owner = [said('Yes.', i, i + 1, is_user=True) for i in range(10)]
+    assert pre_filter.collapse_segments(owner) == (owner, 0)
+
+
+def test_short_run_across_segments_stops_at_other_speech():
+    segments = [said('Takk.', i, i + 1) for i in range(5)] + [said('Where is the station?', 5, 7)]
+    segments += [said('Takk.', 8 + i, 9 + i) for i in range(5)]
+    assert pre_filter.collapse_segments(segments) == (segments, 0)
+
+
+def test_junk_loop_guards_off_restores_short_loops(monkeypatch):
+    monkeypatch.setenv('CONVERSATIONS_V3_JUNK_LOOP_GUARDS', 'off')
+    assert pre_filter.collapse_text('Takk. ' * 12) == ('Takk. ' * 12, 0)
+    segments = [said('Takk.', i, i + 1) for i in range(12)]
+    assert pre_filter.collapse_segments(segments) == (segments, 0)
+
+
+# --- c. sparse script with no recognised owner (resolution abstained) ------------------------------------------------
+
+
+def card(cid, seconds, segments, *, language='en', reason='below_word_minimum'):
+    return {
+        'id': cid,
+        'v3_derived': True,
+        'language': language,
+        'started_at': T0,
+        'finished_at': T0 + timedelta(seconds=seconds),
+        'home_hidden': False,
+        'home_hidden_reason': reason,
+        'structured': {'title': 'Hmm.'},
+        'transcript_segments': segments,
+    }
+
+
+def cough_card(**extra):
+    # The 1379e265 shape: "Hmm." and a cough between sparse Japanese fragments; speaker resolution abstained, so
+    # pre_filter keeps the script (it drops only segments positively not the owner).
+    return [
+        said('Hmm. 喉 に入ってくる。 Cough.', 0.0, 25.0, **{'speaker_identity_status': 'unknown', **extra}),
+        said('失礼します。 Oh.', 25.0, 50.0, speaker_identity_status='unknown'),
+        said('ハハハハ! The.', 50.0, 75.0, speaker_identity_status='unknown'),
+        said('すでに地図を作ることができない場合は、地図を作ることができない場合は', 75.0, 100.0),
+    ]
+
+
+def test_sparse_script_card_with_abstained_speakers_leaves_home():
+    row = card('cough', 100, cough_card())
+    assert visibility._words(row) >= visibility.UNCERTAIN_FRAGMENT_WORDS  # the leak: script letters count as words
+    assert visibility.hide_fragments([row], {}) == ['cough']
+    assert len(row['transcript_segments']) == 4  # Home only: the transcript keeps every word
+
+
+@pytest.mark.parametrize(
+    'extra', [{'is_user': True}, {'speaker_identity_status': 'user'}, {'speaker_label_source': 'manual'}]
+)
+def test_owner_speech_keeps_a_sparse_script_card(extra):
+    assert visibility.hide_fragments([card('cough', 100, cough_card(**extra))], {}) == []
+
+
+@pytest.mark.parametrize('language', ['ja', 'zh', 'zh-Hans', 'ko'])
+def test_card_in_an_unspaced_script_language_stays(language):
+    assert visibility.hide_fragments([card('cough', 100, cough_card(), language=language)], {}) == []
+
+
+def test_real_mandarin_and_japanese_in_an_english_card_stay():
+    mandarin = [said('我们今天讨论一下产品发布的进度安排还有下周的客户会议', 0.0, 9.0)]
+    japanese = [said('明日の会議の資料はもう準備できましたか、確認してください', 9.0, 18.0)]
+    assert visibility.hide_fragments([card('dense', 20, mandarin + japanese)], {}) == []
+
+
+def test_junk_loop_guards_off_restores_script_words(monkeypatch):
+    monkeypatch.setenv('CONVERSATIONS_V3_JUNK_LOOP_GUARDS', 'off')
+    assert visibility.hide_fragments([card('cough', 100, cough_card())], {}) == []
+
+
+# --- d. a rebuilt card drops notes that describe speech it lost -----------------------------------------------------
+
+ENTRY = {'first_line': 1, 'kind': 'conversation', 'title': 'Short remark', 'line': 'A short remark.', 'people': []}
+
+
+def recording(segments):
+    return {'id': 'rec', 'started_at': T0, 'transcript_segments': segments}
+
+
+def plan(rec, now):
+    groups = outline.stretches([rec], now)
+    return planner.windows(groups, [[dict(ENTRY)] for _ in groups])
+
+
+def summarized(rec):
+    """The card as its notes left it: in progress, summarized through its last speech."""
+    row = planner.build('uid', plan(rec, T0 + timedelta(minutes=1))[0], {'rec': rec})
+    row['status'] = 'in_progress'
+    row['structured'].update(overview='A speaker recounts a DMV appointment.', title='DMV appointment')
+    row.update(title_locked=True, v3_notes_written=True, summary_covers_through=row['finished_at'])
+    return row
+
+
+def talk(seconds):
+    return [
+        {'id': str(s), 'start': s, 'end': s + 3, 'text': f'synthetic speech number {s}', 'speaker': 'SPEAKER_00'}
+        for s in seconds
+    ]
+
+
+def test_shrunk_card_drops_the_notes_of_speech_it_lost():
+    rec = recording(talk(range(0, 300, 10)))
+    existing = summarized(rec)
+    rec['transcript_segments'] = talk([0])  # a re-plan leaves this card three seconds of its old speech
+    row = planner.build('uid', plan(rec, T0 + timedelta(minutes=1))[0], {'rec': rec}, existing)
+    assert row['structured']['overview'] == 'A short remark.'
+    assert row['structured']['title'] == 'Short remark'
+    assert row['summary_covers_through'] is None and row['v3_notes_written'] is False
+
+
+def test_grown_card_keeps_its_notes():
+    rec = recording(talk(range(0, 300, 10)))
+    existing = summarized(rec)
+    rec['transcript_segments'] = talk(range(0, 400, 10))
+    row = planner.build('uid', plan(rec, T0 + timedelta(minutes=1))[0], {'rec': rec}, existing)
+    assert row['structured']['overview'] == 'A speaker recounts a DMV appointment.'
+    assert row['structured']['title'] == 'DMV appointment'
+    assert row['v3_notes_written'] is True
+
+
+@pytest.mark.parametrize(
+    'extra', [{'manual_end': True}, {'backfilled': True}, {'starred': True}, {'user_title': 'My title'}]
+)
+def test_ended_backfilled_or_curated_cards_keep_their_notes(extra):
+    rec = recording(talk(range(0, 300, 10)))
+    existing = {**summarized(rec), **extra}
+    rec['transcript_segments'] = talk([0])
+    row = planner.build('uid', plan(rec, T0 + timedelta(minutes=1))[0], {'rec': rec}, existing)
+    assert row['v3_notes_written'] is True
+
+
+def test_stale_overview_reset_off_keeps_inherited_notes(monkeypatch):
+    monkeypatch.setenv('CONVERSATIONS_V3_STALE_OVERVIEW_RESET', 'off')
+    rec = recording(talk(range(0, 300, 10)))
+    existing = summarized(rec)
+    rec['transcript_segments'] = talk([0])
+    row = planner.build('uid', plan(rec, T0 + timedelta(minutes=1))[0], {'rec': rec}, existing)
+    assert row['structured']['overview'] == 'A speaker recounts a DMV appointment.'
+
+
+# --- e. a background chapter the outline describes as a recording is media ------------------------------------------
+
+
+@pytest.mark.parametrize(
+    'title,line',
+    [
+        ('Foldable iPhone Review Video', ''),
+        ('Space elevator', 'A scripted advertisement presents a space elevator.'),
+        ('Whitney museum audio', 'Narration about colour theory.'),
+        ('Next stop', 'A train announcement names the next station.'),
+        ('Shipbreaking in Bangladesh', 'A documentary segment about ship recycling.'),
+    ],
+)
+def test_background_named_as_a_recording_is_media(title, line):
+    assert planner.media_kind({'kind': 'background', 'title': title, 'line': line}) == 'media'
+
+
+@pytest.mark.parametrize(
+    'window',
+    [
+        {'kind': 'background', 'title': 'Customer requests and agent operations', 'line': 'Speakers discuss triage.'},
+        {'kind': 'background', 'title': 'Twilio event announcements', 'line': 'Event audio mentions the challenge.'},
+        {'kind': 'background', 'title': 'Video call about the launch', 'line': 'Others talk on a video call.'},
+        {'kind': 'conversation', 'title': 'Launch video plan', 'line': 'You planned the launch video.'},
+        {'kind': 'voice_work', 'title': 'Video script dictation', 'line': ''},
+    ],
+)
+def test_other_chapters_keep_the_outline_kind(window):
+    assert planner.media_kind(window) == window['kind']
+
+
+def test_stored_media_stays_media_when_re_planned_from_its_stored_title():
+    stored = {'kind': 'media', 'outline_kind': 'background'}
+    assert planner.media_kind({'kind': 'background', 'title': 'Phone impressions', 'line': ''}, stored) == 'media'
+
+
+def test_media_from_outline_words_off_keeps_background(monkeypatch):
+    monkeypatch.setenv('CONVERSATIONS_V3_MEDIA_FROM_OUTLINE_WORDS', 'off')
+    assert planner.media_kind({'kind': 'background', 'title': 'Review video', 'line': ''}) == 'background'
+
+
+def test_review_video_card_is_hidden_as_media_not_promoted():
+    rec = recording(talk(range(0, 900, 3)))  # 300 lines: well over the uncertain-background word minimum
+    window = plan(rec, T0 + timedelta(minutes=30))[0]
+    window.update(kind='background', title='Phone duo hands-on review video', line='')
+    row = planner.build('uid', window, {'rec': rec})
+    assert (row['kind'], row['home_hidden'], row['home_hidden_reason']) == ('media', True, 'media')
+    assert row['outline_kind'] == 'background'  # what the outline said is kept
+    window.update(title='Phone duo impressions')
+    row = planner.build('uid', window, {'rec': rec})
+    assert (row['kind'], row['home_hidden']) == ('conversation', False)  # wearer-uncertain background still shows
+
+
+# --- f. no follow-ups on dictation to an agent ----------------------------------------------------------------------
+
+
+def notes_card(kind):
+    return {'kind': kind, 'transcript_segments': [{'text': ' '.join(['word'] * 200)}]}
+
+
+def test_dictation_gets_no_followups_but_keeps_its_task_rule():
+    from utils.llm.conversation_notes_prompts import VOICE_WORK_ACTION_ITEM_RULE
+
+    rules = followups_section.rules(notes_card('voice_work'))
+    assert VOICE_WORK_ACTION_ITEM_RULE in rules
+    assert followups_section.FOLLOWUPS_RULE not in rules
+
+
+def test_conversation_keeps_its_followups():
+    assert followups_section.FOLLOWUPS_RULE in followups_section.rules(notes_card('conversation'))
+
+
+def test_followups_skip_dictation_off_restores_the_dictation_rule(monkeypatch):
+    monkeypatch.setenv('CONVERSATIONS_V3_FOLLOWUPS_SKIP_DICTATION', 'off')
+    rules = followups_section.rules(notes_card('voice_work'))
+    assert followups_section.FOLLOWUPS_RULE + followups_section.VOICE_WORK_FOLLOWUPS_RULE in rules

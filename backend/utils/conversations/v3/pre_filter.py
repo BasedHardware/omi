@@ -13,6 +13,11 @@ to one copy. A positively non-owner, not manually labelled segment that is mostl
 Mandarin measures 3.0 characters a second at its 10th percentile. A card in an unspaced-script language or a
 segment whose speaker identity is still unresolved (``unknown``, ``ambiguous``, or ``no_match`` without an owner
 voiceprint comparison) keeps it.
+
+A clause of one or two words said ``SHORT_REPEAT_MIN_RUN`` or more times in a row by speakers other than the owner
+(``Takk.`` forty times over eleven minutes of quiet audio) is a recognizer loop too, not a conversation: it keeps one
+copy, inside a segment and across consecutive segments that say nothing else
+(``CONVERSATIONS_V3_JUNK_LOOP_GUARDS``, default on). Fewer copies are real backchannel and stay.
 """
 
 from __future__ import annotations
@@ -24,11 +29,14 @@ from typing import Any
 
 import regex
 
+from config.conversations_v3 import junk_loop_guards_enabled
 from utils.conversations.admission import NON_OWNER_STATUSES
 from utils.conversations.v3.word_floor import has_unspaced_script, text_word_count
 
 REPEAT_MIN_RUN = 3
 REPEAT_MIN_WORDS = 3
+# A run of a clause shorter than REPEAT_MIN_WORDS collapses only at this length: "yeah. yeah. yeah." is backchannel.
+SHORT_REPEAT_MIN_RUN = 8
 LOOP_MIN_CHARS = 3
 ISLAND_MIN_SHARE = 0.8
 ISLAND_MAX_RATE = 1.5
@@ -44,6 +52,11 @@ _SCRIPT = regex.compile(r'(?V1)[\p{L}&&[\p{scx=Han}\p{scx=Hiragana}\p{scx=Kataka
 _LATIN = regex.compile(r'\p{scx=Latin}')
 _LETTER = regex.compile(r'\p{L}')
 _ASCII_LETTER = re.compile(r'[A-Za-z]')
+
+
+def script_split(text: str) -> tuple[int, str]:
+    """``(unspaced-script letters, the text without them)``."""
+    return len(_SCRIPT.findall(text)), _SCRIPT.sub(' ', text)
 
 
 def segment_field(segment: Any, name: str, default: Any = None) -> Any:
@@ -91,6 +104,21 @@ def collapse_script_loop(text: str) -> tuple[str, int]:
     return (collapsed, removed) if removed else (text, 0)
 
 
+def _min_run(key: str) -> float:
+    """Copies in a row that prove a loop of the normalized clause ``key``; infinity when none can."""
+    if text_word_count(key) >= REPEAT_MIN_WORDS:
+        return REPEAT_MIN_RUN
+    return SHORT_REPEAT_MIN_RUN if junk_loop_guards_enabled() else float('inf')
+
+
+def short_loop_unit(text: str) -> tuple[str, int] | None:
+    """``(clause key, copies)`` when ``text`` is nothing but copies of one clause of under REPEAT_MIN_WORDS words."""
+    keys = [normalize(clause) for clause in _CLAUSES.findall(text or '') if clause.strip()]
+    if not keys or not keys[0] or any(key != keys[0] for key in keys) or text_word_count(keys[0]) >= REPEAT_MIN_WORDS:
+        return None
+    return keys[0], len(keys)
+
+
 def collapse_text(text: str) -> tuple[str, int]:
     """``(text, removed)``: runs of REPEAT_MIN_RUN+ identical clauses (>= REPEAT_MIN_WORDS words) kept once, and
     an unpunctuated script loop (``collapse_script_loop``) kept once."""
@@ -107,7 +135,7 @@ def collapse_text(text: str) -> tuple[str, int]:
         while end < len(clauses) and normalize(clauses[end]) == key:
             end += 1
         run = end - index
-        if key and run >= REPEAT_MIN_RUN and text_word_count(key) >= REPEAT_MIN_WORDS:
+        if key and run >= _min_run(key):
             out.append(clauses[index])
             removed += run - 1
         else:
@@ -161,6 +189,37 @@ def _script_islands(
     return islands
 
 
+def _collapse_short_runs(segments: list[Any], is_owner: Callable[[Any], bool]) -> tuple[list[Any], int]:
+    """``(segments, removed)``: a run of consecutive non-owner segments that say nothing but one short clause
+    (``short_loop_unit``) with SHORT_REPEAT_MIN_RUN+ copies in all keeps its first segment, holding one copy."""
+    kept: list[Any] = []
+    removed = 0
+    index = 0
+    while index < len(segments):
+        segment = segments[index]
+        unit = None
+        if isinstance(segment, Mapping) and not is_owner(segment):
+            unit = short_loop_unit(str(segment_field(segment, 'text', '') or ''))
+        end, copies = index + 1, unit[1] if unit else 0
+        while unit and end < len(segments):
+            other = segments[end]
+            if not isinstance(other, Mapping) or is_owner(other):
+                break
+            more = short_loop_unit(str(segment_field(other, 'text', '') or ''))
+            if more is None or more[0] != unit[0]:
+                break
+            copies += more[1]
+            end += 1
+        if unit and copies >= SHORT_REPEAT_MIN_RUN:
+            first = next(c for c in _CLAUSES.findall(str(segment.get('text') or '')) if c.strip())
+            kept.append({**segment, 'text': first.strip()})
+            removed += copies - 1
+        else:
+            kept.extend(segments[index:end])
+        index = end
+    return kept, removed
+
+
 def collapse_segments(
     segments: Sequence[Any],
     *,
@@ -173,12 +232,12 @@ def collapse_segments(
     intra-segment loops collapse, then runs of 3+ consecutive non-owner segments with the same text keep their first.
     Owner segments pass untouched (and end a run)."""
     islands = _script_islands(segments, is_owner, language, owner_compared=owner_compared)
+    remaining = [segment for position, segment in enumerate(segments) if position not in islands]
+    remaining, removed = _collapse_short_runs(remaining, is_owner) if junk_loop_guards_enabled() else (remaining, 0)
     kept: list[Any] = []
-    removed = len(islands)
+    removed += len(islands)
     run_key, run_len = None, 0
-    for position, segment in enumerate(segments):
-        if position in islands:
-            continue
+    for segment in remaining:
         if is_owner(segment):
             kept.append(segment)
             run_key, run_len = None, 0

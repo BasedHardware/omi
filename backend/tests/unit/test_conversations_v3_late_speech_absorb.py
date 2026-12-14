@@ -63,7 +63,8 @@ def test_late_speech_before_a_published_card_joins_it_and_the_live_tail_stays_op
     [card], fresh = split(kept)
     assert starts(card) == [i * 30 for i in range(20) if i * 30 + 20 <= 600]
     assert card.get('_absorbed_late') and card['existing_id'] == 'p'
-    # Speech after the card's last published turn is the live continuation, never pulled into it.
+    # Speech after the card's last published turn stays its own card; only a conversation card takes its
+    # continuation (``planner._join_trailing``, test_conversations_v3_card_cohesion).
     assert [s for w in fresh for s in starts(w)] == [i * 30 for i in range(30) if i * 30 + 20 > 600]
 
 

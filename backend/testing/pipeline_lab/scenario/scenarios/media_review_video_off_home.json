@@ -1,0 +1,61 @@
+{
+  "name": "media_review_video_off_home",
+  "description": "Passive media, synthetic (incident shape 03-media-as-conversation: a phone review video and a space-elevator advertisement listed as conversations). The wearer says nothing while a review video plays for five minutes. The outline calls the chapter background and its own title names a video; with nobody recognised as the wearer, the uncertain-background rule used to list it as a conversation. It is media now (planner.media_kind, CONVERSATIONS_V3_MEDIA_FROM_OUTLINE_WORDS): hidden from Home, kept and retrievable.",
+  "origins": [
+    {
+      "id": "O",
+      "source": "omi"
+    }
+  ],
+  "recordings": [
+    {
+      "id": "V",
+      "origin": "O",
+      "session": "S1",
+      "audio": [
+        0,
+        300
+      ],
+      "transcript_at": 360,
+      "speech": [
+        {
+          "at": 0.5,
+          "end": 4.5,
+          "text": "tundra tundra video review foldable phone hands on",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "fill": [
+            5.5,
+            295
+          ],
+          "every": 5,
+          "words": 10,
+          "speakers": [
+            "SPEAKER_01",
+            "SPEAKER_02"
+          ]
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "label": "review_video_is_media_off_home",
+      "conversation_of": "V",
+      "recordings": [
+        "V"
+      ],
+      "kind": "media",
+      "on_home": false,
+      "holders": 1
+    },
+    {
+      "label": "no_media_listed",
+      "quality": {
+        "r20261026_02_media_or_bg_shown": 0
+      }
+    }
+  ]
+}
