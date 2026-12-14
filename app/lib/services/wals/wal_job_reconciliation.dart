@@ -313,7 +313,9 @@ extension _WalJobCompletion on LocalWalSyncImpl {
           missingConfirmationJobs: missingConfirmationJobs);
     }
     if (changed) {
-      await _saveWalsToFile(generation);
+      if (await _saveWalsToFile(generation)) {
+        await _refreshWatchCoverageFor(_wals);
+      }
       _notifyUpdated(generation);
     }
     if (heldChanged && _isCurrent(generation)) heldRevision.value++;
