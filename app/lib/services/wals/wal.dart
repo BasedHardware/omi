@@ -332,6 +332,7 @@ class Wal implements CustodyIndexRow {
   /// the app cache only so recent conversations play from the phone. Never custody: never
   /// uploaded, stamped, judged for transcript coverage or adopted as an orphan; it ages out with
   /// the 7-day retention policy and is deleted at sign-out.
+  @override
   final bool playbackCopy;
 
   bool _holdForUser;
@@ -992,6 +993,7 @@ class Wal implements CustodyIndexRow {
   /// Why the server refused the last upload attempt, as a bounded
   /// [WalUploadRejection] token; null when the row was never refused.
   String? _uploadRejectionReason;
+  @override
   String? get uploadRejectionReason => _uploadRejectionReason;
   set uploadRejectionReason(String? value) {
     if (_uploadRejectionReason == value) return;
@@ -1001,6 +1003,7 @@ class Wal implements CustodyIndexRow {
   }
 
   int _uploadRejectionStatusCode;
+  @override
   int get uploadRejectionStatusCode => _uploadRejectionStatusCode;
   set uploadRejectionStatusCode(int value) {
     if (_uploadRejectionStatusCode == value) return;

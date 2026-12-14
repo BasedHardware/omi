@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
@@ -9,10 +11,15 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/services/devices/connectors/device_connection.dart';
+import 'package:omi/services/devices/ring_protocol.dart';
 import 'package:omi/services/experiments/cv1_wal_repair_gate.dart';
 import 'package:omi/services/wals/cv1_wal_repair.dart';
+import 'package:omi/services/wals/legacy_ring_receipts.dart';
 import 'package:omi/services/wals/local_audio_retention.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
+import 'package:omi/services/wals/pendant_ring_custody.dart';
+import 'package:omi/services/wals/ring_storage_sync.dart';
 import 'package:omi/services/wals/storage_clear.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/sync_upload_gate.dart';
@@ -525,4 +532,408 @@ void main() {
       expect(calls, 1);
     },
   );
+
+  test(
+    'indexed ring drain skipping pre-existing audio_decode_failed WAL (null ringId and null fileSha256) persists fileSha256 and advances ring',
+    () async {
+      final frames = [
+        [0x01, 0xaa, 0xbb, 0xcc, 0xdd, 0xee],
+        List<int>.generate(40, (i) => i == 0 ? cv1LegacyOpusToc : (i + 7) % 256),
+      ];
+      final rawBytes = encodeWalFrames(frames);
+      final expectedSha = sha256.convert(rawBytes).toString();
+      const existingFile = 'audio_cv1-pendant_opusFS320_16000_1_fs320_1700000000.bin';
+      await File('${dir.path}/$existingFile').writeAsBytes(rawBytes, flush: true);
+
+      // Simulate a pre-upgrade / non-indexed audio_decode_failed WAL on disk with downloadRingId == null and fileSha256 == null.
+      final refusedWal = Wal(
+        timerStart: 1700000000,
+        codec: BleAudioCodec.opusFS320,
+        seconds: 1,
+        totalFrames: frames.length,
+        status: WalStatus.uploadRejected,
+        storage: WalStorage.disk,
+        device: 'cv1-pendant',
+        ownerUid: 'owner-a',
+        filePath: existingFile,
+        uploadRejectionReason: WalUploadRejection.audioDecodeFailed,
+        uploadRejectionStatusCode: 400,
+        uploadRejectedAt: 1700000050,
+        uploadRefusalLastAttemptAt: 1700000050,
+      );
+      await WalFileManager.saveWals([refusedWal]);
+
+      final local = makeLedger((_) async => throw StateError('no upload expected'));
+      addTearDown(local.stop);
+      local.start();
+      await local.walReady;
+
+      final custody = PendantRingCustody();
+      addTearDown(custody.flush);
+      final card = _TestRingDevice(
+        ringInfo: _ringInfo(readSeq: 5, writeSeq: 6, caps: RingProtocol.capMaskV1, ringId: 42),
+        caps: RingProtocol.capMaskV1,
+      );
+      final ringSync = RingStorageSyncImpl(_Listener())
+        ..testConnection = card
+        ..testCustody = custody;
+      addTearDown(ringSync.stop);
+      addTearDown(card.controller.close);
+      ringSync.setLocalSync(local);
+      ringSync.setDevice(BtDevice(id: 'cv1-pendant', name: 'Omi', type: DeviceType.omi, rssi: -40));
+
+      final source = Wal(
+        timerStart: 1700000000,
+        codec: BleAudioCodec.opusFS320,
+        seconds: 60,
+        status: WalStatus.miss,
+        storage: WalStorage.sdcard,
+        device: 'cv1-pendant',
+        storageTotalBytes: 444,
+      );
+      ringSync.testWals = [source];
+
+      final transfer = ringSync.syncWal(wal: source);
+      await card.readReady;
+      card.emit(_ringReadBegin(5, 1));
+      card.emit(_ringDataRecord(timestamp: 1700000100, frames: frames));
+      card.emit(_ringDone(0, 6));
+      await expectLater(transfer, completes);
+
+      // Ring advanced cleanly and did NOT create a duplicate WAL or duplicate file.
+      expect(card.advances.map((a) => a.seq), contains(6));
+      expect(card.ringInfo.readSeq, 6);
+      final onDiskWals = await WalFileManager.loadIndexedWals();
+      expect(onDiskWals, hasLength(1));
+      expect(onDiskWals.single.fileSha256, expectedSha, reason: 'fileSha256 must be persisted to wals.json');
+      expect(
+        dir.listSync().whereType<File>().where((f) => f.path.endsWith('.bin')).length,
+        1,
+        reason: 'no duplicate audio file should be written',
+      );
+    },
+  );
+
+  test(
+    'indexed ring drain skipping audio_decode_failed WAL from a different ring/seq advances ring cleanly',
+    () async {
+      final frames = [
+        [0x01, 0xaa, 0xbb, 0xcc, 0xdd, 0xee],
+        List<int>.generate(40, (i) => i == 0 ? cv1LegacyOpusToc : (i + 11) % 256),
+      ];
+      final rawBytes = encodeWalFrames(frames);
+      final expectedSha = sha256.convert(rawBytes).toString();
+      const existingFile = 'audio_cv1-pendant_opusFS320_16000_1_fs320_1700000200.bin';
+      await File('${dir.path}/$existingFile').writeAsBytes(rawBytes, flush: true);
+
+      final priorRingRefusedWal = Wal(
+        timerStart: 1700000200,
+        codec: BleAudioCodec.opusFS320,
+        seconds: 1,
+        totalFrames: frames.length,
+        status: WalStatus.uploadRejected,
+        storage: WalStorage.disk,
+        device: 'cv1-pendant',
+        ownerUid: 'owner-a',
+        filePath: existingFile,
+        downloadRingId: 7,
+        downloadSeqStart: 0,
+        downloadSeqEnd: 1,
+        downloadFileBytes: rawBytes.length,
+        fileSha256: expectedSha,
+        uploadRejectionReason: WalUploadRejection.audioDecodeFailed,
+        uploadRejectionStatusCode: 400,
+        uploadRejectedAt: 1700000210,
+        uploadRefusalLastAttemptAt: 1700000210,
+      );
+      await WalFileManager.saveWals([priorRingRefusedWal]);
+
+      final local = makeLedger((_) async => throw StateError('no upload expected'));
+      addTearDown(local.stop);
+      local.start();
+      await local.walReady;
+
+      final custody = PendantRingCustody();
+      addTearDown(custody.flush);
+      final card = _TestRingDevice(
+        ringInfo: _ringInfo(readSeq: 10, writeSeq: 11, caps: RingProtocol.capMaskV1, ringId: 99),
+        caps: RingProtocol.capMaskV1,
+      );
+      final ringSync = RingStorageSyncImpl(_Listener())
+        ..testConnection = card
+        ..testCustody = custody;
+      addTearDown(ringSync.stop);
+      addTearDown(card.controller.close);
+      ringSync.setLocalSync(local);
+      ringSync.setDevice(BtDevice(id: 'cv1-pendant', name: 'Omi', type: DeviceType.omi, rssi: -40));
+
+      final source = Wal(
+        timerStart: 1700000200,
+        codec: BleAudioCodec.opusFS320,
+        seconds: 60,
+        status: WalStatus.miss,
+        storage: WalStorage.sdcard,
+        device: 'cv1-pendant',
+        storageTotalBytes: 444,
+      );
+      ringSync.testWals = [source];
+
+      final transfer = ringSync.syncWal(wal: source);
+      await card.readReady;
+      card.emit(_ringReadBegin(10, 1));
+      card.emit(_ringDataRecord(timestamp: 1700000300, frames: frames));
+      card.emit(_ringDone(0, 11));
+      await expectLater(transfer, completes);
+
+      expect(card.advances.map((a) => a.seq), contains(11));
+      expect(card.ringInfo.readSeq, 11);
+      expect(await WalFileManager.loadIndexedWals(), hasLength(1));
+    },
+  );
+
+  test(
+    'legacy ring drain backfills and persists fileSha256 on audio_decode_failed WAL for LegacyRingReceipts validation',
+    () async {
+      final frames = [
+        [0x01, 0xaa, 0xbb, 0xcc, 0xdd, 0xee],
+        List<int>.generate(40, (i) => i == 0 ? cv1LegacyOpusToc : (i + 19) % 256),
+      ];
+      final rawBytes = encodeWalFrames(frames);
+      final expectedSha = sha256.convert(rawBytes).toString();
+      const existingFile = 'audio_cv1-pendant_opusFS320_16000_1_fs320_1700000400.bin';
+      await File('${dir.path}/$existingFile').writeAsBytes(rawBytes, flush: true);
+
+      final legacyRefusedWal = Wal(
+        timerStart: 1700000400,
+        codec: BleAudioCodec.opusFS320,
+        seconds: 1,
+        totalFrames: frames.length,
+        status: WalStatus.uploadRejected,
+        storage: WalStorage.disk,
+        device: 'cv1-pendant',
+        ownerUid: 'owner-a',
+        filePath: existingFile,
+        uploadRejectionReason: WalUploadRejection.audioDecodeFailed,
+        uploadRejectionStatusCode: 400,
+        uploadRejectedAt: 1700000410,
+        uploadRefusalLastAttemptAt: 1700000410,
+      );
+      await WalFileManager.saveWals([legacyRefusedWal]);
+
+      final local = makeLedger((_) async => throw StateError('no upload expected'));
+      addTearDown(local.stop);
+      local.start();
+      await local.walReady;
+
+      final source = Wal(
+        timerStart: 1700000400,
+        codec: BleAudioCodec.opusFS320,
+        seconds: 0,
+        device: 'cv1-pendant',
+      );
+      final returned = await local.persistDeviceChunk(
+        source: source,
+        frames: frames,
+        timerStart: 1700000400,
+        stampFileDigest: true,
+        admittedGeneration: local.sessionGeneration,
+        nextCollisionSequence: () => 0,
+      );
+      expect(returned.fileSha256, expectedSha);
+
+      // Verify on-disk wals.json has the backfilled fileSha256 so LegacyRingReceipts._valid succeeds.
+      final onDisk = await WalFileManager.loadIndexedWals();
+      expect(onDisk.single.fileSha256, expectedSha);
+
+      final receipts = LegacyRingReceipts(uid: () => 'owner-a', clock: () => now);
+      await receipts.open('cv1-pendant');
+      await receipts.add(
+        wal: onDisk.single,
+        fileName: existingFile,
+        bytes: rawBytes.length,
+        startSeq: 5,
+        fps: [Uint8List.fromList(List<int>.filled(LegacyRingReceipts.fingerprintBytes, 0x33))],
+      );
+      final validated = await receipts.validated(5, 6);
+      expect(validated.keys, [5]);
+    },
+  );
+
+  test(
+    'non-audio_decode_failed WALs with mismatched ring/seq coordinates still fail strict custody validation',
+    () async {
+      final frames = [
+        [0x01, 0xaa, 0xbb, 0xcc, 0xdd, 0xee],
+      ];
+      final rawBytes = encodeWalFrames(frames);
+      final digest = sha256.convert(rawBytes).toString();
+
+      for (final reason in [null, WalUploadRejection.serverRefused, WalUploadRejection.invalidCaptureTime]) {
+        final name = 'audio_non_decode_${reason ?? 'miss'}.bin';
+        await File('${dir.path}/$name').writeAsBytes(rawBytes, flush: true);
+        final wal = Wal(
+          timerStart: 1700000500,
+          codec: BleAudioCodec.opusFS320,
+          seconds: 1,
+          totalFrames: frames.length,
+          status: reason == null ? WalStatus.miss : WalStatus.uploadRejected,
+          storage: WalStorage.disk,
+          device: 'cv1-pendant',
+          ownerUid: 'owner-a',
+          filePath: name,
+          downloadRingId: reason == null ? 7 : null,
+          downloadSeqStart: reason == null ? 0 : null,
+          downloadSeqEnd: reason == null ? 1 : null,
+          downloadFileBytes: reason == null ? rawBytes.length : null,
+          fileSha256: digest,
+          uploadRejectionReason: reason,
+          uploadRejectionStatusCode: reason == null ? 0 : 400,
+        );
+        await WalFileManager.saveWals([wal]);
+
+        final ref = CustodyWalRef(
+          fileName: name,
+          bytes: rawBytes.length,
+          frames: frames.length,
+          ownerUid: 'owner-a',
+          fileSha256: digest,
+          downloadRingId: 99,
+          downloadSeqStart: 10,
+          downloadSeqEnd: 11,
+          downloadDeviceId: 'cv1-pendant',
+        );
+        expect(
+          await walFileManagerCustodyValidator(ref),
+          isFalse,
+          reason: 'mismatched coordinates must still be rejected for ${reason ?? 'miss'}',
+        );
+      }
+    },
+  );
 }
+
+class _TestAdvance {
+  _TestAdvance(this.seq, this.epoch, this.ringId);
+  final int seq;
+  final int epoch;
+  final int? ringId;
+}
+
+class _TestRingDevice implements DeviceConnection {
+  _TestRingDevice({required this.ringInfo, required this.caps});
+
+  RingInfo ringInfo;
+  final int caps;
+  void Function(List<int>)? onBytes;
+  final controller = StreamController<List<int>>.broadcast();
+  final advances = <_TestAdvance>[];
+  final _readReady = Completer<void>();
+
+  void emit(List<int> bytes) => onBytes?.call(bytes);
+  Future<void> get readReady => _readReady.future;
+
+  @override
+  Future<RingInfo?> getRingInfo() async => ringInfo;
+
+  @override
+  Future<RingStatus?> getRingStatus() async =>
+      RingStatus(usedBytes: 0, unreadPackets: ringInfo.unreadPackets, freeBytes: 0, rtcValid: 1);
+
+  @override
+  Future<bool> readRingFromSeq(int startSeq, {int? packetCount, bool Function()? canStart}) async {
+    if (!_readReady.isCompleted) _readReady.complete();
+    return true;
+  }
+
+  @override
+  Future<bool> stopStorageSync() async => true;
+
+  @override
+  Future<RingCommandAck?> advanceRingCustody(
+    int newReadSeq, {
+    required int expectedEpoch,
+    required int? expectedRingId,
+  }) async {
+    advances.add(_TestAdvance(newReadSeq, expectedEpoch, expectedRingId));
+    if (newReadSeq > ringInfo.readSeq) {
+      final previous = ringInfo;
+      ringInfo = RingInfo(
+        readSeq: newReadSeq,
+        writeSeq: previous.writeSeq,
+        capacityPackets: previous.capacityPackets,
+        droppedPackets: previous.droppedPackets,
+        packetSize: previous.packetSize,
+        advertisedCaps: previous.advertisedCaps,
+        contractVersion: previous.contractVersion,
+        ringId: previous.ringId,
+        infoBytes: previous.infoBytes,
+      );
+    }
+    return const RingCommandAck(status: RingProtocol.ackOk);
+  }
+
+  @override
+  Future<StreamSubscription?> getBleStorageBytesListener({
+    required void Function(List<int>) onStorageBytesReceived,
+  }) async {
+    onBytes = onStorageBytesReceived;
+    return controller.stream.listen((_) {});
+  }
+
+  @override
+  int get ringCustodyEpoch => 7;
+
+  @override
+  Future<void> get ringCustodyReady => Future.value();
+
+  @override
+  int get ringEffectiveCaps => caps;
+
+  @override
+  RingInfo? get lastRingInfo => ringInfo;
+
+  @override
+  bool get ringLivePersistEnabled => false;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+List<int> _ringDataRecord({required int timestamp, required List<List<int>> frames}) {
+  final audio = <int>[];
+  for (final frame in frames) {
+    audio.add(frame.length);
+    audio.addAll(frame);
+  }
+  audio.addAll(List<int>.filled(440 - audio.length, 0));
+  final rec = ByteData(4)..setUint32(0, timestamp, Endian.big);
+  return [RingProtocol.notifyData, ...rec.buffer.asUint8List(), ...audio];
+}
+
+List<int> _ringReadBegin(int startSeq, int packetCount) {
+  final bd = ByteData(13);
+  bd.setUint8(0, RingProtocol.notifyReadBegin);
+  bd.setUint64(1, startSeq, Endian.big);
+  bd.setUint32(9, packetCount, Endian.big);
+  return bd.buffer.asUint8List();
+}
+
+List<int> _ringDone(int status, int nextSeq) {
+  final bd = ByteData(10);
+  bd.setUint8(0, RingProtocol.notifyDone);
+  bd.setUint8(1, status);
+  bd.setUint64(2, nextSeq, Endian.big);
+  return bd.buffer.asUint8List();
+}
+
+RingInfo _ringInfo({int readSeq = 5, int writeSeq = 6, int caps = 0, int? ringId}) => RingInfo(
+      readSeq: readSeq,
+      writeSeq: writeSeq,
+      capacityPackets: 100,
+      droppedPackets: 0,
+      packetSize: 444,
+      advertisedCaps: caps,
+      contractVersion: caps == 0 ? 0 : 1,
+      ringId: ringId,
+      infoBytes: caps == 0 ? 31 : 41,
+    );
