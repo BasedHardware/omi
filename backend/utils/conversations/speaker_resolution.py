@@ -1654,6 +1654,8 @@ def _resolve_original_batch(uid, conversation, *, receipt, deadline, max_embeddi
             for s in conversation.transcript_segments
             if s.id not in evidence.vectors or s.id not in keys or text_window_refusal(s.start, s.end) is not None
         }
+        # Diarizer gaps never get a speaker from this pass; they do not hold the status back.
+        gaps = {s.id for s in conversation.transcript_segments if s.speaker_match_source == 'batch_abstention'}
         voiceprints = load_voiceprints_for_resolution(uid, allow_audio_repair=allow_owner_audio_repair)
         result = resolve_conversation_speakers(
             conversation.transcript_segments,
@@ -1665,6 +1667,7 @@ def _resolve_original_batch(uid, conversation, *, receipt, deadline, max_embeddi
             grouping='batch_authoritative',
             provider_keys=keys,
             grouping_deadline=min(deadline, time.monotonic() + 2),
+            coverage_exempt_segment_ids=gaps,
         )
         evidence.validate()
         owner_diagnostics.resolver_counts(
@@ -1696,8 +1699,9 @@ def _resolve_original_batch(uid, conversation, *, receipt, deadline, max_embeddi
             contradicted_segment_ids=result.contradicted_segment_ids,
             scope=f'{BATCH_CONVERSATION_SCOPE}{conversation.id}',
         )
+        resolved = result.status_coverage >= MIN_RESOLVED_COVERAGE
         conversation.speaker_resolution = ConversationSpeakers(
-            status='resolved' if result.coverage >= MIN_RESOLVED_COVERAGE else 'unavailable',
+            status='resolved' if resolved else 'unavailable',
             version=RESOLUTION_VERSION,
             participant_speaker_ids=result.significant_speaker_ids,
             input_membership_sha256=transcript_membership(conversation.transcript_segments),
@@ -1706,13 +1710,14 @@ def _resolve_original_batch(uid, conversation, *, receipt, deadline, max_embeddi
                 result.speaker_ids,
                 result.voice_identity_statuses,
                 owner_voiceprint_available=result.owner_voiceprint_available,
+                # Raw coverage: an owner absence receipt still needs every row placed, gaps included.
                 complete=result.coverage == 1.0 and getattr(voiceprints, 'complete', True),
                 voice_distances=result.voice_distances,
             ),
         )
         retained = [r for r in (conversation.speaker_match_scores or []) if r['stage'] != 'resolution']
         conversation.speaker_match_scores = match_scores.merge(retained, result.match_scores)
-        resolver_reason('resolved' if result.coverage >= MIN_RESOLVED_COVERAGE else 'partial')
+        resolver_reason('resolved' if resolved else 'partial')
     except Exception as error:
         from utils.conversations.final_pass_errors import error_details
 

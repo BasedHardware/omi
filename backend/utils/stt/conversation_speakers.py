@@ -30,7 +30,7 @@ import heapq
 import math
 import time
 from dataclasses import dataclass, field
-from typing import Callable, Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
+from typing import AbstractSet, Callable, Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
 import config.speaker_match_scores as match_scores
 
@@ -99,6 +99,9 @@ class SpeakerResolution:
     voice_centroids: Dict[int, Any] = field(default_factory=dict)
     owner_voiceprint_available: bool = False
     """Whether this pass's validated roster included the owner for identity comparison."""
+    status_coverage: float = 0.0
+    """``coverage`` with unplaced ``coverage_exempt_segment_ids`` left out of the total. Equal to ``coverage``
+    without any."""
 
 
 def _seg(segment: Any, name: str, default: Any = None) -> Any:
@@ -196,6 +199,7 @@ def resolve_conversation_speakers(
     provider_keys: Optional[Mapping[str, Tuple[str, int]]] = None,
     cross_scope_threshold: float = CROSS_SCOPE_CLUSTER.distance,
     grouping_deadline: float = float('inf'),
+    coverage_exempt_segment_ids: AbstractSet[str] = frozenset(),
 ) -> Optional[SpeakerResolution]:
     """Resolve one speaker_id per voice across the whole conversation.
 
@@ -664,6 +668,9 @@ def resolve_conversation_speakers(
         score_rows = match_scores.merge(None, score_rows)
     except Exception:
         match_scores.record_failure(None)
+    coverage, status_coverage = _coverage(
+        all_eligible, vectors, manual_speakers, abstained, coverage_exempt_segment_ids
+    )
     return SpeakerResolution(
         voice_distances={
             new_id_of[pos]: {
@@ -687,7 +694,8 @@ def resolve_conversation_speakers(
         match_scores=score_rows,
         embedded_segments=len(vectors),
         input_speaker_ids=len({int(_seg(s, 'speaker_id')) for s in all_eligible}),
-        coverage=_coverage(all_eligible, vectors, manual_speakers, abstained),
+        coverage=coverage,
+        status_coverage=status_coverage,
         stats={
             **({'batch_authoritative': True} if batch else {}),
             'voices': len(members_of),
@@ -702,22 +710,27 @@ def _coverage(
     vectors: Mapping[str, Any],
     manual_speakers: Mapping[int, Identity],
     abstained: Set[str],
-) -> float:
+    exempt: AbstractSet[str],
+) -> Tuple[float, float]:
+    """``(coverage, status_coverage)``; see the ``SpeakerResolution`` fields."""
     # Finite speech duration still counts when its text window cannot be placed,
     # including negative-start windows. Only nonfinite durations are unusable.
-    embeddable = [
-        (s, duration) for s in eligible if math.isfinite(duration := _duration(s)) and duration >= MIN_EMBED_SECONDS
-    ]
-    total = sum(duration for _, duration in embeddable)
+    total = counted = placed = 0.0
+    for s in eligible:
+        duration = _duration(s)
+        if not math.isfinite(duration) or duration < MIN_EMBED_SECONDS:
+            continue
+        total += duration
+        if _seg(s, 'id') not in abstained and (
+            _seg(s, 'id') in vectors or int(_seg(s, 'speaker_id')) in manual_speakers
+        ):
+            placed += duration
+            counted += duration
+        elif _seg(s, 'id') not in exempt:
+            counted += duration
     if total <= 0:
-        return 1.0
-    placed = sum(
-        duration
-        for s, duration in embeddable
-        if _seg(s, 'id') not in abstained
-        and (_seg(s, 'id') in vectors or int(_seg(s, 'speaker_id')) in manual_speakers)
-    )
-    return placed / total
+        return 1.0, 1.0
+    return placed / total, placed / counted if counted else 0.0
 
 
 def significant_capture_speaker_ids(segments: Sequence[Any]) -> List[int]:
