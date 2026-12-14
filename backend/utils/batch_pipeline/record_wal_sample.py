@@ -356,32 +356,35 @@ def read_opus_manifest_inventory(
     """Read only canonical Opus packs and their manifests, skipping derived pcm16le/flac objects."""
     bucket = get_private_cloud_sync_bucket()
     if max_workers > 1:
-        with ThreadPoolExecutor(max_workers=2, thread_name_prefix='wal-diff-list') as pool:
-            media_future = pool.submit(_list_bounded, bucket, f'raw-live/{uid}/{cid}/', max_listed, budget)
-            manifests_future = pool.submit(_list_bounded, bucket, f'audio-outbox/{uid}/{cid}/', max_listed, budget)
-            try:
-                done, pending = wait(
-                    (media_future, manifests_future),
-                    timeout=budget.timeout(60),
-                    return_when=FIRST_EXCEPTION,
-                )
-                if len(done) < 2 and (not done or any(fut.exception() is not None for fut in done)):
-                    for fut in pending:
-                        fut.cancel()
-                    if not done:
-                        raise ArtifactReadLimit('artifact read deadline')
-                    wait(pending)
-            except BaseException:
-                media_future.cancel()
-                manifests_future.cancel()
-                raise
+        pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix='wal-diff-list')
+        media_future = pool.submit(_list_bounded, bucket, f'raw-live/{uid}/{cid}/', max_listed, budget)
+        manifests_future = pool.submit(_list_bounded, bucket, f'audio-outbox/{uid}/{cid}/', max_listed, budget)
+        try:
+            done, pending = wait(
+                (media_future, manifests_future),
+                timeout=budget.timeout(60),
+                return_when=FIRST_EXCEPTION,
+            )
+            for fut in done:
+                if fut.exception() is not None:
+                    for other in pending:
+                        other.cancel()
+                    fut.result()
+            if pending:
+                for other in pending:
+                    other.cancel()
+                raise ArtifactReadLimit('artifact read deadline')
+        except BaseException:
+            media_future.cancel()
+            manifests_future.cancel()
+            raise
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
         media = media_future.result()
         opus_media = [item for item in media if not _is_non_opus_live_object(item)]
         if not opus_media:
-            manifests_future.exception()
             return [], False
         if len(opus_media) > max_packs:
-            manifests_future.exception()
             raise ArtifactReadLimit('WAL packet diff pack count')
         manifests = manifests_future.result()
     else:
@@ -406,25 +409,32 @@ def read_opus_manifest_inventory(
     ordered_entries: list[tuple[Any, Any, list] | None] = [None] * len(pairs)
     if len(pairs) > 1 and max_workers > 1:
         worker_count = min(max_workers, len(pairs))
-        with ThreadPoolExecutor(max_workers=worker_count, thread_name_prefix='wal-diff-manifest') as pool:
-            futures = {}
-            try:
-                for idx, item, manifest in pairs:
-                    budget.timeout(2)
-                    fut = pool.submit(_manifest, bucket, uid, cid, item, manifest, budget, positions=False)
-                    futures[fut] = (idx, item, manifest)
-                pending = set(futures)
-                while pending:
-                    done, pending = wait(pending, timeout=budget.timeout(60), return_when=FIRST_EXCEPTION)
-                    if not done:
-                        raise ArtifactReadLimit('artifact read deadline')
-                    for fut in done:
-                        idx, item, manifest = futures[fut]
-                        ordered_entries[idx] = (item, manifest, fut.result())
-            except BaseException:
-                for fut in futures:
-                    fut.cancel()
-                raise
+        pool = ThreadPoolExecutor(max_workers=worker_count, thread_name_prefix='wal-diff-manifest')
+        futures = {}
+        try:
+            for idx, item, manifest in pairs:
+                budget.timeout(2)
+                fut = pool.submit(_manifest, bucket, uid, cid, item, manifest, budget, positions=False)
+                futures[fut] = (idx, item, manifest)
+            pending = set(futures)
+            while pending:
+                done, pending = wait(pending, timeout=budget.timeout(60), return_when=FIRST_EXCEPTION)
+                if not done:
+                    raise ArtifactReadLimit('artifact read deadline')
+                for fut in done:
+                    if fut.exception() is not None:
+                        for other in pending:
+                            other.cancel()
+                        fut.result()
+                for fut in done:
+                    idx, item, manifest = futures[fut]
+                    ordered_entries[idx] = (item, manifest, fut.result())
+        except BaseException:
+            for fut in futures:
+                fut.cancel()
+            raise
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
     else:
         for idx, item, manifest in pairs:
             run = _manifest(bucket, uid, cid, item, manifest, budget, positions=False)
@@ -460,6 +470,8 @@ def read_manifest_inventory(uid, cid, check_alternate_sources, budget, *, versio
     for item in media:
         manifest = by_name[media_name(item.name, uid)]
         run = _manifest(bucket, uid, cid, item, manifest, budget, positions=positions)
+        if not run:
+            continue
         runs.append(run)
         if versions is not None:
             versions.append((item, manifest, run))
@@ -470,6 +482,8 @@ def read_manifest_inventory(uid, cid, check_alternate_sources, budget, *, versio
         regional = derived_audio_bucket()
         if not alternate and regional and regional != bucket.name:
             alternate = _has_chunks(bucket.client.bucket(regional), prefix, budget)
+    if not runs:
+        return [], not alternate
     return sorted(runs, key=lambda run: run[0].start), not alternate
 
 

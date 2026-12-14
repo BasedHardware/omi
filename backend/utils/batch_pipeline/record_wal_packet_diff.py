@@ -234,30 +234,37 @@ def _load_job_source_tables(
         return [(items[0], capture_at, refs)]
     loaded: list[tuple[WorkItem, Any, list[dict[str, Any]]] | None] = [None] * len(items)
     worker_count = min(4, len(items))
-    with ThreadPoolExecutor(max_workers=worker_count, thread_name_prefix='wal-diff-refs') as pool:
-        futures = {}
-        try:
-            for idx, item in enumerate(items):
-                budget.timeout(2)
-                fut = pool.submit(store_artifacts.load_record_source_table, item, read_budget=budget)
-                futures[fut] = (idx, item)
-            pending = set(futures)
-            while pending:
-                done, pending = wait(pending, timeout=budget.timeout(60), return_when=FIRST_EXCEPTION)
-                if not done:
-                    raise ArtifactReadLimit('artifact read deadline')
-                for fut in done:
-                    idx, item = futures[fut]
-                    capture_at, refs = fut.result()
-                    loaded[idx] = (item, capture_at, refs)
-        except InvalidRetainedManifest:
-            for fut in futures:
-                fut.cancel()
-            return None
-        except BaseException:
-            for fut in futures:
-                fut.cancel()
-            raise
+    pool = ThreadPoolExecutor(max_workers=worker_count, thread_name_prefix='wal-diff-refs')
+    futures = {}
+    try:
+        for idx, item in enumerate(items):
+            budget.timeout(2)
+            fut = pool.submit(store_artifacts.load_record_source_table, item, read_budget=budget)
+            futures[fut] = (idx, item)
+        pending = set(futures)
+        while pending:
+            done, pending = wait(pending, timeout=budget.timeout(60), return_when=FIRST_EXCEPTION)
+            if not done:
+                raise ArtifactReadLimit('artifact read deadline')
+            for fut in done:
+                if fut.exception() is not None:
+                    for other in pending:
+                        other.cancel()
+                    fut.result()
+            for fut in done:
+                idx, item = futures[fut]
+                capture_at, refs = fut.result()
+                loaded[idx] = (item, capture_at, refs)
+    except InvalidRetainedManifest:
+        for fut in futures:
+            fut.cancel()
+        return None
+    except BaseException:
+        for fut in futures:
+            fut.cancel()
+        raise
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
     return [entry for entry in loaded if entry is not None]
 
 
@@ -545,7 +552,10 @@ def launch_shadow(
         metrics.packet_diff_pcm.labels(handle.early_state, 'covered' if covered else 'miss').inc()
         return
 
+    handed_off = False
+
     async def _run_shadow() -> None:
+        nonlocal handed_off
         started = time.monotonic()
         budget = ArtifactReadBudget(started + DEADLINE_SECONDS, MAX_MANIFEST_TOTAL, MAX_OBJECTS)
         files = handle.files
@@ -569,6 +579,7 @@ def launch_shadow(
             )
         )
         inner.add_done_callback(lambda _fut: handle.release())
+        handed_off = True
         try:
             result = await asyncio.shield(inner)
         except Exception as error:
@@ -587,8 +598,14 @@ def launch_shadow(
     except BaseException:
         handle.release()
         raise
+
+    def _on_shadow_task_done(done_task: asyncio.Task[Any]) -> None:
+        _SHADOW_TASKS.discard(done_task)
+        if not handed_off:
+            handle.release()
+
     _SHADOW_TASKS.add(task)
-    task.add_done_callback(_SHADOW_TASKS.discard)
+    task.add_done_callback(_on_shadow_task_done)
 
 
 async def drain_shadow_tasks(timeout: float = 5.0) -> None:

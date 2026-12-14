@@ -1991,3 +1991,148 @@ async def test_shadow_detached_returns_without_waiting_and_releases_slot_on_erro
     assert _count('shadow', 'check_failed') == before_missing + 1
     assert pd._slot.acquire(blocking=False)
     pd._slot.release()
+
+
+async def test_launch_shadow_prestart_cancellation_releases_slot(strict, monkeypatch):
+    monkeypatch.setenv('RECORD_WAL_PACKET_DIFF_MODE', 'shadow')
+    called = False
+
+    def unexpected_verdict(*_args, **_kwargs):
+        nonlocal called
+        called = True
+        return pd.PacketDiff('matched')
+
+    monkeypatch.setattr(pd, 'verdict', unexpected_verdict)
+    handle = await pd.prepare_shadow([str(strict.wal_path)])
+    assert handle is not None and handle.files
+    before_tasks = set(pd._SHADOW_TASKS)
+    pd.launch_shadow(
+        handle,
+        covered=False,
+        uid='u1',
+        cid='c1',
+        source='omi',
+        device='d1',
+        paths=[str(strict.wal_path)],
+        store=strict.store,
+    )
+    new_tasks = set(pd._SHADOW_TASKS) - before_tasks
+    assert len(new_tasks) == 1
+    task = next(iter(new_tasks))
+    # Cancel before the event loop starts _run_shadow() (pre-start shutdown cancellation).
+    task.cancel()
+    await pd.drain_shadow_tasks()
+    assert not called
+    assert pd._slot.acquire(blocking=False)
+    pd._slot.release()
+
+
+def test_hung_workers_and_single_sided_listing_timeout_do_not_block_teardown(monkeypatch, tmp_path):
+    uid, cid = 'u1', 'c1'
+
+    # 1. Single-sided hung listing in read_opus_manifest_inventory() returns at deadline without waiting.
+    archive = _MemoryBucket('omi-private-cloud-sync')
+    release_list = threading.Event()
+    list_started = threading.Event()
+    orig_list_bounded = record_wal_sample._list_bounded
+
+    def fake_list_bounded(bucket, prefix, max_entries, budget):
+        if prefix.startswith('audio-outbox/'):
+            list_started.set()
+            release_list.wait(timeout=5.0)
+            return []
+        return orig_list_bounded(bucket, prefix, max_entries, budget)
+
+    monkeypatch.setattr(record_wal_sample, 'get_private_cloud_sync_bucket', lambda: archive)
+    monkeypatch.setattr(record_wal_sample, '_list_bounded', fake_list_bounded)
+    started = time.monotonic()
+    try:
+        with pytest.raises(ArtifactReadLimit):
+            record_wal_sample.read_opus_manifest_inventory(
+                uid, cid, pd.ArtifactReadBudget(started + 0.05, pd.MAX_MANIFEST_TOTAL, pd.MAX_OBJECTS)
+            )
+        assert time.monotonic() - started < 1.0
+        assert list_started.is_set()
+    finally:
+        release_list.set()
+    monkeypatch.setattr(record_wal_sample, '_list_bounded', orig_list_bounded)
+
+    # 2. Hung worker in parallel manifest downloads returns promptly at deadline.
+    for idx in range(2):
+        _add_live_opus_pack(archive, uid, cid, f'hung-pack-{idx}', [bytes((0xF8, idx + 1))], 1000.0 + idx * 0.02)
+    release_manifest = threading.Event()
+    orig_manifest = record_wal_sample._manifest
+
+    def fake_manifest(bucket, m_uid, m_cid, item, manifest, budget, **kwargs):
+        if item.name.endswith('hung-pack-1/0.bin'):
+            release_manifest.wait(timeout=5.0)
+        return orig_manifest(bucket, m_uid, m_cid, item, manifest, budget, **kwargs)
+
+    monkeypatch.setattr(record_wal_sample, '_manifest', fake_manifest)
+    started = time.monotonic()
+    try:
+        with pytest.raises(ArtifactReadLimit):
+            record_wal_sample.read_opus_manifest_inventory(
+                uid,
+                cid,
+                pd.ArtifactReadBudget(started + 0.05, pd.MAX_MANIFEST_TOTAL, pd.MAX_OBJECTS),
+                max_listed=512,
+                max_packs=128,
+            )
+        assert time.monotonic() - started < 1.0
+    finally:
+        release_manifest.set()
+    monkeypatch.setattr(record_wal_sample, '_manifest', orig_manifest)
+
+    # 3. Hung worker in _load_job_source_tables() fails with timed_out promptly without waiting.
+    staging = _MemoryBucket('omi-staging-test')
+    artifacts = _artifact_store(staging, generation=7)
+    jobs = [
+        _stage_record_job(
+            artifacts,
+            uid,
+            cid,
+            f's-hung-{idx}',
+            1000.0 + idx * 0.1,
+            0.1,
+            [
+                {
+                    'bucket': archive.name,
+                    'path': f'chunks/{uid}/{cid}/1000.000.opus.enc',
+                    'start_frame': 0,
+                    'frames': 320,
+                }
+            ],
+        )
+        for idx in range(2)
+    ]
+    release_refs = threading.Event()
+    orig_load_source_table = artifacts.load_record_source_table
+
+    def fake_load_source_table(item, *, read_budget=None):
+        if item.segment_id == 's-hung-1':
+            release_refs.wait(timeout=5.0)
+        return orig_load_source_table(item, read_budget=read_budget)
+
+    monkeypatch.setattr(artifacts, 'load_record_source_table', fake_load_source_table)
+    monkeypatch.setattr(pd.authority_reads, 'authority', lambda *_args, **_kwargs: (7, _closed_row()))
+    monkeypatch.setattr(pd, 'private_archive_bucket', lambda: archive.name)
+    wal_path = tmp_path / 'audio_omi_opus_16000_1_fs320_1000.bin'
+    wal_path.write_bytes(_make_opus_pack_bytes([bytes((0xF8, 1))]))
+    started = time.monotonic()
+    try:
+        res = pd.verdict(
+            [str(wal_path)],
+            uid,
+            cid,
+            'omi',
+            'd1',
+            object(),
+            pd.ArtifactReadBudget(started + 0.05, pd.MAX_MANIFEST_TOTAL, pd.MAX_OBJECTS),
+            jobs=jobs,
+            artifacts=artifacts,
+        )
+        assert res.state == 'timed_out'
+        assert time.monotonic() - started < 1.0
+    finally:
+        release_refs.set()
