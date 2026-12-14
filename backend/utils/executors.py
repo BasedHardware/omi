@@ -347,10 +347,12 @@ from_segments_executor = MonitoredThreadPoolExecutor(
     thread_name_prefix="from-segments",
 )
 # Isolate read-only enrichment calls which can outlive their stage waiter.
+# Covers every active from_segments (8), ios_from_segments (4), and
+# macos_from_segments (8) worker plus headroom for abandoned reads.
 from_segments_enrichment_executor = MonitoredThreadPoolExecutor(
     name="from_segments_enrichment",
-    max_workers=8,
-    max_queue_size=4,
+    max_workers=20,
+    max_queue_size=8,
     wait_on_saturation=True,
     thread_name_prefix="from-segments-enrichment",
 )
@@ -362,6 +364,14 @@ ios_from_segments_executor = MonitoredThreadPoolExecutor(
     max_queue_size=4,
     wait_on_saturation=True,
     thread_name_prefix="ios-from-segments",
+)
+# The same for keyed macOS uploads, kept apart so long Mac notes cannot hold up iOS.
+macos_from_segments_executor = MonitoredThreadPoolExecutor(
+    name="macos_from_segments",
+    max_workers=8,
+    max_queue_size=4,
+    wait_on_saturation=True,
+    thread_name_prefix="macos-from-segments",
 )
 # Optional per-window LID must not hold the shared sync coordination pool.
 # Bound outstanding calls; run_blocking awaits capacity without blocking a loop.
@@ -467,6 +477,7 @@ _ALL_EXECUTORS = [
     from_segments_executor,
     from_segments_enrichment_executor,
     ios_from_segments_executor,
+    macos_from_segments_executor,
     record_language_executor,
     postprocess_executor,
     cleanup_executor,
