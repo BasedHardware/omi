@@ -7,8 +7,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from tests.unit.fixtures.byok_quota_errors import openrouter_credits_exhausted
 from tests.unit.fixtures.gemini_errors import gemini_permission_denied
-from tests.unit.fixtures.openrouter_errors import openrouter_credits_exhausted
 
 os.environ.setdefault('OPENAI_API_KEY', 'sk-test-fake-for-unit-tests')
 os.environ.setdefault('ANTHROPIC_API_KEY', 'ant-test-fake-for-unit-tests')

@@ -269,11 +269,15 @@ def classify_byok_provider_failure(error: BaseException) -> ByokProviderFailure 
 
 def classify_conversation_topic_byok_failure(error: BaseException) -> ByokProviderFailure | None:
     """Only failures the topic helper logs and the topic route translates to 429."""
+    # The shared classifier trusts a typed gateway envelope even without request context.
+    # Topics must also verify that the request carried a validated user key.
+    if not has_validated_byok_keys():
+        return None
     failure = classify_byok_provider_failure(error)
-    if failure == ByokProviderFailure(BYOK_INVALID_KEY_FAILURE_CLASS, 'gemini'):
-        return failure
-    if getattr(error, 'status_code', None) == 402 and failure == ByokProviderFailure(
-        BYOK_QUOTA_FAILURE_CLASS, 'openrouter'
+    if failure in (
+        ByokProviderFailure(BYOK_INVALID_KEY_FAILURE_CLASS, 'gemini'),
+        ByokProviderFailure(BYOK_QUOTA_FAILURE_CLASS, 'openrouter'),
+        ByokProviderFailure(BYOK_QUOTA_FAILURE_CLASS, 'gateway'),
     ):
         return failure
     return None

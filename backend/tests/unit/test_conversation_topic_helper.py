@@ -8,8 +8,8 @@ from types import SimpleNamespace
 import pytest
 
 from database import users as users_db
+from tests.unit.fixtures.byok_quota_errors import gateway_quota_exhausted, openrouter_credits_exhausted
 from tests.unit.fixtures.gemini_errors import gemini_permission_denied
-from tests.unit.fixtures.openrouter_errors import openrouter_credits_exhausted
 from utils.byok import set_byok_keys, set_byok_uid, set_validated_byok_keys
 from utils.llm import conversation_topic
 
@@ -157,12 +157,20 @@ def test_gemini_byok_rejection_surfaces_typed_failure(monkeypatch):
 
 
 @pytest.mark.parametrize('validated', [True, False], ids=['validated', 'unvalidated'])
-def test_openrouter_credits_require_validated_key(monkeypatch, validated):
+@pytest.mark.parametrize(
+    ('provider', 'error_factory'),
+    [
+        pytest.param('openrouter', openrouter_credits_exhausted, id='openrouter-402'),
+        pytest.param('openrouter', lambda: openrouter_credits_exhausted(429), id='openrouter-429'),
+        pytest.param('openai', gateway_quota_exhausted, id='gateway-429'),
+    ],
+)
+def test_topic_quota_requires_validated_key(monkeypatch, validated, provider, error_factory):
     def reject(_prompt, *, config):
-        raise openrouter_credits_exhausted()
+        raise error_factory()
 
     monkeypatch.setattr(conversation_topic, 'get_llm', lambda _: SimpleNamespace(invoke=reject))
-    keys = {'openrouter': 'test-openrouter-key'}
+    keys = {provider: f'test-{provider}-key'}
     transcript = 'some transcript that is long enough to clear the deterministic word floor'
     if validated:
         set_validated_byok_keys(keys, 'uid')

@@ -51,7 +51,7 @@ class ConversationTopicByokInvalidKeyError(Exception):
 
 
 class ConversationTopicByokQuotaError(Exception):
-    """The caller's OpenRouter account lacks credits to generate the topic."""
+    """OpenRouter or the gateway reported exhausted quota on the caller's key."""
 
 
 _CONVERSATION_TOPIC_PROMPT = """Summarize this conversation as a topic.
@@ -80,7 +80,7 @@ def generate_conversation_topic(
 
     Returns an empty topic for an empty transcript. Raises
     ``ConversationTopicByokInvalidKeyError`` for a classified Gemini BYOK key rejection
-    or ``ConversationTopicByokQuotaError`` for exhausted OpenRouter BYOK credits.
+    or ``ConversationTopicByokQuotaError`` for OpenRouter or gateway BYOK quota failures.
     Returns ``None`` for other model-call failures or when parsing fails.
     """
     if serving_for('NOTES_PACKET_V2_MODE', uid) and segments is not None:
