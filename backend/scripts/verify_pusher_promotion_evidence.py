@@ -55,11 +55,45 @@ CONTRACT_FILES = (
 )
 
 
-# backend/scripts is deliberately conservative: deployment tools call shared
-# helpers and subprocesses. A partial import scan would miss those dependencies.
+# Include the workflow entry points and their shared imports and subprocesses.
+# test_pusher_auto_deploy_paths.py checks the workflow entry points against this list.
 # Runtime env is compared semantically through the shared Pusher projection.
 CONTROL_PATHS = (
-    "backend/scripts",
+    "backend/scripts/pusher_*.py",
+    "backend/scripts/verify_pusher_*.py",
+    "backend/scripts/admit_role_image.py",
+    "backend/scripts/census_age_retirement.py",
+    "backend/scripts/cloud_run_scope.py",
+    "backend/scripts/deploy-backend-config.sh",
+    "backend/scripts/deploy_status_report.py",
+    "backend/scripts/firebase_release_probe_token.py",
+    "backend/scripts/firestore_field_indexes.py",
+    "backend/scripts/firestore_workflow_policy.py",
+    "backend/scripts/guard_eval.py",
+    "backend/scripts/listen_canary_guard.py",
+    "backend/scripts/listen_canary_routes.py",
+    "backend/scripts/monitoring_scope.py",
+    "backend/scripts/provision_monitoring_alerts.py",
+    "backend/scripts/reconcile_firestore_indexes.py",
+    "backend/scripts/redis_pager_route.py",
+    "backend/scripts/render_backend_runtime_env.py",
+    "backend/scripts/render_gke_backend_config.py",
+    "backend/scripts/resolve_service_images.py",
+    "backend/scripts/runtime_env_canary_ops.py",
+    "backend/scripts/runtime_env_capability_contracts.py",
+    "backend/scripts/runtime_env_compat.py",
+    "backend/scripts/runtime_env_durable_dispatch_contracts.py",
+    "backend/scripts/runtime_env_memory_contract.py",
+    "backend/scripts/runtime_env_parakeet_contract.py",
+    "backend/scripts/runtime_env_validation",
+    "backend/scripts/runtime_image_contracts.py",
+    "backend/scripts/runtime_image_dependencies.py",
+    "backend/scripts/serving_has.py",
+    "backend/scripts/serving_revision.py",
+    "backend/scripts/sync_backfill_routing.py",
+    "backend/scripts/train_readback.py",
+    "backend/scripts/validate-backend-runtime-env.py",
+    "backend/scripts/validate_object_lake_bucket_contract.py",
     "backend/cloud-run-guard.json",
     "backend/config/memory_rollout.py",
     # Pure policy modules imported by the deployment validators/renderers.
@@ -81,6 +115,7 @@ CONTROL_PATHS = (
     "config/diarization-cohort-stages.json",
     "backend/testing/release_fixtures",
     ".github/scripts/verify_backend_release_admission.py",
+    ".github/scripts/pusher_image_only.py",
     # The canary inverse helper and its only first-party import. The canary job
     # runs them from the workflow-control revision; admission keeps the runtime
     # checkout's copies byte-identical so the receipt's producer is unambiguous.

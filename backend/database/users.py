@@ -2665,11 +2665,14 @@ def get_existing_user_subscription(uid: str, *, firestore_client: Any | None = N
 
 
 def get_existing_user_subscription_and_fields(
-    uid: str, fields: tuple[str, ...], *, firestore_client: Any | None = None
+    uid: str, fields: tuple[str, ...], *, firestore_client: Any | None = None, transaction=None
 ) -> tuple[Optional[Subscription], dict]:
     """The stored subscription plus top-level ``fields`` of the user document, in the same single read."""
     user_ref = (firestore_client or db).collection('users').document(uid)
-    user_doc = user_ref.get(['subscription', STRIPE_RENEWAL_FIELD, *fields])
+    user_doc = user_ref.get(
+        ['subscription', STRIPE_RENEWAL_FIELD, *fields],
+        **({'transaction': transaction} if transaction is not None else {}),
+    )
     if not user_doc.exists:
         observe_subscription(uid, None)
         return None, {}

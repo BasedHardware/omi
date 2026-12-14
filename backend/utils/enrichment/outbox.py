@@ -857,6 +857,11 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
             return old, ('stale', None)
         if old.get('lease_until', 0) > current:
             return old, ('busy', None)
+        # This legacy runner has no transactional pilot budget.
+        if old.get(age_gate.held_backlog.FIELD) is True:
+            park = age_gate.expiration_patch(old, None, now=current, allow_pilot=False)
+            if park:
+                return park, ('parked', None)
         if age_gate.parked(old) or (
             old.get('deferred_reason') in age_gate.LIVE_CUSTODY_DEFERRALS and age_gate.expired(old, now=current)
         ):
