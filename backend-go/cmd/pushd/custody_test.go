@@ -53,7 +53,7 @@ func TestShadowSinksNeverWriteCustody(t *testing.T) {
 	if closeErr := closeSinks(); closeErr != nil {
 		t.Fatal(closeErr)
 	}
-	if s.custody != nil {
+	if s.custody.writer != nil || s.custody.windows != nil || s.custody.tokens != nil {
 		t.Fatal("a shadow pod must have no custody writer")
 	}
 }
