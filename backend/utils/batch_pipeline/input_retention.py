@@ -1,6 +1,7 @@
 """Current staging-input age; legacy admission uses enqueue time, never GCS metadata."""
 
 import math
+from urllib.parse import urlsplit
 
 from config.batch_pipeline_retention import (
     LIFECYCLE_DAYS as LIFECYCLE_DAYS,
@@ -53,7 +54,10 @@ def age_deleted(job: dict) -> bool:
     Only ``session-staging/`` has an age Delete. Every other staged input moves to Coldline and is kept,
     so age alone never ends a piece we hold or parked (#27930).
     """
-    return '/session-staging/' in str(job.get('audio_uri') or '')
+    uri = job.get('audio_uri')
+    return (
+        isinstance(uri, str) and uri.startswith(f'gs://{STAGING_BUCKET}/') and '/session-staging/' in urlsplit(uri).path
+    )
 
 
 def invalid_staged_clock(job: dict) -> bool:

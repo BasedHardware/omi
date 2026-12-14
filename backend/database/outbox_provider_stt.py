@@ -385,6 +385,7 @@ class FirestoreProviderSttOutbox:
         def rearm(old: Row | None) -> tuple[Row | None, Row | None]:
             if not _holds(old, claim):
                 return old, None
+            reason_key = reason[:40]
             row = {
                 **old,  # type: ignore[dict-item]
                 'due_at': available_at,
@@ -392,8 +393,10 @@ class FirestoreProviderSttOutbox:
                 'woken_at': now,
                 'lease_token': None,
                 'lease_until': 0.0,
-                'deferred_reason': reason[:40],
+                'deferred_reason': reason_key,
             }
+            if reason_key in HOLD_REASONS or old.get('deferred_reason') in HOLD_REASONS or old.get('hold_retained'):  # type: ignore[union-attr]
+                row['hold_retained'] = True
             return row, row
 
         row = self._mutate(claim.row_id, rearm, deferred_visit=True)
@@ -438,7 +441,11 @@ class FirestoreProviderSttOutbox:
                 if not _ready_to_rewake(row, now):
                     continue
                 # A hold's audio is kept, so its lost wake is recovered at any age (#27930).
-                if row.get('deferred_reason') not in HOLD_REASONS and skip_ancient(row, 'provider-stt', now=now):
+                if (
+                    row.get('deferred_reason') not in HOLD_REASONS
+                    and not row.get('hold_retained')
+                    and skip_ancient(row, 'provider-stt', now=now)
+                ):
                     continue
                 if row.get('lease_token'):
                     expired += 1
@@ -564,6 +571,12 @@ class FirestoreProviderSttOutbox:
             # Keep its open obligation's history even when created_at is beyond the normal age gate.
             if row is not None and row.get('state') == OPEN:
                 fresh = _rearm_wake(row, now)
+                if (
+                    job.get('state') in {'vendor_held', 'provider_running'}
+                    and staged_enqueue(dict(job)) is not None
+                    and not age_deleted(dict(job))
+                ):
+                    fresh['hold_retained'] = True
             else:
                 fresh = _new_row(row_id, owner, now, job.get('policy_id'), now)
             transaction.set(outbox_ref, fresh)

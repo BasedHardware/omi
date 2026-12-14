@@ -10,7 +10,7 @@ from database import batch_pipeline_store
 from database.batch_pipeline_projection_release import ProjectionReleaseStore
 from database.batch_pipeline_quarantine_recovery import RecoveryStore, expire_input_in_transaction
 from tests.unit.test_batch_input_retention import ENQUEUED, KEPT_URI, URI, _seed_allowance, seed
-from tests.unit.test_batch_input_retention_sweep import urgent_runner
+from tests.unit.test_batch_input_retention_sweep import AgeClient, urgent_runner
 from tests.unit.test_batch_pipeline_projection_release import rows as projection_rows, store_for
 from tests.unit.test_batch_pipeline_quarantine_recovery import setup as setup, row
 from utils.batch_pipeline import held_dead_letter as sweep
@@ -48,7 +48,17 @@ def _hold(setup, held):
 HELD_CLASSES = ('held', 'failed_held', 'assignment', 'allowance_held', 'requeued_allowance_held', 'retry')
 
 
-@pytest.mark.parametrize('uri, deleted', [(URI, True), (KEPT_URI, False), (None, False), (7, False)])
+@pytest.mark.parametrize(
+    'uri, deleted',
+    [
+        (URI, True),
+        (KEPT_URI, False),
+        ('gs://other-bucket/session-staging/owners/synthetic/unit/audio', False),
+        (KEPT_URI.replace('#1', '#/session-staging/'), False),
+        (None, False),
+        (7, False),
+    ],
+)
 def test_only_session_staging_is_deleted_by_age(uri, deleted):
     assert age_deleted({'audio_uri': uri}) is deleted
     assert age_deleted({}) is False
@@ -157,6 +167,30 @@ def test_sweep_leaves_kept_rows_alone_and_spends_no_transaction_on_the_urgent_pa
     before = deepcopy(row(client))
     runner = sweep.HeldDeadLetter(store)
     expire = Mock(side_effect=AssertionError('kept input reached the expiry transaction'))
+    monkeypatch.setattr(runner.recovery, 'expire_held', expire)
+    assert runner.tick(ENQUEUED + age_days * DAY) == {'expired': 0, 'requeued': 0}
+    expire.assert_not_called()
+    assert row(client) == before
+
+
+@pytest.mark.parametrize('age_days', AGES)
+@pytest.mark.parametrize('held', ['allowance_held', 'retry'])
+def test_urgent_allowance_sweep_leaves_kept_rows_alone(setup, monkeypatch, held, age_days):
+    from database import batch_pipeline_quarantine_recovery as queries
+
+    client, store, _ = _hold(setup, held)
+    age = AgeClient(client.rows)
+    monkeypatch.setattr(
+        sweep,
+        'input_expiring_candidates',
+        lambda _client, namespace, now, **kwargs: queries.input_expiring_candidates(age, namespace, now, **kwargs),
+    )
+    monkeypatch.setattr(sweep, 'held_candidates', lambda *args, **kwargs: [])
+    monkeypatch.setattr(sweep, 'dead_held_candidates', lambda *args, **kwargs: [])
+    monkeypatch.setattr(sweep, 'held_expired_stock', lambda *args: 0)
+    before = deepcopy(row(client))
+    runner = sweep.HeldDeadLetter(store)
+    expire = Mock(side_effect=AssertionError('kept allowance input reached the expiry transaction'))
     monkeypatch.setattr(runner.recovery, 'expire_held', expire)
     assert runner.tick(ENQUEUED + age_days * DAY) == {'expired': 0, 'requeued': 0}
     expire.assert_not_called()
