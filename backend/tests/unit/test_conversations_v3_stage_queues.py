@@ -33,6 +33,7 @@ from database import conversations_v3_processing as writers  # noqa: E402
 from database.account_deletion_marker import ACCOUNT_DELETION_COLLECTION  # noqa: E402
 from database.conversation_tombstones import COLLECTION as TOMBSTONES  # noqa: E402
 from models.memory_contracts import MemoryExtractionError  # noqa: E402
+from utils.conversations import processing_retry  # noqa: E402
 from routers import conversations_v3_tasks as route  # noqa: E402
 from utils.conversations import finalizer, lifecycle, process_conversation as processor  # noqa: E402
 from utils.conversations.processing_metrics import RETRYABLE_PROCESSING_RESPONSES_TOTAL  # noqa: E402
@@ -1309,9 +1310,11 @@ async def test_a_provider_failure_inside_extraction_keeps_the_memory_owed(monkey
     model.invoke.side_effect = TimeoutError('provider timeout')
     monkeypatch.setattr(working_observations, 'get_llm', lambda *args, **kwargs: model)
 
-    with pytest.raises(MemoryExtractionError):
+    with pytest.raises(MemoryExtractionError) as raised:
         await memory.run_task(UID, 'c')
 
+    # The provider fault stays on the chain, so the stage route answers its typed retry.
+    assert processing_retry.retryable_provider_failure_class(raised.value) == 'timeout'
     model.invoke.assert_called_once()
     memory_service.replace_conversation_memories.assert_not_called()
     row = stage.rows[C]
