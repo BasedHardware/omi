@@ -2413,6 +2413,7 @@
     "connectExternalAiTools": "เชื่อมต่อเครื่องมือ AI ภายนอก",
     "mcpServerUrl": "MCP Server URL",
     "mcpServerConnected": "เชื่อมต่อ {count} เครื่องมือสำเร็จ",
+    "mcpSignInNeeded": "การเชื่อมต่อนี้ต้องลงชื่อเข้าใช้ใหม่",
     "mcpConnectionFailed": "ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ MCP ได้",
     "authorizingMcpServer": "กำลังอนุญาต…",
     "whereDidYouHearAboutOmi": "คุณพบเราได้อย่างไร?",

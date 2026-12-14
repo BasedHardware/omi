@@ -2413,6 +2413,7 @@
     "connectExternalAiTools": "Σύνδεση εξωτερικών εργαλείων AI",
     "mcpServerUrl": "MCP Server URL",
     "mcpServerConnected": "{count} εργαλεία συνδέθηκαν επιτυχώς",
+    "mcpSignInNeeded": "Αυτή η σύνδεση χρειάζεται νέα είσοδο.",
     "mcpConnectionFailed": "Αποτυχία σύνδεσης με τον διακομιστή MCP",
     "authorizingMcpServer": "Εξουσιοδότηση…",
     "whereDidYouHearAboutOmi": "Πώς μας βρήκατε;",

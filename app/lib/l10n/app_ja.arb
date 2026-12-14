@@ -2438,6 +2438,7 @@
     "connectExternalAiTools": "外部AIツールを接続",
     "mcpServerUrl": "MCP Server URL",
     "mcpServerConnected": "{count}個のツールが正常に接続されました",
+    "mcpSignInNeeded": "この接続には再度サインインが必要です。",
     "mcpConnectionFailed": "MCPサーバーへの接続に失敗しました",
     "authorizingMcpServer": "認証中…",
     "whereDidYouHearAboutOmi": "どこで知りましたか？",

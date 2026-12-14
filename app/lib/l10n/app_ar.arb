@@ -2404,6 +2404,7 @@
     "connectExternalAiTools": "ربط أدوات الذكاء الاصطناعي الخارجية",
     "mcpServerUrl": "MCP Server URL",
     "mcpServerConnected": "تم توصيل {count} أدوات بنجاح",
+    "mcpSignInNeeded": "يحتاج هذا الاتصال إلى تسجيل دخول جديد.",
     "mcpConnectionFailed": "فشل الاتصال بخادم MCP",
     "authorizingMcpServer": "جارٍ التصريح…",
     "whereDidYouHearAboutOmi": "كيف وجدتنا؟",

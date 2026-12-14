@@ -7653,6 +7653,9 @@ class AppLocalizationsUr extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'اس کنکشن کے لیے دوبارہ سائن ان کرنا ہوگا۔';
+
+  @override
   String get mcpConnectionFailed => 'MCP سرور سے منسلک ہونا ناکام';
 
   @override

@@ -14307,6 +14307,12 @@ abstract class AppLocalizations {
   /// **'{count} tools connected successfully'**
   String mcpServerConnected(int count);
 
+  /// On an MCP app's page, above a Reconnect button, when its stored sign-in stopped working
+  ///
+  /// In en, this message translates to:
+  /// **'This connection needs a new sign-in.'**
+  String get mcpSignInNeeded;
+
   /// No description provided for @mcpConnectionFailed.
   ///
   /// In en, this message translates to:

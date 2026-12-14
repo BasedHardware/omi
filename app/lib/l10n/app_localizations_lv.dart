@@ -7657,6 +7657,9 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'Šim savienojumam ir jāpierakstās vēlreiz.';
+
+  @override
   String get mcpConnectionFailed => 'Neizdevās savienoties ar MCP serveri';
 
   @override

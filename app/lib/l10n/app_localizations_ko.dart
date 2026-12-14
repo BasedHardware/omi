@@ -7530,6 +7530,9 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => '이 연결은 다시 로그인해야 합니다.';
+
+  @override
   String get mcpConnectionFailed => 'MCP 서버 연결에 실패했습니다';
 
   @override

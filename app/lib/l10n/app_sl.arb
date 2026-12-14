@@ -9279,6 +9279,7 @@
             }
         }
     },
+    "mcpSignInNeeded": "Za to povezavo je potrebna nova prijava.",
     "mcpConnectionFailed": "Napaka pri povezavi na MCP strežnik",
     "authorizingMcpServer": "Preverjam …",
     "whereDidYouHearAboutOmi": "Kako si spoznal Omi?",

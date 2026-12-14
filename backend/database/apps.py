@@ -297,6 +297,43 @@ def upsert_app_to_db(app_data: Dict[str, Any]) -> None:
     app_ref.set(app_data, merge=True)
 
 
+def mark_mcp_sign_in_required(
+    app_id: str,
+    uid: str,
+    refused_access_token: Optional[str],
+    refused_refresh_token: Optional[str],
+    *,
+    firestore_client: Any = None,
+) -> bool:
+    """Mark an MCP connection as needing a new sign-in while the refused credentials are still stored.
+
+    A concurrent refresh or re-authorization replaces them, and that connection works. Both
+    also clear the mark, so it never outlives the credentials it describes.
+    """
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    app_ref = client.collection(apps_collection).document(app_id)
+
+    @transactional
+    def _mark(transaction: Any) -> bool:
+        snapshot = app_ref.get(transaction=transaction)
+        if not snapshot.exists:
+            return False
+        current = _typed_doc(snapshot)
+        integration = current.get('external_integration') or {}
+        tokens = integration.get('mcp_oauth_tokens') or {}
+        if (
+            current.get('uid') != uid
+            or tokens.get('access_token') != refused_access_token
+            or tokens.get('refresh_token') != refused_refresh_token
+        ):
+            return False
+        if not integration.get('mcp_sign_in_required'):
+            transaction.update(app_ref, {'external_integration.mcp_sign_in_required': True})
+        return True
+
+    return _mark(client.transaction())
+
+
 def set_mcp_code_verifier(app_id: str, code_verifier: str, *, firestore_client: Any = None) -> None:
     """Rotate only the pending PKCE verifier of an MCP app.
 
@@ -372,6 +409,7 @@ def complete_mcp_oauth_authorization(
                 **integration,
                 'mcp_server_url': server_url,
                 'mcp_oauth_tokens': oauth_tokens,
+                'mcp_sign_in_required': False,
             },
             'chat_tools': chat_tools,
         }
@@ -452,6 +490,7 @@ def commit_mcp_oauth_token_refresh(
                 'external_integration': {
                     **integration,
                     'mcp_oauth_tokens': updated_tokens,
+                    'mcp_sign_in_required': False,
                 }
             },
         )
