@@ -896,6 +896,33 @@ class WorkerValidationReason(StrEnum):
     UNSUPPORTED_LANGUAGE = 'unsupported_language'
 
 
+class FetchDecodeFailureReason(StrEnum):
+    """Fetch/decode failure reasons classified for batch_worker_failed."""
+
+    UNKNOWN = 'unknown'
+    STAGED_AUDIO_INVALID = 'staged_audio_invalid'
+    RETAINED_PCM_DIGEST_CHANGED = 'retained_pcm_digest_changed'
+    RETAINED_PCM_LENGTH_MISMATCH = 'retained_pcm_length_mismatch'
+    RETAINED_CAPTURE_CHECKSUM_MISMATCH = 'retained_capture_checksum_mismatch'
+    RETAINED_AUDIO_SIZE_INVALID = 'retained_audio_size_invalid'
+    ENCRYPTED_AUDIO_TRUNCATED = 'encrypted_audio_truncated'
+    ENCRYPTED_AUDIO_FRAME_INVALID = 'encrypted_audio_frame_invalid'
+    RETAINED_PCM_INVALID = 'retained_pcm_invalid'
+    RETAINED_SOURCE_BUCKET_REJECTED = 'retained_source_bucket_rejected'
+    RETAINED_SOURCE_SIZE_BUDGET = 'retained_source_size_budget'
+    INVALID_RETAINED_MANIFEST = 'invalid_retained_manifest'
+    WAL_PACKET_INVALID = 'wal_packet_invalid'
+    CAPTURE_DECODE_INVALID = 'capture_decode_invalid'
+    OPUS_STREAM_TRUNCATED = 'opus_stream_truncated'
+    OPUS_PACKET_INVALID = 'opus_packet_invalid'
+    STAGED_ARTIFACT_SIZE_INVALID = 'staged_artifact_size_invalid'
+    STAGED_ARTIFACT_ENVELOPE_INVALID = 'staged_artifact_envelope_invalid'
+    STAGED_ARTIFACT_REFERENCE_INVALID = 'staged_artifact_reference_invalid'
+    RETAINED_CONVERSATION_MISSING = 'retained_conversation_missing'
+    DECODED_DURATION_MISMATCH = 'decoded_duration_mismatch'
+    UNCLASSIFIED = 'unclassified'
+
+
 class RecoveryFailureStage(StrEnum):
     """Recovery failure stage tokens."""
 

@@ -461,6 +461,11 @@
       "review_by": "2026-12-19",
       "registry": "config/feature-flags.yaml"
     },
+    "BATCH_PIPELINE_RETAINED_OPUS_DIGEST_TOLERANCE_ENABLED": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2026-12-28",
+      "registry": "config/feature-flags.yaml"
+    },
     "BATCH_PIPELINE_REUSE_LIVE_ENABLED": {
       "seeded": "2026-10-25"
     },
