@@ -4,10 +4,11 @@ from datetime import datetime, timezone
 from typing import Any
 
 from database._client import get_firestore_client
-from google.cloud.firestore_v1 import transactional
+from google.cloud.firestore_v1 import DELETE_FIELD, transactional
 
-from database.batch_account_authority import write_account_authority
 from database.account_deletion_policy import account_deletion_blocks_access, normalize_account_deletion_status
+from database.account_deletion_recheck import POST_DELETE_RECHECK_DELAY, RECHECK_STATUS_PENDING
+from database.batch_account_authority import write_account_authority
 
 
 def read_agent_vm_migration_journals(uid: str) -> list[dict[str, Any]]:
@@ -53,10 +54,19 @@ def mark_wipe_completed(transaction, doc_ref, *, operation_id: str) -> bool:
             operation_id=operation_id,
         )
         return False
+    completed_at = datetime.now(timezone.utc)
     write_account_authority(
         transaction,
         doc_ref,
-        {'wipe_status': 'completed', 'wipe_completed_at': datetime.now(timezone.utc)},
+        {
+            'wipe_status': 'completed',
+            'wipe_completed_at': completed_at,
+            'post_delete_t0_check': DELETE_FIELD,
+            'post_delete_t7_status': RECHECK_STATUS_PENDING,
+            'post_delete_t7_due_at': completed_at + POST_DELETE_RECHECK_DELAY,
+            'post_delete_t7_attempts': 0,
+            'post_delete_t7_check': DELETE_FIELD,
+        },
         merge=True,
         preimage=snapshot,
         operation_id=operation_id,

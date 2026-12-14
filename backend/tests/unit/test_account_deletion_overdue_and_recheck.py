@@ -58,11 +58,18 @@ def test_overdue_scan_counts_every_unfinished_deletion_past_the_limit_from_its_f
         firestore_client=_Markers(
             {
                 'blocked': {'wipe_status': 'blocked_operational_hold', 'wipe_intent_at': NOW - timedelta(days=25)},
-                # A requeue refreshes wipe_queued_at; the age still runs from the first request.
+                'billing': {'wipe_status': 'billing_failed', 'wipe_intent_at': NOW - timedelta(days=28)},
+                # A requeue refreshes wipe_queued_at; without wipe_intent_at the age runs from the earliest fallback.
                 'requeued': {
                     'wipe_status': 'failed',
                     'wipe_queued_at': NOW - timedelta(days=1),
                     'created_at': NOW - timedelta(days=31),
+                },
+                # A fresh deletion request over an old created_at uses wipe_intent_at, not the stale created_at.
+                're-requested': {
+                    'wipe_status': 'pending',
+                    'wipe_intent_at': NOW - timedelta(days=3),
+                    'created_at': NOW - timedelta(days=90),
                 },
                 'at-the-limit': {'wipe_status': 'running', 'wipe_intent_at': NOW - timedelta(days=20)},
                 'in-grace': {'wipe_status': 'pending_deletion', 'wipe_intent_at': NOW - timedelta(days=5)},
@@ -72,15 +79,20 @@ def test_overdue_scan_counts_every_unfinished_deletion_past_the_limit_from_its_f
         ),
     )
 
-    assert (found.active, found.blocked, found.undated) == (1, 1, 1)
-    assert found.oldest_age_days == {'active': 31, 'blocked': 25}
+    assert (found.active, found.blocked, found.billing_failed, found.undated) == (1, 1, 1, 1)
+    assert found.oldest_age_days == {'active': 31, 'blocked': 25, 'billing_failed': 28}
 
 
 def test_overdue_alarm_names_each_kind_and_no_account(monkeypatch, caplog):
     monkeypatch.setattr(
         recheck.recheck_db,
         'scan_overdue_deletions',
-        lambda **_kw: recheck_db.OverdueDeletions(active=2, blocked=1, oldest_age_days={'active': 31, 'blocked': 25}),
+        lambda **_kw: recheck_db.OverdueDeletions(
+            active=2,
+            blocked=1,
+            billing_failed=3,
+            oldest_age_days={'active': 31, 'blocked': 25, 'billing_failed': 40},
+        ),
     )
     with caplog.at_level('ERROR', logger=recheck.logger.name):
         recheck.report_overdue_deletions()
@@ -88,6 +100,7 @@ def test_overdue_alarm_names_each_kind_and_no_account(monkeypatch, caplog):
     assert [record.getMessage() for record in caplog.records] == [
         'event=account_deletion_overdue kind=active count=2 oldest_age_days=31',
         'event=account_deletion_overdue kind=blocked count=1 oldest_age_days=25',
+        'event=account_deletion_overdue kind=billing_failed count=3 oldest_age_days=40',
     ]
 
 
@@ -116,8 +129,9 @@ class _Bucket:
     def __init__(self, name: str, objects: dict[str, list[str]], broken: set[str]):
         self._objects, self._broken, self._name = objects.get(name, []), broken, name
 
-    def list_blobs(self, *, prefix: str, versions: bool, max_results: int | None):
+    def list_blobs(self, *, prefix: str, versions: bool, max_results: int | None, timeout: float | None = None):
         assert versions is True
+        assert timeout == recheck._GCS_LIST_TIMEOUT_SECONDS
         if self._name in self._broken:
             raise PermissionError('denied')
         return [SimpleNamespace(name=name) for name in self._objects if name.startswith(prefix)][:max_results]
@@ -167,6 +181,7 @@ def test_empty_stores_are_clean_and_every_checked_bucket_is_recorded(stores):
 
     assert result['clean'] is True and result['residual'] is False
     assert result['gcs_buckets_checked'] == [
+        'batch',
         'chat-files',
         'cloud',
         'frame-requests',
@@ -210,11 +225,13 @@ def test_a_recreated_user_record_or_a_nested_row_is_found(stores):
     assert result['residual'] is True
 
 
-def test_batch_staging_is_expected_empty_only_a_week_later(stores):
+def test_batch_owners_checked_at_t0_and_session_staging_checked_a_week_later(stores):
     key = recheck.privacy_owner_key(UID)
-    stores.objects['batch'] = [f'batch-pipeline/batch_pipeline_prod/owners/{key}/audio/a']
     db = _UserTree()
+    stores.objects['batch'] = [f'batch-pipeline/batch_pipeline_prod/owners/{key}/audio/a']
+    assert recheck.verify_account_deletion(UID, firestore_client=db)['gcs_nonempty_buckets'] == ['batch']
 
+    stores.objects['batch'] = [f'batch-pipeline/batch_pipeline_prod/session-staging/owners/{key}/seg-1/a']
     assert recheck.verify_account_deletion(UID, firestore_client=db)['clean'] is True
     week_later = recheck.verify_account_deletion(UID, include_expiring=True, firestore_client=db)
     assert week_later['gcs_nonempty_buckets'] == ['batch']
@@ -247,8 +264,18 @@ def test_a_missing_vector_index_is_an_error_not_a_clean_result(stores, monkeypat
     assert result['clean'] is False and result['probe_errors'] == ['vectors:RuntimeError']
 
 
-def test_t0_records_the_result_and_arms_the_t7_check(monkeypatch, caplog):
-    db = StrictFirestore({('account_deletions', UID): {'wipe_status': 'completed'}})
+def test_t0_records_the_result_and_preserves_already_armed_t7(monkeypatch, caplog):
+    armed_due = NOW + timedelta(days=7, minutes=5)
+    db = StrictFirestore(
+        {
+            ('account_deletions', UID): {
+                'wipe_status': 'completed',
+                'post_delete_t7_status': 'pending',
+                'post_delete_t7_due_at': armed_due,
+                'post_delete_t7_attempts': 0,
+            }
+        }
+    )
     monkeypatch.setattr(
         recheck, 'verify_account_deletion', lambda *_a, **_kw: CLEAN | {'clean': False, 'residual': True}
     )
@@ -256,10 +283,23 @@ def test_t0_records_the_result_and_arms_the_t7_check(monkeypatch, caplog):
         recheck.run_t0_check(UID, firestore_client=db, now=NOW)
 
     row = db.rows[('account_deletions', UID)]
+    assert row['post_delete_t0_check']['residual'] is True
     assert row['post_delete_t7_status'] == 'pending'
-    assert row['post_delete_t7_due_at'] == NOW + timedelta(days=7)
+    assert row['post_delete_t7_due_at'] == armed_due
     assert 'event=account_deletion_recheck_failed stage=t0' in caplog.text
     assert UID not in caplog.text
+
+
+def test_t0_arms_t7_when_marker_was_completed_without_t7_fields(monkeypatch):
+    db = StrictFirestore({('account_deletions', UID): {'wipe_status': 'completed'}})
+    monkeypatch.setattr(recheck, 'verify_account_deletion', lambda *_a, **_kw: CLEAN)
+
+    recheck.run_t0_check(UID, firestore_client=db, now=NOW)
+
+    row = db.rows[('account_deletions', UID)]
+    assert row['post_delete_t7_status'] == 'pending'
+    assert row['post_delete_t7_due_at'] == NOW + timedelta(days=7)
+    assert row['post_delete_t7_attempts'] == 0
 
 
 def test_t0_failure_is_logged_and_never_raised(monkeypatch, caplog):
@@ -306,12 +346,49 @@ def test_an_unreadable_store_is_retried_later_and_ends_as_an_error():
     assert recheck_db.record_t7_recheck(UID, failed, firestore_client=db, now=NOW) == 'probe_error'
 
 
-def test_a_service_that_cannot_see_every_bucket_leaves_the_check_to_another(stores, monkeypatch):
+def test_a_service_that_cannot_see_every_bucket_defers_the_row_without_starving_others(stores, monkeypatch):
     row = _due_row(uid=UID, post_delete_t0_check={'gcs_buckets_checked': ['speech', 'only-elsewhere']})
+    db = StrictFirestore({('account_deletions', UID): _due_row(post_delete_t0_check=row['post_delete_t0_check'])})
     monkeypatch.setattr(recheck_db, 'list_due_t7_rechecks', lambda **_kw: [row])
     monkeypatch.setattr(recheck, 'verify_account_deletion', lambda *_a, **_kw: pytest.fail('must not check'))
 
-    assert recheck.run_due_t7_checks(firestore_client=StrictFirestore(), now=NOW)['skipped'] == 1
+    assert recheck.run_due_t7_checks(firestore_client=db, now=NOW)['skipped'] == 1
+    assert db.rows[('account_deletions', UID)]['post_delete_t7_due_at'] == NOW + recheck_db.RECHECK_SKIP_DELAY
+    assert db.rows[('account_deletions', UID)]['post_delete_t7_attempts'] == 0
+
+
+def test_stalled_unconfigured_bucket_row_runs_and_records_unconfigured_probe_error(stores, monkeypatch, caplog):
+    completed_at = NOW - timedelta(days=10)
+    t0 = {'gcs_buckets_checked': ['speech', 'only-elsewhere']}
+    row = _due_row(uid=UID, wipe_completed_at=completed_at, post_delete_t0_check=t0)
+    db = StrictFirestore(
+        {('account_deletions', UID): _due_row(wipe_completed_at=completed_at, post_delete_t0_check=t0)}
+    )
+    monkeypatch.setattr(recheck_db, 'list_due_t7_rechecks', lambda **_kw: [row])
+    monkeypatch.setattr(recheck, 'verify_account_deletion', lambda *_a, **_kw: CLEAN)
+
+    with caplog.at_level('ERROR', logger=recheck.logger.name):
+        summary = recheck.run_due_t7_checks(firestore_client=db, now=NOW)
+
+    assert summary['pending'] == 1
+    stored = db.rows[('account_deletions', UID)]
+    assert stored['post_delete_t7_attempts'] == 1
+    assert stored['post_delete_t7_check']['probe_errors'] == ['gcs:only-elsewhere:unconfigured']
+    assert stored['post_delete_t7_check']['clean'] is False
+    assert 'stage=t7_stalled due=1' in caplog.text
+
+
+def test_t7_checks_stop_when_pass_budget_is_exhausted(monkeypatch):
+    rows = [_due_row(uid=f'u{i}') for i in range(3)]
+    checked: list[str] = []
+    clock = iter([100.0, 100.0, 130.0, 165.0])
+    monkeypatch.setattr(recheck_db, 'list_due_t7_rechecks', lambda **_kw: rows)
+    monkeypatch.setattr(recheck, 'verify_account_deletion', lambda uid, **_kw: checked.append(uid) or CLEAN)
+    monkeypatch.setattr(recheck_db, 'record_t7_recheck', lambda *_a, **_kw: 'clean')
+
+    summary = recheck.run_due_t7_checks(now=NOW, budget_seconds=60.0, monotonic=lambda: next(clock))
+    assert checked == ['u0', 'u1']
+    assert summary['clean'] == 2
 
 
 def test_checks_that_stay_due_for_days_raise_the_alarm(monkeypatch, caplog):
@@ -325,6 +402,8 @@ def test_checks_that_stay_due_for_days_raise_the_alarm(monkeypatch, caplog):
 
 
 def test_one_broken_monitor_is_loud_and_does_not_stop_the_other(monkeypatch, caplog):
+    monkeypatch.setattr(recheck, '_last_overdue_scan_at', None)
+
     def broken():
         raise RuntimeError('query failed')
 
@@ -335,15 +414,95 @@ def test_one_broken_monitor_is_loud_and_does_not_stop_the_other(monkeypatch, cap
         recheck.run_monitoring_pass()
     assert ran == ['t7']
     assert 'stage=monitor_overdue error_type=RuntimeError' in caplog.text
+    assert recheck._last_overdue_scan_at is None
+
+
+def test_monitoring_pass_throttles_overdue_scan_to_hourly_and_retries_after_error(monkeypatch):
+    monkeypatch.setattr(recheck, '_last_overdue_scan_at', None)
+    calls: list[str] = []
+    now_mono = [1000.0]
+    fail_once = [True]
+
+    def overdue():
+        calls.append('overdue')
+        if fail_once[0]:
+            fail_once[0] = False
+            raise RuntimeError('transient')
+
+    monkeypatch.setattr(recheck, 'report_overdue_deletions', overdue)
+    monkeypatch.setattr(recheck, 'run_due_t7_checks', lambda: calls.append('t7'))
+
+    recheck.run_monitoring_pass(monotonic=lambda: now_mono[0])
+    assert calls == ['overdue', 't7']
+
+    # Failed overdue scan does not start the 1-hour throttle; next pass retries immediately.
+    now_mono[0] = 1300.0
+    recheck.run_monitoring_pass(monotonic=lambda: now_mono[0])
+    assert calls == ['overdue', 't7', 'overdue', 't7']
+
+    # Within an hour of a successful scan, overdue is skipped while T+7 still runs.
+    now_mono[0] = 2000.0
+    recheck.run_monitoring_pass(monotonic=lambda: now_mono[0])
+    assert calls == ['overdue', 't7', 'overdue', 't7', 't7']
+
+    # After an hour, overdue runs again.
+    now_mono[0] = 4900.0
+    recheck.run_monitoring_pass(monotonic=lambda: now_mono[0])
+    assert calls == ['overdue', 't7', 'overdue', 't7', 't7', 'overdue', 't7']
+
+
+def test_reconcile_runs_wipe_retries_before_monitoring(monkeypatch):
+    from services.users import account_deletion
+
+    order: list[str] = []
+    monkeypatch.setattr(
+        account_deletion.users_db, 'get_pending_deletion_wipes', lambda **_kw: order.append('wipes') or []
+    )
+    monkeypatch.setattr(
+        account_deletion.account_deletion_recheck, 'run_monitoring_pass', lambda: order.append('monitor')
+    )
+
+    assert account_deletion.reconcile_pending_deletion_wipes() == {'requeued': 0, 'skipped': 0}
+    assert order == ['wipes', 'monitor']
+
+
+def test_reconcile_still_runs_monitoring_when_pending_query_fails(monkeypatch):
+    from services.users import account_deletion
+
+    order: list[str] = []
+
+    def boom(**_kw):
+        order.append('wipes_failed')
+        raise RuntimeError('db down')
+
+    monkeypatch.setattr(account_deletion.users_db, 'get_pending_deletion_wipes', boom)
+    monkeypatch.setattr(
+        account_deletion.account_deletion_recheck, 'run_monitoring_pass', lambda: order.append('monitor')
+    )
+
+    assert account_deletion.reconcile_pending_deletion_wipes() == {'requeued': 0, 'skipped': 0, 'error': 1}
+    assert order == ['wipes_failed', 'monitor']
 
 
 def test_monitoring_manifests_match_the_logged_events():
+    import re
+
     for name in ('account-deletion-overdue', 'account-deletion-recheck-failed'):
         metric = json.loads((MONITORING_DIR / f'{name}.metric.json').read_text())
         alert = json.loads((MONITORING_DIR / f'{name}.alert.json').read_text())
         assert metric['name'] == name.replace('-', '_')
-        assert f'event={metric["name"]} ' in metric['filter']
+        assert f'textPayload =~ "event={metric["name"]} "' in metric['filter']
+        assert f'jsonPayload.message =~ "event={metric["name"]} "' in metric['filter']
         # Any service can own the timer, so neither filter may name one.
         assert 'service_name' not in metric['filter']
-        condition = alert['conditions'][0]['conditionThreshold']['filter']
-        assert f'logging.googleapis.com/user/{metric["name"]}' in condition
+        assert alert['combiner'] == 'OR'
+        filters = [cond['conditionThreshold']['filter'] for cond in alert['conditions']]
+        assert len(filters) == 2
+        assert all(f'logging.googleapis.com/user/{metric["name"]}' in f and 'one_of(' not in f for f in filters)
+        assert any('resource.type="cloud_run_revision"' in f for f in filters)
+        assert any('resource.type="k8s_container"' in f for f in filters)
+
+    overdue_metric = json.loads((MONITORING_DIR / 'account-deletion-overdue.metric.json').read_text())
+    kind_extractor = overdue_metric['labelExtractors']['kind']
+    pattern = re.search(r'"(kind=[^"]+)"', kind_extractor).group(1)
+    assert re.search(pattern, 'event=account_deletion_overdue kind=billing_failed count=1').group(1) == 'billing_failed'

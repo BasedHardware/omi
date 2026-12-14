@@ -1104,23 +1104,25 @@ def reconcile_pending_deletion_wipes(limit: int = 100) -> dict[str, int]:
     skipped and also counted in ``row_errors``). Each pass exports the ``account_deletion_reconcile`` scan
     metrics and one ``event=scan_loop_pass`` line.
     """
-    account_deletion_recheck.run_monitoring_pass()
     try:
-        pending = users_db.get_pending_deletion_wipes(limit=limit)
-    except Exception as e:
-        logger.error(f'delete_account reconciliation query failed: {sanitize(str(e))}')
-        return {'requeued': 0, 'skipped': 0, 'error': 1}
+        try:
+            pending = users_db.get_pending_deletion_wipes(limit=limit)
+        except Exception as e:
+            logger.error(f'delete_account reconciliation query failed: {sanitize(str(e))}')
+            return {'requeued': 0, 'skipped': 0, 'error': 1}
 
-    tally: Tally = Tally()
-    # One record that raises is counted and logged by type; the pass goes on (SCA-7909).
-    scan = DELETION_RECONCILE_SCAN.run_rows(
-        pending, lambda record: _reconcile_deletion_record(record, tally), extra=tally
-    )
-    requeued = tally['requeued']
-    skipped = tally['skipped'] + scan.error
-    if requeued:
-        logger.info(f'delete_account reconciliation: re-enqueued {requeued}, skipped {skipped}')
-    summary = {'requeued': requeued, 'skipped': skipped}
-    if scan.error:
-        summary['row_errors'] = scan.error
-    return summary
+        tally: Tally = Tally()
+        # One record that raises is counted and logged by type; the pass goes on (SCA-7909).
+        scan = DELETION_RECONCILE_SCAN.run_rows(
+            pending, lambda record: _reconcile_deletion_record(record, tally), extra=tally
+        )
+        requeued = tally['requeued']
+        skipped = tally['skipped'] + scan.error
+        if requeued:
+            logger.info(f'delete_account reconciliation: re-enqueued {requeued}, skipped {skipped}')
+        summary = {'requeued': requeued, 'skipped': skipped}
+        if scan.error:
+            summary['row_errors'] = scan.error
+        return summary
+    finally:
+        account_deletion_recheck.run_monitoring_pass()

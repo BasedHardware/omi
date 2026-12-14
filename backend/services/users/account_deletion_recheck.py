@@ -32,7 +32,11 @@ _VECTOR_FAMILIES = (
     vector_db.WORKSTREAM_ASSOCIATION_NAMESPACE,
 )
 _VECTOR_SETTLE_SECONDS = 5.0
+_GCS_LIST_TIMEOUT_SECONDS = 15.0
+_T7_PASS_BUDGET_SECONDS = 60.0
+_OVERDUE_SCAN_INTERVAL_SECONDS = 3600.0
 _RECHECK_STALLED_AFTER = timedelta(days=2)
+_last_overdue_scan_at: float | None = None
 
 
 def _offline() -> bool:
@@ -41,16 +45,20 @@ def _offline() -> bool:
 
 
 def _storage_targets(uid: str, *, include_expiring: bool) -> list[tuple[str, tuple[str, ...]]]:
-    """Every configured place the wipe purges; batch staging expires on its own, so only T+7 expects it empty."""
+    """Every configured place the wipe purges; expiring session-staging is expected empty a week later."""
     targets: list[tuple[str | None, tuple[str, ...]]] = [
         *storage_util.owner_storage_targets(uid),
         (storage_util.conversation_recordings_bucket(), (f'{uid}/',)),
         *frame_request_owner_targets(uid),
     ]
-    if include_expiring:
-        stage = os.getenv('OMI_ENV_STAGE', '').strip().lower()
-        staging_prefix = f'batch-pipeline/batch_pipeline_{stage}/owners/{privacy_owner_key(uid)}/'
-        targets.append(((os.getenv('BUCKET_BATCH_PIPELINE') or '').strip() or None, (staging_prefix,)))
+    stage = os.getenv('OMI_ENV_STAGE', '').strip().lower()
+    batch_bucket = (os.getenv('BUCKET_BATCH_PIPELINE') or '').strip() or None
+    if batch_bucket and stage:
+        owner = privacy_owner_key(uid)
+        batch_prefixes = [f'batch-pipeline/batch_pipeline_{stage}/owners/{owner}/']
+        if include_expiring:
+            batch_prefixes.append(f'batch-pipeline/batch_pipeline_{stage}/session-staging/owners/{owner}/')
+        targets.append((batch_bucket, tuple(batch_prefixes)))
     return [(bucket, prefixes) for bucket, prefixes in targets if bucket]
 
 
@@ -76,7 +84,10 @@ def _check_storage(uid: str, *, include_expiring: bool) -> tuple[list[str], list
             for prefix in prefixes:
                 shared_name = prefix == f'/tmp/{uid}_'  # a longer account id can share this prefix
                 blobs = gcs.bucket(name).list_blobs(
-                    prefix=prefix, versions=True, max_results=None if shared_name else 1
+                    prefix=prefix,
+                    versions=True,
+                    max_results=None if shared_name else 1,
+                    timeout=_GCS_LIST_TIMEOUT_SECONDS,
                 )
                 if any(not shared_name or owner_of(blob.name) == uid for blob in blobs):
                     nonempty.add(name)
@@ -160,7 +171,7 @@ def _log_failure(stage: str, uid: str, result: dict[str, Any]) -> None:
 
 
 def run_t0_check(uid: str, *, firestore_client: Any = None, now: datetime | None = None) -> None:
-    """Check right after a completed wipe and arm the T+7 recheck. Never changes the wipe's outcome."""
+    """Check right after a completed wipe; completion already armed T+7. Never changes the wipe's outcome."""
     try:
         result = verify_account_deletion(uid, firestore_client=firestore_client, now=now)
         recheck_db.record_t0_recheck(uid, result, firestore_client=firestore_client, now=now)
@@ -170,22 +181,64 @@ def run_t0_check(uid: str, *, firestore_client: Any = None, now: datetime | None
         logger.error('event=account_deletion_recheck_failed stage=t0 error_type=%s', type(exc).__name__)
 
 
-def run_due_t7_checks(limit: int = 25, *, firestore_client: Any = None, now: datetime | None = None) -> dict[str, int]:
-    """Recheck deletions completed a week ago and record each outcome."""
+def _t7_first_due_at(row: dict[str, Any]) -> datetime | None:
+    completed_at = row.get('wipe_completed_at')
+    if recheck_db.is_aware_datetime(completed_at):
+        return completed_at + recheck_db.POST_DELETE_RECHECK_DELAY
+    due_at = row.get('post_delete_t7_due_at')
+    if recheck_db.is_aware_datetime(due_at):
+        return due_at
+    return None
+
+
+def run_due_t7_checks(
+    limit: int = 25,
+    *,
+    firestore_client: Any = None,
+    now: datetime | None = None,
+    budget_seconds: float = _T7_PASS_BUDGET_SECONDS,
+    monotonic: Callable[[], float] = time.monotonic,
+) -> dict[str, int]:
+    """Recheck deletions completed a week ago and record each outcome within the pass budget."""
     ts = now or datetime.now(timezone.utc)
+    deadline = monotonic() + budget_seconds
     summary = {'clean': 0, 'residual_found': 0, 'probe_error': 0, 'pending': 0, 'skipped': 0, 'missing': 0}
     rows = recheck_db.list_due_t7_rechecks(limit=limit, firestore_client=firestore_client, now=ts)
-    if rows and ts - rows[0]['post_delete_t7_due_at'] > _RECHECK_STALLED_AFTER:
-        logger.error('event=account_deletion_recheck_failed stage=t7_stalled due=%d', len(rows))
+    stalled = sum(
+        1
+        for row in rows
+        if (first_due := _t7_first_due_at(row)) is not None and ts - first_due > _RECHECK_STALLED_AFTER
+    )
+    if stalled:
+        logger.error('event=account_deletion_recheck_failed stage=t7_stalled due=%d', stalled)
     for row in rows:
+        if monotonic() >= deadline:
+            break
         uid = row['uid']
-        expected = set((row.get('post_delete_t0_check') or {}).get('gcs_buckets_checked') or ())
-        if not _offline() and not expected <= {name for name, _ in _storage_targets(uid, include_expiring=True)}:
-            # This service is not configured for every bucket T+0 read; the next timer owner may be.
+        raw_expected = (row.get('post_delete_t0_check') or {}).get('gcs_buckets_checked') or ()
+        expected: set[str] = {str(name) for name in raw_expected}
+        configured = {name for name, _ in _storage_targets(uid, include_expiring=True)}
+        missing_buckets: list[str] = [] if _offline() else sorted(expected - configured)
+        first_due = _t7_first_due_at(row)
+        row_stalled = first_due is not None and ts - first_due > _RECHECK_STALLED_AFTER
+        if missing_buckets and not row_stalled:
+            # This service is not configured for every bucket T+0 read; defer briefly so newer rows are not starved.
+            try:
+                recheck_db.defer_t7_recheck(
+                    uid, retry_at=ts + recheck_db.RECHECK_SKIP_DELAY, firestore_client=firestore_client
+                )
+            except Exception as exc:
+                logger.error('event=account_deletion_recheck_failed stage=t7 error_type=%s', type(exc).__name__)
             summary['skipped'] += 1
             continue
         try:
             result = verify_account_deletion(uid, include_expiring=True, firestore_client=firestore_client, now=ts)
+            if missing_buckets:
+                result = dict(result)
+                result['probe_errors'] = sorted(
+                    {*result['probe_errors'], *(f'gcs:{name}:unconfigured' for name in missing_buckets)}
+                )
+                result['clean'] = False
             outcome = recheck_db.record_t7_recheck(uid, result, firestore_client=firestore_client, now=ts)
         except Exception as exc:
             logger.error('event=account_deletion_recheck_failed stage=t7 error_type=%s', type(exc).__name__)
@@ -199,7 +252,7 @@ def run_due_t7_checks(limit: int = 25, *, firestore_client: Any = None, now: dat
 def report_overdue_deletions(*, firestore_client: Any = None, now: datetime | None = None) -> None:
     """Log one alarm line per kind of unfinished deletion that is past the limit."""
     found = recheck_db.scan_overdue_deletions(firestore_client=firestore_client, now=now)
-    for kind in ('active', 'blocked', 'undated'):
+    for kind in ('active', 'blocked', 'billing_failed', 'undated'):
         if count := getattr(found, kind):
             logger.error(
                 'event=account_deletion_overdue kind=%s count=%d oldest_age_days=%d',
@@ -209,12 +262,23 @@ def report_overdue_deletions(*, firestore_client: Any = None, now: datetime | No
             )
 
 
-def run_monitoring_pass() -> None:
+def run_monitoring_pass(*, force_overdue: bool = False, monotonic: Callable[[], float] = time.monotonic) -> None:
     """One timer pass. Each part fails on its own and loudly, so a broken monitor is an alert too."""
-    for part, run in (('overdue', report_overdue_deletions), ('t7', run_due_t7_checks)):
+    global _last_overdue_scan_at
+    now_mono = monotonic()
+    if (
+        force_overdue
+        or _last_overdue_scan_at is None
+        or now_mono - _last_overdue_scan_at >= _OVERDUE_SCAN_INTERVAL_SECONDS
+    ):
         try:
-            run()
+            report_overdue_deletions()
+            _last_overdue_scan_at = monotonic()
         except Exception as exc:
             logger.error(
-                'event=account_deletion_recheck_failed stage=monitor_%s error_type=%s', part, type(exc).__name__
+                'event=account_deletion_recheck_failed stage=monitor_overdue error_type=%s', type(exc).__name__
             )
+    try:
+        run_due_t7_checks()
+    except Exception as exc:
+        logger.error('event=account_deletion_recheck_failed stage=monitor_t7 error_type=%s', type(exc).__name__)

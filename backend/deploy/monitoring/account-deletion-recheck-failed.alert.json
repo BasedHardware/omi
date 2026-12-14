@@ -9,9 +9,31 @@
   },
   "conditions": [
     {
-      "displayName": "Post-deletion check failed",
+      "displayName": "Post-deletion check failed (Cloud Run)",
       "conditionThreshold": {
-        "filter": "resource.type = one_of(\"cloud_run_revision\", \"k8s_container\") AND metric.type=\"logging.googleapis.com/user/account_deletion_recheck_failed\"",
+        "filter": "resource.type=\"cloud_run_revision\" AND metric.type=\"logging.googleapis.com/user/account_deletion_recheck_failed\"",
+        "comparison": "COMPARISON_GT",
+        "thresholdValue": 0,
+        "duration": "0s",
+        "aggregations": [
+          {
+            "alignmentPeriod": "3600s",
+            "perSeriesAligner": "ALIGN_SUM",
+            "crossSeriesReducer": "REDUCE_SUM",
+            "groupByFields": [
+              "metric.label.stage"
+            ]
+          }
+        ],
+        "trigger": {
+          "count": 1
+        }
+      }
+    },
+    {
+      "displayName": "Post-deletion check failed (GKE)",
+      "conditionThreshold": {
+        "filter": "resource.type=\"k8s_container\" AND metric.type=\"logging.googleapis.com/user/account_deletion_recheck_failed\"",
         "comparison": "COMPARISON_GT",
         "thresholdValue": 0,
         "duration": "0s",

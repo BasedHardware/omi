@@ -27,12 +27,14 @@ UNFINISHED_DELETION_STATUSES = (
     'failed',
     'deleting_auth',
     'retrying',
+    'billing_failed',
     ACCOUNT_DELETION_HOLD_BLOCKED_STATUS,
 )
-_REQUEST_TIME_FIELDS = ('wipe_intent_at', 'wipe_queued_at', 'wipe_running_at', 'wipe_failed_at', 'created_at')
+_FALLBACK_REQUEST_TIME_FIELDS = ('wipe_queued_at', 'wipe_running_at', 'wipe_failed_at', 'created_at')
 
 POST_DELETE_RECHECK_DELAY = timedelta(days=7)
 RECHECK_RETRY_DELAY = timedelta(hours=6)
+RECHECK_SKIP_DELAY = timedelta(minutes=15)
 RECHECK_MAX_PROBE_ATTEMPTS = 5
 RECHECK_STATUS_PENDING = 'pending'
 RECHECK_STATUS_CLEAN = 'clean'
@@ -40,16 +42,17 @@ RECHECK_STATUS_RESIDUAL = 'residual_found'
 RECHECK_STATUS_ERROR = 'probe_error'
 
 
-def _is_aware_datetime(value: Any) -> TypeGuard[datetime]:
+def is_aware_datetime(value: Any) -> TypeGuard[datetime]:
     return isinstance(value, datetime) and value.tzinfo is not None and value.utcoffset() is not None
 
 
 @dataclass
 class OverdueDeletions:
-    """Unfinished deletions past the limit. Blocked ones are counted apart so they cannot hide the others."""
+    """Unfinished deletions past the limit. Each failure class is counted apart so one cannot hide the others."""
 
     active: int = 0
     blocked: int = 0
+    billing_failed: int = 0
     undated: int = 0
     oldest_age_days: dict[str, int] = field(default_factory=dict)
 
@@ -66,14 +69,25 @@ def scan_overdue_deletions(*, firestore_client: Any = None, now: datetime | None
     query = _collection(firestore_client).where('wipe_status', 'in', list(UNFINISHED_DELETION_STATUSES))
     for doc in query.stream():
         data = doc.to_dict() or {}
-        requested = [value for name in _REQUEST_TIME_FIELDS if _is_aware_datetime(value := data.get(name))]
-        if not requested:
-            found.undated += 1
-            continue
-        age = ts - min(requested)
+        intent_at = data.get('wipe_intent_at')
+        if is_aware_datetime(intent_at):
+            requested_at = intent_at
+        else:
+            fallbacks = [value for name in _FALLBACK_REQUEST_TIME_FIELDS if is_aware_datetime(value := data.get(name))]
+            if not fallbacks:
+                found.undated += 1
+                continue
+            requested_at = min(fallbacks)
+        age = ts - requested_at
         if age <= OVERDUE_DELETION_AFTER:
             continue
-        kind = 'blocked' if data.get('wipe_status') == ACCOUNT_DELETION_HOLD_BLOCKED_STATUS else 'active'
+        status = data.get('wipe_status')
+        if status == ACCOUNT_DELETION_HOLD_BLOCKED_STATUS:
+            kind = 'blocked'
+        elif status == 'billing_failed':
+            kind = 'billing_failed'
+        else:
+            kind = 'active'
         setattr(found, kind, getattr(found, kind) + 1)
         found.oldest_age_days[kind] = max(found.oldest_age_days.get(kind, 0), age.days)
     return found
@@ -82,7 +96,7 @@ def scan_overdue_deletions(*, firestore_client: Any = None, now: datetime | None
 def record_t0_recheck(
     uid: str, check_result: dict[str, Any], *, firestore_client: Any = None, now: datetime | None = None
 ) -> bool:
-    """Persist the T+0 result and arm the T+7 recheck on a completed deletion marker."""
+    """Persist the T+0 result on a completed deletion marker, arming T+7 only if completion did not already arm it."""
     client = firestore_client if firestore_client is not None else get_data_plane_firestore_client()
     doc_ref = client.collection('account_deletions').document(uid)
     due_at = (now or datetime.now(timezone.utc)) + POST_DELETE_RECHECK_DELAY
@@ -90,17 +104,43 @@ def record_t0_recheck(
     @firestore.transactional
     def _write(transaction) -> bool:
         snap = doc_ref.get(transaction=transaction)
-        if not snap.exists or (snap.to_dict() or {}).get('wipe_status') != 'completed':
+        if not snap.exists:
             return False
-        transaction.update(
-            doc_ref,
-            {
-                'post_delete_t0_check': check_result,
-                'post_delete_t7_status': RECHECK_STATUS_PENDING,
-                'post_delete_t7_due_at': due_at,
-                'post_delete_t7_attempts': 0,
-            },
-        )
+        data = snap.to_dict() or {}
+        if data.get('wipe_status') != 'completed':
+            return False
+        patch: dict[str, Any] = {'post_delete_t0_check': check_result}
+        if data.get('post_delete_t7_status') is None:
+            patch.update(
+                {
+                    'post_delete_t7_status': RECHECK_STATUS_PENDING,
+                    'post_delete_t7_due_at': due_at,
+                    'post_delete_t7_attempts': 0,
+                }
+            )
+        transaction.update(doc_ref, patch)
+        return True
+
+    return bool(run_transactional(client, _write, transient=True))
+
+
+def defer_t7_recheck(uid: str, *, retry_at: datetime, firestore_client: Any = None) -> bool:
+    """Push a pending T+7 check back so an unconfigured service does not starve newer rows."""
+    client = firestore_client if firestore_client is not None else get_data_plane_firestore_client()
+    doc_ref = client.collection('account_deletions').document(uid)
+
+    @firestore.transactional
+    def _write(transaction) -> bool:
+        snap = doc_ref.get(transaction=transaction)
+        if not snap.exists:
+            return False
+        data = snap.to_dict() or {}
+        if data.get('wipe_status') != 'completed' or data.get('post_delete_t7_status') != RECHECK_STATUS_PENDING:
+            return False
+        current_due = data.get('post_delete_t7_due_at')
+        if is_aware_datetime(current_due) and current_due >= retry_at:
+            return False
+        transaction.update(doc_ref, {'post_delete_t7_due_at': retry_at})
         return True
 
     return bool(run_transactional(client, _write, transient=True))
