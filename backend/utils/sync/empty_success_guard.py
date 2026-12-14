@@ -19,8 +19,13 @@ silence, short speech, and healthy-chain empties keep today's behavior.
 
 from __future__ import annotations
 
+import io
 import logging
 import os
+import wave
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 from config.batch_pipeline import LONG_SPEECH_HANDOFF_SECONDS
 from config.refactor_switches import default_on as rollout_default_on
@@ -28,6 +33,43 @@ from utils.metrics import OMI_SYNC_EMPTY_SUCCESS_GUARD_TOTAL
 from utils.stt.outcomes import bounded_provider
 
 logger = logging.getLogger(__name__)
+
+
+def inspect_audio(item: Any, audio: Any, **kwargs: Any) -> Any:
+    from utils.batch_pipeline.recovery_disposition import inspect_audio as inspect
+
+    return inspect(item, audio, **kwargs)
+
+
+def inspect_strict(path: str | Path) -> tuple[bytes, float, list[dict]]:
+    """Canonicalize the local segment and run the strict local VAD.
+
+    Moved from the deleted ``utils/sync/empty_recovery.py`` (plan C C11). Raises
+    RuntimeError on any inspection failure; a failure is never silence evidence.
+    """
+    try:
+        from pydub import AudioSegment
+
+        audio = Path(path).read_bytes()
+        with wave.open(io.BytesIO(audio), 'rb') as original:
+            frames = original.getnframes()
+            if (
+                original.getnchannels() not in (1, 2)
+                or original.getsampwidth() not in (1, 2)
+                or not 0 < original.getframerate() <= 48000
+                or not 0 < frames / original.getframerate() <= 7200
+                or len(original.readframes(frames)) != frames * original.getnchannels() * original.getsampwidth()
+            ):
+                raise ValueError('invalid audio')
+        segment = AudioSegment.from_wav(io.BytesIO(audio)).set_channels(1).set_sample_width(2).set_frame_rate(16000)
+        output = io.BytesIO()
+        segment.export(output, format='wav')
+        return inspect_audio(SimpleNamespace(duration_seconds=len(segment.raw_data) / 32000), output.getvalue())
+    except Exception:
+        # RecoveryFailure is a ValueError; don't misclassify VAD uncertainty as
+        # permanent bad user input in the legacy public failure classifier.
+        raise RuntimeError('sync empty recovery inspection failed') from None
+
 
 # Vocabulary shared with utils.stt.prerecorded_health (imported lazily so the
 # sync pipeline stays importable under the router isolation harness, where
@@ -132,8 +174,6 @@ def settle(path: str, *, provider: str, job_id: str | None = None) -> tuple[bool
     label = bounded_provider(provider)
     if not enabled():
         return _settled(label, GUARD_DISABLED, held=False)
-    from utils.sync.empty_recovery import inspect_strict
-
     try:
         _pcm, duration, spans = inspect_strict(path)
     except Exception:

@@ -10,6 +10,7 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/services/experiments/on_device_overflow_gate.dart';
 import 'package:omi/services/experiments/on_device_runner_gate.dart';
 import 'package:omi/services/on_device/on_device_model.dart';
+import 'package:omi/services/on_device/on_device_overflow_intake.dart';
 import 'package:omi/services/on_device/on_device_provenance.dart';
 import 'package:omi/services/on_device/on_device_schedule_policy.dart';
 import 'package:omi/services/on_device/on_device_settings.dart';
@@ -85,6 +86,18 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
   /// phone choices and the Plus meter shortcut.
   bool get storefrontActive => _runnerOn && _storefront;
 
+  /// Settings › Transcription shows the On-Device Transcription row: the held storefront is on,
+  /// the reader chose on-device speech, or phone-first has audio waiting or a downloaded model on
+  /// this phone. The last two give readers whose audio is transcribed here the schedule and Remove
+  /// model without the storefront flag; the overflow opt-in stays behind [storefrontActive].
+  bool get settingsEntryVisible {
+    if (!_runnerOn) return false;
+    if (_storefront || SharedPreferencesUtil().onDeviceSttSelected) return true;
+    if (!_phoneFirst) return false;
+    final downloaded = model.engineResolved && !model.isOsManaged && model.status.isInstalled;
+    return downloaded || pendingSeconds > 0;
+  }
+
   /// Whether this phone can summarize with its built-in model (iPhone 15 Pro or later). False until
   /// the Apple Foundation Models bridge lands; summaries then come from Omi Cloud.
   final bool manageNativeCustody;
@@ -126,6 +139,7 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
 
   bool _atCap = false;
   bool _paid = false;
+  bool _overflowActive = false;
   void updateEntitlement({required bool atCap, required bool paid}) {
     if (_atCap == atCap && _paid == paid) return;
     _atCap = atCap;
@@ -143,8 +157,13 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
         'onDeviceOverflowConfigured',
         _runnerOn &&
             ((_storefront && _settings.enabled) || SharedPreferencesUtil().onDeviceSttSelected || _phoneFirst));
-    await SharedPreferencesUtil().saveBool('onDeviceOverflowActive', shouldKeepAudioLocal);
-    if (shouldKeepAudioLocal) await SharedPreferencesUtil().saveBool('nativeBleStreamingEnabled', false);
+    final active = shouldKeepAudioLocal;
+    await SharedPreferencesUtil().saveBool('onDeviceOverflowActive', active);
+    if (active && !_overflowActive) {
+      invalidateOnDeviceOverflowIntake();
+    }
+    _overflowActive = active;
+    if (active) await SharedPreferencesUtil().saveBool('nativeBleStreamingEnabled', false);
     if (Platform.isAndroid) {
       try {
         await AppleBatchEngine.channel.invokeMethod<void>('scheduleBackground', {
@@ -245,6 +264,7 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
       now: _clock(),
       transcribeNowRequested: transcribeNow,
       isForeground: foreground,
+      isHot: power.isHot,
     ));
     if (decision != _decision) {
       _decision = decision;
@@ -252,6 +272,10 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
     }
     return decision;
   }
+
+  /// Whether the phone reports serious thermal pressure right now. A run asks between recordings
+  /// so a long queue stops once the phone gets hot, not only before it starts.
+  Future<bool> phoneIsHot() async => (await _power.read()).isHot;
 
   void _onModelChanged() => unawaited(_syncPhoneFirstCapability());
 
@@ -302,8 +326,10 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
   }
 
   /// Called by the on-device runner around a batch.
-  void markRun({required bool running}) {
-    if (!running) _lastRunAt = _clock();
+  /// [completed] is false for a run cut short by heat: it must not start the "Every few hours"
+  /// interval, or the rest of the queue would wait hours after the phone cools.
+  void markRun({required bool running, bool completed = true}) {
+    if (!running && completed) _lastRunAt = _clock();
     if (_isTranscribing == running) return;
     _isTranscribing = running;
     notifyListeners();

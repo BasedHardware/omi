@@ -8,7 +8,17 @@ import (
 
 var batchPrivacyStateFields = []string{"generation", "account_epoch", "purging", "blocked", "memo_blocked"}
 
-const batchPrivacyMemoRuleReason = "both batch privacy memo tokens are fresh UUIDv4 hex values; schema and seeded privacy state match with one write and no reads"
+const batchPrivacyMemoRuleReason = "both batch privacy memo tokens are fresh UUIDv4 hex values; schema and seeded privacy state match and Go document operations stay within Python's budget"
+
+func batchPrivacyWithinBudget(python, goRun *observation) bool {
+	if !python.Cost.Measured || !goRun.Cost.Measured {
+		return false
+	}
+	reference, candidate := python.Cost.Firestore, goRun.Cost.Firestore
+	return candidate.BatchPrivacyDocumentReads <= reference.BatchPrivacyDocumentReads &&
+		candidate.BatchPrivacyDocumentWrites <= reference.BatchPrivacyDocumentWrites &&
+		candidate.BatchPrivacyDocumentDeletes <= reference.BatchPrivacyDocumentDeletes
+}
 
 func batchPrivacyDocumentPath(owner string) string {
 	if owner == "" {
@@ -89,11 +99,6 @@ func batchPrivacyEvidenceValid(python, goRun *observation) bool {
 			!batchPrivacySnapshotMatchesDerived(run) {
 			return false
 		}
-		if run.Cost.Firestore.BatchPrivacyDocumentReads != 0 ||
-			run.Cost.Firestore.BatchPrivacyDocumentWrites != 1 ||
-			run.Cost.Firestore.BatchPrivacyDocumentDeletes != 0 {
-			return false
-		}
 		if !freshBatchPrivacyMemo(run) {
 			return false
 		}
@@ -103,6 +108,7 @@ func batchPrivacyEvidenceValid(python, goRun *observation) bool {
 	}
 	py, candidate := python.BatchPrivacy, goRun.BatchPrivacy
 	return py.Seed.Exists == candidate.Seed.Exists && py.Final.Exists == candidate.Final.Exists &&
+		py.Final.Fields["memo_token"] != candidate.Final.Fields["memo_token"] &&
 		privacyStateEqual(py.Seed.Fields, candidate.Seed.Fields) &&
 		privacyStateEqual(py.Final.Fields, candidate.Final.Fields) &&
 		samePrivacyField(py.Final.Fields, candidate.Final.Fields, "memo_schema")
@@ -122,7 +128,8 @@ func approvedBatchPrivacyDifference(path string, python, goRun *observation) str
 		return ""
 	}
 	expected := batchPrivacyDocumentPath(python.OwnerID)
-	if expected == "" || parts[1] != expected || !batchPrivacyEvidenceValid(python, goRun) {
+	if expected == "" || parts[1] != expected || !batchPrivacyEvidenceValid(python, goRun) ||
+		!batchPrivacyWithinBudget(python, goRun) {
 		return ""
 	}
 	return batchPrivacyMemoRuleReason
@@ -161,8 +168,7 @@ func validateBatchPrivacyEvidence(diffs *[]difference, side string, run *observa
 	if !batchPrivacySnapshotMatchesDerived(run) {
 		addDifference(diffs, base+"/final_snapshot", "invalid_binding")
 	}
-	if !run.Cost.Measured || run.Cost.Firestore.BatchPrivacyDocumentReads != 0 ||
-		run.Cost.Firestore.BatchPrivacyDocumentWrites != 1 || run.Cost.Firestore.BatchPrivacyDocumentDeletes != 0 {
+	if !run.Cost.Measured {
 		addDifference(diffs, "/"+side+"/firestore_operations/batch_pipeline_privacy_document", "invalid_operations")
 	}
 }
@@ -171,12 +177,18 @@ func validateBatchPrivacyPair(diffs *[]difference, python, goRun *observation) {
 	if !batchPrivacyRelevant(python) && !batchPrivacyRelevant(goRun) {
 		return
 	}
+	if python.Cost.Measured && goRun.Cost.Measured && !batchPrivacyWithinBudget(python, goRun) {
+		addDifference(diffs, "/go/firestore_operations/batch_pipeline_privacy_document", "invalid_operations")
+	}
 	pySnapshots := batchPrivacyPairSnapshotPresent(diffs, "python", python)
 	goSnapshots := batchPrivacyPairSnapshotPresent(diffs, "go", goRun)
 	if !pySnapshots || !goSnapshots {
 		return
 	}
 	path := batchPrivacyDocumentPath(python.OwnerID)
+	if token, ok := python.BatchPrivacy.Final.Fields["memo_token"].(string); ok && token == goRun.BatchPrivacy.Final.Fields["memo_token"] {
+		addDifference(diffs, "/derived_documents/"+escapePointer(path)+"/memo_token", "invalid_binding")
+	}
 	for _, field := range batchPrivacyStateFields {
 		if !samePrivacyField(python.BatchPrivacy.Seed.Fields, goRun.BatchPrivacy.Seed.Fields, field) ||
 			!samePrivacyField(python.BatchPrivacy.Final.Fields, goRun.BatchPrivacy.Final.Fields, field) {

@@ -133,6 +133,9 @@ class RingCommandAck {
 }
 
 class DeviceConnectionFactory {
+  @visibleForTesting
+  static DeviceTransport? Function(BtDevice)? debugTransportOverride;
+
   static DeviceType resolveDeviceType(BtDevice device) {
     // Some OmiGlass devices advertise as Omi.
     if (device.type == DeviceType.omi && device.name.toLowerCase().contains('glass')) {
@@ -153,7 +156,8 @@ class DeviceConnectionFactory {
         final deviceId = locator.bluetoothId;
         if (deviceId == null || deviceId.trim().isEmpty) return null;
         final needsBond = device.type == DeviceType.limitless;
-        transport = NativeBleTransport(deviceId, requiresBond: needsBond);
+        transport = (kReleaseMode ? null : debugTransportOverride?.call(device)) ??
+            NativeBleTransport(deviceId, requiresBond: needsBond);
         break;
 
       case TransportKind.watchConnectivity:
@@ -376,6 +380,8 @@ abstract class DeviceConnection {
   }
 
   /// Progressive tap sequence notifications (`23ba7926`). Null when unsupported.
+  bool get supportsButtonTaps => false;
+
   Future<StreamSubscription?> getBleButtonTapsListener({required void Function(List<int>) onTapsReceived}) async {
     if (await isConnected()) {
       return await performGetBleButtonTapsListener(onTapsReceived: onTapsReceived);
@@ -750,6 +756,10 @@ abstract class DeviceConnection {
   }
 
   Future<int> performGetFeatures();
+
+  /// Whether this device implements hardware capture mute (`OmiFeatures.captureMute`).
+  /// Defaults to true so unknown or non-Omi devices never drop ring audio.
+  Future<bool> supportsCaptureMute() async => true;
 
   Future<void> setLedDimRatio(int ratio) async {
     if (await isConnected()) {

@@ -37,6 +37,7 @@ from utils.stt.vendor_guard import (
     record_vendor_burn,
     record_vendor_payload,
 )
+from config.batch_language_recovery import SPEECH_FLOOR_SECONDS as SPEECH_FLOOR_SECONDS  # one floor (re-export)
 
 MAX_PROBE_SECONDS = 30
 MAX_DOWNLOAD_BYTES = 2 * 1024 * 1024

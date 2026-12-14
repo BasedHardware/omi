@@ -6,7 +6,9 @@ Covers: Enrollment, subscription entitlements, middleware validation, cache rout
 import hashlib
 from typing import Dict
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
+
+from tests.support.billing_stripe import read_subscription_endpoint
 
 import pytest
 from fastapi import Request
@@ -138,7 +140,7 @@ class TestBYOKSubscriptionEntitlements:
         monkeypatch.setattr(users.users_db, 'is_byok_active', lambda _uid: True)
         monkeypatch.setattr(users, 'request_has_llm_byok_key', lambda: False)
         monkeypatch.setattr(users, 'get_user_subscription', lambda _uid: subscription, raising=False)
-        monkeypatch.setattr(users, 'reconcile_basic_plan_with_stripe', lambda _uid, _subscription, **kwargs: None)
+        monkeypatch.setattr(users, 'reconcile_basic_plan_with_stripe', AsyncMock(return_value=None))
         monkeypatch.setattr(users, 'get_user_valid_subscription', lambda _uid: subscription, raising=False)
         monkeypatch.setattr(
             users,
@@ -165,9 +167,7 @@ class TestBYOKSubscriptionEntitlements:
         monkeypatch.setattr(users, 'neo_grandfather_until', lambda _subscription: None)
         monkeypatch.setattr(users, 'wire_plan_for_client', lambda plan, _platform, _version, _identity_version: plan)
 
-        response = users.get_user_subscription_endpoint(
-            request=Request({'type': 'http', 'headers': []}), uid='llm-byok-user'
-        )
+        response = read_subscription_endpoint(request=Request({'type': 'http', 'headers': []}), uid='llm-byok-user')
 
         assert response.subscription.plan == PlanType.basic
         assert response.transcription_seconds_limit == 18000
@@ -182,7 +182,7 @@ class TestBYOKSubscriptionEntitlements:
 
         monkeypatch.setattr(users.users_db, 'get_user_valid_subscription', lambda *a, **k: None)
 
-        response = users.get_user_subscription_endpoint(
+        response = read_subscription_endpoint(
             request=Request({'type': 'http', 'headers': []}), uid='validated-byok-user'
         )
 
@@ -197,7 +197,7 @@ class TestBYOKSubscriptionEntitlements:
         monkeypatch.setattr(users.users_db, 'is_byok_active', lambda _uid: True)
         monkeypatch.setattr(users, 'request_has_llm_byok_key', lambda: False)
         monkeypatch.setattr(users, 'get_user_subscription', lambda _uid: subscription, raising=False)
-        monkeypatch.setattr(users, 'reconcile_basic_plan_with_stripe', lambda _uid, _subscription, **kwargs: None)
+        monkeypatch.setattr(users, 'reconcile_basic_plan_with_stripe', AsyncMock(return_value=None))
         monkeypatch.setattr(users, 'get_user_valid_subscription', lambda _uid: subscription, raising=False)
         monkeypatch.setattr(
             users,
@@ -224,7 +224,7 @@ class TestBYOKSubscriptionEntitlements:
         monkeypatch.setattr(users, 'neo_grandfather_until', lambda _subscription: None)
         monkeypatch.setattr(users, 'wire_plan_for_client', lambda plan, _platform, _version, _identity_version: plan)
 
-        response = users.get_user_subscription_endpoint(
+        response = read_subscription_endpoint(
             request=Request({'type': 'http', 'headers': []}), uid='deepgram-only-user'
         )
 
@@ -251,9 +251,7 @@ class TestBYOKSubscriptionEntitlements:
         # A divergent free-tier overlay must not replace the actual paid budget.
         monkeypatch.setattr(users, 'get_basic_plan_limits', lambda: users.PlanLimits(transcription_seconds=18000))
 
-        response = users.get_user_subscription_endpoint(
-            request=Request({'type': 'http', 'headers': []}), uid='synthetic'
-        )
+        response = read_subscription_endpoint(request=Request({'type': 'http', 'headers': []}), uid='synthetic')
         assert response.subscription.plan == PlanType.unlimited
         assert response.subscription.features == ['byok']
         assert response.subscription.limits.insights_gained is None

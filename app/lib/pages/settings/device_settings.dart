@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:omi/pages/phone_calls/phone_calls_feature.dart';
+import 'package:omi/pages/settings/phone_call_settings_page.dart';
 
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:provider/provider.dart';
@@ -34,6 +36,7 @@ import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/utils/sync/audio_pipeline_status.dart';
+import 'package:omi/services/capture/capture_mute_source.dart';
 import 'package:omi/services/devices.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/connectors/rayban_meta_connection.dart';
@@ -41,7 +44,7 @@ import 'package:omi/services/services.dart';
 import 'package:omi/services/sync_health_watchdog.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/analytics/intercom.dart';
-import 'package:omi/utils/device.dart';
+import 'package:omi/utils/help_articles.dart';
 import 'package:omi/utils/error_message.dart';
 import 'package:omi/utils/firmware_update_build_policy.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -131,13 +134,13 @@ class _DeviceSettingsState extends State<DeviceSettings> {
   Future<void> _loadDeviceFeatures() async {
     final deviceProvider = context.read<DeviceProvider>();
     // BtDevice.empty() (id '') is the nothing-remembered sentinel, not a device to connect to.
-    if (deviceProvider.pairedDevice?.id.isEmpty ?? true) return;
+    if (!deviceProvider.isConnected || (deviceProvider.pairedDevice?.id.isEmpty ?? true)) return;
     final connection = await ServiceManager.instance().device.ensureConnection(deviceProvider.pairedDevice!.id);
     if (connection == null) return;
     final features = await connection.getFeatures();
     final hasDimming = (features & OmiFeatures.ledDimming) != 0;
     final hasMicGain = (features & OmiFeatures.micGain) != 0;
-    final hasButtonTaps = (features & OmiFeatures.buttonTaps) != 0;
+    final hasButtonTaps = connection.supportsButtonTaps;
     if (!mounted) return;
     setState(() {
       _hasDimmingFeature = hasDimming;
@@ -354,15 +357,7 @@ class _DeviceSettingsState extends State<DeviceSettings> {
       await IntercomManager.instance.displayChargingArticle(deviceName);
       return;
     }
-    final String url;
-    if (deviceName == 'Omi DevKit 2') {
-      url = 'https://www.omi.me/pages/charging-devkit2';
-    } else if (DeviceUtils.isDefaultOmiName(deviceName)) {
-      url = 'https://www.omi.me/pages/charging-omi';
-    } else {
-      url = 'https://www.omi.me/pages/charging';
-    }
-    final uri = Uri.parse(url);
+    final uri = HelpArticle.charging(deviceName).url;
     if (await canLaunchUrl(uri)) {
       await launchUrl(uri, mode: LaunchMode.externalApplication);
     }
@@ -553,10 +548,8 @@ class _DeviceSettingsState extends State<DeviceSettings> {
             if (hasTaps) tripleTapRow,
           ],
           if (hasTaps) longPressRow,
-        ] else ...[
-          singleTapRow,
+        ] else
           doubleTapRow,
-        ],
         if (_isDimRatioLoaded && _hasDimmingFeature == true)
           OmiSettingsRow(
             leading: const FaIcon(FontAwesomeIcons.lightbulb),
@@ -593,8 +586,7 @@ class _DeviceSettingsState extends State<DeviceSettings> {
       children: [
         // The interactive tutorial teaches CV1 button behaviour. DevKit, Glass and Neo share
         // DeviceType.omi, so gate on the GATT model as well.
-        if (connected?.type == DeviceType.omi &&
-            DeviceUtils.isOmiCv1(modelNumber: paired?.modelNumber, deviceName: connected?.name))
+        if (provider.supportsInteractiveTutorial)
           OmiSettingsRow(
             leading: const FaIcon(FontAwesomeIcons.graduationCap),
             title: l10n.deviceTutorial,
@@ -633,11 +625,26 @@ class _DeviceSettingsState extends State<DeviceSettings> {
           ),
         OmiSettingsRow(
           leading: const FaIcon(FontAwesomeIcons.sdCard),
+          key: const ValueKey('settings_row_offlineSync'),
           title: l10n.offlineSync,
           trailing: pendingSeconds > 0 ? _PendingSyncChip(seconds: pendingSeconds) : null,
           showChevron: true,
-          onTap: () => openDeviceOfflineSync(context, provider),
+          onTap: () {
+            // Saved phone audio remains accessible even with a separate wearable backlog.
+            final sync = context.read<SyncProvider?>();
+            if (sync != null && sync.allWals.any((w) => w.storage == WalStorage.disk)) {
+              openOfflineSyncDetails(context, sync, phoneLocal: true, multiFileSync: provider.supportsMultiFileSync);
+            } else {
+              openDeviceOfflineSync(context, provider);
+            }
+          },
         ),
+        if (PhoneCallsFeature.visible)
+          OmiSettingsRow(
+              key: const ValueKey('settings_row_phoneCalls'),
+              leading: const FaIcon(FontAwesomeIcons.phone),
+              title: l10n.phoneCalls,
+              onTap: () => routeToPage(context, const PhoneCallSettingsPage())),
         // Language is chosen in one place; the device page links to it.
         OmiSettingsRow(
           key: const Key('device_transcription_language'),
@@ -752,6 +759,7 @@ class _DeviceSettingsState extends State<DeviceSettings> {
     final deviceStreaming = capture != null && deviceSource != null && deviceSource != 'phone';
 
     return Scaffold(
+      key: const ValueKey('settings_page_device'),
       backgroundColor: OmiColors.surface0,
       appBar: AppBar(leading: const OmiBackButton(), title: Text(context.l10n.deviceSettings)),
       body: ListView(
@@ -1010,9 +1018,9 @@ extension _DeviceLiveSections on _DeviceSettingsState {
     try {
       OmiHaptics.medium();
       if (capture.isPaused) {
-        await capture.resumeCapture();
+        await capture.resumeCapture(source: CaptureMuteSource.deviceSettings);
       } else {
-        await capture.pauseCapture();
+        await capture.pauseCapture(source: CaptureMuteSource.deviceSettings);
       }
     } catch (_) {
       if (mounted) OmiFeedback.error(context, context.l10n.somethingWentWrong);
@@ -1020,7 +1028,7 @@ extension _DeviceLiveSections on _DeviceSettingsState {
   }
 }
 
-/// How much recording is waiting on the device to be synced ("4m 10s"), in the warning colour.
+/// How much recording is waiting on the device to be synced ("4m 10s"). Neutral: the audio is safe on the device.
 class _PendingSyncChip extends StatelessWidget {
   const _PendingSyncChip({required this.seconds});
 
@@ -1030,10 +1038,10 @@ class _PendingSyncChip extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.sm, vertical: 6),
-      decoration: BoxDecoration(color: OmiColors.warning.withValues(alpha: 0.15), borderRadius: OmiRadius.pillAll),
+      decoration: BoxDecoration(color: OmiColors.surface2, borderRadius: OmiRadius.pillAll),
       child: Text(
         OmiDuration.compact(seconds, context.l10n),
-        style: OmiType.footnote.copyWith(color: OmiColors.warning, fontWeight: FontWeight.w500),
+        style: OmiType.footnote.copyWith(color: OmiColors.textSecondary, fontWeight: FontWeight.w500),
       ),
     );
   }

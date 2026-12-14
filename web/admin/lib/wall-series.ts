@@ -82,6 +82,7 @@ import {
   ledgerThrough,
   usableLedger,
   ledgerAllInByDay,
+  ledgerFixedCloudByDay,
   ledgerCostFrame,
   ledgerVariableMargin,
   tvCostSource,
@@ -1406,8 +1407,8 @@ function ledgerHealthFrames(
 }
 
 /** Plans on the margin chart, as FinOps plan ids: Neo (legacy), Unlimited,
- * Pro, Plus, Architect, Free. Every other FinOps segment (`unattributed`,
- * `none`, a retired id) is the unattributed row. */
+ * Pro, Plus, Architect, Free. System has its own cost row. Other FinOps
+ * segments (`unattributed`, `none`, a retired id) go to the unattributed row. */
 export const MARGIN_PLANS = [
   "unlimited",
   "unlimited_v2",
@@ -1440,7 +1441,7 @@ function marginFramesFromTotals(
   allIn: Map<string, number>,
   now: Date
 ) {
-  const known = new Set<string>(MARGIN_PLANS);
+  const known = new Set<string>([...MARGIN_PLANS, "system"]);
   const rows: Row[] = [];
   // The panel window is now − MARGIN_DAYS (`timeFrom` 35d), so the day
   // MARGIN_DAYS back starts at 00:00Z before it and can never render. When
@@ -1474,6 +1475,7 @@ function marginFramesFromTotals(
       row[`${plan}Pct`] =
         revenue > 0 ? round((100 * (revenue - cost)) / revenue, 1) : null;
     }
+    if (plans.system) row.systemCost = round(allocated(plans.system));
     row.unattributedCost = round(
       segments
         .filter(([plan]) => !known.has(plan))
@@ -1494,7 +1496,7 @@ function ledgerMarginFrames(
   ledger: LedgerHistory | undefined,
   allInByDay: ReadonlyMap<string, number>
 ): Row[] {
-  const known = new Set<string>(MARGIN_PLANS);
+  const known = new Set<string>([...MARGIN_PLANS, "system"]);
   const settled = settledLedgerPlans(ledger, allInByDay);
   return Array.from(settled.entries()).map(([day, plans]) => {
     const row: Row = { date: ts(day), allInTotal: round(allInByDay.get(day)!) };
@@ -1508,6 +1510,11 @@ function ledgerMarginFrames(
       row[`${plan}Margin`] = round(revenue - cost);
       row[`${plan}Pct`] =
         revenue > 0 ? round((100 * (revenue - cost)) / revenue, 1) : null;
+    }
+    const system = plans.get("system");
+    if (system) {
+      row.systemCost = system.allIn / 100;
+      row.systemVariableCost = system.variable / 100;
     }
     const other = Array.from(plans).filter(([plan]) => !known.has(plan));
     row.unattributedCost = other.reduce((sum, [, p]) => sum + p.allIn, 0) / 100;
@@ -1598,10 +1605,10 @@ export const DELTA_STRIPS: Record<string, string[]> = {
   activation: ["activation", "capture"],
   retention: ["retained", "established"],
   revenue: ["mrr", "arpmau", "hardware"],
-  health: ["netCost", "costPerMau"],
+  health: ["fixedCloud", "costPerMau"],
 };
 const RATE_KEYS = new Set(["activation", "capture", "retained", "established"]);
-const UP_IS_BAD = new Set(["netCost", "costPerMau"]);
+const UP_IS_BAD = new Set(["netCost", "fixedCloud", "costPerMau"]);
 /** Invisible tone markers the Grafana strip colors by (regex value mappings). */
 export const GOOD_MARK = "\u200b";
 export const BAD_MARK = "\u2060";
@@ -1670,9 +1677,9 @@ export function headlineFrames(
         : [];
   }
   if (tvCostSource() === "ledger") {
-    // All-in/day is the ledger's newest renderable day (the Cost vs revenue
-    // chart's last bar), against the calendar day before it; a gap day is no
-    // prior, and no ledger day is "—", never $0.
+    // All-in/day and Prod fixed cloud/day are the ledger's newest renderable day
+    // (the Cost vs revenue chart's last bar), against the calendar day before it;
+    // a gap day is no prior, and no ledger day is "—", never $0.
     const allIn = ledgerAllInByDay(legs.ledger);
     const last = Array.from(allIn.keys()).sort().at(-1);
     const priorDay = last && isoDay(shiftDay(new Date(ts(last)), -1));
@@ -1684,6 +1691,21 @@ export function headlineFrames(
           { date: last, value: allIn.get(last)! }
         )
       : [];
+    const fixedCloud = ledgerFixedCloudByDay(legs.ledger);
+    const lastFc = Array.from(fixedCloud.keys()).sort().at(-1);
+    const priorFcDay = lastFc && isoDay(shiftDay(new Date(ts(lastFc)), -1));
+    frames.fixedCloud = lastFc
+      ? pair(
+          priorFcDay && fixedCloud.has(priorFcDay)
+            ? { date: priorFcDay, value: fixedCloud.get(priorFcDay)! }
+            : undefined,
+          { date: lastFc, value: fixedCloud.get(lastFc)! }
+        )
+      : [];
+  } else {
+    // Legacy rollback mode (OMI_TV_COST_SOURCE=legacy): feed Health's cost stat
+    // and delta strip from netCost so rollback retains the legacy All-in/day figure.
+    frames.fixedCloud = frames.netCost ?? [];
   }
   // Money: the live book is the stat; the delta is the same-source FinOps
   // 7-day change, so the known FinOps gaps do not show up as growth.
@@ -1767,6 +1789,9 @@ export function headlineFrames(
   for (const keys of Object.values(DELTA_STRIPS))
     for (const key of keys)
       if (!frames[key]?.length) frames[key] = [{ date: through, value: null }];
+  // Keep legacy netCost slot populated when empty for rollback compatibility.
+  if (!frames.netCost?.length)
+    frames.netCost = [{ date: through, value: null }];
   frames.deltas = [];
   for (const [column, keys] of Object.entries(DELTA_STRIPS)) {
     const strip: Row = {};

@@ -10,7 +10,7 @@ import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/other/temp.dart';
 
 /// Home entry to the questions only the user can answer. With none waiting it draws nothing: the
-/// applied-change history lives in Activity, behind Home's bell.
+/// applied-change history lives in Activity, under Notifications & Display.
 ///
 /// Review replaced the older single-purpose prompt cards (the speaker prompt card was deleted on
 /// 2026-10-23). While Review is off or not yet known it draws nothing.

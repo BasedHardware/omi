@@ -58,9 +58,11 @@ export type LedgerGroup =
 const VARIABLE = new Set<string>(VARIABLE_GROUPS);
 
 /** Named non-GCP-service lines → their TV group (contract table). `gcp:*`
- * service lines go by class: variable = GCP usage, fixed = GCP fixed; every
- * all-in `saas_*` class line (product runtime, engineering tooling, unknown,
- * PostHog, …) is SaaS & infra. */
+ * service lines go by class: variable = GCP usage, fixed = GCP fixed. The
+ * `saasInfra` group (legend "Non-GCP infra") holds infra_non_gcp only: under
+ * Option A (2026-12-06) every `saas_*` line is memo, and a `saas_*` line still
+ * flagged into all-in is not infra, so it falls back to Other fixed by its
+ * flags (counted, never dropped). */
 const LINE_GROUP: Record<string, LedgerGroup> = {
   gcp_vertex_ai: "llm",
   gcp_gemini_api: "llm",
@@ -89,6 +91,8 @@ export const LEDGER_DETAIL: Record<string, string> = {
   saas_coding_plans: "codingPlansMemo",
   gcp_vertex_provisioned_throughput: "ptMemo",
   gcp_dev: "devMemo",
+  // One-off GCP charges, memo: null on every day the ledger writes no such line.
+  gcp_one_time: "gcpOneTimeMemo",
   // basis_class `crosscheck`: a model beside a measured line, never a cost.
   stt_modulate_modelled: "modulateModelled",
 };
@@ -117,9 +121,9 @@ export function ledgerGroup(
   if (cls === "memo" || cls === "crosscheck") return null;
   if (l.line.startsWith("gcp:"))
     return cls === "variable" ? "gcpUsage" : "gcpFixed";
-  // SaaS & infra is a fixed group: a saas_* line flagged variable follows its
-  // flags (Other variable) so variable cost never stacks inside a fixed group.
-  const known = l.line.startsWith("saas_") ? "saasInfra" : LINE_GROUP[l.line];
+  // Option A makes every saas_* line memo (null above); one still flagged
+  // all-in has no table entry and falls back to Other fixed/variable.
+  const known = LINE_GROUP[l.line];
   if (known && VARIABLE.has(known) === (cls === "variable")) return known;
   return cls === "variable" ? "otherVariable" : "otherFixed";
 }
@@ -159,12 +163,16 @@ export function ledgerDayGap(
     ].map((v) => v.trim())
   );
   versions.delete(LEDGER_BASIS);
+  // margin_daily marks a current-version day not current only while it still
+  // holds pre-Option-A saas_* cost rows (not restated since 2026-12-06).
+  if (!margin.currentBasis && !versions.size)
+    return "old method (pre-Option A SaaS rows, not yet restated)";
   if (!margin.currentBasis || versions.size)
     return `old method (basis ${
       Array.from(versions).sort().join(", ") || margin.basisVersion || "none"
     })`;
   if (!margin.complete)
-    return "incomplete (billing_export, llm_openai or saas_product_runtime missing)";
+    return "incomplete (billing_export, llm_openai, mercury or stripe_fees_subscription missing)";
   // in_margin_basis implies in_all_in from this basis on; a row breaking that
   // would stack variable cost outside the all-in total.
   if (
@@ -258,11 +266,43 @@ export function ledgerAllInByDay(ledger: LedgerHistory | undefined) {
   return out;
 }
 
+/** Option A Prod Fixed Cloud USD/day per renderable day (gap days absent, never 0).
+ * Reads `margin_daily.fixed_cloud_usd`. When the explicit column is absent on an
+ * older view, sums only permitted fixed cloud lines (`gcp:*` and `infra_non_gcp`),
+ * and omits the day (unavailable, never $0) when none are present. */
+export function ledgerFixedCloudByDay(ledger: LedgerHistory | undefined) {
+  ledger = usableLedger(ledger);
+  const lines = linesByDay(ledger);
+  const out = new Map<string, number>();
+  for (const m of ledger?.margin ?? []) {
+    const dayLines = lines.get(m.day) ?? [];
+    if (ledgerDayGap(m, dayLines) != null) continue;
+    if (m.fixedCloudUsd != null) {
+      out.set(m.day, m.fixedCloudUsd);
+      continue;
+    }
+    const permitted = dayLines.filter(
+      (l) =>
+        lineClass(l) === "fixed" &&
+        (l.line.startsWith("gcp:") || l.line === "infra_non_gcp")
+    );
+    if (permitted.length === 0) continue;
+    out.set(
+      m.day,
+      permitted.reduce((sum, l) => sum + l.usd, 0)
+    );
+  }
+  return out;
+}
+
 /** The `cost` frame: one row per ledger day, last `days` days. Stacked fields
  * per group, `variableTotal` (a line), `allInTotal` = `total`, `memoTotal`
  * (tooltip only; margin_daily.memo_usd, basis_class = 'memo' rows only),
  * `revenuePerDay`, and per-vendor detail (crosscheck lines here only). A gap day keeps its
- * date (and revenue, which no cost basis changes) with every cost field null. */
+ * date (and revenue, which no cost basis changes) with every cost field null. A
+ * group with no spend lines stays null on a complete day too — never a
+ * fabricated $0; `gap: null` is what tells a consumer the groups are final, and
+ * the recorded Grafana fixture consumes exactly that shape. */
 export function ledgerCostFrame(
   ledger: LedgerHistory | undefined,
   days: number
@@ -322,7 +362,9 @@ const shortDay = (day: string) =>
 /**
  * The Variable margin tile (ruling, review r2): the headline is ALWAYS the
  * latest usable day's margin_daily `variable_margin_pct_7d` (reported, cash
- * MRR), usable by `ledgerDayGap`, the rule the cost chart uses. The hourly
+ * MRR), beside that day's `trial_adjusted_variable_margin_pct_7d` (a labelled
+ * forecast; null while margin_daily has no trial credit for the window),
+ * usable by `ledgerDayGap`, the rule the cost chart uses. The hourly
  * meter never supplies it and never adds a point. The series ends at that
  * day; its source line names the date, and a newer day that is not usable is
  * named as a gap. No usable day, or no readable ledger, is no headline.
@@ -348,8 +390,14 @@ export function ledgerVariableMargin(
           return {
             date: ts(m.day),
             marginPct: ok ? round(m.variableMarginPct7d, 1) : null,
+            trialAdjustedMarginPct: ok
+              ? round(m.trialAdjustedVariableMarginPct7d, 1)
+              : null,
             allInMarginPct: ok ? round(m.allInMarginPct7d, 1) : null,
             dayMarginPct: ok ? round(m.variableMarginPct, 1) : null,
+            dayTrialAdjustedMarginPct: ok
+              ? round(m.trialAdjustedVariableMarginPct, 1)
+              : null,
             live: 0,
             costPerMonth:
               ok && m.variableUsd7d != null
@@ -375,7 +423,7 @@ export function ledgerVariableMargin(
     ? "Ledger unavailable"
     : !headline
     ? "No usable ledger day"
-    : `Settled · ${shortDay(headline.day)}${
+    : `7d settled · ${shortDay(headline.day)}${
         newerGap ? ` · ${shortDay(newerGap.m.day)} gap` : ""
       }`;
   const pct = (v: number | null | undefined) =>
@@ -389,6 +437,8 @@ export function ledgerVariableMargin(
         headline
           ? `headline ${headline.day}: variable ${pct(
               headline.variableMarginPct7d
+            )}, trial-adjusted ${pct(
+              headline.trialAdjustedVariableMarginPct7d
             )}, all-in ${pct(headline.allInMarginPct7d)}`
           : "no usable day",
         newerGap ? `${newerGap.m.day} not usable: ${newerGap.gap}` : null,

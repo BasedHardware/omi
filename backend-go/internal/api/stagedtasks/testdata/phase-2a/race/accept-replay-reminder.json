@@ -1,0 +1,40 @@
+{
+  "check": {
+    "outbox_rows": 1,
+    "task_integration_job_admitted": false
+  },
+  "given": {
+    "admitted_task_id": "task_expected",
+    "newly_resolved": false,
+    "point_read_status": "pending"
+  },
+  "phase": "2b",
+  "route": "POST /v1/staged-tasks/detail/promote",
+  "schedule": [
+    "Read pending Candidate",
+    "Admit initializing reminder job",
+    "Concurrent accept wins",
+    "Accept transaction replays winner receipt"
+  ],
+  "variants": [
+    {
+      "activate": [
+        "task_expected"
+      ],
+      "cancel": [],
+      "receipt_task_id": "task_expected"
+    },
+    {
+      "activate": [
+        "task_winner"
+      ],
+      "cancel": [
+        "task_expected"
+      ],
+      "readmit": [
+        "task_winner"
+      ],
+      "receipt_task_id": "task_winner"
+    }
+  ]
+}

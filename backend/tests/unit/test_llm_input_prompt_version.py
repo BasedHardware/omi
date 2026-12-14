@@ -25,6 +25,8 @@ PROMPT_SOURCES: dict[str, tuple[str, ...]] = {
     'notes': (
         'utils/summary_quality.py',
         'utils/llm/notes_agent_prompt.py',
+        'utils/llm/notes_agent_serving.py',
+        'utils/conversations/notes_agent_tools.py',
         'config/notes_detail.py',
         'utils/llm/conversation_notes_prompts.py',
         'utils/llm/notes_packet.py',
@@ -43,6 +45,7 @@ PROMPT_SOURCES: dict[str, tuple[str, ...]] = {
         'utils/llm/conversation_prompt_context.py',
         'utils/llm/output_language.py',
         'utils/llm/conversation_processing.py',
+        'utils/conversations/followups_section.py',
         'utils/prompts.py',
         'models/structured.py',
         'models/structured_extraction.py',
@@ -90,10 +93,31 @@ PINNED: dict[str, dict[str, str]] = {
         # from the sources and a prompt swap in conversation_processing.py that never ran for any account (no mode
         # or cohort was ever bound), so prompt inputs and output are unchanged.
         'notes-11': 'ad4467431b6707c53ec21fa11e69573834d30a61a12532aa232cf51d998a96c3',
+        # SCA-4852 notes-12, re-pinned on the merge with main (main's ACTION_ITEMS_V2 removal touches the sources).
+        'notes-12': '59b0ae12d0921fffe2bd9582a382519a96acc4baab7f860b2f3988354a1adcc1',
+        # notes-13 includes the main L1 prompt addition and the lane's serving prompt sources.
+        'notes-13': '11abd3db2138577df401c16faf8dc5a3555e08c46905c9290793358974ca9e74',
+        # notes-14 adds optional volatile quality_rules in utils/llm/conversation_processing.py.
+        'notes-14': 'b450459e4ca2059ee0bd6be3f7c34d4f8e28afd7769d65f893c0f22e30dbfe37',
+        # notes-15 adds the voice-work task rule and the "Follow-ups mentioned" section (followups_section.py).
+        'notes-15': '91c5330abb9f170896c8b053906807dd473ae246b615da52142c0389dff21aa1',
+        # notes-16 adds the single-subject title rule to OUTPUT_RULES in utils/llm/notes_output_contract.py.
+        # Re-pinned in place (SCA-5512): the notes turn now reroutes once off a provider route the account's
+        # data policy excludes (utils/llm/conversation_processing.py). That only replaces a call that previously
+        # raised, so successful inputs keep identical prompt text and output and notes-16 checkpoints stay reusable.
+        'notes-16': '9ec480ff8ceea21d0aaba1b369e41ff4e97073b682d05e78bb4e7a62b1eac528',
+        # notes-17 applies normalized output-language instructions to every notes writer.
+        # SCA-9051 re-pins notes-17 for agent packet source coverage and aligned
+        # post-generation language filtering. Existing checkpoints stay reusable.
+        'notes-17': 'b42113b70df072cac813bc946335a2d37ed3bb47bcf2b4e8aec156211678cf0f',
     },
     # SCA-6066 changes model dispatch authorization. Admitted calls use the
     # same prompt inputs and output schema, so existing L1 checkpoints remain reusable.
-    'l1': {'l1-1': 'a942e46fd3b975523d8401106347db495b7185d287fb8c3b203e698029283e0d'},
+    # Refreshed in place (CONVERSATIONS_V3_QUALITY_GUARDS): the guarded prompt is read only by
+    # new_memories_extractor (offline scripts/rag). The reuse-keyed L1 paths (canonical extractor and external
+    # text) never read it, so their output is unchanged and l1-1 checkpoints must not be re-bought. Re-pinned
+    # again when utils/llm/memories.py moved its prompt imports to module scope (no prompt text changed).
+    'l1': {'l1-1': '38995173b2461faf48563b59647ed0353fcf49b78ea2d22913805146c12d04d5'},
 }
 
 

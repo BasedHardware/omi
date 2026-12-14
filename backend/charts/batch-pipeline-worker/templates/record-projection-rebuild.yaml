@@ -1,0 +1,95 @@
+{{- /* Temporary playback repair. Disable recordProjectionRebuild.enabled when the queue retires. */}}
+{{- if and .Values.enabled .Values.recordProjectionRebuild.enabled (eq .Values.stage "prod") (eq .Release.Namespace "prod-omi-backend") }}
+{{- $root := . }}
+{{- $repair := .Values.recordSealRepair }}
+{{- range $mode, $schedule := dict "consume" "* * * * *" "sweep" "*/2 * * * *" "census" "5 * * * *" }}
+{{- if or (ne $mode "sweep") $root.Values.recordProjectionRebuild.sweepEnabled }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: record-projection-{{ $mode }}
+spec:
+  schedule: {{ $schedule | quote }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 60
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 115
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: record-projection-rebuild
+            service_name: record-projection-{{ $mode }}
+        spec:
+          serviceAccountName: {{ required "existing worker KSA required" $root.Values.serviceAccountName }}
+          restartPolicy: Never
+          {{- with $repair.nodePool }}
+          nodeSelector:
+            cloud.google.com/gke-nodepool: {{ . | quote }}
+          {{- end }}
+          {{- with $repair.tolerations }}
+          tolerations:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: projection
+              image: "{{ $root.Values.recordProjectionRebuild.imageRepository | default $root.Values.image.repository | required "repair image repository required" }}@{{ $root.Values.recordProjectionRebuild.imageDigest | default $root.Values.image.digest | required "repair image digest required" }}"
+              command: [python, scripts/record_projection_rebuild_job.py]
+              args: [{{ $mode | quote }}]
+              ports:
+                - {name: metrics, containerPort: 9090}
+              env:
+                - {name: FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED, value: {{ $root.Values.firstWeekSummaryGuaranteeEnabled | quote }}}
+                - {name: OMI_ENV_STAGE, value: prod}
+                - {name: OMI_FIRESTORE_DATA_PLANE_PROJECT, value: {{ $root.Values.dataPlaneProject | quote }}}
+                {{- with $root.Values.firestoreDatabaseId }}
+                - {name: FIRESTORE_DATABASE_ID, value: {{ . | quote }}}
+                # Named Firestore databases require an explicit customer project.
+                - {name: OMI_CUSTOMER_DATA_PROJECT, value: {{ $root.Values.dataPlaneProject | quote }}}
+                {{- end }}
+                - {name: PUSHER_PROJECTION_DEBT_DURABLE_ENABLED, value: {{ $repair.projectionDebtDurableEnabled | quote }}}
+                - {name: RECORD_PROJECTION_SWEEP_ENABLED, value: {{ $root.Values.recordProjectionRebuild.sweepEnabled | quote }}}
+                - {name: BUCKET_BATCH_PIPELINE, value: {{ $root.Values.bucket | quote }}}
+                - {name: HOME, value: /tmp}
+                - name: ENCRYPTION_SECRET
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ required "worker secretName required" $root.Values.secretName }}
+                      key: ENCRYPTION_SECRET
+              resources:
+                requests: {cpu: "1", memory: 2Gi}
+                limits: {cpu: "2", memory: 4Gi}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: [ALL]}
+              volumeMounts:
+                - {name: tmp, mountPath: /tmp}
+          volumes:
+            - name: tmp
+              emptyDir: {sizeLimit: 64Mi}
+{{- end }}
+{{- end }}
+---
+apiVersion: monitoring.googleapis.com/v1
+kind: PodMonitoring
+metadata:
+  name: record-projection-rebuild
+spec:
+  selector:
+    matchLabels: {app.kubernetes.io/name: record-projection-rebuild}
+  targetLabels:
+    fromPod:
+      - {from: service_name, to: service_name}
+  endpoints:
+    - {port: metrics, interval: 15s, path: /metrics}
+{{- end }}

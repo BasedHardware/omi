@@ -22,6 +22,7 @@ from google.cloud.firestore_v1.types import (
     CommitResponse,
     Document,
     DocumentMask,
+    DocumentTransform,
     Precondition,
     Value,
     Write,
@@ -47,8 +48,9 @@ from database.batch_privacy_cert import (
 from database.batch_privacy_write_cache import TOKENLESS, invalidate_tokenless
 from database.batch_privacy_late_intents import late_sweep_writes
 from database.privacy_check_metrics import ACCOUNT_AUTHORITY_WRITES
+from utils.observability.queue_flow import record_queue_rows
 from utils.executors import db_executor, run_blocking
-from database.home_feed_writer import augment_home_writes, affects_home, bulk_erasure_scope
+from database.home_feed_writer import augment_home_writes, affects_home, bulk_erasure_scope, known_dirty_receipts
 from database.batch_privacy_attempt import CONVERSATION_AUTHORITY_FIELDS, TOKEN_FIELD, SCHEMA_FIELD, TOKEN_SCHEMA
 
 # Protobuf builds this class dynamically; the installed module has no typed declaration.
@@ -111,7 +113,7 @@ def _changes_answer(write: Any, fields: frozenset[str]) -> bool:
     # An upsert can change document existence even when its field mask is only
     # metadata. Only a masked update whose precondition proves existence may be
     # excluded, and only when no mask or transform path is a privacy field.
-    if write.delete or not _proves_existence(write) or not Write.pb(write).HasField('update_mask'):
+    if not write.update.name or not _proves_existence(write) or not Write.pb(write).HasField('update_mask'):
         return True
     paths = [*write.update_mask.field_paths, *(t.field_path for t in write.update_transforms)]
     return any(path.split('.', 1)[0].strip('`') in fields for path in paths)
@@ -177,8 +179,13 @@ def _account_write_group(write: Write, family: str) -> str | None:
     return None
 
 
-def _written_epoch(write: Write, path: str, *, create: bool = False) -> int | None:
-    if write.update.name != path or write.update_transforms:
+def _written_epoch(write: Write, path: str, *, create: bool = False, go_revision: bool = False) -> int | None:
+    if write.update.name != path:
+        return None
+    expected = DocumentTransform.FieldTransform(
+        field_path='go_revision', set_to_server_value=DocumentTransform.FieldTransform.ServerValue.REQUEST_TIME
+    )
+    if write.update_transforms and (not go_revision or list(write.update_transforms) != [expected]):
         return None
     current = write.current_document
     creates_document = Precondition.pb(current).WhichOneof('condition_type') == 'exists' and not current.exists
@@ -220,7 +227,7 @@ def account_write_observations(request: Any) -> list[tuple[str, str, bool]]:
             receipt_path = _write_path(receipt)
             receipt_prefix = f'{owner}/{ACCOUNT_OPERATIONS}/'
             receipt_id = receipt_path.removeprefix(receipt_prefix)
-            epoch = _written_epoch(stamp, owner)
+            epoch = _written_epoch(stamp, owner, go_revision=True)
             certified = (
                 epoch is not None
                 and _written_epoch(head, f'{owner}/{ACCOUNT_STATE_COLLECTION}/{ACCOUNT_HEAD}') == epoch
@@ -253,14 +260,18 @@ def token_write(path: str) -> Write:
     )
 
 
-def augment_commit(request: Any, *, invalidations: set[str] | None = None) -> tuple[Any, int]:
-    writes = (request.get('writes') if isinstance(request, dict) else request.writes) or ()
+def augment_commit(
+    request: Any, *, invalidations: set[str] | None = None, sweep_counts: list[int] | None = None
+) -> tuple[Any, int]:
+    # Normalize dictionary requests before comparing with the protobuf writes
+    # produced by the Home hook. The unchanged path still returns the original.
+    writes = [Write(write) for write in request.get('writes') or ()] if isinstance(request, dict) else request.writes
     count = len(writes)
-    home_writes = augment_home_writes(writes)
+    home_writes = augment_home_writes(writes, known_dirty_receipts(request))
     tokens = authority_tokens(writes)
     if invalidations is not None:
         invalidations.update(tokens)
-    if not tokens and len(home_writes) == count:
+    if not tokens and len(home_writes) == count and all(a == b for a, b in zip(writes, home_writes)):
         return request, count
     prepared = CommitRequest(request)
     del prepared.writes[:]
@@ -271,7 +282,10 @@ def augment_commit(request: Any, *, invalidations: set[str] | None = None) -> tu
     # no generation, blocked or purging field is changed by this masked write.
     prepared.writes.extend(token_write(path) for path in sorted(tokens))
     if tokens:
-        prepared.writes.extend(late_sweep_writes(writes))
+        intents = late_sweep_writes(writes)
+        prepared.writes.extend(intents)
+        if sweep_counts is not None:
+            sweep_counts.append(len(intents))
     # Preserve expanded atomic batches. The installed list-projection writer
     # already emits >500 writes in a Commit (covered by emulator tests). The
     # server owns request-size/transaction limits; never split the request or
@@ -302,11 +316,12 @@ def _wrap_commit(original: Any) -> Any:
         attempt = enforce_certificate_commit(source, kwargs)
         try:
             invalidations: set[str] = set()
-            prepared, count = augment_commit(source, invalidations=invalidations)
+            sweeps = []
+            prepared, count = augment_commit(source, invalidations=invalidations, sweep_counts=sweeps)
         except BaseException:
             end_certificate_attempt(attempt)  # nothing was sent
             raise
-        return prepared, count, source, invalidations, attempt
+        return prepared, count, source, invalidations, attempt, sum(sweeps)
 
     def response(value, count):
         if len(value.write_results) == count:
@@ -319,7 +334,7 @@ def _wrap_commit(original: Any) -> Any:
 
         @functools.wraps(original)
         async def async_wrapped(client, request=None, **kwargs):
-            prepared, count, source, invalidations, attempt = prepare(request, kwargs)
+            prepared, count, source, invalidations, attempt, sweeps = prepare(request, kwargs)
             try:
                 result = await original(client, request=prepared, **kwargs)
             except BaseException as error:
@@ -331,6 +346,8 @@ def _wrap_commit(original: Any) -> Any:
                     await run_blocking(db_executor, invalidate_tokenless, invalidations, result.commit_time)
                 except Exception as error:
                     _invalidation_failed(error)
+            if sweeps:
+                record_queue_rows('privacy_late_erasure', 'in', sweeps)
             _observe_account_writes(source)
             return response(result, count)
 
@@ -340,7 +357,7 @@ def _wrap_commit(original: Any) -> Any:
 
         @functools.wraps(original)
         def sync_wrapped(client, request=None, **kwargs):
-            prepared, count, source, invalidations, attempt = prepare(request, kwargs)
+            prepared, count, source, invalidations, attempt, sweeps = prepare(request, kwargs)
             try:
                 result = original(client, request=prepared, **kwargs)
             except BaseException as error:
@@ -352,6 +369,8 @@ def _wrap_commit(original: Any) -> Any:
                     invalidate_tokenless(invalidations, result.commit_time)
                 except Exception as error:
                     _invalidation_failed(error)
+            if sweeps:
+                record_queue_rows('privacy_late_erasure', 'in', sweeps)
             _observe_account_writes(source)
             return response(result, count)
 

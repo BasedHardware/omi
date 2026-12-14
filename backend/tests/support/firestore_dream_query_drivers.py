@@ -185,7 +185,7 @@ registry_extension = SimpleNamespace(
             reason='Discovery streams only through candidate_page (allowlist mode reads listed user documents by explicit ref instead); its chunked get_all calls read explicit document refs in bounded transactions that only initialize due rows and a cursor. SDK queue races are exercised in test_dream_queue_emulator.',
             expect_observed=False,
             # The size-based due-time calculation adds no reads.
-            body_digest='181a3b7a0aab77caaa4908b554df6eaac7a6781084d228c2316a5c9a07134839',
+            body_digest='75ed5ca88b62580c1c80b0ea7774afc89955538cbc36349c1f396e6f6d436193',
         ),
     },
     SKIPS={},

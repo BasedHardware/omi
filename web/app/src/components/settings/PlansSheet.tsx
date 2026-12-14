@@ -45,7 +45,7 @@ interface PlansSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   subscription: UserSubscription | null;
-  onSubscriptionUpdate: () => void;
+  onSubscriptionUpdate: (cancellationConfirmed?: boolean) => void;
   cachedPlans?: PricingOption[] | null;
 }
 
@@ -260,10 +260,11 @@ export function PlansSheet({
       const result = await cancelSubscription();
       // The endpoint answers a recorded cancellation with status "ok".
       if (result?.status === 'ok') {
-        onSubscriptionUpdate();
+        onSubscriptionUpdate(true);
         setShowCancelConfirm(false);
         onOpenChange(false);
       } else {
+        if (result?.status === 'conflict') onSubscriptionUpdate();
         setError(result?.message || 'Failed to cancel subscription');
       }
     } catch (err) {

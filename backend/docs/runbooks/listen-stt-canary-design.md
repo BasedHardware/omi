@@ -40,14 +40,14 @@ same window. Exclude planned drain closes, require 25 remaining closes per
 arm, and trip when closes per observed socket-hour exceed three times the
 incumbent's rate. Normalizing by exposure lets the arms carry different
 weights without making a larger arm look less healthy solely from volume.
-Health or capacity failure trips immediately. Promotion requires a
-completed bake, complete telemetry, and at least 1,000 eligible observations
-per arm for each of STT, stream errors, and reconnects. The one-sided 99%
-upper bound on candidate minus incumbent must be at most 0.5 percentage
-points for STT and stream errors, and 1 percentage point for reconnects.
-Insufficient evidence or an upper bound above its margin holds the stage.
-At the documented 25% median volume of about 28 candidate STT sessions
-per 20 minutes, the stage holds on the observation floor alone.
+Health or capacity failure trips immediately. Promotion requires a complete
+bake and both arms at or above the gross STT trip floor. The receipt reports
+the fine STT bound. Stream errors and reconnects each have a stage-specific
+floor and an upper-bound margin. The provisional defaults are 1,000 eligible
+observations per arm and margins of 0.5 and 1 percentage points respectively.
+Release calibrates those settings from SCA-6630 before enabling the lane.
+Insufficient evidence or an exact-signal upper bound above its margin holds
+the same share.
 
 Supply `stream_errors` and `reconnects` on each receipt arm as
 `{"bad": count, "total": eligible_count}` using the exact rollout counters
@@ -62,7 +62,13 @@ the snapshot fingerprint and preserves unrelated path matchers.
 
 The protected Listen workflow's `canary-permissions` mode runs only
 the readback job, with the pinned main SHA and existing prod WIF identity.
-It checks the named map, both backend services and both zonal NEG sets.
+The standalone readback checks the named map, slot A's backend and zonal
+NEGs, and whether the job identity can create a backend in the project.
+The first weighted stage brings up slot B with zero route weight and waits
+for its standalone zonal NEGs. If its backend is absent, the job creates it
+with the slot A settings, attaches the four slot B NEGs, and applies and
+verifies the existing Listen Cloud Armor policy. Only then does the job
+read back both slots' permissions and ask Release for its first decision.
 Its receipt distinguishes a missing resource from an omitted permission
 and refuses all unresolved results. The release owner can dispatch it
 after workflow review and merge by setting `environment=prod` and
@@ -76,10 +82,45 @@ under release name `prod-omi-backend-listen-slot-b`. The distinct release
 selector and NEG keep it separate from the serving endpoints. It reuses
 the existing workload identity and starts with HPA disabled.
 
-Deployment still needs an authorized route writer, stage and drain
-orchestration, and a dispatch-recorded rollback target. Both slots must
-expose the exact reconnect and stream-error series after the off-peak
-instrumentation roll before peak activation.
+The `weighted` dispatch requires the protected production environment,
+an immutable image, the admitted main workflow SHA and
+`LISTEN_CANARY_ENABLED=true`. The flag defaults off. Conventional deploy
+and rollback use the live single-backend route to select the active release.
+Private-env migration uses the serving release. Evidence and image-only
+operations independently verify the settled route before using an exact
+release name. Existing proofs without a slot identify slot A.
+A rollback dispatch with an unfinished journal restores the recorded
+incumbent, including during the 100% watch before commit. After commit it
+verifies the promoted route and resumes draining the old incumbent.
+Monitoring uses per-slot HPA and NEG coverage. The NEG exporter service
+account needs `compute.urlMaps.get` for the named route so its alerts cover
+only backends receiving traffic.
+
+Release dispatches weighted mode with `omi-deploy-prod listen-canary SHA`.
+The Release host retains the backend-listen change lease through the run.
+For each forward shift the job uploads one immutable
+`listen-canary-request-RUN_ID-ATTEMPT-FROM-TO` artifact. Release reads the
+artifact during the run and updates the private decision object
+`listen-canary/admission/v1/RUN_ID/ATTEMPT.json` with a generation precondition.
+Both sides configure `LISTEN_CANARY_DECISION_BUCKET` to the bucket named by
+Release and Access. The job reads only the exact object through its existing
+GCP workload identity. The deploy job's GitHub token permissions are unchanged.
+
+The object and decision bind the workflow SHA, run and attempt. The decision
+also binds the transition, its nonce and the request deadline. The job
+records consumption and the generation in the conditional rollout journal
+before writing the route. The decision must be used before the request
+deadline, and the stage remains under its recorded lease and minute-by-minute
+withdrawal checks during the bake. A denied, unreadable or mismatched decision
+or a timeout restores the recorded incumbent. Rollback makes no request.
+Release checks the final `listen-canary-receipt-RUN_ID-ATTEMPT` artifact for
+the verified serving slot and digest.
+
+The 100% step follows a successful 90% comparison and starts a 20-minute
+watch against the last incumbent reading. After that watch, the promoted
+slot serves and the old slot drains. Both slots must expose the exact
+reconnect and stream-error series after the off-peak instrumentation roll
+before peak activation. Release records the 24-hour follow-up reading.
 
 ## Coordinator-owned STT experiment
 
@@ -186,3 +227,71 @@ renderer supports explicit env overrides; the soak manifest sets the proposed
 flag true. **They do not establish that the image recognizes it.** Coordinator
 must verify that implementation before merge-first deployment. Full enablement
 is a subsequent config PR aligned across chart and runtime overlay.
+
+## Off-peak instrumentation receipt
+
+Release pins the reviewed merge source and admitted digest, then uses the
+approved off-peak Listen Helm path with the existing production gates. Keep
+slot B at zero for the incumbent instrumentation roll. Record the dispatch
+and drain bounds, the Helm revision, and continuous readiness intervals for
+every serving pod, including the retiring revision. Retain the source records
+for the readiness intervals with the deployment evidence.
+
+From `backend/` with the read-only `OMI_PROMETHEUS_TOKEN`, run
+`python3 -m scripts.listen_rollout_receipt INPUT.json > receipt.json` once
+the final observation has had 150 seconds for settlement and another 120
+seconds for ingestion. The JSON input uses the following fields.
+
+- `run_url`, `control_sha`, `image_source_sha`, `image_digest` and
+  `helm_revision` from the approved roll.
+- `dispatch`, `drain_end`, `start` and `end` as ISO 8601 UTC timestamps.
+  Choose a stable 5–30 minute observation window aligned to UTC five-minute
+  boundaries. The same bounds apply to each arm.
+- `arms`, a map from serving slots to their pinned pod-template hashes. Supply
+  only slot A on the dark incumbent roll. Supply both slots for a simultaneous
+  parity reading.
+- `pods`, the complete rollout inventory from five minutes before dispatch
+  through the final scrape observation. Each entry contains `pod`, `backend`
+  (slot), `revision` (pod-template hash), `ready`, and an optional `retired`
+  timestamp. Include retiring pods through the end of their serving interval.
+- Optional `guard_stage` for an off-peak two-arm reading, with the pinned
+  `candidate` slot, `share` percentage and the release controller's independent
+  `capacity_healthy` boolean. Extract `guard_evidence` from a complete receipt
+  and pass it to `python3 -m scripts.listen_canary_guard`.
+
+The command exits 2 and emits a partial receipt when evidence is incomplete.
+Per-revision scrape counts use the dispatch-pinned inventory and verify fresh
+successful scrapes and fresh Redis snapshots at 15-second evaluation cadence.
+The stable-arm counters use sampled endpoint deltas. Existing STT and close
+families are included for comparison using Prometheus `increase` estimates.
+The session-branch rows join actual live provider dispatch and explicit
+STT initialization/terminal branches to the existing session outcome at the
+same session seam. `no_transcript` with an ordinary terminal branch still
+needs investigation. Its cause cannot be read out of a close code.
+
+The selected slot is assigned by the workload. Upgrade observations include
+ASGI refusals and exceptions before accept. Upgrade failures that stop at the
+load balancer before reaching a pod require independent load-balancer
+evidence. A capture resumes when the same authenticated capture ID sends
+decoded audio within 120 seconds of an observed end. Correlation uses a
+short-lived opaque key in Redis. The original slot and revision stay on the
+settled event. Missing capture identity and ambiguous ends remain
+unclassified. The SIGTERM drain marker plus a 1012 close identifies planned
+drain, with distinct outcomes for a resumed capture and a drain without a
+capture ID. The latter is unclassified for the fleet reconnect rate. The
+receipt contains aggregate counts only.
+
+The two-arm reconnect comparison uses reconnected plus ended as its eligible
+population. The 95% classifiability gate covers all ends per arm and includes
+planned drains without a capture ID among the unknowns. The fleet maximum
+evaluates five-minute windows at 15-second cadence from dispatch through drain,
+includes planned reconnects, and uses the same settlement offset for every
+window. Deduplicate the shared socket-end counters by taking the maximum per
+slot, revision and outcome across fresh exporters before differencing. Use
+the same cadence and offset for the subsequent peak comparison.
+
+On the first carrier install, a retiring revision without this instrumentation
+leaves the dispatch-through-drain maximum blank. Keep that receipt for
+readiness and stable incumbent evidence. A subsequent approved off-peak roll
+with both revisions instrumented can supply the comparable fleet maximum.
+The dark lane and protected permission gates remain governed by Release.

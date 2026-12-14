@@ -954,13 +954,24 @@ def test_older_overlapping_run_repairs_newer_provider_state_before_acknowledging
     assert db.docs[_event_path("newer")]["status"] == MemoryOutboxStatus.delivered.value
 
 
-def test_barriers_settle_without_item_hydration_or_external_side_effect():
+def test_barriers_settle_without_item_hydration_or_external_side_effect(monkeypatch):
+    from utils.observability import queue_flow
+
+    ages = []
+    monkeypatch.setattr(queue_flow, "observe_drain_age", lambda *args: ages.append(args))
     projection = _event("projection-barrier", memory_id=None, action="barrier")
     vector = _event(
         "vector-barrier",
         event_type=MemoryOutboxEventType.vector_sync,
         memory_id=None,
         action="barrier",
+    )
+    created = {
+        _event_path("projection-barrier"): NOW - timedelta(days=2),
+        _event_path("vector-barrier"): NOW - timedelta(hours=2),
+    }
+    monkeypatch.setattr(
+        _FakeSnapshot, "create_time", property(lambda snap: created.get(snap.reference.path)), raising=False
     )
     db = _db(projection, vector)
     calls = []
@@ -973,9 +984,12 @@ def test_barriers_settle_without_item_hydration_or_external_side_effect():
         now=NOW,
     )
 
+    assert len(ages) == len(created)
+    assert set(ages) == {("memory_outbox", stamp, "done") for stamp in created.values()}
     assert result["delivered_count"] == 2
     assert result["barrier_count"] == 2
     assert calls == []
+    assert db.docs[_event_path("projection-barrier")]["expires_at"] == NOW + timedelta(days=7)
     assert db.docs[_event_path("projection-barrier")]["settled_reason"] == "barrier"
     assert db.docs[_event_path("vector-barrier")]["settled_reason"] == "barrier"
 

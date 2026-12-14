@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/models/sync_state.dart';
@@ -46,12 +47,14 @@ class WalSyncs implements IWalSync {
   int _ringGeneration = 0;
   int? _ringPassGeneration;
   bool Function()? _shouldDrainRing;
+  ValueListenable<bool>? _ringForegroundState;
   bool _independentDrainAllowed = true;
   bool _retryRingAfterSettlement = false;
   int _uploadCancellation = 0;
   int get uploadCancellation => _uploadCancellation;
   int get ringCancellation => _ringGeneration;
   bool _ringPausedByUser = false;
+  bool _manualRetry = false;
   int _clearHolds = 0;
   int _clearHoldEpoch = 0;
 
@@ -143,14 +146,19 @@ class WalSyncs implements IWalSync {
     return usesIndependentRingDrain ? 'on' : 'holdout';
   }
 
+  /// The capture device attached to the drains right now, or null while none is connected.
+  String? get attachedDeviceId => _device?.id;
+
   String? get fleetRingDeviceId => isRingBufferFirmware(_resolvedFirmware) ? _device?.id : null;
 
   void configureRingDrain(
     bool Function() shouldDrain, {
     bool independentDrainAllowed = true,
+    ValueListenable<bool>? foregroundState,
     void Function()? onDurableChunk,
   }) {
     _shouldDrainRing = shouldDrain;
+    _ringForegroundState = foregroundState;
     _independentDrainAllowed = independentDrainAllowed;
     _ringPausedByUser = false;
     ring.independentDiscovery = ringDrainRecoveryEnabled && independentDrainAllowed;
@@ -161,6 +169,7 @@ class WalSyncs implements IWalSync {
   void disableRingDrain() {
     _dropClearHolds();
     _shouldDrainRing = null;
+    _ringForegroundState = null;
     ring.independentDiscovery = false;
     ring.onDurableChunk = null;
     _cancelRingDrain();
@@ -228,7 +237,15 @@ class WalSyncs implements IWalSync {
       await ring.refreshWalsFromDevice();
       if (!current() || discoveryOnly || !(manual || _shouldDrainRing?.call() == true)) return false;
       if ((await ring.getMissingWals()).isEmpty || !current()) return false;
-      final release = await _keepAlive.acquireScoped();
+      final foreground = _ringForegroundState;
+      final release = foreground == null
+          ? await _keepAlive.acquireScoped()
+          : await _keepAlive.acquireForTransfer(
+              foreground: foreground,
+              onBackgroundLeaseLost: () {
+                if (current()) _cancelRingDrain();
+              },
+            );
       try {
         if (!current()) return false;
         DebugLogManager.logInfo('Sync Phase 0: Ring-buffer sync', {'fw': _resolvedFirmware ?? ''});
@@ -299,7 +316,9 @@ class WalSyncs implements IWalSync {
 
   bool get hasLegacySdReadRejection => _usesLegacySdcard && _sdcardSync.hasReadRejection;
 
-  void prepareLegacySdRetry() {
+  /// A user retry: the next [syncAll] reads the ring as a manual sync.
+  void prepareManualRetry() {
+    _manualRetry = true;
     if (_usesLegacySdcard) _sdcardSync.prepareManualRetry();
   }
 
@@ -537,8 +556,11 @@ class WalSyncs implements IWalSync {
       _phoneSync.deleteAllCorruptedWals(onProgress: onProgress);
 
   /// Bounded phone-only drain used while iOS/Android grants background time.
-  Future<SyncLocalFilesResponse?> syncLiveCaptureOnly({IWalSyncProgressListener? progress}) =>
-      _phoneSync.syncLiveCaptureOnly(progress: progress);
+  Future<SyncLocalFilesResponse?> syncLiveCaptureOnly({
+    IWalSyncProgressListener? progress,
+    Duration? maxCaptureAge,
+  }) =>
+      _phoneSync.syncLiveCaptureOnly(progress: progress, maxCaptureAge: maxCaptureAge);
 
   @override
   void start() {
@@ -564,6 +586,8 @@ class WalSyncs implements IWalSync {
     // A Manage Storage clear owns the stores; the caller retries after release.
     if (_clearHolds > 0) return null;
     _isCancelled = false;
+    final manual = _manualRetry;
+    _manualRetry = false;
     var resp = SyncLocalFilesResponse(newConversationIds: [], updatedConversationIds: []);
 
     final allMissing = await getMissingWals();
@@ -572,6 +596,8 @@ class WalSyncs implements IWalSync {
       'sdcard': allMissing.where((w) => w.storage == WalStorage.sdcard).length,
       'flashPage': allMissing.where((w) => w.storage == WalStorage.flashPage).length,
       'phone': allMissing.where((w) => w.storage == WalStorage.disk || w.storage == WalStorage.mem).length,
+      'onDeviceOnly': allMissing.where((w) => w.onDeviceOnly).length,
+      'processing': walProcessingCounts(allMissing),
     });
 
     if (_isCancelled) return resp;
@@ -599,7 +625,7 @@ class WalSyncs implements IWalSync {
     StackTrace? deviceStack;
     try {
       if (!usesIndependentRingDrain) {
-        await _downloadDeviceSources(progress: progress);
+        await _downloadDeviceSources(progress: progress, manual: manual);
       }
     } catch (error, stack) {
       // Device protocols own their bounded first-data/idle deadlines and settle
@@ -647,7 +673,7 @@ class WalSyncs implements IWalSync {
     return resp;
   }
 
-  Future<void> _downloadDeviceSources({IWalSyncProgressListener? progress}) async {
+  Future<void> _downloadDeviceSources({IWalSyncProgressListener? progress, bool manual = false}) async {
     // Phase 0: New offline storage sync, gated by firmware version.
     //   fw >= 3.0.20  -> ring-buffer protocol (RingStorageSync)
     //   fw 3.0.17–.19 -> multi-file LittleFS protocol (StorageSync)
@@ -662,7 +688,7 @@ class WalSyncs implements IWalSync {
         Logger.debug("WalSyncs: Phase 0 - Ring-buffer sync (fw=$fwVersion)");
         DebugLogManager.logInfo('Sync Phase 0: Ring-buffer sync', {'fw': fwVersion ?? ''});
         progress?.onWalSyncedProgress(0.0, phase: SyncPhase.downloadingFromDevice);
-        await _ringSync.syncAll(progress: progress);
+        await _ringSync.syncAll(progress: progress, manual: manual);
       }
     } else if (_canProbeMultiFile) {
       await _storageSync.refreshWalsFromDevice();

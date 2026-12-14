@@ -24,6 +24,9 @@ DEFAULT_MANIFEST = ROOT / 'backend/deploy/runtime_env.yaml'
 ConfigDict = dict[str, Any]
 _DEPLOY_CLOUD_RUN_ENV_SEPARATORS = frozenset({',', '\n', '\r', '\u2028', '\u2029'})
 DESKTOP_CONVERSATIONS_V3_ENV_NAMES = ('CONVERSATIONS_V3', 'CONVERSATIONS_V3_STAGE', 'CONVERSATIONS_V3_FIRST_APP_BUILD')
+# desktop-backend's Firestore database (SCA-6184). Its deploy workflows pass these through from the
+# manifest like every other runtime, so the cutover is one manifest edit; absent means (default).
+DESKTOP_FIRESTORE_DATABASE_ENV_NAMES = ('FIRESTORE_DATABASE_ID', 'OMI_FIRESTORE_DATA_PLANE_DATABASE_ID')
 
 # Env names that once carried an exportable service-account key (or the path to one). A service
 # pinned to an attached runtime identity drops them in the same deploy: its runtime SA deliberately
@@ -310,6 +313,14 @@ def main() -> int:
                 '\n'.join(
                     f'{name}={_escape_deploy_cloud_run_env_value(desktop_env[name])}'
                     for name in DESKTOP_CONVERSATIONS_V3_ENV_NAMES
+                    if name in desktop_env
+                ),
+            )
+            _emit_output(
+                'firestore_database_env_vars',
+                '\n'.join(
+                    f'{name}={_escape_deploy_cloud_run_env_value(desktop_env[name])}'
+                    for name in DESKTOP_FIRESTORE_DATABASE_ENV_NAMES
                     if name in desktop_env
                 ),
             )

@@ -1,0 +1,3 @@
+{
+  "change": "Reduce unnecessary Bluetooth polling and background wakeups during wearable use."
+}

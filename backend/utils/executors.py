@@ -45,6 +45,7 @@ import importlib
 import logging
 import os
 import queue
+import sys
 import threading
 from collections import deque
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -54,6 +55,7 @@ from typing import Any, Callable, Coroutine, Dict, List, ParamSpec, TypeVar, cas
 from prometheus_client import REGISTRY, Gauge
 from config.backend_sync_workers import worker_budget, worker_directory
 from config.occasion_conversations import LIFECYCLE_V2_MODE_ENV
+from utils.executor_marks import holds_provider_permit
 from config.refactor_modes import serving_for
 
 logger = logging.getLogger(__name__)
@@ -345,10 +347,12 @@ from_segments_executor = MonitoredThreadPoolExecutor(
     thread_name_prefix="from-segments",
 )
 # Isolate read-only enrichment calls which can outlive their stage waiter.
+# Covers every active from_segments (8), ios_from_segments (4), and
+# macos_from_segments (8) worker plus headroom for abandoned reads.
 from_segments_enrichment_executor = MonitoredThreadPoolExecutor(
     name="from_segments_enrichment",
-    max_workers=8,
-    max_queue_size=4,
+    max_workers=20,
+    max_queue_size=8,
     wait_on_saturation=True,
     thread_name_prefix="from-segments-enrichment",
 )
@@ -360,6 +364,14 @@ ios_from_segments_executor = MonitoredThreadPoolExecutor(
     max_queue_size=4,
     wait_on_saturation=True,
     thread_name_prefix="ios-from-segments",
+)
+# The same for keyed macOS uploads, kept apart so long Mac notes cannot hold up iOS.
+macos_from_segments_executor = MonitoredThreadPoolExecutor(
+    name="macos_from_segments",
+    max_workers=8,
+    max_queue_size=4,
+    wait_on_saturation=True,
+    thread_name_prefix="macos-from-segments",
 )
 # Optional per-window LID must not hold the shared sync coordination pool.
 # Bound outstanding calls; run_blocking awaits capacity without blocking a loop.
@@ -382,6 +394,31 @@ cleanup_executor = MonitoredThreadPoolExecutor(name="cleanup", max_workers=4, th
 # front of account wipes on cleanup's four workers.
 erasure_executor = MonitoredThreadPoolExecutor(name="erasure", max_workers=20, thread_name_prefix="erasure")
 storage_executor = MonitoredThreadPoolExecutor(name="storage", max_workers=128, thread_name_prefix="storage")
+# Revalidation is the bounded fan-out after batch identity decoding. Keep it
+# shared across conversations so concurrent passes cannot each create a pool.
+BATCH_IDENTITY_REVALIDATION_WORKERS = 8
+# Helpers are offered once per run. A full queue would leave a run to read alone
+# for its whole stage; unused entries are cancelled, so a long queue costs little.
+BATCH_IDENTITY_QUEUE = 512
+batch_identity_revalidation_executor = MonitoredThreadPoolExecutor(
+    name="batch_identity_revalidation",
+    max_workers=BATCH_IDENTITY_REVALIDATION_WORKERS,
+    max_queue_size=BATCH_IDENTITY_QUEUE,
+    wait_on_saturation=True,
+    thread_name_prefix="batch-identity-revalidation",
+)
+# Reference lookups before that decoding. Apart from revalidation, so one long
+# conversation's lookups cannot hold up another's last check before saving.
+# Each run also reads on its own thread: N runs in a process make at most N + 8
+# lookups at once and one run at most 9. Runs in their last check share the other
+# eight threads, so both stages together stay within N + 16.
+batch_identity_lookup_executor = MonitoredThreadPoolExecutor(
+    name="batch_identity_lookup",
+    max_workers=BATCH_IDENTITY_REVALIDATION_WORKERS,
+    max_queue_size=BATCH_IDENTITY_QUEUE,
+    wait_on_saturation=True,
+    thread_name_prefix="batch-identity-lookup",
+)
 # Optional playback discovery cannot consume mandatory custody/readback workers.
 # Its process coordinator admits at most two calls; this pool has no queue.
 playback_metadata_executor = MonitoredThreadPoolExecutor(
@@ -440,11 +477,14 @@ _ALL_EXECUTORS = [
     from_segments_executor,
     from_segments_enrichment_executor,
     ios_from_segments_executor,
+    macos_from_segments_executor,
     record_language_executor,
     postprocess_executor,
     cleanup_executor,
     erasure_executor,
     storage_executor,
+    batch_identity_revalidation_executor,
+    batch_identity_lookup_executor,
     playback_metadata_executor,
     playback_debt_executor,
     speaker_tag_verify_executor,
@@ -730,7 +770,13 @@ def _log_background_failure(name: str, future: "Future[Any]") -> None:
     # grouping the account state as a crash at the openai SDK frame.
     halt_class = getattr(error, 'omi_byok_halt_class', None)
     if isinstance(halt_class, str) and halt_class:
-        logger.warning('background task %s halted reason=%s', name, halt_class)
+        logger.warning(
+            'background task %s halted reason=%s: byok=true failure_class=%s route=background_task/%s',
+            name,
+            halt_class,
+            halt_class,
+            name,
+        )
         return
     # A BYOK provider failure is the user's own provider account state, not a
     # server fault: one structured WARNING, never a traceback at ERROR.
@@ -747,7 +793,7 @@ def _log_background_failure(name: str, future: "Future[Any]") -> None:
 
 
 def _classify_byok_halt_in_context(fn: Callable[P, T]) -> Callable[P, T]:
-    """Run *fn* and, on failure, classify a raw BYOK quota halt while the
+    """Run *fn* and, on failure, classify a raw BYOK provider failure while the
     task's propagated contextvars (validated BYOK keys) are still live.
 
     The conversation boundary answers the same classification as a typed 429;
@@ -767,11 +813,24 @@ def _classify_byok_halt_in_context(fn: Callable[P, T]) -> Callable[P, T]:
             # into the GPU worker runtime image closure.
             gateway_error_contract = importlib.import_module('utils.llm.gateway_error_contract')
 
-            if gateway_error_contract.is_byok_quota_error(error):
-                setattr(error, 'omi_byok_halt_class', 'byok_quota')
+            failure = gateway_error_contract.classify_byok_provider_failure(error)
+            if failure is not None:
+                setattr(error, 'omi_byok_halt_class', failure.failure_class)
             raise
 
     return run
+
+
+def bind_privacy_worker(ctx: contextvars.Context, *, hold: bool = True) -> Any:
+    """SCA-3508: bind a copied context to the running privacy permit, if any.
+
+    A permit scope can exist only once ``database.batch_privacy_cert`` is loaded,
+    so an unloaded module means no scope and nothing is imported here (no cycle,
+    no extra closure for runtimes that never load it). ``hold=False`` binds a task
+    that makes no provider call: it keeps no hold and its requests walk live.
+    """
+    cert = sys.modules.get('database.batch_privacy_cert')
+    return cert.bind_worker(ctx, hold=hold) if cert is not None else None
 
 
 def submit_with_context(
@@ -781,10 +840,16 @@ def submit_with_context(
 
     Callers overwhelmingly discard the Future, so a raised exception would otherwise
     be retained on it and never surface. The done callback logs it instead; callers
-    that do read the Future keep their own handling.
+    that do read the Future keep their own handling. Inside a privacy pre-call
+    permit scope the Future is tracked, so the permit's drain count outlives a
+    caller that stops waiting (SCA-3508), unless *fn* is marked
+    ``utils.executor_marks.no_provider_call``.
     """
     ctx = contextvars.copy_context()
+    worker = bind_privacy_worker(ctx, hold=holds_provider_permit(fn))
     future = executor.submit(ctx.run, _classify_byok_halt_in_context(fn), *args, **kwargs)
+    if worker is not None:
+        worker.track(future)
     future.add_done_callback(functools.partial(_log_background_failure, getattr(fn, '__name__', repr(fn))))
     return future
 
@@ -794,7 +859,10 @@ def submit_with_context_retry(
 ) -> Future[T]:
     """Sync fire-and-forget admission with a bounded retry queue on saturation."""
     ctx = contextvars.copy_context()
+    worker = bind_privacy_worker(ctx, hold=holds_provider_permit(fn))
     future = cast(Future[T], executor.submit_when_available(ctx.run, fn, *args, **kwargs))
+    if worker is not None:
+        worker.track(future)
     future.add_done_callback(functools.partial(_log_background_failure, getattr(fn, '__name__', repr(fn))))
     return future
 
@@ -891,6 +959,17 @@ def start_background_task(
 
     task.add_done_callback(_done)
     return task
+
+
+def create_task_with_read_origin(coro: Coroutine[Any, Any, T], *, origin: str) -> asyncio.Task[T]:
+    """``asyncio.create_task`` whose Firestore reads record the constant ``origin`` (telemetry only).
+
+    Task creation copies the context, as in ``start_background_task``; the caller keeps the task.
+    """
+    from database.firestore_read_origin import read_origin
+
+    with read_origin(origin):
+        return asyncio.create_task(coro)
 
 
 def get_background_task_count() -> int:

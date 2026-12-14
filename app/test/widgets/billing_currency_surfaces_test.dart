@@ -83,9 +83,7 @@ _Usage _usage({bool jpy = false}) {
     transcriptionSecondsUsed: 0,
     transcriptionSecondsLimit: 18000,
     wordsTranscribedUsed: 0,
-    wordsTranscribedLimit: 0,
     insightsGainedUsed: 0,
-    insightsGainedLimit: 0,
   ));
   usage.debugSetAvailablePlans({
     'plans': [_row(_offer.yearly!), _row(_offer.monthly!)]
@@ -219,9 +217,7 @@ void main() {
           transcriptionSecondsUsed: 0,
           transcriptionSecondsLimit: 0,
           wordsTranscribedUsed: 0,
-          wordsTranscribedLimit: 0,
           insightsGainedUsed: 0,
-          insightsGainedLimit: 0,
           chatQuotaUnit: 'cost_usd',
           chatQuotaUsed: 18.25,
         ));
@@ -391,7 +387,7 @@ void main() {
       final l10n = AppLocalizations.of(tester.element(find.byType(CancelSubscriptionFlow)));
       await _tap(tester, find.text(l10n.cancelReasonTooExpensive));
       await _tap(tester, find.text(l10n.continueButton));
-      await _tap(tester, find.text(l10n.continueButton));
+      await _tap(tester, find.text(l10n.skipForNow));
       expect(find.textContaining(r'US$15.00'), findsOneWidget);
       await _capture(tester, '${tag}_retention');
     });

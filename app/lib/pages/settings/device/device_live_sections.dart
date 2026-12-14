@@ -36,7 +36,8 @@ class DeviceStatsRow extends StatelessWidget {
 
   /// What the audio pipeline is doing ([AudioPipelineStatus]). The third tile reads "Catching up"
   /// only while audio moves from the pendant; "Not uploading" or "Waiting for internet" while phone
-  /// audio cannot upload; otherwise On Device, naming phone audio that is uploading normally.
+  /// audio cannot upload; "Automatic upload off" while it waits for the user's Sync; otherwise On
+  /// Device, naming phone audio that is uploading normally.
   final AudioPipelineStatus pipeline;
 
   /// Opens On the Way. Set only when there is something there to see.
@@ -85,6 +86,13 @@ class DeviceStatsRow extends StatelessWidget {
             label: l10n.syncCardWaitingInternet,
             value: OmiDuration.compact(_minutes(pipeline.phoneSeconds), l10n),
             caption: l10n.deviceSafeOnPhone,
+            onTap: onOpenCatchUp,
+          ),
+        // The app will not start these uploads: the tile says so, as On the Way (which it opens) does.
+        AudioPipelineState.autoUploadOff => _StatTile(
+            key: const Key('device_stat_auto_upload_off'),
+            label: l10n.syncStatusAutoUploadOff,
+            value: OmiDuration.compact(_minutes(pipeline.phoneSeconds), l10n),
             onTap: onOpenCatchUp,
           ),
         // Nothing on the pendant: the phone's normal uploads are the figure, not "On Device 0s".

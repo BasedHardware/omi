@@ -495,8 +495,8 @@ class GeneratedExternalIntegration {
   final String chatMessagesTarget;
   final String? chatToolsManifestUrl;
   final bool isInstructionsUrl;
-  final Map<String, dynamic>? mcpOauthTokens;
   final String? mcpServerUrl;
+  final bool mcpSignInRequired;
   final String? setupCompletedUrl;
   final String? setupInstructionsFilePath;
   final String? triggersOn;
@@ -511,8 +511,8 @@ class GeneratedExternalIntegration {
     this.chatMessagesTarget = "app",
     this.chatToolsManifestUrl,
     this.isInstructionsUrl = true,
-    this.mcpOauthTokens,
     this.mcpServerUrl,
+    this.mcpSignInRequired = false,
     this.setupCompletedUrl,
     this.setupInstructionsFilePath,
     this.triggersOn,
@@ -529,8 +529,8 @@ class GeneratedExternalIntegration {
       chatMessagesTarget: _required(_readFieldValue<String>(_readField(json, const ["chat_messages_target"]), "chat_messages_target", _readString, requiredField: false, nullable: false, defaultValue: "app"), "chat_messages_target"),
       chatToolsManifestUrl: _readFieldValue<String>(_readField(json, const ["chat_tools_manifest_url"]), "chat_tools_manifest_url", _readString, requiredField: false, nullable: true),
       isInstructionsUrl: _required(_readFieldValue<bool>(_readField(json, const ["is_instructions_url"]), "is_instructions_url", _readBool, requiredField: false, nullable: false, defaultValue: true), "is_instructions_url"),
-      mcpOauthTokens: _readFieldValue<Map<String, dynamic>>(_readField(json, const ["mcp_oauth_tokens"]), "mcp_oauth_tokens", _readMap, requiredField: false, nullable: true),
       mcpServerUrl: _readFieldValue<String>(_readField(json, const ["mcp_server_url"]), "mcp_server_url", _readString, requiredField: false, nullable: true),
+      mcpSignInRequired: _required(_readFieldValue<bool>(_readField(json, const ["mcp_sign_in_required"]), "mcp_sign_in_required", _readBool, requiredField: false, nullable: false, defaultValue: false), "mcp_sign_in_required"),
       setupCompletedUrl: _readFieldValue<String>(_readField(json, const ["setup_completed_url"]), "setup_completed_url", _readString, requiredField: false, nullable: true),
       setupInstructionsFilePath: _readFieldValue<String>(_readField(json, const ["setup_instructions_file_path"]), "setup_instructions_file_path", _readString, requiredField: false, nullable: true),
       triggersOn: _readFieldValue<String>(_readField(json, const ["triggers_on"]), "triggers_on", _readString, requiredField: false, nullable: true),
@@ -548,8 +548,8 @@ class GeneratedExternalIntegration {
       'chat_messages_target': chatMessagesTarget,
       'chat_tools_manifest_url': chatToolsManifestUrl,
       'is_instructions_url': isInstructionsUrl,
-      'mcp_oauth_tokens': mcpOauthTokens,
       'mcp_server_url': mcpServerUrl,
+      'mcp_sign_in_required': mcpSignInRequired,
       'setup_completed_url': setupCompletedUrl,
       'setup_instructions_file_path': setupInstructionsFilePath,
       'triggers_on': triggersOn,

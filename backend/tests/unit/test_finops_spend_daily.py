@@ -6,12 +6,15 @@ import json
 import pathlib
 import re
 import shutil
+import sqlite3
+from contextlib import closing
 from types import SimpleNamespace
 
 import pytest
 
 FINOPS = pathlib.Path(__file__).resolve().parents[2] / 'scripts' / 'finops'
-FIXTURE = pathlib.Path(__file__).parent / 'fixtures' / 'finops' / 'spend_2026_11_04'
+FIXTURE = pathlib.Path(__file__).parent / 'fixtures' / 'finops' / 'spend_sample'
+SYNTHETIC_CONFIG = pathlib.Path(__file__).parent / 'fixtures' / 'finops' / 'synthetic_config'
 DAY = '2026-11-04'
 
 
@@ -26,6 +29,7 @@ def load(name):
 def modules(monkeypatch):
     monkeypatch.syspath_prepend(str(FINOPS))
     monkeypatch.delenv('FINOPS_AUTH', raising=False)
+    monkeypatch.setenv('FINOPS_CONFIG_DIR', str(SYNTHETIC_CONFIG))
     return SimpleNamespace(assemble=load('assemble_spend_daily'), loader=load('load_bigquery'))
 
 
@@ -38,7 +42,7 @@ def write(path, value):
 
 
 def test_projection_flags_cover_entire_taxonomy_and_match_embedded_classes(modules):
-    basis = json.loads(modules.assemble.BASIS.read_text())
+    basis = json.loads(modules.assemble.basis_path().read_text())
     generator = load('sync_spend_basis')
     assert basis['version']
     assert set(basis['lines']) == set(generator.TAXONOMY)
@@ -64,13 +68,41 @@ def test_projection_flags_cover_entire_taxonomy_and_match_embedded_classes(modul
     assert basis['version'] == modules.loader.MARGIN_BASIS_VERSION
 
 
+def test_pull_gcp_margin_class_sql_includes_variable_cloud_run_services():
+    pull_gcp = load('pull_gcp')
+    services = "('backend', 'backend-integration', 'backend-sync', 'desktop-backend')"
+    assert f"IFNULL(resource.name, '') IN {services}" in pull_gcp.MARGIN_CLASS_SQL
+    assert "backend-projection-pump" not in pull_gcp.MARGIN_CLASS_SQL
+
+
+@pytest.mark.parametrize(
+    ('sku', 'component'),
+    [
+        ('Cloud Firestore Read Ops', 'firestore_reads'),
+        ('Cloud Firestore Read Ops (named databases)', 'firestore_reads'),
+        ('Cloud Firestore Read Ops (named databases) Iowa', 'firestore_reads'),
+        ('Cloud Firestore Entity Writes (named databases) Iowa', 'firestore_other'),
+        ('Cloud Firestore Storage (named databases) Iowa', 'firestore_other'),
+    ],
+)
+def test_gcp_component_classifier_firestore_skus(tmp_path, sku, component):
+    classifier = load('pull_gcp').classifier(tmp_path / 'one_time_events.json')
+    # Run the Firestore branches locally. The rest of the CASE uses BigQuery-only syntax.
+    firestore_case = classifier.split(' firestore\n', 1)[1].split('--', 1)[0]
+    firestore_case = firestore_case.replace('sku.description', 'sku').replace('service.description', 'service')
+    with closing(sqlite3.connect(':memory:')) as db:
+        result = db.execute(f"SELECT CASE {firestore_case} END FROM (SELECT ? AS sku, 'App Engine' AS service)", (sku,))
+        assert result.fetchone() == (component,)
+
+
 def test_memo_lines_are_exactly_the_ruled_ones(modules):
-    lines = json.loads(modules.assemble.BASIS.read_text())['lines']
+    lines = json.loads(modules.assemble.basis_path().read_text())['lines']
     assert {line for line, rule in lines.items() if rule['basis_class'] == 'crosscheck'} == {'stt_modulate_modelled'}
     memo = {line for line, rule in lines.items() if not rule['in_all_in']}
     assert memo == {
         'gcp_vertex_provisioned_throughput',  # (a)
         'gcp_dev',
+        'gcp_one_time',  # one_time_events.json: dated one-off prod GCP charges
         'saas_anthropic_seats',  # (b)
         'saas_coding_plans',  # SCA-5477
         'xai',  # (c)
@@ -78,6 +110,10 @@ def test_memo_lines_are_exactly_the_ruled_ones(modules):
         'stripe_fees_other',  # (g)
         'stt_modulate_modelled',  # (f) cross-check
         'saas_company_overhead',  # ruling 18 class memo
+        'saas_product_runtime',  # David 2026-12-06 Option A (monthly P&L memo)
+        'saas_posthog',  # David 2026-12-06 Option A (monthly P&L memo)
+        'saas_engineering_tooling',  # David 2026-12-06 Split A cleanup / Option A (memo)
+        'saas_unknown',  # David 2026-12-06 Split A cleanup / Option A (memo)
         'saas_one_time',  # ruling 18
     }
     assert {'agent_tooling_claude_code', 'stripe_fees', 'openrouter', 'stt_modulate_cash', 'saas_tooling'}.isdisjoint(
@@ -91,49 +127,52 @@ def test_fixture_replays_the_2026_11_28_basis(modules, tmp_path):
     variable = {line: r['usd'] for line, r in rows.items() if r['in_margin_basis']}
     assert variable == pytest.approx(
         {
-            'gcp:firestore:usage': 478.10,
-            'gcp_vertex_ai': 22.65,
-            'gcp_gemini_api': 6.45,
-            'llm_openai': 295.68,
+            'gcp:firestore:usage': 120.0,
+            'gcp_vertex_ai': 15.0,
+            'gcp_gemini_api': 5.0,
+            'llm_openai': 80.0,
             'llm_anthropic_api': 0,
             'openrouter_run_rate': 0,
-            'stt_soniox': 8.2477,
-            'stt_modulate_run_rate': 200 / 30,
-            'stripe_fees_subscription': 200.0,
+            'stt_soniox': 12.50,
+            'stt_modulate_run_rate': 300 / 30,
+            'stripe_fees_subscription': 30.0,
         }
     )
-    basis = json.loads(modules.assemble.BASIS.read_text())
-    saas = modules.assemble.saas_split(basis['adjustments']['saas_classes'], DAY, 750.50, 0.0)
-    assert sum(saas.values()) == pytest.approx(750.50)  # the split preserves the SaaS run rate
+    basis = json.loads(modules.assemble.basis_path().read_text())
+    saas = modules.assemble.saas_split(basis['adjustments']['saas_classes'], DAY, 200.0, 0.0)
+    assert sum(saas.values()) == pytest.approx(200.0)  # the split preserves the SaaS run rate
     fixed = {line: r['usd'] for line, r in rows.items() if r['in_all_in'] and not r['in_margin_basis']}
     assert fixed == pytest.approx(
         {
             'gcp:app_engine': 0,
-            'gcp:compute_engine': 1202.75,
-            'infra_non_gcp': 3.41,
-            **{k: v for k, v in saas.items() if k not in ('saas_company_overhead', 'saas_one_time')},
+            'gcp:compute_engine': 300.0,
+            'infra_non_gcp': 10.0,
         }
     )
     memo = {line: r['usd'] for line, r in rows.items() if not r['in_all_in']}
     assert memo == pytest.approx(
         {
-            'gcp_vertex_provisioned_throughput': 299.58,
-            'gcp_dev': 0.31,
-            'stripe_fees_other': 81.84,
+            'gcp_vertex_provisioned_throughput': 50.0,
+            'gcp_dev': 1.0,
+            'stripe_fees_other': 10.0,
             'saas_anthropic_seats': 0,
             'saas_coding_plans': 0,
             'xai': 0,
             'replicate': 0,
             'saas_company_overhead': saas['saas_company_overhead'],
+            'saas_product_runtime': saas['saas_product_runtime'],
+            'saas_posthog': saas['saas_posthog'],
+            'saas_engineering_tooling': saas['saas_engineering_tooling'],
+            'saas_unknown': saas['saas_unknown'],
             'saas_one_time': saas['saas_one_time'],
         }
     )
-    assert saas['saas_company_overhead'] == pytest.approx((750.50 - saas['saas_one_time']) * 0.4853)
+    assert saas['saas_company_overhead'] == pytest.approx((200.0 - saas['saas_one_time']) * 0.40)
     assert all(r['basis_class'] == 'memo' for r in rows.values() if not r['in_all_in'])
     assert 'pinecone' not in rows  # no Pinecone invoice in the window: unavailable, never a rate card
     assert rows['llm_anthropic_api']['status'] == 'measured'
     detail = json.loads((tmp_path / 'spend_daily_gcp_sku.json').read_text())
-    assert sum(r['usd_net'] for r in detail) == pytest.approx(2009.84)
+    assert sum(r['usd_net'] for r in detail) == pytest.approx(491.0)
     assert all(r['basis_version'] == '2026-11-28.1' and r['inputs_settled'] for r in artifact['rows'])
     assert set(artifact['scopes']) >= {'rate_card', 'stripe_api', 'prometheus', 'mercury', 'billing_export'}
 
@@ -149,6 +188,255 @@ def test_gcp_usage_split_is_required_and_must_reconcile(modules, tmp_path):
     write(raw / 'gcp_day_margin_class.json', rows)
     with pytest.raises(ValueError, match='usage split 2026-11-04'):
         modules.assemble.assemble(raw, tmp_path / 'out', DAY, DAY, DAY)
+
+
+ONE_TIME_EVENTS = {
+    'events': [
+        {
+            'component': 'one_time_synthetic_backfill',
+            'date_from': '2026-11-03',
+            'date_to': '2026-11-04',
+            'service': 'App Engine',
+            'sku_like': 'Cloud Firestore Read Ops%',
+            'resource_like': '%/databases/synthetic-migration%',
+        },
+        {
+            'component': 'one_time_synthetic_restore',
+            'date_from': '2026-11-04',
+            'date_to': '2026-11-04',
+            'sku_like': '%Restore%',
+        },
+    ]
+}
+
+
+def _local_sql(expr):
+    """Make the one-time rule SQL runnable in sqlite (it uses only DATE, LIKE, IFNULL, =)."""
+    for bq_name, local in (
+        ('sku.description', 'sku'),
+        ('service.description', 'service'),
+        ('resource.global_name', 'resource_global_name'),
+        ('resource.name', 'resource_name'),
+    ):
+        expr = expr.replace(bq_name, local)
+    return expr
+
+
+def test_pull_gcp_one_time_predicate_matches_exactly_the_classifier_one_time_branches(tmp_path):
+    pull_gcp = load('pull_gcp')
+    events = tmp_path / 'one_time_events.json'
+    write(events, ONE_TIME_EVENTS)
+    predicate = _local_sql(pull_gcp.one_time_predicate(events))
+    case = _local_sql(pull_gcp.one_time_case(events))
+    samples = [
+        # (usage_start_time, service, sku, resource_global_name, resource_name)
+        ('2026-11-04 10:00:00', 'App Engine', 'Cloud Firestore Read Ops', '//x/databases/synthetic-migration', None),
+        (
+            '2026-11-03 00:00:00',
+            'App Engine',
+            'Cloud Firestore Read Ops (named databases)',
+            None,
+            '//x/databases/synthetic-migration-2',
+        ),
+        ('2026-11-05 00:00:00', 'App Engine', 'Cloud Firestore Read Ops', '//x/databases/synthetic-migration', None),
+        ('2026-11-04 10:00:00', 'App Engine', 'Cloud Firestore Read Ops', '//x/databases/(default)', None),
+        ('2026-11-04 10:00:00', 'App Engine', 'Cloud Firestore Backup Restore', None, None),
+        ('2026-11-04 10:00:00', 'Compute Engine', 'Synthetic Disk Restore', None, None),
+        ('2026-11-02 10:00:00', 'App Engine', 'Cloud Firestore Backup Restore', None, None),
+    ]
+    with closing(sqlite3.connect(':memory:')) as db:
+        db.execute('PRAGMA case_sensitive_like = ON')  # BigQuery LIKE is case-sensitive
+        db.execute('CREATE TABLE t (usage_start_time, service, sku, resource_global_name, resource_name)')
+        db.executemany('INSERT INTO t VALUES (?, ?, ?, ?, ?)', samples)
+        got = db.execute(f'SELECT {predicate}, CASE {case} ELSE NULL END FROM t ORDER BY rowid').fetchall()
+    assert [bool(flag) for flag, _ in got] == [True, True, False, False, True, True, False]
+    assert all(bool(flag) == (component is not None) for flag, component in got)  # same rules, same rows
+
+
+def test_pull_gcp_spend_inputs_carry_is_one_time_and_default_to_false(tmp_path):
+    pull_gcp = load('pull_gcp')
+    missing = tmp_path / 'absent.json'
+    assert pull_gcp.one_time_predicate(missing) == 'FALSE'
+    write(tmp_path / 'empty.json', {'events': []})
+    assert pull_gcp.one_time_predicate(tmp_path / 'empty.json') == 'FALSE'
+    events = tmp_path / 'one_time_events.json'
+    write(events, ONE_TIME_EVENTS)
+    predicate = pull_gcp.one_time_predicate(events)
+    for render in (pull_gcp.service_sku_sql, pull_gcp.margin_class_sql):
+        sql = render('t', 'WHERE TRUE', 'cost', events)
+        assert '%s AS is_one_time' % predicate in sql
+        assert '{' not in sql
+        assert pull_gcp.one_time_predicate(missing) + ' AS is_one_time' in render('t', 'WHERE TRUE', 'cost', missing)
+    assert 'GROUP BY 1,2,3,4,5 ' in pull_gcp.service_sku_sql('t', 'WHERE TRUE', 'cost', events)
+    assert 'GROUP BY 1, 2, 3, 4, 5, 6 ' in pull_gcp.margin_class_sql('t', 'WHERE TRUE', 'cost', events)
+
+
+def _one_time_raw(tmp_path, sku_rows=(), class_rows=(), split=None):
+    """The replay fixture plus one-time rows. `split` moves part of an existing row to one-time."""
+    raw = tmp_path / 'raw'
+    shutil.copytree(FIXTURE, raw)
+    sku = json.loads((FIXTURE / 'gcp_day_service_sku.json').read_text())
+    margin = json.loads((FIXTURE / 'gcp_day_margin_class.json').read_text())
+    if split:
+        sku_index, class_index, usd = split
+        for rows, index in ((sku, sku_index), (margin, class_index)):
+            moved = dict(rows[index], net=str(usd), is_one_time=True)
+            rows[index] = dict(rows[index], net=str(float(rows[index]['net']) - usd), is_one_time=False)
+            rows.append(moved)
+    write(raw / 'gcp_day_service_sku.json', sku + list(sku_rows))
+    write(raw / 'gcp_day_margin_class.json', margin + list(class_rows))
+    return raw
+
+
+def _view_totals(rows):
+    """margin_daily's sums (load_bigquery.MARGIN_DAILY_VIEW) over one day's rows."""
+    return dict(
+        variable=sum(r['usd'] for r in rows if r['in_margin_basis']),
+        all_in=sum(r['usd'] for r in rows if r['in_all_in']),
+        fixed_cloud=sum(
+            r['usd'] for r in rows if r['in_all_in'] and not r['in_margin_basis'] and not r['line'].startswith('saas_')
+        ),
+        memo=sum(r['usd'] for r in rows if r['basis_class'] == 'memo'),
+    )
+
+
+def test_one_time_variable_sku_moves_to_memo_and_out_of_usage_and_fixed(modules, tmp_path):
+    baseline = [r for r in replay(modules, tmp_path / 'base')['rows'] if r['date'] == DAY]
+    # 30 of the 100 prod Firestore Read Ops dollars are a dated one-off backfill.
+    raw = _one_time_raw(tmp_path, split=(0, 0, 30.0))
+    artifact = modules.assemble.assemble(raw, tmp_path / 'out', DAY, DAY, DAY)
+    rows = [r for r in artifact['rows'] if r['date'] == DAY]
+    by_line = {r['line']: r for r in rows}
+    assert by_line['gcp:firestore:usage']['usd'] == pytest.approx(90.0)
+    assert by_line['gcp:app_engine']['usd'] == pytest.approx(0.0)
+    one_time = by_line['gcp_one_time']
+    assert one_time['usd'] == pytest.approx(30.0)
+    assert (one_time['in_all_in'], one_time['in_margin_basis'], one_time['basis_class']) == (False, False, 'memo')
+    assert one_time['source'] == 'billing_export' and one_time['status'] == 'billed'
+    before, after = _view_totals(baseline), _view_totals(rows)
+    assert after['variable'] == pytest.approx(before['variable'] - 30.0)
+    assert after['all_in'] == pytest.approx(before['all_in'] - 30.0)
+    assert after['fixed_cloud'] == pytest.approx(before['fixed_cloud'])
+    assert after['memo'] == pytest.approx(before['memo'] + 30.0)
+    # Every prod dollar is still in exactly one line.
+    gcp_prod = [r for r in rows if r['source'] == 'billing_export' and r['line'] != 'gcp_dev']
+    assert sum(r['usd'] for r in gcp_prod) == pytest.approx(490.0)
+    detail = json.loads((tmp_path / 'out' / 'spend_daily_gcp_sku.json').read_text())
+    assert sum(r['usd_net'] for r in detail) == pytest.approx(491.0)  # the SKU detail is unchanged
+
+
+def test_one_time_fixed_and_vertex_skus_move_to_memo_and_out_of_all_in(modules, tmp_path):
+    baseline = [r for r in replay(modules, tmp_path / 'base')['rows'] if r['date'] == DAY]
+    restore = dict(usage_day=DAY, project_id='based-hardware', service='App Engine', is_one_time=True)
+    sku_rows = [
+        dict(restore, sku='Cloud Firestore Backup Restore', net='40.0'),
+        dict(restore, service='Vertex AI', sku='Synthetic Restore Job', net='7.0'),
+    ]
+    class_rows = [
+        dict(
+            usage_day=DAY,
+            project_class='prod',
+            service='App Engine',
+            margin_group='firestore',
+            usage_variable=False,
+            is_one_time='true',
+            net='40.0',
+        ),
+        dict(
+            usage_day=DAY,
+            project_class='prod',
+            service='Vertex AI',
+            margin_group='other',
+            usage_variable=False,
+            is_one_time='true',
+            net='7.0',
+        ),
+    ]
+    raw = _one_time_raw(tmp_path, sku_rows, class_rows)
+    rows = [r for r in modules.assemble.assemble(raw, tmp_path / 'out', DAY, DAY, DAY)['rows'] if r['date'] == DAY]
+    by_line = {r['line']: r['usd'] for r in rows}
+    assert by_line['gcp_one_time'] == pytest.approx(47.0)
+    assert by_line['gcp:app_engine'] == pytest.approx(0.0)
+    assert by_line['gcp:firestore:usage'] == pytest.approx(120.0)
+    assert by_line['gcp_vertex_ai'] == pytest.approx(15.0)
+    before, after = _view_totals(baseline), _view_totals(rows)
+    assert {k: after[k] for k in ('variable', 'all_in', 'fixed_cloud')} == pytest.approx(
+        {k: before[k] for k in ('variable', 'all_in', 'fixed_cloud')}
+    )
+    assert after['memo'] == pytest.approx(before['memo'] + 47.0)
+
+
+def test_one_time_match_on_a_dev_row_stays_gcp_dev(modules, tmp_path):
+    dev = dict(
+        usage_day=DAY,
+        project_id='based-hardware-dev',
+        service='App Engine',
+        sku='Cloud Firestore Backup Restore',
+        net='4.0',
+        is_one_time=True,
+    )
+    dev_class = dict(
+        usage_day=DAY,
+        project_class='dev',
+        service='App Engine',
+        margin_group='firestore',
+        usage_variable=False,
+        is_one_time=True,
+        net='4.0',
+    )
+    raw = _one_time_raw(tmp_path, [dev], [dev_class])
+    rows = {
+        r['line']: r['usd']
+        for r in modules.assemble.assemble(raw, tmp_path / 'out', DAY, DAY, DAY)['rows']
+        if r['date'] == DAY
+    }
+    assert rows['gcp_dev'] == pytest.approx(5.0)
+    assert 'gcp_one_time' not in rows  # dev is already memo; never counted twice
+
+
+def test_spend_inputs_without_one_time_flags_replay_unchanged(modules, tmp_path):
+    baseline = replay(modules, tmp_path / 'base')['rows']
+    assert not any(r['line'] == 'gcp_one_time' for r in baseline)  # artifacts pulled before the flag
+    raw = tmp_path / 'raw'
+    shutil.copytree(FIXTURE, raw)
+    for name in ('gcp_day_service_sku.json', 'gcp_day_margin_class.json'):
+        rows = json.loads((FIXTURE / name).read_text())
+        write(raw / name, [dict(r, is_one_time='false') for r in rows])  # rules matched nothing
+    flagged = modules.assemble.assemble(raw, tmp_path / 'out', DAY, DAY, DAY)['rows']
+    assert [(r['line'], r['usd']) for r in flagged] == [(r['line'], r['usd']) for r in baseline]
+
+
+def test_a_basis_projected_before_gcp_one_time_still_writes_it_as_memo(modules, tmp_path):
+    basis = json.loads(modules.assemble.basis_path().read_text())
+    del basis['lines']['gcp_one_time']
+    raw = _one_time_raw(tmp_path, split=(0, 0, 30.0))
+    rows = modules.assemble.assemble(raw, tmp_path / 'out', DAY, DAY, DAY, basis=basis)['rows']
+    one_time = next(r for r in rows if r['line'] == 'gcp_one_time')
+    assert (one_time['usd'], one_time['in_all_in'], one_time['in_margin_basis'], one_time['basis_class']) == (
+        pytest.approx(30.0),
+        False,
+        False,
+        'memo',
+    )
+    with pytest.raises(KeyError):  # any other unknown line still fails loudly
+        modules.assemble.rule_key(basis, 'gcp_unknown_line')
+
+
+def test_one_time_flags_must_agree_across_both_spend_inputs(modules, tmp_path):
+    raw = _one_time_raw(tmp_path, split=(0, 0, 30.0))
+    margin = json.loads((raw / 'gcp_day_margin_class.json').read_text())
+    write(raw / 'gcp_day_margin_class.json', [{k: v for k, v in r.items() if k != 'is_one_time'} for r in margin])
+    with pytest.raises(ValueError, match='one-time split 2026-11-04'):
+        modules.assemble.assemble(raw, tmp_path / 'out', DAY, DAY, DAY)
+
+
+def test_margin_daily_sums_memo_by_basis_class_not_by_line_name(modules):
+    loader = modules.loader
+    ddl = loader.MARGIN_DAILY_VIEW.format(
+        p=loader.PROJECT, ds=loader.DATASET, v=loader.MARGIN_BASIS_VERSION, dpm=loader.MARGIN_DAYS_PER_MONTH
+    )
+    assert "SUM(IF(basis_class = 'memo', usd, 0)), NULL) AS memo_usd" in ddl
+    assert 'gcp_one_time' not in ddl and 'gcp_dev' not in ddl  # flags decide, so no view change
 
 
 @pytest.mark.parametrize(
@@ -219,10 +507,10 @@ def test_modelled_modulate_is_memo_and_no_tooling_cap(modules, tmp_path):
     assert rows['stt_modulate_modelled']['usd'] == pytest.approx(0.6)
     assert rows['stt_modulate_modelled']['in_all_in'] is False
     assert rows['stt_modulate_modelled']['basis_class'] == 'crosscheck'
-    assert rows['stt_modulate_run_rate']['usd'] == pytest.approx(200 / 30)  # unchanged by the model
+    assert rows['stt_modulate_run_rate']['usd'] == pytest.approx(300 / 30)  # unchanged by the model
     assert rows['saas_anthropic_seats']['usd'] == 7000 and rows['saas_anthropic_seats']['in_all_in'] is False
     assert 'agent_tooling_claude_code' not in rows and 'stt_modulate_cash' not in rows
-    assert rows['llm_openai']['usd'] == 295.68  # OpenAI end minus one day
+    assert rows['llm_openai']['usd'] == 80.0  # OpenAI end minus one day
     assert rows['llm_anthropic_api']['date'] == DAY  # Anthropic start
 
 
@@ -275,13 +563,13 @@ def test_split_cash_never_enters_saas_or_all_in_with_retained_history(modules, t
         derived=out,
     )
     rates = json.loads((out / 'mercury_run_rates.json').read_text())
-    assert next(r['amount_usd'] for r in rates['saas'] if r['date'] == DAY) == '750.500000000'
+    assert next(r['amount_usd'] for r in rates['saas'] if r['date'] == DAY) == '200.000000000'
     modules.loader.load_spend_daily(raw, out, 'run', 't', lambda _: None, lambda *a, **kw: 0)
     assert totals(json.loads((out / 'spend_daily.json').read_text())) == pytest.approx(
         (totals(baseline)[0], totals(baseline)[1] + shift)
     )
     if vendor in {'anthropic', 'replicate', 'pinecone'}:
-        assert float(next(r['amount_usd'] for r in loaded['mercury_saas_daily'] if r['date'] == DAY)) > 750.5
+        assert float(next(r['amount_usd'] for r in loaded['mercury_saas_daily'] if r['date'] == DAY)) > 200.0
 
 
 @pytest.mark.parametrize('kind,line', [('saas', 'saas_product_runtime'), ('infra', 'infra_non_gcp')])
@@ -512,7 +800,7 @@ def test_publication_order_keeps_failed_spend_visible_to_gap_fill(modules, monke
     monkeypatch.setattr(loader.load_mercury, 'load', lambda *a, **kw: {})
     for name in ('load_stripe_fees', 'load_vendor_balance', 'load_modulate_modelled'):
         monkeypatch.setattr(loader, name, lambda *a, **kw: {})
-    monkeypatch.setattr(loader, 'load_spend_daily', lambda *a: order.append('spend') or {})
+    monkeypatch.setattr(loader, 'load_spend_daily', lambda *a, **kw: order.append('spend') or {})
     monkeypatch.setattr(loader, 'load_replace', lambda name, *a, **kw: order.append(name) or 0)
     import sys
 
@@ -523,7 +811,7 @@ def test_publication_order_keeps_failed_spend_visible_to_gap_fill(modules, monke
     assert order[0] == 'spend' and order[-1] == 'unit_cost_daily'
 
 
-def test_spend_only_load_never_writes_unit_cost_or_plan_revenue(modules, monkeypatch, tmp_path):
+def test_spend_only_load_writes_no_unit_cost_drivers_or_mrr_rows(modules, monkeypatch, tmp_path):
     loader = modules.loader
     order = []
     monkeypatch.setattr(loader, 'assert_writer_identity', lambda: 'test-writer')
@@ -534,7 +822,10 @@ def test_spend_only_load_never_writes_unit_cost_or_plan_revenue(modules, monkeyp
     monkeypatch.setattr(loader, 'load_vendor_balance', lambda *a, **kw: pytest.fail('no vendor balance'))
     for name in ('load_stripe_fees', 'load_modulate_modelled'):
         monkeypatch.setattr(loader, name, lambda *a, n=name, **kw: order.append(n) or {})
-    monkeypatch.setattr(loader, 'load_spend_daily', lambda *a: order.append('spend') or {})
+    monkeypatch.setattr(loader, 'load_spend_daily', lambda *a, **kw: order.append('spend') or {})
+    monkeypatch.setattr(
+        loader, 'refresh_settled_plan_allocations', lambda *a, **kw: order.append('plan_allocations') or {}
+    )
     monkeypatch.setattr(loader, 'load_replace', lambda name, *a, **kw: pytest.fail('wrote %s' % name))
     write(tmp_path / 'spend_daily.json', {'modelled_window': [DAY], 'rows': []})
     import sys
@@ -542,7 +833,89 @@ def test_spend_only_load_never_writes_unit_cost_or_plan_revenue(modules, monkeyp
     argv = ['load_bigquery.py', '--raw', str(tmp_path), '--derived', str(tmp_path), '--run-id', 'r', '--spend-only']
     monkeypatch.setattr(sys, 'argv', argv)
     loader.main()
-    assert order == ['mercury', 'load_stripe_fees', 'load_modulate_modelled', 'spend']
+    assert order == ['mercury', 'load_stripe_fees', 'load_modulate_modelled', 'spend', 'plan_allocations']
+
+
+def _replacing_spend(order, dates):
+    def load(*a, replaced=None, **kw):
+        order.append('spend')
+        replaced.update(dates)
+        return {}
+
+    return load
+
+
+def test_daily_run_repins_plan_allocations_for_restated_spend_dates(modules, monkeypatch, tmp_path):
+    loader = modules.loader
+    order, refreshed = [], []
+    monkeypatch.setattr(loader, 'assert_writer_identity', lambda: 'test-writer')
+    monkeypatch.setattr(loader, 'ensure_dataset', lambda: None)
+    monkeypatch.setattr(loader, 'ensure_table', lambda _: None)
+    names = ('unit_cost_daily', 'unit_cost_reconciliation', 'plan_revenue_daily', 'unit_cost_user_day')
+    monkeypatch.setattr(loader, 'build_rows', lambda *a: ({name: [] for name in names}, [DAY]))
+    monkeypatch.setattr(loader.load_mercury, 'load', lambda *a, **kw: {})
+    for name in ('load_stripe_fees', 'load_vendor_balance', 'load_modulate_modelled'):
+        monkeypatch.setattr(loader, name, lambda *a, **kw: {})
+    monkeypatch.setattr(loader, 'load_spend_daily', _replacing_spend(order, ['2026-10-20', DAY]))
+    monkeypatch.setattr(loader, 'preserve_existing_plan_trials', lambda rows, *a: rows)
+    monkeypatch.setattr(
+        loader,
+        'refresh_settled_plan_allocations',
+        lambda dates, *a: order.append('plan_allocations') or refreshed.append(dates) or {},
+    )
+    monkeypatch.setattr(loader, 'load_replace', lambda name, *a, **kw: order.append(name) or 0)
+    import sys
+
+    monkeypatch.setattr(
+        sys, 'argv', ['load_bigquery.py', '--raw', str(tmp_path), '--derived', str(tmp_path), '--run-id', 'r']
+    )
+    loader.main()
+    # The run allocates its own date; the restated Mercury-window date is re-pinned after it.
+    assert refreshed == [['2026-10-20']]
+    assert order[-2:] == ['unit_cost_daily', 'plan_allocations']
+
+
+def test_spend_only_repins_every_replaced_spend_date(modules, monkeypatch, tmp_path):
+    loader = modules.loader
+    order, refreshed = [], []
+    monkeypatch.setattr(loader, 'assert_writer_identity', lambda: 'test-writer')
+    monkeypatch.setattr(loader, 'ensure_dataset', lambda: None)
+    monkeypatch.setattr(loader, 'ensure_table', lambda _: None)
+    monkeypatch.setattr(loader.load_mercury, 'load', lambda *a, **kw: {})
+    for name in ('load_stripe_fees', 'load_modulate_modelled', 'update_plan_revenue_trials'):
+        monkeypatch.setattr(loader, name, lambda *a, **kw: {})
+    monkeypatch.setattr(loader, 'load_spend_daily', _replacing_spend(order, ['2026-10-20']))
+    monkeypatch.setattr(loader, 'refresh_settled_plan_allocations', lambda dates, *a: refreshed.append(dates) or {})
+    write(tmp_path / 'spend_daily.json', {'modelled_window': [DAY], 'rows': []})
+    import sys
+
+    argv = ['load_bigquery.py', '--raw', str(tmp_path), '--derived', str(tmp_path), '--run-id', 'r', '--spend-only']
+    monkeypatch.setattr(sys, 'argv', argv)
+    loader.main()
+    assert refreshed == [['2026-10-20', DAY]]
+
+
+def test_load_spend_daily_reports_each_replaced_date(modules, tmp_path):
+    replay(modules, tmp_path)
+    replaced = set()
+    modules.loader.load_spend_daily(
+        FIXTURE, tmp_path, 'run', 't', lambda _: None, lambda *a, **kw: 0, replaced=replaced
+    )
+    artifact = json.loads((tmp_path / 'spend_daily.json').read_text())
+    assert replaced and replaced == {day for dates in artifact['scopes'].values() for day in dates}
+
+
+def test_margin_daily_gaps_dates_holding_pre_option_a_saas_cost_rows(modules):
+    loader = modules.loader
+    ddl = loader.MARGIN_DAILY_VIEW.format(
+        p=loader.PROJECT, ds=loader.DATASET, v=loader.MARGIN_BASIS_VERSION, dpm=loader.MARGIN_DAYS_PER_MONTH
+    )
+    guard = "COUNTIF(STARTS_WITH(line, 'saas_') AND (in_all_in OR in_margin_basis)) = 0"
+    # current_basis and every summed total carry the guard, so usable, the settled plan
+    # allocations (m.current_basis) and the TV wall (currentBasis) all gap such a date.
+    assert ddl.count(guard) == 5
+    assert ("%s) AS current_basis" % guard) in ddl
+    assert "{cur}" not in ddl
 
 
 def test_margin_daily_view_is_replaced_after_every_spend_load(modules, monkeypatch, tmp_path):
@@ -800,7 +1173,7 @@ def test_posthog_is_added_once_and_never_shifts_other_vendors(modules, tmp_path)
 
 
 def test_saas_split_is_unavailable_when_the_one_time_list_exceeds_the_run_rate(modules):
-    basis = json.loads(modules.assemble.BASIS.read_text())
+    basis = json.loads(modules.assemble.basis_path().read_text())
     assert modules.assemble.saas_split(basis['adjustments']['saas_classes'], DAY, 0.0, 5.0) is None
 
 
@@ -810,8 +1183,20 @@ def test_margin_daily_never_sums_a_mixed_basis_day_and_needs_the_stripe_split(mo
     monkeypatch.setattr(modules.loader, 'bq', lambda args, stdin=None: queries.append(stdin) or '')
     modules.loader.ensure_table('margin_daily')
     sql = queries[0]
-    assert "IF(LOGICAL_AND(basis_version = '2026-11-28.1'), SUM(IF(in_margin_basis, usd, 0)), NULL)" in sql
+    current = (
+        "(LOGICAL_AND(basis_version = '2026-11-28.1')"
+        " AND COUNTIF(STARTS_WITH(line, 'saas_') AND (in_all_in OR in_margin_basis)) = 0)"
+    )
+    assert "IF(%s, SUM(IF(in_margin_basis, usd, 0)), NULL)" % current in sql
+    assert "COUNTIF(source = 'mercury') > 0" in sql
     assert "COUNTIF(line = 'stripe_fees_subscription') > 0 AS complete" in sql
+    assert "saas_product_runtime" not in sql
+    assert "SUM(IF(in_all_in, usd, 0))" in sql
+    assert "SUM(IF(in_all_in AND NOT in_margin_basis AND NOT STARTS_WITH(line, 'saas_'), usd, 0))" in sql
+    assert "AS fixed_cloud_usd" in sql
+    assert "AS fixed_cloud_usd_7d" in sql
+    assert "AS trial_adjusted_variable_margin_pct" in sql
+    assert "AS trial_adjusted_variable_margin_pct_7d" in sql
 
 
 def test_spend_only_summary_prints_the_loaded_rows_and_keeps_crosschecks_out_of_memo(
@@ -911,6 +1296,37 @@ def test_settled_plan_allocation_uses_drivers_and_signed_cents():
     assert {(r['segment'], r['component']): r['usd'] for r in revised} == amounts
 
 
+def test_settled_plan_allocation_keeps_headcount_lines_off_the_system_segment():
+    allocator = load('settled_plan_costs')
+    components = set(allocator.DRIVERS.values()) - {'revenue'} | {'variable_total'}
+    rows = [
+        dict(segment=plan, component=component, users=users, usd=(5 if component == 'llm_openai_measured' else 0))
+        for plan, users in (('basic', 3), ('plus', 1), (allocator.SYSTEM, 1))
+        for component in components
+    ]
+    pools = [
+        dict(line='llm_openai', usd='0.15', in_margin_basis=True, in_all_in=True),
+        dict(line='gcp:firestore', usd='4.00', in_margin_basis=True, in_all_in=True),
+    ]
+    settlement = dict(
+        day=DAY,
+        basis_version='2026-11-28.1',
+        revision='first',
+        variable_cents=415,
+        all_in_cents=415,
+        pools=pools,
+        book=[dict(plan='basic', mrr_usd='0'), dict(plan='plus', mrr_usd='1000')],
+    )
+    amounts = {
+        r['segment']: r['usd']
+        for r in allocator.allocate(rows, settlement, 'run', 'now')
+        if r['component'] == allocator.VARIABLE_COMPONENT
+    }
+    assert amounts[allocator.SYSTEM] == 0.05  # its measured LLM share only, no headcount line
+    assert amounts['basic'] == 3.05 and amounts['plus'] == 1.05
+    assert sum(amounts.values()) == pytest.approx(4.15)
+
+
 def test_settlement_query_rejects_out_of_bounds_dates():
     allocator = load('settled_plan_costs')
     with pytest.raises(ValueError, match='one to seven'):
@@ -940,3 +1356,21 @@ def test_plan_settlement_fingerprint_uses_the_same_accounting_payload_as_tv():
     assert "computed_at" not in revisions(query)
     assert "plan," in revisions(query)
     assert "CAST(usd AS STRING)" in revisions(query)
+
+
+def test_subscription_fee_line_takes_the_recognized_figure_when_present(modules, tmp_path):
+    """David 2026-12-04: the ledger books subscription fees over the billing period each
+    charge paid for; the other-fees memo stays cash (all fees minus cash subscription fees)."""
+    fixture = tmp_path / 'raw'
+    shutil.copytree(FIXTURE, fixture)
+    fees = json.loads((fixture / 'stripe_fee_daily.json').read_text())
+    for row in fees['rows']:
+        row['subscription_fee_recognized_usd'] = 61.25
+    write(fixture / 'stripe_fee_daily.json', fees)
+    out = tmp_path / 'out'
+    out.mkdir()
+    artifact = modules.assemble.assemble(fixture, out, DAY, DAY, DAY)
+    rows = {r['line']: r for r in artifact['rows'] if r['date'] == DAY}
+    assert rows['stripe_fees_subscription']['usd'] == pytest.approx(61.25)
+    assert 'billing period' in rows['stripe_fees_subscription']['note']
+    assert rows['stripe_fees_other']['usd'] == pytest.approx(10.0)

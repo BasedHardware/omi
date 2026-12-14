@@ -10,11 +10,16 @@ class WalIndexInventory {
   final _members = HashMap<Wal, int>.identity();
   final _tokens = Expando<int>('walIndexToken');
   final _dirty = LinkedHashSet<Wal>.identity();
+  final _original = <int, Map<String, dynamic>?>{};
   final _removed = <int>{};
   final _indexedTokens = <int>{};
   var _nextToken = 0;
+  ({String version, bool rebased})? legacySnapshot;
   bool seedsExistingIndex = false;
   String? seedPath;
+
+  /// A row of the load this owner took its tokens from.
+  Wal? seedRow;
   final _seeded = HashSet<Wal>.identity();
 
   void primeLoaded(Iterable<Wal> loaded) {
@@ -26,6 +31,7 @@ class WalIndexInventory {
       if (token == null) continue;
       seedsExistingIndex = true;
       seedPath = wal.loadedIndexSource;
+      seedRow ??= wal;
       _tokens[wal] = token;
       _indexedTokens.add(token);
       _seeded.add(wal);
@@ -68,14 +74,20 @@ class WalIndexInventory {
     _uploaded.remove(wal);
     wal.removeChangeListener(_changed);
     _dirty.remove(wal);
-    if (_indexedTokens.contains(_tokens[wal])) _removed.add(_tokens[wal]!);
+    final token = _tokens[wal]!;
+    final before = wal.takeIndexBeforeChange();
+    if (_indexedTokens.contains(token)) {
+      _original.putIfAbsent(token, () => before ?? wal.toJson());
+      _removed.add(token);
+    }
   }
 
   WalTrackedList track(Iterable<Wal> source) => WalTrackedList._(this, source);
 
-  /// Exceptional recovery only: disk order may have compacted since tokens
-  /// were assigned. Rebuild with our namespace, including every custody bucket,
-  /// rather than adopting possibly stale disk rows under the wrong tokens.
+  /// The token this owner sends the index worker for [wal]; null for a row it never tracked.
+  int? tokenOf(Wal wal) => _tokens[wal];
+
+  /// Last-resort recovery after both durable copies have disappeared. Include every custody bucket.
   Map<int, Map<String, dynamic>> recoverySnapshot() => {
         for (final wal in _members.keys)
           if (wal.storage != WalStorage.mem) _tokens[wal]!: wal.toJson(),
@@ -85,11 +97,15 @@ class WalIndexInventory {
   /// worker never receives a mutable Wal (or its listener graph/full inventory).
   WalIndexDelta takeDelta() {
     final changed = <int, Map<String, dynamic>>{};
+    final original = Map<int, Map<String, dynamic>?>.of(_original);
+    _original.clear();
     final disk = <Wal>[];
     final removed = {..._removed};
     final dirty = _dirty.toList();
     for (final wal in dirty) {
       final token = _tokens[wal]!;
+      final before = wal.takeIndexBeforeChange();
+      original.putIfAbsent(token, () => _indexedTokens.contains(token) ? before ?? wal.toJson() : null);
       if (wal.storage == WalStorage.mem) {
         if (_indexedTokens.remove(token)) removed.add(token);
       } else {
@@ -101,10 +117,13 @@ class WalIndexInventory {
     _indexedTokens.removeAll(removed);
     _dirty.clear();
     _removed.clear();
-    return WalIndexDelta(changed, removed.toList(), disk, dirty);
+    return WalIndexDelta(changed, removed.toList(), disk, dirty, original);
   }
 
   void retry(WalIndexDelta delta) {
+    for (final item in delta.original.entries) {
+      _original[item.key] = item.value;
+    }
     _removed.addAll(delta.removed);
     for (final wal in delta.dirty) {
       if (_members.containsKey(wal)) {
@@ -117,7 +136,8 @@ class WalIndexInventory {
 }
 
 class WalIndexDelta {
-  WalIndexDelta(this.changed, this.removed, this.disk, this.dirty);
+  WalIndexDelta(this.changed, this.removed, this.disk, this.dirty, this.original);
+  final Map<int, Map<String, dynamic>?> original;
   final Map<int, Map<String, dynamic>> changed;
   final List<int> removed;
   final List<Wal> disk;

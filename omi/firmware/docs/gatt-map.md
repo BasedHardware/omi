@@ -61,7 +61,7 @@ per-connection snapshot, refreshed at offset zero; split reads stay coherent.
 | 1 | 4 | Zephyr reset-cause flags, captured before early raw-register clearing |
 | 5 | 4 | Uptime seconds |
 | 9 | 2 | Uncorrected battery ADC millivolts; `0xffff` unavailable |
-| 11 | 1 | Charging state; `0xff` unavailable |
+| 11 | 1 | Active charger output (/CHG low = 1); `0xff` unavailable |
 | 12 | 1 | Reserved zero |
 | 13 | 4 | Microphone overrun count |
 | 17 | 4 | BLE TX drop count |
@@ -74,6 +74,11 @@ per-connection snapshot, refreshed at offset zero; split reads stay coherent.
 | 34 | 2 | Negotiated supervision timeout, 10 ms units; `0xffff` unavailable |
 | 36 | 1 | TX PHY: 1 = 1M, 2 = 2M, 4 = Coded; `0xff` unavailable |
 | 37 | 1 | RX PHY, same encoding as TX |
+
+The Settings charging byte and diagnostic charging byte report the active charger
+pin. A powered dock can read 0 after termination. BAS can then report 100 once
+VIN, released /CHG and near-regulation cell voltage agree. The critical cutoff
+and diagnostic mV use measured terminal voltage before display compensation.
 
 Reset cause defaults to `0xffffffff` if unavailable. Counters start at zero.
 The current firmware leaves bytes 25–29 unavailable, preserving their existing
@@ -182,8 +187,13 @@ payload size. See [safe mode](safe-mode.md) for lifecycle, test plan and limits.
 
 Device name `14` uses feature bit 9; capture mute `15` uses bit 10; power control
 `16` uses bit 11. Progressive button taps use bit 12 and characteristic
-`23BA7926-0000-1000-7450-346EAC492E92` (notify): `[1, n]` reports tap count
-`n` after release, and `[2, n]` ends the sequence after the gap or a hold.
+`23BA7926-0000-1000-7450-346EAC492E92` (notify). The first two bytes
+are event (1 = tap, 2 = end) and tap count. DevKit sends those two bytes.
+CV1 also sends a little-endian 16-bit sequence ID and a little-endian 32-bit
+end checkpoint (the same encoding as the legacy characteristic). The CV1 END
+is queued behind the captured audio frame; a zero checkpoint means the
+ordering could not be proved. When a higher tap count is configured, the
+recognizer waits for the ~350 ms gap (plus one poll) before committing.
 Presses over 300 ms do not count as taps; the three-second power-off hold stays
 on the legacy path. The legacy `23BA7925` events remain available to older apps.
 Bit 9 belongs to device naming and must never identify progressive taps. Device-name duplicates #14289, #23938 and #13704 must converge;

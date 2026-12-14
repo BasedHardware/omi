@@ -14,7 +14,10 @@ endif()
 # boundaries at link time (stubs.c) and model power/reset/pins (sim_power.c).
 target_sources(app PRIVATE
   ../src/main.c
+  ../src/battery.c
+  ../src/lib/core/battery_soc.c
   ../src/safe_mode.c
+  ../src/dock_wake.c
   ../src/boot_telemetry.c
   ../src/boot_telemetry_logic.c
   ../src/diagnostics_packet.c
@@ -24,8 +27,12 @@ target_sources(app PRIVATE
   ../src/feedback.c
   ../src/lib/core/battery_guard.c
   ../src/lib/core/button.c
+  ../src/lib/core/button_fsm.c
   ../src/lib/core/capture_mute.c
   ../src/lib/core/custody.c
+  ../src/lib/core/sd_power_fsm.c
+  ../src/lib/core/watchdog_supervisor.c
+  ../src/wdog_supervisor_zephyr.c
   ../src/sd_card.c
   sim_power.c
   sim_sd.c
@@ -37,7 +44,7 @@ set_source_files_properties(../src/sd_card.c PROPERTIES COMPILE_DEFINITIONS "CON
 # Do not add src/lib/core: its features.h would shadow glibc's <features.h>.
 # Core sources include their siblings with quotes, which needs no -I.
 # include/ carries the sim reset-register shim (hal/nrf_reset.h).
-target_include_directories(app PRIVATE ../src . include)
+target_include_directories(app PRIVATE ../src . include ${CMAKE_CURRENT_SOURCE_DIR}/../../common)
 
 # Runner side (host libc): reads boot.cfg / retained.bin in the boot's cwd.
 target_sources(native_simulator INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/host/sim_host.c)

@@ -16,7 +16,7 @@ from concurrent.futures import Future, wait
 from contextlib import ExitStack, nullcontext
 from threading import Lock
 
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, BackgroundTasks, Header
 from typing import Annotated, Any, Dict, List, Literal, Optional, cast
 from starlette.concurrency import run_in_threadpool
@@ -75,6 +75,7 @@ from models.conversation import (
     CalendarEventLink,
     Conversation,
     ConversationAnalytics,
+    ConversationListRow,
     ConversationFinalizationStatusResponse,
     ConversationMutationResponse,
     CreateConversationResponse,
@@ -120,7 +121,7 @@ from models.shared import StatusResponse
 
 from utils.conversations.projection_payload import (
     client_processing_mutation,
-    sanitize_untrusted_provenance_field,
+    projection_provenance_for_log as _projection_provenance_for_log,
 )
 from utils.conversations.process_conversation import (
     AppUsageAttribution,
@@ -129,6 +130,7 @@ from utils.conversations.process_conversation import (
     retrieve_in_progress_conversation,
 )
 from utils.conversations import lifecycle as lifecycle_service
+from utils.conversations.v3 import Conflict as V3Conflict
 from utils.conversations import share_email
 from utils.conversations.meeting_receipt import record_finalized_meeting_receipt
 from utils.integration_telemetry import emit_posthog_event
@@ -159,6 +161,8 @@ from utils.conversations.search import (
 )
 from utils.llm.conversation_processing import SummaryProviderError, generate_summary_with_prompt
 from utils.llm.gateway_error_contract import (
+    BYOK_INVALID_KEY_ERROR_DETAIL,
+    BYOK_QUOTA_ERROR_DETAIL,
     reprocess_not_completed_http_exception,
     reprocess_request_budget_http_exception,
 )
@@ -186,6 +190,7 @@ from utils.other.list_budget import (
     OMI_LIST_TRUNCATED_HEADER,
     OMI_LIST_TRUNCATED_VALUE,
     finish_list_budget,
+    indexed_list_reads_enabled,
     list_read_budget_for_request,
     resolve_list_read_budget_seconds,
 )
@@ -204,7 +209,7 @@ import logging
 
 logger = logging.getLogger(__name__)
 
-from config.llm_spend import v3_summary_first_open_gating_enabled
+from config.llm_spend import background_outline_flex_enabled, v3_summary_first_open_gating_enabled
 from config.conversations_v3 import conversations_v3_enabled, live_recap_enabled, v3_intake_held_out
 from config.app_channel import APP_CHANNEL_HEADER, app_channel
 from utils.conversations import beta_client_marker
@@ -218,6 +223,9 @@ from utils.conversations.v3 import end_answer as v3_end_answer
 from utils.conversations.v3 import end_record as v3_end_record
 from utils.conversations.v3 import capture_device as v3_capture_device
 from utils.conversations.v3 import pending_audio as v3_pending_audio
+from utils.conversations.v3 import first_open as v3_first_open
+from utils.conversations.v3 import service as v3_service
+from utils.conversations.v3 import triggers as v3_triggers
 from utils.conversations.v3.finish import finish_live_window
 from database import conversations_v3_live, conversations_v3_processing
 from utils.conversations import list_page_headers
@@ -285,13 +293,16 @@ def get_live_conversation(
     return {'v3': True, 'conversation': compact}
 
 
+class _PaidLockRecoveryUnavailable(HTTPException):
+    def __init__(self):
+        super().__init__(status_code=503, detail="Saved conversation access could not be restored. Please retry.")
+
+
 def _heal_locked_conversations_if_eligible(uid: str, conversations: List[Dict[str, Any]]) -> None:
     try:
         paid_lock_recovery.heal_conversations(uid, conversations)
     except paid_lock_recovery.RecoveryUnavailable as error:
-        raise HTTPException(
-            status_code=503, detail="Saved conversation access could not be restored. Please retry."
-        ) from error
+        raise _PaidLockRecoveryUnavailable() from error
 
 
 def _get_valid_conversation_by_id(
@@ -387,7 +398,17 @@ def _enrich_deferred_conversation(uid: str, conversation: dict, *, include_disca
         return current
 
     try:
-        reacquired = lifecycle_service.reacquire_deferred_processing(uid, conversation_id, admitted_at)
+        from database.conversation_idle_policy import idle_open_available
+
+        idle_first = idle_open_available(conversation, conversation_id)
+        if idle_first:
+            from database.conversation_finalization_jobs import reacquire_deferred_processing
+
+            reacquired = reacquire_deferred_processing(
+                uid, conversation_id, admitted_at=admitted_at, idle_first_open=True
+            )
+        else:
+            reacquired = lifecycle_service.reacquire_deferred_processing(uid, conversation_id, admitted_at)
     except Exception as e:
         logger.error(f"lazy enrich reacquire failed uid={uid} conv={conversation_id}: {e}")
         # A reacquire that RAISED is a broken dependency, not a lost fence.
@@ -409,6 +430,7 @@ def _enrich_deferred_conversation(uid: str, conversation: dict, *, include_disca
         # Counted here, not before the submit: a rejected submit (shut-down
         # pool during a deploy) would otherwise leave a start with no terminal.
         record_lazy_desktop_deferral(event='enrich_started')
+        persisted = []
         try:
             conv_obj = deserialize_conversation(conversation)
             conv_obj.deferred = False
@@ -420,7 +442,14 @@ def _enrich_deferred_conversation(uid: str, conversation: dict, *, include_disca
                     conv_obj,
                     app_usage_attribution=AppUsageAttribution.NON_USER_REPROCESS,
                     trigger=ProcessingTrigger.FIRST_OPEN,
+                    **(
+                        {'idle_first_open_at': admitted_at, 'persistence_observer': persisted.append}
+                        if idle_first
+                        else {}
+                    ),
                 )
+            if idle_first and not any(persisted):
+                raise RuntimeError('idle first-open enrichment was not persisted')
             # The enrichment itself succeeded here; count it now so a receipt
             # publish failure below is not misattributed to enrichment and does
             # not skew the stored-vs-enrich_complete reconciliation.
@@ -438,8 +467,12 @@ def _enrich_deferred_conversation(uid: str, conversation: dict, *, include_disca
         except Exception as e:
             logger.error(f"lazy enrich failed uid={uid} conv={conversation_id}: {e}")
             record_lazy_desktop_deferral(event='enrich_failed')
+            if idle_first and any(persisted):
+                return
             try:
-                recovered = lifecycle_service.recover_deferred_processing_failure(uid, conversation_id)
+                recovered = lifecycle_service.recover_deferred_processing_failure(
+                    uid, conversation_id, **({'expected_idle_open_at': admitted_at} if idle_first else {})
+                )
                 if not recovered:
                     logger.warning(
                         'lazy enrich recovery lost ownership uid=%s conv=%s',
@@ -464,7 +497,9 @@ def _enrich_deferred_conversation(uid: str, conversation: dict, *, include_disca
             recovery_attempted = True
             try:
                 lifecycle_service.recover_deferred_processing_failure(
-                    uid, conversation_id, expected_admitted_at=admitted_at
+                    uid,
+                    conversation_id,
+                    **({'expected_idle_open_at': admitted_at} if idle_first else {'expected_admitted_at': admitted_at}),
                 )
             except Exception as error:
                 logger.error(
@@ -496,34 +531,6 @@ def _enrich_deferred_conversation(uid: str, conversation: dict, *, include_disca
     conversation['deferred'] = False
     submission_accepted.set_result(True)
     return conversation
-
-
-# Provenance is untrusted client input. Bound it before it reaches a log
-# record so a newline / C0 control / oversized token cannot forge a second line.
-def _projection_provenance_for_log(raw: Any) -> tuple[Any, Any, Any]:
-    """Pull provenance for logs. Never raises; never returns body text."""
-    try:
-        if raw is None or isinstance(raw, (str, bytes, list, tuple, int, float, bool)):
-            return None, None, None
-        if isinstance(raw, dict):
-            provenance = raw.get('provenance')
-        else:
-            provenance = getattr(raw, 'provenance', None)
-        if provenance is None or isinstance(provenance, (str, bytes, list, tuple, int, float, bool)):
-            return None, None, None
-        if isinstance(provenance, dict):
-            return (
-                sanitize_untrusted_provenance_field(provenance.get('model_id')),
-                sanitize_untrusted_provenance_field(provenance.get('runtime')),
-                sanitize_untrusted_provenance_field(provenance.get('device_class')),
-            )
-        return (
-            sanitize_untrusted_provenance_field(getattr(provenance, 'model_id', None)),
-            sanitize_untrusted_provenance_field(getattr(provenance, 'runtime', None)),
-            sanitize_untrusted_provenance_field(getattr(provenance, 'device_class', None)),
-        )
-    except Exception:
-        return None, None, None
 
 
 def _log_client_projection_rejected(reason: str, raw: Any) -> None:
@@ -1257,6 +1264,8 @@ def reprocess_conversation(
         retry_response = error
         if isinstance(error, (ProcessingNotCompleted, ProcessingPersistenceFenced)):
             retry_response = reprocess_not_completed_http_exception(error)
+        elif isinstance(error, V3Conflict) and str(error) == 'account_deletion':
+            retry_response = HTTPException(status_code=403, detail='account_deletion_in_progress')
         elif isinstance(error, RequestDeadlineExceeded):
             retry_response = reprocess_request_budget_http_exception(elapsed_seconds=time.monotonic() - started)
         if isinstance(rate_limit_expiry, int):
@@ -1434,8 +1443,9 @@ def _within_list_page_deadline(fn, deadline, *, executor):
     response_model=List[Conversation],
     tags=['conversations'],
     description=(
-        "List responses may omit detail-only fields such as transcript_segments. "
-        "Clients should treat omitted transcript_segments as unknown/not loaded, not as an empty transcript. "
+        "Clients sending X-Omi-Home-List-Transcript: 1 may receive compact Home rows with "
+        "home_list_transcript_evidence and no transcript_segments. "
+        "Omitted transcript_segments means the transcript is unknown or unloaded. "
         "Large accounts can outrun the request budget; such responses return a partial "
         "newest-first array with the X-Omi-List-Truncated: true header instead of a 504 (#11831)."
     ),
@@ -1484,6 +1494,8 @@ def get_conversations(
     reject_oversized_filter(status_filter, "statuses")
     reject_oversized_filter(source_list, "sources")
 
+    from utils.home_feed import list_transcript
+
     # Request-scoped budget: the server-side offset is charged before the
     # query and the page stream runs under the derived per-RPC timeout, so a
     # deep page cannot consume the whole HTTP_GET_TIMEOUT (#11831).
@@ -1503,6 +1515,7 @@ def get_conversations(
     page: Dict[str, Any] = {}
     reveal = include_discarded or sources or folder_id or starred is not None or statuses != 'processing,completed'
     default_home = not (reveal or start_date or end_date)
+    accepts_compact = bool(request and request.headers.get(list_transcript.HEADER) == list_transcript.VERSION)
     # A v3 Home is built from derived rows. Intake holdouts stay on legacy Home,
     # which also shows their v3-derived cards and legacy pieces held for notes.
     read_started = time.monotonic()
@@ -1542,7 +1555,7 @@ def get_conversations(
             folder_id=folder_id,
             starred=starred,
             budget=budget,
-            list_fields_only=True,
+            list_fields_only=accepts_compact,
             presentation=True,
             include_recordings=status_filter == ['in_progress'],
             capture_only=status_filter == ['in_progress'],
@@ -1631,8 +1644,20 @@ def get_conversations(
 
     def finish_page():
         check_finish_deadline()
-        if not wall_budget or (not budget.truncated and budget.remaining_seconds > _LIST_PAGE_FINISH_SECONDS):
-            _heal_locked_conversations_if_eligible(uid, rows)
+        if not budget.truncated and (not wall_budget or budget.remaining_seconds > _LIST_PAGE_FINISH_SECONDS):
+            try:
+                _heal_locked_conversations_if_eligible(uid, rows)
+            except _PaidLockRecoveryUnavailable:
+                if os.getenv('CONVERSATIONS_LIST_LOCK_HEAL', 'on').strip().lower() == 'off':
+                    raise
+                record_fallback(
+                    component='conversation_finalization',
+                    from_mode='paid_lock_recovery',
+                    to_mode='deferred_heal',
+                    reason='dependency_unavailable',
+                    outcome='degraded',
+                    log=logger,
+                )
         check_finish_deadline()
         admissions = transcribing_hold.read_admissions(uid, rows, budget=budget)
         for row in rows:
@@ -1684,13 +1709,21 @@ def get_conversations(
         if requested_mode in {'auto', 'legacy', 'indexed'}:
             response.headers[list_page_headers.HOME_MODE_HEADER] = read_mode
         list_page_headers.apply(response, page_result)
+
+    preserve_unknown = accepts_compact and indexed_list_reads_enabled()
+    for row in conversations:
+        if row.get('is_locked'):
+            row.pop('home_list_transcript_evidence', None)
+        elif preserve_unknown and 'transcript_segments' not in row:
+            # A legacy row without stored segments supplies no owner-speech evidence.
+            row['omit_unloaded_transcript'] = True
     if budget.truncated and response is not None:
         response.headers[OMI_LIST_TRUNCATED_HEADER] = OMI_LIST_TRUNCATED_VALUE
     budget.observe('truncated' if budget.truncated else 'complete')
     # Read meter: what one list page cost. Counts and timings only, never the owner or the query.
     logger.info(
         'conversation_list_read home=%s indexed_home=%s home_branch=%s paged=%s limit=%d docs=%s storage_rows=%s '
-        'hidden=%s rows=%d truncated=%s read_ms=%d total_ms=%d',
+        'hidden=%s rows=%d truncated=%s read_ms=%d total_ms=%d compact_rows=%d',
         default_home,
         read_mode == 'indexed',
         page_result.get('home_branch') or '-',
@@ -1703,7 +1736,15 @@ def get_conversations(
         budget.truncated,
         (read_done - read_started) * 1000,
         (time.monotonic() - read_started) * 1000,
+        sum('home_list_transcript_evidence' in row for row in conversations),
     )
+    if preserve_unknown:
+        # The generated SDK's default list response remains Conversation.
+        # The negotiated wire adds only optional Home fields and can omit speech.
+        return JSONResponse(
+            [ConversationListRow(**row).model_dump(mode='json') for row in conversations],
+            headers=response.headers if response is not None else None,
+        )
     return conversations
 
 
@@ -1784,6 +1825,25 @@ def get_conversations_count(
     return {'count': count}
 
 
+async def _reconcile_detail_open(uid, conversation_id, *, promote_llm=True, retry_outline=False):
+    outcome = await v3_service.reconcile(uid, on_open=True, promote_llm=promote_llm, conversation_id=conversation_id)
+    if outcome == 'busy' and retry_outline:
+        await run_blocking(
+            db_executor, v3_triggers.enqueue, uid, source='outline_open', outline_open_id=conversation_id
+        )
+    return outcome
+
+
+async def _recover_detail_outline(uid: str, conversation_id: str) -> None:
+    try:
+        await run_blocking(
+            db_executor, require_generated_compute, uid, 'conversation_v3_outline', provider='openai', allow_byok=False
+        )
+        await _reconcile_detail_open(uid, conversation_id, retry_outline=True)
+    except Exception as exc:
+        logger.warning('event=v3_on_open_reconcile outcome=stored exception_type=%s', type(exc).__name__)
+
+
 @router.get(
     "/v1/conversations/{conversation_id}",
     response_model=Conversation,
@@ -1802,6 +1862,7 @@ def get_conversation_by_id(
     translation_cursor: Optional[str] = Query(None),
     response: Response = None,
     request: Request = None,
+    background_tasks: BackgroundTasks = None,
 ):
     logger.info(f'get_conversation_by_id {uid} {conversation_id}')
     if source is None and conversation_id == v3_pending_audio.card_id(uid) and _pending_audio_served(uid, request):
@@ -1819,13 +1880,25 @@ def get_conversation_by_id(
         if conversation.get('source') != 'omi':
             raise HTTPException(status_code=404, detail="Conversation not found")
     _assert_detail_visible(conversation, include_discarded)
-    # A desktop conversation stored raw (deferred) for a freemium/Neo user is
-    # enriched on first detail read except for explicit status polling.
     polling = request is not None and request.query_params.get('status_poll') == '1'
-    if not polling and conversation.get('deferred') and not conversation.get('processing_deferred'):
+    explicit_open = request is not None and request.headers.get('X-Omi-Recording-Detail') == '1'
+    may_enrich = not polling and (explicit_open or not conversation.get('idle_backlog'))
+    if explicit_open and not polling:
+        v3_first_open.note(uid, conversation)
+    if may_enrich and conversation.get('deferred') and not conversation.get('processing_deferred'):
         conversation = _enrich_deferred_conversation(uid, conversation, include_discarded=include_discarded)
         if source is not None and conversation.get('source') != source:
             raise HTTPException(status_code=404, detail="Conversation not found")
+    if (
+        background_tasks is not None
+        and explicit_open
+        and not polling
+        and v3_policy.outline_recovery_target(conversation)
+        and background_outline_flex_enabled()
+    ):
+        # A failed tile can open without starting the summary stream. Serve the
+        # stored detail while the builder retries the outline under its lease.
+        background_tasks.add_task(_recover_detail_outline, uid, conversation['id'])
     if include_translations is True:
         try:
             conversation, translation_status, next_cursor = translate_open_page(uid, conversation, translation_cursor)
@@ -3032,7 +3105,7 @@ def set_conversation_starred(conversation_id: str, starred: bool, uid: str = Dep
 @router.get(
     "/v1/conversations/{conversation_id}/shared", tags=['conversations'], response_model=SharedConversationResponse
 )
-def get_shared_conversation_by_id(conversation_id: str):
+def get_shared_conversation_by_id(conversation_id: str, response: Response):
     uid = redis_db.get_conversation_uid(conversation_id)
     if not uid:
         raise HTTPException(status_code=404, detail="Conversation is private")
@@ -3063,9 +3136,9 @@ def get_shared_conversation_by_id(conversation_id: str):
         people_data = users_db.get_people_by_ids(uid, person_ids)
         people = Person.deserialize_many_safe(people_data)
 
-    # Public unauthenticated surface: return only the explicit allowlist.
-    # SharedConversationResponse does not inherit Conversation and ignores extras,
-    # so new Conversation fields and stored-document keys stay off this response.
+    # The public projection allowlists fields so new stored keys stay private.
+    response.headers['Cache-Control'] = 'no-store, private'
+    response.headers['Vary'] = 'Authorization'
     return project_shared_conversation(conversation, people)
 
 
@@ -3099,12 +3172,17 @@ async def generate_conversation_topic_endpoint(
     # in at import time.
     from utils.llm import conversation_topic as conversation_topic_llm
 
-    topic = await run_blocking(
-        llm_executor,
-        lambda: conversation_topic_llm.generate_conversation_topic(
-            uid, body.transcript, conversation_language=body.conversation_language
-        ),
-    )
+    try:
+        topic = await run_blocking(
+            llm_executor,
+            lambda: conversation_topic_llm.generate_conversation_topic(
+                uid, body.transcript, conversation_language=body.conversation_language
+            ),
+        )
+    except conversation_topic_llm.ConversationTopicByokInvalidKeyError:
+        raise HTTPException(status_code=429, detail=BYOK_INVALID_KEY_ERROR_DETAIL) from None
+    except conversation_topic_llm.ConversationTopicByokQuotaError:
+        raise HTTPException(status_code=429, detail=BYOK_QUOTA_ERROR_DETAIL) from None
     if topic is None:
         raise HTTPException(status_code=502, detail="conversation_topic_failed")
     return ConversationTopicResponse(emoji=topic.emoji or "", title=topic.title or "")
@@ -3570,29 +3648,37 @@ async def conversation_summary_stream(
     conversation = await run_blocking(db_executor, _get_valid_conversation_by_id, uid, conversation_id)
     reject_live_target(conversation)
     await run_blocking(db_executor, require_generated_compute, uid, 'conversation_v3_summary_open')
-    detail_intent = (
-        request.headers.get('X-Omi-Recording-Detail')
-        if request is not None and v3_summary_first_open_gating_enabled()
-        else None
-    )
-    promote_llm = detail_intent == '1'
-    allow_generation = detail_intent != '0'
-    if allow_generation and v3_summary.needs_open_reconcile(conversation):
-        from utils.conversations.v3.service import reconcile
-
+    detail_intent = request.headers.get('X-Omi-Recording-Detail') if request is not None else None
+    if detail_intent == '1':
+        v3_first_open.note(uid, conversation)
+    first_open_gating = v3_summary_first_open_gating_enabled()
+    promote_llm = detail_intent == '1' and (first_open_gating or background_outline_flex_enabled())
+    allow_generation = not first_open_gating or detail_intent != '0'
+    if allow_generation and v3_policy.needs_open_reconcile(conversation, promote_llm=promote_llm):
+        retry_outline = promote_llm and not first_open_gating and v3_policy.outline_recovery_target(conversation)
+        reconcile_pending = True
         try:
             from utils.executors import start_background_task
 
             work = start_background_task(
-                reconcile(uid, on_open=True, promote_llm=promote_llm, conversation_id=conversation_id),
+                _reconcile_detail_open(uid, conversation_id, promote_llm=promote_llm, retry_outline=retry_outline),
                 name='v3-reconcile-open',
                 bounded_provider_failure=True,
             )
-            await asyncio.wait_for(asyncio.shield(work), timeout=8)
+            reconcile_pending = await asyncio.wait_for(asyncio.shield(work), timeout=8) == 'busy'
         except Exception as exc:
             logger.warning('event=v3_on_open_reconcile outcome=stored exception_type=%s', type(exc).__name__)
         conversation = await run_blocking(db_executor, _get_valid_conversation_by_id, uid, conversation_id)
         reject_live_target(conversation)
+        if (
+            reconcile_pending
+            and promote_llm
+            and not first_open_gating
+            and conversation.get('v3_process_failure_reason') == 'outline'
+        ):
+            # The builder may still be recovering the outline after the wait above. A notes write
+            # on the fallback could clear the failure marker before the builder publishes.
+            allow_generation = False
     token = await v3_summary.prepare(uid, conversation, promote_llm=promote_llm) if allow_generation else None
     return StreamingResponse(
         v3_summary.stream(uid, conversation, token=token, allow_generation=allow_generation),

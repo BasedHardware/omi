@@ -25,6 +25,12 @@ from utils.conversations.v3 import policy, service
 AT = datetime(2026, 11, 16, tzinfo=timezone.utc)
 
 
+@pytest.fixture(autouse=True)
+def no_first_open_stamp(monkeypatch):
+    """An explicit open is counted off the request path (first_open.py); keep that out of these tests."""
+    monkeypatch.setattr(routes.v3_first_open, 'note', lambda uid, row: None)
+
+
 @pytest.fixture
 def outline_gateway(monkeypatch, stall):
     import asyncio
@@ -329,8 +335,9 @@ async def test_summary_route_returns_409_before_streaming_response(monkeypatch, 
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('detail_intent', ['0', '1'])
-async def test_summary_stream_uses_main_generation_path_by_default(monkeypatch, detail_intent):
+@pytest.mark.parametrize('detail_intent', [None, '0', '1'])
+@pytest.mark.parametrize('flex', [False, True])
+async def test_summary_stream_uses_main_generation_path_by_default(monkeypatch, detail_intent, flex):
     row = {'id': 'c', 'v3_derived': True, 'v3_process_failure_reason': 'outline'}
     prepare = AsyncMock(return_value='lease')
 
@@ -338,20 +345,24 @@ async def test_summary_stream_uses_main_generation_path_by_default(monkeypatch, 
         return fn(*args, **kwargs)
 
     monkeypatch.delenv('OMI_V3_SUMMARY_FIRST_OPEN_GATING', raising=False)
+    monkeypatch.setenv('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', str(flex))
     monkeypatch.setattr(routes, 'run_blocking', blocking)
     monkeypatch.setattr(routes, '_get_valid_conversation_by_id', lambda *a: row)
     monkeypatch.setattr(routes, 'require_generated_compute', lambda *a: None)
     monkeypatch.setattr(summary, 'prepare', prepare)
-    monkeypatch.setattr(
-        service, 'reconcile', lambda *a, **kw: pytest.fail('outline failure triggered on-open recovery')
-    )
+    reconcile = AsyncMock(return_value='busy')
+    monkeypatch.setattr(service, 'reconcile', reconcile)
 
-    response = await routes.conversation_summary_stream(
-        'c', 'u', request=SimpleNamespace(headers={'X-Omi-Recording-Detail': detail_intent})
-    )
+    headers = {} if detail_intent is None else {'X-Omi-Recording-Detail': detail_intent}
+    response = await routes.conversation_summary_stream('c', 'u', request=SimpleNamespace(headers=headers))
 
     assert response.status_code == 200
-    prepare.assert_awaited_once_with('u', row, promote_llm=False)
+    if flex and detail_intent == '1':
+        reconcile.assert_awaited_once_with('u', on_open=True, promote_llm=True, conversation_id='c')
+        prepare.assert_not_awaited()
+    else:
+        reconcile.assert_not_awaited()
+        prepare.assert_awaited_once_with('u', row, promote_llm=False)
     assert 'v3_process_pending' not in row
 
 
@@ -1239,13 +1250,20 @@ def test_outline_only_budgets_finished_automatic_stretches_with_publication_head
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('foreground', [False, True])
-@pytest.mark.parametrize('gating', [False, True])
-async def test_summary_model_marks_only_the_background_attempt_preemptible(monkeypatch, foreground, gating):
+@pytest.mark.parametrize(
+    'gating, flex, task, preemptible',
+    [(False, False, False, False), (True, False, False, True), (False, True, False, False), (False, True, True, True)],
+)
+async def test_summary_model_marks_only_the_background_attempt_preemptible(
+    monkeypatch, foreground, gating, flex, task, preemptible
+):
     from utils.conversations.v3 import models
     from utils.llm import background_flex
 
     marks = []
     monkeypatch.setenv('OMI_V3_SUMMARY_FIRST_OPEN_GATING', str(gating))
+    monkeypatch.setenv('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', str(flex))
+    monkeypatch.setattr(models.pass_budget, 'active', lambda: task)
 
     async def blocking(_pool, fn, *args):
         return fn(*args)
@@ -1255,14 +1273,16 @@ async def test_summary_model_marks_only_the_background_attempt_preemptible(monke
     now = datetime.now(timezone.utc)
     with models.notes_mode('u', foreground=foreground, background_lease=('c', 'token', now)):
         async with models.summary_model_attempt():
-            if foreground:
+            if foreground or not preemptible:
                 assert marks == []
                 assert background_flex.budget_ms('conversation_v3_summary') == 0
             else:
-                assert marks == ([('u', 'summary-c', 'token', True)] if gating else [])
+                assert marks == [('u', 'summary-c', 'token', True)]
                 assert background_flex.budget_ms('conversation_v3_summary') > 54_000
     assert marks == (
-        [('u', 'summary-c', 'token', True), ('u', 'summary-c', 'token', False)] if gating and not foreground else []
+        [('u', 'summary-c', 'token', True), ('u', 'summary-c', 'token', False)]
+        if preemptible and not foreground
+        else []
     )
     assert background_flex.budget_ms('conversation_v3_summary') == 0
 

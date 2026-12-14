@@ -57,6 +57,29 @@ void main() {
     const policy = LocalAudioRetention(capBytes: 100 * _mb);
     int size(Wal _) => 10 * _mb;
 
+    test('speech verdict keeps old audio until 60 days after confirmation', () {
+      final ordinary = _wal(80, confirmedDaysAgo: 59);
+      final protected = _wal(81, confirmedDaysAgo: 59)..markSpeechDetectedNoText();
+      final expired = _wal(82, confirmedDaysAgo: 60)..markSpeechDetectedNoText();
+      expect(policy.select([ordinary, protected, expired], nowSeconds: _now, sizeOf: size), [expired, ordinary]);
+    });
+
+    test('storage pressure evicts other eligible audio first', () {
+      final protected = _wal(45)..markSpeechDetectedNoText();
+      final other = _wal(2);
+      const capped = LocalAudioRetention(capBytes: 10 * _mb);
+      expect(capped.select([protected, other], nowSeconds: _now, sizeOf: size), [other]);
+      expect(
+        policy.select(
+          [protected, other],
+          nowSeconds: _now,
+          sizeOf: size,
+          freeBytes: LocalAudioRetention.lowDiskFloorBytes - 1,
+        ),
+        [other, protected],
+      );
+    });
+
     test('recordings older than 7 days go once confirmed for a day', () {
       final old = _wal(8);
       final fresh = _wal(6);
@@ -100,6 +123,14 @@ void main() {
       final old = _wal(9);
       expect(policy.select([old], nowSeconds: _now, sizeOf: size, protectedIds: {old.id}), isEmpty);
     });
+
+    test('confirmed live onDeviceOnly backups keep the 24h confirmation grace even under cap or low-disk pressure', () {
+      final freshOnDevice = _wal(2, confirmedDaysAgo: 0.1, offset: 1)..onDeviceOnly = true;
+      final gracedOnDevice = _wal(2, confirmedDaysAgo: 1.5, offset: 2)..onDeviceOnly = true;
+      const tight = LocalAudioRetention(capBytes: 0, lowDiskEnabled: true);
+      final chosen = tight.select([freshOnDevice, gracedOnDevice], nowSeconds: _now, sizeOf: size, freeBytes: 0);
+      expect(chosen, [gracedOnDevice]);
+    });
   });
 
   test('remote tuning is clamped defensively; anything unreadable keeps the defaults', () {
@@ -132,16 +163,19 @@ void main() {
 
   group('ledger sweep', () {
     late LocalWalSyncImpl sync;
+    late Directory documents;
     var v2Off = false;
     var stats = 0;
 
     setUp(() async {
       TestWidgetsFlutterBinding.ensureInitialized();
+      documents = await Directory.systemTemp.createTemp('local_audio_retention_');
+      addTearDown(() => documents.delete(recursive: true));
       SharedPreferences.setMockInitialValues({});
       await SharedPreferencesUtil.init();
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
         const MethodChannel('plugins.flutter.io/path_provider'),
-        (MethodCall call) async => call.method == 'getApplicationDocumentsDirectory' ? Directory.systemTemp.path : null,
+        (MethodCall call) async => call.method == 'getApplicationDocumentsDirectory' ? documents.path : null,
       );
       await WalFileManager.init();
       v2Off = false;
@@ -155,7 +189,7 @@ void main() {
         },
         retentionPayload: () async => null,
         retentionV2Off: () => v2Off,
-        playbackCopyPath: (filePath) async => '${Directory.systemTemp.path}/${filePath!.split('/').last}',
+        playbackCopyPath: (filePath) async => '${documents.path}/${filePath!.split('/').last}',
       );
     });
 
@@ -238,7 +272,7 @@ void main() {
           filePath: '$walPlaybackCopyDirectory/$name',
           playbackCopy: true,
         );
-        final file = File('${Directory.systemTemp.path}/$name');
+        final file = File('${documents.path}/$name');
         if (onDisk) {
           file.writeAsBytesSync([1, 2, 3]);
         } else if (file.existsSync()) {
@@ -254,7 +288,7 @@ void main() {
       sync.testWals = [old, fresh, missing, confirmed];
       expect(await sync.enforceSyncedCopyRetentionForTesting(), 2);
       expect(sync.testWals, [fresh, confirmed], reason: 'Always keeps confirmed audio, never stale copies');
-      expect(File('${Directory.systemTemp.path}/pc_old.bin').existsSync(), isFalse);
+      expect(File('${documents.path}/pc_old.bin').existsSync(), isFalse);
     });
 
     test('upgraded installs keep the legacy sweep, which now never deletes a sole copy', () async {

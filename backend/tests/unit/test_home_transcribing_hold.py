@@ -209,10 +209,15 @@ def test_indexed_list_carries_clock_and_honors_transcript_receipt(monkeypatch, r
     row = capture(record_projection_revision=revision, updated_at=NOW, memory_id='capture')
     db = Db([row])
     monkeypatch.setattr(conversations, 'db', db)
+    monkeypatch.delenv(conversations.list_transcript.CERTIFIED_OWNERS_ENV, raising=False)
     monkeypatch.setattr(conversations, 'indexed_list_reads_enabled', lambda: True)
     rows = conversations.get_conversations_without_photos('u', list_fields_only=True)
     assert len(rows) == 1
-    assert 'transcript_segments' not in rows[0]
+    # The batch receipt governs transcription presentation. It does not
+    # certify a compact transcript row, so the full reader serves this capture.
+    assert rows[0]['transcript_segments'] == []
+    assert 'home_list_transcript_evidence' not in rows[0]
+    assert db.reads == 1
     assert rows[0]['home_transcription_deadline_at'] == row['home_transcription_deadline_at']
     wire = transcribing_hold.project(rows[0])
     assert wire['status'] == ('completed' if revision else 'processing')
@@ -237,6 +242,8 @@ def test_shared_detail_uses_same_wire_projection(api, monkeypatch):
     monkeypatch.setattr(routes, 'account_deletion_blocks_user_work', lambda uid: False)
     result = client.get('/v1/conversations/capture/shared')
     assert result.status_code == 200, result.text
+    assert result.headers['cache-control'] == 'no-store, private'
+    assert result.headers['vary'] == 'Authorization'
     assert result.json()['structured']['title'] == 'Transcribing…'
 
 
@@ -345,6 +352,7 @@ def test_stale_processing_list_projection_preserves_stored_state(monkeypatch, in
     raw = capture(status='processing', finished_at=NOW - timedelta(hours=7), updated_at=NOW, memory_id='capture')
     db = Db([raw])
     monkeypatch.setattr(conversations, 'db', db)
+    monkeypatch.delenv(conversations.list_transcript.CERTIFIED_OWNERS_ENV, raising=False)
     monkeypatch.setattr(conversations, 'indexed_list_reads_enabled', lambda: indexed)
     rows = conversations.get_conversations_without_photos('u', list_fields_only=True)
     assert len(rows) == 1
@@ -514,15 +522,43 @@ def test_overdue_wait_without_failure_receipt_is_marked_waiting():
 
 
 @pytest.mark.parametrize(
-    'failure', [{'record_upload_failed': True}, {'finalization_status': 'dead_letter'}, {'status': 'failed'}]
+    'failure,expected',
+    [
+        ({'record_upload_failed': True}, 'failed'),
+        ({'finalization_status': 'dead_letter'}, 'failed'),
+        ({'status': 'failed'}, 'failed'),
+    ],
 )
-def test_failure_receipt_is_never_marked_waiting(failure):
+def test_failure_receipt_is_never_marked_overdue(failure, expected):
     row = capture(finished_at=NOW, **failure)
     for elapsed in (0, 25 * 3600):
         wire = transcribing_hold.project(row, now=NOW + timedelta(seconds=elapsed))
-        if wire is not row:
+        if row['status'] == 'completed':
             assert wire['structured']['title'] == "Couldn't transcribe"
-        assert 'transcription_wait' not in wire
+        else:
+            assert wire['structured'] == row['structured']
+        assert wire.get('transcription_wait') == expected
+
+
+@pytest.mark.parametrize('receipt', [{'record_upload_failed': True}, {'finalization_status': 'dead_letter'}])
+@pytest.mark.parametrize('user_title', ['', 'My recording'])
+def test_list_and_detail_report_failure_receipts(api, monkeypatch, receipt, user_title):
+    client, row = api
+    row.update(receipt)
+    if user_title:
+        row['user_title'] = user_title
+        row['structured']['title'] = user_title
+    before = deepcopy(row)
+    for url in ('/v1/conversations', '/v1/conversations/capture'):
+        response = client.get(url)
+        assert response.status_code == 200, response.text
+        wire = response.json()[0] if url == '/v1/conversations' else response.json()
+        assert wire['transcription_wait'] == 'failed'
+        assert wire['structured']['title'] == (user_title or "Couldn't transcribe")
+    assert row == before
+
+    monkeypatch.setenv('CONVERSATION_PENDING_TRANSCRIPTION_RETRY_ENABLED', 'false')
+    assert 'transcription_wait' not in transcribing_hold.project(row)
 
 
 def admission_job(cid='capture', state='allowance_held', **fields):

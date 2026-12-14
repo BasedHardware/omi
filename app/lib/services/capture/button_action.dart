@@ -43,9 +43,10 @@ ButtonAction resolveSingleTapActionForSession(int code, {required bool onboardin
 /// count is mapped; otherwise waits for sequence end. Ignores a sequence end
 /// that arrived without any preceding taps (dropped mid-reconnect).
 class ButtonTapDispatcher {
-  ButtonTapDispatcher(this._actionForCount);
+  ButtonTapDispatcher(this._actionForCount, {this.waitForEnd = false});
 
   final ButtonAction Function(int count) _actionForCount;
+  final bool waitForEnd;
   bool _dispatched = false;
   bool _sawTaps = false;
 
@@ -53,8 +54,10 @@ class ButtonTapDispatcher {
     if (count <= 1) _dispatched = false;
     _sawTaps = true;
     if (_dispatched || _waitsForMoreTaps(count)) return null;
+    final action = _mapped(count);
+    if (waitForEnd && action == ButtonAction.endConversation) return null;
     _dispatched = true;
-    return _mapped(count);
+    return action;
   }
 
   ButtonAction? onSequenceEnd(int count) {

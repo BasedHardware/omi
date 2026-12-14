@@ -66,7 +66,8 @@ class _Sync extends ChangeNotifier implements SyncProvider {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-Future<_Sync> _open(WidgetTester tester, {WalStorage storage = WalStorage.disk, int timerStart = 1700000000}) async {
+Future<_Sync> _open(WidgetTester tester,
+    {WalStorage storage = WalStorage.disk, int timerStart = 1700000000, Wal? wal}) async {
   final sync = _Sync();
   tester.view.physicalSize = const Size(1170, 2532);
   tester.view.devicePixelRatio = 3;
@@ -77,20 +78,44 @@ Future<_Sync> _open(WidgetTester tester, {WalStorage storage = WalStorage.disk, 
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       home: WalItemDetailPage(
-          wal: Wal(
-        timerStart: timerStart,
-        codec: BleAudioCodec.opus,
-        seconds: 30,
-        status: WalStatus.miss,
-        storage: storage,
-        device: 'synthetic-pendant',
-      )),
+          wal: wal ??
+              Wal(
+                timerStart: timerStart,
+                codec: BleAudioCodec.opus,
+                seconds: 30,
+                status: WalStatus.miss,
+                storage: storage,
+                device: 'synthetic-pendant',
+              )),
     ),
   ));
   return sync;
 }
 
 void main() {
+  testWidgets('Recording Info does not call a server-held upload processed', (tester) async {
+    final sync = await _open(tester,
+        wal: Wal(
+          timerStart: 1700000000,
+          codec: BleAudioCodec.opus,
+          seconds: 30,
+          status: WalStatus.uploaded,
+          storage: WalStorage.disk,
+          device: 'synthetic-pendant',
+          serverHeld: true,
+        )..jobId = 'job-held');
+    sync.requests.single.complete([0.1, 0.4]);
+    await tester.pump();
+    await tester.tap(find.byTooltip('More options'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Recording Info'));
+    await tester.pumpAndSettle();
+    expect(find.text('Transcription unavailable'), findsOneWidget);
+    expect(find.text('Processed'), findsNothing);
+    expect(find.text('Unprocessed'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   for (final storage in [WalStorage.disk, WalStorage.sdcard]) {
     testWidgets('${storage.name} details omit an untrusted date and time', (tester) async {
       final start = DateTime(2050, 1, 15, 11, 59).millisecondsSinceEpoch ~/ 1000;

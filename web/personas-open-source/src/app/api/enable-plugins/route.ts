@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import Redis from 'ioredis';
+import { authorizeUid } from '@/lib/server/request-auth.mjs';
 
 // Configure Redis client - credentials should be in environment variables
 console.log('Initializing Redis client configuration...');
@@ -12,6 +13,8 @@ console.log(
 const redisClient = new Redis({
   host: process.env.REDIS_HOST,
   port: parseInt(process.env.REDIS_PORT || '6379', 10),
+  // Named ACL user. Unset or blank keeps the password-only login.
+  username: process.env.REDIS_USERNAME?.trim() || undefined,
   password: process.env.REDIS_PASSWORD,
   lazyConnect: true, // Connect only when needed
   showFriendlyErrorStack: process.env.NODE_ENV === 'development',
@@ -46,9 +49,12 @@ export async function POST(req: Request) {
     currentUid = uid; // Assign after parsing
     console.log(`[API /api/enable-plugins] Parsed UID: ${uid}`);
 
-    if (!uid) {
-      console.error('[API /api/enable-plugins] Error: Missing UID in request body');
-      return NextResponse.json({ error: 'Missing uid' }, { status: 400 });
+    const denied = await authorizeUid(req, uid, {
+      apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
+    });
+    if (denied) {
+      console.warn(`[API /api/enable-plugins] Rejected request: ${denied.status}`);
+      return NextResponse.json({ error: denied.error }, { status: denied.status });
     }
 
     const key = `users:${uid}:enabled_plugins`;
@@ -76,9 +82,6 @@ export async function POST(req: Request) {
       err,
     );
     console.error('[API /api/enable-plugins] Error Stack:', err.stack);
-    return NextResponse.json(
-      { error: 'Failed to enable plugins', details: err.message },
-      { status: 500 },
-    );
+    return NextResponse.json({ error: 'Failed to enable plugins' }, { status: 500 });
   }
 }

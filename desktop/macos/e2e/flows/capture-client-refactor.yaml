@@ -1,7 +1,7 @@
 version: 2
 name: capture-client-refactor
 tier: manual
-description: Verify client serving cohorts preserve speaker identity and long recording segments against a local fixture backend
+description: Verify legacy speaker assignment and long recording segments against a local fixture backend
 app: non-prod
 covers:
   - desktop/macos/Desktop/Sources/CaptureRefactor/AppState+SpeakerEvidence.swift
@@ -14,16 +14,13 @@ preconditions:
 steps:
   - id: S1
     name: Configure an isolated client cohort
-    do: "Use a named omi-* test bundle with a local fixture backend and synthetic account. Resolve clients_refactor true for that test identity. Run xcrun swift test --package-path Desktop --filter ClientCaptureRefactor as the hermetic prerequisite. Do not use production accounts or change a production cohort."
+    do: "Use a named omi-* test bundle with a local fixture backend and synthetic account. Run xcrun swift test --package-path Desktop --filter ClientCaptureRefactor as the hermetic prerequisite. Do not use production accounts or change a production cohort."
   - id: S2
-    name: Resolve and retract a live owner
-    do: "Begin a synthetic capture. Have the fixture send speaker_label_suggestion with explicit is_user true and an empty person_id, then the legacy user sentinel without is_user. Each must show You in the live transcript and persist isUser true. Retract the automatic assignment: the live map must remove the entry, SQLite must clear the owner/person label, and an explicitly manual assignment must survive."
-  - id: S3
-    name: Refresh by segment identity
-    do: "Refresh a saved fixture conversation with reordered segment ids and a server-resolved person. A manual label for a removed backend id must not transfer by position. A server label must replace an automatic local label at the same id, while a manual local label at that same id survives."
+    name: Preserve a local speaker assignment
+    do: "Assign a speaker to a named person during a synthetic capture, refresh the saved recording, verify the local assignment remains."
   - id: S4
     name: Upload a long recording within the segment limit
     do: "Finalize a synthetic local recording with 1201 alternating-speaker segments. Inspect fixture requests: one from-segments request with 500 compacted segments, one client_session_id and no chunk_index or chunk_count. Fail the request, retry, and verify one deterministic conversation."
   - id: S6
     name: Prove rollback and fail-closed upload behavior
-    do: "Resolve the client flags false or unreadable and repeat a short capture: legacy label/compaction behavior remains. This catalogued manual flow is separate from the hermetic XCTest receipt; record a named-bundle run before expanding a real cohort."
+    do: "Resolve the upload flags false or unreadable and repeat a short capture: legacy label/compaction behavior remains. This catalogued manual flow is separate from the hermetic XCTest receipt; record a named-bundle run before expanding a real cohort."

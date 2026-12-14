@@ -36,6 +36,7 @@ from prometheus_client import Counter
 
 from config import reliability_experiments
 from config.batch_pipeline import FRESH_CAPTURE_LAG_SECONDS, Priority
+from config.batch_ready_count_cap import above
 
 logger = logging.getLogger(__name__)
 T = TypeVar('T')
@@ -87,7 +88,9 @@ class Gate:
             paused = self._paused
         answer: bool | None = None
         try:
-            waiting = int(store.ready_for_capacity(int(Priority.FRESH), now))
+            # Capped strictly above ``limit`` (SCA-6363): both comparisons stay exact, and a capped answer
+            # (the true count is at least the cap) keeps the gate closed exactly as the full count would.
+            waiting = int(store.ready_for_capacity(int(Priority.FRESH), now, cap=count_cap(self.limit)))
             answer = waiting < (self.limit / 2 if paused else self.limit)
             if answer is paused:
                 logger.info('event=batch_fresh_class open=%s waiting=%d', answer, waiting)
@@ -100,6 +103,11 @@ class Gate:
                 if answer is not None:
                     self._paused = not answer
         return answer
+
+
+def count_cap(limit: float) -> int:
+    """The ready-count cap for a gate closing at ``limit`` and reopening under ``limit / 2``."""
+    return above(limit)
 
 
 _gate = Gate()

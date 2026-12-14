@@ -290,6 +290,23 @@ def _latest_get(releases, headers, verified_uid=None, device_id=None, firmware='
     return response, verifier
 
 
+@pytest.mark.parametrize('version', ['3.0.25+1', 'v3.0.25+1', '3.0.25+engineering.001-a'])
+def test_parse_firmware_version_ignores_valid_build_metadata(version):
+    assert fw._parse_firmware_version(version) == (3, 0, 25)
+
+
+@pytest.mark.parametrize('version', ['', '3.0.25+', 'abc+1', '3.0.x', '3.0.25+a..b', '3.0.25+a+b', '3.0.25+a_b'])
+def test_parse_firmware_version_rejects_invalid_versions(version):
+    assert fw._parse_firmware_version(version) is None
+
+
+def test_latest_endpoint_offers_newer_release_to_engineering_build():
+    releases = [release('3.0.25'), release('3.0.26', 'minimum_firmware_required:3.0.25')]
+    response, _ = _latest_get(releases, {}, firmware='3.0.25+1')
+    assert response.status_code == 200
+    assert response.json()['version'] == '3.0.26'
+
+
 def _uid_in_cohort(percent, inside=True):
     kv = {'rollout_percent': str(percent)}
     for n in range(1000):

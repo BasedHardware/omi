@@ -42,29 +42,16 @@ Gemini Live has no safe mid-session system role. Background agent/card text stay
 
 ## Release Pipeline
 
-Beta candidates ship on the **hourly release train**: `desktop_auto_release.yml` tags the newest releasable `desktop/macos/**`/`codemagic.yaml` change, Codemagic (`codemagic.yaml`, workflow `omi-desktop-swift-release`) builds, signs, notarizes, smokes, and publishes the immutable candidate, and the backend admission endpoint advances Beta automatically. Full train mechanics, signed-smoke scope, recovery, and the Codemagic CLI live in [`docs/release.md`](docs/release.md).
+Beta candidates ship on the **hourly release train**: `desktop_auto_release.yml` tags the newest releasable change, Codemagic (`omi-desktop-swift-release`) builds, signs, notarizes, smokes and publishes, and backend admission advances Beta. Mechanics, signed-smoke scope, recovery and the Codemagic CLI: [`docs/release.md`](docs/release.md).
 
-- **Broader signed-smoke probes are restricted.** They need an isolated release
-  runner and explicit canary env vars. Production-bundle launch stays fail-closed
-  without `OMI_SIGNED_ARTIFACT_SMOKE_ALLOW_PRODUCTION_LAUNCH=1`, and `--auth` needs
-  `OMI_SIGNED_ARTIFACT_SMOKE_AUTH_PROOF_COMMAND` to prove app-level persistence.
 - **Do not manually edit release visibility or pointers outside the promotion
-  workflow.** Automatic Beta is fail-closed: any smoke, digest, manifest, or
-  pointer failure leaves the candidate non-live. Operators pause/resume only
-  through the ADMIN_KEY-protected backend admission control; workflow variables
-  are not pause authority. Rollback (`desktop_rollback_beta.yml`,
-  `desktop_breakglass_rollout_beta.yml`) is audited incident-only and does not
-  downgrade already-updated clients; follow it with a higher-build repair.
-- Stable is manual: Codemagic never promotes Stable. `desktop_promote_prod.yml`
-  is `workflow_dispatch`-only and protected by the `prod` environment. Stable
-  promotion checks live desktop chat-contract compatibility but does not deploy
-  the backend.
-- Merging desktop code does not deploy either production backend. The shared
-  Python backend (needed before the first beta promotion) deploys separately via
-  `gcp_backend.yml`; `desktop_backend_auto_dev.yml` owns dev delivery;
-  `desktop_backend_prod.yml` / `desktop_backend_recover_prod.yml` own protected
-  production delivery and retained-revision recovery.
-- Release builds are handled entirely by Codemagic CI (no local release script needed).
+  workflow.** Pause/resume only through the ADMIN_KEY-protected backend admission
+  control. Rollback is audited incident-only and does not downgrade updated clients.
+- Stable is manual (`desktop_promote_prod.yml`, `prod` environment); Codemagic never promotes Stable.
+- Merging desktop code does not deploy either production backend (`gcp_backend.yml`,
+  `desktop_backend_prod.yml`). Release builds are Codemagic-only.
+- Production-bundle signed smoke stays fail-closed without
+  `OMI_SIGNED_ARTIFACT_SMOKE_ALLOW_PRODUCTION_LAUNCH=1` and an isolated release runner.
 
 ## Module Layout (SwiftPM)
 
@@ -95,16 +82,10 @@ It may flatten subdirectories — search both roots (`OmiSoundAssetLocator`), ne
 
 ### Swift Formatting & SwiftLint
 
-Swift formatting uses a pinned `swift-format` and SwiftLint a SHA-256-verified
-0.65.0 release, each driven by its wrapper: `./scripts/swift-format-wrapper.sh
-bootstrap`, then `lint -r $(./scripts/swift-format-wrapper.sh scope)`; and
-`./scripts/swiftlint-wrapper.sh lint`. The wrappers own their pins, scope, and
-usage. Format config lives at `Desktop/.swift-format` (2-space indent, 120-column
-limit); generated sources under `Desktop/Sources/Generated/` and test fixtures
-are excluded from both. The committed SwiftLint baseline is down-only; the
-wrapper materializes a temporary baseline rooted at the current checkout before
-linting — do not hand-edit those paths to match a specific machine. Manual
-formatting commands:
+Run `swift-format` and SwiftLint only through `./scripts/swift-format-wrapper.sh` and
+`./scripts/swiftlint-wrapper.sh`; the wrappers own pins, scope and usage. Config:
+`Desktop/.swift-format`. The SwiftLint baseline is down-only and the wrapper roots a
+temporary copy at the checkout — never hand-edit its paths. Detail and manual commands:
 [`.github/agent-docs/formatting.md`](../../.github/agent-docs/formatting.md).
 
 ### Synchronous state-machine callbacks
@@ -174,13 +155,6 @@ formatting commands:
 ### On-device tool surface
 - Contacts/Messages/AppleScript actuation goes through kernel policy, never improvised shell; `desktop.messaging.read` is sensitive like `send` (a thread exposes the other party); `desktop.automation.act` never resolves without a dispatch or scoped grant; untrusted values reach `osascript` as `argv` only. `OMI_MESSAGES_DB` overrides the Messages store for tests. See `desktop/macos/docs/device-tool-surface.md`.
 
-### Storage model
-- **Firestore** (`based-hardware`): user data, conversations, action items. **Redis**: caching. **Typesense**: search.
-- `users/{uid}/conversations` - Has `source` field (omi, desktop, phone, etc.)
-- `users/{uid}/action_items` - Tasks (no platform tracking)
-- `users/{uid}/fcm_tokens` - Token ID prefix = platform (ios_, android_, macos_)
-- `users/{uid}/memories` - Extracted memories
-
 ### Screen activity sync rollout
 
 - `screen_activity_lossless_sync` enables durable per-row delivery, five-minute `(app, window)` compaction, and bounded embedding recovery. Production-family bundles wait for that PostHog flag; non-production dogfoods it (`OMI_FORCE_LOSSLESS_SCREEN_SYNC=0` off).
@@ -197,16 +171,11 @@ User-managed MCP servers (~/.omi/mcp.json, incl. native OAuth) and skills
 (`~/.omi/skills/<slug>/SKILL.md`), fully local and fail-open. Contract and
 runtime wiring: [`.github/agent-docs/desktop-user-extensions.md`](../../.github/agent-docs/desktop-user-extensions.md).
 
-### Known Limitations
-- Firestore has no collection group indexes for `source`; counting users by platform is a full scan
-- Apple Sign-In: Only one Services ID per Firebase project
-
 ## Development Workflow
 
 ### Building & Running
 - **No Xcode project** — this is a Swift Package Manager project
 - **Build command**: `xcrun swift build -c debug --package-path Desktop` (the `xcrun` prefix is required to match the SDK version)
-- `run.sh` prepends the native Homebrew prefix (`/opt/homebrew/bin` on Apple Silicon or `/usr/local/bin` on Intel), because agent and launchd shells may not inherit Homebrew's PATH — this keeps `pkg-config` and other build tools discoverable without a machine-wide shell profile change.
 - **Full dev run**: `./run.sh` — builds Swift app, starts Python backend, starts Cloudflare tunnel, launches app
 - Fast-lane behavior (incremental patch/re-sign/relaunch, when it falls back to a
   full bundle, the focused `dev-feedback.py` loop, suite worker isolation, and
@@ -226,61 +195,24 @@ runtime wiring: [`.github/agent-docs/desktop-user-extensions.md`](../../.github/
 - **"Omi"** stable (bundle ID: `com.omi.computer-macos`) and **"Omi Beta"** (bundle ID: `com.omi.computer-macos.beta`, isolated "Omi Beta" storage root, runs side-by-side with stable) are built by Codemagic CI only
 
 ### Testing with Named Bundles
-When the user asks to test a feature or bug fix, **always create a separate named bundle** so it can run side-by-side with the existing dev/prod apps:
-```bash
-OMI_APP_NAME="omi-fix-rewind" ./run.sh
-```
-This creates `/Applications/omi-fix-rewind.app` with bundle ID `com.omi.omi-fix-rewind`, completely independent of "Omi Dev" and "Omi Beta". Name it after the feature/bug being tested. The user can then run multiple test builds simultaneously without interfering with each other or the production app.
-
-**Build-lock invariant:** `./run.sh` locks per worktree (repo-root `.dev/run-sh-build.lock.d`), through build→install→seed→`open`, then releases before the long-running wait. Parallel worktrees must not block each other. Two named-bundle builds in the *same* worktree still serialize (shared `Desktop/.build/`). Do not reuse the same explicit `OMI_APP_NAME` across worktrees — `/Applications/$APP_NAME.app` is machine-global and not cross-locked.
+When the user asks to test a feature or bug fix, **always create a separate named bundle** so it can run side-by-side with the existing dev/prod apps: `OMI_APP_NAME="omi-fix-rewind" ./run.sh` creates `/Applications/omi-fix-rewind.app` (bundle ID `com.omi.omi-fix-rewind`). Seeding, the build lock, run variants and parallel-worktree isolation: [`docs/local-dev-loop.md`](docs/local-dev-loop.md).
 
 **Rules:**
 - NEVER use the default `./run.sh` (which overwrites "Omi Dev") when testing a specific feature — always set `OMI_APP_NAME`
 - **ALWAYS prefix the name with `omi-`** (e.g., `omi-fix-rewind`, `omi-6512-polling`, `omi-vision-test`) so named bundles are visually grouped in `/Applications/` alongside "Omi Dev" and "Omi Beta"
 - Use short names: the name sets the app name and bundle ID suffix.
-- The named bundle gets its own permissions and writable database. A full `./run.sh` install auto-seeds auth/onboarding and a one-time consistent Rewind snapshot from the shared local profile; every full or fast named-bundle launch mirrors the curated settings allowlist — including both hotkeys — from the resolved settings authority: `OMI_SETTINGS_SEED_SOURCE` if set (fail-closed when that domain is missing), else production "Omi" (`com.omi.computer-macos`) when installed, else "Omi Dev". Set `OMI_SKIP_REWIND_SEED=1` to start with an empty Rewind profile or `OMI_SKIP_SETTINGS_SEED=1` to preserve intentional bundle-local settings.
+- Do not reuse the same explicit `OMI_APP_NAME` across worktrees — `/Applications/$APP_NAME.app` is machine-global and not cross-locked.
 - To connect agent-swift: `agent-swift connect --bundle-id com.omi.omi-fix-rewind`
 - **Skip the web login:** sign into "Omi Dev" once; named bundles launched by `./run.sh` clone that session before launch, falling back to the production "Omi" session when Omi Dev's is missing (`OMI_AUTH_DUMP_SOURCE=<bundle-id>` pins a source explicitly).
 - **Jump to a screen without clicking:** the automation bridge auto-enables on non-prod bundles — `./scripts/omi-ctl navigate <screen>` (e.g. `rewind`, `memories`, `settings rewind`). See "Fast-Path for Local Iteration" in `e2e/SKILL.md`.
-- Named/dev bundles default to the development Python backends unless
-  an explicit launch URL overrides them. Before QA, run
-  `./scripts/omi-ctl health`; its unauthenticated identity payload reports the
-  resolved backend environment/URLs plus the agent-runtime handshake state.
-  A protocol-compatible runtime that omits a required capability is rejected at
-  startup; health never reports the expected protocol as if it were negotiated.
-- Run `./scripts/agent-logic-harness.sh --cross-surface-smoke` before building a
-  QA bundle. This is the compact Swift/Node/Python contract gate; reserve full
-  component suites and the live continuity gauntlet for PR readiness.
-
-### Run Variants & Parallel Worktrees
-- `./run.sh --yolo` — quick start against the dev backend, no local services. `OMI_SKIP_BACKEND=1` — app only, remote backend via `OMI_DESKTOP_API_URL`. `OMI_SKIP_TUNNEL=1` — no Cloudflare tunnel.
-- **Parallel worktrees auto-isolate.** `scripts/dev-instance.sh` derives a unique instance from each linked git worktree, so `run.sh` (and `backend/scripts/dev-serve.sh`) pick per-worktree ports (desktop 10201+, Python 8080+, automation 47777+) and bundle name (`omi-<worktree>`). Kills are pidfile-scoped, and a taken port fails loud instead of clobbering. Override any of `OMI_INSTANCE` / `PORT` / `PYTHON_PORT` / `OMI_AUTOMATION_PORT` / `OMI_APP_NAME` to opt out.
-- `Omi Dev` is the canonical shared development profile (reusable permissions, default auth seed source). To rebuild the real Omi Dev (`com.omi.desktop-dev`) from a linked worktree, pass the explicit override `OMI_APP_NAME="Omi Dev" ./run.sh` — auto-isolation would otherwise derive an `omi-<worktree>` named bundle, and the explicit name resolves back to the shared dev bundle id.
-- Local Python backend (per-worktree port): `cd backend && ./scripts/dev-serve.sh`.
+- Before QA, run `./scripts/omi-ctl health` (resolved backend environment and agent-runtime
+  handshake) and `./scripts/agent-logic-harness.sh --cross-surface-smoke`.
 
 ### Self-Testing the App (agents)
 
 **Hard rule: you may not ask the user to verify a feature you have not actually exercised yourself.** Compiling, "looks correct from the code", or "scroll down to see it" are not verification. If the obvious path is blocked (permission, focus, missing tool), try a long sequence of alternatives before involving the user — extend the bridge with a new action, add a temporary in-process hook, search the web for a workaround, grant the missing permission yourself if you can, write a tiny standalone harness. Roughly: spend ten serious attempts across different approaches before you escalate. Asking the user is the last move, not the first.
 
-Fast path (skips web login and sidebar click-through):
-
-1. **Build + launch a named bundle** (see Testing with Named Bundles above). `./run.sh` auto-clones Omi Dev auth/onboarding plus common shortcuts/settings **before launch**. Manual seeding:
-   ```bash
-   ./scripts/omi-auth-dump.sh                                  # capture the Omi Dev session
-   ./scripts/omi-auth-seed.sh com.omi.omi-<feature> \
-     tmp/desktop-auth.json "/Applications/omi-<feature>.app"   # clears stale Keychain; UD→KC migrate
-   ./scripts/omi-settings-seed.sh com.omi.omi-<feature>        # replay shortcuts/settings
-   ```
-2. **Prefer the local bridge — it never touches the cursor.** It calls the app's real code in-process (no synthetic mouse events). Use it before reaching for `agent-swift click`/`cliclick`/computer-use. Auto-enables on non-prod bundles; run several at once via distinct `OMI_AUTOMATION_PORT` (default 47777). Navigation stays backgrounded unless `--show` is passed.
-   - `./scripts/omi-ctl state` — app-state snapshot (selected tab, auth, onboarding).
-   - `./scripts/omi-ctl navigate <screen> [settings-section]` — jump straight to a screen in ~150ms (`omi-ctl screens` lists targets).
-   - `./scripts/omi-ctl actions` discovers semantic actions; `action <name> [k=v …]` runs them. Registrations require [effects](../../.github/agent-docs/desktop-automation-effects.md); `--read-only` rejects effectful actions.
-   - `agent-swift` only for UI the bridge can't reach yet (`click` moves the cursor).
-3. **Read logs to confirm behavior:** app + chat bridge in the exact path from
-   `./scripts/omi-ctl log-path` (named dev bundles) or `/private/tmp/omi.log`
-   (production); `./run.sh` prints the isolated local Python desktop-backend log path at
-   launch; PostHog for remote events.
-4. **Verify the actual behavior**, not just that the app launched — exercise the feature and check the logs/UI reflect the change.
+Fast path: launch a named bundle (`./run.sh` clones Omi Dev auth/settings before launch), then **prefer the local bridge — it never touches the cursor**: `./scripts/omi-ctl state`, `navigate <screen>`, `actions` / `action <name>` (registrations require [effects](../../.github/agent-docs/desktop-automation-effects.md)). Use `agent-swift` only for UI the bridge cannot reach. Confirm behavior in the log from `./scripts/omi-ctl log-path` and PostHog, not just that the app launched. Manual seeding and bridge detail: [`docs/local-dev-loop.md`](docs/local-dev-loop.md).
 
 ### Default agent development loop
 
@@ -289,7 +221,6 @@ Fast path (skips web login and sidebar click-through):
 3. **Package boundary:** use `./run.sh --full` only for the first named launch, resource/entitlement/package/runtime input changes, or when `--fast-only` reports an expected fingerprint mismatch.
 4. **QA, commit, and PR readiness:** run `./scripts/omi-macos-dev doctor`, exercise the real user-facing path, then run the appropriate full component/PR contract.
 
-`omi-macos-dev` defaults to bounded JSON summaries so an agent can safely inspect a busy machine. Pass `--verbose` to the specific command for path-level records (for example, `clean plan --verbose`); cleanup always requires the exact current plan hash. The normal 14-day retention window can be deliberately bypassed with `--older-than 0` only when the operator has explicitly approved immediate cleanup.
 
 Never ask a user to test an unexercised path. A fast named-bundle launch plus a semantic bridge assertion is valid inner-loop evidence; a clean full bundle is release/QA evidence.
 
@@ -306,17 +237,11 @@ Never ask a user to test an unexercised path. A fast named-bundle launch plus a 
 - Raising the deployment floor or dropping a fallback is a product decision — never do it as a side effect of another change.
 
 ### Open-Source Merge Hygiene
-- Before starting and before committing, `git fetch origin && git rebase origin/main` (or merge) — other contributors land changes continuously; never review your diff against a stale base.
-- Keep diffs surgical: touch only lines your change needs. No drive-by reformatting, renames, or import reshuffles in files others may have in-flight PRs against.
-- After rebasing onto new upstream work, re-run the test suites for every file you touched **and** every file the rebase brought in that overlaps your change; a clean build alone is not revision.
-- If your change modifies shared surfaces (Theme tokens, `SettingsSection`, bridge actions, INV-* contract files), grep for all usages — including tests and e2e flows — and update them in the same commit so concurrent contributors inherit a consistent tree.
+- Rebase on `origin/main` before starting and before committing, and re-run the tests for every touched file after a rebase; keep diffs surgical (no drive-by reformatting, renames or import reshuffles).
+- When you change a shared surface (Theme tokens, `SettingsSection`, bridge actions, INV-* contract files), update every usage, tests and e2e flows included, in the same commit.
 
 ### Agent Logic Harness
-When touching desktop agent runtime, floating agent pills, realtime hub, PTT, or `pi-mono-extension`, run the focused harness before broader checks:
-```bash
-cd desktop/macos && ./scripts/agent-logic-harness.sh
-```
-It is self-driving for agents: it runs the risky Swift lifecycle/state tests, focused agent runtime tests, exact `pi-mono-extension` package tests, and prints per-step runtime. Use `--swift-only`, `--node-only`, or `--skip-install` only when narrowing a failure.
+When touching desktop agent runtime, floating agent pills, realtime hub, PTT, or `pi-mono-extension`, run `./scripts/agent-logic-harness.sh` (from `desktop/macos`) before broader checks; `--swift-only`, `--node-only`, `--skip-install` only to narrow a failure.
 
 ### Chat Continuity Write-Path (INV-6)
 
@@ -338,15 +263,5 @@ After completing a desktop task with user-visible impact, add one fragment file 
 
 ## User Task Completion Reporting
 
-When completing a task that was triggered by an app user request (bug report, feature request, support inquiry, etc.) and you have the user's email address, **send them an email about the results** using the `omi-email` skill:
-
-```bash
-node ../omi-analytics/scripts/send-email.js \
-  --to "<user-email>" \
-  --subject "<brief result summary>" \
-  --body "<what was done, what they should expect, any next steps>"
-```
-
-- Write as Matt (first person "I", not "we") — the user already has an ongoing email thread with us, so treat this as a casual continuation of that conversation, not a fresh introduction
-- Be concise and direct — they know the context, just share what was done and any next steps (e.g. "update the app")
-- Only send when there are meaningful results to share (don't email for internal-only changes)
+When a task came from an app user's request and you have their email, follow
+[`docs/user-task-reporting.md`](docs/user-task-reporting.md).

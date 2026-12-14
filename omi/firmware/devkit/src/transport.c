@@ -340,13 +340,16 @@ static ssize_t audio_data_write_handler(struct bt_conn *conn,
     return amount;
 }
 
-#ifdef CONFIG_OMI_ENABLE_SPEAKER
 void speaker_notify_complete(struct bt_conn *conn, bool success)
 {
+#ifdef CONFIG_OMI_ENABLE_SPEAKER
     const uint8_t status = success ? 2 : 3;
     bt_gatt_notify(conn, &audio_service_attr[7], &status, sizeof(status));
-}
+#else
+    ARG_UNUSED(conn);
+    ARG_UNUSED(success);
 #endif
+}
 
 //
 // DFU Service Handlers

@@ -78,6 +78,7 @@ class StrictFirestoreSnapshot:
     def __init__(self, data: dict[str, Any] | None):
         self._data = deepcopy(data)
         self.exists = data is not None
+        self.read_time = None
         self.reference: Any = None
 
     @property
@@ -112,12 +113,17 @@ class StrictFirestoreDocument:
 
     def get(
         self,
-        transaction: StrictFirestoreTransaction | None = None,
+        transaction: StrictFirestoreTransaction | list[str] | None = None,
         *,
         field_paths: list[str] | None = None,
         timeout: float | None = None,
         retry: Any = None,
     ) -> StrictFirestoreSnapshot:
+        # Real DocumentReference.get takes field_paths as its first positional
+        # argument; accept a positional field_paths list here too.
+        if isinstance(transaction, list) and field_paths is None:
+            field_paths = transaction
+            transaction = None
         # Callers on bounded-read boundaries (canonical apply control) pass
         # ``retry=None`` to disable the SDK's own retry deadline; model the kwarg.
         if timeout is not None:
@@ -132,6 +138,8 @@ class StrictFirestoreDocument:
             supported_field_paths = [field for field in field_paths if field != 'recording']
             if supported_field_paths not in (
                 ['deleted'],
+                ['subscription'],
+                ['subscription', 'stripe_renewal_state'],
                 ['v3_recording_ids'],
                 ['claims', 'deleted_spans', 'deleted', 'is_locked'],
                 ['v3_manual_end', 'deleted', 'v3_finish_requested', 'v3_finalization_finish_observed_at'],
@@ -165,6 +173,7 @@ class StrictFirestoreDocument:
                 ],
                 ["folder_id"],
                 ['v3_pending'],
+                ['v3_pending', 'v3_pending_since'],
                 ["language"],
                 ["private_cloud_sync_enabled"],
                 ['uses_custom_stt', 'private_cloud_sync_enabled', 'data_protection_level'],
@@ -177,7 +186,19 @@ class StrictFirestoreDocument:
                     'finalization_engine',
                     'finalization_owner_epoch',
                 ],
+                [
+                    'deleted',
+                    'discarded',
+                    'sync_merged_into',
+                    'sync_content_revision',
+                    'finalization_engine',
+                    'finalization_owner_epoch',
+                    'finalization_job_id',
+                    'finalization_revision',
+                ],
                 ['external_data', 'created_at', 'deleted', 'sync_merged_from', 'status'],
+                ['external_data', 'created_at', 'deleted', 'sync_merged_from', 'status', 'sync_batch_session_id'],
+                ['sync_batch_session_id'],
                 [
                     'discarded',
                     'deleted',
@@ -508,16 +529,32 @@ class StrictFirestoreTransaction:
         self.sets.append((ref.path, payload))
         if merge:
             if (ref.path[0] in ('app_review_config', 'legal_holds') and len(ref.path) == 2) or (
-                len(ref.path) == 4 and ref.path[0] == 'users' and ref.path[2] == 'memory_historical_overrides'
+                len(ref.path) == 4
+                and ref.path[0] == 'users'
+                and ref.path[2] in ('memory_historical_overrides', 'summary_auto_retry')
             ):
                 # App-review persists a complete top-level config snapshot with
                 # merge=True, preserving fields owned by other writers. A legal
                 # hold merges flat top-level fields the same way (place keeps
                 # release fields, release keeps placement fields). Historical
-                # memory overrides preserve fields owned by other writers.
+                # memory overrides preserve fields owned by other writers. The automatic
+                # summary retry arm merges flat fields and keeps the sweep's attempt marker.
                 prior = deepcopy(self._database.rows.get(ref.path) or {})
                 prior.update(payload)
                 self._database.rows[ref.path] = prior
+            elif ref.path[0] == 'users' and len(ref.path) == 2:
+                # Firestore merge=True recursively merges nested maps while replacing
+                # scalar/list leaves, matching emulator behavior for users/{uid} writes.
+                def _deep_merge(base: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
+                    merged = deepcopy(base)
+                    for key, value in patch.items():
+                        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+                            merged[key] = _deep_merge(merged[key], value)
+                        else:
+                            merged[key] = deepcopy(value)
+                    return merged
+
+                self._database.rows[ref.path] = _deep_merge(self._database.rows.get(ref.path) or {}, payload)
             elif set(data) == {'generation'} and isinstance(data['generation'], Increment):
                 # Proven by fsr_people_generation_emulator_test.py: set+Increment
                 # without merge replaces the counter and repeatedly stores 1.
@@ -621,8 +658,12 @@ class StrictFirestore:
         transaction: StrictFirestoreTransaction | None = None,
     ) -> list[StrictFirestoreSnapshot]:
         # Whole-document BatchGet (no field mask), the folder-membership mask and the v3 size quarantine's
-        # pending-marker mask (a non-transactional single-field read) are modelled.
-        if field_paths is not None and field_paths not in (['folder_id'], ['v3_pending']):
+        # pending-marker masks (a non-transactional read of one or two fields) are modelled.
+        if field_paths is not None and field_paths not in (
+            ['folder_id'],
+            ['v3_pending'],
+            ['v3_pending', 'v3_pending_since'],
+        ):
             raise UnsupportedFirestoreOperationError(
                 'only whole-document, folder membership or v3_pending BatchGet is supported'
             )

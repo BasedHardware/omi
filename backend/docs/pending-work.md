@@ -21,6 +21,12 @@ items return 404 and non-retryable/stale items return 409 with
 `state: failed`. Existing reprocess retains its Conversation response and
 deduplicates only active work; it does not use attention's keyed replay policy.
 
+An oversized v3 source gets one non-retryable `v3_size_quarantine` attention
+item in the same transaction as its hold. A summary retry cannot repair an
+oversized projection. Activity reads only timing, deletion and pending fields
+from this source and retires the item when the recording lands or is removed.
+A repeat hold preserves the owner's seen or dismissed choice.
+
 Conversation dead-letter, conversation terminal state and deterministic
 attention item creation share the existing fenced Firestore transaction.
 Attention id hashes finalization revision, sync content revision and job id;
@@ -56,15 +62,16 @@ stale completed debt alone never triggers an unbounded history walk. Supplementa
 queries use the default single-field index order (earliest due first).
 No composite index or collection-group query is needed.
 
-The attention projection reads at most 100 active documents after resolution/expiry filtering, plus at most two direct reads per unresolved
-attention item and transactional item and claim reads for an expiry candidate. It streams active attention
-documents until that many survive or the set ends, so filtered documents do not consume the window. GET attention-items reads the full active set.
+The badge scans at most 100 candidates from the active-item page and reads
+at most two related documents per candidate, plus transactional reads for
+expiry. GET attention-items reads the full active set.
 Live capture, discarded/deleted, completed and dead-letter rows are excluded.
 These queries use Firestore's default collection single-field indexes on
 `conversations.status` and `processing_attention_items.active`; no composite
 index or collection-group index is needed. Folder/date/list-page filters are
 not involved. The pending projection's unseen count describes this bounded
-window; GET attention-items, seen-all and retry-all use the full active set.
+window. GET attention-items and seen-all use the full active set. Retry All
+scans at most 500 candidates and returns up to 100 active items to the batch selector.
 The projection's windowed count is an addition to the shared contract. Sync duration is unchanged.
 
 Flutter chooses the user's current **local recorded day**, using `started_at`
@@ -109,9 +116,14 @@ provide a reliable captured duration. Produced ids come from new_memories and
 updated_memories when the job result is available.
 
 Paid work remains synchronous, matching existing user reprocess behavior.
-Retry-all atomically reserves claims and its immutable response before running
-owned work; replay returns that original response, so its in_progress states
-can outlive actual processing. Read attention items for current states.
+[Retry All](listen_pusher_pipeline/changes/2026-12-13-bounded-attention-recovery.md)
+reserves up to five retryable items before executing any claims.
+Only claimed operations appear in `operations`. The `remaining` count covers
+retryable items beyond the batch within this read, so zero does not rule out
+more items outside the scan window. The reserving request
+updates the receipt with its results. Concurrent replays can see in-progress
+claims and completed replays return the stored results without repeating work.
+
 Batch workers continue after an individual processing error. Reprocess
 concurrency losers return the currently persisted Conversation without
 starting work or waiting. Once that attempt succeeds or fails, a later explicit
@@ -124,7 +136,7 @@ A generation's ledger holds one current attempt, its monotonically increasing
 attempt counter, attempt history, and per-key mappings. A failed attempt is
 eligible for a new attempt with a new key (or no key). Keys joining an active
 attempt remain pinned to it after failure; replay never starts paid work.
-Retry-all keys similarly replay the immutable batch response. GET attention
+Retry-all keys pin the same set of attempts. GET attention
 reads current attempt status and keeps failed items retryable.
 
 The lease is 1800 seconds (30 minutes), matching the existing sync run lock.
@@ -175,3 +187,56 @@ rows. No new flag, backend query, scheduler, inference or history scan is added.
 Clients can land before the new kind: old ledgers decode normally and future
 kinds remain readable without mutation. The backend must publish the new kind
 before these previously hidden notes failures become discoverable.
+
+## Automatic summary retry (SCA-6950)
+
+A retryable summary failure gets one automatic retry in the background, so the
+user does not have to press Retry. The default-on kill switch
+`SUMMARY_AUTO_RETRY_ENABLED` stops both arming and the sweep when set false.
+
+- **Arming.** The failure writer merges `users/{uid}/summary_auto_retry/{conversation_id}`
+  with `due_at` = failure time + `SUMMARY_AUTO_RETRY_SETTLE_SECONDS` (1800). Legacy
+  finalization dead letters arm inside the attention-item transaction
+  (`processing_attention.create_in_transaction`), only for retryable items whose
+  code is not `recovery_structure_unavailable`. v3 failures arm right after their
+  commit: `begin_processing` (attempts exhausted), `fail_processing`, and outline
+  failures from the projection commit. Transcription failures, backfill and
+  historical rows are never armed. The arm is a hint. A lost arm only means no
+  automatic retry.
+- **Sweep.** The Scheduler job `summary-auto-retry-sweep` (every 15 minutes) POSTs
+  `/v2/summary-auto-retry/sweep` on backend-sync (OIDC). Each pass reads at most
+  25 armed rows through the collection-group `due_at <= now` page, ordered by
+  `due_at` (index `summary_auto_retry_due_group_ascending`).
+- **Claim transaction.** For each row, one transaction re-reads the conversation,
+  the attention item, the user, the queue document and the daily budgets. It
+  claims through `processing_attention.claim_in_transaction`, the same
+  generation-fenced `processing_retry_claims` lease that Retry, retry-all and
+  reprocess use. It then records `attempted_key`
+  (`generation(row)|processing_hash(row)`), reserves budgets and clears `due_at`.
+  Every product or stored-row skip also clears `due_at`; `skipped_not_due`
+  (another pass took it) and `capped_global` (the pass stops) leave it due.
+- **Run.** At most 6 claims run per pass, 3 at a time. Each runs through
+  `pending_work.run_claimed_retry` with `first_party_only=True` (Omi notes only,
+  no apps) under the 165 s reprocess budget. The runner re-checks
+  `owns_live_claim` before paid work. The summary retry is LLM-only and never
+  requests transcription.
+- **Caps.** Each input (finalization generation plus transcript content) gets one
+  automatic attempt. Each owner gets `SUMMARY_AUTO_RETRY_OWNER_DAILY_CAP` (10) per
+  UTC day, and the whole service `SUMMARY_AUTO_RETRY_GLOBAL_DAILY_CAP` (500). An
+  owner cap defers the row to the next UTC day. The global cap stops the pass.
+- **Races.** A live user claim defers the row by the settle delay. A user's Retry
+  during an automatic attempt joins that operation instead of paying twice.
+- **Never retried.** Deleted, discarded, locked, local or client-processed,
+  non-Python-owned, historical, privacy-restricted, BYOK and deleting accounts.
+  Also rows with an overview, rows without speech, rows whose audio is awaiting
+  transcription, and arms older than 7 days.
+- **Cleanup.** The queue document is deleted after a successful retry that was
+  not re-armed, when its row is gone or resolved, when the conversation is
+  deleted (`delete_conversation`), and with the account's recursive subtree purge.
+  An account being deleted is re-checked immediately before each paid retry.
+- **Observability.** `omi_summary_auto_retry_total{outcome}` counts the outcome
+  of every row. `omi_summary_auto_retry_llm_tokens_total{model,kind}` meters the
+  tokens of each retry; multiply by the rate card for spend. Each pass logs one
+  count-only line, `event=summary_auto_retry_pass ...`.
+- **Rollback.** Set `SUMMARY_AUTO_RETRY_ENABLED=false` on backend-sync and the
+  backend runtimes, or pause the Scheduler job.

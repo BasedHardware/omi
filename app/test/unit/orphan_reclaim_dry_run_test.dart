@@ -227,7 +227,8 @@ void main() {
   test('post-stat file changes and uncheckable source scope block the simulated candidate', () async {
     await write(name(past, 'racing'), 'a');
     final extra = <String>[];
-    for (var i = 0; i < 4; i++) {
+    // Documents plus five extra roots exceed the five-directory commit fence.
+    for (var i = 0; i < 5; i++) {
       extra.add((await Directory('${docs.path}/extra$i').create()).path);
     }
     final c = await captureRecordingCensus(

@@ -1,4 +1,4 @@
-"""Read-only release prerequisite: accepted staging must not age out in GCS.
+"""Read-only release prerequisite for staging and canonical audio in GCS.
 
 Reads bucket metadata only, never objects, IAM policies or secret payloads.
 Output contains aggregate policy receipts, never bucket/env values or prefixes.
@@ -173,7 +173,7 @@ def audit(
 
 def main(argv: Sequence[str] | None = None, *, reader: Callable[[str], dict[str, Any]] = read_bucket_metadata) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--bucket', action='append', default=[], help='Audit every staging target; repeat as needed')
+    parser.add_argument('--bucket', action='append', default=[], help='Add a bucket to audit; repeat as needed')
     parser.add_argument(
         '--require-voice-scratch-backstop',
         action='store_true',
@@ -192,6 +192,7 @@ def main(argv: Sequence[str] | None = None, *, reader: Callable[[str], dict[str,
         temporal_bucket,
         os.getenv('BUCKET_AUDIO_DERIVED'),
         os.getenv('BUCKET_BATCH_PIPELINE'),
+        os.getenv('BUCKET_AUDIO_CANONICAL_REGIONAL'),
         *args.bucket,
     ]
     names = list(dict.fromkeys(value.removeprefix('gs://').rstrip('/') for value in raw if value))

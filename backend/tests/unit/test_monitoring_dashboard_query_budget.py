@@ -86,9 +86,11 @@ def test_timeseries_rate_windows_are_at_most_five_minutes():
     for panel in timeseries_panels(dashboard()):
         for target in panel.get("targets", []):
             expr = target.get("expr") or ""
+            # A wider window is fine when it equals the step: each sample is then read once, never per step.
+            step = parse_duration_seconds(target.get("interval") or panel.get("interval"))
             for match in RATE_WINDOW.finditer(expr):
                 window = int(match.group(1)) * UNIT_SECONDS[match.group(2)]
-                if window > 300:
+                if window > 300 and window != step:
                     wide.append(f"{panel.get('title')!r} uses {match.group(0).split('[')[-1]}")
     assert wide == [], (
         "timeseries rate()/increase() windows wider than 5m pay the lookback at every step and blow the "
@@ -196,4 +198,4 @@ def test_unmeasured_ptt_stats_never_supply_a_success_fallback():
         if panel.get('type') == 'stat':
             stats.append(panel['id'])
             assert panel['fieldConfig']['defaults']['noValue'] == 'not measured', panel['title']
-    assert set(stats) == {36, 37, 38, 39}
+    assert set(stats) == {36, 37, 38}

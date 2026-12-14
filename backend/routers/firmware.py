@@ -71,6 +71,7 @@ def _get_device_by_model_number(device_model: str):
 def _parse_firmware_version(version_str: Optional[str]) -> Optional[Tuple[int, ...]]:
     """
     Parses a firmware version string (e.g., "v1.2.3" or "1.2.3") into a tuple of integers.
+    Valid build metadata is ignored for version comparison.
     Returns None for empty/invalid/unparsable strings. Callers MUST treat None as
     "version unknown" — not as (0, 0, 0) — otherwise an empty current_firmware
     matches every legacy release and surfaces a stale upgrade prompt to users
@@ -83,11 +84,17 @@ def _parse_firmware_version(version_str: Optional[str]) -> Optional[Tuple[int, .
     if not cleaned:
         return None
 
-    normalized_version_str = cleaned.lower()
-    if normalized_version_str.startswith('v'):
-        normalized_version_str = normalized_version_str[1:]
+    if cleaned.startswith(('v', 'V')):
+        cleaned = cleaned[1:]
 
-    parts = normalized_version_str.split('.')
+    version, separator, build = cleaned.partition('+')
+    if separator:
+        if not re.fullmatch(r'(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}', version):
+            return None
+        if not re.fullmatch(r'[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*', build):
+            return None
+
+    parts = version.split('.')
 
     version_tuple = []
     for part in parts:

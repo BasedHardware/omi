@@ -10,15 +10,20 @@ adaptation keeps released apps decoding the catalog as it evolves
 from config.stt_cap_dispatch import any_legacy_admission_enabled as stt_cap_dispatch_enabled
 from utils.observability.stt_cap_dispatch import CONFIG_ERRORS
 import os
-from database.fsr_read_cache import fresh_reader
+from database.fsr_read_cache import fresh_reader, observe_funding_snapshot
+from config.policy.kill_switches import cloud_admission_enabled
+from utils.observability.stt_cap_dispatch import record_cloud_admission_shadow
 from dataclasses import dataclass
 import time
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Literal, Optional, Set, Tuple, overload
+from typing import Any, Dict, List, Literal, Optional, Set, Tuple, assert_never, overload
 
 from fastapi import HTTPException
 import stripe
-from utils import screen_vector_entitlements
+
+from utils.billing_reads import read_billing_db, read_billing_stripe, stripe_read
+from database.firestore_read_scope import request_read_budget
+from utils import screen_vector_entitlements, stripe_uid_heal
 
 import database.users as users_db
 import database.user_usage as user_usage_db
@@ -47,10 +52,13 @@ from utils.transcription_allowance import TranscriptionAllowance
 from utils.observability.fallback import record_fallback
 import logging
 from config import ladder_v1 as ladder_policy
-from config import prepaid_code_redeem
+from config import prepaid_code_redeem, prepaid_year
 from config.refactor_modes import default_on as refactor_default_on
+from config.stt_provider_policy import deepgram_cloud_serves_streaming
 from utils import ladder_v1
-from utils.support_credit import UNREAD as SUPPORT_CREDIT_UNREAD, after_plan as support_credit_after_plan
+from database import cloud_admission_grace
+from utils import support_credit as credits
+from utils.cloud_admission import Facts, FundingReason, Grace, RefuseKeepOnDevice, admit_cloud
 
 logger = logging.getLogger(__name__)
 
@@ -626,7 +634,14 @@ def is_purchasable_price_id(price_id: str) -> bool:
 
 
 def validate_stripe_price_ids():
-    """Validate configured Stripe price IDs at startup outside the dev environment."""
+    """Check that each configured Stripe price ID resolves, outside the dev environment.
+
+    Operator/test use only. Do not call this at import or startup: every booting container would
+    issue one ``stripe.Price.retrieve`` per configured price, and a fleet-wide Cloud Run rollout
+    exhausts the account's shared Stripe rate limit (429s that also reach user requests). Plan
+    identity comes from the local catalog, and ``/v1/payments/available-plans`` handles Stripe
+    errors per request.
+    """
     if os.getenv('OMI_ENV_STAGE', '').strip().lower() == 'dev':
         record_fallback(
             component='other',
@@ -648,90 +663,19 @@ def validate_stripe_price_ids():
                 stripe.Price.retrieve(price_id)
             except Exception as e:
                 logger.error(
-                    f"STARTUP: Stripe price validation failed for {definition['plan_id']} {interval} "
-                    f"(price_id={price_id}): {sanitize(str(e))} — this plan will be invisible to users"
+                    f"Stripe price validation failed for {definition['plan_id']} {interval} "
+                    f"(price_id={price_id}): {sanitize(str(e))}"
                 )
 
 
-_basic_tier_seconds_raw = allocation_limit(PlanType.basic, 'transcription')
-if _basic_tier_seconds_raw is None:
-    # allocation_limit returns None for an unlimited allocation. Free is metered by
-    # design, so an unlimited basic transcription allowance is a catalog authoring
-    # mistake, not a configuration choice. Fail with a sentence that says what is
-    # wrong rather than letting `None // 60` raise TypeError at import time.
-    raise ValueError(
-        'basic.transcription must declare a finite allowance; an unlimited free tier '
-        'would make transcription spend unbounded per user'
-    )
-
-# Narrowed above, so the rest of the module (and pyright) can treat it as a plain int.
-_BASIC_TIER_SECONDS_DEFAULT: int = _basic_tier_seconds_raw
+def transcription_allowance_seconds(plan: PlanType) -> Optional[int]:
+    """Monthly plan seconds shared by display and admission. None means unlimited."""
+    return allocation_limit(plan, 'transcription')
 
 
-def _legacy_overlay(env_name: str) -> Tuple[bool, Optional[int]]:
-    """Read a pre-catalog quota overlay, honoring the sentinel it was written under.
+if transcription_allowance_seconds(PlanType.basic) is None:
+    raise ValueError('basic.transcription must declare a finite allowance')
 
-    These env vars predate the catalog and were authored when ``0`` meant
-    *unlimited* -- production sets BASIC_TIER_WORDS_TRANSCRIBED_LIMIT_PER_MONTH and
-    BASIC_TIER_INSIGHTS_GAINED_LIMIT_PER_MONTH to exactly ``0`` on that meaning.
-    The catalog retires the sentinel, but retiring it must not silently
-    *reinterpret configuration that is already deployed*: reading those zeros as a
-    finite zero would hand every Free user a zero words/insights allowance and
-    advertise "0 words transcribed per month".
-
-    So the sentinel is honored where the legacy value is read, and only there. The
-    catalog's own values use the typed representation and are untouched. D2 deletes
-    these overlays, and this bridge goes with them.
-
-    Returns ``(present, value)``; ``value`` is ``None`` for a legacy unlimited zero.
-    """
-    raw = os.getenv(env_name)
-    if raw is None:
-        return False, None
-    parsed = int(raw)
-    return True, (None if parsed == 0 else parsed)
-
-
-def _basic_transcription_overlay() -> Tuple[int, Optional[int]]:
-    """Resolve ``(minutes, seconds)`` for Free transcription.
-
-    ``seconds`` is ``None`` when the allowance is unlimited. Charts currently set
-    300, so the legacy-zero branch is latent -- but reading a deployed ``0`` as a
-    finite zero would make ``has_transcription_credits`` return False for every Free
-    user, which is the same inversion as words/insights with worse consequences.
-    """
-    present, value = _legacy_overlay('BASIC_TIER_MINUTES_LIMIT_PER_MONTH')
-    if not present:
-        return _BASIC_TIER_SECONDS_DEFAULT // 60, _BASIC_TIER_SECONDS_DEFAULT
-    if value is None:
-        return 0, None
-    return value, value * 60
-
-
-BASIC_TIER_MINUTES_LIMIT_PER_MONTH, BASIC_TIER_MONTHLY_SECONDS_LIMIT = _basic_transcription_overlay()
-
-
-def _catalog_or_legacy_basic_limit(allocation: str) -> Optional[int]:
-    """Return a catalog limit, preserving the temporary Basic env overlays.
-
-    D2 removes these per-service plan quota overlays. Until then, the catalog
-    remains the default and a configured overlay remains effective at runtime.
-    ``None`` is the only unlimited representation; zero is a finite zero.
-    """
-    catalog_value = allocation_limit(PlanType.basic, allocation)
-    legacy_env_names = {
-        'words_transcribed': 'BASIC_TIER_WORDS_TRANSCRIBED_LIMIT_PER_MONTH',
-        'insights_gained': 'BASIC_TIER_INSIGHTS_GAINED_LIMIT_PER_MONTH',
-    }
-    env_name = legacy_env_names.get(allocation)
-    if env_name is None:
-        return catalog_value
-    present, overlay = _legacy_overlay(env_name)
-    return overlay if present else catalog_value
-
-
-BASIC_TIER_WORDS_TRANSCRIBED_LIMIT_PER_MONTH = _catalog_or_legacy_basic_limit('words_transcribed')
-BASIC_TIER_INSIGHTS_GAINED_LIMIT_PER_MONTH = _catalog_or_legacy_basic_limit('insights_gained')
 
 # Fixed non-human UID the desktop-backend release probe signs in as
 # (`PROBE_UID` in backend/scripts/firebase_release_probe_token.py). Its chat turns
@@ -739,19 +683,6 @@ BASIC_TIER_INSIGHTS_GAINED_LIMIT_PER_MONTH = _catalog_or_legacy_basic_limit('ins
 # against a plan cap — otherwise the gate blocks itself once the probe's own turns
 # exhaust the Free allowance and every desktop-backend deploy fails with 402.
 RELEASE_PROBE_UID = 'omi-release-probe'
-
-
-def _effective_plan_limit(plan: PlanType, allocation: str) -> Optional[int]:
-    """Resolve a typed allocation from the catalog plus temporary legacy overlays."""
-    catalog_value = allocation_limit(plan, allocation)
-    if plan == PlanType.basic:
-        if allocation == 'transcription':
-            return BASIC_TIER_MONTHLY_SECONDS_LIMIT
-        return _catalog_or_legacy_basic_limit(allocation)
-    if plan == PlanType.plus and allocation == 'transcription':
-        raw_minutes = os.getenv('PLUS_TIER_MINUTES_LIMIT_PER_MONTH')
-        return int(raw_minutes) * 60 if raw_minutes is not None else catalog_value
-    return catalog_value
 
 
 def _legacy_chat_env_name(plan: PlanType, unit: str) -> str:
@@ -804,7 +735,7 @@ def _chat_allowance_text(plan: PlanType) -> str:
 
 
 def _transcription_allowance_text(plan: PlanType) -> str:
-    limit = _effective_plan_limit(plan, 'transcription')
+    limit = transcription_allowance_seconds(plan)
     if limit is None:
         return 'Unlimited transcription'
     return f'{limit // 60:,} minutes of transcription per month'
@@ -818,10 +749,6 @@ NEO_CHAT_QUESTIONS_PER_MONTH = _effective_chat_limit(PlanType.unlimited)
 OPERATOR_CHAT_QUESTIONS_PER_MONTH = _effective_chat_limit(PlanType.operator)
 _architect_chat_cents = _effective_chat_limit(PlanType.architect)
 ARCHITECT_CHAT_COST_USD_PER_MONTH = None if _architect_chat_cents is None else _architect_chat_cents / 100.0
-PLUS_TIER_MONTHLY_SECONDS_LIMIT = _effective_plan_limit(PlanType.plus, 'transcription')
-PLUS_TIER_MINUTES_LIMIT_PER_MONTH = (
-    None if PLUS_TIER_MONTHLY_SECONDS_LIMIT is None else PLUS_TIER_MONTHLY_SECONDS_LIMIT // 60
-)
 PLUS_CHAT_QUESTIONS_PER_MONTH = _effective_chat_limit(PlanType.plus)
 UNLIMITED_V2_CHAT_QUESTIONS_PER_MONTH = _effective_chat_limit(PlanType.unlimited_v2)
 
@@ -854,7 +781,6 @@ def get_chat_quota_snapshot(
     Platform is retained for callers; all platforms use the real plan quota.
     """
     subscription = users_db.get_user_valid_subscription(uid, firestore_client=firestore_client, provision=provision)
-    shared_budget = ladder_v1.budget_snapshot(uid, subscription, firestore_client=firestore_client)
     plan = subscription.plan if subscription else PlanType.basic
     limits = get_plan_limits(plan)
     usage = user_usage_db.get_monthly_chat_usage(uid, firestore_client=firestore_client)
@@ -883,16 +809,6 @@ def get_chat_quota_snapshot(
         'allowed': allowed,
         'reset_at': usage['reset_at'],
     }
-    if shared_budget is not None:
-        # Preserve the installed-client unit enum; the v2 sheet owns the shared meter.
-        result['allowed'] = shared_budget['budget_percent'] < 100
-        result['reset_at'] = shared_budget['reset_at']
-        result['is_overage_plan'] = False
-        result['uses_shared_budget'] = True
-        if not result['allowed']:
-            from utils.storefront_copy import chat_at_cap
-
-            result['chat_at_cap'] = chat_at_cap(shared_budget['plan_id'], shared_budget['reset_at'])
     return result
 
 
@@ -907,7 +823,6 @@ def enforce_chat_quota(
 ) -> None:
     """Block or allow a chat request based on the user's plan + usage.
 
-    - Flagged ladder/Free shared budgets pause chat at 100%, including BYOK.
     - Shared funded-compute admission also pauses legacy/overage tiers at cap.
     - Otherwise BYOK users with a validated LLM provider key attached: allowed —
       unless ``byok_exempt`` is False, for surfaces that only ever spend Omi's
@@ -933,13 +848,8 @@ def enforce_chat_quota(
         )
         return
 
-    # The flagged shared budget pauses chat on every ladder tier, including Free.
-    if ladder_v1.enforce_chat_budget(uid, firestore_client=firestore_client):
-        return
-
     # Admission must fail before chat persists a turn or constructs an SSE
     # response, including legacy/overage tiers under funded-seconds enforcement.
-    # Keep ladder's existing chat_at_cap detail above and the both-off path.
     require_generated_compute(
         uid, 'chat_agent', allow_byok=byok_exempt, provider=required_llm_provider, **funded_kwargs
     )
@@ -1035,9 +945,7 @@ def get_plan_limits(plan: PlanType) -> PlanLimits:
         raise ValueError(f'{plan.value}.chat has unsupported catalog unit {chat_allocation["unit"]!r}')
 
     return PlanLimits(
-        transcription_seconds=_effective_plan_limit(plan, 'transcription'),
-        words_transcribed=_effective_plan_limit(plan, 'words_transcribed'),
-        insights_gained=_effective_plan_limit(plan, 'insights_gained'),
+        transcription_seconds=transcription_allowance_seconds(plan),
         chat_questions_per_month=chat_questions,
         chat_cost_usd_per_month=chat_cost_usd,
     )
@@ -1085,22 +993,11 @@ def get_plan_features(plan: PlanType, simplified: bool = False) -> List[str]:
         ]
 
     if plan == PlanType.basic:
-        limits = get_plan_limits(plan)
-        transcription_limit = limits.transcription_seconds
-        words_limit = limits.words_transcribed
-        insights_limit = limits.insights_gained
+        seconds = transcription_allowance_seconds(plan)
         return [
-            (
-                f'{transcription_limit // 60:,} minutes of listening per month'
-                if transcription_limit is not None
-                else 'Unlimited listening'
-            ),
-            (
-                f'{words_limit:,} words transcribed per month'
-                if words_limit is not None
-                else 'Unlimited words transcribed'
-            ),
-            (f'{insights_limit:,} insights per month' if insights_limit is not None else 'Unlimited insights'),
+            f'{seconds // 60:,} minutes of listening per month' if seconds is not None else 'Unlimited listening',
+            'Unlimited words transcribed',
+            'Unlimited insights',
             'Unlimited memories',
         ]
 
@@ -1158,15 +1055,39 @@ def find_active_paid_subscription_for_user(uid: str) -> Optional[Subscription]:
     different Stripe customer).
     """
     customer_id = users_db.get_stripe_customer_id(uid)
+    return _find_active_paid_subscription_for_customer(uid, customer_id)
+
+
+def _find_active_paid_subscription_for_customer(uid: str, customer_id: str | None) -> Optional[Subscription]:
     if not customer_id:
         return None
     try:
-        subs = stripe.Subscription.list(customer=customer_id, status='active', limit=10)
+        subs = stripe_read(
+            stripe.Subscription.list, 'subscriptions', 'list', customer=customer_id, status='active', limit=10
+        )
     except Exception as e:
+        if request_read_budget.get() is not None:
+            raise
         logger.error(f"[find_active_paid_subscription_for_user] Stripe lookup failed for uid={uid}: {e}")
         return None
+    found = _first_active_paid(uid, subs.data)
+    return found[0] if found else None
 
-    for sub in subs.data:
+
+def _find_active_paid_subscription_by_uid(uid: str) -> Optional[Tuple[Subscription, Any]]:
+    """An active or trialing paid subscription on any Stripe customer, with that customer (#27876)."""
+    try:
+        subs = stripe_uid_heal.search_active(uid)
+    except Exception as e:
+        if request_read_budget.get() is not None:
+            raise
+        logger.error(f"[find_active_paid_subscription_by_uid] Stripe search failed: {type(e).__name__}")
+        return None
+    return _first_active_paid(uid, subs)
+
+
+def _first_active_paid(uid: str, subs: List[Any]) -> Optional[Tuple[Subscription, Any]]:
+    for sub in subs:
         d: Dict[str, Any] = sub.to_dict()  # type: ignore[reportDeprecated]  # stripe public serialization API
         sub_uid = d.get('metadata', {}).get('uid')
         if sub_uid and sub_uid != uid:
@@ -1181,17 +1102,19 @@ def find_active_paid_subscription_for_user(uid: str) -> Optional[Subscription]:
             continue
         if not is_paid_plan(plan):
             continue
-        return Subscription(
+        fixed_end = prepaid_code_redeem.prepaid_end(d) or prepaid_year.kept_end(d)
+        subscription = Subscription(
             plan=plan,
             status=SubscriptionStatus.active,
             stripe_subscription_id=d.get('id'),
             current_price_id=price_id,
-            current_period_end=prepaid_code_redeem.prepaid_end(d) or d.get('current_period_end'),
+            current_period_end=fixed_end or d.get('current_period_end'),
             current_period_start=d.get('current_period_start'),
-            cancel_at_period_end=prepaid_code_redeem.prepaid_end(d) is not None or d.get('cancel_at_period_end', False),
+            cancel_at_period_end=fixed_end is not None or d.get('cancel_at_period_end', False),
             prepaid=True if prepaid_code_redeem.prepaid_end(d) is not None else None,
             limits=get_plan_limits(plan),
         )
+        return subscription, d.get('customer')
     return None
 
 
@@ -1354,13 +1277,7 @@ def can_user_make_payment(uid: str, target_price_id: Optional[str] = None) -> Tu
     Returns:
         tuple: (can_pay: bool, reason: str)
     """
-    from config.referral_campaign import campaign_enabled
-
-    subscription = (
-        users_db.get_user_valid_subscription(uid, provision=False, include_promotions=False)
-        if campaign_enabled()
-        else users_db.get_user_valid_subscription(uid)
-    )
+    subscription = users_db.get_user_valid_subscription(uid)
     # A live Google Play subscription is managed in Play; never start a second (Stripe) one.
     if subscription is not None and subscription.provider == 'play' and is_paid_plan(subscription.plan):
         return False, "Your Omi Pro subscription is billed through Google Play. Manage it in the Play Store."
@@ -1516,25 +1433,11 @@ def _closed(reason: str, *, limit_seconds: Optional[int] = 0) -> TranscriptionAl
     return TranscriptionAllowance(TRANSCRIPTION_MODE_ON_DEVICE, 0, reason, limit_seconds=limit_seconds)
 
 
-# resolve_transcription_allowance() reasons meaning "this lookup could not be
-# trusted", as opposed to "the plan's minutes are actually exhausted". Failing
-# closed on these is right for a live listen socket (refusing one costs
-# nothing) but wrong for a decision written durably to storage, since nothing
-# routinely re-checks it later (#15232 — see should_lock in routers/sync.py).
+# Transients may stop an immediate dispatch but must never become a durable denial.
 TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS = frozenset({'allowance_unavailable', 'usage_invalid'})
 
 
-def transcription_allowance_seconds(plan: PlanType) -> Optional[int]:
-    """The plan's managed transcription allowance, from the catalog alone.
-
-    ``None`` is unlimited. Deliberately not ``get_plan_limits``: that path lets
-    the ``BASIC_TIER_MINUTES_LIMIT_PER_MONTH`` / ``PLUS_TIER_MINUTES_LIMIT_PER_MONTH``
-    environment overlays outrank the catalog, and no plan quota may be read
-    from the environment (NOW.md item 4). Production's overlay equals the
-    catalog today (basic 300 min, plus 1,500 min), so this changes no served
-    number there; only a divergent overlay (dev's) stops applying.
-    """
-    return allocation_limit(plan, 'transcription')
+from utils.marketplace_reviewers import is_marketplace_reviewer
 
 
 def _usage_seconds(usage: Any) -> Optional[int]:
@@ -1549,7 +1452,103 @@ def _usage_seconds(usage: Any) -> Optional[int]:
     return value
 
 
-from utils.marketplace_reviewers import is_marketplace_reviewer
+def _shadow_allowance(now, subscription, usage, support_credit, snapshots, result):
+    """Use only facts from the serving lookup. Never add a read or change its answer."""
+    try:
+        if is_paid_plan(subscription.plan):
+            facts = Facts(
+                now,
+                paid=result.managed and result.reason != credits.REASON,
+                trialing=getattr(subscription, 'status', None) == 'trialing',
+                support_seconds=(result.remaining_seconds or 0) if result.reason == credits.REASON else 0,
+                invalid_usage=result.reason == 'usage_invalid',
+                unavailable=result.reason == 'allowance_unavailable',
+            )
+        elif snapshots:
+            data = snapshots[0].to_dict() or {}
+            facts, _ = _funding_facts(
+                None, subscription, result.limit_seconds, usage, False, support_credit, None, now, shadow_data=data
+            )
+        else:
+            # A cache hit or an injected subscription may lack the user-root
+            # grants. Count incomplete samples separately from refusals.
+            record_cloud_admission_shadow('unknown')
+            return
+        decision = admit_cloud(facts)
+        record_cloud_admission_shadow(decision.reason.value if isinstance(decision, RefuseKeepOnDevice) else 'admitted')
+    except Exception:
+        record_cloud_admission_shadow('unknown')
+
+
+def _funding_facts(
+    uid, subscription, limit, usage, ready_usage_only, support_credit, firestore_client, now, *, shadow_data=None
+):
+    def seconds_used():
+        record = usage
+        if record is _UNRESOLVED:
+            record = (
+                get_monthly_usage_for_subscription(uid, ready_only=True)
+                if ready_usage_only
+                else get_monthly_usage_for_subscription(uid)
+            )
+        if record is None:
+            raise LookupError('Usage unavailable')
+        return credits.usage_seconds(record)
+
+    paid = is_paid_plan(subscription.plan)
+    used = None
+    if paid:
+        if limit is not None:
+            used = seconds_used()
+            if used is None:
+                return Facts(now, invalid_usage=True), 0
+        if limit is None or used < limit:
+            trialing = getattr(subscription, 'status', None) == 'trialing'
+            return Facts(now, paid=True, trialing=trialing), None if limit is None else limit - used
+
+    credit_enabled = credits.enabled()
+    if paid:
+        if credit_enabled and support_credit is credits.UNREAD:
+            support_credit = credits.read_credit(uid, firestore_client=firestore_client)
+    else:
+        read_credit = credit_enabled and support_credit is credits.UNREAD
+        if shadow_data is None:
+            raw, stored = cloud_admission_grace.read_funding(
+                uid, include_credit=read_credit, firestore_client=firestore_client
+            )
+        else:
+            raw, stored = shadow_data.get(cloud_admission_grace.FIELD), shadow_data.get(credits.FIELD)
+        grace = Grace(**raw) if raw is not None else None
+        if grace and grace.live(now):
+            return Facts(now, grace=grace), None
+        if read_credit:
+            support_credit = stored
+
+    grants = credits.retained(credits.parse_grants(support_credit), now) if credit_enabled else []
+    if not grants:
+        return Facts(now), 0
+    if used is None:
+        used = seconds_used()
+        if used is None:
+            return Facts(now, invalid_usage=True), 0
+    if shadow_data is not None and credits.month_of(grants[0].granted_at) != credits.month_of(now):
+        raise LookupError('Shadow admission never loads prior months')
+    balance = credits.balance(uid, grants, used=used, allowance=limit if paid else 0, now=now)
+    return Facts(now, support_seconds=balance), balance
+
+
+def _monthly_allowance(uid, limit, usage, support_credit):
+    used = _usage_seconds(usage)
+    if used is None:
+        logger.warning('transcription allowance: untrusted usage record for uid=%s', uid)
+        return _closed('usage_invalid', limit_seconds=limit)
+    remaining = max(0, limit - used)
+    if remaining > 0:
+        return TranscriptionAllowance(
+            TRANSCRIPTION_MODE_MANAGED, remaining, 'plan_within_allowance', limit_seconds=limit
+        )
+    exhausted = TranscriptionAllowance(TRANSCRIPTION_MODE_ON_DEVICE, 0, 'plan_allowance_exhausted', limit_seconds=limit)
+    return credits.after_plan(uid, support_credit, used=used, allowance=limit) or exhausted
 
 
 def resolve_transcription_allowance(
@@ -1560,95 +1559,82 @@ def resolve_transcription_allowance(
     usage: Any = _UNRESOLVED,
     byok_active: Any = _UNRESOLVED,
     omi_funded: bool = False,
-    usage_cache: Any = None,
+    firestore_client: Any = None,
     provision_subscription: bool = True,
     ready_usage_only: bool = False,
-    support_credit: Any = SUPPORT_CREDIT_UNREAD,
+    support_credit: Any = credits.UNREAD,
 ) -> TranscriptionAllowance:
-    """Resolve the managed-transcription allowance for one uid, once. Never raises.
-
-    ``source`` is the listen-WS ``source`` query param (``desktop``, ``omi``,
-    ``phone_call``, ...) or the HTTP ``X-App-Platform`` header. It is retained
-    for callers; all sources use the same allowance authority.
-
-    ``subscription`` / ``usage`` / ``byok_active`` let a caller that has
-    already read the valid subscription (``None`` when there is none), the
-    monthly usage and the BYOK enrolment pass them in, so the startup snapshot
-    and this answer come from the same reads.
-
-    Spend admission passes ``provision_subscription=False``: checking an
-    allowance must not create a subscription or restore an erased user root.
-
-    Order: reviewer → BYOK → plan → unlimited → remaining. A
-    subscription the lookup calls invalid (an inactive basic account) has no
-    managed minutes; an expired paid subscription is downgraded to a fresh
-    basic one by that lookup and gets basic's minutes. Any dependency that
-    cannot be read, and any usage record that cannot be trusted, resolves to
-    the free local path rather than a billed socket.
-    """
-    known_limit_seconds: Optional[int] = 0
+    """Resolve once for sync, batch and listen. Only the enabled gate retires monthly admission."""
+    now = time.time()
+    limit = remaining = None
+    enforce = cloud_admission_enabled()
+    snapshots = []
     try:
-        # The reviewer identities the subscription snapshot already treats as
-        # unlimited in both the snapshot and admission.
         if is_marketplace_reviewer(uid):
-            return TranscriptionAllowance(TRANSCRIPTION_MODE_MANAGED, None, 'marketplace_reviewer', limit_seconds=None)
+            return TranscriptionAllowance('managed', None, 'marketplace_reviewer', limit_seconds=None)
         if uid == RELEASE_PROBE_UID:
-            return TranscriptionAllowance(TRANSCRIPTION_MODE_MANAGED, None, 'release_probe', limit_seconds=None)
-        # Require the Deepgram header on this request so a user cannot activate
-        # BYOK with fake fingerprints and then omit x-byok-deepgram to ride Omi's key.
-        if omi_funded:
-            byok_active = False
-        if byok_active is _UNRESOLVED:
-            byok_active = users_db.is_byok_active(uid)
-        if byok_active and get_byok_key('deepgram'):
-            return TranscriptionAllowance(TRANSCRIPTION_MODE_MANAGED, None, 'byok', limit_seconds=None)
-        if subscription is _UNRESOLVED:
-            subscription_kwargs = {} if provision_subscription else {'provision': False}
-            subscription = users_db.get_user_valid_subscription(uid, **subscription_kwargs)
-        if not subscription:
-            return _closed('subscription_inactive')
-        budget_kwargs = {'session_cache': usage_cache} if usage_cache is not None else {}
-        ladder_budget = ladder_v1.budget_snapshot(uid, subscription, **budget_kwargs)
-        if ladder_budget is not None:
-            exhausted = ladder_budget['budget_percent'] >= 100
-            return TranscriptionAllowance(
-                TRANSCRIPTION_MODE_ON_DEVICE if exhausted else TRANSCRIPTION_MODE_MANAGED,
-                0 if exhausted else None,
-                'usage_budget_exhausted' if exhausted else 'usage_budget_available',
-                limit_seconds=None,
-                remaining_units=max(0, ladder_budget['budget_units'] - ladder_budget['used_units']),
-                budget_units=ladder_budget['budget_units'],
-            )
-        allowance = transcription_allowance_seconds(subscription.plan)
-        known_limit_seconds = allowance
-        # The catalog's explicit unlimited marker projects to None. A finite
-        # zero is a real zero allowance and must therefore fail closed.
-        if allowance is None:
-            return TranscriptionAllowance(TRANSCRIPTION_MODE_MANAGED, None, 'plan_unlimited', limit_seconds=None)
-        if usage is _UNRESOLVED:
-            if ready_usage_only:
-                usage = get_monthly_usage_for_subscription(uid, ready_only=True)
-                if usage is None:
-                    return _closed('allowance_unavailable', limit_seconds=allowance)
+            return TranscriptionAllowance('managed', None, 'release_probe', limit_seconds=None)
+        if not omi_funded and byok_active is _UNRESOLVED:
+            if enforce:
+                byok_active = users_db.is_byok_active(uid)
             else:
-                usage = get_monthly_usage_for_subscription(uid)
-        used = _usage_seconds(usage)
-        if used is None:
-            logger.warning('transcription allowance: untrusted usage record for uid=%s', uid)
-            return _closed('usage_invalid', limit_seconds=allowance)
-        remaining = max(0, allowance - used)
-        if remaining > 0:
-            return TranscriptionAllowance(
-                TRANSCRIPTION_MODE_MANAGED, remaining, 'plan_within_allowance', limit_seconds=allowance
-            )
-        # Spent finite plan: a support credit may fund it (utils/support_credit.py); none keeps today's answer.
-        exhausted = TranscriptionAllowance(
-            TRANSCRIPTION_MODE_ON_DEVICE, 0, 'plan_allowance_exhausted', limit_seconds=allowance
-        )
-        return support_credit_after_plan(uid, support_credit, used=used, allowance=allowance) or exhausted
-    except Exception as exc:  # fail closed: a billed socket is never the default
+                with observe_funding_snapshot(uid) as snapshots:
+                    byok_active = users_db.is_byok_active(uid)
+        # Require the Deepgram header (so fake fingerprints cannot ride Omi's key) and
+        # a Deepgram Cloud streaming route (else Omi-funded providers serve the socket).
+        if not omi_funded and byok_active and get_byok_key('deepgram') and deepgram_cloud_serves_streaming():
+            facts = Facts(now, byok=True)
+        else:
+            if subscription is _UNRESOLVED:
+                kwargs = {} if provision_subscription else {'provision': False}
+                subscription = users_db.get_user_valid_subscription(uid, **kwargs)
+            if subscription is None or (not enforce and not subscription):
+                facts = Facts(now, active=False)
+            else:
+                limit = transcription_allowance_seconds(subscription.plan)
+                if not enforce:
+                    if limit is None:
+                        result = TranscriptionAllowance('managed', None, 'plan_unlimited', limit_seconds=None)
+                    else:
+                        lookup = usage is _UNRESOLVED
+                        if lookup:
+                            usage = (
+                                get_monthly_usage_for_subscription(uid, ready_only=True)
+                                if ready_usage_only
+                                else get_monthly_usage_for_subscription(uid)
+                            )
+                        result = (
+                            _closed('allowance_unavailable', limit_seconds=limit)
+                            if lookup and ready_usage_only and usage is None
+                            else _monthly_allowance(uid, limit, usage, support_credit)
+                        )
+                    _shadow_allowance(now, subscription, usage, support_credit, snapshots, result)
+                    return result
+                facts, remaining = _funding_facts(
+                    uid, subscription, limit, usage, ready_usage_only, support_credit, firestore_client, now
+                )
+    except Exception as exc:
         logger.warning('transcription allowance unavailable for uid=%s: %s', uid, type(exc).__name__)
-        return _closed('allowance_unavailable', limit_seconds=known_limit_seconds)
+        facts = Facts(now, unavailable=True)
+
+    decision = admit_cloud(facts)
+    if not enforce:
+        record_cloud_admission_shadow(decision.reason.value if isinstance(decision, RefuseKeepOnDevice) else 'admitted')
+    if isinstance(decision, RefuseKeepOnDevice):
+        return _closed(decision.reason.value, limit_seconds=limit or 0)
+    match decision.reason:
+        case FundingReason.BYOK:
+            return TranscriptionAllowance('managed', None, 'byok', limit_seconds=None)
+        case FundingReason.SUPPORT_CREDIT:
+            return TranscriptionAllowance('managed', facts.support_seconds, credits.REASON, limit_seconds=limit)
+        case FundingReason.PAID | FundingReason.TRIAL:
+            reason_code = 'plan_unlimited' if remaining is None else 'plan_within_allowance'
+            return TranscriptionAllowance('managed', remaining, reason_code, limit_seconds=limit)
+        case FundingReason.ONE_TIME_DECLINED_TRIAL_GRACE:
+            return TranscriptionAllowance('managed', None, 'trial_charge_declined', limit_seconds=limit)
+        case FundingReason.EXPLICIT_USER_CLICK:
+            raise AssertionError('No explicit click producer')
+    assert_never(decision.reason)
 
 
 def has_transcription_credits(uid: str, source: Optional[str] = None) -> bool:
@@ -1748,11 +1734,6 @@ def resolve_conversation_processing_allowance(
             subscription = users_db.get_user_valid_subscription(uid)
         if not subscription:
             return _processing_closed('subscription_inactive')
-        ladder_budget = ladder_v1.budget_snapshot(uid, subscription)
-        if ladder_budget is not None:
-            if ladder_budget['budget_percent'] >= 100:
-                return _processing_closed('usage_budget_exhausted')
-            return ConversationProcessingAllowance(CONVERSATION_PROCESSING_MODE_ALLOWED, None, 'usage_budget_available')
         allowance = transcription_allowance_seconds(subscription.plan)
         if allowance is None:
             return ConversationProcessingAllowance(CONVERSATION_PROCESSING_MODE_ALLOWED, None, 'plan_unlimited')
@@ -1846,7 +1827,13 @@ def _stored_paid_period_lapsed(subscription: Subscription) -> bool:
     return not end or datetime.fromtimestamp(end, tz=timezone.utc) < datetime.now(timezone.utc)
 
 
-def reconcile_basic_plan_with_stripe(
+def _persist_reconciled_subscription(uid: str, subscription: Subscription, customer_id: Any = None) -> None:
+    if customer_id and isinstance(customer_id, str):
+        users_db.set_stripe_customer_id(uid, customer_id)
+    users_db.update_user_subscription(uid, subscription.model_dump())
+
+
+async def reconcile_basic_plan_with_stripe(
     uid: str, subscription: Subscription | None, *, stripe_snapshot: Optional[Dict[str, Any]] = None
 ) -> Subscription | None:
     """
@@ -1865,11 +1852,19 @@ def reconcile_basic_plan_with_stripe(
     try:
         if subscription.stripe_subscription_id:
             try:
-                stripe_sub = stripe.Subscription.retrieve(subscription.stripe_subscription_id)
-            except Exception as e:
-                logger.warning(
-                    f"[reconcile_basic_plan_with_stripe] Could not retrieve sub {subscription.stripe_subscription_id}: {e}"
+                stripe_sub = await read_billing_stripe(
+                    stripe_read,
+                    stripe.Subscription.retrieve,
+                    'subscriptions',
+                    'retrieve',
+                    subscription.stripe_subscription_id,
                 )
+            except Exception as e:
+                if request_read_budget.get() is not None and not (
+                    isinstance(e, stripe.InvalidRequestError) and e.code == 'resource_missing'
+                ):
+                    raise
+                logger.warning('Stripe subscription reconciliation lookup failed: %s', type(e).__name__)
                 stripe_sub = None
             stripe_sub_dict: Optional[Dict[str, Any]] = (
                 stripe_sub.to_dict() if stripe_sub else None  # type: ignore[reportDeprecated]  # stripe public serialization API
@@ -1901,19 +1896,29 @@ def reconcile_basic_plan_with_stripe(
                                 subscription.cancel_at_period_end = stripe_sub_dict.get('cancel_at_period_end', False)
                                 subscription.current_price_id = price_id
                                 subscription.limits = get_plan_limits(plan_type)
-                                customer_id = stripe_sub_dict.get('customer')
-                                if customer_id and isinstance(customer_id, str):
-                                    users_db.set_stripe_customer_id(uid, customer_id)
-                                users_db.update_user_subscription(uid, subscription.model_dump())
+                                await read_billing_db(
+                                    _persist_reconciled_subscription, uid, subscription, stripe_sub_dict.get('customer')
+                                )
                                 return subscription
 
-        active = find_active_paid_subscription_for_user(uid)
+        customer_id = await read_billing_db(users_db.get_stripe_customer_id, uid)
+        if not customer_id:
+            return subscription
+        active = await read_billing_stripe(_find_active_paid_subscription_for_customer, uid, customer_id)
         if active:
-            users_db.update_user_subscription(uid, active.model_dump())
+            await read_billing_db(_persist_reconciled_subscription, uid, active)
             return active
+        # The owner may pay on another Stripe customer; adopt that subscription and its customer (#27876).
+        claimed = await read_billing_db(stripe_uid_heal.claim, uid)
+        elsewhere = await read_billing_stripe(_find_active_paid_subscription_by_uid, uid) if claimed else None
+        if elsewhere:
+            await read_billing_db(_persist_reconciled_subscription, uid, elsewhere[0], elsewhere[1])
+            return elsewhere[0]
 
     except Exception as e:
-        # Don't break user flows on reconciliation issues; just log and continue with existing data.
+        if request_read_budget.get() is not None:
+            raise
+        # Don't break other user flows on reconciliation issues.
         logger.error(f"[reconcile_basic_plan_with_stripe] Error reconciling Stripe subscription for user {uid}: {e}")
 
     return subscription

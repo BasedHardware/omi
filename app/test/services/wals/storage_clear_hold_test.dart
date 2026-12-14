@@ -10,6 +10,7 @@ import 'package:omi/services/wals/storage_clear.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/services/wals/wal_syncs.dart';
+import 'package:omi/utils/sync/offline_sync_amounts.dart';
 
 class _Listener implements IWalSyncListener {
   @override
@@ -268,25 +269,30 @@ void main() {
 
     test('each scope targets only its rows; live buffers and accepted uploads are never targets', () {
       final synced = wal(WalStatus.synced);
+      final syncedOnDevice = wal(WalStatus.synced, storage: WalStorage.flashPage);
       final miss = wal(WalStatus.miss);
       final ring = wal(WalStatus.miss, storage: WalStorage.sdcard, fileNum: -1);
       final refused = wal(WalStatus.uploadRejected);
       final accepted = wal(WalStatus.uploaded);
       final live = wal(WalStatus.miss, storage: WalStorage.mem);
-      final rows = [synced, miss, ring, refused, accepted, live];
+      final rows = [synced, syncedOnDevice, miss, ring, refused, accepted, live];
 
       expect(storageClearTargets(rows, StorageClearScope.uploaded), [synced]);
       expect(storageClearTargets(rows, StorageClearScope.notUploadedPhone), [miss]);
       expect(storageClearTargets(rows, StorageClearScope.notUploadedOmi), [ring]);
-      expect(storageClearTargets(rows, StorageClearScope.all), [synced, miss, ring, refused]);
+      expect(storageClearTargets(rows, StorageClearScope.all), [synced, syncedOnDevice, miss, ring, refused]);
+      expect(StorageAmounts.of(rows).uploadedSeconds, synced.seconds);
     });
 
     test('amounts are hours by place, with the fresh pendant backlog when the ring row is unlisted', () {
-      final amounts = StorageAmounts.of([
-        wal(WalStatus.synced, seconds: 3600),
-        wal(WalStatus.miss, seconds: 600),
-        wal(WalStatus.miss, storage: WalStorage.sdcard, fileNum: -1, seconds: 7200),
-      ]);
+      final amounts = StorageAmounts.of(
+        [
+          wal(WalStatus.synced, seconds: 3600),
+          wal(WalStatus.miss, seconds: 600),
+          wal(WalStatus.miss, storage: WalStorage.sdcard, fileNum: -1, seconds: 7200),
+        ],
+        freshDeviceSeconds: 39600,
+      );
       expect(amounts.uploadedSeconds, 3600);
       expect(amounts.phonePendingSeconds, 600);
       expect(amounts.devicePendingSeconds, 7200);
@@ -309,6 +315,36 @@ void main() {
       expect(reading.devicePendingSeconds, 39600);
       expect(reading.pendingCount, 2);
       expect(reading.devicePendingCount, 1);
+    });
+
+    test('fresh pendant duration fills a listed zero-second row without adding a target', () {
+      final phone = wal(WalStatus.miss, seconds: 600);
+      final ring = wal(WalStatus.miss, storage: WalStorage.sdcard, fileNum: -1, seconds: 0);
+      final rows = [phone, ring];
+      final amounts = StorageAmounts.of(rows, freshDeviceSeconds: 39600);
+
+      expect(amounts.devicePendingSeconds, 39600);
+      expect(amounts.devicePendingCount, 1);
+      expect(amounts.allSeconds, 40200);
+      expect(amounts.allCount, 2);
+      expect(storageClearTargets(rows, StorageClearScope.notUploadedOmi), [ring]);
+    });
+
+    test('phone conversation copies count toward the scope that clears and verifies them', () {
+      final copy = wal(WalStatus.miss, seconds: 120)..conversationId = 'conversation';
+      final rows = [copy];
+      expect(walIsConversationCopy(copy), isTrue);
+      final amounts = StorageAmounts.of(rows);
+      final targets = storageClearTargets(rows, StorageClearScope.notUploadedPhone);
+      final result = verifyStorageClear(targets: targets, current: rows, elapsed: Duration.zero, failed: false);
+
+      expect(targets, [copy]);
+      expect(amounts.phonePendingSeconds, 120);
+      expect(amounts.phonePendingCount, 1);
+      expect(result.targetSeconds, amounts.phonePendingSeconds);
+      expect(result.remainingSeconds, amounts.phonePendingSeconds);
+      expect(result.targetCount, amounts.phonePendingCount);
+      expect(result.complete, isFalse);
     });
 
     test('a rebuilt ring row counts as left only beyond what the clear itself could record', () {

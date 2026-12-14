@@ -1,0 +1,5 @@
+{
+  "description": "A JSON object of another type is forwarded.",
+  "text": "{\"type\": \"service_status\", \"status\": \"ready\"}",
+  "result": "forward"
+}

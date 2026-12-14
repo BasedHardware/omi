@@ -551,7 +551,8 @@ class LiveChainSession:
         except asyncio.CancelledError:
             # A setup timeout/disconnect can arrive after a raw socket opens
             # but before the connector hands it back to the receiver.
-            if self.recovery_enabled:
+            background_stt = getattr(self.receiver, 'background_stt', None)
+            if self.recovery_enabled or (background_stt is not None and background_stt.paused):
                 for candidate in constructed:
                     candidate.retire_for_replay()
                     candidate.mark_owner_teardown()
@@ -987,6 +988,9 @@ class LiveLegSocket(STTSocket):
     def _record_transcript_outcome(self, outcome: str) -> None:
         if self._transcript_outcome is not None:
             return
+        pause = getattr(self.session.receiver, 'background_stt', None)
+        if outcome == 'no_text' and pause is not None and pause.paused:
+            return  # A planned drain is not provider-health evidence.
         self._transcript_outcome = outcome
         if self.routing_endpoint:
             health.record(
@@ -1394,7 +1398,7 @@ class LiveLegSocket(STTSocket):
                 and self._speech_ms_for_health >= 1000
             ):
                 self._record_transcript_outcome('no_text')
-            elif self._transcript_outcome is None and self._routing_active:
+            if self._transcript_outcome is None and self._routing_active:
                 self._health_close()
             self._release_open_gauge()
 

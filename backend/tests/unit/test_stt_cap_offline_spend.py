@@ -150,6 +150,6 @@ def test_offline_allowance_reads_never_provision_or_restore_user_roots(monkeypat
         assert allowance.reason == 'marketplace_reviewer'
         reference.get.assert_not_called()
     else:
-        reference.get.assert_called_once_with(['subscription'])
+        reference.get.assert_called_once_with(['subscription', users_db.STRIPE_RENEWAL_FIELD])
         if root_kind == 'paid_through':
             assert allowance.reason == 'plan_unlimited'

@@ -131,6 +131,7 @@ import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/platform/platform_service.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/utils/notification_channel_strings.dart';
+import 'package:omi/services/billing/superwall_session.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
 
 /// Firebase parameters for the current flavor, resolved identically in every engine.
@@ -177,7 +178,6 @@ Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
       channelKey: 'channel',
       channelName: NotificationChannelStrings.omiChannelName,
       channelDescription: NotificationChannelStrings.omiChannelDescription,
-      defaultColor: const Color(0xFF9D50DD),
       ledColor: Colors.white,
     ),
   ]);
@@ -598,6 +598,7 @@ class MyApp extends StatefulWidget {
 }
 
 class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
+  Timer? _deviceSignalHeartbeat;
   final AppSessionTelemetry _appSessionTelemetry = AppSessionTelemetry();
   late final PhoneBatterySampleTelemetry _phoneBatteryTelemetry = PhoneBatterySampleTelemetry(
     captureContext: () {
@@ -621,6 +622,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     identityEpoch: () => AnalyticsManager.identityEpoch,
     diagnosticsEnabled: () => SharedPreferencesUtil().devLogsToFileEnabled,
   );
+  final ScreenContextObserver _screenContext = ScreenContextObserver();
 
   @override
   void initState() {
@@ -633,7 +635,10 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
       _performanceTelemetry.attach();
       unawaited(_phoneBatteryTelemetry.start());
       PlatformManager.instance.analytics.recordTelemetryHealth();
-      if (ClientTelemetryFlags.migrationEnabled) installClientTelemetryTransport();
+      if (ClientTelemetryFlags.migrationEnabled) {
+        installClientTelemetryTransport();
+        _startDeviceSignalHeartbeat();
+      }
     }
     if (SharedPreferencesUtil().devLogsToFileEnabled) {
       DebugLogManager.setEnabled(true);
@@ -644,6 +649,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _stopDeviceSignalHeartbeat();
     WidgetsBinding.instance.removeObserver(this);
     if (!PhysicalQualification.enabled) _performanceTelemetry.dispose();
     _phoneBatteryTelemetry.dispose();
@@ -678,11 +684,27 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     unawaited(SyncUploadGate.instance.reconcileFairUseStatus());
   }
 
+  void _startDeviceSignalHeartbeat() {
+    if (!ClientTelemetryFlags.migrationEnabled) return;
+    void report() {
+      if (AnalyticsManager.deviceSignalTrackingEnabled) ClientTelemetry.instance.observeDeviceHeartbeat();
+    }
+
+    report();
+    _deviceSignalHeartbeat ??= Timer.periodic(const Duration(minutes: 5), (_) => report());
+  }
+
+  void _stopDeviceSignalHeartbeat() {
+    _deviceSignalHeartbeat?.cancel();
+    _deviceSignalHeartbeat = null;
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     super.didChangeAppLifecycleState(state);
 
     if (state == AppLifecycleState.resumed) {
+      if (!PhysicalQualification.enabled) _startDeviceSignalHeartbeat();
       OnboardingSyncRuntime.setActive(true);
       unawaited(LivePreviewSetup.instance.resumePendingAsset());
       if (!PhysicalQualification.enabled) {
@@ -699,6 +721,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
         _performanceTelemetry.onLifecycleState(state);
       }
     } else if (state == AppLifecycleState.paused) {
+      _stopDeviceSignalHeartbeat();
       OnboardingSyncRuntime.setActive(false);
       ClientTelemetry.instance.onBackground();
       if (!PhysicalQualification.enabled) {
@@ -708,6 +731,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
       SyncReconciler.instance.onBackground();
       _onAppPaused();
     } else if (state == AppLifecycleState.detached) {
+      _stopDeviceSignalHeartbeat();
       ClientTelemetry.instance.onBackground();
       _deinit();
     }
@@ -739,7 +763,14 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
             return EpisodeProvider()..suppressed = (() => v3.suppressesLegacy);
           },
         ),
-        ChangeNotifierProvider(create: (context) => UsageProvider()),
+        ChangeNotifierProvider(
+          create: (context) {
+            final usage = UsageProvider();
+            // Superwall follows the account and its plan; only for accounts its flag enrolls.
+            SuperwallSession.start(usage);
+            return usage;
+          },
+        ),
         ChangeNotifierProxyProvider<AppProvider, MessageProvider>(
           create: (context) => MessageProvider(),
           update: (BuildContext context, value, MessageProvider? previous) =>
@@ -826,7 +857,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
             debugShowCheckedModeBanner: F.env == Environment.dev,
             title: F.title,
             navigatorKey: MyApp.navigatorKey,
-            navigatorObservers: [if (!PhysicalQualification.enabled) _performanceTelemetry],
+            navigatorObservers: [if (!PhysicalQualification.enabled) _performanceTelemetry, _screenContext],
             locale: context.watch<LocaleProvider>().locale,
             localizationsDelegates: const [
               AppLocalizations.delegate,

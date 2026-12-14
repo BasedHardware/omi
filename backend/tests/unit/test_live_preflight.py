@@ -71,6 +71,7 @@ class LivePreflightTest(unittest.TestCase):
         self.up = self.evidence['matrix']
         self.clean = self.evidence['matrix']
         self.refresh_scrape_timestamps()
+        self.ramp_series = [{'metric': {'pod': 'backend-1'}, 'values': [[time.time(), '25']]}]
         self.calls = []
         self.queries = []
 
@@ -136,6 +137,8 @@ class LivePreflightTest(unittest.TestCase):
                 return self.scrape_reply(raw=True)
             if query.startswith('up{'):
                 return self.scrape_reply()
+            if query.startswith(('omi_runtime_percent{', 'timestamp(omi_runtime_percent{')):
+                return self.scrape_reply(raw=query.startswith('timestamp('), series=self.ramp_series)
             return self.clean
         if '/manifests/' in request.full_url:
             return self.evidence['manifest']
@@ -143,19 +146,19 @@ class LivePreflightTest(unittest.TestCase):
             return self.evidence['config']
         self.fail('Unexpected HTTP call')
 
-    def scrape_reply(self, raw=False):
+    def scrape_reply(self, raw=False, series=None):
         """A range reply at *now*: the evaluation stamp is fresh even when the
-        reused sample is not, and only `timestamp(up)` names the raw stamp."""
+        reused sample is not, and only `timestamp()` names the raw stamp."""
         now = time.time()
         result = []
-        for series in self.up['data']['result']:
-            points = series.get('values') or []
+        for item in self.up['data']['result'] if series is None else series:
+            points = item.get('values') or []
             if not points:
                 continue
             stamp, value = points[-1]
             result.append(
                 {
-                    'metric': series.get('metric') or {},
+                    'metric': item.get('metric') or {},
                     'values': [[now, str(stamp) if raw else value]],
                 }
             )
@@ -264,6 +267,101 @@ class LivePreflightTest(unittest.TestCase):
         self.assertEqual(result[2]['runtime'], 'gke/batch-pipeline-worker')
         self.assertEqual(result[2]['requires'], fresh[:7])
         self.assertTrue(any(c[0] == 'kubectl' for c in self.calls))
+
+    def _stale_worker(self):
+        """Backend serves the fresh reader; the worker family still serves the old build."""
+        self.git('rm', 'backend/utils/reader.py')
+        self.write('backend/routers/reader.py', 'flag = "feature"\n')
+        self.update(
+            'backend/runtime_images.json',
+            {
+                'services': {
+                    'backend': {'platform': 'cloud-run', 'current_image': 'backend'},
+                    'batch-pipeline-worker': {'platform': 'gke', 'current_image': 'batch-pipeline-worker'},
+                }
+            },
+        )
+        self.assertTrue(self.check()[0])
+        stale = self.b
+        self.write('backend/diarizer/new_reader.py', 'flag = "feature"\n')
+        fresh = self.commit('new reader after operator last fetched')
+        self.git('update-ref', 'refs/heads/main', fresh)
+        self.evidence['pods']['items'][0]['spec']['containers'][0]['image'] = (
+            'gcr.io/based-hardware/batch-pipeline-worker:' + stale[:7]
+        )
+        self.serving = fresh
+
+    READERS = frozenset({'backend/routers/reader.py', 'backend/diarizer/new_reader.py'})
+
+    def exclusion(self, runtimes, readers=READERS):
+        return {'readers': readers, 'runtimes': {name: 'never evaluates' for name in runtimes}}
+
+    def test_reviewed_roster_exclusion_skips_only_the_named_runtimes(self):
+        self._stale_worker()
+        self.assertEqual(self.check()[1], 'not_live')
+        exclusion = self.exclusion(('batch-pipeline-worker', 'record-seal-worker'))
+        output = io.StringIO()
+        with patch.dict(lp.ROSTER_EXCLUSIONS, {'feature': exclusion}), redirect_stdout(output):
+            ok, token, _ = self.check()
+        self.assertTrue(ok, token)
+        self.assertIn(
+            'RAMP_PREFLIGHT NOTE roster_excluded key=feature runtime=batch-pipeline-worker', output.getvalue()
+        )
+        # Another key keeps the full roster.
+        with patch.dict(lp.ROSTER_EXCLUSIONS, {'other': exclusion}):
+            self.assertEqual(self.check()[1], 'not_live')
+
+    def test_new_reader_voids_the_roster_exclusion(self):
+        self._stale_worker()
+        reviewed = self.READERS - {'backend/diarizer/new_reader.py'}
+        exclusion = self.exclusion(('batch-pipeline-worker', 'record-seal-worker'), readers=reviewed)
+        output = io.StringIO()
+        with patch.dict(lp.ROSTER_EXCLUSIONS, {'feature': exclusion}), redirect_stdout(output):
+            result = self.check()
+        self.assertEqual(result[1], 'not_live')
+        self.assertEqual(result[2]['runtime'], 'gke/batch-pipeline-worker')
+        self.assertIn('RAMP_PREFLIGHT NOTE roster_exclusion_void key=feature reason=readers_changed', output.getvalue())
+
+    def test_stale_roster_exclusion_fails_closed(self):
+        exclusion = self.exclusion(('retired-runtime',), readers=frozenset({'backend/utils/reader.py'}))
+        output = io.StringIO()
+        with patch.dict(lp.ROSTER_EXCLUSIONS, {'feature': exclusion}), redirect_stdout(output):
+            self.assertEqual(lp.report(self.check()), 4)
+        self.assertIn('UNREAD roster_exclusion reason=stale:retired-runtime', output.getvalue())
+
+    def test_speech_first_lid_exclusions_name_real_runtimes_and_keep_the_serving_loop(self):
+        exclusion = lp.ROSTER_EXCLUSIONS['speech_first_lid']
+        inventory = json.loads((Path(lp.ROOT) / 'backend/runtime_images.json').read_text())
+        roster = {r['name'] for r in lp.runtime_roster(sorted(exclusion['readers']), inventory)}
+        excluded = set(exclusion['runtimes'])
+        self.assertLessEqual(excluded, roster)
+        # The batch serving loop evaluates the rule; it must never be excluded.
+        self.assertNotIn('backend-integration', excluded)
+        self.assertIn('backend-integration', roster - excluded)
+        # The reviewed reader set is the tree's actual set of runtime reading files.
+        sites = subprocess.run(
+            ['git', 'grep', '-l', '-w', '-F', 'speech_first_lid', '--', 'backend/'],
+            cwd=lp.ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.split()
+        self.assertEqual(lp.runtime_readers(sites), exclusion['readers'])
+
+    def test_gate_files_naming_the_key_do_not_become_the_reader_commit(self):
+        # A later gate commit that merely names the key (its own file, tests, runbook)
+        # must not become the introducing reader: every runtime serving the reader passes.
+        self.write('backend/scripts/rollout/gate_probe.py', 'KEY = "feature"\n')
+        self.write('backend/docs/gate_probe.md', 'feature\n')
+        self.write('backend/tests/unit/gate_probe.py', 'KEY = "feature"\n')
+        self.write('backend/testing/pipeline_lab/README.md', 'feature\n')
+        gate = self.commit('gate names the key')
+        self.git('update-ref', 'refs/heads/main', gate)
+        self.git('fetch', '--quiet', 'origin', 'main')
+        self.assertEqual(self.git('rev-parse', 'origin/main'), gate)
+        self.assertEqual(self.serving, self.b)
+        ok, token, detail = self.check()
+        self.assertTrue(ok, (token, detail))
 
     def test_fetch_failure_is_unread_and_bounded_before_any_evidence(self):
         for failure in ('exit', 'timeout', 'oserror'):
@@ -456,9 +554,10 @@ class LivePreflightTest(unittest.TestCase):
                     self.assertTrue(ok, (token, detail))
                     self.assertEqual(detail['oldest_serving'], schema[:7])
                     scrape_query = 'up{job="cloud-run-application-metrics"}'
+                    ramp_query = 'omi_runtime_percent{name="batch-pipeline"}'
                     self.assertEqual(
                         self.queries,
-                        [scrape_query, f'timestamp({scrape_query})', 'omi_runtime_percent{name="batch-pipeline"}'],
+                        [scrape_query, f'timestamp({scrape_query})', ramp_query, f'timestamp({ramp_query})'],
                     )
 
                     self.queries.clear()
@@ -800,17 +899,38 @@ class LivePreflightTest(unittest.TestCase):
         self.evidence['revision']['metadata']['labels']['commit-sha'] = self.a
         self.assertEqual(self.check()[1], 'not_live')
 
-    def test_ramp_reader_and_name_schema_are_both_bound(self):
+    def add_ramp_reader_and_name_schema(self):
         self.write('backend/config/reader.py', '"utils.rollout.runtime_percent"')
         self.write('backend/utils/rollout/runtime_percent.py', 'def write_ramp(): pass')
         self.write('backend/database/rollout_cohorts.py', 'RAMP_NAMES = ("batch-pipeline",)')
         self.b = self.commit('ramp reader and name schema')
         self.git('update-ref', 'refs/heads/main', self.b)
+        self.serving = self.b
+
+    def test_ramp_reader_and_name_schema_are_both_bound(self):
+        self.add_ramp_reader_and_name_schema()
         self.serving = self.a
         self.assertEqual(self.check('batch-pipeline')[1], 'not_live')
         self.serving = self.b
         self.assertTrue(self.check('batch-pipeline')[0])
         self.assertIn('omi_runtime_percent{name="batch-pipeline"}', self.queries)
+
+    def test_ramp_fresh_zero_gauge_passes(self):
+        self.add_ramp_reader_and_name_schema()
+        self.ramp_series[0]['values'] = [[time.time(), '0']]
+        ok, token, detail = self.check('batch-pipeline')
+        self.assertTrue(ok, (token, detail))
+        self.assertEqual(detail['series'], 1)
+
+    def test_ramp_missing_gauge_refuses(self):
+        self.add_ramp_reader_and_name_schema()
+        self.ramp_series = []
+        self.assertEqual(self.check('batch-pipeline')[:2], (False, 'metric_dead'))
+
+    def test_ramp_stale_zero_gauge_refuses(self):
+        self.add_ramp_reader_and_name_schema()
+        self.ramp_series[0]['values'] = [[time.time() - lp.SCRAPE_STALE_SECONDS - 1, '0']]
+        self.assertEqual(self.check('batch-pipeline')[:2], (False, 'metric_dead'))
 
     def test_deadline_and_malformed_payload_are_unread(self):
         self.assertEqual(self.check(deadline_min=0)[1], 'unread')

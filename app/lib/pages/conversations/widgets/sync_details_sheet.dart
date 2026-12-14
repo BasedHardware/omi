@@ -65,7 +65,7 @@ class _SyncDetailsSheetState extends State<SyncDetailsSheet> {
     final l = context.l10n;
     final amounts = SyncPipelineAmounts.fromPending(sync.derivedWals.pendingWork);
     final state = sync.syncState;
-    final uploadedFiles = sync.uploadedWals.length;
+    final uploadedFiles = uploadsAwaitingResults(sync.uploadedWals);
     String dur(int seconds) => OmiDuration.compact(seconds, l);
 
     final firmware = WalSyncs.resolveDiscoveryFirmware(
@@ -102,6 +102,8 @@ class _SyncDetailsSheetState extends State<SyncDetailsSheet> {
             : l.syncDetailsWaitingOnPhone,
         dur(amounts.waitingOnPhoneSeconds)
       ),
+      if (sync.hasPhoneOnlyPending)
+        (l.onDeviceAudioWaiting, sync.phoneOnlyPendingSeconds > 0 ? dur(sync.phoneOnlyPendingSeconds) : l.unknown),
       if (amounts.checkingSeconds > 0) (l.syncDetailsBeingChecked, dur(amounts.checkingSeconds)),
       (l.syncDetailsTranscribing, dur(amounts.processingSeconds)),
     ];

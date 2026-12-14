@@ -30,9 +30,9 @@ from config.batch_pipeline import (
 from config.record_latency import record_followup_wake_enabled
 
 # Which recurring projection sweep this process runs, set by the serving
-# runtime while its loop is alive: 'pump', 'serving' (its sweep still obeys
+# runtime while its loop is alive: 'serving' (its sweep still obeys
 # BATCH_PIPELINE_SERVING_PROJECTION_SWEEP each tick) or None. A passive owner
-# hold is safe only while one of them will re-request the owner.
+# hold is safe only while that sweep will re-request the owner.
 _recurring_sweep: str | None = None
 
 
@@ -42,11 +42,11 @@ def set_recurring_sweep(mode: str | None) -> None:
 
 
 def recurring_sweep_active() -> bool:
-    return _recurring_sweep == 'pump' or (_recurring_sweep == 'serving' and serving_projection_sweep_enabled())
+    return _recurring_sweep == 'serving' and serving_projection_sweep_enabled()
 
 
 from database.batch_pipeline_projection_claim import projection_claim_held
-from utils.batch_pipeline import push_pace
+from utils.batch_pipeline import followup_push, push_pace
 from utils.batch_pipeline.metrics import (
     PROJECTION_DRAIN_CLAIM_HELD,
     PROJECTION_DRAIN_CLAIM_BUSY_BACKOFFS,
@@ -419,6 +419,8 @@ class OwnerDrains:
                 if walk.followups:
                     # Owed rows join behind the next follow-up discovery page.
                     self.projector.owe_followups(walk.followups)
+                # Rule batch_followup_push: the source rows this step found a duplicate waiting on.
+                await followup_push.flush(self.projector)
                 if walk.eager_followups and record_followup_wake_enabled():
                     # The persisted receipt is the outbox. A recent sealed
                     # single-unit record need not await another discovery page;

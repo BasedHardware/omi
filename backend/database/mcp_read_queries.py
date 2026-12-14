@@ -27,6 +27,8 @@ MCP_CONVERSATION_CARD_FIELD_PATHS = (
     'created_at',
     'started_at',
     'finished_at',
+    'arrival_at',
+    'clock',
     'language',
     'is_locked',
     'data_protection_level',
@@ -52,6 +54,14 @@ MCP_CONVERSATION_TRANSCRIPT_FIELD_PATHS = MCP_CONVERSATION_CARD_FIELD_PATHS + (
     'transcript_segments_compressed',
     'has_transcript_corrections',
     'transcript_correction_overlay',
+)
+
+MCP_CONVERSATION_INGEST_QUERY = FirestoreQuerySpec(
+    identifier='mcp_conversation_ingest',
+    collection_group='conversations',
+    query_scope='COLLECTION',
+    filters=(FirestoreQueryFilter('arrival_at', '>=', 'ingested_since'),),
+    index_fields=(_asc('arrival_at'), _asc('__name__')),
 )
 
 MCP_DAILY_RECORDINGS_QUERY = FirestoreQuerySpec(

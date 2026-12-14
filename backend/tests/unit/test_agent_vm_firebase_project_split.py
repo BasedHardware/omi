@@ -71,7 +71,7 @@ def test_firestore_client_uses_dev_adc_when_firebase_auth_path_is_separate(monke
 
     assert firestore_client.get_firestore_client() is client.return_value
 
-    client.assert_called_once_with()
+    client.assert_called_once_with(project="based-hardware-dev")
 
 
 def test_customer_firestore_client_uses_auth_credentials_path_without_overriding_adc(monkeypatch, tmp_path) -> None:
@@ -94,6 +94,7 @@ def test_customer_firestore_client_uses_auth_credentials_path_without_overriding
     monkeypatch.delenv("FIRESTORE_EMULATOR_HOST", raising=False)
     monkeypatch.setenv("FIREBASE_AUTH_CREDENTIALS_PATH", str(credentials_path))
     monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "based-hardware-dev")
+    monkeypatch.setenv("OMI_FIRESTORE_DATA_PLANE_DATABASE_ID", "omi-uc1")
     monkeypatch.setattr(firestore_client, "_firestore_client", None)
     monkeypatch.setattr(firestore_client, "_customer_firestore_client", None)
     monkeypatch.setattr(firestore_client.firestore, "Client", fake_client)
@@ -114,6 +115,7 @@ def test_firestore_client_pins_service_account_json_over_host_project_adc(monkey
     credentials = MagicMock(name="customer-data-sa")
     monkeypatch.setenv("SERVICE_ACCOUNT_JSON", '{"project_id":"based-hardware"}')
     monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "based-hardware-dev")
+    monkeypatch.setenv("FIRESTORE_DATABASE_ID", "omi-uc1")
     monkeypatch.delenv("FIRESTORE_EMULATOR_HOST", raising=False)
     monkeypatch.setattr(firestore_client, "_firestore_client", None)
     monkeypatch.setattr(firestore_client, "_customer_firestore_client", None)
@@ -126,7 +128,7 @@ def test_firestore_client_pins_service_account_json_over_host_project_adc(monkey
 
     assert firestore_client.get_firestore_client() is client.return_value
 
-    client.assert_called_once_with(credentials=credentials, project="based-hardware")
+    client.assert_called_once_with(credentials=credentials, project="based-hardware", database="omi-uc1")
 
 
 def test_valid_subscription_without_provision_does_not_write_free() -> None:

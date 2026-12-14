@@ -243,6 +243,9 @@ class TestRequestObservability:
             "http_status",
             "path",
             "duration_ms",
+            "auth_ms",
+            "admission_ms",
+            "dispatch_ms",
             "tool",
         }
         mcp_analytics.log_mcp_request(

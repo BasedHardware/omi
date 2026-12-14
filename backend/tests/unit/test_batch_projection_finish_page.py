@@ -620,5 +620,6 @@ def test_held_ready_settlement_keeps_pinned_finish_policy(monkeypatch, group_rea
     for now in (100.0, 101.0):
         assert store.hold_for_quarantine('good', binding, now)
         assert entry[PROJECTION_FINISH_DUE_FIELD] == (-1.0 if async_projection else now)
-        assert entry[FOLLOWUP_DUE] == now
+        # #27410: a ready row keeps its follow-up stamp; a sync finish clock is still repaired to now.
+        assert entry[FOLLOWUP_DUE] == 100.0
         assert entry['projection'] == receipt

@@ -148,6 +148,24 @@ void main() {
     expect(filesExist(expectedNames), isTrue, reason: 'repair preserves the source audio under retention');
   }
 
+  test('pendant: the live window starts at the close it streams through, not at the recording start', () async {
+    final link = await connectPendant();
+    final origin = world.clock.now();
+    await streamPendant(link, 140);
+    final recordingStart = world.controller.liveCaptureStartedAt;
+    expect(recordingStart, isNotNull);
+    expect(world.controller.liveWindowStartedAt, recordingStart, reason: 'the first window is the recording');
+
+    await serverCloses(conversation('c1', origin));
+    final closedAt = world.clock.now();
+    await streamPendant(link, 30);
+
+    expect(world.controller.liveCaptureStartedAt, recordingStart, reason: 'the recording itself never restarted');
+    final window = world.controller.liveWindowStartedAt!;
+    expect(window.isAfter(recordingStart!), isTrue, reason: 'the next conversation cannot count c1 as its own');
+    expect(window.isAfter(closedAt), isFalse);
+  });
+
   test('pendant: three conversations on one socket each retain their covered backup without upload', () async {
     final link = await connectPendant();
     final sockets = world.socketCreates;

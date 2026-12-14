@@ -225,6 +225,25 @@ BATCH_STAGE_ENV_RATCHET_PREFIXES = (
 )
 
 
+# Go runtime wiring contract (scripts/go_runtime_contract.py): the ratchet fails on a known gap that no
+# longer occurs, so the PR that fixes one (often under backend-go/, outside the backend tree) must select
+# the test and delete its entry. tests/unit/test_go_runtime_contract.py asserts these cover INPUT_PATHS.
+GO_RUNTIME_CONTRACT_TESTS = ('tests/unit/test_go_runtime_contract.py',)
+GO_RUNTIME_CONTRACT_PREFIXES = (
+    '.github/workflows/gcp_backend.yml',
+    'backend-go/cmd/workerd/session_config.go',
+    'backend-go/cmd/workerd/session_runtime.go',
+    'backend-go/deploy/workerd/',
+    'backend-go/internal/session/session.go',
+    'backend/charts/batch-pipeline-worker/',
+    'backend/config/go_batch.py',
+    'backend/deploy/go_runtime_known_gaps.json',
+    'backend/deploy/ops/live_only.yaml',
+    'backend/deploy/runtime_env.yaml',
+    'backend/scripts/go_runtime_contract.py',
+    'backend/services/users/go_queue_erase.py',
+)
+
 # Flag budget (ADR 0006): a new env read anywhere in the pipeline env surface, or an edit to the
 # allowlist itself, must fail in its own changed-file CI. tests/unit/test_flag_budget.py asserts these
 # prefixes cover its SCOPE.
@@ -356,6 +375,8 @@ AREA_TESTS = (
         (),
         (
             'tests/unit/test_backend_runtime_env_validator.py',
+            # Pins BATCH_FINAL_PASS_ENABLED on every production host and its rollback rules.
+            'tests/unit/test_batch_final_pass_runtime.py',
             'tests/unit/test_batch_pipeline_chart.py',
             'tests/unit/test_config_train.py',
             'tests/unit/test_runtime_env_sources.py',
@@ -538,6 +559,12 @@ AREA_TESTS = (
         ('backend/scripts/verify_pusher_live_alert_route.py',),
         (),
         ('tests/unit/test_verify_pusher_live_alert_route.py',),
+    ),
+    (
+        # Captured live adapter rules are the diff input for the HPA contract.
+        ('backend/tests/unit/fixtures/prod_adapter_live_configmap_2026-12-10.yaml',),
+        (),
+        ('tests/unit/test_monitoring_adapter_hpa_contract.py',),
     ),
     (
         MONITORING_CONTRACT_SOURCES,
@@ -940,6 +967,8 @@ def tests_for_changed_paths(
         selected.update(test for test in BATCH_STAGE_ENV_RATCHET_TESTS if test in all_tests)
     if any(path.startswith(FLAG_BUDGET_PREFIXES) for path in changed_paths):
         selected.update(test for test in FLAG_BUDGET_TESTS if test in all_tests)
+    if any(path.startswith(GO_RUNTIME_CONTRACT_PREFIXES) for path in changed_paths):
+        selected.update(test for test in GO_RUNTIME_CONTRACT_TESTS if test in all_tests)
     backend_paths = [path for path in changed_paths if is_selectable_backend_path(path)]
     test_paths = [path for path in backend_paths if path.startswith('backend/tests/') and path.endswith('.py')]
 

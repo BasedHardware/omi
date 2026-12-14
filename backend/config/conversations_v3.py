@@ -72,6 +72,17 @@ def bounded_pending_enabled() -> bool:
     return default_on('CONVERSATIONS_V3_BOUNDED_PENDING')
 
 
+WAKE_COALESCE_ENV = 'CONVERSATIONS_V3_WAKE_COALESCE'
+
+
+def wake_coalesce_enabled() -> bool:
+    """Default off (SCA-6050 Phase 1): ``on`` gives fewer builder wakes for the same owed work. Unset or off keeps
+    every wake as on main: a wake per write on an already-owed recording, one per unfinished group, hold and
+    settlement deadline, a lease-token-named continuation per paged pass, and an unprobed ``instant_live_text``
+    follow-up. Read per call, so a change applies at the next wake without a restart."""
+    return default_off(WAKE_COALESCE_ENV)
+
+
 def commit_lease_renewal_enabled() -> bool:
     """Default on: a multi-batch projection commit renews the pass's lease before each later batch."""
     return default_on('CONVERSATIONS_V3_COMMIT_LEASE_RENEWAL')
@@ -112,6 +123,18 @@ def size_quarantine_filters() -> bool:
     """Whether live seeding skips held ids: load filters only on a bounded (UnlockedPage) pass, which needs
     CONVERSATIONS_V3_BOUNDED_PENDING. The sweep and the pass chain skip held ids under exactly this condition."""
     return size_quarantine_enabled() and bounded_pending_enabled()
+
+
+def head_set_aside_enabled() -> bool:
+    """Default off. A pending recording whose own closure keeps overflowing a closure budget, alone in its pass and
+    in time, is set aside like a size-quarantined one so the recordings behind it are placed. The same for one
+    that alone keeps planning a new conversation under a deleted id (target_deleted)."""
+    return default_off('CONVERSATIONS_V3_HEAD_SET_ASIDE')
+
+
+def head_set_aside_filters() -> bool:
+    """Whether such heads are set aside and skipped: the size quarantine's list and skips carry them."""
+    return head_set_aside_enabled() and size_quarantine_filters()
 
 
 def finish_no_pointer_enabled() -> bool:
@@ -200,6 +223,13 @@ def absorb_late_speech_enabled() -> bool:
     return default_on('CONVERSATIONS_V3_ABSORB_LATE_SPEECH')
 
 
+def pending_capture_hold_enabled() -> bool:
+    """Default on. An automatic stretch does not lock while a capture beside it still owes its transcript
+    (``v3/pending_hold.py``), so its speech joins the card instead of starting one seconds later. Off restores the
+    plain lock delay."""
+    return default_on('CONVERSATIONS_V3_PENDING_CAPTURE_HOLD')
+
+
 def sitdown_at_default_enabled() -> bool:
     """Default on. Sit-down cutting (gap marks, ``outline.SITDOWN_RULE``, ``planner._join_sitdown``) applies at the
     default five-minute silence gap too, not only above it: topic turns inside one continuous stretch stay one
@@ -218,10 +248,55 @@ def settle_on_landing_enabled(*, custom_timing: bool, cohesion: bool, derive: bo
 SETTLE_OLDER_OWNERS_ENV = 'CONVERSATIONS_V3_SETTLE_OLDER_OWNERS'
 
 
+# Surgical pipeline quality (ruling: R-20261026-02). Each is a kill switch: on unless set to a false word, read
+# per call, so an env edit reverts its surface on the next pass with no deploy.
+SURGICAL_COHESION_ENV = 'CONVERSATIONS_V3_SURGICAL_COHESION'
+SETTLE_OLDER_DEFAULT_ENV = 'CONVERSATIONS_V3_SETTLE_OLDER_DEFAULT'
+R20261026_02_GATE_ENV = 'CONVERSATIONS_R20261026_02_V3_GATE'
+QUALITY_GUARDS_ENV = 'CONVERSATIONS_V3_QUALITY_GUARDS'
+DAILY_SYNTHESIS_ENV = 'CONVERSATIONS_DAILY_SYNTHESIS_V2'
+
+
+def surgical_cohesion_enabled() -> bool:
+    """One wear stretch is one card (outline rule, sit-down join across people, no forced word floor) and the
+    outline reads clock times in the owner's capture timezone."""
+    return default_on(SURGICAL_COHESION_ENV)
+
+
+def r20261026_02_gate_enabled() -> bool:
+    """Hidden, media, background, bystander and noise cards stay out of every life-graph consumer."""
+    return default_on(R20261026_02_GATE_ENV)
+
+
+def quality_guards_enabled() -> bool:
+    """Zero-owner memory/task guard, non-owner repeat collapse and write-time hollow/fragment Home hide."""
+    return default_on(QUALITY_GUARDS_ENV)
+
+
+def daily_synthesis_enabled() -> bool:
+    """The admitted-only daily synthesis replaces the legacy daily summary prompt (fallback on any failure)."""
+    return default_on(DAILY_SYNTHESIS_ENV)
+
+
+OWNER_PERSPECTIVE_GUARD_ENV = 'CONVERSATIONS_V3_OWNER_PERSPECTIVE_GUARD'
+MEMORY_HYGIENE_ENV = 'CONVERSATIONS_V3_MEMORY_HYGIENE'
+
+
+def owner_perspective_guard_enabled() -> bool:
+    return default_on(OWNER_PERSPECTIVE_GUARD_ENV)
+
+
+def memory_hygiene_enabled() -> bool:
+    return default_on(MEMORY_HYGIENE_ENV)
+
+
 def settle_older_owner(uid) -> bool:
     """Whether an older stretch of this owner's device-sync files settles on landing too (#26771): the hold, its
-    off-page sibling lookup and its settlement wakes. Default empty: off, and every pass is main's. Owner tags
+    off-page sibling lookup and its settlement wakes. On for every owner while
+    ``CONVERSATIONS_V3_SETTLE_OLDER_DEFAULT`` is on (default); off restores the allowlist: owner tags
     (sha256(uid)[:12]) or ``*``, read per pass, so an env edit applies on the next one."""
+    if bool(uid) and default_on(SETTLE_OLDER_DEFAULT_ENV):
+        return True
     listed = {tag.strip().lower() for tag in os.getenv(SETTLE_OLDER_OWNERS_ENV, '').split(',')}
     listed.discard('')
     return bool(uid) and ('*' in listed or hashlib.sha256(str(uid).encode()).hexdigest()[:12] in listed)
@@ -275,6 +350,22 @@ def max_window_seconds() -> int:
     except ValueError:
         return DEFAULT_MAX_WINDOW_SECONDS
     return value if value == 0 or 120 <= value <= DEFAULT_MAX_WINDOW_SECONDS else DEFAULT_MAX_WINDOW_SECONDS
+
+
+OUTLINE_POLICIES = ('off', 'key', 'key_np')
+
+
+def outline_policy() -> str:
+    """``OMI_V3_OUTLINE_POLICY``: how the v3 builder stores and finds a stretch's outline.
+
+    ``key`` (default, and any unknown value): the stretch's own messages, including its pinned language rule,
+    and the preceding conversation's title and line. The account background (profile, bound people, the day's
+    earlier titles) is out of the key and is read only for a model call. ``key_np``: ``key``, with the preceding
+    conversation also left out of the key (it stays in the prompt). ``off``: the kill switch, the earlier key
+    over the whole prompt.
+    """
+    value = os.getenv('OMI_V3_OUTLINE_POLICY', 'key').strip().lower()
+    return value if value in OUTLINE_POLICIES else 'key'
 
 
 def backfill_enabled() -> bool:

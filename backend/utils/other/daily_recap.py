@@ -116,9 +116,9 @@ def generate(
         looked_up = True
         if not compute_allowed:
             if existing and existing.get('status') == 'generated':
-                return existing, False, 'usage_budget_exhausted'
+                return existing, False, 'cloud_admission_refused'
             _state(n, uid, date_str, existing, 'not_generated')
-            return None, False, 'usage_budget_exhausted'
+            return None, False, 'cloud_admission_refused'
         now = datetime.now(timezone.utc)
         if not user_initiated and now < end_date_utc + GRACE:
             _state(n, uid, date_str, existing, 'pending')
@@ -171,6 +171,10 @@ def generate(
             end_date_utc,
             memories_learned=n.memories_learned_payload(uid, conversations, start_date_utc, end_date_utc),
         )
+        if not payload:
+            # Every card was gated out of the life graph (R-20261026-02): decline, never store an empty recap.
+            _state(n, uid, date_str, existing, 'not_generated', fingerprint)
+            return None, False, n.DAILY_SUMMARY_DECLINE_NOTHING_TO_SUMMARIZE
         # Pending/failed state rows remain retryable; malformed generated content
         # must never replace them (or a previous valid recap) in the store.
         require_daily_summary(payload, uid=uid, operation='v4_generation_candidate')

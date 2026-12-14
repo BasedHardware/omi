@@ -86,8 +86,18 @@ def _try_process_slot(slot: int) -> bool:
         return True
 
 
+def staged_provenance(path, *, normalize_names=False):
+    info = filename_provenance(str(path))
+    if normalize_names and info.get('codec') is None:
+        # Older drain names can carry the opus_fs320 variant or a clock suffix.
+        fields = Path(path).name.replace('_opus_fs320_', '_opus_', 1).split('_')
+        if len(fields) >= 7:
+            info = filename_provenance('_'.join([*fields[:6], fields[-1]]))
+    return info
+
+
 def read_staged_packets(
-    paths: Sequence[str], budget: ArtifactReadBudget, *, descriptors=None, positions=False
+    paths: Sequence[str], budget: ArtifactReadBudget, *, descriptors=None, positions=False, normalize_opus_names=False
 ) -> list[tuple[str, int, list[Packet]]]:
     if not 0 < len(paths) <= MAX_FILES:
         raise ArtifactReadLimit('WAL sample file count')
@@ -100,12 +110,7 @@ def read_staged_packets(
         if not 0 < size <= remaining:
             raise ArtifactReadLimit('WAL sample staged bytes')
         remaining -= size
-        info = filename_provenance(str(path))
-        if positions and 'format' in info and info.get('codec') is None:
-            # Older drain names can carry the opus_fs320 variant or a clock suffix.
-            fields = path.name.replace('_opus_fs320_', '_opus_', 1).split('_')
-            if len(fields) >= 7:
-                info = filename_provenance('_'.join([*fields[:6], fields[-1]]))
+        info = staged_provenance(path, normalize_names=positions or normalize_opus_names)
         pcm = positions and info.get('codec') == 'pcm16'
         packets = []
         if (info.get('format') == WAL_FORMAT or pcm) and info.get('channels') == 1:
@@ -300,7 +305,74 @@ def _manifest(bucket, uid, cid, media, listed, budget, *, positions=False):
         )
     if cursor + (32 if live['encrypted'] == 'true' else 0) != media.size:
         raise ValueError('manifest does not cover live object length')
+    manifest.clear()
+    del raw
     return result
+
+
+_NON_OPUS_LIVE_FORMATS = frozenset({'pcm16le', 'pcm8-u8', 'flac'})
+_NON_OPUS_LIVE_CODECS = frozenset({'pcm16', 'pcm8', 'flac'})
+
+
+def _is_non_opus_live_object(item) -> bool:
+    """True for server-decoded/derived objects (e.g. pcm16le, flac) in ``raw-live/``."""
+    live = item.metadata or {}
+    fmt = live.get('format')
+    codec = live.get('codec')
+    if fmt == WAL_FORMAT or codec == 'opus':
+        return False
+    return fmt in _NON_OPUS_LIVE_FORMATS or codec in _NON_OPUS_LIVE_CODECS
+
+
+def _list_bounded(bucket, prefix, max_entries, budget):
+    """List up to ``max_entries`` objects under ``prefix``, charging one object read per page."""
+    items = []
+    page_size = min(max_entries + 1, 1000)
+    budget.begin()
+    iterator = bucket.list_blobs(
+        prefix=prefix,
+        page_size=page_size,
+        timeout=budget.timeout(2),
+        retry=None,
+    )
+    for page_index, page in enumerate(iterator.pages):
+        if page_index > 0:
+            budget.begin()
+        budget.timeout(2)
+        items.extend(page)
+        if len(items) > max_entries:
+            raise ArtifactReadLimit('WAL sample inventory object count')
+    return items
+
+
+def read_opus_manifest_inventory(uid, cid, budget, *, versions=None, max_listed=MAX_PACKS, max_packs=MAX_PACKS):
+    """Read only canonical Opus packs and their manifests, skipping derived pcm16le/flac objects."""
+    bucket = get_private_cloud_sync_bucket()
+    media = _list_bounded(bucket, f'raw-live/{uid}/{cid}/', max_listed, budget)
+    opus_media = [item for item in media if not _is_non_opus_live_object(item)]
+    if not opus_media:
+        return [], False
+    if len(opus_media) > max_packs:
+        raise ArtifactReadLimit('WAL packet diff pack count')
+    manifests = _list_bounded(bucket, f'audio-outbox/{uid}/{cid}/', max_listed, budget)
+    needed = {media_name(item.name, uid) for item in opus_media}
+    prefix = f'audio-outbox/{uid}/'
+    by_name = {}
+    for manifest in manifests:
+        name = manifest.name[len(prefix) :].rsplit('/', 1)[0]
+        if name not in needed:
+            continue
+        if name in by_name:
+            raise ValueError('conflicting live manifests')
+        by_name[name] = manifest
+    runs = []
+    for item in opus_media:
+        manifest = by_name[media_name(item.name, uid)]
+        run = _manifest(bucket, uid, cid, item, manifest, budget, positions=False)
+        runs.append(run)
+        if versions is not None:
+            versions.append((item, manifest, run))
+    return sorted(runs, key=lambda run: run[0].start), False
 
 
 def read_manifest_inventory(uid, cid, check_alternate_sources, budget, *, versions=None, positions=False):
@@ -330,6 +402,52 @@ def read_manifest_inventory(uid, cid, check_alternate_sources, budget, *, versio
         if not alternate and regional and regional != bucket.name:
             alternate = _has_chunks(bucket.client.bucket(regional), prefix, budget)
     return sorted(runs, key=lambda run: run[0].start), not alternate
+
+
+def admitted_positions(slices, ordered, budget):
+    """``(run, packet)`` indexes of live packets inside the record jobs' admitted source slices.
+
+    ``slices`` is the record intake's source attestation (``path``, ``generation``, ``first``,
+    ``count`` in 16 kHz frames); ``ordered`` is the inventory's ``(media, manifest, run)`` in run
+    start order, the order ``read_manifest_inventory`` returns runs in. A packet the record
+    trimmed or never admitted is outside every slice.
+    """
+    spans: dict[tuple[str, int], list[tuple[int, int]]] = {}
+    for entry in slices:
+        spans.setdefault((entry['path'], entry['generation']), []).append(
+            (entry['first'], entry['first'] + entry['count'])
+        )
+    covered = set()
+    for index, (obj, _, run) in enumerate(ordered):
+        if (obj.metadata or {}).get('sample_rate') != '16000':
+            continue
+        # At 16 kHz the admitted PCM offsets count the same samples as the
+        # packet frame table. Other rate/trim conventions stay ineligible.
+        offset = 0
+        for pos, packet in enumerate(run):
+            budget.timeout(2)
+            if packet.ticks % 3:
+                raise ValueError('nonintegral live source coordinate')
+            end = offset + packet.ticks // 3
+            if any(lo <= offset and end <= hi for lo, hi in spans.get((obj.name, obj.generation), ())):
+                covered.add((index, pos))
+            offset = end
+    return covered
+
+
+def recheck_manifest_inventory(versions, budget):
+    bucket = get_private_cloud_sync_bucket()
+    for media, manifest, _ in versions:
+        for obj in (media, manifest):
+            if type(obj.metageneration) is not int or obj.metageneration <= 0:
+                raise ValueError('live object metadata generation missing')
+            budget.begin()
+            bucket.blob(obj.name).reload(
+                if_generation_match=obj.generation,
+                if_metageneration_match=obj.metageneration,
+                timeout=budget.timeout(2),
+                retry=None,
+            )
 
 
 def _same_sealed_capture(row: Mapping[str, Any], current: Mapping[str, Any]) -> bool:

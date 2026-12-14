@@ -26,7 +26,7 @@ import '../helpers/transcription_hold_wire.dart';
 /// #25918: a recording held by the free plan's monthly allowance is not a failure. Activity says it
 /// is waiting and offers Upgrade (or Process Now while minutes remain, SCA-6157 C), never "Couldn't
 /// transcribe" with a Try Again that the server can only refuse. The fixture was captured Nov 16, and
-/// the clock reads Nov 20: it processes free after the minutes renew on Dec 1 (contract v5).
+/// the clock reads Nov 20.
 
 const _spent =
     TranscriptionAllowanceSnapshot(mode: 'on_device', reason: 'plan_allowance_exhausted', remainingSeconds: 0);
@@ -38,9 +38,7 @@ UsageProvider _usage(PlanType plan, {TranscriptionAllowanceSnapshot? allowance =
       transcriptionSecondsUsed: 19200,
       transcriptionSecondsLimit: 18000,
       wordsTranscribedUsed: 0,
-      wordsTranscribedLimit: 0,
       insightsGainedUsed: 0,
-      insightsGainedLimit: 0,
       transcriptionAllowance: allowance));
 
 ServerConversation _recording({String? admission = 'allowance_held', String homeStep = 'failed', String? title}) =>
@@ -161,11 +159,13 @@ void main() {
     return () => attempts;
   }
 
-  testWidgets('a held row says it is waiting for minutes and offers Upgrade, not Try Again', (tester) async {
+  testWidgets('a held row says it is waiting for processing and offers Upgrade, not Try Again', (tester) async {
     final attempts = await pump(tester, _usage(PlanType.basic), _recording());
     expect(find.byKey(const Key('activity_held_$heldConversationId')), findsOneWidget);
     expect(find.text('Not transcribed yet'), findsOneWidget);
-    expect(find.textContaining('Processes free after Dec 1'), findsOneWidget);
+    expect(find.textContaining('Waiting to process'), findsOneWidget);
+    expect(find.textContaining('Processes free'), findsNothing);
+    expect(find.textContaining('Dec 1'), findsNothing);
     expect(find.text('Upgrade'), findsOneWidget);
     expect(find.text('Try Again'), findsNothing);
     expect(find.byIcon(Icons.hourglass_empty), findsOneWidget);
@@ -183,7 +183,9 @@ void main() {
     await pump(
         tester, _usage(PlanType.basic, allowance: _left), _recording(homeStep: 'transcribing', title: 'Transcribing…'));
     expect(find.text('Not transcribed yet'), findsOneWidget);
-    expect(find.textContaining('Processes free after Dec 1'), findsOneWidget);
+    expect(find.textContaining('Waiting to process'), findsOneWidget);
+    expect(find.textContaining('Processes free'), findsNothing);
+    expect(find.textContaining('Dec 1'), findsNothing);
     expect(find.text('Process Now'), findsOneWidget);
     expect(find.text('Try Again'), findsNothing);
     expect(find.text('Upgrade'), findsNothing);
@@ -192,9 +194,11 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('an older server\'s overdue-only row keeps Retry without an allowance claim', (tester) async {
+  testWidgets('an overdue-only row says not transcribed yet, with no Retry and no allowance claim', (tester) async {
     await pump(tester, _usage(PlanType.basic), _recording(admission: null));
-    expect(find.text('Try Again'), findsOneWidget);
+    // A summary retry on it can only be answered 409 transcription_pending.
+    expect(find.text('Not transcribed yet'), findsOneWidget);
+    expect(find.text('Try Again'), findsNothing);
     expect(find.text('Upgrade'), findsNothing);
     expect(find.textContaining('300 minutes'), findsNothing);
     await tester.pumpWidget(const SizedBox());
@@ -222,7 +226,9 @@ void main() {
     });
 
     expect(find.textContaining('Processing Failed'), findsOneWidget);
-    expect(find.byIcon(Icons.warning_amber_rounded), findsOneWidget);
+    // Processing history is quiet: a failed row carries a neutral glyph, not a warning.
+    expect(find.byIcon(Icons.history_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.warning_amber_rounded), findsNothing);
     expect(find.byIcon(Icons.hourglass_empty), findsNothing);
     expect(find.text('Upgrade'), findsNothing);
     await tester.tap(find.text('Try Again'));

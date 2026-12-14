@@ -18,14 +18,8 @@ void main() {
     });
 
     test('onboarding step forces ask question', () {
-      expect(
-        resolveSingleTapActionForSession(2, onboardingAskQuestionStep: true),
-        ButtonAction.askQuestion,
-      );
-      expect(
-        resolveSingleTapActionForSession(2, onboardingAskQuestionStep: false),
-        ButtonAction.toggleMute,
-      );
+      expect(resolveSingleTapActionForSession(2, onboardingAskQuestionStep: true), ButtonAction.askQuestion);
+      expect(resolveSingleTapActionForSession(2, onboardingAskQuestionStep: false), ButtonAction.toggleMute);
     });
   });
 
@@ -70,6 +64,16 @@ void main() {
       final d = ButtonTapDispatcher(mapped);
       expect(d.onTap(1), ButtonAction.askQuestion);
       expect(d.onSequenceEnd(1), isNull);
+    });
+
+    test('checkpoint-capable End waits for the sequence end even without a higher mapping', () {
+      ButtonAction mapped(int count) => count == 2 ? ButtonAction.endConversation : ButtonAction.none;
+
+      final d = ButtonTapDispatcher(mapped, waitForEnd: true);
+      expect(d.onTap(1), isNull);
+      expect(d.onTap(2), isNull);
+      expect(d.onSequenceEnd(2), ButtonAction.endConversation);
+      expect(d.onSequenceEnd(2), isNull);
     });
 
     test('ignores sequence end with no prior taps', () {

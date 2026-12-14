@@ -8,6 +8,8 @@ from datetime import datetime, timedelta, timezone
 from time import monotonic
 from typing import TYPE_CHECKING, Any
 
+from utils.observability.queue_flow_transaction import track_queue_transaction
+from database import batch_pipeline_queue_flow as flow
 from google.cloud import firestore
 from prometheus_client import Counter
 
@@ -25,6 +27,7 @@ from database.batch_pipeline_privacy import (
 )
 from database.batch_pipeline_projection_privacy import HOLD_REASONS, checkpoint, completed_checkpoint_fields
 from database.batch_pipeline_projection_protocol import (
+    DeletedTargetRefused,
     ProjectionBlocked,
     ProjectionPredecessorPending,
     ProjectionReplay,
@@ -208,6 +211,7 @@ class ProjectionSession:
                         'quarantine_held', self.now, async_projection=self.policy.async_projection
                     ),
                 )
+                flow.stage_projection(transaction, self.entry, 'quarantine_held')
                 transaction.update(self.result_ref, changes)
                 return sibling_hold_changed
             summary['state'] = 'ready'
@@ -386,7 +390,14 @@ class ProjectionSession:
             self._source_deletion_transaction = transaction
         else:
             if settling_deletion:
-                raise ProjectionBlocked('privacy disposition requires a source deletion tombstone')
+                # Every input passed: the refusing deletion was an output, never proof for this row.
+                raise DeletedTargetRefused('privacy disposition requires a source deletion tombstone')
+        # After the account guard, so an account-level reason still wins: a revoked journal
+        # generation settles as RECORDING_PRIVACY_CHANGED, a hold reason.
+        if self.job.get('journal_generation') is not None:
+            from database.pendant_journal_intake import check_journal_generation
+
+            check_journal_generation(self.client, transaction, self.binding.owner_id, self.job['journal_generation'])
         for output in sorted(outputs):
             try:
                 self.guard(transaction, [output])
@@ -728,13 +739,16 @@ class ProjectionSession:
             changes.update(completed_checkpoint_fields(self.entry, quarantined=held))
             if not held and self.entry.get('projection_redriven_at'):
                 changes['projection_release_attempts'] = 0
+            flow.stage_projection(transaction, self.entry, summary_state)
             transaction.update(self.result_ref, changes)
         else:
+            state = 'quarantine_held' if quarantined else receipt['state']
+            flow.stage_projection(transaction, self.entry, state)
             transaction.update(
                 self.result_ref,
                 {
                     'projection': receipt,
-                    'projection_state': 'quarantine_held' if quarantined else receipt['state'],
+                    'projection_state': state,
                     **projection_finish_state_fields(
                         'quarantine_held' if quarantined else receipt['state'],
                         self.now,
@@ -770,6 +784,7 @@ class ProjectionSession:
             # change this unit again. Hold the job in the same transaction so
             # the held-partial scan and a reviewed redrive (for example after a
             # discarded record is restored) own it; audio and result stay.
+            flow.stage_job(transaction, self.job, {**self.job, 'recovery_state': 'held'})
             transaction.update(self.store.ref('jobs', self.segment_id), {'recovery_state': 'held'})
         for reference in self.erased_predecessors:
             transaction.update(
@@ -792,7 +807,7 @@ class ProjectionSession:
         return receipt
 
     def persist_empty(self, *, superseded=False, quarantined=False, privacy_deleted=False, silence=False):
-        @firestore.transactional
+        @track_queue_transaction(firestore.transactional)
         def commit(transaction):
             self.prepare(transaction, privacy_deleted=privacy_deleted)
             receipt = self.persist(

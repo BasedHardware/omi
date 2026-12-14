@@ -35,7 +35,7 @@ func setRecordingLease(t *testing.T, bench docstoretest.Bench, ref finalization.
 func TestF18QuietArmKeepsEarlierWakeAndKeyEvidence(t *testing.T) {
 	t.Parallel()
 	store, bench, ref := quietFixture(t)
-	a := queue.AdmittingForTest(t, ref.Owner)
+	a := queuetest.Admitting(t, ref.Owner)
 	first, err := store.ArmQuiet(t.Context(), a, ref, math.NaN(), true)
 	if err != nil || first.Generation != 1 || !first.Due.Equal(store.Clock.Now().Add(120*time.Second)) {
 		t.Fatalf("default wake: %+v %v", first, err)
@@ -55,7 +55,7 @@ func TestF19QuietSuccessorBeforeAdmissionAndReconnectFence(t *testing.T) {
 	t.Parallel()
 	store, bench, ref := quietFixture(t)
 	start := store.Clock.Now()
-	a := queue.AdmittingForTest(t, ref.Owner)
+	a := queuetest.Admitting(t, ref.Owner)
 	armed, err := store.ArmQuiet(t.Context(), a, ref, 30, false)
 	if err != nil {
 		t.Fatal(err)
@@ -92,7 +92,7 @@ func TestPL001DueQuietReplayAdvancesOrRetires(t *testing.T) {
 	t.Parallel()
 	// Match exercise_pl001_due_quiet_replay_advances_or_retires in the Python emulator proof.
 	store, bench, ref := quietFixture(t)
-	a := queue.AdmittingForTest(t, ref.Owner)
+	a := queuetest.Admitting(t, ref.Owner)
 	leaseExpiry := store.Clock.Now().Add(300 * time.Second)
 	setRecordingLease(t, bench, ref, leaseExpiry)
 	check, err := store.ArmQuiet(t.Context(), a, ref, 120, false)

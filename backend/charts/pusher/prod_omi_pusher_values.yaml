@@ -115,6 +115,9 @@ envFrom:
 runtimeConfigMapName: prod-omi-backend-config
 
 env:
+  # SCA-6184 cutover (matches the runtime_env overlay). Rollback: set "(default)", never delete.
+  - name: FIRESTORE_DATABASE_ID
+    value: "omi-uc1"
   # SCA-2304: preserve the rollback after the pusher latency breaches.
   # Compression stays off until requalified (2026-11-15 pusher codec latency budget).
   - name: AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED
@@ -181,11 +184,13 @@ env:
     value: "0"
   - name: LIVE_PRIVACY_LEASE_TOMBSTONES
     value: "false"
-  - name: DELETION_MARKER_FOUND_CACHE
-    value: "false"
   - name: CONVERSATION_TERMINAL_FAMILY_MODE
     value: "on"
   - name: BPP_FENCE_PRECONDITION_EXEMPT
+    value: "true"
+  - name: LISTEN_LIFECYCLE_EPOCH
+    value: "on"
+  - name: PUSHER_CREATOR_FILTER_FIRST
     value: "true"
   - name: HOME_TRANSCRIPTION_PRESENTATION_GATE
     value: "true"
@@ -221,6 +226,8 @@ env:
     value: "false"
   - name: STT_CAP_DISPATCH_COHORT
     value: ""
+  - name: CLOUD_ADMISSION_GATE_ENABLED
+    value: "false"
   - name: STT_CAP_DISPATCH_LANES
     value: "live"
   - name: BATCH_PIPELINE_READ_ONLY_METRICS_ENABLED
@@ -252,15 +259,23 @@ env:
   - name: AUDIO_ARCHIVE_READ_ENABLED
     value: "true"
   - name: AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED
-    value: "false"
+    value: "true"
   - name: AUDIO_ARCHIVE_PERCENT
     value: "100"
   - name: AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT
+    value: "5"
+  - name: BUCKET_AUDIO_CANONICAL_REGIONAL
+    value: "omi-audio-canonical-uc1"
+  - name: AUDIO_CANONICAL_REGIONAL_WAL_PERCENT
     value: "0"
+  - name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT
+    value: "0"
+  - name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED
+    value: "false"
   - name: AUDIO_ARCHIVE_REGIONAL_CHUNKS_PERCENT
     value: "0"
   - name: BUCKET_AUDIO_DERIVED
-    value: ""
+    value: "omi-audio-derived-uc1"
   # Bounded, process-local late identity repair coalescing; rollback with false.
   - name: OWNER_IDENTITY_RETRY_COALESCE_ENABLED
     value: "true"
@@ -333,6 +348,21 @@ env:
       secretKeyRef:
         name: prod-omi-backend-secrets
         key: POSTHOG_PROJECT_API_KEY
+  - name: OMI_PLUGIN_SIGNER_JSON
+    valueFrom:
+      secretKeyRef:
+        name: prod-omi-backend-secrets
+        key: OMI_PLUGIN_SIGNER_JSON
+  - name: OMI_PLUGIN_VERIFY_KEYS
+    valueFrom:
+      secretKeyRef:
+        name: prod-omi-backend-secrets
+        key: OMI_PLUGIN_VERIFY_KEYS
+  - name: OMI_PLUGIN_TRANSPORT_JSON
+    valueFrom:
+      secretKeyRef:
+        name: prod-omi-backend-secrets
+        key: OMI_PLUGIN_TRANSPORT_JSON
   - name: ACTION_ITEM_REFRESH_PRESERVE_ENABLED
     value: "true"
   - name: BATCH_FINAL_PASS_ENABLED
@@ -453,8 +483,8 @@ env:
   - name: TRANSCRIPTION_SYNC_FINAL_PASS_HOURLY_REQUESTS
     value: "15000"
   - name: TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED
-    value: "true"
-  # Complete stage F: stage E with the shadow retired (2026-11-28, kill switch on).
+    value: "false"
+  # Stage F keeps the shadow disabled alongside the legacy sync final pass.
   - name: TRANSCRIPTION_SHADOW_ENABLED
     value: "false"
   - name: TRANSCRIPTION_SHADOW_KILL_SWITCH
@@ -519,6 +549,15 @@ env:
       secretKeyRef:
         name: prod-omi-backend-secrets
         key: SONIOX_API_KEY
+        optional: true
+  # Trigger-stream shared secret (SCA-8182), mounted identically on backend-listen
+  # (sends X-Pusher-Secret) and pusher (verifies it). Optional until the Secret
+  # Manager key exists and is synced; PUSHER_SHARED_SECRET_REQUIRED gates refusal.
+  - name: PUSHER_SHARED_SECRET
+    valueFrom:
+      secretKeyRef:
+        name: prod-omi-backend-secrets
+        key: PUSHER_SHARED_SECRET
         optional: true
   - name: GOOGLE_MAPS_API_KEY
     valueFrom:
@@ -820,4 +859,6 @@ affinity:
 # Set bulkInterval to 60s to restore the prior bulk cadence.
 podMonitoring:
   bulkInterval: 120s
-  fastMetrics: 'omi_usage_month_total_shadow_total|backend_listen_active_ws_connections|pusher_active_ws_connections|privacy_.*|omi_audio_.*|omi_record_.*|omi_firestore_billed_reads_by_caller_total|omi_firestore_billed_writes_by_(caller|origin)_total|omi_firestore_caller_label_overflow_total|omi_batch_pipeline_(completed_audio_seconds|privacy_post_window_dead_letters)_total|omi_batch_pipeline_privacy_post_window_dead_letter_units|.*_(timestamp|refreshed_at|observed_at)_seconds'
+  # Keep read attribution and overflow at 15s for the 5m alert. Writes use bulk.
+  dropMetrics: 'privacy_session_cycle_operations(_(bucket|sum|count|created))?|omi_stt_cost_routing_ignored_deaths_(total|created)|omi_batch_pipeline_inter_upload_gap_seconds(_(bucket|sum|count|created))?'
+  fastMetrics: 'omi_usage_month_total_shadow_total|omi_log_exception_events_total|omi_scan_loop_rows_total|backend_listen_active_ws_connections|pusher_active_ws_connections|privacy_.*|omi_audio_.*|omi_record_.*|omi_firestore_billed_reads_by_caller_total|omi_firestore_caller_label_overflow_total|omi_batch_pipeline_(completed_audio_seconds|privacy_post_window_dead_letters|backlog_refused)_total|omi_batch_pipeline_delivered_share_(ratio|admitted_units|sample_age_seconds)|omi_recovery_(attempted|failed)_total|omi_summary_auto_retry_total|omi_batch_pipeline_privacy_post_window_(account_deleted_oldest_age_seconds|dead_letter_units|execution_due|outcomes_total|pending|proof_due)|.*_(timestamp|refreshed_at|observed_at)_seconds'

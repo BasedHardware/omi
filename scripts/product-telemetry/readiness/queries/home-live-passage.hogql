@@ -1,0 +1,19 @@
+SELECT multiIf({filters.interval} = 'week', toStartOfWeek(toDate(toTimeZone(timestamp, 'America/New_York')), 1),
+               {filters.interval} = 'month', toStartOfMonth(toDate(toTimeZone(timestamp, 'America/New_York'))), toDate(toTimeZone(timestamp, 'America/New_York'))) AS Period,
+       count() AS Probed,
+       countIf(render_ms >= 0) AS Verified,
+       if(Verified > 0, round(quantileIf(0.5)(ready_ms, render_ms >= 0) / 1000, 1), NULL) AS `Ready P50 (s)`,
+       if(Verified > 0, round(quantileIf(0.9)(ready_ms, render_ms >= 0) / 1000, 1), NULL) AS `Ready P90 (s)`,
+       if(Verified > 0, round(quantileIf(0.9)(render_ms, render_ms >= 0) / 1000, 1), NULL) AS `Render P90 (s)`,
+       countIf(ready_ms >= 0 AND ready_ms <= 300000 AND render_ms >= 0) AS `Verified by 5m`
+FROM (
+    SELECT timestamp, toInt64(properties.home_passage_ms) AS render_ms,
+           toInt64(properties.home_passage_ready_ms) AS ready_ms
+    FROM events
+    WHERE event = 'Product Value' AND properties.kind = 'result_viewed'
+      AND properties.surface = 'conversation_detail' AND properties.home_passage_ms IS NOT NULL
+      AND properties.$os IN ('iOS', 'iPadOS', 'Android') AND {filters}
+)
+GROUP BY Period
+ORDER BY Period DESC
+LIMIT 5000

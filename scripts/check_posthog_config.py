@@ -9,19 +9,20 @@ sampling and warehouse syncs. This check fails when:
     marked preserve_coverage at the merge base;
   - a debug/ops event (by purpose or by name) is kept above 2% without an
     unexpired waiver signed by David Zhang;
-  - the estimated monthly cost exceeds budget.monthly_usd, or the higher
-    budget.waiver.monthly_usd while that waiver is unexpired and signed by
-    David Zhang;
+  - the estimated monthly cost exceeds the standing ceiling, budget.monthly_usd;
   - a warehouse schema full-refreshes more than 1M rows per run;
   - a later sampling stage would overwrite omi_sample_pct with a looser rate
     than an earlier stage applied, so reweighting readers would read wrong.
+  - a managed Hog source differs from the digest recorded with its coverage and
+    cost assessment, or a source revision reuses the previous assessment.
 It prints `PostHog estimate: $X/mo (base $Y/mo, delta $Z)` against the
 merge-base copy of the file, so every PR's cost is visible in its CI log.
 When the diff does not touch the config or this guard, findings are printed as
-warnings: an expiring waiver must not block unrelated mobile PRs.
+warnings: an expiring event waiver must not block unrelated mobile PRs.
 """
 import argparse
 import datetime as dt
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -30,7 +31,8 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = 'contracts/analytics/posthog.json'
 EVENT_REGISTRY = 'contracts/analytics/events.json'
-OWNED_PATHS = (SOURCE, 'scripts/check_posthog_config.py', 'scripts/test_check_posthog_config.py', 'scripts/posthog')
+OWNED_PATHS = (SOURCE, 'contracts/analytics/posthog', 'scripts/check_posthog_config.py',
+               'scripts/test_check_posthog_config.py', 'scripts/posthog')
 SAMPLE_CEILING = 2.0
 WAIVER_SIGNER = 'David Zhang'
 FULL_REFRESH_ROW_LIMIT = 1_000_000
@@ -55,9 +57,54 @@ def debug_name(name):
     return any(t in DEBUG_TOKENS for t in tokens) or bool(tokens and tokens[-1] in DEBUG_SUFFIXES)
 
 
-def rule_kept(name):
+def parse_hog_markers(source):
+    """Parse `let markers := ['a', 'b', ...]` from a keep-list Hog file."""
+    match = re.search(r"^\s*let\s+markers\s*:=\s*\[([^\]]*)\]", source, re.MULTILINE)
+    if not match:
+        return None
+    items = re.findall(r"'([^']*)'", match.group(1))
+    return tuple(items) if items else None
+
+
+def parse_hog_canary_events(source):
+    """Parse the `name == '...'` event guards on a keep-list canaryBuilds branch."""
+    match = re.search(r"^\s*if\s*\(([^)\n]*)\)\s*and\s*not\s+empty\(trim\(inputs\.canaryBuilds\)\)", source, re.MULTILINE)
+    if not match:
+        match = re.search(r"^\s*if\s*\(\(([^)\n]*)\)\s*and\s*not\s+empty\(trim\(inputs\.canaryBuilds\)\)\)", source, re.MULTILINE)
+    if not match:
+        return None
+    items = re.findall(r"name\s*==\s*'([^']+)'", match.group(1))
+    return tuple(items) if items else None
+
+
+def _resolve_hog_path(fn, root=ROOT):
+    source = fn.get('hog_file')
+    if not isinstance(source, str) or not source:
+        return None
+    rel = Path(source)
+    if rel.is_absolute():
+        return None
+    path = (root / rel).resolve()
+    if not path.is_relative_to(root.resolve()) or not path.is_file():
+        return None
+    return path
+
+
+def keep_list_markers(doc, *, root=ROOT):
+    """Return markers from the active keep_list hog_file when present, else HOG_MARKERS."""
+    for fn in doc.get('functions', []):
+        if fn.get('kind') == 'keep_list' and fn.get('enabled', True) and 'hog_file' in fn:
+            path = _resolve_hog_path(fn, root)
+            if path is not None:
+                parsed = parse_hog_markers(path.read_text())
+                if parsed is not None:
+                    return parsed
+    return HOG_MARKERS
+
+
+def rule_kept(name, *, markers=HOG_MARKERS):
     """True when the keep-list hog source keeps the name without listing it."""
-    return (name.startswith('$') and name != '$rageclick') or any(m in name.lower() for m in HOG_MARKERS)
+    return (name.startswith('$') and name != '$rageclick') or any(m in name.lower() for m in markers)
 
 
 def stages(doc):
@@ -65,12 +112,13 @@ def stages(doc):
             if f.get('enabled', True) and f['kind'] != 'unmanaged']
 
 
-def effective(doc, name):
+def effective(doc, name, *, root=ROOT):
     """(effective pct, omi_sample_pct tag a reader sees, list of (stage id, pct)) for one event."""
+    markers = keep_list_markers(doc, root=root)
     pct, tag, applied = 100.0, None, []
     for f in stages(doc):
         if f['kind'] == 'keep_list':
-            if name in f['events'] or rule_kept(name):
+            if name in f['events'] or rule_kept(name, markers=markers):
                 continue
         elif name not in f['events']:
             continue
@@ -99,7 +147,7 @@ def flag_requests_per_day(doc):
     return value if isinstance(value, (int, float)) and value > 0 else 0  # validate() reports bad values
 
 
-def estimate(doc, with_planned=False, flags_per_day=None):
+def estimate(doc, with_planned=False, flags_per_day=None, *, root=ROOT):
     """Monthly cost. with_planned applies budget.planned savings (changes not yet made);
     flags_per_day overrides feature_flags.measured_requests_per_day."""
     budget = doc['budget']
@@ -118,7 +166,7 @@ def estimate(doc, with_planned=False, flags_per_day=None):
         est = entry.get('est_events_per_day')
         est = est if isinstance(est, (int, float)) and est > 0 else 0  # validate() reports bad values
         est = max(0, est - event_saving.get(name, 0))
-        stored = est * effective(doc, name)[0] / 100 * days
+        stored = est * effective(doc, name, root=root)[0] / 100 * days
         events += stored
         if entry.get('identified'):
             identified += stored
@@ -149,26 +197,6 @@ def waiver_ok(waiver, today):
         return dt.date.fromisoformat(waiver['expires']) >= today
     except (KeyError, TypeError, ValueError):
         return False
-
-
-def budget_errors(doc, today, cost):
-    """Over budget fails. budget.waiver raises the limit to its monthly_usd only while it is
-    signed by David Zhang (by, date, reason) and unexpired."""
-    budget = doc['budget']
-    waiver = budget.get('waiver')
-    limit, errors = budget['monthly_usd'], []
-    if waiver is not None:
-        usd = waiver.get('monthly_usd') if isinstance(waiver, dict) else None
-        if not isinstance(usd, (int, float)) or isinstance(usd, bool) or usd <= 0:
-            errors.append('budget.waiver: needs monthly_usd, by, date, reason and expires (YYYY-MM-DD)')
-        elif not waiver_ok(waiver, today):
-            errors.append(f'budget.waiver: needs an unexpired waiver signed by {WAIVER_SIGNER}')
-        else:
-            limit = max(limit, usd)
-    if cost['total'] > limit:
-        over = 'budget.monthly_usd' if limit == budget['monthly_usd'] else 'budget.waiver.monthly_usd'
-        errors.append(f"budget: estimated ${cost['total']:,.0f}/mo exceeds {over} ${limit:,}")
-    return errors
 
 
 def validate(doc, today):
@@ -226,7 +254,11 @@ def validate(doc, today):
     for schema in doc['warehouse']['schemas']:
         if schema.get('should_sync') and schema.get('sync_type') == 'full_refresh' and schema.get('est_rows_per_run', 0) > FULL_REFRESH_ROW_LIMIT:
             errors.append(f"warehouse {schema['name']}: full_refresh re-bills {schema['est_rows_per_run']:,} rows every run; use incremental/append or a smaller view")
-    return errors + budget_errors(doc, today, estimate(doc))
+    limit = doc['budget']['monthly_usd']
+    total = estimate(doc)['total']
+    if total > limit:
+        errors.append(f"budget: estimated ${total:,.2f}/mo exceeds budget.monthly_usd ${limit:,}")
+    return errors
 
 
 def merge_base(base):
@@ -260,6 +292,58 @@ def protected_coverage_errors(prior, doc):
     return errors
 
 
+def hog_source_errors(doc, prior, *, root=ROOT):
+    errors = []
+    previous = {fn['id']: fn for fn in (prior or {}).get('functions', [])}
+    for fn in doc['functions']:
+        if 'hog_file' not in fn:
+            continue
+        fn_id = fn['id']
+        source = Path(fn['hog_file'])
+        path = (root / source).resolve()
+        if source.is_absolute() or not path.is_relative_to(root.resolve()) or not path.is_file():
+            errors.append(f'{fn_id}: hog_file must name an existing file relative to the repository')
+            continue
+        raw_bytes = path.read_bytes()
+        text = raw_bytes.decode('utf-8')
+        digest = hashlib.sha256(raw_bytes).hexdigest()
+        if fn.get('hog_sha256') != digest:
+            errors.append(f'{fn_id}: hog_sha256 differs from {source}; review coverage and cost before updating the digest')
+        basis = fn.get('hog_cost_basis')
+        if not isinstance(basis, str) or not basis.strip():
+            errors.append(f'{fn_id}: hog_cost_basis must record the measured coverage and cost impact or explain why there is no change')
+        else:
+            old = previous.get(fn_id, {})
+            if old.get('hog_sha256') != digest and str(old.get('hog_cost_basis', '')).strip() == basis.strip():
+                errors.append(f'{fn_id}: update hog_cost_basis for the new Hog source')
+
+        # Enforce sampling and exemption semantics in the Hog source so edits
+        # cannot silently bypass posthog.json rates or keep-list markers.
+        kind = fn.get('kind')
+        if kind in ('keep_list', 'sample'):
+            if '(acc / maxAcc) <= (inputs.percentage / 100)' not in text:
+                errors.append(f'{fn_id}: {source} must preserve the inputs.percentage hash sampling gate')
+            if "tagged.properties['omi_sample_pct'] := inputs.percentage" not in text:
+                errors.append(f'{fn_id}: {source} must tag sampled events with omi_sample_pct := inputs.percentage')
+        if kind == 'keep_list':
+            markers = parse_hog_markers(text)
+            if markers is None:
+                errors.append(f'{fn_id}: {source} must declare parseable `let markers := [...]`')
+            elif markers != HOG_MARKERS:
+                errors.append(f'{fn_id}: {source} markers {markers!r} differ from HOG_MARKERS in scripts/check_posthog_config.py')
+        has_canary = 'inputs.canaryBuilds' in text
+        if has_canary and fn.get('hog_canary_exempt') is not True:
+            errors.append(f'{fn_id}: {source} uses inputs.canaryBuilds without hog_canary_exempt=true in {SOURCE}')
+        if not has_canary and fn.get('hog_canary_exempt') is True:
+            errors.append(f'{fn_id}: hog_canary_exempt=true declared but {source} does not reference inputs.canaryBuilds')
+        if kind == 'keep_list' and has_canary:
+            declared = tuple(fn.get('hog_canary_events') or ())
+            parsed_events = parse_hog_canary_events(text)
+            if not declared or parsed_events != declared:
+                errors.append(f'{fn_id}: {source} canaryBuilds events {parsed_events!r} differ from hog_canary_events {declared!r}')
+    return errors
+
+
 def owned_change(ref):
     diff = subprocess.run(['git', 'diff', '--name-only', ref, '--', *OWNED_PATHS], cwd=ROOT, capture_output=True, text=True)
     new = subprocess.run(['git', 'ls-files', '--others', '--exclude-standard', '--', *OWNED_PATHS], cwd=ROOT, capture_output=True, text=True)
@@ -272,6 +356,7 @@ def run(path, base, today, enforce=None):
     ref = merge_base(base) if base else None
     prior = base_doc(ref) if ref else None
     errors = validate(doc, today)
+    errors.extend(hog_source_errors(doc, prior))
     if prior:
         errors.extend(protected_coverage_errors(prior, doc))
     cost = estimate(doc)
@@ -284,6 +369,7 @@ def run(path, base, today, enforce=None):
         missing = missing_active_events(registry, doc) - missing_active_events(base_doc(ref, EVENT_REGISTRY), prior)
         coverage_errors = [f'{name}: active typed event needs an events row in {SOURCE}' for name in sorted(missing)]
     print(f"PostHog estimate: ${cost['total']:,.0f}/mo (base ${old:,.0f}/mo, delta ${cost['total'] - old:+,.0f})")
+    print(f"  standing budget ceiling ${doc['budget']['monthly_usd']:,}/mo")
     print(f"  events {cost['events_per_month'] / 1e6:.2f}M/mo ${cost['events']:,.0f}; identified {cost['identified_per_month'] / 1e6:.2f}M/mo ${cost['identified']:,.0f}; "
           f"flags ${cost['flags']:,.0f}; warehouse {cost['warehouse_rows_per_month'] / 1e6:.2f}M rows ${cost['warehouse']:,.0f}; other ${cost['other']:,.0f}")
     print(f"  flags {flag_requests_per_day(doc):,.0f} requests/day (feature_flags.measured_requests_per_day); "
@@ -304,7 +390,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--base', default='origin/main')
     parser.add_argument('--file', default=str(ROOT / SOURCE))
-    parser.add_argument('--today', help='UTC date for waiver expiry (default: today)')
+    parser.add_argument('--today', help='UTC date for event waiver expiry (default: today)')
     args = parser.parse_args(argv)
     today = dt.date.fromisoformat(args.today) if args.today else dt.datetime.now(dt.timezone.utc).date()
     return bool(run(args.file, args.base, today))

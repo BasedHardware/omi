@@ -133,10 +133,13 @@ def test_joining_never_holds_more_than_one_window_open():
     assert not windows[-1]['finished']
 
 
-def test_entries_naming_different_people_stay_apart():
+def test_entries_naming_different_people_stay_apart(monkeypatch):
     raw = recording([segment(i * 2, 400) for i in range(3)])
     groups = outline.stretches([raw], AT + timedelta(hours=1), silence_gap=GAP, lock_delay=GAP)
     entries = [[entry(1, people=['Ana']), entry(2, people=['Ana', 'Ben']), entry(3, people=['Chris'])]]
+    joined = planner.windows(groups, entries, cohesion=True, silence_gap=GAP)
+    assert [len(w['lines']) for w in joined] == [3]  # CONVERSATIONS_V3_SURGICAL_COHESION: one stretch, one card
+    monkeypatch.setenv('CONVERSATIONS_V3_SURGICAL_COHESION', 'off')
     joined = planner.windows(groups, entries, cohesion=True, silence_gap=GAP)
     assert [len(w['lines']) for w in joined] == [2, 1]  # Ana's talk joins; Chris arriving alone does not
     unnamed = [[entry(1, people=['Ana']), entry(2), entry(3, people=['Chris'])]]

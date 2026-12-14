@@ -73,6 +73,7 @@ for error in (
     'artifact_identity',
     'malformed_intent',
     'recording_lane_unproven',
+    'scope_history_ambiguous',
     'scope_history_unavailable',
 ):
     POST_WINDOW_DEAD_LETTERS.labels(error)
@@ -83,15 +84,66 @@ POST_WINDOW_OPERATIONS = Counter(
 )
 POST_WINDOW_PENDING = Gauge(
     'omi_batch_pipeline_privacy_post_window_pending',
-    'Durable delayed erasure work by phase, capped at 10001 (10001 means at least that many)',
+    'Exact count of durable delayed erasure work by phase',
     ['phase'],
+)
+POST_WINDOW_PENDING_OBSERVED_AT = Gauge(
+    'omi_batch_pipeline_privacy_post_window_pending_observed_at_seconds',
+    'Unix time of the last successful delayed erasure count by phase',
+    ['phase'],
+)
+# Late-sweep readback (SCA-6348). The FSR leader's reconcile tick publishes these
+# with a paired observation time, so a stale replica's values can be excluded.
+POST_WINDOW_OUTCOMES = Counter(
+    'omi_batch_pipeline_privacy_post_window_outcomes_total',
+    'Delayed privacy intent step outcomes by stage',
+    ['stage', 'outcome'],
+)
+PROOF_PROGRESS = ('superseded', 'scope_verified', 'proof_unresolved')
+EXECUTION_PROGRESS = ('completed', 'superseded')
+for _outcome in PROOF_PROGRESS:
+    POST_WINDOW_OUTCOMES.labels('proof', _outcome)
+for _outcome in EXECUTION_PROGRESS:
+    POST_WINDOW_OUTCOMES.labels('execution', _outcome)
+POST_WINDOW_PROOF_DUE = Gauge(
+    'omi_batch_pipeline_privacy_post_window_proof_due',
+    'Exact count of late-sweep intents with due_at <= now',
+)
+POST_WINDOW_EXECUTION_DUE = Gauge(
+    'omi_batch_pipeline_privacy_post_window_execution_due',
+    'Exact count of late-sweep intents with execute_at <= now',
+)
+POST_WINDOW_PROOF_OLDEST_AGE = Gauge(
+    'omi_batch_pipeline_privacy_post_window_proof_oldest_due_age_seconds',
+    'Age of the oldest due late-sweep proof (now - due_at), 0 when none is due',
+)
+POST_WINDOW_EXECUTION_OLDEST_AGE = Gauge(
+    'omi_batch_pipeline_privacy_post_window_execution_oldest_due_age_seconds',
+    'Age of the oldest due late-sweep execution (now - execute_at), 0 when none is due',
+)
+POST_WINDOW_ACCOUNT_DELETED_OLDEST_AGE = Gauge(
+    'omi_batch_pipeline_privacy_post_window_account_deleted_oldest_age_seconds',
+    'Age since commit of the oldest pending account_deleted late-sweep intent, 0 when none',
+)
+POST_WINDOW_UNRESOLVED_PROOFS = Gauge(
+    'omi_batch_pipeline_privacy_post_window_unresolved_proofs',
+    'Late-sweep intents parked because their commit-time scope cannot be proven',
+)
+POST_WINDOW_CENSUS_OBSERVED_AT = Gauge(
+    'omi_batch_pipeline_privacy_post_window_census_observed_at_seconds',
+    'Unix time of the last successful late-sweep census by this replica',
 )
 
 
 def observe_post_window_pending(collection, schedule_field: str, phase: str) -> None:
     try:
-        result = collection.order_by(schedule_field).limit(10001).count().get(timeout=5, retry=None)
-        POST_WINDOW_PENDING.labels(phase).set(result[0][0].value)
+        result = collection.order_by(schedule_field).count().get(timeout=5, retry=None)
+        count = result[0][0].value
+        # The Firestore SDK decodes zero COUNT through its double-value fallback.
+        if not (type(count) is int or (type(count) is float and count.is_integer())) or count < 0:
+            raise ValueError('invalid delayed erasure count')
+        POST_WINDOW_PENDING.labels(phase).set(count)
+        POST_WINDOW_PENDING_OBSERVED_AT.labels(phase).set(time.time())
     except (google_errors.GoogleAPICallError, TimeoutError, IndexError, TypeError, ValueError, AttributeError) as error:
         logger.warning('delayed privacy backlog count unavailable phase=%s error_type=%s', phase, type(error).__name__)
 
@@ -161,7 +213,6 @@ _INELIGIBLE_CALLERS = frozenset(
         'utils.batch_pipeline.retention',
         'utils.enrichment.custody',
         'utils.enrichment.redrive',
-        'utils.sync.completed_status',
         'utils.sync.retired_handle_ack',
     }
 )

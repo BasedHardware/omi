@@ -11,6 +11,8 @@ class CaptureProvider extends CaptureController {
     super.inProgressConversationLoader,
     super.audioCodecLoader,
     super.recordingTelemetry,
+    super.microphoneInput,
+    super.requestMicrophone,
     super.speakerHaptic,
     super.walService,
     super.connectivity,

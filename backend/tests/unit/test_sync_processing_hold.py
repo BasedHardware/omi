@@ -1,5 +1,7 @@
 """Occasion step 1: paid admission over synthetic content and durable worker wakes."""
 
+from copy import deepcopy
+from datetime import datetime, timedelta, timezone
 from unittest.mock import Mock
 
 import pytest
@@ -181,7 +183,7 @@ def test_merged_held_piece_transfers_to_parent_without_full_run(state, monkeypat
     rows, tasks = state
     outbox.mark('u', 'piece', 'en', now=100, sync_hold=True)
     key = outbox.key('u', 'piece')
-    monkeypatch.setattr(custody, 'discard_blocked', lambda _: False)
+    monkeypatch.setattr(custody, 'discard_blocked', lambda _, **_kwargs: False)
     monkeypatch.setattr(
         callback.conversations_db,
         'get_conversation',
@@ -206,7 +208,7 @@ def test_merged_held_piece_transfers_to_parent_without_full_run(state, monkeypat
 
 def test_real_consumer_keeps_hold_metadata_and_deferred_wake(state, monkeypatch):
     rows, tasks = state
-    monkeypatch.setattr(custody, 'discard_blocked', lambda _: False)
+    monkeypatch.setattr(custody, 'discard_blocked', lambda _, **_kwargs: False)
     outbox.mark('u', 'c', 'en', now=100, sync_hold=True)
     key = outbox.key('u', 'c')
 
@@ -234,7 +236,7 @@ def test_smart_merge_refresh_is_handed_off_without_full_processing(monkeypatch):
         0,
         5,
         **{hold.FIELD: {'pending_since': 100, 'last_content_at': 100}},
-        smart_merge={'role': 'survivor', 'revision': 2, 'refreshed_revision': 1}
+        smart_merge={'role': 'survivor', 'revision': 2, 'refreshed_revision': 1},
     )
     mark = Mock()
     monkeypatch.setattr(smart_merge.enrichment_outbox, 'mark', mark)
@@ -261,6 +263,22 @@ def test_completion_receipt_is_revision_fenced_and_preserves_late_budget(monkeyp
     state.update(pending_since=200, late_runs=1)
     assert conversations_db.complete_sync_processing_hold('user-1', 'parent', 2, None, firestore_client=world.store)
     assert world.raw('parent')[hold.FIELD]['late_runs'] == 1
+
+
+def test_python_settlement_clears_a_retired_go_candidate_marker(monkeypatch):
+    from database import conversations as conversations_db
+
+    world = World(monkeypatch)
+    state = {'pending_since': 100, 'last_content_at': 100, 'held': True, 'go_admission_candidate': True}
+    world.add('parent', 0, 5, sync_content_revision=2, **{hold.FIELD: state})
+
+    assert not conversations_db.complete_sync_processing_hold('user-1', 'parent', 1, None, firestore_client=world.store)
+    assert world.raw('parent')[hold.FIELD]['go_admission_candidate'] is True
+    assert conversations_db.complete_sync_processing_hold('user-1', 'parent', 2, None, firestore_client=world.store)
+    settled = world.raw('parent')
+    assert 'go_admission_candidate' not in settled[hold.FIELD]
+    assert not settled[hold.FIELD]['held'] and settled[hold.FIELD]['pending_since'] is None
+    assert 'finalization_engine' not in settled
 
 
 def test_first_summary_repair_cannot_bypass_a_stored_hold(monkeypatch):
@@ -339,6 +357,31 @@ def test_sealed_live_record_with_a_unit_still_transcribing_keeps_the_quiet_wait(
     assert context['hold_outcome'] == 'quiet_wait' and context['defer_until'] == 700
 
 
+@pytest.mark.parametrize('transcribed', [False, True])
+def test_hold_only_resolves_home_title_when_processing_can_proceed(monkeypatch: pytest.MonkeyPatch, transcribed: bool):
+    from database import notifications
+
+    started = datetime(2026, 11, 5, 9, 38, tzinfo=timezone.utc)
+    current = {
+        **sealed_live_row(),
+        'started_at': started,
+        'finished_at': started + timedelta(seconds=30),
+        'structured': {'title': 'Transcript preview', 'title_provenance': 'server_minimum'},
+    }
+    zone = Mock(return_value='Asia/Ho_Chi_Minh')
+    monkeypatch.setattr(notifications, 'get_cached_user_time_zone', zone)
+    stages = [('sealed', 150.0)]
+    if transcribed:
+        stages.append(('transcribed', 180.0))
+    _, deserialize = run_claim(monkeypatch, current, stages)
+    if transcribed:
+        zone.assert_called_once_with('u')
+        assert deserialize.call_args.args[0]['structured']['title'] == 'Recording · 4:38 PM'
+    else:
+        zone.assert_not_called()
+        deserialize.assert_not_called()
+
+
 def test_a_reopen_between_admission_and_the_summary_run_fences_the_run(monkeypatch):
     from google.api_core.exceptions import FailedPrecondition
 
@@ -373,7 +416,7 @@ def test_late_wal_after_smart_refresh_still_processes_new_content(monkeypatch, h
         5,
         sync_content_revision=3,
         **{hold.FIELD: {'pending_since': 100, 'last_content_at': 100}},
-        smart_merge={'role': 'survivor', 'revision': 2, 'refreshed_revision': 2, 'processed_sync_revision': 2}
+        smart_merge={'role': 'survivor', 'revision': 2, 'refreshed_revision': 2, 'processed_sync_revision': 2},
     )
     current = world.get('user-1', 'parent')
     monkeypatch.setattr(callback.conversations_db, 'get_conversation', lambda *_, **_kwargs: current)
@@ -487,7 +530,7 @@ def test_budget_deferral_retains_late_revision_until_funding_returns(state, monk
     from utils.conversations import process_conversation as processor
 
     rows, tasks = state
-    monkeypatch.setattr(custody, 'discard_blocked', lambda _: False)
+    monkeypatch.setattr(custody, 'discard_blocked', lambda _, **_kwargs: False)
     monkeypatch.setattr(processor.funded_processing, 'enabled', lambda *_: True)
     allowed = False
     monkeypatch.setattr(processor.funded_processing, 'processing_allowed', lambda *_: allowed)
@@ -536,7 +579,7 @@ def test_lazy_effects_near_deadline_wait_for_late_hold_receipt(state, monkeypatc
     from utils.conversations import lazy_enrichment, process_conversation as processor
 
     rows, tasks = state
-    monkeypatch.setattr(custody, 'discard_blocked', lambda _: False)
+    monkeypatch.setattr(custody, 'discard_blocked', lambda _, **_kwargs: False)
     world = World(monkeypatch)
     world.add('c', 0, 5, sync_content_revision=2)
     current = world.get('user-1', 'c')
@@ -651,6 +694,34 @@ def test_rollback_processing_settles_hold_before_lazy_effects(monkeypatch):
     apply.assert_called_once()
 
 
+def test_non_cohort_hold_keeps_the_python_completion_receipt(monkeypatch):
+    world = World(monkeypatch)
+    world.add(
+        'parent',
+        0,
+        5,
+        sync_content_revision=2,
+        **{hold.FIELD: {'pending_since': 100, 'last_content_at': 100, 'held': True}},
+    )
+    current = world.get('user-1', 'parent')
+    expected = deepcopy(world.raw('parent'))
+    expected[hold.FIELD] = hold.completion_patch(current, hold.content_snapshot(current))
+    monkeypatch.setenv('SYNC_PROCESSING_HOLD_ENABLED', 'true')
+    monkeypatch.setattr(callback.time, 'time', lambda: 100 + hold.quiet_seconds())
+    monkeypatch.setattr(callback, 'repair_fenced', lambda _: False)
+    monkeypatch.setattr(callback, 'claim_from_snapshot', lambda *_: True)
+    monkeypatch.setattr(callback, 'get_firestore_client', lambda: world.store)
+    process = Mock(return_value=callback.deserialize_conversation(current))
+    monkeypatch.setattr(callback, 'process_conversation', process)
+    token = PROCESS_CONTEXT.set({'owner': 'worker', 'lease_until': 1000, 'first_pending_at': 100, 'sync_hold': True})
+    try:
+        callback.enrich_conversation('user-1', 'parent', 'en')
+    finally:
+        PROCESS_CONTEXT.reset(token)
+    process.assert_called_once()
+    assert world.raw('parent') == expected
+
+
 def test_deferred_effects_wake_respects_settlement_deadline_on_demand(state, monkeypatch):
     from utils.conversations import demand_processing
     from tests.unit.test_sync_reprocess_coalesce import _ENQUEUE
@@ -691,10 +762,10 @@ def test_default_consumer_defers_foreign_finalization(state, monkeypatch, claime
     key = outbox.key('u', 'c')
     if not claimed:
         rows[key]['summary_seen'] = True
-    monkeypatch.setattr(custody, 'discard_blocked', lambda _: False)
+    monkeypatch.setattr(custody, 'discard_blocked', lambda _, **_kwargs: False)
 
     source = {'id': 'c', 'status': 'completed', 'sync_relevance': 'review', 'sync_content_revision': 7}
-    foreign = {'finalization_engine': 'pending' if stage == 'source' else 'go', 'finalization_owner_epoch': 1}
+    foreign = {'finalization_engine': 'go', 'finalization_owner_epoch': 1}
     destination = {**source, **foreign, 'id': 'parent'}
     source_path = ('users', 'u', 'conversations', 'c')
     destination_path = ('users', 'u', 'conversations', 'parent')
@@ -775,7 +846,7 @@ def test_default_consumer_defers_a_processor_ownership_refusal(state, monkeypatc
     outbox.mark('u', 'c', 'en', now=100)
     key = outbox.key('u', 'c')
     rows[key]['summary_seen'] = True  # No PROCESS_CONTEXT for a follow-up.
-    monkeypatch.setattr(custody, 'discard_blocked', lambda _: False)
+    monkeypatch.setattr(custody, 'discard_blocked', lambda _, **_kwargs: False)
     monkeypatch.setattr(callback.conversations_db, 'get_conversation', lambda *_, **_kwargs: {'id': 'c'})
     monkeypatch.setattr(callback, 'deserialize_conversation', lambda _: SimpleNamespace(discarded=False))
     processor = Mock(side_effect=FinalizationOwnedElsewhere)

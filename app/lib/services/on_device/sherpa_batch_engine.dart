@@ -4,6 +4,7 @@ import 'dart:isolate';
 import 'package:flutter/foundation.dart';
 import 'package:sherpa_onnx/sherpa_onnx.dart' as sherpa;
 
+import 'package:omi/services/on_device/android_onnx_compatibility.dart';
 import 'package:omi/services/on_device/asr_model_catalog.dart';
 import 'package:omi/services/on_device/on_device_engine.dart';
 import 'package:omi/services/sockets/on_device_transcript_quality_gate.dart';
@@ -147,6 +148,7 @@ class SherpaBatchEngine {
 
   /// Loads [spec] from [dir]. Throws (audio stays queued) when the native library or model fails.
   static Future<SherpaBatchEngine> open(AsrModelSpec spec, String dir, {required String language}) async {
+    requireCompatibleOnnx();
     final port = ReceivePort();
     final replies = StreamIterator<dynamic>(port);
     final isolate = await Isolate.spawn(_worker, _WorkerStart(port.sendPort, spec.id, dir, language),

@@ -35,8 +35,9 @@ it. At a new sync upload or recording reservation with `0 < percent < 100`,
 `config/policy/ramp.py` excludes an owner with more than 30 open items or
 more than 21,600 seconds of waiting audio. Explicit canaries follow the same
 rule. Open items are recent (six-hour) unfinished, non-quarantined batch units
-plus waiting `sync_backfill_pending` jobs and the sequencer's active legacy
-payload, deduplicated by job ID across the dispatch transition. Audio includes their known durations
+(the legacy `sync_backfill_pending` and sequencer collections were retired in
+Plan C C10/C11, so `read_owner_load` no longer counts legacy pending stock).
+Audio includes their known durations
 and the incoming upload's declared span. This catches both run 24's one 20-hour
 upload and run 25's 42 open units before they enter a typical-user ramp.
 Missing or invalid incoming WAL bounds are unknown audio, never zero. New
@@ -64,9 +65,13 @@ typical-cohort receipt. Roll back new-admission isolation with `=off`; accepted
 work retains its saved policy. The workspace preflight vendors the pure source
 and verifies its bytes against the serving release before applying exclusion.
 
-On the selected always-CPU backend host, `BATCH_PIPELINE_SERVING_ENABLED=true` starts a supervised
-20-second reconciliation loop. It recovers leases/retries, drains ordered log
-entries, projects C's durable outbox and refreshes queue-age metrics. Configure
+On production `backend-integration` and `backend-sync`,
+`BATCH_PIPELINE_SERVING_ENABLED=true` starts a supervised 20-second
+reconciliation loop. Sync has CPU allocated between requests and, under its
+two-worker profile, starts the loops only in its elected local maintenance
+process. Backfill stays off because it has request-based CPU and a zero minimum.
+The loop recovers leases/retries, drains ordered log entries, projects C's durable
+outbox and refreshes queue-age metrics. Configure
 an explicit prod/dev runtime stage, customer data-plane project, shared encryption
 secret and `BUCKET_BATCH_PIPELINE` durable artifact bucket. This bucket must not
 inherit the legacy syncing bucket's one-day lifecycle for pending objects.
@@ -249,8 +254,6 @@ route and the provider stage holds it with its audio. Selection never mints a ve
 | --- | --- |
 | `BATCH_VENDOR_ROUTING_ENABLED=false` | Kill switch: every new admission takes today's routing. In-flight units finish on the route stamped at admission. |
 | `batch-vendor-routing` ramp percent (env fallback `BATCH_VENDOR_ROUTING_PERCENT`) | Owner share routed from the table. It uses the batch bucket and is clamped to the batch percent at read, and refused above it at write. |
-| `BATCH_VENDOR_ROUTING_UID_ALLOWLIST` | Explicit owners for a ramp step. |
-| `BATCH_VENDOR_ROUTING_SHADOW_PERCENT` | Decision computed and logged (`event=batch_vendor_route_shadow`), routing unchanged. |
 | `BATCH_VENDOR_ROUTE_TABLE` | The table. Invalid JSON or schema serves the last valid table in that process, else today's routing (`..._vendor_route_table_loads_total{outcome}`). |
 
 **Ramp-name caveat.** A `_ramp` reader older than the `batch-vendor-routing` name rejects the
@@ -335,7 +338,7 @@ Merging config is not a deployment or a successful production E2E receipt.
 | Consumer | Deployed host / setting |
 | --- | --- |
 | `routers/sync.py` → `intake.accept_upload` → `database.batch_pipeline_intake.admit` → `config.batch_pipeline.enabled_for` | Cloud Run `backend`, `backend-sync`, `backend-sync-backfill`, `backend-integration`, and the same backend image on GKE `backend-listen`; identical David-only gate on each |
-| `main.py` → `start_serving_from_env` → recovery/projection/cleanup | Only Cloud Run `backend-integration`; existing deployment has minimum three instances and CPU throttling disabled. Other CPU hosts keep the pump off |
+| `main.py` → `start_serving_from_env` → recovery/projection/cleanup | Cloud Run `backend-integration` (minimum three, CPU throttling disabled) and prod `backend-sync` (minimum zero, CPU throttling disabled); Sync's two-worker profile starts loops only in its elected local maintenance process. `backend-sync-backfill` stays off with request-based CPU and minimum zero |
 | `compute_client.from_env` | Dedicated GPU worker; HTTPS base `https://backend-sync-hhibjajaja-uc.a.run.app`, exact same OIDC audience |
 | `routers/batch_pipeline.verify_worker` → spend admission | Only Cloud Run `backend-sync` is configured to accept `batch-pipeline-worker@based-hardware.iam.gserviceaccount.com` with that audience |
 | `diarizer.batch_pipeline_runtime` | Separate prod worker chart, fixed4 with scaler off until qualification. The prepared OD/Spot cutover has each HPA1–12 on fresh admissible queued-unit counts (total2–24), requiring a measured target and approval; worker's own upload-admission gate stays false. |
@@ -997,6 +1000,15 @@ commit body:
   `fresh_first: true` and logs `event=batch_merge outcome=fresh_first` with the
   head state only.
 
+With the default-on `BATCH_PIPELINE_MERGE_QUEUED_GPU_FRESH_BYPASS_ENABLED`, a
+due GPU head can keep its original fresh stamp while queued. When the normal
+after-wait attempt holds a catch-up result at the depth cap, the transactional
+fresh gate may commit a later fresh result that has also waited long enough.
+The fresh transaction rechecks the queued head and the projection depth cap
+before selecting fresh work. If projection has freed capacity, the next
+drain resumes the normal after-wait order. Native recording siblings retain
+capture order. Set the switch to `false` to disable this retry.
+
 At a full depth cap, an aged GPU catch-up row may pass after it has waited at
 least six hours from `ready_at` (or `enqueued_at` for legacy rows without a
 ready clock). The default-on `BATCH_PIPELINE_MERGE_AGED_GPU_RELEASE_ENABLED`
@@ -1012,6 +1024,14 @@ successful fresh-work check showing no ready fresh row; probe errors keep aged
 rows held. The hold and successful-release age metrics are scoped by worker
 release and namespace; their `age_source` label distinguishes `ready_at` from
 the legacy `enqueued_at` fallback.
+
+Rule `gpu_past_held_head` (reliability-experiments flag store, per account, off by default): when an owner's
+head is a ready vendor-route result held as provider backlog, a ready GPU result that has waited the head wait
+commits past it through the dead-head bypass transaction, which re-reads every earlier pending row and requires each
+to be dead or held provider backlog. It runs only after a successful fresh check found no fresh result to commit
+first; a failed or unfinished fresh check defers it. Depth cap, record siblings, engine pin and privacy fence still
+apply, and passed rows append later as `late_capture`. It does not use the fleet `backlog_release` bucket, so ramp
+it per account. Change note: `listen_pusher_pipeline/changes/2026-12-09-gpu-past-held-head.md`.
 
 The `merge_fresh` job index backs the fresh probe; without it the merge logs
 `outcome=fresh_first_unavailable` and keeps the plain order (no hold, since a
@@ -1292,9 +1312,9 @@ below have their own switches; all three off is the pre-drain behaviour):
   assignment transaction replays it exactly as the check would have.
 - A recovery wake that stops at its 64-row or 30 s bound hands the owner to
   the drain. Owed follow-ups join behind follow-up discovery, as before.
-- Log lines: `event=batch_projection action=owner_drain outcome=turn steps=
-  advanced= more= elapsed_ms=` per turn, and `action=owner_chain
-  outcome=claim_busy`.
+- Log lines (DEBUG; prod uses counters): `event=batch_projection
+  action=owner_drain outcome=turn steps= advanced= more= elapsed_ms=` and
+  `action=owner_chain outcome=claim_busy`.
 
 ### Follow-up desync (2026-11-05)
 

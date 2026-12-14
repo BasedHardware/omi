@@ -1,5 +1,35 @@
 # Workerd deployment
 
+## Session log privacy and staging retention
+
+The Python privacy writers send one best-effort HTTPS notice after commit.
+Set `GO_BATCH_WORKERD_URL` to the private workerd origin and
+`GO_BATCH_WORKERD_AUDIENCE` to the same audience as workerd's
+`GO_BATCH_COMPUTE_AUDIENCE`. Set `GO_BATCH_PRIVACY_SUBJECT` to the numeric
+Google service-account subject of the Python privacy writer. Keep the compute
+worker's subject separate because the privacy endpoint can queue deletions.
+`BATCH_GO_PRIVACY_PUSH_ENABLED=false` disables the notices. Workerd still
+refreshes owners with active or unpublished chunks every 10 minutes, using one
+hashed `batch_pipeline_privacy` document per owner. Keep the
+`go_owner_key` single-field index enabled. Run the workerd migration before
+turning on the session listener.
+
+Purge processing targets completion within one hour. In Managed Prometheus,
+alert when the oldest pending purge reaches 24 hours:
+
+```promql
+max(omi_session_privacy_oldest_pending_purge_age_seconds) >= 86400
+```
+
+In `GO_BATCH_SESSION_BUCKET`, set a GCS lifecycle **Delete** rule with
+**Age = 7 days** and
+`matchesPrefix = ["batch-pipeline/<GO_BATCH_SESSION_NAMESPACE>/session-staging/"]`.
+This prefix contains only session audio and results. Apply the rule to all
+object versions. Verify bucket soft delete and retention settings with the
+storage owner so they do not extend the staging deletion deadline. Check the
+effective lifecycle configuration before enabling intake. This rule is the hard
+stop for staged objects, including results written by a late external worker.
+
 ## Development
 
 The chart follows the backend GKE Helm pattern with a digest-pinned image, pod probes
@@ -89,8 +119,8 @@ backend-go/deploy/workerd/release-identity.sh --digest "$WORKERD_DIGEST" --ref <
 ```
 
 The object is `{backend_go_tree, digest, helm_version, rendered_sha256}`. Pass exactly the `-f` files
-that the matching `helm upgrade --install` passes after `values-prod.yaml`. That means none for
-the baseline install below and any Release values file. Each install
+that the matching `helm upgrade --install` passes after `values-prod.yaml`. The baseline install
+uses no additional values. Each install
 then has its own identity. `--verify-image` refuses a digest whose `omi.workerd.backend-go-tree`
 label is not `backend_go_tree`. An image published before tree labels passes only when its revision
 label is the exact `--ref` commit. `--check-worktree` refuses unless this checkout's `backend-go/`
@@ -151,6 +181,47 @@ producers and consumers, and a bounded drain plus fenced handback. To revert tha
 close Go admission, drain or reconcile in-flight work and paid effects, then atomically
 return outstanding conversations to Python under the same fence. Python resumes those
 conversations only after handback. Keep the remainder of traffic on Python throughout.
+
+### Protected queue-erase listener
+
+Keep finalization admission at zero during setup. Release provisions the reserved internal
+IPv4 address and private DNS reachable from the Cloud Run VPC. The DNS name must match a
+certificate trusted by the executor. Mount its `tls.crt` and `tls.key` from a TLS Secret in
+`prod-omi-backend`. Set the protected GitHub Environment variables
+`WORKERD_ERASE_INTERNAL_IP`, `WORKERD_ERASE_TLS_SECRET`, `WORKERD_ERASE_AUDIENCE`,
+and `WORKERD_ERASE_CALLER_SUBJECT` (the executor service account's numeric subject). Enable
+the listener for `workerd-install` with `WORKERD_ERASE_ENABLED=true`. Include this exact
+mapping as the additional release values when computing the identity:
+
+```yaml
+erase:
+  enabled: true
+  loadBalancerIP: "<reserved internal IPv4>"
+  tlsSecret: "<TLS Secret name>"
+  audience: "<approved OIDC audience>"
+  callerSubject: "<executor service-account numeric subject>"
+```
+
+The Service exposes TLS on port 443 through the internal load balancer. Verification must
+read both `FIRESTORE_DATABASE_ID` and `ERASE_FIRESTORE_DATABASE` as `omi-uc1`. Confirm the
+private HTTPS route and the authenticated synthetic erase before applying the separate Python
+activation. The production overlay prepares recovery DSN secret version 2 with the erase flag
+off. For activation, bind the reviewed endpoint `/internal/v1/tenant-erase`, audience,
+recovery schema and queue fingerprint on the Python executor. Then set the environment-level
+`go_queue_erase_required: true`, regenerate the runtime manifest, deploy and verify every
+deletion runtime as described in [the account-deletion runbook](../../docs/account-deletion-erase.md).
+
+For rollback after arming, close and drain Go admission and finish armed deletions before
+deploying `go_queue_erase_required: false`. Verify the flag on all deletion runtimes and drain
+in-flight work from their older revisions. Release can then clear `WORKERD_ERASE_ENABLED`
+and set `WORKERD_ERASE_ROLLBACK_DISARMED=true` for the protected rollback to the recorded
+pre-listener Helm revision. While the listener is enabled, install and rollback must
+preserve its IP, TLS Secret, audience and caller subject. To change any of them, use
+the same executor disarm and listener-off rollback, then install and verify the new
+listener before arming the executor again. Clear the rollback variable after the
+rollback. If no prior
+revision exists, Release uses the reviewed first-install removal procedure after the same
+disarm checks.
 
 ## Chart render tests
 

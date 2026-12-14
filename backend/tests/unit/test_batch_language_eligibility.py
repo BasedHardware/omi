@@ -18,6 +18,7 @@ from config.batch_pipeline import (
 from config.policy import BatchUnitPolicy
 from diarizer.batch_pipeline_models import stt_language
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore
+from utils.batch_pipeline import intake_support
 from utils.batch_pipeline import intake
 from utils.batch_pipeline.artifacts import ProtectionContext
 from utils.batch_pipeline.audio import audio_unit, read_context
@@ -91,7 +92,7 @@ async def upload(
                 'transcription_preferences': {'single_language_mode': single},
             }
             if profile is not None:
-                snapshots['user']['live_stt_language_sessions'] = profile
+                snapshots['user']['live_stt_language_sessions_v2'] = profile
             if conversation_id:
                 row = {'language': conversation_language}
                 if owner:
@@ -116,7 +117,7 @@ async def upload(
     monkeypatch.setattr(intake, 'FirestoreStore', lambda _: store if store is not None else MemoryStore())
     monkeypatch.setattr(intake, 'current_stage', lambda: 'dev')
     monkeypatch.setattr(intake, 'batch_artifact_authorize', authorize)
-    monkeypatch.setattr(intake, 'decode_units', units)
+    monkeypatch.setattr(intake_support, 'decode_units', units)
     monkeypatch.setattr(intake, 'artifacts_for', lambda _: SimpleNamespace(stage_audio=stage))
     monkeypatch.setattr(batch_language, 'resolve_language', probe)
     response = await intake.accept_upload(
@@ -346,3 +347,16 @@ async def test_parakeet_only_language_is_inherited(monkeypatch):
     assert probe.staged_context['stt_language'] == 'mt'
     assert probe.staged_context['stt_language_evidence'] == 'declared'
     assert stt_language(probe.staged_context, duration_seconds=4) == 'mt'
+
+
+def test_old_sessions_leave_pin_cold_until_two_qualified_new_sessions(monkeypatch):
+    from config.batch_pipeline_language import PROFILE_FIELD, pin_untrusted
+
+    monkeypatch.setenv('BATCH_MULTILINGUAL_PROFILE_ROUTING_ENABLED', 'true')
+    monkeypatch.setenv('BATCH_ADMISSION_LANGUAGE_EXCLUSION_ENABLED', 'true')
+    user = {'live_stt_language_sessions': [{'ja': 33}] * 2}
+    assert not pin_untrusted(user)
+    user[PROFILE_FIELD] = [{'ja': 24}]
+    assert not pin_untrusted(user)
+    user[PROFILE_FIELD].append({'ja': 24})
+    assert pin_untrusted(user)

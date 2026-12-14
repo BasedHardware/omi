@@ -133,16 +133,12 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
   void initState() {
     super.initState();
     _voiceGoal?.addListener(_onVoiceProgress);
-    // A full bar waits for the server's words: their arrival can be the finish moment too.
-    if (_voiceGoal != null) _capture.heardText.addListener(_onVoiceProgress);
     unawaited(_start());
   }
 
-  /// A full bar is the finish moment: "Got your voice" shows, then the step continues on its own,
-  /// once the server has heard words too (without them the sample would be dropped).
+  /// A full bar is the finish moment: "Got your voice" shows, then the step continues on its own.
   void _onVoiceProgress() {
     if (_left || _autoAdvance != null || _phase != _Phase.listening || (_voiceGoal?.value ?? 0) < 1) return;
-    if (!_canContinue(_capture.heardText.value)) return;
     OmiHaptics.success();
     _autoAdvance = Timer(TeachVoiceView.autoAdvanceDelay, () {
       if (mounted) _continue(auto: true);
@@ -154,8 +150,8 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
     final words = _wordCount(text);
     final goal = _voiceGoal;
     if (goal == null) return words >= TeachVoiceView.minWords;
-    // Both arms need the server's words: finishing on none drops the voice sample.
-    return words > 0 && (goal.value >= 1 || words >= TeachVoiceView.voiceFallbackWords);
+    // A full bar keeps the sample from its audio even when no live words came back (#27519).
+    return goal.value >= 1 || words >= TeachVoiceView.voiceFallbackWords;
   }
 
   void _track(String event, Map<String, Object> properties) {
@@ -270,7 +266,6 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
   @override
   void dispose() {
     _voiceGoal?.removeListener(_onVoiceProgress);
-    if (_voiceGoal != null) _capture.heardText.removeListener(_onVoiceProgress);
     _autoAdvance?.cancel();
     // System back or a relaunch mid-step: never leave a microphone recording behind.
     if (!_left) unawaited(_capture.cancel());

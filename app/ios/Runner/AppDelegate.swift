@@ -8,6 +8,10 @@ import Speech
 import WidgetKit
 import BackgroundTasks
 import flutter_background_service_ios
+#if canImport(klaviyo_flutter_sdk)
+import klaviyo_flutter_sdk
+#endif
+import Darwin
 
 extension FlutterError: Error {}
 // MARK: - Quick Actions Icon Patcher
@@ -111,6 +115,8 @@ final class QuickActionsIconPatcher: NSObject {
   private var appleHealthChannel: FlutterMethodChannel?
   private let appleRemindersService = AppleRemindersService()
   private let appleHealthService = AppleHealthService()
+  private var deviceCalendarChannel: FlutterMethodChannel?
+  private let deviceCalendarService = DeviceCalendarService()
   private var deviceToolsChannel: FlutterMethodChannel?
   private var chatVideoSampler: ChatVideoSampler?
   private var livePreviewPlugin: LivePreviewPlugin?
@@ -199,6 +205,9 @@ final class QuickActionsIconPatcher: NSObject {
       self.runPeriodicSync(task)
     }
     OnDeviceOverflowPlugin.registerBackgroundTask()
+    // MetricKit summaries stay in a bounded in-memory queue until Dart drains
+    // them behind consent, identity and the power-telemetry kill switch.
+    if #available(iOS 13.0, *) { OmiMetricKitSubscriber.shared.register() }
     // The plugin registers in its own didFinishLaunching, which runs after launch under UIScene (iOS 18
     // raises). Register here first; its once-per-process guard makes the plugin's later calls no-ops.
     SwiftFlutterBackgroundServicePlugin.registerTaskIdentifier(
@@ -228,6 +237,36 @@ final class QuickActionsIconPatcher: NSObject {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     let messenger = engineBridge.applicationRegistrar.messenger()
     OmiPostHogSetup.register(messenger: messenger)
+    FlutterMethodChannel(name: "com.omi/live_wal_receipt_durability", binaryMessenger: messenger)
+      .setMethodCallHandler { call, result in
+        guard call.method == "syncDirectory" else {
+          result(FlutterMethodNotImplemented)
+          return
+        }
+        guard let arguments = call.arguments as? [String: Any], let rawPath = arguments["path"] as? String else {
+          result(FlutterError(code: "invalid_path", message: "directory path is required", details: nil))
+          return
+        }
+        let documentsURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        DispatchQueue.global(qos: .utility).async {
+          do {
+            try LiveWalReceiptDurability.syncDirectory(rawPath, documentsURL: documentsURL)
+            DispatchQueue.main.async { result(nil) }
+          } catch LiveWalReceiptDurabilityError.invalidPath {
+            DispatchQueue.main.async {
+              result(FlutterError(code: "invalid_path", message: "directory is outside app documents", details: nil))
+            }
+          } catch let LiveWalReceiptDurabilityError.syncFailed(message) {
+            DispatchQueue.main.async {
+              result(FlutterError(code: "directory_sync_failed", message: message, details: nil))
+            }
+          } catch {
+            DispatchQueue.main.async {
+              result(FlutterError(code: "directory_sync_failed", message: error.localizedDescription, details: nil))
+            }
+          }
+        }
+      }
     FlutterMethodChannel(name: "com.omi/device_health_policy", binaryMessenger: messenger).setMethodCallHandler { call, result in
       guard call.method == "setPolicy", let args = call.arguments as? [String: Any], let epoch = args["epoch"] as? NSNumber else {
         result(FlutterMethodNotImplemented); return
@@ -466,6 +505,12 @@ final class QuickActionsIconPatcher: NSObject {
       self?.handleAppleHealthCall(call, result: result)
     }
 
+    // Read-only device calendars (EventKit) for meeting context
+    deviceCalendarChannel = FlutterMethodChannel(name: "com.omi/device_calendar", binaryMessenger: messenger)
+    deviceCalendarChannel?.setMethodCallHandler { [weak self] (call, result) in
+      self?.deviceCalendarService.handleMethodCall(call, result: result)
+    }
+
     // Create the on-device tool surface method channel
     deviceToolsChannel = FlutterMethodChannel(name: "com.omi.device_tools", binaryMessenger: messenger)
     deviceToolsChannel?.setMethodCallHandler { [weak self] (call, result) in
@@ -498,6 +543,26 @@ final class QuickActionsIconPatcher: NSObject {
             let seconds = Int64(usage.ru_utime.tv_sec) + Int64(usage.ru_stime.tv_sec)
             let micros = Int64(usage.ru_utime.tv_usec) + Int64(usage.ru_stime.tv_usec)
             result(seconds * 1000 + micros / 1000)
+            return
+        }
+        if call.method == "takeMetricKitPayloads" {
+            if #available(iOS 13.0, *) {
+                result(OmiMetricKitSubscriber.shared.take())
+            } else {
+                result([[String: Any]]())
+            }
+            return
+        }
+        if call.method == "clearMetricKitPayloads" {
+            if #available(iOS 13.0, *) { OmiMetricKitSubscriber.shared.clear() }
+            result(nil)
+            return
+        }
+        if call.method == "setMetricKitCollection" {
+            if #available(iOS 13.0, *) {
+                OmiMetricKitSubscriber.shared.setCollection((call.arguments as? Bool) == true)
+            }
+            result(nil)
             return
         }
         guard call.method == "read" else {
@@ -544,22 +609,33 @@ final class QuickActionsIconPatcher: NSObject {
 
     // Audio session configuration for Bluetooth microphone support
     let audioSessionChannel = FlutterMethodChannel(name: "com.omi.ios/audioSession", binaryMessenger: messenger)
+    // Voice notes switch the shared session to .playAndRecord + Bluetooth and put it
+    // back on release (left active, HFP keeps the app unsuspended). Calls and Ray-Ban
+    // capture share the session; OmiVoiceNoteAudioSession keeps a release off theirs.
+    let voiceNoteSession = OmiVoiceNoteAudioSession(
+        backend: OmiSharedAudioSessionBackend(),
+        isCallActive: { OmiCallAudioOwnership.isCallActive },
+        isGlassesCaptureRunning: { [weak self] in self?.rayBanMetaHostApi?.isAudioCaptureRunning == true }
+    )
+    OmiCallAudioOwnership.onCallEnded = {
+        let outcome = voiceNoteSession.callEnded()
+        if outcome == .released { NSLog("[AudioSession] released voice-note session deferred by a call") }
+    }
     audioSessionChannel.setMethodCallHandler { (call, result) in
-        if call.method == "configureForBluetooth" {
-            let audioSession = AVAudioSession.sharedInstance()
-            do {
-                try audioSession.setCategory(
-                    .playAndRecord,
-                    mode: .default,
-                    options: [.allowBluetooth, .allowBluetoothA2DP, .defaultToSpeaker]
-                )
-                try audioSession.setActive(true)
+        do {
+            switch call.method {
+            case "configureForBluetooth":
+                try voiceNoteSession.configure()
                 result(true)
-            } catch {
-                result(FlutterError(code: "AUDIO_SESSION_ERROR", message: error.localizedDescription, details: nil))
+            case "deactivate":
+                // A deferred release is done as far as Dart is concerned: it runs when the call ends.
+                _ = try voiceNoteSession.release()
+                result(true)
+            default:
+                result(FlutterMethodNotImplemented)
             }
-        } else {
-            result(FlutterMethodNotImplemented)
+        } catch {
+            result(FlutterError(code: "AUDIO_SESSION_ERROR", message: error.localizedDescription, details: nil))
         }
     }
 
@@ -572,28 +648,52 @@ final class QuickActionsIconPatcher: NSObject {
         result(FlutterMethodNotImplemented)
         return
       }
+      // Unchanged values must not launch a widget extension. Mute is painted
+      // only by the battery widget, so it reloads that kind alone.
       switch call.method {
       case "updateBatteryInfo":
-        defaults.map { try? SafeDefaults.store(.string(args["deviceName"] as? String ?? "Omi"), forKey: "widget_device_name", in: $0) }
-        defaults.map { try? SafeDefaults.store(.int(args["batteryLevel"] as? Int ?? -1), forKey: "widget_battery_level", in: $0) }
-        defaults.map { try? SafeDefaults.store(.string(args["deviceType"] as? String ?? "omi"), forKey: "widget_device_type", in: $0) }
-        defaults.map { try? SafeDefaults.store(.bool(args["isConnected"] as? Bool ?? false), forKey: "widget_is_connected", in: $0) }
+        let next = OmiWidgetReloadPolicy.batteryInfo(
+          deviceName: args["deviceName"] as? String,
+          batteryLevel: args["batteryLevel"] as? Int,
+          deviceType: args["deviceType"] as? String,
+          isConnected: args["isConnected"] as? Bool
+        )
+        if let defaults, !OmiWidgetReloadPolicy.shouldWrite(OmiWidgetReloadPolicy.storedBatteryInfo(defaults), next) {
+          result(nil)
+          return
+        }
+        defaults.map { try? SafeDefaults.store(.string(next.deviceName), forKey: "widget_device_name", in: $0) }
+        defaults.map { try? SafeDefaults.store(.int(next.batteryLevel), forKey: "widget_battery_level", in: $0) }
+        defaults.map { try? SafeDefaults.store(.string(next.deviceType), forKey: "widget_device_type", in: $0) }
+        defaults.map { try? SafeDefaults.store(.bool(next.isConnected), forKey: "widget_is_connected", in: $0) }
         defaults.map { try? SafeDefaults.store(.date(Date()), forKey: "widget_last_updated", in: $0) }
         // NOTE: isMuted is intentionally NOT written here — only updateMuteState controls it
         if #available(iOS 14.0, *) {
-          WidgetCenter.shared.reloadTimelines(ofKind: "OmiBatteryWidget")
+          WidgetCenter.shared.reloadTimelines(ofKind: OmiWidgetReloadPolicy.batteryWidgetKind)
         }
       case "updateChargingState":
         let isCharging = (args["isCharging"] as? Bool) ?? (args["isCharging"] as? NSNumber)?.boolValue ?? false
+        if let defaults, !OmiWidgetReloadPolicy.shouldWriteFlag(
+          stored: OmiWidgetReloadPolicy.storedFlag(defaults, key: "widget_is_charging"), next: isCharging
+        ) {
+          result(nil)
+          return
+        }
         defaults.map { try? SafeDefaults.store(.bool(isCharging), forKey: "widget_is_charging", in: $0) }
         if #available(iOS 14.0, *) {
-          WidgetCenter.shared.reloadTimelines(ofKind: "OmiBatteryWidget")
+          WidgetCenter.shared.reloadTimelines(ofKind: OmiWidgetReloadPolicy.batteryWidgetKind)
         }
       case "updateMuteState":
         let isMuted = (args["isMuted"] as? Bool) ?? (args["isMuted"] as? NSNumber)?.boolValue ?? false
+        if let defaults, !OmiWidgetReloadPolicy.shouldWriteFlag(
+          stored: OmiWidgetReloadPolicy.storedFlag(defaults, key: "widget_is_muted"), next: isMuted
+        ) {
+          result(nil)
+          return
+        }
         defaults.map { try? SafeDefaults.store(.bool(isMuted), forKey: "widget_is_muted", in: $0) }
         if #available(iOS 14.0, *) {
-          WidgetCenter.shared.reloadAllTimelines()
+          WidgetCenter.shared.reloadTimelines(ofKind: OmiWidgetReloadPolicy.batteryWidgetKind)
         }
       case "updateWidgetData":
         // A JSON document for a Home Screen widget (Devices, Up next, Latest); a missing one clears it.
@@ -606,7 +706,12 @@ final class QuickActionsIconPatcher: NSObject {
           result(FlutterError(code: "UNKNOWN_WIDGET_KEY", message: "No widget reads this key", details: args["key"]))
           return
         }
-        if let json = args["json"] as? String {
+        let json = args["json"] as? String
+        if let defaults, !OmiWidgetReloadPolicy.shouldWriteDocument(stored: defaults.string(forKey: key), next: json) {
+          result(nil)
+          return
+        }
+        if let json {
           defaults.map { try? SafeDefaults.store(.string(json), forKey: key, in: $0) }
         } else {
           defaults?.removeObject(forKey: key)
@@ -754,7 +859,29 @@ final class QuickActionsIconPatcher: NSObject {
           return
       }
 
+      #if canImport(klaviyo_flutter_sdk)
+      let apsPayload = userInfo["aps"] as? [String: Any]
+      if userInfo["_k"] != nil, apsPayload?["alert"] == nil {
+          KlaviyoFlutterSdkPlugin.shared.handleSilentPush(userInfo: userInfo)
+      }
+      #endif
+
       super.application(application, didReceiveRemoteNotification: userInfo, fetchCompletionHandler: completionHandler)
+  }
+
+  override func userNotificationCenter(
+      _ center: UNUserNotificationCenter,
+      didReceive response: UNNotificationResponse,
+      withCompletionHandler completionHandler: @escaping () -> Void
+  ) {
+      #if canImport(klaviyo_flutter_sdk)
+      if response.notification.request.content.userInfo["_k"] != nil {
+          KlaviyoFlutterSdkPlugin.shared.handleNotificationResponse(response)
+          completionHandler()
+          return
+      }
+      #endif
+      super.userNotificationCenter(center, didReceive: response, withCompletionHandler: completionHandler)
   }
 
   private func handleAppleRemindersSync(
@@ -1549,4 +1676,29 @@ enum OmiBluetoothLaunchDiagnostics {
     let contents = previous.count + line.count <= 64 * 1024 ? previous + line : line
     try? contents.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
   }
+}
+
+/// `AVAudioSession.sharedInstance()` as the voice-note channel's backend.
+final class OmiSharedAudioSessionBackend: OmiVoiceNoteSessionBackend {
+    typealias Snapshot = (AVAudioSession.Category, AVAudioSession.Mode, AVAudioSession.CategoryOptions)
+
+    private var session: AVAudioSession { AVAudioSession.sharedInstance() }
+
+    func snapshot() -> Snapshot { (session.category, session.mode, session.categoryOptions) }
+
+    var isPlayAndRecord: Bool { session.category == .playAndRecord }
+
+    func configureForBluetooth() throws {
+        try session.setCategory(
+            .playAndRecord,
+            mode: .default,
+            options: [.allowBluetooth, .allowBluetoothA2DP, .defaultToSpeaker]
+        )
+        try session.setActive(true)
+    }
+
+    func deactivate(restoring snapshot: Snapshot) throws {
+        try session.setActive(false, options: .notifyOthersOnDeactivation)
+        try session.setCategory(snapshot.0, mode: snapshot.1, options: snapshot.2)
+    }
 }

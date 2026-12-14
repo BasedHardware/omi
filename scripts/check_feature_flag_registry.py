@@ -363,6 +363,13 @@ def check(root: Path, *, check_render: bool = True, as_of: date | None = None) -
     known = set(flags) | set(alias_to_key) | ignored | retired
     reads = extract_code_reads(root, known)
     present = {read.key for read in reads}
+    # A baseline row exists to grandfather a live flag's past-due deadline. Once the key is
+    # retired or gone from the registry (and nothing reads it), the row is stale: delete it.
+    for key in sorted(baseline.keys() - flags.keys()):
+        if key in retired:
+            errors.append(f"{BASELINE_PATH}: stale row for retired key {key}; delete it")
+        elif key not in present:
+            errors.append(f"{BASELINE_PATH}: stale row for {key}, which is absent from {REGISTRY_PATH}; delete it")
     # With no comparison available, enforce deadlines on all rows. The
     # committed baseline requires a merge-base for its shrink-only contract.
     touched = set(flags)

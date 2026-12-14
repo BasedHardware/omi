@@ -1,5 +1,6 @@
 """Client-visible sync job response shapes shared by both dispatch protocols."""
 
+import re
 from typing import Annotated, List, Literal, Optional
 
 from pydantic import BaseModel, Field
@@ -21,6 +22,7 @@ class SyncLocalFilesResultResponse(BaseModel):
     total_segments: int = 0
     errors: list[str] = Field(default_factory=list)
     held_audio: bool | None = None
+    speech_detected_no_text: bool | None = None
     frame_outcomes_v1: list[FrameProcessingRange] | None = None
 
 
@@ -54,6 +56,17 @@ class SyncReceiptsWaitRequest(BaseModel):
     job_ids: list[Annotated[str, Field(min_length=1, max_length=128, pattern=r'^[a-zA-Z0-9_-]+$')]] = Field(
         min_length=1, max_length=16
     )
+
+    # New clients declare that unattended jobs are also polled at least once per minute.
+    polls_waiting_jobs: bool = False
+
+    def has_poll_backstop(self, app_version: str | None) -> bool:
+        if self.polls_waiting_jobs:
+            return True
+        # The 1.0.600 train straddled the transition from wait-only to
+        # wait + paced GET. 1.0.601 and later releases contain the backstop but predate the bit.
+        version = re.fullmatch(r'([0-9]{1,6})\.([0-9]{1,6})\.([0-9]{1,6})(?:\+[0-9]{1,12})?', app_version or '')
+        return version is not None and tuple(map(int, version.groups())) >= (1, 0, 601)
 
 
 class SyncReceiptsWaitResponse(BaseModel):

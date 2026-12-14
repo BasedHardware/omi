@@ -31,6 +31,8 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
+from database.operator_firestore import operator_firestore_database
+
 DEFAULT_PROJECT = "based-hardware"
 MAINTENANCE_ENABLED_ENV = "MEMORY_CANONICAL_MAINTENANCE_ENABLED"
 
@@ -120,7 +122,7 @@ def _load_client(project: str) -> Any:
     from database.google_credentials import prepare_google_credentials
 
     prepare_google_credentials()
-    return firestore.Client(project=project)
+    return firestore.Client(project=project, database=operator_firestore_database(project))
 
 
 def _control_write_ready(db_client: Any, uid: str) -> tuple[bool, str]:

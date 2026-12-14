@@ -1,0 +1,28 @@
+{
+  "project": "based-hardware",
+  "urlMap": "custom-domains-49a4",
+  "host": "api.omi.me",
+  "method": "GET",
+  "path": "/v2/desktop/update-policy",
+  "incumbentBackendService": "custom-domains-api-omi-me-backend-49a4-be",
+  "canaryBackendService": "custom-domains-api-omi-me-apid-49a4-be",
+  "stages": [0, 1, 10, 50, 100],
+  "inverseWeight": 0,
+  "slo": {
+    "minWindowMinutes": 60,
+    "minCanaryRequests": 300,
+    "max5xxRatio": 0.001,
+    "max5xxRatioOverIncumbent": 0.0005,
+    "maxP99Ms": 1000,
+    "maxP99Ratio": 1.25,
+    "p99SlackMs": 50,
+    "maxParityMismatches": 0,
+    "requiredHeaders": {"content-type": "application/json"},
+    "nonGetStatus": 405,
+    "corsPreflight": {
+      "method": "OPTIONS",
+      "statuses": [200, 400],
+      "countField": "options_status_200_or_400"
+    }
+  }
+}

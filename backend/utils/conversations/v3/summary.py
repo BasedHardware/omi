@@ -17,11 +17,13 @@ from typing import Any
 from fastapi import HTTPException
 
 from config.conversations_v3 import live_recap_enabled
-from config.llm_spend import background_flex_retry_enabled, v3_summary_first_open_gating_enabled
+from config.llm_spend import background_flex_retry_enabled
 from database import conversations_v3 as store
 from models.conversation import Conversation
+from utils.conversations.admission import excluded_by_r20261026_02
+from utils.conversations import quality_levers
 from utils.conversations.llm_input_dedupe import observe_foreground_completion
-from utils.conversations.v3 import models, planner, policy, recap_telemetry, visibility
+from utils.conversations.v3 import Conflict, models, planner, policy, recap_telemetry, visibility
 from utils.conversations.v3.triggers import enqueue
 from utils.observability.fallback import record_fallback
 from utils.executors import run_blocking, db_executor, llm_executor
@@ -33,14 +35,6 @@ def fresh(row):
     return bool(covers and end and end - covers < timedelta(minutes=5))
 
 
-def needs_open_reconcile(row):
-    return row.get('v3_derived') and (
-        row.get('status') == 'in_progress'
-        or row.get('v3_unlocked')
-        or (v3_summary_first_open_gating_enabled() and row.get('v3_process_failure_reason') == 'outline')
-    )
-
-
 def summary_eligible(row):
     if row.get('processing_tier') == 'historical':
         # Historical rows summarize only through POST .../summary/open (its caps and gates).
@@ -49,6 +43,8 @@ def summary_eligible(row):
         # The silent manual Finish row (v3/silent_finish.py): terminal, no speech, empty-state title. Other terminal
         # rows (budget-waiting, recovery minimum) keep their transcript and their existing eligibility.
         return False
+    if row.get('v3_derived') and excluded_by_r20261026_02(row):
+        return False  # ruling: R-20261026-02
     return not row.get('v3_derived') or (
         row.get('kind') not in {'media', 'background'}
         and (
@@ -82,7 +78,9 @@ def write(uid, row, emit):
     if row.get('title_locked') or (
         not recap_telemetry.active() and row.get('v3_unlocked') and (row.get('structured') or {}).get('title')
     ):
-        structured.title = (row.get('structured') or {}).get('title', '')
+        structured.title = quality_levers.synthesized_title(
+            row, (row.get('structured') or {}).get('title', ''), structured.title
+        )
         structured.emoji = (row.get('structured') or {}).get('emoji', '💬')
     # Stream final sections too when the existing notes writer returned a cache
     # or deterministic minimum and produced no token callback.
@@ -132,10 +130,16 @@ async def prepare(
         # No foreground model work: the stream serves the stored row, as processing would.
         return None
     check_cohort()
-    if promote_llm and background_flex_retry_enabled() and not live:
-        token = await run_blocking(db_executor, writers.acquire_open_summary, uid, row['id'])
-    else:
-        token = await run_blocking(db_executor, leases.acquire, uid, 'summary-' + row['id'])
+    try:
+        if promote_llm and background_flex_retry_enabled() and not live:
+            token = await run_blocking(db_executor, writers.acquire_open_summary, uid, row['id'])
+        else:
+            token = await run_blocking(db_executor, leases.acquire, uid, 'summary-' + row['id'])
+    except Conflict as error:
+        if str(error) != 'account_deletion':
+            raise
+        _record(observation, 'admission_refused')
+        raise HTTPException(403, 'account_deletion_in_progress') from error
     if token is None:
         _record(observation, 'lease_conflict')
         raise HTTPException(409, 'summary_in_progress')
@@ -334,7 +338,7 @@ async def stream(
         yield 'error: {"detail":"Summary unavailable; poll conversation detail"}\n\n'
     except Exception:
         _record(observation, 'stream_failed')
-        if not live and row.get('v3_derived') and not needs_open_reconcile(row):
+        if not live and row.get('v3_derived') and not policy.needs_open_reconcile(row):
             try:
                 await run_blocking(
                     db_executor,
@@ -356,7 +360,9 @@ async def stream(
 async def _wake_created(uid):
     """The builder drain delivers the created fanout; a lost wake waits for the owner's next reconcile."""
     try:
-        await run_blocking(db_executor, enqueue, uid, at=datetime.now(timezone.utc) + timedelta(minutes=1))
+        await run_blocking(
+            db_executor, enqueue, uid, source='processing_retry', at=datetime.now(timezone.utc) + timedelta(minutes=1)
+        )
     except Exception as error:
         logging.getLogger(__name__).warning(
             'event=v3_created_wake outcome=deferred exception_type=%s', type(error).__name__

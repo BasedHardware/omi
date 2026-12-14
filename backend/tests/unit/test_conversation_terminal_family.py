@@ -55,7 +55,7 @@ def store(monkeypatch):
     monkeypatch.setattr(db, '_reapply_current_manual_assignments', lambda *a, **k: None)
     monkeypatch.setattr(recurring_voice_privacy, 'filter_processing_write', lambda *a: None)
     monkeypatch.setattr(db.summary_delivery, 'merge_result', lambda *a: None)
-    monkeypatch.setattr(db.summary_delivery, 'emit_result', lambda *a: None)
+    monkeypatch.setattr(db.summary_delivery, 'emit_result', lambda *a, persisted=True: None)
     monkeypatch.setattr(db.processing_backlog, 'stage_transition', lambda *a, **k: False)
     monkeypatch.delenv('CONVERSATION_TERMINAL_FAMILY_MODE', raising=False)
     return result
