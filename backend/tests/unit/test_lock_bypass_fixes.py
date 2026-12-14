@@ -718,16 +718,16 @@ class TestMemoryToolFiltering:
 
         config = {'configurable': {'user_id': 'test-uid'}}
         with patch.object(memory_tools, 'MemoryService') as memory_service:
-            memory_service.return_value.read.side_effect = [[locked, locked], [visible], []]
+            memory_service.return_value.read.side_effect = [[locked, locked], [visible]]
             result = get_memories_tool.invoke({'limit': 2, 'offset': 0}, config=config)
 
         assert 'LATER_VISIBLE_CONTENT' in result
         assert memory_service.return_value.read.call_args_list[:2] == [
             call('test-uid', limit=2, offset=0),
-            call('test-uid', limit=4998, offset=2),
+            call('test-uid', limit=500, offset=2),
         ]
 
-    def test_get_memories_date_miss_scans_window_in_two_reads(self):
+    def test_get_memories_date_miss_grows_the_scan_window_geometrically(self):
         """A date-scoped miss must not re-walk the prefix with many offset pages."""
         from models.memories import MemoryDB
         from utils.retrieval.tools import memory_tools
@@ -750,7 +750,9 @@ class TestMemoryToolFiltering:
             )
 
         assert 'No memories found' in result
-        assert reads == [(50, 0), (4950, 50)]
+        # Old 500-row offset pages re-walked the prefix ten times (~27.5k rows walked).
+        assert reads == [(50, 0), (500, 50), (1650, 550), (2800, 2200)]
+        assert sum(limit + offset for limit, offset in reads) < 8000
 
     def test_search_memories_filters_locked(self):
         """search_memories_tool must exclude locked memories from results."""
