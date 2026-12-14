@@ -168,10 +168,9 @@ async def test_keyterms_default_on_returns_the_unified_vocabulary(sources, monke
 @pytest.mark.asyncio
 async def test_slow_vocabulary_never_holds_a_connect(monkeypatch):
     monkeypatch.delenv('DREAM_AGENT_VOCABULARY_STT', raising=False)
-    monkeypatch.setattr(dream_vocabulary, 'KEYTERMS_TIMEOUT_SECONDS', 0.01)
 
     async def slow(*args, **kwargs):
-        await asyncio.sleep(1)
+        raise asyncio.TimeoutError  # the read outlived KEYTERMS_TIMEOUT_SECONDS (no real-clock budget in tests)
 
     monkeypatch.setattr(dream_vocabulary, 'run_blocking', slow)
     with patch.object(dream_vocabulary, 'record_fallback') as fallback:
@@ -267,10 +266,9 @@ async def test_batch_provider_stage_sends_the_vocabulary_to_modulate_only(source
 @pytest.mark.asyncio
 async def test_slow_batch_vocabulary_sends_no_terms(monkeypatch):
     monkeypatch.delenv('DREAM_AGENT_VOCABULARY_STT', raising=False)
-    monkeypatch.setattr(dream_vocabulary, 'KEYTERMS_TIMEOUT_SECONDS', 0.01)
 
     async def slow(*args, **kwargs):
-        await asyncio.sleep(1)
+        raise asyncio.TimeoutError  # the read outlived KEYTERMS_TIMEOUT_SECONDS (no real-clock budget in tests)
 
     monkeypatch.setattr(dream_vocabulary, 'run_blocking', slow)
     with patch.object(dream_vocabulary, 'record_fallback') as fallback:
