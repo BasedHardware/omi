@@ -21,11 +21,11 @@ from utils.conversations.lifecycle_clocks import utc
 
 logger = logging.getLogger(__name__)
 
-AUTO_EXPORT_MAX_AGE = timedelta(days=7)
+AUTO_EXPORT_MAX_AGE = timedelta(days=3)
 
 OMI_TASK_AUTO_EXPORT_SKIPPED_TOTAL = Counter(
     'omi_task_auto_export_skipped_total',
-    'Tasks not exported automatically to the task app because their conversation ended over 7 days ago',
+    'Tasks not exported automatically to the task app because their conversation ended over 3 days ago',
     ['path'],
 )
 
