@@ -270,7 +270,7 @@ class OmiBleForegroundService : Service() {
             handleDisconnection(addr, gattHash, status, discoveryBackoffMs)
         }
 
-        override fun onGattServicesDiscovered(address: String, services: List<BleService>) {
+        override fun onGattServicesDiscovered(address: String, gatt: BluetoothGatt, services: List<BleService>) {
             val addr = address.uppercase()
             val managed = managedDevices[addr] ?: return
 
@@ -283,21 +283,18 @@ class OmiBleForegroundService : Service() {
 
             if (managed.requiresBond) {
                 bleManager.requestBond(addr) { result ->
+                    if (bleManager.connectedGatts[addr] !== gatt) return@requestBond
                     val bonded = result.getOrDefault(false)
                     Log.i(TAG, "Bond result for $addr: $bonded")
                     if (bonded) {
                         managed.retryCount = 0
                         managed.requiresBond = false
                     }
-                    requestMtuThenNotifyReady(addr, services, readDiagnostics)
+                    requestMtuThenNotifyReady(addr, gatt, services, readDiagnostics)
                 }
             } else {
-                requestMtuThenNotifyReady(addr, services, readDiagnostics)
+                requestMtuThenNotifyReady(addr, gatt, services, readDiagnostics)
             }
-        }
-
-        override fun onMtuChanged(address: String, mtu: Int, status: Int) {
-            // Handled inline via the MTU flow in requestMtuThenNotifyReady
         }
     }
 
@@ -341,51 +338,34 @@ class OmiBleForegroundService : Service() {
         }
     }
 
-    private fun requestMtuThenNotifyReady(address: String, services: List<BleService>, afterReady: () -> Unit = {}) {
-        val addr = address.uppercase()
-        val gatt = bleManager.connectedGatts[addr] ?: return
-
-        val originalListener = bleManager.connectionListener
-        bleManager.connectionListener = object : OmiBleManager.BleConnectionListener by connectionListener {
-            override fun onMtuChanged(address: String, mtu: Int, status: Int) {
-                bleManager.connectionListener = originalListener
-                Log.i(TAG, "MTU done for $addr (mtu=$mtu, status=$status)")
-                fireDeviceReady(addr, services)
-                afterReady()
-            }
-        }
-
+    private fun requestMtuThenNotifyReady(
+        addr: String,
+        gatt: BluetoothGatt,
+        services: List<BleService>,
+        afterReady: () -> Unit,
+    ) {
         handler.postDelayed({
-            bleManager.enqueueCommand {
-                try {
-                    if (!gatt.requestMtu(MTU_SIZE)) {
-                        Log.e(TAG, "requestMtu failed for $addr")
-                        bleManager.completeCommand()
-                        bleManager.connectionListener = originalListener
-                        fireDeviceReady(addr, services)
-                        afterReady()
-                    }
-                } catch (e: Exception) {
-                    Log.e(TAG, "requestMtu exception for $addr: ${e.message}")
-                    bleManager.completeCommand()
-                    bleManager.connectionListener = originalListener
-                    fireDeviceReady(addr, services)
-                    afterReady()
-                }
+            if (bleManager.connectedGatts[addr] !== gatt) return@postDelayed
+            bleManager.requestMtu(gatt, MTU_SIZE) {
+                if (fireDeviceReady(addr, gatt, services)) afterReady()
             }
         }, MTU_REQUEST_DELAY_MS)
     }
 
-    private fun fireDeviceReady(address: String, services: List<BleService>) {
-        val addr = address.uppercase()
+    private fun fireDeviceReady(addr: String, gatt: BluetoothGatt, services: List<BleService>): Boolean {
+        if (bleManager.connectedGatts[addr] !== gatt || bleManager.connectionListener !== connectionListener) return false
+
         ensureBackgroundAudioSubscription(addr, services)
         reportSavedReconnect(addr, "connected")
         limitlessDrainEngine.onDeviceReady(addr)
         if (OmiBleManager.isFlutterAlive) {
             bleManager.mainHandler.post {
-                bleManager.flutterApi?.onDeviceReady(addr, services) {}
+                if (bleManager.connectedGatts[addr] === gatt) {
+                    bleManager.flutterApi?.onDeviceReady(addr, services) {}
+                }
             }
         }
+        return true
     }
 
     private fun ensureBackgroundAudioSubscription(address: String, services: List<BleService>) {
@@ -421,17 +401,11 @@ class OmiBleForegroundService : Service() {
 
         if (!services.isNullOrEmpty()) {
             Log.i(TAG, "notifyReadyForConnectedGatt: re-emitting ready for $addr (${services.size} services)")
-            fireDeviceReady(addr, mapGattServices(services))
-            return true
+            return fireDeviceReady(addr, gatt, mapGattServices(services))
         }
 
         Log.i(TAG, "notifyReadyForConnectedGatt: rediscovering services for already-connected $addr")
-        bleManager.enqueueCommand {
-            if (!gatt.discoverServices()) {
-                Log.e(TAG, "notifyReadyForConnectedGatt: discoverServices returned false for $addr")
-                bleManager.completeCommand()
-            }
-        }
+        bleManager.discoverServices(gatt)
         return true
     }
 
