@@ -30,13 +30,16 @@ row off Home while its transcript is under ``MIN_HOME_WORDS`` (``assignment_poli
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+import json
 from types import SimpleNamespace
+import zlib
 
 from config.batch_pipeline import PLACEMENT_RUN_FIELD
 from config.conversations_v3 import SPEECH_LANDED_FIELD
 from config.historical_tier import TIER
 from config.recorded_time_tolerances import CONTINUE_GAP_SECONDS
 from database import missing_target_placement_reads as reads
+from database.owner_edit_fields import OWNER_EDIT_FIELDS
 from utils.conversations.deterministic_minimum import build_deterministic_minimum_structured
 from utils.conversations.v3.end_sides import separated_by_end
 from utils.conversations.v3.word_floor import MIN_HOME_WORDS, text_word_count
@@ -59,22 +62,15 @@ REACH_SECONDS = 600.0
 SURVEY_SECONDS = REACH_SECONDS + 4 * CONTINUE_GAP_SECONDS
 # Two units of one capture never overlap; more than this is the same audio held twice.
 OVERLAP_SECONDS = 1.0
-# Markers a user action leaves on a conversation (assignment.auto_mergeable, fragment_visibility.is_user_curated,
-# manual speaker labels, the v3 title lock, user merge metadata and smart-merge roles below).
+# Markers a user action leaves on a conversation (OWNER_EDIT_FIELDS, the v3 title lock, user merge metadata and
+# smart-merge roles below), plus non-user markers assignment never joins (assignment.auto_mergeable).
 USER_EDIT_FIELDS = (
-    'user_title',
-    'starred',
-    'folder_user_set',
-    'sync_relevance_user_kept',
-    'has_photos',
-    'photos',
-    'has_transcript_corrections',
-    'manual_speaker_assignments',
+    *OWNER_EDIT_FIELDS,
     'title_locked',
-    # Not a user's edit, but assignment never joins such a row either (assignment.auto_mergeable).
     'v3_derived',
     'sync_live_target',
 )
+CORRECTIONS = 'user_corrections'
 # Release asks the same question before it takes a hold back; a plan the write fence refused needs a hand.
 RELEASABLE_SUBTYPES = frozenset(
     {
@@ -101,13 +97,35 @@ def _value(value):
     return getattr(value, 'value', value)
 
 
-def user_edited(row: dict) -> bool:
+def user_edited(row: dict, uid: str | None = None) -> bool:
     return bool(
-        any(row.get(field) for field in USER_EDIT_FIELDS)
+        any(row.get(field) for field in USER_EDIT_FIELDS if field != CORRECTIONS)
+        or _corrections_edited(row, uid)
         or _value(row.get('visibility')) not in (None, 'private')
         or (row.get('smart_merge') or {}).get('role')
         or (row.get('external_data') or {}).get('merge_metadata')
     )
+
+
+def _corrections_edited(row: dict, uid: str | None) -> bool:
+    """Whether stored ``user_corrections`` hold any correction. Every write stores even ``[]`` through the protected
+    JSON codec (``conversations._protect_json_value``), so only a value that reads back empty is no edit."""
+    raw = row.get(CORRECTIONS)
+    if not raw or isinstance(raw, list):
+        return bool(raw)
+    try:
+        if isinstance(raw, bytes):
+            payload = zlib.decompress(raw) if row.get('user_corrections_compressed') else raw
+        elif uid is not None:
+            # An enhanced-level row is encrypted; the key loads only where the runtime has the secret.
+            from utils import encryption
+
+            payload = zlib.decompress(bytes.fromhex(encryption.decrypt(raw, uid)))
+        else:
+            return True
+        return json.loads(payload) != []
+    except Exception:
+        return True  # Unreadable corrections are never taken for none.
 
 
 def unit_span(job: dict) -> tuple[datetime, datetime]:
@@ -138,7 +156,10 @@ class Survey:
 
     def joinable(self, row: dict, unit: dict) -> bool:
         """A row this run is building from the unit's capture, which assignment would join the unit to."""
-        return row.get(PLACEMENT_RUN_FIELD) == self.run and capture_key(row) == _key(unit) and not user_edited(row)
+        owner = self.unit['projection_binding']['owner_id']
+        return (
+            row.get(PLACEMENT_RUN_FIELD) == self.run and capture_key(row) == _key(unit) and not user_edited(row, owner)
+        )
 
     def refusal(self, unit: dict) -> str | None:
         """Why this unit may not land, its chain aside. The same for the unit placed and each one it counts."""
@@ -189,7 +210,7 @@ def _key(unit: dict) -> tuple:
 
 def _deletion_near(row: dict, start: datetime, end: datetime) -> bool:
     created = row.get('created_at')
-    if created is None or start - DELETION_WINDOW <= created <= end + DELETION_WINDOW:
+    if not isinstance(created, datetime) or start - DELETION_WINDOW <= created <= end + DELETION_WINDOW:
         return True
     low, high = row.get('started_at'), row.get('finished_at')
     return low is not None and high is not None and low <= end and start <= high
@@ -335,7 +356,7 @@ def run_fence(validate_plan, client, owner_id: str, run: str):
             if row is not None:
                 changed.append(row)
         for row in changed:
-            if row.get(PLACEMENT_RUN_FIELD) != run or user_edited(row):
+            if row.get(PLACEMENT_RUN_FIELD) != run or user_edited(row, owner_id):
                 raise SyncAssignmentConflict(
                     'placement would change an existing conversation', subtype=Reason.PLACEMENT_WOULD_CHANGE_EXISTING
                 )

@@ -3,7 +3,7 @@
 from typing import Optional
 
 from config.batch_pipeline import PLACEMENT_RUN_FIELD
-from database.conversation_idle_policy import HOME_GATE_REASON as BELOW_WORD_MINIMUM
+from database.conversation_idle_policy import HOME_GATE_REASON as BELOW_WORD_MINIMUM, UNDO_HIDE_REASON
 from utils.conversations.relevance_rules import deterministic_relevance
 from utils.conversations.v3.word_floor import MIN_HOME_WORDS, text_word_count
 
@@ -31,14 +31,16 @@ def fragment_rule(segments: list[dict]) -> tuple[Optional[str], str]:
 
 
 def placed_donors(matched: dict, canonical: str, incoming: dict) -> set[str]:
-    """Placed rows a plan would absorb into a survivor without the placement mark; assignment replans without them.
+    """Placed rows a plan must leave out; assignment replans without them.
 
     A placed row is quiet (the historical tier and the run id). Its speech joins only a row that carries the mark,
-    so an ordinary unit next to one starts or joins its own row instead of taking the placed row in.
+    so an ordinary unit next to one starts or joins its own row instead of taking the placed row in. An undone
+    placed row is never joined either, so ordinary speech cannot vanish into a hidden card.
     """
+    undone = {cid for cid, raw in matched.items() if raw.get('home_hidden_reason') == UNDO_HIDE_REASON}
     if (matched.get(canonical) or incoming).get(PLACEMENT_RUN_FIELD):
-        return set()
-    return {cid for cid, raw in matched.items() if cid != canonical and raw.get(PLACEMENT_RUN_FIELD)}
+        return undone
+    return undone | {cid for cid, raw in matched.items() if cid != canonical and raw.get(PLACEMENT_RUN_FIELD)}
 
 
 def gate_placed_home(result: dict) -> None:

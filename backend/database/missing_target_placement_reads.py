@@ -9,6 +9,8 @@ from typing import Any
 
 from google.cloud.firestore_v1 import FieldFilter
 
+from database.owner_edit_fields import OWNER_EDIT_FIELDS
+
 TOMBSTONE_PAGE = 32
 # Pages sized for an owner whose whole backlog is being placed: this run's own rows and absorbed rows count too.
 ROW_PAGE = 256
@@ -35,13 +37,8 @@ ROW_FIELDS = [
     'is_locked',
     'recovery_run_id',
     # What a user's edit leaves (guard.user_edited): placement never joins such a row, so it is not this run's to grow.
-    'user_title',
-    'starred',
-    'folder_user_set',
-    'sync_relevance_user_kept',
-    'has_photos',
-    'has_transcript_corrections',
-    'manual_speaker_assignments',
+    *OWNER_EDIT_FIELDS,
+    'user_corrections_compressed',
     'title_locked',
     'v3_derived',
     'sync_live_target',
@@ -52,12 +49,18 @@ ROW_FIELDS = [
 
 
 def tombstones_created_between(client: Any, uid: str, start: datetime, end: datetime) -> list[dict] | None:
-    """The owner's deletion tombstones whose conversation ``created_at`` lies in ``[start, end]``."""
+    """The owner's deletion tombstones whose conversation ``created_at`` lies in ``[start, end]``.
+
+    A tombstone stored with an empty ``created_at`` (its row had none) is a deletion at an unknown time, so it may lie
+    next to any unit: one such tombstone is returned alone, and the caller keeps the unit held.
+    """
+    tombstones = client.collection('users').document(uid).collection('deleted_conversations')
+    unknown = tombstones.where(filter=FieldFilter('created_at', '==', None)).select(['created_at']).limit(1)
+    unknown_rows = [doc.to_dict() or {} for doc in unknown.stream()]
+    if unknown_rows:
+        return [{'created_at': None}]
     query = (
-        client.collection('users')
-        .document(uid)
-        .collection('deleted_conversations')
-        .where(filter=FieldFilter('created_at', '>=', start))
+        tombstones.where(filter=FieldFilter('created_at', '>=', start))
         .where(filter=FieldFilter('created_at', '<=', end))
         .select(['created_at', 'deleted_at'])
         .limit(TOMBSTONE_PAGE)

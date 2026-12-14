@@ -802,24 +802,19 @@ heads; rows already held stay held. [Change note](changes/2026-12-13-projection-
 
 ### Held backlog units whose live target never persisted
 
-Under `require_live_target`, a unit whose named target conversation does not exist raises `live_target_not_persisted`.
-On the backfill lane that is held at once, and ordinary release needs the target to exist, so the hold can only
-expire. One operator command, `scripts/missing_target_release.py`, releases one admitted account's such units in time
-order; the held scan and the nightly redrive never do. It needs
-`BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_ENABLED=true`, the owner's tag `sha256(uid)[:12]` in
-`BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_OWNERS` (no wildcard) and one fixed
-`BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_RUN_ID` for the whole pilot, the same on the projection service. A released
-non-record unit whose capture ended at least 6 h ago then retries assignment once without the fence, on the ordinary
-missing-target path (a tombstone or privacy fence still supersedes).
-
-`missing_target_placement_guard` first decides whether it may land, and judges every neighbour it counts the same way.
-A unit stays held (`placement_*` subtype) near a deletion (12 h) or another conversation (120 s), when it is unclear,
-when a read page is full, or when its chain holds under `MIN_HOME_WORDS` (150). An unreadable transcript of a landed
-neighbour stops the account. A plan may only create rows or extend this run's unedited rows. Created rows carry
-`recovery_run_id` and the historical tier, skip v3 intake, get one title and summary, and stay `home_hidden`
-(`below_word_minimum`) under 150 words. Held receipts store `hold_reason` and `hold_conflict_subtype`. Counter
-`omi_batch_pipeline_missing_target_placement_total{outcome}`. Report, undo and pilot:
-[change note](changes/2026-12-13-missing-live-target-placement.md).
+Under `require_live_target`, a unit whose named target does not exist raises `live_target_not_persisted`; on the
+backfill lane it is held at once and ordinary release needs the target, so the hold can only expire. Only
+`scripts/missing_target_release.py` releases such units, one admitted account in time order (it needs
+`BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_ENABLED=true`, the owner tag `sha256(uid)[:12]` in `..._OWNERS`, no wildcard,
+and one `..._RUN_ID` for the whole pilot, as on the projection service). A released non-record unit 6 h or more old
+retries assignment once without the fence (a tombstone or privacy fence still supersedes).
+`missing_target_placement_guard` judges the unit and each neighbour it counts alike: it stays held (`placement_*`) near
+a deletion (12 h, or of unknown time) or another conversation (120 s), when unclear, on a full read page, or when its
+chain holds under `MIN_HOME_WORDS` (150); an unreadable landed neighbour stops the account. Plans only create rows or
+extend this run's unedited ones. Rows carry `recovery_run_id` and the historical tier, skip v3 intake, get one title and
+summary, and stay `home_hidden` under 150 words. Held receipts store `hold_reason` and `hold_conflict_subtype`. Counter
+`omi_batch_pipeline_missing_target_placement_total{outcome}`. Report, titles, undo, pilot: [change
+note](changes/2026-12-13-missing-live-target-placement.md).
 
 ## Batch empty-ASR custody
 

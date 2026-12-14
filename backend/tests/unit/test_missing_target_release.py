@@ -9,14 +9,17 @@ from copy import deepcopy
 import pytest
 
 from database import missing_target_placement_reads as reads
+from database.owner_edit_fields import OWNER_EDIT_FIELDS
 from database.batch_pipeline_projection_release import ProjectionReleaseStore
 from scripts import missing_target_release as command
 from tests.unit import test_batch_missing_target_placement as T
 from tests.unit.fixtures import strict_firestore_transaction as strict
 from utils.batch_pipeline import missing_target_placement_guard as guard
+from utils.conversations import summary_delivery
 from utils.sync.assignment_policy import gate_placed_home
 
 JOBS, RESULTS = T.NAMESPACE + '_jobs', T.NAMESPACE + '_results'
+OUTBOX = 'sync_reprocess_outbox'
 FIRST = ('first', T.CAPTURE_AT, 10.0, 100)
 SECOND = ('second', T.CAPTURE_AT + 20, 10.0, 100)
 
@@ -43,7 +46,12 @@ def account(monkeypatch, units=T.SCRAPS, *, stored=False):
     monkeypatch.setattr(strict.StrictFirestoreCollection, 'where', where)
     T.admit(monkeypatch)
     lane.names = names
+    lane.monkeypatch = monkeypatch
+    lane.titles = T.title_replies(monkeypatch, [TITLE] * 99)
     return lane
+
+
+TITLE = '{"title": "Launch plan", "overview": "They set dates."}'
 
 
 def pending(lane):
@@ -51,8 +59,22 @@ def pending(lane):
 
 
 def serve(lane, _seconds=0):
+    """The projection service, then the enrichment consumer: each open obligation runs the card's automatic
+    processing (its idle title claim and call) and settles."""
     for name in pending(lane):
         lane.assign(name)
+    for key, row in list(lane.client.rows.items()):
+        if key[0] == OUTBOX and row and not row.get('dormant'):
+            cid = row['conversation_id']
+            T.process_automatically(lane, lane.monkeypatch, cid)
+            card = lane.client.rows[('users', T.OWNER, 'conversations', cid)]
+            # The summary receipt the processing write's codec and transaction stamp (summary_delivery).
+            write = {key: card.get(key) for key in ('structured', 'processing_tier', 'terminal_no_derived_effects')}
+            write['status'] = 'completed'
+            summary_delivery.prepare(write, T.OWNER)
+            summary_delivery.merge_result(card, write, T.OWNER)
+            card.update(write)
+            row['dormant'] = True
 
 
 def run(lane, action='apply', **options):
@@ -162,13 +184,13 @@ def test_a_stopped_run_resumes_to_the_same_cards(monkeypatch, window, stop_after
     def wait(seconds):
         waits.append(seconds)
         if len(waits) > stop_after:
-            raise KeyboardInterrupt  # pieces released a moment ago are still in flight
+            raise KeyboardInterrupt  # pieces released a moment ago, or title calls, are still in flight
         serve(lane)
 
     try:
         run(lane, window=window, wait=wait)
     except KeyboardInterrupt:
-        assert run(lane, 'dry_run')['waiting'] == len(pending(lane)) > 0
+        assert run(lane, 'dry_run')['waiting'] == len(pending(lane))
     report = run(lane, window=window)
     assert report['drained'] and not report['short_cards']
     assert sorted(words for words, _, _ in home(lane).values()) == sorted(words for words, _, _ in home(whole).values())
@@ -394,10 +416,11 @@ def test_card_states(monkeypatch):
     assert command.card_state({**base, 'idle_backlog': {'title_claimed_through': 4}}) == 'titled_early'
     assert command.card_state({**base, 'idle_backlog': {'title_claimed_through': 5}}) == 'titled'
     assert command.card_state({'structured': {}}) == 'untitled'
+    assert command.card_state({'structured': {'overview': 'x', 'title_provenance': 'server_minimum'}}) == 'untitled'
     lane = account(monkeypatch, [('a', T.CAPTURE_AT, 10.0)])
     run(lane)
     (cid,) = lane.conversations_of_owner()
-    assert run(lane, 'dry_run')['look_at'] == {'untitled': [cid]}
+    assert run(lane, 'dry_run')['look_at'] == {}
     lane.client.rows[('users', T.OWNER, 'conversations', cid)]['deleted'] = True
     assert run(lane, 'dry_run')['cards'] == 0
 
@@ -522,3 +545,116 @@ def test_active_operator_intent_is_other_hold_and_report_is_drained(monkeypatch)
         True,
     )
     assert applied['cards'] == 1
+
+
+# A card Home's apps show: a failed title call is retried
+
+
+def home_step(row):
+    from utils.conversations import home_step as step
+
+    return step.classify({**row, 'structured': row['structured']})
+
+
+def test_a_failed_title_call_is_retried_until_the_card_is_ready_on_home(monkeypatch):
+    """The first title call fails (or comes back incomplete): the card is noise to the apps. The command calls again."""
+    lane = account(monkeypatch, [('lone', T.CAPTURE_AT, 10.0)])
+    calls = T.title_replies(monkeypatch, ['not json', '{"title": "Plan", "overview": ""}', TITLE])
+    report = run(lane)
+    ((cid, row),) = lane.conversations_of_owner().items()
+    assert len(calls) == 3 and report['title_retries'] == 3
+    assert (report['cards_by_state'], report['drained'], command.exit_code(report)) == ({'titled': 1}, True, 0)
+    assert home_step(row) == 'ready' and T.listed_on_home(row)
+
+
+def test_a_title_that_keeps_failing_stops_at_the_bound_and_exits_1_until_a_rerun_titles_it(monkeypatch):
+    lane = account(monkeypatch, [('lone', T.CAPTURE_AT, 10.0)])
+    calls = T.title_replies(monkeypatch, ['not json'] * 9)
+    report = run(lane)
+    ((cid, row),) = lane.conversations_of_owner().items()
+    assert len(calls) == command.TITLE_RETRIES == report['title_retries']
+    assert home_step(row) == 'noise' and report['look_at'] == {'untitled': [cid]}
+    assert (report['drained'], report['stop'], command.exit_code(report)) == (False, None, 1)
+    assert run(lane, 'dry_run')['drained'] is False
+    # The same run id, later: the retries start again.
+    T.title_replies(monkeypatch, [TITLE])
+    report = run(lane)
+    assert (report['cards_by_state'], report['drained'], command.exit_code(report)) == ({'titled': 1}, True, 0)
+    assert home_step(lane.conversations_of_owner()[cid]) == 'ready'
+
+
+def test_title_retries_wait_a_bounded_number_of_polls(monkeypatch):
+    """No consumer ever runs: the wait ends ``stalled`` after STALL_SECONDS worth of polls, the clock standing still."""
+    lane = account(monkeypatch, [('lone', T.CAPTURE_AT, 10.0)])
+    polls = []
+    report = run(lane, wait=lambda seconds: (polls.append(seconds), [lane.assign(n) for n in pending(lane)]))
+    assert report['stop'] == 'stalled' and command.exit_code(report) == 1
+    assert len(polls) <= command.STALL_SECONDS / command.POLL_SECONDS + 2
+
+
+# Undo: what it counts, and pieces that land meanwhile
+
+
+def test_undo_counts_a_card_the_user_merged(monkeypatch):
+    """The merge deletes the placed card and makes a new one that keeps the run id (merge_conversations)."""
+    lane = account(monkeypatch, [('lone', T.CAPTURE_AT, 10.0)])
+    run(lane)
+    ((cid, row),) = lane.conversations_of_owner().items()
+    lane.client.rows.pop(('users', T.OWNER, 'conversations', cid))
+    merged = {**deepcopy(row), 'id': 'merged', 'external_data': {'merge_metadata': {'source_conversation_ids': [cid]}}}
+    lane.client.rows[('users', T.OWNER, 'conversations', 'merged')] = merged
+    report = run(lane, 'undo')
+    assert report['changed'] == {'user_merged': 1} and report['cards_by_state'] == {'user_merged': 1}
+    assert T.listed_on_home(lane.client.rows[('users', T.OWNER, 'conversations', 'merged')])
+
+
+def test_undo_refuses_when_a_piece_starts_flying_after_it_began(monkeypatch):
+    far = T.CAPTURE_AT + 7200
+    lane = account(monkeypatch, [('a', T.CAPTURE_AT, 10.0), ('b', far, 10.0)])
+    run(lane)
+    checks = iter([{}, {}, {'b': far}])
+    monkeypatch.setattr(command, 'waiting_pieces', lambda store, uid: next(checks, {'b': far}))
+    with pytest.raises(command.Refused, match='pieces_in_flight'):
+        run(lane, 'undo')
+
+
+def test_undo_also_hides_a_card_another_operator_landed_meanwhile(monkeypatch):
+    far = T.CAPTURE_AT + 7200
+    lane = account(monkeypatch, [('a', T.CAPTURE_AT, 10.0), ('b', far, 10.0)])
+    real = command.cards
+    run(lane)
+    late = lane.row('b')['projection']['conversation_id']
+    first = [True]
+
+    def cards(client, uid, run_id):
+        rows = real(client, uid, run_id)
+        if first[0]:
+            first[0] = False
+            return [row for row in rows if row['id'] != late]
+        return rows
+
+    monkeypatch.setattr(command, 'cards', cards)
+    assert run(lane, 'undo')['changed'] == {'hidden': 2}
+
+
+# User edits: every owner edit field keeps a card out of placement joins and undo
+
+
+def _edit(field):
+    import zlib
+
+    if field == 'user_corrections':
+        return {field: zlib.compress(b'[{"old": "a", "new": "b"}]'), 'user_corrections_compressed': True}
+    return {field: {'a': 1} if field.endswith(('assignments', 'overlay')) else 'x'}
+
+
+@pytest.mark.parametrize('field', sorted(OWNER_EDIT_FIELDS))
+def test_each_owner_edit_keeps_the_card_from_joins_and_undo(monkeypatch, field):
+    lane = account(monkeypatch, [('a', T.CAPTURE_AT, 10.0), ('b', T.CAPTURE_AT + 20, 10.0)])
+    assert lane.release(unit='a')
+    lane.assign('a')
+    ((cid, _),) = lane.conversations_of_owner().items()
+    assert lane.why('b') is None  # the stored empty corrections are no edit
+    lane.client.rows[('users', T.OWNER, 'conversations', cid)].update(_edit(field))
+    assert lane.why('b') == 'near_existing'
+    assert run(lane, 'undo')['changed'] == {'user_edited': 1}

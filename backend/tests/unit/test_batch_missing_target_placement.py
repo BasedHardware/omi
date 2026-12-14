@@ -1790,6 +1790,35 @@ def test_an_ordinary_plan_never_absorbs_a_placed_row():
     assert placed_donors(matched, 'new-row', {RUN_FIELD: RUN}) == set()
 
 
+@pytest.mark.parametrize('undone', [False, True])
+def test_new_speech_never_joins_an_undone_card(undone):
+    """The review's case: 400 words of ordinary speech 30 s after a card undo hid. Joined, they would vanish with
+    the hidden card; they get their own card instead, as on main. A card that was not undone takes them in quietly."""
+    from tests.unit.test_sync_cross_job_assignment import chunk, intake
+
+    store = StrictFirestore()
+    intake(store, chunk('placed', 1000))
+    placed = ('users', 'u', 'conversations', 'placed')
+    store.rows[placed][RUN_FIELD] = RUN
+    if undone:
+        store.rows[placed].update(home_hidden=True, home_hidden_reason='placement_undone')
+    before = deepcopy(store.rows[placed])
+    result, _, _ = intake(store, chunk('new', 1040, text=' '.join(['word'] * 400)))
+    assert (result['id'] == 'new') is undone
+    assert (store.rows[placed] == before) is undone
+    if undone:
+        assert not result.get('home_hidden') and RUN_FIELD not in result
+
+
+def test_a_deletion_of_unknown_time_keeps_every_piece_held(monkeypatch):
+    """A tombstone stored with an empty created_at may hold speech from any time."""
+    lane = build_lane(monkeypatch, [('unit', CAPTURE_AT, DURATION)])
+    admit(monkeypatch)
+    monkeypatch.setattr(reads, 'tombstones_created_between', lambda *args: [{'created_at': None}])
+    lane.assign()
+    assert_held(lane, 'placement_deleted_nearby')
+
+
 # Rule 5: user edits win
 
 

@@ -42,7 +42,8 @@ Nothing is released by itself. The every-minute held scan and the nightly redriv
 neighbour whose words it counts. Only clean chains are placed; everything else stays held with a reason:
 
 - `deleted_nearby`: a tombstone or soft-deleted conversation of the owner created within 12 h either side of the piece
-  or touching its audio, a full page of 32 tombstones, or a capture before 2026-10-10 03:03:09Z (tombstones store
+  or touching its audio, a tombstone whose `created_at` is empty (deleted at an unknown time, so it may lie next to
+  any piece of the account), a full page of 32 tombstones, or a capture before 2026-10-10 03:03:09Z (tombstones store
   `created_at` only since #21000's deploy at 2026-10-09 15:03:09Z, plus the 12 h). One exception: a row this run
   created and its own merge absorbed into a live row of this run. In a sample of 10,824 recent conversations, 4 ran
   over 12 h (all desktop), the longest 18.6 h.
@@ -70,7 +71,10 @@ neighbour whose words it counts. Only clean chains are placed; everything else s
   notifications. An ordinary row never absorbs one (`placed_donors`), and ordinary speech joining one keeps it quiet.
 - Each gets one title and summary from the idle backlog's `title_emoji` call (`overview: true` keeps the summary),
   none while it is off Home, up to 3 tries. A card titled before its last piece joined is listed as `titled_early`.
-  A card whose calls all failed is listed as `untitled`; retitle it by hand.
+  A card whose call failed or came back incomplete keeps its stand-in title, and Home's apps drop it as noise
+  (`home_step: noise`). Once every piece settled, `--apply` gives each such card up to 3 more calls through the same
+  enrichment path, and a later rerun with the same run id tries again. A card still untitled is reported as
+  `untitled`, the account is not `drained`, and the command exits 1.
 - **Two things a historical card can still do today**, as any historical conversation can: appear in a daily recap
   the user creates again for that old day, and trigger the "summary is ready" push when it is among a new owner's
   first three conversations. Check the account's age before its step.
@@ -102,9 +106,10 @@ same report:
 - `held_for_other_reasons`: holds this command never touches;
 - `waiting`: released and not settled yet;
 - `cards`, `short_cards`, `cards_by_state`, and the ids to look at (`short`, `titled_early`, `untitled`);
-- `drained`: nothing is releasable or waiting. Drained with short cards exits 1.
+- `drained`: nothing is releasable or waiting, and no card is untitled. Drained with short cards exits 1, and so
+  does any untitled card.
 
-`--apply` adds `released`, `landed`, `returned` and `stop`: `unreadable`, `not_placing` (the service has the switch,
+`--apply` adds `released`, `landed`, `returned`, `title_retries` and `stop`: `unreadable`, `not_placing` (the service has the switch,
 the tag or the run id off), `stalled` (nothing settled for 30 min) or `other_run`.
 
 The dry run reads no transcript, so a piece whose chain is too short shows as releasable until it is tried once.
@@ -120,8 +125,14 @@ python scripts/missing_target_release.py --uid <uid> --redo
 Undo hides the run's cards from Home (`home_hidden`, reason `placement_undone`). It deletes nothing, and the pieces
 stay as they are, so no word is lost. Like any hidden row, the card can still be found in the date drill-in and in
 search. Cards that are already off Home stay as they are. A card the user edited stays on Home and is counted
-(`user_edited`). Redo lists exactly the cards undo hid, with the same words and titles. Both refuse to run while pieces are in
-flight, and `--apply` refuses while undone cards exist.
+(`user_edited`, any of `OWNER_EDIT_FIELDS`); so does the card a user merge made from a placed card, which keeps the
+run id (`user_merged`). Redo lists exactly the cards undo hid, with the same words and titles. Both refuse to run
+while pieces are in flight, and undo checks again right before each card it hides and once more at the end; a card
+another operator's `--apply` landed meanwhile is listed and hidden too. `--apply` refuses while undone cards exist.
+New ordinary speech never joins an undone card: it gets its own card, as on main.
+
+Undo cannot take back the playback audio already stored, minutes already charged, the title call already made, or
+the card's presence in search and in Home's date view, which still show it.
 
 ## What lands, what stays held
 

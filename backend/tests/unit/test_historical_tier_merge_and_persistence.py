@@ -59,6 +59,13 @@ def test_merging_ordinary_sources_stays_ordinary(monkeypatch):
     assert data.get('processing_tier') is None
 
 
+def test_merging_a_placed_card_keeps_its_run_id_so_undo_counts_the_result(monkeypatch):
+    placed = _source('placed', 2, processing_tier='historical', recovery_run_id='pilot-1')
+    data = _merged(monkeypatch, [placed, _source('recent', 1)])
+    assert data['recovery_run_id'] == 'pilot-1' and data['external_data']['merge_metadata']
+    assert 'recovery_run_id' not in _merged(monkeypatch, [_source('a', 2), _source('b', 1)])
+
+
 def _historical_existing(writer):
     writer.document.update(
         processing_tier='historical',
