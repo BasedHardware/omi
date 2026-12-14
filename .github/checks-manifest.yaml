@@ -1881,6 +1881,12 @@ checks:
     triggers: ["backend-go/scripts/check-dockerignore.py", "backend-go/scripts/test_dockerignore.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "#28241 fixture tests for the Docker COPY/ADD source guard: missing and excluded sources, JSON-form and continued instructions, the repository-root listend context, remote and local ADD, and per-Dockerfile ignore files"
+  - id: go-batch-step0-runner-fixtures
+    command: ["python3", ".github/scripts/test_run_go_batch_step0.py"]
+    triggers: [".github/scripts/run_go_batch_step0.sh", ".github/scripts/test_run_go_batch_step0.py", ".github/workflows/gcp_backend.yml", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    platforms: ["linux"]
+    reason: "SCA-8742 verifies that the Step 0 runner accepts only approved digest-pinned backend images"
   - id: backend-deploy-lever-fixtures
     command: ["python3", ".github/scripts/test_verify_backend_deploy_levers.py"]
     triggers: [".github/workflows/gcp_backend.yml", ".github/scripts/verify_backend_deploy_levers.py", ".github/scripts/test_verify_backend_deploy_levers.py", "backend/deploy/runtime_env.yaml", ".github/checks-manifest.yaml"]
