@@ -7,13 +7,14 @@ import 'package:crypto/crypto.dart';
 /// broadcast subscription would queue notifications in Dart while the WAL
 /// writer waits for disk admission or an index commit.
 class StoragePacketSpool {
-  StoragePacketSpool._(this._writer, this._reader, this._cursor);
+  StoragePacketSpool._(this._writer, this._reader, this._cursor, this._capacity);
 
-  static Future<StoragePacketSpool> open(File file, {required int offset, required int skipFrames}) async {
+  static Future<StoragePacketSpool> open(File file,
+      {required int offset, required int skipFrames, required int capacity}) async {
     final writer = await file.open(mode: FileMode.write);
     try {
       final reader = await file.open();
-      return StoragePacketSpool._(writer, reader, (readPosition: 0, offset: offset, skipFrames: skipFrames));
+      return StoragePacketSpool._(writer, reader, (readPosition: 0, offset: offset, skipFrames: skipFrames), capacity);
     } catch (_) {
       await writer.close();
       rethrow;
@@ -27,6 +28,8 @@ class StoragePacketSpool {
 
   int get offset => _cursor.offset;
   int get skipFrames => _cursor.skipFrames;
+  final int _capacity;
+  int _stagedBytes = 0;
   int _chunkBytes = 0;
 
   int peakRetainedFrameBytes = 0;
@@ -48,6 +51,9 @@ class StoragePacketSpool {
   int addPacket(List<int> packet) {
     _observePacket(packet.length);
     final length = packet.length - 4;
+    final recordBytes = 2 + length;
+    if (_stagedBytes + recordBytes > _capacity) throw StateError('Storage spool capacity exhausted');
+    _stagedBytes += recordBytes;
     _writer.writeByteSync(length >> 8);
     _writer.writeByteSync(length & 0xff);
     // omi-perf-allow: sync-file-io -- One BLE packet per write. Async writes would queue packets in memory.

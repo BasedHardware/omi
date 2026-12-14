@@ -13,6 +13,8 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/connectors/limitless_connection.dart';
 import 'package:omi/services/wals/flash_page_wal_sync.dart';
+import 'package:omi/services/wals/storage_download_checkpoint.dart';
+import 'package:omi/services/wals/storage_packet_spool.dart';
 import 'package:omi/services/wals/storage_sync.dart';
 import 'package:omi/services/wals/device_capture_clock.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
@@ -61,6 +63,9 @@ class _FakeLocalSync implements LocalWalSync {
   Future<void>? addGate;
   Completer<void>? addEntered;
   int? refuseAfter;
+  int? spoolLimit;
+  int spoolReservation = 0;
+  Future<void> Function(Wal)? onRegistered;
   final added = <Wal>[];
   final events = <String>[];
 
@@ -77,8 +82,20 @@ class _FakeLocalSync implements LocalWalSync {
       events.add('addExternalWal:FAIL');
       throw const FileSystemException('index write failed');
     }
+    wal.ownerUid ??= SharedPreferencesUtil().uid;
     added.add(wal);
     events.add('addExternalWal:${wal.filePath}');
+    await onRegistered?.call(wal);
+  }
+
+  @override
+  Future<List<Wal>> getAllWals() async => added;
+
+  @override
+  Future<void Function()?> reserveStorageSpool(int bytes, {required int admittedGeneration}) async {
+    if (spoolLimit != null && bytes > spoolLimit!) return null;
+    spoolReservation += bytes;
+    return () => spoolReservation -= bytes;
   }
 
   @override
@@ -669,6 +686,36 @@ void main() {
     expect(actual.takeBytes(), encodeWalFrames(referenceFrames));
   }
 
+  test('StorageSync startup removes stale spool audio before any BLE read', () async {
+    final stale = File('${tempDir.path}/littlefs_download.spool');
+    await stale.writeAsBytes([1, 2, 3], flush: true);
+    final sync = StorageSyncImpl(_Listener());
+    await sync.start();
+    expect(await stale.exists(), isFalse);
+  });
+
+  test('StorageSync refuses the read when temporary disk admission is denied', () async {
+    final card = _FakeStorageDevice(script: [packetAt(0)]);
+    addTearDown(card.controller.close);
+    final local = _FakeLocalSync()..spoolLimit = 0;
+    final wal = storageWal();
+    await expectLater(storageSyncWith(local, card, wal).syncWal(wal: wal), throwsStateError);
+    expect(card.writes, isEmpty);
+    expect(card.deletes, isEmpty);
+    expect(local.spoolReservation, 0);
+    expect(await File('${tempDir.path}/littlefs_download.spool').exists(), isFalse);
+  });
+
+  test('StorageSync spool refuses an excess packet before writing any of its bytes', () async {
+    final file = File('${tempDir.path}/spool');
+    const capacity = 440 + 2;
+    final spool = await StoragePacketSpool.open(file, offset: 0, skipFrames: 0, capacity: capacity);
+    addTearDown(spool.close);
+    spool.addPacket(packetAt(0));
+    expect(() => spool.addPacket(packetAt(1)), throwsStateError);
+    expect(await file.length(), capacity);
+  });
+
   for (final minutes in [2, 5]) {
     test('StorageSync: ${minutes}min backlog stays within one chunk plus one packet', () async {
       final packetCount = (minutes * framesPerChunk) ~/ framesPerPacket + 1;
@@ -688,10 +735,18 @@ void main() {
         card.onBytes!(packet);
       }
       expect(card.deletes, isEmpty, reason: 'the entire backlog arrived while registration was stalled');
+      final spool = File('${tempDir.path}/littlefs_download.spool');
+      expect(
+        await spool.length(),
+        inInclusiveRange(packetCount * 442, local.spoolReservation),
+        reason: 'the disk reservation covers the entire backlog while registration is stalled',
+      );
       gate.complete();
       await transfer;
 
       expect(card.deletes, [wal.fileNum]);
+      expect(local.spoolReservation, 0);
+      expect(await spool.exists(), isFalse);
       expect(local.added.map((chunk) => chunk.totalFrames).take(minutes), List.filled(minutes, framesPerChunk));
       expect(sync.testPeakRetainedFrameBytes,
           inInclusiveRange(framesPerChunk * frameBytes, framesPerChunk * frameBytes + 444));
@@ -725,6 +780,61 @@ void main() {
     expect(local.added[1].timerStart, wal.timerStart + sdcardChunkSizeSecs);
     await expectFullBufferBytes(local.added, packetCount);
   });
+
+  for (final recoverOnBoot in [false, true]) {
+    test('StorageSync recovers a registered WAL before checkpoint replacement (boot=$recoverOnBoot)', () async {
+      SharedPreferences.setMockInitialValues({'uid': 'littlefs-owner'});
+      await SharedPreferencesUtil.init();
+
+      final registeredCount = recoverOnBoot ? 2 : 1;
+      final packetCount = (registeredCount * framesPerChunk) ~/ framesPerPacket + 1;
+      final wal = storageWal(totalBytes: packetCount * 440, timerStart: 1704067200);
+      final cursor = (await StorageDownloadCheckpoint.forWal(wal))!;
+      final backup = File('${cursor.path}.prior-test');
+      final blockedCheckpoint = Directory(cursor.path);
+      final first = _FakeStorageDevice(script: packets(0, packetCount));
+      addTearDown(first.controller.close);
+      final local = _FakeLocalSync();
+      local.onRegistered = (_) async {
+        if (local.added.length != registeredCount) return;
+        // The WAL is durable and the pending proof is flushed. Fail the atomic
+        // checkpoint rename at exactly the boundary a process kill can cut.
+        if (await cursor.exists()) await cursor.rename(backup.path);
+        await blockedCheckpoint.create();
+      };
+
+      await expectLater(storageSyncWith(local, first, wal).syncWal(wal: wal), throwsException);
+      expect(first.deletes, isEmpty);
+      expect(local.added, hasLength(registeredCount));
+      expect(await File('${cursor.path}.pending').exists(), isTrue);
+      await blockedCheckpoint.delete();
+      if (await backup.exists()) await backup.rename(cursor.path);
+
+      final restored = _FakeLocalSync()..added.addAll(local.added.map((chunk) => Wal.fromJson(chunk.toJson())));
+      if (recoverOnBoot) {
+        final oldPosition = await StorageDownloadCheckpoint.read(cursor, wal.storageTotalBytes);
+        expect(oldPosition?.frames, framesPerChunk);
+        await StorageDownloadCheckpoint.recoverAtStartup([]);
+        expect(await StorageDownloadCheckpoint.read(cursor, wal.storageTotalBytes), oldPosition,
+            reason: 'WAL bytes alone do not prove registration');
+        await StorageDownloadCheckpoint.recoverAtStartup(restored.added);
+        expect((await StorageDownloadCheckpoint.read(cursor, wal.storageTotalBytes))?.frames, 2 * framesPerChunk);
+        expect(await File('${cursor.path}.pending').exists(), isFalse);
+      }
+
+      final resumePacket = packetCount - 1;
+      final retry = _FakeStorageDevice(script: packets(resumePacket, packetCount));
+      addTearDown(retry.controller.close);
+      final listedAgain = storageWal(totalBytes: wal.storageTotalBytes, timerStart: wal.timerStart);
+      await storageSyncWith(restored, retry, listedAgain).syncWal(wal: listedAgain);
+
+      expect(retry.writes.single, [1, 0x11, resumePacket * 440]);
+      expect(retry.deletes, [1]);
+      expect(restored.added.where((chunk) => chunk.totalFrames == framesPerChunk), hasLength(registeredCount));
+      expect(restored.added, hasLength(registeredCount + 1), reason: 'the replay registers only the unwritten tail');
+      await expectFullBufferBytes(restored.added, packetCount);
+    });
+  }
 
   test('StorageSync: a device switch during persistence never issues DELETE on either connection', () async {
     final card = _FakeStorageDevice(

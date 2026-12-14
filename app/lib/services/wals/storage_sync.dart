@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/utils/debug_log_manager.dart';
 import 'package:omi/utils/logger.dart';
 
@@ -422,7 +423,20 @@ class StorageSyncImpl implements StorageSync {
   }
 
   @override
-  void start() {}
+  Future<void> start() => _spoolStartup ??= _removeStaleSpool();
+
+  Future<void>? _spoolStartup;
+
+  static Future<File> _spoolFile() async => File('${(await getTemporaryDirectory()).path}/littlefs_download.spool');
+
+  Future<void> _removeStaleSpool() async {
+    try {
+      final file = await _spoolFile();
+      if (await file.exists()) await file.delete();
+    } catch (e) {
+      Logger.debug('StorageSync: could not clean up the startup spool: $e');
+    }
+  }
 
   @override
   Future stop() async {
@@ -544,7 +558,7 @@ class StorageSyncImpl implements StorageSync {
   Future<void> _removeCheckpoint(Wal wal) async {
     try {
       final checkpoint = await StorageDownloadCheckpoint.forWal(wal);
-      if (checkpoint != null && await checkpoint.exists()) await checkpoint.delete();
+      if (checkpoint != null) await StorageDownloadCheckpoint.remove(checkpoint);
     } catch (e) {
       Logger.debug('StorageSync: checkpoint cleanup failed after device delete: $e');
     }
@@ -605,7 +619,9 @@ class StorageSyncImpl implements StorageSync {
     int fileIndex = 0,
     int totalFiles = 1,
   }) async {
-    final admittedGeneration = _localSync?.sessionGeneration ?? -1;
+    final localSync = _localSync;
+    if (localSync == null) throw StateError('LocalWalSync unavailable for storage download');
+    final admittedGeneration = localSync.sessionGeneration;
     Logger.debug(
       'StorageSync._syncSingleFile: fileNum=${wal.fileNum} size=${wal.storageTotalBytes} offset=${wal.storageOffset}',
     );
@@ -631,22 +647,47 @@ class StorageSyncImpl implements StorageSync {
     final useDeviceTime = useDeviceCaptureTime(wal.timerStart, nowSeconds);
     // An estimated start requires the duration of the entire decoded file.
     // Stage those packets on disk and publish them once the duration is known.
+    final owner = SharedPreferencesUtil().uid;
     final checkpoint = useDeviceTime ? await StorageDownloadCheckpoint.forWal(wal) : null;
+    if (localSync is LocalWalSyncImpl) await localSync.walReady;
+    if (checkpoint != null) {
+      await StorageDownloadCheckpoint.recover(checkpoint, (name) async {
+        for (final candidate in await localSync.getAllWals()) {
+          if (candidate.filePath == name &&
+              await localSync.hasDurableWal(candidate, admittedGeneration: admittedGeneration)) {
+            return candidate;
+          }
+        }
+        return null;
+      });
+    }
     final resume = await StorageDownloadCheckpoint.read(checkpoint, wal.storageTotalBytes);
     wal.storageOffset = resume?.offset ?? 0;
-    final dir = await getTemporaryDirectory();
+    await start();
     if (_isCancelled || attachment != _attachmentGeneration) return false;
-    final spoolFile = File('${dir.path}/littlefs_download.spool');
-    final spool =
-        await StoragePacketSpool.open(spoolFile, offset: wal.storageOffset, skipFrames: resume?.skipFrames ?? 0);
+
+    // In the worst case a packet carries one payload byte and needs two spool
+    // header bytes. The cap is enforced before any part of a packet is written.
+    final capacity = 3 * (wal.storageTotalBytes - wal.storageOffset);
+    final release = await localSync.reserveStorageSpool(capacity, admittedGeneration: admittedGeneration);
+    if (release == null) throw StateError('Storage admission refused for LittleFS packet spool');
+
+    File? spoolFile;
+    StoragePacketSpool? spool;
     try {
-      if (_isCancelled || attachment != _attachmentGeneration) return false;
+      spoolFile = await _spoolFile();
+      spool = await StoragePacketSpool.open(spoolFile,
+          offset: wal.storageOffset, skipFrames: resume?.skipFrames ?? 0, capacity: capacity);
+      if (_isCancelled || attachment != _attachmentGeneration || localSync.sessionGeneration != admittedGeneration) {
+        return false;
+      }
       return await _receiveFile(
         wal,
         connection,
         spool,
         resume: resume,
         checkpoint: checkpoint,
+        owner: owner,
         admittedGeneration: admittedGeneration,
         nowSeconds: nowSeconds,
         useDeviceTime: useDeviceTime,
@@ -655,12 +696,19 @@ class StorageSyncImpl implements StorageSync {
         totalFiles: totalFiles,
       );
     } finally {
-      testPeakRetainedFrameBytes = spool.peakRetainedFrameBytes;
-      await spool.close();
       try {
-        await spoolFile.delete();
-      } on FileSystemException catch (e) {
-        Logger.debug('StorageSync: could not delete packet spool: $e');
+        if (spool != null) {
+          testPeakRetainedFrameBytes = spool.peakRetainedFrameBytes;
+          await spool.close();
+        }
+      } finally {
+        try {
+          if (spoolFile != null && await spoolFile.exists()) await spoolFile.delete();
+        } on FileSystemException catch (e) {
+          Logger.debug('StorageSync: could not delete packet spool: $e');
+        } finally {
+          release();
+        }
       }
     }
   }
@@ -671,6 +719,7 @@ class StorageSyncImpl implements StorageSync {
     StoragePacketSpool spool, {
     required StorageDownloadPosition? resume,
     required File? checkpoint,
+    required String owner,
     required int admittedGeneration,
     required int nowSeconds,
     required bool useDeviceTime,
@@ -701,20 +750,27 @@ class StorageSyncImpl implements StorageSync {
           final available = receivedFrames - durableFrames;
           final count = available >= chunkSize ? chunkSize : available;
           try {
+            StorageDownloadPosition? prepared;
             await _writeChunkDurably(wal, spool.readChunk(count), start + durableFrames ~/ fps, admittedGeneration,
-                clockRun: clockRun);
+                clockRun: clockRun,
+                beforeRegistration: checkpoint == null
+                    ? null
+                    : (chunk) async {
+                        if (hasParseGap) return;
+                        final position = (
+                          offset: spool.offset,
+                          skipFrames: spool.skipFrames,
+                          frames: durableFrames + count,
+                          packetDigest: spool.packetDigest,
+                        );
+                        await StorageDownloadCheckpoint.prepare(checkpoint, position, chunk, owner);
+                        prepared = position;
+                      });
             durableFrames += count;
-            if (checkpoint != null && !hasParseGap) {
-              await StorageDownloadCheckpoint.write(
-                checkpoint,
-                (
-                  offset: spool.offset,
-                  skipFrames: spool.skipFrames,
-                  frames: durableFrames,
-                  packetDigest: spool.packetDigest
-                ),
-              );
-              wal.storageOffset = spool.offset;
+            final position = prepared;
+            if (position != null) {
+              await StorageDownloadCheckpoint.commit(checkpoint!, position);
+              wal.storageOffset = position.offset;
             }
           } finally {
             spool.releaseChunk();
@@ -753,7 +809,7 @@ class StorageSyncImpl implements StorageSync {
 
     _storageStream = await connection.getBleStorageBytesListener(
       onStorageBytesReceived: (List<int> value) {
-        if (_isCancelled) {
+        if (_isCancelled || _localSync?.sessionGeneration != admittedGeneration) {
           unawaited(_requestFirmwareStopSync());
           if (!completer.isCompleted) {
             completer.completeError(Exception('Sync cancelled by user'));
@@ -925,7 +981,7 @@ class StorageSyncImpl implements StorageSync {
 
     await writer;
     if (resumeMismatch) {
-      await checkpoint!.delete();
+      await StorageDownloadCheckpoint.remove(checkpoint!);
       wal.storageOffset = 0;
       return false;
     }
@@ -961,7 +1017,7 @@ class StorageSyncImpl implements StorageSync {
   int _storageFileSeq = 0;
 
   Future<void> _writeChunkDurably(Wal wal, Iterable<List<int>> chunk, int timerStart, int admittedGeneration,
-      {String? clockRun}) async {
+      {String? clockRun, Future<void> Function(Wal)? beforeRegistration}) async {
     final localSync = _localSync;
     if (localSync == null) throw StateError('LocalWalSync unavailable; chunk cannot be proven durable');
     await localSync.persistDeviceChunk(
@@ -970,6 +1026,8 @@ class StorageSyncImpl implements StorageSync {
         timerStart: timerStart,
         admittedGeneration: admittedGeneration,
         clockRun: clockRun,
+        beforeRegistration: beforeRegistration,
+        stampFileDigest: beforeRegistration != null,
         nextCollisionSequence: () => _storageFileSeq++);
   }
 }
