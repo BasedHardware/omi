@@ -3539,8 +3539,12 @@ def test_every_blobless_checkout_in_every_workflow_retries_its_hydration():
     workflows = sorted((BACKEND_DIR.parent / ".github/workflows").glob("*.yml"))
     assert workflows, "no workflows found to sweep"
     gaps: list[str] = []
+    loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
     for path in workflows:
-        document = yaml.safe_load(path.read_text(encoding="utf-8"))
+        text = path.read_text(encoding="utf-8")
+        if "blob:none" not in text:
+            continue
+        document = yaml.load(text, Loader=loader)
         if not isinstance(document, dict):
             continue
         gaps.extend(f"{path.name}: {gap}" for gap in _blobless_checkout_recovery_gaps(document))
