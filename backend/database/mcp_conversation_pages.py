@@ -142,10 +142,15 @@ def get_mcp_conversation_cards(
     query = query.order_by('created_at', direction=firestore.Query.DESCENDING).select(
         _card_field_paths(extra_field_paths)
     )
-    window = query.limit(limit).offset(offset)
+    # Home-hidden rows are dropped in Python, so a raw Firestore offset would skip hidden and
+    # visible rows alike and repeat visible cards across offset pages: count the skip in listed rows.
+    skip = offset if hide_home else 0
+    offset -= skip
+    want = limit + skip
+    window = query.limit(want).offset(offset)
     conversations: List[Dict[str, Any]] = []
     scanned = 0
-    window_size = limit
+    window_size = want
     try:
         while True:
             fetched = 0
@@ -165,17 +170,17 @@ def get_mcp_conversation_cards(
             scanned += fetched
             if (
                 read_cap is not None
-                and len(conversations) < limit
+                and len(conversations) < want
                 and fetched == window_size
                 and last_doc is not None
-                and scanned >= limit + MCP_CARD_PAGE_SCAN_BUDGET
+                and scanned >= want + MCP_CARD_PAGE_SCAN_BUDGET
             ):
                 _require_cursor()
             if (
-                len(conversations) >= limit
+                len(conversations) >= want
                 or fetched < window_size
                 or last_doc is None
-                or scanned >= limit + MCP_CARD_PAGE_SCAN_BUDGET
+                or scanned >= want + MCP_CARD_PAGE_SCAN_BUDGET
             ):
                 break
             last_created_at = (last_doc.to_dict() or {}).get('created_at')
@@ -188,7 +193,7 @@ def get_mcp_conversation_cards(
                     _require_cursor()
                 # Refill only missing slots, rather than discarding an entire
                 # second page's surplus visible cards after paying for them.
-                window_size = min(limit - len(conversations), remaining)
+                window_size = min(want - len(conversations), remaining)
             window = (
                 query.order_by('__name__', direction=firestore.Query.DESCENDING)
                 .limit(window_size)
@@ -196,7 +201,7 @@ def get_mcp_conversation_cards(
             )
     except ListReadBudgetExhausted:
         pass
-    return conversations[:limit]
+    return conversations[skip:want]
 
 
 @prepare_for_read(decrypt_func=prepare_mcp_card_for_read)
@@ -362,11 +367,12 @@ def get_mcp_conversation_ingest_page(
                     alive = arrival >= active_since or (isinstance(written, datetime) and written >= active_since)
                     if alive and arrival >= earliest_pin:
                         pin = arrival if pin is None else min(pin, arrival)
-                    elif len(pending) < MCP_INGEST_PENDING_IDS_MAX and is_listed_card(
-                        row, hide_home=hide_home, kind=kind
-                    ):
+                    elif is_listed_card(row, hide_home=hide_home, kind=kind):
                         # Only cards a product read would show; hidden rows (merge sources,
                         # dream duplicates, bridge-pending captures) are never named.
+                        if len(pending) == MCP_INGEST_PENDING_IDS_MAX:
+                            # Never drop a stale card: end the page before it so the next page names it.
+                            return rows, position, pin, True, pending
                         pending.append(doc.id)
                 if status == 'completed' and is_listed_card(row, hide_home=hide_home, kind=kind):
                     if len(rows) == limit:

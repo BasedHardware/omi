@@ -122,8 +122,12 @@ def test_pending_ids_are_bounded(feed):
     old = now - timedelta(hours=3)
     for i in range(mcp_conversation_pages.MCP_INGEST_PENDING_IDS_MAX + 5):
         rows[f'stuck-{i:02d}'] = _card(old + timedelta(seconds=i), 'merging', _written=old)
-    page = _ingest((now - timedelta(days=1)).isoformat())
+    since = (now - timedelta(days=1)).isoformat()
+    page = _ingest(since)
     assert len(page['pending_ids']) == mcp_conversation_pages.MCP_INGEST_PENDING_IDS_MAX
+    # The overflow is not dropped: the page ends before it and the next page names it.
+    rest = _ingest(since, cursor=page['next_cursor'])
+    assert page['pending_ids'] + rest['pending_ids'] == sorted(k for k in rows if k.startswith('stuck-'))
 
 
 def test_hidden_stalled_rows_are_never_named(feed):
@@ -429,7 +433,7 @@ def cards(monkeypatch):
     query = client.collection.return_value.document.return_value.collection.return_value
     for method in ('where', 'order_by', 'select'):
         getattr(query, method).return_value = query
-    state = {'limit': None, 'after': None}
+    state = {'limit': None, 'after': None, 'offset': 0}
 
     def limit(n):
         state['limit'] = n
@@ -443,14 +447,14 @@ def cards(monkeypatch):
         ordered = sorted(((row['created_at'], cid) for cid, row in rows.items()), reverse=True)
         if state['after'] is not None:
             ordered = [key for key in ordered if key < state['after']]
-        state['after'] = None
+        skip, state['after'], state['offset'] = state['offset'], None, 0
         return [
             SimpleNamespace(id=cid, update_time=None, to_dict=lambda cid=cid: dict(rows[cid]))
-            for _, cid in ordered[: state['limit']]
+            for _, cid in ordered[skip : skip + state['limit']]
         ]
 
     query.limit.side_effect = limit
-    query.offset.side_effect = lambda n: query
+    query.offset.side_effect = lambda n: state.update(offset=n) or query
     query.start_after.side_effect = start_after
     query.document.side_effect = lambda cid: cid
     query.stream.side_effect = stream
@@ -482,6 +486,15 @@ def test_default_list_leaves_out_cards_home_hides_and_pages_through_them(cards):
     assert listed == [f'c{i:02d}' for i in range(0, 30, 3)]
     assert all(page['conversations'] for page in pages)  # no empty page while has_more
     assert all(c['shown_on_home'] is True and c['kind'] == 'conversation' for p in pages for c in p['conversations'])
+
+
+def test_default_offset_counts_listed_cards_not_hidden_rows(cards):
+    # Newest first: hidden h0, then visible v1..v3. A raw offset would skip h0 and v1 and repeat v2.
+    cards.update(h0=_stored(0, home_hidden=True), v1=_stored(1), v2=_stored(2), v3=_stored(3))
+    first = conversations.get_conversations(OWNER, {'limit': 2})
+    second = conversations.get_conversations(OWNER, {'limit': 2, 'offset': 2})
+    assert [c['id'] for c in first['conversations']] == ['v1', 'v2']
+    assert [c['id'] for c in second['conversations']] == ['v3']
 
 
 def test_include_hidden_lists_every_card_with_its_home_flag(cards):
