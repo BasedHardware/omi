@@ -25,6 +25,13 @@ title. Late speech before or inside a published card already joined it (`late_ab
 - the tail never runs past another card's start, over a line another row owns, or more than 90 minutes from the
   card's start, and never joins a card already past the main size budget (`v3_size_extended`).
 
+A short late piece within the silence boundary of a card in the same planned window now joins that card instead
+of becoming a short card that `visibility.hide_short_beside` hides beside it. Four lab scenarios that pinned the
+split (`home_short_before_full`, `home_settled_card_keeps_its_place`, `sync_safety_copy_japanese_batch_late`,
+`sync_second_file_five_minutes_later_unlisted`) now expect one card. `home_short_beside_conversation` runs with
+the switch off, so `hide_short_beside` stays covered for every fragment the join cannot take: an ended or day-old
+card, a fallback window, or the switch off.
+
 A joined tail rewrites the notes only when it is large enough for `late_absorb.late_rewrite` (100 words or 10% of
 the card), the same budget as late speech before a card. Duplicate tail cards published before this change stay as
 they are.

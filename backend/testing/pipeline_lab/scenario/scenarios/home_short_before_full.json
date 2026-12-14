@@ -1,6 +1,6 @@
 {
   "name": "home_short_before_full",
-  "description": "A real short talk publishes first. A full neighbour arrives later. An isolated tiny background fragment stays off Home and an isolated short talk stays listed.",
+  "description": "A real short talk publishes first. Its full continuation (148 s later, the same planned conversation) lands later and joins the short talk's card (CONVERSATIONS_V3_ONE_STRETCH_MERGE, 2026-12-14); before, the short card left Home beside a separate full card. An isolated tiny background fragment stays off Home and an isolated short talk stays listed.",
   "origins": [
     {
       "id": "Device",
@@ -110,8 +110,12 @@
     },
     {
       "conversation_of": "Short",
-      "on_home": false,
-      "hidden_reason": "below_word_minimum"
+      "recordings": [
+        "Short",
+        "Full"
+      ],
+      "on_home": true,
+      "holders": 1
     },
     {
       "conversation_of": "Noise",

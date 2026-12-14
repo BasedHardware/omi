@@ -1,6 +1,6 @@
 {
   "name": "sync_safety_copy_japanese_batch_late",
-  "description": "Combined regression shape (#28424): unspaced Japanese speech where the device-sync safety copy arrives after the live card is finished and carries final:batch: scopes. The overlapping sync lines are hidden on the finished card (17 lines, at most 258 words) and the trailing line forms a hidden below_word_minimum card containing only the new 16 Japanese characters.",
+  "description": "Combined regression shape (#28424): unspaced Japanese speech where the device-sync safety copy arrives after the live card is finished and carries final:batch: scopes. The overlapping sync lines stay hidden on the finished card, and the one trailing line of new speech (16 Japanese characters) joins that card (CONVERSATIONS_V3_ONE_STRETCH_MERGE, 2026-12-14): 18 lines, at most 272 words. Before, it formed a hidden below_word_minimum card of its own.",
   "account": {
     "private_cloud_sync_enabled": false
   },
@@ -117,20 +117,19 @@
       ],
       "visible": true,
       "on_home": true,
-      "lines": 17,
-      "max_words": 258
+      "lines": 18,
+      "max_words": 272
     },
     {
-      "label": "trailing_card_trimmed_to_new_speech",
+      "label": "trailing_line_joins_the_finished_card",
       "conversation_of": "F",
-      "recordings": [
+      "recordings_include": [
+        "A",
         "F"
       ],
-      "visible": false,
-      "on_home": false,
-      "hidden_reason": "below_word_minimum",
-      "lines": 1,
-      "max_words": 16
+      "visible": true,
+      "on_home": true,
+      "holders": 1
     }
   ]
 }
