@@ -103,6 +103,7 @@ from utils.observability.reasons import (
     AppReviewConfigReason,
     PusherPcmErrorReason,
     PusherPcmStage,
+    PusherTriggerAuthOutcome,
     ReasonFamily,
     reason_label,
 )
@@ -124,6 +125,18 @@ PUSHER_STORAGE_PCM_ERRORS_TOTAL = Counter(
 for _pcm_error in PusherPcmErrorReason:
     PUSHER_STORAGE_PCM_ERRORS_TOTAL.labels(
         reason=reason_label(ReasonFamily.PUSHER_PCM, _pcm_error, PusherPcmErrorReason)
+    )
+
+# Trigger-stream shared-secret outcomes (SCA-8182). Before PUSHER_SHARED_SECRET_REQUIRED
+# is turned on, every outcome other than `verified` must read zero.
+PUSHER_TRIGGER_AUTH_TOTAL = Counter(
+    'omi_pusher_trigger_auth_total',
+    'Pusher trigger-stream handshakes by shared-secret outcome',
+    ['outcome'],
+)
+for _auth_outcome in PusherTriggerAuthOutcome:
+    PUSHER_TRIGGER_AUTH_TOTAL.labels(
+        outcome=reason_label(ReasonFamily.PUSHER_TRIGGER_AUTH, _auth_outcome, PusherTriggerAuthOutcome)
     )
 
 PUSHER_QUEUE_DROPS = Counter(

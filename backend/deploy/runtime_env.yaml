@@ -744,6 +744,10 @@ environments:
             secret:
               name: dev-omi-backend-secrets
               key: SONIOX_API_KEY
+          PUSHER_SHARED_SECRET:
+            secret:
+              name: dev-omi-backend-secrets
+              key: PUSHER_SHARED_SECRET
           GOOGLE_MAPS_API_KEY:
             secret:
               name: dev-omi-backend-secrets

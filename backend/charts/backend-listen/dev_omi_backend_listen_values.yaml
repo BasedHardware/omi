@@ -421,6 +421,15 @@ env:
         name: dev-omi-backend-secrets
         key: SONIOX_API_KEY
         optional: true
+  # Trigger-stream shared secret (SCA-8182), mounted identically on backend-listen
+  # (sends X-Pusher-Secret) and pusher (verifies it). Optional until the Secret
+  # Manager key exists and is synced; PUSHER_SHARED_SECRET_REQUIRED gates refusal.
+  - name: PUSHER_SHARED_SECRET
+    valueFrom:
+      secretKeyRef:
+        name: dev-omi-backend-secrets
+        key: PUSHER_SHARED_SECRET
+        optional: true
   - name: FAL_KEY
     valueFrom:
       secretKeyRef:
