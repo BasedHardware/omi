@@ -112,14 +112,17 @@ def plan(snapshot: dict, name: str, from_weight: int, to_weight: int) -> dict:
 def gate(observation: dict, name: str, revision: str, weight: int) -> dict:
     """canary.py's SLO gate over the whole wave, plus a parity sample for every GET route.
 
-    `non_get` counts requests on the wave's paths whose method is neither GET nor HEAD.
+    `non_get` counts requests on the wave's paths whose method is neither GET nor HEAD. Each
+    must be a 405, a 404 (a path under a wave `/*` that neither service mounts) or a counted
+    preflight.
     """
     w = wave(name)
     sampled = set(observation.get('parity', {}).get('routes_sampled', []))
     missing = tuple(f"parity:{r['method']} {r['pattern']}" for r in w['routes']
                     if r['method'] == 'GET' and f"{r['method']} {r['pattern']}" not in sampled)
     return canary.evaluate(observation, revision, weight, in_scope=observation.get('wave') == name,
-                           stages=STAGES, slo=SLO, inverse=CONTRACT['inverseWeight'], thin_extra=missing)
+                           stages=STAGES, slo=SLO, inverse=CONTRACT['inverseWeight'], thin_extra=missing,
+                           served_nothing=('status_405', 'status_404'))
 
 
 def values(name: str) -> dict:

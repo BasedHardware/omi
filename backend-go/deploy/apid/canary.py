@@ -57,7 +57,27 @@ def _fallthrough(matcher: dict, path: str = PATH, rules: list | None = None) -> 
     return service
 
 
+def _to_apid(r: dict) -> bool:
+    weighted = r.get('routeAction', {}).get('weightedBackendServices', [])
+    return r.get('service') == TARGET or any(w.get('backendService') == TARGET and w.get('weight') for w in weighted)
+
+
 def current_weight(snapshot: dict) -> int:
+    """The update-policy stage, refusing while any other rule sends traffic to apid.
+
+    gcp_backend.yml's apid-install and apid-rollback guard calls this, so a live domain-unit
+    wave (wave_plan.py) blocks a pod roll just as the update-policy route does.
+    """
+    weight = stage(snapshot)
+    matcher = _matcher(snapshot)
+    others = [r for r in matcher.get('pathRules', []) if PATH not in r['paths'] and _to_apid(r)]
+    if matcher.get('defaultService') == TARGET or others:
+        raise ValueError('other URL-map rules route traffic to apid; plan every wave_plan.py wave to 0 first')
+    return weight
+
+
+def stage(snapshot: dict) -> int:
+    """The update-policy stage alone: other apid rules do not block stepping this route."""
     matcher = _matcher(snapshot)
     if _fallthrough(matcher) != INCUMBENT:
         raise ValueError('the canary path does not fall through to the backend incumbent')
@@ -78,7 +98,7 @@ def plan(snapshot: dict, from_weight: int, to_weight: int) -> dict:
         raise ValueError('a forward change must advance one stage')
     if to_weight < from_weight and to_weight != CONTRACT['inverseWeight']:
         raise ValueError('a backward change must return to weight 0')
-    if current_weight(snapshot) != from_weight:
+    if stage(snapshot) != from_weight:
         raise ValueError('the live route differs from the expected stage')
     matchers = deepcopy(snapshot['pathMatchers'])
     matcher = _matcher({**snapshot, 'pathMatchers': matchers})
@@ -115,7 +135,7 @@ def gate(observation: dict, revision: str, weight: int) -> dict:
 
 
 def evaluate(observation: dict, revision: str, weight: int, *, in_scope: bool, stages: tuple, slo: dict,
-             inverse: int, thin_extra: tuple = ()) -> dict:
+             inverse: int, thin_extra: tuple = (), served_nothing: tuple = ('status_405',)) -> dict:
     """The gate shared by the update-policy canary and the domain-unit waves (wave_plan.py)."""
     if weight not in stages[1:]:
         raise ValueError('the gate runs only at a positive stage')
@@ -154,7 +174,7 @@ def evaluate(observation: dict, revision: str, weight: int, *, in_scope: bool, s
             if not str(headers.get(name, '')).startswith(prefix):
                 breaches.append('header:' + name)
     preflights = _count(non_get[slo['corsPreflight']['countField']])
-    if _count(non_get['status_405']) + preflights != _count(non_get['requests']):
+    if sum(_count(non_get[f]) for f in served_nothing) + preflights != _count(non_get['requests']):
         breaches.append('method')
     if breaches:
         return {'decision': 'ROLLBACK', 'to_weight': inverse, 'reasons': breaches}

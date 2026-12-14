@@ -217,13 +217,16 @@ marker, a get.
    `/v4/listen`, `/v2/sync-local-files/*` and other services' rules are never touched.
 4. After each window run `python3 wave_plan.py gate OBS.json --wave 2A --revision <rev> --weight 10`.
    The observation is `canary.py`'s shape with `"wave": "2A"` in place of `path`. It also carries
-   `parity.routes_sampled` (`"GET <pattern>"` strings). The limits are `canary.json`'s, except that
+   `parity.routes_sampled` (`"GET <pattern>"` strings) and `canary.non_get.status_404` (a non-GET
+request under a wave `/*` that neither service mounts). The limits are `canary.json`'s, except that
    the content type is left to parity, because a wave mixes XML, redirects and JSON. Here
    `non_get` counts methods other than GET and HEAD. Every GET route needs a parity sample, else
    HOLD. Any breach returns `ROLLBACK`; the inverse from any stage is `plan --to-weight 0`.
 
-`apid-install` (unchanged) refuses to install while the update-policy path routes to apid. Any
-values change therefore costs a round trip once update-policy serves, 2A's `GITHUB_TOKEN`
-included: plan update-policy and every wave to 0, install, then re-stage. The cheaper order is
+`apid-install` and `apid-rollback` refuse while the URL map sends any traffic to apid. Their guard
+(`canary.current_weight`) checks the update-policy stage and fails on any other rule with an apid
+share, so a live wave blocks a pod roll. `canary.plan` still steps update-policy on its own. Any
+values change therefore costs a round trip once a route serves, 2A's `GITHUB_TOKEN` included:
+plan update-policy and every wave to 0, install, then re-stage. The cheaper order is
 to land a wave's values before its routes go live. Never drop a unit from the allowlist while a
 wave still routes to it.

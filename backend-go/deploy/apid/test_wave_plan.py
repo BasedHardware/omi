@@ -200,7 +200,7 @@ def test_plan_walks_every_wave_stage_and_back_to_zero(name):
     for before, after in zip(wave_plan.STAGES, wave_plan.STAGES[1:]):
         live = apply(live, wave_plan.plan(live, name, before, after))
         assert wave_plan.current_weight(live, name) == after
-        assert canary.current_weight(live) == 100
+        assert canary.stage(live) == 100
         assert apply(live, wave_plan.plan(live, name, after, 0)) == start
     assert live["pathMatchers"][0]["pathRules"][-1] == {"paths": wave_plan.paths(wave_plan.wave(name)), "service": canary.TARGET}
 
@@ -292,7 +292,7 @@ def observation(name="2A", weight=10, **changes):
     obs = {
         "wave": name, "weight": weight, "revisions": [REVISION], "window_minutes": 60,
         "canary": {"requests": 1000, "status_5xx": 0, "p99_ms": 120,
-                   "non_get": {"requests": 2, "status_405": 2, "options_status_200_or_400": 0}},
+                   "non_get": {"requests": 3, "status_405": 2, "status_404": 1, "options_status_200_or_400": 0}},
         "incumbent": {"requests": 9000, "status_5xx": 1, "p99_ms": 150},
         "parity": {"samples": 50, "body_mismatches": 0, "header_mismatches": 0,
                    "canary_headers": {"Content-Type": "application/xml"},
@@ -325,7 +325,7 @@ def test_gate_holds_until_every_get_route_has_a_parity_sample():
     ({"canary__status_5xx": 2}, "5xx"),
     ({"canary__p99_ms": 400}, "p99"),
     ({"parity__body_mismatches": 1}, "parity"),
-    ({"canary__non_get": {"requests": 2, "status_405": 1, "options_status_200_or_400": 0}}, "method"),
+    ({"canary__non_get": {"requests": 3, "status_405": 1, "status_404": 1, "options_status_200_or_400": 0}}, "method"),
 ])
 def test_gate_rolls_back_the_whole_wave_on_any_breach(changes, reason):
     result = wave_plan.gate(observation(**changes), "2A", REVISION, 10)
@@ -363,3 +363,28 @@ def test_cli(tmp_path):
     assert subprocess.run([*cli, "audit", tmp_path / "apid.json", tmp_path / "py.json"], capture_output=True).returncode == 1
     assert subprocess.run([*cli, "plan", tmp_path / "map.json", "--wave", "2A", "--from-weight", "0", "--to-weight", "100"],
                           capture_output=True).returncode == 2
+
+
+# --- The apid-install guard ------------------------------------------------------------------
+
+@pytest.mark.parametrize("weight", [10, 100])
+def test_install_guard_refuses_while_any_wave_routes_to_apid(weight):
+    # gcp_backend.yml refuses apid-install and apid-rollback on canary.current_weight != 0 or an error.
+    live = snapshot()
+    live = apply(live, wave_plan.plan(live, "2A", 0, 10))
+    if weight == 100:
+        live = apply(live, wave_plan.plan(live, "2A", 10, 100))
+    with pytest.raises(ValueError, match="route traffic to apid"):
+        canary.current_weight(live)
+    # The update-policy route still steps and inverts on its own.
+    assert canary.stage(live) == 0
+    stepped = apply(live, canary.plan(live, 0, 1))
+    assert canary.stage(apply(stepped, canary.plan(stepped, 1, 0))) == 0
+    # Inverting the wave clears the guard.
+    assert canary.current_weight(apply(live, wave_plan.plan(live, "2A", weight, 0))) == 0
+
+
+def test_install_guard_ignores_rules_with_no_apid_share():
+    zero = {"paths": ["/v1/other"], "routeAction": {"weightedBackendServices": [
+        {"backendService": canary.INCUMBENT, "weight": 100}, {"backendService": canary.TARGET, "weight": 0}]}}
+    assert canary.current_weight(snapshot(zero)) == 0
