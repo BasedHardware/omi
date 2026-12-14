@@ -108,10 +108,13 @@ def collapse_script_loop(text: str) -> tuple[str, int]:
 
 def _min_run(key: str, short: bool) -> float:
     """Copies in a row that prove a loop of the normalized clause ``key``; infinity when none can. A clause under
-    REPEAT_MIN_WORDS words is a loop only when ``short`` allows it."""
+    REPEAT_MIN_WORDS words is a loop only when ``short`` allows it, and never in unspaced script (はい, 对: real
+    backchannel in Japanese and Chinese)."""
     if text_word_count(key) >= REPEAT_MIN_WORDS:
         return REPEAT_MIN_RUN
-    return SHORT_REPEAT_MIN_RUN if short and junk_loop_guards_enabled() else float('inf')
+    if short and junk_loop_guards_enabled() and not has_unspaced_script(key):
+        return SHORT_REPEAT_MIN_RUN
+    return float('inf')
 
 
 def short_loop_unit(text: str) -> tuple[str, int] | None:

@@ -48,8 +48,8 @@ anyway: a card locks only after a silence at least as long as the join's pause l
   owner (`_positively_not_owner`, the #27687 rule) keeps one copy. This applies inside a segment and across
   consecutive segments that say nothing else. A segment whose speaker identity is unresolved keeps every copy: it
   may be the owner's real speech. Runs of 3 to 7 copies ("yeah. yeah. yeah.") are backchannel and stay. Clauses of
-  three or more words keep the existing rule of 3. A clause in unspaced script (はい, 对) never collapses here: in
-  Japanese and Chinese it is real backchannel.
+  three or more words keep the existing rule of 3. A clause in unspaced script (はい, 对) never collapses and
+  always counts in full on Home: in Japanese and Chinese it is real backchannel.
 - `visibility.hide_fragments`: a listed short card counts such a loop once against the 20-word fragment floor when
   no recognised or hand-labelled owner said it, unresolved speakers included ("Takk." ×40, card 973da180). The
   transcript keeps every copy; the card leaves Home, hidden, not deleted. It also counts only its non-script words
@@ -82,7 +82,8 @@ narration, narrator, announcer, sign-off, lyrics: `_MEDIA_TOPIC`) counts only be
 the wearer-uncertain rule. The card is hidden, kept, retrievable and out of
 the life graph. Before this rule, the wearer-uncertain rule promoted such a chapter to a listed conversation. The
 stored `outline_kind` stays as the outline said, and a card stored as such media stays media when a later pass
-re-plans it from its stored title. "Video call" is not media. The word list is English, so a non-English outline
+re-plans it under another title, but only while its stored title or overview still names a recording by the same
+test, so a card an earlier word list made media is judged again. "Video call" is not media. The word list is English, so a non-English outline
 line keeps its kind.
 
 ## No follow-ups on dictation (`CONVERSATIONS_V3_FOLLOWUPS_SKIP_DICTATION`)

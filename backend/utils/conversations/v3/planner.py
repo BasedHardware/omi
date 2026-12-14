@@ -753,19 +753,32 @@ _MEDIA_HEARD = re.compile(
 _NOTES_FIELDS = ('overview', 'sections', 'participants', 'gist')
 
 
+def _names_recording(text):
+    return bool(_MEDIA_SOURCE.search(text) or (_MEDIA_TOPIC.search(text) and _MEDIA_HEARD.search(text)))
+
+
 def media_kind(window, existing=None):
     """The window's kind for Home: ``media`` for a ``background`` chapter whose outline title or line names a
     recording (``CONVERSATIONS_V3_MEDIA_FROM_OUTLINE_WORDS``): a played announcement or audio guide, or media
-    (video, advertisement, narration, …) named beside a cue that it is being heard, never a talk about media. Wearer uncertainty then never lists it as a conversation. Hidden like every media card, kept and retrievable. A card stored as such media stays media
-    when a later pass re-plans it from its stored title. Every other kind is the outline's."""
+    (video, advertisement, narration, …) named beside a cue that it is being heard, never a talk about media.
+    Wearer uncertainty then never lists it as a conversation. Hidden like every media card, kept and retrievable.
+    A card stored as background-made media stays media when a later pass re-plans it under another title, but only
+    while its stored title or overview still names a recording by the same test. Every other kind is the outline's."""
     kind = window.get('outline_kind', window['kind'])
     if kind != 'background' or not media_from_outline_words_enabled():
         return kind
-    if (existing or {}).get('kind') == 'media' and (existing or {}).get('outline_kind') == 'background':
+    if _names_recording(f"{window.get('title') or ''} {window.get('line') or ''}"):
         return 'media'
-    described = f"{window.get('title') or ''} {window.get('line') or ''}"
-    heard = _MEDIA_SOURCE.search(described) or (_MEDIA_TOPIC.search(described) and _MEDIA_HEARD.search(described))
-    return 'media' if heard else kind
+    stored = existing or {}
+    structured = stored.get('structured')
+    if (
+        stored.get('kind') == 'media'
+        and stored.get('outline_kind') == 'background'
+        and isinstance(structured, dict)
+        and _names_recording(f"{structured.get('title') or ''} {structured.get('overview') or ''}")
+    ):
+        return 'media'
+    return kind
 
 
 def _notes_lost_span(existing, start, end):

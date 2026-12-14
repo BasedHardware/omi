@@ -69,6 +69,16 @@ def test_takk_card_leaves_home_as_a_fragment(speaker):
     assert row['transcript_segments'] == kept  # Home only: hidden, not rewritten
 
 
+@pytest.mark.parametrize('speaker', [said, other], ids=['unresolved', 'non_owner'])
+def test_unspaced_script_short_loop_counts_every_copy(speaker):
+    # はい ten times inside one segment is Japanese backchannel: neither the projection nor Home's count drops a copy.
+    segments = [speaker('はい。' * 10, 0, 20), speaker('We should book the train before Friday then.', 20, 30)]
+    assert pre_filter.collapse_segments(segments, language='ja') == (segments, 0)
+    row = card('hai', 30, segments, language='ja')
+    assert visibility._fragment_words(row) == visibility._words(row) >= visibility.UNCERTAIN_FRAGMENT_WORDS
+    assert visibility.hide_fragments([row], {}) == []
+
+
 def test_owner_loop_counts_every_word_on_home():
     row = card('yes', 60, [said('Yes. ' * 25, 0, 60, is_user=True)])
     assert visibility.hide_fragments([row], {}) == []
@@ -270,9 +280,21 @@ def test_other_chapters_keep_the_outline_kind(window):
     assert planner.media_kind(window) == window['kind']
 
 
-def test_stored_media_stays_media_when_re_planned_from_its_stored_title():
-    stored = {'kind': 'media', 'outline_kind': 'background'}
+def test_stored_media_stays_media_when_re_planned_under_another_title():
+    stored = {'kind': 'media', 'outline_kind': 'background', 'structured': {'title': 'Foldable iPhone Review Video'}}
     assert planner.media_kind({'kind': 'background', 'title': 'Phone impressions', 'line': ''}, stored) == 'media'
+
+
+def test_stored_media_the_tightened_words_no_longer_name_is_re_judged():
+    # Made media by an earlier word list ("advertisement" alone): a rebuild lists it again under uncertainty.
+    stored = {
+        'kind': 'media',
+        'outline_kind': 'background',
+        'structured': {'title': 'Advertisement campaign brainstorm', 'overview': 'They pitch slogans.'},
+    }
+    window = {'kind': 'background', 'title': 'Advertisement campaign brainstorm', 'line': 'They pitch slogans.'}
+    assert planner.media_kind(window, stored) == 'background'
+    assert planner.media_kind(window, {'kind': 'media', 'outline_kind': 'background'}) == 'background'
 
 
 def test_media_from_outline_words_off_keeps_background(monkeypatch):
