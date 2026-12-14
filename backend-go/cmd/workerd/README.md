@@ -163,9 +163,12 @@ Owners take turns within each group. At most four distinct sessions run at
 once. A failed attempt waits 30 seconds before this replica tries again.
 The recording rollover delay remains ten minutes.
 
-Discovery checks three windows of up to 128 sessions each. Two cover recent
-intake and the oldest dirty results. The third walks the session primary key,
-advancing even on a page with no eligible work. A restart resets this cursor,
+Discovery checks four windows of up to 128 sessions each. Two cover recent
+intake and the oldest dirty results. A third walks unsummarized sessions by
+intake so failed uploads with no dirty clock can retire. The fourth walks
+session keys, including ties and later results on summarized sessions. It
+advances past attempted and ineligible work but retains eligible overflow
+for the next pass. A restart resets cursors,
 owner turns and cooldowns. The session revision, privacy checks, subject lock
 and handback barrier still govern every attempt.
 
@@ -177,6 +180,9 @@ not prove a transcript reached a conversation.
 | Rule | Test |
 | --- | --- |
 | Failed writes wait while fresh and catch-up sessions progress | `TestPublishPassProtectsFreshAndRetriesAfterFailure` |
+| A slow pass cannot let older failures monopolize one owner | `TestPublishSlowPoisonDoesNotStarveSameOwner` |
+| Erasure leaves a peer intact and rejects stale replay after restart | `TestPublicationEraseRaceKeepsPeerAndRefusesStaleReplay` |
+| Drained uploads retire beyond the recent intake window and the summarized archive | `TestPublishRetiresDrainedOutsideRecentWindow` |
 | An idle class lends its slots and owners rotate | `TestPublishRotatesOwnersAndBorrowsVacancies` |
 | A quiet owner progresses behind a failing prefix during fresh ingest | `TestPublishWalkReachesQuietOwnerDuringFreshIngest` |
 | Handback waits for the exact outstanding revision | `TestPublishHandbackWaitsForSelectedRevision` |

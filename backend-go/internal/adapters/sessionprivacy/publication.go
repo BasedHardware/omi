@@ -1,7 +1,9 @@
 package sessionprivacy
 
 import (
+	"cmp"
 	"context"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -12,7 +14,15 @@ import (
 type PublicationCandidate struct {
 	PublicationTarget
 	Fresh bool
+	Walk  bool
 	Since time.Time
+}
+
+// PublicationCursor advances through the full key space and the smaller
+// unsummarized population independently. Neither position acknowledges work.
+type PublicationCursor struct {
+	PublicationTarget
+	AfterIntake time.Time
 }
 
 // Keep the eligibility predicate identical to the replay function in 006_publication.sql.
@@ -40,14 +50,21 @@ const publicationEligibility = `WHERE s.deleted_at IS NULL AND s.empty_at IS NUL
 const publicationFields = `uid,session_id,conversation_id,deleted_at,empty_at,revision,dirty_since,
 	last_result_at,last_chunk_at,capture_end_s,finish`
 
-// The two hot windows use session_idle and session_flush_due. The primary-key
-// walk is independent of traffic and reaches even a drained, initialized
-// placeholder with no dirty clock. Return the cursor even on an all-refused page.
+// Walk unsummarized sessions by intake independently of the newest intake
+// and oldest dirty windows. This includes drained placeholders that have no
+// dirty clock, without scanning the summarized archive. The primary-key walk
+// also catches tied intake timestamps and late work on a summarized session.
+// Advance both cursors even when every candidate was refused.
 const publicationPageSQL = `WITH walk AS MATERIALIZED (
 	SELECT ` + publicationFields + ` FROM sessions
 	WHERE (uid,session_id)>($2,$3) ORDER BY uid,session_id LIMIT 128
+), idle AS MATERIALIZED (
+	SELECT ` + publicationFields + ` FROM sessions
+	WHERE deleted_at IS NULL AND summary_at IS NULL AND last_chunk_at>$4
+	ORDER BY last_chunk_at LIMIT 128
 ), candidates AS MATERIALIZED (
 	SELECT ` + publicationFields + ` FROM walk
+	UNION SELECT ` + publicationFields + ` FROM idle
 	UNION (SELECT ` + publicationFields + ` FROM sessions WHERE deleted_at IS NULL AND summary_at IS NULL
 		ORDER BY last_chunk_at DESC LIMIT 128)
 	UNION (SELECT ` + publicationFields + ` FROM sessions WHERE deleted_at IS NULL AND dirty_since IS NOT NULL
@@ -59,26 +76,39 @@ const publicationPageSQL = `WITH walk AS MATERIALIZED (
 	` + publicationEligibility + `
 )
 SELECT uid,session_id,fresh,since,false FROM eligible
-UNION ALL (SELECT uid,session_id,false,$1::timestamptz,true FROM walk ORDER BY uid DESC,session_id DESC LIMIT 1)`
+UNION ALL (SELECT uid,session_id,false,$1::timestamptz,true FROM walk ORDER BY uid DESC,session_id DESC LIMIT 1)
+UNION ALL (SELECT '','',false,last_chunk_at,true FROM idle ORDER BY last_chunk_at DESC LIMIT 1)`
 
-// PublicationPage returns a bounded eligible set and the next primary-key cursor.
-// An empty cursor wraps. The cursor conveys no ownership or publication authority.
-func (s Store) PublicationPage(ctx context.Context, now time.Time, after PublicationTarget) ([]PublicationCandidate, PublicationTarget, error) {
-	rows, err := s.pool.Query(ctx, publicationPageSQL, now, after.UID, after.ID)
+// PublicationPage returns a bounded eligible set and both next positions.
+// Exhausted walks wrap independently.
+func (s Store) PublicationPage(ctx context.Context, now time.Time, after PublicationCursor) ([]PublicationCandidate, PublicationCursor, error) {
+	rows, err := s.pool.Query(ctx, publicationPageSQL, now, after.UID, after.ID, after.AfterIntake)
 	if err != nil {
-		return nil, PublicationTarget{}, err
+		return nil, PublicationCursor{}, err
 	}
-	var next PublicationTarget
+	var next PublicationCursor
 	var page []PublicationCandidate
 	var row PublicationCandidate
 	var cursor bool
 	_, err = pgx.ForEachRow(rows, []any{&row.UID, &row.ID, &row.Fresh, &row.Since, &cursor}, func() error {
-		if cursor {
-			next = row.PublicationTarget
-		} else {
+		switch {
+		case !cursor:
 			page = append(page, row)
+		case row.UID == "":
+			next.AfterIntake = row.Since
+		default:
+			next.PublicationTarget = row.PublicationTarget
 		}
 		return nil
 	})
+	// Return walk rows in key order so the caller can keep unattempted overflow.
+	slices.SortFunc(page, func(a, b PublicationCandidate) int { return keyOrder(a.PublicationTarget, b.PublicationTarget) })
+	for i, row := range page {
+		page[i].Walk = keyOrder(row.PublicationTarget, after.PublicationTarget) > 0 && keyOrder(row.PublicationTarget, next.PublicationTarget) <= 0
+	}
 	return page, next, err
+}
+
+func keyOrder(a, b PublicationTarget) int {
+	return cmp.Or(cmp.Compare(a.UID, b.UID), cmp.Compare(a.ID, b.ID))
 }

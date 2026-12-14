@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"testing"
@@ -229,5 +230,119 @@ func TestPublishBoundsConcurrentSubjects(t *testing.T) {
 	}
 	if got := b.count("SELECT count(*) FROM sessions WHERE empty_at IS NOT NULL"); got != 32 {
 		t.Fatalf("attempts = %d", got)
+	}
+}
+
+func TestPublishSlowPoisonDoesNotStarveSameOwner(t *testing.T) {
+	b := openRecordBench(t, true)
+	ctx := t.Context()
+	if _, err := b.pool.Exec(ctx, `
+		INSERT INTO queue_tenants(uid) VALUES ('same');
+		INSERT INTO sessions(uid,session_id,capture_start_s,capture_end_s,last_chunk_at,dirty_since,last_result_at,revision,record_ranges,kind)
+			SELECT 'same',i::text,1,2,t,t,t,1,'[1]'::jsonb,'wal'
+			FROM generate_series(1,256) i, LATERAL (SELECT now()-i*interval '1 minute' AS t) times;
+		INSERT INTO sessions(uid,session_id,capture_start_s,capture_end_s)
+			VALUES ('same','z-healthy',1,2);
+	`); err != nil {
+		t.Fatal(err)
+	}
+	s := sessionRuntime{privacy: b.privacy, store: b.store, gpu: sessionGPU{queue: b.queue}, records: &recordPublisher{}}
+	for range 12 {
+		// Even a late tick after all retry deadlines must progress past poison.
+		s.records.sweep(time.Now().Add(time.Minute))
+		if err := s.publish(ctx); err == nil {
+			t.Fatal("expected malformed record evidence to fail publication")
+		}
+		if b.count("SELECT count(*) FROM sessions WHERE session_id='z-healthy' AND empty_at IS NOT NULL") == 1 {
+			return
+		}
+	}
+	t.Fatal("the same owner's valid session never got a turn")
+}
+
+func TestPublicationEraseRaceKeepsPeerAndRefusesStaleReplay(t *testing.T) {
+	b := openRecordBench(t, true)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	if _, err := b.pool.Exec(ctx, `INSERT INTO queue_tenants(uid) VALUES ('a'),('b');
+		INSERT INTO sessions(uid,session_id,capture_start_s,capture_end_s) VALUES('a','s',1,2),('b','s',1,2)`); err != nil {
+		t.Fatal(err)
+	}
+	s := sessionRuntime{privacy: b.privacy, store: b.store, gpu: sessionGPU{queue: b.queue}, records: &recordPublisher{}}
+	run := make(chan error, 1)
+	erase := make(chan error, 1)
+	err := b.queue.Tenant(ctx, "a", func(sc *queue.Scope) error {
+		return sc.Subject(ctx, "session.publish", "s", func() error {
+			go func() { run <- s.publish(ctx) }()
+			for {
+				var ready bool
+				if err := b.pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM pg_locks WHERE locktype='advisory' AND NOT granted
+					AND database=(SELECT oid FROM pg_database WHERE datname=current_database()))
+					AND EXISTS(SELECT FROM sessions WHERE uid='b' AND empty_at IS NOT NULL)`).Scan(&ready); err != nil {
+					return err
+				}
+				if ready {
+					break
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+			if err := b.privacy.EnqueueConversation(ctx, "a", "s"); err != nil {
+				return err
+			}
+			go func() { erase <- b.queue.EraseQueue(ctx, "a") }()
+			for {
+				var blocked bool
+				if err := b.pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM pg_stat_activity WHERE datname=current_database()
+					AND query='SELECT queue_erase_tenant($1)' AND wait_event='advisory')`).Scan(&blocked); err != nil {
+					return err
+				}
+				if blocked {
+					return nil
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+		})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-run; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-erase; err != nil {
+		t.Fatal(err)
+	}
+	if b.count("SELECT count(*) FROM sessions WHERE uid='a'") != 0 || b.count("SELECT count(*) FROM sessions WHERE uid='b' AND empty_at IS NOT NULL") != 1 {
+		t.Fatal("owner erase crossed over or did not complete")
+	}
+	restarted := sessionRuntime{privacy: b.privacy, store: b.store, gpu: sessionGPU{queue: b.queue}, records: &recordPublisher{}}
+	if err := restarted.publishOne(ctx, sessionprivacy.PublicationTarget{UID: "a", ID: "s"}, time.Now()); !errors.Is(err, queue.ErrErased) {
+		t.Fatalf("stale replay = %v", err)
+	}
+}
+
+func TestPublishRetiresDrainedOutsideRecentWindow(t *testing.T) {
+	b := openRecordBench(t, true)
+	ctx := t.Context()
+	if _, err := b.pool.Exec(ctx, `
+		INSERT INTO queue_tenants(uid) VALUES ('archive'),('new'),('quiet');
+		INSERT INTO sessions(uid,session_id,capture_start_s,capture_end_s,revision,flushed,summary_at,conversation_id)
+			SELECT 'archive', i::text,1,2,1,1,now(),i::text FROM generate_series(1,2048) i;
+		INSERT INTO sessions(uid,session_id,capture_start_s,capture_end_s,last_chunk_at)
+			VALUES ('quiet','failed',1,2,now()-interval '1 day');
+		INSERT INTO session_chunks(uid,chunk_key,session_id,capture_start_s,capture_end_s,state)
+			VALUES ('quiet','key','failed',1,2,'failed');
+		INSERT INTO sessions(uid,session_id,capture_start_s,capture_end_s)
+			SELECT 'new',i::text,1,2 FROM generate_series(1,256) i;
+	`); err != nil {
+		t.Fatal(err)
+	}
+	s := sessionRuntime{privacy: b.privacy, store: b.store, gpu: sessionGPU{queue: b.queue}, records: &recordPublisher{}}
+	if err := s.publish(ctx); err != nil {
+		t.Fatal(err)
+	}
+	drained, err := b.store.SealEpoch(ctx, "quiet", 1)
+	if err != nil || !drained {
+		t.Fatalf("withdrawn upload still blocking handback: %v %v", drained, err)
 	}
 }

@@ -17,14 +17,14 @@ func TestPublicationPageMatchesReplayEligibility(t *testing.T) {
 		INSERT INTO session_owner_privacy(uid,revision,generation,refused,deleting,memo_token)
 			VALUES ('a',now(),1,true,false,'token');
 		INSERT INTO sessions(uid,session_id,capture_start_s,capture_end_s,last_chunk_at)
-			SELECT 'a',i::text,1,2,now() FROM generate_series(1,256) i;
+			SELECT 'a',i::text,1,2,now()-interval '1 day' FROM generate_series(1,256) i;
 		INSERT INTO sessions(uid,session_id,capture_start_s,capture_end_s,last_chunk_at)
 			VALUES ('b','fresh',1,EXTRACT(EPOCH FROM now())-600,now()),
 			       ('c','old',1,EXTRACT(EPOCH FROM now())-601,now());
 	`); err != nil {
 		t.Fatal(err)
 	}
-	var cursor PublicationTarget
+	var cursor PublicationCursor
 	for i := range 3 {
 		rows, next, err := s.PublicationPage(ctx, time.Now(), cursor)
 		if err != nil {
@@ -58,11 +58,11 @@ func TestPublicationPageBoundsDiscovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	page, _, err := s.PublicationPage(ctx, now, PublicationTarget{})
-	if err != nil || len(page) < 128 || len(page) > 384 {
+	page, _, err := s.PublicationPage(ctx, now, PublicationCursor{})
+	if err != nil || len(page) < 128 || len(page) > 512 {
 		t.Fatalf("discovery returned %d rows, %v", len(page), err)
 	}
-	rows, err := s.pool.Query(ctx, "EXPLAIN (ANALYZE,BUFFERS,COSTS OFF) "+publicationPageSQL, now, "", "")
+	rows, err := s.pool.Query(ctx, "EXPLAIN (ANALYZE,BUFFERS,COSTS OFF) "+publicationPageSQL, now, "", "", time.Time{})
 	if err != nil {
 		t.Fatal(err)
 	}

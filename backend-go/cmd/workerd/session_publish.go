@@ -25,7 +25,7 @@ const (
 // One publish loop owns the cursors and cooldowns. Losing them can repeat a
 // fenced attempt, never acknowledge a revision or change its eligibility.
 type publicationSchedule struct {
-	cursor  sessionprivacy.PublicationTarget
+	cursor  sessionprivacy.PublicationCursor
 	after   [2]string
 	wait    *prometheus.HistogramVec
 	retries prometheus.Counter
@@ -47,14 +47,25 @@ func newPublicationSchedule(registry *prometheus.Registry) publicationSchedule {
 	return p
 }
 
-// Each owner gets one turn before a second one. Resume after the previous
-// winner, ordering that owner's sessions by the oldest outstanding work.
+// Give each visible owner one turn before a second. Within an owner, give
+// the key walk precedence so expired cooldowns cannot pin the same prefix.
 func ownerTurns(rows []sessionprivacy.PublicationCandidate, after string) []sessionprivacy.PublicationCandidate {
 	slices.SortFunc(rows, func(a, b sessionprivacy.PublicationCandidate) int {
-		if (a.UID > after) != (b.UID > after) {
+		switch {
+		case (a.UID > after) != (b.UID > after):
 			return cmp.Compare(b.UID, a.UID)
+		case a.UID != b.UID:
+			return cmp.Compare(a.UID, b.UID)
+		case a.Walk != b.Walk:
+			if a.Walk {
+				return -1
+			}
+			return 1
+		case a.Walk:
+			return cmp.Compare(a.ID, b.ID)
+		default:
+			return cmp.Or(a.Since.Compare(b.Since), cmp.Compare(a.ID, b.ID))
 		}
-		return cmp.Or(cmp.Compare(a.UID, b.UID), a.Since.Compare(b.Since), cmp.Compare(a.ID, b.ID))
 	})
 	var rounds [][]sessionprivacy.PublicationCandidate
 	n := 0
@@ -106,6 +117,29 @@ func (p *recordPublisher) selectPage(page []sessionprivacy.PublicationCandidate,
 	return selected
 }
 
+// Walk past attempts (success or failure), cooldowns and filtered rows.
+// Carry any eligible overflow to the next pass instead of skipping it on
+// every sweep when the same 32 hot rows come due between passes.
+func (p *recordPublisher) advance(page, selected []sessionprivacy.PublicationCandidate, next sessionprivacy.PublicationCursor) {
+	offered := make(map[sessionprivacy.PublicationTarget]bool, len(selected))
+	for _, row := range selected {
+		offered[row.PublicationTarget] = true
+	}
+	last := p.cursor.PublicationTarget
+	for _, row := range page {
+		if !row.Walk {
+			continue
+		}
+		_, parked := p.parked[row.PublicationTarget]
+		if !offered[row.PublicationTarget] && !parked {
+			next.PublicationTarget = last
+			break
+		}
+		last = row.PublicationTarget
+	}
+	p.cursor = next
+}
+
 func (s *sessionRuntime) publish(ctx context.Context) error {
 	now := time.Now()
 	s.records.sweep(now)
@@ -113,8 +147,8 @@ func (s *sessionRuntime) publish(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	s.records.cursor = next
 	targets := s.records.selectPage(page, now)
+	s.records.advance(page, targets, next)
 	// Every selected (owner, session) is distinct. Tenant and Subject still
 	// serialize a session against erasure and attempts from another replica.
 	var group sync.WaitGroup
