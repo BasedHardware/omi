@@ -499,18 +499,49 @@ def test_a_rotated_release_sha_does_not_pause_spending(held, monkeypatch):
 
 
 def test_the_attempt_price_covers_the_bounded_worst_case_at_list_rates():
-    """The relevance check, the notes call and one gateway retry, each at the input and output bounds."""
+    """The relevance check and the notes call, each retried once by the gateway, at the bounds, plus 20%."""
     assert get_model_config('conv_structure') == policy.PRICED_ROUTE
     assert get_model_config('conv_discard') == policy.PRICED_ROUTE
     model, provider = policy.PRICED_ROUTE
     card = get_rate_card()['models'][f'{provider}:{model}']
     prompt_tokens = policy.MAX_TRANSCRIPT_CHARS + 16_000  # One token per character, plus instructions and packet.
     assert prompt_tokens < card['long_context_threshold_tokens']
-    dispatch = (
-        prompt_tokens * card['input_micro_usd_per_million']
-        + policy.MAX_OUTPUT_TOKENS * card['output_micro_usd_per_million']
-    ) / 1_000_000
-    assert 3 * dispatch <= policy.ATTEMPT_MICRO_USD
+
+    def dispatch(output_tokens):
+        cost = (
+            prompt_tokens * card['input_micro_usd_per_million'] + output_tokens * card['output_micro_usd_per_million']
+        )
+        return cost / 1_000_000
+
+    worst = 2 * dispatch(policy.MAX_DISCARD_OUTPUT_TOKENS) + 2 * dispatch(policy.MAX_OUTPUT_TOKENS)
+    assert 1.2 * worst <= policy.ATTEMPT_MICRO_USD
+
+
+def test_the_relevance_check_is_one_capped_dispatch(monkeypatch):
+    from langchain_core.runnables import RunnableLambda
+
+    from utils.llm import conversation_processing as notes
+
+    calls = []
+
+    def dispatched(_prompt):
+        calls.append('dispatch')
+        raise RuntimeError('synthetic provider')
+
+    class Model:
+        def bind(self, **kwargs):
+            calls.append(('bind', kwargs))
+            return RunnableLambda(dispatched)
+
+    monkeypatch.setattr(notes, 'get_llm', lambda feature, **kwargs: calls.append((feature, kwargs)) or Model())
+    with held_summary_authorized():
+        # Below the keep word count, so the model decides; a provider error keeps the conversation.
+        assert notes.should_discard_conversation('We planned the garden beds today.', [], 600.0) is False
+    assert calls[-1] == 'dispatch'
+    assert calls[:2] == [
+        ('conv_discard', {'max_retries': 0}),
+        ('bind', {'max_tokens': policy.MAX_DISCARD_OUTPUT_TOKENS}),
+    ]
 
 
 # --- the claim is the only authority ------------------------------------------------------------

@@ -76,7 +76,7 @@ marker. Parked history stays parked. No unpark, replay or change to the normal
 
 The privacy-fenced direct claim is the only admission authority. Its last reads
 recheck the paid plan (and refuse BYOK owners), the source conversation and the
-prepaid credit. They then charge one attempt (`ATTEMPT_MICRO_USD`, $0.10) in the
+prepaid credit. They then charge one attempt (`ATTEMPT_MICRO_USD`, $0.15) in the
 same commit as the lease. The source must be Python-owned and unsummarized, with
 no user edits. It must not be locked, deleted, discarded, local-only,
 privacy-restricted, empty-output-blocked, a v3 recording or derived card, an
@@ -90,9 +90,11 @@ append. The historical placeholder short-circuit is bypassed for this trigger
 only. The run is first-party and summary-only: no apps, memories, tasks,
 reminders, folders, goals, webhooks or lazy effects. A transcript over 200,000
 characters is refused before any model call. The notes call makes one managed
-dispatch with an 8,192-token output cap. It has no agentic writer, escalation,
-route reroute or SDK retry. `tests/unit/test_enrichment_held_backlog.py`
-recomputes the $0.10 price from the rate card. Claims fail closed while
+dispatch with an 8,192-token output cap, and the relevance check one with a
+2,048-token cap. Neither has an agentic writer, escalation, route reroute or
+SDK retry. `tests/unit/test_enrichment_held_backlog.py` recomputes the $0.15
+price from the rate card: both calls at their caps, each with one gateway
+retry, plus 20%. Claims fail closed while
 `conv_structure` or `conv_discard` route anywhere but the priced model. Provider
 cost is recorded under usage feature `held_backlog_summary`.
 

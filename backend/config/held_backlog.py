@@ -26,16 +26,17 @@ MERGE_HELD_SECONDS = 24 * 3600
 
 # One charged attempt is bounded, so its price is a ceiling rather than an average. The claim refuses a
 # longer recording before charging. The callback refuses a longer transcript before any model call. The
-# notes dispatch has an output cap, makes no agentic, escalated, rerouted or SDK-retried call, and runs
-# only on the priced managed route.
+# relevance and notes dispatches each have an output cap, make no agentic, escalated, rerouted or
+# SDK-retried call, and run only on the priced managed route.
 MAX_DURATION_SECONDS = 2 * 3600
 MAX_TRANSCRIPT_CHARS = 200_000
 MAX_OUTPUT_TOKENS = 8_192
+MAX_DISCARD_OUTPUT_TOKENS = 2_048
 PRICED_ROUTE = ('gpt-6-luna', 'openai')
 # The worst case of one attempt at those bounds, at list rates (config/rate_card_v*.json): the relevance
-# check, the notes call and one gateway retry of it, with margin for the small title and speaker calls.
+# check and the notes call, each with one gateway retry, plus 20% for the small title and speaker calls.
 # Each charge stores the price it paid. tests/unit/test_enrichment_held_backlog.py recomputes the bound.
-ATTEMPT_MICRO_USD = 100_000
+ATTEMPT_MICRO_USD = 150_000
 # Charges per conversation revision. A timeout, crash or rollback never refunds a charge.
 MAX_CHARGED_ATTEMPTS = 2
 

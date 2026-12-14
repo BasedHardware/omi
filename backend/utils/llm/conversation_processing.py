@@ -87,6 +87,7 @@ from utils.llm.notes_output import NotesOutput, OpenLoopNotesOutput
 from utils.llm.notes_observability import current_run, mark_notes_stage, notes_observation, observe_notes_output
 from utils.conversations.processing_steps import AsyncStep, Steps, run_inline
 from utils.conversations.processing_trigger import held_summary_active
+from config.held_backlog import MAX_DISCARD_OUTPUT_TOKENS as HELD_SUMMARY_MAX_DISCARD_OUTPUT_TOKENS
 from config.held_backlog import MAX_OUTPUT_TOKENS as HELD_SUMMARY_MAX_OUTPUT_TOKENS
 from utils.llm.notes_effort import bind_notes_effort
 
@@ -289,7 +290,12 @@ Content:
     }
 
     prompt = cast(Any, ChatPromptTemplate).from_messages([prompt_template])
-    chain = prompt | get_llm('conv_discard') | custom_parser
+    if held_summary_active():
+        # A charged held-backlog attempt: one dispatch with a hard output cap, priced in config/held_backlog.py.
+        model = get_llm('conv_discard', max_retries=0).bind(max_tokens=HELD_SUMMARY_MAX_DISCARD_OUTPUT_TOKENS)
+    else:
+        model = get_llm('conv_discard')
+    chain = prompt | model | custom_parser
     try:
         response: DiscardConversation = chain.invoke(prompt_values)
         return response.discard
