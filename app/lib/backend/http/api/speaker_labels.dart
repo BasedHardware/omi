@@ -70,8 +70,8 @@ Future<ApiResult<ServerConversation>> rejectConversationLine(
   };
   return executeApi<ServerConversation>(
     request: ApiRequest(
-      url: '${Env.apiBaseUrl}v1/conversations/${Uri.encodeComponent(conversationId)}/assign-speaker/'
-          '${line.speakerId}?${Uri(queryParameters: {
+      url:
+          '${Env.apiBaseUrl}v1/conversations/${Uri.encodeComponent(conversationId)}/assign-speaker/${line.speakerId}?${Uri(queryParameters: {
             'assign_type': type,
             'value': value ?? 'null',
             'use_for_speech_training': 'false',
