@@ -157,3 +157,52 @@ SEARCH_TRANSCRIPTS_OUTPUT_FIELDS: Dict[str, Any] = {
     },
     'warning': {'type': 'string', 'description': 'Present when a partial scan found no match'},
 }
+
+
+# Sync-contract fragments of the hosted list/search schemas (kept here: registry.py is line-ratcheted).
+_CREATED_BOUND = (
+    'created_at {} in timezone (YYYY-MM-DD), or {} an exact ISO-8601 datetime (naive ones are read in timezone), '
+    'inclusive'
+)
+CREATED_WINDOW_INPUT: Dict[str, Any] = {
+    'start_date': {'type': 'string', 'description': _CREATED_BOUND.format('on/after midnight', 'on/after')},
+    'end_date': {'type': 'string', 'description': _CREATED_BOUND.format('through the entire day', 'through')},
+}
+_TRUNCATED_BY_OUTPUT = {
+    'type': 'string',
+    'enum': ['response_budget'],
+    'description': 'Present when the 120000-character response budget stopped the result early',
+}
+LIST_BUDGET_OUTPUT: Dict[str, Any] = {
+    'effective_limit': {
+        'type': 'integer',
+        'description': 'Cards this page was sized for: limit, or the admitted count when truncated_by is response_budget',
+    },
+    'truncated_by': _TRUNCATED_BY_OUTPUT,
+    'pending_ids': {
+        'type': 'array',
+        'items': {'type': 'string'},
+        'description': 'ingested_since only: unfinished cards with no write for 30 minutes that this page passed. '
+        'The feed will not redeliver them; re-check by id later (at most 20 per page).',
+    },
+}
+SEARCH_BUDGET_OUTPUT: Dict[str, Any] = {
+    'truncated_by': _TRUNCATED_BY_OUTPUT,
+    'omitted_ids': {
+        'type': 'array',
+        'items': {'type': 'string'},
+        'description': 'Ranked matches left out by the response budget; read them by id',
+    },
+}
+CARD_REVISION_OUTPUT: Dict[str, Any] = {
+    'type': 'string',
+    'description': 'Digest of the visible card content (title, overview, category, span, status). Changes when '
+    'Omi rewrites the card; a held copy with a different revision is stale.',
+}
+SOURCE_STARTED_AT_OUTPUT: Dict[str, Any] = {
+    'source_started_at': {
+        'type': ['string', 'null'],
+        'format': 'date-time',
+        'description': 'Capture time of the source conversation; null when it has none or is gone',
+    }
+}
