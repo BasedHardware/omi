@@ -26,7 +26,9 @@ extension _PendantJournalCapture on CaptureController {
           _preferences.customSttConfig.isEnabled ||
           _socket?.customSttMode == true ||
           OnDeviceTranscriptionController.instance.shouldKeepAudioLocal ||
-          deviceOnboardingProvider?.isOnboardingActive == true) return false;
+          deviceOnboardingProvider?.isOnboardingActive == true) {
+        return false;
+      }
       final user = globalNavigatorKey.currentContext?.read<UserProvider>();
       return user != null && user.privateCloudSyncKnown && user.privateCloudSyncEnabled;
     }

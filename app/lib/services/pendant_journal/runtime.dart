@@ -162,7 +162,9 @@ class PendantJournal {
         !RegExp(r'^[a-f0-9]{32}$').hasMatch(capability['epoch']) ||
         !RegExp(r'^[a-f0-9]{64}$').hasMatch(device) ||
         owner.isEmpty ||
-        !eligible()) return;
+        !eligible()) {
+      return;
+    }
     final gen = capability['generation'] as int;
     if (gen < 0 || gen >= 9007199254740992) return;
     final session = AuthService.instance.captureSessionSnapshot(expectedUid: owner);
@@ -256,7 +258,13 @@ class PendantJournal {
     final eligible = _eligible;
     final stream = _stream;
     final revision = _revision;
-    if (key == null || authorized == null || eligible == null || stream == null || !identical(controller, _controller)) return;
+    if (key == null ||
+        authorized == null ||
+        eligible == null ||
+        stream == null ||
+        !identical(controller, _controller)) {
+      return;
+    }
     bool current() => revision == _revision && _source == null && authorized() && currentSocket();
     final offer = await register(key.owner, key.device, current);
     if (!current()) return;
@@ -268,8 +276,7 @@ class PendantJournal {
     }
     // The new epoch gets its own writer. Both epochs remain drainable by owner
     // and generation, including the terminal short page of the earlier epoch.
-    await advertise(controller, offer,
-        owner: key.owner, device: key.device, eligible: eligible, stream: stream);
+    await advertise(controller, offer, owner: key.owner, device: key.device, eligible: eligible, stream: stream);
   }
 
   void _sealWriter() {
@@ -296,8 +303,9 @@ class PendantJournal {
     final key = _key;
     final store = _store;
     final current = _allowed;
-    if (store == null || key == null || current == null || !current() || _clock.elapsedMilliseconds < _retryAfter)
+    if (store == null || key == null || current == null || !current() || _clock.elapsedMilliseconds < _retryAfter) {
       return;
+    }
     final endpoint = Uri.parse(Env.apiBaseUrl!).resolve('v1/pendant-journal');
     final adapter = JournalTransport(endpoint, AuthService.instance.getIdToken, current);
     final preferSocket = _stream?.call() == true && _clock.elapsedMilliseconds >= _httpUntil;
@@ -371,7 +379,9 @@ class PendantJournal {
           cap['version'] != 1 ||
           cap['cloud_audio'] != true ||
           cap['replay'] != true ||
-          cap['generation'] is! int) return;
+          cap['generation'] is! int) {
+        return;
+      }
       final store = await _open();
       final adapter = JournalTransport(endpoint, auth.getIdToken, current);
       while (current()) {
@@ -384,7 +394,9 @@ class PendantJournal {
         }
         final leaves = store.nextPage(owner, cap['generation'], live: false);
         if (leaves.isEmpty ||
-            !await sendJournalPage(store, leaves, send: adapter.call, authorized: current, socket: false)) break;
+            !await sendJournalPage(store, leaves, send: adapter.call, authorized: current, socket: false)) {
+          break;
+        }
       }
     } catch (_) {
       Logger.debug('Pendant journal recovery pending');

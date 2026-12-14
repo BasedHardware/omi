@@ -106,9 +106,10 @@ Future<void> clearFinishedDeletion(BuildContext context) async {
       } finally {
         await retirement;
         await phone.purgeAccountWals(uid);
-        if (uid.isNotEmpty)
+        if (uid.isNotEmpty) {
           await PendantJournal.instance
               .erase(uid, pendingOnly: false, authorized: () => SharedPreferencesUtil().uid == uid);
+        }
       }
     },
     clearUserState: () async {
