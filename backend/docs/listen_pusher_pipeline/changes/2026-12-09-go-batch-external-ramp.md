@@ -85,7 +85,9 @@ revert rolls back the instrumentation.
 ## Worker replay
 
 Run `go run ./cmd/batchcompare -rollout -python <python.json> -go <go.json>
--commit <full-go-sha> -output <new-report.json>` from `backend-go`. Keep
+-python-commit <full-python-sha> -commit <full-go-sha> -output <new-report.json>`
+from `backend-go`. Both input implementation SHAs must match the requested
+commits. The report records both verified SHAs. Keep
 the paired input and output paths outside Git worktrees. The report includes
 aggregate coverage, billing and cumulative latency buckets and omits replay
 keys. Exit 1 indicates incomplete cost or clock evidence. Exit 2 indicates

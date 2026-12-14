@@ -12,8 +12,8 @@ import (
 
 func runRollout(cfg config, stderr io.Writer) int {
 	python, err := readRollout(cfg.python)
-	if err != nil {
-		return setupError(stderr, "could not read Python rollout evidence")
+	if err != nil || python.ImplSHA != cfg.pythonCommit {
+		return setupError(stderr, "could not read Python rollout evidence for the requested commit")
 	}
 	goEvidence, err := readRollout(cfg.goInput)
 	if err != nil || goEvidence.ImplSHA != cfg.commit {
@@ -23,7 +23,12 @@ func runRollout(cfg config, stderr io.Writer) int {
 	if err != nil {
 		return setupError(stderr, err.Error())
 	}
-	if err := writeReport(cfg.output, report); err != nil {
+	output := struct {
+		batchcompare.RolloutReport
+		PythonImplSHA string `json:"python_impl_sha"`
+		GoImplSHA     string `json:"go_impl_sha"`
+	}{report, python.ImplSHA, goEvidence.ImplSHA}
+	if err := writeReport(cfg.output, output); err != nil {
 		return setupError(stderr, "could not create a new report outside Git worktrees")
 	}
 	if !report.CostQualified || !report.LatencyQualified {
