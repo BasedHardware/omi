@@ -152,7 +152,8 @@ RETRY_ALL_LIMIT = 3
 def retry_all(
     request: RetryAllRequest, background_tasks: BackgroundTasks, uid: str = Depends(auth.get_current_user_uid)
 ):
-    listed = store.list_items(uid, limit=store.LIMIT, scan_limit=store.SCAN_LIMIT)
+    # Read the same full active set as GET /v1/attention-items so >100 failing rows cannot hide later items.
+    listed = store.list_items(uid)
     retryable = [item for item in listed if item['retryable']]
     # Never-tried rows first, the rest rotated by the tap's key: rows that keep failing cannot hold the
     # front of the list, so `remaining` rows reach a later tap. A replayed key picks the same rows.

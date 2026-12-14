@@ -734,14 +734,16 @@ def test_retry_all_claims_a_bounded_batch_and_counts_the_rest(database, http_cli
     from utils.other.request_deadline import REPROCESS_REQUEST_BUDGET_SECONDS
 
     assert routes.RETRY_ALL_LIMIT * REPROCESS_REQUEST_BUDGET_SECONDS < 600
-    assert reads == [{'limit': store.LIMIT, 'scan_limit': store.SCAN_LIMIT}]
+    assert reads == [{}]
     # Deferred items are a count, never per-item rows: the response and its stored receipt stay bounded.
     assert body == {'operations': [], 'remaining': total - routes.RETRY_ALL_LIMIT}
 
 
 def test_retry_all_reaches_rows_behind_ones_that_keep_failing(database, http_client, monkeypatch):
     failed = {'state': 'failed', 'operation_id': 'op'}
-    items = [{'id': f'f{n}', 'conversation_id': f'f{n}', 'retryable': True, 'retry': failed} for n in range(3)]
+    items = [
+        {'id': f'f{n}', 'conversation_id': f'f{n}', 'retryable': True, 'retry': failed} for n in range(store.LIMIT + 2)
+    ]
     items += [{'id': f'u{n}', 'conversation_id': f'u{n}', 'retryable': True} for n in range(3)]
     monkeypatch.setattr(store, 'list_items', lambda uid, **kwargs: items)
     claimed = []
