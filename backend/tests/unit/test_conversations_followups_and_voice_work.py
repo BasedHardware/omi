@@ -224,8 +224,11 @@ def _notes(monkeypatch, reply, *, language_code='en', output_language_code='en',
     return model.messages, structured
 
 
-@pytest.mark.parametrize('packet_mode', ['off', 'serve'])
-def test_notes_carry_the_rule_and_produce_no_task_rows(monkeypatch, packet_mode):
+@pytest.mark.parametrize(
+    ('packet_mode', 'output_language_code'),
+    [('off', 'en'), ('serve', 'en'), pytest.param('off', 'multi', id='invalid-output-language-falls-back-to-english')],
+)
+def test_notes_carry_the_rule_and_produce_no_task_rows(monkeypatch, packet_mode, output_language_code):
     monkeypatch.setenv('NOTES_PACKET_V2_MODE', packet_mode)
     bullets = '\n'.join(f'- Check item {n}' for n in range(7)) + '\n- You owe a reply'
     reply = {
@@ -240,7 +243,12 @@ def test_notes_carry_the_rule_and_produce_no_task_rows(monkeypatch, packet_mode)
         'action_items': [],
         'events': [],
     }
-    messages, structured = _notes(monkeypatch, reply, **quality_levers.notes_inputs(card(kind='conversation')))
+    messages, structured = _notes(
+        monkeypatch,
+        reply,
+        output_language_code=output_language_code,
+        **quality_levers.notes_inputs(card(kind='conversation')),
+    )
     assert messages is not None
     evidence = json.loads(next(m['content'] for m in messages if '"capture_evidence"' in str(m.get('content'))))
     assert followups_section.FOLLOWUPS_RULE in evidence['writer_rules']

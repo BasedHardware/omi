@@ -794,7 +794,11 @@ def _finish_shaped_notes(
     for event in structured.events:
         event.duration = min(event.duration, 180)
         event.created = False
-    response_language = (inputs or {}).get('output_language_code') or (inputs or {}).get('language_code')
+    response_language = (
+        normalize_language((inputs or {}).get('output_language_code'))
+        or normalize_language((inputs or {}).get('language_code'))
+        or 'en'
+    )
     effective_rules = followups_section.filter_rules_for_language(
         (inputs or {}).get('quality_rules'), response_language
     )
