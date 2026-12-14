@@ -7,6 +7,8 @@
   unplaced `batch_abstention` rows. These are words no pyannote turn covers
   (`utils/conversations/final_pass_assignment.py`, `utils/batch_pipeline/projection_segments.py`). The pass
   never embeds them, so they could only ever count against the 90% bar.
+- Above a third of the speech (`MAX_EXEMPT_SHARE`, `utils/stt/conversation_speakers.py`) gap rows count
+  again, so a conversation that is mostly gaps stays partial.
 - `owner_profile_compared` still needs raw coverage of 1.0. A conversation that resolves only because of this
   change never gets the owner receipt, so memory and action-item admission
   (`utils/conversations/admission.py`) and v3 card filtering (`utils/conversations/v3/quality_guards.py`) are
@@ -24,7 +26,8 @@ partials was diarizer gaps, and a re-run cannot change that. A conversation that
 labels, a speaker count and automatic names in the notes prompt. The late identity retry stops once it is
 resolved and already has an owner label.
 
-Re-running the same 54 without writes newly resolved 17.
+Re-running the same 54 without writes, the rule without a ceiling newly resolved 17. Gap speech was 10% to 31%
+in twelve of them and 38% to 72% in the other five, with nothing in between. A third keeps the twelve.
 
 ## Rollout
 

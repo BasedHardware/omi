@@ -363,6 +363,23 @@ def test_status_coverage_leaves_out_only_unplaced_exempt_rows():
     assert resolution.speaker_ids == raw.speaker_ids
 
 
+def test_exempt_speech_over_a_third_is_not_left_out():
+    segments, embeddings, _ = _fragmented([0, 1, 0] * 3)
+    gaps = {'s6', 's7', 's8'}
+
+    def resolve():
+        return resolve_conversation_speakers(
+            segments, embeddings, abstained_segment_ids=gaps, coverage_exempt_segment_ids=gaps
+        )
+
+    at_limit = resolve()
+    assert abs(at_limit.coverage - 2 / 3) < 1e-9 and at_limit.status_coverage == 1.0
+
+    segments[8]['end'] += 0.01
+    over = resolve()
+    assert over.status_coverage == over.coverage < 2 / 3
+
+
 def test_abstaining_every_segment_returns_none():
     segments, embeddings, _ = _fragmented([0, 1])
     assert resolve_conversation_speakers(segments, embeddings, abstained_segment_ids={'s0', 's1'}) is None

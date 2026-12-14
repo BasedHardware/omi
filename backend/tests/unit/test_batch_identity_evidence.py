@@ -653,6 +653,14 @@ def test_diarizer_gaps_do_not_hold_back_resolved_but_owner_receipt_stays_raw(ori
     assert not blocks_personal_extraction(conversation, 'action_items')
 
 
+def test_conversation_with_over_a_third_gap_speech_stays_partial(original, monkeypatch):
+    lane, cache, calls = original
+    _with_gaps(lane, monkeypatch, gap_seconds=1.6)
+    conversation = resolve(lane)
+    assert conversation.speaker_resolution.status == 'unavailable'
+    assert conversation.owner_recognition_diagnostics['current_resolver']['reason'] == 'partial'
+
+
 def test_gapless_non_owner_conversation_still_gets_the_owner_receipt(original, monkeypatch):
     lane, cache, calls = original
     monkeypatch.setattr(stage, 'load_voiceprints_for_resolution', lambda *a, **kw: {'user': np.eye(2, 256)[1]})
@@ -664,7 +672,7 @@ def test_uncovered_speech_that_is_not_a_gap_still_counts(original, monkeypatch):
     lane, cache, calls = original
     lost, _, heard, gap = _with_gaps(lane, monkeypatch)
     lost.text = 'Synthetic corrected sentence.'  # No vector, not a diarizer gap.
-    # 1.5 s lost, 8 s heard, 2 s gaps.
+    # 1.5 s lost, 8 s heard, 2 s gaps: lost plus gaps stays under the ceiling, so only the rule can tell them apart.
     lost.end, heard.end, gap.start, gap.end = lost.start + 1.5, heard.start + 8, heard.start + 9, heard.start + 10
     conversation = resolve(lane)
     assert conversation.speaker_resolution.status == 'unavailable'

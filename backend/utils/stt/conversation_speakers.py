@@ -54,6 +54,9 @@ ANCHOR_SECONDS = float(os.getenv('CONVERSATION_SPEAKER_ANCHOR_SECONDS', '30'))
 ABSORB_DISTANCE = ABSORB.distance
 # A voice counts as a participant once it has spoken this long.
 SIGNIFICANT_SECONDS = float(os.getenv('CONVERSATION_SPEAKER_SIGNIFICANT_SECONDS', '10'))
+# Above this share of unplaced exempt speech (diarizer gaps), the conversation is not resolved. Of the 17 read-only
+# prod runs the exemption newly resolved (2026-12-13), five held 38-72% gaps and the other twelve 10-31%.
+MAX_EXEMPT_SHARE = 1 / 3
 # Shorter segments are too noisy to embed; they inherit a voice instead.
 MIN_EMBED_SECONDS = 1.0
 # A voice's pooled centroid against an enrolled voiceprint.
@@ -101,7 +104,7 @@ class SpeakerResolution:
     """Whether this pass's validated roster included the owner for identity comparison."""
     status_coverage: float = 0.0
     """``coverage`` with unplaced ``coverage_exempt_segment_ids`` left out of the total. Equal to ``coverage``
-    without any."""
+    without any, or when they hold more than ``MAX_EXEMPT_SHARE`` of the speech."""
 
 
 def _seg(segment: Any, name: str, default: Any = None) -> Any:
@@ -730,7 +733,9 @@ def _coverage(
             counted += duration
     if total <= 0:
         return 1.0, 1.0
-    return placed / total, placed / counted if counted else 0.0
+    if total - counted > MAX_EXEMPT_SHARE * total + 1e-9:
+        return placed / total, placed / total
+    return placed / total, placed / counted
 
 
 def significant_capture_speaker_ids(segments: Sequence[Any]) -> List[int]:
