@@ -161,7 +161,8 @@ sync routes are registered. It answers as Python's `wait_for_sync_receipts` (`ba
 | --- | --- | --- |
 | `receipt_long_poll` for the account (off: 404) | Omi flag store, `edgestore.Flags`, `rules.Evaluate` with the PostHog SHA-1 bucket and no platform | read |
 | Poll counter `rl:sync_job_poll:{uid}`, 40 per 20 s, fails open | Redis | `EVAL` (the only write) |
-| Completion notes `sync_receipt_done:{uid}:{job}` and wake channel `sync_receipt_ready:{uid}` | Redis | `MGET`, `SUBSCRIBE` |
+| Completion notes `sync_receipt_done:{uid}:{job}`, and wake channel `sync_receipt_ready:{uid}` through one shared `PSUBSCRIBE` per instance (`syncreceipts.Hub`) | Redis | `MGET`, `PSUBSCRIBE` |
+| `bp_go_<64 hex>` wake: workerd leaves no Redis note, so one poller per instance reads every waited session handle in a single `sessionstore.Finished` query every 2 s, and not at all while no wait names one | Postgres `session_chunks`, `sessions`, `queue_tenants` | read |
 | `bp_go_<64 hex>` Go Batch session status (workerd's session-status read) | Postgres `session_chunks`, `sessions`, `queue_tenants` under the shared tenant lock | read |
 | Other `bp_` handles: `users/{uid}/sync_http_jobs/{job}` | Firestore, deletion-fenced read transaction | read |
 | Deletion recheck before naming any job | Firestore `account_deletions/{uid}` | read |
@@ -175,6 +176,25 @@ Read-only mode admits it as an approved cache read: the poll counter is a derive
 cache, charged by the unit after the flag check (`RateLimit.Subject=custom`, so the shell does
 not charge it twice). Admission is `AuthReadOnly`: Python's `get_current_user_uid` also records
 device hints; the same phone's upload and status calls to Python keep recording them.
+
+An open wait holds no Redis or Postgres connection and no goroutine beyond its request's:
+one hub entry (about 4 KiB of heap) and, for `bp_go_` handles, a poller entry. Per instance
+the unit holds one Redis subscription connection, borrows a pooled connection for one `MGET`
+when a wait starts, and makes one Postgres poller query every 2 s while any wait names a
+`bp_go_` handle, plus one tenant-scoped status read per handle that finishes. `/readyz`
+fails until the hub holds its subscription. The route's connection deadline is its
+`default_method` timeout (2 min), so a full 20 s wait answers 200
+(`checkFullWindow` in `TestCombinedHTTP`). The 10 s `WriteTimeout` in `main.go` belongs
+only to the mode-0 candidate proof server.
+
+The Postgres login needs exactly [`deploy/apid/sql/apid-reader-grants.sql`](../../deploy/apid/sql/apid-reader-grants.sql):
+SELECT and read-only function EXECUTE, no DML. `TestReaderGrants` applies it to a fresh
+NOSUPERUSER login and runs the startup check, the status read and the poller query as that
+login, and checks that a write is refused.
+
+`omi_apid_receipt_wait_fallback_total{reason}` counts the degraded answers Python records
+with `record_fallback`: `transport` (Redis lost, every job sent to the status poll) and
+`limiter` (the poll counter failed, the request let through).
 
 Selecting it requires `APID_DATABASE_URL` (the Go Batch session database, opened in either
 mode), `OMI_FLAGS_FIRESTORE_PROJECT` (and `OMI_FLAGS_FIRESTORE_DATABASE` if not default),

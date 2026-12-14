@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/syncreceipts"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/syncstore"
@@ -18,7 +20,10 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
-var errReceiptsReadOnly = errors.New("receipts wait never writes Firestore")
+var (
+	errReceiptsReadOnly = errors.New("receipts wait never writes Firestore")
+	errReceiptHubDown   = errors.New("receipt wake subscription not held")
+)
 
 // receiptsWait serves the receipt long poll in pure Go: Redis notes and wakes, Go Batch
 // session status from Postgres, sync_http_jobs receipts and the deletion recheck from
@@ -33,7 +38,7 @@ func (b *batch) receiptsWait() (apix.Unit, error) {
 	if !slices.Contains([]string{"prod", "dev", "local", "offline"}, stage) {
 		return apix.Unit{}, errors.New("OMI_ENV_STAGE must be prod, dev, local or offline for synchttp-receipts-wait")
 	}
-	if b.redis == nil || b.flags == nil || b.jobs == nil || b.audioPool == nil {
+	if b.redis == nil || b.flags == nil || b.jobs == nil || b.audioPool == nil || b.metrics == nil {
 		return apix.Unit{}, errors.New("synchttp-receipts-wait requires Redis, the flag store and Postgres")
 	}
 	docs, redis := b.docs, b.redis
@@ -55,13 +60,49 @@ func (b *batch) receiptsWait() (apix.Unit, error) {
 		v, err := redis.Do(ctx, append([]string{"EVAL", script, "1", key}, args...)...)
 		return v.Int, err
 	}}
+	sessions := sessionstore.New(b.audioPool, b.jobs)
+	poller := syncreceipts.NewPoller(sessionFinished(sessions), clock.System{})
+	hub := syncreceipts.NewHub(redis, stage, clock.System{})
+	b.loops = append(b.loops, poller.Run, hub.Run)
+	// Without the subscription every wait falls back: take no traffic until it is held.
+	b.probes = map[string]func(context.Context) error{"receipt-hub": func(context.Context) error {
+		if !hub.Subscribed() {
+			return errReceiptHubDown
+		}
+		return nil
+	}}
+	fallback := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_apid_receipt_wait_fallback_total",
+		Help: "Degraded receipts/wait answers: transport (Redis lost, every job to the status poll) or limiter (poll counter failed open)."}, []string{"reason"})
+	for _, reason := range []string{synchttp.FallbackTransport, synchttp.FallbackLimiter} {
+		fallback.WithLabelValues(reason)
+	}
+	if err := b.metrics.Register(fallback); err != nil {
+		return apix.Unit{}, err
+	}
 	return synchttp.ReceiptsWaitUnit(synchttp.Ports{
 		Store:     store,
 		Cache:     cache,
-		Processor: syncreceipts.Lookup{Session: sessionStatus(b.jobs, sessionstore.New(b.audioPool, b.jobs))},
-		Receipts:  syncreceipts.Waiter{Redis: redis, Clock: clock.System{}, Stage: stage, Drain: b.drain},
+		Processor: syncreceipts.Lookup{Session: sessionStatus(b.jobs, sessions)},
+		Receipts:  syncreceipts.Waiter{Redis: redis, Hub: hub, Clock: clock.System{}, Stage: stage, Drain: b.drain, Sessions: poller},
 		Gate:      syncreceipts.Gate{Snapshot: b.flags.Snapshot},
+		Fallback:  func(reason string) { fallback.WithLabelValues(reason).Inc() },
 	})
+}
+
+// sessionFinished is the poller's one batched read: which waited session uploads are terminal.
+func sessionFinished(store *sessionstore.Store) func(context.Context, []syncreceipts.Session) ([]syncreceipts.Session, error) {
+	return func(ctx context.Context, waited []syncreceipts.Session) ([]syncreceipts.Session, error) {
+		uploads := make([]sessionstore.Upload, len(waited))
+		for i, w := range waited {
+			uploads[i] = sessionstore.Upload{UID: w.Owner, Handle: w.Handle}
+		}
+		finished, err := store.Finished(ctx, uploads)
+		out := make([]syncreceipts.Session, len(finished))
+		for i, u := range finished {
+			out[i] = syncreceipts.Session{Owner: u.UID, Handle: u.Handle}
+		}
+		return out, err
+	}
 }
 
 // sessionStatus is workerd's GET /internal/batch/session-status/{handle} read

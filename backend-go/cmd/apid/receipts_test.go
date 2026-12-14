@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -10,12 +12,16 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/syncreceipts"
 	"github.com/BasedHardware/omi/backend-go/internal/api/synchttp"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
+	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
 // A Go Batch session status reaches the phone with the same JSON workerd's session-status
@@ -109,4 +115,135 @@ func checkReceiptWait(t *testing.T, client *http.Client, base, token, uid string
 	if closeErr := resp.Body.Close(); err != nil || closeErr != nil || resp.StatusCode != status || strings.TrimSpace(string(got)) != want {
 		t.Fatalf("receipts/wait: %d %s (%v, %v), want %d %s", resp.StatusCode, got, err, closeErr, status, want)
 	}
+}
+
+// checkSessionReceipt seeds a pending Go Batch session upload, starts a wait on its handle,
+// settles it mid-wait and expects the shared poller to answer with workerd's status well
+// before the 20 s window. Workerd leaves no Redis note for a session handle.
+func checkSessionReceipt(t *testing.T, client *http.Client, base, token, uid string) {
+	t.Helper()
+	ctx := t.Context()
+	deps := &batch{}
+	if err := deps.openQueue(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := deps.close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	store := sessionstore.New(deps.audioPool, deps.jobs)
+	capture := float64(time.Now().Unix())
+	key := session.Key(uid, capture, sha256.Sum256([]byte("receipt-wait")))
+	if err := deps.jobs.Tenant(ctx, uid, func(sc *queue.Scope) error {
+		_, _, err := store.Admit(ctx, sc.Admitting(), session.Chunk{UID: uid, Key: key, CaptureStart: capture, CaptureEnd: capture + 1,
+			State: session.Pending, Route: session.GPU, Object: session.ObjectRef{URI: "gs://test/a", Generation: 7}})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	handle := key.UploadID()
+	type answer struct {
+		status int
+		body   []byte
+		err    error
+	}
+	answered := make(chan answer, 1)
+	start := time.Now()
+	go func() {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/v2/sync-local-files/receipts/wait", strings.NewReader(`{"job_ids":["`+handle+`"]}`))
+		if err != nil {
+			answered <- answer{err: err}
+			return
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-App-Version", "1.0.601")
+		resp, err := client.Do(req)
+		if err != nil {
+			answered <- answer{err: err}
+			return
+		}
+		body, err := io.ReadAll(resp.Body)
+		answered <- answer{resp.StatusCode, body, errors.Join(err, resp.Body.Close())}
+	}()
+	// Let the wait subscribe and see the upload still pending, then settle it.
+	time.Sleep(time.Second)
+	select {
+	case a := <-answered:
+		t.Fatalf("wait answered before the session finished: %d %s %v", a.status, a.body, a.err)
+	default:
+	}
+	if _, err := deps.audioPool.Exec(ctx, "UPDATE session_chunks SET state='failed' WHERE uid=$1 AND chunk_key=$2", uid, string(key)); err != nil {
+		t.Fatal(err)
+	}
+	a := <-answered
+	if a.err != nil || a.status != http.StatusOK || time.Since(start) > 10*time.Second {
+		t.Fatalf("session receipt: %d %s %v after %v", a.status, a.body, a.err, time.Since(start))
+	}
+	var got struct {
+		Receipts []map[string]any `json:"receipts"`
+		Fallback []string         `json:"fallback"`
+	}
+	if err := json.Unmarshal(a.body, &got); err != nil || len(got.Receipts) != 1 || len(got.Fallback) != 0 {
+		t.Fatalf("session receipt body %s (%v)", a.body, err)
+	}
+	var workerd sessionstore.UploadStatus
+	if err := deps.jobs.Tenant(ctx, uid, func(sc *queue.Scope) error {
+		var err error
+		workerd, err = store.Status(ctx, sc.Admitting(), handle)
+		return err
+	}); err != nil || workerd.Status != "failed" {
+		t.Fatalf("workerd status %+v %v", workerd, err)
+	}
+	if want := wire(t, workerd); !maps.EqualFunc(got.Receipts[0], want, func(a, b any) bool { return fmt.Sprint(a) == fmt.Sprint(b) }) {
+		t.Fatalf("receipt %v\nworkerd %v", got.Receipts[0], want)
+	}
+}
+
+// awaitReady polls /readyz: the receipt hub subscribes once the server is serving.
+func awaitReady(t *testing.T, client *http.Client, url string) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, http.NoBody)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := client.Do(req)
+		if err == nil {
+			err = resp.Body.Close()
+			if err == nil && resp.StatusCode == http.StatusOK {
+				return
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("not ready: %v", err)
+		}
+	}
+}
+
+// checkFullWindow holds a wait for the whole 20 s window through the real server: the route
+// deadline (default_method, 2 min) must let the empty 200 through after it.
+func checkFullWindow(t *testing.T, base, token string) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, base+"/v2/sync-local-files/receipts/wait", strings.NewReader(`{"job_ids":["bp_never_finishes"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-App-Version", "1.0.601")
+	start := time.Now()
+	resp, err := (&http.Client{Timeout: 40 * time.Second}).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := io.ReadAll(resp.Body)
+	err = errors.Join(err, resp.Body.Close())
+	elapsed := time.Since(start)
+	if err != nil || resp.StatusCode != http.StatusOK || strings.TrimSpace(string(body)) != `{"fallback":[],"receipts":[]}` ||
+		elapsed < syncreceipts.Window-time.Second {
+		t.Fatalf("full window: %d %s (%v) after %v", resp.StatusCode, body, err, elapsed)
+	}
+	t.Logf("empty wait answered 200 after %v", elapsed.Round(time.Millisecond))
 }

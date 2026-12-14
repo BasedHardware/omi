@@ -2,6 +2,7 @@ package synchttp
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -61,5 +62,28 @@ func TestReceiptsWaitUnitGatesPerAccount(t *testing.T) {
 		if w.Code != tc.status || !strings.Contains(w.Body.String(), tc.want) || polls != tc.polls {
 			t.Errorf("%s %s: %d %s polls=%d", tc.uid, tc.body, w.Code, w.Body.String(), polls)
 		}
+	}
+}
+
+type brokenCounter struct{ unused }
+
+func (brokenCounter) Poll(context.Context, apix.Call) (bool, error) {
+	return false, errors.New("redis down")
+}
+
+// Each degraded answer is counted once: a Redis-less waiter and a failed poll counter.
+func TestReceiptWaitCountsDegradedAnswers(t *testing.T) {
+	c := apitest.CallForTest(t, "owner")
+	counted := map[string]int{}
+	p := Ports{Store: waitStub{}, Processor: waitStub{}, Receipts: waitStub{err: ErrTransportDown}, Cache: brokenCounter{},
+		Fallback: func(reason string) { counted[reason]++ }}
+	if o := p.throttle(t.Context(), c, "x", true); o.Status != 0 {
+		t.Fatalf("failed counter refused: %+v", o)
+	}
+	if o := p.collect(t.Context(), c, []string{"bp_a"}, false); o.Status != 200 {
+		t.Fatalf("transport down: %+v", o)
+	}
+	if counted[FallbackLimiter] != 1 || counted[FallbackTransport] != 1 || len(counted) != 2 {
+		t.Fatalf("counted %v", counted)
 	}
 }

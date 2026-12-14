@@ -169,7 +169,11 @@ type Ports struct {
 	Receipts  ReceiptWaiter
 	// Gate, when set, also requires ReceiptLongPoll for the account before receipts/wait
 	// answers; an account it is off for gets the unknown-route 404, as in Python.
-	Gate                                Experiments
+	Gate Experiments
+	// Fallback, when set, counts a degraded answer: FallbackTransport when the receipt waiter
+	// lost Redis and every job goes to the status poll, FallbackLimiter when the poll counter
+	// failed and the request was let through.
+	Fallback                            func(reason string)
 	Aux                                 Auxiliary
 	Clock                               clock.Clock
 	Secret                              []byte

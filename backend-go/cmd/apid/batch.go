@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -51,6 +52,8 @@ type batch struct {
 	jwks           http.RoundTripper // Firebase key transport (see localAuth)
 	namespace      string
 	drain          <-chan struct{}
+	loops          []func(context.Context)
+	probes         map[string]func(context.Context) error // readiness of mounted units
 }
 
 func (b *batch) close() error {
@@ -81,6 +84,14 @@ func (b *batch) serve(ctx context.Context, opt options, reg registry, ready func
 	server, err := b.server(ctx, opt, reg)
 	if err != nil {
 		return err
+	}
+	// Background loops of the mounted units stop before the clients close.
+	var loops sync.WaitGroup
+	defer loops.Wait()
+	loopCtx, stop := context.WithCancel(ctx)
+	defer stop()
+	for _, run := range b.loops {
+		loops.Go(func() { run(loopCtx) })
 	}
 	return server.ServeWithReady(ctx, ready)
 }
@@ -128,6 +139,11 @@ func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Se
 	}
 	if err = reg.mount(b, server, opt.mode, opt.names); err != nil {
 		return nil, err
+	}
+	for name, ask := range b.probes {
+		if err = server.AddReadiness(name, ask); err != nil {
+			return nil, err
+		}
 	}
 	return server, nil
 }

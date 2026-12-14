@@ -323,7 +323,7 @@ func TestCombinedHTTP(t *testing.T) {
 			api, ops := startSelected(t, &batch{}, mode, "--allowlist="+strings.Join(names, ","))
 			client := &http.Client{Timeout: 5 * time.Second}
 			defer client.CloseIdleConnections()
-			apidRequest(t, client, "GET", "http://"+ops.String()+"/readyz", "", 200)
+			awaitReady(t, client, "http://"+ops.String()+"/readyz")
 			base := "http://" + api.String()
 			apidRequest(t, client, "GET", base+"/v1/candidates/control", "", 401)
 			for _, tc := range []struct {
@@ -372,6 +372,10 @@ func TestCombinedHTTP(t *testing.T) {
 			}
 			apidRequest(t, client, "POST", base+"/v1/users/processing-backlog/process", "", want)
 			checkReceiptWait(t, client, base, token, uid, admitted)
+			if admitted {
+				checkSessionReceipt(t, client, base, token, uid)
+				checkFullWindow(t, base, token)
+			}
 		})
 	}
 }
