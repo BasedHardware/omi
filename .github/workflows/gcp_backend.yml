@@ -1845,6 +1845,19 @@ jobs:
           location: ${{ env.REGION }}
           project_id: ${{ vars.GCP_PROJECT_ID }}
 
+      - name: Refuse while the URL map routes traffic to apid
+        run: |
+          set -euo pipefail
+          # Helm weight 0 is only the declared stage; the URL map is what routes requests. A positive
+          # stage must be inverted with the separately approved canary.py plan --to-weight 0 first.
+          map="$(jq -r .urlMap "$CHART/canary.json")"
+          gcloud compute url-maps describe "$map" --global --project based-hardware --format=json > "$RUNNER_TEMP/url-map.json"
+          weight="$(python3 -c 'import json, sys; sys.path.insert(0, sys.argv[1]); import canary
+          print(canary.current_weight(json.load(open(sys.argv[2]))))' "$CHART" "$RUNNER_TEMP/url-map.json")"
+          [[ "$weight" == 0 ]] ||
+            { echo "::error::$map routes ${weight}% of the update-policy path to apid; apply the canary.py inverse first." >&2; exit 1; }
+          echo "- URL map \`$map\`: update-policy falls through to the backend incumbent (weight 0)" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Record current release
         id: before
         env:
