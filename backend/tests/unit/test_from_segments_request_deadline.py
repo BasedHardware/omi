@@ -109,16 +109,26 @@ def test_enrichment_pool_covers_all_from_segments_workers():
 
 def test_full_mac_and_default_enrichments_do_not_saturate_an_ios_enrichment():
     held_workers = executors.from_segments_executor._max_workers + executors.macos_from_segments_executor._max_workers
-    all_entered = threading.Barrier(held_workers + 1)
+    all_entered = threading.Event()
     release = threading.Event()
+    entered_lock = threading.Lock()
+    entered_count = 0
     errors: list[BaseException] = []
+
+    def mark_entered_and_wait() -> None:
+        nonlocal entered_count
+        with entered_lock:
+            entered_count += 1
+            if entered_count == held_workers:
+                all_entered.set()
+        release.wait(timeout=10)
 
     def hold_enrichment() -> None:
         async def run() -> None:
             route_budget = from_segments_request_deadline()
             await anext(route_budget)
             try:
-                call_from_segments_enrichment(lambda: (all_entered.wait(timeout=10), release.wait(timeout=10)))
+                call_from_segments_enrichment(mark_entered_and_wait)
             finally:
                 await route_budget.aclose()
 
@@ -131,7 +141,7 @@ def test_full_mac_and_default_enrichments_do_not_saturate_an_ios_enrichment():
     for thread in threads:
         thread.start()
     try:
-        all_entered.wait(timeout=10)
+        assert all_entered.wait(timeout=10)
 
         async def run_ios() -> str:
             route_budget = from_segments_request_deadline()
@@ -145,7 +155,6 @@ def test_full_mac_and_default_enrichments_do_not_saturate_an_ios_enrichment():
 
         assert asyncio.run(run_ios()) == 'ios-ok'
     finally:
-        all_entered.abort()
         release.set()
         for thread in threads:
             thread.join(timeout=5)
