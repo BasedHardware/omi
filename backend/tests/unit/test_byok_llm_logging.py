@@ -7,6 +7,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from tests.unit.fixtures.byok_quota_errors import openrouter_credits_exhausted
 from tests.unit.fixtures.gemini_errors import gemini_permission_denied
 
 os.environ.setdefault('OPENAI_API_KEY', 'sk-test-fake-for-unit-tests')
@@ -219,24 +220,33 @@ def test_handle_llm_error_logs_byok_source(mock_send_notification, mock_get_key,
     mock_send_notification.assert_called_once_with('user-1', 'openai', 'quota')
 
 
-def test_topic_gemini_billing_callback_defers_warning_but_not_notification(monkeypatch, caplog):
+@pytest.mark.parametrize(
+    ('provider', 'error_factory', 'reason', 'failure_class'),
+    [
+        ('gemini', gemini_permission_denied, 'permission', 'byok_invalid_key'),
+        ('openrouter', openrouter_credits_exhausted, 'quota', 'byok_quota'),
+    ],
+)
+def test_topic_callback_defers_warning_but_not_notification(
+    monkeypatch, caplog, provider, error_factory, reason, failure_class
+):
     from utils.byok import set_byok_uid, set_validated_byok_keys
     from utils.llm import byok_errors
     from utils.llm.clients import _LLMErrorCallback
 
     notify = MagicMock()
     monkeypatch.setattr(byok_errors, '_send_byok_llm_error_notification', notify)
-    callback = _LLMErrorCallback('gemini', feature='conv_structure')
-    error = gemini_permission_denied()
-    set_validated_byok_keys({'gemini': 'test-gemini-key'}, 'user-1')
+    callback = _LLMErrorCallback(provider, feature='conv_structure')
+    error = error_factory()
+    set_validated_byok_keys({provider: f'test-{provider}-key'}, 'user-1')
     try:
         callback.on_llm_error(error, tags=[byok_errors.CONVERSATION_TOPIC_TAG])
         assert not caplog.records
-        notify.assert_called_once_with('user-1', 'gemini', 'permission')
+        notify.assert_called_once_with('user-1', provider, reason)
 
         callback.on_llm_error(error)
         assert len(caplog.records) == 1
-        assert 'failure_class=byok_invalid_key' in caplog.text
+        assert f'failure_class={failure_class} provider={provider} route=llm/conv_structure' in caplog.text
     finally:
         set_validated_byok_keys({}, 'user-1')
         set_byok_uid(None)
