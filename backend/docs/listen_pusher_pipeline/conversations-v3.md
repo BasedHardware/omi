@@ -49,6 +49,9 @@ later, the builder also updates eligible short cards already loaded in that pass
 be complete and have at least 150 of its own word units for that update. A short card keeps its
 classification reason and owes no conversation-created delivery. Media and recognized background stay hidden.
 Set `CONVERSATIONS_V3_HOME_FRAGMENT_FILTER=off` to restore the previous short-card rules on subsequent passes.
+A titled automatic card that Home lists and that ended more than 24 hours ago stays listed when its window is
+rebuilt, whatever these rules say, unless other listed cards show at least half of its words
+([note](changes/2026-12-14-v3-settled-cards-stay.md); off: `CONVERSATIONS_V3_KEEP_SETTLED_CARDS=off`).
 
 Late speech can join a published card under `CONVERSATIONS_V3_ABSORB_LATE_SPEECH`. Estimated times need a
 shared original WAL or an explicit relative clock run, except for a corroborated safety copy wholly inside
