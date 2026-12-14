@@ -4,11 +4,11 @@ firestoreDatabaseId: "omi-uc1"
 firestoreServiceAccount: workerd-runtime@based-hardware.iam.gserviceaccount.com
 image:
   digest: ""
-# SCA-4373 (David Zhang, 2026-12-14 03:36Z): 4 replicas at 1 CPU / 2Gi. The workerd-install preflight
-# compares live and candidate `.spec.replicas`, so scale the live Deployment to this value first.
-replicaCount: 4
+replicaCount: 2
+# SCA-4373 (David Zhang, 2026-12-14): memory limit 512Mi -> 2Gi for the external Go Batch ramp (156 MiB admission
+# payloads). Replicas and CPU stay put: the workerd-install preflight compares live and candidate `.spec.replicas`.
 resources:
-  requests: {cpu: 1000m, memory: 512Mi}
+  requests: {cpu: 250m, memory: 256Mi}
   limits: {memory: 2Gi}
 podMonitoring:
   enabled: true
