@@ -126,6 +126,24 @@ for _pcm_error in PusherPcmErrorReason:
         reason=reason_label(ReasonFamily.PUSHER_PCM, _pcm_error, PusherPcmErrorReason)
     )
 
+# Trigger-stream shared-secret outcomes (SCA-8182). Before PUSHER_SHARED_SECRET_REQUIRED
+# is turned on, every outcome other than `verified` must read zero.
+PUSHER_TRIGGER_AUTH_OUTCOMES = (
+    'verified',
+    'unverified_no_secret',
+    'unverified_no_header',
+    'rejected_mismatch',
+    'rejected_no_header',
+    'rejected_no_secret',
+)
+PUSHER_TRIGGER_AUTH_TOTAL = Counter(
+    'omi_pusher_trigger_auth_total',
+    'Pusher trigger-stream handshakes by shared-secret outcome',
+    ['outcome'],
+)
+for _auth_outcome in PUSHER_TRIGGER_AUTH_OUTCOMES:
+    PUSHER_TRIGGER_AUTH_TOTAL.labels(outcome=_auth_outcome)
+
 PUSHER_QUEUE_DROPS = Counter(
     'pusher_queue_drops_total',
     'Pusher queue items dropped by bounded queue name',

@@ -48,6 +48,7 @@ from database.legal_holds import DestructiveOperationInProgress
 from utils.conversations.speaker_identity_retry import schedule_completed_identity_retries
 from utils.pusher_finalization import FINALIZATION_RESULT_PROTOCOL_LEGACY, process_conversation_task
 from config.pusher_record import close_notify_enabled, close_fast_path_enabled
+from config.refactor_modes import default_off
 from config.batch_pipeline_projection_rebuild import enabled as projection_debt_enabled
 from utils.pusher_protocol import record_close_ack_frame
 from utils.pusher_record_close import VERSION as RECORD_CLOSE_VERSION, PusherCloseState, result_frame
@@ -116,6 +117,7 @@ from utils.metrics import (
     PUSHER_STORAGE_PCM_BUDGET_LIMIT_BYTES,
     PUSHER_STORAGE_PCM_REFUSALS_TOTAL,
     PUSHER_STORAGE_PCM_ERRORS_TOTAL,
+    PUSHER_TRIGGER_AUTH_TOTAL,
 )
 from utils.readiness import ReadinessGate
 from utils.observability.fallback import record_fallback
@@ -131,8 +133,29 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def _pusher_lifespan(app: Any) -> AsyncIterator[None]:
     if not os.getenv('PUSHER_SHARED_SECRET'):
-        logger.warning('PUSHER_SHARED_SECRET is unset or empty; trigger stream verification is disabled')
+        if _shared_secret_required():
+            logger.error('PUSHER_SHARED_SECRET is unset or empty and required; every trigger stream will be refused')
+        else:
+            logger.warning('PUSHER_SHARED_SECRET is unset or empty; trigger stream verification is disabled')
     yield
+
+
+def _shared_secret_required() -> bool:
+    """Strict trigger-stream auth (SCA-8182). Off: a stream without the header is
+    still admitted so a rolling deploy can mount the secret on either side first.
+    On: refuse a missing secret, a missing header and a mismatch alike."""
+    return default_off('PUSHER_SHARED_SECRET_REQUIRED')
+
+
+def _trigger_auth_outcome(secret: str, presented: Optional[str], required: bool) -> str:
+    if not secret:
+        return 'rejected_no_secret' if required else 'unverified_no_secret'
+    if presented is None:
+        return 'rejected_no_header' if required else 'unverified_no_header'
+    if hmac.compare_digest(presented.encode('latin-1'), secret.encode()):
+        return 'verified'
+    # A wrong header is refused in both modes, as before the flag existed.
+    return 'rejected_mismatch'
 
 
 router = APIRouter(lifespan=_pusher_lifespan)
@@ -2280,10 +2303,11 @@ async def websocket_endpoint_trigger(
     audio_custody: Optional[int] = None,
     record_close_protocol: Optional[int] = None,
 ) -> None:
-    secret = os.getenv('PUSHER_SHARED_SECRET')
-    if secret and not hmac.compare_digest(
-        websocket.headers.get('X-Pusher-Secret', '').encode('latin-1'), secret.encode()
-    ):
+    outcome = _trigger_auth_outcome(
+        os.getenv('PUSHER_SHARED_SECRET', ''), websocket.headers.get('X-Pusher-Secret'), _shared_secret_required()
+    )
+    PUSHER_TRIGGER_AUTH_TOTAL.labels(outcome=outcome).inc()
+    if outcome.startswith('rejected_'):
         await websocket.close(code=1008)
         return
 
