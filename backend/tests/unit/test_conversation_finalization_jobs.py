@@ -1498,7 +1498,7 @@ def test_summary_counts_legacy_stock_while_other_totals_read_fixed_projection_sh
 
     assert len(projection.read_ids) == jobs.FINALIZATION_PROJECTION_SHARD_COUNT
     counts = [filters for kind, filters, _clock in job_query.calls if kind == 'count']
-    assert len(counts) == 2
+    assert len(counts) == 3
     assert counts[0] == [('status', '==', 'dead_letter')]
     reads = [(filters, clock) for kind, filters, clock in job_query.calls if kind == 'stream']
     assert len(reads) == 4  # Every ordered document stream is capped at one row.

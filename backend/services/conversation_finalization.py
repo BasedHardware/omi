@@ -74,11 +74,13 @@ REPLAY_OLDEST_OVERDUE_AGE = Gauge(
 )
 ARCHIVE_WAITS = Gauge(
     'listen_finalization_archive_waits',
-    'Queued jobs waiting for missing audio, stopping at the read cap; aggregate replicas with max(), not sum()',
+    'Queued jobs waiting for missing audio; replicated per process, read the pod with the newest summary',
+    registry=None,
 )
 OLDEST_ARCHIVE_WAIT_AGE = Gauge(
     'listen_finalization_oldest_archive_wait_age_seconds',
-    'Longest time a queued job has waited for missing audio; aggregate replicas with max(), not sum()',
+    'Longest time a job has waited for missing audio; replicated per process, read the pod with the newest summary',
+    registry=None,
 )
 REPLAY_OUTCOMES = Counter('listen_finalization_replay_outcomes_total', 'Finalization replay outcomes', ['outcome'])
 # Closed literal labels keep aggregate outcome cardinality fixed.
@@ -902,4 +904,4 @@ def _publish_job_metrics(*, firestore_client: Any = None) -> None:
     for status in ('queued', 'leased', 'blocked_byok', 'dead_letter'):
         LISTEN_FINALIZATION_JOB_STATUS.labels(status=status).set(float(summary[status]))
     LISTEN_FINALIZATION_SUMMARY_LAST_SUCCESS_TIMESTAMP_SECONDS.set(time.time())
-    register_listen_finalization_summary_metrics()
+    register_listen_finalization_summary_metrics(ARCHIVE_WAITS, OLDEST_ARCHIVE_WAIT_AGE)

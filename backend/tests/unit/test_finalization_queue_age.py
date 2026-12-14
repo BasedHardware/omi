@@ -1,4 +1,7 @@
-"""The oldest-job alert must skip healthy missing-audio waits and still see every stuck job."""
+"""The oldest-job alert must skip healthy missing-audio waits and still see every stuck job.
+
+The imported ages are what the PromQL test feeds to the real rule, so the two together cover row to alert.
+"""
 
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -7,6 +10,7 @@ import pytest
 
 from database import conversation_finalization_jobs as jobs
 from database import finalization_queue_age as queue_age
+from tests.promql.oldest_finalization_job import HUNG_RECHECK_AGE, RECHECK_IN_PROGRESS_AGE
 
 NOW = datetime(2026, 12, 14, 1, 0, tzinfo=timezone.utc)
 HOUR = 3600.0
@@ -39,13 +43,13 @@ def _job(hours, **fields):
 class _Jobs:
     """Firestore's rules for this read: missing fields never match, and only an indexed order is served."""
 
-    def __init__(self, rows, reads, filters=(), clock=None, cap=None, after=None):
-        self.rows, self.reads, self.filters = rows, reads, filters
+    def __init__(self, rows, reads, filters=(), clock=None, cap=None, after=None, fail_at=None):
+        self.rows, self.reads, self.filters, self.fail_at = rows, reads, filters, fail_at
         self.clock, self.cap, self.after = clock, cap, after
 
     def _with(self, **change):
         state = {'filters': self.filters, 'clock': self.clock, 'cap': self.cap, 'after': self.after, **change}
-        return _Jobs(self.rows, self.reads, **state)
+        return _Jobs(self.rows, self.reads, fail_at=self.fail_at, **state)
 
     def where(self, *, filter):
         assert filter.op_string in ('==', '>=', '<=')
@@ -83,6 +87,8 @@ class _Jobs:
         if self.after is not None:
             rows = rows[[index for index, _row in rows].index(self.after) + 1 :]
         rows = rows[: self.cap]
+        if len(self.reads) + 1 == self.fail_at:
+            raise RuntimeError('page read failed')
         self.reads.append((dict((f, v) for f, _op, v in self.filters), len(rows)))
         return iter([SimpleNamespace(id=index, to_dict=lambda row=row: dict(row)) for index, row in rows])
 
@@ -91,13 +97,15 @@ class _Jobs:
 def summarize(monkeypatch):
     monkeypatch.setattr(jobs, '_now', lambda: NOW)
 
-    def run(*rows):
+    def run(*rows, fail_at=None):
         reads = []
         no_shard = SimpleNamespace(get=lambda: SimpleNamespace(exists=False))
         projection = SimpleNamespace(document=lambda _id: no_shard)
         client = SimpleNamespace(
             collection=lambda name: (
-                projection if name == jobs.FINALIZATION_PROJECTION_COLLECTION else _Jobs(list(rows), reads)
+                projection
+                if name == jobs.FINALIZATION_PROJECTION_COLLECTION
+                else _Jobs(list(rows), reads, fail_at=fail_at)
             )
         )
         result = jobs.get_finalization_job_summary(firestore_client=client)
@@ -106,6 +114,7 @@ def summarize(monkeypatch):
             waits=result['archive_waits'],
             oldest_wait=result['oldest_archive_wait_age_seconds'],
             queue_reads=sum(n for where, n in reads if where == {'status': 'queued'}),
+            queue_pages=sum(1 for where, _n in reads if where == {'status': 'queued'}),
         )
 
     return run
@@ -166,6 +175,8 @@ def test_more_waits_than_one_page_still_reach_the_first_real_job(summarize):
     result = summarize(*waits, _job(2), *[_job(1) for _ in range(900)])
 
     assert result.oldest == 2 * HOUR
+    # Pages grow: one round trip per row would cost 251 here.
+    assert result.queue_pages == 4
     assert result.waits == 250
 
 
@@ -182,9 +193,54 @@ def test_at_the_read_cap_the_age_is_never_below_the_unseen_job(summarize):
     assert result.queue_reads == cap
     # The last row read: older than the job it could not reach, so the one-hour alert still fires.
     assert result.oldest == 150 * HOUR
-    assert result.waits == cap
+    # The count is server-side, so the cap does not limit it.
+    assert result.waits == cap + 50
 
 
-def test_leased_jobs_count_as_before(summarize):
-    assert summarize(_wait(72, status='leased'), _job(2)).oldest == 72 * HOUR
-    assert summarize(_wait(72), _job(6, status='leased')).oldest == 6 * HOUR
+def _recheck(lease_minutes):
+    """A 30-hour wait that a worker claimed ``lease_minutes`` ago: the claim keeps the wait fields."""
+    claimed = NOW - timedelta(minutes=lease_minutes)
+    return _wait(30, status='leased', leased_at=claimed, reconcile_after_at=claimed + timedelta(minutes=25))
+
+
+@pytest.mark.parametrize('lease_minutes', [0, 1, 2])
+def test_a_recheck_in_progress_is_not_a_stuck_job(summarize, lease_minutes):
+    result = summarize(_recheck(lease_minutes), _job(0.5), _job(0.1, status='leased'))
+
+    assert result.oldest == 0.5 * HOUR
+    assert result.oldest_wait == 30 * HOUR
+    assert summarize(_recheck(lease_minutes)).oldest == RECHECK_IN_PROGRESS_AGE
+
+
+@pytest.mark.parametrize('lease_minutes', [2.1, 10, 24])
+def test_a_worker_that_hangs_with_the_lease_counts(summarize, lease_minutes):
+    assert summarize(_recheck(0), _recheck(lease_minutes), _job(1)).oldest == HUNG_RECHECK_AGE
+
+
+def test_a_leased_wait_without_a_claim_time_counts(summarize):
+    assert summarize(_wait(30, status='leased', leased_at=None)).oldest == 30 * HOUR
+
+
+def test_a_recheck_in_progress_does_not_hide_a_stuck_lease_behind_it(summarize):
+    assert summarize(*[_recheck(1) for _ in range(30)], _job(6, status='leased')).oldest == 6 * HOUR
+
+
+def test_the_older_of_queued_and_leased_work_wins(summarize):
+    assert summarize(_job(6), _job(1 / 60, status='leased')).oldest == 6 * HOUR
+    assert summarize(_job(1 / 60), _job(6, status='leased')).oldest == 6 * HOUR
+
+
+def test_a_job_created_now_does_not_inherit_the_age_of_the_wait_before_it(summarize):
+    assert summarize(_wait(72), _job(0)).oldest == 0.0
+
+
+def test_only_queued_waits_are_counted(summarize):
+    closed = _wait(40, status='dead_letter', terminal_at=NOW)
+
+    assert summarize(_wait(5), closed, _recheck(1)).waits == 1
+
+
+@pytest.mark.parametrize('fail_at', [1, 2, 3])
+def test_a_failed_page_read_never_reports_a_healthy_age(summarize, fail_at):
+    with pytest.raises(RuntimeError, match='page read failed'):
+        summarize(*[_wait(9) for _ in range(40)], _job(6), fail_at=fail_at)

@@ -83,6 +83,10 @@ def test_terminal_finalization_failure_records_once_after_dead_letter(monkeypatc
 
 
 def test_listener_projects_the_closed_durable_finalization_states(monkeypatch):
+    # A process that never ran a summary must not export 0 waits.
+    assert b'listen_finalization_archive_waits' not in metrics.generate_latest()
+    assert b'listen_finalization_oldest_archive_wait_age_seconds' not in metrics.generate_latest()
+
     registry = CollectorRegistry()
     monkeypatch.setattr(metrics, 'REGISTRY', registry)
     monkeypatch.setattr(metrics, '_listen_finalization_summary_metrics_registered', False)
@@ -132,11 +136,17 @@ def test_listener_projects_the_closed_durable_finalization_states(monkeypatch):
     assert 'listen_finalization_oldest_blocked_byok_age_seconds 42.0' in exported
     assert 'listen_finalization_oldest_dead_letter_age_seconds 604801.0' in exported
     assert 'listen_finalization_byok_session_abandoned_last_24h 3.0' in exported
-    assert conversation_finalization.ARCHIVE_WAITS.collect()[0].samples[0].value == 4
-    assert conversation_finalization.OLDEST_ARCHIVE_WAIT_AGE.collect()[0].samples[0].value == 259200
+    assert 'listen_finalization_archive_waits 4.0' in exported
+    assert 'listen_finalization_oldest_archive_wait_age_seconds 259200.0' in exported
     backlog.labels.assert_any_call(status='dead_letter')
     backlog.labels.return_value.set.assert_any_call(1.0)
     assert 'listen_finalization_summary_last_success_timestamp_seconds ' in exported
+
+    # Both alerts trust this timestamp: a later failed read must not make the old numbers look new.
+    get_summary.side_effect = RuntimeError('Firestore unavailable')
+    monkeypatch.setattr(conversation_finalization.time, 'time', lambda: 4e9)
+    conversation_finalization._publish_job_metrics()
+    assert generate_registry_latest(registry).decode() == exported
 
 
 def test_idle_metrics_and_monitoring_contract_distinguish_traffic_from_a_missing_scrape_source():
