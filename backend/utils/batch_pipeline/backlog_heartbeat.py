@@ -16,7 +16,7 @@ from config.batch_pipeline import provider_backlog_release_closed, provider_back
 from config.policy.kill_switches import kill_switch
 from config.batch_pipeline_backlog_release import WriterConfig
 from database.firestore_transaction_retry import is_transaction_retry_failure
-from utils.batch_pipeline.backlog_release import Gate, TOKENS_USED, WINDOW, spent
+from utils.batch_pipeline.backlog_release import Gate, TOKENS_USED, WINDOW
 
 logger = logging.getLogger(__name__)
 
@@ -124,17 +124,6 @@ class HeartbeatAuthority:
         if row is None:
             return False
         LAST_HEARTBEAT.set(row['updated_at'])
-        written = Gate.parse(row)
-        if written is not None:
-            self._observe_spend(written)
+        TOKENS_USED.set(row['tokens_used'])
+        WINDOW.set(row['window'])
         return True
-
-    def _observe_spend(self, gate: Gate) -> None:
-        """Metric only: a failed read leaves the last value and never stops the writer."""
-        try:
-            used = spent(self.store, gate)
-        except Exception as error:
-            logger.warning('event=batch_backlog_heartbeat outcome=spend_unread exception_type=%s', type(error).__name__)
-            return
-        TOKENS_USED.set(used)
-        WINDOW.set(gate.hour())

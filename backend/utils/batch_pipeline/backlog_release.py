@@ -26,9 +26,10 @@ TOKENS_GRANTED = Counter('omi_batch_pipeline_backlog_tokens_granted_total', 'Obs
 ALLOWLIST_HITS = Counter('omi_batch_pipeline_backlog_allowlist_hits_total', 'Observed commits for allowlisted owners')
 TOKENS_USED = Gauge('omi_batch_pipeline_backlog_window_tokens_used', 'Durable usage at last heartbeat')
 WINDOW = Gauge('omi_batch_pipeline_backlog_token_window', 'Epoch hour of observed durable usage')
-# A release writes its count to one of these documents and only reads the gate, so releases do not abort each
-# other or the heartbeat. Counting on the gate itself lost about 13 of 14 releases (prod, 2026-12-13).
-TOKEN_KEYS = tuple(f'tokens-{index:02d}' for index in range(16))
+# Refills debit the same gate that old binaries charge per release. Between
+# refills a worker only spends previously debited credit on one small document.
+BLOCK = 16
+TOKEN_KEYS = tuple(f'prepaid-{index:02d}' for index in range(16))
 TOKENS_PER_DOCUMENT_MIN = 60  # One release a minute does not contend, so a small rate keeps one exact count.
 
 
@@ -83,6 +84,13 @@ class Gate:
             return None
         return gate
 
+    def debited(self, count: int) -> dict:
+        """Preserve the legacy gate schema, policy and heartbeat clock on refill."""
+        row = {name: getattr(self, name) for name in FIELDS}
+        if self.schema_version == 2:
+            row.update(schema_version=2, mode=self.mode, owner_keys=list(self.owner_keys))
+        return {**row, 'window': self.hour(), 'tokens_used': self.used() + count}
+
     def refusal(self, job: dict, now: float) -> str | None:
         if self.state != 'open':
             return 'closed'
@@ -95,7 +103,7 @@ class Gate:
             return 'job'
         if self.reach_seconds and now - capture - duration > self.reach_seconds:
             return 'reach'
-        if self.used() >= self.rate_per_hour:
+        if self.used() > self.rate_per_hour or not self.rate_per_hour:
             return 'rate'
         return None
 
@@ -143,42 +151,55 @@ def read(tx, job: dict, now: Callable[[], float], source: str) -> tuple[Gate | N
     return gate, None
 
 
-def _count(row: dict, hour: int) -> int | None:
-    """Tokens this document holds for the heartbeat's hour; None when it cannot be trusted."""
-    if not row:
-        return 0
-    if set(row) != {'window', 'tokens_used'} or any(type(value) is not int or value < 0 for value in row.values()):
-        return None
-    if row['window'] > hour:
-        return None
-    return row['tokens_used'] if row['window'] == hour else 0
-
-
 def spend(tx, gate: Gate, pick: Callable[[int], int] = random.randrange) -> str | None:
-    """Count one release on a count document, or return a bounded refusal.
+    """Spend after the last other read, in the transaction that read the live gate and commits the result.
 
-    The documents' shares add up to the hourly rate, so the cap needs no shared total. Call it after the
-    last other read: the document stays locked from here to the commit. ``gate.used()`` is what revisions
-    that still count on the gate have taken this hour.
+    Reserve at most one block per refill, including this release. Old writers
+    see the entire debit, even on rollback. No heartbeat or worker refunds it.
     """
-    left = gate.rate_per_hour - gate.used()
-    if left <= 0:
-        return 'rate'
-    documents = min(len(TOKEN_KEYS), max(1, gate.rate_per_hour // TOKENS_PER_DOCUMENT_MIN))
-    index = pick(documents)
-    used = _count(tx.get('backlog_release', TOKEN_KEYS[index]), gate.hour())
-    if used is None:
+    hour, rate, used = gate.hour(), gate.rate_per_hour, gate.used()
+    if gate.state != 'open' or used > rate:
         return 'closed'
-    if used >= left // documents + (index < left % documents):
+    if rate < 2 * TOKENS_PER_DOCUMENT_MIN:
+        # Keep small pilots exact without an extra read or any stranded capacity.
+        if used >= rate:
+            return 'rate'
+        tx.put('backlog_release', 'gate', gate.debited(1))
+        return None
+
+    key = TOKEN_KEYS[pick(min(len(TOKEN_KEYS), rate // TOKENS_PER_DOCUMENT_MIN))]
+    row = tx.get('backlog_release', key)
+    if row:
+        if (
+            set(row) != {'window', 'rate', 'debited_through', 'remaining'}
+            or any(type(value) is not int or value < 0 for value in row.values())
+            or row['window'] > hour
+            or row['remaining'] >= BLOCK
+            or not row['remaining'] < row['debited_through'] <= row['rate']
+        ):
+            return 'closed'
+        if row['window'] == hour:
+            if row['debited_through'] > used:
+                return 'closed'
+            if row['rate'] == rate and row['remaining']:
+                tx.put('backlog_release', key, {**row, 'remaining': row['remaining'] - 1})
+                return None
+
+    if used >= rate:
         return 'rate'
-    tx.put('backlog_release', TOKEN_KEYS[index], {'window': gate.hour(), 'tokens_used': used + 1})
+    debit = min(BLOCK, rate - used)
+    tx.put('backlog_release', 'gate', gate.debited(debit))
+    tx.put(
+        'backlog_release',
+        key,
+        {
+            'window': hour,
+            'rate': rate,
+            'debited_through': used + debit,
+            'remaining': debit - 1,
+        },
+    )
     return None
-
-
-def spent(store, gate: Gate) -> int:
-    """Tokens taken in the heartbeat's hour. One short read per document, so no release waits on the sum."""
-    counts = (store.run(lambda tx, key=key: tx.get('backlog_release', key)) for key in TOKEN_KEYS)
-    return gate.used() + sum(_count(row, gate.hour()) or 0 for row in counts)
 
 
 def projection_refusal(tx, owner: dict, depth: int, *, owner_key: str, owner_id: str) -> str | None:

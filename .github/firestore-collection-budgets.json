@@ -175,9 +175,9 @@
       "owner": "SCA-2015",
       "unit": "held-backlog owner attempt",
       "reads_per_unit_budget": 2,
-      "reads_per_day_budget": 361920,
+      "reads_per_day_budget": 345600,
       "basis": "planning-bound",
-      "source": "One transactional gate read per backlog attempt, plus one count document read per release. Planning envelope: the default discovery rate, 20 owner visits per 10 s tick = 2 attempts/s/environment, every visit finding a held head (172,800/day); 5,000 releases an hour (120,000/day); the heartbeat's sum of 16 count documents every 20 s (69,120/day). Raising owners-per-tick (max 100) or the hourly rate raises this in proportion. No cache; a release writes one count document. Namespaced pattern: {ns}_backlog_release via generic tx.get/put; not a measured saving.",
+      "source": "One gate read and at most one prepaid credit read per backlog attempt. Planning envelope at 20 visits per 10 seconds is 172,800 attempts/day/environment, or at most 345,600 reads before retries. Higher discovery rates or retries increase reads proportionally. No scan or heartbeat fan-out. Namespaced {ns}_backlog_release via tx.get and tx.put.",
       "reviewed": "2026-12-14"
     },
     {
@@ -185,9 +185,9 @@
       "owner": "SCA-2015",
       "unit": "held-backlog owner attempt",
       "reads_per_unit_budget": 2,
-      "reads_per_day_budget": 361920,
+      "reads_per_day_budget": 345600,
       "basis": "planning-bound",
-      "source": "One transactional gate read per backlog attempt, plus one count document read per release. Planning envelope: the default discovery rate, 20 owner visits per 10 s tick = 2 attempts/s/environment, every visit finding a held head (172,800/day); 5,000 releases an hour (120,000/day); the heartbeat's sum of 16 count documents every 20 s (69,120/day). Raising owners-per-tick (max 100) or the hourly rate raises this in proportion. No cache; a release writes one count document. Namespaced pattern: {ns}_backlog_release via generic tx.get/put; not a measured saving.",
+      "source": "One gate read and at most one prepaid credit read per backlog attempt. Planning envelope at 20 visits per 10 seconds is 172,800 attempts/day/environment, or at most 345,600 reads before retries. Higher discovery rates or retries increase reads proportionally. No scan or heartbeat fan-out. Namespaced {ns}_backlog_release via tx.get and tx.put.",
       "reviewed": "2026-12-14"
     },
     {

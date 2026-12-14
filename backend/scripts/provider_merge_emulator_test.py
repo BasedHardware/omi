@@ -315,16 +315,15 @@ def test_meter_spends_one_token_with_the_result_and_preserves_fresh_chain(h, mon
     merge = OrderedMerge(h.store, catch_up_depth=0)
     first = merge.commit_next(h.uid('owner'), heartbeat)
     assert first['segment_id'] == 'old-0' and first['backlog_release'] is True
-    spent = h.store.run(lambda tx: tx.get('backlog_release', 'tokens-00'))
-    assert spent == {'window': int(heartbeat // 3600), 'tokens_used': 1}
+    spent = h.store.run(lambda tx: tx.get('backlog_release', 'gate'))
+    assert spent == {**control, 'tokens_used': 1}
     assert merge.commit_next(h.uid('owner'), heartbeat) is None
     admit(h, 'fresh', capture=CAPTURE + 10)
     settle(h, 'fresh')
     fresh = merge.commit_next(h.uid('owner'), heartbeat)
     assert fresh['segment_id'] == 'fresh' and 'backlog_release' not in fresh
     assert fresh['previous_segment_id'] == 'old-0'
-    assert h.store.run(lambda tx: tx.get('backlog_release', 'tokens-00')) == spent
-    assert h.store.run(lambda tx: tx.get('backlog_release', 'gate')) == control  # A release only reads the gate.
+    assert h.store.run(lambda tx: tx.get('backlog_release', 'gate')) == spent
     assert row(h, 'old-1')['state'] == 'result_ready'
 
 
@@ -349,6 +348,5 @@ def test_meter_privacy_refusal_spends_no_token_or_result(h, monkeypatch):
     except BatchPrivacyBlocked:
         pass
     assert h.store.run(lambda tx: tx.get('backlog_release', 'gate')) == control
-    assert not h.store.run(lambda tx: tx.get('backlog_release', 'tokens-00'))
     assert not h.store.run(lambda tx: tx.get('results', 'old'))
     assert row(h, 'old')['state'] == 'result_ready'

@@ -5,21 +5,29 @@ all committers share. On 2026-12-13, with the gate open to all owners at 5,000 a
 instances aborted each other on it. In five-minute windows about 100 releases landed and about 1,300 failed, so the
 real rate was about 1,250 an hour. The heartbeat lost the same race and the gate went stale in about 3% of samples.
 
-Now a release only reads the gate. It writes its count to one of 16 documents, `tokens-00` to `tokens-15`, in the same
-collection: `{"window": <heartbeat epoch hour>, "tokens_used": <int>}`.
+Every release still reads the live gate inside the merge transaction. At rates of
+120/hour or more, it picks one of up to 16 credit documents (`prepaid-00` through `prepaid-15`). An empty shard
+reserves at most 16 tokens from the gate, including the release being committed.
+The first result, debit and remaining credit commit together. Later releases
+decrement prepaid credit, so the shared gate usually needs only a read.
+Smaller limits retain the legacy per-release debit with no extra reads.
 
-- **Hourly cap.** Each document holds an equal share of `rate_per_hour` and the shares add up to it exactly, so the cap
-  needs no shared total. A release picks one document at random. When that share is spent it is refused with `rate`
-  and tries again on a later visit, so the last few tokens of an hour can stay unused.
-- **Small rates.** Below 120 an hour one document is used, so a pilot of 2 an hour still releases exactly 2.
-- **Hour.** It is still the hour of the heartbeat, never the committer's clock. A count from an earlier hour is zero. A
-  count from a later hour, or one that does not parse, refuses with `closed`.
-- **Gate document.** Its schema is unchanged and the heartbeat still copies `window` and `tokens_used`. Tokens an older
-  revision counted there are taken off the budget before it is split.
-- **Mixed versions.** An older revision reads only the gate, so during a rollout the two together can release up to
-  twice the hourly rate. Rolling back needs no data change.
-- **Metrics.** `omi_batch_pipeline_backlog_window_tokens_used` is now set by the heartbeat only, from the sum of the
-  documents. A failed sum logs `outcome=spend_unread` and never stops the writer.
+- **Mixed versions and rollback.** A legacy writer sees the full reservation.
+  A new writer cannot spend unreserved capacity. Neither path refunds unused
+  tokens. Unused credit can strand at most 15 tokens per shard under a stable
+  policy. Rolling back needs no reset. The next heartbeat hour expires old credit.
+- **Live controls.** The gate still enforces closure, freshness, eligibility,
+  reach and projection checks. A credit needs the same window, rate and a
+  matching debit in the gate. Malformed credit refuses the release.
+- **Metrics.** The heartbeat reports the shared budget debited, including
+  outstanding credit. Use the committed counter for actual published results.
+  Verify both with interleaved old and new writers near exhaustion before rollout.
+  Observe fresh latency, contention and heartbeat age before any rate change.
+- **Cost.** At most one extra point read per large-rate attempt, one credit
+  write per release and one additional gate write per refill. No shard scan.
+
+The measurements below are for the earlier independent-counter prototype.
+They do not establish throughput of the prepaid implementation.
 
 Measured with both versions against development Firestore, 61 workers for 240 seconds:
 
