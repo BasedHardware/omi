@@ -246,24 +246,9 @@ def _delete_direct_chat_voice_objects(bucket: Any, uid: str) -> int:
     )
 
 
-def delete_all_user_storage_objects(uid: str) -> int:
-    """Purge every non-recordings configured GCS prefix owned by ``uid``.
-
-    The account deletion worker calls this while it owns the account-wide
-    destructive-operation gate. Prefix enumeration is intentionally broader
-    than Firestore's current ID inventories so playback, merge caches, stale
-    markers, and uploads from an in-flight request cannot survive the wipe.
-    ``delete_all_conversation_recordings`` handles its dedicated bucket in the
-    same account-deletion phase, preserving its existing operational metric.
-    """
-
-    if not uid:
-        return 0
-    stage = os.getenv('OMI_ENV_STAGE', '').strip().lower()
-    if stage in {'local', 'offline'} or os.getenv('PROVIDER_MODE', '').strip().lower() == 'offline':
-        return 0
-
-    configured: list[tuple[Optional[str], tuple[str, ...]]] = [
+def owner_storage_targets(uid: str) -> list[tuple[Optional[str], tuple[str, ...]]]:
+    """Every (bucket, prefixes) pair the account wipe purges below; the post-deletion check reads the same list."""
+    return [
         (speech_profiles_bucket, (f'{uid}/',)),
         (
             private_cloud_sync_bucket,
@@ -303,9 +288,33 @@ def delete_all_user_storage_objects(uid: str) -> int:
         (configured_screen_frames_bucket(), (f'{uid}/',)),
         ((os.getenv('BUCKET_OMIGLASS') or '').strip() or omiglass_bucket, (f'{uid}/',)),
     ]
+
+
+def conversation_recordings_bucket() -> Optional[str]:
+    """This environment's recordings bucket; ``None`` when a deployment cannot have stored any."""
+    return (os.getenv('BUCKET_MEMORIES_RECORDINGS') or '').strip() or memories_recordings_bucket or None
+
+
+def delete_all_user_storage_objects(uid: str) -> int:
+    """Purge every non-recordings configured GCS prefix owned by ``uid``.
+
+    The account deletion worker calls this while it owns the account-wide
+    destructive-operation gate. Prefix enumeration is intentionally broader
+    than Firestore's current ID inventories so playback, merge caches, stale
+    markers, and uploads from an in-flight request cannot survive the wipe.
+    ``delete_all_conversation_recordings`` handles its dedicated bucket in the
+    same account-deletion phase, preserving its existing operational metric.
+    """
+
+    if not uid:
+        return 0
+    stage = os.getenv('OMI_ENV_STAGE', '').strip().lower()
+    if stage in {'local', 'offline'} or os.getenv('PROVIDER_MODE', '').strip().lower() == 'offline':
+        return 0
+
     deleted = 0
     seen_buckets: set[tuple[str, str]] = set()
-    for bucket_name, prefixes in configured:
+    for bucket_name, prefixes in owner_storage_targets(uid):
         if not bucket_name:
             continue
         bucket = (
@@ -587,7 +596,7 @@ def delete_all_conversation_recordings(uid: str) -> int:
     stage = os.getenv('OMI_ENV_STAGE', '').strip().lower()
     if stage in {'local', 'offline'} or os.getenv('PROVIDER_MODE', '').strip().lower() == 'offline':
         return 0
-    recordings_bucket = (os.getenv('BUCKET_MEMORIES_RECORDINGS') or '').strip() or memories_recordings_bucket
+    recordings_bucket = conversation_recordings_bucket()
     if not recordings_bucket:
         # A required purge failure blocks the irreversible Firestore wipe (see
         # services/users/account_deletion.py), so an unconfigured bucket must not raise here:
