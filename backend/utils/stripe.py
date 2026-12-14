@@ -453,7 +453,7 @@ def find_billable_subscription_ids(uid: str) -> list[str]:
     """
     if not stripe.api_key:
         return []
-    subscriptions = stripe.Subscription.search(query=f"metadata['uid']:'{uid}'")
+    subscriptions = stripe.Subscription.search(query=f"metadata['uid']:'{_search_escape(uid)}'")
     return [
         subscription.id
         for subscription in subscriptions.auto_paging_iter()

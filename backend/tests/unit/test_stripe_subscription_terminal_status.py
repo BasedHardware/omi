@@ -130,6 +130,15 @@ def test_billable_plan_and_app_subscriptions_are_found_by_their_uid_stamp(monkey
     search.assert_called_once_with(query="metadata['uid']:'uid1'")
 
 
+def test_find_billable_subscription_ids_escapes_uid_quotes(monkeypatch):
+    monkeypatch.setattr(stripe_utils.stripe, 'api_key', 'sk_test_not_real')
+    search = MagicMock(return_value=MagicMock(auto_paging_iter=MagicMock(return_value=iter(()))))
+    monkeypatch.setattr(stripe_utils.stripe.Subscription, 'search', search)
+
+    assert stripe_utils.find_billable_subscription_ids("uid'1\\x") == []
+    search.assert_called_once_with(query="metadata['uid']:'uid\\'1\\\\x'")
+
+
 def test_subscription_search_failure_is_raised(monkeypatch):
     monkeypatch.setattr(stripe_utils.stripe, 'api_key', 'sk_test_not_real')
     monkeypatch.setattr(
