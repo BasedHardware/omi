@@ -290,7 +290,7 @@ class SourceScope:
     fingerprint: str
 
 
-def source_scope(uid, conversation, *, timeout=10) -> SourceScope | None:
+def source_scope(uid, conversation, *, timeout: float = 10) -> SourceScope | None:
     sources = receipt_sources(conversation)
     if not sources:
         return None

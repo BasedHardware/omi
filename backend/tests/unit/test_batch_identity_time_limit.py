@@ -8,6 +8,7 @@ import threading
 import time
 from types import SimpleNamespace
 
+from google.api_core.exceptions import DeadlineExceeded, InternalServerError, ResourceExhausted, ServiceUnavailable
 import httpx
 import numpy as np
 import pytest
@@ -23,7 +24,11 @@ from utils.batch_pipeline.projection_segments import projection_segments
 from utils.conversations import batch_identity_evidence as evidence, final_pass_batch as batch
 from utils.conversations import speaker_resolution as stage
 from utils.conversations.unit_fanout import fan_out
-from utils.executors import MonitoredThreadPoolExecutor
+from utils.executors import (
+    MonitoredThreadPoolExecutor,
+    batch_identity_lookup_executor,
+    batch_identity_revalidation_executor,
+)
 from utils.stt import conversation_speakers
 
 LIMIT = 45.0
@@ -387,6 +392,52 @@ def test_source_fences_are_one_masked_bounded_read():
     assert options == dict(field_paths=list(references.SOURCE_FENCE_FIELDS), timeout=3, retry=None)
 
 
+class FailingFences:
+    """A source read that fails with ``errors`` in turn, ``seconds`` after each call, then answers."""
+
+    def __init__(self, monkeypatch, errors, seconds):
+        self.now, self.errors, self.seconds, self.timeouts = 0.0, list(errors), seconds, []
+        clock = SimpleNamespace(monotonic=lambda: self.now, sleep=self.sleep)
+        monkeypatch.setattr(references, 'time', clock)
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+    def collection(self, name):
+        return SimpleNamespace(document=lambda key: SimpleNamespace(collection=self.collection))
+
+    def get_all(self, refs, *, timeout, **_options):
+        self.timeouts.append(round(timeout, 3))
+        self.now += self.seconds
+        if self.errors:
+            raise self.errors.pop(0)
+        return iter([SimpleNamespace(id='a', exists=True, to_dict=lambda: {'deleted': True})])
+
+
+@pytest.mark.parametrize('error', [ServiceUnavailable, InternalServerError, ResourceExhausted])
+def test_one_passing_server_error_on_the_source_read_is_read_again_in_the_same_time(monkeypatch, error):
+    client = FailingFences(monkeypatch, [error('passing')], seconds=0.4)
+    assert references.source_recording_fences(UID, ('a',), timeout=3, firestore_client=client) == {
+        'a': {'deleted': True}
+    }
+    assert client.timeouts == [3, 2.5]  # 0.4 s spent, 0.1 s waited.
+
+
+@pytest.mark.parametrize(
+    'errors, seconds, calls',
+    [
+        ([ServiceUnavailable('one'), ServiceUnavailable('two')], 0.4, 2),  # Read again once, not until it works.
+        ([ServiceUnavailable('late')], 2.95, 1),  # No time left for another read.
+        ([DeadlineExceeded('slow')], 0.4, 1),  # A timeout has already used the time it was given.
+    ],
+)
+def test_a_source_read_that_keeps_failing_or_runs_out_of_time_raises(monkeypatch, errors, seconds, calls):
+    client = FailingFences(monkeypatch, errors, seconds)
+    with pytest.raises(type(errors[0])):
+        references.source_recording_fences(UID, ('a',), timeout=3, firestore_client=client)
+    assert len(client.timeouts) == calls
+
+
 @pytest.fixture
 def pool():
     pools = []
@@ -457,6 +508,12 @@ def test_fan_out_on_a_busy_pool_reads_everything_itself(pool, queue):
     finally:
         release.set()
     assert busy.result(timeout=5)
+
+
+@pytest.mark.parametrize('executor', [batch_identity_revalidation_executor, batch_identity_lookup_executor])
+def test_every_run_a_process_can_hold_still_gets_its_helpers(executor):
+    """Helpers are offered once, so the queue must hold those of every run that can overlap (64 postprocess threads)."""
+    assert executor.max_queue_size >= 64 * executor._max_workers
 
 
 def test_fan_out_stops_after_the_item_that_ends_the_reads(pool):

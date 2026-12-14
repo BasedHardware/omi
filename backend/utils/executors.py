@@ -387,21 +387,25 @@ storage_executor = MonitoredThreadPoolExecutor(name="storage", max_workers=128, 
 # Revalidation is the bounded fan-out after batch identity decoding. Keep it
 # shared across conversations so concurrent passes cannot each create a pool.
 BATCH_IDENTITY_REVALIDATION_WORKERS = 8
+# Helpers are offered once per run. A full queue would leave a run to read alone
+# for its whole stage; unused entries are cancelled, so a long queue costs little.
+BATCH_IDENTITY_QUEUE = 512
 batch_identity_revalidation_executor = MonitoredThreadPoolExecutor(
     name="batch_identity_revalidation",
     max_workers=BATCH_IDENTITY_REVALIDATION_WORKERS,
-    max_queue_size=64,
+    max_queue_size=BATCH_IDENTITY_QUEUE,
     wait_on_saturation=True,
     thread_name_prefix="batch-identity-revalidation",
 )
 # Reference lookups before that decoding. Apart from revalidation, so one long
 # conversation's lookups cannot hold up another's last check before saving.
-# Each run also reads on its own thread: N runs in a process make at most
-# N + 8 lookups at once, and one run at most 9.
+# Each run also reads on its own thread: N runs in a process make at most N + 8
+# lookups at once and one run at most 9. Runs in their last check share the other
+# eight threads, so both stages together stay within N + 16.
 batch_identity_lookup_executor = MonitoredThreadPoolExecutor(
     name="batch_identity_lookup",
     max_workers=BATCH_IDENTITY_REVALIDATION_WORKERS,
-    max_queue_size=64,
+    max_queue_size=BATCH_IDENTITY_QUEUE,
     wait_on_saturation=True,
     thread_name_prefix="batch-identity-lookup",
 )
