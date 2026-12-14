@@ -1,6 +1,8 @@
 // The two CV1 storage writers, copied line by line from the firmware tags, and
-// real encoder output to feed them. Tests only.
+// real encoder output to feed them. ring_after_update_test.dart checks the copies
+// against records the firmware's own code wrote. Tests only.
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:omi/services/devices/ring_protocol.dart';
@@ -69,13 +71,16 @@ class Cv1CustodyWriter {
   Cv1CustodyWriter({required this.seconds});
 
   double seconds;
+
+  /// Without a valid clock sd_card.c stamps the uptime, with bit 31 set.
+  bool clockValid = true;
   final _buf = Uint8List(_maxWriteSize);
   int _offset = 0;
   final records = <Uint8List>[];
 
   void _emit() {
     final out = Uint8List(_maxWriteSize)..setRange(0, _offset, _buf);
-    records.add(_stamped(seconds.floor(), out));
+    records.add(_stamped(clockValid ? seconds.floor() : 0x80000000 | seconds.floor(), out));
     _offset = 0;
   }
 
@@ -99,9 +104,16 @@ class Cv1CustodyWriter {
   }
 }
 
-/// [count] records of the old writer.
-List<Uint8List> legacyRecords(int count, {required double seconds, int offset = 0}) {
+/// [count] records of the old writer, on a pendant that has recorded [before]
+/// frames since its last restart.
+List<Uint8List> legacyRecords(int count, {required double seconds, int offset = 0, int before = 400}) {
   final writer = Cv1LegacyWriter(seconds: seconds);
+  for (var i = offset - before; i < offset; i++) {
+    writer.write(cv1EncoderFrames[i % cv1EncoderFrames.length]);
+  }
+  writer
+    ..records.clear()
+    ..seconds = seconds;
   for (var i = offset; writer.records.length < count; i++) {
     writer.write(cv1EncoderFrames[i % cv1EncoderFrames.length]);
   }
@@ -116,6 +128,22 @@ List<Uint8List> custodyRecords(int count, {required double seconds, int offset =
   }
   return writer.records;
 }
+
+/// Where the size without its frame stands that ends an old block; 443 when a
+/// block is filled exactly.
+int leftoverAt(Uint8List record) {
+  var at = 4;
+  while (at < 443 && record[at] != 0 && at + 1 + record[at] <= 443) {
+    at += 1 + record[at];
+  }
+  return at;
+}
+
+/// Whether the last of [old] leaves the proof the reader asks for: a byte of
+/// the block before it, behind a size that block announced.
+bool lastIsProvable(List<Uint8List> old) =>
+    old.last.sublist(math.min(leftoverAt(old.last) + 1, 443)).any((byte) => byte != 0) &&
+    leftoverAt(old[old.length - 2]) < 443;
 
 /// Every complete frame stored in [records], in order. Both writers' blocks
 /// parse with the old rule; a size without its frame holds no audio.

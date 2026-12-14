@@ -1,6 +1,7 @@
 // A pendant updated from 3.0.21 still holds records the old firmware wrote
 // (#27949). These tests read such a ring through the real reader, storage and
-// release checks, with records from faithful copies of both firmware writers.
+// release checks, with records the firmware's own code wrote
+// (test/fixtures/cv1_ring_update) and records from faithful copies of it.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -73,10 +74,14 @@ class _Pendant implements DeviceConnection {
   final int rtcValid;
   int readSeq = _first;
   int epoch = 7;
+  int notifyBytes = 241;
   final reads = <(int, int?)>[];
 
   /// The records released so far must be on the phone already.
   Future<void> Function(int seq)? onAdvance;
+
+  /// Runs when the last DATA of a read is out, before its DONE.
+  void Function()? onLastData;
 
   /// Over the next read only: lose, repeat or break the link at this DATA notification.
   int? loseAt, repeatAt, dropAt;
@@ -131,19 +136,20 @@ class _Pendant implements DeviceConnection {
         final bytes = [
           for (var i = batch; i < math.min(batch + 36, count); i++) ...records[startSeq - _first + i],
         ];
-        for (var at = 0; at < bytes.length; at += 241, sent++) {
+        for (var at = 0; at < bytes.length; at += notifyBytes, sent++) {
           if (sent == drop) {
             epoch++;
             await _controller.close();
             _controller = StreamController<List<int>>.broadcast();
             return;
           }
-          final data = [RingProtocol.notifyData, ...bytes.sublist(at, math.min(at + 241, bytes.length))];
+          final data = [RingProtocol.notifyData, ...bytes.sublist(at, math.min(at + notifyBytes, bytes.length))];
           if (sent != lose) _onBytes?.call(data);
           if (sent == repeat) _onBytes?.call(data);
         }
         await Future<void>.delayed(Duration.zero);
       }
+      onLastData?.call();
       _onBytes?.call(_message(RingProtocol.notifyDone, startSeq + count, status: 0));
     });
     return true;
@@ -299,17 +305,102 @@ void main() {
         }
       };
 
-  List<Uint8List> updatedRing(int old, int fresh, {int offset = 0, double gap = 90}) {
-    final before = legacyRecords(old, seconds: _t0, offset: offset);
+  /// [old] records of the old firmware, then [fresh] of the new one. The last
+  /// old one can be proven unless [lastProvable] is false.
+  List<Uint8List> updatedRing(int old, int fresh, {int offset = 0, double gap = 90, bool lastProvable = true}) {
+    var before = legacyRecords(old, seconds: _t0, offset: offset);
+    while (old > 1 && (lastIsProvable(before) != lastProvable || leftoverAt(before.last) == 443)) {
+      before = legacyRecords(old, seconds: _t0, offset: ++offset);
+    }
     return [
       ...before,
       if (fresh > 0) ...custodyRecords(fresh, seconds: _t0 + old * 0.12 + gap, offset: offset + old * 6),
     ];
   }
 
+  Map<String, dynamic> diagnostics() => RingCustodyDiagnostics.shared.build('pendant-1', device: {});
+  int refused() => (diagnostics()['legacy_framed_records'] as Map?)?['refused'] as int? ?? 0;
+
+  /// The reader stops in front of record [at] as it does on main: the pass
+  /// fails, the diagnostics name it, and nothing from there on is saved or freed.
+  Future<void> expectStopsAt(_Pendant pendant, _App app, int at) async {
+    for (var pass = 0; pass < 3; pass++) {
+      final before = refused();
+      expect(await app.pass(), isFalse);
+      expect(pendant.readSeq, _first + at);
+      expect(refused(), before + 1);
+      final abort = (diagnostics()['events'] as List).lastWhere((e) => e['event'] == 'readAbort') as Map;
+      expect((abort['reason'], abort['start_seq']), ('malformed', _first + at));
+    }
+    await expectSaved(pendant, at);
+  }
+
+  Uint8List madeFrame(int size, [int fill = 1]) =>
+      Uint8List.fromList([0xb8, ...List.generate(size - 1, (i) => (i * 37 + size + fill * 13) % 255 + 1)]);
+
+  group('records written by the firmware itself', () {
+    final bytes = File('test/fixtures/cv1_ring_update/records.bin').readAsBytesSync();
+    final ring = [for (var at = 0; at < bytes.length; at += 444) Uint8List.sublistView(bytes, at, at + 444)];
+    final boots = (jsonDecode(File('test/fixtures/cv1_ring_update/ring.json').readAsStringSync())['boots'] as List)
+        .cast<Map<String, dynamic>>();
+    Iterable<(int?, Uint8List)> fed(Map<String, dynamic> boot) sync* {
+      for (final step in (boot['steps'] as List).cast<List>()) {
+        for (var i = 0; i < step[2]; i++) {
+          yield (i == 0 ? step[0] as int : null, cv1EncoderFrames[step[1] + i]);
+        }
+      }
+    }
+
+    test('the writer copies of these tests make the same bytes', () {
+      var at = 0;
+      for (final boot in boots) {
+        final legacy = Cv1LegacyWriter(seconds: 0), custody = Cv1CustodyWriter(seconds: 0)..clockValid = false;
+        final old = boot['firmware'] != '3.0.26';
+        for (final (clock, frame) in fed(boot)) {
+          if (clock != null && clock != 0) {
+            legacy.seconds = custody.seconds = clock + 0.001;
+            custody.clockValid = true;
+          }
+          old ? legacy.write(frame) : custody.write(frame);
+        }
+        if (!old) custody.flush();
+        final made = old ? legacy.records : custody.records;
+        expect(made, hasLength(boot['records']));
+        for (var i = 0; i < made.length; i++) {
+          expect(made[i], ring[at + i], reason: '${boot['firmware']} record $i');
+        }
+        at += made.length;
+      }
+      expect(at, ring.length);
+    });
+
+    test('3.0.20, 3.0.21, then 3.0.26: every frame fed to the pendant is saved once, in order',
+        timeout: const Timeout(Duration(minutes: 4)), () async {
+      final frames = <List<int>>[];
+      var at = 0;
+      for (final boot in boots) {
+        // All but the block that was being filled when the old firmware went down.
+        final stored = storedFrames(ring.sublist(at, at += boot['records'] as int)).length;
+        frames.addAll(fed(boot).take(stored).map((f) => f.$2));
+      }
+      for (final window in [1, 7, 2700]) {
+        for (final notifyBytes in [20, 241]) {
+          await WalFileManager.saveWals([]);
+          final pendant = _Pendant(ring)..notifyBytes = notifyBytes;
+          guardRelease(pendant);
+          final app = _App(pendant, window: window);
+          expect(await app.pass(), isTrue, reason: 'window $window');
+          expect(pendant.readSeq, pendant.writeSeq);
+          expect(_hash([for (final wal in await saved()) ...await _framesOf(wal)]), _hash(frames));
+          await app.quit();
+        }
+      }
+    });
+  });
+
   test('the old writer copy makes the stored fixture byte for byte', () {
     final fixture = File('test/fixtures/cv1_ring_resync/records.bin').readAsBytesSync();
-    final made = legacyRecords(449, seconds: _t0);
+    final made = legacyRecords(449, seconds: _t0, before: 0);
     for (var i = 0; i < made.length; i++) {
       expect(made[i].sublist(4), fixture.sublist(i * 444 + 4, (i + 1) * 444));
     }
@@ -365,25 +456,27 @@ void main() {
     }
   });
 
-  test('a record that needs its successor is read again together with it', () async {
+  test('records that cannot be settled alone are read again together with the ones behind them', () async {
     final pendant = _Pendant(updatedRing(5, 5));
     guardRelease(pendant);
     final app = _App(pendant, window: 1);
     expect(await app.pass(), isTrue);
-    expect(pendant.reads.take(3), [(_first, 1), (_first, 2), (_first + 2, 1)]);
+    expect(pendant.reads.take(2), [(_first, 1), (_first, 2)]);
     await expectSaved(pendant);
     await app.quit();
   });
 
-  test('a single old record that nothing vouches for is never saved or released', () async {
-    final pendant = _Pendant(updatedRing(1, 0));
-    final app = _App(pendant);
-    expect(await app.pass(), isTrue, reason: 'nothing to do until a record follows');
-    pendant.records.addAll(custodyRecords(5, seconds: _t0 + 90, offset: 500));
-    expect(await app.pass(), isFalse);
-    expect(pendant.readSeq, _first);
-    expect(await saved(), isEmpty);
-    await app.quit();
+  test('a last old record that cannot be proven stays, visibly, with everything behind it', () async {
+    for (final old in [1, 2, 12]) {
+      await WalFileManager.saveWals([]);
+      final pendant = _Pendant(updatedRing(old, 0, offset: 500, lastProvable: false));
+      guardRelease(pendant);
+      final app = _App(pendant);
+      await expectStopsAt(pendant, app, old - 1);
+      pendant.records.addAll(custodyRecords(30, seconds: _t0 + 90, offset: 700));
+      await expectStopsAt(pendant, app, old - 1);
+      await app.quit();
+    }
   });
 
   test('the last old record is read although live marks begin right behind it', () async {
@@ -475,10 +568,17 @@ void main() {
     await app.quit();
   });
 
-  for (final fault in ['lost notification', 'repeated notification', 'dropped link', 'app restart']) {
+  for (final fault in [
+    'lost notification',
+    'repeated notification',
+    'repeated record',
+    'dropped link',
+    'app restart'
+  ]) {
     test('$fault at any point: nothing damaged is saved, the next reads finish it once', () async {
       // 30 records are 56 notifications; the border is after record 16.
-      for (var at = 0; at < 56; at++) {
+      // A new record sent twice is read twice, as on main: the strict reader cannot tell.
+      for (var at = 0; at < (fault == 'repeated record' ? 16 : 56); at++) {
         await WalFileManager.saveWals([]);
         final ring = updatedRing(16, 14, offset: 600 + at);
         final pendant = _Pendant(ring);
@@ -489,6 +589,11 @@ void main() {
             pendant.loseAt = at;
           case 'repeated notification':
             pendant.repeatAt = at;
+          case 'repeated record':
+            // A notification exactly one record long, sent twice.
+            pendant
+              ..notifyBytes = 444
+              ..repeatAt = at;
           default:
             pendant.dropAt = at;
         }
@@ -527,12 +632,189 @@ void main() {
     final pendant = _Pendant(ring);
     guardRelease(pendant);
     final app = _App(pendant);
-    for (var pass = 0; pass < 3; pass++) {
-      expect(await app.pass(), isFalse);
-      expect(pendant.readSeq, _first + 25);
-    }
-    await expectSaved(pendant, 25);
+    await expectStopsAt(pendant, app, 25);
     await app.quit();
+  });
+
+  group('a damaged new record is refused as on main', () {
+    // One bit of the last frame's size (24 -> 88): the frame would cross the end.
+    Uint8List damagedNew({double seconds = _t0, bool clockValid = true}) {
+      final writer = Cv1CustodyWriter(seconds: seconds)..clockValid = clockValid;
+      for (final size in [80, 80, 80, 80, 80, 24]) {
+        writer.write(madeFrame(size));
+      }
+      return (writer..flush()).records.single..[409] ^= 0x40;
+    }
+
+    // Filled to the reserved byte, and it opens with the size the damage made.
+    Uint8List filledNew({double seconds = _t0, bool clockValid = true}) {
+      final writer = Cv1CustodyWriter(seconds: seconds)..clockValid = clockValid;
+      for (final size in [88, 80, 80, 80, 80, 25]) {
+        writer.write(madeFrame(size, 2));
+      }
+      return writer.records.single;
+    }
+
+    List<Uint8List> ordinary(int count, [double seconds = _t0 + 1]) =>
+        custodyRecords(count, seconds: seconds, offset: 900);
+
+    final rings = <String, (List<Uint8List>, int)>{
+      'it is the only record': ([damagedNew()], 0),
+      'it is the last one, behind ordinary ones': ([...ordinary(4, _t0 - 1), damagedNew()], 4),
+      'it is the last one, behind a filled one': ([filledNew(), damagedNew()], 1),
+      'a filled one follows': ([damagedNew(), filledNew(), ...ordinary(4)], 0),
+      'two filled ones follow': ([damagedNew(), filledNew(), filledNew(), ...ordinary(4)], 0),
+      'filled ones stand on both sides': ([filledNew(), damagedNew(), filledNew(), ...ordinary(4)], 1),
+      'a filled one without a clock follows': ([damagedNew(), filledNew(seconds: 60, clockValid: false)], 0),
+      'it has no clock': ([damagedNew(seconds: 60, clockValid: false), filledNew(), ...ordinary(4)], 0),
+    };
+    test('the filled record is filled', () => expect(leftoverAt(filledNew()), 443));
+    rings.forEach((where, ring) {
+      for (final window in [1, 3, 100]) {
+        test('$where, read by $window', () async {
+          final pendant = _Pendant(ring.$1);
+          guardRelease(pendant);
+          final app = _App(pendant, window: window);
+          if (ring.$1.any((record) => record[0] & 0x80 != 0)) {
+            expect(await app.pass(), isFalse);
+            expect(pendant.readSeq, _first + ring.$2);
+            expect(await saved(), hasLength(ring.$2));
+          } else {
+            await expectStopsAt(pendant, app, ring.$2);
+          }
+          await app.quit();
+        });
+      }
+    });
+
+    test('a flipped padding byte behind an old record that ends in zeros', () async {
+      // The buffer was cleared by a restart: zeros behind both sizes prove nothing.
+      final old = Cv1LegacyWriter(seconds: _t0);
+      for (final size in [90, 90, 90, 90, 90, 95, 95, 95, 80]) {
+        old.write(madeFrame(size));
+      }
+      final fresh = Cv1CustodyWriter(seconds: _t0 + 864000);
+      for (final size in [80, 80, 80, 80, 60]) {
+        fresh.write(madeFrame(size, 3));
+      }
+      final damaged = (fresh..flush()).records.single..[389] = 64;
+      final pendant = _Pendant([...old.records, damaged]);
+      final app = _App(pendant);
+      expect(await app.pass(), isFalse);
+      expect(pendant.readSeq, _first);
+      await app.quit();
+
+      // Even opening with the size the last old block announced, at its time.
+      final warm = updatedRing(30, 0);
+      final next = Cv1CustodyWriter(seconds: _t0 + 4);
+      for (final size in [warm.last[leftoverAt(warm.last)], 80, 80, 80]) {
+        next.write(madeFrame(size, 3));
+      }
+      final flipped = (next..flush()).records.single;
+      flipped[leftoverAt(flipped)] = 160;
+      final second = _Pendant([...warm, flipped]);
+      final secondApp = _App(second);
+      await expectStopsAt(second, secondApp, 30);
+      await secondApp.quit();
+    });
+  });
+
+  test('a record that came in wrong refuses nothing after its read ended inconsistent', () async {
+    // One byte of record k changed on the way where no check sees it, and next
+    // to it record k + 1 looks damaged: that read stops in front of it.
+    final ring = updatedRing(30, 10);
+    final k = [for (var i = 2; i < 25; i++) i]
+        .firstWhere((i) => lastIsProvable(ring.sublist(0, i + 1)) && leftoverAt(ring[i + 1]) + 4 < leftoverAt(ring[i]));
+    final changed = Uint8List.fromList(ring[k])..[leftoverAt(ring[k]) - 1] ^= 1;
+    final pendant = _Pendant([...ring]..[k] = changed);
+    final app = _App(pendant);
+    expect(await app.pass(), isFalse);
+    expect(pendant.readSeq, _first + k + 1);
+    expect(await app.pass(), isTrue);
+    expect(pendant.readSeq, pendant.writeSeq);
+    await app.quit();
+  });
+
+  test('a record garbled on the way does not block the old records behind it', () async {
+    // It reads as a new record with room left; nothing remembers that.
+    final ring = updatedRing(30, 10);
+    ring[7].fillRange(leftoverAt(ring[7]), 444, 0);
+    for (final window in [1, 8, 12]) {
+      await WalFileManager.saveWals([]);
+      final pendant = _Pendant(ring);
+      guardRelease(pendant);
+      final app = _App(pendant, window: window);
+      expect(await app.pass(), isTrue);
+      await expectSaved(pendant);
+      await app.quit();
+    }
+  });
+
+  test('a filled new record behind a new one is not read twice', () async {
+    final pendant = _Pendant(custodyRecords(200, seconds: _t0));
+    expect(pendant.records.where((record) => leftoverAt(record) == 443), isNotEmpty);
+    final app = _App(pendant, window: 1);
+    expect(await app.pass(), isTrue);
+    expect(pendant.reads, hasLength(200));
+    await app.quit();
+  });
+
+  test('a read cancelled at its end neither finishes the pass nor settles the record', () async {
+    final pendant = _Pendant(updatedRing(1, 0));
+    final app = _App(pendant);
+    pendant.onLastData = app.sync.cancelSync;
+    expect(await app.pass(), isFalse);
+    expect(pendant.readSeq, _first);
+    expect(await saved(), isEmpty);
+    await app.quit();
+  });
+
+  test('random rings: no wrong, doubled or early released audio, and only the end of the old part may stay',
+      timeout: const Timeout(Duration(minutes: 4)), () async {
+    for (var seed = 1; seed <= 40; seed++) {
+      await WalFileManager.saveWals([]);
+      final random = math.Random(seed * 104729);
+      final writer = Cv1LegacyWriter(seconds: _t0);
+      for (var run = 1 + random.nextInt(4); run > 0; run--) {
+        final target = writer.records.length + 1 + random.nextInt(20);
+        while (writer.records.length < target) {
+          writer.write(cv1EncoderFrames[random.nextInt(cv1EncoderFrames.length)]);
+        }
+        if (random.nextBool()) writer.restart();
+        writer.seconds += 3 + random.nextInt(30);
+      }
+      final fresh = Cv1CustodyWriter(seconds: writer.seconds + 60);
+      for (final count = random.nextInt(25); fresh.records.length < count;) {
+        fresh.write(cv1EncoderFrames[random.nextInt(cv1EncoderFrames.length)]);
+        if (random.nextInt(15) == 0) fresh.flush();
+      }
+      final old = writer.records.length;
+      final pendant = _Pendant([...writer.records, ...fresh.records])..notifyBytes = [60, 120, 241][random.nextInt(3)];
+      guardRelease(pendant);
+      final window = [1, 2, 5, 10, 60][random.nextInt(5)];
+      var app = _App(pendant, window: window);
+      final fault = random.nextInt(3);
+      if (fault == 1) pendant.dropAt = random.nextInt(40);
+      for (var pass = 0; pass < 4 && pendant.readSeq < pendant.writeSeq; pass++) {
+        await app.pass();
+        if (fault == 1 && random.nextBool()) {
+          await app.quit();
+          app = _App(pendant, window: window);
+        }
+      }
+      final read = pendant.readSeq - _first;
+      if (read < pendant.records.length) {
+        expect(read, lessThan(old), reason: 'seed $seed: no new record is ever refused');
+        // Behind it, nothing up to the first new record proves the old writer.
+        for (var i = math.max(read, 1); i < old; i++) {
+          expect(lastIsProvable(writer.records.sublist(0, i + 1)), isFalse,
+              reason:
+                  'seed $seed, $read of $old, $i lo=${writer.records.map(leftoverAt).toList()} tail=${writer.records[i].sublist(leftoverAt(writer.records[i]))}');
+        }
+      }
+      await expectSaved(pendant, read);
+      await app.quit();
+    }
   });
 
   test('a pendant still on 3.0.21 hands over the same ring as before', () async {

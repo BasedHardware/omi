@@ -137,7 +137,7 @@ class _RingPass {
   int recordsCredited = 0;
   int recordsDownloaded = 0;
   int recordsDeduped = 0;
-  int? heldSeq; // Left unread by the last read: its next record was not at hand.
+  int held = 0; // Records the last read left unread: what follows them decides who wrote them.
   LegacyRingPassFix? legacy; // Bounded legacy windows, receipts and backoff.
   bool linkLost = false;
 
@@ -957,14 +957,11 @@ class RingStorageSyncImpl implements RingStorageSync {
           readEnd = math.min(readEnd, liveFrom);
         }
         if (!stillEpoch()) break;
-        // A held record is read again together with the one behind it.
-        final wanted = math.max(math.min(readEnd - next, _windowRecords), pass.heldSeq == next ? 2 : 1);
+        // Held records are read again together with the one behind them.
+        final held = pass.held;
+        final wanted = math.min(math.max(math.min(readEnd - next, _windowRecords), held + 1), pass.endSeq - next);
         final after = await _readRingRange(pass, next, wanted);
-        if (after == next && pass.heldSeq == next) {
-          if (wanted == 1) continue;
-          complete = true; // The newest record of the ring waits there for a successor.
-          break;
-        }
+        if (after == next && pass.held > held) continue;
         if (after == null || after <= next) break;
         reads++;
         next = after;
@@ -1079,7 +1076,10 @@ class RingStorageSyncImpl implements RingStorageSync {
         ringDrainRecoveryEnabled && ringId != null && (effectiveCaps & RingProtocol.capAppAckReclaim) != 0
             ? _legacyFramed
             : null;
-    Uint8List? heldRecord; // Waits for the record after it.
+    legacyFramed?.beginRead();
+    final waiting = <Uint8List>[]; // Received, not consumed: waits for the records behind it.
+    final moreBehindRead = packetCount != null && readStart + packetCount < pass.endSeq;
+    pass.held = 0;
     // Old records need the pause filter on updated firmware too: the pendant's
     // own mute covers only what the new firmware recorded.
     final filterPauses = pass.legacyNoCaptureMute || legacyFramed != null;
@@ -1395,28 +1395,33 @@ class RingStorageSyncImpl implements RingStorageSync {
         doneNextSeq = done.nextSeq;
         doneOk = done.isOk;
         Logger.debug('RingStorageSync: NOTIFY_DONE status=${done.status} next_seq=$doneNextSeq');
-        if (!completer.isCompleted) completer.complete(true);
-        return;
+        // Nothing more comes: what still waits is settled now, unless the next read can bring more.
+        if (waiting.isEmpty ||
+            !doneOk ||
+            moreBehindRead ||
+            doneNextSeq != readStart + recordsConsumed + waiting.length) {
+          if (!completer.isCompleted) completer.complete(true);
+          return;
+        }
       }
       if (opcode == RingProtocol.notifyLiveMark) {
         return;
       }
-      if (opcode != RingProtocol.notifyData) {
+      final ended = opcode == RingProtocol.notifyDone;
+      if (opcode != RingProtocol.notifyData && !ended) {
         Logger.debug('RingStorageSync: unknown notification opcode 0x${opcode.toRadixString(16)}');
         return;
       }
 
       // NOTIFY_DATA: append payload (skip the leading opcode byte) to the
       // reassembler. The firmware does NOT align chunks to record boundaries.
-      final payload = value.sublist(1);
-      if (payload.isEmpty) return;
+      final payload = ended ? const <int>[] : value.sublist(1);
+      if (payload.isEmpty && !ended) return;
       _updateSpeed(payload.length);
       final legacyRecords = legacyGuard?.drain(payload);
-      final records = legacyRecords?.map((r) => r.record).toList() ?? (reassembler..append(payload)).drainRecords();
-      if (heldRecord case final held? when records.isNotEmpty) {
-        records.insert(0, held);
-        heldRecord = null;
-      }
+      final received = legacyRecords?.map((r) => r.record).toList() ?? (reassembler..append(payload)).drainRecords();
+      final records = [...waiting, ...received];
+      waiting.clear();
       final intervalStart = readStart + recordsConsumed;
       final durableNow = ringDrainRecoveryEnabled && ringId != null && records.isNotEmpty
           ? await _custody.validatedRecordRanges(custodyDeviceId, epoch, ringId,
@@ -1428,15 +1433,17 @@ class RingStorageSyncImpl implements RingStorageSync {
         final seq = readStart + recordsConsumed;
         final audio = record.sublist(RingProtocol.timestampBytes);
         List<List<int>> frames;
+        var old = legacyFramed == null;
         try {
           if (legacyFramed != null) {
             final decoded = legacyFramed.decode(
-                ringId: ringId!, seq: seq, record: record, next: i + 1 < records.length ? records[i + 1] : null);
+                ringId: ringId!, seq: seq, record: record, after: records.sublist(i + 1), more: !ended);
             if (decoded == null) {
-              heldRecord = record;
+              waiting.addAll(records.skip(i));
               break;
             }
-            frames = decoded;
+            frames = decoded.frames;
+            old = decoded.old;
           } else {
             frames = !ringDrainRecoveryEnabled || pass.usesLegacyFraming
                 ? RingProtocol.parseAudioPayload(audio)
@@ -1457,7 +1464,7 @@ class RingStorageSyncImpl implements RingStorageSync {
         }
         final rawTs = RingProtocol.readRecordTimestamp(record);
         if (legacyPauseFilter != null &&
-            (legacyFramed == null || legacyFramed.lastWasOld) &&
+            old &&
             legacyPauseFilter.shouldDropRecord(
               seq: seq,
               rawTs: rawTs,
@@ -1574,6 +1581,7 @@ class RingStorageSyncImpl implements RingStorageSync {
         recordRuns.add(currentRun);
         bytesData.addAll(frames);
       }
+      if (ended && !completer.isCompleted) completer.complete(true);
 
       // Throttled progress update.
       final now = DateTime.now();
@@ -1816,7 +1824,7 @@ class RingStorageSyncImpl implements RingStorageSync {
       });
     }
 
-    final recordsReceived = recordsConsumed + (heldRecord == null ? 0 : 1);
+    final recordsReceived = recordsConsumed + waiting.length;
     final beginConsistent = !beginAborted &&
         (beginStartSeq == null ||
             (beginStartSeq == readStart && (beginPacketCount == null || beginPacketCount == recordsReceived)));
@@ -1828,8 +1836,11 @@ class RingStorageSyncImpl implements RingStorageSync {
         (!pass.legacyAppReclaim || legacyGuard?.clean != false) &&
         beginConsistent;
     final endSeq = readStart + recordsConsumed;
-    pass.heldSeq = heldRecord != null && reachedDone && doneOk && doneConsistent ? endSeq : null;
-    if (pass.heldSeq == readStart) return readStart; // Nothing else was read.
+    final readConsistent = reachedDone && doneOk && doneConsistent && !flushError && !_isCancelled;
+    if (readConsistent && waiting.isNotEmpty) {
+      pass.held = waiting.length;
+      if (endSeq == readStart) return readStart; // Nothing else was read.
+    }
     final fullyProven = doneNextSeq != null && provenSeq >= endSeq;
     final advancedOk = reachedDone &&
         doneOk &&

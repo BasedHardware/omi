@@ -404,35 +404,51 @@ chosen per record, not by the connected firmware (`LegacyFramedRecords`).
 - Every record goes through the strict decoder first. Only a record it refuses
   is considered, and only under CAP_APP_ACK_RECLAIM with a ring id.
 - It must have the old shape: an RTC timestamp, valid encoder frames from byte
-  0, one size of 2..160 directly behind them, reserved last byte 0. The record
-  before it must not be a custody record: the ring runs old to new once.
-- A neighbour must vouch for it. Normally the previous old record does: it
-  announced this record's first size, and behind the final size both hold the
-  same bytes. Fewer than 8 such bytes count only within 2 s of it. Otherwise
-  the next record must open with the final size and be old-shaped itself; or,
-  for a single block between restarts, only zeros stand behind the size, the
-  clock steps, and the next record is old-shaped.
-- A record that needs its successor when that is not at hand is neither saved
-  nor released. The next READ asks for both.
-- Anything else is refused and stays on the pendant, as before.
+  0, one size of 2..160 directly behind them, reserved last byte 0.
+- It must be proven old. Proof is a pair of blocks from one uncleared buffer:
+  the second opens with the size the first announced (or the first is filled
+  exactly), and behind the second's final size stand the first's bytes, with at
+  least one non-zero byte (eight behind an exactly filled block). Zeros prove
+  nothing, the custody writer leaves them too. A copy of the block before proves
+  nothing, a repeated notification delivers one.
+- The pair is either the record before and this one, or two of the next 16
+  records, found before any record only the new writer makes (room left behind
+  its frames, or the uptime flag). The ring runs old to new once, so everything
+  in front of a proven pair is old. Only damage is then left to rule out: behind
+  the size stand zeros (a restart) or the bytes of the block before, or the next
+  record opens with that size.
+- A record the records behind it do not settle yet is neither saved nor
+  released; the next READ asks for it together with them. When nothing follows,
+  it is refused.
+- Anything else is refused and stays on the pendant, exactly as on main: the
+  pass fails visibly and the diagnostics name the record.
+
+Only the last record read is remembered. A read that ended inconsistent may
+have delivered shifted bytes under its sequence numbers, so a record from it can
+still prove the next one old but never refuse it or call it new.
 
 Accepted records are saved, indexed and released like any other. Each pass that
 met such records logs `legacy_framed_records` with two counts (accepted,
 refused), which are also in the diagnostics export.
 
-Residual: the last old block stays refused when the old record before it is not
-known: it is the only one left, the app restarted exactly there, or the pendant
-restarted just before it. The same holds when the block before it was filled
-exactly and fewer than 8 bytes stand behind its final size (about 1 in 700).
+Residual: the last old block, and with it everything behind it, stays refused
+when nothing proves it: the block before it is not known (it is the only one
+left, the app restarted exactly there, or the pendant restarted just before it),
+or that block was filled exactly and fewer than 8 non-zero bytes stand behind
+the final size. A block alone between two restarts is read only when a proven
+pair stands behind it.
 
 **Pause.** The old firmware has no capture mute, so a record known to be old goes
 through the pause filter of 3.0.20/3.0.21 whatever the pendant runs now: same
 stored windows, same one-second margin after the tap, same fallback to the
 stored position without a valid clock. A record goes by its one timestamp,
-whole. That includes exactly filled blocks right behind an old record, which the
-strict decoder accepts. All other records never meet the filter: the pendant's
-own mute covers them. A dropped record is stored as an empty marker (range only,
-no audio, nothing to upload), which is what lets ADVANCE release it.
+whole. That includes exactly filled blocks that a proven pair behind them
+places in the old part, which the strict decoder accepts. All other records
+never meet the filter: the pendant's own mute covers them. An exactly filled old
+block with no proven pair behind it, in practice one of the last old blocks
+(about 1 in 80 is filled exactly), is therefore not filtered. A dropped record
+is stored as an empty marker (range only, no audio, nothing to upload), which is
+what lets ADVANCE release it.
 
 The windows (`legacyCapturePauseWindowsV1`, SharedPreferences) survive an app
 restart and a firmware update. They are gone after sign-out, after a reinstall
