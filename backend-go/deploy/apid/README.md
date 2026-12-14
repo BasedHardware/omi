@@ -255,8 +255,9 @@ the read-only account got a 403. The local schema check passed.
    - apid still receives exactly its staged routes (update-policy at 100%);
    - no new 404 or 405 class on `backend`.
 7. Rollback: read the live map (`describe > live.json`), then run
-   `python3 wave_plan.py restore before.json live.json > rollback.json` (drops the output-only
-   fields and takes the live fingerprint). Then run one call:
+   `python3 wave_plan.py restore before.json live.json > rollback.json`. The rollback is the live
+   map with only `api-omi-me` and the api.omi.me tests put back from `before.json`, so later
+   changes to other hosts survive. It drops the output-only fields and keeps the live fingerprint. Then run one call:
    `gcloud compute url-maps import custom-domains-49a4 --global --source=rollback.json`. Route
    rules carry no state, so nothing is lost. A wave staged after the conversion is rolled back
    with it; plan such waves to 0 first if their traffic must stop in a known order.

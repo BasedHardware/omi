@@ -219,11 +219,23 @@ def convert(snapshot: dict) -> dict:
 
 
 def restore(saved: dict, live: dict) -> dict:
-    """The saved pre-conversion map, importable over the live one: output-only fields dropped
-    and the live fingerprint, so the rollback is fenced against any write since."""
+    """The rollback map: the live map with only the api.omi.me path matcher and api.omi.me tests
+    put back from the saved pre-conversion map. Everything else, other hosts' changes since the
+    conversion included, stays as it is live. Keeps the live fingerprint, so the import is fenced."""
     if saved.get('name') != live.get('name'):
         raise ValueError('the saved map is for another URL map')
-    return {**{k: deepcopy(v) for k, v in saved.items() if k not in OUTPUT_ONLY}, 'fingerprint': live['fingerprint']}
+    name = canary._matcher(saved)['name']
+    canary._matcher(live)  # the live map still routes api.omi.me through one matcher
+    old = next(m for m in saved['pathMatchers'] if m['name'] == name)
+    host = canary.CONTRACT['host']
+    out = {k: deepcopy(v) for k, v in live.items() if k not in OUTPUT_ONLY}
+    out['pathMatchers'] = [deepcopy(old) if m['name'] == name else m for m in out['pathMatchers']]
+    tests = [t for t in live.get('tests', []) if t.get('host') != host]
+    tests += [deepcopy(t) for t in saved.get('tests', []) if t.get('host') == host]
+    out['tests'] = tests
+    if not tests:
+        out.pop('tests')
+    return out
 
 
 def _samples(apid_routes: list[dict], python_routes: list[dict]) -> list[str]:

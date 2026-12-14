@@ -327,12 +327,24 @@ def test_guard_reads_route_rules():
         wave_plan.guard(snap, wave_plan.wave("2C")["allowlist"])
 
 
-def test_restore_reimports_the_saved_map_fenced_by_the_live_fingerprint():
+def test_restore_puts_back_only_the_api_matcher_and_keeps_later_changes_elsewhere():
     saved = live(canary.rule(100))
     now = {**converted(saved), "fingerprint": "after"}
+    # Another release changed apps.omi.me after the conversion; the rollback must keep it.
+    now["pathMatchers"][0]["defaultService"] = ROOT + "apps-v2-be"
+    now["tests"].insert(0, {"host": "apps.omi.me", "path": "/", "service": ROOT + "apps-v2-be"})
     back = wave_plan.restore(saved, now)
-    assert back["fingerprint"] == "after" and back["pathMatchers"] == saved["pathMatchers"]
+    assert back["fingerprint"] == "after"
+    assert back["pathMatchers"][0]["defaultService"] == ROOT + "apps-v2-be"
+    assert back["pathMatchers"][1] == saved["pathMatchers"][1]
+    assert back["tests"] == [{"host": "apps.omi.me", "path": "/", "service": ROOT + "apps-v2-be"}]
     assert not {"kind", "id", "selfLink", "creationTimestamp"} & set(back)
-    assert wave_plan.dry_diff(back, saved)["equivalent"]
+    result = wave_plan.dry_diff(now, back)
+    assert result["problems"] == [] and api(back) == api(saved)
     with pytest.raises(ValueError):
         wave_plan.restore(saved, {**now, "name": "other"})
+
+
+def test_restore_drops_the_tests_key_when_none_remain():
+    saved = live()
+    assert "tests" not in wave_plan.restore(saved, converted(saved))
