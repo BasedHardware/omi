@@ -16532,6 +16532,13 @@ class AppLocalizationsTa extends AppLocalizations {
   String get voiceProfileEndAndTeach => 'உரையாடலை முடித்து Omi-க்குப் பயிற்சி அளி';
 
   @override
+  String get voiceProfileOmiPaused =>
+      'உங்கள் Omi இடைநிறுத்தப்பட்டுள்ளது. Omi-க்கு உங்கள் குரலைக் கற்பிக்க பதிவைத் தொடரவும்.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'பதிவைத் தொடர முடியவில்லை. மீண்டும் முயலவும்.';
+
+  @override
   String get voiceProfileCouldNotEnd => 'உரையாடலை முடிக்க முடியவில்லை. மீண்டும் முயலவும்.';
 
   @override

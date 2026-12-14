@@ -4933,6 +4933,8 @@
     "peopleDeletePartial": "No se pudo eliminar a todos: {deleted}/{total} eliminados. Inténtalo de nuevo con el resto.",
     "voiceProfileEndToTeach": "Omi está grabando una conversación ahora mismo. Termínala y Omi la guardará como siempre; después escuchará tu voz.",
     "voiceProfileEndAndTeach": "Terminar conversación y enseñar",
+    "voiceProfileOmiPaused": "Tu Omi está en pausa. Reanuda la grabación para enseñarle tu voz a Omi.",
+    "voiceProfileCouldNotResume": "No se pudo reanudar la grabación. Inténtalo de nuevo.",
     "voiceProfileCouldNotEnd": "No se pudo terminar la conversación. Inténtalo de nuevo.",
     "voiceSetupReadyEmpty": "Di el nombre de alguien en una conversación y Omi aprenderá a reconocer su voz",
     "storageOnThisPhone": "En este teléfono",

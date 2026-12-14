@@ -16398,6 +16398,12 @@ class AppLocalizationsDa extends AppLocalizations {
   String get voiceProfileEndAndTeach => 'Afslut samtale og lær';
 
   @override
+  String get voiceProfileOmiPaused => 'Din Omi er sat på pause. Genoptag optagelse for at lære Omi din stemme.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Optagelsen kunne ikke genoptages. Prøv igen.';
+
+  @override
   String get voiceProfileCouldNotEnd => 'Samtalen kunne ikke afsluttes. Prøv igen.';
 
   @override
