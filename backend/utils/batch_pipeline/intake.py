@@ -500,17 +500,8 @@ def durable_status(store, uid: str, job_id: str, *, poll: bool = False) -> dict 
             'poll_after_ms': 0 if completed or failed else 3000,
         }
         if status in {'queued', 'processing'} and not recovering and _waiting_on_allowance(jobs):
-            # Read-only projection of rows this read already holds: the upload waits for the
-            # monthly allowance. The phone shows when (retry_after, seconds to the next UTC month
-            # reset, when the hold controller re-offers it at the latest) and how (upgrade). A
-            # grant or plan change can release it sooner; nothing here writes job or hold state.
-            from utils.sync.held_audio_summary import next_utc_month_start
-
-            answer.update(
-                reason_code=ALLOWANCE_HELD_REASON_CODE,
-                retry_after=max(0, next_utc_month_start() - int(time.time())),
-                poll_after_ms=300000,
-            )
+            # A new month restores allowance, but held work still needs an explicit release.
+            answer.update(reason_code=ALLOWANCE_HELD_REASON_CODE, poll_after_ms=300000)
         return answer
 
     status = store.run(read)
