@@ -274,6 +274,7 @@ func TestF08AudioOnlyRequiresCustodyBeforeCompletion(t *testing.T) {
 func TestPL1115OpenArchiveReplaysOriginalIntentAfterLateReceipt(t *testing.T) {
 	t.Parallel()
 	p, req := fixture()
+	req.Trigger = rules.ClientFinalize
 	p.conversation.Transcript = nil
 	p.conversation.Batch = rules.BatchFacts{Owned: true}
 	policy := queuetest.Policy()
