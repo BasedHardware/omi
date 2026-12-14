@@ -1,15 +1,28 @@
 import Foundation
 
-/// How many times a session restarts a capture driver that died (microphone give-up) or
-/// stalled (system-audio tap with no PCM) before it stops trying. Counts consecutive
-/// restarts: a live frame from the rebuilt driver resets the count, so a long session that
-/// sleeps and wakes many times is not starved by unrelated earlier recoveries (SCA-8953).
-enum CaptureLivenessRecoveryPolicy {
-  static let maximumConsecutiveRestarts = 3
+/// Bounds how often a session restarts a capture driver that died (microphone give-up) or
+/// stalled (system-audio tap with no PCM): at most `maximumRestarts` inside any rolling
+/// `window` (SCA-8953). A rolling window rather than a session total, so a long session that
+/// sleeps and wakes many times is not starved by recoveries from hours ago; and not reset by
+/// a first frame, because a flapping driver that delivers one buffer and dies again would
+/// then rebuild without bound.
+struct CaptureRestartBudget {
+  static let maximumRestarts = 3
+  /// A microphone give-up already spends a 300 s reconfiguration window per death, so the
+  /// window must be long enough that four deaths in a row still exhaust it.
+  static let window: TimeInterval = 30 * 60
 
-  static func shouldRestart(afterConsecutiveRestarts restarts: Int) -> Bool {
-    restarts < maximumConsecutiveRestarts
+  private(set) var restarts: [Date] = []
+
+  /// Records a restart and returns true when one is still allowed at `now`.
+  mutating func admit(now: Date = Date()) -> Bool {
+    restarts.removeAll { now.timeIntervalSince($0) >= Self.window }
+    guard restarts.count < Self.maximumRestarts else { return false }
+    restarts.append(now)
+    return true
   }
+
+  var count: Int { restarts.count }
 }
 
 /// Hermetic seam for the system-audio rebuild: production re-runs the capture gate, which
@@ -26,25 +39,22 @@ extension AppState {
   /// Session start and stop: every recovery budget belongs to one session.
   func resetCaptureRecoveryBudgets() {
     silentMicRecoveryAttempts = 0
-    microphoneCaptureDeathRestarts = 0
-    systemAudioTapStallRestarts = 0
+    microphoneCaptureDeathBudget = CaptureRestartBudget()
+    systemAudioTapStallBudget = CaptureRestartBudget()
   }
 
-  /// The current microphone delivered PCM: the device is back, so a later death starts a
-  /// fresh restart budget. Callers have already checked the frame is the current driver's.
-  func noteMicrophoneFirstFrame() {
-    microphoneCaptureDeathRestarts = 0
-    captureAttempt?.noteFirstAudioFrame()
-  }
-
-  /// A frame from the current tap proves the last rebuild worked; a retired tap's frame
-  /// proves nothing about its replacement.
-  @available(macOS 14.4, *)
-  func noteSystemAudioTapFirstFrame(from service: SystemAudioCaptureService?) {
-    if let service, (systemAudioCaptureService as? SystemAudioCaptureService) === service {
-      systemAudioTapStallRestarts = 0
-    }
-    captureAttempt?.noteFirstAudioFrame()
+  /// A microphone that cannot be (re)opened mid-session must not take a proven-live,
+  /// independently owned system tap down with it — the other party's speech is still being
+  /// recorded. Mirrors `SharedCaptureSilentMicRecoveryPolicy.action(systemAudioLive:)`.
+  /// - Returns: true when the session keeps recording system audio only.
+  func continueOnLiveSystemAudioAfterMicrophoneLoss() -> Bool {
+    guard isSystemAudioCaptureLive else { return false }
+    isMicrophoneSignalMissing = true
+    log("Transcription: microphone unavailable — continuing live system audio")
+    DesktopDiagnosticsManager.shared.recordFallback(
+      area: "silent_mic", from: "lost_device", to: "system_audio_only", reason: "policy",
+      outcome: .degraded, extra: ["user_visible": true])
+    return true
   }
 
   /// Before SCA-8953 a microphone that reconfiguration gave up on simply stopped: the
@@ -59,44 +69,42 @@ extension AppState {
     }
   }
 
-  /// Restart microphone capture after its driver conceded the device, within the session
-  /// budget. Past the budget the session stops instead of recording nothing.
+  /// Restart microphone capture after its driver conceded the device, within the budget.
+  /// Past the budget the session stops instead of recording nothing — unless system audio
+  /// is still live, in which case it keeps recording that.
   /// - Returns: true when a replacement microphone was armed and the session is still live.
   @discardableResult
   func handleMicrophoneCaptureDied(
     from service: AudioCaptureService,
-    effects: CoreAudioCaptureRecoveryEffects = .live
+    effects: CoreAudioCaptureRecoveryEffects = .live,
+    now: Date = Date()
   ) async -> Bool {
     // A replaced driver's late death, or one the owner already stopped, is not this
     // session's microphone dying.
     guard isTranscribing, audioCaptureService === service, !service.capturing else { return false }
 
-    guard
-      CaptureLivenessRecoveryPolicy.shouldRestart(
-        afterConsecutiveRestarts: microphoneCaptureDeathRestarts)
-    else {
-      log(
-        "Transcription: microphone capture died after \(microphoneCaptureDeathRestarts) restarts — stopping")
+    guard microphoneCaptureDeathBudget.admit(now: now) else {
+      log("Transcription: microphone capture died again after \(CaptureRestartBudget.maximumRestarts) restarts")
       recordSilentMicDiagnostic(detection: nil, phase: "capture_died", result: "exhausted")
+      if continueOnLiveSystemAudioAfterMicrophoneLoss() { return false }
       DesktopDiagnosticsManager.shared.recordFallback(
         area: "silent_mic", from: "lost_device", to: "none", reason: "policy",
         outcome: .exhausted,
-        extra: ["restart_attempts": microphoneCaptureDeathRestarts, "user_visible": true])
+        extra: ["restart_attempts": CaptureRestartBudget.maximumRestarts, "user_visible": true])
       captureAttempt?.noteErrorTerminal()
       stopTranscription(finalizationReason: .microphoneUnavailable)
       return false
     }
 
-    microphoneCaptureDeathRestarts += 1
+    let attempt = microphoneCaptureDeathBudget.count
     log(
-      "Transcription: microphone capture died — restarting (attempt \(microphoneCaptureDeathRestarts)/\(CaptureLivenessRecoveryPolicy.maximumConsecutiveRestarts))"
+      "Transcription: microphone capture died — restarting (attempt \(attempt)/\(CaptureRestartBudget.maximumRestarts))"
     )
     DesktopDiagnosticsManager.shared.recordFallback(
       area: "silent_mic", from: "lost_device", to: "rebuilt_microphone", reason: "local_heal",
-      outcome: .degraded,
-      extra: ["restart_attempts": microphoneCaptureDeathRestarts, "user_visible": false])
-    // The rebuild re-arms through the capture gate; a replacement that cannot start ends
-    // the session there (`reconcileCapture` stops on a required mic that fails to open).
+      outcome: .degraded, extra: ["restart_attempts": attempt, "user_visible": false])
+    // The rebuild re-arms through the capture gate. A replacement that cannot open ends the
+    // session there, or keeps it on system audio when the tap is live.
     return await rebuildCoreAudioCaptureStack(
       reason: "capture_died", scope: .microphone, effects: effects)
   }
@@ -114,44 +122,42 @@ extension AppState {
     }
   }
 
-  /// Rebuild a stalled system-audio tap within the session budget. The microphone and the
-  /// mixer are independent owners and are left alone.
+  /// Rebuild a stalled system-audio tap within the budget. The microphone and the mixer are
+  /// independent owners and are left alone.
   /// - Returns: true when the stale tap was torn down for a rebuild.
   @available(macOS 14.4, *)
   @discardableResult
   func handleSystemAudioTapStalled(
     from service: SystemAudioCaptureService,
-    effects: SystemAudioTapRecoveryEffects = .live
+    effects: SystemAudioTapRecoveryEffects = .live,
+    now: Date = Date()
   ) async -> Bool {
     // Frames resumed between the stall report and now: the tap is live, keep it.
     guard isTranscribing, (systemAudioCaptureService as? SystemAudioCaptureService) === service,
       service.capturing, !service.hasRecentAudioFrames
     else { return false }
 
-    guard
-      CaptureLivenessRecoveryPolicy.shouldRestart(
-        afterConsecutiveRestarts: systemAudioTapStallRestarts)
-    else {
+    guard systemAudioTapStallBudget.admit(now: now) else {
       // Leave the stale tap in place: the microphone keeps recording, and a tap that comes
       // back on its own still feeds the mixer.
       log(
-        "Transcription: system audio tap stalled after \(systemAudioTapStallRestarts) rebuilds — continuing microphone only"
+        "Transcription: system audio tap stalled after \(CaptureRestartBudget.maximumRestarts) rebuilds — microphone only"
       )
       DesktopDiagnosticsManager.shared.recordFallback(
         area: "silent_mic", from: "stalled_system_tap", to: "microphone_only", reason: "policy",
         outcome: .degraded,
-        extra: ["restart_attempts": systemAudioTapStallRestarts, "user_visible": false])
+        extra: ["restart_attempts": CaptureRestartBudget.maximumRestarts, "user_visible": false])
       return false
     }
 
-    systemAudioTapStallRestarts += 1
+    let attempt = systemAudioTapStallBudget.count
     log(
-      "Transcription: system audio tap stalled — rebuilding (attempt \(systemAudioTapStallRestarts)/\(CaptureLivenessRecoveryPolicy.maximumConsecutiveRestarts))"
+      "Transcription: system audio tap stalled — rebuilding (attempt \(attempt)/\(CaptureRestartBudget.maximumRestarts))"
     )
     DesktopDiagnosticsManager.shared.recordFallback(
       area: "silent_mic", from: "stalled_system_tap", to: "rebuilt_system_tap",
       reason: "local_heal", outcome: .degraded,
-      extra: ["restart_attempts": systemAudioTapStallRestarts, "user_visible": false])
+      extra: ["restart_attempts": attempt, "user_visible": false])
     service.stopCapture()
     systemAudioCaptureService = nil
     AudioLevelMonitor.shared.updateSystemLevel(0)

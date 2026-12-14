@@ -155,6 +155,28 @@ final class CaptureLivenessRecoveryTests: XCTestCase {
     XCTAssertFalse(state.isTranscribing, "a microphone that cannot reopen ends the session")
   }
 
+  /// A microphone that cannot reopen must not end a meeting whose system audio is still
+  /// being captured: the session keeps recording the other party.
+  func testDeadMicrophoneWithLiveSystemAudioKeepsTheSession() async throws {
+    guard #available(macOS 14.4, *) else { throw XCTSkip("Core Audio taps require macOS 14.4") }
+    let state = makeTranscribingState()
+    let dead = DeadMicrophone()
+    let replacement = FailingStartMicrophone()
+    let tap = StallingSystemAudio(live: true)
+    state.audioCaptureService = dead
+    state.systemAudioCaptureService = tap
+    let effects = CoreAudioCaptureRecoveryEffects(
+      makeMicrophone: { _ in replacement },
+      armCapture: { await $0.reconcileCapture() })
+
+    await state.handleMicrophoneCaptureDied(from: dead, effects: effects)
+
+    XCTAssertEqual(replacement.startAttempts, 1)
+    XCTAssertTrue(state.isTranscribing, "a live tap keeps the session recording")
+    XCTAssertTrue(state.isMicrophoneSignalMissing)
+    XCTAssertTrue(tap.capturing, "the tap is an independent owner and survives the mic")
+  }
+
   func testDeadMicrophoneIsReplacedAndRestartsAreBounded() async throws {
     let state = makeTranscribingState()
     var armed = 0
@@ -163,7 +185,7 @@ final class CaptureLivenessRecoveryTests: XCTestCase {
       armCapture: { _ in armed += 1 })
     state.audioCaptureService = DeadMicrophone()
 
-    for attempt in 1...CaptureLivenessRecoveryPolicy.maximumConsecutiveRestarts {
+    for attempt in 1...CaptureRestartBudget.maximumRestarts {
       let previous = try XCTUnwrap(state.audioCaptureService)
       let restarted = await state.handleMicrophoneCaptureDied(from: previous, effects: effects)
       XCTAssertTrue(restarted)
@@ -174,7 +196,7 @@ final class CaptureLivenessRecoveryTests: XCTestCase {
     let exhausted = try XCTUnwrap(state.audioCaptureService)
     let restarted = await state.handleMicrophoneCaptureDied(from: exhausted, effects: effects)
     XCTAssertFalse(restarted)
-    XCTAssertEqual(armed, CaptureLivenessRecoveryPolicy.maximumConsecutiveRestarts)
+    XCTAssertEqual(armed, CaptureRestartBudget.maximumRestarts)
     XCTAssertFalse(state.isTranscribing, "an exhausted budget stops instead of recording nothing")
   }
 
@@ -194,7 +216,7 @@ final class CaptureLivenessRecoveryTests: XCTestCase {
 
     XCTAssertFalse(restarted)
     XCTAssertTrue(state.audioCaptureService === current)
-    XCTAssertEqual(state.microphoneCaptureDeathRestarts, 0)
+    XCTAssertEqual(state.microphoneCaptureDeathBudget.count, 0)
   }
 
   func testStaleSystemTapIsRebuiltOnce() async throws {
@@ -238,16 +260,50 @@ final class CaptureLivenessRecoveryTests: XCTestCase {
     var reconciles = 0
     let effects = SystemAudioTapRecoveryEffects(reconcile: { _ in reconciles += 1 })
 
-    for _ in 0...CaptureLivenessRecoveryPolicy.maximumConsecutiveRestarts {
+    for _ in 0...CaptureRestartBudget.maximumRestarts {
       let tap = StallingSystemAudio(live: false)
       state.systemAudioCaptureService = tap
       await state.handleSystemAudioTapStalled(from: tap, effects: effects)
     }
 
-    XCTAssertEqual(reconciles, CaptureLivenessRecoveryPolicy.maximumConsecutiveRestarts)
+    XCTAssertEqual(reconciles, CaptureRestartBudget.maximumRestarts)
     XCTAssertTrue(
       (state.systemAudioCaptureService as? StallingSystemAudio)?.capturing == true,
       "past the budget the tap is left alone and the microphone keeps recording")
     XCTAssertTrue(state.isTranscribing)
+  }
+}
+
+final class CaptureRestartBudgetTests: XCTestCase {
+  func testAdmitsUpToTheMaximumInsideTheWindow() {
+    var budget = CaptureRestartBudget()
+    let start = Date(timeIntervalSince1970: 1_000)
+    for offset in 0..<CaptureRestartBudget.maximumRestarts {
+      XCTAssertTrue(budget.admit(now: start.addingTimeInterval(Double(offset) * 6)))
+    }
+    XCTAssertFalse(
+      budget.admit(now: start.addingTimeInterval(30)),
+      "a driver that flaps every few seconds is bounded even if each rebuild delivered a frame")
+  }
+
+  func testOldRestartsLeaveTheWindow() {
+    var budget = CaptureRestartBudget()
+    let start = Date(timeIntervalSince1970: 1_000)
+    for _ in 0..<CaptureRestartBudget.maximumRestarts { XCTAssertTrue(budget.admit(now: start)) }
+    XCTAssertFalse(budget.admit(now: start.addingTimeInterval(CaptureRestartBudget.window - 1)))
+    XCTAssertTrue(
+      budget.admit(now: start.addingTimeInterval(CaptureRestartBudget.window)),
+      "a long session that sleeps and wakes again later gets a fresh restart")
+  }
+
+  /// Each microphone death costs the 300 s reconfiguration window, so back-to-back deaths
+  /// arrive at most every five minutes; the fourth must still exhaust the budget.
+  func testBackToBackMicrophoneDeathsStillExhaust() {
+    var budget = CaptureRestartBudget()
+    let start = Date(timeIntervalSince1970: 1_000)
+    for death in 0..<CaptureRestartBudget.maximumRestarts {
+      XCTAssertTrue(budget.admit(now: start.addingTimeInterval(Double(death) * 300)))
+    }
+    XCTAssertFalse(budget.admit(now: start.addingTimeInterval(Double(CaptureRestartBudget.maximumRestarts) * 300)))
   }
 }

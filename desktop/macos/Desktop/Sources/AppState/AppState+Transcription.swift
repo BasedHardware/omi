@@ -540,7 +540,7 @@ extension AppState {
             guard let self, self.recordingGeneration == captureGeneration,
               let current = self.audioCaptureService, ObjectIdentifier(current) == captureIdentity
             else { return }
-            self.noteMicrophoneFirstFrame()
+            self.captureAttempt?.noteFirstAudioFrame()
           }
           let audioData = dictationGate.gated(rawAudioData)
           if AudioCaptureService.containsLivePCM(audioData) {
@@ -612,9 +612,9 @@ extension AppState {
       let probeAudioGate = armedMicrophoneRecovery.outboundAudioGate
       let firstAudioFrame = CaptureAttemptFirstAudioFrameLatch()
       try await systemService.startCapture(
-        onAudioChunk: { [weak self, weak systemService] audioData in
+        onAudioChunk: { [weak self] audioData in
           firstAudioFrame.noteFirstAudioFrame { [weak self] in
-            self?.noteSystemAudioTapFirstFrame(from: systemService)
+            self?.captureAttempt?.noteFirstAudioFrame()
           }
           if useLocalSTT {
             probeAudioGate.forward(audioData) { chunk in
@@ -732,7 +732,7 @@ extension AppState {
     if let mic = audioCaptureService {
       if shouldCapture, !mic.capturing {
         let started = await startMicCaptureIfNeeded()
-        if !started, isTranscribing {
+        if !started, isTranscribing, !continueOnLiveSystemAudioAfterMicrophoneLoss() {
           // Hard mic failure on a required start — stop the session rather than leave it silently
           // "recording" with no audio (the silent-mic watchdog handles zero-sample mics separately).
           log("Transcription: stopping — microphone could not start")

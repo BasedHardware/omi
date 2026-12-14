@@ -129,7 +129,13 @@ class AudioCaptureService: @unchecked Sendable {
   /// Fires once, on the main queue, when reconfiguration concedes the device is gone and
   /// this service stops capturing on its own. Without it the owner kept `isTranscribing`
   /// true over a dead microphone for the rest of the session (SCA-8953).
-  var onCaptureDied: (@Sendable () -> Void)?
+  /// Locked: the owner assigns it on main while the give-up path reads it on audioQueue.
+  var onCaptureDied: (@Sendable () -> Void)? {
+    get { captureDiedLock.withLock { captureDiedHandler } }
+    set { captureDiedLock.withLock { captureDiedHandler = newValue } }
+  }
+  private let captureDiedLock = NSLock()
+  private var captureDiedHandler: (@Sendable () -> Void)?
 
   /// Human-readable description of the capture device currently in use — for
   /// diagnostics (which mic a turn was recorded from).

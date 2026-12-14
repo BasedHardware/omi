@@ -58,7 +58,13 @@ class SystemAudioCaptureService: @unchecked Sendable {
   /// `CaptureStreamActivity.freshnessWindow`. A process tap delivers silence as PCM, so no
   /// frames at all means the tap died (route change, sleep) — not that the room is quiet.
   /// `capturing` stays true, which is why the owner never rebuilt it (SCA-8953).
-  var onStreamStalled: (@Sendable () -> Void)?
+  /// Locked: the owner assigns it on main while the watchdog reads it on audioQueue.
+  var onStreamStalled: (@Sendable () -> Void)? {
+    get { stallHandlerLock.withLock { stallHandler } }
+    set { stallHandlerLock.withLock { stallHandler = newValue } }
+  }
+  private let stallHandlerLock = NSLock()
+  private var stallHandler: (@Sendable () -> Void)?
   private var onAudioChunk: AudioChunkHandler?
   private var onAudioLevel: AudioLevelHandler?
 
@@ -419,11 +425,15 @@ class SystemAudioCaptureService: @unchecked Sendable {
     let timer = DispatchSource.makeTimerSource(queue: audioQueue)
     timer.schedule(deadline: .now() + 1, repeating: 1, leeway: .milliseconds(250))
     timer.setEventHandler { [weak self] in
-      guard let self, self.isCapturing, !self.stallReported, self.streamActivity.isStalled else { return }
+      guard let self, self.isCapturing else { return }
+      let stalled = self.streamActivity.isStalled
+      // PCM resumed after a report the owner kept: re-arm, so a later death is reported too.
+      if !stalled { self.stallReported = false }
+      guard stalled, !self.stallReported else { return }
       self.stallReported = true
       log("SystemAudioCapture: no PCM for \(Int(CaptureStreamActivity.freshnessWindow))s — tap stalled")
-      let stalled = self.onStreamStalled
-      DispatchQueue.main.async { stalled?() }
+      let handler = self.onStreamStalled
+      DispatchQueue.main.async { handler?() }
     }
     stallWatchdog = timer
     timer.resume()
