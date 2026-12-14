@@ -349,7 +349,7 @@ EXCEPTIONS: dict[str, SelectorException] = {
         20,
         'timeliness publisher refresh',
         'Publish versioned age samples',
-        'fe8a8aaa10e39fa28b10c41f042ce35790e550ebbe25e28cdc8e2f7a41b9c609',
+        'bc3d95209b9d7333204464b7467b97b26e0fe59f3ff7bdb16a794ad712be69ae',
     ),
     'database.batch_pipeline_store.timeliness_sample.<locals>.committed_walk': _legacy(
         'Bounded committed cohort samples projection debt',
@@ -370,7 +370,7 @@ EXCEPTIONS: dict[str, SelectorException] = {
         1,
         'timeliness publisher refresh',
         'Publish versioned age samples',
-        '007010141499393c3a16af93bf2795c13bb252966cfdfcca5d642d8bb40508f5',
+        '1f0343133a21a6c3bbd94ee4dfebe064fcbcf387d7e4a6df2fdfa147aeb10a9f',
     ),
     'database.batch_pipeline_store.timeliness_sample.<locals>.walk': _legacy(
         'Bounded cohort page examines held debt',

@@ -396,7 +396,7 @@ JOB_ENTRIES = (
         'allowance_held',
         note=(
             'Policy parked; no late-work alarm; entitlement-generation release. The staged input is kept at any age '
-            '(#27930); staged_input age warning at 51d.'
+            '(#27930); staged_input age warning at 51d applies only to age-deleted (session-staging/) holds.'
         ),
     ),
     _job(

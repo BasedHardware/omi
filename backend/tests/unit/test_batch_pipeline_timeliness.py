@@ -809,7 +809,7 @@ def test_held_oldest_rejects_nonnumeric_or_boolean_record_pending_clocks(bad_clo
 def test_staged_input_accounts_for_allowance_held_and_exhausted_retry_but_excludes_non_allowance():
     from utils.batch_pipeline.input_retention import STAGING_BUCKET
 
-    staged_uri = f'gs://{STAGING_BUCKET}/synthetic/audio#1'
+    staged_uri = f'gs://{STAGING_BUCKET}/batch-pipeline/ns/session-staging/synthetic/audio#1'
     base_now = EPOCH + 70 * 86400
     oldest_allowance = base_now - 60 * 86400
     older_retry = base_now - 55 * 86400
@@ -867,7 +867,7 @@ def test_staged_input_counts_allowance_holds_that_kept_a_quarantine_recovery_sta
     # Review F1 on #26512: a requeued quarantine unit keeps recovery_state='held'.
     from utils.batch_pipeline.input_retention import STAGING_BUCKET
 
-    staged_uri = f'gs://{STAGING_BUCKET}/synthetic/audio#1'
+    staged_uri = f'gs://{STAGING_BUCKET}/batch-pipeline/ns/session-staging/synthetic/audio#1'
     base_now = EPOCH + 70 * 86400
     oldest = base_now - 50 * 86400
     sample = _sample(
@@ -881,7 +881,7 @@ def test_allowance_index_not_ready_degrades_only_its_staged_stream(monkeypatch, 
     from google.api_core.exceptions import FailedPrecondition
     from utils.batch_pipeline.input_retention import STAGING_BUCKET
 
-    staged_uri = f'gs://{STAGING_BUCKET}/synthetic/audio#1'
+    staged_uri = f'gs://{STAGING_BUCKET}/batch-pipeline/ns/session-staging/synthetic/audio#1'
     base_now = EPOCH + 70 * 86400
     held_at = base_now - 40 * 86400
     jobs = [
@@ -931,3 +931,83 @@ def test_allowance_index_not_ready_degrades_only_its_staged_stream(monkeypatch, 
     )
     with pytest.raises(FailedPrecondition, match='requires an index'):
         _sample(jobs=jobs, now=base_now)
+
+
+def test_staged_input_excludes_kept_owners_audio_even_past_60d():
+    from utils.batch_pipeline.input_retention import STAGING_BUCKET
+
+    kept_uri = f'gs://{STAGING_BUCKET}/batch-pipeline/ns/owners/synthetic/audio#1'
+    base_now = EPOCH + 100 * 86400
+    old = base_now - 65 * 86400
+    sample = _sample(
+        jobs=[
+            {
+                'state': 'quarantined',
+                'recovery_state': 'held',
+                'quarantine_reason': 'worker_failed',
+                'audio_uri': kept_uri,
+                'enqueued_at': old,
+            },
+            {'state': 'committed', 'recovery_state': 'held', 'audio_uri': kept_uri, 'enqueued_at': old + 1},
+            {'state': 'allowance_held', 'audio_uri': kept_uri, 'enqueued_at': old + 2},
+            {
+                'state': 'retry',
+                'compute_decision': {'outcome': 'held', 'reason': 'allowance_exhausted'},
+                'audio_uri': kept_uri,
+                'enqueued_at': old + 3,
+            },
+        ],
+        now=base_now,
+    )
+    assert sample['held_oldest']['staged_input'] is None
+    assert sample['truncated']['staged_input'] is False
+
+
+@pytest.mark.parametrize('kept_count', [5, 135])
+def test_staged_input_finds_session_staging_behind_older_kept_rows(kept_count):
+    from utils.batch_pipeline.input_retention import STAGING_BUCKET
+
+    kept_uri = f'gs://{STAGING_BUCKET}/batch-pipeline/ns/owners/synthetic/audio#1'
+    session_uri = f'gs://{STAGING_BUCKET}/batch-pipeline/ns/session-staging/owners/synthetic/audio#1'
+    base_now = EPOCH + 100 * 86400
+    kept_jobs = [
+        {'state': 'allowance_held', 'audio_uri': kept_uri, 'enqueued_at': base_now - (80 * 86400) + i}
+        for i in range(kept_count)
+    ]
+    only_kept = _sample(jobs=kept_jobs, now=base_now)
+    assert only_kept['held_oldest']['staged_input'] is None
+    assert only_kept['truncated']['staged_input'] is False
+
+    expiring_at = base_now - 52 * 86400
+    with_expiring = _sample(
+        jobs=[
+            *kept_jobs,
+            {'state': 'allowance_held', 'audio_uri': session_uri, 'enqueued_at': expiring_at},
+        ],
+        now=base_now,
+    )
+    assert with_expiring['held_oldest']['staged_input'] == expiring_at
+    assert with_expiring['truncated']['staged_input'] is False
+
+
+def test_session_staging_probe_marks_truncated_when_prefix_fills_bound():
+    from utils.batch_pipeline.input_retention import STAGING_BUCKET
+
+    kept_uri = f'gs://{STAGING_BUCKET}/batch-pipeline/ns/owners/synthetic/audio#1'
+    base_now = EPOCH + 100 * 86400
+    kept_jobs = [
+        {'state': 'allowance_held', 'audio_uri': kept_uri, 'enqueued_at': base_now - 80 * 86400 + i} for i in range(135)
+    ]
+    session_jobs = [
+        {
+            'state': 'quarantined',
+            'recovery_state': 'held',
+            'quarantine_reason': 'worker_failed',
+            'audio_uri': f'gs://{STAGING_BUCKET}/batch-pipeline/ns/session-staging/owners/{i:03d}/audio#1',
+            'enqueued_at': base_now - 52 * 86400 + i,
+        }
+        for i in range(128)
+    ]
+    sample = _sample(jobs=[*kept_jobs, *session_jobs], now=base_now)
+    assert sample['held_oldest']['staged_input'] == base_now - 52 * 86400
+    assert sample['truncated']['staged_input'] is True

@@ -326,20 +326,7 @@ manifest; index readiness precedes rollout. No legacy backfill, record-pending
 or sweep cadence change is involved. The existing
 `BATCH_HELD_DEAD_LETTER_ENABLED` sweep kill also remains effective.
 
-The existing `failed/batch_artifact_missing` upload wire shape and exact-bundle
-custody-repair protocol carry needs-attention and GPU re-upload; legacy readers
-retain their existing custody-safe response. Checked operator GPU requeue or
-target-restorable assignment release is the manual exit, even with the new kill
-off. Status polling and nightly held-expired redrive never reopen this reason.
-`omi_batch_held_oldest_age_seconds{leg="staged_input"}` warns above 51 days with
-fresh sample evidence. Both thresholds derive from the retention contract's
-60-day production staging lifecycle (extended 2026-11-16). See the
-[operator runbook](../runbooks/held-staging-inputs.md) for approved manual execution.
-`omi_batch_staged_input_clock_invalid_total` counts malformed clock observations
-in completed bounded age samples and existing held sweep pages, including
-missing clocks excluded by age ordering. Neither clock usable in an age sample also sets
-`omi_batch_timeliness_scan_truncated{leg="staged_input"}` to 1 for the existing
-scan-blind warning. These observations are not a distinct-row fleet census.
+The existing `failed/batch_artifact_missing` upload wire shape and exact-bundle custody-repair protocol carry needs-attention and GPU re-upload; legacy readers retain their custody-safe response. Checked operator GPU requeue or target-restorable assignment release is the manual exit, even with the new kill off; polling and nightly held-expired redrive never reopen it. `omi_batch_held_oldest_age_seconds{leg="staged_input"}` warns above 51 days with fresh sample evidence only for `age_deleted` (`session-staging/`) held inputs (kept `owners/` audio is excluded); both thresholds derive from the 60-day staging lifecycle ([runbook](../runbooks/held-staging-inputs.md)). `omi_batch_staged_input_clock_invalid_total` counts malformed clocks in bounded samples and held sweep pages (not a distinct-row census), and an unusable clock on an `age_deleted` input sets `omi_batch_timeliness_scan_truncated{leg="staged_input"}` to 1.
 
 ## Recent record post-seal scheduling
 

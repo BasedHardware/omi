@@ -448,6 +448,8 @@ def test_warning_rule_threshold_freshness_route_and_pending_period():
     assert rule['for'] == '10m' and not rule['isPaused']
     assert rule['labels']['severity'] == 'warning' and rule['labels']['audience'] == 'human'
     assert not rule['notification_settings']['mute_time_intervals']
+    assert 'session-staging/' in rule['annotations']['scope']
+    assert 'owners/' in rule['annotations']['scope']
 
 
 @pytest.mark.parametrize('leg', ['gpu', 'assignment'])
