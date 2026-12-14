@@ -63,12 +63,13 @@ func readConfig(lookup lookupEnv) (config, error) {
 		return config{}, fmt.Errorf("PUSHD_MODE must be %q or %q", modeShadow, modeServe)
 	}
 	var err error
-	// Serving without a production adapter for every port would silently drop work, so
-	// the adapter check refuses it at startup, like Python's _validate_static_capabilities.
-	if cfg.adapters, err = readAdapterConfig(lookup, cfg.mode); err != nil {
+	if cfg.maxSessions, err = intEnv(lookup, "PUSHD_MAX_SESSIONS", cfg.maxSessions, 1); err != nil {
 		return config{}, err
 	}
-	if cfg.maxSessions, err = intEnv(lookup, "PUSHD_MAX_SESSIONS", cfg.maxSessions, 1); err != nil {
+	// Serving without a production adapter for every port would silently drop work, so
+	// the adapter check refuses it at startup, like Python's _validate_static_capabilities.
+	// serve is also refused when maxSessions sockets could exceed the pod's memory.
+	if cfg.adapters, err = readAdapterConfig(lookup, cfg.mode, cfg.maxSessions); err != nil {
 		return config{}, err
 	}
 	frame, err := intEnv(lookup, "PUSHD_MAX_FRAME_BYTES", int(cfg.maxFrameBytes), 1024)
@@ -112,6 +113,18 @@ func intEnv(lookup lookupEnv, key string, fallback, minimum int) (int, error) {
 		return fallback, nil
 	}
 	n, err := strconv.Atoi(strings.TrimSpace(v))
+	if err != nil || n < minimum {
+		return 0, fmt.Errorf("%s must be an integer of at least %d", key, minimum)
+	}
+	return n, nil
+}
+
+func int64Env(lookup lookupEnv, key string, fallback, minimum int64) (int64, error) {
+	v, ok := lookup(key)
+	if !ok || v == "" {
+		return fallback, nil
+	}
+	n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
 	if err != nil || n < minimum {
 		return 0, fmt.Errorf("%s must be an integer of at least %d", key, minimum)
 	}
