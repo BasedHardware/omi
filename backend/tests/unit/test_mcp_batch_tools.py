@@ -1313,7 +1313,8 @@ class TestMemoryKeysetPage:
     def test_bounded_scan_walk_terminates_at_scan_cap(self):
         service = MagicMock()
 
-        service.read.return_value = [_Mem(f'm{i}') for i in range(200)]
+        stored = [_Mem(f'm{i}') for i in range(200)]
+        service.read.side_effect = lambda uid, *, limit, offset, **kw: stored[offset : offset + limit]
         seen = []
         pages = 0
         cursor = None
@@ -1328,8 +1329,9 @@ class TestMemoryKeysetPage:
                 cursor = result.get("next_cursor")
                 if cursor is None:
                     break
-        # The bounded 200-row window drains without an unreachable offset cursor.
-        assert pages == 10
+        # Two full 100-row windows drain in order; the third window is empty,
+        # which ends paging without an unreachable cursor.
+        assert pages == 11
         assert cursor is None
         assert result["scan_truncated"] is True
         assert len(seen) == len(set(seen)) == 200
