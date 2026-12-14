@@ -46,6 +46,9 @@ on:
         description: 'Delete composite-prune candidates. Leave unchecked for a dry run.'
         type: boolean
         default: false
+      prune_digest:
+        description: 'PRUNE_DIGEST from the reviewed dry run (required to apply composite-prune)'
+        type: string
 
 # Jobs opt in to the permissions they need. The rejection job needs none.
 permissions: {}
@@ -365,6 +368,8 @@ jobs:
     env:
       CONFIRMATION: ${{ github.event.inputs.confirmation }}
       EXPECTED_COUNT: ${{ inputs.expected_count }}
+      PRUNE_APPLY: ${{ inputs.prune_apply }}
+      PRUNE_DIGEST: ${{ inputs.prune_digest }}
       PYTHONPATH: backend
     steps:
       - name: Validate composite-prune inputs
@@ -372,6 +377,10 @@ jobs:
           set -euo pipefail
           if [[ "$CONFIRMATION" != "APPLY_FIRESTORE_COMPOSITE_PRUNE" || ! "$EXPECTED_COUNT" =~ ^[0-9]+$ ]]; then
             echo "Composite pruning requires APPLY_FIRESTORE_COMPOSITE_PRUNE and a nonnegative expected_count."
+            exit 1
+          fi
+          if [[ "$PRUNE_APPLY" == "true" && ! "$PRUNE_DIGEST" =~ ^[a-f0-9]{64}$ ]]; then
+            echo "Composite prune apply requires the PRUNE_DIGEST from the reviewed dry run."
             exit 1
           fi
 
@@ -412,7 +421,8 @@ jobs:
         if: ${{ inputs.prune_apply }}
         run: |
           python3 backend/scripts/prune_firestore_composite_indexes.py \
-            --apply --expected-count "$EXPECTED_COUNT" --confirmation "$CONFIRMATION"
+            --apply --expected-count "$EXPECTED_COUNT" --expected-digest "$PRUNE_DIGEST" \
+            --confirmation "$CONFIRMATION"
 
   apply_field_exemptions:
     # This destructive operation is manual-only, prod-environment protected,

@@ -77,13 +77,14 @@ Release can dispatch `composite-prune` from `main` in `prod`, using
 `APPLY_FIRESTORE_COMPOSITE_PRUNE` and the reviewed `expected_count`. Leave
 `prune_apply` unchecked to list the unmanaged native composites on `omi-uc1`.
 Compare the full candidate IDs with the reviewed inventory before dispatching
-with `prune_apply` checked. Apply recomputes the candidate list under the
-same production writer lock and refuses a count mismatch before deleting.
+with `prune_apply` checked and `prune_digest` set to the dry run's
+`PRUNE_DIGEST`. Apply recomputes the list under the production writer lock
+and checks both count and SHA-256 of the sorted resource IDs before deleting.
 Firestore returns an empty response for `DeleteIndex`, so the log records the
 full resource ID and `operation_name=none` for each successful delete.
 After apply, compare the live composites with the dispatched registry using
-ro-prod. If apply stops partway through, review the remaining live IDs before
-setting the expected count for a new dispatch.
+ro-prod. If apply stops partway through, review a new dry run of the remaining
+live IDs before using its count and digest in a new apply.
 
 Dispatch reconciliation is cumulative and pinned to the immutable main SHA
 selected by that run, not to an older `SCHEMA_PENDING` receipt. If main advances,

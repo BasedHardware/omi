@@ -1,3 +1,4 @@
+import hashlib
 import json
 from types import SimpleNamespace
 
@@ -18,8 +19,16 @@ def _index(collection, index_id, fields, api_scope='ANY_API'):
     }
 
 
-@pytest.mark.parametrize('apply,expected_count', [(False, 1), (True, 1), (True, 2)])
-def test_prune_selects_only_unmanaged_native_indexes_and_checks_count(monkeypatch, capsys, apply, expected_count):
+@pytest.mark.parametrize(
+    'apply,expected_count,error',
+    [
+        (False, 1, None),
+        (True, 1, None),
+        (True, 2, 'Expected 2 unmanaged composites, found 1'),
+        (True, 1, 'candidate digest differs'),
+    ],
+)
+def test_prune_checks_unmanaged_native_indexes_against_reviewed_plan(monkeypatch, capsys, apply, expected_count, error):
     alias = _index('memories', 'alias-id', ['uid', 'created_at', '__name__'])
     declared = _index('memories', 'declared-id', ['uid', 'updated_at', '__name__'])
     unmanaged = _index('memories', 'unmanaged-id', ['uid', 'deleted_at', '__name__'])
@@ -43,17 +52,26 @@ def test_prune_selects_only_unmanaged_native_indexes_and_checks_count(monkeypatc
         deletes.append(command[5])
         return SimpleNamespace(returncode=0)
 
-    kwargs = dict(expected_count=expected_count, apply=apply, confirmation=pruner.CONFIRMATION, runner=runner)
-    if expected_count == 2:
-        with pytest.raises(RuntimeError, match='Expected 2 unmanaged composites, found 1'):
+    digest = hashlib.sha256(f"{unmanaged['name']}\n".encode()).hexdigest()
+    replaced_id = hashlib.sha256(f'{PREFIX}/memories/indexes/previous-id\n'.encode()).hexdigest()
+    kwargs = dict(
+        expected_count=expected_count,
+        apply=apply,
+        confirmation=pruner.CONFIRMATION,
+        expected_digest=replaced_id if error == 'candidate digest differs' else digest,
+        runner=runner,
+    )
+    if error:
+        with pytest.raises(RuntimeError, match=error):
             pruner.prune(**kwargs)
     else:
         pruner.prune(**kwargs)
     output = capsys.readouterr().out
     assert f"PRUNE_CANDIDATE {unmanaged['name']}" in output
+    assert f'PRUNE_DIGEST {digest}' in output
     for kept in (alias, declared, datastore, mongo):
         assert kept['name'] not in output
-    if apply and expected_count == 1:
+    if apply and not error:
         assert deletes == [unmanaged['name']]
         assert f"PRUNE_DELETED {unmanaged['name']} operation=DeleteIndex operation_name=none" in output
     else:

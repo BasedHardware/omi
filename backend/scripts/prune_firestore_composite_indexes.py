@@ -2,6 +2,7 @@
 """Plan or delete unmanaged production Firestore composite indexes."""
 
 import argparse
+import hashlib
 import subprocess
 import sys
 
@@ -12,7 +13,12 @@ CONFIRMATION = 'APPLY_FIRESTORE_COMPOSITE_PRUNE'
 
 
 def prune(
-    *, expected_count: int, apply: bool, confirmation: str, runner: indexes.CommandRunner = subprocess.run
+    *,
+    expected_count: int,
+    apply: bool,
+    confirmation: str,
+    expected_digest: str = '',
+    runner: indexes.CommandRunner = subprocess.run,
 ) -> None:
     if apply and confirmation != CONFIRMATION:
         raise ValueError(f'Composite prune requires {CONFIRMATION} confirmation')
@@ -34,11 +40,15 @@ def prune(
             raise RuntimeError(f'Unexpected composite index resource: {index.resource_name}')
         print(f'PRUNE_CANDIDATE {index.resource_name} {indexes.format_signature(index.signature)}', flush=True)
 
+    digest = hashlib.sha256(''.join(f'{index.resource_name}\n' for index in candidates).encode()).hexdigest()
+    print(f'PRUNE_DIGEST {digest}', flush=True)
     if len(candidates) != expected_count:
         raise RuntimeError(f'Expected {expected_count} unmanaged composites, found {len(candidates)}. Refusing prune.')
     print(f'Composite prune target: {project}/{DATABASE}, {len(candidates)} candidate(s)', flush=True)
     if not apply:
         return
+    if digest != expected_digest:
+        raise RuntimeError('The live candidate digest differs from the reviewed dry run. Refusing prune.')
 
     for index in candidates:
         result = runner(
@@ -65,13 +75,21 @@ def prune(
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--expected-count', type=int, required=True)
+    parser.add_argument('--expected-digest', help='PRUNE_DIGEST from the reviewed dry run (required for apply)')
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--dry-run', action='store_true')
     mode.add_argument('--apply', action='store_true')
     parser.add_argument('--confirmation', default='')
     args = parser.parse_args()
+    if args.apply and not args.expected_digest:
+        parser.error('--apply requires --expected-digest from the reviewed dry run')
     try:
-        prune(expected_count=args.expected_count, apply=args.apply, confirmation=args.confirmation)
+        prune(
+            expected_count=args.expected_count,
+            apply=args.apply,
+            confirmation=args.confirmation,
+            expected_digest=args.expected_digest or '',
+        )
     except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
         print(f'ERROR: {exc}', file=sys.stderr)
         return 1

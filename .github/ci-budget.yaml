@@ -6865,6 +6865,10 @@
               "default": "false",
               "description": "Delete composite-prune candidates. Leave unchecked for a dry run.",
               "type": "boolean"
+            },
+            "prune_digest": {
+              "description": "PRUNE_DIGEST from the reviewed dry run (required to apply composite-prune)",
+              "type": "string"
             }
           }
         }
