@@ -23,6 +23,7 @@ from config.memory_l1_admission import (
     L1_FIRST_DAY_MIN_OWNER_WORDS,
     L1_FIRST_DAY_SECONDS,
     L1_MIN_OWNER_WORDS,
+    memory_source_guard_enabled,
     noise_skip_enabled,
 )
 from database.sync_capture_clock import account_created_at
@@ -36,6 +37,7 @@ logger = logging.getLogger(__name__)
 
 NOISE = 'noise'
 SHORT_OWNER_SPEECH = 'short_owner_speech'
+VOICE_WORK = 'voice_work'
 
 SKIPPED = Counter(
     'omi_memory_l1_skipped_total',
@@ -95,7 +97,12 @@ def skip_reason(conversation: Any, *, min_owner_words: int = L1_MIN_OWNER_WORDS)
     # R-20261026-02 is a privacy gate with its own kill switch: EPISODE_COMPOSER_REUSE never reopens it.
     if excluded_by_r20261026_02(conversation) and not curated:
         return NOISE
-    if not noise_skip_enabled() or curated:
+    if curated:
+        return None
+    # Dictation to an agent or a design spec is the owner's work, not a fact about the owner.
+    if memory_source_guard_enabled() and _field(conversation, 'kind') == 'voice_work':
+        return VOICE_WORK
+    if not noise_skip_enabled():
         return None
     if is_server_minimum(conversation):
         return NOISE

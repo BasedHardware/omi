@@ -12,6 +12,8 @@ from prometheus_client import Counter
 class ReasonFamily(StrEnum):
     AUDIO_RAW = 'audio_raw'
     MEMORY_L1 = 'memory_l1'
+    MEMORY_GATE = 'memory_gate'
+    CALENDAR_LINK = 'calendar_link'
     OWNER_RECOGNITION = 'owner_recognition'
     PUSHER_PCM = 'pusher_pcm'
     LIVE_STT = 'live_stt'
