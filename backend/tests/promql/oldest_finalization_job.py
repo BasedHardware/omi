@@ -1,0 +1,120 @@
+"""Backtest the oldest-finalization-job rule and its freshness companion with real PromQL."""
+
+import argparse
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+
+import yaml
+
+AGE = 'listen_finalization_oldest_nonterminal_age_seconds'
+SUMMARY = 'listen_finalization_summary_last_success_timestamp_seconds'
+OLDEST, STALE = 'omi-capture-oldest-nonterminal', 'omi-capture-summary-stale'
+
+
+def _pod(name, *, age, summary):
+    return [
+        {'series': f'{AGE}{{pod="{name}"}}', 'values': age},
+        {'series': f'{SUMMARY}{{pod="{name}"}}', 'values': summary},
+    ]
+
+
+def _alert(rule):
+    query, _, condition = rule['data']
+    evaluator = condition['model']['conditions'][0]['evaluator']
+    assert evaluator['type'] == 'gt'
+    (limit,) = evaluator['params']
+    return {'alert': rule['uid'], 'expr': f"({query['model']['expr']}) > {limit:g}", 'for': rule['for']}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--promtool', required=True, type=Path)
+    tool = parser.parse_args().promtool.resolve()
+    backend = Path(__file__).resolve().parents[2]
+    rules = {r['uid']: r for r in json.loads((backend / 'charts/monitoring/alerts/resilience.json').read_text())}
+    expr = rules[OLDEST]['data'][0]['model']['expr']
+    # promtool cannot express Grafana's no-data state: an empty result pages after the same hold.
+    assert rules[OLDEST]['noDataState'] == 'Alerting'
+
+    def firing(minute, *uids):
+        return [
+            {
+                'eval_time': f'{minute}m',
+                'alertname': uid,
+                'exp_alerts': [{'exp_labels': {}, 'exp_annotations': {}}] if uid in uids else [],
+            }
+            for uid in (OLDEST, STALE)
+        ]
+
+    def value(minute, number):
+        samples = [] if number is None else [{'labels': '{}', 'value': number}]
+        return {'expr': expr, 'eval_time': f'{minute}m', 'exp_samples': samples}
+
+    def case(name, series, values, alerts):
+        return {
+            'name': name,
+            'interval': '1m',
+            'input_series': series,
+            'promql_expr_test': values,
+            'alert_rule_test': [entry for group in alerts for entry in group],
+        }
+
+    tests = [
+        case(
+            'a stuck job pages although an older pod reports a young one',
+            _pod('newest', age='3660+60x40', summary='0+60x40') + _pod('older', age='5x40', summary='0x40'),
+            [value(0, 3660), value(20, 4860)],
+            [firing(14), firing(15, OLDEST), firing(40, OLDEST)],
+        ),
+        case(
+            'a pod that lost the lease cannot keep the alert firing',
+            _pod('newest', age='5x40', summary='0+60x40') + _pod('older', age='9000x40', summary='0x40'),
+            [value(20, 5)],
+            [firing(20), firing(40)],
+        ),
+        case(
+            'a stuck job keeps paging while the newest summary moves between pods',
+            _pod('a', age='3660+120x10 4860x20', summary='0+60x10 600x20')
+            + _pod('b', age='5x10 4320+60x19', summary='0x10 660+60x19'),
+            [value(10, 4860), value(12, 4380)],
+            [firing(14), firing(15, OLDEST), firing(29, OLDEST)],
+        ),
+        case(
+            'two pods with the same newest summary: the older job counts',
+            _pod('a', age='5x40', summary='0+60x40') + _pod('b', age='4000x40', summary='0+60x40'),
+            [value(20, 4000)],
+            [firing(15, OLDEST)],
+        ),
+        case(
+            'no new summary: the last healthy age stays and the freshness rule pages',
+            _pod('a', age='5x60', summary='0x60') + _pod('b', age='9x60', summary='_x1 0x58'),
+            [value(40, 9)],
+            [firing(20), firing(21, STALE), firing(40, STALE)],
+        ),
+        case(
+            'no new summary: a stuck job keeps paging',
+            _pod('a', age='4000x60', summary='0x60'),
+            [value(40, 4000)],
+            [firing(40, OLDEST, STALE)],
+        ),
+        case(
+            'every series gone: the query is empty, which Grafana treats as firing',
+            _pod('a', age='5x5 stale', summary='0+60x5 stale'),
+            [value(5, 5), value(6, None), value(40, None)],
+            [firing(20), firing(26, STALE)],
+        ),
+    ]
+    with tempfile.TemporaryDirectory(prefix='oldest-finalization-job-promql-') as directory:
+        root = Path(directory)
+        groups = [{'name': 'finalization', 'rules': [_alert(rules[uid]) for uid in (OLDEST, STALE)]}]
+        (root / 'rules.yml').write_text(yaml.safe_dump({'groups': groups}))
+        (root / 'tests.yml').write_text(
+            yaml.safe_dump({'rule_files': ['rules.yml'], 'evaluation_interval': '1m', 'tests': tests})
+        )
+        subprocess.run([str(tool), 'test', 'rules', 'tests.yml'], cwd=root, check=True)
+
+
+if __name__ == '__main__':
+    main()

@@ -229,7 +229,7 @@ the `Resilience` group and link the matching **Omi Core Features** panel.
 | `omi-journey-pusher-success-critical` | pusher success share < 0.90 for 10m | ≥ 20 accepted in 30m | `NoData` |
 | `omi-journey-chat-success-critical` | chat success share < 0.90 for 10m | ≥ 20 accepted in 30m | `NoData` |
 | `omi-journey-capture-settle-gap` | accepted − settled > 50 per 1h for 15m | ≥ 100 accepted in 1h | `NoData` |
-| `omi-capture-oldest-nonterminal` | oldest nonterminal job age > 3600s for 15m | none (queue-age is traffic-independent) | `Alerting` |
+| `omi-capture-oldest-nonterminal` | oldest nonterminal job age > 3600s for 15m, read from the listener pod with the newest summary | none (queue-age is traffic-independent) | `Alerting` |
 | `omi-capture-dead-letter-surge` | dead letters > 50 per 1h for 15m | none (each is a lost capture) | `Alerting` |
 | `omi-capture-finalization-memory-fence` | any `memory_fence` or `memory_config` failure in 5m | none (the first admitted-runtime violation is actionable) | `Alerting` |
 

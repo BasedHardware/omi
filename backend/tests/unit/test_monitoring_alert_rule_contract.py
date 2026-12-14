@@ -716,10 +716,14 @@ def test_page_class_success_rules_pair_numerator_and_denominator_from_one_emitte
 
 
 def test_finalization_queue_rules_read_the_replicated_series_correctly():
-    """The age gauge aggregates with max; the dead-letter counter with increase."""
+    """The age reads the pod with the newest summary, since a pod that lost the lease keeps its last age."""
     for export_name, rules in _all_rule_exports().items():
         age_expr = rules["omi-capture-oldest-nonterminal"]["data"][0]["model"]["expr"]
-        assert age_expr == "max(listen_finalization_oldest_nonterminal_age_seconds)", export_name
+        assert age_expr == (
+            "max(listen_finalization_oldest_nonterminal_age_seconds and on(pod) "
+            "(listen_finalization_summary_last_success_timestamp_seconds == "
+            "scalar(max(listen_finalization_summary_last_success_timestamp_seconds))))"
+        ), export_name
         dead_expr = rules["omi-capture-dead-letter-surge"]["data"][0]["model"]["expr"]
         assert dead_expr == "sum(increase(listen_finalization_dead_letter_total[1h]))", export_name
 
