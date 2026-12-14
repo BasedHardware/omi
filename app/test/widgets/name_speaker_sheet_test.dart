@@ -278,7 +278,7 @@ void main() {
   });
 
   testWidgets('unresolved speakers title reads "Name Speaker" instead of the dense tag number', (tester) async {
-    Future<void> open({required bool unresolvedSpeakers}) async {
+    Future<void> open({required bool unresolvedSpeakers, String speaker = 'SPEAKER_00'}) async {
       await tester.pumpWidget(
         ChangeNotifierProvider(
           create: (_) => PeopleProvider(),
@@ -296,7 +296,7 @@ void main() {
                       TranscriptSegment(
                         id: 'only',
                         text: 'Only synthetic speech',
-                        speaker: 'SPEAKER_00',
+                        speaker: speaker,
                         isUser: false,
                         personId: null,
                         start: 0,
@@ -326,6 +326,11 @@ void main() {
 
     await open(unresolvedSpeakers: false);
     expect(find.text('Tag Speaker 1'), findsOneWidget);
+    await tester.tap(find.byType(OmiCloseButton));
+    await tester.pumpAndSettle();
+
+    await open(unresolvedSpeakers: false, speaker: 'BATCH_UNASSIGNED_unit_0');
+    expect(find.text('Name Speaker'), findsOneWidget, reason: 'the line under it has no number either');
     await tester.tap(find.byType(OmiCloseButton));
     await tester.pumpAndSettle();
   });
