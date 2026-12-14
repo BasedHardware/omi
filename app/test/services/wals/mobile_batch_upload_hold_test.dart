@@ -85,7 +85,7 @@ void main() {
   });
 
   for (final (foreground, preview, limit, label) in [
-    (false, false, 300, 'bg300'),
+    (false, false, 30, 'bg300'),
     (true, true, 300, 'fg_preview300'),
     (true, false, 60, 'fg60'),
   ]) {
@@ -162,6 +162,25 @@ void main() {
       _publish(hold, reopened);
       expect(hold.isHeld(reopened), isTrue);
       hold.clear();
+    });
+  });
+
+  test('a backgrounded session releases sparse audio at 30 seconds of age', () {
+    fakeAsync((time) {
+      var wakes = 0;
+      final hold = MobileBatchUploadHold(
+        enabled: () => true,
+        wake: () => wakes++,
+        now: () => _start.add(time.elapsed),
+        foreground: false,
+      );
+      final file = _wal(1, 8);
+      _publish(hold, file);
+      time.elapse(const Duration(seconds: 29));
+      expect(wakes, 0);
+      time.elapse(const Duration(seconds: 1));
+      expect(wakes, 1);
+      expect(hold.isHeld(file), isFalse);
     });
   });
 

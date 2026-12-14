@@ -5,7 +5,9 @@ import 'dart:async';
 import 'package:omi/services/wals/wal.dart';
 
 enum MobileBatchHoldState {
-  background('bg300', Duration(seconds: 300)),
+  // Keep the deployed wire label for older servers and persisted WALs.
+  // The observed upload-to-transcript p90 was 264 s, leaving 36 s of the 5-minute budget.
+  background('bg300', Duration(seconds: 30)),
   foregroundPreview('fg_preview300', Duration(seconds: 300)),
   foreground('fg60', Duration(seconds: 60));
 
