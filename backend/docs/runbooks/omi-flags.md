@@ -64,8 +64,9 @@ fixed in code by #24370 (Nik's release gate still applies).
   `mobile-session-replay` uses 5% plus an approved internal UID list. The UID-only
   evaluator cannot preserve email/new-device targeting; David/Nik must rule before
   these rules and the client release. No PostHog mirror writes for the new key.
-- **Server:** `proactivity_v2` follows `OMI_FLAGS_SOURCE`: `posthog` (default),
-  `dual` (serve PostHog, count `omi_flag_dual_read_total{outcome}`), `omi`.
+- **Server:** `proactivity_v2` follows `OMI_FLAGS_SOURCE`. Unset and unrecognized
+  values use `omi`. Explicit `posthog` serves PostHog. Explicit `dual` serves
+  PostHog and counts comparisons in `omi_flag_dual_read_total{outcome}`.
 
 ## Operate (`backend/scripts/omi_flags.py`)
 

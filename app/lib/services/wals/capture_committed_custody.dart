@@ -52,19 +52,11 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
     );
     if (!current() || decisions.length != candidates.length) return;
     final verified = <Wal, Object>{};
-    var agreeCovered = 0, agreePending = 0, disagree = 0, unknown = 0;
     for (var i = 0; i < candidates.length; i++) {
       final decision = decisions[i];
-      if (decision.audited == null) {
-        unknown++;
-      } else if (decision.covered != decision.audited) {
-        disagree++;
-      } else if (decision.covered) {
-        agreeCovered++;
-        final identity = identities[i];
-        if (release && identity != null) verified[candidates[i]] = identity;
-      } else {
-        agreePending++;
+      final identity = identities[i];
+      if (release && decision.covered && decision.audited == true && identity != null) {
+        verified[candidates[i]] = identity;
       }
     }
     // Immediately recheck membership and eligibility. In particular an uploader
@@ -91,14 +83,6 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
       if (!current()) return;
       _notifyUpdated(generation);
     }
-    try {
-      const TypedEvents().emit(WalCustodyAudit(
-          agreeCovered: agreeCovered,
-          agreePending: agreePending,
-          disagree: disagree,
-          unknown: unknown,
-          released: verified.length));
-    } catch (_) {/* Analytics availability never grants custody. */}
   }
 
   bool _captureCommitEligible(Wal wal) =>

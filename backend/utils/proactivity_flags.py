@@ -102,9 +102,9 @@ def _cached_result(uid: str) -> _FlagResult | None:
 
 
 def flag_source() -> str:
-    """``OMI_FLAGS_SOURCE``: ``posthog`` (default), ``dual`` (serve PostHog, compare Omi) or ``omi``."""
+    """``OMI_FLAGS_SOURCE``: ``omi`` (default), ``posthog``, or ``dual`` (serve PostHog, compare Omi)."""
     raw = os.getenv('OMI_FLAGS_SOURCE', '').strip().lower()
-    return raw if raw in ('dual', 'omi') else 'posthog'
+    return raw if raw in ('posthog', 'dual') else 'omi'
 
 
 def enabled(uid: str) -> bool:

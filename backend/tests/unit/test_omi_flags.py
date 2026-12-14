@@ -495,11 +495,17 @@ def test_flag_metric_import_preserves_created_series_for_other_collectors():
     assert 'unrelated_probe_created ' in result.stdout
 
 
-def test_proactivity_default_source_is_posthog(store, monkeypatch):
-    monkeypatch.delenv('OMI_FLAGS_SOURCE', raising=False)
-    monkeypatch.setattr(proactivity_flags, '_posthog_enabled', Mock(return_value=False))
-    assert proactivity_flags.enabled('u') is False
-    assert store.reads == 0
+@pytest.mark.parametrize('source', [None, '', 'unknown'])
+def test_proactivity_default_source_is_omi(store, monkeypatch, source):
+    if source is None:
+        monkeypatch.delenv('OMI_FLAGS_SOURCE', raising=False)
+    else:
+        monkeypatch.setenv('OMI_FLAGS_SOURCE', source)
+    posthog = Mock(side_effect=AssertionError('PostHog must not be called'))
+    monkeypatch.setattr(proactivity_flags, '_posthog_enabled', posthog)
+    assert proactivity_flags.enabled('u') is True
+    assert store.reads > 0
+    posthog.assert_not_called()
 
 
 @pytest.mark.parametrize('posthog_value,outcome', [(True, 'match'), (False, 'mismatch')])
