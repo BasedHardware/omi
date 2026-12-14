@@ -273,6 +273,50 @@ void main() {
       await tester.pumpWidget(const SizedBox());
       await tester.pump(const Duration(seconds: 5));
     });
+
+    testWidgets('"Not a Person" asks for nothing when the unplaced line is placed while its sheet is open',
+        (tester) async {
+      ServerConversation named(TranscriptSegment line) => _conversation([
+            voice('a', 5, 0, personId: 'maya', source: 'manual'),
+            line,
+            voice('a2', 5, 20, personId: 'maya', source: 'manual'),
+          ], speakerIds: [
+            5
+          ]);
+      for (final placed in [true, false]) {
+        final sent = <String>[];
+        final opened = named(gap('g', 5, 10, personId: 'maya', source: 'manual'));
+        final refreshed = placed ? named(voice('g', 5, 10, personId: 'maya', source: 'manual')) : opened;
+        final detail = ConversationDetailProvider(
+          fetchConversation: (_) async => refreshed,
+          rejectLine: (_, line, kind) async {
+            sent.add('line ${line.id}');
+            return ApiSuccess(refreshed);
+          },
+          rejectSpeaker: (_, speakerId, kind, {personId, segmentIds}) async {
+            sent.add('voice $speakerId');
+            return ApiSuccess(refreshed);
+          },
+        )
+          ..selectedDate = opened.createdAt
+          ..setCachedConversation(opened);
+        await tester.pumpWidget(
+            _app(const TranscriptWidgets(), [ChangeNotifierProvider<ConversationDetailProvider>.value(value: detail)]));
+        await tester.pumpAndSettle();
+        await tester.tapAt(_namesAt(tester)[1].$2);
+        await tester.pumpAndSettle();
+        expect(await detail.refreshConversation(), isTrue);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('name_speaker_not_a_person')));
+        await tester.pumpAndSettle();
+        expect(sent, placed ? isEmpty : ['line g']);
+        expect({for (final row in detail.conversation.transcriptSegments) row.id: row.personId},
+            {'a': 'maya', 'g': placed ? 'maya' : null, 'a2': 'maya'});
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump(const Duration(seconds: 5));
+        detail.dispose();
+      }
+    });
   });
 
   testWidgets('a named voice and named unplaced speech each keep their own label button', (tester) async {

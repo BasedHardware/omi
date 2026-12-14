@@ -390,6 +390,10 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
     speakerId = provider.sourceSpeakerId(segmentId, speakerId);
     if (!_readyForTranscriptEdit(provider)) return;
     final conversation = provider.conversation;
+    TranscriptSegment? tapped() =>
+        provider.conversation.transcriptSegments.where((line) => line.id == segmentId).firstOrNull;
+    // The line can be placed with a voice while the sheet is open, so what was tapped is read now.
+    final lineOnly = tapped()?.isUnplacedSpeech ?? false;
     // The speaker's clips play on this conversation's saved audio: not while it is still being
     // captured, and only lines on its own clock (not a capture's other recordings).
     final canPlayClips = widget.playbackController != null &&
@@ -423,8 +427,9 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
         );
       },
       onSpeakerRejected: (kind) async {
-        final segment = provider.conversation.transcriptSegments.where((s) => s.id == segmentId).firstOrNull;
-        return segment != null && await provider.rejectSpeakerLabel(segment, kind);
+        final segment = tapped();
+        if (segment == null || (lineOnly && !segment.isUnplacedSpeech)) return false;
+        return provider.rejectSpeakerLabel(segment, kind);
       },
     );
   }
