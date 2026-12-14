@@ -1565,6 +1565,14 @@ overlay:
             value: ''
           BUCKET_SCREEN_FRAMES:
             value: based-hardware-prod-screen-frames
+          BUCKET_CHAT_FILES:
+            value: 39o4cj6tj7rcgcoy_chat_files
+          # Keep empty until backend-runtime@based-hardware.iam.gserviceaccount.com has
+          # roles/storage.objectAdmin on gs://memories-recordings.
+          BUCKET_MEMORIES_RECORDINGS:
+            value: ''
+          BUCKET_OMIGLASS:
+            value: omi_glass_images
           LISTEN_FINALIZATION_DISPATCH_MODE:
             value: cloud_tasks
             category: reliability
