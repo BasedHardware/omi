@@ -49,6 +49,8 @@ from utils.conversations.v3 import (
     triggers,
 )  # noqa: E402
 from utils.llm import working_observations  # noqa: E402
+from utils.llm.gateway_error_contract import RETRYABLE_CONVERSATION_PROCESSING_ERROR_CODE  # noqa: E402
+from utils.observability.reasons import RetryReason  # noqa: E402
 from utils.metrics import OMI_FALLBACK_TOTAL  # noqa: E402
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore  # noqa: E402
 from tests.unit.test_duplicate_capture_policy import (
@@ -1549,7 +1551,7 @@ def test_the_route_refuses_a_payload_it_does_not_know():
 
 
 @pytest.mark.asyncio
-async def test_the_memory_route_answers_busy_and_provider_faults_as_retryable(monkeypatch, request_):
+async def test_the_memory_route_answers_busy_and_provider_faults_with_the_409_retry_contract(monkeypatch, request_):
     run = AsyncMock(return_value='done')
     monkeypatch.setattr(memory, 'run_task', run)
     body = route.MemoryRequest(uid='u', cid='c')
@@ -1559,9 +1561,9 @@ async def test_the_memory_route_answers_busy_and_provider_faults_as_retryable(mo
         run.return_value = reason
         busy = memory.metrics.MEMORY_BUSY.labels(reason)
         before = busy._value.get()
-        with pytest.raises(HTTPException) as raised:
-            await route.extract_memory(body, request_, _retry=0)
-        assert raised.value.status_code == 503
+        answered = await route.extract_memory(body, request_, _retry=0)
+        assert answered.status_code == 409  # contract (d): never a queue-throttling 503
+        assert json.loads(answered.body) == {'status': 'retry', 'reason': RetryReason.LOCKED.value}
         assert busy._value.get() == before + 1
     response = httpx.Response(502, request=httpx.Request('POST', 'https://provider.invalid/v1/chat/completions'))
     run.side_effect = openai.InternalServerError('provider request failed', response=response, body=None)
@@ -1569,10 +1571,18 @@ async def test_the_memory_route_answers_busy_and_provider_faults_as_retryable(mo
         failure_class='provider_status', route='conversations_v3_memory'
     )
     before = counted._value.get()
+    answered = await route.extract_memory(body, request_, _retry=0)
+    assert answered.status_code == 409
+    assert json.loads(answered.body) == {'status': 'retry', 'reason': RetryReason.DEPENDENCY_WARMING.value}
+    assert counted._value.get() == before + 1  # under its own registered route label, not "other"
+    run.side_effect = HTTPException(503, {'code': RETRYABLE_CONVERSATION_PROCESSING_ERROR_CODE})
+    answered = await route.extract_memory(body, request_, _retry=0)
+    assert answered.status_code == 409
+    assert json.loads(answered.body)['reason'] == RetryReason.DEPENDENCY_WARMING.value
+    run.side_effect = HTTPException(404, 'typed answer')
     with pytest.raises(HTTPException) as raised:
         await route.extract_memory(body, request_, _retry=0)
-    assert raised.value.status_code == 503
-    assert counted._value.get() == before + 1  # under its own registered route label, not "other"
+    assert raised.value.status_code == 404
     run.side_effect = ValueError('bug')
     with pytest.raises(ValueError):
         await route.extract_memory(body, request_, _retry=0)
