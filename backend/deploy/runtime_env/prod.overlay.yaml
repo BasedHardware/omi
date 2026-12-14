@@ -1175,6 +1175,9 @@ overlay:
           BATCH_PIPELINE_UNIT_SECONDS:
             value: '3600'
             category: reliability
+          BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED:
+            value: 'true'
+            category: ops_kill
           BATCH_PIPELINE_WORKER_ENABLED:
             value: 'false'
             category: ops_kill
@@ -1674,6 +1677,9 @@ overlay:
           BATCH_PIPELINE_UNIT_SECONDS:
             value: '3600'
             category: reliability
+          BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED:
+            value: 'true'
+            category: ops_kill
           BATCH_PIPELINE_WORKER_ENABLED:
             value: 'false'
             category: ops_kill
@@ -2152,6 +2158,9 @@ overlay:
           BATCH_PIPELINE_UNIT_SECONDS:
             value: '3600'
             category: reliability
+          BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED:
+            value: 'true'
+            category: ops_kill
           BATCH_PIPELINE_WORKER_ENABLED:
             value: 'false'
             category: ops_kill
@@ -2641,6 +2650,9 @@ overlay:
           BATCH_PIPELINE_UNIT_SECONDS:
             value: '3600'
             category: reliability
+          BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED:
+            value: 'true'
+            category: ops_kill
           BATCH_PIPELINE_WORKER_ENABLED:
             value: 'false'
             category: ops_kill
