@@ -13,6 +13,7 @@ from testing.pipeline_lab.scenario.checks import OUTCOMES, conversation_row, eva
 from testing.pipeline_lab.scenario.spec import (
     CJK_FILL_WORDS,
     FILL_WORDS,
+    MEDIA_TITLE_WORDS,
     ScenarioError,
     admission_offset,
     fill_lines,
@@ -155,7 +156,7 @@ def test_scenario_text_is_synthetic_placeholder_text():
                 if _CJK_FILL_RE.fullmatch(stripped):
                     continue
                 words = [w.strip('.').lower() for w in line.text.split()]
-                assert set(words) <= set(FILL_WORDS), (path.name, line.text)
+                assert set(words) <= {*FILL_WORDS, *MEDIA_TITLE_WORDS}, (path.name, line.text)
 
 
 # ---- parsing ---------------------------------------------------------------------------------------

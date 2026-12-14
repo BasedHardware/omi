@@ -1,6 +1,6 @@
 {
   "name": "junk_takk_loop_off_home",
-  "description": "Quiet-audio recognizer loop, synthetic (incident shape 02-junk-noise-hallucination/07: eleven minutes of \"Takk.\" made a card). Speech whose speaker identity is unresolved (as on card 973da180) says the one-word clause \"Takk.\" about forty times across seventeen segments, with a laugh and an \"Okay.\" between. Unresolved speech may be the wearer, so the projected transcript keeps every copy (pre_filter collapses short loops only for speakers positively proved not the owner); Home counts the loop once (visibility._fragment_words, CONVERSATIONS_V3_JUNK_LOOP_GUARDS). In the lab the card is also a hollow envelope (over ten minutes, under fifty words), which hides it first; the fragment-floor path is unit-tested. The conversation and its recording are kept.",
+  "description": "Quiet-audio recognizer loop, synthetic (incident shape 02-junk-noise-hallucination/07: eleven minutes of one repeated word made a card; here the placeholder \"Lantern.\"). Speech whose speaker identity is unresolved (as on card 973da180) says the one-word clause about forty times across seventeen segments, with another word between. Unresolved speech may be the wearer, so the projected transcript keeps every copy and Home's fragment floor counts every copy too (pre_filter and visibility._fragment_words discount short loops only for speakers positively proved not the owner). The card leaves Home as a hollow envelope (over ten minutes, under fifty words). The conversation and its recording are kept.",
   "origins": [
     {
       "id": "O",
@@ -21,119 +21,119 @@
         {
           "at": 1,
           "end": 40,
-          "text": "Takk. Takk. Takk. Takk. Takk. Takk. Takk. Takk. Takk. Takk. フフフ。 Takk. Okay. Takk.",
+          "text": "Lantern. Lantern. Lantern. Lantern. Lantern. Lantern. Lantern. Lantern. Lantern. Lantern. Lantern. Harbor. Lantern.",
           "speaker": "SPEAKER_00",
           "is_user": false
         },
         {
           "at": 41,
           "end": 43,
-          "text": "Takk.",
+          "text": "Lantern.",
           "speaker": "SPEAKER_00",
           "is_user": false
         },
         {
           "at": 81,
           "end": 83,
-          "text": "Takk.",
+          "text": "Lantern.",
           "speaker": "SPEAKER_00",
           "is_user": false
         },
         {
           "at": 121,
           "end": 123,
-          "text": "Takk.",
+          "text": "Lantern.",
           "speaker": "SPEAKER_00",
           "is_user": false
         },
         {
           "at": 161,
           "end": 163,
-          "text": "Takk.",
+          "text": "Lantern.",
           "speaker": "SPEAKER_00",
           "is_user": false
         },
         {
           "at": 201,
           "end": 203,
-          "text": "Takk.",
+          "text": "Lantern.",
           "speaker": "SPEAKER_00",
           "is_user": false
         },
         {
           "at": 241,
           "end": 243,
-          "text": "Takk.",
+          "text": "Lantern.",
           "speaker": "SPEAKER_00",
           "is_user": false
         },
         {
           "at": 281,
           "end": 283,
-          "text": "Takk.",
+          "text": "Lantern.",
           "speaker": "SPEAKER_00",
           "is_user": false
         },
         {
           "at": 321,
           "end": 323,
-          "text": "Takk.",
+          "text": "Lantern.",
           "speaker": "SPEAKER_00",
           "is_user": false
         },
         {
           "at": 361,
           "end": 363,
-          "text": "Takk.",
+          "text": "Lantern.",
           "speaker": "SPEAKER_00",
           "is_user": false
         },
         {
           "at": 401,
           "end": 403,
-          "text": "Takk.",
+          "text": "Lantern.",
           "speaker": "SPEAKER_00",
           "is_user": false
         },
         {
           "at": 441,
           "end": 443,
-          "text": "Takk.",
+          "text": "Lantern.",
           "speaker": "SPEAKER_00",
           "is_user": false
         },
         {
           "at": 481,
           "end": 483,
-          "text": "Takk.",
+          "text": "Lantern.",
           "speaker": "SPEAKER_00",
           "is_user": false
         },
         {
           "at": 521,
           "end": 523,
-          "text": "Takk.",
+          "text": "Lantern.",
           "speaker": "SPEAKER_00",
           "is_user": false
         },
         {
           "at": 561,
           "end": 563,
-          "text": "Takk.",
+          "text": "Lantern.",
           "speaker": "SPEAKER_00",
           "is_user": false
         },
         {
           "at": 620,
           "end": 625,
-          "text": "Takk. Okay.",
+          "text": "Lantern. Harbor.",
           "speaker": "SPEAKER_00",
           "is_user": false
         },
         {
           "at": 680,
           "end": 689,
-          "text": "Takk. Takk.",
+          "text": "Lantern. Lantern.",
           "speaker": "SPEAKER_00",
           "is_user": false
         }
