@@ -22,7 +22,7 @@ type PublicationCandidate struct {
 // unsummarized population independently. Neither position acknowledges work.
 type PublicationCursor struct {
 	PublicationTarget
-	AfterIntake time.Time
+	AfterIntake, ThroughIntake time.Time
 }
 
 // Keep the eligibility predicate identical to the replay function in 006_publication.sql.
@@ -60,7 +60,7 @@ const publicationPageSQL = `WITH walk AS MATERIALIZED (
 	WHERE (uid,session_id)>($2,$3) ORDER BY uid,session_id LIMIT 128
 ), idle AS MATERIALIZED (
 	SELECT ` + publicationFields + ` FROM sessions
-	WHERE deleted_at IS NULL AND summary_at IS NULL AND last_chunk_at>$4
+	WHERE deleted_at IS NULL AND summary_at IS NULL AND last_chunk_at>$4 AND last_chunk_at<=$5
 	ORDER BY last_chunk_at LIMIT 128
 ), candidates AS MATERIALIZED (
 	SELECT ` + publicationFields + ` FROM walk
@@ -82,7 +82,13 @@ UNION ALL (SELECT '','',false,last_chunk_at,true FROM idle ORDER BY last_chunk_a
 // PublicationPage returns a bounded eligible set and both next positions.
 // Exhausted walks wrap independently.
 func (s Store) PublicationPage(ctx context.Context, now time.Time, after PublicationCursor) ([]PublicationCandidate, PublicationCursor, error) {
-	rows, err := s.pool.Query(ctx, publicationPageSQL, now, after.UID, after.ID, after.AfterIntake)
+	// Freeze each sweep. Otherwise sustained intake can keep extending the
+	// tail after an earlier session becomes drained without a new timestamp.
+	through := after.ThroughIntake
+	if through.IsZero() {
+		through = now
+	}
+	rows, err := s.pool.Query(ctx, publicationPageSQL, now, after.UID, after.ID, after.AfterIntake, through)
 	if err != nil {
 		return nil, PublicationCursor{}, err
 	}
@@ -95,7 +101,7 @@ func (s Store) PublicationPage(ctx context.Context, now time.Time, after Publica
 		case !cursor:
 			page = append(page, row)
 		case row.UID == "":
-			next.AfterIntake = row.Since
+			next.AfterIntake, next.ThroughIntake = row.Since, through
 		default:
 			next.PublicationTarget = row.PublicationTarget
 		}

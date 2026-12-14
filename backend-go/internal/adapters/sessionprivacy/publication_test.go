@@ -62,7 +62,7 @@ func TestPublicationPageBoundsDiscovery(t *testing.T) {
 	if err != nil || len(page) < 128 || len(page) > 512 {
 		t.Fatalf("discovery returned %d rows, %v", len(page), err)
 	}
-	rows, err := s.pool.Query(ctx, "EXPLAIN (ANALYZE,BUFFERS,COSTS OFF) "+publicationPageSQL, now, "", "", time.Time{})
+	rows, err := s.pool.Query(ctx, "EXPLAIN (ANALYZE,BUFFERS,COSTS OFF) "+publicationPageSQL, now, "", "", time.Time{}, now)
 	if err != nil {
 		t.Fatal(err)
 	}

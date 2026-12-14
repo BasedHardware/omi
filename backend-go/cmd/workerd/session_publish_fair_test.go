@@ -346,3 +346,40 @@ func TestPublishRetiresDrainedOutsideRecentWindow(t *testing.T) {
 		t.Fatalf("withdrawn upload still blocking handback: %v %v", drained, err)
 	}
 }
+
+func TestPublishRevisitsLateDrainUnderContinuousIntake(t *testing.T) {
+	b := openRecordBench(t, true)
+	ctx := t.Context()
+	if _, err := b.pool.Exec(ctx, `
+		INSERT INTO queue_tenants(uid) VALUES ('archive'),('new'),('quiet');
+		UPDATE queue_tenants SET entitlement_check_at=now() WHERE uid='quiet';
+		INSERT INTO sessions(uid,session_id,capture_start_s,capture_end_s,revision,flushed,summary_at,conversation_id)
+			SELECT 'archive', i::text,1,2,1,1,now(),i::text FROM generate_series(1,2048) i;
+		INSERT INTO sessions(uid,session_id,capture_start_s,capture_end_s,last_chunk_at)
+			VALUES ('quiet','late',1,2,now()-interval '1 day');
+		INSERT INTO session_chunks(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,route)
+			VALUES ('quiet','key','late',1,2,'pending','gpu');
+	`); err != nil {
+		t.Fatal(err)
+	}
+	s := sessionRuntime{privacy: b.privacy, store: b.store, gpu: sessionGPU{queue: b.queue}, records: &recordPublisher{}}
+	for pass := range 6 {
+		if _, err := b.pool.Exec(ctx, `INSERT INTO sessions(uid,session_id,capture_start_s,capture_end_s,last_chunk_at)
+				SELECT 'new',($1::int*128+i)::text,1,2,now()-(128-i)*interval '1 microsecond'
+				FROM generate_series(1,128) i`, pass); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.publish(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if pass == 0 {
+			if _, err := b.pool.Exec(ctx, "UPDATE session_chunks SET state='failed' WHERE uid='quiet'"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if b.count("SELECT count(*) FROM sessions WHERE uid='quiet' AND empty_at IS NOT NULL") == 1 {
+			return
+		}
+	}
+	t.Fatal("late drain stranded behind an unbounded stream of newer intake")
+}
