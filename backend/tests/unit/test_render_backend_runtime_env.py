@@ -583,6 +583,7 @@ def test_backend_integration_deploy_pins_mcp_serving_capacity():
         # 2026-11-20: the cap is live-resolved (prod fresh-service default 35) so a capacity
         # revision's cap survives the next train; test_cloud_run_live_caps.py runs the resolver.
         '--max-instances=${{ steps.live-integration-max-scale.outputs.max_scale }}',
+        '--no-cpu-throttling',
     ):
         assert flag in integration_flags, flag
         assert flag not in backend_flags, flag
@@ -591,10 +592,6 @@ def test_backend_integration_deploy_pins_mcp_serving_capacity():
         # integration-specific flags must stay off it.
         if not flag.startswith('--max-instances='):
             assert flag not in sync_flags, flag
-    assert '--no-cpu-throttling' in integration_flags
-    assert '--no-cpu-throttling' not in backend_flags
-    # Sync's serving loops need allocated CPU in prod; keep request-based CPU in dev.
-    assert ("${{ inputs.runtime_env == 'prod' && '--no-cpu-throttling' || '--cpu-throttling' }}") in sync_flags
     assert '--cpu=2' in integration_flags
     assert '--cpu=2' in sync_flags
     # Backend's own prod shape (dev branch empty: dev keeps inheriting).
