@@ -50,6 +50,7 @@ from utils.batch_pipeline.packing_counterfactual import job_observation, sampled
 from utils.batch_pipeline.control import activate, consume_frontier_hint, field, migrate_legacy, read_control
 from utils.batch_pipeline.errors import error_site_field, validate_worker_failure
 from utils.batch_pipeline.held_terminal import retained_digest_changed_held
+from utils.batch_pipeline.input_retention import sync_input_age_deleted
 from utils.batch_pipeline.retry_policy import quarantine_job, expire_lease, observe_recovery
 from config.backlog_state_machine import MAX_HELD_REDRIVES, held_redrive_budget_enabled, held_redrive_counter_enabled
 from database import batch_pipeline_allowance_hold as allowance_hold
@@ -398,6 +399,7 @@ class Scheduler:
             # Merge class only: fresh rows commit ahead of the owner's catch-up backlog.
             'fresh_capture': now - item.capture_at - item.duration_seconds <= FRESH_CAPTURE_LAG_SECONDS,
         }
+        sync_input_age_deleted(job)
         parked = (
             park_allowance
             and not previous
@@ -1351,6 +1353,7 @@ class Scheduler:
             raise ValueError('verified missing-input repair required')
         control = read_control(tx, scheduler_control_key(job['owner_key']))
         job.update(state='ready', available_at=now, merge_pending=True, token='', lease_until=0.0)
+        sync_input_age_deleted(job)
         _append(tx, control, job)
         tx.put('jobs', job['segment_id'], job)
 

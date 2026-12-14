@@ -33,6 +33,7 @@ from utils.batch_pipeline.contracts import (
 )
 from utils.batch_pipeline.end_priority import tail_arm, tail_to_promote
 from utils.batch_pipeline.fresh_class import ended_inside_bar
+from utils.batch_pipeline.input_retention import sync_input_age_deleted
 from config.batch_pipeline_vendor_overflow import thresholds as overflow_thresholds
 from utils.batch_pipeline.provider_stt_admission import OVERFLOW_DUE_FIELD, OVERFLOW_LANGUAGE_FIELD
 from utils.batch_pipeline.result_protocol import stamp
@@ -385,6 +386,7 @@ def admit(
             if overflow_language and created and ring_unit:
                 job[OVERFLOW_LANGUAGE_FIELD] = overflow_language
                 job[OVERFLOW_DUE_FIELD] = float(job.get('enqueued_at') or now) + overflow_thresholds()[0]
+            sync_input_age_deleted(job)
             tx.put('jobs', item.segment_id, job)
         if intake is not None:
             tx.put('intakes', binding.job_id, {**intake, 'accepted_at': now})

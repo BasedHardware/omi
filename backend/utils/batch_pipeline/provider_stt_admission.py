@@ -13,6 +13,7 @@ from config.batch_pipeline import (
 from config.policy import BatchUnitPolicy
 from config.stt_provider_policy import PARAKEET_SUPPORTED_LANGUAGES_BY_MODEL, normalized_stt_language
 from utils.batch_pipeline.contracts import WorkItem
+from utils.batch_pipeline.input_retention import sync_input_age_deleted
 from utils.batch_pipeline.scheduler import owner_key, stored_identity
 
 PARAKEET_MODEL = 'nvidia/parakeet-tdt-0.6b-v3'
@@ -171,6 +172,7 @@ def enqueue_in_transaction(
             job['late_upload'] = True
         # Counted per transaction attempt, so a retried admission can count twice.
         provider_admission(lag, job['fresh_capture'])
+    sync_input_age_deleted(job)
     tx.put('jobs', item.segment_id, job)
     owner['revision'] = owner.get('revision', 0) + 1
     tx.put('owners', key, owner)
