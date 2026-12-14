@@ -8,6 +8,7 @@ import pytest
 
 from config.batch_pipeline_providers import provider_config
 from diarizer import batch_pipeline_phrase_boost as pb
+from diarizer.batch_pipeline import is_fatal_cuda_error
 from diarizer.batch_pipeline_models import ParakeetWords, arm_parakeet_decoding, pin_parakeet_decoding
 
 
@@ -311,32 +312,33 @@ def test_pin_builds_one_biasing_decoder_and_keeps_the_graph_assertion(monkeypatc
     assert model.decoders_built == built
     first, second = model.seen_ids
     assert first[0] in mm.live and first[1] == pb.UNBOOSTED
-    assert second is None  # NeMo fills -1 itself; nothing is left bound.
+    assert second == [pb.UNBOOSTED]  # A fresh vector every call: nothing from the last batch survives.
     computer.cuda_graphs_mode = None
     with pytest.raises(RuntimeError, match='graph policy'):
         words.transcribe_batch([[0.0]])
 
 
-def test_all_unboosted_batch_binds_nothing(monkeypatch):
+def test_all_unboosted_batch_binds_an_explicit_unboosted_vector(monkeypatch):
     model = FakeBiasingASR()
     words = armed(model, monkeypatch)
     words.transcribe_batch([[0.0], [0.0]], biasing=[None, vocab('x', phrases=())])
-    assert model.seen_ids == [None]
+    assert model.seen_ids == [[pb.UNBOOSTED, pb.UNBOOSTED]]
 
 
 def test_biasing_cardinality_mismatch_fails_open(monkeypatch):
     model = FakeBiasingASR()
     words = armed(model, monkeypatch)
     assert len(words.transcribe_batch([[0.0], [0.0]], biasing=[vocab('a')])) == 2
-    assert model.seen_ids == [None]
+    assert model.seen_ids == [[pb.UNBOOSTED, pb.UNBOOSTED]]
 
 
 def test_rebuilt_decoder_fails_closed_instead_of_silently_dropping_boosting(monkeypatch):
     model = FakeBiasingASR()
     words = armed(model, monkeypatch)
     pin_parakeet_decoding(model, cuda_graphs=True, phrase_boosting=True)
-    with pytest.raises(RuntimeError, match='phrase boost decoder replaced'):
+    with pytest.raises(RuntimeError, match='graph policy violated') as raised:
         words.transcribe_batch([[0.0]])
+    assert is_fatal_cuda_error(raised.value)  # The chain quarantines and the pod restarts.
 
 
 def test_disabled_is_the_plain_decoder_and_ignores_vocabularies():
@@ -387,3 +389,72 @@ def test_failed_vocabulary_is_not_rebuilt_on_the_gpu_thread_every_batch():
         assert b.ids([bad]) == [pb.UNBOOSTED]
     assert b.prepare(bad) is False
     assert builds == [('boom',)]
+
+
+def test_full_cache_mixed_batch_maps_every_row_to_its_own_final_slot():
+    mm = FakeMultiModel()
+    b = boost(multi_model=mm)
+    owners = [f'o{i}' for i in range(128)]
+    for owner in owners:
+        b.ids([vocab(owner)])
+    assert len(mm.live) == 128
+    reallocations = sample(pb.REALLOCATIONS)
+    [o0_slot] = b.ids([vocab('o0')])
+    # o0 was just touched, so o1 and o2 are the two least recent. The batch adds two new
+    # owners (two evictions, slot reuse) and uses o1 itself, later in the batch than the misses.
+    batch = [vocab('new1'), None, vocab('o0'), vocab('new2'), vocab('o1'), vocab('new1'), vocab('dead', phrases=())]
+    ids = b.ids(batch)
+    by_slot = {model_id: key for key, model_id in b.resident_slots.items()}
+    assert ids[1] == ids[6] == pb.UNBOOSTED
+    assert ids[0] == ids[5] and by_slot[ids[0]] == ('new1', 'new1-v1')
+    assert by_slot[ids[2]] == ('o0', 'o0-v1') and ids[2] == o0_slot
+    assert by_slot[ids[3]] == ('new2', 'new2-v1')
+    assert by_slot[ids[4]] == ('o1', 'o1-v1')  # Protected before eviction although it comes after the misses.
+    evicted = {('o2', 'o2-v1'), ('o3', 'o3-v1')}
+    assert not evicted & set(b.resident_keys) and len(mm.live) == 128
+    assert {ids[0], ids[3]} <= set(mm.live) and len(set(ids[i] for i in (0, 2, 3, 4))) == 4
+    assert sample(pb.REALLOCATIONS) == reallocations
+    # An unboosted follow-up call gets its own all -1 vector.
+    assert b.ids([None, None]) == [pb.UNBOOSTED, pb.UNBOOSTED]
+
+
+class BrokenMultiModel(FakeMultiModel):
+    def __init__(self, fail_on):
+        super().__init__()
+        self.fail_on = fail_on
+        self.armed = False
+
+    def add_model(self, tree, alpha=1.0):
+        if self.armed and self.fail_on == 'add':
+            raise RuntimeError('half-written buffers')
+        return super().add_model(tree, alpha)
+
+    def remove_model(self, model_id):
+        if self.armed and self.fail_on == 'remove':
+            raise RuntimeError('half-written buffers')
+        return super().remove_model(model_id)
+
+
+@pytest.mark.parametrize('fail_on', ['add', 'remove'])
+def test_failed_multi_model_mutation_quarantines_instead_of_failing_open(fail_on):
+    mm = BrokenMultiModel(fail_on)
+    b = boost(capacity=1, multi_model=mm)
+    b.ids([vocab('a')])
+    mm.armed = True
+    with pytest.raises(RuntimeError, match='graph policy violated') as raised:
+        b.ids([vocab('b')])
+    assert is_fatal_cuda_error(raised.value)
+    mm.armed = False
+    with pytest.raises(RuntimeError, match='graph policy violated'):
+        b.ids([None])  # The decoder state stays unusable until the restart.
+
+
+def test_unarmable_reservation_falls_back_to_plain_decoding(monkeypatch):
+    model = FakeBiasingASR()
+
+    def failing(phrases):
+        raise RuntimeError('tokenizer unavailable')
+
+    monkeypatch.setattr(pb, 'nemo_tree_factory', lambda tokenizer: failing)
+    assert arm_parakeet_decoding(model, config(True)) is None
+    assert model.decoding.decoding.decoding_computer.biasing_multi_model is None

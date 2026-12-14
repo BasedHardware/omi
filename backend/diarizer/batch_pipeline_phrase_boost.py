@@ -91,6 +91,8 @@ ACTIVE = Gauge(
 COLLECTORS = (LOOKUPS, EVICTIONS, RESIDENT, BUILD_SECONDS, REALLOCATIONS, ACTIVE)
 
 Key = tuple[str, str]
+# is_fatal_cuda_error matches this prefix: the chain quarantines and the pod restarts.
+POLICY_VIOLATED = 'worker CUDA graph policy violated: phrase boost decoder state unusable; restart required'
 
 
 @dataclass(frozen=True)
@@ -206,12 +208,19 @@ class PhraseBoost:
         # Keys whose tree could not be built: never rebuilt inline on the GPU thread every batch.
         self._failed: OrderedDict[Key, None] = OrderedDict()  # under _lock
         self._warmed = False
+        self._poisoned = False
 
     @property
     def resident_keys(self) -> list[Key]:
         """Resident (owner_id, vocab_hash) keys, least recently used first."""
         with self._lock:
             return list(self._resident)
+
+    @property
+    def resident_slots(self) -> dict[Key, int]:
+        """Resident key to multi-model id, least recently used first."""
+        with self._lock:
+            return dict(self._resident)
 
     @property
     def prepared_keys(self) -> list[Key]:
@@ -256,57 +265,80 @@ class PhraseBoost:
         return True
 
     def ids(self, vocabularies: Sequence[Vocabulary | None]) -> list[int]:
-        """Multi-model ids for one batch, -1 for unboosted windows. GPU thread, between batches only."""
+        """A fresh row-aligned id vector for one batch, -1 for every unboosted row.
+
+        GPU thread, between batches only. The batch's resident keys are
+        protected before any eviction, every missing tree is added, and only
+        then are rows resolved against the final key-to-slot mapping.
+        """
+        if self._poisoned:
+            raise RuntimeError(POLICY_VIOLATED)
         if not self._warmed:
             raise RuntimeError('phrase boost used before its startup reservation')
         if len(vocabularies) > self.capacity:
             raise ValueError('batch is larger than the phrase boost capacity')
-        batch_keys = {v.key for v in vocabularies if v is not None}
-        out = []
-        for vocabulary in vocabularies:
-            if vocabulary is None or not vocabulary.phrases:
-                LOOKUPS.labels('unboosted').inc()
-                out.append(UNBOOSTED)
+        rows: list[Key | None] = [v.key if v is not None and v.phrases else None for v in vocabularies]
+        wanted = {v.key: v for v in vocabularies if v is not None and v.phrases}
+        protected = {key for key in wanted if key in self._resident}
+        for key in protected:
+            self._resident.move_to_end(key)
+        added: set[Key] = set()
+        for key, vocabulary in wanted.items():
+            if key in protected:
                 continue
-            key = vocabulary.key
-            model_id = self._resident.get(key)
-            if model_id is not None:
-                self._resident.move_to_end(key)
-                LOOKUPS.labels('hit').inc()
-                out.append(model_id)
-                continue
-            with self._lock:
-                tree = self._prepared.pop(key, None)
-                failed = key in self._failed
-            if tree is None and not failed:
-                if not sanitize(vocabulary.phrases):
-                    LOOKUPS.labels('unboosted').inc()
-                    out.append(UNBOOSTED)
-                    continue
-                tree = self._build(vocabulary, 'inline')
+            tree = self._tree_for(vocabulary)
             if tree is None:
-                LOOKUPS.labels('failed').inc()
-                out.append(UNBOOSTED)
                 continue
-            self._evict_for(batch_keys)
-            model_id = self.multi_model.add_model(tree, alpha=self.alpha)
-            with self._lock:
-                self._resident[key] = model_id
-            RESIDENT.set(len(self._resident))
-            LOOKUPS.labels('miss').inc()
-            out.append(model_id)
+            self._evict_for(protected | added)
+            self._add(key, tree)
+            added.add(key)
+        RESIDENT.set(len(self._resident))
+        out = []
+        for key in rows:
+            model_id = self._resident.get(key) if key is not None else None
+            if model_id is None:
+                LOOKUPS.labels('unboosted' if key is None or not sanitize(wanted[key].phrases) else 'failed').inc()
+                out.append(UNBOOSTED)
+            else:
+                LOOKUPS.labels('miss' if key in added else 'hit').inc()
+                out.append(model_id)
         return out
 
-    def _evict_for(self, batch_keys):
+    def _tree_for(self, vocabulary: Vocabulary):
+        key = vocabulary.key
+        with self._lock:
+            tree = self._prepared.pop(key, None)
+            failed = key in self._failed
+        if tree is not None or failed:
+            return tree
+        return self._build(vocabulary, 'inline')
+
+    def _add(self, key: Key, tree):
+        try:
+            model_id = self.multi_model.add_model(tree, alpha=self.alpha)
+        except Exception as exc:
+            raise self._poison('add_model') from exc
+        with self._lock:
+            self._resident[key] = model_id
+
+    def _evict_for(self, keep: set[Key]):
         while len(self._resident) >= self.capacity:
-            victim = next((k for k in self._resident if k not in batch_keys), None)
+            victim = next((k for k in self._resident if k not in keep), None)
             if victim is None:  # Unreachable: capacity >= batch size, checked in ids().
                 raise RuntimeError('phrase boost LRU cannot evict a tree this batch uses')
             with self._lock:
                 model_id = self._resident.pop(victim)
-            self.multi_model.remove_model(model_id)
+            try:
+                self.multi_model.remove_model(model_id)
+            except Exception as exc:
+                raise self._poison('remove_model') from exc
             EVICTIONS.inc()
-        RESIDENT.set(len(self._resident))
+
+    def _poison(self, operation: str) -> RuntimeError:
+        """A failed multi-model mutation may have left the GPU buffers half-written: stop using them."""
+        self._poisoned = True
+        logger.error('event=batch_asr_phrase_boost_mutation_failed operation=%s', operation)
+        return RuntimeError(POLICY_VIOLATED)
 
     def _build(self, vocabulary: Vocabulary, path: str):
         phrases = sanitize(vocabulary.phrases)

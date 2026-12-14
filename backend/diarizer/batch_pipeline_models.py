@@ -126,7 +126,7 @@ class ParakeetWords:
         if self.cuda_graphs is not None:
             assert_decoding_mode(self.model, self.cuda_graphs)
         ids = self._biasing_ids(samples, biasing)
-        bound = self.boost[1].bound(ids) if ids is not None and self.boost is not None else nullcontext()
+        bound = self.boost[1].bound(ids) if self.boost is not None else nullcontext()
         # NeMo accepts float32 16kHz arrays: no file write, read or second decode.
         with asr_spend.measure(torch, self.model, len(samples)) as outcomes, bound:
             hypotheses = self.model.transcribe(
@@ -156,21 +156,17 @@ class ParakeetWords:
         return torch.tensor(ids, dtype=torch.long, device=self.model.device)
 
     def _biasing_ids(self, samples, biasing):
+        """With phrase boosting, a fresh row-aligned id vector on every call (-1 rows unboosted)."""
         if self.boost is None:
             return None
         boost, proxy = self.boost
         if self.model.decoding.decoding.decoding_computer is not proxy:
             # A decoding rebuild dropped the proxy and the reserved multi-model.
-            raise RuntimeError('worker phrase boost decoder replaced; restart required')
-        if biasing is None:
-            return None
-        if len(biasing) != len(samples):
+            raise RuntimeError(phrase_boost.POLICY_VIOLATED)
+        if biasing is not None and len(biasing) != len(samples):
             logger.warning('event=batch_asr_phrase_boost_cardinality samples=%d biasing=%d', len(samples), len(biasing))
-            return None
-        ids = boost.ids(biasing)
-        if all(i == phrase_boost.UNBOOSTED for i in ids):
-            return None
-        return self._ids_tensor(ids)
+            biasing = None
+        return self._ids_tensor(boost.ids(biasing if biasing is not None else [None] * len(samples)))
 
     def recover_empty(self, samples, max_padded_seconds, *, before_dispatch=None, after_dispatch=None):
         """One full-capture, single-item retry with synthetic silence at both edges.
