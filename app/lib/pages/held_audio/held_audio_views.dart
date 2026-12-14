@@ -39,9 +39,10 @@ bool heldAudioPhoneEligible(OnDeviceTranscriptionController controller) {
 
 /// Unlock on held audio opens what the free-cap sheet's Upgrade opens: the router's paywall (the
 /// trial offer for a reader who can still get one), else the plans sheet for this usage entry.
-void openHeldAudioPlans(BuildContext context) => unawaited(_openHeldAudioPlans(context));
+void openHeldAudioPlans(BuildContext context) => unawaited(openHeldAudioPlansAsync(context));
 
-Future<void> _openHeldAudioPlans(BuildContext context) async {
+/// Async variant of [openHeldAudioPlans] for callers that await completion (e.g. double-tap guards).
+Future<void> openHeldAudioPlansAsync(BuildContext context) async {
   if (await PaywallRouter.openVariant(context, source: 'held_audio')) return;
   if (!context.mounted) return;
   await openContextualPlans(context, source: 'held_audio', trigger: 'usage_budget');

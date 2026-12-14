@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -26,7 +27,8 @@ const _atCap =
 UserSubscriptionResponse _subscription(
         {PlanType plan = PlanType.basic,
         TranscriptionAllowanceSnapshot? allowance = _atCap,
-        bool trialEligible = false}) =>
+        bool trialEligible = false,
+        PaymentIssue? paymentIssue}) =>
     UserSubscriptionResponse(
         subscription: Subscription(plan: plan, status: SubscriptionStatus.active),
         transcriptionSecondsUsed: 18000,
@@ -34,7 +36,8 @@ UserSubscriptionResponse _subscription(
         wordsTranscribedUsed: 0,
         insightsGainedUsed: 0,
         trialEligible: trialEligible,
-        transcriptionAllowance: allowance);
+        transcriptionAllowance: allowance,
+        paymentIssue: paymentIssue);
 
 UsageProvider _usage({PlanType plan = PlanType.basic, TranscriptionAllowanceSnapshot? allowance = _atCap}) =>
     UsageProvider()..debugSetSubscription(_subscription(plan: plan, allowance: allowance));
@@ -114,20 +117,34 @@ double _topInset(WidgetTester tester) => tester.getTopLeft(find.text('Omi Pro'))
 double _bottomInset(WidgetTester tester) =>
     _card(tester).bottom - tester.getBottomLeft(find.byKey(const Key('free_cap_upgrade'))).dy;
 
-Future<void> _open(WidgetTester tester, UsageProvider usage) async {
-  await tester.pumpWidget(_app(Builder(
-    builder: (context) => TextButton(
-      onPressed: () => showFreeCapSheet(context, usage: usage),
-      child: const Text('open'),
+Future<void> _open(
+  WidgetTester tester,
+  UsageProvider usage, {
+  Locale locale = const Locale('en'),
+  double textScale = 1,
+}) async {
+  await tester.pumpWidget(_app(
+    Builder(
+      builder: (context) => TextButton(
+        onPressed: () => showFreeCapSheet(context, usage: usage),
+        child: const Text('open'),
+      ),
     ),
-  )));
+    locale: locale,
+    textScale: textScale,
+  ));
   await tester.tap(find.text('open'));
   await tester.pumpAndSettle();
 }
 
-Widget _app(Widget child) => MaterialApp(
+Widget _app(Widget child, {Locale locale = const Locale('en'), double textScale = 1}) => MaterialApp(
+      locale: locale,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
+      builder: (context, home) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(textScale)),
+        child: home!,
+      ),
       home: Scaffold(body: child),
     );
 
@@ -138,16 +155,102 @@ void main() {
   });
 
   group('free cap sheet', () {
-    testWidgets('Omi Pro comes first and each choice is returned', (tester) async {
-      final choices = <FreeCapChoice>[];
-      await tester.pumpWidget(_app(FreeCapSheet(onChoice: choices.add)));
+    testWidgets('Omi Pro comes first and each choice is returned cleanly once', (tester) async {
+      final first = <FreeCapChoice>[];
+      await tester.pumpWidget(_app(FreeCapSheet(onChoice: first.add)));
       final upgrade = tester.getTopLeft(find.byKey(const Key('free_cap_upgrade')));
       final phone = tester.getTopLeft(find.byKey(const Key('free_cap_phone')));
       expect(upgrade.dy, lessThan(phone.dy));
       await tester.tap(find.byKey(const Key('free_cap_upgrade')));
+      // Double-tap or second choice on the same sheet does not fire twice.
+      await tester.tap(find.byKey(const Key('free_cap_upgrade')));
       await tester.tap(find.byKey(const Key('free_cap_phone')));
-      expect(choices, [FreeCapChoice.upgrade, FreeCapChoice.transcribeOnPhone]);
+      expect(first, [FreeCapChoice.upgrade]);
+
+      final second = <FreeCapChoice>[];
+      await tester.pumpWidget(_app(FreeCapSheet(key: const Key('sheet_2'), onChoice: second.add)));
+      await tester.tap(find.byKey(const Key('free_cap_phone')));
+      await tester.tap(find.byKey(const Key('free_cap_phone')));
+      expect(second, [FreeCapChoice.transcribeOnPhone]);
     });
+
+    testWidgets('trial CTA formats zero price when trial is active and falls back safely otherwise', (tester) async {
+      const trialOffer = (price: _yearly, trialDays: 7);
+      await tester.pumpWidget(_app(FreeCapSheet(offer: trialOffer, onChoice: (_) {})));
+      expect(find.text('Try for US\$0.00'), findsOneWidget);
+      expect(find.text('Upgrade to Omi Pro'), findsNothing);
+
+      const eurPrice = PaywallPrice(priceId: 'price_eur', interval: 'year', amountMinor: 26991, currency: 'eur');
+      await tester.pumpWidget(_app(FreeCapSheet(offer: (price: eurPrice, trialDays: 7), onChoice: (_) {})));
+      expect(find.text('Try for €0.00'), findsOneWidget);
+
+      const playPrice = PaywallPrice(
+          priceId: 'play_year', interval: 'year', amountMinor: 2250000, currency: 'inr', trialDisplay: 'Free');
+      await tester.pumpWidget(_app(FreeCapSheet(offer: (price: playPrice, trialDays: 3), onChoice: (_) {})));
+      expect(find.text('Try for Free'), findsOneWidget);
+
+      await tester.pumpWidget(_app(FreeCapSheet(offer: _plain, onChoice: (_) {})));
+      expect(find.text('Upgrade to Omi Pro'), findsOneWidget);
+
+      await tester.pumpWidget(_app(FreeCapSheet(offer: (price: _yearly, trialDays: 0), onChoice: (_) {})));
+      expect(find.text('Upgrade to Omi Pro'), findsOneWidget);
+
+      // While loading, CTA stays disabled on the fallback label so a late price cannot swap labels mid-tap.
+      var tappedWhileLoading = 0;
+      await tester
+          .pumpWidget(_app(FreeCapSheet(offer: trialOffer, loading: true, onChoice: (_) => tappedWhileLoading++)));
+      expect(find.text('Upgrade to Omi Pro'), findsOneWidget);
+      expect(find.text('Try for US\$0.00'), findsNothing);
+      await tester.tap(find.byKey(const Key('free_cap_upgrade')));
+      expect(tappedWhileLoading, 0);
+    });
+
+    test('freeCapUpgradeOffer suppresses trial offer when first trial charge declined', () {
+      final usage = UsageProvider()
+        ..debugSetSubscription(_subscription(
+          trialEligible: true,
+          paymentIssue:
+              const PaymentIssue(status: 'past_due', plan: PlanType.unlimited, kind: PaymentIssue.trialChargeDeclined),
+        ))
+        ..debugSetAvailablePlans(_catalog());
+      addTearDown(usage.dispose);
+      expect(freeCapUpgradeOffer(usage), isNull);
+    });
+
+    testWidgets('Omi Pro uses quiet surface hierarchy with no 2pt border box and one sheet header title',
+        (tester) async {
+      final usage = _Usage(trialEligible: true)..debugSetAvailablePlans(_catalog());
+      addTearDown(usage.dispose);
+      await _open(tester, usage);
+      expect(find.text('Choose how to keep transcribing'), findsOneWidget);
+      final titleRect = tester.getRect(find.text('Choose how to keep transcribing'));
+      final closeRect = tester.getRect(find.byType(OmiCloseButton));
+      expect(titleRect.top, lessThan(closeRect.bottom), reason: 'title sits in the sheet header next to close X');
+
+      final proWidget = tester.widget(find.byKey(const Key('free_cap_pro')));
+      expect(proWidget, isNot(isA<Container>()));
+    });
+
+    for (final locale in const [Locale('en'), Locale('de'), Locale('ja'), Locale('ar')]) {
+      testWidgets('showFreeCapSheet at AX5 fits cleanly without overflow in ${locale.languageCode}', (tester) async {
+        tester.view.physicalSize = const Size(402, 874);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final usage = _Usage(trialEligible: true)..debugSetAvailablePlans(_catalog());
+        addTearDown(usage.dispose);
+        await _open(tester, usage, locale: locale, textScale: 53 / 17);
+        final sheetTitle = tester.renderObject<RenderParagraph>(
+            find.descendant(of: find.byType(OmiSheetScaffold), matching: find.byType(Text)).first);
+        final closeRect = tester.getRect(find.byType(OmiCloseButton));
+        final titleRect =
+            tester.getRect(find.descendant(of: find.byType(OmiSheetScaffold), matching: find.byType(Text)).first);
+        expect(titleRect.top, lessThan(closeRect.bottom));
+        expect(sheetTitle.didExceedMaxLines, isFalse, reason: 'sheet title must not truncate at AX5');
+        expect(find.byKey(const Key('free_cap_upgrade')), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      });
+    }
 
     testWidgets('the offer Upgrade opens sits under it, in full contrast', (tester) async {
       await tester.pumpWidget(_app(FreeCapSheet(offer: _plain, onChoice: (_) {})));

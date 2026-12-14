@@ -7,8 +7,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/subscription.dart';
+import 'package:omi/models/transcription_allowance.dart';
 import 'package:omi/pages/conversations/home/home_locked_row.dart';
 import 'package:omi/pages/conversations/home/home_model.dart';
+import 'package:omi/pages/home/widgets/plan_choice_row.dart';
+import 'package:omi/pages/on_device/free_cap_sheet.dart';
 import 'package:omi/pages/paywall/trial_paywall_page.dart';
 import 'package:omi/pages/settings/widgets/plans_sheet.dart';
 import 'package:omi/providers/usage_provider.dart';
@@ -33,7 +36,7 @@ Map<String, dynamic> _price(String interval, int amount) => {
       'is_active': false,
     };
 
-UsageProvider _atCap({required bool trialEligible}) => UsageProvider()
+UsageProvider _atCap({required bool trialEligible, TranscriptionAllowanceSnapshot? allowance}) => UsageProvider()
   ..debugSetSubscription(UserSubscriptionResponse(
     trialEligible: trialEligible,
     subscription: Subscription(plan: PlanType.basic, status: SubscriptionStatus.active),
@@ -41,12 +44,13 @@ UsageProvider _atCap({required bool trialEligible}) => UsageProvider()
     transcriptionSecondsLimit: 18000,
     wordsTranscribedUsed: 0,
     insightsGainedUsed: 0,
+    transcriptionAllowance: allowance,
   ))
   ..debugSetAvailablePlans({
     'plans': <dynamic>[_price('month', 2999), _price('year', 26991)]
   });
 
-Future<RecordingAdapter> _tapUnlock(WidgetTester tester, UsageProvider usage) async {
+Future<RecordingAdapter> _tapUnlock(WidgetTester tester, UsageProvider usage, {bool doubleTap = false}) async {
   await tester.binding.setSurfaceSize(const Size(430, 2400));
   addTearDown(() => tester.binding.setSurfaceSize(null));
   addTearDown(usage.dispose);
@@ -71,6 +75,9 @@ Future<RecordingAdapter> _tapUnlock(WidgetTester tester, UsageProvider usage) as
   ));
   await tester.pump();
   await tester.tap(find.text('Unlock'));
+  if (doubleTap) {
+    await tester.tap(find.text('Unlock'));
+  }
   for (var i = 0; i < 20; i++) {
     await tester.pump(const Duration(milliseconds: 100));
   }
@@ -108,5 +115,50 @@ void main() {
     expect(find.byType(PlansSheet), findsOneWidget);
     expect(await _sources(adapter, 'Paywall Variant Shown'), ['held_audio']);
     expect(await _sources(adapter, 'Paywall Opened'), ['held_audio'], reason: 'counted once, with its entry');
+  });
+
+  testWidgets('when PlanChoice is active, Unlock opens FreeCapSheet first and preserves held_audio on Upgrade',
+      (tester) async {
+    const capAllowance =
+        TranscriptionAllowanceSnapshot(mode: 'on_device', reason: 'plan_allowance_exhausted', remainingSeconds: 0);
+    final adapter = await _tapUnlock(tester, _atCap(trialEligible: true, allowance: capAllowance));
+    expect(find.byType(FreeCapSheet), findsOneWidget);
+    expect(find.byType(TrialPaywallPage), findsNothing);
+    expect(find.byType(PlansSheet), findsNothing);
+    expect(await _sources(adapter, 'Paywall Opened'), ['held_audio']);
+
+    await tester.tap(find.byKey(const Key('free_cap_upgrade')));
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.byType(TrialPaywallPage), findsOneWidget);
+    expect(await _sources(adapter, 'Paywall Variant Shown'), ['held_audio']);
+    expect(await _sources(adapter, 'Paywall Opened'), ['held_audio'], reason: 'sheet handoff counts once');
+  });
+
+  testWidgets('when PlanChoice is active via support_credit, Unlock still opens FreeCapSheet', (tester) async {
+    const creditAllowance =
+        TranscriptionAllowanceSnapshot(mode: 'managed', reason: PlanChoice.creditReason, remainingSeconds: 1800);
+    await _tapUnlock(tester, _atCap(trialEligible: true, allowance: creditAllowance));
+    expect(find.byType(FreeCapSheet), findsOneWidget);
+    expect(find.byType(TrialPaywallPage), findsNothing);
+  });
+
+  testWidgets('when PlanChoice was already made, Unlock keeps direct paywall routing', (tester) async {
+    await PlanChoice.markMade();
+    const capAllowance =
+        TranscriptionAllowanceSnapshot(mode: 'on_device', reason: 'plan_allowance_exhausted', remainingSeconds: 0);
+    final adapter = await _tapUnlock(tester, _atCap(trialEligible: true, allowance: capAllowance));
+    expect(find.byType(FreeCapSheet), findsNothing);
+    expect(find.byType(TrialPaywallPage), findsOneWidget);
+    expect(await _sources(adapter, 'Paywall Opened'), ['held_audio']);
+  });
+
+  testWidgets('double-tapping Unlock opens only one FreeCapSheet', (tester) async {
+    const capAllowance =
+        TranscriptionAllowanceSnapshot(mode: 'on_device', reason: 'plan_allowance_exhausted', remainingSeconds: 0);
+    final adapter = await _tapUnlock(tester, _atCap(trialEligible: true, allowance: capAllowance), doubleTap: true);
+    expect(find.byType(FreeCapSheet), findsOneWidget);
+    expect(await _sources(adapter, 'Paywall Opened'), ['held_audio']);
   });
 }

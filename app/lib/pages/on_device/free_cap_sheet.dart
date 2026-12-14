@@ -9,6 +9,7 @@ import 'package:omi/pages/paywall/trial_paywall_page.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/experiments/paywall_experiment.dart';
 import 'package:omi/ui/ui.dart';
+import 'package:omi/utils/billing_price.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/pages/held_audio/allowance_block_observation.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
@@ -29,11 +30,17 @@ Future<FreeCapChoice?> showFreeCapSheet(
 }) {
   return showOmiSheet<FreeCapChoice>(
     context: context,
+    title: context.l10n.planChoiceRowSubtitle,
     builder: (sheetContext) {
+      var popped = false;
       FreeCapSheet sheet() => FreeCapSheet(
             offer: usage == null ? null : freeCapUpgradeOffer(usage),
             loading: usage != null && freeCapPricesLoading(usage),
-            onChoice: (choice) => Navigator.of(sheetContext).pop(choice),
+            onChoice: (choice) {
+              if (popped) return;
+              popped = true;
+              Navigator.of(sheetContext).pop(choice);
+            },
           );
       return AllowanceBlockObservation(
         subscription: subscription,
@@ -52,6 +59,7 @@ Future<FreeCapChoice?> showFreeCapSheet(
 typedef FreeCapOffer = ({PaywallPrice price, int? trialDays});
 
 FreeCapOffer? freeCapUpgradeOffer(UsageProvider usage) {
+  if (usage.subscription?.paymentIssue?.isTrialChargeDeclined == true) return null;
   final offer = PaywallOffer.forUsage(usage);
   final price = offer?.yearly ?? offer?.monthly;
   if (price == null) return null;
@@ -81,7 +89,7 @@ void loadFreeCapPrices(UsageProvider usage) {
   }
 }
 
-class FreeCapSheet extends StatelessWidget {
+class FreeCapSheet extends StatefulWidget {
   const FreeCapSheet({super.key, required this.onChoice, this.offer, this.loading = false});
 
   /// What Upgrade opens, from [freeCapUpgradeOffer]. Null: no line, except one held empty while
@@ -91,62 +99,80 @@ class FreeCapSheet extends StatelessWidget {
   final ValueChanged<FreeCapChoice> onChoice;
 
   @override
+  State<FreeCapSheet> createState() => _FreeCapSheetState();
+}
+
+class _FreeCapSheetState extends State<FreeCapSheet> {
+  bool _chosen = false;
+
+  void _choose(FreeCapChoice choice) {
+    if (_chosen) return;
+    _chosen = true;
+    widget.onChoice(choice);
+  }
+
+  String _upgradeLabel(BuildContext context) {
+    final l10n = context.l10n;
+    final offer = widget.offer;
+    final trialDays = offer?.trialDays;
+    if (widget.loading || offer == null || trialDays == null || trialDays <= 0) {
+      return l10n.upgradeToPro;
+    }
+    final trialPrice = offer.price.trialDisplay;
+    final formatted =
+        trialPrice != null && trialPrice.isNotEmpty ? trialPrice : formatBillingPrice(0, offer.price.currency);
+    return l10n.paywallTrialCta(formatted);
+  }
+
+  @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
+    final offer = widget.offer;
     return SingleChildScrollView(
       padding: const EdgeInsets.only(bottom: OmiSpacing.md),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Semantics(header: true, child: Text(l10n.planChoiceRowSubtitle, style: OmiType.title2)),
-          const SizedBox(height: OmiSpacing.xs),
           Text(l10n.freeCapBody, style: OmiType.callout.copyWith(color: OmiColors.textSecondary, height: 1.4)),
           const SizedBox(height: OmiSpacing.lg),
-          Container(
+          Column(
             key: const Key('free_cap_pro'),
-            padding: const EdgeInsets.all(OmiSpacing.md),
-            decoration: BoxDecoration(
-              color: OmiColors.surface2,
-              borderRadius: OmiRadius.lgAll,
-              border: Border.all(color: OmiColors.textPrimary, width: 2),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(l10n.omiProPlanName, style: OmiType.headline),
-                const SizedBox(height: OmiSpacing.sm),
-                for (final line in [l10n.freeCapProUnlimited, l10n.freeCapProAccuracy, l10n.freeCapProWaiting])
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: OmiSpacing.xs),
-                    child: Row(
-                      children: [
-                        Icon(Icons.check, size: 16, color: OmiColors.textPrimary),
-                        const SizedBox(width: OmiSpacing.sm),
-                        Expanded(child: Text(line, style: OmiType.subhead)),
-                      ],
-                    ),
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(l10n.omiProPlanName, style: OmiType.headline),
+              const SizedBox(height: OmiSpacing.sm),
+              for (final line in [l10n.freeCapProUnlimited, l10n.freeCapProAccuracy, l10n.freeCapProWaiting])
+                Padding(
+                  padding: const EdgeInsets.only(bottom: OmiSpacing.xs),
+                  child: Row(
+                    children: [
+                      Icon(Icons.check, size: 16, color: OmiColors.textPrimary),
+                      const SizedBox(width: OmiSpacing.sm),
+                      Expanded(child: Text(line, style: OmiType.subhead)),
+                    ],
                   ),
-                const SizedBox(height: OmiSpacing.sm),
-                OmiButton(
-                  key: const Key('free_cap_upgrade'),
-                  label: l10n.upgradeToPro,
-                  expand: true,
-                  onPressed: () => onChoice(FreeCapChoice.upgrade),
                 ),
-                if (offer != null || loading) ...[
-                  const SizedBox(height: OmiSpacing.xs),
-                  ExcludeSemantics(
-                    excluding: offer == null,
-                    child: Text(
-                      offer == null ? '' : _offerLabel(context, offer!),
-                      key: const Key('free_cap_price'),
-                      textAlign: TextAlign.center,
-                      style: OmiType.footnote,
-                    ),
+              const SizedBox(height: OmiSpacing.sm),
+              OmiButton(
+                key: const Key('free_cap_upgrade'),
+                label: _upgradeLabel(context),
+                expand: true,
+                maxLines: null,
+                onPressed: widget.loading ? null : () => _choose(FreeCapChoice.upgrade),
+              ),
+              if (offer != null || widget.loading) ...[
+                const SizedBox(height: OmiSpacing.xs),
+                ExcludeSemantics(
+                  excluding: offer == null,
+                  child: Text(
+                    offer == null ? '' : _offerLabel(context, offer),
+                    key: const Key('free_cap_price'),
+                    textAlign: TextAlign.center,
+                    style: OmiType.footnote,
                   ),
-                ],
+                ),
               ],
-            ),
+            ],
           ),
           const SizedBox(height: OmiSpacing.md),
           OmiSettingsGroup(
@@ -156,7 +182,7 @@ class FreeCapSheet extends StatelessWidget {
                 leading: Icon(onDevicePhoneIcon),
                 title: l10n.onDeviceTranscribeOnPhone,
                 subtitle: l10n.freeCapPhoneSubtitle,
-                onTap: () => onChoice(FreeCapChoice.transcribeOnPhone),
+                onTap: () => _choose(FreeCapChoice.transcribeOnPhone),
               ),
             ],
           ),

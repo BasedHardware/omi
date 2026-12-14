@@ -212,7 +212,7 @@ class FreemiumSwitchHandler {
   static Future<void> openHeldRecordingUpgrade(BuildContext context, {required String source}) async {
     final usage = context.read<UsageProvider>();
     if (!usage.showSubscriptionUI) return;
-    if (freeCapEligible(usage) && !await FreeTierOnDeviceSttFlag.killed()) {
+    if ((freeCapEligible(usage) || PlanChoice.of(usage) != null) && !await FreeTierOnDeviceSttFlag.killed()) {
       if (context.mounted) await _showFreeCapSheet(context, usage, source: source);
       return;
     }
