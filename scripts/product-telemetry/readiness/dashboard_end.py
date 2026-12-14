@@ -19,7 +19,7 @@ from zoneinfo import ZoneInfo
 
 from dashboard_latency import distribution
 from dashboard_views import view_sql
-from history import period_start
+from history import CUTOVER_FLOOR, CUTOVER_FLOOR_EPOCH, period_start
 from snapshot import Snapshot, connection_args, report
 
 NY = ZoneInfo("America/New_York")
@@ -109,11 +109,20 @@ def summarize(days, last7d, cutoff, names=tuple(name for name, _ in STAGES)):
     return rows + list(stage_rows(("last7d", cutoff - 7 * 86400), last7d["ended"], last7d["cells"], cutoff, names))
 
 
+def end_window_start(end_midnight, days, previous=None):
+    """First local midnight an After End run must read, preserving pre-cutover stored days."""
+    start = int((end_midnight - timedelta(days=max(days, 7))).timestamp())
+    if previous is not None and end_midnight >= CUTOVER_FLOOR:
+        return max(start, CUTOVER_FLOOR_EPOCH)
+    return start
+
+
 def merged_days(previous, days, start):
     """The new run's days after the stored days it did not read."""
     if previous is None:
         return days
-    if previous["cutoff"] < start:
+    cutover_seam = start == CUTOVER_FLOOR_EPOCH and previous["cutoff"] >= int((CUTOVER_FLOOR - timedelta(days=1)).timestamp())
+    if previous["cutoff"] < start and not cutover_seam:
         raise ValueError("The new window starts after the stored days end; widen it with --days")
     kept = {k: v for k, v in previous["days"].items() if int(k) < start}
     return {**kept, **days}
@@ -134,8 +143,8 @@ if __name__ == "__main__":
     read_at = int(read_at)
     cutoff = int((read_at - 1200) // 3600) * 3600
     end_midnight = datetime.fromtimestamp(cutoff - 1, NY).replace(hour=0, minute=0, second=0, microsecond=0)
-    start = int((end_midnight - timedelta(days=max(args.days, 7))).timestamp())
     previous = json.loads(args.previous.read_text()) if args.previous else None
+    start = end_window_start(end_midnight, args.days, previous)
     store = Snapshot(read_at, start, cutoff, project=args.project, configuration=args.gcloud_configuration, database=args.database)
     first = int(start - report.MAX_CONVERSATION_SECONDS)
     bounds = [(t, min(t + 600, read_at)) for t in range(first, read_at, 600)]

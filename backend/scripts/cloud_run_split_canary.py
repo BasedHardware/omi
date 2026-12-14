@@ -22,16 +22,18 @@ import time
 import urllib.request
 
 if __package__:
-    from . import serving_has
+    from . import guard_eval, serving_has
 else:
     # Isolated Python does not add the script directory to sys.path.
     sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import guard_eval
     import serving_has
 
 REVISION = re.compile(r'[a-z][a-z0-9-]{0,62}')
 # Values are (donor hold-back percentage points, post-promotion guard seconds).
 MIN_WINDOW = 30 * 60
 MAX_WINDOW = 4 * 60 * 60
+STAGE_SETTLE_SECONDS = 210  # The public load balancer reports samples up to 210s late.
 SETTLE_SECONDS = 600  # Existing route-log metric settlement allowance.
 HOLDBACK_BY_SERVICE = {
     'backend': (5, 2 * 60 * 60),
@@ -65,6 +67,9 @@ class TrafficState:
 
 REVISION_TARGET = 'TRAFFIC_TARGET_ALLOCATION_TYPE_REVISION'
 RECOVERY_ANNOTATION = 'omi.me/holdback-recovery'
+# Cloud Run reports a move only once the receiving revision has its instances: the prod
+# `backend` 10 -> 50 step took 161 s (run 48925673026), so 90 s failed a healthy release.
+TRAFFIC_SETTLE_SECONDS = 600
 
 
 class CloudRunTraffic:
@@ -127,6 +132,21 @@ class CloudRunTraffic:
             tags == observed_tags,
         )
 
+    def backend_ready(self, candidate, source):
+        name = self.name + '/revisions/' + candidate
+        doc = self.request('GET', 'https://run.googleapis.com/v2/' + name, timeout=15)
+        if (
+            doc.get('name') != name
+            or doc.get('reconciling')
+            or doc.get('scaling', {}).get('maxInstanceCount') != guard_eval.BACKEND_INSTANCE_CAP
+            or not any(
+                condition.get('type') == 'Ready' and condition.get('state') == 'CONDITION_SUCCEEDED'
+                for condition in doc.get('conditions', [])
+            )
+            or revision_image_source(candidate, self.name.split('/')[1], self.name.split('/')[3], repo='.') != source
+        ):
+            raise ValueError('backend_stage_candidate_unproved')
+
     def replace(self, state, target):
         remaining = dict(target)
         traffic = [
@@ -160,7 +180,7 @@ class CloudRunTraffic:
         self._wait_for(state, target, annotations.get(RECOVERY_ANNOTATION))
 
     def _wait_for(self, state, target, marker):
-        deadline = time.monotonic() + 90
+        deadline = time.monotonic() + TRAFFIC_SETTLE_SECONDS
         while (remaining_seconds := deadline - time.monotonic()) > 0:
             live = self.read(timeout=min(15, remaining_seconds))
             current_marker = live.annotations.get(RECOVERY_ANNOTATION)
@@ -254,8 +274,13 @@ def allocations(plan, candidate, donor_percent=0):
     return result
 
 
-def promotion_shares(plan):
-    if len(plan['inverse']) > 1:
+def promotion_shares(plan, staged_backend=False):
+    if staged_backend:
+        donor_share = plan['inverse'][plan['donor']]
+        last_early_share = donor_share - plan['holdback'] - 1
+        for candidate_share in sorted({min(share, last_early_share) for share in (10, 50)} - {0}):
+            yield donor_share - candidate_share
+    elif len(plan['inverse']) > 1:
         donor_share = plan['inverse'][plan['donor']]
         yield donor_share - min(10, donor_share - plan['holdback'] - 1)
     yield plan['holdback']
@@ -270,7 +295,13 @@ def owned_move(state, identity=None):
     plan = decode_plan(service, marker['plan'])
     if not valid_revision(service, candidate) or candidate in plan['inverse']:
         raise RuntimeError('rollback_traffic_ownership_lost')
-    maps = [plan['inverse'], *(allocations(plan, candidate, share) for share in promotion_shares(plan))]
+    maps = [
+        plan['inverse'],
+        *(
+            allocations(plan, candidate, share)
+            for share in promotion_shares(plan, marker.get('staged_backend') is True)
+        ),
+    ]
     if (
         not state.generation
         or state.generation != marker['generation']
@@ -390,6 +421,7 @@ def promote(
     sleep=time.sleep,
     now=None,
     on_promoted=None,
+    backend_stage=None,
 ):
     """Guard a named candidate and return only after its final map is observed.
 
@@ -442,21 +474,35 @@ def promote(
         transport.replace(current, target)
         return settled(target)
 
-    def guard_window(current, duration):
-        start = clock().replace(second=0, microsecond=0) + timedelta(minutes=1)
+    def next_minute():
+        return clock().replace(second=0, microsecond=0) + timedelta(minutes=1)
+
+    def guard_window(current, duration, start):
         end = start + timedelta(seconds=duration)
         settled_at = end + timedelta(seconds=SETTLE_SECONDS)
-        sleep(math.ceil((settled_at - clock()).total_seconds()))
+        sleep(max(0, math.ceil((settled_at - clock()).total_seconds())))
         assert_guard_traffic(current)
         if clock() < settled_at:
             raise RuntimeError('guard_window_not_settled')
         verdict = guard(service, candidate, donor, start, end)
         unchanged = assert_guard_traffic(current)
-        if verdict in ('NO_COMPARATOR', 'INSUFFICIENT_DATA'):
+        if verdict in ('NO_COMPARATOR', 'INSUFFICIENT_DATA') and backend_stage is None:
             raise Hold(verdict, unchanged)
         if verdict != 'PASS':
-            raise RuntimeError('holdback_guard_tripped' if verdict == 'TRIP' else 'invalid_guard_verdict')
+            if verdict not in VERDICT_EXIT:
+                raise RuntimeError('invalid_guard_verdict')
+            raise RuntimeError(f'holdback_guard_{verdict.lower()}' if verdict != 'TRIP' else 'holdback_guard_tripped')
         return unchanged
+
+    def score_minute(current, start):
+        end = start + timedelta(minutes=1)
+        settled_at = end + timedelta(seconds=STAGE_SETTLE_SECONDS)
+        sleep(max(0, math.ceil((settled_at - clock()).total_seconds())))
+        if clock() < settled_at:
+            raise RuntimeError('backend_stage_window_not_settled')
+        assert_guard_traffic(current)
+        backend_stage.score(current.requested, start, end)
+        return assert_guard_traffic(current)
 
     def assert_guard_traffic(starting_state):
         current = settled(starting_state.requested)
@@ -468,11 +514,32 @@ def promote(
     attempted = []
     try:
         current = initial
-        *guarded_shares, final_share = promotion_shares(plan)
-        windows = (MIN_WINDOW, plan['guard_seconds']) if len(guarded_shares) == 2 else (plan['guard_seconds'],)
-        for share, window in zip(guarded_shares, windows):
-            current = guard_window(move(current, share), window)
-        promoted = move(current, final_share)
+        if backend_stage is not None:
+            end = (clock() - timedelta(seconds=STAGE_SETTLE_SECONDS)).replace(second=0, microsecond=0)
+            backend_stage.capture(end - timedelta(minutes=guard_eval.STAGE_BASELINE_MINUTES), end)
+            current = assert_guard_traffic(initial)
+            *early_shares, holdback_share, final_share = promotion_shares(plan, staged_backend=True)
+            for share in early_shares:
+                current = move(current, share)
+                current = score_minute(current, next_minute())
+            current = move(current, holdback_share)
+            hold_start = next_minute()
+            for offset in range(0, plan['guard_seconds'], 60):
+                current = score_minute(current, hold_start + timedelta(seconds=offset))
+            current = guard_window(current, plan['guard_seconds'], hold_start)
+            promoted = move(current, final_share)
+            # One minute cannot show sustained throttling: the receipt waits for
+            # as many full-traffic minutes as the guard's 429 window holds.
+            full_start = next_minute()
+            for offset in range(guard_eval.STAGE_THROTTLE_MINUTES):
+                promoted = score_minute(promoted, full_start + timedelta(minutes=offset))
+        else:
+            *guarded_shares, final_share = promotion_shares(plan)
+            windows = (MIN_WINDOW, plan['guard_seconds']) if len(guarded_shares) == 2 else (plan['guard_seconds'],)
+            for share, window in zip(guarded_shares, windows):
+                current = move(current, share)
+                current = guard_window(current, window, next_minute())
+            promoted = move(current, final_share)
         if on_promoted:
             on_promoted(promoted)
         return promoted.observed
@@ -603,10 +670,10 @@ def gcloud_json(method, url, *, body=None, timeout=15):
 class WorkflowGuardReader:
     """Use only the workflow's existing WIF credential to fetch a read token."""
 
-    def __init__(self):
+    def __init__(self, timeout=120):
         if os.environ.get('GITHUB_ACTIONS') != 'true' or not os.environ.get('GOOGLE_APPLICATION_CREDENTIALS'):
             raise ValueError('workflow_guard_requires_wif')
-        self.deadline = time.monotonic() + 120
+        self.deadline = time.monotonic() + timeout
 
     def remaining(self):
         remaining = self.deadline - time.monotonic()
@@ -623,6 +690,80 @@ class WorkflowGuardReader:
         return result.stdout
 
 
+# Never log arbitrary exception text, even a single token. Readers can raise
+# with credentials, request bodies, URLs or provider-controlled response keys.
+PUBLIC_REASONS = frozenset(
+    {
+        'backend_stage_baseline_unproved',
+        'backend_stage_candidate_unproved',
+        'backend_stage_gate_failed',
+        'backend_stage_page_budget',
+        'backend_stage_pagination_loop',
+        'backend_stage_window_not_settled',
+        'cloud_credentials_unavailable',
+        'cloud_run_traffic_unknown',
+        'guard_binding_mismatch',
+        'guard_credentials_unavailable',
+        'guard_evaluation_unproved',
+        'guard_read_deadline',
+        'guard_window_not_settled',
+        'holdback_binding_mismatch',
+        'holdback_guard_insufficient_data',
+        'holdback_guard_no_comparator',
+        'holdback_guard_tripped',
+        'image_source_unproven',
+        'incomplete_backend_stage_metrics',
+        'invalid_backend_edge_count',
+        'invalid_backend_instance_count',
+        'invalid_backend_latency_histogram',
+        'invalid_candidate',
+        'invalid_cloud_run_target',
+        'invalid_guard_verdict',
+        'invalid_holdback_plan',
+        'invalid_inverse_split',
+        'invalid_promotion_run_identity',
+        'named_inverse_mismatch',
+        'release_floor_refresh_failed',
+        'release_floor_rejected',
+        'revision_identity_mismatch',
+        'rollback_receipt_inverse_mismatch',
+        'rollback_receipt_map_mismatch',
+        'rollback_receipt_mismatch',
+        'rollback_run_binding_mismatch',
+        'rollback_traffic_ownership_lost',
+        'traffic_changed_during_guard',
+        'traffic_generation_unknown',
+        'traffic_identity_changed',
+        'traffic_move_not_observed',
+        'traffic_readback_mismatch',
+        'unexpected_backend_stage_interval',
+        'unexpected_backend_stage_point',
+        'unexpected_backend_stage_series',
+        'unexpected_guard_command',
+        'workflow_guard_requires_wif',
+    }
+)
+
+
+def report_failure(error):
+    kind = next(
+        cls.__name__
+        for cls in (TimeoutError, OSError, ValueError, RuntimeError, KeyError, TypeError, subprocess.SubprocessError)
+        if isinstance(error, cls)
+    )
+    token = error.args[0] if len(error.args) == 1 else None
+    allowed = {'count', 'interval', 'points', 'value', 'timeSeries'} if isinstance(error, KeyError) else PUBLIC_REASONS
+    reason = token if type(token) is str and token in allowed else 'unclassified'
+    message = f'HOLDBACK_FAILED {kind}: {reason} — inspect workflow traffic and guard evidence'
+    print(message, file=sys.stderr)
+    if path := os.getenv('GITHUB_STEP_SUMMARY'):
+        try:
+            with open(path, 'a', encoding='utf-8') as summary:
+                print(f'\n    {message}', file=summary)
+        except OSError:
+            print('Could not append holdback failure to the step summary.', file=sys.stderr)
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ['workflow-guard']:
@@ -632,8 +773,6 @@ def main(argv=None):
             print('HOLDBACK_FAILED workflow guard requires WIF', file=sys.stderr)
             return 1
         sys.path.insert(0, str(Path(__file__).resolve().parent))
-        import guard_eval
-
         return guard_eval.main(argv[1:], reader=reader)
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='mode', required=True)
@@ -718,6 +857,16 @@ def main(argv=None):
             binding=args.binding,
             candidate=args.candidate,
         )
+        backend_stage = None
+        if args.service == 'backend':
+            transport.backend_ready(args.candidate, args.source)
+            identity['staged_backend'] = True
+            backend_stage = guard_eval.BackendStageGuard(
+                lambda: guard_eval.Telemetry(WorkflowGuardReader(timeout=30), args.project, args.region),
+                args.candidate,
+                plan['donor'],
+                plan['inverse'],
+            )
         transport.promotion = identity
 
         def record(state):
@@ -743,14 +892,15 @@ def main(argv=None):
             refresh_floor=refresh_release_floor,
             recovery_identity=identity,
             on_promoted=record,
+            backend_stage=backend_stage,
         )
         print(json.dumps(result, sort_keys=True))
         return 0
     except Hold as error:
         print(f'HOLDBACK_HELD {error}', file=sys.stderr)
         return 75
-    except (OSError, ValueError, RuntimeError, KeyError, TypeError, subprocess.SubprocessError):
-        print('HOLDBACK_FAILED inspect workflow traffic and guard evidence', file=sys.stderr)
+    except (OSError, ValueError, RuntimeError, KeyError, TypeError, subprocess.SubprocessError) as error:
+        report_failure(error)
         return 1
 
 

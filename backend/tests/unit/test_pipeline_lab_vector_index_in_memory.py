@@ -67,6 +67,9 @@ def test_v3_entry_index_is_in_memory_only(lab, monkeypatch):
     from testing.pipeline_lab.v3 import corpus as v3_corpus
     from testing.pipeline_lab.v3 import entry
     from testing.pipeline_lab.v3 import run as v3_run
+    from testing.pipeline_lab.scenario import budget
+
+    monkeypatch.setattr(budget, 'install', lambda *args: args[-1])
 
     seen = []
     monkeypatch.setattr(v3_run, 'replay_v3', _stub_replay(seen))
@@ -159,6 +162,9 @@ def test_replay_chain_teardown_never_saves_vector_index(tmp_path, monkeypatch):
 def test_replay_v3_teardown_never_saves_vector_index(tmp_path, monkeypatch):
     from testing.pipeline_lab import vector as lab_vector
     from testing.pipeline_lab.v3 import run as v3_run
+    from testing.pipeline_lab.scenario import budget
+
+    monkeypatch.setattr(budget, 'install', lambda *args: args[-1])
 
     _stub_replay_env(monkeypatch, v3_run)
     monkeypatch.setattr(lab_vector, 'install_vector_index', lambda stack, idx: None)

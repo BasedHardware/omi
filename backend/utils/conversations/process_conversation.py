@@ -9,6 +9,7 @@ vs custom-STT credit gates sit here so one path cannot bill the wrong budget
 """
 
 from utils import funded_processing
+from utils.generated_compute import idle_dispatch_scope
 from utils.sync import processing_hold
 from utils.conversations.summary_delivery import PROCESS_CONTEXT
 from utils.processing_backlog import defer_estimate
@@ -99,11 +100,11 @@ from utils.conversations.relevance import content_minimum
 from utils.conversations.relevance_salience import finish_home_salience
 from utils.conversations.relevance_content import exclude_from_derived, noise_hidden_from_home
 from utils.conversations.relevance_media_metrics import observe_owner_memory_admission
-from utils.conversations import admission as life_graph_admission, l1_admission
+from utils.conversations import admission as life_graph_admission, l1_admission, quality_levers
 from utils.llm.finalization_notes_operation import notes_input_revision
 from utils.llm.notes_short_clip import quiet_minimum, has_explicit_reminder
 from utils.llm.notes_short_clip_policy import english_word_floor, selected_summary_app
-from utils.conversations.minimum_derived import is_server_minimum
+from utils.conversations.minimum_derived import is_server_minimum, no_side_calls, skip_goal_call
 from utils.llm.output_language import normalize_language, resolve_output_language
 from utils.conversations.deterministic_minimum import (
     build_deterministic_minimum_structured,
@@ -184,6 +185,7 @@ from utils.conversations.owner_attribution import (
 )
 from utils.conversations.processing_speakers import resolve_speakers_for_processing
 from utils.observability.owner_identity_retry import identity_pass
+from utils.memory import memory_service as _memory_service_module
 from utils.memory.memory_service import MemoryService
 from utils.memory.decision_path_telemetry import (
     classify_model_about,
@@ -228,6 +230,7 @@ from models.notification_message import NotificationMessage
 from utils.default_summary_template import DEFAULT_SUMMARY_APP_ID, default_summary_app
 from utils.apps import get_available_app_model_by_id, get_available_apps, update_persona_prompt
 from utils import ai_profile_refresh
+from utils.executor_marks import no_provider_call
 from utils.executors import llm_executor, postprocess_executor, submit_with_context
 from utils.llm.conversation_processing import (
     conversation_notes_steps,
@@ -276,6 +279,7 @@ from utils.other.request_deadline import (
 from utils.webhooks import conversation_created_webhook
 from utils.notifications import send_action_item_data_message, sync_action_item_reminder
 from utils.task_sync import auto_sync_action_items_batch
+from utils.conversations.task_export_age import conversation_ended_at, skip_old_export
 from utils.task_intelligence import conversation_capture
 from utils.conversations.action_item_refresh import preserve as preserve_refresh_tasks
 from utils.conversations.action_item_extraction import action_items_for_write, filter_extracted_items
@@ -810,6 +814,7 @@ def _get_structured_steps(
                 screen_frame_count=screen_frame_count,
                 open_loop_out=open_loop_out,
                 **notes_agent_inputs(main_conv, desktop_capture),
+                **quality_levers.notes_inputs(main_conv),
             )
             require_request_budget()
             with notes_input_revision(getattr(main_conv, 'sync_content_revision', None)):
@@ -833,7 +838,7 @@ def _get_structured_steps(
     ):
         raise
     except Exception as e:
-        if funded_processing.enabled(uid, 'batch') and _is_funded_budget_denial(e):
+        if funded_processing.enabled(uid, 'batch') and funded_processing.is_budget_denial(e):
             raise
         raise conversation_processing_http_exception(e) from e
 
@@ -851,6 +856,7 @@ def _get_conversation_obj(
     relevance_discarded: Optional[bool] = None,
     user_kept: bool = False,
 ) -> Conversation:
+    proposed_title = structured.title if relevance_discarded is False else ''
     if relevance_discarded is False:
         cleaned = clean_structured(structured.model_dump())
         if not valid_title(structured.title):
@@ -883,6 +889,7 @@ def _get_conversation_obj(
     if v3_policy.flag(conversation, 'title_locked'):
         structured.title = conversation.structured.title
         structured.emoji = conversation.structured.emoji
+    structured.title = quality_levers.synthesized_title(conversation, structured.title, proposed_title)
     if relevance_discarded is False and not structured.title.strip():
         # Give kept partial outputs a deterministic title; explicit discards keep theirs empty.
         structured.title = deterministic_minimum_title(
@@ -1188,7 +1195,7 @@ def update_goal_progress(
     effect_source: ConversationEffectSource | None = None,
 ) -> bool:
     """Extract and update goal progress from conversation text."""
-    if is_server_minimum(conversation):
+    if skip_goal_call(conversation):
         return True
     try:
         # Eager uses a Redis lock; first-open uses durable per-goal events.
@@ -1293,7 +1300,7 @@ def extract_memories(
 
     Finalization workers and legacy async callers share this admission boundary.
     """
-    if is_server_minimum(conversation) or exclude_from_derived(uid, conversation, consumer='memories'):
+    if no_side_calls(conversation) or exclude_from_derived(uid, conversation, consumer='memories'):
         return
     # The deployment-wide capability fence is mandatory even when this
     # account's non-compatibility writer delegates formation to the sweep.
@@ -1770,6 +1777,12 @@ def _extract_memories_canonical(
     from utils.conversations import llm_input_dedupe
 
     l1_digest = None
+    memory_gate = quality_levers.MemoryGate(
+        uid,
+        conversation.id,
+        db_client,
+        canonical_reader=getattr(_memory_service_module, 'iter_authoritative_product_memory_items_newest_first', None),
+    )
     source = source_for_conversation(conversation)
     memory_service = MemoryService(db_client=db_client)
     before_model_call = _memory_model_dispatch_guard(uid, db_client, effect_source)
@@ -1820,6 +1833,7 @@ def _extract_memories_canonical(
                         'content_date': content_date,
                         'known_spellings': known_spellings,
                         'profile': external_kwargs,
+                        **({'memory_hygiene': True} if memory_gate.enabled else {}),
                     },
                     db_client=db_client,
                 )
@@ -1886,6 +1900,7 @@ def _extract_memories_canonical(
                     'language': language,
                     'content_date': content_date,
                     'rejected_examples': rejected_examples,
+                    **({'memory_hygiene': True} if memory_gate.enabled else {}),
                 },
                 db_client=db_client,
             )
@@ -2042,8 +2057,13 @@ def _extract_memories_canonical(
     ) in capture_candidates:
         norm = ' '.join((memory.content or '').lower().split())
         candidate_subject_entity_id = memory.subject_entity_id if has_candidate_subject else subject_entity_id
+        candidate_attribution = memory.subject_attribution if has_candidate_subject else subject_attribution
         proposition_key = (norm, candidate_subject_entity_id or "")
-        if not norm or proposition_key in seen_norm:
+        if (
+            not norm
+            or proposition_key in seen_norm
+            or memory_gate.drop(memory, candidate_attribution, candidate_subject_entity_id)
+        ):
             continue
         seen_norm.add(proposition_key)
         if len(parsed_memories) >= MAX_WORKING_OBSERVATION_ITEMS:
@@ -2062,7 +2082,7 @@ def _extract_memories_canonical(
             extractor_version="v1",
             source_captured_at=source_captured_at,
             subject_entity_id=candidate_subject_entity_id,
-            subject_attribution=memory.subject_attribution if has_candidate_subject else subject_attribution,
+            subject_attribution=candidate_attribution,
             client_device_id=getattr(conversation, "client_device_id", None),
         )
         memory_db_obj.is_locked = is_locked
@@ -2339,8 +2359,11 @@ def _write_action_items(uid: str, conversation: Conversation, trigger: Optional[
 
     created_items = [{"id": aid, **data} for aid, data in zip(action_item_ids, identity.items)]
 
+    @no_provider_call  # a task-integration export: never holds the summary permit's drain (SCA-3508)
     def _run_auto_sync():
-        asyncio.run(auto_sync_action_items_batch(uid, identity.deliverable(created_items)))
+        items = identity.deliverable(created_items)  # an old conversation keeps its tasks in Omi only
+        if not skip_old_export('process_conversation', conversation.id, conversation_ended_at(conversation), items):
+            asyncio.run(auto_sync_action_items_batch(uid, items))
 
     if not identity.deliver_after_persist:
         submit_with_context(postprocess_executor, _run_auto_sync)
@@ -2828,15 +2851,6 @@ def _enrich_meeting_context(uid: str, conversation: Any) -> Optional[CalendarMee
     return context
 
 
-def _is_funded_budget_denial(error):
-    return (
-        isinstance(error, HTTPException)
-        and error.status_code == 402
-        and isinstance(error.detail, dict)
-        and error.detail.get('error') == 'usage_budget_exhausted'
-    )
-
-
 def _preserve_capture_steps(function):
     @wraps(function)
     def preserve_capture(uid, language_code, conversation, *args, **kwargs):
@@ -2848,7 +2862,7 @@ def _preserve_capture_steps(function):
         try:
             return (yield from function(uid, language_code, conversation, *args, **kwargs))
         except HTTPException as error:
-            if not _is_funded_budget_denial(error):
+            if not funded_processing.is_budget_denial(error):
                 raise
             raw = (
                 _is_ingress_create(captured)
@@ -2904,6 +2918,7 @@ def _process_conversation_steps(
     recovery_final_attempt: bool = True,
     async_notes: bool = False,
     memory_deferred_observer: Callable[[], None] | None = None,
+    idle_first_open_at: datetime | None = None,
 ) -> Steps[Conversation]:
     """Process using trigger policy and stored user-kept authority.
 
@@ -3016,14 +3031,19 @@ def _process_conversation_steps(
             )
         return lifecycle_service.persist_processed_conversation(uid, payload)
 
-    if historical_minimum.short_circuits(conversation, trigger):
-        conversation.status = ConversationStatus.completed
-        payload = historical_minimum.payload(uid, cast(Conversation, conversation))
-        persisted = persist_with_fences(payload)
+    idle = historical_minimum.idle_policy(uid, conversation, trigger, idle_first_open_at)
+    if idle.automatic or historical_minimum.short_circuits(conversation, trigger):
+        persisted = True
+        if not idle.opened:
+            conversation.status = ConversationStatus.completed
+            payload = historical_minimum.payload(uid, cast(Conversation, conversation))
+            if idle.automatic:
+                historical_minimum.apply_idle_minimum(uid, cast(Conversation, conversation), payload, idle)
+            persisted = persist_with_fences(payload)
         report_persistence(persisted, derived_effects=DerivedEffectsDisposition.TERMINAL_NO_DERIVED_EFFECTS)
         return cast(Conversation, conversation)
     is_initial_creation = _is_ingress_create(conversation)
-    if funded_processing.enabled(uid, 'batch'):
+    if not idle.exempt and funded_processing.enabled(uid, 'batch'):
         waiting = bool(getattr(conversation, 'processing_deferred', False))
         if (waiting and not backlog_authorized) or not funded_processing.processing_allowed(uid):
             if silent_backfill:
@@ -3377,7 +3397,7 @@ def _process_conversation_steps(
 
     def derived_effects_steps() -> Steps[None]:
         assigned_folder_id = None
-        if not discarded and not is_reprocess and not conversation.folder_id and not is_server_minimum(conversation):
+        if not discarded and not is_reprocess and not conversation.folder_id and not no_side_calls(conversation):
             try:
                 user_folders = folders_db.get_folders(uid)
                 if not user_folders:
@@ -3562,6 +3582,7 @@ def _process_conversation_steps(
 
         if not is_reprocess:
 
+            @no_provider_call  # the user's webhook: never holds the summary permit's drain (SCA-3508)
             def _run_webhook():
                 asyncio.run(conversation_created_webhook(uid, conversation))
 
@@ -3596,7 +3617,9 @@ def _process_conversation_steps(
 
 @wraps(_process_conversation_steps)
 def _scoped_processing_steps(uid, language_code, conversation, *args, **kwargs):
-    with funded_processing.processing_usage_scope(uid), spelling_context(), scoped_conversation(uid, conversation):
+    with funded_processing.processing_usage_scope(uid), spelling_context(), scoped_conversation(
+        uid, conversation
+    ), idle_dispatch_scope(uid, conversation):
         return (yield from _process_conversation_steps(uid, language_code, conversation, *args, **kwargs))
 
 

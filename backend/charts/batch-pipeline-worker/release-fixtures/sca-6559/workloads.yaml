@@ -1,0 +1,59 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sca-6559-inverse-deployment
+  namespace: sca-6559-batch-admission-fixtures
+spec:
+  replicas: 0
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: sca-6559-inverse-deployment
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sca-6559-inverse-deployment
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: worker
+          image: registry.k8s.io/pause@sha256:ee6521f290b2168b6e0935a181d4cff9be1ac3f505666ef0e3c98fae8199917a
+          env:
+            - name: SCA_6559_FIXTURE
+              value: "true"
+            - name: BUCKET_AUDIO_CANONICAL_REGIONAL
+              value: omi-audio-canonical-uc1
+            - name: AUDIO_CANONICAL_REGIONAL_WAL_PERCENT
+              value: "0"
+            - name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT
+              value: "0"
+            - name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED
+              value: "false"
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: sca-6559-inverse-cronjob
+  namespace: sca-6559-batch-admission-fixtures
+spec:
+  schedule: "0 0 * * *"
+  suspend: true
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          containers:
+            - name: repair
+              image: registry.k8s.io/pause@sha256:ee6521f290b2168b6e0935a181d4cff9be1ac3f505666ef0e3c98fae8199917a
+              env:
+                - name: SCA_6559_FIXTURE
+                  value: "true"
+                - name: BUCKET_AUDIO_CANONICAL_REGIONAL
+                  value: omi-audio-canonical-uc1
+                - name: AUDIO_CANONICAL_REGIONAL_WAL_PERCENT
+                  value: "0"
+                - name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT
+                  value: "0"
+                - name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED
+                  value: "false"

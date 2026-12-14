@@ -274,7 +274,7 @@ async def _story(world, arm, *, end_first=False):
     seen['wakes_at'] = [
         round((kwargs['at'] - pressed_at).total_seconds())
         for seen_uid, kwargs in world.wakes
-        if seen_uid == uid and set(kwargs) == {'at'} and kwargs['at'] > pressed_at
+        if seen_uid == uid and set(kwargs) - {'source'} == {'at'} and kwargs['at'] > pressed_at
     ]
     seen['mark_left'] = redis_db.r.exists(end_priority.mark_key(uid))
     seen['yields_counted'] = int(redis_db.r.get(end_priority.yields_key(uid)) or 0)

@@ -214,7 +214,7 @@ AUDIO_SPAN_TOLERANCE = 0.05
 CHECK_FIELDS = (
     'recordings', 'recordings_include', 'visible', 'on_home', 'manual_end', 'hidden_reason', 'min_words', 'kind',
     'titled', 'has_notes', 'home_titled', 'home_has_notes', 'holders', 'speakers', 'max_words', 'lines',
-    'memory_runs', 'memory_final', 'summary_owed', 'rewrites',
+    'memory_runs', 'memory_final', 'summary_owed', 'rewrites', 'piece_sources', 'passage_counts',
 )  # fmt: skip
 COUNT_FIELDS = ('min_words', 'max_words', 'lines', 'memory_runs', 'rewrites')
 # ``speakers`` expect keys: a minimum on a rate, a maximum on a rate or count, and the voice count.
@@ -231,7 +231,7 @@ BOOL_FIELDS = (
     'visible', 'on_home', 'manual_end', 'titled', 'has_notes', 'home_titled', 'home_has_notes', 'memory_final',
     'summary_owed',
 )  # fmt: skip
-RECORDING_FIELDS = ('fast_finish', 'route', 'route_reason', 'lid_probes', 'gpu_refused')
+RECORDING_FIELDS = ('claims', 'fast_finish', 'route', 'route_reason', 'lid_probes', 'gpu_refused')
 ROUTE_FIELDS = ('route', 'route_reason', 'lid_probes', 'gpu_refused')  # what STT routing decided (audio_file only)
 ROUTE_NAMES = ('parakeet', 'multilingual', 'mixed')  # stt_routing/routing.py PARAKEET, MULTILINGUAL, MIXED
 QUEUE_FIELDS = ('created', 'ran', 'retries', 'refused', 'dropped')
@@ -240,10 +240,10 @@ _QUEUE_NAME = re.compile(r'^[a-z][a-z0-9-]{0,62}$')
 RESPONSE_FIELDS = ('outcome', 'titled', 'has_notes', 'discarded', 'recordings', 'recordings_include')
 RESPONSE_OUTCOMES = ('in_progress', 'no_pointer', 'not_found')
 PAGING_CHECKS = ('visible_once',)
-TARGETS = ('conversation_of', 'no_hidden_with', 'recording', 'finish_response', 'home_paging', 'queue')
+TARGETS = ('conversation_of', 'no_hidden_with', 'recording', 'finish_response', 'home_paging', 'queue', 'quality')
 BUDGET_KEYS = ('reads', 'writes', 'deletes', 'noop_writes')
 VENDOR_KEYS = ('stt', 'llm')
-SEED_KINDS = ('visible', 'below_word_minimum', 'media', 'recording', 'discarded')
+SEED_KINDS = ('visible', 'below_word_minimum', 'media', 'recording', 'discarded', 'desktop_hollow')
 MAX_SEED_ROWS = 2000
 _LABEL = re.compile(r'^[A-Za-z][A-Za-z0-9_-]{0,31}$')
 
@@ -278,6 +278,8 @@ class Recording:
     appends_to: Optional[str] = None  # sync: the earlier fragment whose recording this file lands on
     audio_file: Optional[str] = None  # absolute path; ``lines`` are filled from its cassette at run time
 
+    bridge_target: Optional[str] = None
+    batch_scope: bool = False
     receipt_file: Optional[str] = None  # sync: parts decoded from this one original WAL
 
     @property
@@ -356,11 +358,14 @@ class Check:
     finish_response: Optional[int] = None
     home_paging: Optional[str] = None
     queue: Optional[str] = None  # a Cloud Tasks queue name: its loopback counts
+    quality: Optional[tuple[str, int]] = None
     budget: Optional[tuple[str, int]] = None  # (key, cap): a ``budget`` block entry
 
     def describe(self) -> str:
         when = (f'[{self.label}] ' if self.label else '') + (f'@+{self.at:g}s ' if self.at is not None else '')
         parts = ', '.join(f'{k}={json.dumps(v)}' for k, v in self.fields.items())
+        if self.quality is not None:
+            return f'{when}{self.quality[0]} == {self.quality[1]}'
         if self.budget is not None:
             return f'{when}{self.budget[0]} <= {self.budget[1]}'
         if self.no_hidden_with:
@@ -638,7 +643,14 @@ def _recording(
     if not isinstance(raw, Mapping):
         raise ScenarioError(f'{where}: expected an object')
     allowed = ('id', 'origin', 'audio', 'speech', 'audio_file', 'session')
-    allowed += ('sealed_at', 'transcript_at') if lane == 'batch' else ('arrives_at', 'appends_to', 'receipt_file')
+    if 'batch_scope' in raw and not isinstance(raw['batch_scope'], bool):
+        raise ScenarioError(f'{where}.batch_scope: true or false')
+    allowed += ('batch_scope',)
+    allowed += (
+        ('sealed_at', 'transcript_at')
+        if lane == 'batch'
+        else ('arrives_at', 'appends_to', 'receipt_file', 'bridge_target')
+    )
     _keys(raw, allowed, where)
     label = _label(raw.get('id'), where + '.id')
     origin = raw.get('origin')
@@ -676,6 +688,8 @@ def _recording(
             session=raw.get('session'),
             arrives_at=arrives,
             audio_file=audio_file,
+            bridge_target=_label(raw['bridge_target'], where) if 'bridge_target' in raw else None,
+            batch_scope=raw.get('batch_scope', False),
             appends_to=raw.get('appends_to'),
             receipt_file=_label(raw['receipt_file'], where + '.receipt_file') if 'receipt_file' in raw else None,
         )
@@ -692,6 +706,7 @@ def _recording(
         audio,
         lines,
         session=raw.get('session'),
+        batch_scope=raw.get('batch_scope', False),
         sealed_at=sealed,
         transcript_at=landed,
         audio_file=audio_file,
@@ -717,6 +732,7 @@ def _check(raw: Any, where: str, labels: set[str], has_finish: bool, taps: int =
         'finish_response': RESPONSE_FIELDS,
         'home_paging': (),
         'queue': QUEUE_FIELDS,
+        'quality': (),
     }[target_key]
     present = [k for k in (*CHECK_FIELDS, *RECORDING_FIELDS, *RESPONSE_FIELDS, *QUEUE_FIELDS) if k in raw]
     stray = sorted(set(present) - set(allowed))
@@ -728,11 +744,19 @@ def _check(raw: Any, where: str, labels: set[str], has_finish: bool, taps: int =
     for key in BOOL_FIELDS + ('discarded',):
         if key in fields and not isinstance(fields[key], bool):
             raise ScenarioError(f'{where}.{key}: true or false')
-    for key in ('recordings', 'recordings_include'):
+    for key in ('recordings', 'recordings_include', 'piece_sources'):
         if key in fields:
             value = fields[key]
             if not isinstance(value, list) or not value or any(v not in labels for v in value):
                 raise ScenarioError(f'{where}.{key}: a list of declared recording labels')
+    if 'passage_counts' in fields:
+        counts = fields['passage_counts']
+        if not isinstance(counts, dict) or not counts or not all(isinstance(k, str) and k.strip() for k in counts):
+            raise ScenarioError(f'{where}.passage_counts: expected nonempty scripted phrases')
+        for count in counts.values():
+            _count(count, where + '.passage_counts')
+    if 'claims' in fields:
+        _count(fields['claims'], where + '.claims')
     if 'speakers' in fields:
         fields['speakers'] = _speaker_expect(fields['speakers'], where + '.speakers')
     for key in COUNT_FIELDS + (QUEUE_FIELDS if target_key == 'queue' else ()):
@@ -768,6 +792,15 @@ def _check(raw: Any, where: str, labels: set[str], has_finish: bool, taps: int =
         if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= max(taps, 0):
             raise ScenarioError(f'{where}.finish_response: a tap number from 1 to {taps} (finish.at, then again_at)')
         kwargs['finish_response'] = value
+    elif target_key == 'quality':
+        from testing.pipeline_lab.quality_metrics import summarize
+
+        if at is not None or not isinstance(value, Mapping) or len(value) != 1:
+            raise ScenarioError(f'{where}.quality: one metric and its exact integer value, with no at')
+        key, want = next(iter(value.items()))
+        if key not in summarize([]):
+            raise ScenarioError(f'{where}.quality: unknown card quality metric')
+        kwargs['quality'] = (key, _count(want, f'{where}.quality'))
     elif target_key == 'queue':
         kwargs['queue'] = _queue_name(value, f'{where}.queue')
     else:
@@ -1129,6 +1162,10 @@ def parse_scenario(raw: Any, *, path: Optional[str] = None) -> Scenario:
     if len({r.label.lower() for r in recordings}) != len(recordings):
         raise ScenarioError('recording ids must be unique across recordings and sync, ignoring case')
     for rec in recordings:
+        if rec.bridge_target and not any(
+            r.label == rec.bridge_target and r.lane == 'batch' and r.origin == rec.origin for r in recordings
+        ):
+            raise ScenarioError(f'sync {rec.label}: bridge_target must name a live recording from the same origin')
         target = next((r for r in recordings if r.label == rec.appends_to), None)
         if rec.appends_to is not None and not (
             target is not None

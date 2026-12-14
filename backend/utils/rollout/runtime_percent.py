@@ -90,6 +90,7 @@ class RampSnapshot:
     updated_by: str | None = None
     reason: str | None = None
     error_seconds: float = 0.0
+    expires: float = float('inf')
 
 
 class RampEnvironmentError(ValueError):
@@ -204,6 +205,7 @@ class _RampCache:
         with self.lock:
             loaded, error_since = self.loaded, self.error_since
             pending = self.inflight is not None
+            expires = self.expires
         error_seconds = 0.0 if error_since is None else max(0.0, time.monotonic() - error_since)
         if loaded is None:
             return RampSnapshot(
@@ -233,6 +235,7 @@ class _RampCache:
             updated_by=doc['updated_by'],
             reason=doc['reason'],
             error_seconds=error_seconds,
+            expires=expires,
         )
 
     def invalidate(self) -> None:
@@ -278,6 +281,9 @@ def effective_percents(snapshot: RampSnapshot) -> dict[str, float]:
     except ValueError:
         owner_default = math.nan
     return {
+        store.GO_BATCH_BUCKET_PERCENT: percent(
+            store.GO_BATCH_BUCKET_PERCENT, math.nan if snapshot.source in ('firestore', 'lkg') else 0.0
+        ),
         'batch-pipeline': batch,
         # First-summary deadlines graduated to every owner on 2026-11-09.
         'first-summary': 100.0,
@@ -287,8 +293,7 @@ def effective_percents(snapshot: RampSnapshot) -> dict[str, float]:
             percent('batch-vendor-routing', parse_percent(os.getenv('BATCH_VENDOR_ROUTING_PERCENT', '0'))), batch
         ),
         'new-owner-cell1': percent('new-owner-cell1', owner_default),
-        # Telemetry only. Go admission reads this name strictly (no last-known-good) in
-        # utils/rollout/go_finalization_admission.py and opens only at exactly 100.
+        # Telemetry only. Go ordinary-sync admission is retired (Wave B2); nothing reads these to decide.
         'go-finalization': percent('go-finalization', 0.0),
         store.GO_FINALIZATION_BUCKET_PERCENT: percent(store.GO_FINALIZATION_BUCKET_PERCENT, 0.0),
     }
@@ -387,6 +392,10 @@ def runtime_percent(name: str, *, env_default: float) -> float:
 
 
 def _snapshot_percent(snapshot: RampSnapshot, name: str, env_default: float) -> float:
+    if name == store.GO_BATCH_BUCKET_PERCENT and (
+        snapshot.source != 'firestore' or time.monotonic() >= snapshot.expires
+    ):
+        return env_default
     if snapshot.source == 'pending':
         return 0.0
     return snapshot.percents.get(name, env_default)

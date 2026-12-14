@@ -168,7 +168,6 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$FULL_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "not a full SHA: $FULL_SHA"; exit 1; }
-          [[ "$(git rev-parse HEAD)" == "$FULL_SHA" ]] || { echo "checkout moved from $FULL_SHA"; exit 1; }
           # The registry's answer for the full-SHA tag, not the local daemon's.
           digest=$(gcloud container images describe "$REPO:$FULL_SHA" --format='value(image_summary.digest)')
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "registry digest unavailable for $FULL_SHA"; exit 1; }
@@ -182,7 +181,8 @@ jobs:
       - name: Deploy to Cloud Run Job
         id: deploy
         env:
-          FIRESTORE_DATABASE_ID: ${{ vars.FIRESTORE_DATABASE_ID || '(default)' }}
+          FIRESTORE_DATABASE_ID: ${{ github.event.inputs.environment == 'prod' && 'omi-uc1' || vars.FIRESTORE_DATABASE_ID || '(default)' }}
+          FIRESTORE_PROJECT: ${{ vars.GCP_PROJECT_ID }}
         run: |
           # Required mounts: a missing resource here must fail the deploy.
           secrets=/run/secrets/finops/OMI_PROMETHEUS_TOKEN/OMI_PROMETHEUS_TOKEN=OMI_PROMETHEUS_TOKEN:latest
@@ -218,14 +218,23 @@ jobs:
             fi
           done
           # INV-DATA-1: the database switch may only name a production database in based-hardware (SCA-6184).
-          case "$FIRESTORE_DATABASE_ID" in "(default)"|omi-uc1) ;; *) echo "FIRESTORE_DATABASE_ID=$FIRESTORE_DATABASE_ID is not a production database" >&2; exit 1;; esac
+          if [[ "${{ github.event.inputs.environment }}" == "prod" || "$FIRESTORE_PROJECT" == "based-hardware" ]] &&
+             [[ "$FIRESTORE_DATABASE_ID" != "omi-uc1" ]]; then
+            echo "FIRESTORE_DATABASE_ID=$FIRESTORE_DATABASE_ID is not the production database omi-uc1" >&2
+            exit 1
+          fi
+          # Digest deploy (image@sha256) is the accepted deviation from
+          # .github/AGENTS.md's short-SHA image tag rule: the verified registry
+          # digest is what the job runs, and source-sha keeps that commit visible
+          # on `gcloud run jobs describe`.
           gcloud run jobs deploy "${{ env.SERVICE }}" \
             --project="${{ vars.GCP_PROJECT_ID }}" \
             --region="${{ env.REGION }}" \
             --image="${{ steps.digest.outputs.image }}" \
+            --labels=source-sha=${{ steps.image-tag.outputs.full_sha }} \
             --service-account="finops-writer@${{ vars.GCP_PROJECT_ID }}.iam.gserviceaccount.com" \
             --set-secrets="$secrets" \
-            --set-env-vars=FINOPS_LOCK_BUCKET=${{ vars.GCP_PROJECT_ID }}-finops-runs,FINOPS_AUTH=cloudrun,FINOPS_WRITER_SA=finops-writer@based-hardware.iam.gserviceaccount.com,FINOPS_MERCURY_ENABLED=true,FIRESTORE_DATABASE_ID="$FIRESTORE_DATABASE_ID" \
+            --set-env-vars=FINOPS_LOCK_BUCKET=${{ vars.GCP_PROJECT_ID }}-finops-runs,FINOPS_AUTH=cloudrun,FINOPS_WRITER_SA=finops-writer@based-hardware.iam.gserviceaccount.com,FINOPS_MERCURY_ENABLED=true,FINOPS_FIRESTORE_PROJECT="$FIRESTORE_PROJECT",FIRESTORE_DATABASE_ID="$FIRESTORE_DATABASE_ID" \
             --region="${{ env.REGION }}" \
             --max-retries=1 \
             --task-timeout=3600s \

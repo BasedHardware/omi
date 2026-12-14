@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter/widgets.dart';
 
 import 'package:flutter_archive/flutter_archive.dart';
@@ -106,17 +107,23 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
     setState(() => updateFailure = null);
   }
 
-  late final mcumgr.FirmwareUpdateManagerFactory? managerFactory =
+  late final mcumgr.UpdateManagerFactory? managerFactory =
       firmwareUpdatePolicy.allowsOmiFirmwareUpdate ? mcumgr.FirmwareUpdateManagerFactory() : null;
   mcumgr.FirmwareUpdateManager? _mcuUpdateManager;
+  final _mcuSubscriptions = <StreamSubscription<dynamic>>[];
+  Future<void>? _mcuCleanup;
   FirmwareUpdateTelemetry? _firmwareTelemetry;
+
+  @visibleForTesting
+  Future<void> waitBeforeMcuRetry() => Future<void>.delayed(const Duration(milliseconds: 300));
+
+  @visibleForTesting
+  FirmwareUpdateTelemetry createFirmwareTelemetry(BtDevice device, String protocol) =>
+      FirmwareUpdateTelemetry.start(device: device, protocol: protocol);
 
   void _startFirmwareTelemetry(BtDevice device, String protocol) {
     final current = Provider.of<DeviceProvider>(context, listen: false).pairedDevice;
-    _firmwareTelemetry = FirmwareUpdateTelemetry.start(
-      device: current?.id == device.id ? current! : device,
-      protocol: protocol,
-    );
+    _firmwareTelemetry = createFirmwareTelemetry(current?.id == device.id ? current! : device, protocol);
   }
 
   /// Process ZIP file and return firmware image list
@@ -174,14 +181,38 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
     return startMCUDfu(btDevice, fileInAssets: fileInAssets, zipFilePath: zipFilePath);
   }
 
-  Future<void> killMcuUpdateManager() async {
+  @visibleForTesting
+  Duration get mcuCleanupTimeout => const Duration(seconds: 5);
+
+  Future<void> _awaitMcuCleanup(String message) => killMcuUpdateManager().timeout(mcuCleanupTimeout, onTimeout: () {
+        Logger.debug(message);
+      });
+
+  Future<void> killMcuUpdateManager() {
     final manager = _mcuUpdateManager;
+    if (manager == null) return _mcuCleanup ?? Future<void>.value();
     _mcuUpdateManager = null;
-    if (manager == null) return;
+    final subscriptions = List.of(_mcuSubscriptions);
+    _mcuSubscriptions.clear();
+    late final Future<void> cleanup;
+    cleanup = _releaseMcuManager(manager, subscriptions).whenComplete(() {
+      if (identical(_mcuCleanup, cleanup)) _mcuCleanup = null;
+    });
+    return _mcuCleanup = cleanup;
+  }
+
+  Future<void> _releaseMcuManager(
+    mcumgr.FirmwareUpdateManager manager,
+    List<StreamSubscription<dynamic>> subscriptions,
+  ) async {
     try {
-      await manager.kill();
+      try {
+        await Future.wait(subscriptions.map((subscription) => subscription.cancel()));
+      } finally {
+        await manager.kill();
+      }
     } catch (e) {
-      Logger.debug('Error killing update manager: $e');
+      Logger.debug('Error releasing update manager: $e');
     }
   }
 
@@ -190,7 +221,9 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
       Logger.debug('MCU firmware updates are unavailable in the Ray-Ban DAT build');
       return;
     }
+    if (!mounted || isInstalling) return;
     _startFirmwareTelemetry(btDevice, 'mcumgr');
+    final telemetry = _firmwareTelemetry!;
     setState(() {
       isInstalling = true;
       isInstalled = false;
@@ -200,6 +233,7 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
     });
     await Provider.of<DeviceProvider>(context, listen: false).prepareDFU();
     await Future.delayed(const Duration(seconds: 2));
+    if (!mounted) return;
 
     String firmwareFile = zipFilePath ?? '${(await getApplicationDocumentsDirectory()).path}/firmware.zip';
     final file = File(firmwareFile);
@@ -223,85 +257,95 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
       pipelineDepth: 1,
     );
 
-    await killMcuUpdateManager();
-    final mcumgr.FirmwareUpdateManager updateManager;
-    final List<mcumgr.Image> images;
     try {
-      updateManager = await managerFactory!.getUpdateManager(btDevice.id);
-      _mcuUpdateManager = updateManager;
-      // A corrupt download (e.g. a captive-portal page saved as the zip) throws here; it must end in
-      // the failed state, not an installing spinner with back blocked.
-      images = await processZipFile(bytes);
-    } catch (e) {
-      _firmwareTelemetry?.failed(failureClass: 'native_dfu_error');
-      Logger.debug('update preparation failed: $e');
-      _fail(FirmwareUpdateFailure.install);
-      return;
-    }
-
-    final updateStream = updateManager.setup();
-
-    // The stream reports every stage (validate, upload, test, reset, confirm) and ends in success;
-    // a failure arrives as a stream error, and a cancel closes the stream without success.
-    var transportFinished = false;
-    var lastState = mcumgr.FirmwareUpgradeState.none;
-    String failureClass() => lastState == mcumgr.FirmwareUpgradeState.upload
-        ? 'upload_error'
-        : lastState == mcumgr.FirmwareUpgradeState.test || lastState == mcumgr.FirmwareUpgradeState.reset
-            ? 'mark_error'
-            : 'native_dfu_error';
-    updateStream.listen(
-      (state) {
-        if (transportFinished) return;
-        lastState = state;
-        Logger.debug('update state: $state');
-        if (state == mcumgr.FirmwareUpgradeState.test || state == mcumgr.FirmwareUpgradeState.reset) {
-          _firmwareTelemetry?.uploadFinished();
+      // Read the archive once, even when the native handle needs to be reacquired.
+      final images = await processZipFile(bytes);
+      await _awaitMcuCleanup('DFU manager cleanup timed out before starting update');
+      for (var attempt = 0; mounted; attempt++) {
+        final manager = await managerFactory!.getUpdateManager(btDevice.id);
+        if (!mounted) {
+          await _releaseMcuManager(manager, []);
+          return;
         }
-        // Entering confirm means the test mark and reset stages have completed.
-        if (state == mcumgr.FirmwareUpgradeState.confirm) _firmwareTelemetry?.installRequested();
-        if (state != mcumgr.FirmwareUpgradeState.success) return;
-        transportFinished = true;
-        _firmwareTelemetry?.uploadFinished();
-        _firmwareTelemetry?.installRequested();
-        unawaited(_verifyInstallation(btDevice));
-      },
-      onError: (Object error) {
-        if (transportFinished) return;
-        transportFinished = true;
-        _firmwareTelemetry?.failed(failureClass: failureClass());
-        Logger.debug('update error: $error');
-        _fail(FirmwareUpdateFailure.install);
-      },
-      onDone: () {
-        if (transportFinished || !isInstalling) return;
-        transportFinished = true;
-        _firmwareTelemetry?.failed(failureClass: 'native_dfu_error');
-        _fail(FirmwareUpdateFailure.install);
-      },
-    );
+        _mcuUpdateManager = manager;
+        var transportFinished = false;
+        var transportAdvanced = false;
+        var lastState = mcumgr.FirmwareUpgradeState.none;
+        String failureClass() => switch (lastState) {
+              mcumgr.FirmwareUpgradeState.upload => 'upload_error',
+              mcumgr.FirmwareUpgradeState.test || mcumgr.FirmwareUpgradeState.reset => 'mark_error',
+              _ => 'native_dfu_error',
+            };
 
-    updateManager.progressStream.listen((progress) {
-      Logger.debug('progress: $progress');
-      if (!mounted) return;
-      setState(() {
-        installProgress = (progress.bytesSent / progress.imageSize * 100).round();
-      });
-    });
+        bool isActive() => mounted && identical(_mcuUpdateManager, manager) && !transportFinished;
 
-    updateManager.logger.logMessageStream
-        .where((log) => log.level.rawValue > 1) // Filter debug messages
-        .listen((log) {
-      Logger.debug('dfu log: ${log.message}');
-    });
+        void failTransport(String classification, [Object? error]) {
+          if (!isActive()) return;
+          transportFinished = true;
+          if (error != null) Logger.debug('update error: $error');
+          unawaited(killMcuUpdateManager());
+          telemetry.failed(failureClass: classification);
+          _fail(FirmwareUpdateFailure.install);
+        }
 
-    try {
-      await updateManager.update(images, configuration: configuration);
+        _mcuSubscriptions.add(manager.setup().listen(
+          (state) {
+            if (!isActive()) return;
+            lastState = state;
+            transportAdvanced |= state != mcumgr.FirmwareUpgradeState.none;
+            Logger.debug('update state: $state');
+            if (state == mcumgr.FirmwareUpgradeState.test || state == mcumgr.FirmwareUpgradeState.reset) {
+              telemetry.uploadFinished();
+            }
+            if (state == mcumgr.FirmwareUpgradeState.confirm) telemetry.installRequested();
+            if (state != mcumgr.FirmwareUpgradeState.success) return;
+            transportFinished = true;
+            telemetry.uploadFinished();
+            telemetry.installRequested();
+            unawaited(_verifyInstallation(btDevice));
+          },
+          onError: (Object error) => failTransport(failureClass(), error),
+          onDone: () => failTransport('native_dfu_error'),
+        ));
+
+        _mcuSubscriptions.add(manager.progressStream.listen((progress) {
+          if (!isActive()) return;
+          transportAdvanced = true;
+          Logger.debug('progress: $progress');
+          setState(() {
+            installProgress = (progress.bytesSent / progress.imageSize * 100).round();
+          });
+        }));
+
+        _mcuSubscriptions.add(manager.logger.logMessageStream.where((log) => log.level.rawValue > 1).listen(
+              (log) => Logger.debug('dfu log: ${log.message}'),
+              onError: (Object error) => Logger.debug('dfu log stream error: $error'),
+            ));
+
+        try {
+          await manager.update(images, configuration: configuration);
+          return;
+        } catch (error) {
+          if (!isActive()) return;
+          // The plugin can return a Dart handle after native initialization failed.
+          final canRetry = attempt == 0 &&
+              error is PlatformException &&
+              error.code == 'UpdateManagerDoesNotExist' &&
+              !transportAdvanced;
+          if (!canRetry) {
+            failTransport(failureClass(), error);
+            return;
+          }
+          await _awaitMcuCleanup('DFU manager cleanup timed out before retrying update');
+          if (!mounted) return;
+          await waitBeforeMcuRetry();
+        }
+      }
     } catch (e) {
-      if (transportFinished) return;
-      transportFinished = true;
-      _firmwareTelemetry?.failed(failureClass: failureClass());
-      Logger.debug('update start failed: $e');
+      unawaited(killMcuUpdateManager());
+      if (!mounted) return;
+      telemetry.failed(failureClass: 'native_dfu_error');
+      Logger.debug('update preparation failed: $e');
       _fail(FirmwareUpdateFailure.install);
     }
   }
@@ -395,9 +439,7 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
       targetVersion: latestFirmwareDetails['version']?.toString(),
     );
     // Killing the DFU owner must not extend the verification deadline.
-    await killMcuUpdateManager().timeout(const Duration(seconds: 5), onTimeout: () {
-      Logger.debug('DFU manager cleanup timed out; resuming reconnect verification');
-    });
+    await _awaitMcuCleanup('DFU manager cleanup timed out; resuming reconnect verification');
     provider.resetFirmwareUpdateState();
     final result = await verification;
     switch (result.outcome) {

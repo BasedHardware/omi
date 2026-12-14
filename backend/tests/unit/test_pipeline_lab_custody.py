@@ -190,6 +190,7 @@ def _run(name: str, arm=()):
 def test_control_speech_keeps_its_worker_words():
     result = _run('control')
     (unit,) = result.units
+    assert unit['raw_words'] > 0 and 'legacy_home_reason' in unit and unit['v3_home_reasons']
     assert unit['worker'] == 'success' and unit['outcome'] == 'worker:words'
     text = ' '.join(s['text'] for s in result.segments)
     assert 'synthetic test recording' in text and 'sample ends here' in text
@@ -213,6 +214,7 @@ def test_red_unsupported_language_reaches_velma_through_recovery():
 @pytest.mark.slow  # whole custody pipeline (real Silero VAD); over the fast-unit CPU limit
 def test_red_empty_asr_reaches_velma_for_a_declared_english_speaker():
     result = _run('red_empty_asr')
+    assert result.units[0]['bound_worker_vad']
     (unit,) = result.units
     assert unit['lid']['evidence'] == 'declared' and unit['frozen_language'] == 'en'
     assert unit['worker'] == 'assemble_words:empty_asr'

@@ -142,6 +142,17 @@ func TestEraseConfigPinsTheAuthoritativeFirestorePlane(t *testing.T) {
 			t.Fatal("erase listener started without a valid explicit marker database")
 		}
 	}
+	env["ERASE_FIRESTORE_PROJECT"] = "based-hardware"
+	env["ERASE_FIRESTORE_DATABASE"] = "omi-uc1"
+	if _, err := readConfig(envLookup(env), false); err != nil {
+		t.Fatalf("prod erase listener rejected omi-uc1: %v", err)
+	}
+	for _, db := range []string{"(default)", "omi-uc-1"} {
+		env["ERASE_FIRESTORE_DATABASE"] = db
+		if _, err := readConfig(envLookup(env), false); err == nil {
+			t.Fatalf("prod erase listener accepted unlisted database %q", db)
+		}
+	}
 	env["ERASE_FIRESTORE_DATABASE"] = "staging"
 	delete(env, "ERASE_FIRESTORE_PROJECT")
 	if _, err := readConfig(envLookup(env), false); err == nil {
@@ -152,20 +163,25 @@ func TestEraseConfigPinsTheAuthoritativeFirestorePlane(t *testing.T) {
 func TestConfigSelectsOnlyAListedProductionFirestoreDatabase(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name, project, input, want string
-		ok                         bool
+		name, project, input, emulator, want string
+		ok                                   bool
 	}{
-		{"unset keeps the default database", "based-hardware", "", "", true},
-		{"explicit default", "based-hardware", "(default)", "", true},
-		{"listed database in production", "based-hardware", "omi-uc1", "omi-uc1", true},
-		{"listed database outside production", "based-hardware-dev", "omi-uc1", "", false},
-		{"unlisted database in production", "based-hardware", "omi-uc2", "", false},
-		{"staging database", "based-hardware-dev", "staging", "", false},
+		{"unset production database", "based-hardware", "", "", "", false},
+		{"explicit production default", "based-hardware", " (default) ", "", "", false},
+		{"listed database in production", "based-hardware", "omi-uc1", "", "omi-uc1", true},
+		{"listed database outside production", "based-hardware-dev", "omi-uc1", "", "", false},
+		{"unlisted database in production", "based-hardware", "omi-uc2", "", "", false},
+		{"staging database", "based-hardware-dev", "staging", "", "", false},
+		{"dev default", "based-hardware-dev", "(default)", "", "", true},
+		{"emulated production project default", "based-hardware", "", "127.0.0.1:8081", "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			env := fixtureEnv()
 			env["FIRESTORE_PROJECT"] = tc.project
+			if tc.emulator != "" {
+				env["FIRESTORE_EMULATOR_HOST"] = tc.emulator
+			}
 			if tc.input != "" {
 				env["FIRESTORE_DATABASE_ID"] = tc.input
 			}

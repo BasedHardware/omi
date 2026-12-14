@@ -123,8 +123,17 @@ class PostHogAnalyticsAdapter
       });
     }
     await Posthog().setup(config);
+    // The SDK persists super properties across launches. Earlier builds
+    // could save rendered on-screen text in these keys, so start every launch
+    // without them; the next code-defined page name sets `screen` again.
+    for (final key in _interactionContextKeys) {
+      await _serialize(() => Posthog().unregister(key)).catchError((Object _) {});
+    }
     _initialized = true;
   }
+
+  /// Super properties set only by [setInteractionContext].
+  static const _interactionContextKeys = [r'$screen_name', 'screen', 'target'];
 
   @override
   void identify({required String userId, Map<String, Object>? userProperties}) {

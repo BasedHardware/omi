@@ -60,6 +60,7 @@ def _get_build_subscription_fn():
         'logger': _MagicMock(),
         'sanitize': lambda value: value,
         'prepaid_code_config': __import__('config.prepaid_code_redeem', fromlist=['is_prepaid_subscription']),
+        'prepaid_year': __import__('config.prepaid_year', fromlist=['year_end']),
     }
     exec(compile(func_source, '<payment.py>', 'exec'), namespace)
     return namespace['_build_subscription_from_stripe_object'], namespace
@@ -184,7 +185,7 @@ class TestBuildSubscriptionFromStripeObject:
         assert result.cancel_at_period_end is False
 
     def test_canceled_paid_through_keeps_basic_without_grant(self):
-        """Schedule/checkout paths keep main's downgrade: no grant, no grace."""
+        """The builder default (no grant, e.g. checkout) keeps main's downgrade; schedule events pass the grant."""
         sub = _make_stripe_sub(status='canceled', price_id='price_known')
         sub['current_period_end'] = int(time.time()) + 86_400 * 20
         result = self.fn(sub)

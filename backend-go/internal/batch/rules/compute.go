@@ -37,7 +37,7 @@ func DecideCompute(in ComputeInput, inputURIHash string) (ComputeDecision, error
 	if in.Action == ComputeComplete {
 		return completeCompute(in, inputURIHash)
 	}
-	if in.Action == ComputeFail && !validFailureEvidence(in.Evidence) {
+	if in.Action == ComputeFail && !ValidFailureEvidence(in.Evidence) {
 		return ComputeDecision{}, errors.New("invalid compute failure evidence")
 	}
 	if !matchesComputeLease(in) {

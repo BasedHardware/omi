@@ -14,6 +14,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
 
 type roundTrip func(*http.Request) (*http.Response, error)
@@ -39,7 +40,7 @@ func TestLookupNotesV2CancelIsNotTransient(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		_, err := client.LookupNotesV2(ctx, queue.AdmittingForTest(t, "owner"), uuid.NewString())
+		_, err := client.LookupNotesV2(ctx, queuetest.Admitting(t, "owner"), uuid.NewString())
 		done <- err
 	}()
 	select {
@@ -87,7 +88,7 @@ func TestHeaderStallReturnsBeforeReplayHorizon(t *testing.T) {
 		t.Fatalf("ResponseHeaderTimeout = %s", transport.ResponseHeaderTimeout)
 	}
 	started := time.Now()
-	_, err = gateway.LookupNotesV2(t.Context(), queue.AdmittingForTest(t, "owner"), uuid.NewString())
+	_, err = gateway.LookupNotesV2(t.Context(), queuetest.Admitting(t, "owner"), uuid.NewString())
 	if time.Since(started) > 2*time.Second {
 		t.Fatalf("hanging confirm waited %s; client timeout must win over the 29-day replay horizon", time.Since(started))
 	}
@@ -114,7 +115,7 @@ func TestTransportTimeoutIsTransientWithoutDialText(t *testing.T) {
 	c.http.Transport = roundTrip(func(*http.Request) (*http.Response, error) {
 		return nil, timeoutNetError{text: "dial " + leaked + ": i/o timeout"}
 	})
-	_, err = gateway.LookupNotesV2(t.Context(), queue.AdmittingForTest(t, "owner"), uuid.NewString())
+	_, err = gateway.LookupNotesV2(t.Context(), queuetest.Admitting(t, "owner"), uuid.NewString())
 	call, ok := errors.AsType[*CallError](err)
 	if !ok || call.Cause != CauseTransient || call.Transport != "timeout" {
 		t.Fatalf("transport timeout = %v", err)
@@ -128,3 +129,31 @@ func TestTransportTimeoutIsTransientWithoutDialText(t *testing.T) {
 }
 
 var _ net.Error = timeoutNetError{}
+
+type closeFailure struct {
+	*strings.Reader
+	closed bool
+}
+
+func (b *closeFailure) Close() error {
+	b.closed = true
+	return errors.New("late close error")
+}
+
+func TestAcknowledgedCompletionSurvivesCloseFailure(t *testing.T) {
+	t.Parallel()
+	c, ok := dialTestGateway(t, "https://gateway.test", clock.System{}).(*client)
+	if !ok {
+		t.Fatal("unexpected client type")
+	}
+	body := &closeFailure{Reader: strings.NewReader(okCompletion)}
+	c.http.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+		h := make(http.Header)
+		h.Set(idempotencyAck, r.Header.Get(idempotencyHeader))
+		return &http.Response{StatusCode: http.StatusOK, Header: h, Body: body}, nil
+	})
+	text, err := c.Complete(t.Context(), queuetest.Guarded(t, "owner", "job"), prompt())
+	if err != nil || text != "{\"title\":\"Example\"}" || !body.closed {
+		t.Fatalf("completion %q closed=%v err=%v", text, body.closed, err)
+	}
+}

@@ -18,6 +18,10 @@ enum WakeTrigger {
   periodic,
   foregrounded,
   mobileBatchReady,
+
+  /// Explicitly reviewed historical phone audio. Keep ordinary upload policy,
+  /// without the ring read and broad retry reset of a manual Sync.
+  phoneBacklogReady,
   connectivityRestored,
   deviceConnected,
   socketReconnected,
@@ -262,6 +266,7 @@ class RecordingTransferCoordinator {
   Timer? _cooldownTimer;
   Future<void>? _inFlight;
   WakeTrigger? _pendingWake;
+  Object? _pendingReadyPhoneWake;
   WakeTrigger? _wakeBeforeConfigured;
   bool _configured = false;
   final _foregroundState = ValueNotifier(true);
@@ -419,8 +424,8 @@ class RecordingTransferCoordinator {
   /// running in the background while the process is alive (bounded by
   /// [_maxBackgroundRetries]); a coalesced extra pass stays foreground-only (#5221).
   void setForeground(bool isForeground) {
-    if (!isForeground && !_announcesReadyPhoneFile(_pendingWake)) {
-      _pendingWake = null;
+    if (!isForeground) {
+      _pendingWake = _readyPhoneWake(_pendingWake);
     }
     _foregroundState.value = isForeground;
     // A live tail deferred in the background uploads as soon as the user is back.
@@ -537,7 +542,7 @@ class RecordingTransferCoordinator {
 
     final active = _inFlight;
     if (active != null) {
-      UploadTrace.instance.noteGate('in_flight');
+      if (trigger == WakeTrigger.mobileBatchReady) _pendingReadyPhoneWake = Object();
       _pendingWake = _preferWake(_pendingWake, trigger);
       return active;
     }
@@ -547,9 +552,9 @@ class RecordingTransferCoordinator {
     pass.whenComplete(() {
       if (!identical(_inFlight, pass)) return;
       _inFlight = null;
-      final lateWake = _pendingWake;
+      final lateWake = _foreground ? _pendingWake : _readyPhoneWake(_pendingWake);
       _pendingWake = null;
-      if (lateWake != null && (_foreground || _announcesReadyPhoneFile(lateWake))) {
+      if (lateWake != null) {
         unawaited(_wakeUpload(lateWake));
       }
     }).ignore();
@@ -564,7 +569,15 @@ class RecordingTransferCoordinator {
       trigger == WakeTrigger.parkedUplinkBurst ||
       trigger == WakeTrigger.parkedUplinkUnparked;
 
+  WakeTrigger? _readyPhoneWake(WakeTrigger? pending) {
+    if (_announcesReadyPhoneFile(pending)) return pending;
+    // A manual wake can supersede the trigger, but cannot discard the ready file.
+    if (pending != null && _pendingReadyPhoneWake != null) return WakeTrigger.mobileBatchReady;
+    return null;
+  }
+
   bool _isBackgroundEligible(WakeTrigger trigger) =>
+      trigger == WakeTrigger.phoneBacklogReady ||
       trigger == WakeTrigger.periodic ||
       trigger == WakeTrigger.mobileBatchReady ||
       trigger == WakeTrigger.parkedUplinkBurst ||
@@ -588,8 +601,7 @@ class RecordingTransferCoordinator {
   int _wakePriority(WakeTrigger trigger) => switch (trigger) {
         WakeTrigger.userRetry || WakeTrigger.manualRingUpload => 4,
         // Above mobileBatchReady: a coalesced burst must keep its backlog window.
-        WakeTrigger.parkedUplinkBurst => 4,
-        WakeTrigger.parkedUplinkUnparked => 4,
+        WakeTrigger.parkedUplinkBurst || WakeTrigger.phoneBacklogReady || WakeTrigger.parkedUplinkUnparked => 4,
         WakeTrigger.mobileBatchReady => 3,
         WakeTrigger.periodic ||
         WakeTrigger.deviceConnected ||
@@ -621,13 +633,19 @@ class RecordingTransferCoordinator {
           _activeWakeTrigger = null;
         }
         passes++;
+        // A superseding manual pass can exit before claiming any phone WALs.
+        if (_pendingReadyPhoneWake != null &&
+            _pendingWake == null &&
+            (wake == WakeTrigger.manualRingUpload || wake == WakeTrigger.userRetry)) {
+          _pendingWake = WakeTrigger.mobileBatchReady;
+        }
         if (!_foreground) {
           final pending = _pendingWake;
           if (pending == null || passes >= 2 || !_isBackgroundEligible(pending)) {
             // A newly ready phone file still needs a pass if it arrived after
             // the second background drain took its final pending snapshot.
-            if (!_announcesReadyPhoneFile(pending)) _pendingWake = null;
-            break;
+            _pendingWake = _readyPhoneWake(pending);
+            if (_pendingWake == null || passes >= 2) break;
           }
         }
         wake = _pendingWake ?? wake;
@@ -736,6 +754,7 @@ class RecordingTransferCoordinator {
       return;
     }
     final backlogWake = trigger == WakeTrigger.periodic ||
+        trigger == WakeTrigger.phoneBacklogReady ||
         trigger == WakeTrigger.deviceConnected ||
         trigger == WakeTrigger.ringChunkDurable ||
         trigger == WakeTrigger.manualRingUpload ||
@@ -782,6 +801,7 @@ class RecordingTransferCoordinator {
         await _discover();
       }
       if (expired()) return;
+      final readyPhoneWake = _pendingReadyPhoneWake;
       await _refreshPending();
       if (expired()) return;
 
@@ -838,6 +858,9 @@ class RecordingTransferCoordinator {
       }
       _periodicDrainInFlight = trigger == WakeTrigger.periodic;
       try {
+        // The drain uses the pending snapshot. A WAL that became ready after
+        // refresh began still owns its follow-up wake.
+        if (identical(_pendingReadyPhoneWake, readyPhoneWake)) _pendingReadyPhoneWake = null;
         result = await drain();
       } finally {
         _periodicDrainInFlight = false;
@@ -947,6 +970,7 @@ class RecordingTransferCoordinator {
     // in [_cooldownTimer], so cancelling the native timer is not enough.
     _cooldownGeneration++;
     _pendingWake = null;
+    _pendingReadyPhoneWake = null;
     nextCooldownAt = null;
     _connectivitySubscription?.cancel();
     _networkChangeSubscription?.cancel();

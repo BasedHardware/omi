@@ -10,6 +10,7 @@ from google.cloud import firestore
 from config.server_batch import MARKER, PREVIEW_CUSTODY_MARKER, language_compatible, owned as server_batch_owned
 from database._client import get_firestore_client, run_transactional, is_retryable_firestore_transaction_error
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch
+from database.home_feed_writer import note_stored_conversation
 
 
 def note_server_batch_audio(
@@ -35,6 +36,7 @@ def note_server_batch_audio(
     def note(transaction):
         snapshot = ref.get(transaction=transaction)
         row = snapshot.to_dict() or {}
+        note_stored_conversation(transaction, ref, row)
         if (
             not snapshot.exists
             or not server_batch_owned(row)

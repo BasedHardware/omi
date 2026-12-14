@@ -108,6 +108,9 @@ There are exactly two ways out, and they mean different things.
 - A button label is a verb in Title Case ("Save", "Delete Task", "Try Again"). A button that is
   busy keeps its size and shows a spinner in place of or beside its label.
 - A disabled control looks disabled. A Send that cannot send is not white.
+- Cloud audio has one account-owned save across Settings and People. Voice setup and voice-blocker
+  buttons show the shared save as busy and cannot start another consent dialog or write until it
+  settles. A failed save leaves the confirmed state unchanged and the buttons available for retry.
 - The accent is neutral: white in dark mode, black in light mode (INV-UI-1, no purple). Colour is for state (danger, success), not
   decoration.
 
@@ -300,7 +303,14 @@ for every locale (`hardcoded-text` counts `Text('…')` with letters in it).
   conversation display and timeout, payment methods, phone calls. Developer Settings keeps only
   developer tools (webhooks, MCP, API keys, firmware channels, experiments).
 - A setting applies when it changes. A page with a Save button is an editor (§2): it guards unsaved
-  edits.
+  edits. Developer webhook saves acknowledge only the values submitted; newer edits made during
+  the request remain unsaved and retain the Save/discard guard.
+- Saving an unrelated webhook leaves the cached audio URL and interval unchanged. The default
+  audio interval is applied only when the audio webhook itself is being saved.
+- Developer webhook loads, toggles and saves belong to the login session that opened the editor.
+  Account changes (including signing back into the same account) or page disposal stop new sends
+  and 401 replays; late responses cannot update cached fields, saved baselines or show a toast.
+  Verify this boundary with `test/providers/developer_mode_webhook_session_test.dart`.
 - Language is chosen in one place.
 
 ## 13. Page states

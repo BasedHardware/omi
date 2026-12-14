@@ -112,6 +112,7 @@ def world(monkeypatch, tmp_path):
     monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
     monkeypatch.setenv('ENCRYPTION_SECRET', 'synthetic-wal-handoff-test-secret')
     monkeypatch.setenv('RECORD_WAL_HANDOFF_ENABLED', 'true')
+    monkeypatch.setenv('RECORD_WAL_HANDOFF_SETTLE_ENABLED', 'false')
     monkeypatch.setenv('RECORD_TOKEN_LEASE_MODE', 'off')
     client = StrictFirestore({('users', UID): {'private_cloud_sync_enabled': True}, ROW_PATH: ROW})
     store = FirestoreStore(NS, firestore_client=client)
@@ -529,6 +530,14 @@ def test_opus_frame_header_must_match_declared_frame_geometry(tmp_path):
     path = make_wal(tmp_path, 0, codec='opus', payload=b'\xf8\xff\xfe')
     with pytest.raises(ValueError):
         handoff.inspect_files([path])
+
+
+def test_unstructured_sibling_does_not_hide_invalid_structured_frames(tmp_path):
+    alternate = tmp_path / 'audio_omi_pcm16_16000_1_fs160_clkerun1_1700000000.bin'
+    alternate.write_bytes(make_wal(tmp_path, 0).read_bytes())
+    invalid = make_wal(tmp_path, 1, payload=b'\x00')
+    with pytest.raises(ValueError, match='invalid PCM frame'):
+        handoff.inspect_files([alternate, invalid])
 
 
 def test_filename_binding_changes_identity_even_with_identical_bytes(tmp_path):

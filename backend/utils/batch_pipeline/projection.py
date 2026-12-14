@@ -5,12 +5,14 @@ No admission flag is consulted: already accepted work drains after rollback.
 """
 
 from config.stt_cap_dispatch import execution_admission_enabled as cap_dispatch_enabled
+from config.batch_idle_backlog import stamp_idle_contributor
 from config.policy import ProjectionPolicy, kill_switch
 from config.policy.batch import cohort_bucket
 from config.policy.stages import projection_phase_sample_percent
 from collections.abc import Iterator
 from collections import Counter
 from contextlib import ExitStack, contextmanager
+from copy import deepcopy
 from cryptography.exceptions import InvalidTag
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -41,7 +43,7 @@ from database import batch_pipeline_projection_release as projection_release
 from database.batch_pipeline_projection import ProjectionBlocked, ProjectionReplay, ProjectionStore
 from database.batch_pipeline_projection_protocol import ProjectionGenerationAmbiguous
 from database.batch_pipeline_projection_protocol import ProjectionPredecessorPending
-from utils.batch_pipeline.projection_delivery import assert_delivery_claim
+from utils.batch_pipeline.projection_delivery import assert_delivery_claim, publish_client_completion
 from utils.batch_pipeline import capture_latency, commit_to_text, frame_outcomes, tail_priority_metrics
 from utils.batch_pipeline.projection_closing_retry import OwnerHints
 from database.batch_pipeline_projection_protocol import PROJECTION_HEAD_BLOCK_TYPE as PROJECTION_HEAD_BLOCK_TYPE
@@ -55,7 +57,8 @@ from utils.batch_pipeline.projection_overlap import observed_namespace
 from utils.batch_pipeline.projection_sweep_shadow import SweepShadow
 from utils.batch_pipeline.projection_finish_page import FinishPage
 from utils.batch_pipeline.projection_stock_pace import StockPace
-from utils.batch_pipeline.projection_disposition import persist_disposition, mirror_assignment
+from utils.batch_pipeline.projection_disposition import persist_disposition, mirror_assignment, settle_deleted
+from utils.batch_pipeline.projection_park import park_head, park_reason, project_racer_alias
 from utils.batch_pipeline.projection_prefetch import NativeAudioPending
 from utils.batch_pipeline.projection_privacy import PRIVACY_HELD, settle_refusals
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason
@@ -81,7 +84,8 @@ from utils.batch_pipeline.projection_hold_policy import quarantines_assignment_c
 from database.batch_pipeline_projection_claim import projection_claim
 from utils.batch_pipeline.scheduler import owner_key
 from utils.batch_pipeline.voice_evidence import prepare as prepare_voice_evidence
-from utils.batch_pipeline.projection_segments import projection_segments
+from utils.batch_pipeline.projection_segments import projection_segments, projection_strict_spans
+from utils.batch_pipeline.realtime_webhooks import dispatch_batch_realtime_webhooks
 from utils.sync.assignment_errors import (
     SyncAssignmentConflict,
     SyncAssignmentSuperseded,
@@ -304,15 +308,15 @@ def build_incoming(
     segments = projection_segments(item, binding, payload, batch_segment_id=batch_segment_id, policy=policy)
     started = datetime.fromtimestamp(item.capture_at, timezone.utc)
     finished = datetime.fromtimestamp(item.capture_at + max(s.end for s in segments), timezone.utc)
-    # Projected sync must use the same narrow admission rules as legacy sync.
-    # Keep original clocks/accounting; shadow retains the identical segments.
-    segments, admission_receipts = filter_admission(item.owner_id, segments, origin='sync')
-    for reason in sorted({receipt.rule for receipt in admission_receipts}):
+    # Projected sync uses the same admission rules as legacy sync, preserving clocks/accounting.
+    spans = projection_strict_spans(item, payload)
+    segments, receipts = filter_admission(item.owner_id, segments, origin='sync', projected=True, strict_spans=spans)
+    for reason in sorted({r.rule for r in receipts}):
         logger.info(
             'event=batch_media_admission reason=%s count=%d serving=%s',
             reason,
-            sum(receipt.rule == reason for receipt in admission_receipts),
-            str(any(receipt.dropped for receipt in admission_receipts)).lower(),
+            sum(r.rule == reason for r in receipts),
+            str(any(r.dropped for r in receipts)).lower(),
         )
     create = CreateConversation(
         started_at=started,
@@ -341,39 +345,6 @@ def build_incoming(
 
     apply_capture_evidence_dark_write(incoming, None, segments)
     return incoming
-
-
-def publish_client_completion(binding, result: dict) -> None:
-    """A current Redis lease publishes only the already durable ledger result.
-
-    Missing Redis jobs are recovered by intake/WAL from the content ledger;
-    they must never make an accepted job eligible for legacy compute again.
-    """
-    from database.sync_jobs import (
-        get_sync_job,
-        try_acquire_sync_job_run_lock,
-        release_job_run_lock,
-        fenced_finalize_sync_job_from_durable_ledger,
-    )
-
-    if binding.native_record:
-        return
-    job = get_sync_job(binding.job_id)
-    if job is None:
-        return
-    if job.get('uid') != binding.owner_id or job.get('content_id') != binding.content_id:
-        raise ProjectionBlocked('client job binding mismatch')
-    if job.get('status') == 'completed' and job.get('result') == result:
-        return
-    token = try_acquire_sync_job_run_lock(binding.job_id)
-    if token is None:
-        raise ProjectionBlocked('client job publication lease busy')
-    try:
-        mutation = fenced_finalize_sync_job_from_durable_ledger(binding.job_id, token, result)
-        if not mutation.applied:
-            raise ProjectionBlocked('client job publication fenced')
-    finally:
-        release_job_run_lock(binding.job_id, token)
 
 
 def record_speech_step(binding, source: str, previous: float, committed: float) -> None:
@@ -419,8 +390,9 @@ def record_speech(binding, accounting: dict, now: float) -> None:
     if not accounting['completed']:
         steps = list(accounting.get('steps') or [0.0])
         times: list[float | None] = list(accounting.get('step_times') or [None] * (len(steps) - 1))
-        if accounting['seconds'] > steps[-1]:
-            steps.append(accounting['seconds'])
+        fair_use_seconds = accounting.get('fair_use_seconds', accounting['seconds'])
+        if fair_use_seconds > steps[-1]:
+            steps.append(fair_use_seconds)
             times.append(now)
         record_speech_steps(binding, accounting['source'], steps, times, now)
 
@@ -641,9 +613,10 @@ class Projector:
         policy = ProjectionPolicy.from_dict(job['policy_parts']['projection'])
         item = WorkItem(**{key: job[key] for key in WorkItem.__dataclass_fields__ if key in job})
         if item.source_reuse_key:
-            from database.batch_pipeline_source_projection import project_alias
-
-            if project_alias(self.store, item, binding, self.clock(), policy=policy):
+            load = lambda: self._payload(item, entry, hint)  # noqa: E731
+            if project_racer_alias(
+                self.store, item, binding, self.clock(), policy=policy, job=job, entry=entry, load_payload=load
+            ):
                 return
         session = self.store.session(segment_id, binding, self.clock(), policy=policy)
         if job.get('_projection_privacy_deleted'):
@@ -673,7 +646,7 @@ class Projector:
             except BatchPrivacyBlocked as error:
                 if error.reason != BatchPrivacyReason.CONVERSATION_DELETED:
                     raise
-                persist_disposition(session, privacy_deleted=True)
+                settle_deleted(session, error)
                 return
         if entry['result']['outcome'] in {'silence', 'no_recoverable_speech'}:
             if entry['result']['outcome'] == 'no_recoverable_speech':
@@ -712,7 +685,7 @@ class Projector:
             except BatchPrivacyBlocked as error:
                 if error.reason != BatchPrivacyReason.CONVERSATION_DELETED:
                     raise
-                persist_disposition(session, privacy_deleted=True)
+                settle_deleted(session, error)
         else:
             with projection_phase('assignment', policy, unit_key=segment_id):
                 self.assign_parts(item, entry, binding, finish=finish, policy=policy, hint=hint, job=job)
@@ -735,6 +708,7 @@ class Projector:
         serial lookup would have run, for the span the words predict. Returns
         (span, future), or None when the span cannot be predicted.
         """
+        from database.firestore_read_origin import carry_read_origin
         from utils.executors import db_executor
 
         try:
@@ -743,7 +717,7 @@ class Projector:
                 return None
             span = (int(part.capture_at), int(part.capture_at + max(float(word['timestamp'][1]) for word in words)))
             future = db_executor.submit(
-                conversations_db.get_closest_conversation_to_timestamps, binding.owner_id, *span
+                carry_read_origin(conversations_db.get_closest_conversation_to_timestamps), binding.owner_id, *span
             )
         except Exception:
             return None
@@ -1091,6 +1065,16 @@ class Projector:
         self._note_head_blocked(segment_id, error)
         return False
 
+    def _observe_committed_part(self, item, entry, binding, index, part, assigned, receipt, job, session):
+        record_labels(assigned[2])
+        capture_latency.observe(item, binding.owner_id, self.clock(), job)
+        commit_to_text.observe(entry, job, binding.owner_id, self.clock())
+        tail_priority_metrics.observe_text(item, self.clock, job, session)
+        # SCA-3363: committed survivors reach realtime webhooks/apps; never raises.
+        dispatch_batch_realtime_webhooks(
+            binding, item.segment_id, index, part, assigned, receipt, job, entry, self.clock()
+        )
+
     def assign_parts(self, item, entry, binding, *, finish=True, policy=None, hint=None, job=None):
         policy = policy or self.store.policy(item.segment_id)
         from database.conversations import get_closest_conversation_to_timestamps
@@ -1199,6 +1183,7 @@ class Projector:
                             policy=policy,
                             receipt_source=None if context.target_id else item,
                         )
+                    stamp_idle_contributor(incoming, job, self.clock)
                     if incoming['transcript_segments']:
                         session.speaker_scope = incoming['transcript_segments'][0]['speaker_id_scope']
                     if binding.record_origin:
@@ -1285,10 +1270,7 @@ class Projector:
                             survivors=assigned[2],
                         )
                         receipt = receipt_box[0]
-                        record_labels(assigned[2])
-                        capture_latency.observe(item, binding.owner_id, self.clock(), job)
-                        commit_to_text.observe(entry, job, binding.owner_id, self.clock())
-                        tail_priority_metrics.observe_text(item, self.clock, job, session)
+                        self._observe_committed_part(item, entry, binding, index, part, assigned, receipt, job, session)
                 if experiment('batch_frame_outcomes', binding.owner_id):
                     # Experiment batch_frame_outcomes: this part settled above (assigned, or empty),
                     # so record its text spans for the upload's status. Best-effort and after the
@@ -1323,7 +1305,7 @@ class Projector:
                             fence_reason_field(error),
                         )
                     raise
-                receipt = persist_disposition(session, privacy_deleted=True)
+                receipt = settle_deleted(session, error)
             except PAYLOAD_CONTRACT_ERRORS as error:
                 if not payload_contract_violation(error):
                     raise
@@ -1471,8 +1453,7 @@ class Projector:
             output = io.BytesIO()
             sliced.export(output, format='wav')
             audio = output.getvalue()
-        # Deliberately share the legacy audio persistence and partial-overlap
-        # policy; its stable chunk timestamps make replay an overwrite.
+        # Shared legacy full/partial policy; stable keys make replay idempotent and transient failures retry.
         from utils.sync.merge_audio import store_intake_audio
 
         store_intake_audio(
@@ -1484,6 +1465,7 @@ class Projector:
             receipt['incoming_segment_count'],
             True,
             canonical,
+            retry_on=projection_exception_transient,
         )
         from utils.batch_pipeline.record_projection_rebuild import persist_sync_playback
 
@@ -1536,7 +1518,7 @@ class Projector:
             walk = self._walk(owner_id, recovered=recovered, limit=limit, budget_seconds=budget_seconds)
         if walk.more and owner_drain_enabled():
             self.request_drain(owner_id, reason='targeted_wake')
-        logger.info(
+        logger.debug(
             'event=batch_projection action=owner_chain outcome=summary advanced=%d followups=%d stop=%s',
             len(walk.advanced),
             len(walk.followups),
@@ -1607,7 +1589,7 @@ class Projector:
                     projection_claim(self.store.store.namespace, owner_key(owner_id)),
                 )
                 if not acquired:
-                    logger.info('event=batch_projection action=owner_chain outcome=claim_busy')
+                    logger.debug('event=batch_projection action=owner_chain outcome=claim_busy')
                     return Walk([], [], stop='claim_busy')
             if prefetch is None and budget_seconds > 0:
                 prefetch = self.chain_prefetch(owner_id)
@@ -1762,6 +1744,14 @@ class Projector:
                 stop, blocked_head = 'privacy_blocked', (segment_id, getattr(snapshot, 'update_time', None))
                 break
             except ProjectionBlocked as error:
+                if binding is not None and park_reason(error):
+                    try:  # #28140: a gone-target head parks past its bound; the chain moves on.
+                        if park_head(self.store, segment_id, job, entry, binding, error, self.clock()):
+                            previous = segment_id
+                            advanced.append(segment_id)
+                            continue
+                    except Exception as park_error:
+                        failed(park_error)
                 stop = walk_block_stop(error, projection_block_reason(error))
                 if stop.startswith('blocked_privacy_'):
                     blocked_head = (segment_id, getattr(snapshot, 'update_time', None))
@@ -2043,9 +2033,11 @@ class Projector:
                 continue
             commit_to_text.found_by('finish')
             PROJECTION_FINISH_READS.inc()
-            entry = None
+            entry = preimage = None
             try:
                 job, entry, binding = self.store.read(segment_id)
+                # The row as read, before any attempt mutates the hint in place: the park fence.
+                preimage = deepcopy(entry)
                 policy = ProjectionPolicy.from_dict(job['policy_parts']['projection'])
                 contention = contention or policy.projection_contention
                 if policy.async_projection:
@@ -2060,6 +2052,9 @@ class Projector:
             except (ProjectionBlocked, BatchPrivacyBlocked) as error:
                 blocked[sweep_block_group(entry, sweep_block_reason(error))] += 1
                 shadow.row('finish', 'blocked')
+                # BATCH_SCAN_PARKING: an unchanged blocked row leaves this page until its clock is due
+                # again. A hold release, a state move or a dependency event makes it due at once.
+                self.finish_page.park(segment_id, preimage)
             except Exception as error:
                 counts['error'] += 1
                 shadow.row('finish', 'error')

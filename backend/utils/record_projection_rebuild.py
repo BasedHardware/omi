@@ -1,7 +1,7 @@
 """Bounded playback-metadata maintenance for the projection repair queue."""
 
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import logging
 
 from prometheus_client import Counter as MetricCounter, Gauge
@@ -12,7 +12,11 @@ from config.batch_pipeline_projection_rebuild import enabled as durable_debt_ena
 from database import record_projection_rebuild as jobs
 from database._client import get_firestore_client
 from database.firestore_document_probe import FIRESTORE_BILLED_READS
-from utils.batch_pipeline.record_projection_rebuild import has_retained_raw_conversation_objects, rebuild
+from utils.batch_pipeline.record_projection_rebuild import (
+    RawProjectionInvalid,
+    has_retained_raw_conversation_objects,
+    rebuild,
+)
 
 logger = logging.getLogger(__name__)
 MAX_PER_PASS = 128
@@ -21,13 +25,16 @@ DISPOSITIONS = MetricCounter('omi_projection_rebuild_dispositions', 'Projection 
 READS = Gauge('omi_projection_rebuild_pass_reads', 'Observed Firestore billed-equivalent reads for the pass')
 MAX_COLLECTION_MARKERS = 10000
 NO_OBJECTS_MAX_AGE_SECONDS = 7 * 86400
+MAINTENANCE_COLLECTION = 'record_projection_maintenance'
+CONSUMER_CHECKPOINT_ROWS = 16
+TERMINAL_SWEEP_COOLDOWN = timedelta(days=1)
 BACKLOG = Gauge('omi_projection_rebuild_marker_count', 'Bounded marker count; saturated at collection limit plus one')
 EXACT_DEPTH = Gauge('omi_projection_rebuild_depth', 'Full queue count from the hourly census')
 OLDEST = Gauge('omi_projection_rebuild_oldest_age_seconds', 'Age of the oldest scheduled request')
 AT_CAPACITY = Gauge('omi_projection_rebuild_at_capacity', 'Marker collection exceeds its maintenance limit')
 PRESSURE_BLOCKED = Gauge(
     'omi_projection_rebuild_pressure_blocked',
-    'Observed empty-marker retirement blocked by producer fences under pressure',
+    'Observed stale-marker retirement blocked by producer fences under pressure',
 )
 
 
@@ -40,14 +47,25 @@ def run(*, mode='apply', budget, firestore_client=None, report=None):
     counts = Counter()
     report = report if report is not None else {}
     report.update(event='record_projection_rebuild', dispositions=counts, attempted=0)
-    # One ordered field uses Firestore's automatic single-field index. Rotate
-    # refused work to the tail so chronic failures cannot starve later markers.
-    collection = client.collection(jobs.COLLECTION)
     started_reads = billed_reads()
-    depth = collection.limit(MAX_COLLECTION_MARKERS + 1).count().get(timeout=budget.timeout(), retry=None)[0][0].value
-    page = list(collection.order_by('requested_at').limit(MAX_PER_PASS).stream(timeout=budget.timeout(), retry=None))
     now = datetime.now(timezone.utc)
-    requested = (page[0].to_dict() or {}).get('requested_at') if page else None
+    cursor = client.collection(MAINTENANCE_COLLECTION).document('consume-v1') if mode == 'apply' else None
+    state = (cursor.get(timeout=budget.timeout(), retry=None).to_dict() or {}) if cursor is not None else {}
+    cutoff = state.get('cutoff') or now
+    after = state.get('after')
+    collection = client.collection(jobs.COLLECTION)
+    depth = collection.limit(MAX_COLLECTION_MARKERS + 1).count().get(timeout=budget.timeout(), retry=None)[0][0].value
+    ordered = collection.order_by('requested_at')
+    query = ordered
+    if cursor is not None:
+        # The single-field index already orders tied timestamps by document ID.
+        # Freeze the upper bound so new requests cannot delay a return to deferred debt.
+        query = query.order_by('__name__').end_at([cutoff])
+        if after:
+            query = query.start_after([after['requested_at'], collection.document(after['id'])])
+    page = list(query.limit(MAX_PER_PASS).stream(timeout=budget.timeout(), retry=None))
+    oldest = list(ordered.limit(1).stream(timeout=budget.timeout(), retry=None)) if after else page[:1]
+    requested = (oldest[0].to_dict() or {}).get('requested_at') if oldest else None
     at_capacity = depth > MAX_COLLECTION_MARKERS
     gauges = {
         'marker_count': depth,
@@ -60,13 +78,21 @@ def run(*, mode='apply', budget, firestore_client=None, report=None):
     OLDEST.set(gauges['oldest_age_seconds'])
     AT_CAPACITY.set(at_capacity)
     PRESSURE_BLOCKED.set(0)
+    checkpointed = after
     for doc in page[:MAX_PER_PASS]:
         budget.check()
         if billed_reads() - started_reads >= READS_BEFORE_NEXT_MARKER:
             report['read_budget_reached'] = True
             break
-        report['attempted'] += 1
         data = doc.to_dict() or {}
+        if cursor is not None:
+            after = {'requested_at': data.get('requested_at'), 'id': doc.id}
+            # Claim progress before the first costly rebuild and periodically
+            # after that. An interrupted marker remains due on the next lap.
+            if report['attempted'] % CONSUMER_CHECKPOINT_ROWS == 0:
+                cursor.set({'cutoff': cutoff, 'after': after}, timeout=budget.timeout(), retry=None)
+                checkpointed = after
+        report['attempted'] += 1
         uid, cid = data.get('owner_id'), data.get('conversation_id')
         try:
             valid = marker_matches(doc, data)
@@ -76,45 +102,40 @@ def run(*, mode='apply', budget, firestore_client=None, report=None):
             if valid and jobs.retire_terminal(doc, uid, cid, client=client, timeout=budget.timeout()):
                 counts['owner_gone'] += 1
                 continue
-            # A retry or an invalid marker must not monopolize the next page.
-            attempt = doc.reference.update(
-                {'requested_at': datetime.now(timezone.utc)},
-                option=client.write_option(last_update_time=doc.update_time),
-                timeout=budget.timeout(),
-                retry=None,
-            )
             if not valid or not isinstance(uid, str) or not isinstance(cid, str):
                 counts['invalid'] += 1
                 continue
             try:
                 result = rebuild(uid, cid)
-            except ValueError:
-                # Strict raw validation refused a pack (prod 2026-12-05: capture frames that overlap
-                # by 10-29 s). A retry cannot change that, so it is a disposition, not a pass error.
-                # The debt is real (stored playback can lag the objects), so the marker stays,
-                # already rotated above, for a projection policy that can settle it.
-                counts['raw_invalid'] += 1
-                continue
+            except RawProjectionInvalid:
+                result = 'raw_invalid'
             budget.check()
             created = getattr(doc, 'create_time', None)
             old = isinstance(created, datetime) and (now - created).total_seconds() >= NO_OBJECTS_MAX_AGE_SECONDS
-            retire_empty = result == 'no_objects' and old
-            if retire_empty:
-                if has_retained_raw_conversation_objects(uid, cid, timeout=budget.timeout()):
+            if old and result in ('no_objects', 'raw_invalid'):
+                raw_invalid = result == 'raw_invalid'
+                if not raw_invalid and has_retained_raw_conversation_objects(uid, cid, timeout=budget.timeout()):
                     counts['deferred'] += 1
                     continue
                 counts[
-                    jobs.retire_empty(
-                        uid, cid, observed_update_time=attempt.update_time, allow_legacy=True, firestore_client=client
+                    jobs.retire_stale(
+                        uid,
+                        cid,
+                        observed_update_time=doc.update_time,
+                        raw_invalid=raw_invalid,
+                        allow_legacy=True,
+                        firestore_client=client,
                     )
                 ] += 1
+            elif result == 'raw_invalid':
+                counts['raw_invalid'] += 1
             elif result in (True, False, 'unchanged', 'wake_pending'):
                 if result is True or result == 'wake_pending':
                     # Before retiring the debt: a repaired recording's conversation gains its player only
                     # through a v3 pass. A failed wake keeps the marker for the next pass.
                     _wake_v3(uid, cid)
                 doc.reference.delete(
-                    option=client.write_option(last_update_time=attempt.update_time),
+                    option=client.write_option(last_update_time=doc.update_time),
                     timeout=budget.timeout(),
                     retry=None,
                 )
@@ -128,8 +149,15 @@ def run(*, mode='apply', budget, firestore_client=None, report=None):
             logger.warning('event=projection_repair_marker_error exception_type=%s', type(error).__name__)
             budget.check()  # Let the hard deadline unwind the enclosing pass.
             counts['error'] += 1
+    if cursor is not None:
+        if len(page) < MAX_PER_PASS and report['attempted'] == len(page):
+            if state or checkpointed is not None:
+                cursor.set({}, timeout=budget.timeout(), retry=None)
+        elif after != checkpointed:
+            cursor.set({'cutoff': cutoff, 'after': after}, timeout=budget.timeout(), retry=None)
     gauges['pressure_fenced_count'] = counts['producer_fenced'] if at_capacity else 0
-    gauges['pressure_blocked'] = bool(at_capacity and counts['producer_fenced'] and not counts['retired_no_objects'])
+    retired = counts['retired_no_objects'] + counts['retired_raw_invalid']
+    gauges['pressure_blocked'] = bool(at_capacity and counts['producer_fenced'] and not retired)
     PRESSURE_BLOCKED.set(gauges['pressure_blocked'])
     report['outcome'] = 'error' if counts['error'] else 'capacity_exceeded' if at_capacity else 'ok'
     report['document_reads'] = billed_reads() - started_reads
@@ -187,18 +215,24 @@ def _wake_v3(uid: str, cid: str) -> None:
     """Re-arm v3 for a repaired row; ``mark_pending`` skips anything that is not a live recording."""
     from utils.conversations.v3 import triggers as v3_triggers
 
-    v3_triggers.changed(uid, cid)
+    v3_triggers.changed(uid, cid, source='playback_rebuild')
 
 
 def run_sweep(*, budget, client, report):
     """Walk one fixed cohort by ID, independent of writers and consumer rotation."""
-    cursor = client.collection('record_projection_maintenance').document('terminal-sweep-v1')
+    cursor = client.collection(MAINTENANCE_COLLECTION).document('terminal-sweep-v1')
     state = cursor.get(timeout=budget.timeout(), retry=None).to_dict() or {}
+    now = datetime.now(timezone.utc)
     report['scanned'] = 0
     if state.get('complete'):
-        report['outcome'] = 'complete'
-        return
-    cutoff = state.get('cutoff') or datetime.now(timezone.utc)
+        completed_at = state.get('completed_at')
+        if completed_at is not None and now - completed_at < TERMINAL_SWEEP_COOLDOWN:
+            report['outcome'] = 'complete'
+            return
+        # Older checkpoints recorded no completion time. Start a new cohort
+        # immediately for those checkpoints, and after the cooldown thereafter.
+        state = {}
+    cutoff = state.get('cutoff') or now
     query = client.collection(jobs.COLLECTION).order_by('__name__').limit(256)
     if state.get('after'):
         query = query.start_after({'__name__': client.collection(jobs.COLLECTION).document(state['after'])})
@@ -222,5 +256,8 @@ def run_sweep(*, budget, client, report):
         if report['scanned'] % 32 == 0:
             cursor.set({'cutoff': cutoff, 'after': after}, timeout=budget.timeout(), retry=None)
     complete = len(page) < 256
-    cursor.set({'cutoff': cutoff, 'after': after, 'complete': complete}, timeout=budget.timeout(), retry=None)
+    checkpoint = {'cutoff': cutoff, 'after': after, 'complete': complete}
+    if complete:
+        checkpoint['completed_at'] = datetime.now(timezone.utc)
+    cursor.set(checkpoint, timeout=budget.timeout(), retry=None)
     report['outcome'] = 'complete' if complete else 'ok'

@@ -26,12 +26,13 @@ from contextlib import ExitStack
 import os
 import time
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from testing.pipeline_lab.chain.barrier import ExecutorBarrier
 from testing.pipeline_lab.chain.driver import ProductChainStore, ProductFinalizer, llm_call_ids_by_conversation
+from testing.pipeline_lab.chain.export import normalize_conversation
 from testing.pipeline_lab.chain.run import PRODUCT_MODULES, _record_processing_failures
 from testing.pipeline_lab.sinks.capture import CaptureSinks
 from testing.pipeline_lab.stack.clock import LabClock, installed_clock
@@ -66,12 +67,16 @@ class V3RunSpec:
     day_end: datetime
     recordings: Sequence[Mapping[str, Any]]
     production: Sequence[Mapping[str, Any]] = ()  # production v3 conversations (contract shape), for pairing
+    desktop_rows: Sequence[Mapping[str, Any]] = ()
+    desktop_memories: Sequence[Mapping[str, Any]] = ()
+    desktop_actions: Sequence[Mapping[str, Any]] = ()
     start_state: Any = None
     overlay: Overlay = field(default_factory=Overlay)
     config: LabStackConfig | None = None
     embedder: Any = None
     vector_index: Any = None
     reset_user: bool = True
+    continue_sequence: bool = False
     day: str | None = None
     tz_name: str | None = None
     production_recap_at: Any = None
@@ -100,6 +105,7 @@ def export_conversations(
     production: Sequence[Mapping[str, Any]],
     store: Any,
     sinks: Any,
+    recording_sources: Mapping[str, str] | None = None,
 ) -> list[dict[str, Any]]:
     people = store.people_names(uid)
     calls = llm_call_ids_by_conversation(Path(run_dir) / 'llm_calls.jsonl')
@@ -122,9 +128,37 @@ def export_conversations(
             baseline_id=baseline_id,
             baseline_ids=baseline_ids,
         )
+        if recording_sources:
+            payload['sources'] = sorted({recording_sources[rid] for rid in recordings if rid in recording_sources})
         write_json(Path(run_dir) / 'conversations' / f'{cid}.json', payload)
         out.append(payload)
     return out
+
+
+def export_desktop_rows(run_dir: Path, uid: str, rows: Sequence[Mapping[str, Any]], store: ProductChainStore):
+    from database.conversations import is_soft_deleted, is_visible_conversation
+
+    exported = []
+    people = store.people_names(uid) if rows else {}
+    for original in rows:
+        cid = str(original['id'])
+        current = store.read_conversation(uid, cid)
+        if current is None or is_soft_deleted(current):
+            continue
+        payload = normalize_conversation(
+            current,
+            lane='desktop',
+            baseline_id=cid,
+            people=people,
+            memories=store.memories_for(uid, cid),
+            action_items=store.action_items_for(uid, cid),
+        )
+        payload.update(
+            source='desktop', shown_on_home=is_visible_conversation(current, presentation=True, hide_home=True)
+        )
+        write_json(run_dir / 'conversations' / f'{cid}.json', payload)
+        exported.append(payload)
+    return exported
 
 
 def replayed_rows(
@@ -182,8 +216,60 @@ def recording_fate(
     }
 
 
+def seed_desktop_day(spec: V3RunSpec, uid: str, firestore: Any) -> list[dict[str, Any]]:
+    from database import action_items as action_items_db, memories as memories_db
+    from testing.pipeline_lab.seed.writer import (
+        BATCH_SIZE,
+        ProductSeedWriter,
+        SeedTargetRefused,
+        assert_lab_target,
+        restore_times,
+    )
+    from testing.pipeline_lab.vector.seed import apply_with_product, plan_vectors
+
+    desktop_ids = {str(row['id']) for row in spec.desktop_rows}
+    # Only day desktop effects are portable. Replayed Omi effects come from the arm.
+    memory_rows = [
+        restore_times(dict(row)) for row in spec.desktop_memories if str(row.get('conversation_id')) in desktop_ids
+    ]
+    action_rows = [
+        restore_times(dict(row)) for row in spec.desktop_actions if str(row.get('conversation_id')) in desktop_ids
+    ]
+    desktop_rows = [restore_times(dict(row)) for row in spec.desktop_rows]
+    assert_lab_target(uid, project=firestore.project)
+    writer = ProductSeedWriter(firestore)
+    written = writer.write_conversations(uid, desktop_rows)
+    if written != len(desktop_rows):
+        raise SeedTargetRefused('some desktop rows could not be seeded')
+    writer.index_conversations(uid, desktop_rows)
+
+    for offset in range(0, len(memory_rows), BATCH_SIZE):
+        chunk = memory_rows[offset : offset + BATCH_SIZE]
+        saved = writer.save_memories(
+            lambda rows: memories_db.save_memories(uid, rows, firestore_client=firestore),
+            chunk,
+        )
+        if saved != len(chunk):
+            raise SeedTargetRefused('some desktop memories could not be seeded')
+    for offset in range(0, len(action_rows), BATCH_SIZE):
+        chunk = action_rows[offset : offset + BATCH_SIZE]
+        action_items_db.create_action_items_batch(uid, chunk, document_ids=[row.get('id') for row in chunk])
+    records, vector_report = plan_vectors(
+        uid, conversations=desktop_rows, memories=memory_rows, action_items=action_rows
+    )
+    apply_with_product(records, uid, vector_report)
+    return memory_rows
+
+
 async def replay_v3(spec: V3RunSpec) -> dict[str, Any]:
-    from testing.pipeline_lab.seed.writer import ProductSeedWriter, reset_lab_state, seed_start_state
+    from testing.pipeline_lab.seed.writer import (
+        REDIS_LEASE_KEY,
+        ProductSeedWriter,
+        SeedTargetRefused,
+        assert_lab_target,
+        reset_lab_state,
+        seed_start_state,
+    )
     from testing.pipeline_lab.vector import install_vector_index
     from testing.pipeline_lab.vector.embed import install_embeddings
     from testing.pipeline_lab.vector.seed import apply_with_product, plan_vectors
@@ -211,6 +297,7 @@ async def replay_v3(spec: V3RunSpec) -> dict[str, Any]:
         mark[0] = now
 
     trace_target = os.environ.get(TRACE_ENV)
+    redis_lease = os.environ.get('OMI_PIPELINE_LAB_REDIS_LEASE')
     with lab_environment(
         config, lab_overlay(spec.overlay), run_dir=run_dir, preimport=PRODUCT_MODULES + V3_MODULES
     ) as env, ExitStack() as stack:
@@ -232,9 +319,53 @@ async def replay_v3(spec: V3RunSpec) -> dict[str, Any]:
         if any(d.get('name') == 'typesense_unavailable' for d in env.decisions.rows):
             result['warnings'].append('typesense not listening: conversation index writes off for this run')
         phase('environment')
-        if spec.start_state is not None:
+        from testing.pipeline_lab.quality_metrics import firestore_metrics
+        from testing.pipeline_lab.scenario import budget
+
+        counter = budget.install(stack, env.firestore, budget.OpCounter())
+        carry_memories = None
+        carry_goals = None
+        if spec.continue_sequence:
+            holder = env.redis.get(REDIS_LEASE_KEY)
+            if not redis_lease or holder not in (redis_lease, redis_lease.encode()):
+                raise SeedTargetRefused('day sequence no longer owns its Redis slot')
+            from database.action_items import iter_all_action_items
+            from database.conversations import iter_all_conversations
+            from database.daily_summaries import get_daily_summaries
+            from testing.pipeline_lab.day.run import read_goals, read_memories
+
+            assert_lab_target(config.uid, project=env.firestore.project)
+            if not env.firestore.collection('users').document(config.uid).get().exists:
+                raise RuntimeError('sequence continuation requires its previously seeded lab account')
+            carry_memories = read_memories(config.uid)
+            carry_goals = read_goals(config.uid)
+            carry_actions = list(iter_all_action_items(config.uid, firestore_client=env.firestore))
+            prior_date = (date.fromisoformat(spec.day) - timedelta(days=1)).isoformat() if spec.day else None
+            previous = (
+                get_daily_summaries(config.uid, limit=1, start_date=prior_date, end_date=prior_date)
+                if prior_date
+                else []
+            )
+            result['carried_state'] = {
+                'memories': len(carry_memories),
+                'action_items': len(carry_actions),
+                'prior_day_summary_present': int(bool(previous)),
+            }
+            records, vector_report = plan_vectors(
+                config.uid,
+                conversations=iter_all_conversations(config.uid, include_discarded=False),
+                memories=carry_memories,
+                action_items=carry_actions,
+            )
+            result['vectors'] = apply_with_product(records, config.uid, vector_report).as_dict()
+            phase('seed_vectors')
+        elif spec.start_state is not None:
             writer = ProductSeedWriter(env.firestore)
-            reset = (lambda: reset_lab_state(env.firestore, env.redis, config.uid)) if spec.reset_user else None
+            reset = (
+                (lambda: reset_lab_state(env.firestore, env.redis, config.uid, redis_lease=redis_lease))
+                if spec.reset_user
+                else None
+            )
             result['seed'] = seed_start_state(spec.start_state, writer, reset=reset)
             result['warnings'].extend(result['seed'].get('warnings') or [])
             phase('seed')
@@ -246,6 +377,7 @@ async def replay_v3(spec: V3RunSpec) -> dict[str, Any]:
             )
             result['vectors'] = apply_with_product(records, config.uid, vector_report).as_dict()
             phase('seed_vectors')
+        desktop_memories = seed_desktop_day(spec, config.uid, env.firestore) if spec.desktop_rows else []
         try:
             admission = admit(config.uid)
             env.decisions.record('conversations_v3_admission', admission['admitted'], 'lab_admission_markers')
@@ -262,7 +394,9 @@ async def replay_v3(spec: V3RunSpec) -> dict[str, Any]:
                 max_events=spec.max_events,
                 sweeps=spec.sweeps,
             )
+            counter.start()
             report = await driver.run(plan.arrivals)
+            counter.stop()
             phase('driver')
             late = clock.late_monotonic_reads
             result['late_monotonic_reads'] = late
@@ -295,17 +429,22 @@ async def replay_v3(spec: V3RunSpec) -> dict[str, Any]:
             result['driver'] = report.summary()
             derived, recordings = read_v3_rows(config.uid)
             derived_all = derived
-            derived = replayed_rows(derived, {a.recording_id for a in plan.arrivals}, spec.day_start, spec.day_end)
+            replayed = {a.recording_id for a in plan.arrivals}
+            derived = replayed_rows(derived, replayed, spec.day_start, spec.day_end)
+            store = ProductChainStore()
             exported = export_conversations(
                 run_dir,
                 uid=config.uid,
                 derived=derived,
                 production=spec.production,
-                store=ProductChainStore(),
+                store=store,
                 sinks=sinks,
+                recording_sources={
+                    str(row['id']): str(row['source']) for row in [*spec.recordings, *recordings] if row.get('source')
+                },
             )
+            desktop = export_desktop_rows(run_dir, config.uid, spec.desktop_rows, store)
             # Only the day's replayed recordings: earlier days' recordings are start state, claimed by earlier rows.
-            replayed = {a.recording_id for a in plan.arrivals}
             fate = recording_fate(
                 [r for r in recordings if str(r.get('id')) in replayed],
                 derived_all,  # a claim by a next-day conversation still claims the recording
@@ -317,9 +456,9 @@ async def replay_v3(spec: V3RunSpec) -> dict[str, Any]:
                 {
                     'summary': {
                         'status': report.summary()['status'],
-                        'conversations': len(exported),
+                        'conversations': len(exported) + len(desktop),
                         'failed': sum(1 for c in exported if c['v3']['process_failed']),
-                        'exported': len(exported),
+                        'exported': len(exported) + len(desktop),
                     },
                     'pipeline': 'v3',
                     'conversations': [
@@ -329,12 +468,14 @@ async def replay_v3(spec: V3RunSpec) -> dict[str, Any]:
                             'lane': 'v3',
                         }
                         for c in exported
-                    ],
+                    ]
+                    + [{'conversation_id': c['id'], 'status': 'ok', 'lane': 'desktop'} for c in desktop],
                     'warnings': report.warnings,
                 },
             )
             result['conversations'] = {
                 'v3': len(exported),
+                'desktop': len(desktop),
                 'visible': sum(1 for c in exported if c['v3']['visible']),
                 'unclaimed_recordings': fate['unclaimed'],
             }
@@ -342,7 +483,25 @@ async def replay_v3(spec: V3RunSpec) -> dict[str, Any]:
             if spec.day is not None:
                 from testing.pipeline_lab.day.run import run_day
 
-                kept = [str(r['id']) for r in derived if home_visible(r)]
+                kept = [str(r['id']) for r in derived if home_visible(r)] + [
+                    c['id'] for c in desktop if c['shown_on_home']
+                ]
+                from database.conversations import is_visible_conversation
+
+                observed = False
+                hidden_in_recap: set[str] = set()
+
+                def observe_recap_inputs(conversations: Sequence[Any]) -> None:
+                    nonlocal observed
+                    observed = True
+                    for conversation in conversations:
+                        row = conversation.model_dump()
+                        if not row.get('discarded') and not is_visible_conversation(
+                            row, presentation=True, hide_home=True
+                        ):
+                            hidden_in_recap.add(str(conversation.id))
+
+                counter.start()
                 day_payload = run_day(
                     uid=config.uid,
                     day=spec.day,
@@ -350,11 +509,49 @@ async def replay_v3(spec: V3RunSpec) -> dict[str, Any]:
                     run_dir=run_dir,
                     clock=clock,
                     sinks=sinks,
-                    memories_before=spec.start_state.memories if spec.start_state is not None else (),
-                    goals_before=spec.start_state.goals if spec.start_state is not None else (),
+                    memories_before=[
+                        *(carry_memories if carry_memories is not None else getattr(spec.start_state, 'memories', ())),
+                        *desktop_memories,
+                    ],
+                    goals_before=carry_goals if carry_goals is not None else getattr(spec.start_state, 'goals', ()),
                     kept_conversation_ids=kept,
                     vector_index=spec.vector_index,
                     production_recap_at=spec.production_recap_at,
+                    observe_recap_inputs=observe_recap_inputs,
+                )
+                counter.stop()
+                summary = day_payload.get('daily_summary') or {}
+                summary_ids = summary.get('conversation_ids')
+                if summary_ids is not None:
+                    hidden_in_recap = {
+                        cid
+                        for cid in summary_ids
+                        if (row := store.read_conversation(config.uid, cid))
+                        and not is_visible_conversation(row, presentation=True, hide_home=True)
+                    }
+                elif not summary:
+                    hidden_in_recap.clear()
+                write_json(
+                    run_dir / 'quality_inputs.json',
+                    {
+                        'day': spec.day,
+                        'timezone': spec.tz_name,
+                        'hidden_in_recap': len(hidden_in_recap),
+                        'summary_inputs_observed': int(observed),
+                        'carried_state': result.get('carried_state'),
+                        'clock_bleed_cards': sum(
+                            bool(replayed.intersection(row.get('v3_recording_ids') or []))
+                            and (
+                                (
+                                    (start := parse_time(row.get('started_at'))) is not None
+                                    and not spec.day_start <= start < spec.day_end
+                                )
+                                or ((end := parse_time(row.get('finished_at'))) is not None and end > spec.day_end)
+                            )
+                            for row in derived_all
+                            if not row.get('deleted')
+                        ),
+                    },
                 )
                 result['day'] = {
                     'recap': day_payload.get('recap'),
@@ -363,6 +560,7 @@ async def replay_v3(spec: V3RunSpec) -> dict[str, Any]:
                 phase('day')
         finally:
             clear_admission(config.uid)  # never leave the app-capability markers behind
+        write_json(run_dir / 'firestore_ops.json', firestore_metrics(counter.summary()))
         result['notifications'] = len(sinks.notifications)
         result['network_refusals'] = list(env.network.refusals)
     return result

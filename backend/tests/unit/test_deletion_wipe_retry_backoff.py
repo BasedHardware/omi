@@ -16,6 +16,8 @@ import os
 from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock
 
+import pytest
+
 os.environ.setdefault(
     'ENCRYPTION_SECRET',
     'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv',
@@ -37,6 +39,14 @@ class _Query:
     def __init__(self, docs):
         self._docs = docs
 
+    def order_by(self, field):
+        assert field == '__name__'
+        return _Query(sorted(self._docs, key=lambda doc: doc.id))
+
+    def start_after(self, cursor):
+        after = cursor['__name__'].id
+        return _Query([doc for doc in self._docs if doc.id > after])
+
     def limit(self, n):
         return _Query(self._docs[:n])
 
@@ -55,6 +65,13 @@ class _Collection:
 
     def document(self, _uid):
         return self._doc_ref
+
+
+@pytest.fixture(autouse=True)
+def _reconcile_cursors_start_at_the_head():
+    users._RECONCILE_LANE_CURSORS.clear()
+    yield
+    users._RECONCILE_LANE_CURSORS.clear()
 
 
 def _patch_db(monkeypatch, by_status=None, doc_ref=None):

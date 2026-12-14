@@ -1087,7 +1087,11 @@ void main() {
               geolocation}) async {
             uploads++;
             return UploadFilesResult.done(
-              SyncLocalFilesResponse(newConversationIds: const [], updatedConversationIds: const ['recovered']),
+              SyncLocalFilesResponse(
+                newConversationIds: const [],
+                updatedConversationIds: const ['recovered'],
+                speechDetectedNoText: true,
+              ),
             );
           },
           fairUseStatusLoader: () async => {'stage': 'none'},
@@ -1108,6 +1112,7 @@ void main() {
         await manualSync.syncWal(wal: wal);
 
         expect(wal.status, WalStatus.synced, reason: '${terminalStatuses[index]} should honor an explicit retry');
+        expect(wal.speechDetectedNoText, isTrue);
       }
       expect(uploads, terminalStatuses.length);
     });
@@ -1139,7 +1144,11 @@ void main() {
             uploadedConversationId = conversationId;
             claimedLiveCapture = claimLiveCapture;
             return UploadFilesResult.done(
-              SyncLocalFilesResponse(newConversationIds: ['recovered'], updatedConversationIds: []),
+              SyncLocalFilesResponse(
+                newConversationIds: ['recovered'],
+                updatedConversationIds: [],
+                speechDetectedNoText: true,
+              ),
             );
           },
           fairUseStatusLoader: () async => {'stage': 'none'},
@@ -1159,6 +1168,7 @@ void main() {
       expect(claimedLiveCapture, isFalse, reason: 'an ID-less WAL creates a new server conversation');
       expect(result?.newConversationIds, ['recovered']);
       expect(wal.status, WalStatus.synced);
+      expect(wal.speechDetectedNoText, isTrue);
     });
 
     test('a paced live-capture drain (maxCaptureAge) uploads only audio inside the age (SCA-7171)', () async {

@@ -9,5 +9,5 @@ expect:
   boot_count: 1
   final: "off"
   boots:
-    - {exit: poweroff, log: ["Battery critical level reached", "Entering system off"]}
+    - {exit: poweroff, log: ["Battery critical level reached", "Entering system off", "SIM: IMU rail off"], not_log: ["SIM: IMU timekeeping enabled"]}
   invariants: [critical-battery-respects-charger]

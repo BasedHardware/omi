@@ -18,5 +18,14 @@ func (d integrationDelivery) Deliver(ctx context.Context, guard queue.Guarded, e
 	}
 	report, err := d.service.DeliverGuarded(ctx, guard, wire, output,
 		integrationfanout.Budget{Number: budget.Attempt, ClaimToken: budget.Epoch, Final: budget.Final})
+	// Retry outcomes also carry health updates. A failed handoff leaves the
+	// terminal attempt pending for the next guarded claim.
+	for _, attempts := range [][]integrationfanout.Attempt{report.Recovered, report.Attempts} {
+		for _, attempt := range attempts {
+			if bookErr := d.service.Receipts.Bookkeep(ctx, guard, attempt); bookErr != nil {
+				return report.Dropped, bookErr
+			}
+		}
+	}
 	return report.Dropped, err
 }

@@ -9,36 +9,78 @@ from typing import Any
 
 import yaml
 
-NLLB_RULE: dict[str, Any] = {
-    'name': {'as': 'nllb_active_requests_total'},
-    'seriesQuery': 'nllb_active_requests{namespace!=""}',
-    'metricsQuery': 'sum(nllb_active_requests{<<.LabelMatchers>>})',
-    'resources': {'overrides': {'namespace': {'resource': 'namespace'}}},
-}
-DIARIZER_BATCH_RULE: dict[str, Any] = {
-    'seriesQuery': 'omi_diarization_v2_queue_depth{namespace="prod-omi-backend",pod!="",job="diarizer-batch-metrics"}',
-    'resources': {'overrides': {'namespace': {'resource': 'namespace'}, 'pod': {'resource': 'pod'}}},
-    'name': {'as': 'omi_diarization_v2_queue_depth'},
-    'metricsQuery': 'max(omi_diarization_v2_queue_depth{<<.LabelMatchers>>,job="diarizer-batch-metrics"}) by (<<.GroupBy>>)',
-}
-BATCH_PIPELINE_RULE: dict[str, Any] = {
-    'seriesQuery': 'omi_batch_pipeline_ready_age_seconds{namespace!="",worker_release!="",priority!=""}',
-    'resources': {'overrides': {'namespace': {'resource': 'namespace'}}},
-    'name': {'matches': '^omi_batch_pipeline_ready_age_seconds$', 'as': 'omi_batch_pipeline_ready_age_seconds'},
-    'metricsQuery': 'max by (namespace, worker_release, priority) (\n'
-    '  omi_batch_pipeline_ready_age_seconds{<<.LabelMatchers>>}\n'
-    '  and on (namespace, worker_release, pod)\n'
-    '  (time() - omi_batch_pipeline_metrics_refreshed_at_seconds < 60)\n)',
-}
-BATCH_PIPELINE_CAPACITY_RULE: dict[str, Any] = {
-    'seriesQuery': 'omi_batch_pipeline_admissible_ready_units{namespace!="",worker_release!="",priority=~"fresh|recent|deep"}',
-    'resources': {'overrides': {'namespace': {'resource': 'namespace'}}},
-    'name': {
-        'matches': '^omi_batch_pipeline_admissible_ready_units$',
-        'as': 'omi_batch_pipeline_admissible_ready_units',
+API_SERVICES = {'v1beta1.custom.metrics.k8s.io', 'v1beta1.external.metrics.k8s.io'}
+
+SLOT_B_PODS = 'pod=~"prod-omi-backend-listen-slot-b-.*"'
+LISTEN_REQUEST_COUNT = 'stackdriver_https_lb_rule_loadbalancing_googleapis_com_https_backend_request_count'
+SLOT_B_TARGET = 'backend_target_name="custom-domains-api-omi-me-backend-listen-slot-b-49a4-be"'
+SLOT_B_LISTEN_RULES = (
+    {
+        'name': {'as': 'backend_listen_active_ws_connections_per_pod_slot_b'},
+        'seriesQuery': f'backend_listen_active_ws_connections{{{SLOT_B_PODS}}}',
+        'metricsQuery': f'avg(backend_listen_active_ws_connections{{job="backend-listen-metrics",{SLOT_B_PODS}}})',
+        'resources': {'overrides': {'namespace': {'resource': 'namespace'}}},
     },
-    'metricsQuery': 'sum by (namespace, worker_release) (\n  max by (namespace, worker_release, priority) (\n    omi_batch_pipeline_admissible_ready_units{<<.LabelMatchers>>}\n    and on (namespace, worker_release, pod)\n    (time() - omi_batch_pipeline_capacity_refreshed_at_seconds < 60)\n  )\n)\nand on (namespace, worker_release) (\n  count by (namespace, worker_release) (\n    max by (namespace, worker_release, priority) (\n      omi_batch_pipeline_admissible_ready_units{<<.LabelMatchers>>}\n      and on (namespace, worker_release, pod)\n      (time() - omi_batch_pipeline_capacity_refreshed_at_seconds < 60)\n    )\n  ) == 3\n)',
+    {
+        'name': {'as': 'backend_listen_requests_per_pod_slot_b'},
+        'seriesQuery': f'{LISTEN_REQUEST_COUNT}{{{SLOT_B_TARGET}}}',
+        'metricsQuery': (
+            f'avg_over_time((sum({LISTEN_REQUEST_COUNT}{{{SLOT_B_TARGET},response_code="101"}})'
+            '/sum(kube_deployment_status_replicas{deployment="prod-omi-backend-listen-slot-b"}))[5m:]) or vector(0)'
+        ),
+        'resources': {'overrides': {'namespace': {'resource': 'namespace'}}},
+    },
+)
+
+# Retired-Deepgram engine rules still deployed live (the last adapter upgrade
+# predates the chart deletion in e2439263a). The values file must carry them
+# verbatim until a reviewed cleanup removes them.
+ENGINE_TO_API_POD_RATIO_RULE: dict[str, Any] = {
+    'name': {'as': 'engine_to_api_pod_ratio'},
+    'seriesQuery': 'kube_deployment_labels{label_app="deepgram-engine"}',
+    'metricsQuery': (
+        '(sum(kube_deployment_status_replicas and on(deployment) kube_deployment_labels{label_app="deepgram-engine"}))'
+        ' / (sum(kube_deployment_status_replicas and on(deployment) kube_deployment_labels{label_app="deepgram-api"}))'
+    ),
+    'resources': {'overrides': {'namespace': {'resource': 'namespace'}, 'pod': {'resource': 'pod'}}},
 }
+ENGINE_AVG_GPU_UTILIZATION_RULE: dict[str, Any] = {
+    'name': {'as': 'engine_avg_gpu_utilization'},
+    'seriesQuery': 'DCGM_FI_DEV_GPU_UTIL{container="deepgram-engine"}',
+    'metricsQuery': 'avg(avg_over_time(DCGM_FI_DEV_GPU_UTIL{container="deepgram-engine"}[1m]))',
+    'resources': {'overrides': {'namespace': {'resource': 'namespace'}, 'pod': {'resource': 'pod'}}},
+}
+# Reviewed CPU-seal autoscaling rule (6211e125c6), held back from the prod
+# values for a Listen-only render; re-lands with the combined rollout.
+RECORD_SEAL_RULE: dict[str, Any] = {
+    'seriesQuery': 'omi_record_seal_backlog{namespace!="",worker_release!=""}',
+    'resources': {'overrides': {'namespace': {'resource': 'namespace'}}},
+    'name': {'matches': '^omi_record_seal_backlog$', 'as': 'omi_record_seal_backlog'},
+    'metricsQuery': 'max by (namespace, worker_release) (\n'
+    '  omi_record_seal_backlog{<<.LabelMatchers>>}\n'
+    '  and on (namespace, worker_release, pod)\n'
+    '  (time() - omi_record_seal_refreshed_at_seconds < 60)\n)',
+}
+# Pin the opt-in rule independently of both renders.
+CLAIMABLE_RULE: dict[str, Any] = {
+    'seriesQuery': 'omi_batch_pipeline_claimable_ready_units{namespace!="",worker_release!="",priority=~"fresh|recent|deep"}',
+    'resources': {'overrides': {'namespace': {'resource': 'namespace'}}},
+    'name': {'matches': '^omi_batch_pipeline_claimable_ready_units$', 'as': 'omi_batch_pipeline_claimable_ready_units'},
+    'metricsQuery': """max by (namespace, worker_release) (
+  sum without (priority) (
+    omi_batch_pipeline_claimable_ready_units{priority=~"fresh|recent|deep",<<.LabelMatchers>>}
+  )
+  and
+  (count without (priority) (
+    omi_batch_pipeline_claimable_ready_units{priority=~"fresh|recent|deep",<<.LabelMatchers>>}
+  ) == 3)
+  and
+  (0 <= time() - omi_batch_pipeline_claimable_refreshed_at_seconds{<<.LabelMatchers>>} < 180)
+  and
+  (0 <= time() - omi_batch_pipeline_claimable_census_at_seconds{<<.LabelMatchers>>} < 480)
+)""",
+}
+# The worker heartbeat keeps non-leader pods in the GPU busy-time HPA metric.
 BATCH_PIPELINE_CHAIN_RULE: dict[str, Any] = {
     'seriesQuery': 'omi_batch_pipeline_stage_seconds_sum{namespace!="",stage="worker_flight"}',
     'resources': {'overrides': {'namespace': {'resource': 'namespace'}}},
@@ -60,16 +102,26 @@ BATCH_PIPELINE_CHAIN_RULE: dict[str, Any] = {
         ')'
     ),
 }
-API_SERVICES = {'v1beta1.custom.metrics.k8s.io', 'v1beta1.external.metrics.k8s.io'}
-RECORD_SEAL_RULE: dict[str, Any] = {
-    'seriesQuery': 'omi_record_seal_backlog{namespace!="",worker_release!=""}',
+# The captured live rule predates the per-pod sampler heartbeat.
+BATCH_PIPELINE_CHAIN_RULE_LIVE: dict[str, Any] = {
+    'seriesQuery': 'omi_batch_pipeline_stage_seconds_sum{namespace!="",stage="worker_flight"}',
     'resources': {'overrides': {'namespace': {'resource': 'namespace'}}},
-    'name': {'matches': '^omi_record_seal_backlog$', 'as': 'omi_record_seal_backlog'},
-    'metricsQuery': 'max by (namespace, worker_release) (\n'
-    '  omi_record_seal_backlog{<<.LabelMatchers>>}\n'
-    '  and on (namespace, worker_release, pod)\n'
-    '  (time() - omi_record_seal_refreshed_at_seconds < 60)\n)',
+    'name': {
+        'matches': '^omi_batch_pipeline_stage_seconds_sum$',
+        'as': 'omi_batch_pipeline_gpu_chain_busy_seconds',
+    },
+    'metricsQuery': (
+        'sum by (namespace) (\n'
+        '  max by (namespace, pod) (\n'
+        '    rate(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage="worker_flight"}[10m])\n'
+        '  )\n'
+        '  and on (namespace, pod)\n'
+        '  (time() - omi_batch_pipeline_metrics_refreshed_at_seconds{<<.LabelMatchers>>} < 60)\n'
+        ')'
+    ),
 }
+# Parakeet queue-age rules (50737e86a7), held back from prod for the Listen-only
+# render; dev serves them already.
 PARAKEET_QUEUE_RULES = [
     {
         'seriesQuery': f'parakeet_batch_lane_oldest_pending_seconds{{namespace!="",pod!="",lane="{lane}"}}',
@@ -81,6 +133,50 @@ PARAKEET_QUEUE_RULES = [
     }
     for lane in ('live', 'backfill')
 ]
+# Merged-but-undeployed rule names held back from the prod values so the render
+# matches live except the approved Listen change (SCA-8188). Candidate HPAs may
+# reference these before the combined rollout re-lands them.
+HELD_BACK_RULE_NAMES = frozenset(
+    {
+        'omi_record_seal_backlog',
+        'omi_diarization_v2_queue_depth_max',
+        'parakeet_live_queue_age_seconds',
+        'parakeet_backfill_queue_age_seconds',
+    }
+)
+# The coordinator canary filter already landed live; tolerate either form so a
+# stale capture cannot block the render check.
+LISTEN_WS_QUERIES = {
+    'seriesQuery': (
+        'backend_listen_active_ws_connections',
+        'backend_listen_active_ws_connections{listen_track!="canary"}',
+        'backend_listen_active_ws_connections{listen_track!="canary",pod!~"prod-omi-backend-listen-slot-b-.*"}',
+    ),
+    'metricsQuery': (
+        'avg(backend_listen_active_ws_connections{job="backend-listen-metrics"})',
+        'avg(backend_listen_active_ws_connections{job="backend-listen-metrics",listen_track!="canary"})',
+        'avg(backend_listen_active_ws_connections{job="backend-listen-metrics",listen_track!="canary",'
+        'pod!~"prod-omi-backend-listen-slot-b-.*"})',
+    ),
+}
+# Reviewed listen HPA change (BasedHardware/omi#27963): count only 101 upgrades
+# and keep the metric present at zero so the HPA can still scale down.
+LISTEN_REQUESTS_QUERIES = {
+    'metricsQuery': (
+        'avg_over_time((sum(stackdriver_https_lb_rule_loadbalancing_googleapis_com_https_backend_request_count{backend_target_name="custom-domains-api-omi-me-backend-listen-49a4-be"})/sum(kube_deployment_status_replicas{deployment="prod-omi-backend-listen"}))[5m:])',
+        'avg_over_time((sum(stackdriver_https_lb_rule_loadbalancing_googleapis_com_https_backend_request_count{backend_target_name="custom-domains-api-omi-me-backend-listen-49a4-be",response_code="101"})/sum(kube_deployment_status_replicas{deployment="prod-omi-backend-listen"}))[5m:]) or vector(0)',
+    ),
+}
+# Only these changes to existing rules and the pinned shadow addition above
+# may differ from the captured live rules.
+REVIEWED_TRANSITIONS = {
+    'backend_listen_active_ws_connections_per_pod': ('listen', LISTEN_WS_QUERIES),
+    'backend_listen_requests_per_pod': ('listen requests', LISTEN_REQUESTS_QUERIES),
+    'omi_batch_pipeline_gpu_chain_busy_seconds': (
+        'batch worker GPU busy',
+        {'metricsQuery': (BATCH_PIPELINE_CHAIN_RULE_LIVE['metricsQuery'], BATCH_PIPELINE_CHAIN_RULE['metricsQuery'])},
+    ),
+}
 
 
 def normalized_config(config):
@@ -92,85 +188,33 @@ def normalized_config(config):
     return config
 
 
+def _apply_reviewed_transition(expected, metric, label, changes):
+    rule = next((rule for rule in expected['externalRules'] if rule['name']['as'] == metric), None)
+    if rule is None:
+        raise ValueError(f'Unexpected live {label} rule: reconcile and review first')
+    for field, queries in changes.items():
+        if rule.get(field) not in queries:
+            raise ValueError(f'Unexpected live {label} {field}: reconcile and review first')
+        rule[field] = queries[-1]
+
+
 def expected_config(live):
+    """Captured live rules plus reviewed transitions and pinned additions."""
     expected = copy.deepcopy(live)
-    seals = [rule for rule in expected['externalRules'] if rule['name']['as'] == RECORD_SEAL_RULE['name']['as']]
-    if seals and seals != [RECORD_SEAL_RULE]:
-        raise ValueError('Unexpected live record seal rule: reconcile and review first')
-    if not seals:
-        expected['externalRules'].append(copy.deepcopy(RECORD_SEAL_RULE))
-    rule = next(
-        rule
-        for rule in expected['externalRules']
-        if rule['name']['as'] == 'backend_listen_active_ws_connections_per_pod'
-    )
-    changes = {
-        'seriesQuery': (
-            'backend_listen_active_ws_connections',
-            'backend_listen_active_ws_connections{listen_track!="canary"}',
-        ),
-        'metricsQuery': (
-            'avg(backend_listen_active_ws_connections{job="backend-listen-metrics"})',
-            'avg(backend_listen_active_ws_connections{job="backend-listen-metrics",listen_track!="canary"})',
-        ),
-    }
-    for field, (before, after) in changes.items():
-        if rule[field] not in (before, after):
-            raise ValueError(f'Unexpected live listen {field}: reconcile and review first')
-        rule[field] = after
-    gpu_rules = [rule for rule in expected['externalRules'] if rule['name']['as'] == 'parakeet_gpu_utilization']
-    if len(gpu_rules) != 1:
-        raise ValueError('Unexpected live Parakeet GPU rule count: reconcile and review first')
-    gpu = gpu_rules[0]
-    gpu_changes = {
-        'seriesQuery': (
-            'DCGM_FI_DEV_GPU_UTIL{namespace!=""}',
-            'DCGM_FI_DEV_GPU_UTIL{container="parakeet",namespace!=""}',
-        ),
-        'metricsQuery': (
-            'avg(avg_over_time(DCGM_FI_DEV_GPU_UTIL{<<.LabelMatchers>>}[1m]))',
-            'avg(avg_over_time(DCGM_FI_DEV_GPU_UTIL{container="parakeet",<<.LabelMatchers>>}[1m]))',
-        ),
-    }
-    for field, (before, after) in gpu_changes.items():
-        if gpu.get(field) not in (before, after):
-            raise ValueError(f'Unexpected live Parakeet GPU {field}: reconcile and review first')
-        gpu[field] = after
-    nllb = [rule for rule in expected['externalRules'] if rule['name']['as'] == NLLB_RULE['name']['as']]
-    if nllb and nllb != [NLLB_RULE]:
-        raise ValueError('Unexpected live NLLB rule: reconcile and review first')
-    if not nllb:
-        expected['externalRules'].append(copy.deepcopy(NLLB_RULE))
-    pipeline = [rule for rule in expected['externalRules'] if rule['name']['as'] == BATCH_PIPELINE_RULE['name']['as']]
-    if pipeline and pipeline != [BATCH_PIPELINE_RULE]:
-        raise ValueError('Unexpected live batch pipeline queue rule: reconcile and review first')
-    if not pipeline:
-        expected['externalRules'].append(copy.deepcopy(BATCH_PIPELINE_RULE))
-    capacity = [
-        rule for rule in expected['externalRules'] if rule['name']['as'] == BATCH_PIPELINE_CAPACITY_RULE['name']['as']
-    ]
-    if capacity and capacity != [BATCH_PIPELINE_CAPACITY_RULE]:
-        raise ValueError('Unexpected live batch pipeline capacity rule: reconcile and review first')
-    if not capacity:
-        expected['externalRules'].append(copy.deepcopy(BATCH_PIPELINE_CAPACITY_RULE))
-    chain = [
-        rule for rule in expected['externalRules'] if rule['name']['as'] == BATCH_PIPELINE_CHAIN_RULE['name']['as']
-    ]
-    if chain and chain != [BATCH_PIPELINE_CHAIN_RULE]:
-        raise ValueError('Unexpected live batch pipeline chain rule: reconcile and review first')
-    if not chain:
-        expected['externalRules'].append(copy.deepcopy(BATCH_PIPELINE_CHAIN_RULE))
-    batch = [rule for rule in expected['rules'] if rule['name']['as'] == DIARIZER_BATCH_RULE['name']['as']]
-    if batch and batch != [DIARIZER_BATCH_RULE]:
-        raise ValueError('Unexpected live batch queue rule: reconcile and review first')
-    if not batch:
-        expected['rules'].append(copy.deepcopy(DIARIZER_BATCH_RULE))
-    for queue_rule in PARAKEET_QUEUE_RULES:
-        existing = [r for r in expected['rules'] if r['name']['as'] == queue_rule['name']['as']]
-        if existing and existing != [queue_rule]:
-            raise ValueError('Unexpected live Parakeet queue rule: reconcile and review first')
+    for metric, (label, changes) in REVIEWED_TRANSITIONS.items():
+        _apply_reviewed_transition(expected, metric, label, changes)
+    shadow = [r for r in expected['externalRules'] if r['name']['as'] == CLAIMABLE_RULE['name']['as']]
+    if not shadow:
+        expected['externalRules'].append(copy.deepcopy(CLAIMABLE_RULE))
+    elif shadow != [CLAIMABLE_RULE]:
+        raise ValueError('Unexpected live claimable shadow rule: reconcile and review first')
+    for slot_b_rule in SLOT_B_LISTEN_RULES:
+        name = slot_b_rule['name']['as']
+        existing = [rule for rule in expected['externalRules'] if rule['name']['as'] == name]
+        if existing and existing != [slot_b_rule]:
+            raise ValueError('Unexpected live Listen slot B rule: reconcile and review first')
         if not existing:
-            expected['rules'].append(copy.deepcopy(queue_rule))
+            expected['externalRules'].append(copy.deepcopy(slot_b_rule))
     return normalized_config(expected)
 
 
@@ -229,15 +273,137 @@ def compare(rendered, configmap, deployment, apiservices, allow_reviewed_changes
     return reports, errors
 
 
+# The only rules a rollback may drop: the additions this reviewed upgrade
+# introduces (shadow claimable rule and Listen slot B rules).
+ROLLBACK_REMOVABLE_RULES = frozenset(
+    {CLAIMABLE_RULE['name']['as'], *(rule['name']['as'] for rule in SLOT_B_LISTEN_RULES)}
+)
+
+
+def _rule_names(config):
+    return {rule['name']['as'] for key in ('rules', 'externalRules') for rule in config.get(key, [])}
+
+
+def hpa_adapter_metric_names(hpas):
+    """External and Pods metric names the captured live HPAs consume.
+
+    Both metric kinds resolve to adapter rules, so a rollback target that
+    drops one strands a serving HPA regardless of ROLLBACK_REMOVABLE_RULES.
+    """
+    names = set()
+    for hpa in hpas.get('items', []):
+        for metric in hpa.get('spec', {}).get('metrics', []):
+            kind = metric.get('type', '').lower()
+            if kind in ('external', 'pods'):
+                names.add(metric[kind]['metric']['name'])
+    return names
+
+
+def hpa_metric_read_paths(hpas, served_names):
+    """kubectl --raw read paths for the adapter-served metrics the live HPAs consume.
+
+    Only names in served_names produce a path: live HPAs may reference
+    reviewed held-back rules the adapter does not serve yet, and those reads
+    can never return items.
+    """
+    paths = set()
+    for hpa in hpas.get('items', []):
+        namespace = hpa['metadata']['namespace']
+        for metric in hpa.get('spec', {}).get('metrics', []):
+            kind = metric.get('type')
+            if kind == 'External':
+                name = metric['external']['metric']['name']
+                if name in served_names:
+                    paths.add(f'/apis/external.metrics.k8s.io/v1beta1/namespaces/{namespace}/{name}')
+            elif kind == 'Pods':
+                name = metric['pods']['metric']['name']
+                if name in served_names:
+                    paths.add(f'/apis/custom.metrics.k8s.io/v1beta1/namespaces/{namespace}/pods/*/{name}')
+    return sorted(paths)
+
+
+def rollback_errors(target, configmap, deployment, apiservices, hpas):
+    """A stored rollback target must keep every live rule except reviewed additions,
+    every metric a live HPA consumes, the live Deployment arguments and both
+    live APIService specs."""
+    errors = []
+    maps = [obj for obj in target if obj['kind'] == 'ConfigMap' and 'config.yaml' in obj.get('data', {})]
+    if len(maps) != 1:
+        return ['Rollback target has no single adapter rules ConfigMap; HOLD the rollback']
+    target_names = _rule_names(yaml.safe_load(maps[0]['data']['config.yaml']))
+    live_names = _rule_names(yaml.safe_load(configmap['data']['config.yaml']))
+    missing = live_names - target_names
+    missing -= ROLLBACK_REMOVABLE_RULES
+    if missing:
+        errors.append(f'Rollback target drops live rules {sorted(missing)}; HOLD the rollback')
+    # Only metrics the live adapter serves can gate the rollback: HPAs may
+    # reference reviewed held-back rules before their rollout lands them.
+    unserved = (hpa_adapter_metric_names(hpas) & live_names) - target_names
+    if unserved:
+        errors.append(f'Rollback target drops rules live HPAs consume {sorted(unserved)}; HOLD the rollback')
+    deployments = [obj for obj in target if obj['kind'] == 'Deployment']
+    live_args = deployment['spec']['template']['spec']['containers'][0]['args']
+    if len(deployments) != 1 or deployments[0]['spec']['template']['spec']['containers'][0]['args'] != live_args:
+        errors.append('Rollback target Deployment arguments differ from live; HOLD the rollback')
+    target_apis = {obj['metadata']['name']: api_spec(obj) for obj in target if obj['kind'] == 'APIService'}
+    live_apis = {obj['metadata']['name']: api_spec(obj) for obj in apiservices['items']}
+    if set(target_apis) != API_SERVICES or target_apis != live_apis:
+        errors.append('Rollback target APIService specs differ from live or are incomplete; HOLD the rollback')
+    return errors
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('rendered', 'configmap', 'deployment', 'apiservices'):
-        parser.add_argument(f'--{name}', required=True, type=Path)
+        parser.add_argument(f'--{name}', type=Path)
+    parser.add_argument(
+        '--hpas',
+        type=Path,
+        help='captured kubectl get hpa -A -o json; required with --rollback-target and --hpa-reads',
+    )
     parser.add_argument(
         '--require-live-config', action='store_true', help='require exact live rules for rollback review'
     )
+    parser.add_argument(
+        '--rollback-target',
+        action='store_true',
+        help='check a stored rollback target (--rendered) keeps live rules, Deployment args and APIServices',
+    )
+    parser.add_argument(
+        '--hpa-reads',
+        action='store_true',
+        help='print the kubectl --raw read path for every adapter-served metric a live HPA consumes',
+    )
     args = parser.parse_args()
+    if args.hpa_reads:
+        if args.hpas is None or args.configmap is None:
+            parser.error('--hpa-reads requires --hpas and --configmap')
+        configmap = yaml.safe_load(args.configmap.read_text())
+        served = _rule_names(yaml.safe_load(configmap['data']['config.yaml']))
+        for path in hpa_metric_read_paths(json.load(args.hpas.open()), served):
+            print(path)
+        return False
+    missing = [name for name in ('rendered', 'configmap', 'deployment', 'apiservices') if getattr(args, name) is None]
+    if missing:
+        parser.error('the following arguments are required: ' + ', '.join(f'--{name}' for name in missing))
     rendered = [obj for obj in yaml.safe_load_all(args.rendered.read_text()) if obj]
+    if args.rollback_target:
+        if args.require_live_config:
+            parser.error('--rollback-target and --require-live-config are exclusive')
+        if args.hpas is None:
+            parser.error('--rollback-target requires --hpas (kubectl get hpa -A -o json)')
+        errors = rollback_errors(
+            rendered,
+            yaml.safe_load(args.configmap.read_text()),
+            yaml.safe_load(args.deployment.read_text()),
+            yaml.safe_load(args.apiservices.read_text()),
+            json.load(args.hpas.open()),
+        )
+        for error in errors:
+            print(f'DRIFT: {error}')
+        if not errors:
+            print('PASS: rollback target keeps live rules, Deployment args and APIService specs.')
+        return bool(errors)
     reports, errors = compare(
         rendered,
         yaml.safe_load(args.configmap.read_text()),

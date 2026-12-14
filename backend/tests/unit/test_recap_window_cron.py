@@ -1,6 +1,6 @@
 """The scheduled recap covers everything since the previous recap (RECAP_WINDOW_MODE default)."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -8,7 +8,12 @@ import pytest
 
 import utils.other.notifications as notif
 
-PREVIOUS_END = '2026-12-02T15:10:13+00:00'
+RUN_NOW = datetime(2026, 12, 3, 22, 0, tzinfo=timezone.utc)
+
+
+def _previous_end() -> datetime:
+    # Keep the previous recap strictly within the 7-day since_last cap regardless of wall-clock date.
+    return (datetime.now(timezone.utc) - timedelta(hours=24)).replace(microsecond=0)
 
 
 class _Convo:
@@ -16,13 +21,17 @@ class _Convo:
     discarded = False
     apps_results: list = []
 
-    def __init__(self, cid):
+    def __init__(self, cid, created_at):
         self.id = cid
-        self.structured = SimpleNamespace(overview='Worked on the bench.')
+        self.created_at = created_at
+        self.structured = SimpleNamespace(title='Bench', category='other', overview='Worked on the bench.')
 
 
 @pytest.fixture
 def fakes(monkeypatch):
+    previous_end = _previous_end()
+    previous_end_iso = previous_end.isoformat()
+    previous_date = previous_end.strftime('%Y-%m-%d')
     monkeypatch.delenv('RECAP_WINDOW_MODE', raising=False)
     monkeypatch.setattr(notif.daily_summaries_db, 'set_daily_summary_generation_status', MagicMock())
     monkeypatch.setattr(notif, 'try_acquire_daily_summary_lock', lambda *_a, **_k: True)
@@ -31,7 +40,7 @@ def fakes(monkeypatch):
     monkeypatch.setattr(
         notif.daily_summaries_db,
         'get_daily_summaries',
-        lambda *_a, **_k: [{'date': '2026-12-02', 'window_end': PREVIOUS_END, 'carry_conversation_ids': ['busy']}],
+        lambda *_a, **_k: [{'date': previous_date, 'window_end': previous_end_iso, 'carry_conversation_ids': ['busy']}],
     )
     reads = []
 
@@ -45,7 +54,7 @@ def fakes(monkeypatch):
         'get_conversations_by_id',
         lambda uid, ids: [{'id': i, 'status': 'completed'} for i in ids],
     )
-    monkeypatch.setattr(notif, 'deserialize_conversations', lambda rows: [_Convo(r['id']) for r in rows])
+    monkeypatch.setattr(notif, 'deserialize_conversations', lambda rows: [_Convo(r['id'], previous_end) for r in rows])
     generated = []
 
     def generate(uid, conversations, date_str, start, end, **_k):
@@ -63,7 +72,7 @@ def fakes(monkeypatch):
         return None
 
     monkeypatch.setattr(notif, 'day_summary_webhook', webhook)
-    return SimpleNamespace(reads=reads, generated=generated, created=created)
+    return SimpleNamespace(reads=reads, generated=generated, created=created, previous_end=previous_end)
 
 
 def test_scheduled_recap_reads_since_the_previous_recap(fakes, monkeypatch):
@@ -72,7 +81,7 @@ def test_scheduled_recap_reads_since_the_previous_recap(fakes, monkeypatch):
 
     notif._send_summary_notification(('u1', [], 'America/New_York'))
 
-    start = datetime.fromisoformat(PREVIOUS_END)
+    start = fakes.previous_end
     assert [r[0] for r in fakes.reads] == ['started_at']
     assert all(r[1] == start for r in fakes.reads)
     [run] = fakes.generated
@@ -89,7 +98,7 @@ def test_kill_switch_restores_the_calendar_day(fakes, monkeypatch):
     monkeypatch.setenv('RECAP_WINDOW_MODE', 'calendar_day')
     monkeypatch.setattr(notif, '_backfill_recent_daily_summaries', MagicMock())
 
-    notif._send_summary_notification(('u1', [], 'UTC', datetime(2026, 12, 3, 22, 0, tzinfo=timezone.utc)))
+    notif._send_summary_notification(('u1', [], 'UTC', RUN_NOW))
 
     assert [r[0] for r in fakes.reads] == ['started_at']
     assert 'window_start' not in fakes.created[0]

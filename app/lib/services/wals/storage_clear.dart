@@ -101,14 +101,16 @@ class StorageAmounts {
         otherUnuploadedSeconds += seconds;
       }
     }
-    // While the pendant is being read its virtual row can be unlisted; the
-    // fresh INFO backlog is the same audio, so show it rather than nothing.
+    // Fresh INFO supplies the duration when the pendant inventory has none.
+    // An unlisted backlog contributes one row to the counts.
     final fresh = freshDeviceSeconds ?? 0;
-    if (devicePendingCount == 0 && fresh > 0) {
+    if (devicePending == 0 && fresh > 0) {
       devicePending = fresh;
-      devicePendingCount++;
-      allCount++;
       allSeconds += fresh;
+      if (devicePendingCount == 0) {
+        devicePendingCount++;
+        allCount++;
+      }
     }
     return StorageAmounts(
       uploadedSeconds: uploadedSeconds,

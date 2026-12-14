@@ -49,6 +49,21 @@ class RecordingInventoryRow {
   final bool onDeviceOnly, holdForUser;
 }
 
+/// What one custody row says about who owns this phone's audio.
+enum _OwnerEvidence { same, foreign, unknown }
+
+/// `unknown` is a row with no account recorded: unstamped, or the anonymous
+/// `legacy` marker. Only `foreign` names a different account.
+_OwnerEvidence _ownerEvidence(String? owner, String currentOwner) {
+  if (owner == null || owner.isEmpty || owner == 'legacy') return _OwnerEvidence.unknown;
+  return owner == currentOwner ? _OwnerEvidence.same : _OwnerEvidence.foreign;
+}
+
+/// Whether [owner] names an account other than [currentOwner]. The census and
+/// the adoption commit fence must agree, so both use this rule.
+bool ownerIsAnotherAccount(String? owner, String currentOwner) =>
+    _ownerEvidence(owner, currentOwner) == _OwnerEvidence.foreign;
+
 /// Concurrent stats per batch while walking a recordings directory.
 const _statConcurrency = 64;
 
@@ -785,11 +800,12 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
         for (final row in entry.value)
           if (_reference(row, documents) case final ref?) ref,
   };
-  // Historical preference/job references have no owner stamp; they must not
-  // disappear from phone-wide ownership proof merely because they are legacy.
+  // Ownerless rows (legacy preferences/jobs, pre-upgrade index rows, anonymous
+  // capture) are no evidence either way; only a different account's trace
+  // blocks adoption (David, 2026-12-09, SCA-7373).
   final ownerBuckets = buckets.entries.where((e) => e.key != 'boot_journal');
   final singleOwner = currentOwner.isNotEmpty &&
-      ownerBuckets.expand((e) => e.value).every((r) => r.owner == currentOwner) &&
+      ownerBuckets.expand((e) => e.value).every((r) => !ownerIsAnotherAccount(r.owner, currentOwner)) &&
       buckets.entries
           .where((e) => const {
                 'active',
@@ -802,7 +818,7 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
                 'index_journal'
               }.contains(e.key))
           .expand((e) => e.value)
-          .any((r) => r.owner == currentOwner);
+          .any((r) => _ownerEvidence(r.owner, currentOwner) == _OwnerEvidence.same);
   final complete = summary['orphan_census_complete'] == true;
   // A reference that differs only in case (or directory alias) can name the same file on
   // case-insensitive storage. Reserve by case-folded basename so such a file is never an orphan.
@@ -838,8 +854,39 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
     'frame_files_read': classified.reads,
     'frame_cache_hits': classified.hits,
   };
-  final census =
-      RecordingOrphanCensus(summary, classified.files, sourceDirectories, metadata, currentOwner, classified.cache);
+  // Audio only a quarantined index names: the loader set that index aside, so no recording row
+  // lists the file, while its reference above keeps the file from adoption and reclaim. Listed for
+  // the read-only export alone; nothing above changes because of it.
+  final liveReferences = <String>{
+    ...receiptReferences,
+    for (final entry in buckets.entries)
+      if (!const {'boot_journal', 'capture_committed', 'quarantine_index'}.contains(entry.key))
+        for (final row in entry.value)
+          if (_reference(row, documents) case final ref?) ref,
+  };
+  final liveNames = {for (final r in liveReferences) path.basename(r).toLowerCase()};
+  final quarantinedOwners = <String, _OwnerEvidence>{};
+  for (final row in buckets['quarantine_index'] ?? const <RecordingInventoryRow>[]) {
+    pace?.checkpoint();
+    final ref = _reference(row, documents);
+    if (ref == null || !audio.containsKey(ref) || !_audio(path.basename(ref))) continue;
+    if (liveReferences.contains(ref) || liveNames.contains(path.basename(ref).toLowerCase())) continue;
+    // Another account's row wins; then one naming the signed-in account.
+    final evidence = {quarantinedOwners[ref], _ownerEvidence(row.owner, currentOwner)};
+    quarantinedOwners[ref] = evidence.contains(_OwnerEvidence.foreign)
+        ? _OwnerEvidence.foreign
+        : evidence.contains(_OwnerEvidence.same)
+            ? _OwnerEvidence.same
+            : _OwnerEvidence.unknown;
+  }
+  final census = RecordingOrphanCensus(
+      summary, classified.files, sourceDirectories, metadata, currentOwner, classified.cache,
+      quarantinedIndexAudio: [
+        for (final entry in quarantinedOwners.entries)
+          QuarantinedIndexAudio(entry.key, audio[entry.key]!.bytes,
+              namesAnotherAccount: entry.value == _OwnerEvidence.foreign,
+              namesThisAccount: entry.value == _OwnerEvidence.same),
+      ]);
   if (audit) {
     try {
       final journalReadable = await _dryRunJournalReadable(documents);

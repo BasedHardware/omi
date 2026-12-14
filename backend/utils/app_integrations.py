@@ -67,6 +67,12 @@ from utils.llms.memory import get_prompt_memories
 from database.vector_db import query_vectors_by_metadata
 import database.conversations as conversations_db
 from database.account_deletion_marker import account_deletion_blocks_user_work
+from utils.app_integration_ownership import AppIntegrationAccountBlocked, AppIntegrationOwnershipLost
+from database.pushd_app_integration_claims import (
+    guarded_incr,
+    guarded_set,
+    publish_proactive_message,
+)
 from utils.conversations.render import conversation_to_dict, redact_conversation_for_integration, serialize_datetimes
 from utils.log_sanitizer import sanitize
 from utils.journey_metrics_contract import ClientKind, bounded_client_kind, resolve_client_kind
@@ -422,10 +428,13 @@ async def trigger_realtime_integrations(
     source: str | None = None,
     *,
     client_kind: ClientKind = 'unknown',
+    ownership=None,
 ):
     logger.debug(f"trigger_realtime_integrations {uid}")
     """REALTIME STREAMING"""
-    if await run_blocking(db_executor, account_deletion_blocks_user_work, uid):
+    if ownership is not None:
+        await ownership.check()
+    elif await run_blocking(db_executor, account_deletion_blocks_user_work, uid):
         return {}
     return await _async_trigger_realtime_integrations(
         uid,
@@ -433,6 +442,7 @@ async def trigger_realtime_integrations(
         conversation_id,
         source=source,
         client_kind=bounded_client_kind(client_kind),
+        ownership=ownership,
     )
 
 
@@ -535,7 +545,7 @@ def _proactive_daily_cap_reached(uid: str) -> bool:
     return (get_daily_notification_count(uid, _user_day_zone(uid)) or 0) >= MAX_DAILY_NOTIFICATIONS
 
 
-def _process_proactive_notification(uid: str, app: App, data):
+def _process_proactive_notification(uid: str, app: App, data, ownership=None):
     """Process proactive notifications for external/third-party apps.
 
     ``data`` is the webhook response's ``notification`` object. The realtime
@@ -547,7 +557,11 @@ def _process_proactive_notification(uid: str, app: App, data):
     ERROR level, which is the exact signature this guard used to emit for
     every no-notification webhook response in production.
     """
-    if account_deletion_blocks_user_work(uid) or not generated_compute_allowed(uid, 'app_integration'):
+    if ownership is not None:
+        ownership.check_sync()
+    elif account_deletion_blocks_user_work(uid):
+        return None
+    if not generated_compute_allowed(uid, 'app_integration'):
         return None
     if not app.has_capability("proactive_notification"):
         logger.error(f"App {app.id} lacks proactive_notification capability {uid}")
@@ -591,12 +605,17 @@ def _process_proactive_notification(uid: str, app: App, data):
         # absent so the len()/replace() below cannot raise into the dispatch boundary's `except: pass`.
         prompt = ''
     if len(prompt) > max_prompt_char_limit:
-        send_app_notification(
-            uid,
-            app.name,
-            app.id,
-            f"Prompt too long: {len(prompt)}/{max_prompt_char_limit} characters. Please shorten.",
-        )
+        if ownership is None or ownership.begin_sync(f'app:{app.id}:prompt_too_long_fcm'):
+            if ownership is not None:
+                ownership.check_sync()
+            send_app_notification(
+                uid,
+                app.name,
+                app.id,
+                f"Prompt too long: {len(prompt)}/{max_prompt_char_limit} characters. Please shorten.",
+            )
+            if ownership is not None:
+                ownership.finish_sync(f'app:{app.id}:prompt_too_long_fcm')
         logger.info(f"App {app.id}, prompt too long, length: {len(prompt)}/{max_prompt_char_limit} {uid}")
         return None
 
@@ -604,16 +623,23 @@ def _process_proactive_notification(uid: str, app: App, data):
     params = [param for param in params if isinstance(param, str)] if isinstance(params, list) else []
     filter_scopes = app.filter_proactive_notification_scopes(params)
 
+    if ownership is not None and not ownership.begin_sync(f'app:{app.id}:proactive_processor'):
+        return None
+
     user_name, user_facts = get_prompt_memories(uid)
 
     context = None
     if 'user_context' in filter_scopes:
+        if ownership is not None:
+            ownership.check_sync()
         memories = _retrieve_contextual_memories(uid, data.get('context') or {})
         if len(memories) > 0:
             context = conversations_to_string(deserialize_conversations(memories))
 
     chat_messages = []
     if 'user_chat' in filter_scopes:
+        if ownership is not None:
+            ownership.check_sync()
         # Skip any malformed/legacy stored message rather than letting one bad record raise a
         # ValidationError that aborts the whole notification. The sole caller swallows exceptions
         # from here, so an unguarded build silently dropped the proactive notification every run
@@ -635,18 +661,59 @@ def _process_proactive_notification(uid: str, app: App, data):
             )
     prompt = prompt.replace('    ', '').strip()
 
+    if ownership is not None:
+        ownership.check_sync()
     with track_usage(uid, Features.PROACTIVE_NOTIFICATION):
         message = get_llm('app_integration').invoke(prompt).content
+    if ownership is not None:
+        # A non-cancellable provider call may finish after lease loss. Its output
+        # is discarded before any user-facing effect.
+        ownership.check_sync()
     if not message or len(message) < min_message_char_limit:
         logger.info(f"Plugins {app.id}, message too short {uid}")
         return None
 
-    send_app_notification(uid, app.name, app.id, message)
+    fcm_effect = f'app:{app.id}:proactive_fcm'
+    if ownership is None or ownership.begin_sync(fcm_effect):
+        if ownership is not None:
+            ownership.check_sync()
+        send_app_notification(uid, app.name, app.id, message)
+        if ownership is not None:
+            ownership.finish_sync(fcm_effect)
+    else:
+        return None
 
-    _set_proactive_noti_sent_at(uid, app)
+    rate_effect = f'app:{app.id}:proactive_rate_limit'
+    if ownership is None or ownership.begin_sync(rate_effect):
+        if ownership is not None:
+            ownership.check_sync()
+            ts = int(time.time())
+            if not guarded_set(
+                ownership.claim,
+                rate_effect,
+                f'{uid}:{app.id}:proactive_noti_sent_at',
+                ts,
+                PROACTIVE_NOTI_LIMIT_SECONDS,
+            ):
+                raise AppIntegrationOwnershipLost('pushd app integration token cannot set rate limit')
+            ownership.check_sync()
+            mem_db.set_proactive_noti_sent_at(uid, app_id=app.id, ts=ts, ttl=PROACTIVE_NOTI_LIMIT_SECONDS)
+        else:
+            _set_proactive_noti_sent_at(uid, app)
     # Count this against the user's daily proactive budget so mentor + app
     # notifications share one ceiling rather than each having their own.
-    incr_daily_notification_count(uid, _user_day_zone(uid))
+    count_effect = f'app:{app.id}:proactive_daily_count'
+    if ownership is None or ownership.begin_sync(count_effect):
+        if ownership is not None:
+            ownership.check_sync()
+            guarded_incr(
+                ownership.claim,
+                count_effect,
+                redis_db._daily_notification_key(uid, _user_day_zone(uid)),
+                172800,
+            )
+        else:
+            incr_daily_notification_count(uid, _user_day_zone(uid))
     return message
 
 
@@ -744,7 +811,10 @@ async def _async_trigger_realtime_integrations(
     source: str | None = None,
     *,
     client_kind: ClientKind = 'unknown',
+    ownership=None,
 ) -> dict:
+    if ownership is not None:
+        await ownership.check()
     apps: List[App] = await run_blocking(db_executor, get_available_apps, uid, enabled_only=True)
     filtered_apps = [app for app in apps if app.triggers_realtime() and app.enabled]
     if not filtered_apps:
@@ -755,9 +825,11 @@ async def _async_trigger_realtime_integrations(
     async def _single(app: App):
         if not app.external_integration.webhook_url:
             return
-
+        webhook_effect = f'app:{app.id}:webhook'
         if await run_blocking(db_executor, is_app_webhook_disabled, app.id):
             return
+        if ownership is not None:
+            await ownership.check()
 
         url = app.external_integration.webhook_url
         journey_attempt = ClientJourneyAttempt('app_webhook_delivery', bounded_client_kind(client_kind))
@@ -795,6 +867,10 @@ async def _async_trigger_realtime_integrations(
                 if transport:
                     headers.update(transport.delivery_headers(uid, url, payload))
                 client = get_pinned_delivery_client() if transport else get_webhook_client()
+                if ownership is not None:
+                    await ownership.check()
+                    if not await ownership.begin(webhook_effect):
+                        return
                 response = await client.post(
                     pinned_url,
                     json=payload,
@@ -803,6 +879,9 @@ async def _async_trigger_realtime_integrations(
                     follow_redirects=False,
                 )
             if response.status_code < 200 or response.status_code >= 300:
+                if ownership is not None:
+                    await ownership.finish(webhook_effect)
+                    await ownership.check()
                 journey_attempt.fail('upstream_rejected')
                 cb.record_failure()
                 error_str = f'HTTP {response.status_code}'
@@ -816,10 +895,18 @@ async def _async_trigger_realtime_integrations(
                 return
 
             journey_attempt.succeed()
+            if ownership is not None:
+                if not await ownership.finish(webhook_effect):
+                    raise AppIntegrationOwnershipLost('app integration request token was lost')
+                await ownership.check()
             cb.record_success()
+            if ownership is not None:
+                await ownership.check()
             await run_blocking(db_executor, record_app_webhook_success, app.id)
 
             if (app.uid is None or app.uid != uid) and conversation_id is not None:
+                if ownership is not None:
+                    await ownership.check()
                 await run_blocking(
                     db_executor,
                     record_app_usage,
@@ -834,12 +921,6 @@ async def _async_trigger_realtime_integrations(
                 if not response_data:
                     return
 
-                # message
-                message = response_data.get('message', '')
-                if message and len(message) > 5:
-                    await send_app_notification_async(uid, app.name, app.id, message)
-                    results[app.id] = message
-
                 # proactive_notification
                 # The webhook contract (docs/doc/developer/apps/Notifications.mdx)
                 # documents a response shape with no ``notification`` object —
@@ -847,7 +928,22 @@ async def _async_trigger_realtime_integrations(
                 # An absent notification is that documented no-op, not an error:
                 # skip dispatch instead of forwarding ``None`` into a processor
                 # whose old guard logged it at ERROR level on every such call.
-                if app.has_capability("proactive_notification") and 'notification' in response_data:
+                ordinary_message = response_data.get('message', '')
+                ordinary_ok = isinstance(ordinary_message, str) and len(ordinary_message) > 5
+                process_notification = app.has_capability("proactive_notification") and 'notification' in response_data
+                if ordinary_ok:
+                    if ownership is None:
+                        await send_app_notification_async(uid, app.name, app.id, ordinary_message)
+                        results[app.id] = ordinary_message
+                    else:
+                        effect = f'app:{app.id}:ordinary_fcm'
+                        if await ownership.begin(effect):
+                            await ownership.check()
+                            await send_app_notification_async(uid, app.name, app.id, ordinary_message)
+                            await ownership.finish(effect)
+                            results[app.id] = ordinary_message
+
+                if process_notification:
                     with track_usage(uid, Features.REALTIME_INTEGRATIONS):
                         message = await run_blocking(
                             postprocess_executor,
@@ -855,16 +951,29 @@ async def _async_trigger_realtime_integrations(
                             uid,
                             app,
                             response_data.get('notification'),
+                            ownership,
                         )
                     if message:
                         results[app.id] = message
             except Exception:
+                if ownership is not None:
+                    try:
+                        await ownership.check()
+                    except (AppIntegrationAccountBlocked, AppIntegrationOwnershipLost):
+                        raise
                 pass
 
+        except (AppIntegrationAccountBlocked, AppIntegrationOwnershipLost):
+            raise
         except Exception as e:
             journey_attempt.fail('upstream_timeout' if isinstance(e, TimeoutError) else 'provider_error')
             cb.record_failure()
             error_str = type(e).__name__
+            if ownership is not None:
+                try:
+                    await ownership.check()
+                except (AppIntegrationAccountBlocked, AppIntegrationOwnershipLost):
+                    raise
             action = await run_blocking(db_executor, record_app_webhook_failure, app.id, 0, error_str)
             await run_blocking(db_executor, _handle_webhook_health_action, app.id, action, error_str)
             logger.error(f"App integration error: {e}")
@@ -877,16 +986,44 @@ async def _async_trigger_realtime_integrations(
     for key, message in results.items():
         if not message:
             continue
-        messages.append(await run_blocking(db_executor, add_app_message, message, key, uid))
-        await run_blocking(
-            db_executor,
-            redis_db.publish_proactive_message,
-            uid,
-            key,
-            app_name_by_id.get(key, 'Omi'),
-            message,
-            conversation_id,
-        )
+        if ownership is None:
+            messages.append(await run_blocking(db_executor, add_app_message, message, key, uid))
+            await run_blocking(
+                db_executor,
+                redis_db.publish_proactive_message,
+                uid,
+                key,
+                app_name_by_id.get(key, 'Omi'),
+                message,
+                conversation_id,
+            )
+        else:
+            app_message_effect = f'app:{key}:chat_message'
+            if await ownership.begin(app_message_effect):
+                stored = await run_blocking(
+                    db_executor,
+                    add_app_message,
+                    message,
+                    key,
+                    uid,
+                    conversation_id,
+                    request_id=ownership.claim.request_id,
+                    owner_token=ownership.claim.token,
+                    owner_epoch=ownership.claim.epoch,
+                )
+                await ownership.finish(app_message_effect)
+                messages.append(stored)
+            publish_effect = f'app:{key}:listen_publish'
+            if await ownership.begin(publish_effect):
+                await run_blocking(
+                    db_executor,
+                    publish_proactive_message,
+                    ownership.claim,
+                    key,
+                    app_name_by_id.get(key, 'Omi'),
+                    message,
+                    conversation_id,
+                )
 
     return messages
 

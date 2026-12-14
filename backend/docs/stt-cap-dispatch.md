@@ -512,7 +512,7 @@ next sweep asks again:
 | Owner | 5h per UTC day, summaries included | `release_day_units` on the summary |
 | Batch route | Audio only: the owner is out of legacy sync (`legacy_dark.current_mode` is not `on`). While legacy serves the owner a hold would recover on the live Parakeet pool or a vendor, which the idle gate cannot see, so nothing is released (`legacy_route`) | `backlog_release.batch_serves` |
 | Normal priority | First 2.5h of a trial grant (RECENT) | `release_priority_units` |
-| Idle (other audio, DEEP) | Fresh + recent ready under 64 and deep ready under 32, below the 128 units that would add a replica at the 4-replica floor. No sample reads as not idle | `IdleGate` |
+| Idle (other audio, DEEP) | Of the units that came due in the last 24h, fresh + recent ready under 64 and deep ready under 32, below the 128 units that would add a replica at the 4-replica floor. Older ready units sit behind a head the privacy fence refuses (#27923), so they do not count. No sample reads as not idle | `IdleGate` |
 | Fleet | 20 audio-h/h and 400 audio-h per UTC day, Redis, fails closed | `database/backlog_release_budget.py` |
 
 DEEP-only flights time as `worker_flight_deep`, so the HPA's `worker_flight` chain
@@ -528,13 +528,22 @@ released backfill apart from fresh audio. Metric:
 A paid owner's tap expires at the monthly rollover only when recovery spends a
 finite allowance (Plus keeps the monthly tap, so prior consent never spends a new
 month). When the owner's current capacity is unlimited, the worker rolls an
-earlier month's unleased manual choice (`processing_backlog.rolls`,
+earlier month's unleased manual choice or upgrade release (`processing_backlog.rolls`,
 `database.processing_backlog.roll`) into the current month with a new token,
 period and cutoff, carrying any reservation to finish under its source's claim and
 receipts. This resumes choices parked by an earlier rollover without a new tap. A
 trial grant also rolls, whatever the capacity, keeping its remaining hours, cutoff
-and cursors, since the daily limit can carry it past the month's end. A conversion
-never rolls. New recordings after reset process normally; older held audio
+and cursors, since the daily limit can carry it past the month's end. An upgrade
+release rolls only on an unlimited plan and stays automatic (throttled); the Mac app
+has no Process button to resume it. The roll transaction re-checks the row against
+the caller's plan read, a rolled choice stops (back to the Process button) if the
+owner later moves to a finite plan (a reservation carried by the roll finishes first, once,
+under its source's idempotent claim), `BACKLOG_RELEASE_ENABLED=false` stops a release
+before it rolls and shows the Process button, and
+`BACKLOG_UPGRADE_RELEASE_ROLLS_ENABLED=false` stops new rolls of upgrade releases (holds
+stay held; one already rolled into this month keeps going unless the release kill switch is off).
+Rows rolled before `rolled_into` existed carry no marker, so a manual tap rolled on Dec 1, 2026
+keeps the old behaviour on a finite plan until the next roll. New recordings after reset process normally; older held audio
 and deferred text stay waiting. For every explicitly chosen provider request, current
 funded allowance and the existing hard abuse restrictions must pass again before
 every new recovered provider request. Already persisted receipts can settle at

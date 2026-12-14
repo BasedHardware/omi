@@ -12,7 +12,7 @@ Usage:
 The script is read-only. It does not repair users.
 
 The Firestore target follows ``FIRESTORE_DATABASE_ID`` (``omi-uc1`` after the SCA-6184
-single-region cutover) and falls back to ``(default)`` for the historical nam5 database.
+single-region cutover). The production project defaults to ``omi-uc1``.
 The database it read is recorded in the output so a run can name it.
 """
 
@@ -41,19 +41,15 @@ from config.plan_catalog import (  # noqa: E402 - path bootstrap above is intent
     RECOGNIZED_STRIPE_PRICE_PLAN_TYPES,
 )
 
+from database.firestore_target import PROD_PROJECT, resolve_database_id  # noqa: E402
+
 DEFAULT_PRICE_TO_PLAN = {price_id: plan.value for price_id, plan in RECOGNIZED_STRIPE_PRICE_PLAN_TYPES.items()}
 ENV_PRICE_PLAN_KEYS = {env_var: plan.value for env_var, plan in BILLING_ENV_VAR_PLAN_TYPES.items()}
 PAID_PLANS = set(PAID_PLAN_IDS)
 
 
-def firestore_database() -> str:
-    """The Firestore database this run reads.
-
-    Mirrors ``backend/scripts/finops/run_unit_cost.py``: an unset variable keeps the
-    historical ``(default)`` (nam5) target, and the value is recorded in the output
-    so a readback names the database it actually read.
-    """
-    return os.environ.get("FIRESTORE_DATABASE_ID") or "(default)"
+def firestore_database(project: str = PROD_PROJECT, database: str | None = None) -> str:
+    return resolve_database_id(project, database)
 
 
 @dataclass
@@ -181,10 +177,12 @@ def build_stripe_source_of_truth(
     return by_uid, skipped
 
 
-def compare_firestore(project: str, stripe_by_uid: dict[str, StripeSub]) -> list[Mismatch]:
+def compare_firestore(
+    project: str, stripe_by_uid: dict[str, StripeSub], *, database: str | None = None
+) -> list[Mismatch]:
     from google.cloud import firestore
 
-    db = firestore.Client(project=project, database=firestore_database())
+    db = firestore.Client(project=project, database=firestore_database(project, database))
     mismatches: list[Mismatch] = []
 
     for uid, stripe_sub in sorted(stripe_by_uid.items()):
@@ -251,7 +249,8 @@ def compare_firestore(project: str, stripe_by_uid: dict[str, StripeSub]) -> list
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--project", default=os.getenv("GOOGLE_CLOUD_PROJECT", "based-hardware"))
+    parser.add_argument("--project", default=os.getenv("GOOGLE_CLOUD_PROJECT", PROD_PROJECT))
+    parser.add_argument("--database")
     parser.add_argument(
         "--statuses", nargs="+", default=["active", "trialing"], help="Stripe subscription statuses to scan"
     )
@@ -261,17 +260,22 @@ def main() -> int:
     )
     args = parser.parse_args()
 
+    try:
+        database = firestore_database(args.project, args.database)
+    except ValueError as error:
+        parser.error(str(error))
+
     api_key = os.getenv("STRIPE_API_KEY")
     if not api_key:
         print("STRIPE_API_KEY is required", file=sys.stderr)
         return 2
 
     stripe_by_uid, skipped = build_stripe_source_of_truth(api_key, args.statuses)
-    mismatches = compare_firestore(args.project, stripe_by_uid)
+    mismatches = compare_firestore(args.project, stripe_by_uid, database=database)
 
     result = {
         "project": args.project,
-        "firestore_database": firestore_database(),
+        "firestore_database": database,
         "scanned_at": datetime.now(timezone.utc).isoformat(),
         "stripe_statuses": args.statuses,
         "stripe_paid_uid_count": len(stripe_by_uid),

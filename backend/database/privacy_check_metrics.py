@@ -213,7 +213,6 @@ _INELIGIBLE_CALLERS = frozenset(
         'utils.batch_pipeline.retention',
         'utils.enrichment.custody',
         'utils.enrichment.redrive',
-        'utils.sync.completed_status',
         'utils.sync.retired_handle_ack',
     }
 )

@@ -9,10 +9,14 @@ Usage:
 Optional: --page-size 5000 --project based-hardware --collection llm_gateway_attempts
 """
 
-import argparse, collections, csv, hashlib, json, os, subprocess, sys, time, urllib.error, urllib.request
+import argparse, collections, csv, json, os, subprocess, sys, time, urllib.error, urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
+from database.firestore_target import PROD_DATABASE, PROD_PROJECT, resolve_database_id  # noqa: E402
+
 import auth_http  # noqa: E402
+from finops_uid import uid_hash  # noqa: E402
 
 PROJECT_DEFAULT = "based-hardware"
 COLLECTION_DEFAULT = "llm_gateway_attempts"
@@ -97,11 +101,10 @@ def i(v):
 
 
 class Api:
-    def __init__(self, project, collection, timeout=300):
-        database = os.environ.get("FIRESTORE_DATABASE_ID") or "(default)"
-        # Keep in step with backend/utils/staging_fence.PROD_FIRESTORE_DATABASES.
-        if database not in ("(default)", "omi-uc1"):
-            raise SystemExit("FIRESTORE_DATABASE_ID=%r is not a production database" % database)
+    def __init__(self, project, collection, timeout=300, *, database=None):
+        database = resolve_database_id(project, database)
+        if project == PROD_PROJECT and database != PROD_DATABASE:
+            raise SystemExit(f"FinOps requires Firestore database {PROD_DATABASE}")
         self.base = "https://firestore.googleapis.com/v1/projects/%s/databases/%s/documents" % (project, database)
         self.collection = collection
         self.timeout = timeout
@@ -208,7 +211,7 @@ class DayAgg:
     def add(self, f):
         plat = sval(f.get("app_platform")) or UNATTR
         uid = sval(f.get("user_uid"))
-        uh = hashlib.sha256(uid.encode()).hexdigest()[:16] if uid else "anonymous"
+        uh = uid_hash(uid) if uid else "anonymous"
         cost = i(sval(f.get("estimated_cost_micro_usd")))
         tier = s(sval(f.get("subscription_tier")))
         plan = s(sval(f.get("plan_id")))
@@ -421,11 +424,15 @@ def main():
     p.add_argument("--dates", nargs="+", required=True)
     p.add_argument("--page-size", type=int, default=5000)
     p.add_argument("--project", default=PROJECT_DEFAULT)
+    p.add_argument("--database")
     p.add_argument("--collection", default=COLLECTION_DEFAULT)
     p.add_argument("--max-day-seconds", type=float, default=1500.0)
     a = p.parse_args()
     os.makedirs(a.out, exist_ok=True)
-    api = Api(a.project, a.collection)
+    try:
+        api = Api(a.project, a.collection, database=a.database)
+    except ValueError as error:
+        p.error(str(error))
     for d in a.dates:
         el = run_day(api, d, a.out, a.page_size)
         if el > a.max_day_seconds:

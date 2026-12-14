@@ -12,8 +12,12 @@ from config.plan_catalog import configured_ladder_prices, validate_ladder_price
 from database.fsr_read_cache import fresh_reader, fresh_reads
 import database.play_subscriptions as play_subscriptions_db
 from utils import new_owner_offer, play_stripe_guard
+from utils.billing_reads import billing_read_budget, read_billing_db, read_billing_stripe, run_billing_read, stripe_read
 from config import prepaid_code_redeem as prepaid_code_config
 from config import play_billing as play_billing_config
+from config import prepaid_year
+from utils import late_subscription_event
+import functools
 import os
 from datetime import datetime, timezone
 
@@ -28,6 +32,7 @@ from urllib.parse import urljoin
 
 from database import (
     apps as apps_db,
+    notifications as notification_db,
     users as users_db,
     conversations as conversations_db,
     memories as memories_db,
@@ -36,6 +41,8 @@ from database import (
 from database.locked_content import has_recoverable_locked_content
 from database.redis_db import claim_payment_recovery_notification, set_credits_invalidation_signal
 from database.redis_db import claim_trial_ending_notification
+from database import trial_decline_deferred_push as trial_decline_store
+from database import auto_monthly as auto_monthly_store
 from config.plan_catalog import _paid_period_still_open, plan_uses_overage
 from utils.subscription_state_machine import (
     project_subscription,
@@ -51,7 +58,12 @@ from utils.billing_currency import (
     subscription_currency,
 )
 from utils.storefront_copy import format_money
-from utils.billing_flags import payment_recovery_notification_enabled, webhook_ledger_enabled
+from utils.billing_flags import (
+    creator_app_subscription_isolation_enabled,
+    payment_recovery_notification_enabled,
+    trial_decline_push_mode,
+    webhook_ledger_enabled,
+)
 from utils.stripe_webhook_ledger import dispatch_with_ledger, RetryableBillingSkip
 from config.stt_cap_dispatch import any_execution_admission_enabled as funded_processing_enabled
 from utils.fair_use import clear_fair_use_on_upgrade
@@ -63,6 +75,8 @@ from utils.notification_dispatch import (
     dispatch_notification_async,
 )
 from utils import billing_recovery
+from utils import refunded_period
+from utils import payment_recovery_push
 from utils import local_currency
 from utils import trial_reminder
 from models.users import PlanType, Subscription, SubscriptionStatus, PlanLimits
@@ -109,7 +123,10 @@ from utils.overage import (
 )
 from utils.executors import db_executor, stripe_executor, run_blocking
 from utils.log_sanitizer import sanitize
-from utils import monthly_switch, yearly_switch
+from utils import monthly_switch, yearly_switch, yearly_switch_price_test
+from utils import auto_monthly_runner
+from utils import omi_flags
+from utils import onboarding_paywall_tests as paywall_tests
 import os
 import logging
 
@@ -170,6 +187,8 @@ class UpgradeSubscriptionRequest(BaseModel):
     switch_now: bool = False
     proration_date: Optional[int] = None
     expected_amount_due: Optional[int] = None
+    # The switch price test's first-year price (utils/yearly_switch_price_test.py); only with switch_now.
+    first_year_offer: bool = False
 
 
 class PaymentMutationResponse(BaseModel):
@@ -307,20 +326,24 @@ def _cancel_grace_window_open(stripe_sub: dict, now: int) -> bool:
     return stripe_sub.get('status') == 'canceled' and bool(period_end) and period_end > now
 
 
-def _latest_invoice_id(stripe_sub: dict) -> str | None:
-    latest = stripe_sub.get('latest_invoice')
-    if isinstance(latest, str):
-        return latest or None
-    if latest is not None and hasattr(latest, 'get'):
-        return latest.get('id')
+def _stripe_id(value) -> str | None:
+    if isinstance(value, str):
+        return value or None
+    if value is not None and hasattr(value, 'get'):
+        return value.get('id')
     return None
 
 
+def _latest_invoice_id(stripe_sub: dict) -> str | None:
+    return _stripe_id(stripe_sub.get('latest_invoice'))
+
+
 def _cancel_grace_period_paid(stripe_sub: dict) -> bool:
-    """Whether the current period's latest invoice is paid (Stripe IO; call off the event loop).
+    """Whether the current period's latest invoice is paid and kept (Stripe IO; call off the event loop).
 
     No latest invoice, or one that is open, void, uncollectible or draft, means the
-    period was not paid. A Stripe read failure raises so the webhook is retried
+    period was not paid; so does a refund of the time left after an early cancel
+    (``utils.refunded_period``). A Stripe read failure raises so the webhook is retried
     rather than granting or revoking on a guess.
     """
     latest = stripe_sub.get('latest_invoice')
@@ -333,7 +356,24 @@ def _cancel_grace_period_paid(stripe_sub: dict) -> bool:
             if e.code == 'resource_missing':
                 return False
             raise
-    return latest.get('status') == 'paid'
+    return latest.get('status') == 'paid' and not refunded_period.period_refunded(stripe_sub, latest)
+
+
+async def _schedule_cancel_grace(stripe_sub: dict) -> dict:
+    """Builder grace arguments for a schedule event's live sub, the same paid-through grace as subscription events.
+
+    A canceled sub whose period is still running keeps the plan only when its latest invoice is paid. A Stripe
+    invoice read failure (other than resource_missing, which means unpaid) is a 503 so Stripe retries rather
+    than downgrading on a guess.
+    """
+    now = int(time.time())
+    if not _cancel_grace_window_open(stripe_sub, now):
+        return {}
+    try:
+        period_paid = await run_blocking(stripe_executor, _cancel_grace_period_paid, stripe_sub)
+    except Exception as error:
+        raise HTTPException(503, f"Schedule invoice read: {type(error).__name__}") from None
+    return {'grant_cancel_grace': True, 'now': now, 'period_paid': period_paid}
 
 
 def _invoice_subscription_id(invoice: dict) -> str | None:
@@ -356,8 +396,10 @@ def _build_subscription_from_stripe_object(
     current period's latest invoice is paid (see ``_cancel_grace_period_paid``).
     """
     stripe_status = stripe_sub['status']
-    # A prepaid plan's term end is its real end: no paid-through grace, the user drops to Free now.
-    if prepaid_code_config.is_prepaid_subscription(stripe_sub):
+    # A prepaid plan's term end is its real end: no paid-through grace, the user drops to Free now. Same for a
+    # Shopify prepaid year: its $0 invoices read paid, but the money went to Shopify, and Support cancels one
+    # immediately only after refunding that order.
+    if prepaid_code_config.is_prepaid_subscription(stripe_sub) or prepaid_year.year_end(stripe_sub) is not None:
         grant_cancel_grace = False
 
     # For inactive subscriptions (canceled, unpaid, etc.), always downgrade to Basic
@@ -529,11 +571,11 @@ def _try_reactivate_subscription(uid: str, target_price_id: str) -> dict | None:
         if status in stripe_utils.TERMINAL_SUBSCRIPTION_STATUSES:
             return None
 
-        # Check if subscription is active but scheduled to cancel. A prepaid no-card subscription is
-        # never un-cancelled (it has no card to renew with): it falls through to the 409 below.
+        # Check if subscription is active or in its free trial but scheduled to cancel. A prepaid no-card
+        # subscription is never un-cancelled (it has no card to renew with): it falls through to the 409 below.
         if (
-            status == 'active'
-            and stripe_sub_dict.get('cancel_at_period_end') == True
+            status in ('active', 'trialing')
+            and stripe_utils.cancellation_confirmed(stripe_sub_dict)
             and not prepaid_code_config.is_prepaid_subscription(stripe_sub_dict)
         ):
             current_price_id = stripe_sub_dict['items']['data'][0]['price']['id']
@@ -544,7 +586,7 @@ def _try_reactivate_subscription(uid: str, target_price_id: str) -> dict | None:
                 resumed = stripe.Subscription.modify(
                     current_subscription.stripe_subscription_id, cancel_at_period_end=False
                 )
-                if resumed.get('status') != 'active' or resumed.get('cancel_at_period_end') is not False:
+                if resumed.get('status') != status or resumed.get('cancel_at_period_end') is not False:
                     raise HTTPException(status_code=503, detail="Could not confirm subscription reactivation.")
                 if recovered_from_stripe:
                     current_subscription.cancel_at_period_end = False
@@ -595,7 +637,8 @@ def _try_reactivate_subscription(uid: str, target_price_id: str) -> dict | None:
 
 
 @router.get('/v1/payments/available-plans', response_model=AvailablePlansResponse)
-def get_available_plans_endpoint(
+async def get_available_plans_endpoint(
+    request: Request,
     # Payment / plan surfaces must stay reachable even if BYOK fingerprints
     # drift (e.g. user rotated a key locally without re-activating). Otherwise
     # a broken-BYOK user can't see or change their plan to recover.
@@ -606,9 +649,23 @@ def get_available_plans_endpoint(
     x_storefront_region: Optional[str] = Header(None, alias=local_currency.REGION_HEADER),
 ):
     """Get available subscription plans with their price IDs and billing intervals."""
+    budget = billing_read_budget(request, 'available_plans')
+    response, localize = await run_billing_read(
+        budget, lambda: _get_available_plans(uid, x_app_platform, x_app_version, x_billing_currency)
+    )
+    if not localize:
+        return response
+    return await run_billing_read(
+        budget,
+        lambda: _localize_available_plans(response, uid, x_app_platform, x_storefront_region),
+        on_exhaustion=lambda: response,
+    )
+
+
+async def _get_available_plans(uid, x_app_platform, x_app_version, x_billing_currency):
     try:
         # Get user's current subscription to determine which plan is active
-        current_subscription = users_db.get_user_subscription(uid)
+        current_subscription = await read_billing_db(users_db.get_user_subscription, uid)
         current_price_id = None
         scheduled_price_id = None
         billing_currency = None
@@ -627,7 +684,15 @@ def get_available_plans_endpoint(
             )
         ):
             try:
-                stripe_sub = stripe.Subscription.retrieve(current_subscription.stripe_subscription_id).to_dict()
+                stripe_sub = (
+                    await read_billing_stripe(
+                        stripe_read,
+                        stripe.Subscription.retrieve,
+                        'subscriptions',
+                        'retrieve',
+                        current_subscription.stripe_subscription_id,
+                    )
+                ).to_dict()
                 billing_currency = subscription_currency(stripe_sub)
                 if stripe_sub and stripe_sub['items']['data']:
                     current_price_id = stripe_sub['items']['data'][0]['price']['id']
@@ -641,7 +706,14 @@ def get_available_plans_endpoint(
                     if customer_id:
                         try:
                             # Get all subscription schedules for this customer
-                            schedules = stripe.SubscriptionSchedule.list(customer=customer_id, limit=2)
+                            schedules = await read_billing_stripe(
+                                stripe_read,
+                                stripe.SubscriptionSchedule.list,
+                                'subscription_schedules',
+                                'list',
+                                customer=customer_id,
+                                limit=2,
+                            )
 
                             for schedule in schedules.data:
                                 # Check if this is an active schedule (not completed or canceled)
@@ -694,7 +766,7 @@ def get_available_plans_endpoint(
         # Architect record keeps its stored plan after the paid period ends,
         # and the mobile manage-only fast path would otherwise leave that user
         # with only their expired desktop SKU instead of the Omi Pro offer.
-        valid_subscription = users_db.get_user_valid_subscription(uid)
+        valid_subscription = await read_billing_db(users_db.get_user_valid_subscription, uid)
         current_plan = valid_subscription.plan if valid_subscription else PlanType.basic
         if not new_plans_enabled and current_plan == PlanType.operator:  # old clients: remapped Unlimited price
             current_plan = PlanType.unlimited
@@ -708,7 +780,11 @@ def get_available_plans_endpoint(
             if monthly_price_id:
                 try:
                     monthly_price = price_for_currency(
-                        stripe.Price.retrieve(monthly_price_id), billing_currency, allow_options=billed_in_option
+                        await read_billing_stripe(
+                            stripe_read, stripe.Price.retrieve, 'prices', 'retrieve', monthly_price_id
+                        ),
+                        billing_currency,
+                        allow_options=billed_in_option,
                     )
                     pricing_options.append(
                         PricingOption(
@@ -734,7 +810,11 @@ def get_available_plans_endpoint(
             if annual_price_id:
                 try:
                     annual_price = price_for_currency(
-                        stripe.Price.retrieve(annual_price_id), billing_currency, allow_options=billed_in_option
+                        await read_billing_stripe(
+                            stripe_read, stripe.Price.retrieve, 'prices', 'retrieve', annual_price_id
+                        ),
+                        billing_currency,
+                        allow_options=billed_in_option,
                     )
                     pricing_options.append(
                         PricingOption(
@@ -758,33 +838,35 @@ def get_available_plans_endpoint(
                         f"(price_id={annual_price_id}): {sanitize(str(e))}"
                     )
 
-        if billing_currency is None and current_plan == PlanType.basic and pricing_options:
-            try:
-                offer = local_currency.new_buyer_offer(
-                    x_app_platform,
-                    x_storefront_region,
-                    lambda: users_db.get_stripe_customer_id(uid),
-                    [option.id for option in pricing_options],
-                )
-            except Exception as e:  # noqa: BLE001 - today's catalog
-                logger.warning(f"Local currency offer unavailable: {type(e).__name__}")
-                offer = local_currency.BuyerOffer()
-            if offer.currency and offer.amounts:
-                return AvailablePlansResponse(plans=_localized_pricing_options(pricing_options, offer))
-
         if not pricing_options:
             raise HTTPException(
                 status_code=409 if billing_currency else 500,
                 detail="No plans are available in your billing currency. Please contact support.",
             )
 
-        return AvailablePlansResponse(plans=pricing_options)
+        return (
+            AvailablePlansResponse(plans=pricing_options),
+            billing_currency is None and current_plan == PlanType.basic,
+        )
 
     except HTTPException:
         raise
     except Exception as e:
         logger.error(f"Error fetching available plans: {sanitize(str(e))}")
         raise HTTPException(status_code=500, detail="Failed to fetch available plans")
+
+
+async def _localize_available_plans(response, uid, platform, region):
+    try:
+        offer = await local_currency.billing_buyer_offer(
+            platform, region, lambda: users_db.get_stripe_customer_id(uid), [option.id for option in response.plans]
+        )
+    except Exception as exc:  # noqa: BLE001 - today's catalog
+        logger.warning('Local currency offer unavailable: %s', type(exc).__name__)
+        return response
+    if offer.currency and offer.amounts:
+        return AvailablePlansResponse(plans=_localized_pricing_options(response.plans, offer))
+    return response
 
 
 def _localized_pricing_options(options: List[PricingOption], offer: local_currency.BuyerOffer) -> List[PricingOption]:
@@ -940,6 +1022,22 @@ def create_checkout_session_endpoint(
         resolved_checkout_promo_id = resolved_promotion.id
         resolved_checkout_attribution = stripe_utils.promotion_code_attribution(resolved_promotion)
 
+    # A trial is only for a first-time subscriber. A client that asked for one on behalf of a former
+    # subscriber promised something this checkout cannot give, so refuse rather than charge at once.
+    # Checked before either reactivation path: a stale free-trial button must never undo a scheduled
+    # cancellation (reactivation clears cancel_at_period_end); a plain resubscribe sends no trial.
+    if request.trial_days and (users_db.get_stripe_customer_id(uid) or play_subscriptions_db.is_play_customer(uid)):
+        raise HTTPException(status_code=400, detail="trial_unavailable")
+    # Trial-terms experiment: a reader assigned yearly-only gets free days on the yearly plan alone.
+    if request.trial_days and paywall_tests.monthly_trial_refused(
+        uid,
+        request.price_id,
+        platform=x_app_platform,
+        resolve=omi_flags.resolve,
+        stored=lambda: users_db.get_onboarding_paywall_test_arms(uid),
+    ):
+        raise HTTPException(status_code=400, detail="trial_unavailable")
+
     # Only the exact current JPY price may reactivate; never open new Checkout.
     if management_only and currency_binding is not None:
         current = users_db.get_user_subscription(uid)
@@ -979,10 +1077,6 @@ def create_checkout_session_endpoint(
     # Normal checkout flow for new subscriptions (Scenario B or first-time subscribers)
     idempotency_key = str(uuid.uuid4())
     existing_customer_id = users_db.get_stripe_customer_id(uid)
-    # A trial is only for a first-time subscriber. A client that asked for one on behalf of a former
-    # subscriber promised something this checkout cannot give, so refuse rather than charge at once.
-    if request.trial_days and (existing_customer_id or play_subscriptions_db.is_play_customer(uid)):
-        raise HTTPException(status_code=400, detail="trial_unavailable")
     trial_period_days = request.trial_days or None
     try:
         checkout_options = {
@@ -1214,8 +1308,24 @@ def upgrade_subscription_endpoint(
         if change_error:
             raise HTTPException(status_code=400, detail=change_error)
 
+        # The switch price test: its holdout has no switch offer, and only its first-year arm gets the coupon.
+        switch_arm = yearly_switch_price_test.arm(uid) if request.switch_now else None
+        first_year_coupon = None
+        if request.first_year_offer:
+            if switch_arm != yearly_switch_price_test.FIRST_YEAR:
+                raise HTTPException(status_code=409, detail="This offer has ended.")
+            first_year_coupon = yearly_switch.first_year_coupon(target_price.unit_amount)
+            if first_year_coupon is None:
+                raise HTTPException(status_code=409, detail="This offer has ended.")
+        elif switch_arm == yearly_switch_price_test.FIRST_YEAR:
+            # This switch used the full-price offer, including on older clients.
+            switch_arm = None
+        if switch_arm == yearly_switch_price_test.HOLDOUT:
+            logger.info(f"Yearly switch refused for user {uid}: holdout")
+            raise HTTPException(status_code=409, detail="Switching to yearly is not available for this subscription.")
+
         # The yearly switch offer's rules: no trial (#23298), past_due, scheduled change or discount.
-        refusal = request.switch_now and yearly_switch.upgrade_refusal(stripe_sub, request)
+        refusal = request.switch_now and yearly_switch.upgrade_refusal(stripe_sub, request, first_year_coupon)
         if refusal:
             logger.info(f"Yearly switch refused for user {uid}: {refusal}")
             raise HTTPException(status_code=409, detail="Switching to yearly is not available for this subscription.")
@@ -1227,6 +1337,18 @@ def upgrade_subscription_endpoint(
             if not promo_list.data:
                 raise HTTPException(status_code=400, detail="Invalid or expired promotion code.")
             resolved_promo_id = promo_list.data[0].id
+
+        # Check before releasing a schedule or swapping plans. A cross-plan change also preserves a running trial.
+        trialing = stripe_sub.get('status') == 'trialing'
+        trial_end = stripe_sub.get('trial_end')
+        if trialing and paywall_tests.monthly_trial_refused(
+            uid,
+            request.price_id,
+            platform=http_request.headers.get('X-App-Platform') if http_request is not None else None,
+            resolve=omi_flags.resolve,
+            stored=lambda: users_db.get_onboarding_paywall_test_arms(uid),
+        ):
+            raise HTTPException(status_code=400, detail="trial_unavailable")
 
         # A previously-scheduled change (e.g. monthly→annual) leaves a schedule
         # attached to the subscription, which Stripe then refuses to modify or
@@ -1245,7 +1367,10 @@ def upgrade_subscription_endpoint(
                 modify_params['discounts'] = [{'promotion_code': resolved_promo_id}]
             if request.switch_now:
                 modify_params['metadata']['omi_yearly_switch'] = 'in_app'
-                modify_params.update(yearly_switch.charge_params(stripe_sub['id'], request.proration_date))
+                if switch_arm:
+                    modify_params['metadata'].update(yearly_switch_price_test.switch_metadata(stripe_sub, switch_arm))
+                coupon_id = first_year_coupon[0] if first_year_coupon else None
+                modify_params.update(yearly_switch.charge_params(stripe_sub['id'], request.proration_date, coupon_id))
 
             updated_sub = stripe.Subscription.modify(stripe_sub['id'], **modify_params)
             new_subscription = _store_modified_subscription(
@@ -1268,8 +1393,7 @@ def upgrade_subscription_endpoint(
         # ends the trial and bills the full current price at once (#23298). Only Stripe's status
         # says trialing; the stored status never does. Every swap issues a new latest_invoice, so
         # the key replays a retry of this change, never a later switch back.
-        trial_end = stripe_sub.get('trial_end')
-        if stripe_sub.get('status') == 'trialing' and trial_end:
+        if trialing and trial_end:
             modify_params = {
                 'items': [{'id': current_item_id, 'price': request.price_id}],
                 'proration_behavior': 'none',
@@ -1400,7 +1524,8 @@ def cancel_subscription_endpoint(
             raise HTTPException(status_code=409, detail=PREPAID_PLAN_DETAIL)
 
         stripe_status = stripe_sub.get('status') or 'unknown'
-        if not stripe_utils.cancellation_confirmed(stripe_sub):
+        keep_until = prepaid_year.cancel_end(stripe_sub, int(time.time()))  # a Shopify prepaid year ends at its end
+        if keep_until is not None or not stripe_utils.cancellation_confirmed(stripe_sub):
             customer_id = stripe_sub.get('customer')
             if not customer_id:
                 raise HTTPException(status_code=400, detail="No customer ID found for subscription.")
@@ -1412,7 +1537,7 @@ def cancel_subscription_endpoint(
                 # Stripe identifies the schedule attached to this exact subscription.
                 stripe.SubscriptionSchedule.release(schedule if isinstance(schedule, str) else schedule['id'])
 
-            stripe_sub = stripe_utils.cancel_subscription(subscription.stripe_subscription_id)
+            stripe_sub = stripe_utils.cancel_subscription(subscription.stripe_subscription_id, keep_until=keep_until)
             stripe_status = stripe_sub.get('status') or 'unknown'
 
         if stripe_status in stripe_utils.TERMINAL_SUBSCRIPTION_STATUSES:
@@ -1459,10 +1584,21 @@ async def _schedule_payment_recovery_notification(
     previous_attributes: Mapping | None,
     persisted_subscription: Subscription,
     billing_owner_confirmed: bool,
+    event_created: Optional[int] = None,
 ) -> None:
-    """Claim and schedule only after persistence; pre-claim failures remain webhook-retryable."""
+    """Claim and schedule only after persistence.
+
+    One push per owner and invoice: a declined renewal (PAYMENT_RECOVERY_NOTIFICATION_ENABLED) or a
+    declined first charge after a trial (TRIAL_DECLINE_PUSH_MODE off|dry_run|on). Both use the same
+    kind, dispatcher and tap target. Neither reads the app's notification setting. Only the trial push
+    checks quiet hours (22:00 to 08:00 in the stored time zone; unknown or unreadable counts as quiet). A quiet
+    skip leaves a pending marker that the notifications job sends at 10:00 local
+    (utils/other/trial_decline_deferred_push.py), under the same per-invoice claim.
+    """
+    renewal_enabled = payment_recovery_notification_enabled()
+    trial_mode = trial_decline_push_mode()
     if (
-        not payment_recovery_notification_enabled()
+        (not renewal_enabled and trial_mode == 'off')
         or not billing_owner_confirmed
         or persisted_subscription.stripe_subscription_id != subscription_obj.get('id')
         or not billing_recovery.payment_recovery_transition(subscription_obj, previous_attributes)
@@ -1478,25 +1614,111 @@ async def _schedule_payment_recovery_notification(
         invoice_id = latest_invoice if isinstance(latest_invoice, str) else None
     if not isinstance(invoice_id, str) or not invoice_id.strip():
         raise ValueError('Payment recovery notification requires a current invoice id')
-    if not billing_recovery.payment_recovery_notification_eligible(uid, subscription_obj, previous_attributes, invoice):
+    issue = billing_recovery.payment_recovery_notification_issue(uid, subscription_obj, previous_attributes, invoice)
+    if issue is None or not billing_recovery.push_switched_on(issue, renewal_enabled, trial_mode):
         return
+    if issue.kind == billing_recovery.TRIAL_CHARGE_DECLINED:
+        try:
+            time_zone = await run_blocking(db_executor, notification_db.get_user_time_zone, uid)
+        except Exception:
+            record_fallback(
+                component='webhook',
+                from_mode='trial_decline_time_zone',
+                to_mode='quiet_hours',
+                reason='unavailable',
+                outcome='degraded',
+                log=logger,
+            )
+            time_zone = None
+        hour = payment_recovery_push.local_hour(time_zone)
+        quiet = payment_recovery_push.in_quiet_hours(hour)
+        if trial_mode == 'dry_run' or quiet:
+            # Claims nothing. No later webhook re-triggers this invoice; a quiet skip is left to the
+            # notifications job as a pending marker (uid, invoice id, event time and this mode only).
+            if quiet:
+                created = event_created if isinstance(event_created, int) else int(time.time())
+                await run_blocking(
+                    db_executor, trial_decline_store.add_pending, uid, invoice_id.strip(), created, trial_mode
+                )
+            logger.info(
+                'trial decline push skipped mode=%s quiet=%s uid=%s invoice=%s local_hour=%s',
+                trial_mode,
+                quiet,
+                uid,
+                invoice_id.strip(),
+                hour,
+            )
+            return
+    title, body = billing_recovery.notification_copy(issue)
     claimed = await run_blocking(db_executor, claim_payment_recovery_notification, uid, invoice_id.strip())
     if not claimed:
         return
 
     intent = NotificationIntent(
         user_id=uid,
-        title=billing_recovery.PAYMENT_RECOVERY_NOTIFICATION_TITLE,
-        body=billing_recovery.PAYMENT_RECOVERY_NOTIFICATION_BODY,
-        source='stripe_subscription_recovery',
+        title=title,
+        body=body,
+        source=payment_recovery_push.PAYMENT_RECOVERY_NOTIFICATION_SOURCE,
         kind=NotificationKind.PAYMENT_RECOVERY,
-        data={'type': 'payment_issue', 'navigate_to': '/conversations'},
+        data=dict(payment_recovery_push.PAYMENT_RECOVERY_NOTIFICATION_DATA),
     )
     if background_tasks is not None:
         background_tasks.add_task(dispatch_notification, intent)
     else:
         # Direct Python callers have no FastAPI response task container.
         await dispatch_notification_async(intent)
+
+
+async def _record_trial_decline_owner_state(uid: str, subscription_obj: Mapping, event_created: object) -> None:
+    """Keep the owner's newest Stripe state for the deferred trial decline push.
+
+    The stored subscription cannot tell past_due from cancelled and keeps no invoice id, so the job
+    that sends a deferred push checks this instead of Stripe: status, a scheduled cancel, whether a
+    retry is scheduled (only when the event carries the invoice), and the latest invoice id.
+    Live Stripe subscription events carry latest_invoice as an id, so in production the retry
+    field stays empty; the end of retries reaches the pass as the cancel event Stripe sends.
+
+    Off records only while markers written before the switch went off are still waiting (one
+    EXISTS per event, nothing once the set has expired), so a cancel or a payment in the off
+    window is not missed when the switch comes back. An off-mode Redis error is logged, not raised.
+    """
+    if not isinstance(event_created, int):
+        return
+    latest_invoice = subscription_obj.get('latest_invoice')
+    retry_scheduled = None
+    if isinstance(latest_invoice, Mapping):
+        if 'next_payment_attempt' in latest_invoice:
+            retry_scheduled = bool(latest_invoice.get('next_payment_attempt'))
+        latest_invoice = latest_invoice.get('id')
+    state = (
+        uid,
+        event_created,
+        str(subscription_obj.get('status') or ''),
+        bool(subscription_obj.get('cancel_at_period_end') or subscription_obj.get('cancel_at')),
+        retry_scheduled,
+        latest_invoice.strip() if isinstance(latest_invoice, str) else '',
+    )
+    if trial_decline_push_mode() != 'off':
+        await run_blocking(db_executor, trial_decline_store.record_owner_state, *state)
+        return
+    try:
+        # A waiting automatic-move push (yearly-decline-step-down) is checked against this state too;
+        # without that test's rule there is none, and nothing more is read.
+        if await run_blocking(db_executor, trial_decline_store.pending_exists) or (
+            auto_monthly_runner.rule_active() and await run_blocking(db_executor, auto_monthly_store.pushes_exist)
+        ):
+            await run_blocking(db_executor, trial_decline_store.record_owner_state, *state)
+    except Exception as error:
+        logger.warning('trial decline owner state skipped mode=off error_type=%s', type(error).__name__)
+        # The state may now be stale: a cancel or payment in the off window was not recorded.
+        record_fallback(
+            component='webhook',
+            from_mode='trial_decline_owner_state',
+            to_mode='skip_state_write',
+            reason='unavailable',
+            outcome='degraded',
+            log=logger,
+        )
 
 
 async def _schedule_trial_ending_notification(
@@ -1516,10 +1738,19 @@ async def _schedule_trial_ending_notification(
         return
     items = (subscription_obj.get('items') or {}).get('data') or []
     first_price = (items[0].get('price') or {}) if items else {}
-    if subscription_obj.get('currency') and subscription_obj.get('currency') != first_price.get('currency'):
-        # A local-currency trial: the charged amount is the Price's currency option (a Stripe read).
+    local_currency_trial = subscription_obj.get('currency') and subscription_obj.get('currency') != first_price.get(
+        'currency'
+    )
+    discount = subscription_obj.get('discount') or {}
+    coupon_by_id = isinstance(discount, Mapping) and isinstance(discount.get('coupon'), str)
+    if local_currency_trial or coupon_by_id:
+        # The charged amount needs a Stripe read: the Price's currency option, or a coupon sent as an id.
         body = await run_blocking(
-            stripe_executor, trial_reminder.trial_ending_reminder_body, uid, subscription_obj, int(time.time())
+            stripe_executor,
+            functools.partial(trial_reminder.trial_ending_reminder_body, retrieve_coupon=stripe.Coupon.retrieve),
+            uid,
+            subscription_obj,
+            int(time.time()),
         )
     else:
         body = trial_reminder.trial_ending_reminder_body(uid, subscription_obj, int(time.time()))
@@ -1647,6 +1878,8 @@ async def _restore_paid_cancel_grace(invoice: dict, subscription_obj: dict) -> N
     current = await run_blocking(db_executor, users_db.get_existing_user_subscription, uid)
     if current is None or current.stripe_subscription_id != subscription_id or is_paid_plan(current.plan):
         return
+    if await run_blocking(stripe_executor, refunded_period.period_refunded, subscription_obj, invoice):
+        return  # a late redelivery after the payment was refunded
     restored = _build_subscription_from_stripe_object(
         subscription_obj, grant_cancel_grace=True, now=now, period_paid=True
     )
@@ -1667,30 +1900,37 @@ async def _restore_paid_cancel_grace(invoice: dict, subscription_obj: dict) -> N
     )
 
 
-async def _end_unpaid_cancel_grace(event: dict) -> dict:
-    """End a paid-through grace whose period's invoice was voided or marked uncollectible.
+class _GraceUntouched(Exception):
+    """An invoice or refund event that leaves entitlement alone; carries the webhook response."""
+
+    def __init__(self, response: dict | None = None):
+        super().__init__('grace untouched')
+        self.response = response or {"status": "success"}
+
+
+async def _stored_cancel_grace(invoice_id: str | None, subscription_id: str | None):
+    """(uid, canceled subscription, stored grace row) when the user's stored row is still its paid grace.
 
     Acts only when the invoice is the latest invoice of a canceled subscription
     and that subscription is the user's stored paid subscription, so a voided
     invoice that a live subscription superseded (e.g. the monthly switch voiding
-    the old yearly invoice) never changes entitlement.
+    the old yearly invoice) or a replacement subscription never changes
+    entitlement. Raises _GraceUntouched otherwise; a Stripe read failure raises
+    so Stripe retries.
     """
-    invoice = event['data']['object']
-    invoice_id = invoice.get('id')
-    subscription_id = _invoice_subscription_id(invoice)
     if not subscription_id or not invoice_id:
-        return {"status": "success"}
+        raise _GraceUntouched()
     try:
         subscription_obj = await run_blocking(stripe_executor, lambda: stripe.Subscription.retrieve(subscription_id))
     except stripe.error.InvalidRequestError as e:
         if e.code == 'resource_missing':
-            return {"status": "success"}
+            raise _GraceUntouched() from None
         raise
     if subscription_obj.get('status') != 'canceled' or _latest_invoice_id(subscription_obj) != invoice_id:
-        return {"status": "success"}
+        raise _GraceUntouched()
     metadata = subscription_obj.get('metadata') or {}
     if metadata.get('app_id'):
-        return {"status": "success"}
+        raise _GraceUntouched()
     uid = metadata.get('uid')
     if not uid:
         customer_id = subscription_obj.get('customer')
@@ -1701,28 +1941,93 @@ async def _end_unpaid_cancel_grace(event: dict) -> dict:
         )
         uid = user.get('uid') if user else None
     if not uid:
-        return {"status": "success"}
+        raise _GraceUntouched()
     if await _deletion_webhook_blocks_entitlement(uid, subscription_id):
-        return {"status": "success", "message": "Account deletion is in progress."}
+        raise _GraceUntouched({"status": "success", "message": "Account deletion is in progress."})
     current = await run_blocking(db_executor, users_db.get_existing_user_subscription, uid)
     if (
         current is None
         or current.stripe_subscription_id != subscription_id
+        or current.provider is not None
         or current.status != SubscriptionStatus.active
         or not is_paid_plan(current.plan)
     ):
-        return {"status": "success"}
-    basic = project_subscription(subscription_obj, None, get_basic_plan_limits())
+        raise _GraceUntouched()
+    return uid, subscription_obj, current
+
+
+async def _end_unpaid_cancel_grace(event: dict) -> dict:
+    """End a paid-through grace whose period's invoice was voided or marked uncollectible."""
+    invoice = event['data']['object']
     try:
-        await run_blocking(db_executor, users_db.update_user_subscription, uid, basic.model_dump())
+        uid, subscription_obj, current = await _stored_cancel_grace(
+            invoice.get('id'), _invoice_subscription_id(invoice)
+        )
+    except _GraceUntouched as untouched:
+        return untouched.response
+    basic = project_subscription(subscription_obj, None, get_basic_plan_limits())
+    return await _write_cancel_grace_end(event, uid, subscription_obj, current, basic)
+
+
+async def _end_refunded_cancel_grace(event: dict) -> dict:
+    """End a paid-through grace once a refund or credit note returns the period's unused time.
+
+    Support often cancels at once and refunds a minute later, after
+    customer.subscription.deleted already granted the grace. charge.refunded and
+    credit_note.created recompute the canceled subscription with the same builder;
+    a grace the refund does not cover stays, and a different active paid
+    subscription is left to its own events (the stale-downgrade shield).
+    """
+    invoice_id = _stripe_id(event['data']['object'].get('invoice'))
+    try:
+        if not invoice_id:
+            raise _GraceUntouched()
+        try:
+            invoice = await run_blocking(stripe_executor, stripe.Invoice.retrieve, invoice_id)
+        except stripe.error.InvalidRequestError as e:
+            if e.code == 'resource_missing':
+                raise _GraceUntouched() from None
+            raise
+        uid, subscription_obj, current = await _stored_cancel_grace(invoice_id, _invoice_subscription_id(invoice))
+    except _GraceUntouched as untouched:
+        return untouched.response
+    now = int(time.time())
+    period_paid = _cancel_grace_window_open(subscription_obj, now) and await run_blocking(
+        stripe_executor, _cancel_grace_period_paid, subscription_obj
+    )
+    rebuilt = _build_subscription_from_stripe_object(
+        subscription_obj, grant_cancel_grace=True, now=now, period_paid=period_paid
+    )
+    if rebuilt is None or is_paid_plan(rebuilt.plan):
+        return {"status": "success"}
+    active_paid = await run_blocking(stripe_executor, find_active_paid_subscription_for_user, uid)
+    if active_paid and active_paid.stripe_subscription_id != subscription_obj.get('id'):
+        logger.info(f"Refund for user {uid} leaves grace: active paid sub {active_paid.stripe_subscription_id} exists.")
+        return {"status": "success"}
+    return await _write_cancel_grace_end(event, uid, subscription_obj, current, rebuilt)
+
+
+async def _write_cancel_grace_end(
+    event: dict, uid: str, subscription_obj: dict, current: Subscription, basic: Subscription
+) -> dict:
+    """Store ``basic`` over the grace ``current``; the transaction rechecks the row and deletion authority."""
+    try:
+        outcome = await run_blocking(
+            db_executor, users_db.update_user_subscription, uid, basic.model_dump(), expected_stripe_grace=current
+        )
     except FirestoreNotFound:
         logger.warning(f"Stripe webhook: user {uid} not found in Firestore, skipping {event['type']} grace end")
         return {"status": "success"}
-    await run_blocking(db_executor, set_credits_invalidation_signal, uid)
-    logger.info(
-        f"Ended paid-through grace for user {uid}: {event['type']} for invoice {invoice_id} "
-        f"of canceled sub {subscription_id}."
-    )
+    if outcome == 'deleting':
+        return {"status": "success", "message": "Account deletion is in progress."}
+    if outcome == 'changed':
+        raise HTTPException(status_code=503, detail='Subscription term changed while ending invoice grace')
+    if outcome == 'applied':
+        await run_blocking(db_executor, set_credits_invalidation_signal, uid)
+        logger.info(
+            f"Ended paid-through grace for user {uid}: {event['type']} {event['data']['object'].get('id')} "
+            f"for canceled sub {subscription_obj.get('id')}."
+        )
     return {"status": "success"}
 
 
@@ -1904,6 +2209,10 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
             subscription_obj=subscription_obj,
             previous_attributes=(event.get('data') or {}).get('previous_attributes'),
         )
+        # A creator-app (marketplace) subscription is not the consumer plan: invoice.paid renews its
+        # app entitlement, and its snapshot must never read or write users/{uid}.subscription.
+        if creator_app_subscription_isolation_enabled() and (subscription_obj.get('metadata') or {}).get('app_id'):
+            return {"status": "success"}
         uid = (subscription_obj.get('metadata') or {}).get('uid')
 
         if not uid:
@@ -1918,6 +2227,12 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
         if uid:
             if await _deletion_webhook_blocks_entitlement(uid, subscription_obj.get('id')):
                 return {"status": "success", "message": "Account deletion is in progress."}
+            # A period-end cancel from the portal, Support or the Dashboard would end a prepaid year at trial end.
+            if event['type'] == 'customer.subscription.updated' and prepaid_year.cut_short(
+                subscription_obj, int(time.time())
+            ):
+                kept = await run_blocking(stripe_executor, stripe_utils.keep_prepaid_year, subscription_obj['id'])
+                subscription_obj = kept or subscription_obj
             previous = event['data'].get('previous_attributes') or {}
             if 'cancel_at_period_end' in previous and subscription_obj.get('status') in ('active', 'trialing'):
                 # A portal edit can change renewal, but the event may be delayed.
@@ -1933,7 +2248,7 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                             users_db.set_stripe_renewal_state,
                             uid,
                             event_subscription_id,
-                            cancel_at_period_end=live_flag,
+                            cancel_at_period_end=stripe_utils.cancellation_confirmed(live),
                             expected_revision=renewal['revision'],
                         )
             now = int(time.time())
@@ -1943,6 +2258,26 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
             new_subscription = _build_subscription_from_stripe_object(
                 subscription_obj, grant_cancel_grace=True, now=now, period_paid=period_paid
             )
+            stale_guard = late_subscription_event.guard_enabled()
+            if new_subscription and stale_guard and is_paid_plan(new_subscription.plan):
+                live_subscription = await run_blocking(
+                    stripe_executor, late_subscription_event.resolve_stale_paid_snapshot, subscription_obj
+                )
+                if live_subscription is not None:
+                    if live_subscription.get('status') not in late_subscription_event.LIVE_PAID_STATUSES:
+                        logger.info(
+                            f"Ignoring late {event['type']} (sub {subscription_obj.get('id')}) for user {uid}: "
+                            "Stripe no longer reports the subscription as active."
+                        )
+                        return {"status": "success", "message": "Late subscription event ignored."}
+                    logger.info(
+                        f"Projecting live state for late {event['type']} (sub {subscription_obj.get('id')}) "
+                        f"for user {uid}: a newer paid snapshot already landed."
+                    )
+                    subscription_obj = live_subscription
+                    new_subscription = _build_subscription_from_stripe_object(
+                        subscription_obj, grant_cancel_grace=True, now=now, period_paid=period_paid
+                    )
             if new_subscription:
                 if (
                     is_paid_plan(new_subscription.plan)
@@ -2032,13 +2367,19 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                         active_paid,
                         billing_owner_confirmed,
                         grace_paid=grace_candidate,
+                        adopt_live_same_subscription=stale_guard,
                     ),
                 )
                 if decision.next_state is None:
                     raise ValueError('Subscription transition requires a projected state')
                 new_subscription = decision.next_state
                 adopted_active_paid = decision.adopted_active_paid
-                if adopted_active_paid:
+                if adopted_active_paid and new_subscription.stripe_subscription_id == subscription_obj.get('id'):
+                    logger.info(
+                        f"Ignoring late downgrade from {event['type']} (sub {subscription_obj.get('id')}) for user "
+                        f"{uid}: Stripe lists the subscription as active paid; keeping the live state."
+                    )
+                elif adopted_active_paid:
                     logger.info(
                         f"Early-cancel paid-through grace for user {uid}: adopted replacement paid sub "
                         f"{new_subscription.stripe_subscription_id} over canceled event sub "
@@ -2084,14 +2425,19 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                             uid,
                             event_subscription_id,
                         )
-                    await _schedule_payment_recovery_notification(
-                        background_tasks,
-                        uid,
-                        subscription_obj,
-                        event.get('data', {}).get('previous_attributes'),
-                        new_subscription,
-                        billing_owner_confirmed,
-                    )
+                    await _record_trial_decline_owner_state(uid, subscription_obj, event.get('created'))
+                    # An adopted live state means this event is late or belongs to a replaced
+                    # subscription: never send a declined-payment push for it.
+                    if not adopted_active_paid:
+                        await _schedule_payment_recovery_notification(
+                            background_tasks,
+                            uid,
+                            subscription_obj,
+                            event.get('data', {}).get('previous_attributes'),
+                            new_subscription,
+                            billing_owner_confirmed,
+                            event.get('created'),
+                        )
                     # Emit after the durable write; replacement adoption is
                     # reconciliation, not an incoming-event start or churn.
                     if 'billing_telemetry' in decision.effects:
@@ -2159,7 +2505,10 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                         new_stripe_sub = await run_blocking(
                             stripe_executor, lambda: stripe.Subscription.retrieve(new_subscription_id)
                         )
-                        new_subscription = _build_subscription_from_stripe_object(new_stripe_sub.to_dict())
+                        new_stripe_obj = new_stripe_sub.to_dict()
+                        new_subscription = _build_subscription_from_stripe_object(
+                            new_stripe_obj, **await _schedule_cancel_grace(new_stripe_obj)
+                        )
                         if not new_subscription:
                             logger.warning(
                                 f"Could not build subscription from scheduled upgrade for user {uid}, "
@@ -2184,6 +2533,8 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                     logger.warning(
                         f"Stripe webhook: user {uid} not found in Firestore, " f"skipping scheduled upgrade update"
                     )
+                except HTTPException:
+                    raise
                 except Exception as e:
                     if isinstance(e, stripe.error.InvalidRequestError) and e.code == 'resource_missing':
                         logger.warning('Schedule subscription no longer exists in Stripe')
@@ -2200,7 +2551,9 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                         )
                         subscription_obj = stripe_sub.to_dict()
 
-                        new_subscription = _build_subscription_from_stripe_object(subscription_obj)
+                        new_subscription = _build_subscription_from_stripe_object(
+                            subscription_obj, **await _schedule_cancel_grace(subscription_obj)
+                        )
                         if not new_subscription:
                             logger.warning(
                                 f"Could not build subscription from schedule cancellation for user {uid}, "
@@ -2223,6 +2576,8 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                     logger.warning(
                         f"Stripe webhook: user {uid} not found in Firestore, " f"skipping schedule cancellation update"
                     )
+                except HTTPException:
+                    raise
                 except Exception as e:
                     if isinstance(e, stripe.error.InvalidRequestError) and e.code == 'resource_missing':
                         logger.warning('Schedule subscription no longer exists in Stripe')
@@ -2231,8 +2586,21 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                     if webhook_ledger_enabled():
                         raise HTTPException(503, "Subscription schedule update must be retried") from None
 
+    if event['type'] == 'invoice.payment_failed':
+        # Test yearly-decline-step-down: the notice and the one automatic monthly charge follow a
+        # failed Stripe attempt. Without an active rule nothing is read and Stripe is not called.
+        if auto_monthly_runner.rule_active():
+            if background_tasks is not None:
+                background_tasks.add_task(auto_monthly_runner.handle_payment_failed, event['data']['object'])
+            else:
+                await run_blocking(stripe_executor, auto_monthly_runner.handle_payment_failed, event['data']['object'])
+        return {"status": "success"}
+
     if event['type'] in ('invoice.voided', 'invoice.marked_uncollectible'):
         return await _end_unpaid_cancel_grace(event)
+
+    if event['type'] in ('charge.refunded', 'credit_note.created'):
+        return await _end_refunded_cancel_grace(event)
 
     if event['type'] in ['invoice.paid', 'invoice.payment_succeeded']:
         invoice = event['data']['object']

@@ -246,6 +246,12 @@ env:
     value: "0"
   - name: RECORD_SEAL_OVERLAP_TRIM_ENABLED
     value: "true"
+  - name: BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED
+    value: "off"
+  - name: BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED
+    value: "off"
+  - name: BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED
+    value: "off"
   - name: BATCH_PIPELINE_SERVING_ENABLED
     value: "false"
   - name: BATCH_PIPELINE_WORKER_ENABLED
@@ -575,6 +581,8 @@ env:
   - name: STT_LIVE_DEMAND_ENABLED
     value: "false"
   - name: STT_LIVE_DEMAND_PERCENT
+    value: "0"
+  - name: LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT
     value: "0"
   - name: STT_LIVE_DEMAND_UID_ALLOWLIST
     value: ""

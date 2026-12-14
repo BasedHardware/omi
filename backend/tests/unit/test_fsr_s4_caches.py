@@ -4,7 +4,7 @@ import asyncio
 import copy
 import json
 import time
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 from datetime import datetime, timezone
 from contextvars import Context
 from types import SimpleNamespace
@@ -24,6 +24,9 @@ from utils.other import endpoints as auth
 from database import fsr_read_cache as cache
 from utils import subscription
 from tests.unit.fixtures.shadow_usage_firestore import Transaction
+
+# The cache sends scripts by SHA; doubles that intercept a script map the SHA back to its source.
+_SCRIPT_BY_SHA = {sha: script for script, sha in cache._SHAS.items()}
 
 
 class Snapshot:
@@ -339,7 +342,11 @@ def test_fresh_usage_aggregates_hourly_totals_with_rpc_bound(env, monkeypatch, s
     recorded = Mock()
     monkeypatch.setattr(user_usage, 'record_firestore_read', recorded)
     caller_counter = probe.FIRESTORE_BILLED_READS_BY_CALLER.labels(
-        collection='users/hourly_usage', kind='query', caller='database.user_usage:read_hourly_usage_for_shadow'
+        collection='users/hourly_usage',
+        kind='query',
+        caller='database.user_usage:read_hourly_usage_for_shadow',
+        engine='other',
+        population='other',
     )
     origin_counter = probe.FIRESTORE_BILLED_READS_BY_ORIGIN.labels(
         collection='users/hourly_usage', kind='query', origin='job:usage_month_total_shadow'
@@ -483,6 +490,8 @@ def test_redis_down_falls_back_to_firestore(env, monkeypatch, family):
     class Down:
         def eval(self, *args):
             raise ConnectionError('unavailable')
+
+        evalsha = eval
 
     monkeypatch.setattr(cache, '_redis', Down)
     for _ in range(2):
@@ -719,7 +728,7 @@ def test_real_users_endpoints_read_count_with_auth(env, monkeypatch, route, enab
     monkeypatch.setattr(auth, '_recover_locked_content_if_request', lambda *args: None)
     monkeypatch.setattr(auth, '_enforce_cutover_http_if_request', lambda *args: None)
     monkeypatch.setattr(router, 'is_marketplace_reviewer', lambda uid: False)
-    monkeypatch.setattr(router, 'reconcile_basic_plan_with_stripe', lambda uid, sub, **kwargs: sub)
+    monkeypatch.setattr(router, 'reconcile_basic_plan_with_stripe', AsyncMock(return_value=None))
     monkeypatch.setattr(router, 'get_paid_plan_definitions', lambda: [])
     monkeypatch.setattr(router, 'should_hide_subscription_ui', lambda *args: False)
     monkeypatch.setattr(
@@ -788,6 +797,12 @@ def test_failed_writer_end_leaves_persistent_fence(env, monkeypatch):
             if script == cache._END:
                 raise ConnectionError('end unavailable')
             return real.eval(script, *args)
+
+        def evalsha(self, sha, *args):
+            return self.eval(_SCRIPT_BY_SHA[sha], *args)
+
+        def time(self):
+            return real.time()
 
     monkeypatch.setattr(cache, '_redis', EndUnavailable)
     users.get_user_subscription('u')
@@ -921,6 +936,12 @@ def test_both_invalidations_fail_staleness_expires_at_bound(env, monkeypatch, fa
                 raise ConnectionError('invalidation unavailable')
             return real.eval(script, *args)
 
+        def evalsha(self, sha, *args):
+            return self.eval(_SCRIPT_BY_SHA[sha], *args)
+
+        def time(self):
+            return real.time()
+
     monkeypatch.setattr(cache, '_redis', InvalidationsUnavailable)
     with cache.writing(family, 'u'):
         durable[0] = 1
@@ -984,6 +1005,12 @@ def test_delayed_publication_cannot_extend_deletion_bound(env, monkeypatch, dela
             if script == cache._PUBLISH:
                 clock[0] += delay
             return real.eval(script, *args)
+
+        def evalsha(self, sha, *args):
+            return self.eval(_SCRIPT_BY_SHA[sha], *args)
+
+        def time(self):
+            return real.time()
 
     monkeypatch.setattr(cache, '_redis', DelayedPublish)
     assert deletion.get_user_deletion_wipe_status('u') is None
@@ -1135,6 +1162,8 @@ def test_deletion_found_status_redis_error_reads_firestore(env, monkeypatch):
     class Down:
         def eval(self, *args):
             raise ConnectionError('unavailable')
+
+        evalsha = eval
 
     monkeypatch.setattr(cache, '_redis', Down)
     for _ in range(3):

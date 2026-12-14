@@ -8,18 +8,9 @@ from threading import Lock
 from typing import Any
 from uuid import UUID
 
-try:
-    from google.cloud.firestore_v1._helpers import encode_value
-    from google.cloud.firestore_v1.types import Value
-except ImportError:
-    # Some isolated backend entry points run with a file-less Firestore test stub.
-    # Without the SDK encoder there is no basis to call two values equal.
-    encode_value = None
-    Value = None
-
 from config.conversations_v3 import SPEECH_LANDED_FIELD
 from config.speaker_match_scores import FIELD as MATCH_SCORES
-from database import conversations
+from database import conversations, firestore_write_equality
 from database.home_feed_fields import LIST_TRANSCRIPT, LIST_TRANSCRIPT_SOURCE_VERSION
 from utils.conversations.v3 import metrics
 from utils.conversations.speaker_grouping_storage import FIELD as SPEAKER_GROUPING, reveal_segments
@@ -68,18 +59,14 @@ def same_value(left: Any, right: Any) -> bool:
 
     Unknown values and transforms have no literal Value encoding and must be written.
     """
-    if encode_value is None or Value is None:
-        return _write_on_uncertainty()
     try:
-        return Value.pb(encode_value(left)).SerializeToString(deterministic=True) == Value.pb(
-            encode_value(right)
-        ).SerializeToString(deterministic=True)
+        return firestore_write_equality.same_value(left, right)
     except (ValueError, TypeError, OverflowError, RecursionError):
         return _write_on_uncertainty()
 
 
 def same_patch(stored: dict, patch: dict) -> bool:
-    return all('.' not in key and key in stored and same_value(stored[key], value) for key, value in patch.items())
+    return firestore_write_equality.same_patch(stored, patch, compare=same_value)
 
 
 def _plaintext(uid: str, blob: str) -> str:
@@ -239,7 +226,7 @@ def _same_transcript(uid: str, left: Any, right: Any) -> bool:
     try:
         before = _decode_comparable_transcript(uid, left)
         after = _decode_comparable_transcript(uid, right)
-        if encode_value is None or Value is None:
+        if not firestore_write_equality.encoding_available():
             return _write_on_uncertainty()
         try:
             return _same_json(before, after)

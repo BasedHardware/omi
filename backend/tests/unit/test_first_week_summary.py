@@ -29,6 +29,11 @@ from utils.enrichment import age_gate, fresh_demotion, outbox  # noqa: E402
 PAID = 1_790_000_000
 HOUR = 3600
 
+# The prod runtime contracts below are ~380KB and ~150KB. Plain ``yaml.safe_load`` is
+# PyYAML's pure-Python loader (~0.45s CPU for both files), which sits at the fast-unit
+# duration guard's ceiling on CI; libyaml is the loader the deploy composer itself uses.
+_LOADER = getattr(yaml, 'CSafeLoader', yaml.SafeLoader)
+
 
 @pytest.fixture(autouse=True)
 def _enable_feature_for_behavior_tests(monkeypatch):
@@ -342,8 +347,8 @@ def test_first_week_binding_uses_its_reserved_queue_and_falls_back(monkeypatch):
 
 def test_production_first_week_flag_matches_pr1_scope():
     key = guarantee.FIRST_WEEK_ENABLED_ENV
-    overlay = yaml.safe_load((BACKEND_DIR / 'deploy/runtime_env/prod.overlay.yaml').read_text())['overlay']
-    prod = yaml.safe_load((BACKEND_DIR / 'deploy/runtime_env.yaml').read_text())['environments']['prod']
+    overlay = yaml.load((BACKEND_DIR / 'deploy/runtime_env/prod.overlay.yaml').read_text(), Loader=_LOADER)['overlay']
+    prod = yaml.load((BACKEND_DIR / 'deploy/runtime_env.yaml').read_text(), Loader=_LOADER)['environments']['prod']
 
     def value(env, name=key):
         entry = env.get(name)
@@ -363,7 +368,7 @@ def test_production_first_week_flag_matches_pr1_scope():
     # The key stays declared there as an ops kill switch, so a rollback to 'false'
     # is a manifest-only change; every other service stays off until census.
     pr1 = ('backend-integration', 'backend-sync')
-    services = ('backend', 'backend-sync-backfill', 'backend-projection-pump')
+    services = ('backend', 'backend-sync-backfill')
     for service in pr1:
         assert value(cloud_run['services'][service]['env']) in {'true', 'false'}, service
     for service in services:
@@ -468,7 +473,6 @@ def test_campaign_off_subscription_writer_round_trips_paid_since_at_user_level(m
     monkeypatch.setattr(users_db, 'db', Client())
     monkeypatch.setattr(users_db, 'invalidate_subscription', lambda _uid: None)
     monkeypatch.setenv(guarantee.FIRST_WEEK_ENABLED_ENV, 'true')
-    monkeypatch.setattr('config.referral_campaign.campaign_enabled', lambda: False)
 
     users_db.update_user_subscription.__wrapped__(
         'uid',
@@ -561,7 +565,6 @@ def test_subscription_writer_preserves_trial_origin_through_past_due(monkeypatch
     monkeypatch.setattr(users_db, 'run_transactional', lambda _client, function, **_kwargs: function(Transaction()))
     monkeypatch.setattr(users_db, 'db', Client())
     monkeypatch.setattr(users_db, 'invalidate_subscription', lambda _uid: None)
-    monkeypatch.setattr('config.referral_campaign.campaign_enabled', lambda: False)
     monkeypatch.setenv(guarantee.FIRST_WEEK_ENABLED_ENV, 'true')
 
     def write(payment_status, *, paid_since=None, period_start=PAID):
@@ -618,7 +621,6 @@ def test_campaign_off_flag_off_writer_keeps_subscription_payload_unchanged(monke
 
     monkeypatch.setattr(users_db, 'db', Client())
     monkeypatch.setattr(users_db, 'invalidate_subscription', lambda _uid: None)
-    monkeypatch.setattr('config.referral_campaign.campaign_enabled', lambda: False)
     monkeypatch.setenv(guarantee.FIRST_WEEK_ENABLED_ENV, 'false')
     incoming = {
         'plan': 'unlimited',

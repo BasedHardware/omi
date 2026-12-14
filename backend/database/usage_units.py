@@ -566,14 +566,8 @@ def get_usage_units(
     client = firestore_client or get_customer_firestore_client()
     user = client.collection('users').document(uid)
     if entitlements is None:
-        from utils.referral_campaign import GRANT_FIELD, campaign_enabled, effective_subscription_payload
-
-        promotional = campaign_enabled()
-        snap = user.get(['subscription', GRANT_FIELD] if promotional else ['subscription'])
-        data = snap.to_dict() or {}
-        subscription = data.get('subscription') or {}
-        if promotional:
-            subscription = effective_subscription_payload(subscription, data.get(GRANT_FIELD))
+        snap = user.get(['subscription'])
+        subscription = (snap.to_dict() or {}).get('subscription') or {}
         entitlements = resolve_subscription_entitlements(subscription)
     hourly, days = read_usage_month(uid, period, client, entitlements)
     summary = summarize_usage(

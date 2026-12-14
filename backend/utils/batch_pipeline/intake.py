@@ -88,7 +88,13 @@ from utils.batch_pipeline.intake_support import (
 )
 from utils.batch_pipeline.owner_cancel import cancelled_status
 from database.outbox import Outbox, OutboxKind, outbox_for
-from utils.batch_pipeline import fresh_class, go_engine, go_session, gpu_overflow, live_receipt_overlap
+from utils.batch_pipeline import (
+    fresh_class,
+    go_engine,
+    go_session_intake,
+    gpu_overflow,
+    live_receipt_overlap,
+)
 from utils.batch_pipeline.provider_stt_admission import SttRoute, provider_enqueue
 from utils.batch_pipeline.route_selection import select_route
 from utils.sync import lanes, legacy_dark
@@ -101,7 +107,7 @@ from utils.executors import db_executor, run_blocking, storage_executor, sync_ex
 from utils.metrics import OMI_PIPELINE_RECORD_WAIT_ANSWERS_TOTAL, OMI_PIPELINE_RECORD_WAIT_MEMO_HITS_TOTAL
 from utils.observability.fallback import record_fallback
 from utils.observability.stt_cap_dispatch import BATCH_ADMISSION_STAGE_SECONDS
-from utils.sync.admission_responses import sync_content_in_progress_response
+from utils.sync.admission_responses import privacy_blocked_response, sync_content_in_progress_response
 from utils.sync.stage import current_stage
 from utils.sync.capture import chunk_identity
 from utils.sync.deleted_conversation import (
@@ -786,6 +792,11 @@ def _upload_route_inputs(
     return admission_language, sampled
 
 
+def _intake_mode(uid, admission_store):
+    # Committed journal content cannot fall back to a legacy claimant.
+    return LegacySyncMode.DARK if admission_store is not None else legacy_dark.current_mode(uid)
+
+
 async def accept_upload(
     *,
     uid: str,
@@ -813,6 +824,7 @@ async def accept_upload(
     release: str | None = None,
     tail_capture_received_at: float | None = None,
     _coalescing_group: dict | None = None,
+    admission_store: FirestoreStore | None = None,
 ) -> JSONResponse | None:
     """None preserves a prior legacy receipt; batch outcomes never fall through.
 
@@ -829,17 +841,15 @@ async def accept_upload(
     phase = 'receipt_read'
     started = time.monotonic()
     try:
-        # A2 seam: the sync upload admission (intakes, jobs, owners, queues, control) is mirrored in shadow mode.
+        # A journal store is fenced per claim. Never cache it in the namespace-wide shadow store.
         store = await run_blocking(
-            db_executor, lambda: shadow_from_env(FirestoreStore(f'batch_pipeline_{current_stage()}'))
+            db_executor, lambda: admission_store or shadow_from_env(FirestoreStore(f'batch_pipeline_{current_stage()}'))
         )
         previous = await run_blocking(db_executor, store.run, lambda tx: tx.get('content', f'{uid}/{content_id}'))
         previous = await _coalescing_previous(store, previous, public_job_id, _coalescing_group)
         if previous.get('engine') == 'go' and previous.get('status') != 'owner_cancelled':
             future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
-            # A bind is durable custody but may precede activation. Workerd's
-            # reconciliation owns it; a retry follows the first public handle.
-            return sync_content_in_progress_response(previous.get('job_id'))
+            return await go_session_intake.prior_go_response(uid, previous)
         refused = await _repair_prior_upload(
             store,
             previous,
@@ -884,11 +894,16 @@ async def accept_upload(
                 return completed
         pin = routing_pin
         if pin is None:
-            pin = await go_session.admission_pin(uid, store)
-        if pin.admits_go and (byok_enabled or not session_log_configured()):
+            try:
+                pin = await go_session_intake.admission_pin(uid, store)
+            except go_session_intake.GoAdmissionUnavailable:
+                return sync_unavailable_response()
+        if pin.admits_go and (byok_enabled or not session_log_configured() or admission_store is not None):
+            # A journal claim completes only on its own fenced batch receipt, which Go
+            # cannot issue: keep the original in journal custody and retry later.
             return sync_unavailable_response()
         phase = 'ownership_fence'
-        mode = await run_blocking(db_executor, legacy_dark.current_mode, uid)
+        mode = await run_blocking(db_executor, _intake_mode, uid, admission_store)
         adopt = None
         if previous:
             if mode is LegacySyncMode.ON:
@@ -930,6 +945,7 @@ async def accept_upload(
             requires_compute_admission=True,
             conversation_id=conversation_id,
             privacy_generation=_coalescing_generation(_coalescing_group),
+            journal_generation=getattr(admission_store, 'generation', None),
             capture_source_conversation_id=(intake_context or {}).get('capture_source_conversation_id'),
         )
         phase = 'authorization'
@@ -938,6 +954,25 @@ async def accept_upload(
         user = snapshots['user']
         target = snapshots.get('conversations', {}).get(conversation_id) or {}
         user, target = _coalescing_language(user, target, _coalescing_group)
+        if admission_store is None:
+            # A journal claim never starts a Go handoff; its pin stays as read above.
+            pin = await go_session_intake.enroll_external_owner(
+                uid,
+                store,
+                content_id,
+                pin,
+                previous,
+                mode,
+                policy,
+                exclusions=(
+                    byok_enabled,
+                    repair_job_id,
+                    decode,
+                    release,
+                    _coalescing_group,
+                    target.get('record_lane_owner'),
+                ),
+            )
         if pin.admits_go and not previous:
             if await run_blocking(db_executor, requires_python_byok, user):
                 return sync_unavailable_response()
@@ -959,8 +994,9 @@ async def accept_upload(
                 intake_context=intake_context,
                 store=store,
                 vendor_table=vendor_table,
-                unsupported=bool(repair_job_id or _coalescing_group is not None),
+                unsupported=bool(repair_job_id or _coalescing_group is not None or target.get('record_lane_owner')),
                 user=user,
+                content_id=content_id,
             )
         # Privacy authorization already loaded this row. Rollback may drain a
         # native owner here without adding an ownership-discovery read to dark
@@ -972,6 +1008,8 @@ async def accept_upload(
                 OMI_PIPELINE_RECORD_WAIT_ANSWERS_TOTAL.labels(reason='record_router_missing').inc()
                 logger.info('event=sync_record_upload outcome=pending reason=record_router_missing')
                 return JSONResponse(status_code=503, content={'code': 'record_capture_pending'})
+            # Return the original response. The HTTP boundary uses its private
+            # coverage proof to annotate waits after either owner lookup.
             return await record_router(
                 uid=uid,
                 conversation_id=conversation_id,
@@ -1175,9 +1213,9 @@ async def accept_upload(
         # A sampled upload is decided whole before anything is staged: every unit's strict-VAD
         # speech must be Parakeet-safe vendor audio LID, and every further 30 s of it a Parakeet
         # language to the self gate, so no admitted unit meets the worker's language barrier or
-        # sends later speech in another language to Parakeet. Strict-silent units keep today's own
-        # per-unit LID (an unknown answer preserves the barrier for speech the worker VAD finds);
-        # no unit inherits another's language.
+        # sends later speech in another language to Parakeet. Strict-silent units skip per-unit LID
+        # probes and record unavailable (preserving the barrier for any speech the worker VAD
+        # finds); no unit inherits another's language.
         queue, decisions = [], {}
         if sampled:
 
@@ -1239,7 +1277,13 @@ async def accept_upload(
                 language_decision, _ = await _classify_unit(memo, store, item, input_language, unit.wav)
             proof = _frozen_language_proof(input_language, language_decision)
             await _route_guarded_unit(
-                unit_routes, item.segment_id, proof['stt_language'], uid, policy, vendor_table, route_guarded_units
+                unit_routes,
+                item.segment_id,
+                proof['stt_language'],
+                uid,
+                policy,
+                vendor_table and mode is not LegacySyncMode.ON,
+                route_guarded_units,
             )
             repair_languages[item.segment_id] = proof
             packing.note(item.segment_id, unit, proof)
@@ -1394,6 +1438,7 @@ async def accept_upload(
             ),
         )
         if isinstance(outcome, EnginePin):
+            await go_session_intake.resume_external_handback(uid, store, outcome)
             # The pin changed after route selection. Retry with the new owner;
             # the Python admission transaction rolled back before any receipt.
             return sync_unavailable_response()
@@ -1411,9 +1456,9 @@ async def accept_upload(
             status = await run_blocking(db_executor, durable_status, store, uid, outcome['job_id'])
             return start_response(status) if status else sync_content_in_progress_response(outcome['job_id'])
         return sync_content_in_progress_response(outcome.get('job_id'))
-    except BatchPrivacyBlocked:
+    except BatchPrivacyBlocked as error:
         future_capture_request.mark(FutureCaptureOutcome.PREFLIGHT_REFUSED)
-        return privacy_blocked_response()
+        return privacy_blocked_response(error)
     except Exception as error:
         return await _upload_failure_response(
             error, phase, started, decode is None, deterministic_key, uid, content_id, paths
@@ -1481,11 +1526,11 @@ async def _upload_failure_response(
     return _decode_failure_response(refused)
 
 
-async def _classify_unit(memo, store, item, input_language, wav, *, remember=True):
+async def _classify_unit(memo, store, item, input_language, wav):
     """One unit's LID decision and its probe guard: the conversation's sticky multilingual decision, else a probe.
 
     A reused decision is never Parakeet-safe and costs no probe, guard or vendor call. A fresh one is
-    recorded for the conversation when it routes multilingual (``remember``).
+    recorded for the conversation when it routes multilingual.
     """
     from utils.stt.batch_language import resolve_language
     from utils.batch_pipeline.language_probe_authorization import ServingLanguageProbeGuard
@@ -1506,8 +1551,7 @@ async def _classify_unit(memo, store, item, input_language, wav, *, remember=Tru
     )
     # Refusal preserves the caller's source; never acknowledge or admit it.
     probe_guard.raise_if_denied()
-    if remember:
-        await memo.remember(decision, item)
+    await memo.remember(decision, item)
     return decision, probe_guard
 
 
@@ -1515,7 +1559,7 @@ async def _sample_language_units(
     iterator, unit_item, store, input_language, uid, target, user, evidence, set_phase, memo
 ) -> tuple[list, dict] | None:
     """Decide a sampled upload whole before staging, preserving phase and privacy fences."""
-    from utils.stt.batch_language import self_language_class
+    from utils.stt.batch_language import LanguageDecision, self_language_class
 
     queue, decisions, first = [], {}, None
     set_phase('sample_decode')
@@ -1537,17 +1581,17 @@ async def _sample_language_units(
         # Authorize each as the exact unit it will replay as (index, derived conversation). A conversation
         # already decided multilingual refuses at its first speech unit without a probe; only a speech
         # unit's own answer is recorded (a silent unit's audio is not evidence of the conversation's language).
+        if speech is None:
+            decisions[index] = LanguageDecision('und', 0.0, 'unavailable')
+            continue
         decision, probe_guard = await _classify_unit(
             memo,
             store,
             unit_item(unit, index),
             input_language,
-            speech[0] if speech is not None else unit.wav,
-            remember=speech is not None,
+            speech[0],
         )
         decisions[index] = decision
-        if speech is None:
-            continue
         # Only vendor audio LID admits: worker self-LID evidence is bound to the unit's first 30 s.
         if not decision.parakeet_safe or decision.evidence != 'audio_lid':
             return _sampled_refusal(target, user, evidence)
@@ -1678,16 +1722,6 @@ def stranded_adopter(observed: dict, *, owner_job_present: bool | None = None):
     return adopt
 
 
-def privacy_blocked_response() -> JSONResponse:
-    return JSONResponse(
-        status_code=409,
-        content={
-            'code': 'sync_batch_privacy_blocked',
-            'detail': 'Capture is unavailable for server processing',
-        },
-    )
-
-
 async def _repair_prior_upload(
     store, previous: dict, uid: str, content_id: str, paths, repair_job_id: str | None, decode, binding: dict
 ) -> JSONResponse | None:
@@ -1780,16 +1814,16 @@ async def _route_guarded_unit(
     language: str,
     uid: str,
     policy: BatchUnitPolicy,
-    vendor_table: bool,
+    vendor_eligible: bool,
     enabled: bool,
 ) -> None:
     if enabled and language_class(language) != 'supported':
         unit_routes[segment_id] = await run_blocking(
-            db_executor, _guarded_unit_route, language, uid, policy, vendor_table
+            db_executor, _guarded_unit_route, language, uid, policy, vendor_eligible
         )
 
 
-def _guarded_unit_route(language: str, uid: str, policy: BatchUnitPolicy, vendor_table: bool) -> SttRoute:
+def _guarded_unit_route(language: str, uid: str, policy: BatchUnitPolicy, vendor_eligible: bool) -> SttRoute:
     # The batch model advertises "multi", but its worker rejects it. Use the
     # unavailable language code to select a multilingual vendor with auto LID.
     return select_route(
@@ -1797,7 +1831,7 @@ def _guarded_unit_route(language: str, uid: str, policy: BatchUnitPolicy, vendor
         byok=policy.provider_reason == 'byok',
         uid=uid,
         batch_percent=policy.batch_percent,
-        vendor_eligible=vendor_table,
+        vendor_eligible=vendor_eligible,
     ).route
 
 

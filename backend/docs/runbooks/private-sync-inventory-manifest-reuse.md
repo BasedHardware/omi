@@ -65,3 +65,23 @@ Each avoided byte belongs to one savings estimate across SCA-4225 and SCA-3882.
 
 Whole-pack reads still verify the full checksum and decode before slicing.
 Range reads require an independently authenticated format.
+
+## SCA-4225 Wave 1
+
+| Runtime switch (default on) | Change label | Read path restored by `false` |
+|---|---|---|
+| `PLAYBACK_GCS_LIST_REUSE_ENABLED` | `playback_list` | List encoded chunks independently for each playback part. Reuse otherwise requires a completed listing for the same bucket, owner, conversation, prefix and bounds within the build. The listing proof expires after 15 seconds. |
+| `PLAYBACK_GCS_DERIVED_LIST_SKIP_ENABLED` | `playback_derived` | Include the derived bucket in initial discovery. Skipping it requires fresh primary inventory that matches every requested immutable playback source fingerprint. Unstamped or mismatched sources use both buckets. Publication still validates using full discovery. |
+| `PRIVATE_SYNC_VERIFIED_METADATA_REUSE_ENABLED` | `private_sync_metadata` | Reload private-sync chunk metadata before media reads. The shortcut requires a generation and metageneration from the operation's listing and preserves both conditions on the media GET. Framed receipts and raw coverage checks follow their live paths. A missing object or changed precondition retries through ordinary discovery and read handling. |
+| `BATCH_STAGING_RECOVERY_METADATA_REUSE_ENABLED` | `staging_recovery_metadata` | Reload staging metadata before the second recovery-result read. Authorization, envelope size limits, authenticated decryption and erasure behavior apply on both reads. The shortcut also requires the existing `BATCH_ARTIFACT_METADATA_REUSE_ENABLED` control from #26249. |
+
+Use `omi_gcs_read_http_total` by `bucket_role`, `method` and `event` to
+count successful LIST pages (including empty pages), HTTP attempts, and
+SDK retries on scoped chunk listings and verified private-sync reads. Bucket roles are `private_sync`,
+`derived`, and `batch_staging`. Read methods are `list`, `metadata`,
+and `payload`. The avoided-call counter records logical listing or GET skips.
+Use the HTTP page series for the actual change in LIST request volume, since
+one listing can span multiple pages. The replacement-call counter records
+extra metadata and payload GETs. The `omi_gcs_wave1_events_total` counter
+records stale listing proofs, fallback and application retry events by
+`change` and `event`.

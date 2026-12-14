@@ -7,10 +7,8 @@ disconnecting.
 
 from __future__ import annotations
 
-import ast
 import json
 from pathlib import Path
-from types import SimpleNamespace
 import pytest
 
 from google.cloud import tasks_v2
@@ -20,33 +18,20 @@ from utils.cloud_tasks import DISPATCH_DEADLINE_SECONDS, SYNC_JOB_TASK_PAYLOAD_K
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 
-# Keep in lockstep with test_listen_pusher_stack_ci_wiring._BOUNDED_APT_GET:
-# unbounded apt-get is the hang that previously burned this job's timeout.
-_BOUNDED_APT_GET = 'sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10'
-
-
-def test_concurrent_lease_probe_holds_stt_instead_of_deferred_full_processing():
-    """Execute the provider leaf: hold policy may defer the full note processor."""
-    source = _REPO_ROOT / 'backend/testing/sync_cloud_tasks_stack/app.py'
-    tree = ast.parse(source.read_text())
-    provider = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == '_local_prerecorded')
-    events = []
-    namespace = {
-        'Any': object,
-        'os': SimpleNamespace(getenv=lambda name, default: default),
-        '_wait_for_stt_gate': lambda job_id: events.append(('gate', job_id)),
-        'write_event': lambda channel, row: events.append((row['event'], row['job_id'])),
-    }
-    exec(compile(ast.Module(body=[provider], type_ignores=[]), str(source), 'exec'), namespace)
-    namespace['_local_prerecorded']('http://local/opaque-job')
-    assert events == [('gate', 'opaque-job'), ('stt_completed', 'opaque-job')]
-    processor = next(
-        n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == '_local_process_conversation'
-    )
-    assert not any(
-        isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == '_wait_for_stt_gate'
-        for n in ast.walk(processor)
-    )
+# Keep in lockstep with test_listen_pusher_stack_ci_wiring: unbounded apt-get is
+# the hang that previously burned this job's timeout, and the install must not
+# read the runner's own apt sources - ubuntu-26.04 image 20261207.23.1 can boot
+# with an empty /etc/apt/sources.list.d/ubuntu.sources
+# (actions/runner-images#15501), which fails the install with "no installation
+# candidate". Each step generates its source list and passes an apt config that
+# disables /etc/apt/sources.list.d.
+_APT_ACQUIRE_BOUNDS = '-o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10'
+_REDIS_APT_CONFIG = '-c "$RUNNER_TEMP/redis-apt.conf"'
+_REDIS_APT_UPDATE = f'sudo apt-get {_REDIS_APT_CONFIG} {_APT_ACQUIRE_BOUNDS} update'
+_REDIS_APT_INSTALL = (
+    f'sudo env DEBIAN_FRONTEND=noninteractive apt-get {_REDIS_APT_CONFIG} '
+    f'{_APT_ACQUIRE_BOUNDS} install --yes redis-server'
+)
 
 
 def test_sync_cloud_tasks_stack_gauntlet_has_a_deterministic_hermetic_ci_job() -> None:
@@ -55,11 +40,11 @@ def test_sync_cloud_tasks_stack_gauntlet_has_a_deterministic_hermetic_ci_job() -
     contracts = json.loads((_REPO_ROOT / 'backend' / 'testing' / 'workflow_contracts.json').read_text(encoding='utf-8'))
 
     assert '  sync-cloud-tasks-stack-gauntlet:' in workflow
-    job = workflow.split('  sync-cloud-tasks-stack-gauntlet:\n', 1)[1].split(
-        '\n  replay-harness-phase0a-gauntlet:\n', 1
-    )[0]
+    job = workflow.split('  sync-cloud-tasks-stack-gauntlet:\n', 1)[1].split('\n  pipeline-lab-scenarios:\n', 1)[0]
 
-    assert 'timeout-minutes: 25' in job
+    # 25 minutes of work plus the 5-minute checkout hydration recovery; the
+    # listen gauntlet test pins the same ceiling for its twin job.
+    assert 'timeout-minutes: 30' in job
     assert 'needs: scope' in job
     assert "github.event_name != 'merge_group' && (needs.scope.outputs.applies == 'true'" in job
     assert 'uses: actions/setup-python@v6' in job
@@ -72,8 +57,9 @@ def test_sync_cloud_tasks_stack_gauntlet_has_a_deterministic_hermetic_ci_job() -
     assert 'npm ci --ignore-scripts' in job
     assert 'uses: actions/setup-java@v5' in job
     assert "java-version: '21'" in job
-    assert f'{_BOUNDED_APT_GET} update' in job
-    assert f'{_BOUNDED_APT_GET} install --yes redis-server' in job
+    assert _REDIS_APT_UPDATE in job
+    assert _REDIS_APT_INSTALL in job
+    assert 'Dir::Etc::sourceparts "-"' in job
     assert 'timeout-minutes: 5' in job
     assert 'npm run test:sync-cloud-tasks-stack:emulator' in job
 

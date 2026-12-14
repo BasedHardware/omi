@@ -1,5 +1,6 @@
 "use client";
 
+import { AdminPageHeader } from "@/components/dashboard/admin-page-header";
 import { useState } from "react";
 import {
   Card,
@@ -238,33 +239,34 @@ export default function TeamPage() {
     );
 
   const header = (
-    <div className="flex items-center justify-between gap-4">
-      <div>
-        <h1 className="text-3xl font-bold tracking-tight">Team Members</h1>
-        <p className="mt-1 text-sm text-muted-foreground">
-          People with access to the Omi admin dashboard, and what their role
-          lets them do.
-        </p>
-      </div>
-      {viewer === null || viewer.canInvite ? (
-        <AddTeamMemberDialog
-          isOwner={viewer?.isOwner ?? false}
-          onMemberAdded={refresh}
-        >
-          <Button>
-            <Plus className="mr-2 h-4 w-4" />
-            Add new person
-          </Button>
-        </AddTeamMemberDialog>
-      ) : null}
-    </div>
+    <AdminPageHeader
+      title="Team Members"
+      description="Review who can access the admin dashboard and what each role allows."
+      actions={
+        viewer === null || viewer.canInvite ? (
+          <AddTeamMemberDialog
+            isOwner={viewer?.isOwner ?? false}
+            onMemberAdded={refresh}
+          >
+            <Button>
+              <Plus className="mr-2 h-4 w-4" />
+              Add new person
+            </Button>
+          </AddTeamMemberDialog>
+        ) : null
+      }
+    />
   );
 
   if (isLoading) {
     return (
-      <div className="space-y-6 p-6">
+      <div className="space-y-6">
         {header}
-        <div className="flex min-h-[300px] items-center justify-center">
+        <div
+          role="status"
+          aria-label="Loading team members"
+          className="flex min-h-[300px] items-center justify-center"
+        >
           <Spinner />
         </div>
       </div>
@@ -273,9 +275,12 @@ export default function TeamPage() {
 
   if (error) {
     return (
-      <div className="space-y-6 p-6">
+      <div className="space-y-6">
         {header}
-        <div className="py-10 text-center text-red-500">
+        <div
+          role="alert"
+          className="rounded-lg border border-destructive/40 bg-destructive/5 p-4 text-sm text-destructive"
+        >
           Error loading team members: {error.message}
         </div>
       </div>
@@ -288,7 +293,7 @@ export default function TeamPage() {
   ).length;
 
   return (
-    <div className="space-y-6 p-6">
+    <div className="space-y-6">
       {header}
 
       {legacyCount > 0 && viewer?.canManage ? (
@@ -300,7 +305,10 @@ export default function TeamPage() {
       ) : null}
 
       {proposalsError ? (
-        <div className="rounded-md border border-red-300 p-3 text-sm text-red-600">
+        <div
+          role="alert"
+          className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive"
+        >
           Could not load agent proposals, so pending approvals may be missing.
           Reload to try again.
         </div>
@@ -322,7 +330,7 @@ export default function TeamPage() {
                 className="flex flex-col gap-3 rounded-md border p-3 md:flex-row md:items-start md:justify-between"
                 data-testid={`proposal-${proposal.id}`}
               >
-                <div className="space-y-1">
+                <div className="min-w-0 space-y-1 [overflow-wrap:anywhere]">
                   <div className="font-medium">
                     {PROPOSAL_LABEL[proposal.kind]}:{" "}
                     {proposal.target.email ?? proposal.target.uid}
@@ -344,7 +352,7 @@ export default function TeamPage() {
                   <div className="text-sm">“{proposal.reason}”</div>
                 </div>
                 {viewer?.canManage ? (
-                  <div className="flex gap-2">
+                  <div className="flex shrink-0 flex-wrap gap-2">
                     <Button
                       size="sm"
                       onClick={() => void decide(proposal, "approve")}
@@ -378,7 +386,7 @@ export default function TeamPage() {
       ) : null}
 
       {teamMembers.length === 0 ? (
-        <div className="py-10 text-center text-muted-foreground">
+        <div className="rounded-lg border border-dashed bg-card px-4 py-10 text-center text-sm text-muted-foreground">
           No team members found.
         </div>
       ) : (
@@ -392,7 +400,9 @@ export default function TeamPage() {
                   <TableHead>Role</TableHead>
                   <TableHead>Added</TableHead>
                   <TableHead>Last sign-in</TableHead>
-                  <TableHead className="w-12" />
+                  <TableHead className="w-12">
+                    <span className="sr-only">Actions</span>
+                  </TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -400,7 +410,7 @@ export default function TeamPage() {
                   <TableRow key={member.id}>
                     <TableCell>
                       <div className="font-medium">{member.name}</div>
-                      <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                      <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
                         {member.email}
                         {member.duplicateEmail ? (
                           <Badge
@@ -421,7 +431,7 @@ export default function TeamPage() {
                       {manageable(viewer, member) ? (
                         <select
                           aria-label={`Role for ${member.email}`}
-                          className="h-9 rounded-md border bg-background px-2 text-sm"
+                          className="h-9 rounded-md border bg-background px-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                           value={member.accessRole ?? LEGACY}
                           disabled={busy !== null}
                           onChange={(event) => {
@@ -489,7 +499,7 @@ export default function TeamPage() {
         </CardHeader>
         <CardContent className="overflow-x-auto p-0">
           {auditError ? (
-            <p className="p-6 text-sm text-red-600">
+            <p role="alert" className="p-6 text-sm text-destructive">
               Could not load the audit log.
             </p>
           ) : entries.length === 0 ? (

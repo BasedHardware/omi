@@ -1388,11 +1388,34 @@ def test_patch_service_cpu_throttling_flag_enables_request_based_cpu():
     assert rendered['spec']['template']['metadata']['annotations']['run.googleapis.com/cpu-throttling'] == 'true'
 
 
+@pytest.mark.parametrize('profile', ['backend_integration', 'backend_sync', 'sync', 'sidecar'])
+def test_gmp_retains_allowance_rollover_decisions_and_excludes_only_diagnostic_series(profile):
+    config = yaml.safe_load((SCRIPT.parents[1] / f'deploy/cloud_run_gmp_{profile}.yaml').read_text())
+    rules = config['spec']['endpoints'][0]['metricRelabeling']
+
+    def kept(name):
+        labels = {'__name__': name}
+        for rule in rules:
+            value = ';'.join(labels.get(key, '') for key in rule['sourceLabels'])
+            if bool(re.fullmatch(rule['regex'], value)) != (rule['action'] == 'keep'):
+                return False
+        return True
+
+    assert kept('omi_batch_allowance_generation_changes_total')
+    assert kept('omi_batch_allowance_held_units')
+    assert kept('omi_batch_pipeline_projection_overlap_register')
+    assert not kept('omi_stt_cost_routing_ignored_deaths_total')
+    for suffix in ('bucket', 'sum', 'count'):
+        assert not kept('privacy_session_cycle_operations_' + suffix)
+        assert not kept('omi_batch_pipeline_inter_upload_gap_seconds_' + suffix)
+        assert kept('omi_batch_pipeline_upload_hold_age_seconds_' + suffix)
+
+
 def test_sync_scrape_retains_exporter_and_direct_sentinel_consumers():
     root = SCRIPT.parents[2]
     config = yaml.safe_load((root / 'backend/deploy/cloud_run_gmp_sync.yaml').read_text())
     endpoint = config['spec']['endpoints'][0]
-    assert endpoint['interval'] == '60s'
+    assert endpoint['interval'] == '120s'
     rules = endpoint['metricRelabeling']
 
     def kept(name, component=''):
@@ -1572,7 +1595,7 @@ def test_sync_scrape_retains_exporter_and_direct_sentinel_consumers():
     shared = yaml.safe_load((root / 'backend/deploy/cloud_run_gmp_sidecar.yaml').read_text())
     # RunMonitoring name becomes native GMP job; direct shadow mappings pin it.
     assert config['metadata']['name'] == shared['metadata']['name']
-    assert shared['spec']['endpoints'][0]['interval'] == '60s'
+    assert shared['spec']['endpoints'][0]['interval'] == '120s'
     assert shared['spec']['endpoints'][0]['metricRelabeling'][0]['regex'] == (
         'omi_.*|omi_listen_server_batch_suppression_total|listen_quiet_check_.*|conversation_llm_input_dedupe_.*'
         '|privacy_(checks|check_calls|check_reads|decision_mismatch|decision_comparison|owner_comparison|owner_shadow_error|shadow_checks|memo_requests|memo_ineligible|ttl_cache|ttl_cache_switch_reads|negative_lookup)_total|privacy_ttl_cache_disabled'
@@ -1627,43 +1650,40 @@ def test_prepared_config_rejects_aliases_before_cloud_calls(monkeypatch, version
         module.main()
 
 
-@pytest.mark.parametrize('profile', ('sidecar', 'sync', 'projection_pump'))
+@pytest.mark.parametrize('profile', ('sidecar', 'sync'))
 def test_conversation_latency_producer_samples_survive_sidecar_relabeling(profile):
     config = yaml.safe_load((SCRIPT.parents[1] / f'deploy/cloud_run_gmp_{profile}.yaml').read_text())
     endpoint = config['spec']['endpoints'][0]
-    # The pump also projects batch transcripts, but does not own v3 admission, grouping or summaries.
     histograms = [
         'omi_batch_pipeline_admitted_to_text_by_priority_seconds',
         'omi_batch_pipeline_sync_tail_admitted_to_text_seconds',
         'omi_batch_pipeline_sync_tail_pcm_end_to_text_seconds',
     ]
-    counters = ['omi_batch_pipeline_sync_tail_sibling_order_total']
-    if profile != 'projection_pump':
-        counters += [
-            'omi_batch_pipeline_sync_priority_assigned_total',
-            'omi_batch_pipeline_sync_tail_priority_candidates_total',
-        ]
-    if profile != 'projection_pump':
-        histograms += [
-            'omi_conversations_v3_end_or_landing_to_summary_seconds',
-            'omi_conversations_v3_end_to_summary_by_arm_seconds',
-            'omi_conversations_v3_finish_to_visible_by_arm_seconds',
-            'omi_conversations_v3_end_to_done_shown_seconds',
-            'omi_conversations_v3_end_request_to_summary_seconds',
-            'omi_conversations_v3_end_request_to_summary_by_arm_seconds',
-            'omi_conversations_v3_end_request_to_title_seconds',
-            'omi_conversations_v3_end_request_to_title_by_arm_seconds',
-            'omi_conversations_v3_end_tap_to_request_seconds',
-            'omi_conversations_v3_end_tap_to_request_by_arm_seconds',
-            'omi_conversations_v3_end_tap_to_summary_seconds',
-            'omi_conversations_v3_end_tap_to_summary_by_arm_seconds',
-            'omi_conversations_v3_end_tap_to_title_seconds',
-            'omi_conversations_v3_end_tap_to_title_by_arm_seconds',
-            'omi_conversations_v3_speech_gap_seconds',
-            'omi_conversations_v3_group_max_speech_gap_seconds',
-        ]
-        counters += ['omi_conversations_v3_summary_wait_total', 'omi_conversations_v3_fast_finish_skipped_total']
-        counters += ['omi_conversations_v3_end_request_matches_total', 'omi_conversations_v3_end_request_taps_total']
+    counters = [
+        'omi_batch_pipeline_sync_tail_sibling_order_total',
+        'omi_batch_pipeline_sync_priority_assigned_total',
+        'omi_batch_pipeline_sync_tail_priority_candidates_total',
+    ]
+    histograms += [
+        'omi_conversations_v3_end_or_landing_to_summary_seconds',
+        'omi_conversations_v3_end_to_summary_by_arm_seconds',
+        'omi_conversations_v3_finish_to_visible_by_arm_seconds',
+        'omi_conversations_v3_end_to_done_shown_seconds',
+        'omi_conversations_v3_end_request_to_summary_seconds',
+        'omi_conversations_v3_end_request_to_summary_by_arm_seconds',
+        'omi_conversations_v3_end_request_to_title_seconds',
+        'omi_conversations_v3_end_request_to_title_by_arm_seconds',
+        'omi_conversations_v3_end_tap_to_request_seconds',
+        'omi_conversations_v3_end_tap_to_request_by_arm_seconds',
+        'omi_conversations_v3_end_tap_to_summary_seconds',
+        'omi_conversations_v3_end_tap_to_summary_by_arm_seconds',
+        'omi_conversations_v3_end_tap_to_title_seconds',
+        'omi_conversations_v3_end_tap_to_title_by_arm_seconds',
+        'omi_conversations_v3_speech_gap_seconds',
+        'omi_conversations_v3_group_max_speech_gap_seconds',
+    ]
+    counters += ['omi_conversations_v3_summary_wait_total', 'omi_conversations_v3_fast_finish_skipped_total']
+    counters += ['omi_conversations_v3_end_request_matches_total', 'omi_conversations_v3_end_request_taps_total']
 
     if profile == 'sync':
         histograms += [

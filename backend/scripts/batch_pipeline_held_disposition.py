@@ -23,6 +23,7 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from database.operator_firestore import operator_firestore_database
 from utils.rollout_cohorts import configure_rollout_runtime
 
 OPERATION = 'strict-vad-held-disposition-v1'
@@ -179,9 +180,9 @@ def apply_silent(store, artifacts, sid, uid, key, approved_digest, *, server_fla
     except UnpinnedPolicyRefused:
         return 'policy_unpinned'
     token = job['silence_disposition']['token']
-    uri = artifacts.find_recovery_result(item, token)
-    if uri:
-        payload = artifacts.load_result(item, uri)
+    recovered = artifacts.recover_result(item, token)
+    if recovered is not None:
+        uri, payload = recovered
         require(result_outcome(payload) == 'silence', 'different_artifact_outcome')
     else:
         payload = silence_payload(duration)
@@ -241,7 +242,7 @@ def main():
     from utils.batch_pipeline.artifact_policy import create_artifact_store
     from config.batch_pipeline import empty_asr_disposition_enabled
 
-    client = firestore.Client(project='based-hardware')
+    client = firestore.Client(project='based-hardware', database=operator_firestore_database('based-hardware'))
     store = FirestoreStore(f'batch_pipeline_{args.stage}', firestore_client=client)
 
     # Artifact authorization is read-only too; registration is never invoked in dry-run.

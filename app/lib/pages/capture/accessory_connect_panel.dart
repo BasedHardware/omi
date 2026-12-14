@@ -16,7 +16,10 @@ import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/onboarding_provider.dart';
 import 'package:omi/services/devices/accessory_pairing_flow.dart';
 import 'package:omi/services/devices/accessory_setup.dart';
+import 'package:omi/services/devices/discovery/device_locator.dart';
 import 'package:omi/ui/ui.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
+import 'package:omi/utils/analytics/registry/typed_events.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 
@@ -78,17 +81,38 @@ class _AccessoryConnectPanelState extends State<AccessoryConnectPanel> with Widg
     release: (device) async {
       if (widget.connect == null) await releaseAccessory(device);
     },
-    devices: widget.devices ?? AccessorySetup.instance.authorizedDevices,
+    devices: widget.devices ?? _loadAuthorizedDevices,
     nearby: widget.nearby ?? AccessorySetup.instance.nearby,
     remove: widget.remove ?? (device) => removeAccessoryDevice(device, provider: context.read<DeviceProvider?>()),
     // The saved device is listed and marked; it also reconnects on its own.
     skipKnown: _savedDeviceIds(),
     current: _currentDeviceId(),
+    onListedConnect: (outcome) => const TypedEvents().emit(ConnectAccessoryListedDevice(outcome: outcome)),
     onPick: (pick) =>
-        PlatformManager.instance.analytics.track('Connect Accessory Picker', properties: pick.analyticsProperties),
+        PlatformManager.instance.analytics.track('Connect Accessory Picker', properties: accessoryPickAnalytics(pick)),
   )..addListener(_onFlow);
   StreamSubscription<AccessoryEvent>? _events;
   bool _left = false;
+  bool _reportedSavedAuthorization = false;
+
+  Future<List<BtDevice>> _loadAuthorizedDevices() {
+    final BtDevice saved;
+    try {
+      saved = SharedPreferencesUtil().btDevice;
+    } catch (_) {
+      return AccessorySetup.instance.authorizedDevices();
+    }
+    final isBle = !AccessoryCatalog.nonBleTypes.contains(saved.type) &&
+        (saved.locator == null || saved.locator!.kind == TransportKind.bluetooth);
+    return AccessorySetup.instance.authorizedDevices(
+      savedBluetoothId: isBle && !_reportedSavedAuthorization ? saved.id : null,
+      onSavedAuthorization: (authorized) {
+        if (!mounted || _reportedSavedAuthorization || _currentDeviceId() != saved.id) return;
+        _reportedSavedAuthorization = true;
+        const TypedEvents().emit(ConnectAccessorySavedDevice(savedDeviceAuthorized: authorized));
+      },
+    );
+  }
 
   static String _currentDeviceId() {
     try {

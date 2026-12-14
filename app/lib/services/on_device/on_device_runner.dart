@@ -5,14 +5,19 @@ import 'dart:typed_data';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:omi/backend/http/api/conversations.dart';
+import 'package:omi/backend/http/api/held_local_replay.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/http/api_fallback.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
+import 'package:omi/services/capture/phone_transcription_choice.dart';
 import 'package:omi/services/on_device/on_device_overflow_intake.dart';
+import 'package:omi/services/on_device/server_held_local_replay.dart';
+
 import 'on_device_segment_upload.dart';
+
 import 'package:omi/services/experiments/on_device_runner_gate.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/services/on_device/on_device_engine.dart';
@@ -102,14 +107,15 @@ List<List<Wal>> groupOnDeviceWork(List<Wal> pending) {
 
 /// Owns only finalized phone-only WALs. The WAL generation fences every asynchronous publish.
 class OnDeviceRunner with WidgetsBindingObserver {
-  OnDeviceRunner(
-      {required this.sync,
-      required this.controller,
-      required this.publish,
-      this.transcribeChunk,
-      this.send,
-      this.cloudBaseUrl,
-      this.emitUsage});
+  OnDeviceRunner({
+    required this.sync,
+    required this.controller,
+    required this.publish,
+    this.transcribeChunk,
+    this.send,
+    this.cloudBaseUrl,
+    this.emitUsage,
+  });
   final LocalWalSyncImpl sync;
   final OnDeviceTranscriptionController controller;
   final void Function(ServerConversation) publish;
@@ -121,6 +127,7 @@ class OnDeviceRunner with WidgetsBindingObserver {
   bool _busy = false;
   Completer<void>? _runDone;
   bool _cancelled = false;
+  bool _stoppedForHeat = false;
   final _published = <String>{};
   int? _publishedGeneration;
   String? lastError;
@@ -131,9 +138,6 @@ class OnDeviceRunner with WidgetsBindingObserver {
   final _groupFailures = <String, int>{};
   final _groupRetryAt = <String, DateTime>{};
 
-  static bool _drainedDevice(Wal wal) =>
-      wal.capturedOnDeviceOnly == true &&
-      (wal.originalStorage == WalStorage.sdcard || wal.originalStorage == WalStorage.flashPage);
   DateTime Function() now = DateTime.now;
   static const channel = MethodChannel('com.omi/on_device');
 
@@ -157,7 +161,7 @@ class OnDeviceRunner with WidgetsBindingObserver {
     if (Platform.isAndroid) {
       await channel.invokeMethod<void>('scheduleBackground', {
         'charging': controller.settings.schedule.storageId == 'while_charging',
-        'schedule': controller.settings.schedule.storageId
+        'schedule': controller.settings.schedule.storageId,
       });
     }
     _timer = Timer.periodic(const Duration(seconds: 30), (_) => unawaited(run()));
@@ -169,10 +173,12 @@ class OnDeviceRunner with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) unawaited(run());
     if (state == AppLifecycleState.paused) {
-      unawaited(channel.invokeMethod<void>('scheduleBackground', {
-        'charging': controller.settings.schedule.storageId == 'while_charging',
-        'schedule': controller.settings.schedule.storageId
-      }).catchError((_) {}));
+      unawaited(
+        channel.invokeMethod<void>('scheduleBackground', {
+          'charging': controller.settings.schedule.storageId == 'while_charging',
+          'schedule': controller.settings.schedule.storageId,
+        }).catchError((_) {}),
+      );
     }
   }
 
@@ -201,6 +207,9 @@ class OnDeviceRunner with WidgetsBindingObserver {
         _publishedGeneration = generation;
       }
       await intakeOnDeviceOverflow(sync, force: transcribeNow || forceOverflowScan, now: now);
+      if (controller.settings.enabled || PhoneTranscriptionChoice.isPinned(SharedPreferencesUtil())) {
+        await sync.reclaimAllowanceHeldForOnDevice(generation: generation);
+      }
       final all = await sync.getAllWals();
       for (final wal in all.where((w) => w.onDeviceConversation != null)) {
         if (generation != sync.sessionGeneration || _cancelled) return;
@@ -209,16 +218,13 @@ class OnDeviceRunner with WidgetsBindingObserver {
         controller.recordProvenance(row.id, OnDeviceProvenance.fromConversation(row)!);
         if (_published.add(row.id)) publish(row);
       }
-      final pending = all
-          .where((w) =>
-              w.onDeviceOnly &&
-              // A receipt-replayed recording needs per-recording consent.
-              // The scheduled and bulk manual runs share this queue.
-              !(w.holdForUser && w.liveFileWriteId != null) &&
-              w.storage == WalStorage.disk &&
-              w.status == WalStatus.miss &&
-              w.onDeviceConversation == null)
-          .toList();
+      // Count only work this runner may actually take. Offline Sync reports
+      // the remaining phone inventory independently of model readiness.
+      final pending = all.where((w) {
+        final state = w.processing;
+        return state.canRunLocally(overflowEnabled: controller.settings.enabled) ||
+            state == WalProcessing.phonePrepared;
+      }).toList();
       // Newest first: the conversation the user just had appears before an old backlog.
       pending.sort((a, b) => b.timerStart.compareTo(a.timerStart));
       pendingSeconds = pending.fold(0, (sum, w) => sum + w.seconds);
@@ -229,13 +235,15 @@ class OnDeviceRunner with WidgetsBindingObserver {
       // a transcript, so it needs no opt-in.
       final work = <Wal>[];
       for (final wal in pending) {
-        if (!controller.settings.enabled && !_drainedDevice(wal) && !wal.keptForAllowance) continue;
         final path = await Wal.getFilePath(wal.filePath);
         // A missing file is skipped, never a reason to stall its neighbours.
         if (path != null && await File(path).exists()) work.add(wal);
       }
-      if (work.isEmpty) return;
-      final drainedWork = work.any(_drainedDevice);
+      final prefs = SharedPreferencesUtil();
+      final serverHeldEligible = !controller.settings.keepEverythingOnDevice &&
+          (PhoneTranscriptionChoice.isPinned(prefs) || prefs.onDeviceSttSelected);
+      if (work.isEmpty && !serverHeldEligible) return;
+      final drainedWork = work.any((w) => w.processing == WalProcessing.phoneDrain);
       // A prepared continuation snapshot only came from a build with the retired continuation
       // upload. Its transcript is discarded and the WAL is rejected; the audio stays on the phone.
       if (pending.any((w) => w.onDevicePreparedUpload != null)) {
@@ -249,21 +257,33 @@ class OnDeviceRunner with WidgetsBindingObserver {
       final model = controller.model;
       if (model is SherpaOnDeviceModel) await model.refresh();
       final hasModel = controller.model.status.isInstalled;
-      if (!hasModel && work.any((w) => w.keptForAllowance)) _setUpModelForKeptAudio();
+      if (!hasModel && (work.any((w) => w.keptForAllowance) || serverHeldEligible)) _setUpModelForKeptAudio();
       if (!hasModel) return;
       final decision = await controller.evaluate(
-          pendingAudio: Duration(seconds: pendingSeconds),
-          transcribeNow: transcribeNow,
-          foreground: drainedWork && WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed);
+        pendingAudio: Duration(seconds: pendingSeconds > 0 ? pendingSeconds : 1),
+        transcribeNow: transcribeNow,
+        foreground:
+            (drainedWork || serverHeldEligible) && WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed,
+      );
       if (!decision.shouldRun) return;
       controller.markRunFailure(false);
       controller.markRun(running: true);
       String? groupError;
       for (final group in groupOnDeviceWork(work)) {
         if (_cancelled || generation != sync.sessionGeneration) return;
+        // The rest of the queue waits for a cooler phone; its audio stays where it is.
+        if (!transcribeNow && await controller.phoneIsHot()) {
+          _stoppedForHeat = true;
+          break;
+        }
         final key = group.first.id;
         final retryAt = _groupRetryAt[key];
         if (retryAt != null && now().isBefore(retryAt)) continue;
+        // File/model/thermal checks yield. A confirmed handoff can win in between.
+        if (generation != sync.sessionGeneration ||
+            group.any((w) => !w.processing.canRunLocally(overflowEnabled: controller.settings.enabled))) {
+          continue;
+        }
         sync.claimForOnDevice(group);
         try {
           await _process(group, generation);
@@ -282,17 +302,24 @@ class OnDeviceRunner with WidgetsBindingObserver {
           sync.unclaimForOnDevice(group);
         }
       }
+      if (serverHeldEligible && !_stoppedForHeat && !_cancelled && generation == sync.sessionGeneration) {
+        final heldOutcome = await _drainServerHeldAudio(generation, all, transcribeNow: transcribeNow);
+        if (heldOutcome.stoppedForHeat) _stoppedForHeat = true;
+        groupError ??= heldOutcome.error;
+      }
       lastError = groupError;
       if (groupError != null) controller.markRunFailure(true);
     } catch (error) {
       // Keep original bytes and retry from them. No transcript content in error logs.
       if (error is OnDeviceUploadRateLimited) {
         final wait = error.retryAfter ?? const Duration(minutes: 5);
-        _backoffUntil = now().add(wait < const Duration(minutes: 1)
-            ? const Duration(minutes: 1)
-            : wait > const Duration(hours: 1)
-                ? const Duration(hours: 1)
-                : wait);
+        _backoffUntil = now().add(
+          wait < const Duration(minutes: 1)
+              ? const Duration(minutes: 1)
+              : wait > const Duration(hours: 1)
+                  ? const Duration(hours: 1)
+                  : wait,
+        );
         lastError = 'rate_limited';
         controller.markRunFailure(true);
       } else if (_cancelled || (error is PlatformException && error.code == 'CANCELLED')) {
@@ -303,7 +330,8 @@ class OnDeviceRunner with WidgetsBindingObserver {
         controller.markRunFailure(true);
       }
     } finally {
-      if (controller.isTranscribing) controller.markRun(running: false);
+      if (controller.isTranscribing) controller.markRun(running: false, completed: !_stoppedForHeat);
+      _stoppedForHeat = false;
       _busy = false;
       _runDone?.complete();
       _runDone = null;
@@ -316,6 +344,52 @@ class OnDeviceRunner with WidgetsBindingObserver {
     final phase = controller.model.status.phase;
     if (phase != OnDeviceModelPhase.notDownloaded && phase != OnDeviceModelPhase.waitingForWifi) return;
     unawaited(controller.model.download(wifiOnly: controller.settings.wifiOnlyDownload).catchError((_) {}));
+  }
+
+  Future<ServerHeldReplayOutcome> _drainServerHeldAudio(
+    int generation,
+    List<Wal> allWals, {
+    required bool transcribeNow,
+  }) async {
+    final baseUrl = cloudBaseUrl ?? Env.apiBaseUrl;
+    if (baseUrl == null || baseUrl.isEmpty) return const ServerHeldReplayOutcome();
+    bool stillActive() => !_cancelled && generation == sync.sessionGeneration;
+    final defaultLanguage = SharedPreferencesUtil().userPrimaryLanguage;
+    final activeLocalJobIds = <String>{
+      for (final wal in allWals)
+        if (wal.jobId != null && wal.jobId!.isNotEmpty && wal.onDeviceConversation == null) wal.jobId!,
+    };
+    final apple = AppleBatchEngine();
+    SherpaBatchEngine? sherpa;
+    if (!Platform.isIOS && transcribeChunk == null) {
+      final model = controller.model;
+      if (model is! SherpaOnDeviceModel) return const ServerHeldReplayOutcome();
+      sherpa = await model.openEngine(language: defaultLanguage);
+      if (sherpa == null) return const ServerHeldReplayOutcome();
+    }
+    try {
+      final replay = ServerHeldLocalReplay(
+        api: HeldLocalReplayApi(baseUrl: baseUrl, send: send, canSend: stillActive, now: now),
+        conversations: ConversationApi(baseUrl: baseUrl, send: send),
+      );
+      return await replay.drain(
+        controller: controller,
+        transcribeWav: (wav, lang) => transcribeChunk != null
+            ? transcribeChunk!(wav, lang)
+            : sherpa != null
+                ? sherpa.transcribe(wav, language: lang)
+                : apple.transcribe(wav, language: lang.isEmpty ? 'en' : lang),
+        publish: (conv) {
+          if (_published.add(conv.id)) publish(conv);
+        },
+        shouldContinue: stillActive,
+        defaultLanguage: defaultLanguage,
+        activeLocalJobIds: activeLocalJobIds,
+        transcribeNow: transcribeNow,
+      );
+    } finally {
+      await sherpa?.close();
+    }
   }
 
   /// One conversation from [group]: a single WAL, or contiguous drained chunks in capture order
@@ -375,7 +449,8 @@ class OnDeviceRunner with WidgetsBindingObserver {
           for (var i = 0; i < words.length; i += 30) {
             final group = words.skip(i).take(30).where((w) => w.text.trim().isNotEmpty).toList();
             if (group.isEmpty) continue;
-            segments.add(TranscriptSegment(
+            segments.add(
+              TranscriptSegment(
                 id: '${segments.length}',
                 text: group.map((w) => w.text.trim()).join(' '),
                 speaker: 'SPEAKER_00',
@@ -384,7 +459,9 @@ class OnDeviceRunner with WidgetsBindingObserver {
                 start: offset + group.first.start,
                 end: offset + group.last.end,
                 translations: const [],
-                sttProvider: 'on_device:$engine'));
+                sttProvider: 'on_device:$engine',
+              ),
+            );
           }
           offset += duration;
           done += duration;
@@ -420,8 +497,8 @@ class OnDeviceRunner with WidgetsBindingObserver {
             'model_id': 'apple-foundation-models',
             'runtime': 'local',
             'device_class': 'iphone',
-            'generated_at': DateTime.now().toUtc().toIso8601String()
-          }
+            'generated_at': DateTime.now().toUtc().toIso8601String(),
+          },
         };
       } on PlatformException {
         recordFallback(const ApiFallbackEvent(reason: ApiFallbackReason.error, outcome: ApiFallbackOutcome.degraded));
@@ -436,18 +513,19 @@ class OnDeviceRunner with WidgetsBindingObserver {
       final baseUrl = cloudBaseUrl ?? Env.apiBaseUrl;
       if (baseUrl == null || baseUrl.isEmpty) throw StateError('Cloud endpoint unavailable');
       id = await uploadOnDeviceSegments(
-          baseUrl: baseUrl,
-          sessionId: id,
-          segments: segments,
-          metadata: {
-            'source': source.name,
-            'language': language.isEmpty ? 'en' : language,
-            'started_at': started.toIso8601String(),
-            'finished_at': finished.toIso8601String()
-          },
-          send: send,
-          projection: projection,
-          canSend: () => !_cancelled && generation == sync.sessionGeneration);
+        baseUrl: baseUrl,
+        sessionId: id,
+        segments: segments,
+        metadata: {
+          'source': source.name,
+          'language': language.isEmpty ? 'en' : language,
+          'started_at': started.toIso8601String(),
+          'finished_at': finished.toIso8601String(),
+        },
+        send: send,
+        projection: projection,
+        canSend: () => !_cancelled && generation == sync.sessionGeneration,
+      );
       if (_cancelled || generation != sync.sessionGeneration) return;
       final detail = await ConversationApi(baseUrl: baseUrl, send: send).byId(id);
       switch (detail) {
@@ -471,13 +549,14 @@ class OnDeviceRunner with WidgetsBindingObserver {
     }
     final row = server ??
         ServerConversation(
-            id: id,
-            createdAt: started,
-            startedAt: started,
-            finishedAt: finished,
-            structured: structure,
-            transcriptSegments: segments,
-            source: source);
+          id: id,
+          createdAt: started,
+          startedAt: started,
+          finishedAt: finished,
+          structured: structure,
+          transcriptSegments: segments,
+          source: source,
+        );
     final json = row.toJson();
     // Drained audio under on-device STT (overflow setting off) is the reader's own choice of
     // on-device transcription, not live hours running out.
@@ -486,13 +565,18 @@ class OnDeviceRunner with WidgetsBindingObserver {
     json['on_device_provenance'] = {
       'engine': engine,
       'summary': summary.name,
-      'reason': chose ? OnDeviceReason.savingLiveHours.name : OnDeviceReason.liveHoursUsed.name
+      'reason': chose ? OnDeviceReason.savingLiveHours.name : OnDeviceReason.liveHoursUsed.name,
     };
     // The server holds the transcript (from-segments, then read back by id): drained pendant
     // audio enters synced retention in the same save, and the auto-remove policy deletes its bytes.
     final confirmed = server != null && source != ConversationSource.phone;
-    if (!await sync.persistOnDeviceConversation(wal, json, generation,
-        serverConfirmed: confirmed, alsoFor: group.sublist(1))) {
+    if (!await sync.persistOnDeviceConversation(
+      wal,
+      json,
+      generation,
+      serverConfirmed: confirmed,
+      alsoFor: group.sublist(1),
+    )) {
       return;
     }
     OnDeviceUsageTracker(route: OnDeviceUsageRoute.offlineBatch, emit: emitUsage)

@@ -4,6 +4,15 @@ Three or more consecutive repeats of one sentence or clause of at least three wo
 non-ASCII alike), collapse to one occurrence. It applies inside a segment and across a run of consecutive
 segments. Owner speech is never dropped or rewritten. Pure: no IO. Only the card's projected transcript is
 filtered; recording segments and audio never change.
+
+Unspaced script (Han, kana, Hangul, Thai) with no clause punctuation between copies is one clause, so a loop there
+is a phrase of at least ``LOOP_MIN_CHARS`` characters said ``REPEAT_MIN_RUN`` or more times in a row: it collapses
+to one copy. A positively non-owner, not manually labelled segment that is mostly such script (``ISLAND_MIN_SHARE``) at under
+``ISLAND_MAX_RATE`` script characters a second, in a card whose other speech is Latin script
+(``ISLAND_LATIN_SHARE``), is left out: the legacy sync provider writes it over stretches of non-speech. Real
+Mandarin measures 3.0 characters a second at its 10th percentile. A card in an unspaced-script language or a
+segment whose speaker identity is still unresolved (``unknown``, ``ambiguous``, or ``no_match`` without an owner
+voiceprint comparison) keeps it.
 """
 
 from __future__ import annotations
@@ -13,41 +22,89 @@ import unicodedata
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
-from utils.conversations.v3.word_floor import text_word_count
+import regex
+
+from utils.conversations.admission import NON_OWNER_STATUSES
+from utils.conversations.v3.word_floor import has_unspaced_script, text_word_count
 
 REPEAT_MIN_RUN = 3
 REPEAT_MIN_WORDS = 3
+LOOP_MIN_CHARS = 3
+ISLAND_MIN_SHARE = 0.8
+ISLAND_MAX_RATE = 1.5
+ISLAND_LATIN_SHARE = 0.9
+# Languages written in an unspaced script (word_floor): their cards keep sparse script segments.
+UNSPACED_LANGUAGES = frozenset({'zh', 'ja', 'ko', 'th', 'yue', 'cmn', 'wuu'})
+MANUAL_LABEL_SOURCES = frozenset({'manual', 'carried'})
 
 _CLAUSES = re.compile(r'[^.!?。！？,，;；]+[.!?。！？,，;；]*')
+_CLAUSE_MARK = re.compile(r'[.!?。！？,，;；]')  # the clause rule's own marks (an enumeration 、 is not one)
+_LOOP = regex.compile(r'(\S.{1,100}?\S)(?:\s*\1){2,}')
+_SCRIPT = regex.compile(r'(?V1)[\p{L}&&[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}\p{scx=Thai}]]')
+_LATIN = regex.compile(r'\p{scx=Latin}')
+_LETTER = regex.compile(r'\p{L}')
+_ASCII_LETTER = re.compile(r'[A-Za-z]')
 
 
-def _get(segment: Any, name: str, default: Any = None) -> Any:
+def segment_field(segment: Any, name: str, default: Any = None) -> Any:
     return segment.get(name, default) if isinstance(segment, Mapping) else getattr(segment, name, default)
 
 
-def _norm(text: str) -> str:
+def normalize(text: str) -> str:
     folded = unicodedata.normalize('NFKC', text).casefold()
     return ' '.join(re.sub(r'[.!?。！？,，;；"“”\'‘’]+', ' ', folded).split())
 
 
 def default_is_owner(segment: Any) -> bool:
     """Confident owner speech: ``is_user`` or a positive ``user`` identity decision."""
-    status = _get(segment, 'speaker_identity_status')
-    return _get(segment, 'is_user') is True or str(getattr(status, 'value', status)) == 'user'
+    status = segment_field(segment, 'speaker_identity_status')
+    return segment_field(segment, 'is_user') is True or str(getattr(status, 'value', status)) == 'user'
+
+
+def _primitive(phrase: str) -> bool:
+    """Not itself a repeat of a shorter unit ("哈哈哈" is three copies of one character, not a phrase)."""
+    return all(phrase != phrase[:size] * (len(phrase) // size) for size in range(1, len(phrase) // 2 + 1))
+
+
+def collapse_script_loop(text: str) -> tuple[str, int]:
+    """``(text, removed)``: a phrase of unspaced script (LOOP_MIN_CHARS+ characters, at least one of them script,
+    no clause punctuation) repeated REPEAT_MIN_RUN+ times in a row with nothing but spaces between copies keeps one
+    copy. Punctuated copies are the clause rule's; spaced-script text is left."""
+    if not text or not has_unspaced_script(text):
+        return text, 0
+    removed = 0
+
+    def once(match: Any) -> str:
+        nonlocal removed
+        phrase = match.group(1)
+        if (
+            len(''.join(phrase.split())) < LOOP_MIN_CHARS
+            or not _SCRIPT.search(phrase)
+            or _CLAUSE_MARK.search(phrase)
+            or not _primitive(phrase)
+        ):
+            return match.group(0)
+        removed += len(regex.findall(regex.escape(phrase), match.group(0))) - 1
+        return phrase
+
+    collapsed = _LOOP.sub(once, text)
+    return (collapsed, removed) if removed else (text, 0)
 
 
 def collapse_text(text: str) -> tuple[str, int]:
-    """``(text, removed)``: runs of REPEAT_MIN_RUN+ identical clauses (>= REPEAT_MIN_WORDS words) kept once."""
-    clauses = [clause for clause in _CLAUSES.findall(text or '') if clause.strip()]
+    """``(text, removed)``: runs of REPEAT_MIN_RUN+ identical clauses (>= REPEAT_MIN_WORDS words) kept once, and
+    an unpunctuated script loop (``collapse_script_loop``) kept once."""
+    looped, loops = collapse_script_loop(text)
+    clauses = [clause for clause in _CLAUSES.findall(looped or '') if clause.strip()]
     if len(clauses) < REPEAT_MIN_RUN:
-        return text, 0
+        return looped, loops
     out: list[str] = []
     removed = 0
     index = 0
     while index < len(clauses):
-        key = _norm(clauses[index])
+        key = normalize(clauses[index])
         end = index + 1
-        while end < len(clauses) and _norm(clauses[end]) == key:
+        while end < len(clauses) and normalize(clauses[end]) == key:
             end += 1
         run = end - index
         if key and run >= REPEAT_MIN_RUN and text_word_count(key) >= REPEAT_MIN_WORDS:
@@ -57,30 +114,82 @@ def collapse_text(text: str) -> tuple[str, int]:
             out.extend(clauses[index:end])
         index = end
     if not removed:
-        return text, 0
-    return ' '.join(clause.strip() for clause in out), removed
+        return looped, loops
+    return ' '.join(clause.strip() for clause in out), removed + loops
+
+
+def _letters(text: str) -> tuple[int, int, int]:
+    """``(letters, unspaced-script letters, Latin letters)``."""
+    if text.isascii():
+        letters = len(_ASCII_LETTER.findall(text))
+        return letters, 0, letters
+    return len(_LETTER.findall(text)), len(_SCRIPT.findall(text)), len(_LATIN.findall(text))
+
+
+def _positively_not_owner(segment: Any, is_owner: Callable[[Any], bool], owner_compared: bool) -> bool:
+    """True only when speaker resolution positively proved this segment is not the wearer (#27687)."""
+    if is_owner(segment) or segment_field(segment, 'speaker_label_source') in MANUAL_LABEL_SOURCES:
+        return False
+    status = segment_field(segment, 'speaker_identity_status')
+    label = str(getattr(status, 'value', status))
+    return label in NON_OWNER_STATUSES or (owner_compared and label == 'no_match')
+
+
+def _script_islands(
+    segments: Sequence[Any], is_owner: Callable[[Any], bool], language: Any, owner_compared: bool = False
+) -> set[int]:
+    """Positions of the sparse script segments ``collapse_segments`` leaves out of a Latin-script card."""
+    if str(language or '').lower().replace('_', '-').split('-')[0] in UNSPACED_LANGUAGES:
+        return set()
+    texts = [str(segment_field(segment, 'text', '') or '') for segment in segments]
+    if not any(map(has_unspaced_script, texts)):  # an island holds script letters; skip counting a card without
+        return set()
+    counts = [_letters(text) for text in texts]
+    letters, latin = sum(c[0] for c in counts), sum(c[2] for c in counts)
+    islands = set()
+    for position, (segment, (mine, script, own_latin)) in enumerate(zip(segments, counts)):
+        if not script or script < ISLAND_MIN_SHARE * mine or not isinstance(segment, Mapping):
+            continue
+        if not _positively_not_owner(segment, is_owner, owner_compared):
+            continue
+        start, end = segment_field(segment, 'start'), segment_field(segment, 'end')
+        if not isinstance(start, (int, float)) or not isinstance(end, (int, float)) or end <= start:
+            continue
+        others = letters - mine
+        if script / (end - start) < ISLAND_MAX_RATE and others and latin - own_latin >= ISLAND_LATIN_SHARE * others:
+            islands.add(position)
+    return islands
 
 
 def collapse_segments(
-    segments: Sequence[Any], *, is_owner: Callable[[Any], bool] = default_is_owner
+    segments: Sequence[Any],
+    *,
+    is_owner: Callable[[Any], bool] = default_is_owner,
+    language: Any = None,
+    owner_compared: bool = False,
 ) -> tuple[list[Any], int]:
-    """``(segments, removed)``: intra-segment loops collapse, then runs of 3+ consecutive non-owner segments
-    with the same text keep their first. Owner segments pass untouched (and end a run)."""
+    """``(segments, removed)``: sparse script islands of a Latin-script card are left out (``_script_islands``;
+    ``language`` is the card's, ``owner_compared`` is True when a resolved receipt compared the owner voiceprint),
+    intra-segment loops collapse, then runs of 3+ consecutive non-owner segments with the same text keep their first.
+    Owner segments pass untouched (and end a run)."""
+    islands = _script_islands(segments, is_owner, language, owner_compared=owner_compared)
     kept: list[Any] = []
-    removed = 0
+    removed = len(islands)
     run_key, run_len = None, 0
-    for segment in segments:
+    for position, segment in enumerate(segments):
+        if position in islands:
+            continue
         if is_owner(segment):
             kept.append(segment)
             run_key, run_len = None, 0
             continue
-        text = str(_get(segment, 'text', '') or '')
+        text = str(segment_field(segment, 'text', '') or '')
         collapsed, inner = collapse_text(text) if isinstance(segment, Mapping) else (text, 0)
         if inner:
             # Only a mapping row (the planner's projection) is rewritten; other rows keep their text uncounted.
             removed += inner
             segment = {**segment, 'text': collapsed}
-        key = _norm(collapsed)
+        key = normalize(collapsed)
         if key and key == run_key and text_word_count(key) >= REPEAT_MIN_WORDS:
             run_len += 1
             if run_len == REPEAT_MIN_RUN:

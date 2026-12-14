@@ -118,7 +118,7 @@ def test_a_deferred_summary_skips_the_gpu_checks_but_spends_the_day_and_fleet():
 
 def counts(fresh=0, recent=0, deep=0):
     table = {int(Priority.FRESH): fresh, int(Priority.RECENT): recent, int(Priority.DEEP): deep}
-    return lambda priority, now, cap=None: table[priority]
+    return lambda priority, now, cap=None, since=None: table[priority]
 
 
 @pytest.mark.parametrize(
@@ -135,12 +135,23 @@ def test_idle_is_the_ready_count_below_the_replica_floor(fresh, recent, deep, ex
     assert release.IdleGate(counts(fresh, recent, deep), clock=lambda: NOW).idle() is expected
 
 
+@pytest.mark.parametrize('waited_hours,idle', [(25, True), (23, False)])
+def test_units_parked_behind_a_refused_head_do_not_hold_the_gate_shut(waited_hours, idle):
+    # #27923: 11,170 units due for days kept every automatic release at not_idle.
+    due_at = NOW - waited_hours * 3600
+
+    def count(priority, now, cap=None, since=None):
+        return cap if priority == int(Priority.RECENT) and since < due_at <= now else 0
+
+    assert release.IdleGate(count, clock=lambda: NOW).idle() is idle
+
+
 def test_idle_bound_cannot_scale_the_four_replica_floor():
     assert IDLE_MAX_FRESH_RECENT_READY + IDLE_MAX_DEEP_READY < 4 * 32
 
 
 def test_idle_sample_failure_with_no_history_is_not_idle():
-    def broken(priority, now, cap=None):
+    def broken(priority, now, cap=None, since=None):
         raise RuntimeError('no index')
 
     assert release.IdleGate(broken, clock=lambda: NOW).idle() is False
@@ -157,7 +168,7 @@ def test_idle_keeps_a_recent_answer_through_a_failure_then_closes():
     clock = {'now': NOW}
     healthy = {'ok': True}
 
-    def count(priority, now, cap=None):
+    def count(priority, now, cap=None, since=None):
         if not healthy['ok']:
             raise RuntimeError('unavailable')
         return 0

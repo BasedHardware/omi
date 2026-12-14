@@ -168,7 +168,7 @@ extension _PendantBufferPolicy on LocalWalSyncImpl {
         if (!wal.playbackCopy && (status == WalStatus.miss || (status == WalStatus.synced && wal.syncedAt == 0))) {
           commitDisk.add(wal);
         }
-        if (status == WalStatus.uploadRejected || (status == WalStatus.miss && wal.retryCount < walMaxAutoRetries)) {
+        if (wal.canAttemptCloudUpload && (status == WalStatus.uploadRejected || wal.retryCount < walMaxAutoRetries)) {
           autoUpload.add(wal);
         }
       }
@@ -253,9 +253,7 @@ bool canClaimLiveCapture(List<Wal> batch, List<Wal> pendingForConversation, int 
 /// ([LocalWalSyncImpl.syncWal]) deliberately ignores this budget.
 bool isAutoUploadEligible(Wal wal, {int? nowSeconds}) =>
     // A manual refusal never releases user-held audio into a later auto drain.
-    !wal.holdForUser &&
-    !wal.onDeviceOnly &&
-    wal.storage == WalStorage.disk &&
+    wal.canAttemptCloudUpload &&
     ((wal.status == WalStatus.uploadRejected &&
             wal.refusalRetryDue(nowSeconds ?? DateTime.now().millisecondsSinceEpoch ~/ 1000)) ||
         (wal.status == WalStatus.miss && wal.retryCount < walMaxAutoRetries));
@@ -289,6 +287,35 @@ bool walCoveredByTranscript(Wal wal, List<(int, int)> transcriptSpans, int conve
   }
   return unionStart <= start + walTranscriptPauseToleranceSeconds &&
       unionEnd >= end - walTranscriptPauseToleranceSeconds;
+}
+
+/// Strict zero-tolerance coverage check for sole-copy live `onDeviceOnly` WALs (SCA-7508).
+/// Uses unrounded double-precision [exactTranscriptSpans] anchored on the phone clock so
+/// outward integer rounding (`floor`/`ceil`) can never hide sub-second or multi-second gaps.
+@visibleForTesting
+bool walStrictlyCoveredByTranscript(Wal wal, List<(double, double)> exactTranscriptSpans) {
+  final framesPerSecond = wal.codec.getFramesPerSecond();
+  if (wal.seconds <= 0 ||
+      (wal.totalFrames > 0 &&
+          (framesPerSecond <= 0 ||
+              wal.totalFrames % framesPerSecond != 0 ||
+              wal.totalFrames ~/ framesPerSecond != wal.seconds))) {
+    return false;
+  }
+  final start = wal.timerStart.toDouble(), end = (wal.timerStart + wal.seconds).toDouble();
+  final spans = [
+    for (final span in exactTranscriptSpans)
+      if (span.$1.isFinite && span.$2.isFinite && span.$2 > span.$1) span,
+  ]..sort((a, b) => a.$1.compareTo(b.$1));
+  final first = spans.indexWhere((span) => span.$2 > start);
+  if (first < 0 || spans[first].$1 > start) return false;
+  var unionEnd = spans[first].$2;
+  for (final span in spans.skip(first + 1)) {
+    if (unionEnd >= end) break;
+    if (span.$1 > unionEnd) return false;
+    if (span.$2 > unionEnd) unionEnd = span.$2;
+  }
+  return unionEnd >= end;
 }
 
 /// Where a saved transcript starts on the phone's clock, from when its live segments last arrived:

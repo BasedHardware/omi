@@ -15,11 +15,12 @@ issues a short-lived owner assertion for the UID authenticated by the phone
 endpoint. A pin is written only after an authenticated request to the session
 readiness route succeeds. The sync edge looks up a pin once for a UID listed
 in GO_BATCH_SESSION_UID_ALLOWLIST. Other uploads have zero extra pin reads.
-The example deployment leaves the list empty. The first cohort may add at
-most one owner-document read per upload attempt, so its incremental daily
-read ceiling equals the maximum daily attempts for the cohort, including
-retries. Establish that ceiling before enabling the cohort. The separate
-500-read daily allowance covers operator handoffs only.
+Production Step 0 accepts exactly one configured UID. Before a cohort upload
+reads the pin, the sync edge reserves one of 500 per-owner slots in shared
+Redis for the UTC date. Retries consume slots and a failed pin read keeps its
+slot. Exhaustion or a Redis error returns the retryable sync response before
+reading the pin. The separate operator handoff allowance covers operator reads
+outside upload admission.
 
 Keep Go-owned UIDs listed while transport is paused. Existing pins still
 fence Python admission, and retries receive the retryable sync response until
@@ -32,10 +33,17 @@ can include the full set of chunk keys as `chunk_keys` to append to the same
 upload handle. Workerd verifies that the request's chunks belong to that set.
 The handle uses the sorted, unique keys and the edge returns it after every
 request has a receipt. Replaying a part reuses the committed chunks.
+Only external uploads may supply `content_id` or nonempty `chunk_keys`.
+Native and WAL uploads must send their chunks and sealed evidence together
+in one request. Manifest fields on record uploads return HTTP 422.
 
 Use the GPU worker's artifact bucket and namespace for
-`GO_BATCH_SESSION_BUCKET` and `GO_BATCH_SESSION_NAMESPACE`. The bucket's
-session prefix lifecycle is the cleanup backstop. Vendor routes use the
+`GO_BATCH_SESSION_BUCKET` and `GO_BATCH_SESSION_NAMESPACE`. Preflight needs `storage.buckets.get` to verify
+a GCS Delete rule at age seven days for
+`batch-pipeline/<namespace>/session-staging/` across all versions, without
+other filters. Failed admission leaves deterministic generations intact
+because another request may share them. The lifecycle rule cleans up
+abandoned generations. Vendor routes use the
 configured managed Modulate or Soniox credential. Summary wakes reuse the
 sync enrichment handler and its full Cloud Tasks queue name, handler and
 invoker at `GO_BATCH_SESSION_SUMMARY_QUEUE`, `GO_BATCH_SESSION_SUMMARY_HANDLER`

@@ -28,6 +28,11 @@ def assert_private_bindings_absent(value):
 
 def test_cloud_run_manifest_preserves_live_env_by_omitting_private_bindings():
     manifest = yaml.load((ROOT / 'backend/deploy/runtime_env.yaml').read_text(), Loader=yaml.CSafeLoader)
+    # Step 0 uses a versioned Secret Manager binding on the four API/sync roles.
+    prod_services = manifest['environments']['prod']['cloud_run']['services']
+    for name in ('backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration'):
+        binding = prod_services[name]['secrets'].pop('GO_BATCH_SESSION_UID_ALLOWLIST')
+        assert binding == {'secret': 'go-batch-session-uid-allowlist', 'version': '1'}
     for stage in ('dev', 'prod'):
         assert_private_bindings_absent(manifest['environments'][stage]['cloud_run'])
 

@@ -6,6 +6,7 @@ no mint or reuse with a missing, malformed, frozen or unreadable epoch,
 attempt-local acceptance with the commit budget, and pre-call rechecks.
 """
 
+from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 import inspect
 import json
@@ -14,10 +15,27 @@ import fakeredis
 from google.api_core import exceptions as google_errors
 import pytest
 
+from config import refactor_modes
 from database import batch_pipeline_privacy as privacy
 from database import batch_privacy_cert as cert
 from database import batch_privacy_owner_cache as storage
+from database.batch_pipeline_quarantine_recovery import RecoveryStore
+from database.batch_pipeline_store import FirestoreStore
+from utils.batch_pipeline.contracts import ProjectionBinding
+from utils.sync.capture import chunk_identity
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreDocument
+
+
+@pytest.fixture(autouse=True)
+def _bpp_shadow_not_expired(monkeypatch):
+    """These tests exercise BPP_CERT_MODE=shadow itself, so they must not depend on the wall clock.
+
+    config/shadow_expiry.py turns an expired shadow into off from its registry date
+    (BPP_CERT_MODE: 2026-12-11), which turned main red at 00:00Z that day. The expiry
+    behaviour keeps its own test (test_bpp_cert.py::test_expired_shadow_is_off).
+    """
+    keep_shadow_active(monkeypatch)
+
 
 UID = 'cert-test-owner'
 OWNER = privacy.privacy_owner_key(UID)
@@ -31,8 +49,14 @@ EPOCH = (cert.EPOCH_COLLECTION, cert.EPOCH_DOCUMENT)
 T0 = datetime(2026, 12, 3, 1, 0, tzinfo=timezone.utc)
 
 
+def keep_shadow_active(monkeypatch):
+    # Behavior tests exercise the shadow window independently of its rollout deadline.
+    monkeypatch.setitem(refactor_modes.SHADOW_EXPIRES, cert.BPP_CERT_MODE_ENV, '2999-01-01')
+
+
 class World:
     def __init__(self, monkeypatch):
+        keep_shadow_active(monkeypatch)
         self.db = StrictFirestore(
             {
                 USER: {'data_protection_level': 'standard'},
@@ -104,6 +128,36 @@ def count(counter, *labels):
     return counter.labels(*labels)._value.get()
 
 
+def test_recovery_uses_covered_post_intake_certificate_without_enrolling_account(w, monkeypatch):
+    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
+    store = FirestoreStore('batch_pipeline_dev', firestore_client=w.db)
+    binding = ProjectionBinding(UID, 'bp_upload', 'content', ('unit',), privacy_generation=7)
+    cid = chunk_identity(UID, binding.source, binding.client_device_id, binding.is_locked, 1)
+    w.db.rows['batch_pipeline_dev_jobs', 'unit'] = {
+        'owner_id': UID,
+        'capture_at': 1,
+        'privacy_generation': 7,
+        'projection_binding': asdict(binding),
+    }
+    w.db.rows['users', UID, 'sync_content_ledger_dev', 'content'] = {
+        'dispatch_protocol': 'batch_v1',
+        'status': 'processing',
+        'job_id': binding.job_id,
+        'batch_pipeline': {'protocol_version': 1, 'namespace': store.namespace, 'segment_ids': ['unit']},
+    }
+    assert w.check((cid,)) == 7
+    w.now[0] += timedelta(seconds=60)  # Too old for intake, still inside the post-intake commit budget.
+    w.reads.clear()
+    protocol = RecoveryStore(store)
+    _, checked = protocol._run(lambda tx: protocol.checked(tx, 'unit'))
+    assert checked == binding
+    assert TOKEN in w.reads and DELETION_MARKER in w.reads and USER not in w.reads
+
+    w.db.rows[DELETION_MARKER] = {'wipe_status': 'completed'}
+    with pytest.raises(privacy.BatchPrivacyBlocked, match='account_deleted'):
+        protocol._run(lambda tx: protocol.checked(tx, 'unit'))
+
+
 # --- mode parsing and rollout cohort ----------------------------------------------------------
 @pytest.mark.parametrize(
     'raw, expected',
@@ -114,9 +168,7 @@ def test_unknown_values_are_off(raw, expected):
 
 
 def test_expired_shadow_is_off(monkeypatch):
-    from config import refactor_modes
-
-    monkeypatch.setattr(refactor_modes, 'SHADOW_EXPIRES', {'BPP_CERT_MODE': '2026-01-01'})
+    monkeypatch.setitem(refactor_modes.SHADOW_EXPIRES, cert.BPP_CERT_MODE_ENV, '2026-01-01')
     assert cert.mode({'BPP_CERT_MODE': 'shadow'}) == 'off'
     assert cert.mode({'BPP_CERT_MODE': 'on'}) == 'on'
 
@@ -615,14 +667,13 @@ def test_cloud_run_and_worker_group_scrapes_keep_the_drain_series():
     import re
     from pathlib import Path
 
-    from utils.sync import worker_metrics, worker_privacy_metrics
+    from utils.sync import worker_metrics
 
     root = Path(__file__).resolve().parents[2] / 'deploy'
     for config in (
         'cloud_run_gmp_sidecar.yaml',
         'cloud_run_gmp_sync.yaml',
         'cloud_run_gmp_backend_sync.yaml',
-        'cloud_run_gmp_projection_pump.yaml',
     ):
         (line,) = [line for line in (root / config).read_text().splitlines() if 'privacy_ttl_cache_disabled' in line]
         pattern = line.split('regex:', 1)[1].strip().strip("'")
@@ -630,7 +681,6 @@ def test_cloud_run_and_worker_group_scrapes_keep_the_drain_series():
             assert re.fullmatch(pattern, name), (config, name)
     for name in ('bpp_global_epoch_seen', 'bpp_cert_inflight'):
         assert name in worker_metrics._SUM_GAUGES, 'both backend-sync workers are exported, not the first only'
-        assert name in worker_privacy_metrics.RUNTIME_GAUGES, 'the executing sync job child is exported'
 
 
 # --- drain mechanism 3: in-flight attempts ------------------------------------------------------
@@ -948,7 +998,6 @@ def test_transactional_site_is_not_a_precall_site(w):
         'cloud_run_gmp_sidecar.yaml',
         'cloud_run_gmp_sync.yaml',
         'cloud_run_gmp_backend_sync.yaml',
-        'cloud_run_gmp_projection_pump.yaml',
     ],
 )
 def test_cloud_run_scrapes_keep_the_certificate_metrics(config):

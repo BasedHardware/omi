@@ -50,6 +50,20 @@ app.kubernetes.io/name: {{ include "diarizer.name" . }}
 app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 
+{{/* When Services route through a live warm fallback, the instance label
+identifies only the primary, so omit it from their shared selector. */}}
+{{- define "diarizer.serviceSelectorLabels" -}}
+{{- $selector := .Values.service.selectorLabels -}}
+{{- if .Values.warmFallback.routeThroughService -}}
+{{- $selector = omit $selector "app.kubernetes.io/instance" -}}
+{{- end -}}
+{{- if $selector -}}
+{{ toYaml $selector }}
+{{- else -}}
+{{ include "diarizer.selectorLabels" . }}
+{{- end -}}
+{{- end -}}
+
 {{/*
 Create the name of the service account to use
 */}}

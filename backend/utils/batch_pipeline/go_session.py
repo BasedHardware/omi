@@ -14,35 +14,17 @@ import httpx
 from google.auth.transport.requests import Request as GoogleRequest
 from google.oauth2.id_token import fetch_id_token
 
-from config.go_batch import session_cohort_contains, session_edge_key, workerd_endpoint
-from database.batch_engine_pin import EnginePin
-from utils.batch_pipeline.go_transport import GoAdmissionUnavailable, read_workerd_receipt
+from config.go_batch import session_edge_key, workerd_endpoint
+from utils.batch_pipeline.go_transport import GoAdmissionRefused, GoAdmissionUnavailable, read_workerd_receipt
 
 ADMISSION_PATH = '/internal/batch/session-admissions'
 MAX_ADMISSION_BYTES = 156 << 20  # Leave headroom below workerd's 160 MiB body cap.
 MAX_ADMISSION_UNIT_SECONDS = 3600  # Mono PCM16 at 16 kHz plus base64 fits in one request.
 MAX_UPLOAD_CHUNKS = 128
-PYTHON_PIN = EnginePin()
-
-
-def owner_pin(uid, store=None):
-    from database.batch_engine_pin import owner_reference, read_pin
-    from database.batch_pipeline_store import FirestoreStore
-    from utils.sync.stage import current_stage
-
-    if store is None:
-        store = FirestoreStore(f'batch_pipeline_{current_stage()}')
-    snapshot = owner_reference(store, uid).get(timeout=2, retry=None)
-    return read_pin(snapshot.to_dict() or {})
-
-
-async def admission_pin(uid, store=None):
-    """Use one non-retrying point read for cohort uploads and none for other owners."""
-    from utils.executors import db_executor, run_blocking
-
-    if not session_cohort_contains(uid):
-        return PYTHON_PIN
-    return await run_blocking(db_executor, owner_pin, uid, store)
+# Per-operation workerd timeout (connect is 3 s). A record admission also has a
+# wall-clock send deadline, so its whole request is bounded; see go_native_record.
+HTTP_TIMEOUT_SECONDS = 30
+SEND_SLICE_BYTES = 1 << 20
 
 
 def is_handle(handle):
@@ -90,31 +72,77 @@ class Upload:
     def close(self):
         self._file.close()
 
-    def submit(self, total_files, lane):
-        keys = sorted({key for key, _ in self._chunks})
+    def _keys(self):
+        return sorted({key for key, _ in self._chunks})
+
+    def handle(self):
+        keys = self._keys()
         digest = keys[0] if len(keys) == 1 else hashlib.sha256(''.join(keys).encode()).hexdigest()
-        handle = 'bp_go_' + digest
-        envelope = _json_bytes({'version': 1, 'total_files': total_files, 'lane': lane, 'chunk_keys': keys})
+        return 'bp_go_' + digest
+
+    def submit(self, total_files, lane, *, content_id=None, record=None, send_by=None):
+        """``record`` carries native_record evidence: ``ranges`` and an optional ``finish``.
+
+        A record admission is one request or none. Splitting it would stage early
+        parts that workerd could publish, or promote on a Finish, before the
+        rest arrived; the caller keeps Python custody instead.
+
+        ``send_by`` (epoch seconds) aborts the upload before its last byte once
+        passed, so a slow link can never deliver a body after the caller's
+        custody lease ends. Passed before any body byte is sent, the request is
+        refused (``GoAdmissionRefused``): workerd cannot have admitted it.
+        """
+        keys = self._keys()
+        handle = self.handle()
+        wire = {'version': 1, 'total_files': total_files, 'lane': lane, 'chunk_keys': keys}
+        if content_id is not None:
+            wire['content_id'] = content_id
+        if record is not None:
+            wire['kind'] = 'native_record'
+            wire['record_ranges'] = record['ranges']
+            if record.get('finish') is not None:
+                wire['finish'] = record['finish']
+        envelope = _json_bytes(wire)
         head, tail = envelope[:-1] + b',"chunks":[', b']}'
         budget = MAX_ADMISSION_BYTES - len(head) - len(tail)
         if any(length > budget for _, length in self._chunks):
-            raise GoAdmissionUnavailable('session chunk exceeds the admission body limit')
+            raise GoAdmissionRefused('session chunk exceeds the admission body limit')
+        if record is not None and sum(length for _, length in self._chunks) + len(self._chunks) - 1 > budget:
+            raise GoAdmissionRefused('native record exceeds one admission request')
+        if send_by is not None and time.time() >= send_by:
+            raise GoAdmissionRefused('admission send deadline passed before sending')
         self._file.seek(0)
         part = []
         remaining = budget
         accepted = False
         for _, length in self._chunks:
             if length + bool(part) > remaining:
-                accepted = _submit(self.uid, b''.join([head, b','.join(part), tail]), handle) or accepted
+                accepted = (
+                    _submit(self.uid, b''.join([head, b','.join(part), tail]), handle, allow_staged=True) or accepted
+                )
                 part.clear()
                 remaining = budget
             part.append(self._file.read(length))
             remaining -= length + (len(part) > 1)
-        accepted = _submit(self.uid, b''.join([head, b','.join(part), tail]), handle) or accepted
+        accepted = _submit(self.uid, b''.join([head, b','.join(part), tail]), handle, send_by=send_by) or accepted
         return {'upload_id': handle, 'disposition': 'accepted' if accepted else 'cache_hit'}
 
 
-def _call(method, path, uid, payload=None, *, byok=None):
+class _NotSent(Exception):
+    """The send deadline passed before any request body byte left this process."""
+
+
+def _bounded(payload, send_by):
+    for offset in range(0, len(payload), SEND_SLICE_BYTES):
+        if time.time() >= send_by:
+            if offset == 0:
+                raise _NotSent
+            # Part of the body left: ambiguous to the caller, never a refusal.
+            raise TimeoutError('admission send deadline passed')
+        yield payload[offset : offset + SEND_SLICE_BYTES]
+
+
+def _call(method, path, uid, payload=None, *, byok=None, send_by=None):
     origin, audience = workerd_endpoint()
     secret = session_edge_key().encode()
     parsed = urlsplit(origin)
@@ -133,31 +161,39 @@ def _call(method, path, uid, payload=None, *, byok=None):
     if byok is not None:
         subject += ":byok" if byok else ":platform"
     proof = _b64(hmac.digest(secret, f'{method}\n{path}\n{subject}'.encode(), hashlib.sha256))
+    refused = False
     try:
         token = fetch_id_token(GoogleRequest(), audience)
+        if send_by is not None and time.time() >= send_by:
+            raise _NotSent
         if not isinstance(token, str) or not token:
             raise ValueError('missing workerd identity token')
         with httpx.stream(
             method,
             origin + path,
-            content=payload,
+            content=payload if send_by is None or payload is None else _bounded(payload, send_by),
             headers={
                 'Authorization': 'Bearer ' + token,
                 'X-Omi-Session-Owner': f'{subject}.{proof}',
                 'Content-Type': 'application/json',
             },
-            timeout=httpx.Timeout(30, connect=3),
+            timeout=httpx.Timeout(HTTP_TIMEOUT_SECONDS, connect=3),
             follow_redirects=False,
         ) as response:
             if response.status_code in {404, 410}:
                 return None
+            refused = response.status_code in {403, 422}
             if response.status_code != 200:
                 raise ValueError
             reply = json.loads(read_workerd_receipt(response, 65536))
             if not isinstance(reply, dict):
                 raise ValueError
             return reply
-    except Exception:
+    except Exception as error:
+        if refused:
+            raise GoAdmissionRefused('session workerd refused the request') from None
+        if isinstance(error, _NotSent):
+            raise GoAdmissionRefused('session admission send deadline passed before sending') from None
         raise GoAdmissionUnavailable('session workerd request unavailable') from None
 
 
@@ -173,12 +209,14 @@ def require_ready_transport(uid):
         raise GoCohortRefused('Go session readiness probe failed')
 
 
-def _submit(uid, body, handle):
-    reply = _call('POST', ADMISSION_PATH, uid, body, byok=False)
+def _submit(uid, body, handle, *, allow_staged=False, send_by=None):
+    bound = {} if send_by is None else {'send_by': send_by}
+    reply = _call('POST', ADMISSION_PATH, uid, body, byok=False, **bound)
+    dispositions = {'accepted', 'cache_hit', 'staged'} if allow_staged else {'accepted', 'cache_hit'}
     if (
         reply is None
         or reply.get('version') != 1
-        or reply.get('disposition') not in {'accepted', 'cache_hit'}
+        or reply.get('disposition') not in dispositions
         or reply.get('upload_id') != handle
     ):
         raise GoAdmissionUnavailable('session admission has no accepted receipt')
@@ -192,3 +230,44 @@ def status(uid, handle):
     if reply is not None and reply.get('job_id') != handle:
         raise GoAdmissionUnavailable('session status receipt mismatch')
     return reply
+
+
+class GoEpochDraining(GoAdmissionUnavailable):
+    """Workerd acknowledged the seal but still has work in this epoch."""
+
+
+def sealed_receipts(uid, epoch, after):
+    if type(epoch) is not int or not 0 < epoch < 2**63 - 1:
+        raise ValueError('invalid Go Batch engine epoch')
+    reply = _call('POST', '/internal/batch/session-seal', uid, _json_bytes({'epoch': epoch, 'after': after}))
+    if (
+        reply is None
+        or type(reply.get('version')) is not int
+        or reply.get('version') != 1
+        or type(reply.get('epoch')) is not int
+        or reply.get('epoch') != epoch
+        or type(reply.get('drained')) is not bool
+        or not isinstance(reply.get('receipts'), list)
+        or len(reply['receipts']) > 100
+    ):
+        raise GoAdmissionUnavailable('session seal receipt mismatch')
+    if not reply['drained']:
+        if reply['receipts']:
+            raise GoAdmissionUnavailable('session seal receipt mismatch')
+        raise GoEpochDraining('Go Batch custody still draining')
+    receipts = []
+    for row in reply['receipts']:
+        if (
+            not isinstance(row, dict)
+            or not isinstance(row.get('content_id'), str)
+            or not isinstance(row.get('handle'), str)
+        ):
+            raise GoAdmissionUnavailable('session seal receipt malformed')
+        content_id, handle = row['content_id'], row['handle']
+        if not re.fullmatch(r'[a-f0-9]{64}', content_id) or content_id <= after or not is_handle(handle):
+            raise GoAdmissionUnavailable('session seal receipt malformed')
+        if type(row.get('cancelled')) is not bool:
+            raise GoAdmissionUnavailable('session seal receipt malformed')
+        receipts.append((content_id, handle, row['cancelled']))
+        after = content_id
+    return receipts

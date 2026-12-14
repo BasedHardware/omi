@@ -43,3 +43,88 @@ def extend_chain(steps, times, seconds: float, now: float) -> tuple[list[float],
     if seconds > steps[-1]:
         return [*steps, seconds], [*times, now]
     return list(steps), list(times)
+
+
+def billing_parts(stamp, intake_period, idle, nonidle, previous_idle, previous_nonidle, seconds, charged):
+    """Apportion only the new whole seconds, coalescing equivalent billing hours before rounding."""
+    from database.batch_pipeline_legacy_period import split_charge
+    from database.batch_pipeline_projection_protocol import ProjectionBlocked
+
+    # Earlier releases retained idle attribution but only a total for all other units.
+    # For those partials use the legacy proportional split of the outstanding non-idle speech.
+    if previous_nonidle is None:
+        prior = charged - sum(previous_idle.values())
+        total = sum(nonidle.values())
+        previous_nonidle = {period: prior * value / total for period, value in nonidle.items()} if total else {}
+    weights: dict[datetime, float] = {}
+    idle_weights: dict[datetime, float] = {}
+    for current, previous in ((idle, previous_idle), (nonidle, previous_nonidle)):
+        for period in sorted(current.keys() | previous.keys()):
+            delta = current.get(period, 0.0) - previous.get(period, 0.0)
+            if delta < -1e-8:
+                raise ProjectionBlocked('projection billing period regressed')
+            if delta > 0:
+                hour = usage_stamp(stamp, intake_period if period == 'intake' else period)
+                weights[hour] = weights.get(hour, 0.0) + delta
+                if current is idle:
+                    idle_weights[hour] = delta
+    result = {}
+    for hour, part in split_charge(weights, int(seconds) - int(charged)).items():
+        idle_weight = idle_weights.get(hour, 0.0)
+        sources = {'idle': idle_weight, 'other': weights[hour] - idle_weight}
+        result[hour] = (part, split_charge(sources, part).get('idle', 0))
+    return result
+
+
+def commit_usage(client, transaction, ledger_ref, ledger, binding, accounting, seconds, now, queue_increment) -> None:
+    """Charge projected speech once; a partial's later completion charges only the rest."""
+    from database.sync_ledger import BATCH_PARTIAL_STATUS
+    from database.batch_pipeline_projection_protocol import ProjectionBlocked
+
+    partial = ledger.get('status') == BATCH_PARTIAL_STATUS
+    charged = ledger.get('usage_committed_seconds', 0.0) if partial else 0.0
+    if charged != accounting.get('charged', 0.0):
+        raise ProjectionBlocked('usage accounting changed during completion')
+    if ledger.get('usage_committed_at') is not None and not partial:
+        return
+    if (ledger.get('usage_committed_seconds_idle') or {}) != (accounting.get('previous_idle') or {}):
+        raise ProjectionBlocked('usage period accounting changed during completion')
+    hours = accounting.get('billing_hours')
+    if hours is None:
+        hours = {accounting['hour']: accounting['updates']} if accounting['updates'] else {}
+    owner_ref = client.collection('users').document(binding.owner_id) if hours else None
+    for hour_key, updates in hours.items():
+        assert owner_ref is not None
+        transaction.set(owner_ref.collection('hourly_usage').document(hour_key), updates, merge=True)
+        queue_increment(transaction, owner_ref, datetime.strptime(hour_key, '%Y-%m-%d-%H'), updates)
+    # Every charge boundary and when it committed, so fair use can re-issue
+    # each recent step's once-key: a write lost after any earlier commit
+    # still lands on a later attempt while that key is live.
+    steps, times = extend_chain(
+        *(charge_chain(ledger) if partial else ([0.0], [])), accounting.get('fair_use_seconds', seconds), now
+    )
+    # Observer provenance only: the existing hourly write above remains the
+    # billing authority. Unknown pre-rollout partials remain unobserved.
+    previous_billed = ledger.get('allowance_billed_seconds') if partial else 0
+    billed = None
+    if type(previous_billed) is int and 0 <= previous_billed <= int(charged):
+        billed = previous_billed + (accounting.get('billing_delta', int(seconds) - int(charged)) if hours else 0)
+    transaction.update(
+        ledger_ref,
+        {
+            'usage_committed_at': datetime.fromtimestamp(now, timezone.utc),
+            'usage_committed_seconds': seconds,
+            **({'usage_committed_seconds_idle': accounting['idle_seconds']} if accounting.get('idle_seconds') else {}),
+            **(
+                {'usage_committed_nonidle_periods': accounting['nonidle_periods']}
+                if 'nonidle_periods' in accounting
+                else {}
+            ),
+            'usage_steps': steps,
+            'usage_step_times': times,
+            'allowance_billed_seconds': billed,
+            'allowance_billing_started_at': (
+                ledger.get('allowance_billing_started_at') if partial else datetime.fromtimestamp(now, timezone.utc)
+            ),
+        },
+    )

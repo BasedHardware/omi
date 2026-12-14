@@ -60,7 +60,9 @@ def _situate(
     byok_header: bool = False,
     reviewer: bool = False,
     usage_record: Any = None,
+    deepgram_streaming: bool = True,
 ) -> None:
+    monkeypatch.setattr(sub, 'deepgram_cloud_serves_streaming', lambda: deepgram_streaming)
     monkeypatch.setenv('MARKETPLACE_APP_REVIEWERS', 'uid' if reviewer else 'someone-else')
 
     monkeypatch.setattr(sub.users_db, 'is_byok_active', lambda uid: byok_enrolled, raising=False)
@@ -382,3 +384,49 @@ def test_noncohort_owner_keeps_legacy_launch_parity(sub, monkeypatch):
     monkeypatch.setenv('STT_CAP_DISPATCH_COHORT', 'uid:other')
     monkeypatch.delenv('SUBSCRIPTION_LAUNCH_DATE', raising=False)
     assert sub.get_monthly_usage_for_subscription('synthetic') == {}
+
+
+@pytest.mark.parametrize(
+    'plan,used,expected',
+    [
+        (None, 0, ('on_device', 0, 'subscription_inactive')),
+        (PlanType.basic, BASIC_CAP - 600, ('managed', 600, 'plan_within_allowance')),
+        (PlanType.plus, PLUS_CAP, ('on_device', 0, 'plan_allowance_exhausted')),
+        (PlanType.unlimited, 10_000_000, ('managed', None, 'plan_unlimited')),
+    ],
+)
+def test_deepgram_byok_falls_through_when_deepgram_cloud_does_not_serve_streaming(
+    sub, monkeypatch, plan, used, expected
+):
+    _situate(
+        monkeypatch, sub, plan=plan, used_seconds=used, byok_enrolled=True, byok_header=True, deepgram_streaming=False
+    )
+    allowance = sub.resolve_transcription_allowance('uid')
+    assert (allowance.mode, allowance.remaining_seconds, allowance.reason) == expected
+    assert sub.has_transcription_credits('uid') is (expected[0] == 'managed')
+
+
+def test_deepgram_byok_is_unlimited_when_deepgram_cloud_serves_streaming(sub, monkeypatch):
+    _situate(monkeypatch, sub, plan=PlanType.basic, used_seconds=BASIC_CAP + 1, byok_enrolled=True, byok_header=True)
+    allowance = sub.resolve_transcription_allowance('uid')
+    assert (allowance.mode, allowance.remaining_seconds, allowance.reason) == ('managed', None, 'byok')
+
+
+def test_deepgram_streaming_guard_reads_the_provider_policy(sub, monkeypatch):
+    # The policy module `sub` was loaded against (the fixture may load it fresh).
+    policy = SimpleNamespace(**sub.deepgram_cloud_serves_streaming.__globals__)
+
+    monkeypatch.setitem(
+        policy.PROVIDER_SERVING_SURFACES,
+        policy.DEEPGRAM_CLOUD_PROVIDER,
+        frozenset({policy.STTServingSurface.STREAMING}),
+    )
+    assert sub.deepgram_cloud_serves_streaming() is True
+    monkeypatch.setitem(
+        policy.PROVIDER_SERVING_SURFACES,
+        policy.DEEPGRAM_CLOUD_PROVIDER,
+        frozenset({policy.STTServingSurface.PRERECORDED}),
+    )
+    assert sub.deepgram_cloud_serves_streaming() is False
+    monkeypatch.delitem(policy.PROVIDER_SERVING_SURFACES, policy.DEEPGRAM_CLOUD_PROVIDER)
+    assert sub.deepgram_cloud_serves_streaming() is False

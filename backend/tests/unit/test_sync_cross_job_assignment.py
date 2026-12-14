@@ -27,7 +27,7 @@ def load_dependencies():
     from database import conversations
     from models import conversation, conversation_enums, transcript_segment
     from utils.conversations import deterministic_minimum
-    from tests.unit.test_sync_geolocation_enrichment import _build_pipeline_fakes
+    from tests.unit._sync_pipeline_fakes import _build_pipeline_fakes
     from tests.unit.test_conversation_discard_revival import _persist
 
 
@@ -366,7 +366,7 @@ def test_explicitly_restored_fragment_stays_kept_when_live_target_gets_more_fill
 def independent_job_pipeline():
     """Load the isolated coordinator in setup; the CPU gate measures behavior only."""
     from testing.import_isolation import AutoMockModule, load_module_fresh, stub_modules
-    from tests.unit.test_sync_geolocation_enrichment import _build_pipeline_fakes
+    from tests.unit._sync_pipeline_fakes import _build_pipeline_fakes
     from models import conversation, conversation_enums, transcript_segment
     from utils.conversations import deterministic_minimum
 
@@ -386,7 +386,7 @@ def independent_job_pipeline():
     fakes['utils.sync.bridge'] = bridge
     with stub_modules(fakes):
         pipeline = load_module_fresh(
-            'utils.sync.pipeline', Path(__file__).resolve().parents[2] / 'utils/sync/pipeline.py'
+            'utils.sync.legacy_segment_core', Path(__file__).resolve().parents[2] / 'utils/sync/legacy_segment_core.py'
         )
         # The episodes intake attach is fail-open; the harness stand-in skips like
         # a user whose app never called the episodes API, keeping the overlay's
@@ -774,6 +774,27 @@ def test_more_filler_does_not_invalidate_a_final_model_discard():
     assert expanded['sync_relevance'] == 'review'
     assert expanded['relevance_decision'] == decision
     assert is_relevance_discarded(expanded)
+
+
+def test_idle_contributors_keep_stored_mode_until_ordinary_speech_joins():
+    store = StrictFirestore()
+    marker = dict(mode='title_emoji_full_on_open', period='2026-11', opened_at=None)
+    first = dict(chunk('original', 1000), _batch_idle_marker=marker)
+    result, created, survivors = intake(store, first)
+    assert created and survivors
+    stored = dict(marker, conversation_id=result['id'])
+    assert conversations(store)[0]['idle_backlog'] == stored
+    later = dict(
+        chunk('next', 1030, text='Second idle piece of speech.'), _batch_idle_marker={**marker, 'mode': 'full'}
+    )
+    _, _, survivors = intake(store, later)
+    assert survivors and conversations(store)[0]['idle_backlog'] == stored
+    assert conversations(store)[0]['deferred'] is True
+    _, _, survivors = intake(store, chunk('ordinary', 1060, text='Ordinarily funded speech joined later.'))
+    assert survivors and len(conversations(store)) == 1
+    row = conversations(store)[0]
+    assert not row.get('idle_backlog') and row['deferred'] is False
+    assert len(row['transcript_segments']) == 3
 
 
 def _mark_processed(store, conversation_id):
