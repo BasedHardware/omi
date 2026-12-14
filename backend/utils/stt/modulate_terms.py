@@ -14,7 +14,7 @@ MODULATE_CUSTOM_TERMS_MAX: Final = 1000
 MODULATE_CUSTOM_TERMS_MAX_CHARACTERS: Final = 8000
 
 
-def modulate_custom_terms(terms: Optional[Sequence[str]]) -> List[str]:
+def modulate_custom_terms(terms: Optional[Sequence[Any]]) -> List[str]:
     """Leading terms inside Velma's limits; callers order them by authority."""
     kept: List[str] = []
     size = 2  # the enclosing brackets

@@ -217,7 +217,7 @@ def user_vocabulary(
     return UserVocabulary(explicit=[*typed, *learned], people=people_rows, memory=memory)
 
 
-def _preference_terms(uid: str, preferences: Iterable[str] | None) -> list[dict[str, Any]]:
+def _preference_terms(uid: str, preferences: Iterable[Any] | None) -> list[dict[str, Any]]:
     if preferences is None:
         preferences = get_user_transcription_preferences(uid).get('vocabulary') or []
     return [{'spelling': value} for value in list(preferences)[:MAX_VOCABULARY_TERMS] if isinstance(value, str)]
@@ -235,7 +235,7 @@ _STOP = frozenset(
 )
 
 
-def memory_terms(memories: Iterable[dict[str, Any]]) -> list[str]:
+def memory_terms(memories: Iterable[Any]) -> list[str]:
     """Pure: proper nouns from at least two memories, or from one memory the user wrote or confirmed."""
     counts: Counter = Counter()
     authored: set[str] = set()
