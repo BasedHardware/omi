@@ -29,8 +29,11 @@ abstract class GuidedMemorySource {
 /// The reader's memories from Omi's server that came from the guided recording, oldest first.
 ///
 /// The server stores the finished conversation under a new id, so the phone's id rarely matches.
-/// A memory counts when it came from a conversation and was made after listening started, or when
-/// its conversation id is the one the phone has.
+/// A memory counts when it came from a conversation and either its recording started after
+/// listening started, or the server saved it after listening started from a recording begun shortly
+/// before (the Omi records from the moment it connects, so a quiet reader's recording can start on an
+/// earlier screen: the server dates a memory by its recording's start), or when its conversation id is
+/// the one the phone has.
 class ServerGuidedMemorySource implements GuidedMemorySource {
   ServerGuidedMemorySource({this.send});
 
@@ -39,6 +42,10 @@ class ServerGuidedMemorySource implements GuidedMemorySource {
 
   /// The phone's and the server's clocks can differ a little.
   static const clockSlack = Duration(seconds: 30);
+
+  /// How long before listening a recording may have started and still be this one: the Omi records
+  /// from the moment it connects, through the screens before the questions. Older memories never count.
+  static const recordingReach = Duration(minutes: 15);
 
   @override
   Future<GuidedMemoryLookup> memoriesFor({required DateTime since, String? conversationId}) async {
@@ -51,7 +58,9 @@ class ServerGuidedMemorySource implements GuidedMemorySource {
         // An edited fact can come back as a new memory; the one it replaced is marked, not deleted.
         .where((memory) {
       final source = memory.conversationId?.trim() ?? '';
-      final fromThisTalk = (id.isNotEmpty && source == id) || (source.isNotEmpty && !memory.createdAt.isBefore(from));
+      final startedSince = !memory.createdAt.isBefore(from);
+      final savedSince = !memory.updatedAt.isBefore(from) && !memory.createdAt.isBefore(since.subtract(recordingReach));
+      final fromThisTalk = (id.isNotEmpty && source == id) || (source.isNotEmpty && (startedSince || savedSince));
       return fromThisTalk && !memory.deleted && memory.invalidAt == null && (memory.supersededBy ?? '').trim().isEmpty;
     }).toList()
       ..sort((a, b) => a.createdAt.compareTo(b.createdAt));

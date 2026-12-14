@@ -21,14 +21,15 @@ class _Env extends Fake implements EnvFields {
 /// Listening started at 9:00:00 in these tests; [second] counts from there.
 final _since = DateTime.utc(2026, 12, 12, 9);
 
-Memory _memory(String id, String? conversationId, {int second = 0, bool deleted = false, String? supersededBy}) =>
+Memory _memory(String id, String? conversationId,
+        {int second = 0, int? savedSecond, bool deleted = false, String? supersededBy}) =>
     Memory(
       id: id,
       uid: 'reader',
       content: 'memory $id',
       category: MemoryCategory.interesting,
       createdAt: _since.add(Duration(seconds: second)),
-      updatedAt: _since.add(Duration(seconds: second)),
+      updatedAt: _since.add(Duration(seconds: savedSecond ?? second)),
       conversationId: conversationId,
       visibility: MemoryVisibility.private,
       deleted: deleted,
@@ -36,8 +37,9 @@ Memory _memory(String id, String? conversationId, {int second = 0, bool deleted 
     );
 
 Map<String, dynamic> _row(String id, String? conversationId,
-        {int second = 0, bool deleted = false, String? supersededBy}) =>
-    _memory(id, conversationId, second: second, deleted: deleted, supersededBy: supersededBy).toJson();
+        {int second = 0, int? savedSecond, bool deleted = false, String? supersededBy}) =>
+    _memory(id, conversationId, second: second, savedSecond: savedSecond, deleted: deleted, supersededBy: supersededBy)
+        .toJson();
 
 /// Answers each ask with the next scripted list of memories; the last one repeats.
 class _Source implements GuidedMemorySource {
@@ -97,6 +99,18 @@ void main() {
     final source = serverWith([_row('skewed', 'conv-new', second: -20)]);
     final lookup = await source.memoriesFor(since: _since);
     expect(lookup.memories.map((m) => m.id), ['skewed']);
+  });
+
+  test('the Omi began recording on an earlier screen: memories saved after listening still show', () async {
+    // The server dates a memory by its recording's start; a quiet reader's recording began at connect.
+    final source = serverWith([
+      _row('this-talk', 'conv-new', second: -300, savedSecond: 40),
+      _row('saved-before', 'conv-old', second: -300, savedSecond: -200),
+      _row('old-touched', 'conv-older', second: -7200, savedSecond: 40),
+    ]);
+    final lookup = await source.memoriesFor(since: _since);
+    expect(lookup.memories.map((m) => m.id), ['this-talk'],
+        reason: 'older memories never show, even when the server touched them again');
   });
 
   test('the conversation id still matches when it is known, as an extra way in', () async {
