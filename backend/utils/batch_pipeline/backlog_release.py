@@ -168,8 +168,21 @@ def spend(tx, gate: Gate, pick: Callable[[int], int] = random.randrange) -> str 
         return None
 
     key = TOKEN_KEYS[pick(min(len(TOKEN_KEYS), rate // TOKENS_PER_DOCUMENT_MIN))]
-    row = tx.get('backlog_release', key)
-    if row:
+    try:
+        row = tx.get_existing('backlog_release', key)
+    except Aborted:
+        raise
+    except Exception:
+        record_fallback(
+            component='firestore_read',
+            from_mode='backlog_credit',
+            to_mode='backlog_hold',
+            reason='unavailable',
+            outcome='degraded',
+            log=logger,
+        )
+        return 'error'
+    if row is not None:
         if (
             set(row) != {'window', 'rate', 'debited_through', 'remaining'}
             or any(type(value) is not int or value < 0 for value in row.values())

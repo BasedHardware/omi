@@ -500,6 +500,7 @@ def test_credit_checks_live_gate_rate_and_heartbeat_hour():
 @pytest.mark.parametrize(
     'row',
     [
+        {},
         {'window': int(NOW // 3600), 'tokens_used': -1},
         {'window': int(NOW // 3600), 'tokens_used': '1'},
         {'window': int(NOW // 3600), 'tokens_used': True},
@@ -570,3 +571,19 @@ def test_failed_refill_never_creates_credit_or_charges_gate(monkeypatch):
     assert ('results', 'a') not in store.rows
     assert not any(('backlog_release', key) in store.rows for key in gate.TOKEN_KEYS)
     assert merge(store)['backlog_release'] is True and tokens(store) == gate.BLOCK
+
+
+def test_credit_read_failure_does_not_debit_and_contention_propagates(monkeypatch):
+    store = MemoryStore()
+    counted(store, 5000)
+    before = deepcopy(store.rows)
+    fallback = Mock()
+    monkeypatch.setattr(gate, 'record_fallback', fallback)
+    monkeypatch.setattr(MemoryTransaction, 'get_existing', Mock(side_effect=ServiceUnavailable('synthetic')))
+    assert take(store) == 'error' and store.rows == before
+    fallback.assert_called_once()
+    monkeypatch.setattr(MemoryTransaction, 'get_existing', Mock(side_effect=Aborted('synthetic')))
+    with pytest.raises(Aborted):
+        take(store)
+    assert store.rows == before
+    fallback.assert_called_once()
