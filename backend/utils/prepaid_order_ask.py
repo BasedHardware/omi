@@ -40,26 +40,52 @@ CHECKS = Counter(
     'Prepaid-year ask before a new Stripe Checkout, by outcome',
     ['outcome'],
 )
+_ASKED = {
+    ask_config.DELIVERED: 'asked',
+    ask_config.PRESUMED: 'asked_presumed',
+    ask_config.NOT_DELIVERED: 'asked_undelivered',
+}
+# Every outcome of an admitted checkout. All start at 0 where the switch is on, so ``increase()`` also sees the first
+# event of an instance; the ramp reads a few events a day.
+OUTCOMES = (
+    *_ASKED.values(),
+    *('asked_before', 'failed_open', 'using_code', 'no_email', 'email_unverified', 'no_paid_plan', 'not_paid'),
+    *('disputed', 'job_hold', 'return_open', 'too_new', 'free_month', 'term_unknown', 'gift', 'surname_unknown'),
+    *('has_plan', 'code_used', 'account_not_usable', 'no_app_profile', 'account_deleting'),
+)
 # Lookups that answered after Checkout stopped waiting (late_ask, late_pass, late_failed): the asks a ramp loses.
 LATE = Counter(
     'omi_checkout_prepaid_ask_late_total',
     'Prepaid-year ask lookups that finished after the timeout, by what they would have decided',
     ['outcome'],
 )
+LATE_OUTCOMES = ('late_ask', 'late_pass', 'late_failed')
+
+
+def start_counters() -> None:
+    if ask_config.enabled():
+        for outcome in OUTCOMES:
+            CHECKS.labels(outcome=outcome)
+        for outcome in LATE_OUTCOMES:
+            LATE.labels(outcome=outcome)
+
+
+start_counters()
 
 SHOPIFY_API_VERSION = '2026-10'
 # Each call's own wait, and the account reads' together. The request stops waiting at LOOKUP_TIMEOUT_SECONDS; these
 # only free the workers.
 _CALL_TIMEOUT_SECONDS = 3.0
-# The fields Support's switch-on job reads (switch_on.py, query ``ONE``). Emails and last names are protected
-# customer data.
+# The fields Support's switch-on job reads (switch_on.py, query ``ONE``), and the order's returns, which the job knows
+# from its own ledger. Emails and last names are protected customer data; ``returns`` needs the read_returns scope.
 _ORDERS_QUERY = (
     'query($q: String!) { orders(first: 20, query: $q, sortKey: CREATED_AT, reverse: true) { nodes {'
-    ' name email createdAt cancelledAt displayFinancialStatus disputes { status }'
+    ' name email createdAt cancelledAt displayFinancialStatus tags disputes { status }'
+    ' returns(first: 10, reverse: true) { nodes { status createdAt } }'
     ' customer { email lastName } billingAddress { lastName } shippingAddress { lastName }'
     ' totalRefundedSet { shopMoney { amount } }'
     ' fulfillments { displayStatus deliveredAt createdAt'
-    ' fulfillmentLineItems(first: 10) { nodes { lineItem { requiresShipping } } } }'
+    ' fulfillmentLineItems(first: 10) { nodes { lineItem { title requiresShipping } } } }'
     ' lineItems(first: 20) { nodes { title requiresShipping currentQuantity'
     ' discountedTotalSet { shopMoney { amount } } } } } } }'
 )
@@ -236,8 +262,9 @@ def _lookup(uid: str) -> ask_config.Verdict:
     if not email:
         return ask_config.Verdict('no_email')
     if not email_verified:
-        # Support switches on only for a verified email (switch_on.py); an unverified one may not be the buyer's.
-        return ask_config.Verdict('unverified')
+        # Anyone can sign up with another person's address: the sentence would tell them that person bought Omi Pro.
+        # Support's job needs a verified email too (switch_on.py).
+        return ask_config.Verdict('email_unverified')
     orders = _shopify_orders(email)
     if not ask_config.plan_orders(orders, email):
         return ask_config.Verdict('no_paid_plan')
@@ -317,6 +344,6 @@ def checkout_refusal(uid: str, *, promotion: Any = None) -> Optional[dict[str, s
     if not first:
         CHECKS.labels(outcome='asked_before').inc()
         return None
-    CHECKS.labels(outcome='asked' if found.delivered else 'asked_undelivered').inc()
-    logger.info(f'prepaid order ask refused first checkout uid={uid} term={found.term} delivered={found.delivered}')
-    return {'detail': ask_config.ask_detail(found.order_name, found.term, found.delivered), 'code': ask_config.CODE}
+    CHECKS.labels(outcome=_ASKED[found.delivery]).inc()
+    logger.info(f'prepaid order ask refused first checkout uid={uid} term={found.term} delivery={found.delivery}')
+    return {'detail': ask_config.ask_detail(found.order_name, found.term, found.delivery), 'code': ask_config.CODE}

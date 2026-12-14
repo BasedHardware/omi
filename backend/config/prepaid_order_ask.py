@@ -13,9 +13,10 @@ orders and subscriptions; the account checks (one usable account for the email, 
 plan) are reads in ``utils/prepaid_order_ask.py``. The job reads each code's state from Sky Pilot, which the server
 cannot: any code redeemed on the account (any promotion code at an app Checkout, a Shopify plan coupon, or Support's
 markers) counts as this order's, the safe direction. An order a subscription carries (``shopify_order``) is used.
-Orders younger than ``MIN_ORDER_AGE_SECONDS`` are left out. Delivery only picks the sentence: the job also asks the
-carrier's tracker (``arrived.py``), which the server cannot, so a shipped part fulfilled more than
-``DELIVERED_AFTER_SECONDS`` ago counts too.
+Orders younger than ``MIN_ORDER_AGE_SECONDS`` are left out. So are orders with an open return, and orders the job tags
+``JOB_HOLD_TAG`` because the buyer's money question is open. Delivery only picks the sentence. The job acts within the
+hour once Shopify shows the Omi delivered; it also asks the carrier's tracker (``arrived.py``), which the server cannot,
+so a shipped Omi with no delivery after ``DELIVERED_AFTER_SECONDS`` gets a sentence without a time.
 
 An owner is admitted when ``PREPAID_ORDER_ASK_ENABLED`` is on and the owner is on ``PREPAID_ORDER_ASK_OWNERS``
 (owner tags, the first 12 hex of sha256(uid), comma-separated; ``*`` admits everyone; kept in Secret Manager,
@@ -47,9 +48,20 @@ MIN_ORDER_AGE_SECONDS = 24 * 3600
 CODE = 'prepaid_year_unused'
 # Support's job reads orders created from here on (switch_on.py ``cache``); it never switches on an older one.
 SUPPORT_JOB_SINCE = datetime(2026, 10, 1, tzinfo=timezone.utc)
-# Shopify misses many carriers' deliveries (12 of 15 older "undelivered" orders had arrived): a shipped part fulfilled
-# this long ago counts as delivered (Support, Dec 13 2026).
+# Shopify misses many carriers' deliveries (12 of 15 older "undelivered" orders had arrived): the job counts an Omi
+# shipped this long ago as arrived when the carrier's tracker shows no events at all (arrived.py, Dec 13 2026).
 DELIVERED_AFTER_SECONDS = 21 * 24 * 3600
+# Support's job owns this Shopify order tag (hourly.py ``hold_tags``): it adds it while a return or a refund is open and
+# removes it when that closes. The job switches nothing on meanwhile.
+JOB_HOLD_TAG = 'pro-switch-hold'
+# The job holds an order for this long after a return starts (switch_on.py ``return_open``).
+RETURN_OPEN_SECONDS = 45 * 24 * 3600
+_FINISHED_RETURNS = ('CLOSED', 'DECLINED')
+
+# What the server knows about the Omi's delivery: Shopify shows it (or nothing ships), only the 21 days say so, or no.
+DELIVERED = 'delivered'
+PRESUMED = 'presumed'
+NOT_DELIVERED = 'not_delivered'
 
 # Coupons behind Shopify plan codes: the year (repeating, and the older ``once`` one), the first 3 months, the
 # first month, and an unlabelled "Omi Pro Shopify" one. A ``once`` discount leaves the subscription after the first
@@ -64,12 +76,12 @@ _TERM_WORDS = {'year': 'a year', '3 months': '3 months', 'month': 'a month'}
 
 @dataclass(frozen=True)
 class Verdict:
-    # unused, or why the purchase goes through: no_paid_plan, not_paid, disputed, too_new, free_month,
-    # term_unknown, gift, surname_unknown, has_plan, code_used
+    # unused, or why the purchase goes through: no_paid_plan, not_paid, disputed, job_hold, return_open, too_new,
+    # free_month, term_unknown, gift, surname_unknown, has_plan, code_used
     outcome: str
     order_name: str = ''
     term: str = ''
-    delivered: bool = False
+    delivery: str = NOT_DELIVERED
     created: Optional[datetime] = None
 
 
@@ -225,21 +237,50 @@ def surname_unknown(order: Mapping[str, Any]) -> bool:
     return _ships(order) and not _surname((order.get('shippingAddress') or {}).get('lastName'))
 
 
-def delivered(order: Mapping[str, Any], now: datetime) -> bool:
-    """Nothing to ship (switch_on.py ``phys``), or a fulfillment with a shipped line that Shopify shows delivered
-    (arrived.py ``arrived``) or that was fulfilled more than ``DELIVERED_AFTER_SECONDS`` ago."""
-    if not _ships(order):
+def _is_omi(title: str) -> bool:
+    """arrived.py ``omi``: the device itself, not a band, charger, protection plan or Pro term."""
+    if 'Gift Bundle' in title:
         return True
-    for fulfillment in order.get('fulfillments') or []:
-        if not isinstance(fulfillment, Mapping):
+    lowered = title.lower()
+    return 'omi' in lowered and not re.search('band|charger|protection|1st|month|year', lowered)
+
+
+def _fulfilled_lines(fulfillment: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    nodes = (fulfillment.get('fulfillmentLineItems') or {}).get('nodes') or []
+    return [(node or {}).get('lineItem') or {} for node in nodes]
+
+
+def delivery(order: Mapping[str, Any], now: datetime) -> str:
+    """Whether the Omi arrived, as far as Shopify shows it (arrived.py ``arrived``). Only fulfillments that hold the Omi
+    count when the order has one: a band that came first is not the Omi."""
+    if not _ships(order):
+        return DELIVERED
+    parts = [
+        part
+        for part in order.get('fulfillments') or []
+        if isinstance(part, Mapping)
+        and part.get('displayStatus') != 'CANCELED'
+        and any(line.get('requiresShipping') for line in _fulfilled_lines(part))
+    ]
+    if any(_is_omi(_title(line)) for line in _lines(order)):
+        parts = [part for part in parts if any(_is_omi(_title(line)) for line in _fulfilled_lines(part))]
+    if any(part.get('deliveredAt') or part.get('displayStatus') == 'DELIVERED' for part in parts):
+        return DELIVERED
+    if any(part.get('displayStatus') in ('NOT_DELIVERED', 'FAILURE') for part in parts):
+        return NOT_DELIVERED
+    shipped = [moment for moment in (_time(part.get('createdAt')) for part in parts) if moment is not None]
+    if any((now - moment).total_seconds() > DELIVERED_AFTER_SECONDS for moment in shipped):
+        return PRESUMED
+    return NOT_DELIVERED
+
+
+def return_open(order: Mapping[str, Any], now: datetime) -> bool:
+    """A return started in the last ``RETURN_OPEN_SECONDS`` that is not finished. An unreadable start counts as recent."""
+    for item in (order.get('returns') or {}).get('nodes') or []:
+        if not isinstance(item, Mapping) or item.get('status') in _FINISHED_RETURNS:
             continue
-        items = (fulfillment.get('fulfillmentLineItems') or {}).get('nodes') or []
-        if not any(((item or {}).get('lineItem') or {}).get('requiresShipping') for item in items):
-            continue
-        if fulfillment.get('deliveredAt') or fulfillment.get('displayStatus') == 'DELIVERED':
-            return True
-        fulfilled = _time(fulfillment.get('createdAt'))
-        if fulfilled is not None and (now - fulfilled).total_seconds() > DELIVERED_AFTER_SECONDS:
+        started = _time(item.get('createdAt'))
+        if started is None or (now - started).total_seconds() < RETURN_OPEN_SECONDS:
             return True
     return False
 
@@ -284,6 +325,10 @@ def judge(
         return Verdict('not_paid')
     if order.get('disputes'):
         return Verdict('disputed')
+    if JOB_HOLD_TAG in (order.get('tags') or []):
+        return Verdict('job_hold')
+    if return_open(order, now):
+        return Verdict('return_open')
     if not old_enough(order, now):
         return Verdict('too_new')
     if any('Free Month' in _title(line) and _quantity(line) for line in _lines(order)):
@@ -299,20 +344,24 @@ def judge(
         return Verdict('has_plan')
     if code_used:
         return Verdict('code_used')
-    return Verdict('unused', str(order.get('name')), plan_term, delivered(order, now), _time(order.get('createdAt')))
+    return Verdict('unused', str(order.get('name')), plan_term, delivery(order, now), _time(order.get('createdAt')))
 
 
-def ask_detail(order_name: str, plan_term: str, is_delivered: bool) -> str:
-    """Support's sentence: what was paid, not to pay again, and when Support's job switches it on."""
-    paid = f'You already paid for {_TERM_WORDS[plan_term]} of Omi Pro with order #{_order_key(order_name)}, '
-    if is_delivered:
+def ask_detail(order_name: str, plan_term: str, omi_delivery: str) -> str:
+    """Support's sentence: what was paid, not to pay again, and when Support's job switches it on. A time is promised
+    only where the job keeps it."""
+    paid = (
+        f'You already paid for {_TERM_WORDS[plan_term]} of Omi Pro with order #{_order_key(order_name)}, '
+        "so please don't pay again. "
+    )
+    if omi_delivery == DELIVERED:
         return (
-            paid
-            + "so please don't pay again. We'll switch it on for you, usually within an hour. "
-            + ("If it isn't on by then, write to help@omi.me.")
+            paid + "We'll switch it on for you, usually within an hour. If it isn't on by then, write to help@omi.me."
         )
+    if omi_delivery == PRESUMED:
+        return paid + "We'll switch it on for you, or write to you if something is missing."
     return (
         paid
-        + "so please don't pay again. We'll switch it on for you after your Omi is delivered. "
-        + ("If it isn't on a day after delivery, write to help@omi.me.")
+        + "We'll switch it on for you after your Omi is delivered. "
+        + "If it isn't on a day after delivery, write to help@omi.me."
     )

@@ -4,12 +4,14 @@ would skip, and any lookup failure, lets the purchase through."""
 
 import json
 import os
+import re
 import sys
 import threading
 import time
 from concurrent.futures import Future
 from concurrent.futures import TimeoutError as FutureTimeoutError
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -34,6 +36,10 @@ BEFORE_DELIVERY = (
     'You already paid for a year of Omi Pro with order #12345, so please don\'t pay again. '
     'We\'ll switch it on for you after your Omi is delivered. If it isn\'t on a day after delivery, write to help@omi.me.'
 )
+PRESUMED = (
+    'You already paid for a year of Omi Pro with order #12345, so please don\'t pay again. '
+    'We\'ll switch it on for you, or write to you if something is missing.'
+)
 
 
 def _iso(moment):
@@ -53,12 +59,14 @@ def _omi(quantity=1):
     return _line('Omi', '89.00', quantity=quantity, ships=True)
 
 
-def _fulfillment(status='DELIVERED', delivered_at='2026-11-25T00:00:00Z', created='2026-11-22T00:00:00Z', ships=True):
+def _fulfillment(
+    status='DELIVERED', delivered_at='2026-11-25T00:00:00Z', created='2026-11-22T00:00:00Z', ships=True, title='Omi'
+):
     return {
         'displayStatus': status,
         'deliveredAt': delivered_at,
         'createdAt': created,
-        'fulfillmentLineItems': {'nodes': [{'lineItem': {'requiresShipping': ships}}]},
+        'fulfillmentLineItems': {'nodes': [{'lineItem': {'title': title, 'requiresShipping': ships}}]},
     }
 
 
@@ -74,6 +82,8 @@ def _order(
     fulfillments=None,
     billing='Doe',
     shipping='Doe',
+    returns=(),
+    tags=(),
 ):
     return {
         'name': name,
@@ -82,6 +92,8 @@ def _order(
         'cancelledAt': cancelled,
         'displayFinancialStatus': status,
         'disputes': list(disputes),
+        'tags': list(tags),
+        'returns': {'nodes': list(returns)},
         'customer': {'email': email, 'lastName': billing},
         'billingAddress': {'lastName': billing},
         'shippingAddress': {'lastName': shipping} if shipping is not None else None,
@@ -204,6 +216,22 @@ def test_omi_not_delivered_yet_gets_the_before_delivery_sentence(switch_on, redi
     assert _count('asked_undelivered') == before + 1
 
 
+def test_an_omi_only_the_21_days_call_delivered_gets_the_sentence_without_a_time(switch_on, redis, world):
+    # Checkout cannot see the carrier's tracker, so it cannot promise that the job acts within the hour.
+    old = _iso(datetime.now(timezone.utc) - timedelta(days=25))
+    world.orders = [_order(created=old, fulfillments=[_fulfillment('IN_TRANSIT', None, old)])]
+    before = _count('asked_presumed')
+    assert ask.checkout_refusal('uid_1') == {'detail': PRESUMED, 'code': 'prepaid_year_unused'}
+    assert 'hour' not in PRESUMED
+    assert _count('asked_presumed') == before + 1
+
+
+def test_only_the_plan_bought_gets_the_timed_sentence(switch_on, redis, world):
+    old = _iso(datetime.now(timezone.utc) - timedelta(days=2))
+    world.orders = [_order(created=old, lines=[_line()], fulfillments=[])]
+    assert ask.checkout_refusal('uid_1') == {'detail': DELIVERED, 'code': 'prepaid_year_unused'}
+
+
 def test_second_attempt_within_24h_goes_through_without_a_lookup(switch_on, redis, world):
     assert ask.checkout_refusal('uid_1')
     redis.now += 23 * 3600
@@ -239,9 +267,9 @@ def test_a_concurrent_attempt_that_lost_the_marker_race_goes_through(switch_on, 
 
 def test_unverified_email_passes_without_reading_orders(switch_on, redis, world):
     world.verified = False
-    before = _count('unverified')
+    before = _count('email_unverified')
     assert ask.checkout_refusal('uid_1') is None
-    assert _count('unverified') == before + 1
+    assert _count('email_unverified') == before + 1
     assert world.shopify_calls == 0
     assert not redis.exists('prepaid_order_ask:uid_1')
 
@@ -644,11 +672,9 @@ def test_paid_terms_from_real_line_titles(title, term):
 
 
 @pytest.mark.parametrize('term, words', [('year', 'a year'), ('3 months', '3 months'), ('month', 'a month')])
-def test_sentence_names_the_term(term, words):
-    assert ask_config.ask_detail('#12345', term, True).startswith(
-        f'You already paid for {words} of Omi Pro with order #12345,'
-    )
-    assert ask_config.ask_detail('#12345', term, False).startswith(
+@pytest.mark.parametrize('omi_delivery', [ask_config.DELIVERED, ask_config.PRESUMED, ask_config.NOT_DELIVERED])
+def test_sentence_names_the_term(term, words, omi_delivery):
+    assert ask_config.ask_detail('#12345', term, omi_delivery).startswith(
         f'You already paid for {words} of Omi Pro with order #12345,'
     )
 
@@ -780,27 +806,85 @@ def test_only_the_exact_order_email_matches():
     assert _judge([order]).outcome == 'unused'
 
 
-def test_delivery_picks_the_sentence():
-    def is_delivered(**changes):
-        return ask_config.delivered(_order(**changes), NOW)
+def _delivery(**changes):
+    return ask_config.delivery(_order(**changes), NOW)
 
-    assert is_delivered()  # Shopify shows it delivered
-    assert is_delivered(fulfillments=[_fulfillment('IN_TRANSIT', '2026-12-01T00:00:00Z')])
+
+def test_shopify_delivery_is_the_only_confirmed_one():
     two_days_ago = _iso(NOW - timedelta(days=2))
-    assert is_delivered(fulfillments=[_fulfillment('DELIVERED', None, two_days_ago)])
-    assert is_delivered(fulfillments=[_fulfillment('IN_TRANSIT', '2026-12-12T00:00:00Z', two_days_ago)])
-    assert not is_delivered(fulfillments=[_fulfillment('IN_TRANSIT', None, two_days_ago)])
-    assert is_delivered(lines=[_line()], fulfillments=[])  # only the plan bought
-    assert not is_delivered(fulfillments=[])  # not shipped yet
-    # Shopify misses many carriers' deliveries: fulfilled more than 21 days ago counts as delivered.
+    assert _delivery() == ask_config.DELIVERED
+    assert _delivery(fulfillments=[_fulfillment('IN_TRANSIT', '2026-12-12T00:00:00Z', two_days_ago)]) == 'delivered'
+    assert _delivery(fulfillments=[_fulfillment('DELIVERED', None, two_days_ago)]) == 'delivered'
+    assert _delivery(lines=[_line()], fulfillments=[]) == 'delivered'  # only the plan bought
+    assert _delivery(fulfillments=[_fulfillment('IN_TRANSIT', None, two_days_ago)]) == ask_config.NOT_DELIVERED
+    assert _delivery(fulfillments=[]) == 'not_delivered'  # not shipped yet
+    # A delivered fulfillment of digital lines only, or a cancelled one, says nothing about the Omi (arrived.py).
+    assert _delivery(fulfillments=[_fulfillment(ships=False)]) == 'not_delivered'
+    assert _delivery(fulfillments=[_fulfillment('CANCELED')]) == 'not_delivered'
+
+
+def test_shipped_more_than_21_days_ago_is_presumed():
     assert ask_config.DELIVERED_AFTER_SECONDS == 21 * 24 * 3600
     stale = _iso(NOW - timedelta(days=21, seconds=1))
-    assert is_delivered(fulfillments=[_fulfillment('IN_TRANSIT', None, stale)])
-    assert not is_delivered(fulfillments=[_fulfillment('IN_TRANSIT', None, _iso(NOW - timedelta(days=21)))])
-    # A delivered fulfillment of digital lines only says nothing about the Omi (arrived.py ``arrived``).
-    assert not is_delivered(fulfillments=[_fulfillment(ships=False)])
-    # An unreadable fulfillment time is not old.
-    assert not is_delivered(fulfillments=[_fulfillment('IN_TRANSIT', None, 'soon')])
+    assert _delivery(fulfillments=[_fulfillment('IN_TRANSIT', None, stale)]) == ask_config.PRESUMED
+    assert _delivery(fulfillments=[_fulfillment('IN_TRANSIT', None, _iso(NOW - timedelta(days=21)))]) == 'not_delivered'
+    assert _delivery(fulfillments=[_fulfillment('IN_TRANSIT', None, 'soon')]) == 'not_delivered'
+    # A carrier that says it failed is never presumed (arrived.py).
+    for status in ('NOT_DELIVERED', 'FAILURE'):
+        assert _delivery(fulfillments=[_fulfillment(status, None, stale)]) == 'not_delivered'
+
+
+def test_a_band_that_came_first_is_not_the_omi():
+    band = _line('Omi Wrist Band', '19.00', ships=True)
+    first = _fulfillment(title='Omi Wrist Band')
+    assert _delivery(lines=[_line(), _omi(), band], fulfillments=[first]) == 'not_delivered'
+    assert _delivery(lines=[_line(), _omi(), band], fulfillments=[first, _fulfillment()]) == 'delivered'
+    # No Omi on the order: whatever ships is what arrives.
+    assert _delivery(lines=[_line(), band], fulfillments=[first]) == 'delivered'
+    bundle = 'Pendant Gift Bundle'
+    assert _delivery(lines=[_line(bundle, ships=True)], fulfillments=[_fulfillment(title=bundle)]) == 'delivered'
+    assert _delivery(lines=[_line(bundle, ships=True), band], fulfillments=[first]) == 'not_delivered'
+
+
+def _return(status='OPEN', age=timedelta(days=5)):
+    return {'status': status, 'createdAt': _iso(NOW - age)}
+
+
+@pytest.mark.parametrize('status', ['OPEN', 'REQUESTED', 'CANCELED'])
+def test_an_open_return_passes(status):
+    assert _judge([_order(returns=[_return(status)])]).outcome == 'return_open'
+    assert _judge([_order(returns=[_return('CLOSED'), _return(status)])]).outcome == 'return_open'
+
+
+@pytest.mark.parametrize('status', ['CLOSED', 'DECLINED'])
+def test_a_finished_return_still_asks(status):
+    assert _judge([_order(returns=[_return(status)])]).outcome == 'unused'
+
+
+def test_a_return_counts_for_45_days():
+    assert ask_config.RETURN_OPEN_SECONDS == 45 * 24 * 3600
+    assert _judge([_order(returns=[_return(age=timedelta(days=45))])]).outcome == 'unused'
+    assert _judge([_order(returns=[_return(age=timedelta(days=45) - timedelta(seconds=1))])]).outcome == 'return_open'
+    assert _judge([_order(returns=[{'status': 'OPEN', 'createdAt': None}])]).outcome == 'return_open'
+
+
+def test_the_jobs_hold_tag_passes():
+    assert ask_config.JOB_HOLD_TAG == 'pro-switch-hold'
+    assert _judge([_order(tags=['vip', 'pro-switch-hold'])]).outcome == 'job_hold'
+    assert _judge([_order(tags=['vip'])]).outcome == 'unused'
+
+
+def test_every_outcome_starts_at_zero_only_where_the_switch_is_on(monkeypatch):
+    # A counter that first appears at 1 is invisible to increase(); the ramp reads a few events a day.
+    for env, started in (('on', len(ask.OUTCOMES) + len(ask.LATE_OUTCOMES)), ('', 0)):
+        monkeypatch.setenv('PREPAID_ORDER_ASK_ENABLED', env)
+        with patch.object(ask, 'CHECKS') as checks, patch.object(ask, 'LATE') as late:
+            ask.start_counters()
+        assert checks.labels.call_count + late.labels.call_count == started
+    source = Path(ask_config.__file__).read_text() + Path(ask.__file__).read_text()
+    judged = set(re.findall(r"Verdict\('([a-z_]+)'", source)) | set(re.findall(r"return '([a-z_]+)'\n", source))
+    counted = set(re.findall(r"CHECKS\.labels\(outcome='([a-z_]+)'", source))
+    assert (judged - {'unused', 'year', 'month'}) | counted <= set(ask.OUTCOMES)
 
 
 def test_a_subscription_carrying_the_order_holds_it():
@@ -870,7 +954,17 @@ def test_shopify_read_is_one_query_by_exact_email(monkeypatch):
     assert sent['json']['variables'] == {'q': f'email:"{EMAIL}"'}
     query = sent['json']['query']
     assert query.startswith('query(') and 'mutation' not in query
-    for field in ('disputes', 'totalRefundedSet', 'deliveredAt', 'createdAt', 'shippingAddress', 'billingAddress'):
+    for field in (
+        'disputes',
+        'tags',
+        'returns(first: 10, reverse: true) { nodes { status createdAt } }',
+        'lineItem { title requiresShipping }',
+        'totalRefundedSet',
+        'deliveredAt',
+        'createdAt',
+        'shippingAddress',
+        'billingAddress',
+    ):
         assert field in query
 
 
@@ -1079,6 +1173,21 @@ def test_endpoint_refuses_the_first_tap_and_opens_checkout_on_the_second(switch_
     result, created = _checkout()
     assert result['session_id'] == 'cs_test'
     assert len(created) == 1
+
+
+def test_endpoint_tells_an_unverified_account_nothing(switch_on, redis, world, caplog):
+    # Signing up with someone else's address must not reveal that person's order.
+    world.verified = False
+    with caplog.at_level('DEBUG'):
+        result, created = _checkout()
+    assert result['session_id'] == 'cs_test' and len(created) == 1
+    shown = json.dumps(result, default=str) + caplog.text
+    for leak in ('12345', 'already paid', 'a year', 'prepaid_year_unused', EMAIL):
+        assert leak not in shown
+    assert world.shopify_calls == 0
+    world.verified = True
+    result, _ = _checkout()
+    assert json.loads(result.body)['detail'] == DELIVERED
 
 
 def test_endpoint_with_the_switch_off_opens_checkout(monkeypatch, redis, world):
