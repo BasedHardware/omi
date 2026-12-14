@@ -14,7 +14,7 @@ from collections import Counter
 from contextlib import ExitStack, contextmanager
 from copy import deepcopy
 from cryptography.exceptions import InvalidTag
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from google.api_core.exceptions import NotFound
 import threading
@@ -61,7 +61,6 @@ from utils.batch_pipeline.projection_disposition import persist_disposition, mir
 from utils.batch_pipeline.projection_park import park_head, park_reason, project_racer_alias
 from utils.batch_pipeline.projection_prefetch import NativeAudioPending
 from utils.batch_pipeline.projection_privacy import PRIVACY_HELD, settle_refusals
-from database.batch_account_authority_schema import account_recording_policy_denies, recording_policy_denies
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason
 from utils.batch_pipeline.projection_index import ProjectionIndex
 from database import conversations as conversations_db
@@ -718,7 +717,9 @@ class Projector:
                 return None
             span = (int(part.capture_at), int(part.capture_at + max(float(word['timestamp'][1]) for word in words)))
             future = db_executor.submit(
-                carry_read_origin(conversations_db.get_closest_conversation_to_timestamps), binding.owner_id, *span
+                carry_read_origin(conversations_db.get_closest_fenced_conversation_to_timestamps),
+                binding.owner_id,
+                *span,
             )
         except Exception:
             return None
@@ -1076,34 +1077,6 @@ class Projector:
             binding, item.segment_id, index, part, assigned, receipt, job, entry, self.clock()
         )
 
-    def _target_denied_by_recording_policy(self, owner_id: str, target_id: str) -> bool:
-        """Whether a dynamically discovered live target is denied by recording policy."""
-        user_ref = self.store.client.collection('users').document(owner_id)
-        conversations = user_ref.collection('conversations')
-        user_sync_enabled: bool | None = None
-        seen: set[str] = set()
-        current_id: str | None = target_id
-        while current_id and current_id not in seen and len(seen) < 16:
-            seen.add(current_id)
-            raw = conversations.document(current_id).get().to_dict()
-            if not isinstance(raw, dict):
-                return False
-            if raw.get('record_lane_owner') == 'batch_live_v1':
-                if recording_policy_denies(raw, True):
-                    return True
-                if user_sync_enabled is None:
-                    raw_user = user_ref.get().to_dict()
-                    user_sync_enabled = not account_recording_policy_denies(
-                        raw_user if isinstance(raw_user, dict) else {}
-                    )
-                if recording_policy_denies(raw, user_sync_enabled):
-                    return True
-            if not raw.get('deleted'):
-                return False
-            redirect = raw.get('sync_merged_into')
-            current_id = redirect if isinstance(redirect, str) and redirect else None
-        return False
-
     def _resolve_part_context(self, item, part, binding, manifest, policy):
         from utils.batch_pipeline.context import ResolvedContext, resolve_context
 
@@ -1118,6 +1091,10 @@ class Projector:
                     projection_item=part,
                     require_lineage_fence=self.require_lineage_fence,
                 )
+        # A target the resolver discovered (not the intake's own binding, not a
+        # record unit, not a repair under a proven lineage fence) may be dropped
+        # in-transaction when recording policy denies it. No read here: the
+        # assignment transaction already loads the row.
         discovered_target = (
             not binding.record_origin
             and not binding.native_record
@@ -1125,18 +1102,11 @@ class Projector:
             and context.target_id is not None
             and context.target_id != binding.target_conversation_id
         )
-        if (
-            discovered_target
-            and context.target_id is not None
-            and self._target_denied_by_recording_policy(binding.owner_id, context.target_id)
-        ):
-            context = replace(context, target_id=binding.target_conversation_id, binding_reason=None)
-            discovered_target = False
         return context, discovered_target
 
     def assign_parts(self, item, entry, binding, *, finish=True, policy=None, hint=None, job=None):
         policy = policy or self.store.policy(item.segment_id)
-        from database.conversations import get_closest_conversation_to_timestamps
+        from database.conversations import get_closest_fenced_conversation_to_timestamps
         from utils.batch_pipeline.context import require_repair_manifest
         from utils.batch_pipeline.projection_parts import split_result
 
@@ -1278,7 +1248,7 @@ class Projector:
                             deadline = hint.deadline if hint is not None else None
                             found, candidate = self._parallel_candidate(pending_candidate, span, deadline)
                             if not found:
-                                candidate = get_closest_conversation_to_timestamps(binding.owner_id, *span)
+                                candidate = get_closest_fenced_conversation_to_timestamps(binding.owner_id, *span)
                     if not incoming['transcript_segments']:
                         receipt = session.persist_empty()
                     else:
@@ -1305,6 +1275,7 @@ class Projector:
                                 after_assign=persisted,
                                 retry_contention=policy.projection_contention,
                                 timing=policy.projection_timing,
+                                exclude_recording_denied=True,
                                 **self._index_options(hint),
                             )
                         finally:

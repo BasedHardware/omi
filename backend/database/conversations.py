@@ -6203,17 +6203,24 @@ def assign_sync_conversation(
     timing: bool = False,
     defer_index: Callable[[str, str, list[str]], None] | None = None,
     absorb_contained_processed_donor: bool = False,
+    exclude_recording_denied: bool = False,
 ):
     """Atomically choose, create or append a sync conversation; ``timing`` logs bounded sub-phases.
 
     ``defer_index`` takes the post-commit search/people-stats step off this
     call: it receives the canonical and its donor lineage, and the caller
     converges each conversation once later (``index_sync_assignment``).
+
+    ``exclude_recording_denied`` is the fenced batch projector's opt-in (see
+    ``assign_in_transaction``). When the transaction refuses a discovered live
+    target as recording-policy denied, nothing is written and the call
+    reassigns once as an unbound unit, with a candidate lookup and live
+    discovery. Only that refusal pays those reads.
     """
     from utils.conversations.recorded_time import write_span
 
     incoming = {**incoming, **write_span(incoming, arrival_at=datetime.now(timezone.utc))}
-    from utils.sync.assignment import assign_in_transaction
+    from utils.sync.assignment import SyncDiscoveredTargetDenied, assign_in_transaction
     from config.sync_lineage import sync_lineage_resolve_enabled
     from utils.sync.intake_completion import log_assignment_observations
 
@@ -6294,6 +6301,7 @@ def assign_sync_conversation(
                 live_candidate_ids=discovery.candidate_ids,
                 absorbed=absorbed,
                 absorb_contained_processed_donor=absorb_contained_processed_donor,
+                exclude_recording_denied=exclude_recording_denied,
                 **({'record_obligations': record_obligations} if incoming.get('_batch_replace_live') else {}),
                 **discovery.plan_kwargs(),
             )
@@ -6318,16 +6326,32 @@ def assign_sync_conversation(
         with clock.timed('transaction'), bump_conversation_epochs(
             uid, [target_id, candidate_id, *discovery.candidate_ids], writer=EpochWriter.SYNC
         ) as epoch:
-            result = discovery.run(
-                lambda full_ids: run_sync_assignment(
-                    client,
-                    assign,
-                    full_ids,
-                    retry_contention=retry_contention,
-                ),
-                lambda: attempted.get('canonical'),
-                discover_live_candidates,
-            )
+
+            def run_assignment():
+                return discovery.run(
+                    lambda full_ids: run_sync_assignment(
+                        client,
+                        assign,
+                        full_ids,
+                        retry_contention=retry_contention,
+                    ),
+                    lambda: attempted.get('canonical'),
+                    discover_live_candidates,
+                )
+
+            try:
+                result = run_assignment()
+            except SyncDiscoveredTargetDenied:
+                # Nothing was written. Reassign as an unbound unit; the transaction
+                # still skips a denied row offered as candidate or live overlap.
+                target_id = None
+                candidate_id = _unbound_candidate_id(uid, incoming)
+                if (incoming.get('client_device_id') and live_overlap_enabled()) or shadow_or_serve(
+                    'CAPTURE_COVERAGE_MODE'
+                ):
+                    discover_live_candidates()
+                epoch.add(candidate_id, *discovery.candidate_ids)
+                result = run_assignment()
             conversation, created, _ = result
             epoch.add(conversation.get('id'), *absorbed)
         log_assignment_observations(conversation, lineage_eligible=lineage_eligible)
@@ -6347,6 +6371,16 @@ def assign_sync_conversation(
     return result
 
 
+def _unbound_candidate_id(uid: str, incoming: dict) -> Optional[str]:
+    """The temporal candidate hint the projector gives an unbound unit."""
+    if not incoming.get('transcript_segments') or incoming.get('capture_time_trust') == 'untrusted':
+        return None
+    candidate = get_closest_fenced_conversation_to_timestamps(
+        uid, int(incoming['started_at'].timestamp()), int(incoming['finished_at'].timestamp())
+    )
+    return candidate['id'] if candidate else None
+
+
 def index_sync_assignment(uid: str, conversation_ids, donor_ids) -> None:
     """Fail-open search and people-stats convergence after sync assignment commits.
 
@@ -6363,25 +6397,26 @@ def index_sync_assignment(uid: str, conversation_ids, donor_ids) -> None:
             _sync_conversation_search_index(uid, conversation_id)
 
 
-def eligible_merge_target(conversation: Optional[dict], *, user_sync_enabled: bool = True) -> bool:
+def eligible_merge_target(conversation: Optional[dict], *, user_sync_enabled: Optional[bool] = None) -> bool:
     """Whether synced audio may merge into this conversation (#10033).
 
     A soft-deleted tombstone must never absorb new segments: the user cannot
     see it, so merged audio disappears — recordings that "never create a
     conversation". Discarded rows stay eligible; the merge path reprocesses
-    and revives them. A batch_live_v1 conversation denied by recording policy
-    must likewise never be chosen as a temporal merge candidate.
+    and revives them. When ``user_sync_enabled`` is passed (by the fenced batch
+    projector path), a ``batch_live_v1`` conversation denied by recording policy
+    is excluded as well.
     """
     return (
         bool(conversation)
         and not conversation.get('v3_derived')
         and not is_soft_deleted(conversation)
-        and not recording_policy_denies(conversation, user_sync_enabled)
+        and (user_sync_enabled is None or not recording_policy_denies(conversation, user_sync_enabled))
     )
 
 
 def select_closest_conversation(
-    conversations, start_timestamp: int, end_timestamp: int, *, user_sync_enabled: bool = True
+    conversations, start_timestamp: int, end_timestamp: int, *, user_sync_enabled: Optional[bool] = None
 ) -> Optional[dict]:
     """Pure closest-by-boundary choice among eligible merge targets (#10033)."""
     closest_conversation = None
@@ -6409,9 +6444,13 @@ def get_closest_conversation_to_timestamps(
     *,
     window_seconds: int = 120,
     eligible: Optional[Callable[[dict], bool]] = None,
+    exclude_recording_denied: bool = False,
 ) -> Optional[dict]:
     # ``window_seconds``/``eligible`` change bounds and post-filter only; the
     # query shape and its index are identical. Normal sync keeps the ±2 min hint.
+    # Only the fenced batch projector sets ``exclude_recording_denied=True``,
+    # lazily reading ``users/{uid}`` only when a returned batch_live_v1 neighbor
+    # is not already denied by its own fields.
     start_threshold = datetime.fromtimestamp(start_timestamp, tz=timezone.utc) - timedelta(seconds=window_seconds)
     end_threshold = datetime.fromtimestamp(end_timestamp, tz=timezone.utc) + timedelta(seconds=window_seconds)
 
@@ -6433,8 +6472,8 @@ def get_closest_conversation_to_timestamps(
 
     if eligible is not None:
         conversations = [conversation for conversation in conversations if eligible(conversation)]
-    user_sync_enabled = True
-    if any(
+    user_sync_enabled: Optional[bool] = True if exclude_recording_denied else None
+    if exclude_recording_denied and any(
         isinstance(conversation, dict)
         and conversation.get('record_lane_owner') == 'batch_live_v1'
         and not recording_policy_denies(conversation, True)
@@ -6452,6 +6491,18 @@ def get_closest_conversation_to_timestamps(
 
     logger.info(f"get_closest_conversation_to_timestamps closest_conversation: {closest_conversation['id']}")
     return closest_conversation
+
+
+_BASE_CLOSEST_CONVERSATION = get_closest_conversation_to_timestamps
+
+
+def get_closest_fenced_conversation_to_timestamps(uid: str, start_timestamp: int, end_timestamp: int) -> Optional[dict]:
+    """Candidate lookup for the fenced batch projector; excludes recording-policy-denied rows."""
+    if get_closest_conversation_to_timestamps is _BASE_CLOSEST_CONVERSATION:
+        return get_closest_conversation_to_timestamps(
+            uid, start_timestamp, end_timestamp, exclude_recording_denied=True
+        )
+    return get_closest_conversation_to_timestamps(uid, start_timestamp, end_timestamp)
 
 
 @transcript_multipart.bounded_read_attempt

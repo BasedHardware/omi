@@ -109,6 +109,14 @@ class SyncAssignmentDiscoveryRequired(Exception):
     """Restart read-only target rerouting with bounded live metadata hints."""
 
 
+class SyncDiscoveredTargetDenied(Exception):
+    """A dynamically discovered live target is denied by recording policy.
+
+    Raised before any write, only for a caller that opted into
+    ``exclude_recording_denied``; the caller reassigns without that target.
+    """
+
+
 # Firestore rejects any write that leaves a document above 1 MiB
 # (FIRESTORE_MAX_DOCUMENT_BYTES), and a temporal merge only ever grows the
 # canonical conversation. When the canonical's next write is estimated above
@@ -231,6 +239,7 @@ def assign_in_transaction(
     discover_on_reroute: bool = False,
     record_obligations: Callable[[], tuple[dict, ...]] | None = None,
     absorb_contained_processed_donor: bool = False,
+    exclude_recording_denied: bool = False,
 ) -> tuple[dict, bool, list[dict]]:
     """Production transaction body; injected codecs preserve encryption in adapters.
 
@@ -252,6 +261,13 @@ def assign_in_transaction(
     span is fully inside the explicit target's. The transaction re-reads both
     rows and refuses the whole assignment when that proof no longer holds, so a
     late append can never turn a partial overlap into a merge.
+
+    ``exclude_recording_denied`` is for the fenced batch projector only (its
+    ``encode`` runs the batch privacy fence). It keeps recording-policy-denied
+    ``batch_live_v1`` rows out of live overlap, donor and bridge selection,
+    refuses a denied discovered target with ``SyncDiscoveredTargetDenied`` and
+    replans around denied candidate or donor ancestry. Every other caller keeps
+    the unfiltered behavior.
     """
     # The SDK may retry this body after contention; only its winning plan may log success.
     finish_size_attempt(logger, committed=False)
@@ -261,7 +277,7 @@ def assign_in_transaction(
     initial_target_id = target_id
     lineage_eligible = incoming.pop('_sync_lineage_eligible', False) is True
     lineage_binding = incoming.pop('_sync_lineage_binding', None)
-    discovered_target = incoming.pop('_sync_discovered_target', False) is True
+    discovered_target = incoming.pop('_sync_discovered_target', False) is True and exclude_recording_denied
     capture_clock_shift = float(incoming.pop('_sync_capture_clock_offset', 0.0) or 0.0)
     require_live_target = incoming.pop('_batch_require_live_target', False)
     redrive_target = incoming.pop('_batch_redrive_target', False)
@@ -301,7 +317,7 @@ def assign_in_transaction(
     def recording_denied(row: dict | None) -> bool:
         # Same recording-policy rule as the batch privacy fence; read the user
         # document lazily only when a batch_live_v1 candidate needs account state.
-        if not row or row.get('record_lane_owner') != 'batch_live_v1':
+        if not exclude_recording_denied or not row or row.get('record_lane_owner') != 'batch_live_v1':
             return False
         if recording_policy_denies(row, True):
             return True
@@ -449,10 +465,11 @@ def assign_in_transaction(
         # recreate the donor as a duplicate row. A deleted survivor supersedes it.
         target_id, target = resolve(target_id)
 
-    if discovered_target and target and recording_denied(target):
-        # Dynamically discovered live targets (not explicit intake targets) must
-        # not block ordinary sync assignment when recording policy denies the row.
-        target_id, target = None, None
+    if discovered_target and target and recording_policy_denies(target, True):
+        # A dynamically discovered live target (never an explicit intake target)
+        # denied by its own fields: the caller reassigns without it. This costs
+        # no read; an account-level denial surfaces from the fence below.
+        raise SyncDiscoveredTargetDenied()
     explicit_target_ids = (
         frozenset() if discovered_target else frozenset(cid for cid in (initial_target_id, target_id) if cid)
     )
@@ -1222,47 +1239,57 @@ def assign_in_transaction(
     excluded: frozenset[str] = frozenset()
     segment_indices = tuple(range(len(incoming['transcript_segments'])))
 
-    def isolated_privacy_plan():
+    def isolated_privacy_plan(indices: tuple[int, ...]) -> _Plan:
         nonlocal live_stats, excluded
         isolated_id = str(uuid5(NAMESPACE_URL, f'sync-privacy-replan:{incoming["id"]}'))
         live_stats = None
         excluded = frozenset(read) - {isolated_id}
-        result = plan(excluded, segment_indices, isolated_id=isolated_id)
+        result = plan(excluded, indices, isolated_id=isolated_id)
         logger.info('event=sync_assignment_target outcome=privacy_isolated created=%s', str(result.created).lower())
         return result
 
-    protected_privacy_ids = explicit_target_ids | {cid for cid in (own_id, incoming['id']) if cid}
+    own_ids = frozenset(cid for cid in (own_id, incoming['id']) if cid)
+
+    def recording_refusal(error: BatchPrivacyBlocked) -> bool:
+        # Only the fenced projector opts in; every other caller keeps failing closed.
+        return bool(
+            exclude_recording_denied
+            and error.reason == BatchPrivacyReason.RECORDING_PRIVACY_CHANGED
+            and error.conversation_id
+        )
 
     def replannable_privacy_refusal(error: BatchPrivacyBlocked) -> bool:
         if error.reason == BatchPrivacyReason.CONVERSATION_DELETED:
             return bool(error.conversation_id)
-        if error.reason == BatchPrivacyReason.RECORDING_PRIVACY_CHANGED:
-            # Only a candidate, donor, or ancestry refusal may be replanned around.
-            # Account/journal refusals (no conversation_id), explicit caller targets,
-            # and this input's own retry anchor must always fail closed.
-            return bool(error.conversation_id and error.conversation_id not in protected_privacy_ids)
-        return False
+        # A recording refusal on an explicit caller target or this input's own
+        # retry anchor fails closed. Only candidate, donor, or ancestor refusals
+        # (including a plain own anchor carrying a denied ancestor) replan.
+        return recording_refusal(error) and error.conversation_id not in (explicit_target_ids | own_ids)
 
-    try:
-        chosen = replacement or plan(excluded, segment_indices)
-    except BatchPrivacyBlocked as error:
-        if error.reason in STRUCTURAL_REASONS:
-            # An unrelated donor graph/budget must not withhold this live
-            # input. The isolated plan reruns every source and target fence.
-            chosen = isolated_privacy_plan()
-        else:
+    def privacy_plan(seed: frozenset[str], indices: tuple[int, ...]) -> _Plan:
+        """Plan once, then at most one read-only replan before isolating this input.
+
+        Bounded: two plans and one isolated plan at most. A replanned plan never
+        writes over a stored row (a redirect tombstone included) as a new row.
+        """
+        nonlocal excluded, privacy_excluded, privacy_excluded_reason
+        try:
+            return plan(seed, indices)
+        except BatchPrivacyBlocked as error:
+            if error.reason in STRUCTURAL_REASONS:
+                # An unrelated donor graph/budget must not withhold this live
+                # input. The isolated plan reruns every source and target fence.
+                return isolated_privacy_plan(indices)
             if not replannable_privacy_refusal(error):
                 raise
             # Validation can also discover deleted or recording-policy-denied
             # ancestry on an otherwise live donor. One read-only re-plan excludes
-            # every row carrying that source; prepare already fenced the input's
-            # own anchor and explicit target.
+            # every row carrying that source.
             denied = error.conversation_id
             assert denied is not None
             privacy_excluded_reason = error.reason.value
-            excluded = privacy_excluded = frozenset(
-                {denied} | {cid for cid, row in read.items() if row and denied in (row.get('sync_merged_from') or [])}
-            )
+            carriers = {cid for cid, row in read.items() if row and denied in (row.get('sync_merged_from') or [])}
+            excluded = privacy_excluded = frozenset(seed | {denied} | carriers)
             logger.info('event=sync_assignment_target outcome=privacy_replan excluded=%d', len(excluded))
             record_fallback(
                 component='sync_dispatch',
@@ -1272,12 +1299,28 @@ def assign_in_transaction(
                 outcome='degraded',
                 log=logger,
             )
+            if recording_refusal(error):
+                if discovered_target and target_id in privacy_excluded:
+                    # The discovered target (or its ancestry) is denied: reassign without it.
+                    raise SyncDiscoveredTargetDenied() from error
+                if own_ids & privacy_excluded:
+                    # The retry anchor (or the row it redirects into) is unwritable.
+                    # Keep this input in its own row; the anchor and its tombstone
+                    # stay untouched.
+                    return isolated_privacy_plan(indices)
             try:
-                chosen = plan(excluded, segment_indices)
+                chosen = plan(excluded, indices)
             except BatchPrivacyBlocked as second_error:
                 if not replannable_privacy_refusal(second_error) and second_error.reason not in STRUCTURAL_REASONS:
                     raise
-                chosen = isolated_privacy_plan()
+                return isolated_privacy_plan(indices)
+            if chosen.created and read.get(chosen.canonical) is not None:
+                # The replan fell back to a stored row it no longer matches (for
+                # example the input's own redirect tombstone). Never overwrite it.
+                return isolated_privacy_plan(indices)
+            return chosen
+
+    chosen = replacement or privacy_plan(excluded, segment_indices)
     stamp_gap_refused = False
     if (
         lineage_binding == 'stamp_fallback'
@@ -1327,13 +1370,15 @@ def assign_in_transaction(
         target_id, target, target_hint = None, None, None
         live_stats = None
         stamp_fallback_live = False
-        excluded = frozenset({refused_id})
+        excluded = privacy_excluded | {refused_id}
         # Reroute discovery is observation-only. Read every hint before writes
         # for contention and gate-3 classification, without adopting a live row.
         for cid in live_candidate_ids:
             load(cid)
         segment_indices = chosen.kept
-        chosen = plan(excluded, segment_indices)
+        # Keep rows a privacy replan already excluded, and handle a refusal the
+        # reroute meets the same bounded way as the first plan.
+        chosen = privacy_plan(excluded, segment_indices)
         stamp_gap_refused = True
     if (
         live_stats is not None

@@ -25,28 +25,38 @@ indefinitely on `BatchPrivacyBlocked('recording_privacy_changed')`:
 - `database/batch_pipeline_privacy.py`: attach `conversation_id=conversation_id` to
   `BatchPrivacyBlocked('recording_privacy_changed')` in `_verify_conversation_ids`, matching
   `conversation_deleted` without changing the exception message or log fields.
-- `database/conversations.py`: exclude `recording_policy_denies(conversation, user_sync_enabled)`
-  rows in `eligible_merge_target` / `select_closest_conversation` and read `users/{uid}` lazily
-  in `get_closest_conversation_to_timestamps` only when a `batch_live_v1` candidate needs account
-  sync state.
-- `utils/batch_pipeline/projection.py`: for ordinary sync units (`not record_origin`,
-  `not native_record`, `not require_lineage_fence`), skip a dynamically discovered
-  `context.target_id` that is denied by `recording_policy_denies` (falling back to
-  `binding.target_conversation_id` or unbound temporal assignment) and mark surviving dynamically
-  discovered targets with `_sync_discovered_target` for transactional re-verification.
-- `utils/sync/assignment.py`: inside `assign_in_transaction`, lazily evaluate
-  `recording_policy_denies` against `user_ref` under the same transaction so dynamically
-  discovered targets, `choose_live_overlap`, temporal/donor candidate scans, and
-  `bridge_pending` never pick, absorb, or target a denied `batch_live_v1` row; allow
-  `privacy_replan` / `isolated_privacy_plan` for `recording_privacy_changed` refusals coming
-  from candidate/donor `sync_merged_from` ancestry while keeping explicit targets, `record_origin`
-  replacements, own anchors, and account/journal refusals strictly fail-closed.
+- `database/conversations.py`: opt-in `exclude_recording_denied: bool = False` (default `False` so
+  non-fenced callers — `safety_wal_coverage`, `late_audio`, and `legacy_segment_core` — keep exact
+  base behavior) on `get_closest_conversation_to_timestamps` and `assign_sync_conversation`, plus
+  `get_closest_fenced_conversation_to_timestamps` for fenced projector calls. Reads `users/{uid}`
+  lazily only when a non-row-denied `batch_live_v1` candidate appears, and catches
+  `SyncDiscoveredTargetDenied` in `assign_sync_conversation` to clear `target_id`, re-run
+  `_unbound_candidate_id` + `discover_live_candidates`, and retry once.
+- `utils/batch_pipeline/projection.py`: extract `_resolve_part_context` with zero pre-transaction
+  reads; for ordinary sync units (`not record_origin`, `not native_record`,
+  `not require_lineage_fence`), stamp discovered `context.target_id != binding.target_conversation_id`
+  with `_sync_discovered_target` so the assignment transaction handles row/account/ancestor denials.
+  Call `get_closest_fenced_conversation_to_timestamps` and pass `exclude_recording_denied=True` from
+  `assign_parts`.
+- `utils/sync/assignment.py`: gate recording-policy filtering behind `exclude_recording_denied=True`
+  inside `assign_in_transaction`; raise `SyncDiscoveredTargetDenied` when a discovered target is
+  denied directly or via ancestry; exclude denied `batch_live_v1` rows from `choose_live_overlap`,
+  donor scans, and `bridge_pending`; allow bounded `privacy_plan` replans around denied
+  candidate/donor ancestry or a plain own anchor carrying a denied ancestor; isolate instead of
+  overwriting an existing tombstone/row; and preserve `privacy_excluded` through `privacy_plan` on
+  stamp-gap reroutes.
 
 ## Invariants
 
-- Explicit intake targets (`binding.target_conversation_id`), `record_origin=True` /
-  `native_record=True` units, own retry anchors, and account/journal privacy fences are never
-  bypassed and continue to refuse and hold cleanly.
-- Denied `batch_live_v1` conversations are never mutated or absorbed by ordinary sync uploads.
-- Zero new feature flags, Firestore indexes, or query shapes; zero extra reads when no
-  `batch_live_v1` candidate is present.
+- Explicit intake targets (`binding.target_conversation_id`, `work_item.conversation_id`,
+  `capture_source_conversation_id`) pointing to a denied `batch_live_v1` row (directly or via
+  redirect), `record_origin=True` / `native_record=True` units, `require_lineage_fence=True`
+  repairs, denied own retry anchors, and account/journal refusals (`conversation_id=None`) fail
+  closed and never bypass privacy fences. Explicit plain targets or own plain anchors carrying a
+  denied `batch_live_v1` ancestor in `sync_merged_from` replan or isolate around the denied
+  ancestry without modifying any denied row or overwriting any tombstone.
+- Denied `batch_live_v1` conversations are never mutated or absorbed by ordinary sync uploads;
+  discovered plain or allowed targets incur zero extra Firestore reads (one lazy `users/{uid}` read
+  occurs only when a non-row-denied `batch_live_v1` candidate is inspected, plus one retry pass on
+  `SyncDiscoveredTargetDenied`).
+- No feature flags, Firestore indexes, or query shape changes added.
