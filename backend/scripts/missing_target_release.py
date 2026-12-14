@@ -46,7 +46,7 @@ from config.batch_pipeline import (
 )
 from config.recorded_time_tolerances import CONTINUE_GAP_SECONDS
 from database import home_visibility_index
-from database.conversation_idle_policy import HOME_GATE_REASON
+from database.conversation_idle_policy import HOME_GATE_REASON, UNDO_HIDE_REASON as UNDONE
 from utils.batch_pipeline import missing_target_placement as placement
 from utils.batch_pipeline.missing_target_placement_guard import user_edited
 from utils.batch_pipeline.scheduler import owner_key
@@ -56,7 +56,6 @@ NAMESPACE = 'batch_pipeline_prod'
 WINDOW = 4
 POLL_SECONDS = 5.0
 STALL_SECONDS = 1800.0
-UNDONE = 'placement_undone'
 # How near a scrap another piece must land for it to be tried again: one piece of at most a gap's length, and a gap.
 RETRY_SECONDS = 2 * CONTINUE_GAP_SECONDS
 CARD_FIELDS = [

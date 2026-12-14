@@ -282,8 +282,9 @@ def missing_target_hold(job: dict, entry: dict, binding) -> bool:
         and not binding.record_origin
         and binding.target_conversation_id
         and _requires_target(job)
-        and job.get('recovery_state') == 'held'
-        and (entry.get('projection') or {}).get('state') == 'quarantined'
+        and entry.get('projection_state') in {'quarantine_held', 'persisted'}
+        and (entry.get('projection') or {}).get('disposition') == 'ambiguous_generation'
+        and assignment_held_without_recovery(job, entry)
         and releasable_hold(entry)
     )
 

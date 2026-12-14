@@ -477,3 +477,48 @@ def test_a_scrap_beside_a_card_it_cannot_reach_the_minimum_with_ends_as_a_scrap(
     assert report['drained'] and report['short_cards'] == 0 and report['refused'] == {'scrap': 2}
     again = deepcopy(lane.client.rows)
     assert run(lane)['released'] == 0 and lane.client.rows == again
+
+
+def test_undo_blocks_title_claims_and_in_flight_writes_keep_card_hidden(monkeypatch):
+    """Queued triggers claim no title on an undone card, and an in-flight title write cannot re-list it on Home."""
+    from database import conversation_idle_policy, home_visibility_index
+
+    lane = account(monkeypatch, [('lone', T.CAPTURE_AT, 10.0)])
+    run(lane)
+    (cid,) = lane.conversations_of_owner()
+    key = ('users', T.OWNER, 'conversations', cid)
+    stale_write = {
+        'structured': {'title': 'Late title', 'overview': 'Late overview.', 'title_provenance': None},
+        'home_hidden': False,
+        'home_hidden_reason': None,
+        'recording': None,
+    }
+    assert run(lane, 'undo')['changed'] == {'hidden': 1}
+    calls = T.title_replies(monkeypatch, ['{"title": "Should not run", "overview": "No."}'])
+    assert not T.process_automatically(lane, monkeypatch, cid).claim_title
+    assert calls == []
+    existing = deepcopy(lane.client.rows[key])
+    assert conversation_idle_policy.preserve_idle_processing_write(existing, stale_write)
+    assert 'home_hidden' not in stale_write and 'home_hidden_reason' not in stale_write
+    home_visibility_index.stamp(stale_write, existing)
+    lane.client.rows[key].update(stale_write)
+    assert not T.listed_on_home(lane.client.rows[key])
+    assert lane.client.rows[key]['home_hidden'] is True
+    assert lane.client.rows[key]['home_hidden_reason'] == command.UNDONE
+
+
+def test_active_operator_intent_is_other_hold_and_report_is_drained(monkeypatch):
+    """Dry run and apply agree when a held piece has an active operator intent: other_hold and drained."""
+    lane = account(monkeypatch, [('a', T.CAPTURE_AT, 10.0), ('b', T.CAPTURE_AT + 7200, 10.0)])
+    lane.client.rows[(JOBS, 'b')][T.OPERATOR_INTENTS[0]] = {'state': 'pending'}
+    assert lane.why('b') == 'other_hold'
+    dry = run(lane, 'dry_run')
+    assert (dry['held'], dry['releasable'], dry['held_for_other_reasons'], dry['drained']) == (1, 1, 1, False)
+    applied = run(lane)
+    assert (applied['held'], applied['releasable'], applied['held_for_other_reasons'], applied['drained']) == (
+        0,
+        0,
+        1,
+        True,
+    )
+    assert applied['cards'] == 1

@@ -302,6 +302,7 @@ class StrictFirestoreDocument:
                     'structured.title',
                     'structured.title_provenance',
                     'deleted',
+                    'home_hidden',
                     'home_hidden_reason',
                     'finished_at',
                 ],

@@ -526,6 +526,9 @@ def unchanged_after_release(lane, now=None):
         ('target_deleted', lambda lane, row, job: lane.client.rows.update({lane.tombstone_key: {'deleted_at': 1}})),
         ('other_hold', lambda lane, row, job: job['projection_binding'].update(record_origin=True)),
         ('other_hold', lambda lane, row, job: job.update(policy_parts={'projection': ProjectionPolicy().to_dict()})),
+        ('other_hold', lambda lane, row, job: job.update({OPERATOR_INTENTS[0]: {'state': 'pending'}})),
+        ('other_hold', lambda lane, row, job: row.update(projection_state='pending')),
+        ('other_hold', lambda lane, row, job: row['projection'].update(disposition='superseded')),
         # A parked head stores no hold reason, like a hold from before reasons, but its park reason refuses it.
         ('other_hold', lambda lane, row, job: row.update({PARK_REASON_FIELD: 'deleted_target'})),
         *(
@@ -1084,6 +1087,8 @@ def test_an_unclear_neighbour_is_never_counted(monkeypatch, order, why, subtype)
     assert not any(row.get(RUN_FIELD) for row in lane.conversations_of_owner().values())
     if subtype:
         assert lane.why('b') == subtype.removeprefix('placement_')
+    elif why == 'operator_redrive':
+        assert lane.why('b') == 'other_hold'
 
 
 def test_speech_not_audio_links_a_neighbour(monkeypatch):

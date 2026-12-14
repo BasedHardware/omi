@@ -14,6 +14,8 @@ OVERVIEW_TITLE_ATTEMPTS = 3
 # placed row). Such a row claims no title until its chain lands: a title now would describe the first piece only,
 # and replacing the stand-in ends every later claim.
 HOME_GATE_REASON = 'below_word_minimum'
+# Home's reason for a placed row hidden by ``scripts/missing_target_release.py --undo``.
+UNDO_HIDE_REASON = 'placement_undone'
 # ``finished_at`` is stored on an overview claim as the end of the speech the title covers, so the run's report can
 # count a title that a later piece of its chain never reached.
 CLAIM_FIELDS = [
@@ -21,6 +23,7 @@ CLAIM_FIELDS = [
     'structured.title',
     'structured.title_provenance',
     'deleted',
+    'home_hidden',
     'home_hidden_reason',
     'finished_at',
 ]
@@ -62,7 +65,10 @@ def idle_processing_policy(uid, conversation_id, *, claim_title):
             and marker.get('mode') in ('title_emoji', 'title_emoji_full_on_open')
             and not marker.get('opened_at')
             and (attempts < OVERVIEW_TITLE_ATTEMPTS if retried else not marker.get('title_attempted'))
-            and not (retried and row.get('home_hidden_reason') == HOME_GATE_REASON)
+            and not (
+                retried
+                and (row.get('home_hidden') or row.get('home_hidden_reason') in (HOME_GATE_REASON, UNDO_HIDE_REASON))
+            )
             and (row.get('structured') or {}).get('title_provenance') == 'server_minimum'
         )
         if claim:
@@ -93,4 +99,7 @@ def preserve_idle_processing_write(existing, payload):
     structured = existing.get('structured') or {}
     if structured.get('title_provenance') != 'server_minimum' and structured.get('title'):
         payload['structured'] = structured
+    # Automatic idle writes never own Home visibility set by --undo or the Home gate.
+    for field in ('home_hidden', 'home_hidden_reason', 'home_list_visible'):
+        payload.pop(field, None)
     return True
