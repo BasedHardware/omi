@@ -2404,7 +2404,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
   @override
   Future<void Function()?> reserveStorageSpool(int bytes, {required int admittedGeneration}) async {
     final reservation = Object();
-    if (!await _enqueueAdmission(() => this._checkStorageAdmissionLocked(
+    if (!await _enqueueAdmission(() => _checkStorageAdmissionLocked(
           bytes: bytes,
           admittedGeneration: admittedGeneration,
           failClosedOnUnknownSpace: true,
@@ -2456,7 +2456,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     required bool failClosedOnUnknownSpace,
   }) {
     return _enqueueAdmission(
-      () => this._checkStorageAdmissionLocked(
+      () => _checkStorageAdmissionLocked(
         bytes: bytes,
         admittedGeneration: admittedGeneration,
         failClosedOnUnknownSpace: failClosedOnUnknownSpace,
