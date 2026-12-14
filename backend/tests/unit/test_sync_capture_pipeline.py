@@ -251,7 +251,7 @@ def test_sync_passes_the_shared_vocabulary_to_stt_with_nonfatal_fallback(pipelin
         expected = ['Omi', 'Tala'] if failed_read else ['Omi', 'Tala', 'Quorbi']
         assert module.prerecorded.call_args.kwargs['keywords'] == expected
         known.user_vocabulary.assert_called_once_with(
-            'synthetic-owner', ['Omi', 'Tala'], component='stt_live_session', shared_seed=True
+            'synthetic-owner', ['Omi', 'Tala'], component='firestore_read', shared_seed=True
         )
         assert helper.record_fallback.call_count == int(failed_read)
 

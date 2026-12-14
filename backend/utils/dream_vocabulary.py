@@ -24,7 +24,9 @@ async def keyterms(uid, existing, *, component='stt_live_session'):
         return existing
     try:
         vocabulary = await asyncio.wait_for(
-            run_blocking(db_executor, user_vocabulary, uid, existing, component=component, shared_seed=True),
+            # A failed source read is a Firestore degradation, not an STT one: keep it off the
+            # stt_live_session failover channel (only the whole read timing out lands there).
+            run_blocking(db_executor, user_vocabulary, uid, existing, component='firestore_read', shared_seed=True),
             timeout=KEYTERMS_TIMEOUT_SECONDS,
         )
         return vocabulary.terms()
