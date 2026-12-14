@@ -204,7 +204,8 @@ def test_keyset_loop_never_spends_a_third_read_on_one_request_budget(monkeypatch
 
 
 def test_first_page_keyset_failure_serves_the_source_window(monkeypatch):
-    service, _ = _keyset_service({0: MemoryBackingStoreUnavailable('Memory cursor unavailable', stream='cursor')})
+    down = MemoryBackingStoreUnavailable('Memory cursor unavailable', stream='cursor')
+    service, calls = _keyset_service({0: down, 1: down})
     monkeypatch.setattr(memories, 'MemoryService', lambda **kw: service)
     fallbacks = []
     monkeypatch.setattr(memories, 'record_fallback', lambda **kw: fallbacks.append(kw))
@@ -212,6 +213,12 @@ def test_first_page_keyset_failure_serves_the_source_window(monkeypatch):
     assert [row['id'] for row in page['memories']] == [f'memory-{i:04}' for i in range(4)]
     assert page['coverage'].startswith('degraded') and page['has_more'] is True
     assert fallbacks and fallbacks[0]['to_mode'] == 'source_window'
+    # While the keyset reader stays down, the degraded cursor keeps paging the window.
+    following = memories.memories_page_core(
+        OWNER, limit=4, sort='updated_desc', cursor_kind='test', cursor_token=page['next_cursor']
+    )
+    assert [row['id'] for row in following['memories']] == [f'memory-{i:04}' for i in range(4, 8)]
+    assert calls['n'] == 2 and following['coverage'].startswith('degraded')
 
 
 def test_resumed_keyset_failure_is_a_retryable_unavailable_error(monkeypatch):

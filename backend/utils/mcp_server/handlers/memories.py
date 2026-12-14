@@ -542,17 +542,18 @@ def memories_page_core(
                 budget=budget,
             )
         except MemoryBackingStoreUnavailable:
-            if uml_cursor is not None or offset:
+            if uml_cursor is not None:
                 raise ToolExecutionError(
                     'memory_store_unavailable: this page could not be read right now. Retry the same call '
                     'with the same cursor shortly.',
                     code=-32009,
                     http_status=503,
                 )
-            # First page: the windowed reader merges canonical and historical
-            # rows independently of the keyset streams, so serve its newest
-            # window instead of failing the call. Its offset cursor resumes
-            # in this sort's keyset space, which shares the window's order.
+            # No keyset stream position (first page, or an offset-only cursor from a
+            # degraded or capped page): the windowed reader merges canonical and
+            # historical rows independently of the keyset streams and shares this
+            # sort's order, so serve the window at this offset instead of failing.
+            # Its offset cursor resumes in keyset space once the keyset reader is back.
             record_fallback(
                 component='firestore_read',
                 from_mode='keyset_page',
