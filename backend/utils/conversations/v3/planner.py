@@ -731,15 +731,12 @@ def ending_cut(finished_at, cuts, silence_gap):
 # Words with which the outline itself says a passive chapter is a recording, not people in the room. The outline's
 # own title and line, never the transcript: a background chapter that names one is media (``media_kind``).
 # Played audio that nobody talks about as a topic: names a recording by itself.
-_MEDIA_SOURCE = re.compile(
-    r'\b(?:audio (?:guide|tour)s?|museum audio|'
-    r'(?:train|station|platform|subway|airport|flight|boarding|public address) announcements?)\b',
-    re.IGNORECASE,
-)
-# Media that a real talk also discusses ("They plan the launch video", "Advertisement campaign brainstorm"): a
-# recording only beside a cue that it is being heard (``_MEDIA_HEARD``).
+_MEDIA_SOURCE = re.compile(r'\b(?:audio (?:guide|tour)s?|museum audio)\b', re.IGNORECASE)
+# Media that a real talk also discusses ("They plan the launch video", "Advertisement campaign brainstorm",
+# "Discussing the train announcements"): a recording only beside a cue that it is being heard (``_MEDIA_HEARD``).
 _MEDIA_TOPIC = re.compile(
     r'\b(?:videos?(?! ?(?:calls?|chats?|meetings?|conferenc\w*))|commercials?|broadcasts?|podcasts?|audiobooks?|'
+    r'(?:train|station|platform|subway|airport|flight|boarding|public address) announcements?|'
     r'documentar(?:y|ies)|trailers?|livestreams?|songs?|music|television|tv|films?|movies?|gameplay|game (?:audio|clip)s?|'
     r'performers?|comedians?|advertisements?|voice-?overs?|narrations?|narrators?|announcers?|sign-?offs?|lyrics)\b',
     re.IGNORECASE,
@@ -759,8 +756,9 @@ def _names_recording(text):
 
 def media_kind(window, existing=None):
     """The window's kind for Home: ``media`` for a ``background`` chapter whose outline title or line names a
-    recording (``CONVERSATIONS_V3_MEDIA_FROM_OUTLINE_WORDS``): a played announcement or audio guide, or media
-    (video, advertisement, narration, …) named beside a cue that it is being heard, never a talk about media.
+    recording (``CONVERSATIONS_V3_MEDIA_FROM_OUTLINE_WORDS``): an audio guide or museum audio, or media (video,
+    advertisement, narration, a train or airport announcement, …) named beside a cue that it is being heard, never a
+    talk about media.
     Wearer uncertainty then never lists it as a conversation. Hidden like every media card, kept and retrievable.
     A card stored as background-made media stays media when a later pass re-plans it under another title, but only
     while its stored title or overview still names a recording by the same test. Every other kind is the outline's."""
@@ -1387,7 +1385,8 @@ def _join_trailing(window, owners, lines, existing, ownership, now, recordings):
     another card, an End, or ``ONE_STRETCH_CAP`` from the card's start, and never onto a card already past the main
     size budget (``SIZE_EXTENDED_FIELD``); dictation, media and background never join, and neither does a window
     the outline failed to plan (``outline.fallback``: one window for the whole stretch, which a later outline splits),
-    nor speech off the card's clock anchor (``late_sync.can_prepend``, as late speech before a card). Before the window finishes,
+    nor speech off the card's clock anchor (``late_sync.can_prepend``, as late speech before a card). A
+    device-sync card (``late_sync.device_clocked``) is left to ``late_sync.extend_tail``. Before the window finishes,
     only speech that ended a silence boundary ago joins: a late batch or sync landing after the card locked (it
     would otherwise open its own card and lock beside it). Recent speech of a stretch still being spoken keeps its
     live tail open, as before.
@@ -1408,6 +1407,10 @@ def _join_trailing(window, owners, lines, existing, ownership, now, recordings):
         or owner.get(SIZE_EXTENDED_FIELD)
         or owner.get('kind') != 'conversation'
         or owner.get('outline_kind', 'conversation') != 'conversation'
+        # A device-sync card takes a later file only by ``late_sync.extend_tail``'s rules: a touching edge or a
+        # same-device burst. Another device, a live landing or a paused file stays its own card there (the
+        # settle-older hold, #26771, owns the paused file). A live or batch-live card still takes a late sync tail.
+        or late_sync.device_clocked(owner, recordings)
     ):
         return
     later = [
@@ -1419,6 +1422,7 @@ def _join_trailing(window, owners, lines, existing, ownership, now, recordings):
     # A card on an estimated clock takes only speech that shares its clock anchor (``late_sync.can_prepend``).
     keys = late_sync.clock_partition(owner, recordings)
     end = max(line['end'] for line, held in zip(lines, owners) if held is owner)
+    joined = []
     for index in range(last + 1, len(lines)):
         line = lines[index]
         if (
@@ -1426,12 +1430,17 @@ def _join_trailing(window, owners, lines, existing, ownership, now, recordings):
             or line['start'] - end >= SILENCE
             or line['end'] - owner['started_at'] > ONE_STRETCH_CAP
             or (stop is not None and line['end'] > stop)
-            or not (window.get('finished') or (now is not None and now - line['end'] >= SILENCE))
             or not late_sync.can_prepend(keys, recordings.get(line['conversation_id']) or {})
         ):
+            break
+        if not (window.get('finished') or (now is not None and now - line['end'] >= SILENCE)):
+            # The run reaches speech still being spoken: none of it joins yet, so the open tail keeps the whole run
+            # (joining its older half would leave the rest to open a second card mid-recording).
             return
-        owners[index] = owner
+        joined.append(index)
         end = max(end, line['end'])
+    for index in joined:
+        owners[index] = owner
 
 
 def preserve_finished_windows(

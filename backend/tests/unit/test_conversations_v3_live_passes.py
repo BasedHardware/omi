@@ -1093,8 +1093,9 @@ async def test_delayed_short_topics_across_recordings(strict, monkeypatch, deliv
     )
     rows = derived(strict)
     if delivery == 'switch_off':
-        assert len(rows) == segment_count
-        assert all(row['home_hidden_reason'] == 'below_word_minimum' for row in rows)
+        # Each pass planned the landed segments as one conversation, so every later one joins the locked first card
+        # (H15 (CONVERSATIONS_V3_ONE_STRETCH_MERGE)) instead of a card per segment.
+        assert [len(row['transcript_segments']) for row in rows] == [segment_count]
     else:
         assert [(row['kind'], len(row['transcript_segments'])) for row in rows] == [
             ('conversation', 29),

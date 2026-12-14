@@ -34,7 +34,8 @@ async def test_sync_landing_during_lock_keeps_one_card(strict, monkeypatch, enab
     pending_retry = not derived(strict) and strict.rows[path('r')]['v3_pending']
     assert await reconcile_at(strict, monkeypatch, lock + timedelta(minutes=7)) == 'committed'
     rows = derived(strict)
-    assert len(rows) == (1 if enabled else 2), (first, len(rows))
+    # Off, the first pass commits turns 0-3; turns 4-7 then join that locked card (H15 (CONVERSATIONS_V3_ONE_STRETCH_MERGE)).
+    assert len(rows) == 1, (first, len(rows))
     assert first == ('raced' if enabled else 'committed')
     assert pending_retry is enabled
     assert all(not row['home_hidden'] for row in rows)

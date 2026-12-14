@@ -563,7 +563,8 @@ async def test_speech_after_a_reconnect_joins_the_card_when_it_lands_eleven_minu
     land(strict, 'b', speech(20), a_end + timedelta(minutes=11))
     await reconcile_at(strict, monkeypatch, a_end + timedelta(minutes=11), loader=loader)
     await reconcile_at(strict, monkeypatch, a_end + timedelta(minutes=17), loader=loader)
-    # Off is the incident: the first card locked at the five-minute rule, and B's speech became a second card.
+    # Off is the incident: the first card locked at the five-minute rule, and B's speech became a second card. B lands
+    # with its last speech a minute old, so the one-stretch join (CONVERSATIONS_V3_ONE_STRETCH_MERGE) takes none of it.
     expected = [(['a', 'b'], False, True)] if continuity == 'on' else [(['a'], False, True), (['b'], False, True)]
     assert cards(strict) == expected
 

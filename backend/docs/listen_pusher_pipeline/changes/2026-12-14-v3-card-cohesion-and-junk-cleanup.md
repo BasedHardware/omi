@@ -21,16 +21,23 @@ title. Late speech before or inside a published card already joined it (`late_ab
 - the window comes from a real outline: a window the outline failed to plan (`outline.fallback`, one window for the
   whole stretch) never joins, since a later outline splits it and a join would make the failure permanent;
 - the card is a locked `conversation` whose outline also called it one, with no End, and is less than a day old;
+- the card is not a device-sync card (all its sources device-sync files on one device clock:
+  `late_sync.device_clocked`). There `late_sync.extend_tail` alone decides which later file continues it: a
+  touching edge or a same-device burst. A file from another device, a live landing or a paused file stays its own
+  card, and the settle-older hold (#26771) owns the paused file. A live or batch-live card still takes a late sync
+  tail, which `extend_tail` never joins;
 - on a card with an estimated (untrusted) clock, the tail shares the card's clock anchor (`late_sync.can_prepend`,
   the same test late speech before a card takes);
-- the tail joins line to line while each pause is shorter than the silence boundary (5 min);
+- the tail joins line to line while each pause is shorter than the silence boundary (5 min). A run that reaches
+  speech still being spoken joins none of it: joining its older half would leave the rest to open a second card in
+  the middle of a recording;
 - the tail never runs past another card's start, over a line another row owns, or more than 90 minutes from the
   card's start, and never joins a card already past the main size budget (`v3_size_extended`).
 
 A short late piece within the silence boundary of a card in the same planned window now joins that card instead
-of becoming a short card that `visibility.hide_short_beside` hides beside it. Four lab scenarios that pinned the
-split (`home_short_before_full`, `home_settled_card_keeps_its_place`, `sync_safety_copy_japanese_batch_late`,
-`sync_second_file_five_minutes_later_unlisted`) now expect one card. `home_short_beside_conversation` runs with
+of becoming a short card that `visibility.hide_short_beside` hides beside it. Three lab scenarios that pinned the
+split (`home_short_before_full`, `home_settled_card_keeps_its_place`, `sync_safety_copy_japanese_batch_late`) now
+expect one card; `sync_second_file_five_minutes_later_unlisted` (two device-sync files) keeps main's two cards. `home_short_beside_conversation` runs with
 the switch off, so `hide_short_beside` stays covered for every fragment the join cannot take: an ended or day-old
 card, a fallback window, or the switch off.
 
@@ -50,9 +57,11 @@ anyway: a card locks only after a silence at least as long as the join's pause l
   may be the owner's real speech. Runs of 3 to 7 copies ("yeah. yeah. yeah.") are backchannel and stay. Clauses of
   three or more words keep the existing rule of 3. A clause in unspaced script (はい, 对) never collapses and
   always counts in full on Home: in Japanese and Chinese it is real backchannel.
-- `visibility.hide_fragments`: a listed short card counts such a loop once against the 20-word fragment floor when
-  no recognised or hand-labelled owner said it, unresolved speakers included ("Takk." ×40, card 973da180). The
-  transcript keeps every copy; the card leaves Home, hidden, not deleted. It also counts only its non-script words
+- `visibility.hide_fragments`: a listed short card counts such a loop once against the 20-word fragment floor only
+  where `pre_filter` collapses it: speakers positively proved not the owner (`_positively_not_owner`). A loop whose
+  speaker is unresolved may be the owner and counts in full, so an unresolved "No." ×8 card is not discounted. The
+  real "Takk." card (973da180: about 11 minutes, "Takk." ×40, identity unresolved) leaves Home through the existing
+  hollow-envelope rule (at least 10 minutes, under 50 words), with its transcript intact. It also counts only its non-script words
   when it has no recognised or hand-labelled owner speech, carries a spaced-language label (never `multi` or
   none, so mixed-language and unlabelled speech keep every word), and has unspaced-script letters arriving slower than 1.5 a second (`pre_filter.ISLAND_MAX_RATE`) over the card.
   This covers the cards where speaker resolution abstained, which `pre_filter`'s islands leave in. The transcript
@@ -73,13 +82,14 @@ ended, backfilled and user-curated cards (a user title, a star, photos) never re
 ## Background the outline describes as a recording is media (`CONVERSATIONS_V3_MEDIA_FROM_OUTLINE_WORDS`)
 
 A `background` chapter whose own outline title or line names a recording is passed to `visibility.project` as
-`media`. Only played audio nobody discusses as a topic names one by itself (audio guide or tour, museum audio, a
-train, station, platform, subway, airport, flight, boarding or public-address announcement: `planner._MEDIA_SOURCE`).
-Media a real talk also discusses (video, podcast, broadcast, documentary, music, film, advertisement, voice-over,
-narration, narrator, announcer, sign-off, lyrics: `_MEDIA_TOPIC`) counts only beside a cue that it is being heard
-(audio, audible, playing, clip, review, on screen: `_MEDIA_HEARD`). So "They plan the product video" and
-"Advertisement campaign brainstorm", real talks the outline mislabels as background, stay listed conversations under
-the wearer-uncertain rule. The card is hidden, kept, retrievable and out of
+`media`. Only played audio nobody discusses as a topic names one by itself (audio guide or tour, museum audio:
+`planner._MEDIA_SOURCE`). Media a real talk also discusses (video, podcast, broadcast, documentary, music, film,
+advertisement, voice-over, narration, narrator, announcer, sign-off, lyrics, and a train, station, platform, subway,
+airport, flight, boarding or public-address announcement: `_MEDIA_TOPIC`) counts only beside a cue that it is being
+heard (audio, audible, playing, clip, review, on screen: `_MEDIA_HEARD`). So "They plan the product video",
+"Advertisement campaign brainstorm" and "Discussing the train announcements", real talks the outline mislabels as
+background, stay listed conversations under the wearer-uncertain rule, while "Train announcement playing on the
+platform" is media. The card is hidden, kept, retrievable and out of
 the life graph. Before this rule, the wearer-uncertain rule promoted such a chapter to a listed conversation. The
 stored `outline_kind` stays as the outline said, and a card stored as such media stays media when a later pass
 re-plans it under another title, but only while its stored title or overview still names a recording by the same

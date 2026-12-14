@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from utils.conversations import followups_section
+from utils.conversations import admission, followups_section
 from utils.conversations.v3 import outline, planner, pre_filter, visibility
 
 T0 = datetime(2026, 12, 13, 21, 31, tzinfo=timezone.utc)
@@ -59,14 +59,44 @@ def test_unspaced_script_backchannels_never_collapse():
     assert (len(kept), removed) == (10, 0)
 
 
-@pytest.mark.parametrize('speaker', [said, other], ids=['unresolved', 'non_owner'])
-def test_takk_card_leaves_home_as_a_fragment(speaker):
-    kept, _ = pre_filter.collapse_segments(takk_card(speaker))
+def test_non_owner_takk_card_leaves_home_as_a_fragment():
+    kept, _ = pre_filter.collapse_segments(takk_card(other))
     row = card('takk', 690, kept)
-    if speaker is said:  # unresolved: the projection keeps all forty copies; only Home's count takes one
-        assert visibility._words(row) >= visibility.UNCERTAIN_FRAGMENT_WORDS
     assert visibility.hide_fragments([row], {}) == ['takk']
     assert row['transcript_segments'] == kept  # Home only: hidden, not rewritten
+
+
+@pytest.mark.parametrize('status', [None, 'unknown', 'ambiguous', 'no_match'])
+def test_unresolved_short_loop_gets_no_home_discount(status):
+    # It may be the wearer: neither the projection's collapse nor Home's fragment floor takes a copy away.
+    extra = {'speaker_identity_status': status} if status else {}
+    for segments in ([said('No.', i, i + 1, **extra) for i in range(8)], [said('No. ' * 8, 0, 8, **extra)]):
+        row = card('no', 8, segments)
+        assert visibility._fragment_words(row) == visibility._words(row) == 8
+    takk = card('takk', 690, takk_card(lambda *args: said(*args, **extra)))
+    assert visibility._fragment_words(takk) >= visibility.UNCERTAIN_FRAGMENT_WORDS  # only the フフフ island drops
+    assert visibility.hide_fragments([takk], {}) == []
+
+
+def test_no_match_short_loop_is_discounted_only_after_an_owner_comparison():
+    # The projection's rule: ``no_match`` proves a non-owner only when a resolved receipt compared the voiceprint.
+    row = card('takk', 690, takk_card(lambda *args: said(*args, speaker_identity_status='no_match')))
+    assert visibility.hide_fragments([row], {}) == []
+    row['speaker_resolution'] = {'status': 'resolved', 'owner_profile_compared': True}
+    assert visibility.hide_fragments([row], {}) == ['takk']
+
+
+def test_unresolved_takk_card_leaves_home_as_a_hollow_envelope():
+    # The real 973da180 shape: eleven minutes, "Takk." forty times, speaker identity unresolved. No loop rule
+    # touches it; the write-time hollow-envelope rule (>= 10 min, < 50 words) takes it off Home, transcript intact.
+    segments = [said('Takk.', 16.0 * i, 16.0 * i + 1, speaker_identity_status='unknown') for i in range(40)]
+    assert pre_filter.collapse_segments(segments) == (segments, 0)
+    row = card('takk', 660, segments)
+    assert visibility._fragment_words(row) == visibility._words(row) == 40
+    reason = admission.home_hide_reason(
+        title='Takk', words=visibility._words(row), seconds=660.0, manual_end=False, segments=segments
+    )
+    assert reason == admission.HOLLOW_REASON
 
 
 @pytest.mark.parametrize('speaker', [said, other], ids=['unresolved', 'non_owner'])
@@ -110,7 +140,7 @@ def test_junk_loop_guards_off_restores_short_loops(monkeypatch):
     assert pre_filter.collapse_text('Takk. ' * 12, short=True) == ('Takk. ' * 12, 0)
     segments = [other('Takk.', i, i + 1) for i in range(12)]
     assert pre_filter.collapse_segments(segments) == (segments, 0)
-    row = card('takk', 690, takk_card())
+    row = card('takk', 690, takk_card(other))
     assert visibility.hide_fragments([row], {}) == []
 
 
@@ -251,8 +281,8 @@ def test_stale_overview_reset_off_keeps_inherited_notes(monkeypatch):
         ('Foldable iPhone Review Video', ''),
         ('Space elevator', 'A scripted advertisement for a space elevator plays.'),
         ('Whitney museum audio', 'Narration about colour theory.'),
-        ('Next stop', 'A train announcement names the next station.'),
-        ('Train announcement on the platform', ''),
+        ('Next stop', 'A train announcement plays over the platform speakers.'),
+        ('Train announcement playing on the platform', ''),
         ('Shipbreaking in Bangladesh', 'A documentary segment about ship recycling.'),
     ],
 )
@@ -265,6 +295,9 @@ def test_background_named_as_a_recording_is_media(title, line):
     [
         {'kind': 'background', 'title': 'Customer requests and agent operations', 'line': 'Speakers discuss triage.'},
         {'kind': 'background', 'title': 'Twilio event announcements', 'line': 'Event audio mentions the challenge.'},
+        # Announcements are a topic too: without a cue that one is being heard, the talk stays background.
+        {'kind': 'background', 'title': 'Discussing the train announcements', 'line': ''},
+        {'kind': 'background', 'title': 'Next stop', 'line': 'A train announcement names the next station.'},
         {'kind': 'background', 'title': 'Video call about the launch', 'line': 'Others talk on a video call.'},
         {'kind': 'conversation', 'title': 'Launch video plan', 'line': 'You planned the launch video.'},
         # A real talk the outline mislabels background, about media: wearer uncertainty still lists it.

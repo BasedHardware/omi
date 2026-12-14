@@ -163,32 +163,38 @@ def _owner_speech(segment):
 
 def _fragment_words(row):
     """``_words`` as ``hide_fragments`` weighs them (``CONVERSATIONS_V3_JUNK_LOOP_GUARDS``); the transcript keeps
-    every word, only Home's count changes. A one- or two-word loop (``pre_filter.SHORT_REPEAT_MIN_RUN``+ copies) said
-    by anyone not recognised or hand-labelled as the owner counts once: ``pre_filter`` collapses it only for speakers
-    positively proved not the owner, so a loop whose identity is unresolved ("Takk." forty times) still reaches here
-    whole. Then a card with no recognised or hand-labelled owner speech, labelled with a spaced language (never
+    every word, only Home's count changes. A one- or two-word loop (``pre_filter.SHORT_REPEAT_MIN_RUN``+ copies)
+    counts once only where ``pre_filter`` collapses it: speakers positively proved not the owner
+    (``pre_filter._positively_not_owner``). An unresolved loop may be the wearer and counts in full; a long one
+    ("Takk." forty times over eleven minutes) leaves Home as a hollow envelope (``admission.home_hide_reason``).
+    Then a card with no recognised or hand-labelled owner speech, labelled with a spaced language (never
     ``multi`` or none), whose unspaced-script letters come slower than ``pre_filter.ISLAND_MAX_RATE`` a second over
     the card, counts only its other words. That is the sparse script a recognizer writes over near-silence
     (``pre_filter``'s islands), here also when speaker resolution abstained. Real speech in that script is denser."""
-    from utils.conversations.v3 import pre_filter
+    from utils.conversations.v3 import pre_filter, quality_guards
     from utils.conversations.v3.word_floor import text_word_count
 
     if not junk_loop_guards_enabled():
         return _words(row)
     segments = [s for s in row.get('transcript_segments') or [] if isinstance(s, dict)]
 
-    def loops(segment):
+    def unowned(segment):
         return not (
             pre_filter.default_is_owner(segment)
             or segment.get('speaker_label_source') in pre_filter.MANUAL_LABEL_SOURCES
         )
 
-    counted, _ = pre_filter.collapse_short_runs(segments, loops)
-    texts = [pre_filter.collapse_text(str(s.get('text') or ''), short=loops(s))[0] for s in counted]
+    owner_compared = quality_guards._owner_compared(row.get('speaker_resolution'))
+
+    def proven(segment):  # the transcript projection's collapse test, never wider
+        return pre_filter._positively_not_owner(segment, pre_filter.default_is_owner, owner_compared)
+
+    counted, _ = pre_filter.collapse_short_runs(segments, proven)
+    texts = [pre_filter.collapse_text(str(s.get('text') or ''), short=proven(s))[0] for s in counted]
     words = sum(text_word_count(text) for text in texts)
     span = _span(row)
     language = str(row.get('language') or '').lower().replace('_', '-').split('-')[0]
-    if span is None or language in {'', 'multi', *pre_filter.UNSPACED_LANGUAGES} or not all(map(loops, segments)):
+    if span is None or language in {'', 'multi', *pre_filter.UNSPACED_LANGUAGES} or not all(map(unowned, segments)):
         return words
     split = [pre_filter.script_split(text) for text in texts]
     script = sum(letters for letters, _ in split)

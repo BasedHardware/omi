@@ -107,6 +107,27 @@ def test_a_tail_off_the_cards_clock_anchor_never_joins():
     assert (None, 10) in cards(kept)
 
 
+def test_a_card_on_a_sync_anchor_is_left_to_late_sync():
+    # A device-clock sync card takes a later file only by late_sync.extend_tail's rules (a touching edge or a
+    # same-device burst); a tail 10 s after it on that clock stays its own card, as on main.
+    existing, recordings = published()
+    recordings['r'].update(source='omi', clock='device', client_device_id='ios_test', sync_content_revision=1)
+    kept = planner.preserve_finished_windows(plan(turns(30)), existing, recordings, absorb_late=True)
+    assert (None, 10) in cards(kept)
+
+
+def test_a_run_reaching_recent_speech_joins_none_of_it():
+    # Its first lines are five minutes old, its last ones recent: joining the old half would leave the rest to open a
+    # second card mid-recording, so the whole run stays the open tail.
+    existing, recordings = published()
+    windows = plan(turns(30), now=NOW + timedelta(seconds=1000))
+    assert not windows[-1]['finished']
+    kept = planner.preserve_finished_windows(
+        windows, existing, recordings, absorb_late=True, now=NOW + timedelta(seconds=1000)
+    )
+    assert cards(kept) == [('p', 20), (None, 10)]
+
+
 def test_live_tail_of_a_stretch_still_being_spoken_stays_open():
     existing, recordings = published()
     windows = plan(turns(30), now=NOW + timedelta(seconds=900))

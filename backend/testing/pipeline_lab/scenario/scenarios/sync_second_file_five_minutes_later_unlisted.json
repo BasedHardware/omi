@@ -1,6 +1,6 @@
 {
   "name": "sync_second_file_five_minutes_later_unlisted",
-  "description": "Same timeline as sync_second_file_five_minutes_later for an owner off CONVERSATIONS_V3_SETTLE_OLDER_OWNERS: nothing is held and F1 is published on arrival. F2, landing on F1's recording 5 min 4 s later and continuing its speech 1 s after F1's last line, joins F1's card (CONVERSATIONS_V3_ONE_STRETCH_MERGE, 2026-12-14); before, it became a conversation of its own.",
+  "description": "Same timeline as sync_second_file_five_minutes_later for an owner off CONVERSATIONS_V3_SETTLE_OLDER_OWNERS: nothing is held, F1 is published on arrival, and F2, landing on F1's recording 5 min 4 s later, becomes a conversation of its own, as on main.",
   "env": {
     "CONVERSATIONS_V3_SETTLE_OLDER_OWNERS": "",
     "CONVERSATIONS_V3_SETTLE_OLDER_DEFAULT": "off"
@@ -99,10 +99,9 @@
       "holders": 1
     },
     {
-      "label": "second_file_joins_the_first",
+      "label": "second_file_is_a_second_conversation",
       "conversation_of": "F1",
-      "holders": 1,
-      "lines": 60
+      "holders": 2
     },
     {
       "label": "newer_talk_apart",
