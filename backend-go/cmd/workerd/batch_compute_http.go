@@ -252,7 +252,9 @@ func (e batchComputeEndpoint) poll(ctx context.Context, request batch.PullReques
 	defer cancel()
 	ticker := time.NewTicker(batchComputeRecheck)
 	defer ticker.Stop()
+	passes := 0
 	for wait.Err() == nil {
+		passes++
 		leases, err := e.compute.Pull(wait, request)
 		if len(leases) != 0 || (err != nil && wait.Err() == nil) {
 			return leases, err
@@ -262,6 +264,12 @@ func (e batchComputeEndpoint) poll(ctx context.Context, request batch.PullReques
 		case <-wait.Done():
 		case <-ticker.C:
 		}
+	}
+	// A single claim pass that outlived the whole wait leaves nothing checked after it, so
+	// work admitted while it ran would be missed and the wait would end unexamined. Look
+	// once more under the request's context, which does not carry the expired budget.
+	if passes < 2 && ctx.Err() == nil {
+		return e.compute.Pull(ctx, request)
 	}
 	return []batchLeaseWire{}, ctx.Err()
 }
