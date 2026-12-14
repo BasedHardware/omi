@@ -600,6 +600,8 @@ void main() {
       await tester.pump();
       expect(bar, findsOneWidget);
       expect(barValue(tester), 0.4, reason: 'the third question carries on from the first');
+      expect(find.text(l10nOf(tester).guidedFirstMemoryAnythingSmall), findsNothing,
+          reason: 'next to "Answer in a full sentence." it would say the opposite');
       expect(next(tester).onPressed, isNull, reason: 'Done still waits for this answer, not for the bar');
       capture.voice.value = 1;
       await tester.pump();
@@ -622,6 +624,14 @@ void main() {
       addTearDown(() => SharedPreferencesUtil().hasSpeakerProfile = false);
       await listen(tester);
       expect(find.byKey(const Key('guided_first_memory_voice')), findsNothing);
+      await tester.tap(find.byKey(const Key('guided_first_memory_skip')));
+      await tester.pump();
+      await tester.tap(find.text(l10nOf(tester).tasks));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('guided_first_memory_next')));
+      await tester.pump();
+      expect(find.text(l10nOf(tester).guidedFirstMemoryAnythingSmall), findsOneWidget,
+          reason: 'without the bar, the easy-answer hint stays');
       expect(find.text(l10nOf(tester).guidedFirstMemoryLearningVoice), findsNothing);
       await _leave(tester);
     });

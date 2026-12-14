@@ -608,7 +608,8 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
       hint: [
         _hint(l10n.guidedFirstMemorySayItLike),
         _example(examples),
-        if (!_food) _hint(l10n.guidedFirstMemoryAnythingSmall),
+        // With the voice bar's "Answer in a full sentence." below, this would read as the opposite.
+        if (!_food && _voiceGoal == null) _hint(l10n.guidedFirstMemoryAnythingSmall),
       ],
       primary: l10n.done,
     );
