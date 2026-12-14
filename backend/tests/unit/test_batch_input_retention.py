@@ -39,7 +39,10 @@ from utils.batch_pipeline.intake import durable_status, get_durable_job_status
 from utils.batch_pipeline.metrics import QueueMetrics
 from utils.batch_pipeline.scheduler import Scheduler
 
-URI = f'gs://{STAGING_BUCKET}/synthetic/audio#1'
+# session-staging/ is the one prefix the bucket still deletes by age, so only it can reach the day-59 terminal.
+SESSION_OBJECT = 'batch-pipeline/batch_pipeline_prod/session-staging/owners/synthetic/unit/audio'
+URI = f'gs://{STAGING_BUCKET}/{SESSION_OBJECT}#1'
+KEPT_URI = f'gs://{STAGING_BUCKET}/batch-pipeline/batch_pipeline_prod/owners/synthetic/unit/audio/a.enc#1'
 ENQUEUED = 1_000_000.0
 NOW_TERMINAL = ENQUEUED + TERMINAL_SECONDS
 BACKEND = Path(__file__).resolve().parents[2]
@@ -548,7 +551,7 @@ def test_redrive_requires_exact_generation_metadata_before_either_writer(monkeyp
         storage.bucket.assert_not_called()
     else:
         storage.bucket.assert_called_once_with(STAGING_BUCKET)
-        storage.bucket.return_value.blob.assert_called_once_with('synthetic/audio', generation=1)
+        storage.bucket.return_value.blob.assert_called_once_with(SESSION_OBJECT, generation=1)
         blob.reload.assert_called_once_with(if_generation_match=1, timeout=10, retry=None)
     blob.download_as_bytes.assert_not_called()
     blob.delete.assert_not_called()

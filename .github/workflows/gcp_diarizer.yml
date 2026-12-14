@@ -548,6 +548,7 @@ jobs:
           database: ${{ github.event.inputs.environment == 'prod' && 'omi-uc1' || vars.FIRESTORE_DATABASE_ID || '(default)' }}
           workload_identity_provider: ${{ github.event.inputs.environment == 'prod' && 'projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github' || 'projects/1031333818730/locations/global/workloadIdentityPools/omi-gha-deploy-dev/providers/github' }}
           service_account: omi-ci-index-check@based-hardware.iam.gserviceaccount.com
+          creating_wait_seconds: ${{ inputs.environment == 'prod' && inputs.mode == 'publish-only' && '2400' || '0' }}
 
       - name: Resolve deployment target
         id: target

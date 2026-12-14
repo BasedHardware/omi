@@ -200,6 +200,7 @@ class _ActiveWalSlicesCache {
   int changes = -1;
   List<Wal> memWals = const [];
   List<Wal> commitDiskWals = const [];
+  List<Wal> transcriptReleasedWals = const [];
   List<Wal> autoUploadCandidates = const [];
   String? pendantDeviceId;
   int pendantMemFrames = 0;
@@ -225,6 +226,7 @@ extension _PendantBufferPolicy on LocalWalSyncImpl {
     }
     final mem = <Wal>[];
     final commitDisk = <Wal>[];
+    final transcriptReleased = <Wal>[];
     final autoUpload = <Wal>[];
     for (final wal in active) {
       final storage = wal.storage;
@@ -234,6 +236,8 @@ extension _PendantBufferPolicy on LocalWalSyncImpl {
         final status = wal.status;
         if (!wal.playbackCopy && (status == WalStatus.miss || (status == WalStatus.synced && wal.syncedAt == 0))) {
           commitDisk.add(wal);
+        } else if (wal.releasedByTranscriptOnly) {
+          transcriptReleased.add(wal);
         }
         if (wal.canAttemptCloudUpload && (status == WalStatus.uploadRejected || wal.retryCount < walMaxAutoRetries)) {
           autoUpload.add(wal);
@@ -246,6 +250,7 @@ extension _PendantBufferPolicy on LocalWalSyncImpl {
       ..changes = chg
       ..memWals = mem
       ..commitDiskWals = commitDisk
+      ..transcriptReleasedWals = transcriptReleased
       ..autoUploadCandidates = autoUpload
       ..pendantValid = false;
     return cache;
@@ -253,6 +258,7 @@ extension _PendantBufferPolicy on LocalWalSyncImpl {
 
   List<Wal> _memWals() => _walSlices().memWals;
   List<Wal> _commitCandidateDiskWals() => _walSlices().commitDiskWals;
+  List<Wal> _transcriptReleasedWals() => _walSlices().transcriptReleasedWals;
   List<Wal> _autoUploadCandidateWals() => _walSlices().autoUploadCandidates;
 
   int _countPendantBuffered() {
@@ -325,8 +331,9 @@ bool isAutoUploadEligible(Wal wal, {int? nowSeconds}) =>
             wal.refusalRetryDue(nowSeconds ?? DateTime.now().millisecondsSinceEpoch ~/ 1000)) ||
         (wal.status == WalStatus.miss && wal.retryCount < walMaxAutoRetries));
 
-/// Pause tolerance for saved utterance gaps and WAL edges; coverage only suppresses automatic
-/// repair, never deletes audio, so short gaps are treated as pauses while the copy stays recoverable.
+/// Pause tolerance for saved utterance gaps and WAL edges. Coverage suppresses the automatic repair
+/// upload and starts synced retention, so speech lost inside a gap this short is never repaired on its
+/// own: the released copy is marked [WalAudioEvidence.transcriptOnly] and retention keeps it longer.
 const walTranscriptPauseToleranceSeconds = 30;
 
 /// Whether the saved transcript covers [wal]: [transcriptSpans] share its absolute epoch clock,
