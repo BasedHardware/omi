@@ -171,6 +171,22 @@ async def test_drain_deadline_refunds_held_chain_without_attempt_charge(monkeypa
 
 
 @pytest.mark.asyncio
+async def test_finished_flight_keeps_a_later_claim_of_the_same_segment_refundable():
+    # The flight lost the segment mid-chain and a sibling re-claimed it: this
+    # flight's cleanup must not drop the sibling's entry.
+    newer = object()
+
+    class Reclaimed(Worker):
+        def process_batch(self, items):
+            pump._held['first'] = (queue, newer)
+            return super().process_batch(items)
+
+    store, queue, pump = setup(Reclaimed())
+    await pump.run_once()
+    assert pump._held == {'first': (queue, newer)}
+
+
+@pytest.mark.asyncio
 async def test_drain_deadline_after_publication_refunds_nothing():
     store, _, pump = setup()
     assert await pump.run_once() == 1

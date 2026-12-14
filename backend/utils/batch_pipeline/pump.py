@@ -984,7 +984,9 @@ class Pump:
             finally:
                 self._forget_grants(claimed)
                 for lease in claimed:
-                    self._held.pop(lease.item.segment_id, None)
+                    # A later flight may have re-claimed this segment; keep its entry.
+                    if self._held.get(lease.item.segment_id, (None, None))[1] is lease:
+                        del self._held[lease.item.segment_id]
                 self._normal_flights -= 1
                 done.set()
                 await _drain_task(asyncio.shield(renew))
