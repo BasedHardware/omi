@@ -135,6 +135,15 @@ EXCEPTIONS: dict[str, SelectorException] = {
         'Replace with held seconds kept on the allowance owner row',
         '1f148f0ee3533f3a94ef7be85399521e2e5bc6b3ca04622f8f70de4eecc6170f',
     ),
+    'database.missing_target_placement_reads.committed_between': SelectorException(
+        'omi-pipeline',
+        'One owner\'s committed units in the 18 minutes either side of a held unit: a grouping read, not a due selector',
+        256,
+        'one per missing-target placement decision (a released unit, or one judged by the release command)',
+        date(2027, 3, 1),
+        'Retire with missing-target placement once the held backlog drains',
+        '92d4cfd97c6eda28567311e01a166a1dfd769085213e000cec1dd8d76506b99f',
+    ),
     'database.batch_pipeline_delivered_share.delivered_share_page': _legacy(
         'Fixed healthy-age audit cohort with explicit truncation',
         5000,

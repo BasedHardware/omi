@@ -126,6 +126,10 @@ def _ready_followup_privacy_ids(segment, binding, job, entry):
     return frozenset((*_input_privacy_ids(binding, job), *(job.get('conversation_ids') or ())))
 
 
+# Why a receipt is held (``hold_reason``) and, for an assignment conflict, its subtype.
+HOLD_FIELDS = ('hold_reason', 'hold_conflict_subtype')
+
+
 class ProjectionSession:
     capture_followup_privacy = False
     capture_followup_privacy_from_snapshot = False
@@ -159,6 +163,9 @@ class ProjectionSession:
         self.audio_end: float | None = None
         self.speaker_scope: str | None = None
         self.total_speech_seconds = 0.0
+        # Closed tokens set by persist_disposition and stored on a held receipt.
+        self.hold_reason: str | None = None
+        self.hold_conflict_subtype: str | None = None
         self._source_deletion_transaction = None
         self._source_deleted = False
         self._privacy_refusal_transaction = None
@@ -655,6 +662,7 @@ class ProjectionSession:
                 speech_seconds=0.0,
                 obligation_due_at=self.entry['committed_at'] + 900,
             )
+            receipt.update(self.hold_fields())
         if self.part_index is not None:
             receipt.update(
                 part_index=self.part_index,
@@ -704,6 +712,8 @@ class ProjectionSession:
             }
             # The summary describes the whole result, not merely its last part.
             summary.pop('disposition', None)
+            for key in HOLD_FIELDS:
+                summary.pop(key, None)
             summary.pop('superseded_speech_seconds', None)
             if any(part.get('privacy_reason') == 'conversation_deleted' for part in parts.values()):
                 summary['privacy_reason'] = 'conversation_deleted'
@@ -713,6 +723,9 @@ class ProjectionSession:
                 summary['speech_seconds'] = sum(part.get('speech_seconds', 0.0) for part in parts.values())
                 summary['held_speech_seconds'] = sum(part.get('held_speech_seconds', 0.0) for part in parts.values())
                 summary['obligation_due_at'] = self.entry['committed_at'] + 900
+                # The summary names the first held part's reason, not whichever part was last.
+                first = min((k for k in parts if parts[k].get('state') == 'quarantined'), key=lambda k: (len(k), k))
+                summary.update({key: parts[first][key] for key in HOLD_FIELDS if key in parts[first]})
             if all(part.get('disposition') in {'superseded', 'source_deleted'} for part in parts.values()):
                 summary.update(
                     disposition=(
@@ -805,6 +818,13 @@ class ProjectionSession:
             },
         )
         return receipt
+
+    def hold_fields(self) -> dict[str, str]:
+        return {
+            key: value
+            for key, value in (('hold_reason', self.hold_reason), ('hold_conflict_subtype', self.hold_conflict_subtype))
+            if isinstance(value, str)
+        }
 
     def persist_empty(self, *, superseded=False, quarantined=False, privacy_deleted=False, silence=False):
         @track_queue_transaction(firestore.transactional)
