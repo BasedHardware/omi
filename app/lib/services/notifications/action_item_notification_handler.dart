@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:awesome_notifications/awesome_notifications.dart';
 
 import 'package:omi/app_globals.dart';
 import 'package:omi/backend/schema/action_item.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
+import 'package:omi/utils/platform/platform_service.dart';
 
 /// Shared handler for action item notifications
 class ActionItemNotificationHandler {
@@ -159,4 +162,36 @@ class ActionItemNotificationHandler {
       await cancelNotification(id);
     }
   }
+}
+
+/// Keeps the device's task reminders in step with the tasks one provider holds, so a task's
+/// reminder does not depend on a background push reaching the phone. Remembers what each
+/// reminder was last synced from, so an unchanged refresh reschedules nothing.
+class TaskReminders {
+  TaskReminders({
+    Future<void> Function(ActionItemWithMetadata item)? sync,
+    Future<void> Function(String id)? cancel,
+  })  : _sync = sync ?? (PlatformService.isMobile ? ActionItemNotificationHandler.syncReminder : (_) async {}),
+        _cancel =
+            cancel ?? (PlatformService.isMobile ? ActionItemNotificationHandler.cancelNotification : (_) async {});
+
+  final Future<void> Function(ActionItemWithMetadata item) _sync;
+  final Future<void> Function(String id) _cancel;
+  final Map<String, (bool, DateTime?, String)> _synced = {};
+
+  void sync(Iterable<ActionItemWithMetadata> items) {
+    for (final item in items) {
+      final state = (item.completed, item.dueAt, item.description);
+      if (_synced[item.id] == state) continue;
+      _synced[item.id] = state;
+      unawaited(_sync(item));
+    }
+  }
+
+  void cancel(String id) {
+    _synced.remove(id);
+    unawaited(_cancel(id));
+  }
+
+  void cancelAll() => _synced.keys.toList().forEach(cancel);
 }

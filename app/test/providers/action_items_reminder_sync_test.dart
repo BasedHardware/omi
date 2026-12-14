@@ -3,6 +3,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/schema/schema.dart';
 import 'package:omi/providers/action_items_provider.dart';
+import 'package:omi/services/notifications/action_item_notification_handler.dart';
 
 /// Task reminders are scheduled on the device from the provider's confirmed writes and reads,
 /// without waiting for a background push.
@@ -49,8 +50,7 @@ void main() {
       },
       deleteActionItemRequest: (_) async => true,
       bulkDeleteActionItemsRequest: (ids) async => ids,
-      syncTaskReminder: (item) async => synced.add(item),
-      cancelTaskReminder: (id) async => cancelled.add(id),
+      taskReminders: TaskReminders(sync: (item) async => synced.add(item), cancel: (id) async => cancelled.add(id)),
     );
     addTearDown(p.dispose);
     return p;

@@ -53,10 +53,6 @@ typedef UpdateDueDateRequest = Future<ActionItemWithMetadata?> Function(String i
 typedef UpdateActionItemRequest = Future<ActionItemWithMetadata?> Function(String id,
     {String? description, bool? completed, DateTime? dueAt});
 
-/// On-device task reminders: `sync` makes a task's reminder match it, `cancel` removes it.
-typedef SyncTaskReminder = Future<void> Function(ActionItemWithMetadata item);
-typedef CancelTaskReminder = Future<void> Function(String id);
-
 class ActionItemsProvider extends ChangeNotifier {
   ActionItemsProvider({
     ActionItemsFetcher? getActionItems,
@@ -71,13 +67,9 @@ class ActionItemsProvider extends ChangeNotifier {
     AutomaticAppleRemindersExport? automaticAppleRemindersExport,
     Future<ExportResult> Function(ActionItemWithMetadata, TaskIntegrationApp)? exportActionItem,
     void Function(ActionItemWithMetadata item)? deleteLinkedReminder,
-    SyncTaskReminder? syncTaskReminder,
-    CancelTaskReminder? cancelTaskReminder,
+    TaskReminders? taskReminders,
   })  : _deleteLinkedReminder = deleteLinkedReminder,
-        _syncTaskReminder =
-            syncTaskReminder ?? (PlatformService.isMobile ? ActionItemNotificationHandler.syncReminder : (_) async {}),
-        _cancelTaskReminder = cancelTaskReminder ??
-            (PlatformService.isMobile ? ActionItemNotificationHandler.cancelNotification : (_) async {}),
+        _reminders = taskReminders ?? TaskReminders(),
         _getActionItems = getActionItems ?? api.tryGetActionItems,
         _deleteActionItemRequest = deleteActionItemRequest ?? api.deleteActionItem,
         _updateActionItemRequest = updateActionItemRequest ?? api.updateActionItem,
@@ -100,13 +92,7 @@ class ActionItemsProvider extends ChangeNotifier {
   /// Tests observe the linked Apple Reminder delete; production deletes it on Apple platforms.
   final void Function(ActionItemWithMetadata item)? _deleteLinkedReminder;
 
-  // Reminders are scheduled on the device from the tasks it holds, so a task's reminder
-  // does not depend on a background push reaching the phone.
-  final SyncTaskReminder _syncTaskReminder;
-  final CancelTaskReminder _cancelTaskReminder;
-  // What each task's reminder was last synced from; an unchanged refresh reschedules nothing.
-  final Map<String, (bool, DateTime?, String)> _reminderState = {};
-
+  final TaskReminders _reminders;
   final ActionItemsFetcher _getActionItems;
   final DeleteActionItemRequest _deleteActionItemRequest;
   final UpdateActionItemRequest _updateActionItemRequest;
@@ -568,7 +554,7 @@ class ActionItemsProvider extends ChangeNotifier {
       SiriIntegration.current.queueUpsertTasks(_actionItems);
     }
 
-    _syncReminders(_actionItems);
+    _reminders.sync(_actionItems);
     _revealNewIncompleteTasks();
     if (!_showCompletedView && shouldAutoRevealCompleted(_actionItems)) {
       _showCompletedView = true;
@@ -631,7 +617,7 @@ class ActionItemsProvider extends ChangeNotifier {
             .where((item) => !_pendingDeletionIds.contains(item.id) && seenIds.add(item.id))
             .toList();
         _actionItems.addAll(filtered);
-        _syncReminders(filtered);
+        _reminders.sync(filtered);
         _revealNewIncompleteTasks();
         _hasMore = response.hasMore;
         if (!_hasMore &&
@@ -681,7 +667,7 @@ class ActionItemsProvider extends ChangeNotifier {
         return false;
       }
       SiriIntegration.current.queueUpsertTasks([success]);
-      _syncReminders([success]);
+      _reminders.sync([success]);
       _pushUpdateToAppleReminder(item, completed: newState);
       attempt.complete(ProductOutcome.success);
       if (newState) {
@@ -758,7 +744,7 @@ class ActionItemsProvider extends ChangeNotifier {
         notifyListeners();
       }
       SiriIntegration.current.queueUpsertTasks([updatedItem]);
-      _syncReminders([updatedItem]);
+      _reminders.sync([updatedItem]);
       _pushUpdateToAppleReminder(item, title: newDescription);
       return true;
     } catch (e) {
@@ -808,7 +794,7 @@ class ActionItemsProvider extends ChangeNotifier {
           notifyListeners();
         }
         SiriIntegration.current.queueUpsertTasks([updatedItem]);
-        _syncReminders([updatedItem]);
+        _reminders.sync([updatedItem]);
         _pushUpdateToAppleReminder(item, dueDate: dueDate);
         return true;
       } else {
@@ -874,7 +860,7 @@ class ActionItemsProvider extends ChangeNotifier {
             _actionItems[index] = updatedItem;
           }
           SiriIntegration.current.queueUpsertTasks([updatedItem]);
-          _syncReminders([updatedItem]);
+          _reminders.sync([updatedItem]);
           successCount++;
         } else if (index != -1) {
           final originalItem = originalItemsById[item.id];
@@ -924,7 +910,7 @@ class ActionItemsProvider extends ChangeNotifier {
         // The linked Apple Reminder goes only once the server confirmed (T4): a failed delete
         // brings the task back, and its Reminder must still be there.
         _deleteAppleReminderIfLinked(item);
-        _cancelReminder(item.id);
+        _reminders.cancel(item.id);
         _deletionAcknowledgedAtRead[item.id] = _listReadOrdinal;
         SiriIntegration.current.queueDelete('task', item.id);
       }
@@ -998,7 +984,7 @@ class ActionItemsProvider extends ChangeNotifier {
       }
     } else {
       _deleteAppleReminderIfLinked(staged.item);
-      _cancelReminder(id);
+      _reminders.cancel(id);
       _deletionAcknowledgedAtRead[id] = _listReadOrdinal;
       SiriIntegration.current.queueDelete('task', id);
     }
@@ -1202,22 +1188,8 @@ class ActionItemsProvider extends ChangeNotifier {
     if (filterTodayTasks([item], now: DateTime.now()).isNotEmpty) _homeDayItems.insert(0, item);
     _listViewState = ApiViewState(phase: ApiViewPhase.data, data: _actionItems);
     SiriIntegration.current.queueUpsertTasks([item]);
-    _syncReminders([item]);
+    _reminders.sync([item]);
     notifyListeners();
-  }
-
-  void _syncReminders(Iterable<ActionItemWithMetadata> items) {
-    for (final item in items) {
-      final state = (item.completed, item.dueAt, item.description);
-      if (_reminderState[item.id] == state) continue;
-      _reminderState[item.id] = state;
-      unawaited(_syncTaskReminder(item));
-    }
-  }
-
-  void _cancelReminder(String id) {
-    _reminderState.remove(id);
-    unawaited(_cancelTaskReminder(id));
   }
 
   /// Push a field update to the linked Apple Reminder immediately.
@@ -1456,10 +1428,7 @@ class ActionItemsProvider extends ChangeNotifier {
   void clearUserData() {
     _taskWriteRevision++;
     _sessionGeneration++;
-    // The next account must not get this account's task reminders.
-    for (final id in _reminderState.keys.toList()) {
-      _cancelReminder(id);
-    }
+    _reminders.cancelAll(); // the next account must not get this account's reminders
     projects = const {};
     archivedProjects.clear();
     _projectRead++;
@@ -1555,7 +1524,7 @@ class ActionItemsProvider extends ChangeNotifier {
     for (final item in itemsToDelete) {
       if (!confirmedSet.contains(item.id)) continue;
       _deleteAppleReminderIfLinked(item);
-      _cancelReminder(item.id);
+      _reminders.cancel(item.id);
     }
     if (generation != _sessionGeneration) return (deleted: null, stale: true);
     final List<String>? deleted = failed && confirmed.isEmpty ? null : confirmed;
