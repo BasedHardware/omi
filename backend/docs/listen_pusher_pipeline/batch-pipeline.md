@@ -409,40 +409,24 @@ capture-stream context belong to the exact lease attempt; a replacement attempt
 cannot consume an older context. Stop and lost renewal cancel queued preparation
 and drain bounded running IO before renewal ends. The waiting-lane watcher is
 joined before GPU dispatch; a dispatched bounded chain drains normally.
-Cancelled waiting attempts are
-refunded through the existing lease fence, including after renewal recovers.
+The lease fence refunds cancelled waiting attempts even after renewal recovers.
 
-All model calls and CUDA quiescence remain exclusive on the calling thread.
-The final encrypted persist tail settles after releasing GPU ownership, with
-renewal active through fenced publication. No result publishes before its write
-settles; per-unit persistence errors retain the existing retry/recovery path.
-Fatal CUDA and SIGTERM still drain outstanding IO. The shared artifact pool is
-`BATCH_PIPELINE_WORKER_IO_CONCURRENCY=5` (Helm `worker.ioConcurrency`); `1`
-restores serial IO and disables preparation at worker restart. For the exact
-previous overlap/default, restore the prior image with IO concurrency `3`.
+The calling thread keeps exclusive ownership of model calls and CUDA quiescence.
+After GPU release, the worker renews through encrypted persistence and fenced publication.
+Each result must finish writing before publication. Per-unit errors retain retry and recovery.
+Fatal CUDA and SIGTERM drain outstanding IO. The shared pool uses
+`BATCH_PIPELINE_WORKER_IO_CONCURRENCY=5` (Helm `worker.ioConcurrency`). Set `1` and restart
+for serial IO without preparation. Restore the prior image with `3` for the previous overlap.
 
-Retry-to-ready wakeups now emit `requeued`; `retry` counts real worker failures.
-Unique fenced completion exports capture seconds by success/silence, including
-silence. CPU-only strict-VAD shadow records strict-silent/pyannote-nonempty
-comparisons and CPU cost without changing any disposition or GPU model call.
-There is no early-silence enablement, new wire contract or job-schema migration.
-Details and rollback custody: [worker runtime](../../diarizer/batch_pipeline_runtime.md)
-and [worker contract](../batch-pipeline-worker.md).
+Retry-to-ready wakeups emit `requeued`. Only worker failures count as `retry`. Fenced completion reports capture seconds for success and silence.
+CPU-only strict-VAD shadow measures CPU cost and strict-silent/Pyannote-nonempty disagreements without changing GPU calls, dispositions, wire format or schema.
+See the [worker runtime](../../diarizer/batch_pipeline_runtime.md) and [worker contract](../batch-pipeline-worker.md) for rollback.
 
 ### Batch upload intake silence
 
-`BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED` defaults to on. On the sync batch
-intake path, the existing strict local Silero VAD must finish on a complete
-canonical unit and return zero speech spans to skip language probing and STT
-admission for that unit. Setting the variable to `false` restores the previous
-path for new uploads. Units over five seconds use ordinary admission. Errors and timeouts use the previous admission path.
-
-Admission stores the same `silence` result that a worker would return.
-Ordered merge and projection publish the existing `completed` status to the
-phone. An all-silent upload has `result.outcome = expected_silence`, empty
-`new_memories` and `updated_memories`, and zero failed segments. The staged
-encrypted audio becomes due for ordinary artifact cleanup 24 hours after
-admission. See the [change note and replay procedure](./changes/2026-12-04-batch-intake-silence.md).
+`BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED` defaults on. Python sync intake skips language probes and STT only when strict local Silero VAD finds zero speech spans across a complete unit of up to five seconds.
+Longer units, errors, timeouts and `false` follow ordinary admission. Intake stores the worker silence result and retains encrypted audio for 24 hours.
+Ordered projection completes all-silent uploads as `expected_silence` with empty memory lists and zero failures. See [replay](changes/2026-12-04-batch-intake-silence.md).
 
 ### Batch worker MPS clients
 
