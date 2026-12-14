@@ -38,7 +38,7 @@ from typing import List, Optional, Dict, Any, Callable, Literal, Tuple, overload
 from database import chat_edits
 from database import users as users_db
 from database.dream_dirty import after_write
-from database.account_deletion_marker import account_deletion_document
+from database.account_deletion_marker import account_deletion_document, account_deletion_firestore_client
 from database.account_deletion_policy import account_deletion_marker_blocks_access
 from google.api_core.exceptions import AlreadyExists, Conflict, FailedPrecondition, NotFound
 from database.conversation_queue_flow import stage_conversation_flow
@@ -2708,24 +2708,40 @@ def get_public_shared_conversation_bounded(
     firestore_client: Any = None,
 ) -> Optional[Dict[str, Any]]:
     """Read only public-chat fields and decode the transcript within fixed bounds."""
-    client = firestore_client if firestore_client is not None else get_firestore_client()
+    client = account_deletion_firestore_client(firestore_client=firestore_client)
     user_ref = client.collection('users').document(uid)
     conversation_ref = user_ref.collection(conversations_collection).document(conversation_id)
-    snapshot = conversation_ref.get(
-        field_paths=[
-            'visibility',
-            'deleted',
-            'is_locked',
-            'transcript_segments_compressed',
-            'transcript_segments',
-            'has_transcript_corrections',
-        ]
+    marker_ref = account_deletion_document(uid, firestore_client=client)
+    # Use one bounded read on the customer data plane. Firestore can return the
+    # snapshots in either order, including an explicit miss for an absent marker.
+    snapshots = {
+        doc.reference.path: doc
+        for doc in client.get_all(
+            [conversation_ref, marker_ref],
+            field_paths=[
+                'visibility',
+                'deleted',
+                'is_locked',
+                'transcript_segments_compressed',
+                'transcript_segments',
+                'has_transcript_corrections',
+                'wipe_status',
+            ],
+        )
+    }
+    marker = snapshots[marker_ref.path]
+    snapshot = snapshots[conversation_ref.path]
+    record_document_read(
+        FirestoreReadSite.USER_DELETION_WIPE_STATUS,
+        FirestoreReadOutcome.HIT if marker.exists else FirestoreReadOutcome.MISS,
     )
     record_document_read(
         FirestoreReadSite.PUBLIC_SHARED_CHAT,
         FirestoreReadOutcome.HIT if snapshot.exists else FirestoreReadOutcome.MISS,
     )
-    if not snapshot.exists:
+    if not snapshot.exists or account_deletion_marker_blocks_access(
+        marker_exists=marker.exists, raw_status=(marker.to_dict() or {}).get('wipe_status')
+    ):
         return None
     raw = snapshot.to_dict()
     if not isinstance(raw, dict):

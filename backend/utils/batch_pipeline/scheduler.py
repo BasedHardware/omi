@@ -11,6 +11,11 @@ from threading import Lock
 import uuid
 from time import monotonic, time as wall_time
 
+from database.batch_pipeline_staging import (
+    result_attach_retirement_enabled,
+    retire_attached_result,
+    run_result_attach,
+)
 from database.batch_engine_pin import require_python_admission
 from utils.observability.queue_flow import record_queue_rows
 from database.batch_pipeline_store import Store, Transaction, pull_operation
@@ -36,6 +41,7 @@ from utils.batch_pipeline.correctness_metrics import record as record_correctnes
 from utils.batch_pipeline.contracts import LeasedWork, Priority, WorkItem, WorkResult, PoolCapacity, attach_held_vad
 from utils.batch_pipeline.queue_transaction import (
     PullTransaction as _OwnWrites,
+    probe_queue_head,
     unlink_ready_in_transaction as unlink_ready_in_transaction,
 )
 from utils.batch_pipeline.capacity import within_unit_ceiling
@@ -329,7 +335,14 @@ class Scheduler:
 
     @staticmethod
     def enqueue_in_transaction(
-        tx: Transaction, item: WorkItem, now: float, *, policy=None, park_allowance: bool = False, service_priority=None
+        tx: Transaction,
+        item: WorkItem,
+        now: float,
+        *,
+        policy=None,
+        park_allowance: bool = False,
+        service_priority=None,
+        reserved_recording: bool = False,
     ) -> bool:
         if item.priority == Priority.BACKLOG or service_priority == Priority.BACKLOG:
             raise ValueError('only held audio may enter the idle backlog')
@@ -359,7 +372,7 @@ class Scheduler:
         policy = policy or resolve_batch_policy(item.owner_id)
         key = owner_key(item.owner_id)
         owner = tx.get('owners', key)
-        require_python_admission(owner)
+        require_python_admission(owner, reserved_recording=reserved_recording)
         watermark = owner.get('watermark')
         job = {
             # Unstamped work keeps the legacy document shape; readers default to None.
@@ -770,12 +783,7 @@ class Scheduler:
                 job.setdefault('unit_kind', 'conversation')
                 if queue_key not in eligible_queues and queue_key not in blocked:
                     try:
-                        tx.probe_write_privacy(
-                            job['owner_id'],
-                            (job['conversation_id'],) if job.get('conversation_id') else (),
-                            job.get('privacy_generation'),
-                        )
-                        tx.check_journal(job['owner_id'], job.get('journal_generation'))
+                        probe_queue_head(tx, job)
                     except BatchPrivacyBlocked:
                         blocked.add(queue_key)
                         observations.append(('parked_privacy', None))
@@ -799,12 +807,7 @@ class Scheduler:
                         park = None
                         try:
                             if job['segment_id'] != privacy_checked_segment:
-                                tx.probe_write_privacy(
-                                    job['owner_id'],
-                                    (job['conversation_id'],) if job.get('conversation_id') else (),
-                                    job.get('privacy_generation'),
-                                )
-                                tx.check_journal(job['owner_id'], job.get('journal_generation'))
+                                probe_queue_head(tx, job)
                             stage_in_transaction(tx, job, 'scheduler', candidates=candidates)
                             allowed = _pool_allows(job, max_seconds)
                         except BatchPrivacyBlocked:
@@ -942,6 +945,8 @@ class Scheduler:
         return self.store.run(commit)
 
     def complete(self, result: WorkResult, token: str, now: float) -> bool:
+        retirement = bool(result.result_uri) and result_attach_retirement_enabled()
+
         def commit(tx):
             job = tx.get('jobs', result.segment_id)
             if job.get('state') in {'result_ready', 'committed'}:
@@ -950,6 +955,7 @@ class Scheduler:
                 return False, False, 0, {}
             if job.get('requires_compute_admission') and job.get('compute_admission_token') != token:
                 return False, False, 0, {}
+            retire_attached_result(tx, job, result.segment_id, result.result_uri, enabled=retirement)
             packing = job_observation(job)
             job.update(state='result_ready', result=result.to_dict(), ready_at=now)
             job.pop('retry_started_at', None)
@@ -958,7 +964,9 @@ class Scheduler:
             tx.put('jobs', result.segment_id, job)
             return True, True, job['duration_seconds'], packing
 
-        accepted, changed, seconds, packing = self.store.run(commit)
+        accepted, changed, seconds, packing = run_result_attach(
+            self.store.run, commit, result.result_uri, enabled=retirement
+        )
         if changed and self.metrics:
             self.metrics.record('completed')
             try:
@@ -1400,10 +1408,10 @@ class Scheduler:
         owner = tx.get('owners', job['owner_key'])
         owner['revision'] = owner.get('revision', 0) + 1
         if job.get('state') == 'quarantine_parked':
-            from utils.batch_pipeline.input_retention import staged_enqueue, TERMINAL_SECONDS
+            from utils.batch_pipeline.input_retention import age_deleted, staged_enqueue, TERMINAL_SECONDS
 
             staged = staged_enqueue(job)
-            if staged is None or now - staged >= TERMINAL_SECONDS:
+            if staged is None or (age_deleted(job) and now - staged >= TERMINAL_SECONDS):
                 return None
             job.pop('quarantine_parked_at', None)
             job.pop('recovery_state', None)

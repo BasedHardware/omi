@@ -1398,7 +1398,7 @@ def _plan_gate_detail(decision: Decision) -> dict[str, str]:
     detail = {'error': 'plan_gated', 'plan_type': plan_type, 'reason': decision.reason}
     if decision.reason == 'ladder_pro_required':
         detail.update(trigger='screen_context', upgrade_plan='operator')
-    elif decision.reason == 'usage_budget_exhausted':
+    elif decision.reason == 'cloud_admission_refused':
         detail.update(trigger='usage_budget')
     return detail
 

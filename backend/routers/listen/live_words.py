@@ -118,6 +118,7 @@ OMI_LISTEN_LIVE_WORDS_AUDIO_SECONDS_TOTAL = Counter(
 
 # (uid, app install) -> the one open session. Process-local: a second listen pod cannot see it, and
 # the idle close bounds a connection this map could not replace.
+MAX_CONCURRENT_LIVE_WORDS_SESSIONS_PER_UID = 2
 _sessions: dict[tuple[str, str], 'LiveWordsSession'] = {}
 
 
@@ -227,14 +228,21 @@ class LiveWordsSession:
     async def run(self) -> None:
         key = (self.uid, self.device)
         previous = _sessions.get(key)
+        # Check and register without yielding. Device labels only select a replacement slot.
+        if (
+            previous is None
+            and sum(uid == self.uid for uid, _ in _sessions) >= MAX_CONCURRENT_LIVE_WORDS_SESSIONS_PER_UID
+        ):
+            await self.websocket.close(code=1008, reason='session_limit')
+            return
         _sessions[key] = self
         if previous is not None:
             previous.stop('replaced')
-        if self.codec == 'opus':
-            self.decoder = _opus_decoder()
-        self._dial()  # At once: the lead-in the phone sends first should not wait for a dial.
-        logger.info('event=live_words action=connect uid=%s codec=%s', self.uid, self.codec)
         try:
+            if self.codec == 'opus':
+                self.decoder = _opus_decoder()
+            self._dial()  # At once: the lead-in the phone sends first should not wait for a dial.
+            logger.info('event=live_words action=connect uid=%s codec=%s', self.uid, self.codec)
             await self._receive()
         finally:
             if _sessions.get(key) is self:

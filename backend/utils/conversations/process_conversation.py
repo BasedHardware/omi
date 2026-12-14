@@ -271,6 +271,7 @@ from utils.llm.clients import generate_embedding
 from utils.notifications import send_notification
 from utils.other.from_segments_timing import mark_from_segments_persisted
 from utils.other.request_deadline import (
+    FromSegmentsEnrichmentSaturated,
     RequestDeadlineExceeded,
     call_from_segments_enrichment,
     future_result_within_request_deadline,
@@ -279,6 +280,7 @@ from utils.other.request_deadline import (
 from utils.webhooks import conversation_created_webhook
 from utils.notifications import send_action_item_data_message, sync_action_item_reminder
 from utils.task_sync import auto_sync_action_items_batch
+from utils.conversations.task_export_age import conversation_ended_at, skip_old_export
 from utils.task_intelligence import conversation_capture
 from utils.conversations.action_item_refresh import preserve as preserve_refresh_tasks
 from utils.conversations.action_item_extraction import action_items_for_write, filter_extracted_items
@@ -831,6 +833,7 @@ def _get_structured_steps(
         ConversationAbsorbed,
         SyncConversationPersistenceFenced,
         RequestDeadlineExceeded,
+        FromSegmentsEnrichmentSaturated,
         V3Conflict,
         v3_service.models.BackfillNotesDeletionBlocked,
         v3_service.models.BackfillNotesAdmissionTimeout,
@@ -1294,10 +1297,15 @@ def extract_memories(
     conversation: Conversation,
     *,
     effect_source: ConversationEffectSource | None = None,
+    raise_when_extractor_unavailable: bool = False,
 ) -> None:
     """Extract one conversation's memories through the selected memory system.
 
     Finalization workers and legacy async callers share this admission boundary.
+    Inline finalization keeps going when the extractor fails. A caller that
+    holds a durable retry obligation (the v3 memory stage) passes
+    ``raise_when_extractor_unavailable`` so that failure stays retryable
+    instead of reading as "extracted, nothing to remember".
     """
     if no_side_calls(conversation) or exclude_from_derived(uid, conversation, consumer='memories'):
         return
@@ -1361,6 +1369,9 @@ def extract_memories(
         )
     finally:
         parity_capture.persist()
+    if raise_when_extractor_unavailable and result is not None and result.extractor_error is not None:
+        # Chain the provider fault so the stage route classifies it as retryable.
+        raise MemoryExtractionError("canonical_memory_extraction") from result.extractor_error
     if result is not None and result.count > 0:
         emit_conversation_memories_extracted(
             uid, conversation.id, result, source_platform=getattr(conversation, 'client_platform', None) or 'unknown'
@@ -1744,7 +1755,7 @@ def _canonical_extraction_unavailable(
         outcome='degraded',
     )
     record_finalization_failure(FinalizationFailureReason.provider)
-    return ConversationMemoryExtractionResult(count=0, source=source, path=PATH_CANONICAL)
+    return ConversationMemoryExtractionResult(count=0, source=source, path=PATH_CANONICAL, extractor_error=exc)
 
 
 def _rejected_memory_examples_for_l1(uid: str, *, db_client: Any) -> Tuple[str, ...]:
@@ -2360,7 +2371,9 @@ def _write_action_items(uid: str, conversation: Conversation, trigger: Optional[
 
     @no_provider_call  # a task-integration export: never holds the summary permit's drain (SCA-3508)
     def _run_auto_sync():
-        asyncio.run(auto_sync_action_items_batch(uid, identity.deliverable(created_items)))
+        items = identity.deliverable(created_items)  # an old conversation keeps its tasks in Omi only
+        if not skip_old_export('process_conversation', conversation.id, conversation_ended_at(conversation), items):
+            asyncio.run(auto_sync_action_items_batch(uid, items))
 
     if not identity.deliver_after_persist:
         submit_with_context(postprocess_executor, _run_auto_sync)

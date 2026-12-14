@@ -1,4 +1,4 @@
-"""Flagged admission on the durable usage projection; legacy accounts bypass it."""
+"""Ladder usage display, feature access and daily API caps."""
 
 from datetime import datetime, timezone
 from typing import Any
@@ -45,51 +45,6 @@ def usage_snapshot(
         period_id=now.strftime('%Y-%m'),
         plan_id=entitlement['plan_id'],
     )
-
-
-def budget_snapshot(
-    uid: str, subscription: Any = _UNRESOLVED, *, firestore_client: Any = None, session_cache: Any = None
-):
-    return None
-
-
-def limit_detail(snapshot: dict) -> dict:
-    return {
-        'error': 'usage_budget_exhausted',
-        'trigger': 'usage_budget',
-        'reset_at': snapshot['reset_at'],
-        'period_id': snapshot['period_id'],
-        'plan_type': snapshot['plan_id'],
-        'state': 'held_pending_choice',
-        'choices': ['on_device', 'upgrade'],
-    }
-
-
-def enforce_budget(uid: str, *, firestore_client: Any = None) -> bool:
-    snapshot = budget_snapshot(uid, firestore_client=firestore_client)
-    if snapshot is None:
-        return False
-    if snapshot['budget_percent'] >= 100:
-        raise HTTPException(status_code=402, detail=limit_detail(snapshot))
-    return True
-
-
-def enforce_chat_budget(uid: str, *, firestore_client: Any = None) -> bool:
-    snapshot = budget_snapshot(uid, firestore_client=firestore_client)
-    if snapshot is None:
-        return False
-    if snapshot['budget_percent'] >= 100:
-        from utils.storefront_copy import chat_at_cap
-
-        raise HTTPException(
-            status_code=402,
-            detail={
-                'error': 'usage_budget_exhausted',
-                'trigger': 'usage_budget',
-                'chat_at_cap': chat_at_cap(snapshot['plan_id'], snapshot['reset_at']),
-            },
-        )
-    return True
 
 
 def feature_allowed(uid: str, feature: str, subscription: Any = _UNRESOLVED) -> bool | None:

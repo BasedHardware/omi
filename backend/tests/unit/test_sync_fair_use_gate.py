@@ -547,6 +547,12 @@ class TestSyncEndpointCodeStructure:
         source = self._sync_local_files_bodies()
         assert 'status_code=402' not in source
 
+    def test_new_uploads_never_lock_with_cloud_gate(self):
+        source = self._read_sync_source()
+        gate = source.split('if cloud_admission_enabled():', 1)[1].split('\n    else:', 1)[0]
+        assert 'should_lock = False' in gate
+        assert 'should_lock = True' not in gate
+
     def test_should_lock_flag_exists(self):
         """sync.py must use should_lock flag for credit-exhausted locking."""
         source = self._read_sync_source()

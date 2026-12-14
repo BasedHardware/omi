@@ -10,9 +10,7 @@ UserSubscriptionResponse _proSubscription() {
     transcriptionSecondsUsed: 0,
     transcriptionSecondsLimit: 0,
     wordsTranscribedUsed: 0,
-    wordsTranscribedLimit: 0,
     insightsGainedUsed: 0,
-    insightsGainedLimit: 0,
     phoneCallQuota: PhoneCallQuota(hasAccess: true, isPaid: true),
   );
 }
@@ -28,9 +26,7 @@ UserSubscriptionResponse _subscriptionOn(PlanType plan,
     transcriptionSecondsUsed: used,
     transcriptionSecondsLimit: limit,
     wordsTranscribedUsed: 0,
-    wordsTranscribedLimit: 0,
     insightsGainedUsed: 0,
-    insightsGainedLimit: 0,
     phoneCallQuota: phoneAccess == null ? null : PhoneCallQuota(hasAccess: phoneAccess, isPaid: false),
     transcriptionAllowance: mode == null ? null : TranscriptionAllowanceSnapshot(mode: mode, reason: reason),
   );
@@ -77,9 +73,7 @@ void main() {
       transcriptionSecondsUsed: 0,
       transcriptionSecondsLimit: 0,
       wordsTranscribedUsed: 0,
-      wordsTranscribedLimit: 0,
       insightsGainedUsed: 0,
-      insightsGainedLimit: 0,
       transcriptionAllowance: const TranscriptionAllowanceSnapshot(
           mode: 'on_device', reason: 'usage_budget_exhausted', remainingSeconds: 0),
     ));

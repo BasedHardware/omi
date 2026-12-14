@@ -1,0 +1,275 @@
+{
+  "expect_go": {
+    "body": {
+      "detail": "Conversation not found"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 7,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 404
+  },
+  "given": {
+    "clock": "2026-12-07T21:38:49Z",
+    "firestore": {
+      "users/uid-test-conversation-write/conversations/note": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          },
+          "data_protection_level": {
+            "stringValue": "standard"
+          },
+          "finished_at": {
+            "nullValue": null
+          },
+          "id": {
+            "stringValue": "note"
+          },
+          "source": {
+            "stringValue": "omi"
+          },
+          "started_at": {
+            "nullValue": null
+          },
+          "status": {
+            "stringValue": "completed"
+          },
+          "structured": {
+            "mapValue": {
+              "fields": {
+                "events": {
+                  "arrayValue": {
+                    "values": []
+                  }
+                },
+                "title": {
+                  "stringValue": "Original"
+                }
+              }
+            }
+          }
+        }
+      },
+      "users/uid-test-conversation-write/deleted_conversations/note": {
+        "fields": {
+          "id": {
+            "stringValue": "note"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "redis": {}
+  },
+  "id": "conversations-write-cw-tombstoned-starred",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "02637f6a4fbacc33597a29a1c79ba411db2ab759",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "CW-2"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "conversation": {
+        "app_id": null,
+        "apps_results": [],
+        "arrival_at": null,
+        "audio_files": [],
+        "audio_timeline": null,
+        "backfilled": null,
+        "calendar_event": null,
+        "calendar_event_id": null,
+        "call_id": null,
+        "call_platform": null,
+        "capture_coverage": null,
+        "capture_group": null,
+        "capture_time_trust": null,
+        "capture_timezone": null,
+        "client_device_id": null,
+        "client_platform": null,
+        "client_processing": null,
+        "clock": null,
+        "content_kind": null,
+        "conversation_audio": null,
+        "created_at": "2026-12-01T10:00:00Z",
+        "data_protection_level": "standard",
+        "deferred": false,
+        "discarded": false,
+        "episode_id": null,
+        "excluded_speakers": null,
+        "external_data": null,
+        "finished_at": null,
+        "folder_id": null,
+        "geolocation": null,
+        "geolocation_scope": null,
+        "home_hidden": null,
+        "home_hidden_reason": null,
+        "id": "note",
+        "imported": false,
+        "is_call": null,
+        "is_locked": false,
+        "kind": null,
+        "language": null,
+        "manual_end": null,
+        "meeting_dedup_speech_s": null,
+        "meeting_duration_s": null,
+        "meeting_treatment_eligible": false,
+        "meeting_treatment_reason": null,
+        "other_participants_location": null,
+        "outline_kind": null,
+        "photos": [],
+        "plugins_results": [],
+        "private_cloud_sync_enabled": false,
+        "processing_conversation_id": null,
+        "processing_memory_id": null,
+        "processing_state": null,
+        "record_audio_partial": null,
+        "recorded_end": null,
+        "recorded_start": null,
+        "recording": null,
+        "recording_pieces": null,
+        "screenshot_sharing_enabled": true,
+        "source": "omi",
+        "speaker_resolution": null,
+        "starred": true,
+        "started_at": null,
+        "status": "completed",
+        "structured": {
+          "action_items": [],
+          "category": "other",
+          "emoji": "💬",
+          "events": [],
+          "overview": "",
+          "sections": [],
+          "title": "Original"
+        },
+        "suggested_summarization_apps": [],
+        "summary_covers_through": null,
+        "summary_retryable": null,
+        "sync_content_revision": null,
+        "sync_relevance": null,
+        "tile_state": null,
+        "title_locked": null,
+        "transcript_segments": [],
+        "transcript_segments_compressed": false,
+        "updated_at": "<server-timestamp>",
+        "user_corrections": [],
+        "user_overview": null,
+        "uses_custom_stt": false,
+        "v3_derived": null,
+        "v3_manual_cut_at": null,
+        "v3_process_pending": null,
+        "v3_recording_ids": null,
+        "v3_rewrites": null,
+        "visibility": "private"
+      },
+      "status": "Ok"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 7,
+      "firestore_writes": 3,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-conversation-write/conversations/note": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          },
+          "data_protection_level": {
+            "stringValue": "standard"
+          },
+          "finished_at": {
+            "nullValue": null
+          },
+          "home_source_version": {
+            "stringValue": "9e25de38cfad471e92bee68708bbe876"
+          },
+          "id": {
+            "stringValue": "note"
+          },
+          "source": {
+            "stringValue": "omi"
+          },
+          "starred": {
+            "booleanValue": true
+          },
+          "started_at": {
+            "nullValue": null
+          },
+          "status": {
+            "stringValue": "completed"
+          },
+          "structured": {
+            "mapValue": {
+              "fields": {
+                "events": {
+                  "arrayValue": {}
+                },
+                "title": {
+                  "stringValue": "Original"
+                }
+              }
+            }
+          }
+        }
+      },
+      "users/uid-test-conversation-write/episode_links/home_feed_control": {
+        "fields": {
+          "generation": {
+            "stringValue": "88b90c41be2e488b9131b2c8abe0d499"
+          },
+          "ready": {
+            "booleanValue": false
+          }
+        }
+      },
+      "users/uid-test-conversation-write/episode_links/note": {
+        "fields": {
+          "home_dirty": {
+            "booleanValue": true
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "conversations-write",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-conversation-write"
+      ]
+    ],
+    "json": null,
+    "method": "PATCH",
+    "path": "/v1/conversations/note/starred",
+    "query": [
+      [
+        "starred",
+        "true"
+      ]
+    ]
+  }
+}

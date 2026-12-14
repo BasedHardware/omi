@@ -19,8 +19,8 @@ logger = logging.getLogger(__name__)
 LEGACY_CHOICES_PAGE = 5
 CHOICES_PAGE_CEILING = 16
 # One paid-first probe reads this many choice rows and keeps the first paid ones.
-# The rotation covers every choice well inside an hour at this depth, so a paid
-# owner past the kept prefix waits one page, never a full cycle.
+# The next probe resumes after the last kept owner, so every paid owner gets a turn
+# once per rotation, never only after the owners ahead of it finish.
 CHOICES_EXAMINE_CEILING = 64
 OWNER_ITEMS_CEILING = 10
 # Keep the refresh cadence below the held-content acceptance gate's 300-second
@@ -134,9 +134,9 @@ async def _classify(snap: Any) -> str:
 async def _paid_choices(limit: int) -> list[Any]:
     """Paid-first discovery: read one bounded page and keep the first paid owners.
 
-    The rotation cursor advances past the whole page it read, so free and
-    lapsed owners no longer consume the work slots or pin the probe on a page
-    that holds no paid owner. ``None`` restarts the rotation.
+    Free and lapsed owners never consume the work slots or pin the probe on a page
+    that holds no paid owner. The cursor resumes after the last kept owner when more
+    paid owners remain on the page, else past the whole page. ``None`` restarts the rotation.
     """
     after = await run_blocking(db_executor, store.choices_cursor)
     size = choices_examine()
@@ -150,10 +150,18 @@ async def _paid_choices(limit: int) -> list[Any]:
         results.extend(await asyncio.gather(*(_classify(snap) for snap in chunk)))
     for result in results:
         record_owner_result(result)
-    kept = [snap for snap, result in zip(rows, results) if result == 'eligible'][:limit]
+    eligible = [index for index, result in enumerate(results) if result == 'eligible']
+    kept = [rows[index] for index in eligible[:limit]]
+    if len(eligible) > limit:
+        # More paid owners wait on this page: resume right after the last one kept. Pages are
+        # ordered by path, so skipping the whole page gave the same prefix every rotation and
+        # left the rest waiting until an owner ahead of them finished.
+        after = rows[eligible[limit - 1]].reference.path
+    else:
+        after = rows[-1].reference.path if len(rows) == size else None
     # Advance BEFORE awaited work, like every other rotation: a killed sweep may
     # revisit a paid owner next page, but it cannot pin discovery on this one.
-    await run_blocking(db_executor, store.set_choices_cursor, rows[-1].reference.path if len(rows) == size else None)
+    await run_blocking(db_executor, store.set_choices_cursor, after)
     return kept
 
 

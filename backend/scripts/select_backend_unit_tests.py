@@ -231,6 +231,7 @@ BATCH_STAGE_ENV_RATCHET_PREFIXES = (
 GO_RUNTIME_CONTRACT_TESTS = ('tests/unit/test_go_runtime_contract.py',)
 GO_RUNTIME_CONTRACT_PREFIXES = (
     '.github/workflows/gcp_backend.yml',
+    'backend-go/cmd/workerd/session_config.go',
     'backend-go/cmd/workerd/session_runtime.go',
     'backend-go/deploy/workerd/',
     'backend-go/internal/session/session.go',
@@ -374,6 +375,8 @@ AREA_TESTS = (
         (),
         (
             'tests/unit/test_backend_runtime_env_validator.py',
+            # Pins BATCH_FINAL_PASS_ENABLED on every production host and its rollback rules.
+            'tests/unit/test_batch_final_pass_runtime.py',
             'tests/unit/test_batch_pipeline_chart.py',
             'tests/unit/test_config_train.py',
             'tests/unit/test_runtime_env_sources.py',
@@ -556,6 +559,12 @@ AREA_TESTS = (
         ('backend/scripts/verify_pusher_live_alert_route.py',),
         (),
         ('tests/unit/test_verify_pusher_live_alert_route.py',),
+    ),
+    (
+        # Captured live adapter rules are the diff input for the HPA contract.
+        ('backend/tests/unit/fixtures/prod_adapter_live_configmap_2026-12-10.yaml',),
+        (),
+        ('tests/unit/test_monitoring_adapter_hpa_contract.py',),
     ),
     (
         MONITORING_CONTRACT_SOURCES,

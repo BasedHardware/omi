@@ -7,6 +7,11 @@ from uuid import uuid4
 
 from google.api_core.exceptions import FailedPrecondition
 
+from database.batch_pipeline_staging import (
+    result_attach_retirement_enabled,
+    retire_attached_result,
+    run_result_attach,
+)
 from database.batch_privacy_cert import post_intake_scope
 from database.firestore_read_origin import read_origin
 from database.batch_pipeline_recovery_fence import RecoveryFence
@@ -30,6 +35,7 @@ from utils.batch_pipeline.contracts import (
 )
 from utils.batch_pipeline.scheduler import Scheduler, owner_key
 from utils.batch_pipeline.input_retention import (
+    age_deleted,
     held_input_leg,
     input_expiring,
     staged_at,
@@ -223,7 +229,7 @@ class RecoveryStore(RecoveryFence):
                 type(quarantined_at) not in (float, int)
                 or not 0 < quarantined_at < before
                 or staged is None
-                or now - staged >= TERMINAL_SECONDS
+                or (age_deleted(job) and now - staged >= TERMINAL_SECONDS)
                 or not Scheduler.held_requeue_eligible(tx, job, now, allow_dead=False)
             ):
                 return False
@@ -778,6 +784,8 @@ class RecoveryStore(RecoveryFence):
         speech_floor_limit_seconds=None,
         previous_token=None,
     ):
+        retirement = bool(result_uri) and result_attach_retirement_enabled()
+
         def commit(tx):
             job, _ = self.checked(tx, segment_id)
             existing = tx.get('results', segment_id)
@@ -861,6 +869,7 @@ class RecoveryStore(RecoveryFence):
                         raise ValueError('closed recovery failure required')
                     job['recovery']['failure'] = dict(failure)
             else:
+                retire_attached_result(tx, job, segment_id, result_uri, enabled=retirement)
                 owner = tx.get('owners', owner_key(job['owner_id']))
                 job.update(
                     result=WorkResult(segment_id, result_uri, outcome).to_dict(),
@@ -878,7 +887,7 @@ class RecoveryStore(RecoveryFence):
             return True, job['duration_seconds'] if result_uri is not None else 0
 
         settled: list = []
-        changed, seconds = self._run(commit)
+        changed, seconds = run_result_attach(self._run, commit, result_uri, enabled=retirement)
         if changed and settled:
             recognizers, census, guarded = settled[0]
             record_recovery_settlement(
@@ -895,7 +904,10 @@ class RecoveryStore(RecoveryFence):
 
 
 def expire_input_in_transaction(tx, job, now):
-    """Use the existing held scan and content/privacy CAS; never delete retained artifacts."""
+    """Use the existing held scan and content/privacy CAS; never delete retained artifacts.
+
+    Only an input the bucket still deletes by age can expire. Kept inputs stay held at any age.
+    """
     from config.refactor_modes import batch_input_expiring_enabled
     from utils.batch_pipeline.input_retention import held_input_leg, staged_enqueue, TERMINAL_SECONDS, REASON
     from utils.batch_pipeline.held_terminal import assignment_held_without_recovery
@@ -907,6 +919,7 @@ def expire_input_in_transaction(tx, job, now):
     lease = job.get('lease_until', 0)
     if (
         stamp is None
+        or not age_deleted(job)
         or not leg
         or not math.isfinite(now)
         or now < stamp + TERMINAL_SECONDS
@@ -1298,6 +1311,8 @@ class SilenceDispositionStore(RecoveryStore):
         if not empty_asr_disposition_enabled():
             return False
 
+        retirement = bool(result_uri) and result_attach_retirement_enabled()
+
         def commit(tx):
             job, binding = self.checked(tx, segment_id, allow_completed_silence=True)
             existing = tx.get('results', segment_id)
@@ -1326,6 +1341,7 @@ class SilenceDispositionStore(RecoveryStore):
                     job['measured_held_vad_speech_seconds'] = census
                     tx.put('jobs', segment_id, job)
                 return False
+            retire_attached_result(tx, job, segment_id, result_uri, enabled=retirement)
             owner = tx.get('owners', owner_key(job['owner_id']))
             job['measured_held_vad_speech_seconds'] = held_vad_census(job, measured_held_vad_speech_seconds)
             owner['revision'] = owner.get('revision', 0) + 1
@@ -1341,4 +1357,4 @@ class SilenceDispositionStore(RecoveryStore):
             tx.put('jobs', segment_id, job)
             return True
 
-        return self.store.run(commit)
+        return run_result_attach(self.store.run, commit, result_uri, enabled=retirement)

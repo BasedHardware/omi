@@ -38,6 +38,7 @@ _database_stubs = [
     "database.apps",
     "database.llm_usage",
     "database.chat",
+    "database.pushd_app_integration_claims",
     "database.goals",
     "database.webhook_health",
 ]
@@ -137,6 +138,7 @@ for submod in [
     "apps",
     "llm_usage",
     "chat",
+    "pushd_app_integration_claims",
     "goals",
     "webhook_health",
 ]:
@@ -162,6 +164,9 @@ sys.modules["database.apps"].get_app_by_id_db = MagicMock(return_value=None)
 sys.modules["database.llm_usage"].record_llm_usage = MagicMock()
 sys.modules["database.chat"].add_app_message = MagicMock(return_value={"id": "msg-1"})
 sys.modules["database.chat"].get_app_messages = MagicMock(return_value=[])
+sys.modules["database.pushd_app_integration_claims"].guarded_incr = MagicMock()
+sys.modules["database.pushd_app_integration_claims"].guarded_set = MagicMock()
+sys.modules["database.pushd_app_integration_claims"].publish_proactive_message = MagicMock()
 sys.modules["database.notifications"].get_token_only = MagicMock(return_value=None)
 sys.modules["database.notifications"].get_mentor_notification_frequency = MagicMock(return_value=0)
 sys.modules["database.conversations"].get_conversations_by_id = MagicMock(return_value=[])

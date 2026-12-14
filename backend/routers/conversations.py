@@ -161,6 +161,7 @@ from utils.conversations.search import (
 from utils.llm.conversation_processing import SummaryProviderError, generate_summary_with_prompt
 from utils.llm.gateway_error_contract import (
     BYOK_INVALID_KEY_ERROR_DETAIL,
+    BYOK_QUOTA_ERROR_DETAIL,
     reprocess_not_completed_http_exception,
     reprocess_request_budget_http_exception,
 )
@@ -221,6 +222,7 @@ from utils.conversations.v3 import end_answer as v3_end_answer
 from utils.conversations.v3 import end_record as v3_end_record
 from utils.conversations.v3 import capture_device as v3_capture_device
 from utils.conversations.v3 import pending_audio as v3_pending_audio
+from utils.conversations.v3 import first_open as v3_first_open
 from utils.conversations.v3 import service as v3_service
 from utils.conversations.v3 import triggers as v3_triggers
 from utils.conversations.v3.finish import finish_live_window
@@ -1878,6 +1880,8 @@ def get_conversation_by_id(
     polling = request is not None and request.query_params.get('status_poll') == '1'
     explicit_open = request is not None and request.headers.get('X-Omi-Recording-Detail') == '1'
     may_enrich = not polling and (explicit_open or not conversation.get('idle_backlog'))
+    if explicit_open and not polling:
+        v3_first_open.note(uid, conversation)
     if may_enrich and conversation.get('deferred') and not conversation.get('processing_deferred'):
         conversation = _enrich_deferred_conversation(uid, conversation, include_discarded=include_discarded)
         if source is not None and conversation.get('source') != source:
@@ -3098,7 +3102,7 @@ def set_conversation_starred(conversation_id: str, starred: bool, uid: str = Dep
 @router.get(
     "/v1/conversations/{conversation_id}/shared", tags=['conversations'], response_model=SharedConversationResponse
 )
-def get_shared_conversation_by_id(conversation_id: str):
+def get_shared_conversation_by_id(conversation_id: str, response: Response):
     uid = redis_db.get_conversation_uid(conversation_id)
     if not uid:
         raise HTTPException(status_code=404, detail="Conversation is private")
@@ -3129,9 +3133,9 @@ def get_shared_conversation_by_id(conversation_id: str):
         people_data = users_db.get_people_by_ids(uid, person_ids)
         people = Person.deserialize_many_safe(people_data)
 
-    # Public unauthenticated surface: return only the explicit allowlist.
-    # SharedConversationResponse does not inherit Conversation and ignores extras,
-    # so new Conversation fields and stored-document keys stay off this response.
+    # The public projection allowlists fields so new stored keys stay private.
+    response.headers['Cache-Control'] = 'no-store, private'
+    response.headers['Vary'] = 'Authorization'
     return project_shared_conversation(conversation, people)
 
 
@@ -3174,6 +3178,8 @@ async def generate_conversation_topic_endpoint(
         )
     except conversation_topic_llm.ConversationTopicByokInvalidKeyError:
         raise HTTPException(status_code=429, detail=BYOK_INVALID_KEY_ERROR_DETAIL) from None
+    except conversation_topic_llm.ConversationTopicByokQuotaError:
+        raise HTTPException(status_code=429, detail=BYOK_QUOTA_ERROR_DETAIL) from None
     if topic is None:
         raise HTTPException(status_code=502, detail="conversation_topic_failed")
     return ConversationTopicResponse(emoji=topic.emoji or "", title=topic.title or "")
@@ -3640,6 +3646,8 @@ async def conversation_summary_stream(
     reject_live_target(conversation)
     await run_blocking(db_executor, require_generated_compute, uid, 'conversation_v3_summary_open')
     detail_intent = request.headers.get('X-Omi-Recording-Detail') if request is not None else None
+    if detail_intent == '1':
+        v3_first_open.note(uid, conversation)
     first_open_gating = v3_summary_first_open_gating_enabled()
     promote_llm = detail_intent == '1' and (first_open_gating or background_outline_flex_enabled())
     allow_generation = not first_open_gating or detail_intent != '0'

@@ -512,7 +512,7 @@ void main() {
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(SyncTransferKeepAlive.channel, (call) async {
       nativeCalls.add(call.method);
-      return null;
+      return call.method == 'start' ? true : null;
     });
     addTearDown(() => messenger.setMockMethodCallHandler(SyncTransferKeepAlive.channel, null));
     final keepAlive = SyncTransferKeepAlive(isAndroid: () => true);

@@ -6,7 +6,9 @@ import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
-import 'package:omi/backend/http/api/payment.dart' as payment_api show getPaywallDeclineOffer;
+import 'package:omi/backend/http/api/payment.dart' as payment_api
+    show confirmPaywallDeclineOfferShown, getPaywallDeclineOffer;
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/gen/assets.gen.dart';
 import 'package:omi/models/new_owner_offer.dart';
 import 'package:omi/models/paywall_decline_offer.dart';
@@ -43,6 +45,7 @@ class TrialPaywallPage extends StatefulWidget {
     this.clock,
     this.onOfferPresented,
     this.declineOffer,
+    this.confirmDeclineOfferShown,
     this.newOwnerCheckout,
   });
 
@@ -64,6 +67,9 @@ class TrialPaywallPage extends StatefulWidget {
 
   /// Test seam: replaces the server's decline-moment answer ([payment_api.getPaywallDeclineOffer]).
   final Future<PaywallDeclineOffer?> Function()? declineOffer;
+
+  /// Test seam: confirms that the first-year sheet was shown.
+  final Future<NewOwnerOffer?> Function()? confirmDeclineOfferShown;
 
   /// Test seam: replaces the first-year arm's checkout ([NewOwnerCloseOffer.startCheckout]).
   final Future<PaywallCheckoutOutcome> Function(BuildContext context, NewOwnerOffer offer)? newOwnerCheckout;
@@ -90,6 +96,7 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
   bool _monthlyOffered = false;
   bool _offerReported = false;
   Timer? _dayTimer;
+  Timer? _firstYearExpiryTimer;
 
   OnboardingPaywallArms? _arms;
   bool _readingArms = false;
@@ -181,6 +188,7 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
   @override
   void dispose() {
     _dayTimer?.cancel();
+    _firstYearExpiryTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _slides.dispose();
     super.dispose();
@@ -333,11 +341,36 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
         !usage.showSubscriptionUI) {
       return;
     }
+    final uid = SharedPreferencesUtil().uid;
     final arm = await _declineArm(offer, playBilled || usage.buysThroughPlay);
-    if (!mounted || _dismissed) return;
+    if (!mounted || _dismissed || ModalRoute.of(context)?.isCurrent != true || SharedPreferencesUtil().uid != uid) {
+      return;
+    }
     if (usage.playBilledPurchaser != playBilled || _termsFor(monthly, usage) != _TrialTerms.freeTrial) return;
-    if (arm?.arm == PaywallDeclineArm.longTrial) return _offerLongTrial(offer);
-    if (arm?.arm == PaywallDeclineArm.firstYear) return _offerFirstYear(arm!.newOwnerOffer!);
+    if (arm?.arm == PaywallDeclineArm.firstYear) {
+      final newOwner = arm!.newOwnerOffer;
+      if (newOwner != null) {
+        final now = _clock.now();
+        if (newOwner.isOpenAt(now) || (newOwner.canStart && newOwner.expiresAt?.isAfter(now) == true)) {
+          final fallback = await _offerFirstYear(uid, newOwner);
+          if (!fallback ||
+              !mounted ||
+              _locked ||
+              ModalRoute.of(context)?.isCurrent != true ||
+              SharedPreferencesUtil().uid != uid ||
+              usage.playBilledPurchaser != playBilled ||
+              _termsFor(monthly, usage) != _TrialTerms.freeTrial) {
+            return;
+          }
+        }
+        if (newOwner.state == NewOwnerOfferState.expired) {
+          PaywallDeclineExperiment.recordExposure(uid, PaywallDeclineArm.firstYear);
+        }
+      }
+    } else if (arm?.arm case final assigned?) {
+      PaywallDeclineExperiment.recordExposure(uid, assigned);
+      if (assigned == PaywallDeclineArm.longTrial) return _offerLongTrial(offer);
+    }
     final control = arm?.arm == PaywallDeclineArm.control;
     if (control) const TypedEvents().emit(const PaywallDeclineOfferShown(arm: PaywallDeclineOfferShownArm.control));
     final trial = usage.subscription?.trialEligible == true;
@@ -382,32 +415,21 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
 
   /// The decline-moment arm (`PaywallDeclineExperiment`), asked once the reader is back from the yearly
   /// checkout. Null (the shipped monthly sheet, no exposure) for a Google Play build, a reader the server
-  /// leaves out, a failed or slow read, or an answer this build cannot show. An arm is recorded as exposed.
+  /// leaves out, a failed or slow read, or a long-trial answer this build cannot show.
   Future<PaywallDeclineOffer?> _declineArm(PaywallOffer offer, bool buysThroughPlay) async {
     if (buysThroughPlay) return null;
-    PaywallDeclineOffer? answer;
+    final PaywallDeclineOffer? answer;
     setState(() => _busy = true);
     try {
-      answer = await (widget.declineOffer ?? payment_api.getPaywallDeclineOffer)().timeout(const Duration(seconds: 3));
-    } catch (_) {
-      answer = null;
+      answer = await _readDeclineOffer();
     } finally {
       if (mounted) setState(() => _busy = false);
     }
-    final arm = answer?.arm;
-    if (arm == null || !mounted) return null;
-    final showable = switch (arm) {
-      PaywallDeclineArm.control => true,
-      PaywallDeclineArm.longTrial => answer!.trialDays == TrialUpsellSheet.trialDays && offer.yearly != null,
-      PaywallDeclineArm.firstYear => answer!.newOwnerOffer?.isOpenAt(_clock.now()) == true,
-    };
-    // A first-year window that has closed was shown before: that reader stays exposed in their arm and
-    // gets the shipped sheet now. Any other answer this build cannot show is treated as not in the test.
-    final shownBefore =
-        arm == PaywallDeclineArm.firstYear && answer!.newOwnerOffer?.state == NewOwnerOfferState.expired;
-    if (!showable && !shownBefore) return null;
-    PaywallDeclineExperiment.recordExposure(arm);
-    return showable ? answer : null;
+    if (answer?.arm == PaywallDeclineArm.longTrial &&
+        (answer!.trialDays != TrialUpsellSheet.trialDays || offer.yearly == null)) {
+      return null;
+    }
+    return answer;
   }
 
   /// Arm B: the yearly plan with a 30-day free trial, on the onboarding downsell's sheet.
@@ -439,19 +461,108 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
   }
 
   /// Arm C: the first year at the new-owner price, in the reader's own window.
-  Future<void> _offerFirstYear(NewOwnerOffer newOwner) async {
-    PaywallDeclineExperiment.markArmOfferShown();
-    const TypedEvents().emit(const PaywallDeclineOfferShown(arm: PaywallDeclineOfferShownArm.firstYear199));
-    PaywallCheckoutOutcome? outcome;
-    final bought = await NewOwnerCloseOffer.present(
-      context,
-      newOwner,
-      source: widget.source,
-      checkout: (context, offer) async => outcome = await (widget.newOwnerCheckout ??
-          (BuildContext context, NewOwnerOffer offer) =>
-              NewOwnerCloseOffer.startCheckout(context, offer, source: widget.source))(context, offer),
+  /// Returns true when the page should offer the monthly fallback.
+  Future<bool> _offerFirstYear(String uid, NewOwnerOffer preview) async {
+    final confirmation = Completer<NewOwnerOffer?>();
+    var fallback = false;
+    var scheduled = false;
+    final claimed = await showOmiSheet<bool>(
+      context: context,
+      showCloseButton: false,
+      builder: (sheetContext) {
+        if (!scheduled) {
+          scheduled = true;
+          final route = ModalRoute.of(sheetContext);
+          bool sheetIsCurrent() =>
+              mounted && !_dismissed && route?.isCurrent == true && SharedPreferencesUtil().uid == uid;
+          void showMonthlyFallback() {
+            if (!sheetIsCurrent()) return;
+            fallback = true;
+            route?.navigator?.pop();
+          }
+
+          WidgetsBinding.instance.addPostFrameCallback((_) async {
+            if (!sheetIsCurrent()) {
+              confirmation.complete(null);
+              return;
+            }
+            PaywallDeclineExperiment.markArmOfferShown();
+            PaywallDeclineExperiment.recordExposure(uid, PaywallDeclineArm.firstYear);
+            const TypedEvents().emit(const PaywallDeclineOfferShown(arm: PaywallDeclineOfferShownArm.firstYear199));
+            var offer = preview.canStart ? await _confirmFirstYearShown() : preview;
+            if (offer == null && sheetIsCurrent()) {
+              offer = await _recoverFirstYearOffer();
+            }
+            confirmation.complete(offer);
+            if (!sheetIsCurrent()) return;
+
+            final now = _clock.now();
+            if (offer == null || !offer.isOpenAt(now)) {
+              showMonthlyFallback();
+            } else {
+              _firstYearExpiryTimer = Timer(offer.expiresAt!.difference(now), showMonthlyFallback);
+            }
+          });
+        }
+        return FutureBuilder<NewOwnerOffer?>(
+          future: confirmation.future,
+          builder: (_, snapshot) {
+            final offer = snapshot.data ?? preview;
+            return NewOwnerOfferSheet(
+              offer: offer,
+              claimEnabled: offer.isOpenAt(_clock.now()),
+              claimPending: preview.canStart && snapshot.connectionState == ConnectionState.waiting,
+            );
+          },
+        );
+      },
     );
-    _declineAnswered(PaywallDeclineArm.firstYear, outcome, bought: bought);
+    _firstYearExpiryTimer?.cancel();
+    _firstYearExpiryTimer = null;
+    PaywallCheckoutOutcome? outcome;
+    if (claimed == true && mounted && !_dismissed && SharedPreferencesUtil().uid == uid) {
+      setState(() => _busy = true);
+      try {
+        final offer = await confirmation.future;
+        if (!mounted || _dismissed || SharedPreferencesUtil().uid != uid) return false;
+        if (offer != null && offer.isOpenAt(_clock.now())) {
+          outcome = await (widget.newOwnerCheckout ??
+              (context, offer) =>
+                  NewOwnerCloseOffer.startCheckout(context, offer, source: widget.source))(context, offer);
+        } else {
+          fallback = true;
+        }
+      } finally {
+        if (mounted) setState(() => _busy = false);
+      }
+    }
+    _declineAnswered(PaywallDeclineArm.firstYear, outcome, bought: outcome == PaywallCheckoutOutcome.purchased);
+    return fallback;
+  }
+
+  Future<NewOwnerOffer?> _recoverFirstYearOffer() async {
+    // A timed-out confirmation can still have committed. Read once without opening another window.
+    final answer = await _readDeclineOffer();
+    final offer = answer?.newOwnerOffer;
+    return answer?.arm == PaywallDeclineArm.firstYear && offer?.isOpenAt(_clock.now()) == true ? offer : null;
+  }
+
+  Future<PaywallDeclineOffer?> _readDeclineOffer() async {
+    try {
+      return await (widget.declineOffer ?? payment_api.getPaywallDeclineOffer)().timeout(const Duration(seconds: 3));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<NewOwnerOffer?> _confirmFirstYearShown() async {
+    try {
+      final offer = await (widget.confirmDeclineOfferShown ?? payment_api.confirmPaywallDeclineOfferShown)()
+          .timeout(const Duration(seconds: 4));
+      return offer?.isOpenAt(_clock.now()) == true ? offer : null;
+    } catch (_) {
+      return null;
+    }
   }
 
   /// A purchase closes the page like the main button's; otherwise the reader is back on the page.
@@ -812,11 +923,11 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
                             style: _Paper.body(size: 12, color: _Paper.textSecondary),
                           ),
                         ],
-                        // At accessibility sizes the dated timeline scrolls away: the first charge's date stays
-                        // beside the button instead. It is an estimate for a trial started today (same trial
-                        // length as the line above), shown only while the reader can still start the trial.
-                        if (notesScroll &&
-                            terms == _TrialTerms.freeTrial &&
+                        // The dated timeline sits under the carousel, so its charge row is under this footer on
+                        // most phones (and scrolls away at accessibility sizes): the first charge's date stays
+                        // beside the button at every text size. It is an estimate for a trial started today (the
+                        // timeline's own date), shown only while the reader can still start the trial.
+                        if (terms == _TrialTerms.freeTrial &&
                             !playTrialUnknown &&
                             usage.subscription?.trialEligible == true) ...[
                           Text(

@@ -2,6 +2,7 @@ import importlib.util
 import json
 import os
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -361,7 +362,7 @@ def test_removed_test_forces_full_discovered_suite(selector_and_all_tests):
     assert reason == "backend/tests/unit/test_removed_contract.py was removed or is outside backend test discovery"
 
 
-def test_every_external_workflow_contract_source_triggers_backend_unit_workflow():
+def test_every_external_workflow_contract_source_applies_to_backend_unit_prs():
     contracts = json.loads((BACKEND_DIR / "testing/workflow_contracts.json").read_text(encoding="utf-8"))
     workflow_text = (BACKEND_DIR.parent / ".github/workflows/backend-unit-tests.yml").read_text(encoding="utf-8")
 
@@ -371,16 +372,72 @@ def test_every_external_workflow_contract_source_triggers_backend_unit_workflow(
         for source in workflow.get("sources", [])
         if not source.startswith("backend/")
     }
-    triggers = re.findall(r"^\s*-\s+['\"]([^'\"]+)['\"]\s*$", workflow_text, flags=re.MULTILINE)
+    scope = runpy.run_path(str(BACKEND_DIR.parent / ".github/actions/ci-tier/backend_unit_scope.py"))
+    triggers = scope["workflow_paths"](workflow_text, "push") + [scope["FLUTTER_BACKEND_CLIENT_PATH"]]
     missing = {
         source
         for source in external_sources
         if not any(
-            source == trigger or ("*" not in source and PurePosixPath(source).match(trigger)) for trigger in triggers
+            source == trigger
+            or (trigger.endswith("/**") and source.startswith(trigger[:-2]))
+            or ("*" not in source and PurePosixPath(source).match(trigger))
+            for trigger in triggers
         )
     }
 
     assert missing == set()
+
+
+@pytest.mark.parametrize(
+    ('changed_path', 'inventory'),
+    [
+        # #27946: this edit passed pull-request CI without the Flutter inventory,
+        # then failed it in the merge queue and evicted every group behind it.
+        ('app/lib/backend/http/api/payment.dart', 'tests/unit/test_flutter_rest_inventory.py'),
+        ('backend/docs/api/dream-openapi.json', 'tests/unit/test_flutter_rest_inventory.py'),
+        ('desktop/macos/Desktop/Sources/APIClient.swift', 'tests/unit/test_desktop_rest_inventory.py'),
+        (
+            'desktop/macos/Desktop/Sources/Services/APIClient/APIClient+Apps.swift',
+            'tests/unit/test_desktop_rest_inventory.py',
+        ),
+        ('desktop/windows/src/api/client.ts', 'tests/unit/test_windows_rest_inventory.py'),
+    ],
+)
+def test_client_rest_call_site_selects_its_inventory(selector_and_all_tests, changed_path, inventory):
+    selector, all_tests = selector_and_all_tests
+
+    selected, _ = selector.tests_for_changed_paths([changed_path], all_tests)
+
+    assert inventory in selected
+    assert selected != all_tests
+
+
+def test_every_rest_inventory_runs_when_the_app_client_spec_changes(selector_and_all_tests):
+    """Each `*_rest_inventory.py` checks a client tree against the app-client spec.
+
+    A new inventory must join a workflow contract, or its client tree and the
+    spec it reads can drift with no pull-request run, as #27946 did.
+    """
+    selector, all_tests = selector_and_all_tests
+    inventories = {test for test in all_tests if re.fullmatch(r'tests/unit/test_\w+_rest_inventory\.py', test)}
+
+    selected, _ = selector.tests_for_changed_paths(['docs/api-reference/app-client-openapi.json'], all_tests)
+
+    assert len(inventories) >= 3
+    assert inventories <= set(selected)
+    assert selected != all_tests
+
+    # The spec alone is not enough: each inventory also declares the client tree it reads.
+    specs = {'docs/api-reference/app-client-openapi.json', 'backend/docs/api/dream-openapi.json'}
+    for inventory in inventories:
+        trees = {
+            source
+            for contract in selector.load_workflow_contracts()
+            if inventory in (contract.get('tests') or [])
+            for source in contract.get('sources') or []
+            if source not in specs
+        }
+        assert trees, f'{inventory} has no workflow contract for its client call-site tree'
 
 
 def test_registered_deployment_workflows_have_exact_discovered_tests(selector_and_all_tests):
@@ -1676,9 +1733,11 @@ def test_gcp_diarizer_verify_rollout_asserts_the_digest_helm_deploys():
     steps = workflow["jobs"]["deploy"]["steps"]
 
     verify_step = next(step for step in steps if step.get("name") == "Verify rollout")
-    assert (
-        verify_step["env"]["EXPECTED_DIGEST"]
-        == "${{ steps.build.outputs.image_digest || steps.promote.outputs.image_digest }}"
+    # Prod batch-worker builds run in the provenance job (it alone holds attestations: write), so
+    # its output comes first; other services build in this job, and promotion supplies a digest.
+    assert verify_step["env"]["EXPECTED_DIGEST"] == (
+        "${{ needs.batch-worker-provenance.outputs.image_digest || steps.build.outputs.image_digest "
+        "|| steps.promote.outputs.image_digest }}"
     )
     # The message must be right for both paths: it reports what was expected, not what was built.
     assert "not the expected digest" in verify_step["run"]
@@ -1757,9 +1816,16 @@ def test_firestore_pusher_image_only_forward_gate_cannot_be_bypassed():
             'pusher image-only readiness must gate forward operations while allowing rollback',
         ),
         (
-            'source_sha: ${{ inputs.branch }}',
-            'source_sha: ${{ env.CHECKED_OUT_SHA }}',
-            'pusher image-only readiness must use inputs.branch',
+            "source_sha: ${{ github.event_name == 'workflow_run' && "
+            "github.event.workflow_run.head_sha || inputs.branch }}",
+            "source_sha: ${{ github.event_name == 'workflow_run' && "
+            "github.event.workflow_run.head_sha || github.sha }}",
+            'pusher image-only readiness must use inputs.branch or the qualified workflow_run source',
+        ),
+        (
+            "environment: ${{ github.event_name == 'workflow_run' && 'pusher-prod-auto' || 'prod' }}",
+            "environment: ${{ github.event_name == 'workflow_run' && 'pusher-prod-auto' || 'development' }}",
+            'readiness gate must run inside a prod/development deployment environment',
         ),
     )
     for original, replacement, expected in mutations:
@@ -1767,6 +1833,21 @@ def test_firestore_pusher_image_only_forward_gate_cannot_be_bypassed():
         mutated = text.replace(original, replacement)
         violations = policy.workflow_gate_violations(mutated, name=name, dockerfiles=dockerfiles)
         assert any(expected in violation for violation in violations), violations
+
+
+@pytest.mark.parametrize(
+    'workflow_name, job_id',
+    [('gcp_backend_pusher.yml', 'other-job'), ('other-workflow.yml', 'pusher-image-only')],
+)
+def test_firestore_pusher_image_only_auto_expressions_are_job_scoped(workflow_name, job_id):
+    policy = _workflow_policy()
+    repo = BACKEND_DIR.parent
+    text = (repo / '.github/workflows/gcp_backend_pusher.yml').read_text(encoding='utf-8')
+    text = text.replace('  pusher-image-only:', f'  {job_id}:', 1)
+    violations = policy.workflow_gate_violations(text, name=workflow_name, dockerfiles=policy._runtime_images(repo))
+    prefix = f'{workflow_name}:{job_id}: '
+    assert prefix + 'readiness gate must run inside a prod/development deployment environment' in violations
+    assert prefix + 'pusher image-only workflow_run source is only valid in the pusher-image-only job' in violations
 
 
 def test_firestore_repository_scan_keeps_worker_workflow_in_scope():

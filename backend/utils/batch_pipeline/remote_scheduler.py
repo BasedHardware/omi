@@ -65,6 +65,10 @@ _DISPOSITIONS = {
 }
 
 
+class _ComputeUnavailable(OSError):
+    """Transient transport or server failure. Only read-only rechecks may retry."""
+
+
 @dataclass(frozen=True, kw_only=True)
 class RemoteWorkItem(WorkItem):
     """Route result storage for a Go-pinned item, including inside worker IO threads."""
@@ -130,7 +134,7 @@ class RemoteScheduler:
     completion replays need no process-local lease index or expiry memo.
     """
 
-    def __init__(self, base_url, audience, *, token_source=None, send=httpx.stream):
+    def __init__(self, base_url, audience, *, token_source=None, send=None):
         parsed = urlsplit(base_url)
         if (
             parsed.scheme != 'https'
@@ -144,10 +148,16 @@ class RemoteScheduler:
         ):
             raise ValueError('explicit HTTPS Go compute origin and OIDC audience required')
         self._url = base_url.rstrip('/') + _PATH
-        self._send = send
+        if send is None:
+            self._client = httpx.Client()
+            self._send = self._client.stream
+        else:
+            self._client = None
+            self._send = send
         self._token_source = token_source or partial(_fetch_oidc_token, audience)
         self._token_lock = threading.Lock()
         self._oidc, self._refresh_at = '', 0.0
+        self._server_supports_recheck: bool | None = None
 
     def _token(self):
         with self._token_lock:
@@ -164,7 +174,7 @@ class RemoteScheduler:
                 self._url + action,
                 json={'version': 1, **fields},
                 headers={'Authorization': f'Bearer {token}', 'Accept': 'application/json'},
-                timeout=httpx.Timeout(5, connect=2),
+                timeout=httpx.Timeout(2 if action == 'recheck' else 5, connect=2),
                 follow_redirects=False,
             ) as response:
                 if response.status_code == 409 and action in {'heartbeat', *_DISPOSITIONS}:
@@ -173,15 +183,22 @@ class RemoteScheduler:
                     with self._token_lock:
                         if self._oidc == token:
                             self._refresh_at = 0.0
+                if 500 <= response.status_code < 600:
+                    raise _ComputeUnavailable(f'Go compute HTTP {response.status_code}')
+                if action == 'recheck' and response.status_code == 404:
+                    self._server_supports_recheck = False
+                    logger.warning('event=batch_go_recheck outcome=missing_route')
                 if response.status_code != 200:
                     raise OSError(f'Go compute HTTP {response.status_code}')
+                if action == 'pull':
+                    self._server_supports_recheck = response.headers.get('X-Omi-Batch-Recheck') == '1'
                 data = bytearray()
                 for chunk in response.iter_bytes(chunk_size=16384):
                     data.extend(chunk)
                     if len(data) > _MAX_BODY:
                         raise InvalidReceipt('oversized Go compute reply')
         except (httpx.HTTPError, GoogleAuthError):
-            raise OSError('Go compute transport unavailable') from None
+            raise _ComputeUnavailable('Go compute transport unavailable') from None
         try:
             reply = json.loads(data)
         except (ValueError, RecursionError):
@@ -222,7 +239,13 @@ class RemoteScheduler:
         uri = audio['uri']
         if '#' not in uri:
             uri += f"#{audio['generation']}"
-        session_language = item.get('language') if f"/sessions/{item['segment_id']}/audio#" in uri else None
+        path = urlsplit(uri).path
+        segment = item['segment_id']
+        owner = hashlib.sha256(identity['owner_id'].encode()).hexdigest()
+        staged = re.fullmatch(r'[0-9a-f]{64}', segment) and re.fullmatch(
+            rf'/batch-pipeline/[^/]+/session-staging/owners/{owner}/{segment}/audio', path
+        )
+        session_language = item.get('language') if staged or path.endswith(f'/sessions/{segment}/audio') else None
         work = RemoteWorkItem.from_dict(
             {
                 **item,
@@ -258,7 +281,9 @@ class RemoteScheduler:
                 'limit': limit,
                 'backfill_slots': min(limit, slots - capacity.reserved_fresh_slots),
                 'max_item_seconds': ceiling,
-                'wait_ms': 250,
+                # Mixed flights try both engines. One immediate claim per turn,
+                # then the pump's existing idle backoff if both were empty.
+                'wait_ms': 0,
             },
         )
         try:
@@ -309,10 +334,27 @@ class RemoteScheduler:
         return True
 
     def authorize(self, leases):
+        if self._server_supports_recheck is False:
+            logger.warning('event=batch_go_authorize outcome=recheck_unsupported')
+            raise _ComputeUnavailable('Go workerd does not advertise /recheck support')
+        return self._admission('authorize', leases)
+
+    def recheck(self, leases):
+        # Never replay the one-shot authorize. Leave time to park a held lease.
+        for delay in (0.1, 0.2):
+            try:
+                return self._admission('recheck', leases)
+            except _ComputeUnavailable:
+                if any(lease.lease_until <= time.time() + delay + 2 for lease in leases):
+                    raise
+                time.sleep(delay)
+        return self._admission('recheck', leases)
+
+    def _admission(self, action, leases):
         if not 1 <= len(leases) <= 4:
-            raise ValueError('authorize requires 1–4 leases')
+            raise ValueError('admission requires 1–4 leases')
         identities = [self._wire_identity(self._identity(lease.item.segment_id, lease.token)) for lease in leases]
-        reply = self._call('authorize', {'leases': identities})
+        reply = self._call(action, {'leases': identities})
         if reply is None:
             raise InvalidReceipt('missing Go spend admission receipt')
         segments = {v['segment_id'] for v in identities}
@@ -333,8 +375,8 @@ class RemoteScheduler:
             raise InvalidReceipt('invalid Go spend admission receipt')
         return reply
 
-    def _settle(self, action, identity, **fields):
-        reply = self._call(action, {**self._wire_identity(identity), **fields})
+    def _settle(self, action, identity, fields=None, *, require_retry=False):
+        reply = self._call(action, {**self._wire_identity(identity), **(fields or {})})
         if reply is None:
             return False
         if (
@@ -345,6 +387,9 @@ class RemoteScheduler:
             or reply['changed'] == (reply['disposition'] == 'replay_same')
         ):
             raise InvalidReceipt('invalid Go settlement receipt')
+        if require_retry and reply['disposition'] != 'retry':
+            logger.error('event=batch_go_held_dispatch outcome=%s', reply['disposition'])
+            return False
         return True
 
     def complete(self, result: WorkResult, token, now):
@@ -362,7 +407,7 @@ class RemoteScheduler:
             'worker_image_digest': result.worker_image_digest,
         }
         return self._settle(
-            'complete', identity, result={key: value for key, value in fields.items() if value is not None}
+            'complete', identity, {'result': {key: value for key, value in fields.items() if value is not None}}
         )
 
     def fail(
@@ -389,7 +434,7 @@ class RemoteScheduler:
         return self._settle(
             'fail',
             identity,
-            **{key: value for key, value in fields.items() if value is not None},
+            {key: value for key, value in fields.items() if value is not None},
         )
 
     def defer(self, segment_id, token, now, retry_after=None, *, held_reason=None, admission_refused=False):
@@ -401,8 +446,18 @@ class RemoteScheduler:
         return self._settle(
             'defer',
             self._identity(segment_id, token),
-            **{key: value for key, value in fields.items() if value is not None},
+            {key: value for key, value in fields.items() if value is not None},
         )
+
+    def defer_authorized(self, segment_id, token, now, retry_after=None, **kwargs):
+        if self.defer(segment_id, token, now, retry_after, **kwargs):
+            return True
+        # Older workerd rejects defer after a grant. An evidence-free GPU
+        # failure requests retry with backoff under the very same token.
+        logger.warning('event=batch_go_held_dispatch outcome=defer_conflict')
+        if not self._settle('fail', self._identity(segment_id, token), require_retry=True):
+            raise InvalidReceipt('Go held dispatch could not be requeued')
+        return True
 
     def release(self, segment_id, token, now):
         return self._settle('release', self._identity(segment_id, token))
@@ -434,7 +489,12 @@ class MixedSchedulerPump(Pump):
         self._authorize_local = value
 
     @property
+    def recheck_compute(self):
+        return self._remote.recheck if self._in_go_flight.get() else self._authorize_local
+
+    @property
     def shadow(self):
+
         return None if self._in_go_flight.get() else self._shadow_local
 
     @shadow.setter

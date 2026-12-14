@@ -1514,6 +1514,7 @@
     "omi_listen_lb_neg_attached",
     "omi_listen_lb_neg_endpoints",
     "omi_listen_lb_ready_pods",
+    "omi_listen_lb_routed",
     "omi_listen_live_lane_seconds_total",
     "omi_listen_live_lane_switches_total",
     "omi_listen_live_no_audio_sessions",
@@ -2295,8 +2296,10 @@
     "omi_batch_pipeline_upload_post_release_wait_seconds_bucket",
     "omi_batch_pipeline_upload_post_release_wait_seconds_count",
     "omi_batch_pipeline_upload_post_release_wait_seconds_sum",
+    "listen_finalization_archive_waits",
     "listen_finalization_byok_session_abandoned_last_24h",
     "listen_finalization_byok_session_abandoned_total",
+    "listen_finalization_oldest_archive_wait_age_seconds",
     "listen_finalization_oldest_dead_letter_age_seconds",
     "listen_quiet_check_empty_exit_total",
     "omi_app_review_config_alert_total",
@@ -2372,6 +2375,7 @@
     "omi_listen_lb_neg_attached",
     "omi_listen_lb_neg_endpoints",
     "omi_listen_lb_ready_pods",
+    "omi_listen_lb_routed",
     "omi_people_scan_dedupe_total",
     "omi_pipeline_ledger_admit_total",
     "omi_pipeline_ledger_gate_receipt_generated_at_seconds",
@@ -2429,6 +2433,10 @@
     "omi_batch_pipeline_census_sample_failures_total",
     "omi_batch_pipeline_vendor_attempt_audio_seconds_total",
     "omi_batch_pipeline_vendor_attempt_audio_seconds_by_bucket_total",
+    "omi_batch_pipeline_vendor_vad_audio_seconds_total",
+    "omi_batch_pipeline_vendor_vad_speech_seconds_total",
+    "omi_batch_pipeline_vendor_vad_candidate_retained_seconds_total",
+    "omi_listen_receive_failures_total",
     "omi_held_content_paid_oldest_age_seconds",
     "omi_held_content_paid_observed_at_seconds",
     "omi_cap_hold_redrive_owners_total"
@@ -2509,11 +2517,17 @@
         "omi_batch_pipeline_vendor_in_flight",
         "omi_batch_pipeline_vendor_in_flight_limit",
         "omi_log_exception_events_total",
+        "omi_batch_leader_lease_total",
+        "omi_recovery_attempted_total",
+        "omi_recovery_failed_total",
+        "omi_recovery_succeeded_total",
+        "omi_recovery_last_success_timestamp_seconds",
+        "omi_summary_auto_retry_total",
         "omi_scan_loop_rows_total",
         "omi_scan_loop_last_pass_timestamp_seconds",
         "omi_scan_loop_last_progress_timestamp_seconds"
       ],
-      "declaration_evidence": "Log metrics are declared in backend/charts/monitoring/batch-projection/log-metrics.json and backend/charts/monitoring/cloud-run-start-failures.log-metric.json. The batch privacy counters, stock gauges and late-sweep census gauges are declared in backend/database/privacy_check_metrics.py and backend/database/batch_privacy_dead_letter_stock.py and admitted by the Cloud Run scrape filters and backend-listen fastMetrics. These are source declarations, not observed production series. Queue flow sources are defined in queue-flow/recording-rules.json, the census and the native Cloud Tasks catalog. SCA-7910 loop-progress rules: the overflow diverted counter and vendor in-flight gauges are declared in backend/utils/batch_pipeline/vendor_route_contracts.py and vendor_health.py (ro-prod GMP read 2026-12-09T23:30Z showed them on backend-integration and backend-sync); omi_log_exception_events_total in backend/utils/observability/exception_events.py; the omi_scan_loop_* families in the SCA-7909 guarded-scan helper (not yet serving)."
+      "declaration_evidence": "Log metrics are declared in backend/charts/monitoring/batch-projection/log-metrics.json and backend/charts/monitoring/cloud-run-start-failures.log-metric.json. The batch privacy counters, stock gauges and late-sweep census gauges are declared in backend/database/privacy_check_metrics.py and backend/database/batch_privacy_dead_letter_stock.py and admitted by the Cloud Run scrape filters and backend-listen fastMetrics. These are source declarations, not observed production series. Queue flow sources are defined in queue-flow/recording-rules.json, the census and the native Cloud Tasks catalog. SCA-7910 loop-progress rules: the overflow diverted counter and vendor in-flight gauges are declared in backend/utils/batch_pipeline/vendor_route_contracts.py and vendor_health.py (ro-prod GMP read 2026-12-09T23:30Z showed them on backend-integration and backend-sync); omi_log_exception_events_total in backend/utils/observability/exception_events.py; the omi_scan_loop_* families in the SCA-7909 guarded-scan helper (not yet serving). The serving supervisor uses the upload_coalescing_scan role of omi_batch_leader_lease_total in backend/utils/batch_pipeline/leader.py, admitted by cloud_run_gmp_backend_integration.yaml."
     }
   }
 }

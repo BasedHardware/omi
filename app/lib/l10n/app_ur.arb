@@ -327,7 +327,7 @@
     "@mergeConversations": {
         "description": "Merge dialog title"
     },
-    "mergeConversationsMessage": "یہ {count} بات چیتوں کو ایک میں ملاتا ہے۔ تمام مواد ملایا اور دوبارہ تیار کیا جائے گا۔",
+    "mergeConversationsMessage": "یہ {count} بات چیتوں کو ایک میں ملاتا ہے۔ اصل بات چیتیں حذف کر دی جائیں گی اور انہیں بحال نہیں کیا جا سکے گا۔",
     "@mergeConversationsMessage": {
         "description": "Merge confirmation message",
         "placeholders": {
@@ -563,10 +563,7 @@
     "@integrations": {
         "description": "Integrations menu item"
     },
-    "feedbackBug": "فیڈبیک / بگ",
-    "@feedbackBug": {
-        "description": "Feedback menu item"
-    },
+    "suggestFeature": "کوئی فیچر تجویز کریں",
     "helpCenter": "مدد کا مرکز",
     "@helpCenter": {
         "description": "Help center menu item"
@@ -1095,28 +1092,6 @@
             },
             "limit": {
                 "type": "int"
-            }
-        }
-    },
-    "wordsUsedThisMonth": "اس ماہ {used} کے {limit} الفاظ استعمال کیے گئے",
-    "@wordsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
-            }
-        }
-    },
-    "insightsUsedThisMonth": "اس ماہ {used} کے {limit} اندرونی خیالات حاصل کیے گئے",
-    "@insightsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
             }
         }
     },
@@ -5298,10 +5273,6 @@
     "@noSpecificDataAccessConfigured": {
         "description": "Message shown when app has no specific data access"
     },
-    "basicPlanDescription": "300 پریمیم منٹ + آن ڈیوائس پر لامحدود",
-    "@basicPlanDescription": {
-        "description": "Description of basic plan features in usage page"
-    },
     "minutes": "منٹ",
     "@minutes": {
         "description": "Unit label for minutes"
@@ -7045,10 +7016,6 @@
     "@cloudProvider": {
         "description": "Tab label for cloud provider option"
     },
-    "premiumMinutesInfo": "ہر مہینے 300 پریمیم منٹ۔ لامحدود مفت ٹرانسکرپشن کے لیے \"آلے پر\" منتخب کریں۔",
-    "@premiumMinutesInfo": {
-        "description": "Info about premium minutes"
-    },
     "viewUsage": "استعمال دیکھیں",
     "@viewUsage": {
         "description": "Link to view usage"
@@ -7155,10 +7122,6 @@
     "batteryDrainSignificantly": "بیٹری کی ڈرین میں نمایاں اضافہ ہوگا۔",
     "@batteryDrainSignificantly": {
         "description": "Warning about battery drain"
-    },
-    "premiumMinutesMonth": "ہر مہینے 300 پریمیم منٹ۔ لامحدود مفت ٹرانسکرپشن کے لیے \"آلے پر\" منتخب کریں۔ ",
-    "@premiumMinutesMonth": {
-        "description": "Description of premium minutes quota"
     },
     "audioProcessedLocally": "آڈیو مقامی طور پر پروسیس کیا جاتا ہے۔ آف لائن کام کرتا ہے، زیادہ نجی، لیکن زیادہ بیٹری استعمال کرتا ہے۔",
     "@audioProcessedLocally": {
@@ -9316,6 +9279,7 @@
             }
         }
     },
+    "mcpSignInNeeded": "اس کنکشن کے لیے دوبارہ سائن ان کرنا ہوگا۔",
     "mcpConnectionFailed": "MCP سرور سے منسلک ہونا ناکام",
     "authorizingMcpServer": "اختیار دیا جا رہا ہے…",
     "whereDidYouHearAboutOmi": "آپ نے ہم سے کہاں سنا؟",
@@ -10620,6 +10584,7 @@
     "noPeopleYet": "ابھی کوئی شخص نہیں",
     "deleteTasksTitle": "{count, plural, =1{1 کام حذف کریں؟} other{{count} کام حذف کریں؟}}",
     "tasksCountLabel": "{count, plural, =1{1 کام} other{{count} کام}}",
+    "homeUnresolvedTasks": "{count, plural, =1{آپ کا 1 کام نامکمل ہے} other{آپ کے {count} کام نامکمل ہیں}}",
     "sharedTasksAdded": "{count, plural, =1{آپ کی فہرست میں 1 کام شامل کیا گیا} other{آپ کی فہرست میں {count} کام شامل کیے گئے}}",
     "sharedTasksAddButton": "{count, plural, =1{1 کام شامل کریں} other{{count} کام شامل کریں}}",
     "sharedTasksTitle": "{name} نے {count, plural, =1{1 کام شیئر کیا} other{{count} کام شیئر کیے}}",
@@ -12111,6 +12076,9 @@
     "referralClaimShort": "حاصل کریں",
     "paymentDeclinedTitle": "آپ کا کارڈ مسترد ہو گیا",
     "paymentDeclinedMonthlyMessage": "کارڈ اپ ڈیٹ کریں، یا {plan} ماہانہ {price} میں واپس حاصل کریں",
+    "paymentDeclinedAutoMonthlyMessage": "آپ کی {yearly} کی سالانہ ادائیگی مکمل نہیں ہو سکی۔ {date} کو یا اس کے بعد ہم آپ کو {monthly} ماہانہ والے ماہانہ پلان پر منتقل کر دیں گے۔ سالانہ پلان پر رہنے کے لیے اپنا کارڈ اپ ڈیٹ کریں، یا {settings} میں منسوخ کریں۔",
+    "monthlyMoveTitle": "اب آپ ماہانہ پلان پر ہیں",
+    "monthlyMoveMessage": "{date} کو {price} چارج کیے گئے اور یہ ہر ماہ تجدید ہوتا ہے۔ {settings} میں منسوخ کریں۔ رقم کی واپسی کے لیے {email} پر لکھیں۔",
     "trialChargeDeclinedMessage": "آپ کا Omi پلان شروع نہیں ہوا۔ اسے آن کرنے کے لیے اپنا کارڈ اپ ڈیٹ کریں۔",
     "paymentDeclinedMessage": "{plan} واپس حاصل کرنے کے لیے کارڈ اپ ڈیٹ کریں",
     "hasLinkedTasksLabel": "منسلک کام موجود ہیں",
@@ -12131,12 +12099,13 @@
     "syncTooOldExplanation": "This recording is older than Omi's sync window, so Omi can't transcribe it. Download the audio to keep it, then delete it here.",
     "freeMinutesUsedTitle": "{used}/{limit, plural, one{{limit} مفت منٹ} other{{limit} مفت منٹ}} استعمال ہو چکے",
     "freeMinutesResets": "{date} کو ری سیٹ",
-    "freeCapTitle": "آپ نے اس مہینے کے {minutes} منٹ استعمال کر لیے ہیں",
-    "freeCapBody": "Omi اب بھی ریکارڈ کر رہا ہے۔ منتخب کریں کہ ٹرانسکرپشن کیسے جاری رکھیں۔",
+    "freeCapBody": "Omi اب بھی ریکارڈ کر رہا ہے۔",
     "omiProPlanName": "Omi Pro",
     "freeCapProUnlimited": "لامحدود کلاؤڈ ٹرانسکرپشن",
     "freeCapProAccuracy": "بہترین درستگی",
     "freeCapProWaiting": "آپ کی منتظر ریکارڈنگز ٹرانسکرائب کرتا ہے",
+    "planChoiceRowTitle": "Omi اب بھی ریکارڈ کر رہا ہے",
+    "planChoiceRowSubtitle": "منتخب کریں کہ ٹرانسکرپشن کیسے جاری رکھیں",
     "freeCapPhoneSubtitle": "مفت۔ واپس تبدیل کرنے تک آن رہتا ہے۔",
     "transcribingOnThisPhone": "اس فون پر ٹرانسکرائب ہو رہا ہے",
     "getPro": "Pro حاصل کریں",
@@ -12329,7 +12298,7 @@
     "firstMemoryFreeTalkPhone": "بس بات کریں۔ فی الحال Omi آپ کے فون کے ذریعے سن رہا ہے۔",
     "consentPromiseEncrypted": "منتقلی اور محفوظ ہونے کے دوران خفیہ کردہ۔",
     "deviceUploadingQueue": "{duration} اپ لوڈ ہو رہا ہے",
-    "voiceProfileRecordingInProgress": "Omi ابھی ایک گفتگو ریکارڈ کر رہا ہے۔ پہلے اسے مکمل کریں، پھر Omi کو اپنی آواز سکھانے کے لیے واپس آئیں۔",
+    "voiceProfileRecordingInProgress": "Omi ابھی ایک گفتگو ریکارڈ کر رہا ہے۔ ہوم کے سب سے اوپر اسے کھولیں اور “بات چیت ختم کریں” پر ٹیپ کریں، پھر Omi کو اپنی آواز سکھانے کے لیے واپس آئیں۔",
     "speakerClipStop": "کلپ روکیں",
     "localAudioKeepAlwaysSubtitle": "ہر ریکارڈنگ اس فون پر رہتی ہے۔",
     "firstMemoryTranscriptPlaceholder": "آپ کی باتیں بولتے وقت یہاں نظر آئیں گی۔",
@@ -12649,6 +12618,11 @@
     "homeSampleConversationLine1": "السلام علیکم، ڈینٹل کلینک سے بات کر رہے ہیں۔ ہمیں آپ کی جمعرات کی صفائی کا وقت بدلنا ہوگا۔",
     "homeSampleConversationLine2": "جمعہ ہو سکتا ہے۔ میں دیکھ کر آپ کو واپس کال کرتا ہوں۔",
     "homeSampleConversationLine3": "ٹھیک ہے۔ جمعہ 10 بجے خالی ہے۔ بدھ تک کال کریں تو ہم اسے رکھ لیں گے۔",
+    "phoneOnlySavePreparing": "تیار ہو رہا ہے {done}/{total}",
+    "phoneOnlySavePartial": "محفوظ کی گئیں: {saved}/{total} فائلیں۔ نہیں پڑھی جا سکیں: {failed}۔",
+    "phoneOnlySaveNoSpace": "کافی خالی جگہ نہیں ہے۔ اس آڈیو کو محفوظ کرنے کے لیے تقریباً {gigabytes} GB خالی جگہ درکار ہے۔",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{1 ریکارڈنگ آپ کے اکاؤنٹ سے میل نہیں کھاتی} other{{count} ریکارڈنگز آپ کے اکاؤنٹ سے میل نہیں کھاتیں}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{یہ اس فون پر استعمال ہونے والے کسی دوسرے اکاؤنٹ کی ہو سکتی ہے۔} other{یہ اس فون پر استعمال ہونے والے کسی دوسرے اکاؤنٹ کی ہو سکتی ہیں۔}}",
     "phoneOnlyDownloadAll": "تمام ڈاؤن لوڈ کریں",
     "captureCheckSttKey": "API کی چیک کریں",
     "captureSttAudioRefused": "کچھ آڈیو ٹرانسکرپٹ نہیں ہوئی",
@@ -12678,5 +12652,46 @@
     "deviceCalendarSynced": "کیلنڈر کی ہم وقت سازی مکمل ہو گئی",
     "paywallTrialMonthlyNoTrial": "کوئی مفت ٹرائل نہیں",
     "paywallTrialChargedToday": "{price}، آج چارج ہوگا",
-    "paywallPlanHeadline": "Omi Pro کے ساتھ آپ کو یہ ملتا ہے۔"
+    "paywallPlanHeadline": "Omi Pro کے ساتھ آپ کو یہ ملتا ہے۔",
+    "syncWaitingAutoRetry": "آپ کا آڈیو اس فون پر محفوظ ہے۔ Omi اسے خودکار طور پر اپ لوڈ کرنے کی کوشش جاری رکھے گا۔",
+    "syncBackupChecking": "Omi چیک کر رہا ہے کہ آیا سرور نے لائیو ریکارڈ کیا گیا تمام آڈیو وصول کیا ہے یا نہیں۔",
+    "syncDeleteWholeRecording": "یہ اس ریکارڈنگ کی تمام {count} آڈیو فائلوں کو حذف کر دے گا۔",
+    "syncPhonePending": "اس فون پر {duration} تصدیق شدہ ٹرانسکرپشن کے بغیر",
+    "syncReviewRecordings": "ریکارڈنگز کا جائزہ لیں",
+    "syncPhoneReviewBody": "کیا اس فون سے {duration} ریکارڈنگز ٹرانسکرپشن کے لیے Omi کو بھیجیں؟ اس میں کلاؤڈ منٹ استعمال ہوں گے۔",
+    "syncSendToCloud": "کلاؤڈ پر بھیجیں",
+    "syncKeepOnPhone": "فون پر رکھیں",
+    "syncPhoneReviewFailed": "ان ریکارڈنگز کے لیے کلاؤڈ ٹرانسکرپشن اس وقت دستیاب نہیں ہے۔ براہ کرم بعد میں دوبارہ کوشش کریں۔",
+    "checkingRecording": "ریکارڈنگ کی جانچ ہو رہی ہے…",
+    "noFailedRecordings": "کوئی ناکام ریکارڈنگ نہیں",
+    "reprocessShort": "دوبارہ پروسیس کریں",
+    "chatSourcesCount": "{count, plural, =1{1 ذریعہ} other{{count} ذرائع}}",
+    "taskProjects": "پروجیکٹس",
+    "taskProjectUnknown": "پروجیکٹ دستیاب نہیں",
+    "taskProjectNew": "نیا پروجیکٹ",
+    "taskProjectRename": "پروجیکٹ کا نام تبدیل کریں",
+    "taskProjectArchive": "پروجیکٹ آرکائیو کریں",
+    "taskProjectRestore": "پروجیکٹ بحال کریں",
+    "taskProjectAnchor": "یہ پروجیکٹ شروع کرنے کے لیے کوئی غیر مختص ٹاسک منتخب کریں۔",
+    "taskProjectName": "پروجیکٹ کا نام",
+    "taskProjectMove": "پروجیکٹ میں منتقل کریں",
+    "taskProjectError": "پروجیکٹ اپڈیٹ نہیں ہو سکا۔ دوبارہ کوشش کریں۔",
+    "taskProjectLoadError": "پروجیکٹس لوڈ نہیں ہو سکیں۔",
+    "taskProjectPartial": "کچھ ٹاسک منتقل نہیں ہو سکے۔ چیک کریں کہ پروجیکٹ اور ٹاسک کا ہدف ایک ہی ہو۔",
+    "taskProjectArchived": "آرکائیو شدہ",
+    "taskProjectMismatch": "ایک ہی ہدف والا کھلا پروجیکٹ منتخب کریں۔",
+    "taskProjectAuto": "{name} میں شامل کر دیا گیا",
+    "taskProjectCreateFailed": "نیا پروجیکٹ نہیں بن سکا۔ ممکن ہے اس ٹاسک کا پہلے سے کوئی پروجیکٹ موجود ہو۔",
+    "projectCreateAction": "پروجیکٹ بنائیں",
+    "projectFirstTask": "پہلا کام",
+    "projectChooseTask": "موجودہ کام منتخب کریں",
+    "projectNoProjects": "ابھی کوئی پروجیکٹ نہیں ہے",
+    "projectEmptyHint": "متعلقہ کاموں کو ایک پروجیکٹ میں گروپ کریں تاکہ وہ ایک ساتھ رہیں۔",
+    "projectAlreadyExists": "اس نام کا ایک پروجیکٹ پہلے سے موجود ہے۔",
+    "projectArchivedHint": "کام شامل کرنے سے پہلے اس پروجیکٹ کو بحال کریں۔",
+    "projectSavedTaskRetry": "کام محفوظ ہو گیا۔ پروجیکٹ بنانا مکمل کرنے کے لیے دوبارہ کوشش کریں۔",
+    "projectUseTask": "اس کام کا استعمال کریں",
+    "projectChooseTitle": "کام منتخب کریں",
+    "projectCreatedFeedback": "پروجیکٹ بنا دیا گیا",
+    "taskProjectPickerTitle": "پروجیکٹ"
 }

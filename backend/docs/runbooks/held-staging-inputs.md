@@ -1,28 +1,41 @@
-# Held staging inputs approaching expiry
+# Held staging inputs
+
+## Held and parked audio does not expire by age
+
+Audio we hold or park ourselves is kept until it is released or its owner erases it
+(owner decision 2026-12-09, #27930). The bucket moves it to Coldline at day 60 and
+does not delete it. So `allowance_held`, exhausted-allowance `retry`, GPU
+`held`/`failed_held`, assignment holds, `quarantine_parked` and `vendor_held` stay
+releasable at any age, and the sweep never moves them to `dead/input_expiring`.
+
+`utils/batch_pipeline/input_retention.py:age_deleted` is the one check for this. It is
+true only for `session-staging/`, which the bucket still deletes by age. The day-59
+terminal below applies to that prefix alone. `dead/input_expiring` rows written before
+this change keep their manual exits.
+
+Still at 60 days: phone upload admission, `LIFECYCLE_DAYS`, the Coldline transition and
+the outbox age gate for provider rows that are not holds. The 51-day
+`omi-batch-staged-input-age` warning is unchanged too. It now means "old held audio
+exists", not "audio is about to be deleted".
 
 The reviewed `deploy/storage-lifecycle/retention_contract.json` declares the staging
 bucket lifecycle at **60 days** (production extended on 2026-11-16). It supersedes
 the former 30-day lead2 ruling `9a5190` for this bucket.
-This change does not alter or apply a bucket lifecycle. Audio is never deleted
-by dead-lettering. A terminal row does **not** preserve an object past its
-existing lifecycle; recover it or obtain the original client bundle before then.
+Audio is never deleted by dead-lettering. A terminal row does **not** preserve a
+`session-staging/` object past its existing lifecycle; recover it or obtain the
+original client bundle before then.
 
-## Allowance holds: day 59 is a backstop
+## Allowance holds
 
 David ruled on 2026-12-01 that cloud-held audio is not deleted. Instead the idle
 backlog lane (SCA-6157 D, #27016) drains held audio once its capture month closes,
-and promotes any hold that reaches day 45 straight to processing. The allowance
-leg's day-59 `input_expiring` terminal is therefore a backstop only. It records the
-loss explicitly, rather than leaving a row that silently claims custody of an
-object the bucket's 60-day lifecycle has already deleted. It should never fire
-while lane D is serving; any allowance-leg `input_expiring` row, or a
-`staged_input` age warning driven by allowance stock, means lane D is off or
-behind and is an incident to investigate.
+and promotes any hold that reaches day 45 straight to processing. A
+`staged_input` age warning driven by allowance stock means lane D is off or
+behind. Any new allowance-leg `input_expiring` row on an `owners/` object is a bug.
 
 A unit that was quarantined and later requeued by the `held_expired` redrive keeps
 its `recovery_state`. If the allowance gate then parks it, it is still classified
-by its allowance hold, so it keeps the age warning, the terminal and operator
-release.
+by its allowance hold, so it keeps the age warning and operator release.
 
 `audio_staged_at` anchors the CURRENT staged object after exact-bundle repair
 replaces `audio_uri`. An absent or malformed replacement clock falls back to
@@ -55,8 +68,8 @@ When an age sample observes such a row,
 scan-blind warning exposes the incomplete age sample. Failed scans retain the
 existing sample-error/staleness path. No IDs or clock values become labels.
 
-The existing held dead-letter sweep checks these same inputs at age **>=59 days**
-and writes job `state=dead`, `dead_letter_reason=input_expiring`, plus its prior
+The existing held dead-letter sweep checks these same inputs at age **>=59 days**.
+It skips every kept input. For a `session-staging/` input it writes job `state=dead`, `dead_letter_reason=input_expiring`, plus its prior
 leg (`gpu`, `assignment`, or `allowance`) and transition time (decrementing
 `allowance_holds.held_count` when leaving `allowance_held`). It retains audio,
 result receipts, intent/attempt history, binding and privacy generation. It
@@ -117,7 +130,9 @@ legacy documents remain queryable through their existing enqueue index.
 behavior. The existing `BATCH_HELD_DEAD_LETTER_ENABLED` sweep kill still applies.
 The new kill is explicitly bound true in runtime base/prod and the listen/worker
 charts; set that binding false and redeploy the sweep hosts to roll it back.
-Neither kill resurrects terminals or changes the bucket's deletion policy.
+Neither kill resurrects terminals or changes the bucket's deletion policy. With no
+`session-staging/` holds the urgent pages find nothing to expire, so turning the kill
+off only saves their reads (at most 768 per tick).
 
 Upload status uses the existing `failed/batch_artifact_missing` needs-attention
 and exact-bundle retry path before any partial/completed status. This is a

@@ -327,7 +327,7 @@
     "@mergeConversations": {
         "description": "Merge dialog title"
     },
-    "mergeConversationsMessage": "To bo {count} pogovorov kombiniralo v enega. Vsa vsebina bo združena in regenerirana.",
+    "mergeConversationsMessage": "To bo združilo {count} pogovorov v enega. Izvirni pogovori bodo izbrisani in jih ne bo mogoče obnoviti.",
     "@mergeConversationsMessage": {
         "description": "Merge confirmation message",
         "placeholders": {
@@ -563,10 +563,7 @@
     "@integrations": {
         "description": "Integrations menu item"
     },
-    "feedbackBug": "Povratne informacije / Napaka",
-    "@feedbackBug": {
-        "description": "Feedback menu item"
-    },
+    "suggestFeature": "Predlagaj funkcijo",
     "helpCenter": "Центр помоћи",
     "@helpCenter": {
         "description": "Help center menu item"
@@ -1095,28 +1092,6 @@
             },
             "limit": {
                 "type": "int"
-            }
-        }
-    },
-    "wordsUsedThisMonth": "{used} od {limit} besed porabljenega ta mesec",
-    "@wordsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
-            }
-        }
-    },
-    "insightsUsedThisMonth": "{used} od {limit} uvidov pridobljenih ta mesec",
-    "@insightsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
             }
         }
     },
@@ -5298,10 +5273,6 @@
     "@noSpecificDataAccessConfigured": {
         "description": "Message shown when app has no specific data access"
     },
-    "basicPlanDescription": "300 premium minut + neomejeno na naprava",
-    "@basicPlanDescription": {
-        "description": "Description of basic plan features in usage page"
-    },
     "minutes": "minut",
     "@minutes": {
         "description": "Unit label for minutes"
@@ -7045,10 +7016,6 @@
     "@cloudProvider": {
         "description": "Tab label for cloud provider option"
     },
-    "premiumMinutesInfo": "300 premium minut na mesec. Za neomejeno brezplačno transkripcijo izberite »Na napravi«.",
-    "@premiumMinutesInfo": {
-        "description": "Info about premium minutes"
-    },
     "viewUsage": "Poglej uporabo",
     "@viewUsage": {
         "description": "Link to view usage"
@@ -7155,10 +7122,6 @@
     "batteryDrainSignificantly": "Poraba baterije se bo significantly povečala.",
     "@batteryDrainSignificantly": {
         "description": "Warning about battery drain"
-    },
-    "premiumMinutesMonth": "300 premium minut na mesec. Za neomejeno brezplačno transkripcijo izberite »Na napravi«. ",
-    "@premiumMinutesMonth": {
-        "description": "Description of premium minutes quota"
     },
     "audioProcessedLocally": "Zvok se obdeluje lokalno. Deluje brez interneta, bolj zasebno, vendar porabi več baterije.",
     "@audioProcessedLocally": {
@@ -9316,6 +9279,7 @@
             }
         }
     },
+    "mcpSignInNeeded": "Za to povezavo je potrebna nova prijava.",
     "mcpConnectionFailed": "Napaka pri povezavi na MCP strežnik",
     "authorizingMcpServer": "Preverjam …",
     "whereDidYouHearAboutOmi": "Kako si spoznal Omi?",
@@ -10620,6 +10584,7 @@
     "noPeopleYet": "Še ni oseb",
     "deleteTasksTitle": "{count, plural, =1{Izbrišem 1 opravilo?} other{Izbrišem opravila ({count})?}}",
     "tasksCountLabel": "{count, plural, =1{1 opravilo} other{Opravil: {count}}}",
+    "homeUnresolvedTasks": "{count, plural, =1{Imate 1 nedokončano opravilo} other{Nedokončana opravila: {count}}}",
     "sharedTasksAdded": "{count, plural, =1{Na seznam je dodano 1 opravilo} other{Na seznam dodana opravila: {count}}}",
     "sharedTasksAddButton": "{count, plural, =1{Dodaj 1 opravilo} other{Dodaj opravila ({count})}}",
     "sharedTasksTitle": "{name} deli {count, plural, =1{1 opravilo} other{opravila ({count})}}",
@@ -12111,6 +12076,9 @@
     "referralClaimShort": "Prevzemi",
     "paymentDeclinedTitle": "Vaša kartica je bila zavrnjena",
     "paymentDeclinedMonthlyMessage": "Posodobite kartico ali znova dobite {plan} za {price} na mesec",
+    "paymentDeclinedAutoMonthlyMessage": "Vaše letno plačilo {yearly} ni uspelo. {date} ali pozneje vas bomo prestavili na mesečni paket za {monthly} na mesec. Posodobite kartico, če želite ostati pri letnem, ali prekličite v {settings}.",
+    "monthlyMoveTitle": "Zdaj imate mesečni paket",
+    "monthlyMoveMessage": "{date} je bilo zaračunano {price}, paket se obnavlja mesečno. Prekličite v {settings}. Za vračilo pišite na {email}.",
     "trialChargeDeclinedMessage": "Vaš paket Omi se ni začel. Posodobite kartico, da ga vklopite.",
     "paymentDeclinedMessage": "Posodobite kartico, da znova dobite {plan}",
     "hasLinkedTasksLabel": "Ima povezane naloge",
@@ -12131,12 +12099,13 @@
     "syncTooOldExplanation": "This recording is older than Omi's sync window, so Omi can't transcribe it. Download the audio to keep it, then delete it here.",
     "freeMinutesUsedTitle": "Porabljenih {used} od {limit, plural, one{{limit} brezplačne minute} other{{limit} brezplačnih minut}}",
     "freeMinutesResets": "Ponastavitev {date}",
-    "freeCapTitle": "Porabili ste {minutes} minut tega meseca",
-    "freeCapBody": "Omi še vedno snema. Izberite, kako nadaljevati s prepisovanjem.",
+    "freeCapBody": "Omi še vedno snema.",
     "omiProPlanName": "Omi Pro",
     "freeCapProUnlimited": "Neomejeno prepisovanje v oblaku",
     "freeCapProAccuracy": "Najboljša natančnost",
     "freeCapProWaiting": "Prepiše vaše čakajoče posnetke",
+    "planChoiceRowTitle": "Omi še vedno snema",
+    "planChoiceRowSubtitle": "Izberite, kako nadaljevati s prepisovanjem",
     "freeCapPhoneSubtitle": "Brezplačno. Ostane vklopljeno, dokler ne preklopite nazaj.",
     "transcribingOnThisPhone": "Prepisovanje na tem telefonu",
     "getPro": "Pridobite Pro",
@@ -12329,7 +12298,7 @@
     "firstMemoryFreeTalkPhone": "Samo govorite. Za zdaj Omi posluša prek telefona.",
     "consentPromiseEncrypted": "Šifrirano med prenosom in shranjevanjem.",
     "deviceUploadingQueue": "{duration} se nalaga",
-    "voiceProfileRecordingInProgress": "Omi trenutno snema pogovor. Najprej ga dokončajte, nato se vrnite in Omi naučite prepoznati svoj glas.",
+    "voiceProfileRecordingInProgress": "Omi trenutno snema pogovor. Odprite ga na vrhu zaslona Domov in tapnite »Končaj pogovor«, nato se vrnite in Omi naučite prepoznati svoj glas.",
     "speakerClipStop": "Ustavi izsek",
     "localAudioKeepAlwaysSubtitle": "Vsi posnetki ostanejo v tem telefonu.",
     "firstMemoryTranscriptPlaceholder": "Med govorom se bodo vaše besede prikazale tukaj.",
@@ -12649,6 +12618,11 @@
     "homeSampleConversationLine1": "Pozdravljeni, kličemo iz zobne ambulante. Prestaviti moramo vaše čiščenje zob v četrtek.",
     "homeSampleConversationLine2": "Petek bi lahko ustrezal. Preverim in vas pokličem nazaj.",
     "homeSampleConversationLine3": "Velja. Petek ob 10 je prost. Pokličite do srede in ga zadržimo.",
+    "phoneOnlySavePreparing": "Pripravljanje {done} od {total}",
+    "phoneOnlySavePartial": "Shranjeno: {saved} od {total} datotek. Ni bilo mogoče prebrati: {failed}.",
+    "phoneOnlySaveNoSpace": "Ni dovolj prostora. Za shranjevanje tega zvoka potrebujete približno {gigabytes} GB.",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{Posnetka ni mogoče povezati z vašim računom} other{Posnetki, ki jih ni mogoče povezati z vašim računom: {count}}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{Morda je iz drugega računa, ki je bil uporabljen v tem telefonu.} other{Morda so iz drugega računa, ki je bil uporabljen v tem telefonu.}}",
     "phoneOnlyDownloadAll": "Prenesite vse",
     "captureCheckSttKey": "Preverite ključ API",
     "captureSttAudioRefused": "Del zvoka ni prepisan",
@@ -12678,5 +12652,46 @@
     "deviceCalendarSynced": "Koledar je sinhroniziran",
     "paywallTrialMonthlyNoTrial": "Brez brezplačnega preizkusa",
     "paywallTrialChargedToday": "{price}, bremenitev danes",
-    "paywallPlanHeadline": "To dobite z Omi Pro."
+    "paywallPlanHeadline": "To dobite z Omi Pro.",
+    "syncWaitingAutoRetry": "Vaš zvok je shranjen na tem telefonu. Omi ga bo še naprej poskušal samodejno naložiti.",
+    "syncBackupChecking": "Omi preverja, ali je strežnik prejel ves zvok, posnet v živo.",
+    "syncDeleteWholeRecording": "To bo izbrisalo vseh {count} zvočnih datotek v tem posnetku.",
+    "syncPhonePending": "{duration} na tem telefonu brez potrjene transkripcije",
+    "syncReviewRecordings": "Preglej posnetke",
+    "syncPhoneReviewBody": "Pošlji {duration} posnetkov s tega telefona v Omi za transkripcijo? To porabi minute v oblaku.",
+    "syncSendToCloud": "Pošlji v oblak",
+    "syncKeepOnPhone": "Obdrži na telefonu",
+    "syncPhoneReviewFailed": "Ti posnetki trenutno niso na voljo za transkripcijo v oblaku. Prosimo, poskusite ponovno pozneje.",
+    "checkingRecording": "Preverjanje snemanja…",
+    "noFailedRecordings": "Ni neuspešnih posnetkov",
+    "reprocessShort": "Ponovno obdelaj",
+    "chatSourcesCount": "{count, plural, =1{1 vir} other{{count} virov}}",
+    "taskProjects": "Projekti",
+    "taskProjectUnknown": "Projekt ni na voljo",
+    "taskProjectNew": "Nov projekt",
+    "taskProjectRename": "Preimenuj projekt",
+    "taskProjectArchive": "Arhiviraj projekt",
+    "taskProjectRestore": "Obnovi projekt",
+    "taskProjectAnchor": "Izberi nedodeljeno nalogo, da začneš ta projekt.",
+    "taskProjectName": "Ime projekta",
+    "taskProjectMove": "Premakni v projekt",
+    "taskProjectError": "Posodobitev projekta je spodletela. Poskusite znova.",
+    "taskProjectLoadError": "Nalaganje projektov je spodletelo.",
+    "taskProjectPartial": "Nekaterih nalog ni bilo mogoče premakniti. Preverite, ali imajo projekt in naloge isti cilj.",
+    "taskProjectArchived": "Arhiviran",
+    "taskProjectMismatch": "Izberi odprt projekt z istim ciljem.",
+    "taskProjectAuto": "Dodana v {name}",
+    "taskProjectCreateFailed": "Novega projekta ni bilo mogoče ustvariti. Ta naloga morda že ima projekt.",
+    "projectCreateAction": "Ustvari projekt",
+    "projectFirstTask": "Prva naloga",
+    "projectChooseTask": "Izberi obstoječo nalogo",
+    "projectNoProjects": "Ni še projektov",
+    "projectEmptyHint": "Sorodne naloge združite v projekt, da ostanejo skupaj.",
+    "projectAlreadyExists": "Projekt s tem imenom že obstaja.",
+    "projectArchivedHint": "Pred dodajanjem nalog obnovite ta projekt.",
+    "projectSavedTaskRetry": "Naloga je shranjena. Poskusite znova, da dokončate ustvarjanje projekta.",
+    "projectUseTask": "Uporabi to nalogo",
+    "projectChooseTitle": "Izberi nalogo",
+    "projectCreatedFeedback": "Projekt je ustvarjen",
+    "taskProjectPickerTitle": "Projekt"
 }

@@ -1,6 +1,6 @@
 from utils.mcp_dates import local_date_window, rest_datetime_window, localize_timestamps
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Sequence, Union
+from typing import Any, Dict, List, Literal, Optional, Sequence, Union
 
 from utils.external_list_reads import ExternalListCacheRoute, cached_external_list, lever_enabled
 from utils.other.list_budget import (
@@ -33,7 +33,9 @@ from utils.apps import update_personas_async
 from utils.llm.memories import identify_category_for_memory
 from utils.memory.memory_service import fetch_memory_dict
 from dependencies import (
+    ApiKeyAuth,
     require_mcp_scope,
+    require_mcp_scope_auth,
     get_current_user_id,
     get_mcp_memory_default_memory_read_context,
     get_mcp_memory_default_memory_write_context,
@@ -47,6 +49,8 @@ from utils.memory.product_authorization import (
     authorize_memory_external_default_memory_write,
 )
 from utils.mcp_memories import (
+    McpVerifiedAuth,
+    build_mcp_default_memory_read_context,
     parse_mcp_bool,
     parse_mcp_datetime,
     parse_mcp_int,
@@ -110,6 +114,7 @@ router = APIRouter(route_class=_McpRoute)
 # uses memories.read but does not read canonical memories or require a grant.
 get_uid_with_mcp_memories_read = require_mcp_scope(TOOL_REQUIRED_SCOPE["get_user_profile"])
 get_uid_with_mcp_conversations_read = require_mcp_scope(TOOL_REQUIRED_SCOPE["get_conversations"])
+get_auth_with_mcp_conversations_read = require_mcp_scope_auth(TOOL_REQUIRED_SCOPE["get_daily_summaries"])
 get_uid_with_mcp_action_items_read = require_mcp_scope(TOOL_REQUIRED_SCOPE["get_action_items"])
 get_uid_with_mcp_action_items_write = require_mcp_scope(TOOL_REQUIRED_SCOPE["create_action_item"])
 get_uid_with_mcp_goals_read = require_mcp_scope(TOOL_REQUIRED_SCOPE["get_goals"])
@@ -1136,8 +1141,10 @@ class SimpleChatMessage(BaseModel):
     type: Optional[str] = None
     created_at: Optional[datetime] = None
 
+    input_source: Optional[Literal["voice_upload"]] = None
 
-@router.get("/v1/mcp/chat", response_model=List[SimpleChatMessage], tags=["mcp"])
+
+@router.get("/v1/mcp/chat", response_model=List[SimpleChatMessage], response_model_exclude_unset=True, tags=["mcp"])
 def get_chat_messages(
     response: Response,
     limit: int = 50,
@@ -1155,6 +1162,37 @@ def get_chat_messages(
     )
     _next_cursor_header(response, result.get("next_cursor"))
     return result["messages"]
+
+
+class VoiceChatWake(BaseModel):
+    cursor: str
+    message_ids: List[str]
+
+
+@router.get("/v1/mcp/chat/wait", response_model=VoiceChatWake, tags=["mcp"])
+async def wait_for_voice_chat_messages(
+    request: Request,
+    response: Response,
+    after: str = Query("0-1", pattern=r"^[0-9]{1,19}-[0-9]{1,19}$"),
+    wait_seconds: int = Query(20, ge=1, le=50),
+    uid: str = Depends(get_uid_with_mcp_chat_read),
+):
+    """Wait for recent voice uploads on this account. Read message bodies through GET /v1/mcp/chat."""
+    from database.voice_chat_wake import WaitUnavailable, wait_for_voice
+    from dependencies import get_mcp_api_key_auth
+    from utils.scopes import has_scope
+
+    response.headers["Cache-Control"] = "private, no-store"
+    try:
+        cursor, ids = await wait_for_voice(uid, after, wait_seconds)
+    except WaitUnavailable:
+        raise HTTPException(status_code=503, detail="Voice wake temporarily unavailable", headers={"Retry-After": "5"})
+    if ids:
+        # Scope, key revocation, and deletion may change during the wait.
+        auth = await get_mcp_api_key_auth(request.headers.get("Authorization", ""), request, response)
+        if auth.uid != uid or not has_scope(auth.scopes, TOOL_REQUIRED_SCOPE["get_chat_messages"]):
+            raise HTTPException(status_code=403, detail="Chat access is no longer available")
+    return VoiceChatWake(cursor=cursor, message_ids=ids)
 
 
 # ---------------------------------------------------------------------------
@@ -1307,11 +1345,20 @@ def get_daily_summaries(
     end_date: Optional[str] = None,
     cursor: Optional[str] = None,
     timezone: Optional[str] = None,
-    uid: str = Depends(get_uid_with_mcp_conversations_read),
+    auth: ApiKeyAuth = Depends(get_auth_with_mcp_conversations_read),
 ):
+    uid = auth.uid
     logger.info(f"get_daily_summaries {uid} limit={limit} offset={offset}")
     limit = max(1, min(limit, 100))
     offset = max(0, offset)
+    auth_context = build_mcp_default_memory_read_context(
+        McpVerifiedAuth(
+            uid=auth.uid,
+            app_id=auth.app_id,
+            key_id=auth.key_id,
+            scopes=tuple(auth.scopes or ()),
+        )
+    )
     result = _call_tool_handler(
         "get_daily_summaries",
         uid,
@@ -1323,6 +1370,7 @@ def get_daily_summaries(
             "cursor": cursor,
             "timezone": timezone,
         },
+        auth_context=auth_context,
     )
     _next_cursor_header(response, result.get("next_cursor"))
     return result["daily_summaries"]

@@ -1388,6 +1388,29 @@ def test_patch_service_cpu_throttling_flag_enables_request_based_cpu():
     assert rendered['spec']['template']['metadata']['annotations']['run.googleapis.com/cpu-throttling'] == 'true'
 
 
+@pytest.mark.parametrize('profile', ['backend_integration', 'backend_sync', 'sync', 'sidecar'])
+def test_gmp_retains_allowance_rollover_decisions_and_excludes_only_diagnostic_series(profile):
+    config = yaml.safe_load((SCRIPT.parents[1] / f'deploy/cloud_run_gmp_{profile}.yaml').read_text())
+    rules = config['spec']['endpoints'][0]['metricRelabeling']
+
+    def kept(name):
+        labels = {'__name__': name}
+        for rule in rules:
+            value = ';'.join(labels.get(key, '') for key in rule['sourceLabels'])
+            if bool(re.fullmatch(rule['regex'], value)) != (rule['action'] == 'keep'):
+                return False
+        return True
+
+    assert kept('omi_batch_allowance_generation_changes_total')
+    assert kept('omi_batch_allowance_held_units')
+    assert kept('omi_batch_pipeline_projection_overlap_register')
+    assert not kept('omi_stt_cost_routing_ignored_deaths_total')
+    for suffix in ('bucket', 'sum', 'count'):
+        assert not kept('privacy_session_cycle_operations_' + suffix)
+        assert not kept('omi_batch_pipeline_inter_upload_gap_seconds_' + suffix)
+        assert kept('omi_batch_pipeline_upload_hold_age_seconds_' + suffix)
+
+
 def test_sync_scrape_retains_exporter_and_direct_sentinel_consumers():
     root = SCRIPT.parents[2]
     config = yaml.safe_load((root / 'backend/deploy/cloud_run_gmp_sync.yaml').read_text())
@@ -1679,3 +1702,20 @@ def test_conversation_latency_producer_samples_survive_sidecar_relabeling(profil
             value = ';'.join(sample if label == '__name__' else '' for label in rule['sourceLabels'])
             matched = re.fullmatch(rule['regex'], value) is not None
             assert matched == (rule['action'] == 'keep'), (profile, sample, rule['action'])
+
+
+@pytest.mark.parametrize('profile', ['sync', 'backend_sync', 'backend_integration'])
+def test_recovery_outcomes_and_visibility_survive_relabeling(profile):
+    config = yaml.safe_load((SCRIPT.parents[1] / f'deploy/cloud_run_gmp_{profile}.yaml').read_text())
+    rules = config['spec']['endpoints'][0]['metricRelabeling']
+    keep = [rule['regex'] for rule in rules if rule['action'] == 'keep' and rule['sourceLabels'] == ['__name__']]
+    for name in (
+        'omi_recovery_attempted_total',
+        'omi_recovery_succeeded_total',
+        'omi_recovery_failed_total',
+        'omi_recovery_last_success_timestamp_seconds',
+        'omi_summary_auto_retry_total',
+        'omi_conversations_v3_quarantined_pending_total',
+        'omi_conversations_v3_first_speech_to_visible_seconds_bucket',
+    ):
+        assert any(re.fullmatch(pattern, name) for pattern in keep), name

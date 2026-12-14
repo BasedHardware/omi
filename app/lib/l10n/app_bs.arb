@@ -327,7 +327,7 @@
     "@mergeConversations": {
         "description": "Merge dialog title"
     },
-    "mergeConversationsMessage": "Ovo će kombinovati {count} razgovora u jedan. Sav sadržaj će biti spojen i regenerisan.",
+    "mergeConversationsMessage": "Ovo će kombinovati {count} razgovora u jedan. Originalni razgovori će biti izbrisani i ne mogu se vratiti.",
     "@mergeConversationsMessage": {
         "description": "Merge confirmation message",
         "placeholders": {
@@ -563,10 +563,7 @@
     "@integrations": {
         "description": "Integrations menu item"
     },
-    "feedbackBug": "Povratna informacija / Bug",
-    "@feedbackBug": {
-        "description": "Feedback menu item"
-    },
+    "suggestFeature": "Predloži funkciju",
     "helpCenter": "Centar za pomoć",
     "@helpCenter": {
         "description": "Help center menu item"
@@ -1095,28 +1092,6 @@
             },
             "limit": {
                 "type": "int"
-            }
-        }
-    },
-    "wordsUsedThisMonth": "{used} od {limit} reči korišćene ovaj mesec",
-    "@wordsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
-            }
-        }
-    },
-    "insightsUsedThisMonth": "{used} od {limit} uvida dobijenih ovaj mesec",
-    "@insightsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
             }
         }
     },
@@ -5298,10 +5273,6 @@
     "@noSpecificDataAccessConfigured": {
         "description": "Message shown when app has no specific data access"
     },
-    "basicPlanDescription": "300 premium minuta + neograničeno na uređaju",
-    "@basicPlanDescription": {
-        "description": "Description of basic plan features in usage page"
-    },
     "minutes": "minute",
     "@minutes": {
         "description": "Unit label for minutes"
@@ -7045,10 +7016,6 @@
     "@cloudProvider": {
         "description": "Tab label for cloud provider option"
     },
-    "premiumMinutesInfo": "300 premium minuta mjesečno. Odaberite „Na uređaju“ za neograničenu besplatnu transkripciju.",
-    "@premiumMinutesInfo": {
-        "description": "Info about premium minutes"
-    },
     "viewUsage": "Prikaži upotrebu",
     "@viewUsage": {
         "description": "Link to view usage"
@@ -7155,10 +7122,6 @@
     "batteryDrainSignificantly": "Drenaža baterije će se značajno povećati.",
     "@batteryDrainSignificantly": {
         "description": "Warning about battery drain"
-    },
-    "premiumMinutesMonth": "300 premium minuta mjesečno. Odaberite „Na uređaju“ za neograničenu besplatnu transkripciju. ",
-    "@premiumMinutesMonth": {
-        "description": "Description of premium minutes quota"
     },
     "audioProcessedLocally": "Audio se obrađuje lokalno. Funkcioniše bez interneta, privatnije je, ali troši više baterije.",
     "@audioProcessedLocally": {
@@ -9316,6 +9279,7 @@
             }
         }
     },
+    "mcpSignInNeeded": "Za ovu vezu potrebna je nova prijava.",
     "mcpConnectionFailed": "Nije uspelo povezivanje na MCP server",
     "authorizingMcpServer": "Autorizacija u toku…",
     "whereDidYouHearAboutOmi": "Kako ste saznali za nas?",
@@ -10620,6 +10584,7 @@
     "noPeopleYet": "Još nema osoba",
     "deleteTasksTitle": "{count, plural, =1{Izbrisati 1 zadatak?} other{Izbrisati zadatke ({count})?}}",
     "tasksCountLabel": "{count, plural, =1{1 zadatak} other{Zadataka: {count}}}",
+    "homeUnresolvedTasks": "{count, plural, =1{Imate 1 nezavršen zadatak} other{Nezavršeni zadaci: {count}}}",
     "sharedTasksAdded": "{count, plural, =1{Dodan je 1 zadatak na vašu listu} other{Dodano zadataka na vašu listu: {count}}}",
     "sharedTasksAddButton": "{count, plural, =1{Dodaj 1 zadatak} other{Dodaj zadatke ({count})}}",
     "sharedTasksTitle": "{name} je podijelio/la {count, plural, =1{1 zadatak} other{zadatke ({count})}}",
@@ -12111,6 +12076,9 @@
     "referralClaimShort": "Preuzmi",
     "paymentDeclinedTitle": "Tvoja kartica je odbijena",
     "paymentDeclinedMonthlyMessage": "Ažuriraj karticu ili vrati {plan} za {price} mjesečno",
+    "paymentDeclinedAutoMonthlyMessage": "Vaše godišnje plaćanje od {yearly} nije prošlo. {date} ili kasnije prebacit ćemo vas na mjesečni plan po cijeni od {monthly} mjesečno. Ažurirajte karticu da ostanete na godišnjem ili otkažite u {settings}.",
+    "monthlyMoveTitle": "Sada ste na mjesečnom planu",
+    "monthlyMoveMessage": "{date} naplaćeno je {price} i plan se obnavlja mjesečno. Otkažite u {settings}. Za povrat novca pišite na {email}.",
     "trialChargeDeclinedMessage": "Vaš Omi plan nije počeo. Ažurirajte karticu da ga uključite.",
     "paymentDeclinedMessage": "Ažuriraj karticu da vratiš {plan}",
     "hasLinkedTasksLabel": "Ima povezane zadatke",
@@ -12131,12 +12099,13 @@
     "syncTooOldExplanation": "This recording is older than Omi's sync window, so Omi can't transcribe it. Download the audio to keep it, then delete it here.",
     "freeMinutesUsedTitle": "Iskorišteno {used} od {limit, plural, one{{limit} besplatne minute} other{{limit} besplatnih minuta}}",
     "freeMinutesResets": "Obnavlja se {date}",
-    "freeCapTitle": "Iskoristili ste {minutes} minuta za ovaj mjesec",
-    "freeCapBody": "Omi i dalje snima. Odaberite kako nastaviti s transkripcijom.",
+    "freeCapBody": "Omi i dalje snima.",
     "omiProPlanName": "Omi Pro",
     "freeCapProUnlimited": "Neograničena transkripcija u oblaku",
     "freeCapProAccuracy": "Najbolja tačnost",
     "freeCapProWaiting": "Transkribuje vaše snimke na čekanju",
+    "planChoiceRowTitle": "Omi i dalje snima",
+    "planChoiceRowSubtitle": "Odaberite kako nastaviti s transkripcijom",
     "freeCapPhoneSubtitle": "Besplatno. Ostaje uključeno dok se ne vratite.",
     "transcribingOnThisPhone": "Transkripcija na ovom telefonu",
     "getPro": "Uzmite Pro",
@@ -12329,7 +12298,7 @@
     "firstMemoryFreeTalkPhone": "Samo pričajte. Za sada Omi sluša preko vašeg telefona.",
     "consentPromiseEncrypted": "Šifrovani su tokom prenosa i pohrane.",
     "deviceUploadingQueue": "Otprema se {duration}",
-    "voiceProfileRecordingInProgress": "Omi trenutno snima razgovor. Prvo ga završite, pa se vratite da naučite Omi svom glasu.",
+    "voiceProfileRecordingInProgress": "Omi trenutno snima razgovor. Otvorite ga na vrhu ekrana Početna i dodirnite „Završi razgovor“, pa se vratite da naučite Omi svom glasu.",
     "speakerClipStop": "Zaustavi isječak",
     "localAudioKeepAlwaysSubtitle": "Svaki snimak ostaje na ovom telefonu.",
     "firstMemoryTranscriptPlaceholder": "Vaše riječi će se pojavljivati ovdje dok pričate.",
@@ -12649,6 +12618,11 @@
     "homeSampleConversationLine1": "Zdravo, ovdje stomatološka ordinacija. Moramo pomjeriti vaše čišćenje u četvrtak.",
     "homeSampleConversationLine2": "Petak bi mogao odgovarati. Provjerit ću i nazvati vas.",
     "homeSampleConversationLine3": "Može. Petak u 10 je slobodan. Nazovite do srijede i zadržat ćemo ga.",
+    "phoneOnlySavePreparing": "Priprema {done} od {total}",
+    "phoneOnlySavePartial": "Sačuvano: {saved} od {total} datoteka. Nije moguće pročitati: {failed}.",
+    "phoneOnlySaveNoSpace": "Nema dovoljno slobodnog prostora. Za čuvanje ovog zvuka potrebno je oko {gigabytes} GB.",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{1 snimku nije moguće povezati s vašim računom} other{Snimci koje nije moguće povezati s vašim računom: {count}}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{Možda potiče s drugog računa koji je korišten na ovom telefonu.} other{Možda potiču s drugog računa koji je korišten na ovom telefonu.}}",
     "phoneOnlyDownloadAll": "Preuzmi sve",
     "captureCheckSttKey": "Provjerite API ključ",
     "captureSttAudioRefused": "Dio audija nije prepisan",
@@ -12678,5 +12652,46 @@
     "deviceCalendarSynced": "Kalendar je sinhronizovan",
     "paywallTrialMonthlyNoTrial": "Bez besplatnog probnog perioda",
     "paywallTrialChargedToday": "{price}, naplaćuje se danas",
-    "paywallPlanHeadline": "Evo šta dobijate uz Omi Pro."
+    "paywallPlanHeadline": "Evo šta dobijate uz Omi Pro.",
+    "syncWaitingAutoRetry": "Vaš audio je sačuvan na ovom telefonu. Omi će i dalje pokušavati da ga otpremi automatski.",
+    "syncBackupChecking": "Omi provjerava je li server primio sav audio snimljen uživo.",
+    "syncDeleteWholeRecording": "Ovo će izbrisati sve audio fajlove u ovom snimku ({count}).",
+    "syncPhonePending": "{duration} na ovom telefonu bez potvrđene transkripcije",
+    "syncReviewRecordings": "Pregledaj snimke",
+    "syncPhoneReviewBody": "Poslati {duration} snimaka s ovog telefona u Omi na transkripciju? Ovo koristi minute u oblaku.",
+    "syncSendToCloud": "Pošalji u oblak",
+    "syncKeepOnPhone": "Zadrži na telefonu",
+    "syncPhoneReviewFailed": "Ovi snimci trenutno nisu dostupni za transkripciju u oblaku. Pokušajte ponovo kasnije.",
+    "checkingRecording": "Provjera snimanja…",
+    "noFailedRecordings": "Nema neuspjelih snimanja",
+    "reprocessShort": "Ponovo obradi",
+    "chatSourcesCount": "{count, plural, =1{1 izvor} other{{count} izvora}}",
+    "taskProjects": "Projekti",
+    "taskProjectUnknown": "Projekat nije dostupan",
+    "taskProjectNew": "Novi projekat",
+    "taskProjectRename": "Preimenuj projekat",
+    "taskProjectArchive": "Arhiviraj projekat",
+    "taskProjectRestore": "Vrati projekat",
+    "taskProjectAnchor": "Odaberite nedodijeljeni zadatak za početak ovog projekta.",
+    "taskProjectName": "Naziv projekta",
+    "taskProjectMove": "Premjesti u projekat",
+    "taskProjectError": "Nije uspjelo ažuriranje projekta. Pokušajte ponovo.",
+    "taskProjectLoadError": "Učitavanje projekata nije uspjelo.",
+    "taskProjectPartial": "Neke zadatke nije bilo moguće premjestiti. Provjerite da li projekat i zadaci dijele isti cilj.",
+    "taskProjectArchived": "Arhivirano",
+    "taskProjectMismatch": "Odaberite otvoreni projekat s istim ciljem.",
+    "taskProjectAuto": "Dodato u {name}",
+    "taskProjectCreateFailed": "Nije bilo moguće kreirati novi projekat. Ovaj zadatak možda već ima projekat.",
+    "projectCreateAction": "Kreiraj projekat",
+    "projectFirstTask": "Prvi zadatak",
+    "projectChooseTask": "Odaberi postojeći zadatak",
+    "projectNoProjects": "Još nema projekata",
+    "projectEmptyHint": "Grupišite povezane zadatke u projekat kako bi ostali zajedno.",
+    "projectAlreadyExists": "Projekat sa ovim nazivom već postoji.",
+    "projectArchivedHint": "Vratite ovaj projekat prije dodavanja zadataka.",
+    "projectSavedTaskRetry": "Zadatak je sačuvan. Pokušajte ponovo da biste završili kreiranje projekta.",
+    "projectUseTask": "Koristi ovaj zadatak",
+    "projectChooseTitle": "Odaberi zadatak",
+    "projectCreatedFeedback": "Projekat je kreiran",
+    "taskProjectPickerTitle": "Projekat"
 }

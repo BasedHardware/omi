@@ -49,6 +49,12 @@ RECONCILES = Counter('omi_conversations_v3_reconciles_total', 'Builder and proce
 BLOCKED = Counter(
     'omi_conversations_v3_blocked_total', 'Deterministic reconcile conflicts parked behind owner backoff', ['reason']
 )
+SET_ASIDE = Counter(
+    'omi_conversations_v3_set_aside_total',
+    'Pending recordings a park set aside from seeding so the rest of the backlog is placed, by blocked reason; '
+    'outcome full is a park whose list had no room',
+    ['reason', 'outcome'],
+)
 END_LOCK_WAIT_SECONDS = Histogram(
     'omi_conversations_v3_end_lock_wait_seconds',
     'Seconds the builder pass of a user End spent getting the account builder lock, by how it ended: free '
@@ -96,6 +102,10 @@ WINDOW_CAP_CUTS = Counter(
     'omi_conversations_v3_window_cap_cuts_total', 'Cap boundaries that created a successor in a live projection'
 )
 ADOPTED = Counter('omi_conversations_v3_adopted_total', 'Existing derived rows adopted as a replanned prior')
+QUARANTINED_PENDING = Counter(
+    'omi_conversations_v3_quarantined_pending_total',
+    'Stale pending recordings set aside at each sweep, including owners with other runnable work',
+)
 PENDING_AGE = Histogram(
     'omi_conversations_v3_pending_age_seconds', 'Pending recording age', buckets=(60, 300, 600, 1800, 3600, 86400)
 )
@@ -142,7 +152,7 @@ def observe_projection_rows(rows, existing, now):
             and (prior.get('home_hidden') or prior.get('home_hidden_reason') != 'wearer_recognition_uncertain')
         ):
             safe_metric(lambda: UNCERTAIN_SHOWN.inc())
-        if row['id'] not in existing:
+        if not row.get('home_hidden') and (row['id'] not in existing or prior.get('home_hidden')):
             safe_metric(lambda: VISIBLE_LATENCY.observe(max(0, (now - row['started_at']).total_seconds())))
 
 
@@ -647,6 +657,11 @@ for method in ('legacy', 'script_aware'):
         WORD_FLOOR_COMPLETIONS.labels(method, floor)
 
 MODEL_CALLS = Counter('omi_conversations_v3_model_calls_total', 'Metered model calls', ['kind'])
+# The first explicit open of a v3 conversation (first_open.py), by its age since it ended.
+FIRST_OPEN_AGES = ('lt1h', '1to24h', '1to7d', 'gt7d')
+FIRST_OPENS = Counter('omi_conversations_v3_first_opens_total', 'v3 conversations opened for the first time', ['age'])
+for age in FIRST_OPEN_AGES:
+    FIRST_OPENS.labels(age)
 # visited: the stored outline was in the list as main writes it. kept: only experiment outline_keep_stored
 # kept it, and the pass would otherwise have asked the model (a call saved). kept_open: kept, on a stretch
 # that is not ready for an outline, where main shows a placeholder instead.

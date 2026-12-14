@@ -176,6 +176,7 @@ RECEIPT_PAYLOAD_BODY_DIGESTS = {
 }
 
 BODY_DIGEST = {
+    'database.record_pushd_inventory.marked_conversations': 'd68bf7d9b962eaa98138a2c3ad4b95949d05314c527241e4ab12ba1f528687b4',
     'database.conversation_list_bookmarks._fill_in_snapshot': '50c842c5c69dc854070988d475e5af4cb7d6100829734092abbe80c760bba507',
     'database.conversation_list_bookmarks.fill_offset_page': '418ffd0e97c467e4616d125c99c6831b5d95364a5ec9c500a30a5f048bcb3a7f',
     'database.conversation_list_bookmarks._shadow': '3edea4cca2261ba22b920920281c3b29b0944c46e2a1d29a2ab76786b5a331ae',
@@ -191,7 +192,9 @@ BODY_DIGEST = {
     'utils.support.retention._select_conversations': 'f36920350f4e3a557e0e474e8801ae414c21ce67203e0627f7a39ba820243d16',
     'database.conversations_v3_live._recent_window_query': '6f2c323bfa8df890362c6bdc4796182a70e4c704376bcb4944358560b12edc75',
     'database.conversations_v3._oldest_pending': 'e2da208a3dcbae7d7c7c59335883b422e27dc71c9cfae51568883aa452bcfc57',
-    'database.conversations_v3.commit_projection': '77dbadecf2b05f363b8f8fef5f316d76792a77c95e9588f3bfa61f732d226718',
+    'database.conversations_v3._pending_started_between': 'af14329acd9cc36912cc6202c2e3a3db8d90acd3cf1aa4633a03df6c5c292a77',
+    'database.conversations_v3.record_blocked': 'c73455e69bb8ed411f8bccb7af58e914b91ebf4f452f8792be1d39916c469b1e',
+    'database.conversations_v3.commit_projection': '4812e60921a4fa863efaf3d195c73b1f49e4816d2187b5d8be4cf0ea861b0e61',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': '662c759fc79795f0851e0b18082b7dcb006e109253e45ba1fde2190d542bddf8',
     'database.batch_privacy_dead_letter_stock.publish_dead_letter_stock': '95836f087ba8b4a8087b7b15f85c14f4f370844024fa786fff25a0d761d90617',
@@ -230,7 +233,7 @@ BODY_DIGEST = {
     'database.workstreams.FirestoreWorkstreams.list_for_goal': 'bd79c36663771be0de8291ef0e13a3b72f1c765a995427f3e56be3ebea1e66b3',
     'database.workstreams.FirestoreWorkstreams.list_open': 'd8ccef4a6a4fafbf57a4905c0b96e0640df502ef136d1d209b8af0c3176516dc',
     'database.lifecycle_metrics_queries._where': '51d3e38b20df6800101fbf671471d2538c487d9c702698c6a9ad221c43f89a79',
-    'database.batch_pipeline_store.FirestoreStore.ready_for_capacity': '4f2c98eae70c58a7556d13627d4c8186737d6a12b2d5f62538bdc2b3b53ea640',
+    'database.batch_pipeline_store.FirestoreStore.ready_for_capacity': 'bc3e99b5cb4b5c16a5798c797c156c0a2c64161d5f5ae37b2466365ddb10e9fa',
     'database.batch_pipeline_store.FirestoreStore.oldest_admissible_ready': '293687cc6708d7ab2f673cb2984e6bb8cbfe581fa526db8c1040fd011dc00107',
     'database.batch_pipeline_store.FirestoreStore.aged_ready': '6abad08ce99a709aa262fa609c2c64274f92f2522a28585d3fb0dfab5633ebe4',
     'database.batch_pipeline_projection_release.release_page': '15ce4bf78a33ea401c5eeb56e895c088a75ffc45471d268784f7f174e6474f30',
@@ -289,7 +292,8 @@ BODY_DIGEST = {
     # Re-reviewed: the early user-finish admission judges the snapshot already held; no collection query
     # (cohort mode adds one cached point read of the owner's rollout_cohorts document).
     # Re-reviewed 2026-12-10: adds a Redis delete of the compressed app catalog; queries unchanged.
-    'database.user_data_deletion.purge_user_subtree': 'cc25b24e1b76bf5f74315814787c214da35962c5efcb470938acb46316ccd36a',
+    # Re-reviewed 2026-12-11 (SCA-8468): purges plugin_user_state/{uid} by point delete; queries unchanged.
+    'database.user_data_deletion.purge_user_subtree': 'ad8007b2f5f6243272fd832a93b305839bca12600e7f975a6ae07fe2f67a892d',
     'database.conversation_finalization_jobs._create_or_get_finalization_intent_txn': '32e9d1df9a003088ca0cd292b25195c2225223b515627ab40d5e637ba2c11257',
     'database.durable_queue_age._publish_queue_ages': '58e66cfc32f39bdc2e9b1e6c805d18599c1ff14be8dbcff68eadc23506656d9b',
     'database.firestore_query_types.FirestoreQuerySpec.build': '2c26a157a8e87be2bcfef668e3bd5cdc0a9c0d96e0b56bada98c30741c8be01a',
@@ -322,8 +326,8 @@ BODY_DIGEST = {
     # Reviewed 2026-11-15: bounded reconcile-page operator CLI, not a serving caller.
     'database.jobstore.reconcile._primary_keys': '47158c3d453cda1ca78ea73d191f342a72e677bb2012ac67ee0c172f4e673cc8',
     'database.jobstore.reconcile.process_page': '0a7c1c343f8a0397e152558629477f9d0127e9e10a73fa829c7863d7209a0eea',
-    'database.pinecone_partition_state._uncertain_mutations_are_deletes': '6b08a953074c2ae24cc1cf503ee5ae2e32049b62d3446e11248d5f72253b162d',
-    'database.pinecone_partition_state.uncertain_mutations_are_deletes': '49b0052e3a4aeb004ae9680393cd599fe972e1716ec3089a9ac163c445c6d384',
+    'database.pinecone_partition_state._uncertain_mutations_allow_account_purge': '190362434ac85bbaadef2007c13692aaece20a2070acd1ec6e75ecc81e7382eb',
+    'database.pinecone_partition_state.uncertain_mutations_allow_account_purge': 'c37ffc7ae1271725c605d026e965aea4034837e6d12a67e978d03a02a62bc9a0',
 }
 
 # Retained application entry-point recipes. Their query bodies now belong to
@@ -732,7 +736,7 @@ _add(
         'database.processing_attention.list_items',
         base={'uid': UID},
         domains={'limit': [None, 100], 'start_after': [None, 'doc-1']},
-        neutrals={'hide_aged': (True, 'in-memory age filter after the same bounded active-item scan')},
+        neutrals={'scan_limit': (100, 'bounds consumption of the same active-item scan')},
     )
 )
 _add(
@@ -1149,7 +1153,12 @@ _add(
         'database.chat.add_app_message',
         base={'text': 'shape-text', 'app_id': 'app-1', 'uid': UID},
         domains={'conversation_id': [None, 'conv-1']},
-        neutrals={'proactivity_item_id': (None, 'internal message mapping only; does not change query shape')},
+        neutrals={
+            'proactivity_item_id': (None, 'internal message mapping only; does not change query shape'),
+            'request_id': (None, 'ownership fencing only; does not change query shape'),
+            'owner_token': (None, 'ownership fencing only; does not change query shape'),
+            'owner_epoch': (None, 'durable ownership fence only; does not change chat-session query shape'),
+        },
     )
 )
 _add(
@@ -1374,6 +1383,17 @@ _add(
     )
 )
 _add(DriverEntry('database.conversation_finalization_jobs.get_finalization_job_summary'))
+for _queue_age_read, _queue_age_reason in (
+    ('_walk', 'Called by the summary; later pages only add start_after on the same created_at order.'),
+    ('queue_ages', 'Called by the summary; the walk and one COUNT over two equalities.'),
+):
+    _add(
+        CoveredByEntry(
+            f'database.finalization_queue_age.{_queue_age_read}',
+            ('database.conversation_finalization_jobs.get_finalization_job_summary',),
+            _queue_age_reason,
+        )
+    )
 _add(DriverEntry('database.transcript_part_retirement.sweep_due_parts', base={'now': T0}))
 
 _add(
@@ -2906,6 +2926,47 @@ _add(
 )
 _add(DriverEntry('database.notifications.get_newest_conversation', base={'uid': UID}))
 _add(DriverEntry('database.notifications.get_paid_plan_users', base={'limit': 20000}))
+_add(
+    DriverEntry(
+        'database.notifications.get_conversations_from',
+        base={'uid': UID, 'limit': 100},
+        domains={'since': [None, datetime(2026, 12, 1, tzinfo=timezone.utc)]},
+    )
+)
+_add(
+    DriverEntry(
+        'database.notifications.iter_conversations_seen',
+        base={
+            'uid': UID,
+            'since': datetime(2026, 12, 1, tzinfo=timezone.utc),
+            'until': datetime(2026, 12, 2, tzinfo=timezone.utc),
+            'limit': 100,
+        },
+    )
+)
+_add(
+    DriverEntry(
+        'database.notifications.capture_since',
+        base={
+            'uid': UID,
+            'silent_since': datetime(2026, 11, 29, tzinfo=timezone.utc),
+            'day_ago': datetime(2026, 11, 30, tzinfo=timezone.utc),
+            'now': datetime(2026, 12, 1, tzinfo=timezone.utc),
+        },
+        patchers=(_stub('utils.sync.stage.current_stage', 'prod'),),
+    )
+)
+_add(
+    DriverEntry(
+        'database.skip_day_silence_push.get_pendant_rows',
+        base={
+            'source': 'omi',
+            'since': datetime(2026, 12, 1, tzinfo=timezone.utc),
+            'until': datetime(2026, 12, 2, tzinfo=timezone.utc),
+            'limit': 5000,
+        },
+    )
+)
 _add(DriverEntry('database.summary_ready_push.get_first_conversations', base={'uid': UID, 'limit': 100}))
 _add(DriverEntry('database.summary_ready_push.has_fresh_summary', base={'uid': UID, 'since': 1764950400.0}))
 _add(
@@ -3756,6 +3817,26 @@ for entry in (
         body_digest=BODY_DIGEST['database.conversations_v3._oldest_pending'],
     ),
     CoveredByEntry(
+        'database.conversations_v3._pending_started_between',
+        covered_by=('database.conversations_v3._head_check',),
+        reason='Builds the indexed page of pending recordings that started in a time window; _head_check executes it.',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.conversations_v3._pending_started_between'],
+    ),
+    CoveredByEntry(
+        'database.conversations_v3.record_blocked',
+        covered_by=('database.conversations_v3._head_check',),
+        reason='The park itself is a fenced point transaction on the builder lease plus field-masked point reads '
+        'of the listed ids. Its one query is the alone-in-time check (#27655), run by _head_check before the '
+        'transaction and only for an attributed closure-budget park that could set its head aside, with '
+        'CONVERSATIONS_V3_HEAD_SET_ASIDE on. Re-reviewed 2026-12-09 (#27655): a target_deleted park whose commit '
+        'named its head takes the same run and the same check; a set-aside for it clears the backoff in the same '
+        'lease update. Size parks also read one attention document by deterministic id per newly held source '
+        'before writing it. No additional query or index.',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.conversations_v3.record_blocked'],
+    ),
+    CoveredByEntry(
         'database.conversations_v3.commit_projection',
         covered_by=(
             'database.conversations_v3.merge_donors_have_tasks',
@@ -3809,7 +3890,10 @@ for entry in (
         'commit fence already read, and the tombstone lookup keeps the ids it found for the park log; the same '
         'transactional point reads and point updates, no new query. The new-id existence read also keeps what it '
         'found for the target_exists park log; on that refusal it reads every new id instead of stopping at the first. '
-        'Re-reviewed 2026-12-11 (#27655/#28074): SIZE_HELD recordings patch claims only and keep pending/purge fields; no new query.',
+        'A target_deleted refusal also names, from the plan and the tombstone reads it already made, the recordings '
+        'that feed the deleted ids (Conflict.feeders, Conflict.head). No new read. '
+        'Re-reviewed 2026-12-11 (#27655/#28074): SIZE_HELD recordings patch claims only and keep pending/purge fields; no new query. '
+        'Re-reviewed 2026-12-12: failed first splits reuse inline sizes for quarantine without additional reads.',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.conversations_v3.commit_projection'],
     ),
@@ -3832,7 +3916,7 @@ _add(
         neutrals={'limit': (2, 'uncertain_count + 1 overflow bound; not filter-affecting')},
     )
 )
-for _name in ('_uncertain_mutations_are_deletes', 'uncertain_mutations_are_deletes'):
+for _name in ('_uncertain_mutations_allow_account_purge', 'uncertain_mutations_allow_account_purge'):
     _add(
         CoveredByEntry(
             f'database.pinecone_partition_state.{_name}',
