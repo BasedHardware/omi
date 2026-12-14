@@ -6345,6 +6345,11 @@ def assign_sync_conversation(
                 # Nothing was written. Reassign as an unbound unit; the transaction
                 # still skips a denied row offered as candidate or live overlap.
                 target_id = None
+                incoming = {
+                    k: v
+                    for k, v in incoming.items()
+                    if k not in ('_sync_discovered_target', '_sync_lineage_binding', '_batch_require_live_target')
+                }
                 candidate_id = _unbound_candidate_id(uid, incoming)
                 if (incoming.get('client_device_id') and live_overlap_enabled()) or shadow_or_serve(
                     'CAPTURE_COVERAGE_MODE'
@@ -6475,6 +6480,7 @@ def get_closest_conversation_to_timestamps(
     user_sync_enabled: Optional[bool] = True if exclude_recording_denied else None
     if exclude_recording_denied and any(
         isinstance(conversation, dict)
+        and eligible_merge_target(conversation)
         and conversation.get('record_lane_owner') == 'batch_live_v1'
         and not recording_policy_denies(conversation, True)
         for conversation in conversations

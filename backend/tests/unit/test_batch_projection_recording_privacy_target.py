@@ -1342,3 +1342,151 @@ def test_e2e_discovered_redirected_plain_carrier_and_explicit_plain_target_repla
     assert projector_exp._persist_read('seg-1', job_e, entry_e, binding_e, claimed=True) is not PRIVACY_HELD
     assert store_exp.ref('results', 'seg-1').get().to_dict()['projection']['conversation_id'] != 'plain-carrier'
     assert client_exp.rows[('users', binding_e.owner_id, 'conversations', 'denied-ancestor')] == before_denied_exp
+
+
+def test_assign_sync_conversation_retry_strips_discovered_flags_for_live_overlap_and_denied_ancestor(monkeypatch):
+    uid = 'u'
+
+    def _wire_client(client: QueryCapableStrictFirestore) -> None:
+        monkeypatch.setattr(_client_db, 'db', client)
+        monkeypatch.setattr(_client_db, '_firestore_client', client)
+        monkeypatch.setattr(conversations_db, 'db', client)
+        monkeypatch.setattr(conversations_db, 'prepare_conversation_for_read', lambda data, _uid: data)
+        monkeypatch.setattr(conversations_db, 'get_conversation_photos', lambda _uid, cid: [])
+        monkeypatch.setattr(conversations_db, 'index_sync_assignment', lambda *args, **kwargs: None)
+        monkeypatch.setattr(conversations_db, 'stop_quiet_check_for_conversation', lambda *args, **kwargs: None)
+
+    def _validate(client: QueryCapableStrictFirestore):
+        def _check(transaction, planned):
+            assert_batch_write_allowed(
+                client,
+                transaction,
+                uid,
+                conversation_ids=[planned['id'], *(planned.get('sync_merged_from') or [])],
+            )
+
+        return _check
+
+    # Case A: discovered target is denied, and the unbound retry's live_overlap discovery returns a
+    # plain sync_live_target carrier whose sync_merged_from includes a denied batch_live_v1 ancestor.
+    # Because _sync_discovered_target was stripped before the retry, assign_sync_conversation must
+    # not raise a second uncaught SyncDiscoveredTargetDenied; it replans cleanly around both rows.
+    client_a = QueryCapableStrictFirestore()
+    client_a.rows[('users', uid)] = {'data_protection_level': 'standard', 'private_cloud_sync_enabled': False}
+    denied_discovered = _batch_live_row('denied-discovered', 1000, private_cloud_sync_enabled=True)
+    denied_ancestor = _batch_live_row('denied-ancestor', 900, private_cloud_sync_enabled=True)
+    live_carrier = _plain_row(
+        'live-overlap-carrier',
+        1000,
+        text='Live carrier with denied ancestor.',
+        client_device_id='pendant',
+        status='completed',
+        has_content=True,
+        sync_live_target=True,
+        sync_merged_from=['denied-ancestor'],
+    )
+    client_a.rows[('users', uid, 'conversations', 'denied-discovered')] = deepcopy(denied_discovered)
+    client_a.rows[('users', uid, 'conversations', 'denied-ancestor')] = deepcopy(denied_ancestor)
+    client_a.rows[('users', uid, 'conversations', 'live-overlap-carrier')] = deepcopy(live_carrier)
+    _wire_client(client_a)
+    monkeypatch.setattr(
+        conversations_db,
+        'find_sync_live_overlap_candidates',
+        lambda _user_ref, _incoming: ['live-overlap-carrier'],
+    )
+    before_a = deepcopy(client_a.rows)
+    incoming_a = dict(
+        chunk('sync-retry-a', 1000, text='Speech after discovered target denied.'),
+        client_device_id='pendant',
+        data_protection_level='standard',
+        _sync_discovered_target=True,
+        _sync_lineage_binding='stamp_fallback',
+        _batch_require_live_target=True,
+    )
+    conv_a, created_a, _ = conversations_db.assign_sync_conversation(
+        uid,
+        incoming_a,
+        target_id='denied-discovered',
+        firestore_client=client_a,
+        validate_plan=_validate(client_a),
+        exclude_recording_denied=True,
+    )
+    assert created_a is True
+    assert conv_a['id'] not in {'denied-discovered', 'denied-ancestor', 'live-overlap-carrier'}
+    assert (
+        client_a.rows[('users', uid, 'conversations', 'denied-discovered')]
+        == before_a[('users', uid, 'conversations', 'denied-discovered')]
+    )
+    assert (
+        client_a.rows[('users', uid, 'conversations', 'denied-ancestor')]
+        == before_a[('users', uid, 'conversations', 'denied-ancestor')]
+    )
+    assert (
+        client_a.rows[('users', uid, 'conversations', 'live-overlap-carrier')]
+        == before_a[('users', uid, 'conversations', 'live-overlap-carrier')]
+    )
+
+    # Case B: stale _sync_lineage_binding='stamp_fallback' from the dropped discovered target must
+    # not leak onto an eligible live_overlap target adopted on the retry (even across a >300s span).
+    client_b = QueryCapableStrictFirestore()
+    client_b.rows[('users', uid)] = {'data_protection_level': 'standard', 'private_cloud_sync_enabled': False}
+    denied_discovered_b = deepcopy(denied_discovered)
+    denied_discovered_b['finished_at'] = denied_discovered_b['started_at'] + timedelta(seconds=500)
+    client_b.rows[('users', uid, 'conversations', 'denied-discovered')] = denied_discovered_b
+    live_clean = _plain_row(
+        'live-overlap-clean',
+        1000,
+        text='Clean live overlap.',
+        client_device_id='pendant',
+        status='completed',
+        has_content=True,
+        sync_live_target=True,
+    )
+    client_b.rows[('users', uid, 'conversations', 'live-overlap-clean')] = deepcopy(live_clean)
+    _wire_client(client_b)
+    monkeypatch.setattr(
+        conversations_db,
+        'find_sync_live_overlap_candidates',
+        lambda _user_ref, _incoming: ['live-overlap-clean'],
+    )
+    incoming_b = dict(
+        chunk('sync-retry-b', 1005, text='Long speech overlapping clean live row.'),
+        client_device_id='pendant',
+        data_protection_level='standard',
+        _sync_discovered_target=True,
+        _sync_lineage_binding='stamp_fallback',
+        _batch_require_live_target=True,
+    )
+    incoming_b['finished_at'] = incoming_b['started_at'] + timedelta(seconds=400)
+    incoming_b['transcript_segments'][0]['end'] = 400.0
+    conv_b, created_b, _ = conversations_db.assign_sync_conversation(
+        uid,
+        incoming_b,
+        target_id='denied-discovered',
+        firestore_client=client_b,
+        validate_plan=_validate(client_b),
+        exclude_recording_denied=True,
+    )
+    assert created_b is False
+    assert conv_b['id'] == 'live-overlap-clean'
+
+
+def test_get_closest_fenced_skips_user_doc_read_for_ineligible_batch_live_neighbors(monkeypatch):
+    uid = 'u'
+    client = QueryCapableStrictFirestore()
+    client.rows[('users', uid)] = {'data_protection_level': 'standard', 'private_cloud_sync_enabled': False}
+    deleted_live = dict(_batch_live_row('deleted-live', 1000, private_cloud_sync_enabled=True), deleted=True)
+    v3_live = dict(_batch_live_row('v3-live', 1005, private_cloud_sync_enabled=True), v3_derived=True)
+    plain = _plain_row('plain-neighbor', 1040, text='Eligible plain neighbor.')
+    client.rows[('users', uid, 'conversations', 'deleted-live')] = deleted_live
+    client.rows[('users', uid, 'conversations', 'v3-live')] = v3_live
+    client.rows[('users', uid, 'conversations', 'plain-neighbor')] = plain
+    monkeypatch.setattr(_client_db, 'db', client)
+    monkeypatch.setattr(_client_db, '_firestore_client', client)
+    monkeypatch.setattr(conversations_db, 'db', client)
+
+    client.read_counts.clear()
+    closest = conversations_db.get_closest_fenced_conversation_to_timestamps(uid, 1000, 1010)
+    assert closest is not None
+    assert closest['id'] == 'plain-neighbor'
+    assert client.read_counts[('users', uid)] == 0
