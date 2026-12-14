@@ -83,7 +83,28 @@ def test_token_preservation_interleaves_commits_and_hour_roll():
     writer.clock = lambda: next_hour
     assert writer.tick() and tokens(store) == 2  # Heartbeat never resets the durable count.
     assert merge(store, next_hour) and tokens(store) == 1
-    assert row(store)['window'] == int(next_hour // 3600)
+    assert store.rows['backlog_release', 'tokens-00']['window'] == int(next_hour // 3600)
+
+
+def test_usage_metric_is_the_sum_and_a_failed_read_never_stops_the_writer(monkeypatch, caplog):
+    store = MemoryStore()
+    writer = authority(store, config=WriterConfig(True, 'open', 5000, 0, 'all'))
+    used, window = Mock(), Mock()
+    monkeypatch.setattr('utils.batch_pipeline.backlog_heartbeat.TOKENS_USED', used)
+    monkeypatch.setattr('utils.batch_pipeline.backlog_heartbeat.WINDOW', window)
+    hour = int(NOW // 3600)
+    for key, count in (('tokens-02', 3), ('tokens-09', 4)):
+        put(store, 'backlog_release', key, {'window': hour, 'tokens_used': count})
+    put(store, 'backlog_release', 'tokens-15', {'window': hour - 1, 'tokens_used': 50})
+    assert writer.tick()
+    used.set.assert_called_once_with(7)
+    window.set.assert_called_once_with(hour)
+    monkeypatch.setattr(
+        'utils.batch_pipeline.backlog_heartbeat.spent', Mock(side_effect=ServiceUnavailable('synthetic'))
+    )
+    assert writer.tick() and writer.tick() and not writer.failed
+    used.set.assert_called_once()
+    assert 'outcome=spend_unread exception_type=ServiceUnavailable' in caplog.text
 
 
 def test_stopping_heartbeat_closes_at_exactly_180_seconds():

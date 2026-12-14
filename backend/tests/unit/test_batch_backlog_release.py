@@ -55,7 +55,9 @@ def merge(store, now=NOW, owner='synthetic', depth=0):
 
 
 def tokens(store):
-    return store.run(lambda tx: tx.get('backlog_release', 'gate'))['tokens_used']
+    """Every stored count, whatever its hour: older revisions count on the gate, this one beside it."""
+    keys = ('gate', *gate.TOKEN_KEYS)
+    return sum(store.run(lambda tx, key=key: tx.get('backlog_release', key)).get('tokens_used', 0) for key in keys)
 
 
 def test_rate_fresh_is_free_and_rollover(monkeypatch):
@@ -149,12 +151,13 @@ def test_only_the_heartbeat_rolls_the_budget_hour(monkeypatch):
     monkeypatch.setattr(gate, 'REFUSED', refused)
     assert merge(store, later - 1) is None and merge(store, later + 5) is None  # A fast clock opens nothing.
     refused.labels.assert_called_with('rate')
-    put(store, 'backlog_release', 'gate', {**store.rows['backlog_release', 'gate'], 'updated_at': later})
+    rolled = {**store.rows['backlog_release', 'gate'], 'updated_at': later}
+    put(store, 'backlog_release', 'gate', rolled)
     assert merge(store, later - 1) is None  # A clock behind the heartbeat is refused.
     refused.labels.assert_called_with('stale')
     assert merge(store, later)['segment_id'] == 'a' and merge(store, later + 5)['segment_id'] == 'b'
-    row = store.rows['backlog_release', 'gate']
-    assert (row['window'], row['tokens_used'], row['updated_at']) == (int(later // 3600), 2, later)
+    assert store.rows['backlog_release', 'tokens-00'] == {'window': int(later // 3600), 'tokens_used': 2}
+    assert store.rows['backlog_release', 'gate'] == rolled  # A release never writes the gate.
     assert merge(store, later + 5) is None
     refused.labels.assert_called_with('rate')
 
@@ -199,7 +202,7 @@ def test_gate_read_latency_counts_toward_expiry_on_every_attempt(reason, retry, 
 
             def delayed_get(table, key):
                 row = get(table, key)
-                if table == 'backlog_release':
+                if (table, key) == ('backlog_release', 'gate'):
                     reads.append(True)
                     elapsed[0] += 0 if retry and len(reads) == 1 else 5
                 return row
@@ -363,19 +366,19 @@ def test_atomic_abort_and_retry(retry, monkeypatch):
         try:
             return run(abort_once)
         except Aborted:
-            assert tokens_original() == 0
+            assert tokens(original) == 0
             if not retry:
                 raise
             return run(abort_once)
 
-    tokens_original = lambda: run(lambda tx: tx.get('backlog_release', 'gate'))['tokens_used']
+    original = Mock(run=run)
     monkeypatch.setattr(store, 'run', wrapped)
     if retry:
-        assert merge(store)['backlog_release'] is True and tokens_original() == 1
+        assert merge(store)['backlog_release'] is True and tokens(original) == 1
     else:
         with pytest.raises(Aborted):
             merge(store)
-        assert tokens_original() == 0 and ('results', 'a') not in store.rows
+        assert tokens(original) == 0 and ('results', 'a') not in store.rows
 
 
 @pytest.mark.parametrize('metered', [True, False])
@@ -414,3 +417,67 @@ def test_simulated_flood_preserves_fresh_priority_and_hourly_cap(metered, monkey
                 )
         assert released == (2 if metered else 24)
         assert tokens(store) == (2 if metered else 0)
+
+
+def counted(store, rate, used=0):
+    """Open the gate at ``rate`` with ``used`` tokens already counted on it by an older revision."""
+    opened(store)
+    store.rows['backlog_release', 'gate'].update(rate_per_hour=rate, tokens_used=used)
+    return gate.Gate.parse(store.rows['backlog_release', 'gate'])
+
+
+def take(store, open_gate, pick):
+    return store.run(lambda tx: gate.spend(tx, open_gate, pick))
+
+
+@pytest.mark.parametrize('rate,documents', [(1, 1), (60, 1), (119, 1), (120, 2), (5000, 16)])
+def test_count_documents_grow_with_the_rate(rate, documents):
+    store, pick = MemoryStore(), Mock(return_value=0)
+    assert take(store, counted(store, rate), pick) is None
+    pick.assert_called_once_with(documents)
+
+
+@pytest.mark.parametrize('rate,used', [(2, 0), (967, 0), (967, 960), (967, 967), (5000, 4990)])
+def test_shares_add_up_to_exactly_what_is_left_of_the_hour(rate, used):
+    store = MemoryStore()
+    open_gate = counted(store, rate, used)
+    granted = 0
+    for index in range(min(16, max(1, rate // 60))):
+        while take(store, open_gate, lambda _: index) is None:
+            granted += 1
+    assert granted == rate - used and tokens(store) == rate
+    assert gate.spent(store, open_gate) == rate
+
+
+def test_releases_of_different_owners_write_different_documents():
+    """The gate is read by every release and written by none, so only equal picks can contend."""
+    store = MemoryStore()
+    open_gate = counted(store, 5000)
+    before = deepcopy(store.rows['backlog_release', 'gate'])
+    for index in (3, 11):
+        assert take(store, open_gate, lambda _: index) is None
+    written = {key for table, key in store.rows if table == 'backlog_release'}
+    assert written == {'gate', 'tokens-03', 'tokens-11'} and store.rows['backlog_release', 'gate'] == before
+
+
+@pytest.mark.parametrize(
+    'row',
+    [
+        {'window': int(NOW // 3600), 'tokens_used': -1},
+        {'window': int(NOW // 3600), 'tokens_used': '1'},
+        {'window': int(NOW // 3600), 'tokens_used': True},
+        {'window': int(NOW // 3600) + 1, 'tokens_used': 0},
+        {'tokens_used': 0},
+        {'window': 0, 'tokens_used': 0, 'note': 'unknown field'},
+    ],
+)
+def test_an_untrusted_count_is_closed_and_never_repaired(row, monkeypatch):
+    store = MemoryStore()
+    ready(store, 'a')
+    opened(store)
+    put(store, 'backlog_release', 'tokens-00', row)
+    before = deepcopy(store.rows)
+    refused = Mock()
+    monkeypatch.setattr(gate, 'REFUSED', refused)
+    assert merge(store) is None and store.rows == before
+    refused.labels.assert_called_with('closed')

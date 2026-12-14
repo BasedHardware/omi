@@ -1,5 +1,9 @@
 # Metered provider backlog release
 
+Since 2026-12-14 releases count on the `tokens-NN` documents, not on the gate: see
+[the count documents note](2026-12-14-backlog-release-count-documents.md). Where this note says a release writes
+the gate, read the count document.
+
 Provider backlog release previously allowed every ready held row through when its legacy release switch was true, subject to the existing catch-up depth.
 The default-on `BATCH_PIPELINE_BACKLOG_RELEASE_METER_ENABLED` now requires an uncached gate read and hourly token increment inside the fresh-selection commit transaction. Fresh commits never read this document or spend tokens; provider backlog keeps capture order within its owner and still obeys catch-up depth. Missing, closed, stale (age at least 180 seconds), exhausted, out-of-reach or unreadable gates refuse backlog without a hold marker. Read failures record fallback telemetry; transaction contention propagates to the store retry. The result carries `backlog_release: true` only for a metered commit, and observed commits and bounded refusal reasons have count metrics. These process counters can undercount a lost reply or process exit; token accounting is durable.
 
