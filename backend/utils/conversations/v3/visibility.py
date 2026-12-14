@@ -162,29 +162,35 @@ def _owner_speech(segment):
 
 
 def _fragment_words(row):
-    """``_words`` as ``hide_fragments`` weighs them (``CONVERSATIONS_V3_JUNK_LOOP_GUARDS``): a card with no recognised
-    or hand-labelled owner speech, labelled with a spaced language (never ``multi`` or none), whose unspaced-script letters come
-    slower than ``pre_filter.ISLAND_MAX_RATE`` a second over the card, counts only its other words. That is the sparse
-    script a recognizer writes over near-silence (``pre_filter``'s islands), here also when speaker resolution
-    abstained, so the transcript keeps it but Home does not list it as speech. Real speech in that script is denser."""
+    """``_words`` as ``hide_fragments`` weighs them (``CONVERSATIONS_V3_JUNK_LOOP_GUARDS``); the transcript keeps
+    every word, only Home's count changes. A one- or two-word loop (``pre_filter.SHORT_REPEAT_MIN_RUN``+ copies) said
+    by anyone not recognised or hand-labelled as the owner counts once: ``pre_filter`` collapses it only for speakers
+    positively proved not the owner, so a loop whose identity is unresolved ("Takk." forty times) still reaches here
+    whole. Then a card with no recognised or hand-labelled owner speech, labelled with a spaced language (never
+    ``multi`` or none), whose unspaced-script letters come slower than ``pre_filter.ISLAND_MAX_RATE`` a second over
+    the card, counts only its other words. That is the sparse script a recognizer writes over near-silence
+    (``pre_filter``'s islands), here also when speaker resolution abstained. Real speech in that script is denser."""
     from utils.conversations.v3 import pre_filter
     from utils.conversations.v3.word_floor import text_word_count
 
-    words = _words(row)
+    if not junk_loop_guards_enabled():
+        return _words(row)
+    segments = [s for s in row.get('transcript_segments') or [] if isinstance(s, dict)]
+
+    def loops(segment):
+        return not (
+            pre_filter.default_is_owner(segment)
+            or segment.get('speaker_label_source') in pre_filter.MANUAL_LABEL_SOURCES
+        )
+
+    counted, _ = pre_filter.collapse_short_runs(segments, loops)
+    texts = [pre_filter.collapse_text(str(s.get('text') or ''), short=loops(s))[0] for s in counted]
+    words = sum(text_word_count(text) for text in texts)
     span = _span(row)
     language = str(row.get('language') or '').lower().replace('_', '-').split('-')[0]
-    segments = [s for s in row.get('transcript_segments') or [] if isinstance(s, dict)]
-    if (
-        not junk_loop_guards_enabled()
-        or span is None
-        or language in {'', 'multi', *pre_filter.UNSPACED_LANGUAGES}
-        or any(
-            pre_filter.default_is_owner(s) or s.get('speaker_label_source') in pre_filter.MANUAL_LABEL_SOURCES
-            for s in segments
-        )
-    ):
+    if span is None or language in {'', 'multi', *pre_filter.UNSPACED_LANGUAGES} or not all(map(loops, segments)):
         return words
-    split = [pre_filter.script_split(str(s.get('text') or '')) for s in segments]
+    split = [pre_filter.script_split(text) for text in texts]
     script = sum(letters for letters, _ in split)
     seconds = (span[1] - span[0]).total_seconds()
     if not script or seconds <= 0 or script / seconds >= pre_filter.ISLAND_MAX_RATE:

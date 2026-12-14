@@ -44,12 +44,16 @@ anyway: a card locks only after a silence at least as long as the join's pause l
 
 ## Recognizer loops and sparse script (`CONVERSATIONS_V3_JUNK_LOOP_GUARDS`)
 
-- `pre_filter`: a clause of one or two words said 8 or more times in a row by speakers other than the owner keeps
-  one copy. This applies inside a segment and across consecutive segments that say nothing else. Runs of 3 to 7
-  copies ("yeah. yeah. yeah.") are backchannel and stay. Clauses of three or more words keep the existing rule of 3.
-  A clause in unspaced script (はい, 对) never collapses here: in Japanese and Chinese it is real backchannel.
-- `visibility.hide_fragments`: a listed short card counts only its non-script words against the 20-word fragment
-  floor when it has no recognised or hand-labelled owner speech, carries a spaced-language label (never `multi` or
+- `pre_filter`: a clause of one or two words said 8 or more times in a row by speakers positively proved not the
+  owner (`_positively_not_owner`, the #27687 rule) keeps one copy. This applies inside a segment and across
+  consecutive segments that say nothing else. A segment whose speaker identity is unresolved keeps every copy: it
+  may be the owner's real speech. Runs of 3 to 7 copies ("yeah. yeah. yeah.") are backchannel and stay. Clauses of
+  three or more words keep the existing rule of 3. A clause in unspaced script (はい, 对) never collapses here: in
+  Japanese and Chinese it is real backchannel.
+- `visibility.hide_fragments`: a listed short card counts such a loop once against the 20-word fragment floor when
+  no recognised or hand-labelled owner said it, unresolved speakers included ("Takk." ×40, card 973da180). The
+  transcript keeps every copy; the card leaves Home, hidden, not deleted. It also counts only its non-script words
+  when it has no recognised or hand-labelled owner speech, carries a spaced-language label (never `multi` or
   none, so mixed-language and unlabelled speech keep every word), and has unspaced-script letters arriving slower than 1.5 a second (`pre_filter.ISLAND_MAX_RATE`) over the card.
   This covers the cards where speaker resolution abstained, which `pre_filter`'s islands leave in. The transcript
   keeps the text.
@@ -69,11 +73,13 @@ ended, backfilled and user-curated cards (a user title, a star, photos) never re
 ## Background the outline describes as a recording is media (`CONVERSATIONS_V3_MEDIA_FROM_OUTLINE_WORDS`)
 
 A `background` chapter whose own outline title or line names a recording is passed to `visibility.project` as
-`media`. A played-audio source names one by itself (advertisement, narration, announcer, audio guide, lyrics,
-sign-off, train or station announcement: `planner._MEDIA_SOURCE`). Media a real talk also discusses (video,
-podcast, broadcast, documentary, music, film: `_MEDIA_TOPIC`) counts only beside a cue that it is being heard
-(audio, audible, playing, clip, review, on screen: `_MEDIA_HEARD`). So "They plan the product video", a real talk
-the outline mislabels as background, stays a listed conversation under the wearer-uncertain rule. The card is hidden, kept, retrievable and out of
+`media`. Only played audio nobody discusses as a topic names one by itself (audio guide or tour, museum audio, a
+train, station, platform, subway, airport, flight, boarding or public-address announcement: `planner._MEDIA_SOURCE`).
+Media a real talk also discusses (video, podcast, broadcast, documentary, music, film, advertisement, voice-over,
+narration, narrator, announcer, sign-off, lyrics: `_MEDIA_TOPIC`) counts only beside a cue that it is being heard
+(audio, audible, playing, clip, review, on screen: `_MEDIA_HEARD`). So "They plan the product video" and
+"Advertisement campaign brainstorm", real talks the outline mislabels as background, stay listed conversations under
+the wearer-uncertain rule. The card is hidden, kept, retrievable and out of
 the life graph. Before this rule, the wearer-uncertain rule promoted such a chapter to a listed conversation. The
 stored `outline_kind` stays as the outline said, and a card stored as such media stays media when a later pass
 re-plans it from its stored title. "Video call" is not media. The word list is English, so a non-English outline

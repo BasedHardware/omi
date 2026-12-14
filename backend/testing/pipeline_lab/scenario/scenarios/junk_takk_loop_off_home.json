@@ -1,6 +1,6 @@
 {
   "name": "junk_takk_loop_off_home",
-  "description": "Quiet-audio recognizer loop, synthetic (incident shape 02-junk-noise-hallucination/07: eleven minutes of \"Takk.\" made a card). Non-owner speech says the one-word clause \"Takk.\" about forty times across seventeen segments, with a laugh and an \"Okay.\" between. The run collapses to one copy (pre_filter SHORT_REPEAT_MIN_RUN, CONVERSATIONS_V3_JUNK_LOOP_GUARDS), so the card falls under the 20-word fragment floor and leaves Home; the conversation and its recording are kept.",
+  "description": "Quiet-audio recognizer loop, synthetic (incident shape 02-junk-noise-hallucination/07: eleven minutes of \"Takk.\" made a card). Speech whose speaker identity is unresolved (as on card 973da180) says the one-word clause \"Takk.\" about forty times across seventeen segments, with a laugh and an \"Okay.\" between. Unresolved speech may be the wearer, so the projected transcript keeps every copy (pre_filter collapses short loops only for speakers positively proved not the owner); Home counts the loop once (visibility._fragment_words, CONVERSATIONS_V3_JUNK_LOOP_GUARDS). In the lab the card is also a hollow envelope (over ten minutes, under fifty words), which hides it first; the fragment-floor path is unit-tested. The conversation and its recording are kept.",
   "origins": [
     {
       "id": "O",
@@ -148,7 +148,7 @@
         "T"
       ],
       "on_home": false,
-      "max_words": 20,
+      "min_words": 30,
       "holders": 1
     },
     {

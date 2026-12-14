@@ -18,43 +18,70 @@ def said(text, start, end, **extra):
     return {'text': text, 'start': start, 'end': end, 'is_user': False, 'speaker': 'SPEAKER_00', **extra}
 
 
+def other(text, start, end, **extra):
+    # Speaker resolution positively proved this is not the wearer.
+    return said(text, start, end, speaker_identity_status='not_user', **extra)
+
+
 # --- c. one- and two-word recognizer loops ---------------------------------------------------------------------------
 
 
-def takk_card():
+def takk_card(speaker=said):
     # The 12-13 shape: eleven minutes of "Takk." in seventeen segments, a laugh and an "Okay." in between.
-    segments = [said('Takk. ' * 10 + 'フフフ。 Takk. Okay. Takk.', 0.0, 40.0)]
-    segments += [said('Takk.', 40.0 + 40 * i, 42.0 + 40 * i) for i in range(14)]
-    segments += [said('Takk. Okay.', 620.0, 625.0), said('Takk. Takk.', 680.0, 690.0)]
+    segments = [speaker('Takk. ' * 10 + 'フフフ。 Takk. Okay. Takk.', 0.0, 40.0)]
+    segments += [speaker('Takk.', 40.0 + 40 * i, 42.0 + 40 * i) for i in range(14)]
+    segments += [speaker('Takk. Okay.', 620.0, 625.0), speaker('Takk. Takk.', 680.0, 690.0)]
     return segments
 
 
-def test_long_run_of_a_one_word_clause_keeps_one_copy():
-    kept, removed = pre_filter.collapse_segments(takk_card())
+def test_non_owner_long_run_of_a_one_word_clause_keeps_one_copy():
+    kept, removed = pre_filter.collapse_segments(takk_card(other))
     assert [s['text'] for s in kept] == ['Takk. フフフ。 Takk. Okay. Takk.', 'Takk.', 'Takk. Okay.', 'Takk. Takk.']
     assert removed == 22
 
 
+@pytest.mark.parametrize('status', [None, 'unknown', 'ambiguous', 'no_match'])
+def test_unresolved_short_loop_keeps_every_copy_in_the_projection(status):
+    # It may be the wearer: an unresolved "No." eight times is kept word for word, in one segment or across eight.
+    extra = {'speaker_identity_status': status} if status else {}
+    across = [said('No.', i, i + 1, **extra) for i in range(8)]
+    assert pre_filter.collapse_segments(across) == (across, 0)
+    inside = [said('No. ' * 8, 0, 8, **extra)]
+    assert pre_filter.collapse_segments(inside) == (inside, 0)
+    takk = takk_card(lambda *args: said(*args, **extra))
+    assert pre_filter.collapse_segments(takk) == (takk, 0)
+
+
 def test_unspaced_script_backchannels_never_collapse():
-    # A wearer whose identity resolution abstained says はい through a listener's turn: real Japanese speech.
-    segments = [said('はい。', 2.0 * i, 2.0 * i + 1) for i in range(10)]
+    # A listener says はい through the wearer's turn: real Japanese speech.
+    segments = [other('はい。', 2.0 * i, 2.0 * i + 1) for i in range(10)]
     kept, removed = pre_filter.collapse_segments(segments)
     assert (len(kept), removed) == (10, 0)
 
 
-def test_takk_card_leaves_home_as_a_fragment():
-    kept, _ = pre_filter.collapse_segments(takk_card())
+@pytest.mark.parametrize('speaker', [said, other], ids=['unresolved', 'non_owner'])
+def test_takk_card_leaves_home_as_a_fragment(speaker):
+    kept, _ = pre_filter.collapse_segments(takk_card(speaker))
     row = card('takk', 690, kept)
+    if speaker is said:  # unresolved: the projection keeps all forty copies; only Home's count takes one
+        assert visibility._words(row) >= visibility.UNCERTAIN_FRAGMENT_WORDS
     assert visibility.hide_fragments([row], {}) == ['takk']
+    assert row['transcript_segments'] == kept  # Home only: hidden, not rewritten
+
+
+def test_owner_loop_counts_every_word_on_home():
+    row = card('yes', 60, [said('Yes. ' * 25, 0, 60, is_user=True)])
+    assert visibility.hide_fragments([row], {}) == []
 
 
 @pytest.mark.parametrize('text', ['yeah. yeah. yeah.', 'Okay. ' * 7, 'Thank you. ' * 7])
 def test_backchannel_under_the_run_length_stays(text):
-    assert pre_filter.collapse_text(text) == (text, 0)
+    assert pre_filter.collapse_text(text, short=True) == (text, 0)
 
 
-def test_two_word_clause_loop_collapses():
-    assert pre_filter.collapse_text('Thank you. ' * 8) == ('Thank you.', 7)
+def test_two_word_clause_loop_collapses_only_when_short_loops_are_allowed():
+    assert pre_filter.collapse_text('Thank you. ' * 8, short=True) == ('Thank you.', 7)
+    assert pre_filter.collapse_text('Thank you. ' * 8) == ('Thank you. ' * 8, 0)
 
 
 def test_owner_short_loop_is_never_collapsed():
@@ -63,16 +90,18 @@ def test_owner_short_loop_is_never_collapsed():
 
 
 def test_short_run_across_segments_stops_at_other_speech():
-    segments = [said('Takk.', i, i + 1) for i in range(5)] + [said('Where is the station?', 5, 7)]
-    segments += [said('Takk.', 8 + i, 9 + i) for i in range(5)]
+    segments = [other('Takk.', i, i + 1) for i in range(5)] + [other('Where is the station?', 5, 7)]
+    segments += [other('Takk.', 8 + i, 9 + i) for i in range(5)]
     assert pre_filter.collapse_segments(segments) == (segments, 0)
 
 
 def test_junk_loop_guards_off_restores_short_loops(monkeypatch):
     monkeypatch.setenv('CONVERSATIONS_V3_JUNK_LOOP_GUARDS', 'off')
-    assert pre_filter.collapse_text('Takk. ' * 12) == ('Takk. ' * 12, 0)
-    segments = [said('Takk.', i, i + 1) for i in range(12)]
+    assert pre_filter.collapse_text('Takk. ' * 12, short=True) == ('Takk. ' * 12, 0)
+    segments = [other('Takk.', i, i + 1) for i in range(12)]
     assert pre_filter.collapse_segments(segments) == (segments, 0)
+    row = card('takk', 690, takk_card())
+    assert visibility.hide_fragments([row], {}) == []
 
 
 # --- c. sparse script with no recognised owner (resolution abstained) ------------------------------------------------
@@ -210,9 +239,10 @@ def test_stale_overview_reset_off_keeps_inherited_notes(monkeypatch):
     'title,line',
     [
         ('Foldable iPhone Review Video', ''),
-        ('Space elevator', 'A scripted advertisement presents a space elevator.'),
+        ('Space elevator', 'A scripted advertisement for a space elevator plays.'),
         ('Whitney museum audio', 'Narration about colour theory.'),
         ('Next stop', 'A train announcement names the next station.'),
+        ('Train announcement on the platform', ''),
         ('Shipbreaking in Bangladesh', 'A documentary segment about ship recycling.'),
     ],
 )
@@ -231,6 +261,8 @@ def test_background_named_as_a_recording_is_media(title, line):
         {'kind': 'background', 'title': 'Launch video plan', 'line': 'They plan the product video.'},
         {'kind': 'background', 'title': 'Podcast launch plan', 'line': 'They plan the first podcast episode.'},
         {'kind': 'background', 'title': 'Commercial terms', 'line': 'Speakers discuss the movie budget.'},
+        {'kind': 'background', 'title': 'Advertisement campaign brainstorm', 'line': 'They pitch slogans.'},
+        {'kind': 'background', 'title': 'Narrator casting', 'line': 'They pick a voice-over artist.'},
         {'kind': 'voice_work', 'title': 'Video script dictation', 'line': ''},
     ],
 )

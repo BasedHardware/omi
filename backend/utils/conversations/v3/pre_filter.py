@@ -14,10 +14,12 @@ Mandarin measures 3.0 characters a second at its 10th percentile. A card in an u
 segment whose speaker identity is still unresolved (``unknown``, ``ambiguous``, or ``no_match`` without an owner
 voiceprint comparison) keeps it.
 
-A clause of one or two words said ``SHORT_REPEAT_MIN_RUN`` or more times in a row by speakers other than the owner
-(``Takk.`` forty times over eleven minutes of quiet audio) is a recognizer loop too, not a conversation: it keeps one
-copy, inside a segment and across consecutive segments that say nothing else
-(``CONVERSATIONS_V3_JUNK_LOOP_GUARDS``, default on). Fewer copies are real backchannel and stay.
+A clause of one or two words said ``SHORT_REPEAT_MIN_RUN`` or more times in a row by speakers positively proved not
+the owner (``Takk.`` forty times over eleven minutes of quiet audio) is a recognizer loop too, not a conversation: it
+keeps one copy, inside a segment and across consecutive segments that say nothing else
+(``CONVERSATIONS_V3_JUNK_LOOP_GUARDS``, default on). A segment whose identity is unresolved keeps every copy (it may be
+the owner's real speech); Home's fragment floor counts such a loop once instead (``visibility._fragment_words``).
+Fewer copies are real backchannel and stay.
 """
 
 from __future__ import annotations
@@ -104,11 +106,12 @@ def collapse_script_loop(text: str) -> tuple[str, int]:
     return (collapsed, removed) if removed else (text, 0)
 
 
-def _min_run(key: str) -> float:
-    """Copies in a row that prove a loop of the normalized clause ``key``; infinity when none can."""
+def _min_run(key: str, short: bool) -> float:
+    """Copies in a row that prove a loop of the normalized clause ``key``; infinity when none can. A clause under
+    REPEAT_MIN_WORDS words is a loop only when ``short`` allows it."""
     if text_word_count(key) >= REPEAT_MIN_WORDS:
         return REPEAT_MIN_RUN
-    return SHORT_REPEAT_MIN_RUN if junk_loop_guards_enabled() else float('inf')
+    return SHORT_REPEAT_MIN_RUN if short and junk_loop_guards_enabled() else float('inf')
 
 
 def short_loop_unit(text: str) -> tuple[str, int] | None:
@@ -119,9 +122,10 @@ def short_loop_unit(text: str) -> tuple[str, int] | None:
     return keys[0], len(keys)
 
 
-def collapse_text(text: str) -> tuple[str, int]:
+def collapse_text(text: str, *, short: bool = False) -> tuple[str, int]:
     """``(text, removed)``: runs of REPEAT_MIN_RUN+ identical clauses (>= REPEAT_MIN_WORDS words) kept once, and
-    an unpunctuated script loop (``collapse_script_loop``) kept once."""
+    an unpunctuated script loop (``collapse_script_loop``) kept once. With ``short``, a run of SHORT_REPEAT_MIN_RUN+
+    copies of a shorter clause is kept once too."""
     looped, loops = collapse_script_loop(text)
     clauses = [clause for clause in _CLAUSES.findall(looped or '') if clause.strip()]
     if len(clauses) < REPEAT_MIN_RUN:
@@ -135,7 +139,7 @@ def collapse_text(text: str) -> tuple[str, int]:
         while end < len(clauses) and normalize(clauses[end]) == key:
             end += 1
         run = end - index
-        if key and run >= _min_run(key):
+        if key and run >= _min_run(key, short):
             out.append(clauses[index])
             removed += run - 1
         else:
@@ -189,24 +193,24 @@ def _script_islands(
     return islands
 
 
-def _collapse_short_runs(segments: list[Any], is_owner: Callable[[Any], bool]) -> tuple[list[Any], int]:
-    """``(segments, removed)``: a run of consecutive non-owner segments that say nothing but one short clause
-    (``short_loop_unit``) with SHORT_REPEAT_MIN_RUN+ copies in all keeps its first segment, holding one copy. A clause
-    in unspaced script never collapses here."""
+def collapse_short_runs(segments: list[Any], loops: Callable[[Any], bool]) -> tuple[list[Any], int]:
+    """``(segments, removed)``: a run of consecutive segments that ``loops`` admits and that say nothing but one
+    short clause (``short_loop_unit``) with SHORT_REPEAT_MIN_RUN+ copies in all keeps its first segment, holding one
+    copy. A clause in unspaced script never collapses here."""
     kept: list[Any] = []
     removed = 0
     index = 0
     while index < len(segments):
         segment = segments[index]
         unit = None
-        if isinstance(segment, Mapping) and not is_owner(segment):
+        if isinstance(segment, Mapping) and loops(segment):
             unit = short_loop_unit(str(segment_field(segment, 'text', '') or ''))
             if unit and has_unspaced_script(unit[0]):
                 unit = None  # はい / 对 backchannels are real speech in Japanese and Chinese; never collapsed here
         end, copies = index + 1, unit[1] if unit else 0
         while unit and end < len(segments):
             other = segments[end]
-            if not isinstance(other, Mapping) or is_owner(other):
+            if not isinstance(other, Mapping) or not loops(other):
                 break
             more = short_loop_unit(str(segment_field(other, 'text', '') or ''))
             if more is None or more[0] != unit[0]:
@@ -233,10 +237,15 @@ def collapse_segments(
     """``(segments, removed)``: sparse script islands of a Latin-script card are left out (``_script_islands``;
     ``language`` is the card's, ``owner_compared`` is True when a resolved receipt compared the owner voiceprint),
     intra-segment loops collapse, then runs of 3+ consecutive non-owner segments with the same text keep their first.
-    Owner segments pass untouched (and end a run)."""
+    Owner segments pass untouched (and end a run). One- and two-word loops collapse only in segments positively not
+    the owner (``_positively_not_owner``)."""
+
+    def proven(segment: Any) -> bool:
+        return _positively_not_owner(segment, is_owner, owner_compared)
+
     islands = _script_islands(segments, is_owner, language, owner_compared=owner_compared)
     remaining = [segment for position, segment in enumerate(segments) if position not in islands]
-    remaining, removed = _collapse_short_runs(remaining, is_owner) if junk_loop_guards_enabled() else (remaining, 0)
+    remaining, removed = collapse_short_runs(remaining, proven) if junk_loop_guards_enabled() else (remaining, 0)
     kept: list[Any] = []
     removed += len(islands)
     run_key, run_len = None, 0
@@ -246,7 +255,7 @@ def collapse_segments(
             run_key, run_len = None, 0
             continue
         text = str(segment_field(segment, 'text', '') or '')
-        collapsed, inner = collapse_text(text) if isinstance(segment, Mapping) else (text, 0)
+        collapsed, inner = collapse_text(text, short=proven(segment)) if isinstance(segment, Mapping) else (text, 0)
         if inner:
             # Only a mapping row (the planner's projection) is rewritten; other rows keep their text uncounted.
             removed += inner

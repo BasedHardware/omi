@@ -730,18 +730,18 @@ def ending_cut(finished_at, cuts, silence_gap):
 
 # Words with which the outline itself says a passive chapter is a recording, not people in the room. The outline's
 # own title and line, never the transcript: a background chapter that names one is media (``media_kind``).
-# A source of played audio: names a recording by itself.
+# Played audio that nobody talks about as a topic: names a recording by itself.
 _MEDIA_SOURCE = re.compile(
-    r'\b(?:advertisements?|voice-?overs?|narrations?|narrators?|announcers?|audio (?:guide|tour)s?|museum audio|'
-    r'sign-?offs?|lyrics|(?:train|station|platform|subway|airport|flight|boarding|public address) announcements?)\b',
+    r'\b(?:audio (?:guide|tour)s?|museum audio|'
+    r'(?:train|station|platform|subway|airport|flight|boarding|public address) announcements?)\b',
     re.IGNORECASE,
 )
-# Media that a real talk also discusses ("They plan the launch video"): a recording only beside a cue that it is
-# being heard (``_MEDIA_HEARD``).
+# Media that a real talk also discusses ("They plan the launch video", "Advertisement campaign brainstorm"): a
+# recording only beside a cue that it is being heard (``_MEDIA_HEARD``).
 _MEDIA_TOPIC = re.compile(
     r'\b(?:videos?(?! ?(?:calls?|chats?|meetings?|conferenc\w*))|commercials?|broadcasts?|podcasts?|audiobooks?|'
     r'documentar(?:y|ies)|trailers?|livestreams?|songs?|music|television|tv|films?|movies?|gameplay|game (?:audio|clip)s?|'
-    r'performers?|comedians?)\b',
+    r'performers?|comedians?|advertisements?|voice-?overs?|narrations?|narrators?|announcers?|sign-?offs?|lyrics)\b',
     re.IGNORECASE,
 )
 _MEDIA_HEARD = re.compile(
@@ -755,8 +755,8 @@ _NOTES_FIELDS = ('overview', 'sections', 'participants', 'gist')
 
 def media_kind(window, existing=None):
     """The window's kind for Home: ``media`` for a ``background`` chapter whose outline title or line names a
-    recording (``CONVERSATIONS_V3_MEDIA_FROM_OUTLINE_WORDS``): a played-audio source, or media named beside a cue
-    that it is being heard, never a talk about media. Wearer uncertainty then never lists it as a conversation. Hidden like every media card, kept and retrievable. A card stored as such media stays media
+    recording (``CONVERSATIONS_V3_MEDIA_FROM_OUTLINE_WORDS``): a played announcement or audio guide, or media
+    (video, advertisement, narration, …) named beside a cue that it is being heard, never a talk about media. Wearer uncertainty then never lists it as a conversation. Hidden like every media card, kept and retrievable. A card stored as such media stays media
     when a later pass re-plans it from its stored title. Every other kind is the outline's."""
     kind = window.get('outline_kind', window['kind'])
     if kind != 'background' or not media_from_outline_words_enabled():
