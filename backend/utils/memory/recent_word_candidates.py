@@ -21,7 +21,6 @@ RECENT_SCAN_LIMIT = 100
 def recent_exact_word_memory_ids(
     uid: str,
     query: str,
-    *,
     limit: int,
     db_client: Any,
     device_scope_request: Optional[DeviceScopeRequest] = None,
