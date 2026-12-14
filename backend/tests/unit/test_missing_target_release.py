@@ -658,3 +658,104 @@ def test_each_owner_edit_keeps_the_card_from_joins_and_undo(monkeypatch, field):
     lane.client.rows[('users', T.OWNER, 'conversations', cid)].update(_edit(field))
     assert lane.why('b') == 'near_existing'
     assert run(lane, 'undo')['changed'] == {'user_edited': 1}
+
+
+def test_retry_titles_preserves_server_dispatch_and_sends_wake(monkeypatch):
+    """A title retry keeps the projection service's stored dispatch binding (never shell env) and wakes it."""
+    from database.enrichment_outbox_schema import ENRICHMENT_OUTBOX_COLLECTION, key as outbox_key
+    from database.outbox_firestore import FirestoreEnrichmentOutbox
+    from utils.enrichment import outbox as enrichment_outbox
+
+    lane = account(monkeypatch, [('lone', T.CAPTURE_AT, 10.0)])
+    assert lane.release(unit='lone')
+    lane.assign('lone')
+    ((cid, _),) = lane.conversations_of_owner().items()
+    handler = f'https://backend-sync.run.app{enrichment_outbox.HANDLER_PATHS[0]}'
+    server_dispatch = {
+        'queue': 'projects/based-hardware/locations/us-central1/queues/enrichment',
+        'handler': handler,
+        'audience': handler,
+        'invoker_sa': 'invoker@based-hardware.iam.gserviceaccount.com',
+    }
+    key = outbox_key(T.OWNER, cid)
+    now = T.CAPTURE_AT + 1000.0
+    lane.client.rows[(ENRICHMENT_OUTBOX_COLLECTION, key)] = {
+        'uid': T.OWNER,
+        'conversation_id': cid,
+        'dormant': True,
+        'dispatch': server_dispatch,
+        'version': 1,
+    }
+    monkeypatch.setenv('SYNC_TASKS_ENRICHMENT_QUEUE', 'projects/wrong/locations/x/queues/bogus')
+    monkeypatch.setenv('SYNC_TASKS_HANDLER_URL', 'https://wrong.example.com/enrich')
+    woken = []
+    monkeypatch.setattr(FirestoreEnrichmentOutbox, '_wake', lambda self, row: woken.append(dict(row)))
+
+    assert command._retry_title_tx(lane.client, T.OWNER, cid, T.RUN, now) == 'enqueued'
+    stored = lane.client.rows[(ENRICHMENT_OUTBOX_COLLECTION, key)]
+    assert stored['dispatch'] == server_dispatch and not stored.get('dormant')
+    assert len(woken) == 1 and woken[0]['task_token'] == stored['task_token']
+
+
+@pytest.mark.parametrize(
+    'deferral',
+    [
+        {'deferred_reason': 'privacy_backoff'},
+        {'claim_attempts': 1},
+    ],
+)
+def test_retry_titles_does_not_override_deliberate_deferral(monkeypatch, deferral):
+    """An open obligation with a deliberate deferral or prior attempt keeps its future due_at."""
+    from database.enrichment_outbox_schema import ENRICHMENT_OUTBOX_COLLECTION, key as outbox_key
+
+    lane = account(monkeypatch, [('lone', T.CAPTURE_AT, 10.0)])
+    assert lane.release(unit='lone')
+    lane.assign('lone')
+    ((cid, _),) = lane.conversations_of_owner().items()
+    key = outbox_key(T.OWNER, cid)
+    now = T.CAPTURE_AT + 1000.0
+    future = now + 600.0
+    lane.client.rows[(ENRICHMENT_OUTBOX_COLLECTION, key)] = {
+        'uid': T.OWNER,
+        'conversation_id': cid,
+        'dormant': False,
+        'due_at': future,
+        'version': 1,
+        **deferral,
+    }
+    assert command._expedite_title_tx(lane.client, T.OWNER, cid, T.RUN, now) is False
+    assert lane.client.rows[(ENRICHMENT_OUTBOX_COLLECTION, key)]['due_at'] == future
+
+
+def test_retry_titles_resets_stall_counter_when_obligations_settle(monkeypatch):
+    """A slow sweep that settles cards across more than STALL_SECONDS total polls does not stall."""
+    from database.enrichment_outbox_schema import ENRICHMENT_OUTBOX_COLLECTION, key as outbox_key
+
+    lane = account(monkeypatch, [('a', T.CAPTURE_AT, 10.0), ('b', T.CAPTURE_AT + 7200, 10.0)])
+    T.title_replies(monkeypatch, [TITLE, TITLE])
+    for unit in ('a', 'b'):
+        assert lane.release(unit=unit)
+        lane.assign(unit)
+    cids = sorted(lane.conversations_of_owner())
+    now = T.CAPTURE_AT + 10000.0
+    half = int(command.STALL_SECONDS / command.POLL_SECONDS * 0.7)
+    poll = [0]
+
+    def slow_wait(_seconds):
+        poll[0] += 1
+        if poll[0] == half:
+            T.process_automatically(lane, monkeypatch, cids[0])
+            lane.client.rows[(ENRICHMENT_OUTBOX_COLLECTION, outbox_key(T.OWNER, cids[0]))]['dormant'] = True
+        elif poll[0] == 2 * half:
+            T.process_automatically(lane, monkeypatch, cids[1])
+            lane.client.rows[(ENRICHMENT_OUTBOX_COLLECTION, outbox_key(T.OWNER, cids[1]))]['dormant'] = True
+
+    result = command.retry_titles(lane.projector.store, T.OWNER, T.RUN, clock=lambda: now, wait=slow_wait)
+    assert result['stop'] is None and poll[0] == 2 * half
+
+
+def test_hidden_untitled_card_is_not_counted_as_untitled():
+    assert (
+        command.card_state({'home_hidden': True, 'home_hidden_reason': 'relevance_discarded', 'structured': {}})
+        == 'hidden'
+    )

@@ -1810,6 +1810,32 @@ def test_new_speech_never_joins_an_undone_card(undone):
         assert not result.get('home_hidden') and RUN_FIELD not in result
 
 
+@pytest.mark.parametrize('with_neighbour', [False, True])
+def test_same_chunk_reupload_never_overwrites_an_undone_card(with_neighbour):
+    """A re-upload whose deterministic id collides with a two-piece undone card must be superseded, never
+    overwriting the undone card via transaction.set or duplicating its speech into an adjacent card."""
+    from tests.unit.test_sync_cross_job_assignment import chunk, intake
+    from utils.sync.assignment_errors import SyncAssignmentSuperseded
+
+    store = StrictFirestore()
+    intake(store, chunk('placed', 1000, text=' '.join([f'first{i}' for i in range(200)])))
+    placed = ('users', 'u', 'conversations', 'placed')
+    store.rows[placed][RUN_FIELD] = RUN
+    intake(store, chunk('second', 1035, text=' '.join([f'second{i}' for i in range(200)])))
+    store.rows[placed].update(home_hidden=True, home_hidden_reason='placement_undone')
+    before_placed = deepcopy(store.rows[placed])
+    before_near = None
+    if with_neighbour:
+        intake(store, chunk('near', 1075, text=' '.join([f'near{i}' for i in range(100)])))
+        before_near = deepcopy(store.rows[('users', 'u', 'conversations', 'near')])
+
+    with pytest.raises(SyncAssignmentSuperseded):
+        intake(store, chunk('placed', 1000, text=' '.join([f'first{i}' for i in range(200)])))
+    assert store.rows[placed] == before_placed
+    if with_neighbour:
+        assert store.rows[('users', 'u', 'conversations', 'near')] == before_near
+
+
 def test_a_deletion_of_unknown_time_keeps_every_piece_held(monkeypatch):
     """A tombstone stored with an empty created_at may hold speech from any time."""
     lane = build_lane(monkeypatch, [('unit', CAPTURE_AT, DURATION)])

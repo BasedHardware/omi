@@ -1,6 +1,7 @@
 """Bounded metadata reads behind missing-target placement: nearby deletions, rows in the unit's time, neighbours.
 
-No transcript or title is read. Each read is one indexed query with a small limit.
+No transcript or conversation title is read (user-edit markers including ``user_corrections`` are selected to guard
+joins). Each read is one indexed query with a small limit.
 A full page of deletions or rows answers ``None`` ("cannot rule out"), so the caller keeps the unit held.
 """
 

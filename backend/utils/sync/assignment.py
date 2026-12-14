@@ -56,11 +56,13 @@ from utils.conversations.recorded_time import recorded_span, sync_recorded_end, 
 from utils.conversations.relevance import sync_intake_decision
 from utils.conversations.terminal_relevance import stamp_terminal_decision
 from utils.conversations.smart_merge_policy import user_managed as _policy_user_managed
+from database.conversation_idle_policy import UNDO_HIDE_REASON
 from utils.sync.assignment_policy import (
     apply_idle_contribution,
     fragment_rule,
     needs_fragment_review as needs_fragment_review,
     placed_donors,
+    undone_anchor,
 )
 from utils.batch_pipeline.live_projection import replace_record
 from utils.sync.capture_repeat_evidence import capture_covered_indices
@@ -698,6 +700,8 @@ def assign_in_transaction(
                     speech_interval=speech_interval,
                     custody_anchor=custody_anchor,
                 )
+        if undone_anchor(matched, incoming, own_id):
+            raise SyncAssignmentSuperseded('sync anchor was undone')
         if placed := placed_donors(matched, canonical, incoming):
             # A placed row's quiet speech never folds into a row without its mark (missing-target placement).
             return plan(
@@ -717,6 +721,8 @@ def assign_in_transaction(
             raise SyncAssignmentConflict(
                 'isolated privacy target is not appendable', subtype=Reason.PROVENANCE_MISMATCH
             )
+        if created and (canonical in excluded or (load(canonical) or {}).get('home_hidden_reason') == UNDO_HIDE_REASON):
+            raise SyncAssignmentSuperseded('sync anchor was undone')
         if created and tombstoned(canonical):
             # User deletion hard-deletes the row, so `own` cannot fence it. A
             # re-upload segmented like the original reproduces the deleted

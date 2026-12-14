@@ -160,9 +160,9 @@ from utils.llm.model_constants import LUNA_MODEL
 
 logger = logging.getLogger(__name__)
 
+from database.owner_edit_fields import ACTION_ITEMS_EDIT_REVISION, EVENTS_EDIT_REVISION
+
 conversations_collection = 'conversations'
-ACTION_ITEMS_EDIT_REVISION = 'user_action_items_revision'
-EVENTS_EDIT_REVISION = 'user_events_revision'
 
 
 _LIFECYCLE_FIELDS = frozenset({'status', 'discarded'})

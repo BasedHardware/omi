@@ -30,6 +30,14 @@ def fragment_rule(segments: list[dict]) -> tuple[Optional[str], str]:
     )
 
 
+def undone_anchor(matched: dict, incoming: dict, own_id: str | None) -> bool:
+    """Whether this chunk's own anchor is an undone placed card (must never be overwritten or duplicated)."""
+    return any(
+        cid in (incoming.get('id'), own_id) and raw.get('home_hidden_reason') == UNDO_HIDE_REASON
+        for cid, raw in matched.items()
+    )
+
+
 def placed_donors(matched: dict, canonical: str, incoming: dict) -> set[str]:
     """Placed rows a plan must leave out; assignment replans without them.
 

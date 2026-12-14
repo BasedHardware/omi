@@ -107,6 +107,8 @@ def card_state(row: dict) -> str:
         return 'user_merged'
     if row.get('home_hidden_reason') in (HOME_GATE_REASON, UNDONE):
         return 'short' if row['home_hidden_reason'] == HOME_GATE_REASON else 'undone'
+    if row.get('home_hidden'):
+        return 'hidden'
     structured = row.get('structured') or {}
     if not structured.get('overview') or structured.get('title_provenance') == 'server_minimum':
         return 'untitled'
@@ -241,6 +243,58 @@ class _Tx:
         self.transaction = transaction
 
 
+def _untouched_quiet_wait(obligation: dict, now: float) -> bool:
+    """An open obligation still sitting in its initial post-projection quiet window (not deliberately deferred)."""
+    return (
+        bool(obligation)
+        and not obligation.get('dormant')
+        and (obligation.get('due_at') or 0) > now
+        and not obligation.get('claim_attempts')
+        and not obligation.get('attempts')
+        and not obligation.get('deferred_reason')
+        and float(obligation.get('lease_until') or 0) <= now
+    )
+
+
+def _expedite_title_tx(client, uid: str, cid: str, run: str, now: float) -> bool:
+    """Move an untouched initial quiet-window obligation due now without overriding deliberate deferrals."""
+    from database.outbox_firestore import FirestoreEnrichmentOutbox
+
+    conv_ref = _conversations(client, uid).document(cid)
+    key = outbox_key(uid, cid)
+    outbox = FirestoreEnrichmentOutbox(client)
+    committed: list[dict] = []
+
+    def commit(transaction) -> bool:
+        committed.clear()
+        row = conv_ref.get(transaction=transaction).to_dict() or {}
+        if (
+            row.get(PLACEMENT_RUN_FIELD) != run
+            or row.get('deleted')
+            or row.get('home_hidden')
+            or row.get('home_hidden_reason') in (HOME_GATE_REASON, UNDONE)
+            or user_edited(row, uid)
+            or card_state(row) != 'untitled'
+        ):
+            return False
+        before = client.collection(ENRICHMENT_OUTBOX_COLLECTION).document(key).get(transaction=transaction).to_dict()
+        if not _untouched_quiet_wait(before or {}, now):
+            return False
+        pending: list = []
+        outbox.expedite(key, now=now, tx=_Tx(client, transaction), pending_writes=pending)
+        if not pending:
+            return False
+        for ref, data in pending:
+            transaction.set(ref, data)
+        committed.append(pending[0][1])
+        return True
+
+    changed = firestore.transactional(commit)(client.transaction())
+    if changed and committed and outbox._can_wake(committed[0]):
+        outbox._rearmed(committed[0])
+    return changed
+
+
 def _retry_title_tx(client, uid: str, cid: str, run: str, now: float) -> str:
     """Ensure one untitled placed card has an open, due enrichment obligation (resetting exhausted tries)."""
     # Imported here so the CLI checks ENCRYPTION_SECRET before loading modules that read it at import.
@@ -248,9 +302,11 @@ def _retry_title_tx(client, uid: str, cid: str, run: str, now: float) -> str:
 
     conv_ref = _conversations(client, uid).document(cid)
     key = outbox_key(uid, cid)
-    outbox = FirestoreEnrichmentOutbox(client, create_wake=lambda *_: None)
+    outbox = FirestoreEnrichmentOutbox(client)
+    committed: list[dict] = []
 
     def commit(transaction) -> str:
+        committed.clear()
         row = conv_ref.get(transaction=transaction).to_dict() or {}
         if (
             row.get(PLACEMENT_RUN_FIELD) != run
@@ -270,6 +326,9 @@ def _retry_title_tx(client, uid: str, cid: str, run: str, now: float) -> str:
             return 'skip'
         before = client.collection(ENRICHMENT_OUTBOX_COLLECTION).document(key).get(transaction=transaction).to_dict()
         fresh = not before or bool(before.get('dormant'))
+        if not fresh:
+            return 'waiting'
+        prior_dispatch = (before or {}).get('dispatch')
         pending: list = []
         outbox.enqueue(
             key,
@@ -283,16 +342,22 @@ def _retry_title_tx(client, uid: str, cid: str, run: str, now: float) -> str:
         )
         if not pending or pending[0][1].get('dormant'):
             return 'skip'
-        if fresh:
-            patch: dict = {'idle_backlog.projected_at': now}
-            if (marker.get('title_attempts') or 0) >= OVERVIEW_TITLE_ATTEMPTS:
-                patch['idle_backlog.title_attempts'] = 0
-            transaction.update(conv_ref, patch)
+        # Preserve the projection service's dispatch binding instead of reading the operator shell's SYNC_TASKS_* env.
+        for _, data in pending:
+            data['dispatch'] = prior_dispatch
+        patch: dict = {'idle_backlog.projected_at': now}
+        if (marker.get('title_attempts') or 0) >= OVERVIEW_TITLE_ATTEMPTS:
+            patch['idle_backlog.title_attempts'] = 0
+        transaction.update(conv_ref, patch)
         for ref, data in pending:
             transaction.set(ref, data)
-        return 'enqueued' if fresh else 'waiting'
+        committed.append(pending[0][1])
+        return 'enqueued'
 
-    return firestore.transactional(commit)(client.transaction())
+    outcome = firestore.transactional(commit)(client.transaction())
+    if outcome == 'enqueued' and committed and outbox._can_wake(committed[0]):
+        outbox._rearmed(committed[0])
+    return outcome
 
 
 def retry_titles(store, uid: str, run: str, *, clock: Callable[[], float] = time.time, wait=time.sleep) -> dict:
@@ -304,29 +369,48 @@ def retry_titles(store, uid: str, run: str, *, clock: Callable[[], float] = time
     """
     retries: Counter = Counter()
     given_up: set[str] = set()
+    expedited: set[str] = set()
+    previous_state: dict[str, tuple] | None = None
     idle_polls, stop = 0, None
     obligations = store.client.collection(ENRICHMENT_OUTBOX_COLLECTION)
     while True:
-        open_ = False
+        open_, progressed = False, False
+        current_state: dict[str, tuple] = {}
+        now = clock()
         for row in cards(store.client, uid, run):
             cid = row['id']
             if card_state(row) != 'untitled' or cid in given_up:
                 continue
-            obligation = obligations.document(outbox_key(uid, cid)).get().to_dict() or {}
+            key = outbox_key(uid, cid)
+            obligation = obligations.document(key).get().to_dict() or {}
             if obligation and not obligation.get('dormant'):
                 open_ = True
-                if (obligation.get('due_at') or 0) > clock():
-                    _retry_title_tx(store.client, uid, cid, run, clock())  # due now: every piece has landed
-                continue
-            if retries[cid] >= TITLE_RETRIES or _retry_title_tx(store.client, uid, cid, run, clock()) == 'skip':
+                if cid not in expedited and _untouched_quiet_wait(obligation, now):
+                    expedited.add(cid)
+                    if _expedite_title_tx(store.client, uid, cid, run, now):
+                        progressed = True
+                        obligation = obligations.document(key).get().to_dict() or {}
+            elif retries[cid] >= TITLE_RETRIES or _retry_title_tx(store.client, uid, cid, run, now) == 'skip':
                 given_up.add(cid)
                 continue
-            retries[cid] += 1
-            open_, idle_polls = True, 0
+            else:
+                retries[cid] += 1
+                open_, progressed = True, True
+                obligation = obligations.document(key).get().to_dict() or {}
+            current_state[cid] = (
+                bool(obligation.get('dormant')),
+                obligation.get('version'),
+                obligation.get('task_token'),
+                obligation.get('claim_attempts'),
+                obligation.get('attempts'),
+            )
+        if previous_state is not None and current_state != previous_state:
+            progressed = True
+        previous_state = current_state
         if not open_:
             break
-        idle_polls += 1
-        if idle_polls * POLL_SECONDS > STALL_SECONDS:
+        idle_polls = 0 if progressed else idle_polls + 1
+        if idle_polls * POLL_SECONDS >= STALL_SECONDS:
             stop = 'stalled'
             break
         wait(POLL_SECONDS)
