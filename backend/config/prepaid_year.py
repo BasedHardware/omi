@@ -38,12 +38,8 @@ def _coupon_id(discount: Mapping) -> object:
 def year_end(stripe_sub: Mapping) -> Optional[int]:
     """When this subscription's prepaid year ends (its discount's end: redemption + 12 months), or None."""
     discounts = [stripe_sub.get('discount'), *(stripe_sub.get('discounts') or [])]
-    for discount in discounts:
-        if isinstance(discount, Mapping) and _coupon_id(discount) in COUPON_IDS:
-            end = _timestamp(discount.get('end'))
-            if end is not None:
-                return end
-    return None
+    years = [d for d in discounts if isinstance(d, Mapping) and _coupon_id(d) in COUPON_IDS]
+    return max((end for end in (_timestamp(d.get('end')) for d in years) if end is not None), default=None)
 
 
 def kept_end(stripe_sub: Mapping) -> Optional[int]:

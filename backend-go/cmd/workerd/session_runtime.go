@@ -113,7 +113,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 		closeRuntime()
 		return nil, err
 	}
-	records := &recordPublisher{writer: batchconv.RecordWriter{SessionWriter: writer}, logger: logger}
+	records := &recordPublisher{writer: batchconv.RecordWriter{SessionWriter: writer}, logger: logger, publicationSchedule: newPublicationSchedule(registry)}
 	return &sessionRuntime{handler: mux, store: store, steps: steps, privacy: privacy, purger: purger, writer: writer, records: records,
 		nativeRecord: s.nativeRecord, gpu: gpu, vendors: vendors, outbox: outbox, close: closeRuntime}, nil
 }
@@ -237,49 +237,6 @@ func (s *sessionRuntime) tick(ctx context.Context, logger *slog.Logger, operatio
 			}
 		}
 	}
-}
-
-func (s *sessionRuntime) publish(ctx context.Context) error {
-	now := time.Now()
-	const batchSize = 32
-	s.records.sweep(now)
-	// Each parked key can displace at most one row in the ordered query.
-	targets, err := s.privacy.PublicationTargets(ctx, now, batchSize+len(s.records.parked))
-	if err != nil {
-		return err
-	}
-	var passErr error
-	remaining := batchSize
-	for _, target := range targets {
-		if _, parked := s.records.parked[target]; parked {
-			continue
-		}
-		if remaining == 0 {
-			break
-		}
-		remaining--
-		work, cancel := context.WithTimeout(ctx, 4*time.Second)
-		err := s.gpu.queue.Tenant(work, target.UID, func(scope *queue.Scope) error {
-			return scope.Subject(work, "session.publish", target.ID, func() error {
-				refused, err := s.privacy.PublicationRefused(work, target.UID, target.ID)
-				if err != nil || refused {
-					return err
-				}
-				return s.store.Publish(work, scope.Admitting(), target.ID, now, s.records.writer)
-			})
-		})
-		cancel()
-		if errors.Is(err, batchconv.ErrRecordRollover) {
-			s.records.park(target, now)
-			s.observeHandoff()
-			continue
-		}
-		if !errors.Is(err, queue.ErrErased) && !errors.Is(err, session.ErrAbsent) {
-			s.observeStep("publish", err)
-			passErr = errors.Join(passErr, err)
-		}
-	}
-	return passErr
 }
 
 func (s *sessionRuntime) summarize(ctx context.Context) error {
