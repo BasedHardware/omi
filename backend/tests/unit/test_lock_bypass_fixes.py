@@ -724,8 +724,33 @@ class TestMemoryToolFiltering:
         assert 'LATER_VISIBLE_CONTENT' in result
         assert memory_service.return_value.read.call_args_list[:2] == [
             call('test-uid', limit=2, offset=0),
-            call('test-uid', limit=500, offset=2),
+            call('test-uid', limit=4998, offset=2),
         ]
+
+    def test_get_memories_date_miss_scans_window_in_two_reads(self):
+        """A date-scoped miss must not re-walk the prefix with many offset pages."""
+        from models.memories import MemoryDB
+        from utils.retrieval.tools import memory_tools
+        from utils.retrieval.tools.memory_tools import get_memories_tool
+
+        payload = _make_memory(locked=False)
+        payload['created_at'] = '2024-01-01T00:00:00+00:00'
+        old = MemoryDB.model_validate(payload)
+        reads = []
+
+        def fake_read(uid, *, limit, offset):
+            reads.append((limit, offset))
+            return [old] * min(limit, 5000 - offset)
+
+        config = {'configurable': {'user_id': 'test-uid'}}
+        with patch.object(memory_tools, 'MemoryService') as memory_service:
+            memory_service.return_value.read.side_effect = fake_read
+            result = get_memories_tool.invoke(
+                {'limit': 50, 'offset': 0, 'start_date': '2999-01-01T00:00:00+00:00'}, config=config
+            )
+
+        assert 'No memories found' in result
+        assert reads == [(50, 0), (4950, 50)]
 
     def test_search_memories_filters_locked(self):
         """search_memories_tool must exclude locked memories from results."""
