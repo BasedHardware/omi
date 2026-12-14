@@ -15850,7 +15850,8 @@ class AppLocalizationsAr extends AppLocalizations {
   String get voiceProfileNotesOnTheWay => 'ملاحظاتك في طريقها إلى الصفحة الرئيسية';
 
   @override
-  String get voiceProfileRecordingInProgress => 'يسجّل Omi محادثة الآن. أنهِها أولًا، ثم عُد لتعليم Omi صوتك.';
+  String get voiceProfileRecordingInProgress =>
+      'يسجّل Omi محادثة الآن. افتحها من أعلى «الرئيسية» واضغط «إنهاء المحادثة»، ثم عُد لتعليم Omi صوتك.';
 
   @override
   String playbackSkipBack(String seconds) {

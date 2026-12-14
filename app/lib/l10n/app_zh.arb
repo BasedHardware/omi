@@ -4792,7 +4792,7 @@
     "pairingConnecting": "正在连接…",
     "consentPromiseEncrypted": "传输和存储时均已加密。",
     "deviceUploadingQueue": "正在上传 {duration}",
-    "voiceProfileRecordingInProgress": "Omi 正在录制对话。请先结束录制，然后再回来教 Omi 认识您的声音。",
+    "voiceProfileRecordingInProgress": "Omi 正在录制对话。请在首页顶部打开这段对话并点按“结束对话”，然后再回来教 Omi 认识您的声音。",
     "speakerClipStop": "停止播放片段",
     "pairingLookingForOmi": "正在查找您的 Omi…",
     "uploadsSafeOnPhone": "{count, plural, =1{1 条录音安全保存在此手机上。Omi 会自动重试。} other{{count} 条录音安全保存在此手机上。Omi 会自动重试。}}",

@@ -4792,7 +4792,7 @@
     "pairingConnecting": "Menyambung…",
     "consentPromiseEncrypted": "Disulitkan semasa dihantar dan disimpan.",
     "deviceUploadingQueue": "{duration} sedang dimuat naik",
-    "voiceProfileRecordingInProgress": "Omi sedang merakam perbualan sekarang. Selesaikannya dahulu, kemudian kembali untuk mengajar Omi suara anda.",
+    "voiceProfileRecordingInProgress": "Omi sedang merakam perbualan sekarang. Buka perbualan itu di bahagian atas Utama dan ketik “Tamatkan Perbualan”, kemudian kembali untuk mengajar Omi suara anda.",
     "speakerClipStop": "Hentikan klip",
     "pairingLookingForOmi": "Mencari Omi anda…",
     "uploadsSafeOnPhone": "{count, plural, =1{1 rakaman selamat pada telefon ini. Omi akan mencuba lagi secara automatik.} other{{count} rakaman selamat pada telefon ini. Omi akan mencuba lagi secara automatik.}}",

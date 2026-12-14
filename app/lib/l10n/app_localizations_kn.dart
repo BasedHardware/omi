@@ -15992,7 +15992,7 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi ಈಗ ಸಂಭಾಷಣೆಯನ್ನು ರೆಕಾರ್ಡ್ ಮಾಡುತ್ತಿದೆ. ಅದನ್ನು ಮೊದಲು ಮುಗಿಸಿ, ನಂತರ Omi ಗೆ ನಿಮ್ಮ ಧ್ವನಿಯನ್ನು ಕಲಿಸಲು ಹಿಂತಿರುಗಿ.';
+      'Omi ಈಗ ಸಂಭಾಷಣೆಯನ್ನು ರೆಕಾರ್ಡ್ ಮಾಡುತ್ತಿದೆ. ಮುಖಪುಟದ ಮೇಲ್ಭಾಗದಲ್ಲಿ ಅದನ್ನು ತೆರೆಯಿರಿ ಮತ್ತು “ಸಂವಾದ ಆತೊಡೆತು” ಟ್ಯಾಪ್ ಮಾಡಿ, ನಂತರ Omi ಗೆ ನಿಮ್ಮ ಧ್ವನಿಯನ್ನು ಕಲಿಸಲು ಹಿಂತಿರುಗಿ.';
 
   @override
   String playbackSkipBack(String seconds) {

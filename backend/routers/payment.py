@@ -333,6 +333,23 @@ def _latest_invoice_id(stripe_sub: dict) -> str | None:
     return _stripe_id(stripe_sub.get('latest_invoice'))
 
 
+async def _schedule_cancel_grace(stripe_sub: dict) -> dict:
+    """Builder grace arguments for a schedule event's live sub, the same rule as subscription events.
+
+    A Stripe read failure (other than resource_missing, which means unpaid) is a 503 so Stripe retries rather
+    than downgrading on a guess.
+    """
+    now = int(time.time())
+    try:
+        graced = await run_blocking(stripe_executor, cancel_grace_reads.with_discounts, stripe_sub)
+        if not _cancel_grace_window_open(graced, now):
+            return {}
+        kept_until = await run_blocking(stripe_executor, cancel_grace_reads.grace_end, graced, now)
+    except Exception as error:
+        raise HTTPException(503, f"Schedule grace read: {type(error).__name__}") from None
+    return {'grant_cancel_grace': True, 'now': now, 'kept_until': kept_until}
+
+
 def _invoice_subscription_id(invoice: dict) -> str | None:
     subscription_id = invoice.get('subscription')
     if isinstance(subscription_id, str) and subscription_id:
@@ -2464,7 +2481,10 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                         new_stripe_sub = await run_blocking(
                             stripe_executor, lambda: stripe.Subscription.retrieve(new_subscription_id)
                         )
-                        new_subscription = _build_subscription_from_stripe_object(new_stripe_sub.to_dict())
+                        new_stripe_obj = new_stripe_sub.to_dict()
+                        new_subscription = _build_subscription_from_stripe_object(
+                            new_stripe_obj, **await _schedule_cancel_grace(new_stripe_obj)
+                        )
                         if not new_subscription:
                             logger.warning(
                                 f"Could not build subscription from scheduled upgrade for user {uid}, "
@@ -2489,6 +2509,8 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                     logger.warning(
                         f"Stripe webhook: user {uid} not found in Firestore, " f"skipping scheduled upgrade update"
                     )
+                except HTTPException:
+                    raise
                 except Exception as e:
                     if isinstance(e, stripe.error.InvalidRequestError) and e.code == 'resource_missing':
                         logger.warning('Schedule subscription no longer exists in Stripe')
@@ -2505,7 +2527,9 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                         )
                         subscription_obj = stripe_sub.to_dict()
 
-                        new_subscription = _build_subscription_from_stripe_object(subscription_obj)
+                        new_subscription = _build_subscription_from_stripe_object(
+                            subscription_obj, **await _schedule_cancel_grace(subscription_obj)
+                        )
                         if not new_subscription:
                             logger.warning(
                                 f"Could not build subscription from schedule cancellation for user {uid}, "
@@ -2528,6 +2552,8 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                     logger.warning(
                         f"Stripe webhook: user {uid} not found in Firestore, " f"skipping schedule cancellation update"
                     )
+                except HTTPException:
+                    raise
                 except Exception as e:
                     if isinstance(e, stripe.error.InvalidRequestError) and e.code == 'resource_missing':
                         logger.warning('Schedule subscription no longer exists in Stripe')

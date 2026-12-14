@@ -4827,7 +4827,7 @@
     "pairingConnecting": "Łączenie…",
     "consentPromiseEncrypted": "Szyfrowane podczas przesyłania i przechowywania.",
     "deviceUploadingQueue": "Przesyłanie {duration}",
-    "voiceProfileRecordingInProgress": "Omi nagrywa teraz rozmowę. Najpierw ją zakończ, a potem wróć, aby nauczyć Omi swojego głosu.",
+    "voiceProfileRecordingInProgress": "Omi nagrywa teraz rozmowę. Otwórz ją na górze ekranu Główna i stuknij „Zakończ rozmowę”, a potem wróć, aby nauczyć Omi swojego głosu.",
     "speakerClipStop": "Zatrzymaj fragment",
     "pairingLookingForOmi": "Szukanie Omi…",
     "uploadsSafeOnPhone": "{count, plural, =1{1 nagranie jest bezpieczne na tym telefonie. Omi automatycznie ponawia próbę.} other{Nagrania są bezpieczne na tym telefonie. Liczba nagrań: {count}. Omi automatycznie ponawia próby.}}",

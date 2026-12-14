@@ -1,8 +1,9 @@
 # Pre-registration: a push on every silent day of an owner's first week (`first-week-daily-silence-push`)
 
-**Status: built, not enabled.** `FIRST_WEEK_SILENCE_PUSH_MODE` is `dry_run` in prod (logs and sends
-nothing; its only write is its own de-dup key) and the Omi flag store rule is absent (nobody
-enrolled). Asked for by Nik on 2026-12-12: today a silent owner gets one push, after 24 to 72 hours of
+**Status: mode on, nobody enrolled.** `FIRST_WEEK_SILENCE_PUSH_MODE` is `on` in prod since
+2026-12-14. Nobody is enrolled until the Omi flag store rule `first-week-daily-silence-push` is set,
+which waits for Nik's go on the 50/50 split; until then nothing is sent. Dry run read 2026-12-13: 289
+distinct due accounts that day, 147 control and 142 test. Asked for by Nik on 2026-12-12: today a silent owner gets one push, after 24 to 72 hours of
 silence, at most once per 7 days, and nothing after; in the first week he wants a push on every day we
 received no conversation, to build the habit, run as an experiment in PostHog.
 
@@ -119,16 +120,24 @@ that stock as weekly flow. Base rates on the first due moment, no push in either
 **Decision rule.** Ship the daily push to every new owner if the primary metric is at least 5 points
 higher in `test` and `days_with_conversation` is not lower. Nik decides any ship.
 
-**Safety stop.** Set the rule inactive if notification opt-outs or push token invalidations in
-`test` exceed `control` by more than 2 points.
+**Safety stop and pause.** Each of these sets the rule inactive within the hour, and CoS is told.
+- **Stop (ends the test):**
+  - an account gets two sends on one local day, or more than 6 in total;
+  - a send goes out outside 08:00-22:00 local time;
+  - `test` makes more than 300 sends in one UTC day.
+- **Pause (CoS gets the numbers and decides whether it resumes):**
+  - notification opt-outs or push token losses in `test` reach `control` + 5 accounts while either arm
+    has fewer than 100 exposed, and after that run more than 2 points above `control`. With about 100
+    per arm, chance alone moves that gap by about 3 points;
+  - any Support complaint.
 
 **Before `on`.** The prod Secret Manager `POSTHOG_PROJECT_API_KEY` holds `disabled` (it keeps flag
 rollouts dark), so the notifications job records these events with its own capture token,
 `POSTHOG_EXPERIMENT_CAPTURE_TOKEN` (the public project token), which admits the three events above
 and nothing else; the job's other product events stay off. The job also gets the flag store binding
 (`OMI_FLAGS_FIRESTORE_PROJECT`, `OMI_FLAGS_FIRESTORE_DATABASE`). Both are in
-`backend/deploy/runtime_env/prod.overlay.yaml` with the mode kept at `dry_run`; `on` is a one-line
-change after the dry run is read. Then the rule is set active at the chosen percentage.
+`backend/deploy/runtime_env/prod.overlay.yaml`, with the mode `on`. Then the rule is set active at
+the chosen percentage.
 
 **Kill switch.** Set the rule inactive (`backend/scripts/omi_flags.py --project based-hardware
 --database omi-flags set first-week-daily-silence-push --inactive --reason "<why>" --yes`) or set

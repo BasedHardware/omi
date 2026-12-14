@@ -12297,7 +12297,7 @@
     "firstMemoryFreeTalkPhone": "פשוט דברו. כרגע Omi מקשיב דרך הטלפון.",
     "consentPromiseEncrypted": "המידע מוצפן בזמן העברה ובזמן אחסון.",
     "deviceUploadingQueue": "{duration} בהעלאה",
-    "voiceProfileRecordingInProgress": "Omi מקליט שיחה כרגע. סיימו אותה קודם, ואז חזרו ללמד את Omi את הקול שלכם.",
+    "voiceProfileRecordingInProgress": "Omi מקליט שיחה כרגע. פתחו אותה בראש מסך הבית והקישו על ״סיים שיחה״, ואז חזרו ללמד את Omi את הקול שלכם.",
     "speakerClipStop": "עצירת הקטע",
     "localAudioKeepAlwaysSubtitle": "כל ההקלטות נשארות בטלפון הזה.",
     "firstMemoryTranscriptPlaceholder": "המילים שלכם יופיעו כאן בזמן שתדברו.",

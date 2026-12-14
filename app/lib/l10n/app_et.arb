@@ -4792,7 +4792,7 @@
     "pairingConnecting": "Ühendamine…",
     "consentPromiseEncrypted": "Krüpteeritud edastamisel ja salvestamisel.",
     "deviceUploadingQueue": "Laadimine: {duration}",
-    "voiceProfileRecordingInProgress": "Omi salvestab praegu vestlust. Lõpeta see esmalt ja tule siis tagasi, et õpetada Omile oma häält.",
+    "voiceProfileRecordingInProgress": "Omi salvestab praegu vestlust. Ava see Avalehe ülaosas ja puuduta „Lõpeta vestlus“, siis tule tagasi, et õpetada Omile oma häält.",
     "speakerClipStop": "Peata klipp",
     "pairingLookingForOmi": "Omi otsimine…",
     "uploadsSafeOnPhone": "{count, plural, =1{1 salvestis on selles telefonis turvaliselt alles. Omi proovib ise uuesti.} other{{count} salvestist on selles telefonis turvaliselt alles. Omi proovib ise uuesti.}}",

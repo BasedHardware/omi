@@ -15698,7 +15698,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get voiceProfileNotesOnTheWay => 'メモをホームに送信しています';
 
   @override
-  String get voiceProfileRecordingInProgress => 'Omiは現在会話を録音中です。録音を終了してから、Omiに声を学習させてください。';
+  String get voiceProfileRecordingInProgress => 'Omiは現在会話を録音中です。ホームの一番上にある会話を開いて「会話を終了」をタップしてから、戻ってOmiに声を学習させてください。';
 
   @override
   String playbackSkipBack(String seconds) {

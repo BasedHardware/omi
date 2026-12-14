@@ -101,7 +101,12 @@ conversation's summary.
 Cloud Tasks reconcile deliveries share a 120-second monotonic budget across builder passes, inline
 summaries and subsequent work. Outline and notes model waits use the remaining budget. Admission of
 additional work pauses at a safe boundary, and the route returns HTTP 409 `policy_defer` to retry the
-original payload. Leases stay with admitted synchronous work until it settles, so an in-flight transaction
+original payload. A delivery that settled a summary before the budget ran out instead re-creates the same
+payload, due now, on the queue that delivered it, and answers 200 `continued`; a refused name, a failed create
+or missing Cloud Tasks headers keep the 409
+([change note](../listen_pusher_pipeline/changes/2026-12-13-budget-yield-continuation.md)). Rows a user ended
+are written first on every lane, so an End that lands during such a chain is written on the next pass.
+Leases stay with admitted synchronous work until it settles, so an in-flight transaction
 or derived effect can extend the response past 120 seconds. Settled outline cache entries and durable
 processing markers let the next delivery resume. Watch
 `omi_conversations_v3_reconciles_total{outcome="budget_yield"}` alongside task wall time and retry rates.

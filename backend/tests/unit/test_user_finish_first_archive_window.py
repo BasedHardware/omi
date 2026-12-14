@@ -341,6 +341,36 @@ async def test_open_archive_parks_then_processes_late_audio(monkeypatch, audio_r
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ('waited', 'recheck'),
+    [
+        (timedelta(minutes=10) - timedelta(seconds=1), timedelta(seconds=10)),
+        (timedelta(minutes=10), timedelta(minutes=1)),
+        (timedelta(hours=1) - timedelta(seconds=1), timedelta(minutes=1)),
+        (timedelta(hours=1), timedelta(hours=1)),
+        (timedelta(days=30), timedelta(hours=1)),
+    ],
+)
+async def test_an_open_archive_backs_off_to_hourly_and_never_gives_up(monkeypatch, waited, recheck):
+    db, job_path, clock, _deltas, deliver = _route(monkeypatch)
+    db.rows[job_path]['live_archive_wait_started_at'] = NOW - waited
+    _worker(monkeypatch, db.rows[ROW], [])
+
+    response = await deliver(1)
+
+    assert (response.status_code, json.loads(response.body)) == (200, {'status': 'deferred'})
+    job = db.rows[job_path]
+    assert job['status'] == 'queued'
+    assert job['attempt_count'] == job['worker_claim_count'] == 4
+    assert job['reconcile_after_at'] == NOW + recheck
+    # The claim honours the due time, and the job is still replayable after any wait.
+    clock[0] = NOW + recheck - timedelta(seconds=1)
+    assert not jobs.claim_finalization_replay(job_path[1], stale_after=timedelta(minutes=5))['created']
+    clock[0] = NOW + recheck
+    assert jobs.claim_finalization_replay(job_path[1], stale_after=timedelta(minutes=5), max_attempts=5)['created']
+
+
+@pytest.mark.asyncio
 async def test_a_natural_end_does_not_wait(monkeypatch):
     calls = _worker(monkeypatch, _live(status='processing'), [])
 

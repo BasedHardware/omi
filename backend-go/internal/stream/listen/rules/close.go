@@ -107,7 +107,12 @@ const (
 func PlanClose(e Event) Plan {
 	switch e.Cause {
 	case CauseUpstreamClosed:
-		return Plan{Client: copyPeer(e.Peer), Upstream: copyPeer(e.Peer)}
+		// Python's deletion watcher stops access even when the check itself fails.
+		const policyViolation = 1008
+		const accountDeletion = 4005 // WS_AUTH_CODE_ACCOUNT_DELETION in backend/utils/other/endpoints.py
+		blocked := e.Peer.Code == policyViolation || e.Peer.Code == accountDeletion ||
+			(e.Peer.Code == CodeTryAgainLater && e.Peer.Reason == "Account deletion state unavailable; retry later")
+		return Plan{FlushFirst: !blocked, Client: copyPeer(e.Peer), Upstream: copyPeer(e.Peer)}
 	case CauseUpstreamRefused:
 		return Plan{Client: Side{Act: ActRefuse, Status: e.Status}}
 	case CauseUpstreamUnreachable:
