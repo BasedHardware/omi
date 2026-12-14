@@ -40,6 +40,7 @@ from database import users as users_db
 from database.dream_dirty import after_write
 from database.account_deletion_marker import account_deletion_document, account_deletion_firestore_client
 from database.account_deletion_policy import account_deletion_marker_blocks_access
+from database.batch_account_authority_schema import account_recording_policy_denies, recording_policy_denies
 from google.api_core.exceptions import AlreadyExists, Conflict, FailedPrecondition, NotFound
 from database.conversation_queue_flow import stage_conversation_flow
 from utils.observability.queue_flow_transaction import track_queue_transaction
@@ -6362,23 +6363,31 @@ def index_sync_assignment(uid: str, conversation_ids, donor_ids) -> None:
             _sync_conversation_search_index(uid, conversation_id)
 
 
-def eligible_merge_target(conversation: Optional[dict]) -> bool:
+def eligible_merge_target(conversation: Optional[dict], *, user_sync_enabled: bool = True) -> bool:
     """Whether synced audio may merge into this conversation (#10033).
 
     A soft-deleted tombstone must never absorb new segments: the user cannot
     see it, so merged audio disappears — recordings that "never create a
     conversation". Discarded rows stay eligible; the merge path reprocesses
-    and revives them.
+    and revives them. A batch_live_v1 conversation denied by recording policy
+    must likewise never be chosen as a temporal merge candidate.
     """
-    return bool(conversation) and not conversation.get('v3_derived') and not is_soft_deleted(conversation)
+    return (
+        bool(conversation)
+        and not conversation.get('v3_derived')
+        and not is_soft_deleted(conversation)
+        and not recording_policy_denies(conversation, user_sync_enabled)
+    )
 
 
-def select_closest_conversation(conversations, start_timestamp: int, end_timestamp: int) -> Optional[dict]:
+def select_closest_conversation(
+    conversations, start_timestamp: int, end_timestamp: int, *, user_sync_enabled: bool = True
+) -> Optional[dict]:
     """Pure closest-by-boundary choice among eligible merge targets (#10033)."""
     closest_conversation = None
     min_diff = float('inf')
     for conversation in conversations:
-        if not eligible_merge_target(conversation):
+        if not eligible_merge_target(conversation, user_sync_enabled=user_sync_enabled):
             continue
         conversation_start_timestamp = conversation['started_at'].timestamp()
         conversation_end_timestamp = conversation['finished_at'].timestamp()
@@ -6406,7 +6415,8 @@ def get_closest_conversation_to_timestamps(
     start_threshold = datetime.fromtimestamp(start_timestamp, tz=timezone.utc) - timedelta(seconds=window_seconds)
     end_threshold = datetime.fromtimestamp(end_timestamp, tz=timezone.utc) + timedelta(seconds=window_seconds)
 
-    conversations_ref = db.collection('users').document(uid).collection(conversations_collection)
+    user_ref = db.collection('users').document(uid)
+    conversations_ref = user_ref.collection(conversations_collection)
     query = (
         conversations_ref.where(filter=FieldFilter('finished_at', '>=', start_threshold))
         .where(filter=FieldFilter('started_at', '<=', end_threshold))
@@ -6423,7 +6433,19 @@ def get_closest_conversation_to_timestamps(
 
     if eligible is not None:
         conversations = [conversation for conversation in conversations if eligible(conversation)]
-    closest_conversation = select_closest_conversation(conversations, start_timestamp, end_timestamp)
+    user_sync_enabled = True
+    if any(
+        isinstance(conversation, dict)
+        and conversation.get('record_lane_owner') == 'batch_live_v1'
+        and not recording_policy_denies(conversation, True)
+        for conversation in conversations
+    ):
+        user_snapshot = user_ref.get()
+        raw_user = user_snapshot.to_dict()
+        user_sync_enabled = not account_recording_policy_denies(raw_user if isinstance(raw_user, dict) else {})
+    closest_conversation = select_closest_conversation(
+        conversations, start_timestamp, end_timestamp, user_sync_enabled=user_sync_enabled
+    )
     if closest_conversation is None:
         logger.info('get_closest_conversation_to_timestamps: no eligible merge target (deleted rows excluded)')
         return None
