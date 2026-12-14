@@ -149,6 +149,9 @@ void main() {
           status: status,
           storage: WalStorage.disk,
           device: 'phone',
+          syncedAt: status == WalStatus.synced ? now - ago : 0,
+          uploadedAt: status == WalStatus.synced ? now - ago : 0,
+          audioEvidence: status == WalStatus.synced ? WalAudioEvidence.serverAudio : null,
         );
     final phone = LocalWalSyncImpl(_Listener(), uploadGate: _offlineGate(), persistWals: (_) async {});
     final waiting = [phoneWal(600, WalStatus.miss), phoneWal(540, WalStatus.miss)];
@@ -224,7 +227,10 @@ void main() {
         seconds: 60,
         status: WalStatus.synced,
         storage: WalStorage.disk,
-        device: 'phone');
+        device: 'phone',
+        syncedAt: now - 300,
+        uploadedAt: now - 300,
+        audioEvidence: WalAudioEvidence.serverAudio);
     phone.testWals = [waiting, uploaded];
     final ring = _Ring();
     final syncs = WalSyncs(_Listener(), phoneSync: phone, ringSync: ring);
@@ -245,6 +251,89 @@ void main() {
     expect(ring.isSyncing, isTrue, reason: 'nothing that is lost by deleting was touched');
     expect(provider.allWals, containsAll([ring.pending, waiting]));
     expect(provider.allWals, isNot(contains(uploaded)));
+  });
+
+  test('Free up space counts and deletes only confirmed or expired copies, leaving transcript_only <60d', () async {
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final phone = LocalWalSyncImpl(_Listener(), uploadGate: _offlineGate(), persistWals: (_) async {});
+    final serverConfirmed = Wal(
+      timerStart: now - 600,
+      codec: BleAudioCodec.opus,
+      seconds: 60,
+      status: WalStatus.synced,
+      storage: WalStorage.disk,
+      device: 'phone',
+      syncedAt: now - 500,
+      audioEvidence: WalAudioEvidence.serverAudio,
+    );
+    final playback = Wal(
+      timerStart: now - 480,
+      codec: BleAudioCodec.opus,
+      seconds: 30,
+      status: WalStatus.synced,
+      storage: WalStorage.disk,
+      device: 'phone',
+      playbackCopy: true,
+    );
+    final transcriptOnlyRecent = Wal(
+      timerStart: now - 3 * 86400,
+      codec: BleAudioCodec.opus,
+      seconds: 120,
+      status: WalStatus.synced,
+      storage: WalStorage.disk,
+      device: 'phone',
+      conversationId: 'conv-1',
+      syncedAt: now - 3 * 86400,
+      audioEvidence: WalAudioEvidence.transcriptOnly,
+    );
+    final legacyUnproven = Wal(
+      timerStart: now - 2 * 86400,
+      codec: BleAudioCodec.opus,
+      seconds: 45,
+      status: WalStatus.synced,
+      storage: WalStorage.disk,
+      device: 'phone',
+      conversationId: 'conv-2',
+      syncedAt: now - 2 * 86400,
+    );
+    final transcriptOnlyExpired = Wal(
+      timerStart: now - 61 * 86400,
+      codec: BleAudioCodec.opus,
+      seconds: 90,
+      status: WalStatus.synced,
+      storage: WalStorage.disk,
+      device: 'phone',
+      conversationId: 'conv-3',
+      syncedAt: now - 61 * 86400,
+      audioEvidence: WalAudioEvidence.transcriptOnly,
+    );
+    phone.testWals = [serverConfirmed, playback, transcriptOnlyRecent, legacyUnproven, transcriptOnlyExpired];
+    final syncs = WalSyncs(_Listener(), phoneSync: phone, ringSync: RingStorageSyncImpl(_Listener()));
+    final provider = SyncProvider(walService: _Service(syncs), uploadGate: _offlineGate(), startBackgroundSync: false);
+    addTearDown(provider.dispose);
+    await provider.initialized;
+
+    expect(provider.storageAmounts.uploadedCount, 3);
+    expect(provider.storageAmounts.uploadedSeconds, 180);
+    expect(provider.storageAmounts.allCount, 5);
+    expect(provider.storageAmounts.allSeconds, 345);
+
+    final freeUp = await provider.clearStorage(StorageClearScope.uploaded);
+    expect(freeUp.complete, isTrue);
+    expect(freeUp.targetCount, 3);
+    expect(freeUp.targetSeconds, 180);
+    expect(freeUp.deletedSeconds, 180);
+    expect(provider.allWals, unorderedEquals([transcriptOnlyRecent, legacyUnproven]));
+    expect(provider.storageAmounts.uploadedCount, 0);
+    expect(provider.storageAmounts.uploadedSeconds, 0);
+    expect(provider.storageAmounts.allCount, 2);
+    expect(provider.storageAmounts.allSeconds, 165);
+
+    final deleteAll = await provider.clearStorage(StorageClearScope.all);
+    expect(deleteAll.complete, isTrue);
+    expect(deleteAll.targetCount, 2);
+    expect(deleteAll.deletedSeconds, 165);
+    expect(provider.allWals, isEmpty);
   });
 
   test('an upload started outside the coordinator is waited for, and a clear never deletes it', () async {

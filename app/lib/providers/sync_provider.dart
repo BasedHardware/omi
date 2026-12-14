@@ -1092,7 +1092,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
             // delete also reaches device stores, which this scope never touches.
             'synced' => scope == StorageClearScope.uploaded
                 ? syncs.phone.deleteAllSyncedWals(onProgress: progress)
-                : syncs.deleteAllSyncedWals(onProgress: progress),
+                : syncs.deleteAllSyncedWals(onProgress: progress, includeUnconfirmed: true),
             'pending' => syncs.deleteAllPendingWals(
                 onProgress: progress,
                 includeAccepted: false,

@@ -9,6 +9,7 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/services/wals/local_audio_retention.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
+import 'package:omi/services/wals/storage_clear.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/sync_upload_gate.dart';
 import 'package:omi/services/wals/wal.dart';
@@ -457,12 +458,86 @@ void main() {
     });
   });
 
-  test('a file the user clears is removed whatever its evidence', () async {
-    final ledger = await openLedger();
-    final wal = _releasedRow(1, nowSeconds(), evidence: 'transcript_only');
-    fileOf(wal).writeAsBytesSync([1]);
-    ledger.testWals = [wal];
-    await ledger.deleteAllSyncedWals();
-    expect(fileOf(wal).existsSync(), isFalse);
+  group('Free up space vs Delete everything', () {
+    test('Free up space keeps unconfirmed transcript_only and unproven live copies (<60d)', () async {
+      final ledger = await openLedger();
+      final now = nowSeconds();
+      final transcriptOnlyRecent = _releasedRow(1, now, evidence: 'transcript_only');
+      final legacyUnprovenRecent = _releasedRow(2, now); // null evidence, conversationId != null, uploadedAt == 0
+      final transportOnlyLive = Wal(
+        timerStart: now - 300,
+        codec: BleAudioCodec.opus,
+        seconds: 60,
+        status: WalStatus.synced,
+        storage: WalStorage.disk,
+        ownerUid: 'owner',
+        device: 'omi',
+        filePath: 'audio_omi_opus_16000_1_${now - 300}.bin',
+      );
+      final onDeviceResult = Wal(
+        timerStart: now - 600,
+        codec: BleAudioCodec.opus,
+        seconds: 60,
+        status: WalStatus.synced,
+        storage: WalStorage.disk,
+        ownerUid: 'owner',
+        device: 'omi',
+        filePath: 'audio_omi_opus_16000_1_${now - 600}.bin',
+        syncedAt: now - 500,
+        onDeviceOnly: true,
+        onDeviceConversation: {'id': 'local-conv'},
+      );
+      final serverConfirmed = _releasedRow(1, now, evidence: 'server_audio')
+        ..filePath = 'audio_omi_opus_16000_1_${now - 10}.bin';
+      final legacyUploaded = _releasedRow(2, now, uploadedAt: now - 2 * 86400)
+        ..filePath = 'audio_omi_opus_16000_1_${now - 20}.bin';
+      final playback = Wal(
+        timerStart: now - 120,
+        codec: BleAudioCodec.opus,
+        seconds: 60,
+        status: WalStatus.synced,
+        storage: WalStorage.disk,
+        ownerUid: 'owner',
+        device: 'omi',
+        filePath: 'omi_playback/playback_omi_${now - 120}.bin',
+        playbackCopy: true,
+      );
+      final transcriptOnlyPast60d = _releasedRow(61, now, evidence: 'transcript_only')
+        ..filePath = 'audio_omi_opus_16000_1_${now - 61 * 86400}.bin';
+
+      final kept = [transcriptOnlyRecent, legacyUnprovenRecent, transportOnlyLive, onDeviceResult];
+      final freed = [serverConfirmed, legacyUploaded, playback, transcriptOnlyPast60d];
+      for (final wal in [...kept, ...freed]) {
+        fileOf(wal).parent.createSync(recursive: true);
+        fileOf(wal).writeAsBytesSync([1]);
+      }
+      ledger.testWals = [...kept, ...freed];
+
+      final amounts = StorageAmounts.of(ledger.testWals, nowSeconds: now);
+      expect(amounts.uploadedCount, freed.length);
+      expect(amounts.uploadedSeconds, freed.fold<int>(0, (sum, w) => sum + w.seconds));
+      expect(amounts.allCount, kept.length + freed.length);
+      expect(amounts.unuploadedCount, 0);
+      expect(storageClearTargets(ledger.testWals, StorageClearScope.uploaded, nowSeconds: now), freed);
+
+      await ledger.deleteAllSyncedWals();
+      for (final wal in kept) {
+        expect(fileOf(wal).existsSync(), isTrue, reason: '${wal.filePath} must survive Free up space');
+      }
+      for (final wal in freed) {
+        expect(fileOf(wal).existsSync(), isFalse, reason: '${wal.filePath} should be freed');
+      }
+      expect(ledger.testWals, kept);
+    });
+
+    test('Delete everything removes unconfirmed transcript_only copies too', () async {
+      final ledger = await openLedger();
+      final wal = _releasedRow(1, nowSeconds(), evidence: 'transcript_only');
+      fileOf(wal).writeAsBytesSync([1]);
+      ledger.testWals = [wal];
+      await ledger.deleteAllSyncedWals(includeUnconfirmed: true);
+      expect(fileOf(wal).existsSync(), isFalse);
+      expect(ledger.testWals, isEmpty);
+    });
   });
 }

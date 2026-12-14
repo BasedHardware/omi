@@ -649,15 +649,49 @@ extension _WalConversationCompletion on LocalWalSyncImpl {
   }
 }
 
-/// Transport sends alone are not a server custody guarantee.
-bool watchWalWillReachServer(Wal wal) =>
-    (wal.conversationId?.isNotEmpty ?? false) ||
-    wal.syncedAt > 0 ||
-    (wal.status == WalStatus.miss && !wal.holdForUser && !wal.onDeviceOnly);
+/// Whether a durable Apple Watch live WAL proves the server holds (or will no
+/// longer accept) its audio, making a Watch recovery copy safe to drop.
+///
+/// Only server-confirmed audio (`serverAudio`, or a legacy completed upload
+/// with `uploadedAt > 0 && syncedAt > 0`) or audio already past the 60-day
+/// server cutoff (`serverSyncLookbackSeconds`) returns true. Pending `miss`,
+/// in-flight `uploaded`, refused (`uploadRejected`, `corrupted`,
+/// `unsupportedAudio`, `outsideRecoveryWindow` <60d), transport-only
+/// (`syncedAt == 0`), and `transcript_only` (<60d) WALs return false.
+bool watchWalConfirmedForDedupe(Wal wal, {int? nowSeconds}) {
+  if (wal.playbackCopy) return false;
+  final now = nowSeconds ?? DateTime.now().millisecondsSinceEpoch ~/ 1000;
+  if (wal.timerStart + wal.seconds <= now - serverSyncLookbackSeconds &&
+      (wal.status == WalStatus.synced ||
+          wal.status == WalStatus.outsideRecoveryWindow ||
+          wal.status == WalStatus.uploadRejected)) {
+    return true;
+  }
+  if (wal.status != WalStatus.synced) return false;
+  if (wal.audioEvidence == WalAudioEvidence.serverAudio) return true;
+  if (wal.audioEvidence == WalAudioEvidence.transcriptOnly) return false;
+  if (wal.onDeviceConversation != null) return false;
+  if (wal.releasedByTranscriptOnly) return false;
+  return wal.syncedAt > 0 && wal.uploadedAt > 0;
+}
+
+double _watchWalEndSeconds(Wal wal) => wal.totalFrames > 0 && wal.frameSize > 0 && wal.sampleRate > 0
+    ? wal.timerStart + wal.totalFrames * wal.frameSize / wal.sampleRate
+    : wal.timerStart + wal.seconds.toDouble();
 
 extension WatchCustodyJournal on LocalWalSyncImpl {
+  Future<void> _refreshWatchCoverageFor(Iterable<Wal> wals) async {
+    if (!wals.any((w) => w.deviceType == DeviceType.appleWatch)) return;
+    try {
+      await refreshWatchCoverage(watchCoverage);
+    } catch (e) {
+      Logger.debug('Watch coverage refresh deferred: $e');
+    }
+  }
+
   Future<void> refreshWatchCoverage(WatchLiveCoverage coverage) async {
     final generation = _sessionGeneration;
+    final nowSeconds = _now().millisecondsSinceEpoch ~/ 1000;
     final records = <(String, double, double, bool)>[];
     for (final wal in List<Wal>.of(_wals)) {
       if (wal.deviceType != DeviceType.appleWatch ||
@@ -665,14 +699,37 @@ extension WatchCustodyJournal on LocalWalSyncImpl {
           !await nativeWalIsDurable(wal, generation)) {
         continue;
       }
-      records.add((
-        wal.ownerUid!,
-        wal.timerStart.toDouble(),
-        wal.timerStart + wal.totalFrames * wal.frameSize / wal.sampleRate,
-        watchWalWillReachServer(wal)
-      ));
+      final confirmed = watchWalConfirmedForDedupe(wal, nowSeconds: nowSeconds);
+      // Terminal refusals/corruption can never confirm live coverage; stop deferring recovery copies.
+      final canStillConfirm = confirmed ||
+          (!wal.holdForUser &&
+              !wal.onDeviceOnly &&
+              (wal.status == WalStatus.miss || wal.status == WalStatus.uploaded || wal.status == WalStatus.synced));
+      if (!canStillConfirm) continue;
+      records.add((wal.ownerUid!, wal.timerStart.toDouble(), _watchWalEndSeconds(wal), confirmed));
     }
     if (_isCurrent(generation)) await coverage.recordMany(records);
+  }
+
+  /// Whether durable Apple Watch live WALs cover at least 95% of `[start, end]`
+  /// and are already past the 60-day server cutoff (`serverSyncLookbackSeconds`),
+  /// beyond `WatchLiveCoverage`'s 7-day journal TTL.
+  Future<bool> watchLiveCoversPastLookback(String owner, double start, double end) async {
+    final generation = _sessionGeneration;
+    final nowSeconds = _now().millisecondsSinceEpoch ~/ 1000;
+    if (owner.isEmpty || end <= start || end > nowSeconds - serverSyncLookbackSeconds) return false;
+    final ranges = <(double, double)>[];
+    for (final wal in List<Wal>.of(_wals)) {
+      if (wal.deviceType != DeviceType.appleWatch ||
+          wal.ownerUid != owner ||
+          !watchWalConfirmedForDedupe(wal, nowSeconds: nowSeconds) ||
+          !await nativeWalIsDurable(wal, generation)) {
+        continue;
+      }
+      ranges.add((wal.timerStart.toDouble(), _watchWalEndSeconds(wal)));
+    }
+    if (!_isCurrent(generation)) return false;
+    return WatchLiveCoverage.intervalCovered(ranges, start, end);
   }
 
   void _observeNativeUpload(Iterable<Wal> wals) {

@@ -20,8 +20,9 @@ class WatchLiveCoverage {
       final decoded =
           await offUiIsolate(() => jsonDecode(raw) as Map<String, dynamic>, size: raw.length, threshold: 16 * 1024);
       final cutoff = _now().millisecondsSinceEpoch / 1000 - ttl.inSeconds;
-      // Version 1 counted transport sends as proof; never trust it for deletion.
-      if (decoded['version'] != 2) return {};
+      // Version 1 counted transport sends as proof; version 2 counted unconfirmed,
+      // refused, and transcript-only live WALs as server-reachable; never trust either for deletion.
+      if (decoded['version'] != 3) return {};
       final buckets = decoded[serverReachable ? 'reachable' : 'durable'] as Map<String, dynamic>;
       return buckets.map((owner, value) => MapEntry(
           owner,
@@ -41,7 +42,7 @@ class WatchLiveCoverage {
   Future<void> recordMany(List<(String, double, double, bool)> records) {
     final work = _tail.then((_) async {
       if (records.isEmpty) return;
-      final payload = <String, dynamic>{'version': 2};
+      final payload = <String, dynamic>{'version': 3};
       for (final reachable in [false, true]) {
         final all = await _read(serverReachable: reachable);
         final cutoff = _now().millisecondsSinceEpoch / 1000 - ttl.inSeconds;
@@ -81,12 +82,18 @@ class WatchLiveCoverage {
     await _tail;
     if (end <= start) return false;
     final ranges = (await _read(serverReachable: serverReachable))[owner] ?? [];
-    ranges.sort((a, b) => a.$1.compareTo(b.$1));
+    return intervalCovered(ranges, start, end);
+  }
+
+  /// Whether the union of [ranges] covers at least 95% of `[start, end]`.
+  static bool intervalCovered(List<(double, double)> ranges, double start, double end) {
+    if (end <= start || ranges.isEmpty) return false;
+    final sorted = List<(double, double)>.of(ranges)..sort((a, b) => a.$1.compareTo(b.$1));
     var covered = 0.0;
     // Re-union on read as well: even a duplicated persisted range cannot
     // manufacture coverage proof for missing audio.
     var frontier = start;
-    for (final r in ranges) {
+    for (final r in sorted) {
       final lo = max(frontier, max(start, r.$1));
       final hi = min(end, r.$2);
       if (hi > lo) {

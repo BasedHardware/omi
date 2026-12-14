@@ -104,18 +104,20 @@ provider's scan: keeping that dependency would strand overflow once Home becomes
    `localRecordingJobsCorrupt`, with telemetry; intake proceeds with an empty job map.
 5. **Watch copies are not a second transcript.** The ledger keeps a live-coverage journal: the
    wall-clock ranges of Watch audio that the phone received live and made durable in custody.
-   A copy is deleted only with ≥ 95% server-reachable coverage: durable live WALs stamped with a
-   `conversationId`, confirmed with `syncedAt > 0`, or `miss` WALs queued for the drain. Transport-only
-   `synced` WALs (`syncedAt == 0`, no conversation) prove only local durability. If combined durable
-   coverage reaches 95% but server-reachable coverage does not, keep the copy without uploading or
+   A copy is deleted only with ≥ 95% confirmed server coverage (`serverAudio`, a legacy uploaded
+   copy with `uploadedAt > 0 && syncedAt > 0`, or a durable live copy past the 60-day
+   `serverSyncLookbackSeconds` cutoff). Pending `miss`, in-flight `uploaded`, refused
+   (`uploadRejected`, `corrupted`, `unsupportedAudio`, `outsideRecoveryWindow` <60d),
+   transport-only `syncedAt == 0`, and `transcript_only` (<60d) WALs prove at most local
+   durability and never delete a Watch recovery copy. If combined durable
+   coverage reaches 95% but confirmed server coverage does not, keep the copy without uploading or
    deleting and re-judge on subsequent scans. After `unboundWatchReceiptTimeout` (30 minutes from
-   the iPhone receipt mtime), admit it for automatic upload if still unbound. Uncovered copies upload
+   the iPhone receipt mtime), admit it for automatic upload if still unconfirmed. Uncovered copies upload
    automatically with no session binding. The iPhone receipt stays after deletion so retransmission
    remains acknowledged. Kill switch: PostHog `watch_copy_dedupe_off`; when true, unknown, or unreadable,
-   keep and upload. Only an explicitly resolved false enables dedupe. Journal v2 tracks durable and
-   server-reachable ranges separately, owner-scoped, merged, with a seven-day TTL; old unclassified
-   journals provide no deletion proof. Ranges are written only after audio and index are durable;
-   conversation stamping promotes durable Watch ranges before transcript cleanup can remove them.
+   keep and upload. Only an explicitly resolved false enables dedupe. Journal v3 tracks durable and
+   confirmed server-reachable ranges separately, owner-scoped, merged, with a seven-day TTL; old v1/v2
+   journals provide no deletion proof. Ranges are written only after audio and index are durable.
    Watch live frames are retained even after socket sends (a send is not server confirmation).
    Before judging a new Watch receipt, intake checkpoints the live Watch tail without ending its
    capture session: the 60-second receipt can precede the ordinary 105-second disk flush.
@@ -201,8 +203,10 @@ Retention treats a transcript-only file differently in three ways:
   low-disk limits. Low disk while recording frees them at once under either policy.
 
 `WAL Speech Retention Observed` counts those removed before 60 days (`transcript_only_early_removals`).
-User deletes, "Free up space" and "Always" are unchanged. On-device recordings (`onDeviceOnly`) keep
-their own rules. Guard: `test/unit/wal_transcript_only_release_test.dart`.
+User deletes and "Always" are unchanged; "Free up space" removes only confirmed audio, playback
+copies, and transcript-only copies past 60 days ("Delete everything" removes all stored
+recordings). On-device recordings (`onDeviceOnly`) keep their own rules. Guard:
+`test/unit/wal_transcript_only_release_test.dart`.
 
 ## Pendant playback copies
 

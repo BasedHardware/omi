@@ -27,6 +27,7 @@ import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/analytics/registry/typed_events.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
 import 'package:omi/services/wals/native_recording_intake.dart';
+import 'package:omi/services/wals/storage_clear.dart' show walSafeForFreeUpSpace;
 import 'package:omi/services/wals/watch_live_coverage.dart';
 import 'package:omi/services/wals/recording_transfer_coordinator.dart';
 import 'package:omi/services/capture/native_batch_geolocation.dart';
@@ -2175,7 +2176,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
               wal.ownerUid!,
               wal.timerStart.toDouble(),
               wal.timerStart + wal.totalFrames * wal.frameSize / wal.sampleRate,
-              serverReachable: watchWalWillReachServer(wal),
+              serverReachable: watchWalConfirmedForDedupe(wal, nowSeconds: _now().millisecondsSinceEpoch ~/ 1000),
             );
           } catch (e) {
             Logger.debug('Watch coverage journal unavailable: $e');
@@ -2635,6 +2636,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
       references.update(nameOf(wal), (n) => n + 1, ifAbsent: () => 1);
     }
     final documents = (await getApplicationDocumentsDirectory()).path;
+    if (!_isCurrent(generation)) return (removed: 0, bytes: 0);
+    await _refreshWatchCoverageFor(doomed);
     if (!_isCurrent(generation)) return (removed: 0, bytes: 0);
     final gone = HashSet<Wal>.identity();
     var bytes = 0;
@@ -3566,9 +3569,14 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
   }
 
   @override
-  Future<void> deleteAllSyncedWals({WalDeleteProgress? onProgress}) async {
+  Future<void> deleteAllSyncedWals({WalDeleteProgress? onProgress, bool includeUnconfirmed = false}) async {
     final generation = _sessionGeneration;
-    final syncedWals = _wals.where((w) => w.status == WalStatus.synced).toList();
+    final nowSeconds = _now().millisecondsSinceEpoch ~/ 1000;
+    final syncedWals = _wals
+        .where((w) =>
+            w.status == WalStatus.synced && (includeUnconfirmed || walSafeForFreeUpSpace(w, nowSeconds: nowSeconds)))
+        .toList();
+    await _refreshWatchCoverageFor(syncedWals);
     await _deleteEach(syncedWals, generation, onProgress);
     await _saveWalsToFile(generation);
     _notifyUpdated(generation);
@@ -4491,6 +4499,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
       }
 
       await _saveWalsToFile(generation);
+      await _refreshWatchCoverageFor(batchWals);
       _notifyUpdated(generation);
     }
 
@@ -4831,6 +4840,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
 
     _clearRecoveryMarkers([walToSync], generation);
     await _saveWalsToFile(generation);
+    await _refreshWatchCoverageFor([walToSync]);
     _notifyUpdated(generation);
 
     if (_isCurrent(generation)) progress?.onWalSyncedProgress(1.0);
