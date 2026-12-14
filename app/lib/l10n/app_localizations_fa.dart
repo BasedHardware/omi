@@ -17516,6 +17516,9 @@ class AppLocalizationsFa extends AppLocalizations {
   String get guidedFirstMemoryListening => 'در حال گوش دادن… عجله نکنید.';
 
   @override
+  String get guidedFirstMemoryLearningVoice => 'Omi در حال یادگیری صدای شماست. با یک جملهٔ کامل جواب دهید.';
+
+  @override
   String get guidedFirstMemoryHelpQuestion => 'Omi در چه کاری به شما کمک کند؟';
 
   @override

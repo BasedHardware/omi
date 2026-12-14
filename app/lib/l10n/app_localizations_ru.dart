@@ -17573,6 +17573,9 @@ class AppLocalizationsRu extends AppLocalizations {
   String get guidedFirstMemoryListening => 'Слушаю… не спешите.';
 
   @override
+  String get guidedFirstMemoryLearningVoice => 'Omi запоминает ваш голос. Отвечайте полным предложением.';
+
+  @override
   String get guidedFirstMemoryHelpQuestion => 'С чем Omi вам помогать?';
 
   @override

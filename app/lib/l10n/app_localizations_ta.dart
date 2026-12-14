@@ -17667,6 +17667,10 @@ class AppLocalizationsTa extends AppLocalizations {
   String get guidedFirstMemoryListening => 'கேட்கிறது… நிதானமாகப் பேசுங்கள்.';
 
   @override
+  String get guidedFirstMemoryLearningVoice =>
+      'Omi உங்கள் குரலைக் கற்றுக்கொள்கிறது. முழு வாக்கியத்தில் பதில் சொல்லுங்கள்.';
+
+  @override
   String get guidedFirstMemoryHelpQuestion => 'Omi உங்களுக்கு எதில் உதவ வேண்டும்?';
 
   @override

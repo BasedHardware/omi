@@ -5231,6 +5231,7 @@
     "guidedFirstMemoryNameQuestion": "ให้เรียกคุณว่าอะไรดี?",
     "guidedFirstMemoryNameHint": "จะเป็นชื่อจริงหรือชื่อเล่นก็ได้",
     "guidedFirstMemoryListening": "กำลังฟัง… ค่อยๆ พูดได้เลย",
+    "guidedFirstMemoryLearningVoice": "Omi กำลังเรียนรู้เสียงของคุณ ตอบเป็นประโยคเต็มนะ",
     "guidedFirstMemoryHelpQuestion": "อยากให้ Omi ช่วยคุณเรื่องอะไร?",
     "guidedFirstMemoryPickHint": "เลือกได้มากเท่าที่ต้องการ แล้วแตะ “ถัดไป”",
     "guidedFirstMemoryChipPlans": "แผน",

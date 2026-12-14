@@ -10,6 +10,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/pages/capture/connect.dart';
 import 'package:omi/pages/voice_profile/activation_capture.dart';
 import 'package:omi/pages/voice_profile/live_transcript_box.dart';
+import 'package:omi/pages/voice_profile/voice_progress_bar.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/conversations_v3_provider.dart';
 import 'package:omi/ui/ui.dart';
@@ -328,7 +329,7 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
       ],
       [
         const SizedBox(height: OmiSpacing.md),
-        if (_phase == _Phase.listening && _voiceGoal != null) _VoiceProgress(progress: _voiceGoal!),
+        if (_phase == _Phase.listening && _voiceGoal != null) VoiceProgressBar(progress: _voiceGoal!),
         const SizedBox(height: OmiSpacing.md),
         if (_phase == _Phase.needsMicrophone)
           OmiButton(
@@ -374,57 +375,6 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
           onPressed: _skip,
         ),
       ],
-    );
-  }
-}
-
-/// "Keep talking…" filling toward a good sample, then a check mark and "Got your voice".
-class _VoiceProgress extends StatelessWidget {
-  const _VoiceProgress({required this.progress});
-
-  final ValueListenable<double> progress;
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = context.l10n;
-    return ValueListenableBuilder<double>(
-      valueListenable: progress,
-      builder: (context, value, _) {
-        final done = value >= 1;
-        final label = done ? l10n.firstMemoryGotYourVoice : l10n.firstMemoryKeepTalking;
-        return Semantics(
-          key: const Key('first_memory_voice_progress'),
-          label: label,
-          liveRegion: done,
-          value: '${(value * 100).round()}%',
-          child: ExcludeSemantics(
-            child: Row(
-              children: [
-                Expanded(
-                  child: ClipRRect(
-                    borderRadius: OmiRadius.pillAll,
-                    child: LinearProgressIndicator(
-                      value: value,
-                      minHeight: 4,
-                      backgroundColor: OmiColors.surface2,
-                      color: OmiColors.success,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: OmiSpacing.sm),
-                if (done) ...[
-                  Icon(Icons.check_circle_rounded, size: 16, color: OmiColors.success),
-                  const SizedBox(width: OmiSpacing.xxs),
-                ],
-                Text(
-                  label,
-                  style: OmiType.caption.copyWith(color: done ? OmiColors.success : OmiColors.textSecondary),
-                ),
-              ],
-            ),
-          ),
-        );
-      },
     );
   }
 }

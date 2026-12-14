@@ -17617,6 +17617,9 @@ class AppLocalizationsCa extends AppLocalizations {
   String get guidedFirstMemoryListening => 'Escoltant… amb calma.';
 
   @override
+  String get guidedFirstMemoryLearningVoice => 'L’Omi està aprenent la teva veu. Respon amb una frase sencera.';
+
+  @override
   String get guidedFirstMemoryHelpQuestion => 'En què t’ha d’ajudar Omi?';
 
   @override

@@ -17272,6 +17272,9 @@ class AppLocalizationsKo extends AppLocalizations {
   String get guidedFirstMemoryListening => '듣고 있어요… 천천히 말해요.';
 
   @override
+  String get guidedFirstMemoryLearningVoice => 'Omi가 목소리를 익히고 있어요. 완전한 문장으로 답해 주세요.';
+
+  @override
   String get guidedFirstMemoryHelpQuestion => 'Omi가 무엇을 도와주면 좋을까요?';
 
   @override

@@ -5231,6 +5231,7 @@
     "guidedFirstMemoryNameQuestion": "Miksi saan kutsua sinua?",
     "guidedFirstMemoryNameHint": "Mikä tahansa nimi tai lempinimi käy.",
     "guidedFirstMemoryListening": "Kuuntelee… ota rauhassa.",
+    "guidedFirstMemoryLearningVoice": "Omi opettelee tunnistamaan äänesi. Vastaa kokonaisella lauseella.",
     "guidedFirstMemoryHelpQuestion": "Missä Omi auttaa sinua?",
     "guidedFirstMemoryPickHint": "Valitse niin monta kuin haluat ja napauta ”Seuraava”.",
     "guidedFirstMemoryChipPlans": "Suunnitelmat",

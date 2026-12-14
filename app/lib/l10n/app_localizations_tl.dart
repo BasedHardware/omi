@@ -17669,6 +17669,9 @@ class AppLocalizationsTl extends AppLocalizations {
   String get guidedFirstMemoryListening => 'Nakikinig… dahan-dahan lang.';
 
   @override
+  String get guidedFirstMemoryLearningVoice => 'Natututo si Omi ng boses mo. Sumagot nang buong pangungusap.';
+
+  @override
   String get guidedFirstMemoryHelpQuestion => 'Saan ka dapat tulungan ni Omi?';
 
   @override

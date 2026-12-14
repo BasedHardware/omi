@@ -17573,6 +17573,9 @@ class AppLocalizationsNl extends AppLocalizations {
   String get guidedFirstMemoryListening => 'Luistert… neem je tijd.';
 
   @override
+  String get guidedFirstMemoryLearningVoice => 'Omi leert je stem kennen. Antwoord in een hele zin.';
+
+  @override
   String get guidedFirstMemoryHelpQuestion => 'Waarmee moet Omi je helpen?';
 
   @override

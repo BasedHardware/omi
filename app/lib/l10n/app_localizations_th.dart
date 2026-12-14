@@ -17437,6 +17437,9 @@ class AppLocalizationsTh extends AppLocalizations {
   String get guidedFirstMemoryListening => 'กำลังฟัง… ค่อยๆ พูดได้เลย';
 
   @override
+  String get guidedFirstMemoryLearningVoice => 'Omi กำลังเรียนรู้เสียงของคุณ ตอบเป็นประโยคเต็มนะ';
+
+  @override
   String get guidedFirstMemoryHelpQuestion => 'อยากให้ Omi ช่วยคุณเรื่องอะไร?';
 
   @override

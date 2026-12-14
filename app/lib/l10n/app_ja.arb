@@ -5231,6 +5231,7 @@
     "guidedFirstMemoryNameQuestion": "なんて呼べばいい？",
     "guidedFirstMemoryNameHint": "名前でもニックネームでも大丈夫です。",
     "guidedFirstMemoryListening": "聞いています…ゆっくりどうぞ。",
+    "guidedFirstMemoryLearningVoice": "Omiがあなたの声を覚えています。文で答えてください。",
     "guidedFirstMemoryHelpQuestion": "Omiに何を手伝ってほしいですか？",
     "guidedFirstMemoryPickHint": "好きなだけ選んで「次へ」をタップしてください。",
     "guidedFirstMemoryChipPlans": "予定",

@@ -17583,6 +17583,9 @@ class AppLocalizationsBg extends AppLocalizations {
   String get guidedFirstMemoryListening => 'Слушам… не бързай.';
 
   @override
+  String get guidedFirstMemoryLearningVoice => 'Omi научава гласа ти. Отговори с цяло изречение.';
+
+  @override
   String get guidedFirstMemoryHelpQuestion => 'С какво да ти помага Omi?';
 
   @override

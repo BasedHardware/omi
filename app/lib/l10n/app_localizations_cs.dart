@@ -17517,6 +17517,9 @@ class AppLocalizationsCs extends AppLocalizations {
   String get guidedFirstMemoryListening => 'Poslouchám… v klidu.';
 
   @override
+  String get guidedFirstMemoryLearningVoice => 'Omi se učí tvůj hlas. Odpověz celou větou.';
+
+  @override
   String get guidedFirstMemoryHelpQuestion => 'S čím ti má Omi pomáhat?';
 
   @override

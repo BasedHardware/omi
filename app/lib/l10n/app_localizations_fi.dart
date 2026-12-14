@@ -17535,6 +17535,9 @@ class AppLocalizationsFi extends AppLocalizations {
   String get guidedFirstMemoryListening => 'Kuuntelee… ota rauhassa.';
 
   @override
+  String get guidedFirstMemoryLearningVoice => 'Omi opettelee tunnistamaan äänesi. Vastaa kokonaisella lauseella.';
+
+  @override
   String get guidedFirstMemoryHelpQuestion => 'Missä Omi auttaa sinua?';
 
   @override

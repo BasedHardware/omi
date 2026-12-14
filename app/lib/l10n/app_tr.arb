@@ -5266,6 +5266,7 @@
     "guidedFirstMemoryNameQuestion": "Sana nasıl hitap edeyim?",
     "guidedFirstMemoryNameHint": "Herhangi bir isim ya da lakap olur.",
     "guidedFirstMemoryListening": "Dinliyor… acele etme.",
+    "guidedFirstMemoryLearningVoice": "Omi sesini öğreniyor. Tam bir cümleyle cevap ver.",
     "guidedFirstMemoryHelpQuestion": "Omi sana neyde yardım etsin?",
     "guidedFirstMemoryPickHint": "İstediğin kadar seç, sonra “İleri” düğmesine dokun.",
     "guidedFirstMemoryChipPlans": "Planlar",

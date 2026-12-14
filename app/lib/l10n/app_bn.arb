@@ -12705,6 +12705,7 @@
     "guidedFirstMemoryNameQuestion": "আপনাকে কী বলে ডাকব?",
     "guidedFirstMemoryNameHint": "যেকোনো নাম বা ডাকনাম চলবে।",
     "guidedFirstMemoryListening": "শুনছি… সময় নিন।",
+    "guidedFirstMemoryLearningVoice": "Omi আপনার কণ্ঠস্বর শিখছে। একটি পুরো বাক্যে উত্তর দিন।",
     "guidedFirstMemoryHelpQuestion": "Omi আপনাকে কীসে সাহায্য করবে?",
     "guidedFirstMemoryPickHint": "যত খুশি বেছে নিন, তারপর “পরবর্তী” ট্যাপ করুন।",
     "guidedFirstMemoryChipPlans": "পরিকল্পনা",

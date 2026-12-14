@@ -17522,6 +17522,9 @@ class AppLocalizationsVi extends AppLocalizations {
   String get guidedFirstMemoryListening => 'Đang nghe… cứ từ từ.';
 
   @override
+  String get guidedFirstMemoryLearningVoice => 'Omi đang học giọng của bạn. Hãy trả lời bằng một câu đầy đủ.';
+
+  @override
   String get guidedFirstMemoryHelpQuestion => 'Bạn muốn Omi giúp gì?';
 
   @override

@@ -17653,6 +17653,9 @@ class AppLocalizationsEl extends AppLocalizations {
   String get guidedFirstMemoryListening => 'Ακούει… με την ησυχία σου.';
 
   @override
+  String get guidedFirstMemoryLearningVoice => 'Το Omi μαθαίνει τη φωνή σου. Απάντησε με μια ολόκληρη πρόταση.';
+
+  @override
   String get guidedFirstMemoryHelpQuestion => 'Σε τι να σε βοηθά το Omi;';
 
   @override

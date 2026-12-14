@@ -17598,6 +17598,9 @@ class AppLocalizationsRo extends AppLocalizations {
   String get guidedFirstMemoryListening => 'Ascultă… fără grabă.';
 
   @override
+  String get guidedFirstMemoryLearningVoice => 'Omi îți învață vocea. Răspunde cu o propoziție întreagă.';
+
+  @override
   String get guidedFirstMemoryHelpQuestion => 'La ce vrei să te ajute Omi?';
 
   @override

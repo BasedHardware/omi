@@ -30573,6 +30573,12 @@ abstract class AppLocalizations {
   /// **'Listening… take your time.'**
   String get guidedFirstMemoryListening;
 
+  /// Line above the voice bar on the guided first memory's spoken questions while Omi still needs more of the reader's voice; calm, a gentle nudge, never a requirement
+  ///
+  /// In en, this message translates to:
+  /// **'Omi is learning your voice. Answer in a full sentence.'**
+  String get guidedFirstMemoryLearningVoice;
+
   /// Question 2 title, answered by tapping chips
   ///
   /// In en, this message translates to:

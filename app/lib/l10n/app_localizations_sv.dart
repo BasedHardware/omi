@@ -17537,6 +17537,9 @@ class AppLocalizationsSv extends AppLocalizations {
   String get guidedFirstMemoryListening => 'Lyssnar… ta den tid du behöver.';
 
   @override
+  String get guidedFirstMemoryLearningVoice => 'Omi lär sig din röst. Svara med en hel mening.';
+
+  @override
   String get guidedFirstMemoryHelpQuestion => 'Vad ska Omi hjälpa dig med?';
 
   @override

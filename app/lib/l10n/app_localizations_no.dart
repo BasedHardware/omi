@@ -17520,6 +17520,9 @@ class AppLocalizationsNo extends AppLocalizations {
   String get guidedFirstMemoryListening => 'Lytter… ta den tiden du trenger.';
 
   @override
+  String get guidedFirstMemoryLearningVoice => 'Omi lærer seg stemmen din. Svar med en hel setning.';
+
+  @override
   String get guidedFirstMemoryHelpQuestion => 'Hva skal Omi hjelpe deg med?';
 
   @override

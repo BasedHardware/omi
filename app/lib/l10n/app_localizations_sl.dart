@@ -17547,6 +17547,9 @@ class AppLocalizationsSl extends AppLocalizations {
   String get guidedFirstMemoryListening => 'Poslušam… brez naglice.';
 
   @override
+  String get guidedFirstMemoryLearningVoice => 'Omi se uči tvojega glasu. Odgovori s celim stavkom.';
+
+  @override
   String get guidedFirstMemoryHelpQuestion => 'Pri čem naj ti Omi pomaga?';
 
   @override

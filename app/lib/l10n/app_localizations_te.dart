@@ -17590,6 +17590,9 @@ class AppLocalizationsTe extends AppLocalizations {
   String get guidedFirstMemoryListening => 'వింటోంది… నెమ్మదిగా చెప్పండి.';
 
   @override
+  String get guidedFirstMemoryLearningVoice => 'Omi మీ గొంతును నేర్చుకుంటోంది. పూర్తి వాక్యంలో సమాధానం చెప్పండి.';
+
+  @override
   String get guidedFirstMemoryHelpQuestion => 'Omi మీకు దేనిలో సహాయం చేయాలి?';
 
   @override

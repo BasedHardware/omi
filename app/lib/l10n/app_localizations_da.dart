@@ -17518,6 +17518,9 @@ class AppLocalizationsDa extends AppLocalizations {
   String get guidedFirstMemoryListening => 'Lytter… tag dig god tid.';
 
   @override
+  String get guidedFirstMemoryLearningVoice => 'Omi lærer din stemme at kende. Svar med en hel sætning.';
+
+  @override
   String get guidedFirstMemoryHelpQuestion => 'Hvad skal Omi hjælpe dig med?';
 
   @override

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:clock/clock.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -15,6 +16,7 @@ import 'package:omi/pages/onboarding/widgets/onboarding_card.dart';
 import 'package:omi/pages/onboarding/widgets/onboarding_step_layout.dart';
 import 'package:omi/pages/voice_profile/activation_capture.dart';
 import 'package:omi/pages/voice_profile/live_transcript_box.dart';
+import 'package:omi/pages/voice_profile/voice_progress_bar.dart';
 import 'package:omi/pages/voice_profile/teach_voice_view.dart';
 import 'package:omi/providers/memories_provider.dart';
 import 'package:omi/ui/ui.dart';
@@ -123,6 +125,11 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
   /// for silence alone).
   final ValueNotifier<bool> _noAudio = ValueNotifier(false);
   Timer? _audioWatch;
+
+  /// How far the voice sample for the reader's voice profile is (the capture keeps it across both
+  /// spoken answers), shown so short answers turn into full sentences. Null when the reader already
+  /// has a voice profile or the capture cannot say.
+  ValueListenable<double>? _voiceGoal;
 
   /// When the open question appeared: its words are the ones spoken after this.
   DateTime? _questionOpenedAt;
@@ -297,6 +304,10 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
     }
     _starting = false;
     _listeningSince = DateTime.now();
+    final capture = _capture;
+    if (capture is VoiceSampleProgress && !SharedPreferencesUtil().hasSpeakerProfile) {
+      _voiceGoal = (capture as VoiceSampleProgress).voiceProgress;
+    }
     _watchAudio();
     // Only once listening began: a fallback to today's step sends today's own Started.
     GuidedFirstMemoryEvents.current.firstMemoryStarted();
@@ -603,6 +614,28 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
     );
   }
 
+  /// The voice bar under the live words: why it is there while it fills, then only "Got your voice".
+  /// It never holds up Next or Done.
+  Widget _voiceBar(ValueListenable<double> goal) => ValueListenableBuilder<double>(
+        valueListenable: goal,
+        builder: (context, value, bar) => Column(
+          key: const Key('guided_first_memory_voice'),
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const SizedBox(height: OmiSpacing.sm),
+            if (value < 1) ...[
+              Text(
+                context.l10n.guidedFirstMemoryLearningVoice,
+                style: OmiType.footnote.copyWith(color: OmiColors.textSecondary),
+              ),
+              const SizedBox(height: OmiSpacing.xs),
+            ],
+            bar!,
+          ],
+        ),
+        child: VoiceProgressBar(progress: goal),
+      );
+
   /// Example answers stand out a little from the hints: they show the shape of an answer.
   Widget _example(String text, {String? semanticsLabel}) => Text(
         text,
@@ -644,6 +677,7 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
             ],
           ),
         ),
+        if (_voiceGoal case final goal?) _voiceBar(goal),
       ],
       [
         ListenableBuilder(

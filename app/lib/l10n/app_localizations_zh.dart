@@ -17235,6 +17235,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get guidedFirstMemoryListening => '正在听……慢慢说。';
 
   @override
+  String get guidedFirstMemoryLearningVoice => 'Omi 正在学习你的声音。请用完整的句子回答。';
+
+  @override
   String get guidedFirstMemoryHelpQuestion => '你希望 Omi 帮你做什么？';
 
   @override

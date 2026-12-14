@@ -17578,6 +17578,9 @@ class AppLocalizationsKn extends AppLocalizations {
   String get guidedFirstMemoryListening => 'ಕೇಳುತ್ತಿದೆ… ನಿಧಾನವಾಗಿ ಹೇಳಿ.';
 
   @override
+  String get guidedFirstMemoryLearningVoice => 'Omi ನಿಮ್ಮ ಧ್ವನಿಯನ್ನು ಕಲಿಯುತ್ತಿದೆ. ಪೂರ್ಣ ವಾಕ್ಯದಲ್ಲಿ ಉತ್ತರಿಸಿ.';
+
+  @override
   String get guidedFirstMemoryHelpQuestion => 'Omi ನಿಮಗೆ ಯಾವುದರಲ್ಲಿ ಸಹಾಯ ಮಾಡಬೇಕು?';
 
   @override

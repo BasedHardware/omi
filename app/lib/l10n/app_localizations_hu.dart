@@ -17584,6 +17584,9 @@ class AppLocalizationsHu extends AppLocalizations {
   String get guidedFirstMemoryListening => 'Figyel… nyugodtan.';
 
   @override
+  String get guidedFirstMemoryLearningVoice => 'Az Omi most tanulja meg a hangodat. Egész mondatban válaszolj.';
+
+  @override
   String get guidedFirstMemoryHelpQuestion => 'Miben segítsen neked az Omi?';
 
   @override

@@ -5231,6 +5231,7 @@
     "guidedFirstMemoryNameQuestion": "뭐라고 부르면 될까요?",
     "guidedFirstMemoryNameHint": "이름이든 별명이든 괜찮아요.",
     "guidedFirstMemoryListening": "듣고 있어요… 천천히 말해요.",
+    "guidedFirstMemoryLearningVoice": "Omi가 목소리를 익히고 있어요. 완전한 문장으로 답해 주세요.",
     "guidedFirstMemoryHelpQuestion": "Omi가 무엇을 도와주면 좋을까요?",
     "guidedFirstMemoryPickHint": "원하는 만큼 고른 뒤 “다음”을 탭하세요.",
     "guidedFirstMemoryChipPlans": "계획",

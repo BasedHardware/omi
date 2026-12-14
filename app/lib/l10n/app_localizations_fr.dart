@@ -17683,6 +17683,10 @@ class AppLocalizationsFr extends AppLocalizations {
   String get guidedFirstMemoryListening => 'À l’écoute… prenez votre temps.';
 
   @override
+  String get guidedFirstMemoryLearningVoice =>
+      'Omi apprend à reconnaître votre voix. Répondez par une phrase complète.';
+
+  @override
   String get guidedFirstMemoryHelpQuestion => 'Avec quoi Omi doit-il vous aider ?';
 
   @override

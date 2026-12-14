@@ -92,6 +92,14 @@ class _CountingCapture extends _Capture implements CountsAudioArrival {
   void arrive() => audioArrivals++;
 }
 
+/// A capture that keeps a voice sample, as the real one does: [voice] is how far it is (0–1).
+class _VoiceCapture extends _Capture implements VoiceSampleProgress {
+  final ValueNotifier<double> voice = ValueNotifier(0);
+
+  @override
+  ValueListenable<double> get voiceProgress => voice;
+}
+
 /// Keeps what the step reports instead of sending it.
 class _Events extends GuidedFirstMemoryEvents {
   final sent = <RegisteredEvent>[];
@@ -551,6 +559,72 @@ void main() {
     expect(find.textContaining('buy milk tonight'), findsOneWidget);
     expect(tester.widget<OmiButton>(done).onPressed, isNotNull);
     await _leave(tester);
+  });
+
+  group('voice bar', () {
+    Future<_VoiceCapture> listen(WidgetTester tester) async {
+      final capture = _VoiceCapture();
+      await tester.pumpWidget(_app(GuidedFirstMemoryStep(
+        deviceConnected: true,
+        capture: capture,
+        onDone: ({required bool made}) {},
+      )));
+      final l10n = AppLocalizations.of(tester.element(find.byType(GuidedFirstMemoryStep)));
+      await tester.tap(find.text(l10n.guidedFirstMemoryLetsGo));
+      await tester.pump();
+      return capture;
+    }
+
+    AppLocalizations l10nOf(WidgetTester tester) =>
+        AppLocalizations.of(tester.element(find.byType(GuidedFirstMemoryStep)));
+    double barValue(WidgetTester tester) =>
+        tester.widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator)).value!;
+    OmiButton next(WidgetTester tester) => tester.widget<OmiButton>(find.byKey(const Key('guided_first_memory_next')));
+
+    testWidgets('fills across both spoken answers, hides on the chips, and says why while it fills', (tester) async {
+      final capture = await listen(tester);
+      final bar = find.byKey(const Key('guided_first_memory_voice'));
+      expect(bar, findsOneWidget);
+      expect(find.text(l10nOf(tester).guidedFirstMemoryLearningVoice), findsOneWidget);
+      expect(find.text(l10nOf(tester).firstMemoryKeepTalking), findsOneWidget);
+      capture.live.value = 'You can call me Sam.';
+      capture.voice.value = 0.4;
+      await tester.pump();
+      expect(barValue(tester), 0.4);
+      await tester.tap(find.byKey(const Key('guided_first_memory_next')));
+      await tester.pump();
+      expect(bar, findsNothing, reason: 'no talking on the chips question');
+      await tester.tap(find.text(l10nOf(tester).tasks));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('guided_first_memory_next')));
+      await tester.pump();
+      expect(bar, findsOneWidget);
+      expect(barValue(tester), 0.4, reason: 'the third question carries on from the first');
+      expect(next(tester).onPressed, isNull, reason: 'Done still waits for this answer, not for the bar');
+      capture.voice.value = 1;
+      await tester.pump();
+      expect(find.text(l10nOf(tester).firstMemoryGotYourVoice), findsOneWidget);
+      expect(find.text(l10nOf(tester).guidedFirstMemoryLearningVoice), findsNothing);
+      await _leave(tester);
+    });
+
+    testWidgets('never holds up Next: a short answer goes on with the bar far from full', (tester) async {
+      final capture = await listen(tester);
+      capture.live.value = 'Sam.';
+      capture.voice.value = 0.05;
+      await tester.pump();
+      expect(next(tester).onPressed, isNotNull);
+      await _leave(tester);
+    });
+
+    testWidgets('a reader whose voice Omi already knows sees no bar', (tester) async {
+      SharedPreferencesUtil().hasSpeakerProfile = true;
+      addTearDown(() => SharedPreferencesUtil().hasSpeakerProfile = false);
+      await listen(tester);
+      expect(find.byKey(const Key('guided_first_memory_voice')), findsNothing);
+      expect(find.text(l10nOf(tester).guidedFirstMemoryLearningVoice), findsNothing);
+      await _leave(tester);
+    });
   });
 
   group('no audio arriving', () {

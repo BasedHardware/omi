@@ -21831,6 +21831,10 @@
     "@guidedFirstMemoryListening": {
         "description": "Label above the live words while Omi listens; calm, no pressure"
     },
+    "guidedFirstMemoryLearningVoice": "Omi is learning your voice. Answer in a full sentence.",
+    "@guidedFirstMemoryLearningVoice": {
+        "description": "Line above the voice bar on the guided first memory's spoken questions while Omi still needs more of the reader's voice; calm, a gentle nudge, never a requirement"
+    },
     "guidedFirstMemoryHelpQuestion": "What should Omi help you with?",
     "@guidedFirstMemoryHelpQuestion": {
         "description": "Question 2 title, answered by tapping chips"

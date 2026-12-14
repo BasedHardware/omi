@@ -5231,6 +5231,7 @@
     "guidedFirstMemoryNameQuestion": "Kuidas ma sind kutsun?",
     "guidedFirstMemoryNameHint": "Sobib iga nimi või hüüdnimi.",
     "guidedFirstMemoryListening": "Kuulan… võta aega.",
+    "guidedFirstMemoryLearningVoice": "Omi õpib su häält tundma. Vasta terve lausega.",
     "guidedFirstMemoryHelpQuestion": "Millega peaks Omi sind aitama?",
     "guidedFirstMemoryPickHint": "Vali nii palju kui soovid ja puuduta „Järgmine“.",
     "guidedFirstMemoryChipPlans": "Plaanid",
