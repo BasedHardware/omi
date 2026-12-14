@@ -326,16 +326,31 @@ def test_free_month_is_the_same_when_the_trial_runs_out():
         ran_out = {**sub, 'ended_at': IN_TRIAL_END + late, 'canceled_at': IN_TRIAL_START}
         for now in (IN_TRIAL_END + late, IN_TRIAL_END + 9 * DAY):  # on time, and an event that lands days later
             assert cancel_grace.kept_until(ran_out, ZERO, now, lambda: False) == utc(2030, 4, 30, 12)
-        # A trial set over a period Stripe charged: a refund of it cannot be told once it is over.
-        assert cancel_grace.kept_until(ran_out, PAID, IN_TRIAL_END + late, lambda: False) is None
 
 
-def test_free_month_after_a_cut_paid_period_survives_a_late_event_but_not_a_natural_end():
-    period_end = utc(2030, 3, 31, 6)
+def test_free_month_is_the_same_when_a_paid_period_runs_out():
+    period_end, month_end = utc(2030, 3, 31, 6), utc(2030, 4, 30, 6)
     cut = _sub(current_period_end=period_end, discount=FREE_MONTH)
-    assert cancel_grace.kept_until(cut, PAID, period_end + DAY, lambda: False) == utc(2030, 4, 30, 6)
-    ran_out = {**cut, 'ended_at': period_end}
-    assert cancel_grace.kept_until(ran_out, PAID, period_end, lambda: False) is None
+    assert kept(cut, PAID) == month_end
+    ran_out = {**cut, 'ended_at': period_end, 'canceled_at': NOW}
+    for sub in (cut, {**ran_out, 'ended_at': period_end + 30}, ran_out):
+        for now in (period_end + 30, period_end + 9 * DAY, month_end - 1):  # any later event gives the same date
+            assert cancel_grace.kept_until(sub, PAID, now, lambda: False) == month_end
+            assert cancel_grace.kept_until(sub, PAID, now, lambda: True) is None
+            assert cancel_grace.kept_until(sub, {**PAID, 'status': 'open'}, now, lambda: False) is None
+        assert cancel_grace.kept_until(sub, PAID, month_end, lambda: False) is None
+    assert cancel_grace.latest_end(ran_out) == month_end
+    free_code = {**ran_out, 'discount': CREATOR, 'discounts': [FREE_MONTH]}
+    assert cancel_grace.kept_until(free_code, ZERO, period_end, lambda: False) is None
+
+
+def test_free_month_in_use_ends_with_its_month():
+    month_end = utc(2030, 4, 2, 9)
+    in_use = _sub(current_period_end=month_end)  # a once code leaves the subscription when an invoice takes it
+    invoice = {**ZERO, 'billing_reason': 'subscription_cycle', 'discount': FREE_MONTH}
+    assert kept(in_use, invoice) == month_end
+    assert cancel_grace.latest_end(in_use) == month_end
+    assert cancel_grace.kept_until({**in_use, 'ended_at': month_end}, invoice, month_end, lambda: False) is None
 
 
 def test_free_month_used_on_an_older_invoice_is_rule_6():

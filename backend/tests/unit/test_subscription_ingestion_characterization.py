@@ -2035,3 +2035,99 @@ def test_a_trial_gives_the_same_date_cut_now_or_run_out(lane, monkeypatch, disco
         assert lane.current.plan == PlanType.basic
     else:
         assert lane.current.current_period_end == trial_end
+
+
+# ── A waiting free month when the paid period runs out: the same date as a cancel now, granted once ─────
+
+PERIOD_OVER = NOW - 60
+WAITING_MONTH_END = int(datetime(2030, 4, 17, 17, 45, 40, tzinfo=timezone.utc).timestamp())  # PERIOD_OVER + 1 month
+
+
+def _paid_period_over(**fields):
+    return {
+        **_free_month_yearly(),
+        'current_period_start': PERIOD_OVER - 31 * DAY,
+        'current_period_end': PERIOD_OVER,
+        'ended_at': PERIOD_OVER,
+        'canceled_at': PERIOD_OVER - 9 * DAY,
+        'cancel_at_period_end': True,
+        **fields,
+    }
+
+
+def _month_granted(lane):
+    lane.stripe_obj = _paid_period_over()
+    lane.event = _deleted(_paid_period_over())
+    assert run(lane) == {'status': 'success'}
+    assert lane.current.plan == PlanType.unlimited_v2
+    assert lane.current.current_period_end == WAITING_MONTH_END
+    lane.calls.clear()
+    return lane.current
+
+
+def test_waiting_free_month_is_granted_when_the_paid_period_runs_out(lane, refunds):
+    _month_granted(lane)
+    assert refunds.reads == ['in-year', 'ch-year']
+
+
+@pytest.mark.parametrize('refund_first', [True, False])
+def test_waiting_free_month_ends_when_the_finished_period_is_refunded(lane, refunds, refund_first):
+    if refund_first:
+        refunds.refunded = YEAR_PAID
+        lane.event = _deleted(_paid_period_over())
+    else:
+        _month_granted(lane)
+        refunds.refunded = YEAR_PAID
+        lane.event = _refund_event('charge.refunded')
+    run(lane)
+    assert lane.current.plan == PlanType.basic
+
+
+def test_waiting_free_month_behind_an_unpaid_finished_period_ends_now(lane):
+    unpaid = {'id': 'in-year', 'status': 'open', 'total': 2999, 'amount_paid': 0}
+    lane.event = _deleted(_paid_period_over(latest_invoice=unpaid))
+    run(lane)
+    assert lane.current.plan == PlanType.basic
+
+
+def test_free_month_in_use_ends_with_its_month_and_gets_no_second_one(lane):
+    in_use = {**ZERO_PAID, 'billing_reason': 'subscription_cycle', 'discount': FREE_MONTH_DISCOUNT}
+    lane.event = _deleted(_paid_period_over(latest_invoice=in_use, discount=None))
+    run(lane)
+    assert lane.current.plan == PlanType.basic
+
+
+@pytest.mark.parametrize('days_later', [0, 10])
+def test_later_events_never_add_a_second_free_month(lane, refunds, monkeypatch, days_later):
+    granted = _month_granted(lane)
+    monkeypatch.setattr(payment.time, 'time', lambda: NOW + days_later * DAY)
+    refunds.refunded = 500  # a goodwill refund: the period is still paid for
+    void = _invoice_event('invoice.voided', 'in-year')
+    void['data']['object'].update(status='void', amount_paid=0)
+    late_paid = _invoice_event('invoice.paid', 'in-year')
+    late_paid['data']['object'].update(status='paid', amount_paid=YEAR_PAID, charge='ch-year')
+    updated = {**_deleted(_paid_period_over()), 'type': 'customer.subscription.updated'}
+    late_active = _paid_period_over(status='active', ended_at=None)  # the stale guard rebuilds from live Stripe
+    for later in (
+        _deleted(_paid_period_over()),
+        updated,
+        {**updated, 'data': {'object': late_active}},
+        _refund_event('charge.refunded'),
+        _refund_event('credit_note.created'),
+        late_paid,
+    ):
+        lane.event = later
+        run(lane)
+        assert lane.current.plan == PlanType.unlimited_v2
+        assert lane.current.current_period_end == granted.current_period_end
+    lane.event = void  # an invoice that was never paid: nothing is owed on top of it
+    run(lane)
+    assert lane.current.plan == PlanType.basic
+
+
+def test_replay_after_the_free_month_is_over_ends_it(lane, refunds, monkeypatch):
+    _month_granted(lane)
+    monkeypatch.setattr(payment.time, 'time', lambda: WAITING_MONTH_END + 1)
+    lane.event = _deleted(_paid_period_over())
+    run(lane)
+    assert lane.current.plan == PlanType.basic

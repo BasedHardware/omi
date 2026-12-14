@@ -17,8 +17,9 @@ when it ends now:
    d. A free month owed for late shipping: still waiting on the subscription, a calendar month past the date the
       later rules give (trial end or paid-through date; nothing when they end it now); on the latest invoice, the
       period it made free.
-   In b and d the later rules still apply when they give a later date. Both give the same date when a trial runs out
-   after a period-end cancel as when it is cut now.
+   In b and d the later rules still apply when they give a later date. Both give the same date when the trial (in d
+   also a paid period) runs out after a period-end cancel as when it is cut now. Every date comes from the Stripe
+   subscription and invoice, never from the stored row, so a replayed event cannot add a month twice.
 4. An ordinary trial (latest invoice $0, no 100%-off discount): the trial end.
 5. Any other $0 latest invoice (creator, free and comp codes, or any other code that brought it to $0): ends now.
 6. Any other latest invoice: the period end if it is paid and no refund returned the unused time. A credit
@@ -117,16 +118,12 @@ def _free_month_waiting(stripe_sub: Mapping) -> bool:
     return bool(_coupon_ids(stripe_sub) & FREE_MONTH_COUPONS)
 
 
-def _free_month_from(stripe_sub: Mapping, invoice: object, now: int) -> int:
-    """The moment whose kept date a waiting free month is added to: when the subscription ended. A trial that ran out
-    counts as cut just before its end, so both ways of cancelling give the month; a period that Stripe charged for
-    does not, because a refund of a finished period cannot be told (``refunded_period``)."""
+def _free_month_from(stripe_sub: Mapping, now: int) -> int:
+    """The moment whose kept date a waiting free month is added to: when the subscription ended. A trial or a period
+    that ran out counts as cut just before its end, so both ways of cancelling give the month."""
     ended = _ts(stripe_sub.get('ended_at')) or _ts(stripe_sub.get('canceled_at')) or now
-    trial_end = _ts(stripe_sub.get('trial_end'))
-    charged = isinstance(invoice, Mapping) and (invoice.get('amount_paid') or 0) > 0
-    if trial_end and trial_end == stripe_sub.get('current_period_end') and not charged:
-        return min(ended, trial_end - 1)
-    return ended
+    period_end = _ts(stripe_sub.get('current_period_end'))
+    return min(ended, period_end - 1) if period_end else ended
 
 
 def _full_discount(*holders: object) -> bool:
@@ -193,12 +190,12 @@ def kept_until(stripe_sub: Mapping, invoice: object, now: int, refunded: Callabl
     if not coupons & TERM_COUPONS:
         return later_rules()
     # The term's own end, or the period it made $0; never earlier than the later rules (a plan Stripe charged keeps
-    # what it paid for). A month still waiting made nothing $0 yet: it adds to what the later rules keep. A trial that
-    # ran out after a period-end cancel comes through here too and gets the same date; to change that for every
-    # coupon, stop here when ``ended_at`` reached ``trial_end``.
+    # what it paid for). A month still waiting made nothing $0 yet: it adds to what the later rules keep. A trial or
+    # a paid period that ran out after a period-end cancel comes through here too and gets the same date; to change
+    # that for every coupon, stop here when ``ended_at`` reached ``current_period_end``.
     free_month = _free_month_waiting(stripe_sub)
     made_free = zero and (not free_month or bool(coupons & frozenset(SHOP_TERM_MONTHS)))
-    kept = later_rules(_free_month_from(stripe_sub, invoice, now)) if free_month else later_rules()
+    kept = later_rules(_free_month_from(stripe_sub, now)) if free_month else later_rules()
     return future(
         _term_end(stripe_sub, invoice),
         stripe_sub.get('current_period_end') if made_free else None,
