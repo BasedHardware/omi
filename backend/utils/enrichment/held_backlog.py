@@ -24,6 +24,7 @@ from prometheus_client import Counter
 from config import reliability_experiments
 from config.plan_catalog import PAID_PLAN_IDS
 from database import users as users_db
+from database.read_boundary import MalformedDocError
 from models.finalization_owner import python_owns_finalization
 from utils.observability.fallback import record_fallback
 
@@ -96,8 +97,8 @@ def paid(uid: str, *, now: float, firestore_client: Any | None = None, transacti
             subscription, _ = users_db.get_existing_user_subscription_and_fields(
                 uid, (), firestore_client=firestore_client, transaction=transaction
             )
-    except Exception:
-        if transaction is not None:
+    except Exception as error:
+        if transaction is not None and not isinstance(error, MalformedDocError):
             raise  # Preserve contention retries and abort the entire claim on read failure.
         record_fallback(
             component='other',

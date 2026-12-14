@@ -328,3 +328,15 @@ def test_append_removes_marker_before_wake(rows, on):  # noqa: F811
     _old_marked(rows, NOW, **{held_backlog.FIELD: True})
     ENRICHMENT_OUTBOX.enqueue(KEY, 'u', {'conversation_id': 'c', 'language': 'en'}, NOW, now=NOW)
     assert not rows[0][KEY].get(held_backlog.FIELD)
+
+
+def test_malformed_plan_parks_without_debit_but_contention_aborts_claim(pilot, monkeypatch):
+    from google.api_core.exceptions import Aborted
+    from database.read_boundary import MalformedDocError
+
+    monkeypatch.setattr(held_backlog, 'record_fallback', Mock())
+    pilot.paid_read.side_effect = MalformedDocError(document_path='synthetic', error_types=(), error_fields=())
+    assert not _reserve(pilot)
+    pilot.paid_read.side_effect = Aborted('contention')
+    with pytest.raises(Aborted):
+        _reserve(pilot)
