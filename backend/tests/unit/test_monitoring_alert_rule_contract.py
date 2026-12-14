@@ -2145,6 +2145,31 @@ def test_finalization_latched_states_have_dwell_stock_and_daily_loss_alerts():
             assert ('mute_time_intervals' in rule['notification_settings']) == (tier != 'page')
 
 
+def test_missing_audio_waits_warn_and_have_their_own_panel():
+    uid = 'omi-finalization-archive-waits'
+    summary = 'last_over_time(listen_finalization_summary_last_success_timestamp_seconds[30m])'
+    queries = [
+        f'max(last_over_time({metric}[30m]) and on(pod) ({summary} == scalar(max({summary}))))'
+        for metric in ('listen_finalization_oldest_archive_wait_age_seconds', 'listen_finalization_archive_waits')
+    ]
+    assert uid in json.loads((MONITORING / 'live-alert-gate.json').read_text())['uids']
+    for export_name, rules in _all_rule_exports().items():
+        rule = rules[uid]
+        assert [node['model'].get('expr') for node in rule['data'][:2]] == queries, export_name
+        assert rule['data'][2]['model']['expression'] == '$A > 86400 || $B > 50'
+        assert (rule['condition'], rule['for'], rule['isPaused']) == ('D', '1h', False)
+        # The gauges first appear with the backend-listen deploy that follows the rule import.
+        assert rule['noDataState'] == 'OK'
+        assert rule['labels'] == {**rules['omi-finalization-dead-letter-age']['labels'], 'alert_identity': uid}
+        assert rule['labels']['severity'] == 'warning'
+        assert rule['annotations']['__panelId__'] == '21'
+    panels = {panel['id']: panel for panel in json.loads(RESILIENCE_DASHBOARD.read_text())['panels']}
+    assert [target['expr'] for target in panels[21]['targets']] == queries[::-1]
+    (age_axis,) = panels[21]['fieldConfig']['overrides']
+    assert age_axis['matcher']['options'] == panels[21]['targets'][1]['legendFormat']
+    assert {'id': 'custom.axisPlacement', 'value': 'right'} in age_axis['properties']
+
+
 def test_lifecycle_pages_use_new_cohorts_freshness_and_imported_blind_companions():
     specs = {
         'omi-record-pending-dwell': ('omi_batch_record_pending', '', 7200, '10m'),

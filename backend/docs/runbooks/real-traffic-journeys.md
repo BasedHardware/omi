@@ -18,8 +18,8 @@ traffic it scrapes, with no cross-environment comparison or labels.
 | `omi_capture_finalization_reconciliations_total` | `outcome` | A stale durable capture job was requeued, or its requeue handoff failed. |
 | `omi_capture_finalization_failures_total` | `reason` | A persisted finalizer failed with one privacy-safe reason: `memory_fence`, `memory_config`, `provider`, `stale`, or `processing`. |
 | `listen_finalization_oldest_nonterminal_age_seconds` | none | Age of the oldest queued or leased system-owned capture finalization job; excludes BYOK-blocked waits and missing-audio waits whose recheck is on time. |
-| `listen_finalization_archive_waits` | none | Queued jobs waiting for missing audio, overdue ones included; stops counting at 1,000. Informational. |
-| `listen_finalization_oldest_archive_wait_age_seconds` | none | Longest of those waits. Informational. |
+| `listen_finalization_archive_waits` | none | Queued jobs waiting for missing audio, overdue ones included. Warned by `omi-finalization-archive-waits`. |
+| `listen_finalization_oldest_archive_wait_age_seconds` | none | Longest of those waits. Warned by `omi-finalization-archive-waits`. |
 | `listen_finalization_oldest_blocked_byok_age_seconds` | none | Age of the oldest job waiting for user BYOK credentials; informational, separate from system-owned age. |
 | `listen_finalization_durable_jobs` | `state` | Authoritative Firestore job projection: `accepted`, `success`, `failure`, `stale`, `nonterminal`, `blocked_byok`, or `terminal_unknown`. |
 
