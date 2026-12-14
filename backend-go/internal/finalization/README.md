@@ -22,7 +22,7 @@ The Firestore implementation and cross-adapter test are described in
 | F03 | Admission decision over current recovery facts and owner backfill availability. `TestF03RecoveryRevalidatesCurrentFacts` |
 | F04 | Gated work stays unclaimed until live resume, which forwards the live key. `TestF04BYOKWaitsForLiveSecret` |
 | F05 | Exact ordinary task fields, positive integral generation and reserved prefixes. `TestF05OrdinaryTasksRequireAnOpaqueJobAndPositiveGeneration` |
-| F08 | Audio-only completion reserves custody first. Closed empty custody fences. `TestF08AudioOnlyRequiresCustodyBeforeCompletion`, `TestF08ClosedEmptyArchiveFencesWithoutDerivedWork` |
+| F08 | An open empty archive preserves the original intent for a late receipt. Audio-only completion reserves custody first. Closed empty custody fences. `TestPL1115OpenArchiveReplaysOriginalIntentAfterLateReceipt`, `TestF08AudioOnlyRequiresCustodyBeforeCompletion`, `TestF08ClosedEmptyArchiveFencesWithoutDerivedWork` |
 | F09 | Reload after meeting evidence and retry stale persistence against newer input. `TestF09WaitReloadsTailAndApplyRefusesAChangedSnapshot` |
 | F10 | Input and output integrity checks and stable paid operation on retry, using the draft notes schema. `TestF10NotesReuseRequiresEnabledMatchingInputAndIntactOutput`, `TestF10LostPaidResponseUsesOneOperation` |
 | F11 | Discard at fanout claim stops derived writes and delivery. `TestF11DiscardBeforeFanoutFencesEveryDelivery` |
