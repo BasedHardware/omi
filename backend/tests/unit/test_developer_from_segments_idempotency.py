@@ -866,6 +866,7 @@ def test_retryable_cut_keeps_claim_and_next_upload_resumes_same_row(
     ('mode', 'platform', 'source', 'client_kind'),
     [
         ('off', 'ios', 'phone', 'mobile_ios'),
+        ('off', 'macos', 'desktop', 'desktop_macos'),
         ('serve', 'ios', 'phone', 'mobile_ios'),
         ('serve', 'macos', 'desktop', 'desktop_macos'),
     ],
@@ -1186,8 +1187,9 @@ async def test_eight_waiting_ios_continuations_do_not_starve_a_keyed_android_upl
         ('off', 'admission_budget', 'request_budget_exhausted'),
     ],
 )
-def test_ios_retryable_cut_retains_claim_and_fast_retry_returns_completed(
-    monkeypatch, segment_api_client, caplog, mode, failure, raise_site
+@pytest.mark.parametrize(('platform', 'source'), [('ios', 'phone'), ('macos', 'desktop')])
+def test_retryable_cut_retains_claim_and_fast_retry_returns_completed(
+    monkeypatch, segment_api_client, caplog, mode, failure, raise_site, platform, source
 ):
     row = {}
     session = 'ondevice-provider-timeout'
@@ -1263,9 +1265,9 @@ def test_ios_retryable_cut_retains_claim_and_fast_retry_returns_completed(
     )
 
     path = '/v1/conversations/from-segments'
-    headers = {'X-App-Platform': 'ios'}
+    headers = {'X-App-Platform': platform}
     first = segment_api_client.post(
-        path, headers=headers, json=_request(source='phone', client_session_id=session).model_dump(mode='json')
+        path, headers=headers, json=_request(source=source, client_session_id=session).model_dump(mode='json')
     )
     assert first.status_code == 503
     assert first.headers['Retry-After'] == '2'
@@ -1280,7 +1282,7 @@ def test_ios_retryable_cut_retains_claim_and_fast_retry_returns_completed(
     assert not any('synthetic' in record.getMessage() or record.exc_info for record in caplog.records)
 
     replay = _request(
-        source='phone', client_session_id=session, transcript_segments=[{**_segment(), 'text': 'retry payload'}]
+        source=source, client_session_id=session, transcript_segments=[{**_segment(), 'text': 'retry payload'}]
     )
     retry = segment_api_client.post(path, headers=headers, json=replay.model_dump(mode='json'))
     assert retry.status_code == 200
@@ -1293,9 +1295,10 @@ def test_ios_retryable_cut_retains_claim_and_fast_retry_returns_completed(
 
 
 @pytest.mark.parametrize('mode', ['off', 'serve'])
-def test_ios_stale_claim_reuses_transcript_and_fences_takeover(monkeypatch, segment_api_client, mode):
+@pytest.mark.parametrize(('platform', 'source'), [('ios', 'phone'), ('macos', 'desktop')])
+def test_stale_claim_reuses_transcript_and_fences_takeover(monkeypatch, segment_api_client, mode, platform, source):
     session = 'ondevice-stale-claim'
-    request = _request(source='phone', client_session_id=session)
+    request = _request(source=source, client_session_id=session)
     conversation_id = developer._from_segments_conversation_id('uid1', session)
     old = datetime.now(timezone.utc) - timedelta(minutes=25)
     metadata = {'from_segments_client_session_id': session, 'from_segments_claimed_at': old}
@@ -1304,7 +1307,7 @@ def test_ios_stale_claim_reuses_transcript_and_fences_takeover(monkeypatch, segm
         'created_at': request.started_at,
         'started_at': request.started_at,
         'finished_at': request.finished_at,
-        'source': 'phone',
+        'source': source,
         'status': 'processing',
         'structured': {},
         'transcript_segments': [_segment()],
@@ -1324,7 +1327,7 @@ def test_ios_stale_claim_reuses_transcript_and_fences_takeover(monkeypatch, segm
         return segment_api_client.post(
             '/v1/conversations/from-segments',
             json=request.model_dump(mode='json'),
-            headers={'X-App-Platform': 'ios'},
+            headers={'X-App-Platform': platform},
         )
 
     assert upload().status_code == 503

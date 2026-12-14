@@ -363,6 +363,14 @@ ios_from_segments_executor = MonitoredThreadPoolExecutor(
     wait_on_saturation=True,
     thread_name_prefix="ios-from-segments",
 )
+# The same for keyed macOS uploads, kept apart so long Mac notes cannot hold up iOS.
+macos_from_segments_executor = MonitoredThreadPoolExecutor(
+    name="macos_from_segments",
+    max_workers=8,
+    max_queue_size=4,
+    wait_on_saturation=True,
+    thread_name_prefix="macos-from-segments",
+)
 # Optional per-window LID must not hold the shared sync coordination pool.
 # Bound outstanding calls; run_blocking awaits capacity without blocking a loop.
 record_language_executor = MonitoredThreadPoolExecutor(
@@ -452,6 +460,7 @@ _ALL_EXECUTORS = [
     from_segments_executor,
     from_segments_enrichment_executor,
     ios_from_segments_executor,
+    macos_from_segments_executor,
     record_language_executor,
     postprocess_executor,
     cleanup_executor,
