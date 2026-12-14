@@ -40,6 +40,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:omi/services/capture/capture_evidence_identity.dart';
 
 import 'package:omi/backend/http/api/conversations.dart';
+import 'package:omi/backend/http/api/speaker_labels.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
@@ -401,6 +402,7 @@ class CaptureController extends ChangeNotifier
   @override
   CaptureExternalActions externalActions;
   final Future<bool> Function(String, List<String>)? _excludeSpeaker;
+  final SpeakerLineRejectionCall _excludeLine;
   DeviceOnboardingProvider? deviceOnboardingProvider;
 
   // Cache refresh for backend-created persons
@@ -642,6 +644,7 @@ class CaptureController extends ChangeNotifier
   CaptureController({
     CaptureExternalActions? externalActions,
     Future<bool> Function(String, List<String>)? excludeSpeaker,
+    SpeakerLineRejectionCall excludeLine = rejectConversationLine,
     ConversationLocationCapture? conversationLocationCapture,
     Future<void> Function()? inProgressConversationLoader,
     Future<BleAudioCodec> Function(String deviceId)? audioCodecLoader,
@@ -674,6 +677,7 @@ class CaptureController extends ChangeNotifier
     CalendarCaptureGapMonitor? calendarGapMonitor,
     MobileStandardBatch? mobileStandardBatch,
   })  : _excludeSpeaker = excludeSpeaker,
+        _excludeLine = excludeLine,
         externalActions = externalActions ?? const NoopCaptureExternalActions(),
         _conversationLocationCapture = conversationLocationCapture ?? ConversationLocationCapture(),
         _inProgressConversationLoader = inProgressConversationLoader,
@@ -1248,6 +1252,21 @@ class CaptureController extends ChangeNotifier
   int _snapshotEpoch = 0;
   final Map<int, int> _excludedAtEpoch = {};
 
+  /// Unplaced lines marked "Not a person", by the same epoch rule: only a refresh that started after
+  /// the answer and carries a manual name for the line may put a name back.
+  final Map<String, int> _clearedLinesAtEpoch = {};
+
+  void _dropExcludedLabels() {
+    for (final segment in segments) {
+      // A line being saved now carries the user's newer answer.
+      final cleared = _clearedLinesAtEpoch.containsKey(segment.id) && !taggingSegmentIds.contains(segment.id);
+      if (!cleared && !_excludedSpeakers.contains(segment.speakerId)) continue;
+      segment.isUser = false;
+      segment.personId = null;
+      segment.speakerLabelSource = null;
+    }
+  }
+
   /// Decision epoch as of now; lets hermetic scenarios construct installs
   /// whose request predates a given exclusion acknowledgement.
   @visibleForTesting
@@ -1650,6 +1669,7 @@ class CaptureController extends ChangeNotifier
     suggestionsBySegmentId = {};
     _manualSpeakerDefaults.clear();
     _excludedSpeakers.clear();
+    _clearedLinesAtEpoch.clear();
     _conversation = null;
     taggingSegmentIds = [];
     liveHeldAudio.reset();
@@ -3249,6 +3269,7 @@ class CaptureController extends ChangeNotifier
     suggestionsBySegmentId = {};
     _manualSpeakerDefaults.clear();
     _excludedSpeakers.clear();
+    _clearedLinesAtEpoch.clear();
     taggingSegmentIds = [];
     notifyListeners();
     // The caller must distinguish indexed custody from an owner-private retry.
@@ -4017,8 +4038,15 @@ class CaptureController extends ChangeNotifier
       suggestionsBySegmentId.clear();
       _manualSpeakerDefaults.clear();
       _excludedSpeakers.clear();
+      _clearedLinesAtEpoch.clear();
       _excludedAtEpoch.clear();
     } else if (nextConversation != null) {
+      // Read before the call below, which marks the names kept here as manual too.
+      for (final line in nextConversation.transcriptSegments) {
+        if (line.hasManualName && (requestEpoch ?? _snapshotEpoch + 1) > (_clearedLinesAtEpoch[line.id] ?? 0)) {
+          _clearedLinesAtEpoch.remove(line.id);
+        }
+      }
       retainManualLiveLabels(segments, nextConversation.transcriptSegments, _manualSpeakerDefaults);
     }
     _snapshotEpoch++;
@@ -4051,23 +4079,14 @@ class CaptureController extends ChangeNotifier
             retire = !receiptExcluded.contains(speakerId);
           } else {
             final cluster = segments.where((segment) => segment.speakerId == speakerId).toList();
-            retire = cluster.isNotEmpty &&
-                cluster.every((segment) =>
-                    segment.speakerLabelSource == 'manual' &&
-                    (segment.isUser || (segment.personId?.isNotEmpty ?? false)));
+            retire = cluster.isNotEmpty && cluster.every((segment) => segment.hasManualName);
           }
           if (retire) {
             _excludedSpeakers.remove(speakerId);
             _excludedAtEpoch.remove(speakerId);
           }
         }
-        for (final segment in segments) {
-          if (_excludedSpeakers.contains(segment.speakerId)) {
-            segment.isUser = false;
-            segment.personId = null;
-            segment.speakerLabelSource = null;
-          }
-        }
+        _dropExcludedLabels();
       }
       // Merge server photos with locally-captured temp photos to avoid losing
       // photos that haven't been processed server-side yet.
@@ -4681,6 +4700,7 @@ class CaptureController extends ChangeNotifier
   @override
   void publishSpeakerAssignment(int speakerId, String finalPersonId, String personName, List<String> targets,
       bool applyToSpeaker, int generation) {
+    targets.forEach(_clearedLinesAtEpoch.remove);
     final anchor = segments.where((line) => targets.contains(line.id)).firstOrNull;
     final voiceKey = anchor?.recordingVoice ?? speakerId;
     if (applyToSpeaker) {
@@ -4704,37 +4724,48 @@ class CaptureController extends ChangeNotifier
   }
 
   @override
-  Future<bool> excludeSpeakerFromConversation(int speakerId, List<String> segmentIds) async {
+  Future<bool> excludeSpeakerFromConversation(int speakerId, List<String> segmentIds, {bool lineOnly = false}) async {
     final conversationId = speakerAssignmentConversation?.id;
     final sessionId = activeCaptureSessionId;
     if (segmentIds.isEmpty || conversationId == null || speakerAssignmentClosed) return false;
+    // Speech placed with no voice is only its own line: its speaker id can be a real voice's too.
+    final line = segments.where((s) => s.id == segmentIds.first && s.isUnplacedSpeech).firstOrNull;
+    // The sheet was opened on such a line and it is gone: there is nothing left to answer about.
+    if (lineOnly && line == null) return false;
+    bool excluded(TranscriptSegment s) => line == null ? s.speakerId == speakerId : s.id == line.id;
     final targets = [
       for (final segment in segments)
-        if (segment.speakerId == speakerId) segment.id,
+        if (excluded(segment)) segment.id,
     ];
     if (targets.isEmpty) return false;
     taggingSegmentIds = [...taggingSegmentIds, ...targets];
     speakerLabelsChanged();
     if (!speakerAssignmentClosed) notifyListeners();
     try {
-      final saved = await _excludeMediaSpeaker(conversationId, targets);
+      final saved = line == null
+          ? await _excludeMediaSpeaker(conversationId, targets)
+          : await _excludeLine(conversationId, line, SpeakerRejection.notAPerson) is ApiSuccess<ServerConversation>;
       if (!saved) return false;
       if (_conversation?.id != conversationId || activeCaptureSessionId != sessionId) return true;
-      _excludedSpeakers.add(speakerId);
-      // The acknowledgement is itself a decision event: bump the epoch so
-      // any refresh that starts afterwards is strictly newer and may retire
-      // this exclusion, while one already in flight (requestEpoch recorded
-      // earlier) stays fenced.
-      _excludedAtEpoch[speakerId] = ++_snapshotEpoch;
-      _manualSpeakerDefaults.remove(speakerId);
+      if (line == null) {
+        _excludedSpeakers.add(speakerId);
+        // The acknowledgement is itself a decision event: bump the epoch so
+        // any refresh that starts afterwards is strictly newer and may retire
+        // this exclusion, while one already in flight (requestEpoch recorded
+        // earlier) stays fenced.
+        _excludedAtEpoch[speakerId] = ++_snapshotEpoch;
+        _manualSpeakerDefaults.remove(speakerId);
+      } else {
+        _clearedLinesAtEpoch[line.id] = ++_snapshotEpoch;
+      }
       for (final voice in {
         for (final segment in segments)
-          if (segment.speakerId == speakerId) segment.recordingVoice,
+          if (excluded(segment)) segment.recordingVoice,
       }) {
         _manualSpeakerDefaults.remove(voice);
       }
       for (final segment in segments) {
-        if (segment.speakerId == speakerId) {
+        if (excluded(segment)) {
           segment.isUser = false;
           segment.personId = null;
           segment.speakerLabelSource = null;
@@ -4753,7 +4784,8 @@ class CaptureController extends ChangeNotifier
           }),
         );
       }
-      suggestionsBySegmentId.removeWhere((key, value) => targets.contains(key) || value.speakerId == speakerId);
+      suggestionsBySegmentId
+          .removeWhere((key, value) => targets.contains(key) || (line == null && value.speakerId == speakerId));
       return true;
     } catch (_) {
       return false;

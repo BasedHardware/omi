@@ -238,6 +238,7 @@ participant lists, the speaker filter and every copied, shared or exported trans
   transcript heading omits its speaker count. A saved transcript names each speaker once per turn
   (consecutive lines from the same voice), so a change of voice is still visible.
 - When diarization splits into more than eight unnamed voices, group tiny-evidence voices as **Others** and omit exact counts in conversation headers and the transcript heading. `DiarizationLabel` keeps storage ids out of display text.
+- Speech the batch diarizer placed with no voice (`TranscriptSegment.isUnplacedSpeech`) is the plain **Speaker**: no number, no share of **Others**, and not one more speaker in a count. Naming one such line, or marking it "Not a Person", touches that line only, and it starts its own turn beside a voice whose speaker id it shares.
 - On-device overflow transcripts (`stt_provider=on_device:<engine>`) have one **unlabeled** voice: omit speaker names and the speaker count. Local engines never imply diarization or identity.
 - The speaker filter is "Filter by speaker" (`l10n.filterBySpeaker`), never the loudspeaker string
   `phoneSpeaker`.
