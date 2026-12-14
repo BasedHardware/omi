@@ -66,6 +66,7 @@ class ReasonFamily(StrEnum):
     SUMMARY_AUTO_RETRY = 'summary_auto_retry'
     BATCH_REALTIME_WEBHOOK = 'batch_realtime_webhook'
     BATCH_CLEANUP = 'batch_cleanup'
+    PUSHER_TRIGGER_AUTH = 'pusher_trigger_auth'
 
 
 REASON_UNKNOWN_TOTAL = Counter(

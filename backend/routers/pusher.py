@@ -26,7 +26,13 @@ from utils.pusher_audio_projection import PusherAudioProjection
 from utils.batch_pipeline.record_projection_rebuild import projection_owner_gone
 from utils.pusher_record_barrier import PusherRecordBarrier
 from utils.pusher_storage_budget import RetainedPcmWindow, StoragePcmBudget, storage_pcm_budget_bytes
-from utils.observability.reasons import PusherPcmErrorReason, PusherPcmStage, ReasonFamily, reason_label
+from utils.observability.reasons import (
+    PusherPcmErrorReason,
+    PusherPcmStage,
+    PusherTriggerAuthOutcome,
+    ReasonFamily,
+    reason_label,
+)
 from utils.pusher_receive_metrics import SocketObservation, observe_work
 from utils.pusher_record_finish import (
     ProjectionQueueWaitTimeout,
@@ -147,15 +153,19 @@ def _shared_secret_required() -> bool:
     return default_off('PUSHER_SHARED_SECRET_REQUIRED')
 
 
-def _trigger_auth_outcome(secret: str, presented: Optional[str], required: bool) -> str:
+def _trigger_auth_outcome(secret: str, presented: Optional[str], required: bool) -> PusherTriggerAuthOutcome:
     if not secret:
-        return 'rejected_no_secret' if required else 'unverified_no_secret'
+        return (
+            PusherTriggerAuthOutcome.REJECTED_NO_SECRET if required else PusherTriggerAuthOutcome.UNVERIFIED_NO_SECRET
+        )
     if presented is None:
-        return 'rejected_no_header' if required else 'unverified_no_header'
+        return (
+            PusherTriggerAuthOutcome.REJECTED_NO_HEADER if required else PusherTriggerAuthOutcome.UNVERIFIED_NO_HEADER
+        )
     if hmac.compare_digest(presented.encode('latin-1'), secret.encode()):
-        return 'verified'
+        return PusherTriggerAuthOutcome.VERIFIED
     # A wrong header is refused in both modes, as before the flag existed.
-    return 'rejected_mismatch'
+    return PusherTriggerAuthOutcome.REJECTED_MISMATCH
 
 
 router = APIRouter(lifespan=_pusher_lifespan)
@@ -2306,7 +2316,9 @@ async def websocket_endpoint_trigger(
     outcome = _trigger_auth_outcome(
         os.getenv('PUSHER_SHARED_SECRET', ''), websocket.headers.get('X-Pusher-Secret'), _shared_secret_required()
     )
-    PUSHER_TRIGGER_AUTH_TOTAL.labels(outcome=outcome).inc()
+    PUSHER_TRIGGER_AUTH_TOTAL.labels(
+        outcome=reason_label(ReasonFamily.PUSHER_TRIGGER_AUTH, outcome, PusherTriggerAuthOutcome)
+    ).inc()
     if outcome.startswith('rejected_'):
         await websocket.close(code=1008)
         return

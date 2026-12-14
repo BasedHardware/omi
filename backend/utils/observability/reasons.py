@@ -167,6 +167,18 @@ class PusherPcmErrorReason(StrEnum):
     LATE_STORAGE = 'late_storage'
 
 
+class PusherTriggerAuthOutcome(StrEnum):
+    """``omi_pusher_trigger_auth_total{outcome}``: one per trigger-stream handshake (SCA-8182)."""
+
+    UNKNOWN = 'unknown'
+    VERIFIED = 'verified'
+    UNVERIFIED_NO_SECRET = 'unverified_no_secret'
+    UNVERIFIED_NO_HEADER = 'unverified_no_header'
+    REJECTED_MISMATCH = 'rejected_mismatch'
+    REJECTED_NO_HEADER = 'rejected_no_header'
+    REJECTED_NO_SECRET = 'rejected_no_secret'
+
+
 class AppReviewConfigReason(StrEnum):
     UNKNOWN = 'unknown'
     CREDENTIALS_UNAVAILABLE = 'credentials_unavailable'
