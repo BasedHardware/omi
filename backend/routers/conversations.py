@@ -46,6 +46,7 @@ from database.legal_holds import (
 from utils.other.account_gate_http import account_gate_busy_http_exception
 from database.firestore_read_metrics import FirestoreReadSite
 from utils.conversations import end_checkpoint
+from utils.conversations import speaker_budget
 from config import historical_tier
 from config import reliability_experiments
 from config import play_billing as play_billing_config
@@ -929,7 +930,8 @@ def process_in_progress_conversation(
     # a processing failure must return the admission to in_progress — otherwise
     # the conversation is stranded on "processing" forever and the client shows
     # a stuck Processing card it can never resolve.
-    with lifecycle_service.processing_admission_guard(uid, conversation.id):
+    # An End the owner asked for, like the finalizer's CLIENT_FINALIZE job: 45 s, and a labels run if it times out.
+    with lifecycle_service.processing_admission_guard(uid, conversation.id), speaker_budget.path('end'):
         conversation = process_conversation(
             uid,
             conversation.language,
