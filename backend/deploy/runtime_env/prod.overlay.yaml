@@ -2381,8 +2381,10 @@ overlay:
           # Phase 2 (David Zhang 2026-12-10, anx event:ev-34ef2c376673b9773375; SCA-8765): MODE all
           # for every owner (OWNER_KEYS stays empty), RATE 5000/h, then 15000 at +12h and 25000 at +24h.
           # Close: STATE closed (or WRITER disabled; the gate expires in 180s), or MODE allowlist_only.
+          # Closed 2026-12-14 (SCA-8765): stop rule firestore_gt_25_over_baseline tripped at 10:20Z
+          # (+$35.78/day over baseline). Reopen only by a new RELEASE_GO with a fresh budget window.
           BATCH_PIPELINE_BACKLOG_RELEASE_WRITER: {value: enabled, category: config}
-          BATCH_PIPELINE_BACKLOG_RELEASE_STATE: {value: open, category: config}
+          BATCH_PIPELINE_BACKLOG_RELEASE_STATE: {value: closed, category: config}
           BATCH_PIPELINE_BACKLOG_RELEASE_RATE_PER_HOUR: {value: '5000', category: config}
           BATCH_PIPELINE_BACKLOG_RELEASE_REACH_SECONDS: {value: '0', category: config}
           BATCH_PIPELINE_BACKLOG_RELEASE_MODE: {value: all, category: config}
