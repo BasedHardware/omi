@@ -728,7 +728,7 @@ def test_materialize_memo_key_separates_distinct_source_frames():
 
 
 @pytest.mark.skipif(not _HAS_LIBOPUS, reason='libopus not available')
-@pytest.mark.parametrize('bad_value', ['-1', 'abc'])
+@pytest.mark.parametrize('bad_value', ['-1', 'abc', '²'])
 def test_invalid_non_unknown_sequence_count_or_v2_samples_rejected(bad_value):
     pcm = (np.sin(np.arange(16000) * 0.1) * 4000).astype('<i2').tobytes()
     packets = _opus_packets_from_pcm(pcm, sample_rate=16000, channels=1)
@@ -756,3 +756,64 @@ def test_invalid_non_unknown_sequence_count_or_v2_samples_rejected(bad_value):
     }
     with pytest.raises(ValueError, match='retained decoded PCM length mismatch'):
         decode_source(raw_opus, opus_ref, b'\x00' * 32)
+
+
+@pytest.mark.skipif(not _HAS_LIBOPUS, reason='libopus not available')
+def test_artifact_store_fetch_audio_accepts_verified_opus_digest_mismatch():
+    from utils.batch_pipeline.artifacts import ArtifactStore, ProtectionContext
+
+    pcm = (np.sin(np.arange(16000) * 0.1) * 4000).astype('<i2').tobytes()
+    packets = _opus_packets_from_pcm(pcm, sample_rate=16000, channels=1)
+    raw = _wal_pack(packets)
+    meta = {
+        'format': WAL_FORMAT,
+        'sample_rate': '16000',
+        'channels': '1',
+        'sequence_count': str(len(packets)),
+        'sha256': hashlib.sha256(raw).hexdigest(),
+    }
+    item = _work_item(duration_seconds=1.0)
+    manifest = {
+        'owner_id': item.owner_id,
+        'conversation_id': item.conversation_id,
+        'capture_at': item.capture_at,
+        'context': {},
+        'sample_rate': 16000,
+        'total_frames': 16000,
+        'references': [
+            {
+                'bucket': 'omi-private-cloud-sync',
+                'path': f'raw-live/{item.owner_id}/{item.conversation_id}/pack-1.bin',
+                'generation': 1,
+                'source_size': len(raw),
+                'source_metageneration': 1,
+                'pcm_sha256': '9' * 64,
+                'start_frame': 0,
+                'offset_frame': 0,
+                'frames': 16000,
+                'metadata': meta,
+            }
+        ],
+    }
+    body = MAGIC + json.dumps(manifest).encode('utf-8')
+    storage = Mock()
+    blob = storage.bucket.return_value.blob.return_value
+    blob.size = len(raw)
+    blob.metageneration = 1
+    blob.metadata = meta
+    blob.download_as_bytes.return_value = raw
+
+    store = ArtifactStore(
+        storage,
+        bucket='synthetic',
+        namespace='batch_pipeline_prod',
+        authorize=lambda _: ProtectionContext('standard', 0),
+        key_for_owner=lambda _: b'\x00' * 32,
+        register_artifact=lambda *args: None,
+    )
+    store._read = Mock(return_value=body)
+
+    before = _counter_value(worker_metrics.RETAINED_OPUS_DIGEST_ACCEPTED, 'raw_live_wal')
+    wav = store.fetch_audio(item)
+    assert wav[:4] == b'RIFF' and wav[8:12] == b'WAVE'
+    assert _counter_value(worker_metrics.RETAINED_OPUS_DIGEST_ACCEPTED, 'raw_live_wal') == before + 1

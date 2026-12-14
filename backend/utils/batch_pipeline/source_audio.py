@@ -76,7 +76,8 @@ def _verify_wal_stream_pcm_length(raw: bytes, pcm: bytes, metadata: dict) -> Non
     packets = list(wal_packets(raw))
     sequence_count = metadata.get('sequence_count')
     if sequence_count is not None and str(sequence_count).lower() not in {'', 'unknown'}:
-        if not str(sequence_count).isdigit() or len(packets) != int(sequence_count):
+        seq_str = str(sequence_count)
+        if not (seq_str.isascii() and seq_str.isdigit()) or len(packets) != int(seq_str):
             raise ValueError('retained decoded PCM length mismatch')
     total_samples = sum(opus_packet_samples(packet, rate) for packet in packets)
     expected_bytes, tolerance = _expected_pcm16_mono_bytes(total_samples, rate, channels)
@@ -108,7 +109,8 @@ def _verify_opus_chunk_pcm_length(raw: bytes, pcm: bytes, metadata: dict) -> Non
         raise ValueError('retained decoded PCM length mismatch')
     v2_samples = metadata.get('v2_samples')
     if v2_samples is not None and str(v2_samples).lower() not in {'', 'unknown'}:
-        if not str(v2_samples).isdigit() or len(pcm) != int(v2_samples) * 2:
+        v2_str = str(v2_samples)
+        if not (v2_str.isascii() and v2_str.isdigit()) or len(pcm) != int(v2_str) * 2:
             raise ValueError('retained decoded PCM length mismatch')
 
 
@@ -299,8 +301,9 @@ def read_reference(
             and int(metadata.get('gap_count') or 0) != 0
         ):
             frames, _ = gapped_frames(client.bucket(ref['bucket']), blob, uid, metadata=metadata, memo=memo)
+    want_opus_verified = bool(ref.pop('_want_opus_verified', False))
     pcm = decode_source(raw, ref, key, frames=frames)
-    if source_metadata:
+    if not want_opus_verified:
         ref.pop('_retained_opus_verified', None)
     return pcm
 
@@ -482,7 +485,9 @@ def materialize(
         else:
             loaded = dict(ref)
             loaded.pop('_retained_opus_verified', None)
+            loaded['_want_opus_verified'] = True
             source = fetch(loaded)
+            loaded.pop('_want_opus_verified', None)
             if hashlib.sha256(source).hexdigest() != ref['pcm_sha256']:
                 accepted_kind = _accept_verified_opus_digest_mismatch(loaded, source)
                 if accepted_kind is not None:
@@ -494,7 +499,9 @@ def materialize(
                     # is a repeatable disagreement, not a transient read.
                     loaded = dict(ref)
                     loaded.pop('_retained_opus_verified', None)
+                    loaded['_want_opus_verified'] = True
                     source = confirm_mismatch(loaded)
+                    loaded.pop('_want_opus_verified', None)
                     if hashlib.sha256(source).hexdigest() != ref['pcm_sha256']:
                         accepted_kind = _accept_verified_opus_digest_mismatch(loaded, source)
                         if accepted_kind is not None:
