@@ -797,13 +797,13 @@ supersedes). Release (scan, `held_expired` rows, nightly redrive) resets such a 
 `conflict` on every held part (or absent, on older holds written per part whose head waited on no error but the
 conflict, or on the unit hold a fresh capture's expired conflict wait left; never a parked head), the policy requires
 the live target and the target doc and its tombstone are both absent; the scans pass the placement module in
-(`ProjectionReleaseStore(placement=...)`). Both paths first run `missing_target_placement_guard`, which keeps the unit
-held (`placement_*` subtype): a tombstone or soft-deleted conversation created within 12 h either side of the capture
-(`window_full` past 128 conversations), other conversations with content spanning 15% or more of it, or, forward
-only, a chain (same target, gaps under 120 s, read either side of the unit, built only from parts that would land,
-their own rules checked over one read of the chain's window) under `MIN_HOME_WORDS` (150). A unit projected as
-several parts is judged part by part, by each part's own span. Release takes a scrap
-back only beside this run's unedited row. A plan may only create rows or
+(`ProjectionReleaseStore(placement=...)`). Both paths first ask `missing_target_placement_guard`, whose one decision
+also judges every neighbour it counts. A unit stays held (`placement_*` subtype) when a tombstone or soft-deleted
+conversation was created within 12 h either side (except a row this run's own merge absorbed into its live row), any
+conversation other than this run's own lies within 120 s, it is unclear (untrusted clock, over 120 s long, another
+source, device or lock state within 120 s, the same audio held twice), a read page is full, or, forward only, its
+chain of such clean units (gaps under 120 s, starts within 10 min) holds under `MIN_HOME_WORDS` (150). Release takes a
+scrap back only beside a piece this run already landed. A plan may only create rows or
 extend this run's unedited rows (`would_change_existing`). Created rows carry `recovery_run_id`, the historical tier
 (which every derived consumer refuses) and the idle `title_emoji` marker (up to 3 title calls while the stand-in title
 stays, none under the Home gate, overview kept), skip v3 intake, and stay `home_hidden` (`below_word_minimum`) under

@@ -28,11 +28,10 @@ class SyncAssignmentConflictReason(StrEnum):
     # Missing-target placement refusals (utils/batch_pipeline/missing_target_placement_guard.py): the unit stays held.
     PLACEMENT_DELETED_NEARBY = 'placement_deleted_nearby'
     PLACEMENT_WINDOW_FULL = 'placement_window_full'
-    PLACEMENT_COVERED = 'placement_covered'
-    PLACEMENT_PARTLY_COVERED = 'placement_partly_covered'
+    PLACEMENT_NEAR_EXISTING = 'placement_near_existing'
+    PLACEMENT_UNCLEAR = 'placement_unclear'
     PLACEMENT_SCRAP = 'placement_scrap'
     PLACEMENT_WOULD_CHANGE_EXISTING = 'placement_would_change_existing'
-    PLACEMENT_USER_EDITED = 'placement_user_edited'
 
 
 SYNC_ASSIGNMENT_CONFLICT_SUBTYPES = frozenset(reason.value for reason in SyncAssignmentConflictReason)
@@ -55,11 +54,10 @@ SYNC_ASSIGNMENT_CONFLICT_STRUCTURAL = frozenset(
         SyncAssignmentConflictReason.V3_CUSTODY.value,
         SyncAssignmentConflictReason.PLACEMENT_DELETED_NEARBY.value,
         SyncAssignmentConflictReason.PLACEMENT_WINDOW_FULL.value,
-        SyncAssignmentConflictReason.PLACEMENT_COVERED.value,
-        SyncAssignmentConflictReason.PLACEMENT_PARTLY_COVERED.value,
+        SyncAssignmentConflictReason.PLACEMENT_NEAR_EXISTING.value,
+        SyncAssignmentConflictReason.PLACEMENT_UNCLEAR.value,
         SyncAssignmentConflictReason.PLACEMENT_SCRAP.value,
         SyncAssignmentConflictReason.PLACEMENT_WOULD_CHANGE_EXISTING.value,
-        SyncAssignmentConflictReason.PLACEMENT_USER_EDITED.value,
     }
 )
 

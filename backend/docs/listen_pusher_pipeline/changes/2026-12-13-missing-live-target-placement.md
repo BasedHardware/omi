@@ -57,7 +57,7 @@ nobody) and `BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_RUN_ID` (the pilot run id; 
   - A refusal found here is counted once, after the commit (`path=release`), and noted on the result row
     (`placement_refusal`); a refusal the forward path stored or a pass already noted is not counted again, and a
     release clears the note. Retried transactions count nothing twice. The note keeps the latest refusal only, so a
-    unit whose refusal changes and comes back (covered, then deleted nearby, then covered) counts the returning one
+    unit whose refusal changes and comes back (near existing, then deleted nearby, then near existing) counts the returning one
     again.
 - **Stored hold reason.** A held receipt now stores `hold_reason` (`conflict`, `poison_head`, `payload_contract`,
   `ambiguous_generation`) and, for an assignment conflict, `hold_conflict_subtype` (the bounded subtype token). A
@@ -67,57 +67,49 @@ nobody) and `BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_RUN_ID` (the pilot run id; 
   these head-path conflict holds; only the assignment seam's holds (`hold_conflict`) are counted. `disposition` stays
   `ambiguous_generation`, so the release gate and the old-binary fence (`protocol_version: 2`,
   `lineage_quarantine_version: 1`) are unchanged. A release clears both fields with the held receipt.
-- **Guard** (`utils/batch_pipeline/missing_target_placement_guard.py`). Before either path places a unit, bounded
-  reads (`database/missing_target_placement_reads.py`) keep it held with a stored `placement_*` subtype and a counter
-  outcome of the same name. The deletion window is the job's `capture_at` + `duration_seconds`. Projection splits a
-  unit at silences of 120 s and at the 300 s VAD cap and assigns each part by its own time (`split_result`), so
-  coverage, the join beside this run's row and the chain are decided per part: the forward path uses the part's
-  `started_at`..`finished_at`, release each held receipt's `capture_at`..`audio_end`, and release takes the unit back
-  when any held part may land. When a rule is unsure (a full page), the unit stays held.
-  - `deleted_nearby`: any tombstone (`deleted_conversations.created_at`) or soft-deleted conversation doc
-    (`deleted: true`, `created_at`) of the owner created within 12 h either side of the capture (the chief of staff's
-    bound); an overlapping soft-deleted row; a full page of 32 tombstones; or a capture before 2026-10-10 03:03:09Z.
-    Tombstones store `created_at` only since #21000, first deployed to production at 2026-10-09 15:03:09Z
-    (`gcp_backend` run 37929369543); 12 h later every conversation of a capture's window was created, so deleted,
-    after that deploy. Tombstones and the purge match by id only and store no end time. In a sample of 10,824 recent
-    conversations, 4 ran over 12 h (all desktop), the longest 18.6 h.
-  - `window_full`: more than 128 conversations created in that window, so the soft-deleted check cannot read it whole.
-  - `covered` / `partly_covered`: the share of the capture that other conversations of the owner with content span
-    (union of their `started_at`..`finished_at`, any source or device). 60% or more is `covered`, 15% to 60% is
-    `partly_covered`; only less may be placed. A full page (64) is `covered`. This is the sync live-overlap query
-    shape (finished_at >=, started_at <=, created_at DESC), widened by 120 s. In the 2026-12-13 model every overlap
-    is already held by `would_change_existing` (it falls inside the 120 s join window); the rule stays as a guard.
-  - `scrap`: a unit that would start a conversation whose chain holds fewer than `MIN_HOME_WORDS` (150,
-    `utils/conversations/v3/word_floor.py:8`) words: the minimum live capture needs before a finished automatic
-    conversation is listed on Home with a summary (`utils/conversations/v3/visibility.py:74`, reason
-    `below_word_minimum`). The chain is every committed unit with the same missing target linked to this one by gaps
-    under `CONTINUE_GAP_SECONDS` (120 s, the recorded-time grouping), before and after it, read 30 min either side (64
-    units). Every unit of a chain finds the same chain, so the order the held scan reaches them in (by document name,
-    and segment ids are hashes) does not change the decision. Words are counted with that module's `text_word_count`
-    over this unit's transcript plus the committed results of the chain's units that no conversation holds yet, read
-    until 150. Each part of a member counts its own span and words, as `build_incoming` gives them: after sync
-    admission drops silence markers, repeated-sentence runs and credits, before coverage admission (below). Only
-    parts that would land count, and only they link the chain, so a long unit's far part bridges nothing; the unit's
-    own other parts are members too. Dropped are: a record-origin member, one held for a reason release never takes
-    back, held with no stored reason (nothing shows it will land; it is taken back on its own and held again with its
-    reason stored), unreadable, or kept held by its own deletion rule; and a part already settled, left empty by
-    admission, or kept held by its coverage rule. The chain is rebuilt around the part from what is left
-    (`guard.chain_words`). So a row is not created on words these rules show cannot join it; the races and coverage
-    admission below are what they do not see, and `--drained` names any row left short. The rules run in memory over
-    one tombstone, one `created_at` and one span query across the whole chain's window; a full page lands no member. A
-    unit beside this run's unedited row joins it and skips the rule. Release counts no words: it takes a scrap hold
-    back only when this run's unedited row is beside it, and the unit then joins that row.
-  - `would_change_existing` / `user_edited` (inside the assignment transaction, `run_fence`): the plan may only
-    create a conversation, or add a unit of the same chain to the conversation this run is building, when that row
-    carries no user edit (`user_title`, `starred`, `folder_user_set`,
+- **Guard** (`utils/batch_pipeline/missing_target_placement_guard.py`). One decision says whether a unit lands. The
+  forward path and release ask it about the unit, and the forward path asks it about every neighbour whose words it
+  counts, so a counted unit is one the write accepts. `survey` reads what surrounds the unit once
+  (`database/missing_target_placement_reads.py`, 18 min either side); `Survey.refusal` judges any unit in it;
+  `chain_refusal` adds up the words. Only clean chains are placed. Everything else stays held, as today, with a
+  stored `placement_*` subtype and a counter outcome of the same name.
+  - `deleted_nearby`: a tombstone (`deleted_conversations.created_at`) or soft-deleted conversation of the owner
+    created within 12 h either side of the unit (the chief of staff's bound) or touching its audio, a full page of 32
+    tombstones, or a capture before 2026-10-10 03:03:09Z. Tombstones store `created_at` only since #21000, first
+    deployed to production at 2026-10-09 15:03:09Z (`gcp_backend` run 37929369543); 12 h later every conversation
+    of a capture's window was created, so deleted, after that deploy. In a sample of 10,824 recent conversations, 4
+    ran over 12 h (all desktop), the longest 18.6 h.
+    - One exception: a soft-deleted row this run created and this run's own merge absorbed (`sync_merged_into`),
+      when the row it went into is this run's too and still live. Every other deletion counts: the user's, also of
+      the absorbing row; smart-merge donors; record merges; ordinary sync merges.
+  - `near_existing`: any other conversation of the owner lies within `CONTINUE_GAP_SECONDS` (120 s) of the unit's
+    audio, from any source or device, with or without content. Only a row this run is building from the same capture
+    (source, device and lock state) and that no user has edited does not count.
+  - `unclear`: an untrusted capture clock; more than 120 s of audio, so it could project as several parts; a unit of
+    another source, device or lock state within 120 s; or more than 1 s of audio in common with another unit (the
+    same audio held twice, where both stay held).
+  - `scrap`: the unit's conversation would stay under `MIN_HOME_WORDS` (150, `utils/conversations/v3/word_floor.py`),
+    the minimum live capture needs before a finished automatic conversation is listed on Home with a summary
+    (`utils/conversations/v3/visibility.py`, `below_word_minimum`). Its chain is the owner's clean units, whatever
+    missing target each names, linked by gaps under 120 s between the spans assignment writes: the capture's start to
+    its last word. Some run of them that holds this unit and whose starts lie within 10 min must hold 150 words.
+    Every unit of that run finds the same run, so the order of release does not matter.
+    - Words are `text_word_count` over the segments sync admission leaves (`projection_segments.admitted_segments`,
+      the calls `build_incoming` makes). Each neighbour's transcript is read once, nearest first, until 150.
+    - A neighbour counts only if it will land: not record-origin, capture settled, its own policy requires the live
+      target, that target absent and not deleted, on the same side of every End, and either still pending, held
+      for a stored reason release takes back with a release left, or already in a row of this run the chain can join.
+    - Release reads no transcript. It takes a scrap back only when a clean unit beside it is in a row of this run.
+  - `window_full`: more than 256 units, 256 conversations or 1,024 conversations by `created_at` around the unit.
+  - `would_change_existing` (inside the assignment transaction, `run_fence`): the plan may only create a conversation
+    or extend this run's rows that carry no user edit (`user_title`, `starred`, `folder_user_set`,
     `sync_relevance_user_kept`, photos, `has_transcript_corrections`, `manual_speaker_assignments`, `title_locked`,
-    non-private visibility, `smart_merge.role`, `external_data.merge_metadata`). A plan that would join, extend or
-    absorb any other conversation is refused, so placement never writes to an existing conversation. A row of this
-    run that the user has since edited is not one the guard expects a unit to join, so a unit beside it takes the
-    scrap rule instead of starting a short row of its own. Release does not recheck these two.
+    non-private visibility, `smart_merge.role`, `external_data.merge_metadata`). The survey holds such units first;
+    the fence catches a change that lands between the survey and the write. Release does not recheck it.
 - **Grouping.** Release takes back one unit per transaction, each with its own checks; the held scan reaches a
-  chain's other units on its own pages. Released units skip the predecessor check, so they may project in any order:
-  the first creates the row (its chain reaches 150 words) and the rest join it as this run's units.
+  chain's other units on its own pages. Released units skip the predecessor check, so they may project in any order.
+  Assignment never absorbs a row that already has its title, so how many cards a chain becomes depends on when titles
+  arrive: each has 150 words or more, and a piece landing between two titled cards joins one of them.
 - **Home.** Assignment keeps a placed row `home_hidden` with reason `below_word_minimum` (the v3 reason, so v3
   outline context skips it too) while its transcript is under 150 words, and lists it again once a join brings it
   to 150 (`assignment_policy.gate_placed_home`, every assignment write to the row, placed or ordinary speech). The
@@ -183,23 +175,39 @@ expired rows, because expiry changes neither field. Before this change, those ro
 restorable-cap early return. The nightly redrive pages `held_expired` rows (32 a page, 5 s a tick, every 5 min) and
 already reached `_target_restorable`. Both now reach the placement check for admitted owners.
 
-The guard adds per decision: one tombstone query, one conversation query by `created_at`, one conversation query
-by span, one jobs query (`state`, `owner_key`, `capture_at` range 30 min either side, 64 rows; existing index) and,
-on the forward path only, one more tombstone, `created_at` and span query across the chain's whole window, and up to
-63 chain members read (each its job, receipt and stored result; the unit's own result again when it is longer than
-120 s) until 150 words are counted. Release counts no words
-and reads no chain members.
+The guard adds per decision one jobs query (`state`, `owner_key`, `capture_at` 18 min either side, 256 rows; existing
+index), one conversation query by `created_at` (1,024 rows), one by span (256 rows) and one tombstone query (32 rows),
+plus a read by id for a merged row whose survivor lies outside those pages. The forward path also reads each counted
+neighbour once (job, receipt, target, tombstone and stored result) until 150 words are counted. Release reads none.
 
 Coverage admission (`batch_coverage.admit_projection`) runs after `build_incoming`, so a member's count does not
 see what it would drop from that member. Production is unaffected today:
 `CAPTURE_COVERAGE_MODE` is unset there (shadow) with no serving cohort, and shadow drops nothing. Recheck before
 serving it for an admitted owner.
 
-Two races are accepted. The deletion and coverage reads run just before the assignment transaction and are not
-repeated inside it: a conversation deleted, or one that lands over the capture, between those reads and the commit is
-missed. A deleted target is still caught (its tombstone is read inside the transaction, and the session privacy
-fence too); a conversation landing over the capture is not, and the unit is placed beside it. The window is one
-projection.
+Placement answers from what it read just before the assignment transaction. Three things can still leave a row short,
+each only while a chain is half landed: the user deletes or edits something near it, another conversation or unit
+lands beside it, or a piece fails for another reason (a privacy refusal, an unreadable result). The remaining pieces
+then stay held, the row stays off Home, and `--drained` names it. A deletion between the read and the commit is missed
+for that one piece, unless it is the unit's own target (its tombstone is read inside the transaction) or the privacy
+fence catches it.
+
+## What lands, what stays held
+
+Replayed on the real layout of the pilot's pieces (10,258 pieces, 25 owners; times, lengths, targets and word counts
+only, shifted dates and made-up words) through the real projector, assignment and release:
+
+| Rule | Titles | Pieces placed | Cards | Cards under 150 words |
+|---|---|---|---|---|
+| Judged by two rules, the count and the write | late / at once | 1,243 / 2,033 | 360 / 448 | 93 / 108 |
+| A wider rule, not built | late / at once | 7,652 / 7,652 | 177 / 539 | 0 / 0 |
+| **This rule**, only this run's own merges ignored | late / at once | 8,851 / 8,851 | 249 / 688 | 0 / 0 |
+| This rule, every merged row ignored (not built) | late / at once | 8,851 / 8,851 | 249 / 688 | 0 / 0 |
+
+Every order tried places the same pieces. Nothing was duplicated, and no held piece's words were in a card.
+
+What stays held in that layout is 1,389 pieces whose chain never reaches 150 words and 18 unclear ones. Outside it, also
+pieces near a deletion or another conversation, units over 120 s, and holds stored for other reasons.
 
 ## List and undo a run
 
@@ -232,8 +240,9 @@ modelled owners is a new decision.
    2. Use up the account's live transcription allowance, so listen refuses packets and holds the audio
       (`routers/listen/receiver.py`). The held audio names the conversation listen has open as its target
       (`utils/sync/live_cap_hold.py`).
-   3. Record on the desktop app for 2 minutes or more of continuous speech (over 150 words), at a time no other
-      conversation of the account overlaps. Delete nothing on the account in the 12 h before or after.
+   3. Make one desktop recording of 2 to 3 minutes of continuous speech (over 150 words), no longer, with no other
+      recording or conversation of the account within 20 minutes either side, on any device. Delete nothing on the
+      account in the 12 h before or after.
    4. Stop. Listen deletes the empty row at session end and writes no tombstone. Check that the target id exists in
       neither `conversations` nor `deleted_conversations`.
    5. Start backlog processing for the held audio (`utils/processing_backlog_worker.py`). Batch intake carries the
@@ -256,6 +265,6 @@ Off stops both paths at the next unit. Units already reset to `pending` take tod
 
 ## After the pilot
 
-The chief of staff's decision (2026-12-13), not built yet: the deletion rule stays strict for the pilot. Afterwards,
-rows deleted by a merge (`sync_merged_into`, smart-merge donors, record merges) stop counting as deletions nearby;
-only tombstones and deleted rows without a merge marker count.
+The chief of staff's decision (2026-12-13), not built: the deletion rule stays strict for the pilot, apart from this
+run's own merges. Afterwards, rows deleted by any merge (smart-merge donors, record merges) stop counting as deletions
+nearby; only tombstones and deleted rows without a merge marker count.

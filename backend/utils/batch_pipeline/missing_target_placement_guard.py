@@ -1,33 +1,34 @@
-"""Which held backlog units missing-target placement may place, and the fence on every row it writes.
+"""Whether missing-target placement may place a held backlog unit, and the fence on every row it writes.
 
-Each rule keeps the unit held when it cannot rule the risk out:
+One answer, used for the unit being placed and for every neighbour whose words it counts, so a unit counted
+toward a conversation is one that will land in it. ``survey`` reads what surrounds a unit once; ``Survey.refusal``
+says why a unit may not land; ``chain_refusal`` says whether its conversation would reach ``MIN_HOME_WORDS``.
 
-- Deletion. A tombstone matches by id only, and stores the deleted conversation's ``created_at``, not its
-  span. Any tombstone or soft-deleted conversation created within ``DELETION_WINDOW_SECONDS`` on either side
-  of the capture could hold this speech. Tombstones of conversations deleted before #21000 was deployed lack
-  ``created_at``, so captures before ``TOMBSTONE_CREATED_AT_SINCE`` stay held. An overlapping soft-deleted row
-  counts too. More than a page of conversations created in the window cannot be checked (``window_full``).
-- Coverage. The share of the capture that other conversations of the owner with content already span (any
-  source or device): ``FULLY_COVERED`` or more is covered, ``PARTLY_COVERED`` or more partly covered, and
-  only less may be placed. Time overlap overstates duplicates; a false "covered" only keeps the unit held.
-- Scraps. A unit that would start a conversation needs ``MIN_HOME_WORDS``, the minimum a live capture needs to
-  be listed on Home with a summary, across its whole chain: the speech assignment groups with it (same missing
-  target, gaps under ``CONTINUE_GAP_SECONDS``), before and after it, built only from speech that would land with
-  it (``chain_words``). Every unit of a chain finds the same chain, so the release order does not matter. Only
-  forward projection counts words; release counts none, so a held scrap goes back only to join this run's row
-  next to it.
-- Parts. Projection splits a unit at long silences and assigns each part by its own time (``split_result``), so
-  coverage, the join beside this run's row and the chain are decided per part. Deletion is decided per unit.
-- Rows. Inside the assignment transaction a plan may only create a conversation, or add a unit of the same
-  chain to the conversation this run is building, when it carries no user edit (``run_fence``); a row the user
-  edited is never one this run joins. A plan that would join, extend or absorb any other conversation is
-  refused: placement never changes one. Created rows carry the run id and the historical tier, the one mark
-  every derived consumer checks, and stay out of v3 intake (``quiet``), so recovery sends no push, mail,
-  export, webhook or task, and a run can be listed and undone. The idle backlog's ``title_emoji`` marker gets
-  each row one title call, whose overview it keeps; assignment keeps a row off Home while its transcript is
-  under ``MIN_HOME_WORDS`` (``assignment_policy.gate_placed_home``).
+Only clean chains are placed. Leaving a unit held is today's situation; a short conversation is not. A unit
+stays held when
+
+- a deletion is near: a tombstone or soft-deleted conversation created within ``DELETION_WINDOW`` either side of
+  it, one overlapping it, or a capture from before tombstones stored ``created_at`` (``TOMBSTONE_CREATED_AT_SINCE``).
+  The one exception is a row of this run that this run's own merge absorbed, while the row it went into is live
+  (``_own_merge``). Every other deletion counts, the absorbing row's included;
+- another conversation of the owner lies within ``GAP`` of its audio, unless this run is building it from the same
+  capture and no user or other pipeline has touched it (``Survey.joinable``);
+- it is unclear: an untrusted clock, longer than ``GAP`` (so it could project as several parts), a
+  unit of another source, device or lock state within ``GAP``, or overlapping audio (the same audio held twice);
+- its chain is short. The chain is the owner's clean units linked by gaps under ``GAP`` between the spans
+  assignment writes (first to last word). Some run of them that holds this unit and starts within
+  ``REACH_SECONDS`` must have the words. Every unit of that run finds the same run, landed or not, so release order
+  does not matter;
+- more surrounds it than one page shows.
+
+Inside the assignment transaction ``run_fence`` still refuses a plan that would change any other conversation.
+Created rows carry the run id and the historical tier, the one mark every derived consumer checks, and stay out of
+v3 intake (``quiet``), so recovery sends no push, mail, export, webhook or task, and a run can be listed and undone.
+The idle backlog's ``title_emoji`` marker gets each row one title call, whose overview it keeps; assignment keeps a
+row off Home while its transcript is under ``MIN_HOME_WORDS`` (``assignment_policy.gate_placed_home``).
 """
 
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -37,6 +38,7 @@ from config.historical_tier import TIER
 from config.recorded_time_tolerances import CONTINUE_GAP_SECONDS
 from database import missing_target_placement_reads as reads
 from utils.conversations.deterministic_minimum import build_deterministic_minimum_structured
+from utils.conversations.v3.end_sides import separated_by_end
 from utils.conversations.v3.word_floor import MIN_HOME_WORDS, text_word_count
 from utils.sync.assignment_errors import SyncAssignmentConflict, SyncAssignmentConflictReason as Reason
 
@@ -51,11 +53,12 @@ CREATED_AT_TOMBSTONES_DEPLOYED = datetime(2026, 10, 9, 15, 3, 9, tzinfo=timezone
 TOMBSTONE_CREATED_AT_SINCE = CREATED_AT_TOMBSTONES_DEPLOYED + timedelta(seconds=DELETION_WINDOW_SECONDS)
 DELETION_WINDOW = timedelta(seconds=DELETION_WINDOW_SECONDS)
 GAP = timedelta(seconds=CONTINUE_GAP_SECONDS)
-# Share of the capture other conversations already span: the duplicate classes of the 2026-12-13 measurement.
-FULLY_COVERED = 0.60
-PARTLY_COVERED = 0.15
-# How far the chain read looks on either side; the chain itself breaks at the first gap of CONTINUE_GAP_SECONDS.
-NEIGHBOUR_REACH_SECONDS = 1800.0
+# The longest run of neighbours, first start to last, whose words may be counted together, and how far the survey
+# reads so that every unit in such a run is judged on its own full surroundings.
+REACH_SECONDS = 600.0
+SURVEY_SECONDS = REACH_SECONDS + 4 * CONTINUE_GAP_SECONDS
+# Two units of one capture never overlap; more than this is the same audio held twice.
+OVERLAP_SECONDS = 1.0
 # Markers a user action leaves on a conversation (assignment.auto_mergeable, fragment_visibility.is_user_curated,
 # manual speaker labels, the v3 title lock, user merge metadata and smart-merge roles below).
 USER_EDIT_FIELDS = (
@@ -68,15 +71,17 @@ USER_EDIT_FIELDS = (
     'has_transcript_corrections',
     'manual_speaker_assignments',
     'title_locked',
+    # Not a user's edit, but assignment never joins such a row either (assignment.auto_mergeable).
+    'v3_derived',
+    'sync_live_target',
 )
-# Rechecked before release. Release counts no words, so a scrap goes back only to join this run's row next to
-# it; the row refusals need a user's or operator's hand.
+# Release asks the same question before it takes a hold back; a plan the write fence refused needs a hand.
 RELEASABLE_SUBTYPES = frozenset(
     {
         Reason.PLACEMENT_DELETED_NEARBY.value,
         Reason.PLACEMENT_WINDOW_FULL.value,
-        Reason.PLACEMENT_COVERED.value,
-        Reason.PLACEMENT_PARTLY_COVERED.value,
+        Reason.PLACEMENT_NEAR_EXISTING.value,
+        Reason.PLACEMENT_UNCLEAR.value,
         Reason.PLACEMENT_SCRAP.value,
     }
 )
@@ -104,49 +109,15 @@ def user_edited(row: dict) -> bool:
     )
 
 
-def blocker(client, binding, job: dict, run: str, *, span, words=None) -> str | None:
-    """The refusal subtype that keeps one part of this unit held, or None when placement may proceed.
-
-    ``span`` is the part's own speech; the deletion window is the whole unit's. ``words`` counts the words of
-    the conversation the part would start (``chain_words``); without it the scrap rule is skipped.
-    """
-    refused, rows = unit_rows(client, binding, job)
-    return refused or part_blocker(rows, binding, run, span, words=words)
-
-
-def unit_rows(client, binding, job: dict) -> tuple[str | None, list[dict]]:
-    """The deletion rules over the whole unit: their refusal, or the rows touching it for ``part_blocker``.
-
-    Bounded reads only (``database.missing_target_placement_reads``). The window comes from the job, so
-    forward placement and release read the same rows.
-    """
-    start, end = unit_span(job)
-    if start < TOMBSTONE_CREATED_AT_SINCE:
-        return Reason.PLACEMENT_DELETED_NEARBY.value, []
-    low, high = start - DELETION_WINDOW, end + DELETION_WINDOW
-    # A full page of tombstones is itself deletions nearby; a full page of conversations cannot be checked.
-    if reads.tombstones_created_between(client, binding.owner_id, low, high) != []:
-        return Reason.PLACEMENT_DELETED_NEARBY.value, []
-    soft_deleted = reads.soft_deleted_created_between(client, binding.owner_id, low, high)
-    if soft_deleted is None:
-        return Reason.PLACEMENT_WINDOW_FULL.value, []
-    if soft_deleted:
-        return Reason.PLACEMENT_DELETED_NEARBY.value, []
-    rows = reads.rows_touching(client, binding.owner_id, start - GAP, end + GAP)
-    return (Reason.PLACEMENT_COVERED.value, []) if rows is None else (None, rows)
-
-
-def part_blocker(rows: list[dict], binding, run: str, span, *, words=None) -> str | None:
-    """The coverage and scrap rules for one part's ``span``, over the rows ``unit_rows`` read."""
-    refused, joins_run = _row_rule(rows, binding, run, *span)
-    if refused is not None or joins_run or words is None:
-        return refused
-    return Reason.PLACEMENT_SCRAP.value if words() < MIN_HOME_WORDS else None
-
-
 def unit_span(job: dict) -> tuple[datetime, datetime]:
+    """The unit's whole audio: never shorter than the speech assignment writes."""
     start = float(job['capture_at'])
     return moment(start), moment(start + float(job['duration_seconds']))
+
+
+def capture_key(binding) -> tuple:
+    """What assignment needs equal before it joins two captures (``live_overlap.compatible_capture``)."""
+    return binding.get('source'), binding.get('client_device_id'), bool(binding.get('is_locked'))
 
 
 def _beside(start: datetime, end: datetime, low: datetime, high: datetime) -> bool:
@@ -154,141 +125,165 @@ def _beside(start: datetime, end: datetime, low: datetime, high: datetime) -> bo
     return start - high < GAP and low - end < GAP
 
 
-def _row_rule(rows: list[dict], binding, run: str, start: datetime, end: datetime) -> tuple[str | None, bool]:
-    """The coverage rule for ``[start, end]``: its refusal, and whether that span joins this run's row. ``rows``
-    may reach further than the span; each is clipped to it."""
-    joins_run, spans = False, []
-    for row in rows:
-        if row.get('sync_merged_into'):
-            continue  # A redirect donor: its speech lives in the survivor, which is read too.
-        overlap = (max(row['started_at'], start), min(row['finished_at'], end))
-        if row.get('deleted'):
-            if overlap[0] <= overlap[1]:
-                return Reason.PLACEMENT_DELETED_NEARBY.value, joins_run
-            continue
-        if (
-            row.get(PLACEMENT_RUN_FIELD) == run
-            and (row.get('source'), row.get('client_device_id')) == (binding.source, binding.client_device_id)
-            and not user_edited(row)
+@dataclass(frozen=True)
+class Survey:
+    """What surrounds one unit: the owner's committed units, live rows and deletions near it."""
+
+    unit: dict
+    units: list[dict]  # this unit included
+    rows: list[dict]  # conversations whose span meets the surveyed time
+    deletions: list[dict]  # tombstones and soft-deleted conversations
+    run: str
+
+    def joinable(self, row: dict, unit: dict) -> bool:
+        """A row this run is building from the unit's capture, which assignment would join the unit to."""
+        return row.get(PLACEMENT_RUN_FIELD) == self.run and capture_key(row) == _key(unit) and not user_edited(row)
+
+    def refusal(self, unit: dict) -> str | None:
+        """Why this unit may not land, its chain aside. The same for the unit placed and each one it counts."""
+        start, end = unit_span(unit)
+        if start < TOMBSTONE_CREATED_AT_SINCE or any(_deletion_near(row, start, end) for row in self.deletions):
+            return Reason.PLACEMENT_DELETED_NEARBY.value
+        if unit.get('capture_time_trust') is not None or float(unit['duration_seconds']) > CONTINUE_GAP_SECONDS:
+            return Reason.PLACEMENT_UNCLEAR.value
+        if any(
+            _beside(row['started_at'], row['finished_at'], start, end) and not self.joinable(row, unit)
+            for row in self.rows
         ):
-            # The conversation this run is building from the same capture: speech beside it joins its chain there.
-            joins_run = joins_run or _beside(start, end, row['started_at'], row['finished_at'])
-            continue
-        if overlap[0] <= overlap[1] and row.get('has_content') is not False:
-            spans.append(overlap)
-    share = covered_share(spans, start, end)
-    if share >= FULLY_COVERED:
-        return Reason.PLACEMENT_COVERED.value, joins_run
-    if share >= PARTLY_COVERED:
-        return Reason.PLACEMENT_PARTLY_COVERED.value, joins_run
-    return None, joins_run
+            return Reason.PLACEMENT_NEAR_EXISTING.value
+        for other in self.units:
+            if other['segment_id'] == unit['segment_id']:
+                continue
+            low, high = unit_span(other)
+            overlap = (min(high, end) - max(low, start)).total_seconds()
+            if overlap > OVERLAP_SECONDS or (_beside(low, high, start, end) and _key(other) != _key(unit)):
+                return Reason.PLACEMENT_UNCLEAR.value
+        return None
+
+    def landed(self, start: datetime, end: datetime) -> bool:
+        """Whether a row touches the instant or span of a unit ``refusal`` cleared: then one its chain can join."""
+        return any(row['started_at'] <= end and start <= row['finished_at'] for row in self.rows)
+
+    def neighbours(self, ends=None) -> list[dict]:
+        """The other units that could land near this one, nearest first."""
+        at = float(self.unit['capture_at'])
+        near = [
+            unit
+            for unit in self.units
+            if unit['segment_id'] != self.unit['segment_id']
+            and not separated_by_end(moment(float(unit['capture_at'])), ends)
+            and self.refusal(unit) is None
+        ]
+        return sorted(near, key=lambda unit: (abs(float(unit['capture_at']) - at), unit['segment_id']))
+
+    def beside_landed(self) -> bool:
+        """Whether a clean unit beside this one is in a row of this run: a held scrap's chain is landing."""
+        own = unit_span(self.unit)
+        return any(_beside(*unit_span(unit), *own) and self.landed(*unit_span(unit)) for unit in self.neighbours())
 
 
-def covered_share(spans: list[tuple[datetime, datetime]], start: datetime, end: datetime) -> float:
-    """The share of ``[start, end]`` the union of ``spans`` (already clipped to it) covers; any touch of an
-    instant capture covers all of it."""
-    total = (end - start).total_seconds()
-    if not spans:
-        return 0.0
-    if total <= 0:
-        return 1.0
-    covered, reach = 0.0, start
-    for low, high in sorted(spans):
-        low = max(low, reach)
-        if high > low:
-            covered += (high - low).total_seconds()
-            reach = high
-    return covered / total
+def _key(unit: dict) -> tuple:
+    return capture_key(unit['projection_binding'])
 
 
-def chain(client, namespace: str, owner_key: str, binding, job: dict) -> list[dict]:
-    """This unit, then the other units of its chain, oldest first: the units assignment groups with it.
+def _deletion_near(row: dict, start: datetime, end: datetime) -> bool:
+    created = row.get('created_at')
+    if created is None or start - DELETION_WINDOW <= created <= end + DELETION_WINDOW:
+        return True
+    low, high = row.get('started_at'), row.get('finished_at')
+    return low is not None and high is not None and low <= end and start <= high
 
-    Same missing target, a successful result, and each gap under ``CONTINUE_GAP_SECONDS`` (the recorded-time
-    grouping assignment uses), read ``NEIGHBOUR_REACH_SECONDS`` on either side. Every unit of a chain finds the
-    same chain, whatever order its units are released and projected in; a full page or a chain longer than the
-    reach only shortens it, so its words stay a lower bound. ``chain_words`` drops the members and parts that would
-    not land and rebuilds the chain from the rest, inside these bounds (a part lies inside its unit's span).
+
+def _own_merge(row: dict, rows: dict[str, dict], run: str, load) -> bool:
+    """A deleted row of this run that this run's merges absorbed into a row of this run that is still live."""
+    seen = set()
+    while row is not None and row.get(PLACEMENT_RUN_FIELD) == run and row.get('deleted'):
+        survivor = row.get('sync_merged_into')
+        if not survivor or survivor in seen:
+            return False
+        seen.add(survivor)
+        row = rows.get(survivor) or load(survivor)
+    return row is not None and row.get(PLACEMENT_RUN_FIELD) == run
+
+
+def survey(client, namespace: str, owner_key: str, job: dict, run: str) -> Survey | None:
+    """Read what surrounds the unit, wide enough to judge every unit its chain may count. None when a page is full.
+
+    Four bounded metadata reads (``database.missing_target_placement_reads``). A full page of tombstones is
+    itself deletions nearby, and is kept as one.
     """
-    start = float(job['capture_at'])
-    rows = [job]
-    for row in reads.committed_from(
-        client, namespace, owner_key, start - NEIGHBOUR_REACH_SECONDS, start + NEIGHBOUR_REACH_SECONDS
-    ):
-        if (
-            row.get('segment_id') == job['segment_id']
-            or (row.get('projection_binding') or {}).get('target_conversation_id') != binding.target_conversation_id
-            or (row.get('result') or {}).get('outcome') != 'success'
-            or not isinstance(row.get('capture_at'), (int, float))
-            or not isinstance(row.get('duration_seconds'), (int, float))
-        ):
-            continue
-        rows.append(row)
-    rows.sort(key=lambda row: (float(row['capture_at']), row['segment_id']))
-    group, end = [], None
-    for row in rows:
-        if end is not None and row['capture_at'] - end >= CONTINUE_GAP_SECONDS:
-            if any(member is job for member in group):
-                break
-            group, end = [], None
-        group.append(row)
-        finish = float(row['capture_at']) + float(row['duration_seconds'])
-        end = finish if end is None else max(end, finish)
-    return [job, *(row for row in group if row is not job)]
+    owner = job['projection_binding']['owner_id']
+    start, end = unit_span(job)
+    reach = timedelta(seconds=SURVEY_SECONDS)
+    low, high = start - reach, end + reach
+    units = reads.committed_between(client, namespace, owner_key, low.timestamp(), high.timestamp())
+    created = reads.rows_created_between(client, owner, low - DELETION_WINDOW, high + DELETION_WINDOW)
+    touching = reads.rows_touching(client, owner, low - GAP, high + GAP)
+    if units is None or created is None or touching is None:
+        return None
+    tombstones = reads.tombstones_created_between(client, owner, low - DELETION_WINDOW, high + DELETION_WINDOW)
+    rows = {row['id']: row for row in (*created, *touching)}
+
+    def load(conversation_id: str) -> dict | None:
+        return reads.row(client, owner, conversation_id)
+
+    deleted = [row for row in rows.values() if row.get('deleted') and not _own_merge(row, rows, run, load)]
+    return Survey(
+        unit=job,
+        units=[
+            unit
+            for unit in units
+            if (unit.get('result') or {}).get('outcome') == 'success'
+            and isinstance(unit.get('capture_at'), (int, float))
+            and isinstance(unit.get('duration_seconds'), (int, float))
+        ],
+        rows=touching,  # A deleted one is also in ``deletions``, or was absorbed by one of this run's.
+        deletions=[*([{}] if tombstones is None else tombstones), *deleted],
+        run=run,
+    )
 
 
-def chain_words(client, binding, run: str, members: list[dict], own: tuple, member_parts) -> int:
-    """The words of the conversation the ``own`` part (``(start, end, words)``) would start: its own, then those
-    of the parts of ``chain`` members that would land with it, read until the minimum.
+def chain_refusal(view: Survey, own: tuple, speech, ends=None) -> str | None:
+    """None when the conversation the surveyed unit lands in reaches ``MIN_HOME_WORDS``, else the scrap refusal.
 
-    Parts link the chain, not units: assignment groups each part by its own time, so a long unit's far part is no
-    bridge. ``member_parts(member)`` gives the parts no conversation holds yet, or None when the member will not
-    land (held for good, unreadable). A member's deletion rule covers its whole unit, its coverage rule each part.
-    Anything else is dropped, and the chain is rebuilt around ``own`` from the parts left, so one past a dropped
-    part counts only when another that lands bridges the gap. This unit's other parts are chain members too. The
-    rules run in memory over one read of each kind across the whole chain's window; a full page lands no member.
-    The total is a lower bound on what a new conversation would hold.
+    ``own`` and ``speech(neighbour)`` are ``(start, end, words)`` as assignment writes them; None is a neighbour
+    that will not land. Neighbours are read nearest first, each once and only when its audio is in reach, until
+    some run of linked units that holds this one, its starts within ``REACH_SECONDS``, has the words.
     """
-    low, high, total = own
-    job, *others = members
-    unread = [(member, *unit_span(member)) for member in others]
-    if float(job['duration_seconds']) > CONTINUE_GAP_SECONDS:  # A shorter unit has one part (``split_result``).
-        unread.append((job, *unit_span(job)))
-    if total >= MIN_HOME_WORDS or not unread:
-        return total
-    first, last = min(low, *(start for _, start, _ in unread)), max(high, *(end for *_, end in unread))
-    owner = binding.owner_id
-    tombstones = reads.tombstones_created_between(client, owner, first - DELETION_WINDOW, last + DELETION_WINDOW)
-    soft_deleted = reads.soft_deleted_created_between(client, owner, first - DELETION_WINDOW, last + DELETION_WINDOW)
-    rows = reads.rows_touching(client, owner, first - GAP, last + GAP)
-    if tombstones is None or soft_deleted is None or rows is None:
-        return total
-    deleted = [row.get('created_at') for row in (*tombstones, *soft_deleted)]
+    if own[2] >= MIN_HOME_WORDS:
+        return None
+    chain, loose, unread = [own], [], view.neighbours(ends)
 
-    def deletion_free(start: datetime, end: datetime) -> bool:
-        return start >= TOMBSTONE_CREATED_AT_SINCE and not any(
-            created is None or start - DELETION_WINDOW <= created <= end + DELETION_WINDOW for created in deleted
-        )
+    def linked(spans):
+        return next((one for one in spans if any(_beside(*one[:2], *each[:2]) for each in chain)), None)
 
-    ready: list[tuple[datetime, datetime, int]] = []
-    while total < MIN_HOME_WORDS:
-        part = next((part for part in ready if _beside(part[0], part[1], low, high)), None)
-        if part is not None:
-            ready.remove(part)
-            low, high, total = min(low, part[0]), max(high, part[1]), total + part[2]
-            continue
-        # Read a member only once the chain reaches its unit; a part that lands later may bridge to it.
-        unit = next((unit for unit in unread if _beside(unit[1], unit[2], low, high)), None)
-        if unit is None:
-            break
+    # Speech lies inside its unit's audio, so audio out of reach of the chain cannot link to it.
+    while (unit := next((unit for unit in unread if linked([unit_span(unit)])), None)) is not None:
         unread.remove(unit)
-        member, start, end = unit
-        for part in (member_parts(member) or ()) if deletion_free(start, end) else ():
-            if member is job and part[0] == own[0]:
-                continue  # ``own`` itself.
-            if _row_rule(rows, binding, run, part[0], part[1])[0] is None:
-                ready.append(part)
-    return total
+        found = speech(unit)
+        if found is None or not found[2]:
+            continue  # No words, no row (``persist_empty``): it links nothing.
+        loose.append(found)
+        while (link := linked(loose)) is not None:
+            loose.remove(link)
+            chain.append(link)
+        if _run_reaches(sorted(chain), own):
+            return None
+    return Reason.PLACEMENT_SCRAP.value
+
+
+def _run_reaches(chain: list[tuple], own: tuple) -> bool:
+    at = chain.index(own)
+    reach = timedelta(seconds=REACH_SECONDS)
+    for first in range(at + 1):
+        words = 0
+        for last in range(first, len(chain)):
+            if chain[last][0] - chain[first][0] > reach:
+                break
+            words += chain[last][2]
+            if last >= at and words >= MIN_HOME_WORDS:
+                return True
+    return False
 
 
 def segment_words(segments) -> int:
@@ -339,13 +334,9 @@ def run_fence(validate_plan, client, owner_id: str, run: str):
             if row is not None:
                 changed.append(row)
         for row in changed:
-            if row.get(PLACEMENT_RUN_FIELD) != run:
+            if row.get(PLACEMENT_RUN_FIELD) != run or user_edited(row):
                 raise SyncAssignmentConflict(
                     'placement would change an existing conversation', subtype=Reason.PLACEMENT_WOULD_CHANGE_EXISTING
-                )
-            if user_edited(row):
-                raise SyncAssignmentConflict(
-                    'placement would change a user-edited row', subtype=Reason.PLACEMENT_USER_EDITED
                 )
 
     return fenced

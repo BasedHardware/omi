@@ -915,9 +915,9 @@
       "unit": "one missing-target placement decision (a forward refusal or a release recheck of an admitted owner's held unit)",
       "basis": "planning-bound",
       "reviewed": "2026-12-13",
-      "reads_per_unit_budget": 64,
-      "reads_per_day_budget": 11796480,
-      "source": "committed_from: one indexed page of at most NEIGHBOUR_PAGE=64 committed units in the 30 minutes either side of the unit (its whole chain, whatever order the chain is released in). Only admitted owners' units reach it. Release decisions are bounded by the held scan (128 rows/min, 184,320/day) x 64 = 11,796,480/day at fleet scale; the pilot (<=25 owners) is far below. Chain members' words are read from their own job and result documents through the projection store, not here."
+      "reads_per_unit_budget": 256,
+      "reads_per_day_budget": 47185920,
+      "source": "committed_between: one indexed page of at most UNIT_PAGE=256 committed units in the 18 minutes either side of the unit (every unit its chain may count, with that unit's own surroundings). Only admitted owners' units reach it. Release decisions are bounded by the held scan (128 rows/min, 184,320/day) x 256 = 47,185,920/day at fleet scale; the pilot (<=25 owners) is far below. Chain members' words are read from their own job and result documents through the projection store, not here."
     }
   ],
   "exempt": [

@@ -1113,7 +1113,7 @@
   },
   "backend/database/missing_target_placement_reads.py:collection": {
     "policy": "both",
-    "reason": "Placement guard: one owner's conversations of every layer (legacy rows, v3 recordings and windows) whose span meets a held unit's capture, metadata fields only, so any row already holding that speech keeps the unit held; never returns conversation content."
+    "reason": "Placement guard: one owner's conversations of every layer (legacy rows, v3 recordings and windows) near a held unit's capture, metadata fields only, so a deletion or another conversation nearby keeps the unit held; never returns conversation content."
   },
   "backend/utils/batch_pipeline/missing_target_placement_guard.py:collection": {
     "policy": "both",

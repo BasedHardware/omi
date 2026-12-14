@@ -1665,7 +1665,7 @@ _add(
 )
 _add(
     DriverEntry(
-        'database.missing_target_placement_reads.soft_deleted_created_between',
+        'database.missing_target_placement_reads.rows_created_between',
         base={'uid': UID, 'start': T0, 'end': T1},
     )
 )
