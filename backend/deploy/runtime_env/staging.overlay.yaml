@@ -101,6 +101,7 @@ cloud_run:
     BUCKET_OMIGLASS: ''
     BATCH_PIPELINE_API_URL: '{run_url:backend-sync}'
     BATCH_PIPELINE_RECOVERY_TASK_AUDIENCE: '{run_url:backend-integration}'
+    BATCH_PIPELINE_ADMISSION_AUDIENCE: '{run_url:backend-integration}'
     BATCH_PIPELINE_WORKER_AUDIENCE: '{run_url:backend-sync}'
     BATCH_PIPELINE_WORKER_SERVICE_ACCOUNT: staging-worker@based-hardware-dev.iam.gserviceaccount.com
     # Enrichment queue route (plan C3 'staging at M2', lead ruling 2026-10-20 07:36Z; prod still sync_handler):

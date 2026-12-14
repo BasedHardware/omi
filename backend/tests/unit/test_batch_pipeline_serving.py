@@ -1472,3 +1472,31 @@ def test_stage_serving_initializes_once_and_keeps_independent_metrics_lease(monk
         assert service.legacy_metrics_leader.ttl_seconds == 60
     finally:
         serving._serving_for_stage.cache_clear()
+
+
+@pytest.mark.parametrize(
+    'path,admission,expected',
+    [
+        # backend-integration (SCA-5987 Track 1A): only authorize-compute takes the admission audience.
+        ('/v2/batch-pipeline/authorize-compute', 'https://integration.run.app', 'https://integration.run.app'),
+        ('/v2/batch-pipeline/pull', 'https://integration.run.app', ''),
+        ('/v2/batch-pipeline/heartbeat', 'https://integration.run.app', ''),
+        # backend-sync: no admission audience, so authorize-compute keeps the worker audience.
+        ('/v2/batch-pipeline/authorize-compute', None, ''),
+    ],
+)
+def test_admission_audience_scopes_to_authorize_compute(monkeypatch, path, admission, expected):
+    from starlette.requests import Request
+    from utils import cloud_tasks
+
+    monkeypatch.setenv('BATCH_PIPELINE_WORKER_AUDIENCE', '')
+    if admission is None:
+        monkeypatch.delenv('BATCH_PIPELINE_ADMISSION_AUDIENCE', raising=False)
+    else:
+        monkeypatch.setenv('BATCH_PIPELINE_ADMISSION_AUDIENCE', admission)
+    monkeypatch.setenv('BATCH_PIPELINE_WORKER_SERVICE_ACCOUNT', 'worker-sa')
+    verify = Mock(return_value=0)
+    monkeypatch.setattr(cloud_tasks, 'verify_configured_cloud_tasks_oidc', verify)
+    module.verify_worker(Request({'type': 'http', 'path': path, 'headers': []}))
+    assert verify.call_args.kwargs['audience'] == expected
+    assert verify.call_args.kwargs['invoker_sa'] == 'worker-sa'
