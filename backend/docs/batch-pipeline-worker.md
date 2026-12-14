@@ -236,8 +236,8 @@ ASR, diarization, persistence or publication. The shadow counter records
 `evaluated`, `strict_silent`, `strict_silent_pyannote_nonempty`, and `unavailable`
 (including a missing pyannote comparison); synthetic shadow traffic is excluded.
 Units are sampled deterministically by segment hash at
-`BATCH_PIPELINE_STRICT_VAD_SHADOW_PERCENT` (default 10; 0 disables the shadow,
-100 restores full sampling), so a re-leased unit samples identically and
+`BATCH_PIPELINE_STRICT_VAD_SHADOW_PERCENT` (default 0; 10 or 100 restores
+shadow sampling), so a re-leased unit samples identically and
 unsampled units emit no shadow counters or stage timings.
 Thread CPU seconds and the optional `strict_vad_shadow` wall stage measure its
 cost. Local Apple Silicon synthetic silence/tone measurements at 60 seconds

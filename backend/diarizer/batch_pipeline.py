@@ -1119,7 +1119,9 @@ class PipelineWorker:
                         fail(states[window.segment_id]['item'], exc, 'word_clocks')
 
             phase.mark('chain_asr_phase')
-            prepared = []
+            assembled = []
+            recovery_batch_ids: set[str] = set()
+            recovery_batch_owners: set[str] = set()
             for state in states.values():
                 item = state['item']
                 if item.segment_id in held:
@@ -1139,19 +1141,44 @@ class PipelineWorker:
                         for outcomes, index in primary_spend.get(item.segment_id, ()):
                             outcomes[index] = 'near_empty'
                         words = []
+                    retry_plan = None
                     if not state['silence'] and not words and self.recover_words is not None:
-                        # Retry this unit once, independently of the length-bucketed
-                        # batch and VAD/core selection. Never combine partial text
-                        # with a second hypothesis or publish a fabricated silence.
-                        reason = 'no_owned_words' if shapes[item.segment_id]['asr_words'] else 'empty_asr'
                         stage = 'asr_recovery'
+                        reason = 'no_owned_words' if shapes[item.segment_id]['asr_words'] else 'empty_asr'
                         retry_samples, retry_offset = (
                             empty_retry_audio(state, self.left_context, self.config.max_padded_seconds)
                             if safety and state['speech_seconds'] >= 1
                             else (state['samples'], 0.0)
                         )
                         fits_retry = padded_retry_fits(retry_samples, self.config.max_padded_seconds)
-                        if long_speech_handoff(state, reason):
+                        long_speech = long_speech_handoff(state, reason)
+                        retry_plan = (reason, retry_samples, retry_offset, fits_retry, long_speech)
+                        if (
+                            not long_speech
+                            and fits_retry
+                            and not item.shadow
+                            and cap_dispatch_enabled(item.owner_id, 'batch')
+                            and item.owner_id not in recovery_batch_owners
+                        ):
+                            recovery_batch_owners.add(item.owner_id)
+                            recovery_batch_ids.add(item.segment_id)
+                    assembled.append((state, item, duration, words, safety, retry_plan))
+                except Exception as exc:
+                    fail(item, exc, stage)
+
+            prechecked_recovery = admission(recovery_batch_ids) if len(recovery_batch_ids) >= 2 else None
+
+            prepared = []
+            for state, item, duration, words, safety, retry_plan in assembled:
+                stage = 'assemble_words'
+                try:
+                    if retry_plan is not None:
+                        # Retry this unit once, independently of the length-bucketed
+                        # batch and VAD/core selection. Never combine partial text
+                        # with a second hypothesis or publish a fabricated silence.
+                        reason, retry_samples, retry_offset, fits_retry, long_speech = retry_plan
+                        stage = 'asr_recovery'
+                        if long_speech:
                             # Repadding cannot make Parakeet transcribe a language it
                             # does not have. Hand off to recovery without a retry.
                             words = []
@@ -1175,11 +1202,19 @@ class PipelineWorker:
                             if not item.shadow and cap_dispatch_enabled(item.owner_id, 'batch'):
                                 dispatch_hold = []
 
-                                def recheck():
-                                    reason = admission({item.segment_id}).get(item.segment_id)
+                                def recheck(
+                                    segment_id=item.segment_id,
+                                    use_prechecked=(
+                                        prechecked_recovery is not None and item.segment_id in recovery_batch_ids
+                                    ),
+                                ):
+                                    if use_prechecked and prechecked_recovery is not None:
+                                        hold = prechecked_recovery.get(segment_id)
+                                    else:
+                                        hold = admission({segment_id}).get(segment_id)
                                     dispatch_hold.clear()
-                                    dispatch_hold.append(reason)
-                                    return reason is None
+                                    dispatch_hold.append(hold)
+                                    return hold is None
 
                                 with asr_spend.windows('recovery', (spend_cohort(item.segment_id),)) as retry_outcomes:
                                     recovered = self.timings.call(

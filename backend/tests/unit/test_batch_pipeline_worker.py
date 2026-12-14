@@ -1236,3 +1236,96 @@ def test_offline_default_rechecks_gpu_spend_outside_legacy_scope(monkeypatch, ki
         assert result == [batch_pipeline.HeldWork('a')]
     assert not failures
     assert authorize.call_count == int(not kill)
+
+
+def test_asr_recovery_batches_distinct_owners_and_keeps_same_owner_serial(monkeypatch):
+    monkeypatch.setenv('STT_CAP_DISPATCH_ENFORCEMENT', 'true')
+    monkeypatch.setenv('STT_CAP_DISPATCH_LANES', 'batch')
+    monkeypatch.setenv('BATCH_PIPELINE_WORKER_SILENCE_DISPOSITION_ENABLED', 'false')
+
+    class EmptyPrimary:
+        def transcribe_batch(self, samples):
+            return [[] for _ in samples]
+
+    def recover(samples, max_padded_seconds, *, before_dispatch=None, after_dispatch=None):
+        if not batch_pipeline.padded_retry_fits(samples, max_padded_seconds):
+            return None
+        if before_dispatch is not None and not before_dispatch():
+            return None
+        if after_dispatch is not None:
+            after_dispatch(len(samples) / 16000)
+        return [{'word': 'ok', 'timestamp': [0.1, 0.4]}]
+
+    worker, _, saved, _, _, failures = setup_worker(
+        decode=lambda work: np.ones(int(work.duration_seconds * 16000), dtype=np.float32),
+        words_providers={'parakeet': EmptyPrimary()},
+        recover_words=recover,
+    )
+    checks = []
+
+    def authorize(ids):
+        checks.append(set(ids))
+        # Hold owner-b's recovery while allowing owner-a and owner-c.
+        if len(checks) == 1:
+            return {sid: None for sid in ids}
+        return {sid: ('allowance_exhausted' if sid == 'b1' else None) for sid in ids}
+
+    works = [
+        replace(item('a1', 2), owner_id='owner-a'),
+        replace(item('b1', 2), owner_id='owner-b'),
+        replace(item('a2', 2), owner_id='owner-a'),
+        replace(item('big', 117), owner_id='owner-c'),
+    ]
+    result = worker.process_batch(works, authorize_dispatch=authorize)
+    # 1: primary ASR batch across all 4 items.
+    # 2: batched recovery check for distinct-owner fitting heads {'a1', 'b1'} (excludes oversized 'big' and same-owner 'a2').
+    # 3: serial recovery recheck for same-owner 'a2' after 'a1' settled.
+    assert checks == [{'a1', 'b1', 'a2', 'big'}, {'a1', 'b1'}, {'a2'}]
+    assert set(saved) == {'a1', 'a2'} and not failures
+    assert any(
+        isinstance(row, batch_pipeline.HeldWork) and row.segment_id == 'b1' and row.reason == 'allowance_exhausted'
+        for row in result
+    )
+    assert any(isinstance(row, batch_pipeline.HeldWork) and row.segment_id == 'big' for row in result)
+
+
+def test_asr_recovery_batch_transport_error_fails_closed_as_held_work(monkeypatch):
+    monkeypatch.setenv('STT_CAP_DISPATCH_ENFORCEMENT', 'true')
+    monkeypatch.setenv('STT_CAP_DISPATCH_LANES', 'batch')
+    monkeypatch.setenv('BATCH_PIPELINE_WORKER_SILENCE_DISPOSITION_ENABLED', 'false')
+
+    class EmptyPrimary:
+        def transcribe_batch(self, samples):
+            return [[] for _ in samples]
+
+    dispatched = []
+
+    def recover(samples, max_padded_seconds, *, before_dispatch=None, after_dispatch=None):
+        if not batch_pipeline.padded_retry_fits(samples, max_padded_seconds):
+            return None
+        if before_dispatch is not None and not before_dispatch():
+            return None
+        dispatched.append(len(samples))
+        return [{'word': 'ok', 'timestamp': [0.1, 0.4]}]
+
+    worker, _, saved, _, _, failures = setup_worker(
+        decode=lambda work: np.ones(int(work.duration_seconds * 16000), dtype=np.float32),
+        words_providers={'parakeet': EmptyPrimary()},
+        recover_words=recover,
+    )
+    calls = []
+
+    def authorize(ids):
+        calls.append(set(ids))
+        if len(calls) == 1:
+            return {sid: None for sid in ids}
+        raise RuntimeError('transient batch fault')
+
+    works = [
+        replace(item('a1', 2), owner_id='owner-a'),
+        replace(item('b1', 2), owner_id='owner-b'),
+    ]
+    result = worker.process_batch(works, authorize_dispatch=authorize)
+    assert calls == [{'a1', 'b1'}, {'a1', 'b1'}]
+    assert not dispatched and not saved and not failures
+    assert result == [batch_pipeline.HeldWork('a1'), batch_pipeline.HeldWork('b1')]
