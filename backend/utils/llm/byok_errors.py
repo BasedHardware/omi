@@ -135,17 +135,20 @@ def handle_llm_error(
             _send_byok_llm_error_notification(uid, provider, reason)
         return
 
-    if source == 'byok' and (reason or byok_failure is not None):
-        # The user's own provider account is in a state only they can fix
-        # (quota, rejected key, denied permission, or account rate limit). One
-        # structured WARNING — never ERROR, no provider error body, no traceback
-        # — so severity>=ERROR keeps counting only Omi-side faults.
+    failure_class: Optional[str] = None
+    if source == 'byok':
         if reason:
             failure_class = {'quota': 'byok_quota', 'invalid': 'byok_invalid_key', 'permission': 'byok_invalid_key'}[
                 reason
             ]
-        else:
+        elif byok_failure is not None:
             failure_class = byok_failure.failure_class
+
+    if failure_class is not None:
+        # The user's own provider account is in a state only they can fix
+        # (quota, rejected key, denied permission, or account rate limit). One
+        # structured WARNING — never ERROR, no provider error body, no traceback
+        # — so severity>=ERROR keeps counting only Omi-side faults.
         logger.warning(
             'byok provider failure is user account state, not a server fault: byok=true failure_class=%s '
             'provider=%s route=llm/%s operation=%s uid=%s',

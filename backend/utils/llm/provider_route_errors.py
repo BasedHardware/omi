@@ -124,6 +124,15 @@ def _openrouter_base_url(model: object) -> str | None:
     return None
 
 
+def _has_zdr_notes_fallback(model: Any) -> bool:
+    if _openrouter_base_url(model) != OPENROUTER_BASE_URL:
+        return False
+    name = _model_name(model)
+    if name is None or name == BYOK_OPENROUTER_ZDR_NOTES_MODEL:
+        return False
+    return callable(getattr(model, 'model_copy', None))
+
+
 def zdr_eligible_notes_model(model: Any) -> Any | None:
     """Copy an OpenRouter notes client onto a model whose endpoints may be ZDR.
 
@@ -132,15 +141,9 @@ def zdr_eligible_notes_model(model: Any) -> Any | None:
     stays on the same user key and transport; it only asks a non-Google model
     that keeps a ZDR-eligible endpoint under every model-group ZDR scope.
     """
-    if _openrouter_base_url(model) != OPENROUTER_BASE_URL:
+    if not _has_zdr_notes_fallback(model):
         return None
-    name = _model_name(model)
-    if name is None or name == BYOK_OPENROUTER_ZDR_NOTES_MODEL:
-        return None
-    model_copy = getattr(model, 'model_copy', None)
-    if not callable(model_copy):
-        return None
-    return model_copy(update={'model_name': BYOK_OPENROUTER_ZDR_NOTES_MODEL})
+    return model.model_copy(update={'model_name': BYOK_OPENROUTER_ZDR_NOTES_MODEL})
 
 
 def _record_reroute(outcome: str) -> None:
@@ -155,15 +158,6 @@ def _record_reroute(outcome: str) -> None:
         reason='provider_route_excluded',
         outcome=outcome,
     )
-
-
-def _has_zdr_notes_fallback(model: Any) -> bool:
-    if _openrouter_base_url(model) != OPENROUTER_BASE_URL:
-        return False
-    name = _model_name(model)
-    if name is None or name == BYOK_OPENROUTER_ZDR_NOTES_MODEL:
-        return False
-    return callable(getattr(model, 'model_copy', None))
 
 
 async def invoke_notes_model_with_route_fallback(model: Any, messages: list[Any]) -> Any:

@@ -782,7 +782,7 @@ def _log_background_failure(name: str, future: "Future[Any]") -> None:
 
 
 def _classify_byok_halt_in_context(fn: Callable[P, T]) -> Callable[P, T]:
-    """Run *fn* and, on failure, classify a raw BYOK quota halt while the
+    """Run *fn* and, on failure, classify a raw BYOK provider failure while the
     task's propagated contextvars (validated BYOK keys) are still live.
 
     The conversation boundary answers the same classification as a typed 429;
