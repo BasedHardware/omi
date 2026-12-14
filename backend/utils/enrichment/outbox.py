@@ -635,6 +635,9 @@ def mark_update(
         row['dormant'] = False
         row['summary_repair'] = False
         row['effects_only'] = effects_only
+        if 'batch_rollout_engine' in row:
+            row['batch_rollout_engine'] = None
+            row['batch_rollout_accepted_at'] = None
 
         if first_summary_pending(row):
             row['summary_deadline_at'] = min(

@@ -527,7 +527,15 @@ class ProjectionStore:
             result = outbox.enqueue(
                 reprocess.key(binding.owner_id, output_id),
                 binding.owner_id,
-                {'conversation_id': output_id, 'language': language},
+                {
+                    'conversation_id': output_id,
+                    'language': language,
+                    **(
+                        {'batch_rollout_accepted_at': session.job['enqueued_at']}
+                        if not binding.record_origin and not binding.native_record and session.job.get('enqueued_at')
+                        else {}
+                    ),
+                },
                 now + (10 if receipt.get('end_tail') else settle_seconds()),
                 processing_hold_deadline=bool(receipt.get('end_tail')),
                 tx=_ClientTransaction(self.client, transaction),

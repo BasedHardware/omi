@@ -106,6 +106,35 @@ def test_post_speech_latency_excludes_time_before_acceptance_and_open_speech(ena
     assert receipt['closed_latency'] == expected
 
 
+@pytest.mark.parametrize('engine', ['go', 'python'])
+def test_batch_closed_to_summary_observes_after_durable_receipt(engine):
+    from utils.observability import batch_rollout
+
+    row = {**debt(), 'finished_at': datetime.fromtimestamp(1800, timezone.utc)}
+    write = {'status': 'completed', 'summary_output_present': True}
+    labels = {'engine': engine, 'serving_revision': batch_rollout._REVISION}
+
+    def sample(suffix):
+        return next(
+            sample.value
+            for family in batch_rollout.CLOSED_TO_SUMMARY.collect()
+            for sample in family.samples
+            if sample.name == f'omi_batch_rollout_closed_to_summary_seconds_{suffix}' and sample.labels == labels
+        )
+
+    count, seconds = sample('count'), sample('sum')
+    token = batch_rollout.SUMMARY_SOURCE.set((engine, 1850))
+    try:
+        receipt = delivery.merge_result(row, write, 'u', now=2000)
+        assert sample('count') == count
+        delivery.emit(receipt)
+        assert sample('count') == count + 1
+        assert sample('sum') == seconds + 150
+        assert delivery.merge_result({**row, **write}, dict(write), 'u', now=2010) is None
+    finally:
+        batch_rollout.SUMMARY_SOURCE.reset(token)
+
+
 @pytest.mark.parametrize(
     'trigger,changes,population',
     [

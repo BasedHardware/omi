@@ -67,6 +67,8 @@ _PAYLOAD_FIELDS = (
     'summary_seen',
     'summary_repair',
     'summary_expected_revision',
+    'batch_rollout_engine',
+    'batch_rollout_accepted_at',
     'v3_custody_defers',
     'first_summary_policy',  # E1 snapshot; the consumer decides first summary from it
     'first_week_summary',  # SCA-4790 stored paid-start window; deadline/lane/age-gate readers
@@ -396,6 +398,15 @@ class FirestoreEnrichmentOutbox:
                 first_week=first_week if isinstance(first_week, dict) else None,
                 stamps=stamps,
             )(old)
+            batch_accepted = payload.get('batch_rollout_accepted_at')
+            if type(batch_accepted) in (int, float) and batch_accepted > 0:
+                previous = (
+                    old.get('batch_rollout_accepted_at') or 0
+                    if old and not old.get('dormant') and old.get('batch_rollout_engine') == 'python'
+                    else 0
+                )
+                new['batch_rollout_engine'] = 'python'
+                new['batch_rollout_accepted_at'] = max(batch_accepted, previous)
             producer = payload.get('record_notes_producer') if record_notes_eager_enabled() else None
             if producer:
                 # Sidecar metadata stays on the durable row, outside the <=4 KiB claim payload.
