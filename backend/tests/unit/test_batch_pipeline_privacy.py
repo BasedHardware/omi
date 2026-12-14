@@ -398,7 +398,7 @@ def test_account_and_conversation_purge_erase_provider_attempt_evidence_before_j
     monkeypatch.setattr(purge.queries, 'owner_documents', owner_documents)
     monkeypatch.setattr(purge.queries, 'artifacts_by_owner_id', lambda *a, **k: [])
     monkeypatch.setattr(purge, '_delete_job', delete_job)
-    monkeypatch.setattr(purge, 'advance_privacy_generation', lambda *a, **k: 1)
+    monkeypatch.setattr(purge, 'begin_privacy_purge', lambda *a, **k: (1, None))
     monkeypatch.setattr(purge, 'finish_privacy_purge', lambda *a, **k: None)
     monkeypatch.setattr(purge, '_purge_owner_fairness', lambda *a, **k: None)
     monkeypatch.setattr(purge, 'purge_jobstore_owner', lambda *a, **k: 0)
@@ -490,7 +490,7 @@ def test_resumable_conversation_purge_erases_linked_attempt_evidence(monkeypatch
     monkeypatch.setattr(conversation_purge.rpc_deadline, 'bind_firestore_client', lambda _client: None)
     monkeypatch.setattr(conversation_purge, 'purge_cursor', lambda _client, _ns, _table, after: after)
     monkeypatch.setattr(conversation_purge.queries, 'owner_documents', owner_documents)
-    monkeypatch.setattr(conversation_purge.queries, 'artifacts_by_owner_id', lambda *a, **k: [])
+    monkeypatch.setattr(conversation_purge.queries, 'owner_artifacts', lambda *a, **k: [])
     monkeypatch.setattr(
         conversation_purge,
         '_fenced_delete',
