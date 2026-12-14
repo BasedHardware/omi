@@ -9,9 +9,12 @@ Redis errors propagate; the admission caller maps them to a retryable 503.
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from database.redis_db import r
+from database.redis_db import r, request_deadline_redis_client
 
 _KEY_PREFIX = 'ladder_v1:api_daily'
+_NUDGE_PREFIX = 'mcp:cap_nudge'
+# Two days, so the claim outlives its UTC day on any clock skew.
+_NUDGE_TTL_SECONDS = 172800
 
 # Returns {admitted, used}. Denied requests do not increment. EXPIREAT is the
 # next 00:00 UTC and is reapplied when a key has lost its TTL.
@@ -79,3 +82,11 @@ def daily_cap_reached(uid: str, cap: int, *, now: datetime | None = None, redis_
     current, _reset_at = _window(now)
     client = r if redis_client is None else redis_client
     return _as_int(client.get(_key(uid, current))) >= cap
+
+
+def claim_cap_nudge(uid: str, *, now: datetime | None = None, redis_client: Any = None) -> bool:
+    """True for the first approaching-cap nudge of this uid's UTC day. Redis errors propagate."""
+    current, _reset_at = _window(now)
+    client = request_deadline_redis_client() if redis_client is None else redis_client
+    key = f'{_NUDGE_PREFIX}:{uid}:{current.strftime("%Y%m%d")}'
+    return bool(client.set(key, 1, nx=True, ex=_NUDGE_TTL_SECONDS))
