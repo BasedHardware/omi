@@ -35,21 +35,22 @@ class _EventLog extends RefactorFlagAdapter {
 
 /// One second of a pendant session; [index] places it on the clock and in the source frames.
 Wal _liveWal([int index = 0]) => Wal(
-    timerStart: _start + index,
-    codec: BleAudioCodec.pcm16,
-    sampleRate: 16000,
-    seconds: 1,
-    totalFrames: 100,
-    ownerUid: 'owner',
-    captureRoot: root,
-    sourceFrameStart: index * 100,
-    sourceClockEpoch: 0,
-    recordingSessionId: 'session',
-    conversationId: 'conversation',
-    storage: WalStorage.disk,
-    status: WalStatus.miss,
-    device: 'omi',
-    filePath: 'audio_omi_pcm16_16000_1_${_start + index}.bin');
+      timerStart: _start + index,
+      codec: BleAudioCodec.pcm16,
+      sampleRate: 16000,
+      seconds: 1,
+      totalFrames: 100,
+      ownerUid: 'owner',
+      captureRoot: root,
+      sourceFrameStart: index * 100,
+      sourceClockEpoch: 0,
+      recordingSessionId: 'session',
+      conversationId: 'conversation',
+      storage: WalStorage.disk,
+      status: WalStatus.miss,
+      device: 'omi',
+      filePath: 'audio_omi_pcm16_16000_1_${_start + index}.bin',
+    );
 
 /// A row as the index holds it after release; [evidence] null is a row an older app wrote.
 Wal _releasedRow(double daysAgo, int now, {String? evidence, int bytes = 10 * _mb, int uploadedAt = 0}) {
@@ -83,25 +84,30 @@ void main() {
 
   SyncUploadGate gate() => SyncUploadGate(
         limiter: SyncRateLimiter.instance,
-        uploader: (files,
-            {onUploadProgress,
-            conversationId,
-            captureEvidence,
-            recordingSessionId,
-            audioStartSeconds,
-            audioEndSeconds,
-            claimLiveCapture = false,
-            geolocation}) async {
+        uploader: (
+          files, {
+          onUploadProgress,
+          conversationId,
+          captureEvidence,
+          recordingSessionId,
+          audioStartSeconds,
+          audioEndSeconds,
+          claimLiveCapture = false,
+          geolocation,
+        }) async {
           uploads++;
           return UploadFilesResult.done(
-              SyncLocalFilesResponse(newConversationIds: const [], updatedConversationIds: const ['conversation']));
+            SyncLocalFilesResponse(newConversationIds: const [], updatedConversationIds: const ['conversation']),
+          );
         },
         fairUseStatusLoader: () async => {'stage': 'none'},
       );
 
   /// Loads the saved index, so a second call is an app restart.
-  Future<LocalWalSyncImpl> openLedger(
-      {int freeBytes = 50 * 1024 * _mb, Future<void> Function(List<Wal>)? persist}) async {
+  Future<LocalWalSyncImpl> openLedger({
+    int freeBytes = 50 * 1024 * _mb,
+    Future<void> Function(List<Wal>)? persist,
+  }) async {
     final ledger = LocalWalSyncImpl(
       CustodyListener(),
       uploadGate: gate(),
@@ -248,18 +254,21 @@ void main() {
 
   test('a completed job is proof', () async {
     newInstall();
-    final ledger = LocalWalSyncImpl(CustodyListener(),
-        now: () => clock,
-        freeDiskBytes: () async => 50 * 1024 * _mb,
-        retentionPayload: () async => null,
-        retentionV2Off: () => false,
-        jobStatusFetcher: (id) async => SyncJobFetch(
-            SyncJobFetchOutcome.ok,
-            SyncJobStatusResponse(
-                jobId: id,
-                status: 'completed',
-                result: SyncLocalFilesResponse(
-                    newConversationIds: const [], updatedConversationIds: const ['conversation']))));
+    final ledger = LocalWalSyncImpl(
+      CustodyListener(),
+      now: () => clock,
+      freeDiskBytes: () async => 50 * 1024 * _mb,
+      retentionPayload: () async => null,
+      retentionV2Off: () => false,
+      jobStatusFetcher: (id) async => SyncJobFetch(
+        SyncJobFetchOutcome.ok,
+        SyncJobStatusResponse(
+          jobId: id,
+          status: 'completed',
+          result: SyncLocalFilesResponse(newConversationIds: const [], updatedConversationIds: const ['conversation']),
+        ),
+      ),
+    );
     await ledger.loadForOnDeviceWorker();
     final wal = _liveWal()
       ..status = WalStatus.uploaded
@@ -341,8 +350,10 @@ void main() {
       final rows = [unprovenNew, speech, unprovenOld, proven, playback];
       final order = [playback, proven, speech, unprovenOld, unprovenNew];
       for (var fits = 0; fits <= 5; fits++) {
-        expect(LocalAudioRetention(capBytes: fits * 10 * _mb).select(rows, nowSeconds: now, sizeOf: size),
-            order.take(5 - fits));
+        expect(
+          LocalAudioRetention(capBytes: fits * 10 * _mb).select(rows, nowSeconds: now, sizeOf: size),
+          order.take(5 - fits),
+        );
       }
       expect(const LocalAudioRetention().select(rows, nowSeconds: now, sizeOf: size, freeBytes: 0), order);
     });
@@ -352,7 +363,7 @@ void main() {
       passDays(59);
       final rows = [
         for (final days in [50.0, 45.0, 40.0])
-          _releasedRow(days, nowSeconds(), evidence: 'transcript_only', bytes: 900 * _mb)
+          _releasedRow(days, nowSeconds(), evidence: 'transcript_only', bytes: 900 * _mb),
       ];
       final ledger = await openLedger()
         ..testWals = [...rows];
@@ -400,7 +411,7 @@ void main() {
       newInstall();
       passDays(30);
       final rows = [
-        for (final days in [20.0, 15.0]) _releasedRow(days, nowSeconds(), evidence: 'transcript_only')
+        for (final days in [20.0, 15.0]) _releasedRow(days, nowSeconds(), evidence: 'transcript_only'),
       ];
       for (final wal in rows) {
         fileOf(wal).writeAsBytesSync([1]);
@@ -424,7 +435,7 @@ void main() {
       upgradedInstall();
       passDays(59);
       final rows = [
-        for (final days in [45.0, 40.0]) _releasedRow(days, nowSeconds(), evidence: 'transcript_only')
+        for (final days in [45.0, 40.0]) _releasedRow(days, nowSeconds(), evidence: 'transcript_only'),
       ];
       for (final wal in rows) {
         fileOf(wal).writeAsBytesSync([1]);
@@ -437,8 +448,8 @@ void main() {
       ]);
       expect(counts, [2, 2]);
       expect(ledger.testWals, isEmpty);
-      // Advance past the 1-day telemetry throttle: an overlapping sweep must not leave phantom removals pending.
-      passDays(2);
+      // Day 61 is past the 1-day telemetry throttle from day 59: an overlapping sweep must not leave phantom removals pending.
+      passDays(61);
       expect(await ledger.enforceSyncedCopyRetentionForTesting(), 0);
       final reports = log.events.where((event) => event.$1 == 'WAL Speech Retention Observed').toList();
       expect(reports, hasLength(1));
