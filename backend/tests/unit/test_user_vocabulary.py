@@ -50,6 +50,8 @@ def sources(monkeypatch, no_cache):
     monkeypatch.setattr(vocab.dream_store, 'vocabulary', reads.dream)
     monkeypatch.setattr(vocab, '_people_spellings', reads.people)
     monkeypatch.setattr(vocab, '_memory_terms', reads.memories)
+    monkeypatch.setattr(vocab, 'read_people_generation', lambda client, uid: None)
+    monkeypatch.setattr(vocab, 'get_firestore_client', lambda: 'synthetic-client')
     return reads
 
 
@@ -94,12 +96,30 @@ def test_memory_seed_kill_switch_skips_the_memory_read(sources, monkeypatch):
     assert 'Aryan Gupta' in vocabulary.terms()
 
 
-def test_shared_seed_reads_people_and_memories_once_across_connects(sources, no_cache):
+def test_shared_people_are_fenced_by_the_people_generation_and_memories_stay_fresh(sources, no_cache, monkeypatch):
+    generation = MagicMock(return_value=(1, 'synthetic-update-1'))
+    monkeypatch.setattr(vocab, 'read_people_generation', generation)
+    monkeypatch.setattr(vocab, 'get_firestore_client', lambda: 'synthetic-client')
+
+    def connect():
+        return vocab.user_vocabulary(UID, ['Omi'], component='stt_live_session', shared_seed=True).terms()
+
     for _ in range(3):
-        vocab.user_vocabulary(UID, ['Omi'], component='stt_live_session', shared_seed=True)
-    assert sources.people.call_count == sources.memories.call_count == 1
-    assert sources.dream.call_count == 3  # explicit terms stay fresh
-    assert set(no_cache) == {f'user_vocabulary_seed:v1:people:{UID}', f'user_vocabulary_seed:v1:memory:{UID}'}
+        assert 'Aryan Gupta' in connect()
+    assert sources.people.call_count == 1
+    # A rejected or locked memory must not outlive its write, so memories are never shared.
+    assert sources.memories.call_count == sources.dream.call_count == 3
+    # Dismissing or renaming a person bumps the generation: the next connect reads People again.
+    generation.return_value = (2, 'synthetic-update-2')
+    sources.people.return_value = [{'name': 'nik'}]
+    assert 'Aryan Gupta' not in connect()
+    assert sources.people.call_count == 2
+    # No readable generation never authorizes reuse.
+    generation.return_value = None
+    connect()
+    connect()
+    assert sources.people.call_count == 4
+    assert all(path.startswith('user_vocabulary_people:v1:') for path in no_cache)
 
 
 def test_a_failed_source_degrades_to_the_others(sources):

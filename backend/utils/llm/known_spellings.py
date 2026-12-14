@@ -22,6 +22,7 @@ from typing import Any, Callable, Iterable, ParamSpec, TypeVar
 
 from database import dream_store, redis_db
 from database._client import get_firestore_client
+from database.people_generation import read_people_generation
 from database.person_aliases import list_people
 from database.users import get_user_transcription_preferences
 from models.person_confidence import AUTO_CONFIRMED, CARD_CONFIRMS, CARD_PICKS, MANUAL_LABELS, evidence_count
@@ -35,7 +36,7 @@ MAX_VOCABULARY_TERMS = 100
 MAX_TERM_CHARACTERS = 50
 MAX_MEMORIES_READ = 60
 MEMORY_READ_SECONDS = 1.5
-SEED_CACHE_TTL = 6 * 3600
+PEOPLE_CACHE_TTL = 6 * 3600
 MAX_MEMORY_TERMS = 40
 MAX_CHARACTERS = 1500
 MAX_PEOPLE_READ = 200
@@ -186,15 +187,16 @@ def user_vocabulary(
     """Read every vocabulary source once; a failed source degrades to the others.
 
     ``preferences`` is the caller's already-read ``transcription_preferences.vocabulary``.
-    Explicit terms are always read fresh. ``shared_seed`` (STT connects, which have no
-    per-run People reuse) takes People from the shared six-hour seed cache too.
+    Explicit terms and memory nouns are always read fresh, so a rejected or locked
+    memory never reaches a later request. ``shared_seed`` (STT connects, which have
+    no per-run People reuse) shares People across pods, fenced by the People generation.
     """
     sources: list[list[dict[str, Any]]] = []
     for read in (
         lambda: _preference_terms(uid, preferences),
         lambda: [row for row in dream_store.vocabulary(uid) or [] if isinstance(row, dict)],
-        lambda: _shared_seed(uid, 'people', lambda: _people_spellings(uid)) if shared_seed else _people_spellings(uid),
-        lambda: _shared_seed(uid, 'memory', lambda: _memory_terms(uid)) if memory_seed_enabled() else [],
+        lambda: _shared_people_spellings(uid) if shared_seed else _people_spellings(uid),
+        lambda: _memory_terms(uid) if memory_seed_enabled() else [],
     ):
         try:
             sources.append(read() or [])
@@ -266,13 +268,17 @@ def _memory_terms(uid: str) -> list[dict[str, Any]]:
     return [{'spelling': term} for term in memory_terms(row.dict() for row in rows)]
 
 
-def _shared_seed(uid: str, source: str, read: Callable[[], list[dict[str, Any]]]) -> list[dict[str, Any]]:
-    """A seed source shared across pods for six hours, so reconnects never re-read it."""
-    path = f'user_vocabulary_seed:v1:{source}:{uid}'
+def _shared_people_spellings(uid: str) -> list[dict[str, Any]]:
+    """Trusted names shared across pods; every People mutation bumps the generation key, so a
+    dismissed or renamed person never outlives its write. No readable generation: read live."""
+    generation = read_people_generation(get_firestore_client(), uid)
+    if generation is None:
+        return _people_spellings(uid)
+    path = f'user_vocabulary_people:v1:{uid}:{generation[0]}:{generation[1]}'
     rows = redis_db.get_generic_cache(path)
     if not isinstance(rows, list):
-        rows = read()
-        redis_db.set_generic_cache(path, rows, SEED_CACHE_TTL)
+        rows = _people_spellings(uid)
+        redis_db.set_generic_cache(path, rows, PEOPLE_CACHE_TTL)
     return [row for row in rows if isinstance(row, dict)]
 
 

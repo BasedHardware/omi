@@ -7,8 +7,7 @@ from utils.executors import db_executor, run_blocking
 from utils.llm.known_spellings import user_vocabulary
 from utils.observability.fallback import record_fallback
 
-# A connect waits at most this long; a slow read finishes in the background and
-# fills the shared memory-term cache for the next connect.
+# A connect waits at most this long; past it the connect keeps the caller's terms.
 KEYTERMS_TIMEOUT_SECONDS = 0.75
 
 

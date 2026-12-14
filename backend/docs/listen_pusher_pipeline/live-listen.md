@@ -217,8 +217,9 @@ preference terms (Omi first), accepted Dream spellings, trusted People names, th
 memories; at most 100 terms, explicit terms first. Managed live Soniox sessions send the leading terms as
 `context.terms` within a 240-character budget, on every config frame including idle reopens.
 `DREAM_AGENT_VOCABULARY_STT` defaults on; `false` restores the preference terms alone and sends Soniox no context.
-`USER_VOCABULARY_MEMORY_SEED=false` drops the memory nouns. People and memory seeds are shared for six hours in
-Redis; a read that misses the 0.75 s connect budget uses existing terms with fallback telemetry.
+`USER_VOCABULARY_MEMORY_SEED=false` drops the memory nouns. Memories are read fresh on every request; trusted
+People names are shared in Redis keyed by the People generation, so a dismissed or renamed person stops at its
+write. A read that misses the 0.75 s connect budget uses existing terms with fallback telemetry.
 
 Conversation processing adds a shared **Known spellings** block from Dream vocabulary
 (including aliases) and trustworthy active People names. `CONVERSATION_KNOWN_SPELLINGS` defaults
