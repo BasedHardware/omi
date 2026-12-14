@@ -1,13 +1,17 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/pages/on_device/on_device_components.dart';
 import 'package:omi/pages/paywall/paywall_checkout.dart';
 import 'package:omi/pages/paywall/trial_paywall_page.dart';
 import 'package:omi/providers/usage_provider.dart';
+import 'package:omi/services/billing/superwall_service.dart';
 import 'package:omi/services/experiments/paywall_experiment.dart';
+import 'package:omi/services/experiments/superwall_gate.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/billing_price.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -27,15 +31,26 @@ Future<FreeCapChoice?> showFreeCapSheet(
   BuildContext context, {
   UserSubscriptionResponse? subscription,
   UsageProvider? usage,
+  @visibleForTesting bool? superwallPlatformSupported,
+  @visibleForTesting bool Function(String key)? readSuperwallCached,
+  @visibleForTesting ValueListenable<String?>? settledIdentity,
 }) {
   var popped = false;
+  final listenable = usage == null ? null : Listenable.merge([usage, SuperwallGate.stateRevision]);
   return showOmiSheet<FreeCapChoice>(
     context: context,
     title: context.l10n.planChoiceRowSubtitle,
     padding: EdgeInsets.zero,
     builder: (sheetContext) {
       FreeCapSheet sheet() => FreeCapSheet(
-            offer: usage == null ? null : freeCapUpgradeOffer(usage),
+            offer: usage == null
+                ? null
+                : freeCapUpgradeOffer(
+                    usage,
+                    superwallPlatformSupported: superwallPlatformSupported,
+                    readSuperwallCached: readSuperwallCached,
+                    settledIdentity: settledIdentity,
+                  ),
             loading: usage != null && freeCapPricesLoading(usage),
             onChoice: (choice) {
               if (popped || ModalRoute.of(sheetContext)?.isCurrent != true) return;
@@ -46,20 +61,25 @@ Future<FreeCapChoice?> showFreeCapSheet(
       return AllowanceBlockObservation(
         subscription: subscription,
         source: AllowanceBlockShownSource.freeCap,
-        child: usage == null ? sheet() : ListenableBuilder(listenable: usage, builder: (_, __) => sheet()),
+        child: listenable == null ? sheet() : ListenableBuilder(listenable: listenable, builder: (_, __) => sheet()),
       );
     },
   );
 }
 
 /// The offer Upgrade opens: the price it starts on, and the free-trial length when that page sells a
-/// trial. A trial-eligible reader gets the trial paywall (Stripe: its own trial; Google Play: Play's
-/// trial for the yearly plan, on the trial page and the Play plans alike); anyone else gets the plans
-/// sheet's plain price. The paywall and the plans sheet both start on yearly (monthly only when there
-/// is no yearly price). Null until those prices have loaded.
+/// verified trial. A trial-eligible reader gets the trial paywall (Stripe: its own trial when not
+/// routed to Superwall; Google Play: Play's verified trial for the yearly plan); Superwall-routed
+/// readers keep the plain catalog price and `"Upgrade to Omi Pro"` because Superwall's remote
+/// paywall terms are not verified here. Null until those prices have loaded.
 typedef FreeCapOffer = ({PaywallPrice price, int? trialDays});
 
-FreeCapOffer? freeCapUpgradeOffer(UsageProvider usage) {
+FreeCapOffer? freeCapUpgradeOffer(
+  UsageProvider usage, {
+  @visibleForTesting bool? superwallPlatformSupported,
+  @visibleForTesting bool Function(String key)? readSuperwallCached,
+  @visibleForTesting ValueListenable<String?>? settledIdentity,
+}) {
   final sub = usage.subscription?.subscription;
   if (sub == null ||
       sub.plan.isPaid ||
@@ -80,7 +100,25 @@ FreeCapOffer? freeCapUpgradeOffer(UsageProvider usage) {
     trialDays =
         eligible && playTrial != null && playTrial.isNotEmpty && (price.trialDays ?? 0) > 0 ? price.trialDays : null;
   } else {
-    trialDays = eligible && price.interval == 'year' && PaywallExperiment.current.variant == PaywallVariant.trial
+    final superwallEligible = SuperwallGate.eligible(
+      showSubscriptionUI: usage.showSubscriptionUI,
+      paid: false,
+      trialEligible: eligible,
+      buysThroughPlay: usage.buysThroughPlay,
+      playBilledPurchaser: usage.playBilledPurchaser,
+      billingProviderUnknown: usage.billingProviderUnknown,
+      platformSupported: superwallPlatformSupported ?? SuperwallService.platformSupported,
+    );
+    final routesToSuperwall = superwallEligible &&
+        SuperwallGate.mayRouteToSuperwall(
+          SharedPreferencesUtil().uid,
+          readCached: readSuperwallCached,
+          identity: settledIdentity,
+        );
+    trialDays = !routesToSuperwall &&
+            eligible &&
+            price.interval == 'year' &&
+            PaywallExperiment.current.variant == PaywallVariant.trial
         ? TrialPaywallPage.trialDays
         : null;
   }

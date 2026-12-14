@@ -15,6 +15,7 @@ import 'package:omi/pages/on_device/on_phone_banner.dart';
 import 'package:omi/pages/paywall/paywall_checkout.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/billing/play_billing.dart';
+import 'package:omi/services/experiments/superwall_gate.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/services/capture/phone_transcription_choice.dart';
 import 'package:omi/services/capture/stt_mode_resolver.dart';
@@ -184,6 +185,7 @@ Widget _app(Widget child, {Locale locale = const Locale('en'), double textScale 
 
 void main() {
   setUp(() async {
+    SuperwallGate.resetForTesting();
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();
   });
@@ -421,6 +423,63 @@ void main() {
       expect(await _line(tester, trial), '7 days free, then US\$269.91/year');
       final noTrial = _Usage()..debugSetAvailablePlans(_catalog());
       expect(await _line(tester, noTrial), 'US\$269.91/year');
+    });
+
+    testWidgets('Superwall-enrolled or unconfirmed readers keep Upgrade to Omi Pro with no trial promise',
+        (tester) async {
+      SharedPreferencesUtil().uid = 'uid-ios';
+      final identity = ValueNotifier<String?>('uid-ios');
+      final usage = _Usage(trialEligible: true)..debugSetAvailablePlans(_catalog());
+      addTearDown(usage.dispose);
+
+      // 1. Enrolled in Superwall (live iOS prod path): no "$0.00" CTA and no "days free" footnote.
+      expect(await SuperwallGate.refresh('uid-ios', readFresh: (_) async => true, identity: identity), isTrue);
+      await tester.pumpWidget(_app(Builder(
+        builder: (context) => TextButton(
+          onPressed: () => showFreeCapSheet(
+            context,
+            usage: usage,
+            superwallPlatformSupported: true,
+            readSuperwallCached: (_) => true,
+            settledIdentity: identity,
+          ),
+          child: const Text('open'),
+        ),
+      )));
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      expect(find.text('Upgrade to Omi Pro'), findsOneWidget);
+      expect(find.textContaining('Try for'), findsNothing);
+      expect(find.textContaining('days free'), findsNothing);
+      expect(find.text('US\$269.91/year'), findsOneWidget);
+      await tester.tap(find.byType(OmiCloseButton));
+      await tester.pumpAndSettle();
+
+      // 2. Unconfirmed before launch refresh finishes: fails closed to "Upgrade to Omi Pro" too,
+      // then updates live to "Try for US$0.00" only after refresh explicitly confirms the rule is off.
+      SuperwallGate.resetForTesting();
+      await tester.pumpWidget(_app(Builder(
+        builder: (context) => TextButton(
+          onPressed: () => showFreeCapSheet(
+            context,
+            usage: usage,
+            superwallPlatformSupported: true,
+            readSuperwallCached: (_) => false,
+            settledIdentity: identity,
+          ),
+          child: const Text('open-unconfirmed'),
+        ),
+      )));
+      await tester.tap(find.text('open-unconfirmed'));
+      await tester.pumpAndSettle();
+      expect(find.text('Upgrade to Omi Pro'), findsOneWidget);
+      expect(find.textContaining('Try for'), findsNothing);
+      expect(find.textContaining('days free'), findsNothing);
+
+      expect(await SuperwallGate.refresh('uid-ios', readFresh: (_) async => false, identity: identity), isFalse);
+      await tester.pumpAndSettle();
+      expect(find.text('Try for US\$0.00'), findsOneWidget);
+      expect(find.text('7 days free, then US\$269.91/year'), findsOneWidget);
     });
 
     testWidgets('Google Play readers see Play\'s own price and trial, never the Stripe catalog', (tester) async {

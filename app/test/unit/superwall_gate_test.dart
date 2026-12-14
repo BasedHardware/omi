@@ -193,4 +193,36 @@ void main() {
     });
     expect(recorded, ['superwall-paywalls=superwall']);
   });
+
+  test('mayRouteToSuperwall fails closed until refresh confirms the rule is off for that account', () async {
+    final identity = ValueNotifier<String?>('uid-a');
+    var revisions = 0;
+    void onRev() => revisions++;
+    SuperwallGate.stateRevision.addListener(onRev);
+    addTearDown(() => SuperwallGate.stateRevision.removeListener(onRev));
+
+    expect(SuperwallGate.mayRouteToSuperwall('', readCached: (_) => true, identity: identity), isFalse);
+    expect(SuperwallGate.mayRouteToSuperwall('uid-a', readCached: (_) => false, identity: identity), isTrue,
+        reason: 'launch refresh has not confirmed the rule is off yet');
+    expect(SuperwallGate.mayRouteToSuperwall('uid-b', readCached: (_) => false, identity: identity), isTrue,
+        reason: 'unsettled identity fails closed');
+
+    // Enrolled refresh keeps mayRouteToSuperwall true.
+    expect(await SuperwallGate.refresh('uid-a', readFresh: (_) async => true, identity: identity), isTrue);
+    expect(revisions, 1);
+    expect(SuperwallGate.mayRouteToSuperwall('uid-a', readCached: (_) => true, identity: identity), isTrue);
+
+    // Confirmed-off refresh lets non-Superwall callers know Superwall will not take over.
+    expect(await SuperwallGate.refresh('uid-a', readFresh: (_) async => false, identity: identity), isFalse);
+    expect(revisions, 2);
+    expect(SuperwallGate.mayRouteToSuperwall('uid-a', readCached: (_) => false, identity: identity), isFalse);
+    expect(SuperwallGate.mayRouteToSuperwall('uid-a', readCached: (_) => true, identity: identity), isTrue,
+        reason: 'a cached flag flip to true immediately re-engages Superwall');
+
+    // A failed refresh clears the confirmed-off stamp and fails closed again.
+    expect(await SuperwallGate.refresh('uid-a', readFresh: (_) async => throw StateError('net'), identity: identity),
+        isFalse);
+    expect(revisions, 3);
+    expect(SuperwallGate.mayRouteToSuperwall('uid-a', readCached: (_) => false, identity: identity), isTrue);
+  });
 }
