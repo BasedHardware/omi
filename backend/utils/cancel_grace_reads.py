@@ -36,7 +36,7 @@ def grace_end(stripe_sub: dict, now: int, invoice: dict | None = None) -> int | 
     if isinstance(latest, str):
         try:
             latest = stripe.Invoice.retrieve(latest, expand=INVOICE_EXPAND)
-        except stripe.error.InvalidRequestError as e:
+        except stripe.InvalidRequestError as e:
             if e.code != 'resource_missing':
                 raise
             latest = None
