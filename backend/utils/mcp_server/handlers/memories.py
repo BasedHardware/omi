@@ -1,6 +1,7 @@
 """Memory tool handlers for the hosted MCP server."""
 
 import logging
+import re
 import time
 from typing import Any, Dict, List, Optional, Tuple, cast
 
@@ -45,6 +46,7 @@ from utils.mcp_server.errors import (
     stable_error_code,
     tool_error_from_http,
 )
+from utils.observability.fallback import record_fallback
 from utils.other.list_budget import LIST_READ_DEFAULT_BUDGET_SECONDS, ListReadBudget
 from utils.other.endpoints import check_rate_limit_context, check_rate_limit_inline
 
@@ -746,14 +748,132 @@ def edit_memory(
     return {"success": True}
 
 
+_MEMORY_SEARCH_MIN_TOKEN_LENGTH = 3
+_MEMORY_SEARCH_TOKEN_RE = re.compile(r"[^\W_]+(?:['’][^\W_]+)*", re.UNICODE)
+_MEMORY_LEXICAL_PAGE_SIZE = 100
+_MEMORY_LEXICAL_NO_HIT_MAX_ROUNDS = 1
+# Bounded read budget per lexical fallback call:
+# - Healthy-index no-hit: at most 1 merged read_page round (limit=100, <= 200 docs, <= 5s)
+# - Index outage: at most _MEMORY_KEYSET_MAX_ROUNDS (4) rounds (limit=100 each, <= 800 docs, <= 5s)
+_MEMORY_LEXICAL_BUDGET_SECONDS = min(LIST_READ_DEFAULT_BUDGET_SECONDS, 5.0)
+_MEMORY_LEXICAL_NO_HIT_MAX_DOCUMENTS = _MEMORY_LEXICAL_NO_HIT_MAX_ROUNDS * _MEMORY_LEXICAL_PAGE_SIZE * 2
+_MEMORY_LEXICAL_OUTAGE_MAX_DOCUMENTS = _MEMORY_KEYSET_MAX_ROUNDS * _MEMORY_LEXICAL_PAGE_SIZE * 2
+_PROGRAMMING_ERRORS = (TypeError, KeyError, AttributeError, ValueError)
+
+
+def _tokenize_lexical_terms(text: str) -> tuple[str, ...]:
+    """Extract unique Unicode whole tokens of length >= _MEMORY_SEARCH_MIN_TOKEN_LENGTH."""
+    folded = str(text or "").casefold()
+    return tuple(
+        dict.fromkeys(
+            token for token in _MEMORY_SEARCH_TOKEN_RE.findall(folded) if len(token) >= _MEMORY_SEARCH_MIN_TOKEN_LENGTH
+        )
+    )
+
+
+def _lexical_search_memories(
+    uid: str,
+    query: str,
+    *,
+    limit: int,
+    max_rounds: int = _MEMORY_KEYSET_MAX_ROUNDS,
+    budget: Optional[ListReadBudget] = None,
+) -> List[Dict[str, Any]]:
+    """Bounded lexical fallback over ``MemoryService.read_page`` when vector/canonical search misses.
+
+    Enforces a request-scoped ``ListReadBudget`` (at most 1 page / 200 docs on healthy no-hit,
+    at most 4 pages / 800 docs on index outage, and 5s wall clock) and matches Unicode whole tokens
+    of length >= 3 against the same eligibility set and projected fields as ``search_mcp``.
+    """
+    tokens = _tokenize_lexical_terms(query)
+    if not tokens:
+        return []
+    service = MemoryService(db_client=db)
+    uml_cursor: Optional[str] = None
+    rounds = 0
+    bounded_rounds = max(1, min(max_rounds, _MEMORY_KEYSET_MAX_ROUNDS))
+    max_documents = (
+        _MEMORY_LEXICAL_NO_HIT_MAX_DOCUMENTS
+        if bounded_rounds <= _MEMORY_LEXICAL_NO_HIT_MAX_ROUNDS
+        else _MEMORY_LEXICAL_OUTAGE_MAX_DOCUMENTS
+    )
+    request_budget = budget or ListReadBudget.for_request(
+        None,
+        route="mcp_memory_search_lexical_fallback",
+        seconds=_MEMORY_LEXICAL_BUDGET_SECONDS,
+        max_documents=max_documents,
+    )
+    scored: List[tuple[float, int, Dict[str, Any]]] = []
+    seen_ids: set[str] = set()
+    ordinal = 0
+
+    while rounds < bounded_rounds and not request_budget.truncated:
+        page = service.read_page(
+            uid,
+            limit=_MEMORY_LEXICAL_PAGE_SIZE,
+            cursor=uml_cursor,
+            request_budget=request_budget,
+        )
+        uml_cursor = page.next_cursor
+        rounds += 1
+        filtered = filter_and_sort_memories(
+            [memory.model_dump(mode="json") for memory in page.memories],
+            include_activity=False,
+            include_sensitive=True,
+            sort="scoring_desc",
+        )
+        for memory in filtered:
+            if (
+                memory.get("is_locked", False)
+                or memory.get("user_review") is False
+                or memory.get("invalid_at") is not None
+            ):
+                continue
+            memory_id = str(memory.get("id") or "")
+            if not memory_id or memory_id in seen_ids:
+                continue
+            content = str(memory.get("content") or "").strip()
+            if not content:
+                continue
+            content_tokens = set(_MEMORY_SEARCH_TOKEN_RE.findall(content.casefold()))
+            matched = sum(1 for term in tokens if term in content_tokens)
+            if not matched:
+                continue
+            score = round(matched / len(tokens), 4)
+            seen_ids.add(memory_id)
+            raw_cat = memory.get("category")
+            category_val = getattr(raw_cat, "value", raw_cat) or "other"
+            scored.append(
+                (
+                    score,
+                    ordinal,
+                    {
+                        "id": memory_id,
+                        "content": content,
+                        "category": str(category_val),
+                        "relevance_score": score,
+                        **_memory_search_fields(memory),
+                    },
+                )
+            )
+            ordinal += 1
+        if uml_cursor is None or page.truncated or request_budget.truncated:
+            break
+
+    scored.sort(key=lambda item: (-item[0], item[1]))
+    return [item[2] for item in scored[:limit]]
+
+
 def search_memories(
     uid: str,
     arguments: Dict[str, Any],
     auth_context: Optional[ProductAuthorizationContext] = None,
 ) -> Dict[str, Any]:
     query = arguments.get("query")
-    if not query:
+    if not isinstance(query, str) or not query:
         raise ToolExecutionError("query is required")
+    if not query.strip():
+        raise ToolExecutionError("query must not be blank", code=-32602)
 
     try:
         limit = parse_mcp_int(arguments.get("limit"), "limit", default=10, minimum=1, maximum=20)
@@ -776,10 +896,108 @@ def search_memories(
     return localize_timestamps(result, zone) if zone is not None else result
 
 
-def search_memories_core(uid: str, query: str, *, limit: int) -> Dict[str, Any]:
+def search_memories_core(
+    uid: str,
+    query: str,
+    *,
+    limit: int,
+    budget: Optional[ListReadBudget] = None,
+) -> Dict[str, Any]:
     """Shared authorized-by-caller search; eligibility remains in MemoryService."""
-    rows = MemoryService(db_client=db).search_mcp(uid, query, limit=limit, project_fields=_memory_search_fields)
-    result = {"memories": rows, "effective_limit": min(limit, 20), "search_coverage": "eligible_indexed_memories"}
+    capped_limit = max(1, min(limit, 20))
+    index_unavailable = False
+    fallback_reason = "unavailable"
+    try:
+        rows = MemoryService(db_client=db).search_mcp(
+            uid,
+            query,
+            limit=limit,
+            project_fields=_memory_search_fields,
+        )
+    except HTTPException as exc:
+        if exc.status_code < 500:
+            raise_tool_error_from_http(exc)
+        index_unavailable = True
+        fallback_reason = "http_error"
+        logger.warning("MCP memory index search unavailable status_code=%s", exc.status_code)
+        rows = []
+    except _PROGRAMMING_ERRORS:
+        raise
+    except Exception as exc:
+        index_unavailable = True
+        fallback_reason = "unavailable"
+        logger.warning("MCP memory index search unavailable error_type=%s", type(exc).__name__)
+        rows = []
+
+    coverage = "eligible_indexed_memories"
+    if not rows:
+        max_rounds = _MEMORY_KEYSET_MAX_ROUNDS if index_unavailable else _MEMORY_LEXICAL_NO_HIT_MAX_ROUNDS
+        try:
+            rows = _lexical_search_memories(
+                uid,
+                query,
+                limit=capped_limit,
+                max_rounds=max_rounds,
+                budget=budget,
+            )
+        except HTTPException as exc:
+            if index_unavailable:
+                record_fallback(
+                    component="agent_tools",
+                    from_mode="indexed_memories",
+                    to_mode="lexical_scan",
+                    reason=fallback_reason,
+                    outcome="exhausted",
+                    log=logger,
+                )
+            raise_tool_error_from_http(exc)
+        except _PROGRAMMING_ERRORS:
+            raise
+        except Exception as exc:
+            if index_unavailable:
+                record_fallback(
+                    component="agent_tools",
+                    from_mode="indexed_memories",
+                    to_mode="lexical_scan",
+                    reason=fallback_reason,
+                    outcome="exhausted",
+                    log=logger,
+                )
+            raise ToolExecutionError(
+                "Memory index search is unavailable and lexical memory search failed. "
+                "Use get_memories to browse recent memories; this does not establish that the topic is absent.",
+                code=-32009,
+                http_status=503,
+            ) from exc
+        if index_unavailable:
+            if not rows:
+                record_fallback(
+                    component="agent_tools",
+                    from_mode="indexed_memories",
+                    to_mode="lexical_scan",
+                    reason=fallback_reason,
+                    outcome="exhausted",
+                    log=logger,
+                )
+                raise ToolExecutionError(
+                    "Memory index search is unavailable and bounded lexical scan found no matches. "
+                    "Use get_memories to browse recent memories; this does not establish that the topic is absent.",
+                    code=-32009,
+                    http_status=503,
+                )
+            record_fallback(
+                component="agent_tools",
+                from_mode="indexed_memories",
+                to_mode="lexical_scan",
+                reason=fallback_reason,
+                outcome="degraded",
+                log=logger,
+            )
+            coverage = "lexical_fallback_only"
+        elif rows:
+            coverage = "eligible_indexed_memories_with_lexical_recovery"
+
+    result = {"memories": rows[:capped_limit], "effective_limit": capped_limit, "search_coverage": coverage}
     if not rows:
         result["message"] = "No eligible indexed matches. This does not establish absence; use the memory list."
     return result
