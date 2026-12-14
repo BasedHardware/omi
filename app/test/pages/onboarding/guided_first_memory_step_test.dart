@@ -876,6 +876,8 @@ void main() {
       expect(find.bySemanticsLabel(l10n.guidedFirstMemoryEditMemory('You like to be called Sam')), findsOneWidget);
       await tester.pump(const Duration(minutes: 3));
       expect(source.asks, 2); // found: no more asks
+      expect(outcome, isNull, reason: 'the saved screen waits for the reader: it never leaves on its own');
+      expect(find.text('You like to be called Sam'), findsOneWidget);
       await tester.tap(find.byKey(const Key('guided_first_memory_primary')));
       await tester.pump();
       expect(outcome, isTrue);

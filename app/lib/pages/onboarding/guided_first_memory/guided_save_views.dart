@@ -91,7 +91,7 @@ class GuidedSaveCard extends StatelessWidget {
             // Every row deleted: say what happens next instead of showing an empty list.
             _hint(shown.isEmpty ? l10n.guidedFirstMemoryNothingBody : l10n.guidedFirstMemorySavedBody),
             const SizedBox(height: OmiSpacing.md),
-            for (final memory in shown) _MemoryRow(memory: memory, onEdited: watcher!.refresh, onOpened: onEditOpened),
+            for (final memory in shown) _MemoryRow(memory: memory, watcher: watcher!, onOpened: onEditOpened),
             if (helpLabels.isNotEmpty) _hint(l10n.guidedFirstMemoryHelpWith(helpLabels.join(', '))),
           ],
           [_primary(l10n.done, () => onDone(made: true))],
@@ -194,16 +194,21 @@ class GuidedSaveCard extends StatelessWidget {
 /// One saved memory in a soft card: its words and Edit (Omi's own edit sheet, with Delete and Undo
 /// inside).
 class _MemoryRow extends StatelessWidget {
-  const _MemoryRow({required this.memory, required this.onEdited, this.onOpened});
+  const _MemoryRow({required this.memory, required this.watcher, this.onOpened});
 
   final Memory memory;
-  final Future<void> Function() onEdited;
+  final GuidedSaveWatcher watcher;
   final VoidCallback? onOpened;
 
   Future<void> _edit(BuildContext context) async {
     onOpened?.call();
-    await showMemoryQuickEditSheet(context, memory, context.read<MemoriesProvider>());
-    await onEdited();
+    final provider = context.read<MemoriesProvider>();
+    final before = memory.content;
+    await showMemoryQuickEditSheet(context, memory, provider);
+    // What the reader saved shows at once: Omi's edit changes this row, or saves a new row for it.
+    final replacement = provider.editReplacementFor(memory.id);
+    if (replacement != null || memory.content != before) watcher.recordEdit(memory, replacement: replacement);
+    await watcher.refresh();
   }
 
   @override

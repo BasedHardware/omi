@@ -137,6 +137,56 @@ void main() {
       });
     });
 
+    group('after an edit, the row shows the words the reader saved, never the ones from before', () {
+      test('edit saved as a new row; the server still sends the old row and not the new one yet', () {
+        fakeAsync((clock) {
+          final watcher = found(clock, [
+            [m1, m2],
+            [m1, m2], // the server has not caught up
+          ]);
+          final saved = _memory('m1-new', null, second: 5)..content = 'saved words';
+          watcher.recordEdit(m1, replacement: saved);
+          expect(watcher.memories.map((m) => m.content), contains('saved words'));
+          watcher.refresh();
+          clock.flushMicrotasks();
+          expect(watcher.memories.map((m) => m.id), unorderedEquals(['m1-new', 'm2']));
+          expect(watcher.memories.map((m) => m.content), isNot(contains('memory m1')));
+          watcher.dispose();
+        });
+      });
+
+      test('edit saved in place; the server still sends the old words for that row', () {
+        fakeAsync((clock) {
+          final stale = _memory('m1', 'conv-1'); // same id, old words
+          final watcher = found(clock, [
+            [m1, m2],
+            [stale, m2],
+          ]);
+          final shown = watcher.memories.firstWhere((m) => m.id == 'm1')..content = 'saved words';
+          watcher.recordEdit(shown);
+          watcher.refresh();
+          clock.flushMicrotasks();
+          expect(watcher.memories.firstWhere((m) => m.id == 'm1').content, 'saved words');
+          watcher.dispose();
+        });
+      });
+
+      test('the ask after the edit fails: the saved words still show, and the screen is told at once', () {
+        fakeAsync((clock) {
+          var told = 0;
+          final watcher = found(clock, [
+            [m1, m2],
+          ]);
+          watcher.addListener(() => told++);
+          final saved = _memory('m1-new', 'conv-1')..content = 'saved words';
+          watcher.recordEdit(watcher.memories.first, replacement: saved);
+          expect(told, 1);
+          expect(watcher.memories.map((m) => m.id), unorderedEquals(['m1-new', 'm2']));
+          watcher.dispose();
+        });
+      });
+    });
+
     test('a row the server has not caught up on is kept, not dropped', () {
       fakeAsync((clock) {
         final watcher = found(clock, [

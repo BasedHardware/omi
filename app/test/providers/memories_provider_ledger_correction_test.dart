@@ -66,6 +66,37 @@ void main() {
     expect(provider.memories.single.content, 'Lives in Brooklyn');
   });
 
+  test('a fact edited outside the loaded list: its saved replacement is kept for the screen that showed it', () async {
+    final prior = _ledgerFact(id: 'prior', content: 'Lives in Boston');
+    final replacement = _ledgerFact(id: 'replacement', content: 'Lives in Brooklyn');
+    final provider = MemoriesProvider(
+      fetchMemoriesRequest: ({int limit = 100, int offset = 0, bool thisDeviceOnly = false}) async =>
+          const GetMemoriesResult([], true),
+      editMemoryRequest: (memoryId, value) async => EditMemoryResult(persisted: true, authoritativeMemory: replacement),
+    );
+    addTearDown(provider.dispose);
+
+    expect(await provider.editMemory(prior, 'Lives in Brooklyn'), isTrue);
+    expect(provider.editReplacementFor('prior')?.id, 'replacement');
+    expect(provider.memories, isEmpty, reason: 'the loaded list is untouched');
+    provider.clearUserData();
+    expect(provider.editReplacementFor('prior'), isNull, reason: 'a new session starts clean');
+  });
+
+  test('a replacement that is not the saved words is never kept', () async {
+    final prior = _ledgerFact(id: 'prior', content: 'Lives in Boston');
+    final wrong = _ledgerFact(id: 'replacement', content: 'Lives in Denver');
+    final provider = MemoriesProvider(
+      fetchMemoriesRequest: ({int limit = 100, int offset = 0, bool thisDeviceOnly = false}) async =>
+          const GetMemoriesResult([], true),
+      editMemoryRequest: (memoryId, value) async => EditMemoryResult(persisted: true, authoritativeMemory: wrong),
+    );
+    addTearDown(provider.dispose);
+
+    await provider.editMemory(prior, 'Lives in Brooklyn');
+    expect(provider.editReplacementFor('prior'), isNull);
+  });
+
   test('historical ledger fact never invokes correction request', () async {
     final historical = _ledgerFact(
       id: 'historical',

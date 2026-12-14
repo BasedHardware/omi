@@ -145,6 +145,11 @@ class MemoriesProvider extends ChangeNotifier {
   /// provider has not loaded.
   bool isMemoryVisible(String id) => !_hiddenMemoryIds.contains(id);
 
+  /// The memory an edit saved in place of [id] (a knowledge-ledger edit makes a new row), also for a
+  /// memory that is not in [memories], such as one a screen loaded on its own. Null when none.
+  Memory? editReplacementFor(String id) => _editReplacements[id];
+  final Map<String, Memory> _editReplacements = {};
+
   bool get loading => _loading;
 
   /// True while an offline pending-memory sync is in flight. A stuck-true
@@ -384,6 +389,7 @@ class MemoriesProvider extends ChangeNotifier {
     _inFlightLoadLimit = 100;
     _inFlightLoadDeviceScoped = false;
     _memories = [];
+    _editReplacements.clear();
     _selectedCategories = {};
     _showOnlyManual = false;
     _searchQuery = '';
@@ -1004,6 +1010,25 @@ class MemoriesProvider extends ChangeNotifier {
     return success;
   }
 
+  /// Whether [replacement] is the row a knowledge-ledger edit of [memory] to [value] saved.
+  static bool _isValidLedgerReplacement(Memory memory, String value, Memory? replacement) =>
+      replacement != null &&
+      replacement.isKnowledgeLedger &&
+      replacement.uid == memory.uid &&
+      replacement.id != memory.id &&
+      replacement.content.trim() == value.trim() &&
+      !replacement.deleted &&
+      replacement.invalidAt == null &&
+      (replacement.supersededBy ?? '').trim().isEmpty &&
+      replacement.ledgerKind == KnowledgeLedgerKind.fact &&
+      replacement.intentBacked &&
+      !replacement.isLocked &&
+      replacement.ledgerSlot == memory.ledgerSlot &&
+      replacement.subjectScope == memory.subjectScope &&
+      replacement.subjectEntityId == memory.subjectEntityId &&
+      replacement.curationWeight == memory.curationWeight &&
+      replacement.visibility == memory.visibility;
+
   Future<bool> editMemory(Memory memory, String value, [MemoryCategory? category]) async {
     final generation = _sessionGeneration;
     if (memory.isKnowledgeLedger &&
@@ -1022,25 +1047,9 @@ class MemoriesProvider extends ChangeNotifier {
       if (idx != -1) {
         if (memory.isKnowledgeLedger) {
           final replacement = result.authoritativeMemory;
-          if (replacement == null ||
-              !replacement.isKnowledgeLedger ||
-              replacement.uid != memory.uid ||
-              replacement.id == memory.id ||
-              replacement.content.trim() != value.trim() ||
-              replacement.deleted ||
-              replacement.invalidAt != null ||
-              (replacement.supersededBy ?? '').trim().isNotEmpty ||
-              replacement.ledgerKind != KnowledgeLedgerKind.fact ||
-              !replacement.intentBacked ||
-              replacement.isLocked ||
-              replacement.ledgerSlot != memory.ledgerSlot ||
-              replacement.subjectScope != memory.subjectScope ||
-              replacement.subjectEntityId != memory.subjectEntityId ||
-              replacement.curationWeight != memory.curationWeight ||
-              replacement.visibility != memory.visibility) {
-            return false;
-          }
-          _memories[idx] = replacement;
+          if (!_isValidLedgerReplacement(memory, value, replacement)) return false;
+          _memories[idx] = replacement!;
+          _editReplacements[memory.id] = replacement;
           // An authoritative replacement changes the ledger projection; a
           // progressive load still traversing old pages must not republish the
           // superseded row from its stale snapshot.
@@ -1064,6 +1073,9 @@ class MemoriesProvider extends ChangeNotifier {
         // A recap may edit a row outside the loaded page. Remove the stale
         // source projection until an authoritative replacement is available.
         SiriIntegration.current.queueDelete('memory', memory.id);
+        // A screen holding this row on its own can still show what was saved.
+        final replacement = result.authoritativeMemory;
+        if (_isValidLedgerReplacement(memory, value, replacement)) _editReplacements[memory.id] = replacement!;
       } else {
         memory.content = value;
         if (category != null) memory.category = category;

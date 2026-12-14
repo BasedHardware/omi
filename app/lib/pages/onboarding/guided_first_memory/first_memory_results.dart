@@ -165,18 +165,46 @@ class GuidedSaveWatcher extends ChangeNotifier {
     _askNow();
   }
 
+  /// What the reader saved in the edit sheet, by id: it wins over any answer from the server, so the
+  /// screen never shows the words from before an edit while the server catches up.
+  final Map<String, Memory> _edited = {};
+
+  /// Rows an edit replaced with a new row (a knowledge-ledger edit): never shown again.
+  final Set<String> _replacedByEdit = {};
+
+  /// The reader saved [before] in the edit sheet. Omi's edit changes [before] itself, or saves
+  /// [replacement] as a new row in its place; either way the row shows the saved words at once,
+  /// whatever the next ask brings.
+  void recordEdit(Memory before, {Memory? replacement}) {
+    if (_disposed) return;
+    if (replacement != null && replacement.id != before.id) {
+      _replacedByEdit.add(before.id);
+      _edited.remove(before.id);
+      _edited[replacement.id] = replacement;
+      _memories = [for (final m in _memories) m.id == before.id ? replacement : m];
+    } else {
+      _edited[before.id] = before;
+    }
+    notifyListeners();
+  }
+
   /// Asks once more (after an edit). An edit can give a memory a new id: when the answer brings a
   /// row not shown before, it is the edited one, so the answer replaces the list. When it brings
-  /// nothing new, rows it lacks are kept, so a row never vanishes while the server catches up.
+  /// nothing new, rows it lacks are kept, so a row never vanishes while the server catches up. Rows
+  /// the reader edited always show their saved words ([recordEdit]).
   Future<void> refresh() async {
     if (_since == null || _disposed) return;
     final lookup = await _lookup();
     if (_disposed || !lookup.ok || lookup.memories.isEmpty) return;
+    final answer = [
+      for (final m in lookup.memories)
+        if (!_replacedByEdit.contains(m.id)) _edited[m.id] ?? m,
+    ];
     final shown = {for (final m in _memories) m.id};
-    final fresh = {for (final m in lookup.memories) m.id};
+    final fresh = {for (final m in answer) m.id};
     final replaced = fresh.any((id) => !shown.contains(id));
-    final kept = replaced ? const <Memory>[] : _memories.where((m) => !fresh.contains(m.id)).toList();
-    _memories = [...lookup.memories, ...kept]..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+    final kept = _memories.where((m) => !fresh.contains(m.id) && (!replaced || _edited.containsKey(m.id))).toList();
+    _memories = [...answer, ...kept]..sort((a, b) => a.createdAt.compareTo(b.createdAt));
     notifyListeners();
   }
 
