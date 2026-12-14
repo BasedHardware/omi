@@ -2598,7 +2598,7 @@ async def create_conversation_from_segments_user(
                 partial(
                     _prepare_conversation_from_segments,
                     uid,
-                    request,
+                    developer_segments.repair_segments(request, client_kind),
                     client_device_id=device_ctx.client_device_id,
                     client_platform=device_ctx.platform,
                     client_kind=client_kind,

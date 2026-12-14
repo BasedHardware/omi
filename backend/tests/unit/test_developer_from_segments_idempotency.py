@@ -1481,6 +1481,99 @@ def test_from_segments_renews_processing_lease_during_live_processing(monkeypatc
     assert lease_renewed.is_set()
 
 
+def _upload_with_bad_segments(**overrides):
+    segments = [
+        {'text': 'early', 'speaker': 'SPEAKER_00', 'is_user': True, 'start': -0.4, 'end': 0.6},
+        {'text': 'instant', 'speaker': 'SPEAKER_01', 'is_user': False, 'start': 2.0, 'end': 2.0},
+        {'text': '   ', 'speaker': 'SPEAKER_01', 'is_user': False, 'start': 3.0, 'end': 4.0},
+        {'text': 'fine', 'speaker': 'SPEAKER_00', 'is_user': True, 'start': 5.0, 'end': 6.5},
+        {'text': 'backwards', 'speaker': 'SPEAKER_00', 'is_user': True, 'start': 9.0, 'end': 8.0},
+    ]
+    body = _request(transcript_segments=segments, client_session_id='stuck-recording').model_dump(mode='json')
+    return {**body, **overrides}
+
+
+@pytest.fixture
+def captured_uploads(monkeypatch):
+    captured = []
+    monkeypatch.setattr(conversations_db, 'get_conversation', MagicMock(return_value=None))
+    monkeypatch.setattr(developer.lifecycle_service, 'create_processing_conversation', MagicMock(return_value=True))
+    monkeypatch.setattr(developer.lifecycle_service, 'persist_processed_conversation', MagicMock())
+    monkeypatch.setattr(
+        developer,
+        'resolve_client_device_from_request',
+        lambda _request: SimpleNamespace(client_device_id=None, platform=None),
+    )
+
+    def process(_uid, _language, conversation, **_kwargs):
+        captured.append(conversation)
+        conversation.status = ConversationStatus.completed
+        return conversation
+
+    monkeypatch.setattr(developer, 'process_conversation', process)
+    return captured
+
+
+def test_first_party_upload_lands_when_some_segments_are_unusable(captured_uploads, segment_api_client, caplog):
+    """Devices hold the only copy and resend the same bytes, so one bad segment kept a recording out for weeks."""
+    with caplog.at_level(logging.WARNING, logger='routers.developer_segments'):
+        response = segment_api_client.post('/v1/conversations/from-segments', json=_upload_with_bad_segments())
+
+    assert response.status_code == 200, response.text
+    conversation = captured_uploads[0]
+    assert [(s.text, s.start, s.end) for s in conversation.transcript_segments] == [
+        ('early', 0.0, 0.6),
+        ('instant', 2.0, 2.1),
+        ('fine', 5.0, 6.5),
+        ('backwards', 9.0, 9.1),
+    ]
+    assert conversation.created_at == conversation.started_at == NOW
+    line = next(r.getMessage() for r in caplog.records if 'from_segments_repaired' in r.getMessage())
+    assert 'segments=5 kept=4 end_not_after_start=2 negative_start=1 empty_text=1 finished_at=0' in line
+    assert 'instant' not in line and 'uid1' not in line and 'stuck-recording' not in line
+
+
+def test_first_party_upload_recalculates_an_end_that_is_not_after_the_start(captured_uploads, segment_api_client):
+    response = segment_api_client.post(
+        '/v1/conversations/from-segments', json=_upload_with_bad_segments(finished_at=NOW.isoformat())
+    )
+
+    assert response.status_code == 200, response.text
+    assert captured_uploads[0].started_at == NOW
+    assert captured_uploads[0].finished_at == NOW + timedelta(seconds=9.1)
+
+
+def test_upload_without_any_text_is_still_refused(captured_uploads, segment_api_client):
+    blank = [{**_segment(), 'text': ' '}]
+    response = segment_api_client.post(
+        '/v1/conversations/from-segments', json=_upload_with_bad_segments(transcript_segments=blank)
+    )
+
+    assert response.status_code == 422
+    assert captured_uploads == []
+
+
+def test_public_api_still_reports_an_unusable_segment(captured_uploads, segment_api_client):
+    response = segment_api_client.post('/v1/dev/user/conversations/from-segments', json=_upload_with_bad_segments())
+
+    assert response.status_code == 422
+    assert captured_uploads == []
+
+
+def test_repair_keeps_capture_ranges_aligned_and_leaves_valid_uploads_alone():
+    valid = _request()
+    assert developer.developer_segments.repair_segments(valid, 'desktop_macos') is valid
+
+    request = _request(
+        transcript_segments=[{**_segment(), 'text': ''}, _segment()],
+        capture_key={'capture_root': 'root'},
+        capture_segment_ranges=[{'start': 0, 'end': 10}, {'start': 10, 'end': 20}],
+    )
+    repaired = developer.developer_segments.repair_segments(request, 'desktop_macos')
+    assert [r.start for r in repaired.capture_segment_ranges] == [10]
+    assert len(repaired.transcript_segments) == 1
+
+
 def test_from_segments_rejects_timezone_naive_timestamps_with_422():
     """GH #13505: a naive finished_at against the tz-aware started_at default made
     the handler's finished_at <= started_at check raise TypeError — an uncaught
