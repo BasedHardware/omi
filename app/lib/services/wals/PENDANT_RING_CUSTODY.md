@@ -392,3 +392,34 @@ Residual risks: a crash between the index commit and the receipt write stores
 one chunk again; once a synced copy is purged its receipt fails validation and
 the record would be stored again; on 3.0.21 a WAL deleted between a skip and
 the pre-ADVANCE revalidation was already freed by the firmware at DONE.
+
+## 10. Old records on an updated pendant (app-only, #27949)
+
+3.0.23+ adopts the ring of 3.0.20/3.0.21, so the records in front were written
+by the old firmware. Those end with the size of a frame stored in the next
+record, followed by whatever the uncleared buffer held. The custody writer never
+stores a size without its frame and fills with zeros. The decoder is therefore
+chosen per record, not by the connected firmware (`LegacyFramedRecords`).
+
+- Every record goes through the strict decoder first. Only a record it refuses
+  is considered, and only under CAP_APP_ACK_RECLAIM with a ring id.
+- It must have the old shape: an RTC timestamp, valid encoder frames from byte
+  0, one size of 2..160 directly behind them, reserved last byte 0. The record
+  before it must not be a custody record: the ring runs old to new once.
+- A neighbour must vouch for it. Normally the previous old record does: it
+  announced this record's first size, and behind the final size both hold the
+  same bytes. Fewer than 8 such bytes count only within 2 s of it. Otherwise
+  the next record must open with the final size and be old-shaped itself; or,
+  for a single block between restarts, only zeros stand behind the size, the
+  clock steps, and the next record is old-shaped.
+- A record that needs its successor when that is not at hand is neither saved
+  nor released. The next READ asks for both.
+- Anything else is refused and stays on the pendant, as before.
+
+Accepted records are saved, indexed and released like any other. Each pass that
+met such records logs `legacy_framed_records` with two counts (accepted,
+refused), which are also in the diagnostics export.
+
+Residual: the last old block stays refused when the old record before it is not
+known: it is the only one left, the app restarted exactly there, or the pendant
+restarted just before it.

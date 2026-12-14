@@ -21,6 +21,7 @@ import 'package:omi/services/services.dart';
 import 'package:omi/services/wals/legacy_pause_filter.dart';
 import 'package:omi/services/wals/ring_dropped_baseline.dart';
 import 'package:omi/services/wals/pendant_ring_custody.dart';
+import 'package:omi/services/wals/legacy_framed_records.dart';
 import 'package:omi/services/wals/legacy_ring_read_guard.dart';
 import 'package:omi/services/wals/legacy_ring_backoff.dart';
 import 'package:omi/services/wals/legacy_ring_windows.dart';
@@ -136,6 +137,7 @@ class _RingPass {
   int recordsCredited = 0;
   int recordsDownloaded = 0;
   int recordsDeduped = 0;
+  int? heldSeq; // Left unread by the last read: its next record was not at hand.
   LegacyRingPassFix? legacy; // Bounded legacy windows, receipts and backoff.
   bool linkLost = false;
 
@@ -250,6 +252,7 @@ class RingStorageSyncImpl implements RingStorageSync {
 
   final RingDroppedBaselineStore _droppedBaselines = RingDroppedBaselineStore();
   final _legacyWindows = LegacyRingWindows();
+  final _legacyFramed = LegacyFramedRecords();
 
   int _totalBytesDownloaded = 0;
   DateTime? _downloadStartTime;
@@ -915,6 +918,7 @@ class RingStorageSyncImpl implements RingStorageSync {
     var recordsLeftToLiveProof = 0;
     var reads = 0;
     var complete = false;
+    _legacyFramed.beginPass();
     observations?.pass('started');
     try {
       while (stillEpoch()) {
@@ -953,7 +957,14 @@ class RingStorageSyncImpl implements RingStorageSync {
           readEnd = math.min(readEnd, liveFrom);
         }
         if (!stillEpoch()) break;
-        final after = await _readRingRange(pass, next, math.min(readEnd - next, _windowRecords));
+        // A held record is read again together with the one behind it.
+        final wanted = math.max(math.min(readEnd - next, _windowRecords), pass.heldSeq == next ? 2 : 1);
+        final after = await _readRingRange(pass, next, wanted);
+        if (after == next && pass.heldSeq == next) {
+          if (wanted == 1) continue;
+          complete = true; // The newest record of the ring waits there for a successor.
+          break;
+        }
         if (after == null || after <= next) break;
         reads++;
         next = after;
@@ -981,6 +992,12 @@ class RingStorageSyncImpl implements RingStorageSync {
         'records_left_to_live_proof': recordsLeftToLiveProof,
         'duration_ms': DateTime.now().difference(passStartedAt).inMilliseconds,
       });
+      if (_legacyFramed.accepted + _legacyFramed.refused > 0) {
+        DebugLogManager.logEvent(
+            'legacy_framed_records', {'accepted': _legacyFramed.accepted, 'refused': _legacyFramed.refused});
+        RingCustodyDiagnostics.shared
+            .legacyFramedRecords(custodyDeviceId, accepted: _legacyFramed.accepted, refused: _legacyFramed.refused);
+      }
     }
     return complete;
   }
@@ -1058,6 +1075,11 @@ class RingStorageSyncImpl implements RingStorageSync {
       if (!completer.isCompleted) completer.complete(false);
     };
     final reassembler = RingRecordReassembler();
+    final legacyFramed =
+        ringDrainRecoveryEnabled && ringId != null && (effectiveCaps & RingProtocol.capAppAckReclaim) != 0
+            ? _legacyFramed
+            : null;
+    Uint8List? heldRecord; // Waits for the record after it.
     if (pass.legacyNoCaptureMute) {
       await SharedPreferencesUtil.enqueueLegacyPauseUpdate(
         (prefs, _) =>
@@ -1386,6 +1408,10 @@ class RingStorageSyncImpl implements RingStorageSync {
       _updateSpeed(payload.length);
       final legacyRecords = legacyGuard?.drain(payload);
       final records = legacyRecords?.map((r) => r.record).toList() ?? (reassembler..append(payload)).drainRecords();
+      if (heldRecord case final held? when records.isNotEmpty) {
+        records.insert(0, held);
+        heldRecord = null;
+      }
       final intervalStart = readStart + recordsConsumed;
       final durableNow = ringDrainRecoveryEnabled && ringId != null && records.isNotEmpty
           ? await _custody.validatedRecordRanges(custodyDeviceId, epoch, ringId,
@@ -1398,9 +1424,19 @@ class RingStorageSyncImpl implements RingStorageSync {
         final audio = record.sublist(RingProtocol.timestampBytes);
         List<List<int>> frames;
         try {
-          frames = !ringDrainRecoveryEnabled || pass.usesLegacyFraming
-              ? RingProtocol.parseAudioPayload(audio)
-              : decodeCustodyRingAudio(audio, reservedLastByte: true);
+          if (legacyFramed != null) {
+            final decoded = legacyFramed.decode(
+                ringId: ringId!, seq: seq, record: record, next: i + 1 < records.length ? records[i + 1] : null);
+            if (decoded == null) {
+              heldRecord = record;
+              break;
+            }
+            frames = decoded;
+          } else {
+            frames = !ringDrainRecoveryEnabled || pass.usesLegacyFraming
+                ? RingProtocol.parseAudioPayload(audio)
+                : decodeCustodyRingAudio(audio, reservedLastByte: true);
+          }
         } on FormatException {
           malformedSeq = seq;
           if (stillEpoch()) {
@@ -1759,17 +1795,21 @@ class RingStorageSyncImpl implements RingStorageSync {
       });
     }
 
+    final recordsReceived = recordsConsumed + (heldRecord == null ? 0 : 1);
     final beginConsistent = !beginAborted &&
         (beginStartSeq == null ||
-            (beginStartSeq == readStart && (beginPacketCount == null || beginPacketCount == recordsConsumed)));
+            (beginStartSeq == readStart && (beginPacketCount == null || beginPacketCount == recordsReceived)));
     // After realignment the record count can still match even if a spliced
     // record replaced an original. On 3.0.20 ADVANCE would free that original.
     final doneConsistent = doneNextSeq != null &&
-        doneNextSeq == readStart + recordsConsumed &&
+        doneNextSeq == readStart + recordsReceived &&
         (legacyGuard?.pendingBytes ?? reassembler.pendingBytes) == 0 &&
         (!pass.legacyAppReclaim || legacyGuard?.clean != false) &&
         beginConsistent;
-    final fullyProven = doneNextSeq != null && provenSeq >= doneNextSeq!;
+    final endSeq = readStart + recordsConsumed;
+    pass.heldSeq = heldRecord != null && reachedDone && doneOk && doneConsistent ? endSeq : null;
+    if (pass.heldSeq == readStart) return readStart; // Nothing else was read.
+    final fullyProven = doneNextSeq != null && provenSeq >= endSeq;
     final advancedOk = reachedDone &&
         doneOk &&
         !flushError &&
@@ -1783,17 +1823,17 @@ class RingStorageSyncImpl implements RingStorageSync {
     if (advancedOk) {
       final bool ok;
       if (ringDrainRecoveryEnabled && ringId != null && (effectiveCaps & RingProtocol.capAppAckReclaim) != 0) {
-        ok = await _confirmWindowReclaim(pass, ringId, doneNextSeq!);
+        ok = await _confirmWindowReclaim(pass, ringId, endSeq);
       } else {
-        ok = await _custodyAdvance(connection, custodyDeviceId, epoch, doneNextSeq!, ringId);
+        ok = await _custodyAdvance(connection, custodyDeviceId, epoch, endSeq, ringId);
       }
-      Logger.debug('RingStorageSync: advance(seq=$doneNextSeq) -> $ok (records=$recordsConsumed)');
+      Logger.debug('RingStorageSync: advance(seq=$endSeq) -> $ok (records=$recordsConsumed)');
       DebugLogManager.logEvent('pendant_custody', {
         'action': 'sync_advance',
         'caps': effectiveCaps,
         'contract_version': ringInfo.contractVersion,
         'ring_id': ringId,
-        'advance_lag_records': ringInfo.writeSeq - doneNextSeq!,
+        'advance_lag_records': ringInfo.writeSeq - endSeq,
         'dropped_delta': droppedDelta,
         'records': recordsConsumed,
         'deduped': skippedDuplicates,
@@ -1801,14 +1841,14 @@ class RingStorageSyncImpl implements RingStorageSync {
         'residual_legacy_risk': ringId == null,
       });
       if (!ok) return null;
-      await legacyRead?.released(doneNextSeq!);
+      await legacyRead?.released(endSeq);
       pass.recordsCredited += recordsConsumed;
       pass.lastRecordTs = lastRecordTs;
       pass.lastRawRecordTs = lastRawRecordTs;
       pass.clockRun = currentRun;
       pass.firstRecordTs = firstRecordTs;
       pass.elapsedFrames = elapsedTotal;
-      return doneNextSeq;
+      return endSeq;
     } else {
       Logger.debug(
         'RingStorageSync: skipping advance (reachedDone=$reachedDone doneOk=$doneOk flushError=$flushError cancelled=$_isCancelled records=$recordsConsumed doneConsistent=$doneConsistent fullyProven=$fullyProven)',
