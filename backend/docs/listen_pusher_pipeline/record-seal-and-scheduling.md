@@ -572,10 +572,12 @@ digests or by one diagonal step from a placed neighbour, with all placements
 strictly increasing and time-contiguous, and no live packet claimed twice. A
 live packet counts only inside the record jobs' admitted source slices: the
 intake's `wal_duplicate_source_v1` attestation while it names the current record
-revision and units, or, when absent on a non-coalesced closed record whose jobs
-are all `committed` without `live_receipt_overlap_samples`, check-time slices
-derived from each committed job's AAD-authenticated `OMIRECORD1` manifest
-(`ArtifactStore.load_record_references`).
+revision and units, or, in `shadow` mode only when absent on a non-coalesced
+closed record whose jobs are all `committed` without
+`live_receipt_overlap_samples`, check-time slices derived from each committed
+job's AAD-authenticated `OMIRECORD1` manifest
+(`ArtifactStore.load_record_references`). `enforce` strictly requires explicit
+intake attestation (`wal_duplicate_source_v1`).
 Overlap trimming can leave live audio the record does not use, and that audio
 never matches. The verdict is `matched` (every packet of every file),
 `partial`, `unmatched`, `not_attested` (no current attestation or authoritative

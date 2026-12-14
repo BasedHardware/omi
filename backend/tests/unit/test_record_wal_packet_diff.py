@@ -1,5 +1,6 @@
 """Packet-hash WAL coverage verdict (SCA-5807): identity diff, then shadow/enforce/off on the strict path."""
 
+import asyncio
 from datetime import date, datetime, timezone
 import hashlib
 import io
@@ -872,11 +873,28 @@ def test_check_time_derived_slices_match_intake_attestation_and_respect_overlap_
     assert via_derived.state == 'partial'
     assert via_derived.unmatched_runs == {wal_path.name: ((0, 3), (20, 4))}
 
-    # Upload only the exact admitted slice (packets 3..19): both intake-attested and check-time derived match.
+    # Upload only the exact admitted slice (packets 3..19): shadow check-time derivation matches
+    # intake attestation, while enforce=True strictly requires explicit intake attestation.
     admitted_wal = tmp_path / 'audio_omi_opus_16000_1_fs320_1001.bin'
     admitted_wal.write_bytes(_make_opus_pack_bytes(p1_payloads[3:] + p2_payloads[:8]))
     matched_intake = pd.verdict([str(admitted_wal)], uid, cid, 'omi', 'd1', object(), budget, attestation=intake_att)
     matched_derived = pd.verdict(
+        [str(admitted_wal)],
+        uid,
+        cid,
+        'omi',
+        'd1',
+        object(),
+        budget,
+        enforce=False,
+        attestation=None,
+        jobs=[job1, job2],
+        artifacts=artifacts,
+    )
+    assert matched_derived == matched_intake
+    assert matched_derived.state == 'matched'
+
+    enforced_unattested = pd.verdict(
         [str(admitted_wal)],
         uid,
         cid,
@@ -889,8 +907,31 @@ def test_check_time_derived_slices_match_intake_attestation_and_respect_overlap_
         jobs=[job1, job2],
         artifacts=artifacts,
     )
-    assert matched_derived == matched_intake
-    assert matched_derived.state == 'matched'
+    assert enforced_unattested == pd.PacketDiff('not_attested')
+
+    called_factory = False
+
+    def _fail_factory():
+        nonlocal called_factory
+        called_factory = True
+        return artifacts
+
+    enforce_state = asyncio.run(
+        pd.evaluate(
+            mode='enforce',
+            uid=uid,
+            cid=cid,
+            source='omi',
+            device='d1',
+            paths=[str(admitted_wal)],
+            store=object(),
+            attestation=None,
+            jobs=[job1, job2],
+            artifacts_factory=_fail_factory,
+        )
+    )
+    assert enforce_state == 'not_attested'
+    assert called_factory is False
 
 
 @pytest.mark.parametrize(

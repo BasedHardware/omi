@@ -2,15 +2,17 @@
 
 ## What changed
 
-- **Check-time slice derivation when `wal_duplicate_source_v1` is absent.** In production, 0 of 1,496 finished
+- **Shadow-only check-time slice derivation when `wal_duplicate_source_v1` is absent.** In production, 0 of 1,496 finished
   records carried `wal_duplicate_source_v1`, so 100% of non-busy shadow checks exited `not_attested`. When
-  `attestation['slices']` is absent on a non-coalesced, closed, non-partial record (`record_audio_closed is True`,
-  not `record_audio_partial`, not `record_upload_failed`, not `record_wal_handoff_present`), `record_wal_packet_diff`
-  now derives the exact admitted `raw-live/` slices (`path`, `generation`, `offset_frame`, `frames`) from every
-  committed record job's AAD-authenticated `OMIRECORD1` manifest (`ArtifactStore.load_record_references`, no audio
-  fetch or decode). Any uncommitted job (`state != 'committed'`), `artifact_missing`, `live_receipt_overlap_samples`,
-  privacy-generation mismatch, missing/non-`OMIRECORD1` manifest, or zero `raw-live/` slices fails closed as
-  `not_attested`. Parity with `record_wal_source.attest` and overlap trimming is preserved identically.
+  `attestation['slices']` is absent in `shadow` mode on a non-coalesced, closed, non-partial record
+  (`record_audio_closed is True`, not `record_audio_partial`, not `record_upload_failed`, not
+  `record_wal_handoff_present`), `record_wal_packet_diff` now derives the exact admitted `raw-live/` slices (`path`,
+  `generation`, `offset_frame`, `frames`) from every committed record job's AAD-authenticated `OMIRECORD1` manifest
+  (`ArtifactStore.load_record_references`, no audio fetch or decode). `enforce` strictly requires explicit intake
+  attestation (`wal_duplicate_source_v1`) and returns `not_attested` without reading manifests when it is absent. Any
+  uncommitted job (`state != 'committed'`), `artifact_missing`, `live_receipt_overlap_samples`, privacy-generation
+  mismatch, missing/non-`OMIRECORD1` manifest, or zero `raw-live/` slices fails closed as `not_attested`. Parity with
+  `record_wal_source.attest` and overlap trimming is preserved identically.
 - **Opus-only live inventory (`read_opus_manifest_inventory`).** Production `raw-live/{uid}/{cid}/` folders contain
   both Opus packs (`omi-wal-uint32le-opus-v1`) and server-decoded `pcm16le` / `flac` objects (many lacking
   `source_layout='mono'`), which caused `read_manifest_inventory` to raise `ValueError` (`check_failed`) on 399/399
