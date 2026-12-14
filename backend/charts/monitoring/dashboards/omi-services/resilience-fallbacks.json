@@ -705,7 +705,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "max(listen_finalization_oldest_nonterminal_age_seconds)",
+          "expr": "max(last_over_time(listen_finalization_oldest_nonterminal_age_seconds[30m]) and on(pod) (last_over_time(listen_finalization_summary_last_success_timestamp_seconds[30m]) == scalar(max(last_over_time(listen_finalization_summary_last_success_timestamp_seconds[30m])))))",
           "legendFormat": "oldest system-owned age (queued + leased)",
           "range": true,
           "refId": "C"

@@ -7,9 +7,10 @@ never comes (`2026-12-13-finalization-open-archive-recheck.md`). One such wait k
 `listen_finalization_oldest_nonterminal_age_seconds` now skips a wait while its recheck is on time. A wait that
 stopped being rechecked still counts as old.
 
-The alert now reads only the listener pod with the newest summary, as the Core Features tile does. A pod that loses the
-lease keeps its last age, and that alone kept the alert firing for hours after the job was gone. The one-hour limit, the
-15-minute hold and the severity are unchanged.
+The alert now reads only the listener pod with the newest summary. A pod that loses the lease keeps its last age, and
+that alone kept the alert firing for hours after the job was gone. If the newest pod disappears, its last age counts for
+up to 30 minutes or until another pod publishes, so a crash does not restart the hold. The one-hour limit, the 15-minute
+hold and the severity are unchanged.
 
 Two new gauges keep the waits visible on the Resilience / Fallbacks dashboard:
 `listen_finalization_archive_waits` and `listen_finalization_oldest_archive_wait_age_seconds`.

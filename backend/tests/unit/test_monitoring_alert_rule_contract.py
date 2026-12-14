@@ -720,10 +720,14 @@ def test_finalization_queue_rules_read_the_replicated_series_correctly():
     for export_name, rules in _all_rule_exports().items():
         age_expr = rules["omi-capture-oldest-nonterminal"]["data"][0]["model"]["expr"]
         assert age_expr == (
-            "max(listen_finalization_oldest_nonterminal_age_seconds and on(pod) "
-            "(listen_finalization_summary_last_success_timestamp_seconds == "
-            "scalar(max(listen_finalization_summary_last_success_timestamp_seconds))))"
+            "max(last_over_time(listen_finalization_oldest_nonterminal_age_seconds[30m]) and on(pod) "
+            "(last_over_time(listen_finalization_summary_last_success_timestamp_seconds[30m]) == "
+            "scalar(max(last_over_time(listen_finalization_summary_last_success_timestamp_seconds[30m])))))"
         ), export_name
+        assert rules["omi-capture-oldest-nonterminal"]["data"][0]["relativeTimeRange"]["from"] == 1800, export_name
+        panel = next(p for p in json.loads(RESILIENCE_DASHBOARD.read_text())["panels"] if p["id"] == 9)
+        (drawn,) = [t["expr"] for t in panel["targets"] if "oldest_nonterminal" in t["expr"]]
+        assert drawn == age_expr, export_name
         dead_expr = rules["omi-capture-dead-letter-surge"]["data"][0]["model"]["expr"]
         assert dead_expr == "sum(increase(listen_finalization_dead_letter_total[1h]))", export_name
 

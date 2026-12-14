@@ -12,6 +12,11 @@ AGE = 'listen_finalization_oldest_nonterminal_age_seconds'
 SUMMARY = 'listen_finalization_summary_last_success_timestamp_seconds'
 OLDEST, STALE = 'omi-capture-oldest-nonterminal', 'omi-capture-summary-stale'
 
+# What the summary publishes for a 30-hour missing-audio wait while a worker holds its lease: healthy for the first
+# two minutes, then the job's age. tests/unit/test_finalization_queue_age.py checks both against the real read.
+RECHECK_IN_PROGRESS_AGE = 0.0
+HUNG_RECHECK_AGE = 108000.0
+
 
 def _pod(name, *, age, summary):
     return [
@@ -100,9 +105,37 @@ def main():
             [firing(40, OLDEST, STALE)],
         ),
         case(
-            'every series gone: the query is empty, which Grafana treats as firing',
+            'one sample taken during a recheck, held for 17 minutes, does not page',
+            _pod('a', age=f'0x2 {RECHECK_IN_PROGRESS_AGE:g}x17 0x20', summary='0+60x2 180x17 1260+60x20'),
+            [value(10, 0)],
+            [firing(18), firing(20), firing(22)],
+        ),
+        case(
+            'the same held sample pages when the worker hangs with the lease',
+            _pod('a', age=f'0x2 {HUNG_RECHECK_AGE:g}x17 0x20', summary='0+60x2 180x17 1260+60x20'),
+            [value(10, HUNG_RECHECK_AGE)],
+            [firing(17), firing(18, OLDEST), firing(20, OLDEST), firing(22)],
+        ),
+        case(
+            'the newest pod crashes while a job is stuck: its last age counts until the next summary',
+            _pod('crashed', age='4000+60x10 stale', summary='0+60x10 stale')
+            + _pod('older', age='5x60', summary='0x60')
+            + _pod('next', age='_x18 5080+60x42', summary='_x18 1080+60x42'),
+            [value(10, 4600), value(17, 4600), value(18, 5080)],
+            [firing(14), firing(15, OLDEST), firing(20, OLDEST), firing(40, OLDEST)],
+        ),
+        case(
+            'the newest pod crashes healthy: an old pod with an old age does not come back',
+            _pod('crashed', age='5x10 stale', summary='0+60x10 stale')
+            + _pod('older', age='9000x70', summary='0x70')
+            + _pod('next', age='_x35 5x35', summary='_x35 2100+60x35'),
+            [value(11, 5), value(34, 5), value(60, 5)],
+            [firing(30), firing(45), firing(60)],
+        ),
+        case(
+            'every series gone: the last age counts for 30 minutes, then Grafana treats the empty query as firing',
             _pod('a', age='5x5 stale', summary='0+60x5 stale'),
-            [value(5, 5), value(6, None), value(40, None)],
+            [value(5, 5), value(34, 5), value(36, None)],
             [firing(20), firing(26, STALE)],
         ),
     ]

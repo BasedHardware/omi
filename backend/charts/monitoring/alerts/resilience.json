@@ -2605,7 +2605,7 @@
         "refId": "A",
         "queryType": "",
         "relativeTimeRange": {
-          "from": 300,
+          "from": 1800,
           "to": 0
         },
         "datasourceUid": "prometheus",
@@ -2614,7 +2614,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max(listen_finalization_oldest_nonterminal_age_seconds and on(pod) (listen_finalization_summary_last_success_timestamp_seconds == scalar(max(listen_finalization_summary_last_success_timestamp_seconds))))",
+          "expr": "max(last_over_time(listen_finalization_oldest_nonterminal_age_seconds[30m]) and on(pod) (last_over_time(listen_finalization_summary_last_success_timestamp_seconds[30m]) == scalar(max(last_over_time(listen_finalization_summary_last_success_timestamp_seconds[30m])))))",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -2720,7 +2720,7 @@
       "user_impact": "At least one user capture has been stuck for over an hour; sustained backlogs mean many users are missing conversations.",
       "scope": "The finalization job queue age gauge republished by backend-listen.",
       "verification": "Confirm the oldest unfinished job tile and the unfinished-jobs panel on the linked Core Features dashboard before intervention.",
-      "safe_next_action": "Follow the real-traffic journeys runbook; the query reads only the listener pod with the newest summary, so if omi-capture-summary-stale also fires, the age is the last one reported.",
+      "safe_next_action": "Follow the real-traffic journeys runbook; the query reads only the listener pod with the newest summary in the last 30 minutes, even if that pod is gone. If omi-capture-summary-stale also fires, the age is the last one reported.",
       "runbook": "backend/docs/runbooks/real-traffic-journeys.md"
     },
     "labels": {
