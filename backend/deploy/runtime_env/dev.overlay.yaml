@@ -246,6 +246,11 @@ overlay:
           secret:
             name: dev-omi-backend-secrets
             key: SONIOX_API_KEY
+        # SCA-8182: optional ref; absent until the Secret Manager key is provisioned.
+        PUSHER_SHARED_SECRET:
+          secret:
+            name: dev-omi-backend-secrets
+            key: PUSHER_SHARED_SECRET
         GOOGLE_MAPS_API_KEY:
           secret:
             name: dev-omi-backend-secrets
