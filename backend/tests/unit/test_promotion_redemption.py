@@ -104,6 +104,7 @@ class _Env:
                 modify=self.schedule_modify,
             ),
             error=redemption.stripe.error,
+            InvalidRequestError=redemption.stripe.InvalidRequestError,
             StripeError=redemption.stripe.StripeError,
         )
         self._patches = [

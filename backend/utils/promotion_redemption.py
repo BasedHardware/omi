@@ -11,7 +11,7 @@ after Stripe confirms the discount is attached.
 
 import logging
 import time
-from typing import Mapping, Optional
+from typing import Any, Mapping, Optional, cast
 
 import stripe
 
@@ -305,7 +305,7 @@ def redeem_promotion_code(uid: str, code: str) -> dict:
             ]
             updated_schedule = stripe.SubscriptionSchedule.modify(
                 schedule_id,
-                phases=serialized_phases,
+                phases=cast(Any, serialized_phases),
             ).to_dict()
             updated_phases = schedule_discounts.active_schedule_phases(updated_schedule)
             if len(updated_phases) <= target_index or not schedule_discounts.phase_contains_coupon(
@@ -326,7 +326,7 @@ def redeem_promotion_code(uid: str, code: str) -> dict:
                 raise RedemptionError(502, 'Could not apply this code. Please try again.')
     except Exception as e:
         logger.error(f"Promotion code redemption failed for {uid}: {sanitize(str(e))}")
-        if isinstance(e, stripe.error.InvalidRequestError):
+        if isinstance(e, stripe.InvalidRequestError):
             # Definitive Stripe rejection: no mutation occurred, safe to release the claim.
             redemptions_db.release(promo['id'])
             raise RedemptionError(400, 'Could not apply this code. Please try again.') from e
