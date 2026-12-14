@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/services/wals/recording_transfer_coordinator.dart';
 import 'package:omi/services/wals/sync_transfer_keep_alive.dart';
@@ -539,27 +540,68 @@ void main() {
     test('a refused Android lease leaves WALs queued until a later wake', () async {
       final refused = Completer<void>();
       var starts = 0;
-      final harness = _TransferHarness(
-        acquireTransferLease: () async {
+      final keepAlive = SyncTransferKeepAlive(
+        isAndroid: () => true,
+        start: () async {
           starts++;
           if (starts == 1) await refused.future;
-          return () async {};
+          throw StateError('foreground-service quota exhausted');
         },
       );
+      late final _TransferHarness harness;
+      harness = _TransferHarness(
+        acquireTransferLease: () => keepAlive.acquireForTransfer(
+          foreground: harness.coordinator.foregroundState,
+          onBackgroundLeaseLost: harness.coordinator.cancelUnprotectedPass,
+        ),
+      );
       addTearDown(harness.dispose);
+      harness.coordinator.setForeground(false);
 
-      final initial = harness.coordinator.wake(WakeTrigger.startup);
+      final initial = harness.coordinator.wake(WakeTrigger.watchdog);
       final coalesced = harness.coordinator.wake(WakeTrigger.connectivityRestored);
-      refused.completeError(const SyncTransferLeaseUnavailable());
+      refused.complete();
       await Future.wait([initial, coalesced]);
       expect(starts, 1);
       expect(harness.drainedWalIds, isEmpty);
       expect(harness.backlog, ['wal-1']);
       expect(harness.scheduledCooldowns, isEmpty);
 
-      await harness.coordinator.wake(WakeTrigger.foregrounded);
+      harness.coordinator.setForeground(true);
+      await harness.coordinator.wake(WakeTrigger.userRetry);
       expect(starts, 2);
+      expect(keepAlive.isHeld, isFalse);
       expect(harness.drainedWalIds, ['wal-1']);
+    });
+
+    test('an expired Android lease stops a background pass before its next WAL stage', () async {
+      Future<dynamic> Function(MethodCall)? nativeHandler;
+      final keepAlive = SyncTransferKeepAlive(
+        isAndroid: () => true,
+        start: () async {},
+        stop: () async {},
+        installNativeHandler: (handler) => nativeHandler = handler,
+      );
+      final gate = Completer<void>();
+      late final _TransferHarness harness;
+      harness = _TransferHarness(
+        acquireTransferLease: () => keepAlive.acquireForTransfer(
+          foreground: harness.coordinator.foregroundState,
+          onBackgroundLeaseLost: harness.coordinator.cancelUnprotectedPass,
+        ),
+      )..reconcileGate = gate;
+      addTearDown(harness.dispose);
+      harness.coordinator.setForeground(false);
+
+      final pass = harness.coordinator.wake(WakeTrigger.watchdog);
+      await Future<void>.delayed(Duration.zero);
+      expect(harness.reconcilePasses, 1);
+      await nativeHandler!(const MethodCall('expired', {'generation': 0, 'reason': 'timeout'}));
+      gate.complete();
+      await pass;
+      expect(harness.discoveryPasses, 0);
+      expect(harness.drainPasses, 0);
+      expect(harness.backlog, ['wal-1']);
     });
 
     for (final hook in ['start', 'finish']) {

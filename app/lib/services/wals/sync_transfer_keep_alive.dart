@@ -5,11 +5,15 @@ import 'package:flutter/services.dart';
 import 'package:omi/utils/logger.dart';
 
 class SyncTransferLeaseUnavailable implements Exception {
-  const SyncTransferLeaseUnavailable();
+  const SyncTransferLeaseUnavailable({this.cancelled = false});
+
+  final bool cancelled;
 
   @override
   String toString() => 'Android recording sync keep-alive is unavailable';
 }
+
+enum _AndroidStart { accepted, refused, cancelled }
 
 /// Mobile refcount around bounded native recording-transfer execution.
 ///
@@ -49,8 +53,9 @@ class SyncTransferKeepAlive {
   final Future<void> Function()? _stop;
 
   int _refs = 0;
-  int _leaseGeneration = 0;
-  Future<bool>? _androidStart;
+  final _leaseVersion = ValueNotifier(0);
+  int get _leaseGeneration => _leaseVersion.value;
+  Future<_AndroidStart>? _androidStart;
 
   /// Visible to tests and diagnostics.
   int get refCount => _refs;
@@ -74,15 +79,13 @@ class SyncTransferKeepAlive {
     final generation = _leaseGeneration;
     _refs++;
     if (_isAndroid()) {
-      if (_refs == 1) _androidStart = _invokeStart(generation);
+      if (_refs == 1) _androidStart = _startAndroid(generation);
       final start = _androidStart;
       if (start != null) {
         final accepted = await start;
-        if (generation != _leaseGeneration) throw const SyncTransferLeaseUnavailable();
-        _androidStart = null;
-        if (!accepted) {
-          _retireLease();
-          throw const SyncTransferLeaseUnavailable();
+        if (accepted == _AndroidStart.refused) throw const SyncTransferLeaseUnavailable();
+        if (accepted == _AndroidStart.cancelled || generation != _leaseGeneration) {
+          throw const SyncTransferLeaseUnavailable(cancelled: true);
         }
       }
     } else if (_refs == 1) {
@@ -101,6 +104,56 @@ class SyncTransferKeepAlive {
     };
   }
 
+  Future<_AndroidStart> _startAndroid(int generation) async {
+    final accepted = await _invokeStart(generation);
+    if (generation != _leaseGeneration) return _AndroidStart.cancelled;
+    _androidStart = null;
+    if (accepted) return _AndroidStart.accepted;
+    _retireLease();
+    return _AndroidStart.refused;
+  }
+
+  /// Android work may continue in the foreground after a refusal or expiry.
+  /// The owner cancels its work if the app is backgrounded without this lease.
+  Future<Future<void> Function()> acquireForTransfer({
+    required ValueListenable<bool> foreground,
+    required VoidCallback onBackgroundLeaseLost,
+  }) async {
+    if (!_isAndroid()) return acquireScoped();
+    final generation = _leaseGeneration;
+    Future<void> Function()? release;
+    try {
+      release = await acquireScoped();
+    } on SyncTransferLeaseUnavailable catch (error) {
+      if (error.cancelled || !foreground.value) rethrow;
+    }
+
+    bool unprotected() => !foreground.value && (release == null || generation != _leaseGeneration);
+    if (unprotected()) {
+      await release?.call();
+      throw const SyncTransferLeaseUnavailable();
+    }
+
+    late final VoidCallback checkLease;
+    void unwatch() {
+      foreground.removeListener(checkLease);
+      _leaseVersion.removeListener(checkLease);
+    }
+
+    checkLease = () {
+      if (!unprotected()) return;
+      unwatch();
+      onBackgroundLeaseLost();
+    };
+
+    foreground.addListener(checkLease);
+    _leaseVersion.addListener(checkLease);
+    return () async {
+      unwatch();
+      await release?.call();
+    };
+  }
+
   /// Drop every ref and stop the native service. Used by cancel and dispose so
   /// the notification cannot outlive the transfer the user just stopped.
   Future<void> releaseAll() async {
@@ -110,9 +163,9 @@ class SyncTransferKeepAlive {
   }
 
   void _retireLease() {
-    _leaseGeneration++;
     _refs = 0;
     _androidStart = null;
+    _leaseVersion.value++;
   }
 
   Future<bool> _invokeStart(int generation) async {

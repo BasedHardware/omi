@@ -269,6 +269,14 @@ class RecordingTransferCoordinator {
   final _foregroundState = ValueNotifier(true);
   ValueListenable<bool> get foregroundState => _foregroundState;
   bool get _foreground => _foregroundState.value;
+  bool _backgroundLeaseLost = false;
+
+  void cancelUnprotectedPass() {
+    _backgroundLeaseLost = true;
+    _passGeneration++;
+    _pendingWake = null;
+  }
+
   bool _wasConnected = true;
   int _failureStreak = 0;
   int _cooldownGeneration = 0;
@@ -595,6 +603,7 @@ class RecordingTransferCoordinator {
       };
 
   Future<void> _run(WakeTrigger firstWake) async {
+    _backgroundLeaseLost = false;
     final manualRingGeneration = _manualRingGeneration;
     // Bind the account before native acquisition can yield. Holding an
     // abandoned pass's native lease below is not admission of another account.
@@ -609,11 +618,13 @@ class RecordingTransferCoordinator {
       return;
     }
     try {
+      if (_backgroundLeaseLost) return;
       WakeTrigger wake = firstWake;
       var passes = 0;
       do {
         _pendingWake = null;
         await _runPass(wake, manualRingGeneration);
+        if (_backgroundLeaseLost) return;
         passes++;
         // A superseding manual pass can exit before claiming any phone WALs.
         if (_pendingReadyPhoneWake != null &&
@@ -670,7 +681,7 @@ class RecordingTransferCoordinator {
         Logger.debug('RecordingTransferCoordinator: pass timeout hook failed: $error');
       }
       if (abandoned != null) await _holdAbandonedPass(abandoned);
-      _scheduleRetry('pass exceeded its time limit');
+      if (!_backgroundLeaseLost) _scheduleRetry('pass exceeded its time limit');
     }
   }
 
@@ -711,7 +722,7 @@ class RecordingTransferCoordinator {
     final acquire = _acquireTransferLease;
     Future<void> Function()? release;
     try {
-      release = await acquire?.call();
+      if (!_backgroundLeaseLost) release = await acquire?.call();
     } on SyncTransferLeaseUnavailable {
       // Track the old pass until it exits even when its native lease expired.
     }

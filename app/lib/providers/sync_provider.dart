@@ -601,6 +601,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
           SharedPreferencesUtil().autoSyncOfflineRecordings &&
           (!SharedPreferencesUtil().useCustomStt || SharedPreferencesUtil().onDeviceSttSelected),
       independentDrainAllowed: independentDrainAllowed,
+      foregroundState: _foregroundState,
       onDurableChunk: coordinator.wakeForRingChunk,
     );
   }
@@ -640,7 +641,8 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
       // strand on disk until the next network flap. Refused (4xx) WALs keep
       // their persisted refusal clock and are untouched by the reset.
       await phone.resetExhaustedAutoRetries();
-      RecordingTransferCoordinator.instance.configure(
+      final coordinator = RecordingTransferCoordinator.instance;
+      coordinator.configure(
         reconcile: _reconcileAdmittedWals,
         discover: _discoverPendingWals,
         refreshPending: () => _refreshWals(_admittedWorkGeneration),
@@ -651,7 +653,13 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
         connectivityChanges: ConnectivityService().onConnectionChange,
         initiallyConnected: ConnectivityService().isConnected,
         onTransferAdmitted: () => _admittedWorkGeneration = _isDisposed ? -1 : _sessionGeneration,
-        acquireTransferLease: _keepAlive.acquireScoped,
+        acquireTransferLease: () {
+          final admitted = _admittedWorkGeneration;
+          return _acquireUploadLease(admitted, () {
+            coordinator.cancelUnprotectedPass();
+            if (_admittedWorkGeneration == admitted) _admittedWorkGeneration = -1;
+          });
+        },
         onConnectivityRestored: () async {
           _captureWedgeMonitor.noteConnectivityRestored();
           if (_isCurrent(_admittedWorkGeneration)) await phone.resetExhaustedAutoRetries();
@@ -691,6 +699,17 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
           : CaptureRecoveryObservedTrigger.other,
     ));
   }
+
+  Future<Future<void> Function()> _acquireUploadLease(int generation, VoidCallback onLost) =>
+      _keepAlive.acquireForTransfer(
+        foreground: _foregroundState,
+        onBackgroundLeaseLost: () {
+          if (!_isCurrent(generation)) return;
+          onLost();
+          _cancelUploadPass();
+          if (_syncState.isProcessing) _updateSyncState(_syncState.toIdle(), generation);
+        },
+      );
 
   Future<void> _reconcileAdmittedWals() async {
     final generation = _admittedWorkGeneration;
@@ -1249,10 +1268,11 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     _admittedWorkGeneration = generation;
     _uploadedWalIdsAtSyncStart = uploadedWals.map((w) => w.id).toSet();
     Future<void> Function()? release;
+    var leaseLost = false;
     final work = _syncWorkToken = lagWork.begin(LagWork.sync);
     try {
-      release = await _keepAlive.acquireScoped();
-      if (!_isCurrent(generation) || cancelled?.call() == true) return null;
+      release = await _acquireUploadLease(generation, () => leaseLost = true);
+      if (!_isCurrent(generation) || leaseLost || cancelled?.call() == true) return null;
       _updateSyncState(_syncState.toSyncing(), generation);
 
       // Check for SD card WALs - if present, log two-phase sync
@@ -1268,6 +1288,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
       });
 
       final result = await operation();
+      if (leaseLost) return null;
       if (!_isCurrent(generation)) return result;
 
       // If sync was cancelled while awaiting, don't override the cancel state.
@@ -1338,7 +1359,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
       }
       return result;
     } catch (e) {
-      if (!_isCurrent(generation) || cancelled?.call() == true) {
+      if (!_isCurrent(generation) || leaseLost || cancelled?.call() == true) {
         if (rethrowOnError) rethrow;
         return null;
       }
@@ -1724,24 +1745,35 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     final syncs = _deviceSyncs;
     if (syncs != null && syncs.usesIndependentRingDrain && wal.storage == WalStorage.sdcard && wal.fileNum == -1) {
       final cancellation = syncs.ringCancellation;
-      final release = await _keepAlive.acquireScoped();
+      var leaseLost = false;
+      final release = await _keepAlive.acquireForTransfer(
+        foreground: _foregroundState,
+        onBackgroundLeaseLost: () {
+          leaseLost = true;
+          if (_isCurrent(generation) && cancellation == syncs.ringCancellation) syncs.ring.cancelSync();
+        },
+      );
       try {
-        if (!_isCurrent(generation) || cancellation != syncs.ringCancellation) {
+        if (!_isCurrent(generation) || leaseLost || cancellation != syncs.ringCancellation) {
           throw StateError('Ring transfer cancelled');
         }
         await syncs.syncWal(wal: wal);
+        if (leaseLost) throw const SyncTransferLeaseUnavailable(cancelled: true);
       } finally {
         await release();
       }
       return;
     }
 
-    final release = await _keepAlive.acquireScoped();
+    var leaseLost = false;
+    final release = await _acquireUploadLease(generation, () => leaseLost = true);
     try {
       if (!_isCurrent(generation)) return;
+      if (leaseLost) throw const SyncTransferLeaseUnavailable(cancelled: true);
       _admittedWorkGeneration = generation;
       _updateSyncState(_syncState.toSyncing(), generation);
       await _walService.getSyncs().syncWal(wal: wal, progress: this);
+      if (leaseLost) throw const SyncTransferLeaseUnavailable(cancelled: true);
       await _refreshWals(generation);
       _updateSyncState(_syncState.toIdle(), generation);
     } catch (e) {

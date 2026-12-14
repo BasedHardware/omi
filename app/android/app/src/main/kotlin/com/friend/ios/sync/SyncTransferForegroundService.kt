@@ -41,6 +41,8 @@ class SyncTransferForegroundService : Service() {
         private const val ACTION_STOP = "com.friend.ios.sync.STOP"
         @Volatile private var cancellationRequested = false
         @Volatile private var activeService: SyncTransferForegroundService? = null
+        // Main-thread events. A null reason confirms promotion and wake-lock acquisition.
+        internal var onLeaseState: ((Long, String?) -> Unit)? = null
         internal const val TIMEOUT_PREFS = "sync_transfer_timeout"
 
         private fun timeoutPolicy(context: Context) = DataSyncTimeoutPolicy(
@@ -147,7 +149,7 @@ class SyncTransferForegroundService : Service() {
         // the foreground deadline for an already-accepted cold start.
         if (!timeoutPolicy.canStart()) {
             Log.w(TAG, "dataSync timeout refusal window active; stopping queued sync keep-alive start")
-            SyncTransferPlugin.notifyExpired(generation, "start_refused")
+            generation?.let { onLeaseState?.invoke(it, "start_refused") }
             stopWakeLock()
             stopSelf()
             return START_NOT_STICKY
@@ -169,7 +171,7 @@ class SyncTransferForegroundService : Service() {
         // stopping, including when the early promotion could not complete.
         val notification = buildNotification(intent?.getStringExtra(EXTRA_TEXT))
         if (!promoteToForeground(notification)) {
-            SyncTransferPlugin.notifyExpired(generation, "promotion_failed")
+            generation?.let { onLeaseState?.invoke(it, "promotion_failed") }
             stopWakeLock()
             stopSelfResult(startId)
             return START_NOT_STICKY
@@ -177,6 +179,7 @@ class SyncTransferForegroundService : Service() {
         leaseGeneration = generation
         wakeLockLease.start(SystemClock.elapsedRealtime())
         activeService = this
+        generation?.let { onLeaseState?.invoke(it, null) }
         return START_NOT_STICKY
     }
 
@@ -232,7 +235,7 @@ class SyncTransferForegroundService : Service() {
 
     private fun stopForTimeout() {
         Log.w(TAG, "Foreground service time limit reached; stopping sync keep-alive")
-        SyncTransferPlugin.notifyExpired(leaseGeneration, "timeout")
+        leaseGeneration?.let { onLeaseState?.invoke(it, "timeout") }
         leaseGeneration = null
         stopWakeLock()
         stopForeground(STOP_FOREGROUND_REMOVE)

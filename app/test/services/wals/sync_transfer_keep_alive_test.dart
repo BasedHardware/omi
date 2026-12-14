@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/services/wals/sync_transfer_keep_alive.dart';
@@ -169,6 +170,63 @@ void main() {
       expect(keepAlive.isHeld, isTrue);
       await releaseNew();
       expect(stops, 1);
+    });
+
+    test('a refused Android lease allows foreground work only until backgrounding', () async {
+      final foreground = ValueNotifier(true);
+      addTearDown(foreground.dispose);
+      var cancelled = 0;
+      final keepAlive = SyncTransferKeepAlive(
+        isAndroid: () => true,
+        start: () async => throw StateError('quota exhausted'),
+      );
+      Future<Future<void> Function()> acquire() =>
+          keepAlive.acquireForTransfer(foreground: foreground, onBackgroundLeaseLost: () => cancelled++);
+
+      final release = await acquire();
+      expect(keepAlive.isHeld, isFalse);
+      expect(cancelled, 0);
+      foreground.value = false;
+      expect(cancelled, 1);
+      await expectLater(acquire(), throwsA(isA<SyncTransferLeaseUnavailable>()));
+      await release();
+      expect(cancelled, 1);
+    });
+
+    test('background work waits for promotion and is cancelled once on expiry', () async {
+      final foreground = ValueNotifier(false);
+      addTearDown(foreground.dispose);
+      final promoted = Completer<void>();
+      Future<dynamic> Function(MethodCall)? nativeHandler;
+      final keepAlive = SyncTransferKeepAlive(
+        isAndroid: () => true,
+        start: () => promoted.future,
+        installNativeHandler: (handler) => nativeHandler = handler,
+      );
+      var admitted = false;
+      var cancelled = 0;
+      final acquire = keepAlive
+          .acquireForTransfer(
+        foreground: foreground,
+        onBackgroundLeaseLost: () => cancelled++,
+      )
+          .then((release) {
+        admitted = true;
+        return release;
+      });
+      await Future<void>.delayed(Duration.zero);
+      expect(admitted, isFalse);
+      promoted.complete();
+      final release = await acquire;
+      expect(admitted, isTrue);
+      expect(keepAlive.isHeld, isTrue);
+
+      const expiry = MethodCall('expired', {'generation': 0, 'reason': 'timeout'});
+      await nativeHandler!(expiry);
+      await nativeHandler!(expiry);
+      expect(keepAlive.isHeld, isFalse);
+      expect(cancelled, 1);
+      await release();
     });
 
     for (final reason in ['expired', 'invalid']) {
