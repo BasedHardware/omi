@@ -766,13 +766,13 @@ _LISTEN_FINALIZATION_SUMMARY_METRIC_LOCK = threading.Lock()
 _listen_finalization_summary_metrics_registered = False
 
 
-def register_listen_finalization_summary_metrics() -> None:
+def register_listen_finalization_summary_metrics(*extra: Gauge) -> None:
     """Expose Firestore-derived gauges only after a successful summary is ready."""
     global _listen_finalization_summary_metrics_registered
     with _LISTEN_FINALIZATION_SUMMARY_METRIC_LOCK:
         if _listen_finalization_summary_metrics_registered:
             return
-        for metric in (
+        for metric in extra + (
             LISTEN_FINALIZATION_OLDEST_NONTERMINAL_AGE_SECONDS,
             LISTEN_FINALIZATION_OLDEST_BLOCKED_BYOK_AGE_SECONDS,
             LISTEN_FINALIZATION_OLDEST_DEAD_LETTER_AGE_SECONDS,
