@@ -104,12 +104,21 @@ def owner_absence_conclusive(segments: Any, resolution: Any = None) -> bool:
 
 
 def blocks_personal_extraction(conversation: Any, consumer: str) -> bool:
-    """Memories / action items / short tasks: R-20261026-02 plus a conclusive zero-owner card."""
+    """Memories / action items / short tasks: R-20261026-02 plus a conclusive zero-owner card.
+
+    A manual Finish abstains from the zero-owner guard only: the owner chose to capture it, and a voiceprint
+    ``no_match`` on a seconds-long note is a likely false reject, not proof the owner was absent. A manual-end
+    card the gate calls media, background or hidden stays excluded by R-20261026-02 above.
+    """
     if excluded_by_r20261026_02(conversation):
         return True
     if consumer not in PERSONAL_CONSUMERS or not quality_guards_enabled() or conversation is None:
         return False
-    if _field(conversation, 'source') == 'external_integration' or _user_authority(conversation):
+    if (
+        _field(conversation, 'source') == 'external_integration'
+        or _field(conversation, 'manual_end') is True
+        or _user_authority(conversation)
+    ):
         return False
     return owner_absence_conclusive(
         _field(conversation, 'transcript_segments'), _field(conversation, 'speaker_resolution')
