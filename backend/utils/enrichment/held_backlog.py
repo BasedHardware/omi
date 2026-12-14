@@ -55,9 +55,18 @@ OUTCOMES = Counter(
     ['outcome', 'reason'],
 )
 CHARGED = Counter('omi_held_backlog_summary_charged_micro_usd_total', 'Prepaid held-backlog charges committed')
+OUTCOME_LABELS = frozenset({'eligible', 'admitted', 'denied', 'duplicate', 'persisted', 'discarded', 'failed'})
 DENIALS = frozenset(
     {'plan', 'byok', 'source', 'too_long', 'unpriced', 'attempts', 'unconfigured', 'exhausted', 'corrupt'}
 )
+
+
+def _bounded_outcome(outcome: str) -> str:
+    return outcome if outcome in OUTCOME_LABELS else 'other'
+
+
+def _bounded_reason(reason: str) -> str:
+    return '' if not reason else (reason if reason in DENIALS else 'other')
 
 
 @dataclasses.dataclass(frozen=True)
@@ -70,7 +79,7 @@ class Grant:
 
 
 def record(outcome: str, reason: str = '') -> None:
-    OUTCOMES.labels(outcome=outcome, reason=reason).inc()
+    OUTCOMES.labels(outcome=_bounded_outcome(outcome), reason=_bounded_reason(reason)).inc()
 
 
 def record_claim(result: 'Grant | str | None') -> None:
