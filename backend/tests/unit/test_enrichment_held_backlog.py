@@ -14,11 +14,16 @@ from database.batch_pipeline_projection import ProjectionStore
 from database.outbox import Claim, Outcome
 from database.outbox_firestore import ENRICHMENT_OUTBOX, FirestoreEnrichmentOutbox
 from database.read_boundary import MalformedDocError
-from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+from tests.unit.fixtures.strict_firestore_transaction import (
+    StrictFirestore,
+    StrictFirestoreDocument,
+    StrictFirestoreTransaction,
+)
 from tests.unit.test_batch_pipeline_projection import binding  # noqa: F401
 from tests.unit.test_enrichment_route import client, rows, KEY  # noqa: F401
 from tests.unit.test_sync_reprocess_coalesce import state  # noqa: F401
 from utils.enrichment import age_gate, consumer, custody, held_backlog, outbox
+from utils.enrichment.custody import mutate_with_privacy_fence
 from utils.sync import reprocess
 
 NOW = 1_800_000_000
@@ -197,12 +202,12 @@ def test_projection_never_marks_an_append_or_a_fresh_result(binding, monkeypatch
 
 
 @pytest.fixture
-def pilot(monkeypatch):
+def pilot_budget(monkeypatch):
     monkeypatch.setattr(held_backlog, 'time', SimpleNamespace(time=lambda: NOW))
     monkeypatch.setenv('OMI_RELIABILITY_EXPERIMENTS', HELD_BACKLOG_SUMMARIES_FLAG_KEY)
     monkeypatch.setenv('ENRICHMENT_MAX_AGE_HOURS', '72')
     monkeypatch.setenv('OMI_BACKEND_RELEASE_SHA', 'a' * 40)
-    budget = dict(
+    return dict(
         enabled=True,
         release_sha='a' * 40,
         route='legacy_enrichment_v1',
@@ -212,6 +217,11 @@ def pilot(monkeypatch):
         dispatch_micro_usd=100_000,
         reserved_micro_usd=18_800_000,
     )
+
+
+@pytest.fixture
+def pilot(monkeypatch, pilot_budget):
+    budget = pilot_budget
     client = Mock()
     ledger = Mock()
     client.collection.side_effect = lambda key: ledger if key == held_backlog.PILOT_COLLECTION else users
@@ -302,35 +312,52 @@ def test_rechecks_plan_marker_and_scope(pilot, monkeypatch):
     assert not _reserve(pilot)
 
 
-def test_lease_and_charge_share_transaction_and_retries_exhaust_lifetime_cap(rows, pilot, monkeypatch):  # noqa: F811
+def test_lease_and_charge_share_transaction_and_retries_exhaust_lifetime_cap(
+    rows, pilot_budget, monkeypatch
+):  # noqa: F811
     old = _old_marked(rows, NOW, **{policy.FIELD: True})
     token = old['task_token']
-    store = FirestoreEnrichmentOutbox(client=pilot.client)
+    ledger = (held_backlog.PILOT_COLLECTION, held_backlog.PILOT_ID)
+    obligation = (outbox.COLLECTION, KEY)
+    user = ('users', 'u')
+    source = (*user, 'conversations', 'c')
+    plan = dict(plan='unlimited_v2', status='active', current_period_end=NOW + DAY)
+    db = StrictFirestore(
+        {obligation: old, ledger: pilot_budget, user: {'subscription': plan}, source: {}}, require_begun=True
+    )
+    store = FirestoreEnrichmentOutbox(client=db)
+    get = StrictFirestoreDocument.get
+    reads = []
 
-    def fenced(key, operation, **kwargs):
-        tx = Mock()
-        updated, result = operation(rows[0][key], transaction=tx)
-        if result[0] is None:
-            assert updated['lease_until'] > NOW
-            assert pilot.paid_read.call_args.kwargs['transaction'] is tx
-            assert pilot.ref.get.call_args.kwargs['transaction'] is tx
-            tx.update.assert_called_once_with(
-                pilot.ref, {'reserved_micro_usd': pilot.budget['reserved_micro_usd'] + 100_000}
-            )
-            pilot.budget.update(tx.update.call_args.args[1])
-        else:
-            tx.update.assert_not_called()
-        rows[0][key] = updated
-        return result
+    def read(ref, field_paths=None, *, transaction=None):
+        # Only projected fields are seeded. Adapt the SDK's positional mask,
+        # keeping the strict fixture's transaction ownership and ordering checks.
+        assert transaction is db.transactions[-1]
+        if ref.path == user:
+            assert 'subscription' in field_paths
+        if ref.path == source:
+            assert 'structured.overview' in field_paths
+        reads.append(ref.path)
+        return get(ref, transaction=transaction)
 
-    monkeypatch.setattr(custody, 'mutate_with_privacy_fence', fenced)
+    monkeypatch.setattr(StrictFirestoreDocument, 'get', read)
+    monkeypatch.setattr(StrictFirestoreTransaction, 'write_results', (), raising=False)
+    monkeypatch.setattr(custody, 'mutate_with_privacy_fence', mutate_with_privacy_fence)
+    monkeypatch.setattr(custody, 'assert_batch_write_allowed', lambda *a, **kw: None)
     assert isinstance(store.claim_key(KEY, token, 120, now=NOW), Claim)
+    assert reads == [obligation, ledger, user, source]
+    assert [path for path, _ in db.transactions[-1].updates] == [ledger, obligation]
+    assert db.rows[obligation]['lease_until'] > NOW
+    assert db.rows[ledger]['reserved_micro_usd'] == 18_900_000
     assert store.claim_key(KEY, token, 120, now=NOW + 1) == Outcome.BUSY
+    assert not db.transactions[-1].updates
     assert isinstance(store.claim_key(KEY, token, 120, now=NOW + 121), Claim)
-    assert pilot.budget['reserved_micro_usd'] == 19_000_000
+    assert [path for path, _ in db.transactions[-1].updates] == [ledger, obligation]
+    assert db.rows[ledger]['reserved_micro_usd'] == 19_000_000
     assert store.claim_key(KEY, token, 120, now=NOW + 242) == Outcome.STALE
-    assert age_gate.parked(rows[0][KEY])
-    assert pilot.budget['reserved_micro_usd'] == 19_000_000
+    assert age_gate.parked(db.rows[obligation])
+    assert db.rows[ledger]['reserved_micro_usd'] == 19_000_000
+    assert [path for path, _ in db.transactions[-1].updates] == [obligation]
 
 
 def test_alternate_route_cannot_issue_pilot_lease(rows, pilot, monkeypatch):  # noqa: F811
