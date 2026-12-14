@@ -214,9 +214,12 @@ required-intake ownership, switches and cost/ramp in [the Dream runbook](../runb
 Shadow writes only admission state and encrypted reports, preserving finalization, user records, questions and vocabulary. See [the dream runbook](../runbooks/dream-agent.md).
 Live and offline-sync keyterms come from one per-user vocabulary (`utils/llm/known_spellings.user_vocabulary`):
 preference terms (Omi first), accepted Dream spellings, trusted People names, then proper nouns that recur in
-memories; at most 100 terms, explicit terms first. Managed live Soniox sessions send the leading terms as
-`context.terms` within a 240-character budget, on every config frame including idle reopens.
-`DREAM_AGENT_VOCABULARY_STT` defaults on; `false` restores the preference terms alone and sends Soniox no context.
+memories; at most 100 terms, explicit terms first. Parakeet takes them as keywords. Modulate Velma-2 takes them as
+`custom_terms`, which carry no fee: managed live sessions send them in the first text frame before audio, and the batch
+provider stage sends them in the request's `config` form field.
+**Omi never sends custom vocabulary to Soniox**, live or batch: Soniox bills context as input tokens on every request
+and config frame (idle reopens included), so its configs carry no `context` (David 2026-12-14).
+`DREAM_AGENT_VOCABULARY_STT` defaults on; `false` restores the preference terms alone and sends Modulate no `custom_terms`.
 `USER_VOCABULARY_MEMORY_SEED=false` drops the memory nouns. Memories are read fresh on every request; trusted
 People names are shared in Redis keyed by the People generation, so a dismissed or renamed person stops at its
 write. A read that misses the 0.75 s connect budget uses existing terms with fallback telemetry.

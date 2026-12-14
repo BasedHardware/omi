@@ -2135,12 +2135,28 @@ class SafeModulateSocket(STTSocket):
         self._stream_transcript(segments)
 
 
+async def send_modulate_config(ws: Any, custom_terms: Optional[List[str]]) -> None:
+    """Velma reads ``custom_terms`` only from a JSON first text frame sent before any audio;
+    with no terms nothing is sent and the connection is today's exactly."""
+    from utils.stt.modulate_batch import modulate_config
+
+    config = modulate_config(custom_terms)
+    if config is None:
+        return
+    try:
+        await ws.send(config)
+    except Exception:
+        await ws.close()
+        raise
+
+
 @live_provider('modulate', 1)
 async def process_audio_modulate(
     stream_transcript: Callable[[List[Dict[str, Any]]], None],
     sample_rate: int,
     language: str,
     preseconds: int = 0,
+    custom_terms: Optional[List[str]] = None,
 ) -> SafeModulateSocket:
     api_key = os.getenv('MODULATE_API_KEY')
     if not api_key:
@@ -2174,6 +2190,7 @@ async def process_audio_modulate(
             raise typed_failure from error
         raise
     observe_connect_seconds('modulate', time.monotonic() - started)
+    await send_modulate_config(ws, custom_terms)
     loop = asyncio.get_running_loop()
     sock = SafeModulateSocket(ws, stream_transcript, loop, preseconds=preseconds, sample_rate=sample_rate)
     logger.info('Modulate Velma-2 streaming connection established')

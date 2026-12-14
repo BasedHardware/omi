@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "table_version": "soniox-unsupported-1127",
+  "table_version": "cjk-soniox-1214",
   "selection": "ordered",
   "gpu_floor_percent": 0.0,
   "routes": {
@@ -58,7 +58,7 @@
       ]
     },
     {
-      "language_class": "gpu_unsupported",
+      "language_class": "und",
       "options": [
         {
           "route": "soniox",
@@ -69,6 +69,111 @@
           "route": "modulate",
           "quality_tier": "accepted",
           "quality_source": "legacy_parity"
+        }
+      ]
+    },
+    {
+      "language_class": "zh",
+      "options": [
+        {
+          "route": "soniox",
+          "quality_tier": "accepted",
+          "quality_source": "public_eval_1127"
+        },
+        {
+          "route": "modulate",
+          "quality_tier": "accepted",
+          "quality_source": "legacy_parity"
+        }
+      ]
+    },
+    {
+      "language_class": "ja",
+      "options": [
+        {
+          "route": "soniox",
+          "quality_tier": "accepted",
+          "quality_source": "public_eval_1127"
+        },
+        {
+          "route": "modulate",
+          "quality_tier": "accepted",
+          "quality_source": "legacy_parity"
+        }
+      ]
+    },
+    {
+      "language_class": "ko",
+      "options": [
+        {
+          "route": "soniox",
+          "quality_tier": "accepted",
+          "quality_source": "public_eval_1127"
+        },
+        {
+          "route": "modulate",
+          "quality_tier": "accepted",
+          "quality_source": "legacy_parity"
+        }
+      ]
+    },
+    {
+      "language_class": "yue",
+      "options": [
+        {
+          "route": "soniox",
+          "quality_tier": "accepted",
+          "quality_source": "public_eval_1127"
+        },
+        {
+          "route": "modulate",
+          "quality_tier": "accepted",
+          "quality_source": "legacy_parity"
+        }
+      ]
+    },
+    {
+      "language_class": "vi",
+      "options": [
+        {
+          "route": "soniox",
+          "quality_tier": "accepted",
+          "quality_source": "public_eval_1127"
+        },
+        {
+          "route": "modulate",
+          "quality_tier": "accepted",
+          "quality_source": "legacy_parity"
+        }
+      ]
+    },
+    {
+      "language_class": "th",
+      "options": [
+        {
+          "route": "soniox",
+          "quality_tier": "accepted",
+          "quality_source": "public_eval_1127"
+        },
+        {
+          "route": "modulate",
+          "quality_tier": "accepted",
+          "quality_source": "legacy_parity"
+        }
+      ]
+    },
+    {
+      "language_class": "gpu_unsupported",
+      "options": [
+        {
+          "route": "modulate",
+          "quality_tier": "accepted",
+          "quality_source": "legacy_parity"
+        },
+        {
+          "route": "soniox",
+          "quality_tier": "accepted",
+          "quality_source": "public_eval_1127"
         }
       ]
     },

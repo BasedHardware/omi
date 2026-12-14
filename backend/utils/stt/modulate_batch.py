@@ -6,10 +6,11 @@ so ``modulate_batch_async`` holds a socket for the transcription, never an execu
 """
 
 from io import BytesIO
+import json
 import logging
 import os
 import wave
-from typing import Any, Dict, List, Optional, Tuple, cast
+from typing import Any, Dict, Final, List, Optional, Sequence, Tuple, cast
 
 import httpx
 
@@ -29,6 +30,36 @@ from utils.stt.vendor_guard import (
 logger = logging.getLogger(__name__)
 
 MODULATE_TIMEOUT = httpx.Timeout(connect=10.0, read=300.0, write=30.0, pool=10.0)
+# Velma ``custom_terms`` limits (https://docs.modulate.ai/guides/stt-enrichment-features): at most
+# 1,000 entries, and the term strings serialized as JSON under 8,000 characters. Our vocabulary is
+# <= 100 terms of <= 50 characters, so these bounds only guard a malformed caller.
+MODULATE_CUSTOM_TERMS_MAX: Final = 1000
+MODULATE_CUSTOM_TERMS_MAX_CHARACTERS: Final = 8000
+
+
+def modulate_custom_terms(terms: Optional[Sequence[str]]) -> List[str]:
+    """Leading terms inside Velma's ``custom_terms`` limits; callers order them by authority.
+
+    Velma bills no fee for custom terms (platform.modulate.ai/pricing lists none), unlike Soniox,
+    which bills context as input tokens: Omi sends its per-user vocabulary to Velma only.
+    """
+    kept: List[str] = []
+    size = 2  # the enclosing brackets
+    for term in terms or ():
+        if not isinstance(term, str) or not term.strip():
+            continue
+        size += len(json.dumps(term, ensure_ascii=False)) + 2  # ', ' separator, conservatively
+        if len(kept) == MODULATE_CUSTOM_TERMS_MAX or size >= MODULATE_CUSTOM_TERMS_MAX_CHARACTERS:
+            break
+        kept.append(term)
+    return kept
+
+
+def modulate_config(terms: Optional[Sequence[str]]) -> Optional[str]:
+    """The JSON ``config`` Velma reads ``custom_terms`` from (batch form field, streaming first
+    text frame); None when there is nothing to send, so the request is today's exactly."""
+    kept = modulate_custom_terms(terms)
+    return json.dumps({'custom_terms': kept}, ensure_ascii=False) if kept else None
 
 
 def wav_duration_seconds(audio_bytes: bytes) -> float:
@@ -99,6 +130,7 @@ async def modulate_batch_async(
     mark_fallback: bool = False,
     filename: str = 'audio.wav',
     content_type: str = 'audio/wav',
+    custom_terms: Optional[Sequence[str]] = None,
 ) -> Tuple[List[Dict[str, Any]], str]:
     """One Velma batch POST awaited on the event loop: no executor thread held, no client retry.
 
@@ -121,12 +153,16 @@ async def modulate_batch_async(
     from utils.byok import get_byok_uid
 
     await observe_async(get_byok_uid(), 'prerecorded', 'modulate', burn_seconds)
+    data = {'speaker_diarization': str(diarize).lower()}
+    config = modulate_config(custom_terms)
+    if config:
+        data['config'] = config
     try:
         response = await client.post(
             MODULATE_BATCH_URL,
             headers={'X-API-Key': api_key},
             files={'upload_file': (filename, BytesIO(audio_bytes), content_type)},
-            data={'speaker_diarization': str(diarize).lower()},
+            data=data,
             timeout=MODULATE_TIMEOUT,
         )
     except Exception as error:

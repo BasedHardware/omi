@@ -15,10 +15,10 @@ from utils.stt import streaming
 
 
 @live_provider('modulate', 1)
-async def connect_modulate(callback, sample_rate, language):
+async def connect_modulate(callback, sample_rate, language, custom_terms=None):
     target = connecting_target.get()
     if target is None or target.endpoint is None:
-        socket = await streaming.process_audio_modulate(callback, sample_rate, language)
+        socket = await streaming.process_audio_modulate(callback, sample_rate, language, custom_terms=custom_terms)
         setattr(socket, 'routing_endpoint', None)
         return socket
     key = os.getenv('MODULATE_API_KEY')
@@ -46,6 +46,7 @@ async def connect_modulate(callback, sample_rate, language):
         if typed_failure is not None:
             raise typed_failure from error
         raise
+    await streaming.send_modulate_config(ws, custom_terms)
     socket = streaming.SafeModulateSocket(ws, callback, asyncio.get_running_loop())
     setattr(socket, 'routing_endpoint', target.endpoint)
     return socket

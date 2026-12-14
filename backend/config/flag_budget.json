@@ -671,6 +671,16 @@
       "review_by": "2026-12-06",
       "reason": "Preserve vendor policy tuning for prices, caps, GPU floor and language coverage pending a permanent budget slot on SCA-3850"
     },
+    "BATCH_VENDOR_LANGUAGE_SPLIT_ENABLED": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-01-14",
+      "reason": "Kill switch for the 2026-12-14 multilingual batch split (SCA-4917): false serves BATCH_VENDOR_ROUTE_TABLE_PREVIOUS; retire both with the next table change once the split reads clean"
+    },
+    "BATCH_VENDOR_ROUTE_TABLE_PREVIOUS": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-01-14",
+      "reason": "The route table BATCH_VENDOR_ROUTE_TABLE replaced (soniox-unsupported-1127), served only when BATCH_VENDOR_LANGUAGE_SPLIT_ENABLED=false (SCA-4917)"
+    },
     "BATCH_VENDOR_ROUTING_ENABLED": {
       "owner": "Pipeline / Omi Control Owners (Sol)",
       "review_by": "2026-12-06",

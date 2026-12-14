@@ -12,25 +12,36 @@ KEYTERMS_TIMEOUT_SECONDS = 0.75
 
 
 def enabled() -> bool:
-    """Ops kill switch: false restores the caller's own terms and sends no Soniox context."""
+    """Ops kill switch: false restores the caller's own terms and sends Modulate no custom_terms.
+
+    Soniox never receives vocabulary (it bills context tokens per request; see utils/stt/soniox.py).
+    """
     return os.getenv('DREAM_AGENT_VOCABULARY_STT', 'true').lower() == 'true'
 
 
-async def keyterms(uid, existing):
+async def keyterms(uid, existing, *, component='stt_live_session'):
     if not enabled():
         return existing
     try:
         vocabulary = await asyncio.wait_for(
-            run_blocking(db_executor, user_vocabulary, uid, existing, component='stt_live_session', shared_seed=True),
+            run_blocking(db_executor, user_vocabulary, uid, existing, component=component, shared_seed=True),
             timeout=KEYTERMS_TIMEOUT_SECONDS,
         )
         return vocabulary.terms()
     except Exception:
         record_fallback(
-            component='stt_live_session',
+            component=component,
             from_mode='vocabulary',
             to_mode='existing_terms',
             reason='dependency_unavailable',
             outcome='degraded',
         )
         return existing
+
+
+async def batch_custom_terms(uid: str) -> list[str]:
+    """Modulate batch ``custom_terms`` for one unit: the same vocabulary, preferences read here.
+
+    Off or a slow/failed read sends no terms, which is today's request exactly.
+    """
+    return await keyterms(uid, None, component='batch_provider_stt') or []

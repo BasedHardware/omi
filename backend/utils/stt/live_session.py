@@ -410,10 +410,14 @@ class LiveChainSession:
                         language,
                         profile=host.language_profile,
                         idle_budget=getattr(self.receiver, 'soniox_idle_budget', None),
-                        context_terms=keywords if vocabulary_stt_enabled() else None,
                     )
                 elif service == st.STTService.modulate:
-                    raw = await connect_modulate(callback, sample_rate, language)
+                    raw = await connect_modulate(
+                        callback,
+                        sample_rate,
+                        language,
+                        custom_terms=keywords if vocabulary_stt_enabled() else None,
+                    )
                 else:
                     raw = await st.process_audio_dg(
                         callback,

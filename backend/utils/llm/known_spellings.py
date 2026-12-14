@@ -154,7 +154,11 @@ def conversation_known_spellings(uid: str) -> str:
     if cache is not None and uid in cache:
         return cache[uid]
     vocabulary = user_vocabulary(uid, component='conversation_processing')
-    block = render_known_spellings([*vocabulary.explicit, *vocabulary.memory], vocabulary.people)
+    # The renderer interleaves its sources, so an explicit spelling ('NIK') must win over the
+    # same People name ('Nik') before interleaving, as it does for STT keyterms.
+    explicit = {_name(row.get('spelling')).casefold() for row in vocabulary.explicit}
+    people = [row for row in vocabulary.people if _name(row.get('name')).casefold() not in explicit]
+    block = render_known_spellings([*vocabulary.explicit, *vocabulary.memory], people)
     if cache is not None:
         cache[uid] = block
     return block

@@ -1,4 +1,4 @@
-"""One per-user vocabulary feeds live STT keyterms, Soniox context terms and notes spellings."""
+"""One per-user vocabulary feeds STT keyterms, Modulate custom terms and notes spellings; never Soniox."""
 
 import asyncio
 import json
@@ -10,6 +10,7 @@ import pytest
 from utils import dream_vocabulary
 from utils.llm import known_spellings as vocab
 from utils.stt import live_session
+from utils.stt import modulate_batch
 from utils.stt import soniox
 from utils.stt import streaming as st
 
@@ -86,6 +87,14 @@ def test_notes_block_reads_the_same_sources(sources):
     for spelling in ('Vesper Line', 'Multica', 'Multicast', 'Aryan Gupta', 'Quorbi Line'):
         assert spelling in block
     sources.preferences.assert_called_once_with(UID)
+
+
+def test_notes_block_keeps_the_explicit_spelling_over_the_same_people_name(sources):
+    # The renderer interleaves sources: without resolving first, People 'Nik' would beat explicit 'NIK'.
+    sources.preferences.return_value = {'vocabulary': ['Omi', 'NIK']}
+    sources.people.return_value = [{'name': 'Nik'}, {'name': 'Aryan Gupta'}]
+    block = vocab.conversation_known_spellings(UID)
+    assert '"NIK"' in block and '"Nik"' not in block and 'Aryan Gupta' in block
 
 
 def test_memory_seed_kill_switch_skips_the_memory_read(sources, monkeypatch):
@@ -169,14 +178,6 @@ async def test_slow_vocabulary_never_holds_a_connect(monkeypatch):
     fallback.assert_called_once()
 
 
-def test_soniox_context_terms_keep_leading_terms_inside_the_budget():
-    terms = ['Omi', 'Vesper Line'] + [f'Term{i:03d}' for i in range(100)]
-    kept = soniox.soniox_context_terms(terms)
-    assert kept[:2] == ['Omi', 'Vesper Line']
-    assert sum(len(term) for term in kept) <= soniox.SONIOX_CONTEXT_TERMS_MAX_CHARACTERS
-    assert soniox.soniox_context_terms(None) == [] == soniox.soniox_context_terms(['', '  '])
-
-
 async def _soniox_config(**kwargs) -> dict:
     ws = AsyncMock()
     with (
@@ -189,10 +190,108 @@ async def _soniox_config(**kwargs) -> dict:
 
 
 @pytest.mark.asyncio
-async def test_live_soniox_request_payload_carries_context_terms():
-    config = await _soniox_config(context_terms=['Omi', 'Vesper Line', 'Multica'])
-    assert config['context'] == {'terms': ['Omi', 'Vesper Line', 'Multica']}
+async def test_soniox_never_receives_vocabulary():
+    # David 2026-12-14: Soniox bills context tokens per config frame, so Omi sends it no vocabulary.
     assert 'context' not in await _soniox_config()
+    with pytest.raises(TypeError):
+        await _soniox_config(context_terms=['Omi'])
+
+
+def test_modulate_custom_terms_stay_inside_velma_limits():
+    terms = ['Omi', 'Vesper Line', '', '  ', None] + [f'Term{i:04d}' + 'x' * 40 for i in range(1500)]
+    kept = modulate_batch.modulate_custom_terms(terms)
+    assert kept[:2] == ['Omi', 'Vesper Line'] and '' not in kept
+    assert len(kept) <= modulate_batch.MODULATE_CUSTOM_TERMS_MAX
+    assert len(json.dumps(kept, ensure_ascii=False)) < modulate_batch.MODULATE_CUSTOM_TERMS_MAX_CHARACTERS
+    assert modulate_batch.modulate_config(None) is None and modulate_batch.modulate_config(['', ' ']) is None
+    assert json.loads(modulate_batch.modulate_config(['Zoë'])) == {'custom_terms': ['Zoë']}
+
+
+async def _modulate_batch_request(monkeypatch, **kwargs) -> dict:
+    import httpx
+
+    monkeypatch.setenv('MODULATE_API_KEY', 'synthetic-not-a-key')
+    monkeypatch.setenv('STT_PRERECORDED_VENDOR_FAIL_FAST', 'false')
+    seen = {}
+
+    def handler(request):
+        seen['body'] = request.content.decode('latin-1')
+        body = {
+            'text': 'synthetic',
+            'duration_ms': 1000,
+            'utterances': [{'text': 'hi', 'start_ms': 0, 'duration_ms': 500, 'speaker': 1}],
+        }
+        return httpx.Response(200, json=body)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        await modulate_batch.modulate_batch_async(b'\0\0' * 16000, language='ar', client=client, **kwargs)
+    return seen
+
+
+@pytest.mark.asyncio
+async def test_modulate_batch_request_payload_carries_custom_terms(monkeypatch):
+    seen = await _modulate_batch_request(monkeypatch, custom_terms=['Omi', 'Vesper Line'])
+    assert 'name="config"' in seen['body'] and '{"custom_terms": ["Omi", "Vesper Line"]}' in seen['body']
+    assert 'name="speaker_diarization"' in seen['body']
+    assert 'name="config"' not in (await _modulate_batch_request(monkeypatch))['body']
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('service', ['modulate', 'soniox'])
+@pytest.mark.parametrize('switch', ['true', 'false'])
+async def test_batch_provider_stage_sends_the_vocabulary_to_modulate_only(sources, monkeypatch, service, switch):
+    from config.batch_pipeline import Priority
+    from utils.batch_pipeline import provider_stt
+    from utils.batch_pipeline.contracts import WorkItem
+
+    monkeypatch.setenv('DREAM_AGENT_VOCABULARY_STT', switch)
+    seen = []
+
+    async def vendor(service, wav, duration, language, custom_terms=None):
+        seen.append(custom_terms)
+        return [{'text': 'synthetic', 'timestamp': [0.0, 1.0], 'speaker': 'SPEAKER_01'}], 'ar'
+
+    monkeypatch.setattr(provider_stt, '_vendor_words', vendor)
+    item = WorkItem('unit', UID, 1700000000.0, 'gs://synthetic/pcm', 2.0, Priority.FRESH)
+    inspected = (b'\0\0' * 16000 * 2, 2.0, [{'start': 0.0, 'end': 2.0}])
+    await provider_stt.transcribe_async(item, 'ar', inspected, service=service)
+    if service == 'soniox':
+        assert seen == [None]
+    elif switch == 'false':
+        assert seen == [[]]
+    else:
+        assert seen[0][:3] == ['Vesper Line', 'Nik', 'Multica'] and 'Aryan Gupta' in seen[0]
+
+
+@pytest.mark.asyncio
+async def test_slow_batch_vocabulary_sends_no_terms(monkeypatch):
+    monkeypatch.delenv('DREAM_AGENT_VOCABULARY_STT', raising=False)
+    monkeypatch.setattr(dream_vocabulary, 'KEYTERMS_TIMEOUT_SECONDS', 0.01)
+
+    async def slow(*args, **kwargs):
+        await asyncio.sleep(1)
+
+    monkeypatch.setattr(dream_vocabulary, 'run_blocking', slow)
+    with patch.object(dream_vocabulary, 'record_fallback') as fallback:
+        assert await dream_vocabulary.batch_custom_terms(UID) == []
+    assert fallback.call_args.kwargs['component'] == 'batch_provider_stt'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('terms', [['Omi', 'Vesper Line'], None])
+async def test_live_modulate_sends_custom_terms_as_the_first_frame(monkeypatch, terms):
+    ws = AsyncMock()
+    with (
+        patch.object(st.websockets, 'connect', new=AsyncMock(return_value=ws)),
+        patch.object(st, 'SafeModulateSocket', MagicMock()) as socket,
+        patch.dict('os.environ', {'MODULATE_API_KEY': 'synthetic-key'}),
+    ):
+        await st.process_audio_modulate(lambda _s: None, 16000, 'en', custom_terms=terms)
+    if terms:
+        assert json.loads(ws.send.await_args.args[0]) == {'custom_terms': terms}
+        socket.assert_called_once()  # audio only starts once the config frame is sent
+    else:
+        ws.send.assert_not_awaited()
 
 
 def _receiver():
@@ -214,22 +313,36 @@ def _receiver():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('switch', ['true', 'false'])
-async def test_managed_live_session_sends_the_vocabulary_to_soniox(monkeypatch, switch):
+async def test_managed_live_session_sends_the_vocabulary_to_modulate_not_soniox(monkeypatch, switch):
     monkeypatch.setenv('DREAM_AGENT_VOCABULARY_STT', switch)
     monkeypatch.setenv('SONIOX_API_KEY', 'synthetic')
-    monkeypatch.setattr(st, 'stt_service_models', ['soniox'])
+    monkeypatch.setenv('MODULATE_API_KEY', 'synthetic')
     monkeypatch.setattr(live_session, 'should_initialize_vad_gate', lambda **kwargs: False)
     monkeypatch.setattr(
         live_session, 'keyterms', AsyncMock(side_effect=lambda uid, existing: [*existing, 'Multica', 'Aryan Gupta'])
     )
-    seen = []
+    seen = {}
 
-    async def connect(*args, **kwargs):
-        seen.append(kwargs.get('context_terms'))
-        return SimpleNamespace(is_connection_dead=False, finish=lambda: None)
+    def connect(name):
+        async def fake(*args, **kwargs):
+            seen[name] = kwargs
+            return SimpleNamespace(is_connection_dead=False, finish=lambda: None)
 
-    monkeypatch.setattr(st, 'process_audio_soniox', connect)
+        return fake
+
+    monkeypatch.setattr(st, 'process_audio_soniox', connect('soniox'))
+    monkeypatch.setattr(live_session, 'connect_modulate', connect('modulate'))
+    monkeypatch.setattr(st, 'stt_service_models', ['soniox'])
+    monkeypatch.setattr(st, 'modulate_is_configured_fallback', lambda language: True)
+
+    async def chain(*, connect_soniox, connect_modulate, **kwargs):
+        # The configured chain dials both legs through the session's own constructors.
+        await connect_soniox()
+        return await connect_modulate(), st.STTService.modulate
+
+    monkeypatch.setattr(st, 'connect_stt_socket_with_fallback', chain)
     socket = await live_session.LiveChainSession(_receiver()).connect(16000)
     socket.finish()
+    assert 'context_terms' not in seen['soniox']
     expected = ['Omi', 'Vesper Line', 'Multica', 'Aryan Gupta'] if switch == 'true' else None
-    assert seen == [expected]
+    assert seen['modulate'] == {'custom_terms': expected}

@@ -13,7 +13,7 @@ import os
 import random
 import threading
 import time
-from typing import Any, Callable, Dict, Final, List, Optional, Sequence
+from typing import Any, Callable, Dict, Final, List, Optional
 
 import websockets
 
@@ -72,13 +72,6 @@ WORD_SETTLED_SECONDS: Final = 1.0
 # as 408 request_timeout unless we fill the gap ourselves.
 SONIOX_KEEPALIVE_SECONDS: Final = 10.0
 SONIOX_CONNECT_RETRY_DEADLINE_SECONDS: Final = 5.0
-# Soniox bills context as input text tokens (https://soniox.com/pricing) on every
-# config frame, idle reopens included; the provider limit is 8,000 tokens
-# (https://docs.soniox.com/stt/concepts/context). Names tokenize at ~2.5 chars per
-# token or better, so 240 characters stays under ~100 tokens: ~44k daily config
-# frames (29.7k connects + 14.0k idle reopens, 2026-12-14) at $4/M is <= ~$18/day
-# even if every session filled the budget.
-SONIOX_CONTEXT_TERMS_MAX_CHARACTERS: Final = 240
 SONIOX_CONNECT_RETRY_DELAYS: Final = (0.35, 0.8, 1.6)
 SONIOX_RATE_LIMIT_ERROR_LOG_SECONDS: Final = 300.0
 # Compared against time.monotonic(), which counts from boot: a 0.0 start would mute the
@@ -104,20 +97,6 @@ _SONIOX_BUDGET_ERROR_TYPES: Final = frozenset(
         'project_monthly_budget_exhausted',
     }
 )
-
-
-def soniox_context_terms(terms: Sequence[str] | None) -> list[str]:
-    """Leading terms that fit the per-frame character budget; callers order by authority."""
-    kept: list[str] = []
-    size = 0
-    for term in terms or ():
-        if not isinstance(term, str) or not term.strip():
-            continue
-        if size + len(term) > SONIOX_CONTEXT_TERMS_MAX_CHARACTERS:
-            break
-        kept.append(term)
-        size += len(term)
-    return kept
 
 
 def soniox_death_reason(error_code: Any, error_type: Any, error_message: Any = None) -> str:
@@ -928,7 +907,6 @@ async def process_audio_soniox(
     *,
     profile: LiveLanguageProfile | None = None,
     idle_budget: SonioxIdleBudget | None = None,
-    context_terms: Sequence[str] | None = None,
 ) -> STTSocket:
     api_key = os.getenv('SONIOX_API_KEY')
     if not api_key:
@@ -955,9 +933,11 @@ async def process_audio_soniox(
     hints = soniox_hints(language, profile)
     if hints:
         config['language_hints'] = hints
-    terms = soniox_context_terms(context_terms)
-    if terms:
-        config['context'] = {'terms': terms}
+    # Omi never sends custom vocabulary to Soniox: no ``context`` (terms, text or general)
+    # here or in batch (David 2026-12-14). Soniox bills context as input tokens on every
+    # request and every config frame, idle reopens included (https://soniox.com/pricing).
+    # The per-user vocabulary goes to Modulate ``custom_terms`` (no fee) and the notes
+    # "Known spellings" block instead; see utils/dream_vocabulary.py.
     rejected = (
         profile.primary
         if profile and profile.in_scope and profile.multi and profile.primary_group == 'non_en'
