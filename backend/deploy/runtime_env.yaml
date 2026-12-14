@@ -5322,7 +5322,7 @@ environments:
               value: 39o4cj6tj7rcgcoy_chat_files
             BUCKET_MEMORIES_RECORDINGS:
               category: storage_retention
-              value: memories-recordings
+              value: ''
             BUCKET_OMIGLASS:
               category: storage_retention
               value: omi_glass_images

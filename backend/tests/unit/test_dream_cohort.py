@@ -55,7 +55,7 @@ def test_release_channel_hint_does_not_control_all_user_eligibility(monkeypatch)
     assert eligible('synthetic-authed-user', user)
 
 
-@pytest.mark.parametrize('wipe_status', ['pending_deletion', 'pending', 'running', 'completed', None])
+@pytest.mark.parametrize('wipe_status', ['pending_deletion', 'pending', 'running', 'completed', None, 123])
 def test_release_channel_refuses_and_does_not_recreate_deleted_user_doc(monkeypatch, wipe_status):
     monkeypatch.setenv('DREAM_AGENT_ENABLED', 'true')
     db = StrictFirestore()

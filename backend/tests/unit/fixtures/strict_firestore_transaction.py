@@ -528,7 +528,7 @@ class StrictFirestoreTransaction:
         payload = deepcopy(data)
         self.sets.append((ref.path, payload))
         if merge:
-            if (ref.path[0] in ('app_review_config', 'legal_holds', 'users') and len(ref.path) == 2) or (
+            if (ref.path[0] in ('app_review_config', 'legal_holds') and len(ref.path) == 2) or (
                 len(ref.path) == 4
                 and ref.path[0] == 'users'
                 and ref.path[2] in ('memory_historical_overrides', 'summary_auto_retry')
@@ -542,6 +542,19 @@ class StrictFirestoreTransaction:
                 prior = deepcopy(self._database.rows.get(ref.path) or {})
                 prior.update(payload)
                 self._database.rows[ref.path] = prior
+            elif ref.path[0] == 'users' and len(ref.path) == 2:
+                # Firestore merge=True recursively merges nested maps while replacing
+                # scalar/list leaves, matching emulator behavior for users/{uid} writes.
+                def _deep_merge(base: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
+                    merged = deepcopy(base)
+                    for key, value in patch.items():
+                        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+                            merged[key] = _deep_merge(merged[key], value)
+                        else:
+                            merged[key] = deepcopy(value)
+                    return merged
+
+                self._database.rows[ref.path] = _deep_merge(self._database.rows.get(ref.path) or {}, payload)
             elif set(data) == {'generation'} and isinstance(data['generation'], Increment):
                 # Proven by fsr_people_generation_emulator_test.py: set+Increment
                 # without merge replaces the counter and repeatedly stores 1.
