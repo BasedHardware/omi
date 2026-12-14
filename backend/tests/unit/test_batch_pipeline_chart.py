@@ -549,6 +549,25 @@ def worker_envs(result):
     return envs
 
 
+def test_production_workers_send_only_admission_to_the_integration_audience_it_serves():
+    # SCA-5987 Track 1A: authorize-compute on backend-integration, whose admission audience is its own URL;
+    # every other worker RPC stays on backend-sync.
+    result = render_prod()
+    assert result.returncode == 0, result.stderr
+    overlay = yaml.safe_load((CHART.parents[1] / 'deploy/runtime_env/prod.overlay.yaml').read_text())['overlay']
+    integration = overlay['cloud_run']['services']['backend-integration']['env']
+    admission = 'https://backend-integration-hhibjajaja-uc.a.run.app'
+    for name, env in worker_envs(result).items():
+        assert env['BATCH_PIPELINE_ADMISSION_API_URL'] == admission, name
+        assert env['BATCH_PIPELINE_API_URL'] == 'https://backend-sync-hhibjajaja-uc.a.run.app', name
+    assert integration['BATCH_PIPELINE_ADMISSION_AUDIENCE']['value'] == admission
+    unset = render_prod('--set-string', 'admissionApiUrl=')
+    assert unset.returncode == 0, unset.stderr
+    assert all(not env['BATCH_PIPELINE_ADMISSION_API_URL'] for env in worker_envs(unset).values())
+    plain = render_prod('--set-string', 'admissionApiUrl=http://backend-integration.invalid')
+    assert plain.returncode != 0 and 'admissionApiUrl must be an HTTPS service base' in plain.stderr
+
+
 def test_production_workers_read_the_flag_store_the_serving_roles_read():
     # commit_wake is decided per owner on the worker and on the serving backend: both must read one store.
     result = render_prod()
