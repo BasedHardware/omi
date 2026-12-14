@@ -124,8 +124,7 @@ class OmiBleForegroundService : Service() {
                 // re-emits ready (link already up) or forces a fresh attempt so a
                 // stuck autoConnect=true passive scan doesn't silently swallow it.
                 Log.d(TAG, "startService($caller): service running, routing connect request for $deviceAddress")
-                if (caller == "Dart" && OmiBleManager.instance.savedReconnect.isEnabled(deviceAddress)) inst.manageDevice(deviceAddress, requiresBond)
-                else inst.onConnectRequest(deviceAddress, requiresBond, caller)
+                inst.onConnectRequest(deviceAddress, requiresBond, caller)
                 return
             }
 
@@ -437,34 +436,32 @@ class OmiBleForegroundService : Service() {
 
     // ── Managed device lifecycle ──
 
-    fun manageDevice(address: String, requiresBond: Boolean) {
-        val addr = address.uppercase()
-        Log.i(TAG, "manageDevice: $addr (requiresBond=$requiresBond)")
-        if (bleManager.savedReconnect.isBlocked(addr)) return
-
+    private fun prepareManagedDevice(addr: String, requiresBond: Boolean): Boolean {
         getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
             .putString(PREFS_KEY, "$addr|$requiresBond")
             .putBoolean(PREFS_USER_DISCONNECTED, false)
             .apply()
 
-        if (!isBluetoothEnabled) {
-            managedDevices[addr] = ManagedDevice(address = addr, requiresBond = requiresBond)
-            updateNotification("Bluetooth is off")
-            return
-        }
+        if (isBluetoothEnabled) return true
+        val managed = managedDevices.getOrPut(addr) { ManagedDevice(addr, requiresBond) }
+        if (requiresBond) managed.requiresBond = true
+        updateNotification("Bluetooth is off")
+        return false
+    }
+
+    private fun manageDevice(address: String, requiresBond: Boolean) {
+        val addr = address.uppercase()
+        Log.i(TAG, "manageDevice: $addr (requiresBond=$requiresBond)")
+        if (bleManager.savedReconnect.isBlocked(addr)) return
+        if (!prepareManagedDevice(addr, requiresBond)) return
 
         if (bleManager.isPeripheralConnected(addr)) {
             adoptConnectedDevice(addr, requiresBond)
             return
         }
 
-        val existing = managedDevices[addr]
-        if (existing != null) {
-            if (existing.pairingLost && bleManager.savedReconnect.isEnabled(addr)) return
-            if (requiresBond && !existing.requiresBond) existing.requiresBond = true
-            // Don't interfere with pending GATT connection or scheduled retry
-            if (existing.currentGattHash != null || existing.pendingReconnect != null) return
-            triggerReconnection(addr, "re-manage")
+        if (managedDevices.containsKey(addr)) {
+            forceReconnect(addr, requiresBond, "re-manage")
             return
         }
 
@@ -560,6 +557,10 @@ class OmiBleForegroundService : Service() {
      */
     fun onConnectRequest(address: String, requiresBond: Boolean, source: String) {
         val addr = address.uppercase()
+        if (bleManager.savedReconnect.isBlocked(addr)) return
+        if (source == "Dart" && bleManager.savedReconnect.isEnabled(addr)) {
+            if (!prepareManagedDevice(addr, requiresBond)) return
+        }
         if (source != "Dart" && bleManager.cccdReconnectPolicy.isExhausted(addr)) {
             reportCccdRecovery(addr, "restored", exhausted = true)
             return
@@ -575,9 +576,8 @@ class OmiBleForegroundService : Service() {
 
     /**
      * Take ownership of a link that is already up and re-emit device-ready so Dart
-     * adopts it. Deliberately does not touch the managed-device or user-disconnected
-     * prefs — only manageDevice() owns those, so a CompanionDeviceManager appear
-     * event can never resurrect a device the user explicitly disconnected.
+     * adopts it. Leave preferences alone here so a CompanionDeviceManager appear
+     * event cannot resurrect a device the user explicitly disconnected.
      */
     private fun adoptConnectedDevice(address: String, requiresBond: Boolean) {
         val addr = address.uppercase()
@@ -594,8 +594,8 @@ class OmiBleForegroundService : Service() {
     }
 
     /**
-     * The OS has confirmed the device is in range right now, so abandon any stuck
-     * autoConnect=true passive scan and force a fresh connection attempt.
+     * A GATT can be parked on autoConnect without a live link. Replace it and
+     * cancel any scheduled retry before starting a fresh attempt.
      */
     private fun forceReconnect(address: String, requiresBond: Boolean, source: String) {
         val addr = address.uppercase()
@@ -607,6 +607,7 @@ class OmiBleForegroundService : Service() {
                 null
             }
             if (managed != null) {
+                if (managed.pairingLost && bleManager.savedReconnect.isEnabled(addr)) return
                 if (requiresBond && !managed.requiresBond) managed.requiresBond = true
                 // Cancel any pending retry so it doesn't race with the fresh attempt
                 managed.pendingReconnect?.let { handler.removeCallbacks(it) }
