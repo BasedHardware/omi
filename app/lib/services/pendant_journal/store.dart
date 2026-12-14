@@ -106,10 +106,15 @@ class PendantJournalStore {
         return true;
       });
 
-  // A firmware End records only an independently witnessed frame boundary.
+  // The pendant's End marker witnesses the frame boundary itself: firmware sets
+  // it to next_packet - 1 only after push_to_gatt has sent every notification of
+  // the frame (end_checkpoint_marker), so [counter] is a frame's last
+  // notification at any negotiated MTU, even when the fragment floor cannot
+  // tell (a single 94-498 byte notification at MTU > 100).
   bool endAt(int source, int counter) => _transaction(() {
         _db.execute(
-            'UPDATE sources SET closed=1,end_state=1 WHERE id=? AND closed=0 AND counter=? AND fragment IS NULL',
+            'UPDATE sources SET next=CASE WHEN fragment IS NULL THEN next ELSE next+1 END,fragment=NULL,'
+            'closed=1,end_state=1 WHERE id=? AND closed=0 AND counter=?',
             [source, counter]);
         return _db.updatedRows == 1;
       });

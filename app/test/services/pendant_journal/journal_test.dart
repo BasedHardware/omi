@@ -113,7 +113,6 @@ void main() {
   test('End waits for a short Opus fragment and the next epoch starts at ordinal zero', () {
     final source = store.start(key, fragmentFloor: 94);
     expect(store.append(source, 9, 0, [0xf8, ...List.filled(93, 0xff)]), isTrue);
-    expect(store.endAt(source, 9), isFalse);
     expect(store.nextEnd(key.owner, key.generation), isNull);
     expect(store.append(source, 10, 1, List.filled(66, 0xfe)), isTrue);
     expect(store.endAt(source, 10), isTrue);
@@ -130,6 +129,17 @@ void main() {
     final nextEnd = store.nextEnd(key.owner, key.generation)!;
     expect(nextEnd, containsPair('epoch', nextKey.epoch));
     expect(nextEnd, containsPair('end', 1));
+  });
+  // Fix check on f44dfc49 (F2): at MTU 512 a 120-byte frame is one notification
+  // at or above the 94-byte floor, so only the pendant marker proves its end.
+  test('the End marker records the End of a large single-notification frame', () {
+    final source = store.start(key, fragmentFloor: 94);
+    final frame = [0xf8, ...List.filled(119, 1)];
+    expect(store.append(source, 6, 0, frame), isTrue);
+    expect(store.append(source, 7, 0, frame), isTrue);
+    expect(store.endAt(source, 7), isTrue);
+    expect(store.nextEnd(key.owner, key.generation), containsPair('end', 2));
+    expect(store.nextPage(key.owner, key.generation, live: false).single.count, 2);
   });
   test('gaps keep ambiguous original without promising a completed frame', () {
     final source = store.start(key);
