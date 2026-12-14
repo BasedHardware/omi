@@ -752,6 +752,9 @@ def test_the_real_callback_takes_the_summary_only_trigger_and_sends_no_webhook(m
 def test_the_trigger_assesses_relevance_and_takes_the_summary_only_seam():
     mode = PROCESSING_MODES[ProcessingTrigger.HELD_BACKLOG_SUMMARY]
     assert (mode.run_now, mode.reprocess, mode.relevance) == (True, True, RelevancePolicy.ASSESS)
+    from utils.conversation_relevance_labels import DECISION_TRIGGERS
+
+    assert ProcessingTrigger.HELD_BACKLOG_SUMMARY.value in DECISION_TRIGGERS  # Attributable, valid when stored.
     assert reprocess_trigger() is ProcessingTrigger.SYNC_UPDATE
     with held_summary_authorized():
         assert reprocess_trigger() is ProcessingTrigger.HELD_BACKLOG_SUMMARY
