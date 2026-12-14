@@ -257,26 +257,35 @@ class PendantJournal {
     final authorized = _allowed;
     final eligible = _eligible;
     final stream = _stream;
-    final revision = _revision;
     if (key == null ||
         authorized == null ||
         eligible == null ||
         stream == null ||
-        !identical(controller, _controller)) {
+        !identical(controller, _controller) ||
+        !authorized()) {
       return;
     }
-    bool current() => revision == _revision && _source == null && authorized() && currentSocket();
-    final offer = await register(key.owner, key.device, current);
-    if (!current()) return;
-    if (offer == null) {
-      _renewal = Timer(const Duration(seconds: 10), () {
-        if (current()) unawaited(renewAfterEnd(controller, currentSocket: currentSocket));
-      });
-      return;
-    }
+    await _renew(controller, key, eligible, stream, currentSocket);
+  }
+
+  // Retries until this socket has a writer again: a failed registration and a
+  // failed re-advertisement (probe refused, storage full, transport error) both
+  // leave _source null. advertise() bumps the revision, so the retry is keyed
+  // on the controller, eligibility and socket instead of the old writer.
+  Future<void> _renew(Object controller, JournalKey key, bool Function() eligible, bool Function() stream,
+      bool Function() currentSocket) async {
+    bool live() => _source == null && identical(controller, _controller) && eligible() && currentSocket();
+    final offer = await register(key.owner, key.device, live);
     // The new epoch gets its own writer. Both epochs remain drainable by owner
     // and generation, including the terminal short page of the earlier epoch.
-    await advertise(controller, offer, owner: key.owner, device: key.device, eligible: eligible, stream: stream);
+    if (offer != null && live()) {
+      await advertise(controller, offer, owner: key.owner, device: key.device, eligible: eligible, stream: stream);
+    }
+    if (!live()) return;
+    _renewal?.cancel();
+    _renewal = Timer(const Duration(seconds: 10), () {
+      if (live()) unawaited(_renew(controller, key, eligible, stream, currentSocket));
+    });
   }
 
   void _sealWriter() {
