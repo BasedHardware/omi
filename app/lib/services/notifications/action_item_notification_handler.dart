@@ -12,11 +12,13 @@ class ActionItemNotificationHandler {
 
   /// Stable notification ID for a task. `String.hashCode` is salted per process,
   /// so a reminder scheduled before a restart could not be cancelled after it.
-  /// FNV-1a, kept to 31 bits because both platforms store a signed 32-bit int.
+  /// 32-bit FNV-1a, kept to 31 bits because both platforms store a signed 32-bit int.
   static int notificationIdFor(String actionItemId) {
-    var hash = 0x811c9dc5;
+    const offsetBasis = 2166136261;
+    const prime = 16777619;
+    var hash = offsetBasis;
     for (final unit in actionItemId.codeUnits) {
-      hash = ((hash ^ unit) * 0x01000193) & 0xffffffff;
+      hash = ((hash ^ unit) * prime) & 0xffffffff;
     }
     return hash & 0x7fffffff;
   }
