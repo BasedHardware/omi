@@ -26,7 +26,7 @@ from google.cloud.firestore_v1 import FieldFilter
 from config.batch_pipeline_retention import LIFECYCLE_SECONDS
 from config.policy import sweep_age
 from database.outbox import Claim, EnqueueResult, OutboxKind, Outcome, SweepCounts
-from utils.batch_pipeline.input_retention import invalid_staged_clock, staged_enqueue
+from utils.batch_pipeline.input_retention import age_deleted, invalid_staged_clock, staged_enqueue
 from utils.observability.queue_flow import record_queue_rows
 from utils.observability.sweep_age import skip_ancient
 
@@ -36,6 +36,7 @@ _TOKEN = re.compile('[0-9a-f]{32}')
 OPEN, CLOSED = 'open', 'closed'
 TASK_PREFIX = 'pst'
 OUTBOX_SUFFIX = '_provider_stt_outbox'
+HOLD_REASONS = ('funding_hold', 'vendor_hold')
 RUNNING_RECOVERY_PAGE_SIZE = 25
 # Held jobs are cheap to page (one field read each); 100 per two-minute pass rotates ~3,000 holds an hour.
 HELD_RECOVERY_PAGE_SIZE = 100
@@ -93,14 +94,16 @@ def _held_overdue(job: Mapping[str, Any], now: float) -> bool:
 
 
 def _held_inside_retention(job: Mapping[str, Any], now: float) -> bool:
-    """The staged audio is provably inside the lifecycle, by the input-retention contract's staging clock.
+    """The staged audio is provably kept, or inside the lifecycle by the input-retention contract's staging clock.
 
     ``staged_enqueue`` prefers ``audio_staged_at`` and falls back to the legacy enqueue time; an invalid staging
-    clock, audio outside the staging bucket, or audio staged at or past the lifecycle is not provable, so the hold
-    is left for its owner's expiry instead of re-armed.
+    clock, audio outside the staging bucket, or ``session-staging/`` audio at or past the lifecycle is not provable,
+    so the hold is left for its owner's expiry instead of re-armed.
     """
     staged = staged_enqueue(dict(job))
-    return not invalid_staged_clock(dict(job)) and staged is not None and now - staged < LIFECYCLE_SECONDS
+    if invalid_staged_clock(dict(job)) or staged is None:
+        return False
+    return not age_deleted(dict(job)) or now - staged < LIFECYCLE_SECONDS
 
 
 def _held_recoverable(job: Mapping[str, Any], now: float) -> bool:
@@ -114,7 +117,7 @@ def _rearm_wake(row: Row, now: float) -> Row:
 def _flow_events(old: Row | None, new: Row | None) -> tuple[str, ...]:
     def membership(row):
         if row and row.get('state') == OPEN:
-            return 'parked' if row.get('deferred_reason') in ('funding_hold', 'vendor_hold') else 'live'
+            return 'parked' if row.get('deferred_reason') in HOLD_REASONS else 'live'
         return None
 
     before, after = membership(old), membership(new)
@@ -434,7 +437,8 @@ class FirestoreProviderSttOutbox:
                     continue
                 if not _ready_to_rewake(row, now):
                     continue
-                if skip_ancient(row, 'provider-stt', now=now):
+                # A hold's audio is kept, so its lost wake is recovered at any age (#27930).
+                if row.get('deferred_reason') not in HOLD_REASONS and skip_ancient(row, 'provider-stt', now=now):
                     continue
                 if row.get('lease_token'):
                     expired += 1

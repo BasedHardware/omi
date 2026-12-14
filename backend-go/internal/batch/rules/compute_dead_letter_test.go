@@ -26,6 +26,12 @@ func TestComputeHeldExpiryRetainsCorrectCause(t *testing.T) {
 		{"staging one instant early", func(r *ComputeHeldRow) {
 			r.StagedAt, r.HeldDeadline = r.StagedAt.Add(time.Nanosecond), &tomorrow
 		}, true, true, "", false, false},
+		{"kept staging never expires by age", func(r *ComputeHeldRow) {
+			r.AgeDeleted, r.HeldDeadline = false, &tomorrow
+		}, true, true, "", false, false},
+		{"kept allowance staging never expires by age", func(r *ComputeHeldRow) {
+			r.State, r.InputLeg, r.AllowanceStaging, r.AgeDeleted = ExpiredUnfunded, StagingAllowance, true, false
+		}, true, true, "", false, false},
 		{"active intent is not dormant", func(r *ComputeHeldRow) { r.DormantGPU = false }, true, true, "", false, false},
 		{"ambiguous paid always held", func(r *ComputeHeldRow) { r.AmbiguousPaid = true }, true, true, "", false, false},
 		{"privacy revocation wins", func(r *ComputeHeldRow) { r.PrivacyRevoked = true }, true, true, "", false, false},
@@ -37,7 +43,7 @@ func TestComputeHeldExpiryRetainsCorrectCause(t *testing.T) {
 			t.Parallel()
 			row := ComputeHeldRow{
 				State: Held, InputLeg: StagingGPU, AuthorityChecked: true, DormantGPU: true,
-				HeldDeadline: &now, StagedAt: now.Add(-ComputeInputWindow),
+				AgeDeleted: true, HeldDeadline: &now, StagedAt: now.Add(-ComputeInputWindow),
 			}
 			tc.edit(&row)
 			got := DecideHeldExpiry(row, now, tc.enabled, tc.stageExpiry)

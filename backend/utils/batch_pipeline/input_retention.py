@@ -47,6 +47,15 @@ def staged_enqueue(job: dict) -> float | None:
     return staged_at(job) or _clock(job.get('enqueued_at'))
 
 
+def age_deleted(job: dict) -> bool:
+    """Whether the staging bucket still deletes this input by age.
+
+    Only ``session-staging/`` has an age Delete. Every other staged input moves to Coldline and is kept,
+    so age alone never ends a piece we hold or parked (#27930).
+    """
+    return '/session-staging/' in str(job.get('audio_uri') or '')
+
+
 def invalid_staged_clock(job: dict) -> bool:
     uri = job.get('audio_uri')
     return (

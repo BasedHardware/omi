@@ -267,6 +267,24 @@ def test_sweep_age_gate_preserves_old_rows_and_counts(box, monkeypatch, age, set
         assert box.client.versions == versions
 
 
+@pytest.mark.parametrize(
+    'reason, rewoken', [('funding_hold', 1), ('vendor_hold', 1), ('not_due', 0), ('lease_held', 0)]
+)
+def test_sweep_recovers_a_lost_hold_wake_at_any_age(box, monkeypatch, reason, rewoken):
+    """A hold's audio is kept, so its row must not go silent once it is older than the age gate (#27930)."""
+    from utils.observability.sweep_age import SKIPPED
+
+    monkeypatch.setenv('BATCH_PIPELINE_SWEEP_AGE_GATE', 'on')
+    claim = box.outbox.claim_key(ROW, enqueue(box, now=100).wake_token, 100, now=101)
+    assert box.outbox.defer(claim, 200, reason, now=102)
+    box.woken.clear()
+    counter = SKIPPED.labels(queue='provider-stt', reason='max_age')
+    before = counter._value.get()
+    counts = box.outbox.sweep(now=100 + 120 * 86400)
+    assert counts.errors == 0 and counts.rewoken == rewoken
+    assert len(box.woken) == rewoken and counter._value.get() - before == 1 - rewoken
+
+
 def test_ancient_sweep_keeps_existing_privacy_discard(box, monkeypatch):
     from utils.observability.sweep_age import SKIPPED
 
