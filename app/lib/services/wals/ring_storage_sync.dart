@@ -1080,19 +1080,24 @@ class RingStorageSyncImpl implements RingStorageSync {
             ? _legacyFramed
             : null;
     Uint8List? heldRecord; // Waits for the record after it.
-    if (pass.legacyNoCaptureMute) {
+    // Old records need the pause filter on updated firmware too: the pendant's
+    // own mute covers only what the new firmware recorded.
+    final filterPauses = pass.legacyNoCaptureMute || legacyFramed != null;
+    if (filterPauses) {
       await SharedPreferencesUtil.enqueueLegacyPauseUpdate(
         (prefs, _) =>
             LegacyPauseWindowStore.sealClosedSeqEnds(prefs, custodyDeviceId, writeSeq: pass.ringInfo.writeSeq),
       );
     }
     final legacyPauseFilter = LegacyPauseRingFilter.forRead(
-      legacyNoCaptureMute: pass.legacyNoCaptureMute,
+      legacyNoCaptureMute: filterPauses,
       deviceId: custodyDeviceId,
       rtcValid: rtcValid,
       currentlyMuted: SharedPreferencesUtil().capturePolicy.muted,
       prefs: SharedPreferencesUtil.rawPreferences,
     );
+    // Under custody a dropped record is released by its empty marker, not by this shortcut.
+    final pauseSkips = legacyFramed == null ? legacyPauseFilter : null;
     bool skippedPauseGap = false;
     final legacyGuard = LegacyRingReadGuard.forRead(
         legacyFraming: pass.usesLegacyFraming,
@@ -1272,7 +1277,7 @@ class RingStorageSyncImpl implements RingStorageSync {
             for (final s in chunkSeqs) {
               if (s == provenSeq) provenSeq = s + 1;
             }
-            if (legacyPauseFilter != null) provenSeq = legacyPauseFilter.advanceProvenOverDropped(provenSeq);
+            provenSeq = pauseSkips?.advanceProvenOverDropped(provenSeq) ?? provenSeq;
             provenSeq = legacyRead?.advanceProven(provenSeq) ?? provenSeq;
             if (ringId != null && (ringDrainRecoveryEnabled || connection.ringCustodyEpoch == epoch)) {
               for (final range in contiguousRanges(chunkSeqs)) {
@@ -1452,13 +1457,29 @@ class RingStorageSyncImpl implements RingStorageSync {
         }
         final rawTs = RingProtocol.readRecordTimestamp(record);
         if (legacyPauseFilter != null &&
+            (legacyFramed == null || legacyFramed.lastWasOld) &&
             legacyPauseFilter.shouldDropRecord(
               seq: seq,
               rawTs: rawTs,
               recordTimePlausible: useRecordTime(rawTs),
             )) {
+          if (legacyFramed == null) {
+            provenSeq = legacyPauseFilter.advanceProvenOverDropped(provenSeq);
+          } else if (durableNow.any((r) => r.$1 <= seq && seq < r.$2)) {
+            if (seq == provenSeq) provenSeq = seq + 1;
+            skippedProofGap = true;
+          } else {
+            // No frames: the flush writes an indexed marker for the range, and
+            // ADVANCE releases it like any other. It never shares a chunk with audio.
+            recordSeqs.add(seq);
+            recordFps.add(null);
+            recordTimestamps.add(0);
+            recordFrameCounts.add(0);
+            recordBreaks.add(!skippedPauseGap || skippedProofGap);
+            recordRuns.add(currentRun);
+            skippedProofGap = false;
+          }
           skippedPauseGap = true;
-          provenSeq = legacyPauseFilter.advanceProvenOverDropped(provenSeq);
           continue;
         }
         // Normalize only presentation time. seq/ringId and every durability
@@ -1759,7 +1780,7 @@ class RingStorageSyncImpl implements RingStorageSync {
       Logger.debug('RingStorageSync: final flush error: $e');
     }
     if (ringDrainRecoveryEnabled) await advanceDurablePrefix('read_exit');
-    if (legacyPauseFilter != null) provenSeq = legacyPauseFilter.advanceProvenOverDropped(provenSeq);
+    provenSeq = pauseSkips?.advanceProvenOverDropped(provenSeq) ?? provenSeq;
     provenSeq = legacyRead?.advanceProven(provenSeq) ?? provenSeq;
     legacyPauseFilter?.logSummary();
     legacyGuard?.logSummary(recordsConsumed);

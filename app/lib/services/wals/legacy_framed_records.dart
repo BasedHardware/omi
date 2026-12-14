@@ -40,7 +40,7 @@ class LegacyFramedRecords {
       // Only a block filled to the reserved byte looks the same from both writers.
       final writer = !_exactFit(record)
           ? _Writer.custody
-          : previous?.writer == _Writer.legacy
+          : _follows(previous, record)
               ? _Writer.legacy
               : _Writer.unknown;
       _previous = (ringId: ringId, seq: seq, record: record, writer: writer, leftover: null);
@@ -65,6 +65,9 @@ class LegacyFramedRecords {
     }
   }
 
+  /// Whether the record decoded last is known to come from the old writer.
+  bool get lastWasOld => _previous?.writer == _Writer.legacy;
+
   static const _audio = RingProtocol.timestampBytes;
   static const _reserved = RingProtocol.recordSize - 1;
   static const _provingBytes = 8;
@@ -74,6 +77,15 @@ class LegacyFramedRecords {
   static bool _continues(int size, Uint8List next) =>
       next[_audio] == size && (_leftover(next) != null || _exactFit(next));
 
+  /// [record] continues an old record without a pause: the first new record
+  /// comes after the reboot into the new firmware.
+  static bool _follows(_Consumed? previous, Uint8List record) {
+    if (previous == null || previous.writer != _Writer.legacy) return false;
+    if (previous.leftover != null && previous.leftover != record[_audio]) return false;
+    final step = RingProtocol.readRecordTimestamp(record) - RingProtocol.readRecordTimestamp(previous.record);
+    return step >= 0 && step <= 2;
+  }
+
   /// The old writer never clears its buffer: behind the leftover size stand the
   /// bytes the previous old record has there. This needs no record behind it,
   /// so the last old record is read even when the ring ends with it.
@@ -82,10 +94,9 @@ class LegacyFramedRecords {
     final announced = previous.leftover;
     if (announced != null && announced != record[_audio]) return false;
     // A few equal bytes may be chance. They count only for a block that was
-    // announced and follows at once: the first new record comes after a reboot.
-    if (_reserved - leftover.at - 1 < _provingBytes) {
-      final step = RingProtocol.readRecordTimestamp(record) - RingProtocol.readRecordTimestamp(previous.record);
-      if (announced == null || step < 0 || step > 2) return false;
+    // announced and follows at once.
+    if (_reserved - leftover.at - 1 < _provingBytes && (announced == null || !_follows(previous, record))) {
+      return false;
     }
     for (var i = leftover.at + 1; i < RingProtocol.recordSize; i++) {
       if (record[i] != previous.record[i]) return false;

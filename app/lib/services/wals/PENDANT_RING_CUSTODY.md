@@ -422,4 +422,20 @@ refused), which are also in the diagnostics export.
 
 Residual: the last old block stays refused when the old record before it is not
 known: it is the only one left, the app restarted exactly there, or the pendant
-restarted just before it.
+restarted just before it. The same holds when the block before it was filled
+exactly and fewer than 8 bytes stand behind its final size (about 1 in 700).
+
+**Pause.** The old firmware has no capture mute, so a record known to be old goes
+through the pause filter of 3.0.20/3.0.21 whatever the pendant runs now: same
+stored windows, same one-second margin after the tap, same fallback to the
+stored position without a valid clock. A record goes by its one timestamp,
+whole. That includes exactly filled blocks right behind an old record, which the
+strict decoder accepts. All other records never meet the filter: the pendant's
+own mute covers them. A dropped record is stored as an empty marker (range only,
+no audio, nothing to upload), which is what lets ADVANCE release it.
+
+The windows (`legacyCapturePauseWindowsV1`, SharedPreferences) survive an app
+restart and a firmware update. They are gone after sign-out, after a reinstall
+or on another phone, 30 days after the pause ended, or past the newest 64
+pauses; pauses made before the app kept windows were never stored. Without a
+window that covers it a record is kept.

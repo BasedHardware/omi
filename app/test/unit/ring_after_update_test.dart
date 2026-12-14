@@ -16,6 +16,8 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/ring_protocol.dart';
+import 'package:omi/services/experiments/legacy_pause_ring_drop_gate.dart';
+import 'package:omi/services/wals/legacy_pause_filter.dart';
 import 'package:omi/services/wals/pendant_ring_custody.dart';
 import 'package:omi/services/wals/ring_custody_diagnostics.dart';
 import 'package:omi/services/wals/ring_storage_sync.dart';
@@ -64,10 +66,11 @@ class _LocalSync implements LocalWalSync {
 /// storage.c does: batches of 36 records cut into notifications that do not
 /// line up with records.
 class _Pendant implements DeviceConnection {
-  _Pendant(this.records, {this.firmware = '3.0.26'});
+  _Pendant(this.records, {this.firmware = '3.0.26', this.rtcValid = 1});
 
   final List<Uint8List> records;
   final String firmware;
+  final int rtcValid;
   int readSeq = _first;
   int epoch = 7;
   final reads = <(int, int?)>[];
@@ -100,10 +103,10 @@ class _Pendant implements DeviceConnection {
 
   @override
   Future<RingStatus?> getRingStatus() async =>
-      RingStatus(usedBytes: 0, unreadPackets: writeSeq - readSeq, freeBytes: 0, rtcValid: 1);
+      RingStatus(usedBytes: 0, unreadPackets: writeSeq - readSeq, freeBytes: 0, rtcValid: rtcValid);
 
   @override
-  Future<bool> supportsCaptureMute() async => true;
+  Future<bool> supportsCaptureMute() async => custody;
 
   static List<int> _message(int opcode, int seq, {int? status, int? count}) {
     final data = ByteData(13)..setUint8(0, opcode);
@@ -244,6 +247,8 @@ void main() {
   late Directory documents;
 
   setUp(() async {
+    SharedPreferencesUtil.capturePolicyBridgeForTesting = (method, args) async => method == 'getRevision' ? 0 : true;
+    LegacyPauseRingDropGate.readFlag = (_) => false;
     SharedPreferences.setMockInitialValues({'uid': 'owner'});
     await SharedPreferencesUtil.init();
     documents = await Directory.systemTemp.createTemp('ring_after_update_');
@@ -255,6 +260,9 @@ void main() {
   });
 
   tearDown(() async {
+    SharedPreferencesUtil.capturePolicyBridgeForTesting = null;
+    LegacyPauseRingDropGate.readFlag = null;
+    LegacyPauseWindowStore.clock = DateTime.now;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(const MethodChannel('plugins.flutter.io/path_provider'), null);
     if (documents.existsSync()) documents.deleteSync(recursive: true);
@@ -540,5 +548,174 @@ void main() {
     expect(_hash(frames), _hash(storedFrames(pendant.records)));
     expect(pendant.reads, [(_first, 36), (_first + 36, 24)]);
     await app.quit();
+  });
+
+  group('a pause made on the old firmware holds after the update', () {
+    const pausedAt = 10, resumedAt = 25;
+
+    void phoneClock(num second) => LegacyPauseWindowStore.clock =
+        () => DateTime.fromMillisecondsSinceEpoch(((_t0 + second) * 1000).round(), isUtc: true);
+
+    Future<void> tapPause(num second) async {
+      phoneClock(second);
+      await SharedPreferencesUtil().setCaptureMuted(true);
+    }
+
+    Future<void> tapResume(num second) async {
+      phoneClock(second);
+      await SharedPreferencesUtil().setCaptureMuted(false);
+    }
+
+    /// The phone's own storage, as a killed and reopened app finds it.
+    Future<void> reopenApp(num second) async {
+      phoneClock(second);
+      await SharedPreferencesUtil.init();
+    }
+
+    bool isMarker(Wal wal) => wal.filePath!.endsWith('.ring-empty');
+
+    Future<List<List<int>>> savedFrames() async => [
+          for (final wal in await saved())
+            if (!isMarker(wal)) ...await _framesOf(wal)
+        ];
+
+    /// What 3.0.21 keeps: a record goes by its one timestamp, whole. The second
+    /// of the tap stays, the second of the resume stays.
+    bool dropped(Uint8List record, {int from = pausedAt, int? to = resumedAt}) {
+      final at = RingProtocol.readRecordTimestamp(record) - _t0.toInt();
+      return at >= from + 1 && (to == null || at < to);
+    }
+
+    test('paused records are not saved, the ones before and after are, as on 3.0.21', () async {
+      await tapPause(pausedAt + 0.4);
+      await tapResume(resumedAt + 0.7);
+      await reopenApp(60);
+      final old = legacyRecords(400, seconds: _t0, offset: 1800);
+      final fresh = custodyRecords(80, seconds: _t0 + 90, offset: 2400);
+      final expected = storedFrames(old.where((r) => !dropped(r)));
+      expect(old.where(dropped).length, greaterThan(100));
+      // Blocks filled exactly pass the strict reader; they are old and paused all the same.
+      expect(old.where((r) => dropped(r) && storedFrames([r]).fold(0, (n, f) => n + f.length + 1) == 439), isNotEmpty);
+
+      final updated = _Pendant([...old, ...fresh]);
+      guardRelease(updated);
+      var app = _App(updated, window: 70);
+      expect(await app.pass(), isTrue);
+      expect(updated.readSeq, updated.writeSeq, reason: 'released with the rest');
+      expect(_hash(await savedFrames()), _hash([...expected, ...storedFrames(fresh)]));
+      for (final wal in await saved()) {
+        final range = updated.records.sublist(wal.downloadSeqStart! - _first, wal.downloadSeqEnd! - _first);
+        expect(range.map(dropped).toSet(), {isMarker(wal)}, reason: 'a saved file claims no paused record');
+        if (isMarker(wal)) {
+          expect((wal.status, wal.totalFrames), (WalStatus.synced, 0), reason: 'nothing to upload');
+          expect(await File((await Wal.getFilePath(wal.filePath))!).length(), lessThan(300));
+        } else {
+          expect(wal.timerStart, RingProtocol.readRecordTimestamp(range.first));
+        }
+      }
+      await app.quit();
+
+      await WalFileManager.saveWals([]);
+      final stayed = _Pendant(old, firmware: '3.0.21');
+      app = _App(stayed);
+      expect(await app.pass(), isTrue);
+      expect(stayed.readSeq, stayed.writeSeq);
+      expect(_hash(await savedFrames()), _hash(expected));
+      await app.quit();
+    });
+
+    test('without the filter the same paused records would be saved', () async {
+      LegacyPauseRingDropGate.readFlag = (_) => true;
+      await tapPause(pausedAt);
+      await tapResume(resumedAt);
+      final pendant = _Pendant(updatedRing(400, 10));
+      final app = _App(pendant);
+      expect(await app.pass(), isTrue);
+      await expectSaved(pendant);
+      await app.quit();
+    });
+
+    test('updated while paused and still paused: old records go, new ones are as before', () async {
+      await tapPause(pausedAt);
+      await reopenApp(70);
+      final old = legacyRecords(300, seconds: _t0);
+      final fresh = custodyRecords(40, seconds: _t0 + 90, offset: 1800);
+      final pendant = _Pendant([...old, ...fresh]);
+      guardRelease(pendant);
+      final app = _App(pendant, window: 70);
+      expect(await app.pass(), isTrue);
+      expect(pendant.readSeq, pendant.writeSeq);
+      expect(_hash(await savedFrames()),
+          _hash([...storedFrames(old.where((r) => !dropped(r, to: null))), ...storedFrames(fresh)]));
+      await app.quit();
+    });
+
+    test('a pendant without a valid clock goes by the stored position, as on 3.0.21', () async {
+      await tapPause(pausedAt);
+      await SharedPreferencesUtil.enqueueLegacyPauseUpdate((prefs, muted) =>
+          LegacyPauseWindowStore.recordPausedStartSeq(prefs, 'pendant-1', _first + 30, currentlyMuted: muted));
+      await tapResume(resumedAt); // On the new firmware, which stores no end position.
+      await reopenApp(60);
+      final old = legacyRecords(60, seconds: _t0);
+      final fresh = custodyRecords(20, seconds: _t0 + 90, offset: 360);
+      for (final firmware in ['3.0.26', '3.0.21']) {
+        await WalFileManager.saveWals([]);
+        final pendant = _Pendant([...old, if (firmware == '3.0.26') ...fresh], firmware: firmware, rtcValid: 0);
+        final app = _App(pendant, window: 25);
+        expect(await app.pass(), isTrue);
+        expect(pendant.readSeq, pendant.writeSeq);
+        expect(_hash(await savedFrames()), _hash(storedFrames([...old.take(30), if (firmware == '3.0.26') ...fresh])),
+            reason: firmware);
+        await app.quit();
+      }
+    });
+
+    test('no stored pause, or one that does not cover the record: nothing is dropped', () async {
+      for (final pause in [false, true]) {
+        await WalFileManager.saveWals([]);
+        if (pause) {
+          await tapPause(200);
+          await tapResume(300);
+        }
+        final pendant = _Pendant(updatedRing(120, 30));
+        final app = _App(pendant);
+        expect(await app.pass(), isTrue);
+        await expectSaved(pendant);
+        await app.quit();
+      }
+    });
+
+    for (final fault in ['lost notification', 'dropped link', 'app restart']) {
+      test('$fault at any point: no paused record is saved, every other one is, once', () async {
+        // 30 records before the pause, 40 in it, 21 after it, then 10 new ones.
+        final old = [
+          ...legacyRecords(30, seconds: _t0),
+          ...legacyRecords(40, seconds: _t0 + 12, offset: 180),
+          ...legacyRecords(21, seconds: _t0 + 30, offset: 420),
+        ];
+        final ring = [...old, ...custodyRecords(10, seconds: _t0 + 90, offset: 600)];
+        await tapPause(pausedAt);
+        await tapResume(resumedAt);
+        for (var at = 0; at < 180; at += 4) {
+          await WalFileManager.saveWals([]);
+          final pendant = _Pendant(List.of(ring));
+          guardRelease(pendant);
+          var app = _App(pendant, window: 100);
+          fault == 'lost notification' ? pendant.loseAt = at : pendant.dropAt = at;
+          for (var pass = 0; pass < 5 && pendant.readSeq < pendant.writeSeq; pass++) {
+            await app.pass();
+            if (fault == 'app restart') {
+              await app.quit();
+              await reopenApp(60);
+              app = _App(pendant, window: 100);
+            }
+          }
+          expect(pendant.readSeq, pendant.writeSeq, reason: 'at $at');
+          expect(_hash(await savedFrames()), _hash(storedFrames([...old.where((r) => !dropped(r)), ...ring.skip(91)])),
+              reason: 'at $at');
+          await app.quit();
+        }
+      });
+    }
   });
 }
