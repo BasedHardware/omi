@@ -75,8 +75,9 @@ def _verify_wal_stream_pcm_length(raw: bytes, pcm: bytes, metadata: dict) -> Non
     channels = int(metadata['channels'])
     packets = list(wal_packets(raw))
     sequence_count = metadata.get('sequence_count')
-    if sequence_count is not None and str(sequence_count).isdigit() and len(packets) != int(sequence_count):
-        raise ValueError('retained decoded PCM length mismatch')
+    if sequence_count is not None and str(sequence_count).lower() not in {'', 'unknown'}:
+        if not str(sequence_count).isdigit() or len(packets) != int(sequence_count):
+            raise ValueError('retained decoded PCM length mismatch')
     total_samples = sum(opus_packet_samples(packet, rate) for packet in packets)
     expected_bytes, tolerance = _expected_pcm16_mono_bytes(total_samples, rate, channels)
     if not pcm or len(pcm) % 2 or total_samples <= 0 or abs(len(pcm) - expected_bytes) > tolerance:
@@ -106,8 +107,9 @@ def _verify_opus_chunk_pcm_length(raw: bytes, pcm: bytes, metadata: dict) -> Non
     elif len(pcm) != raw_decoded_bytes:
         raise ValueError('retained decoded PCM length mismatch')
     v2_samples = metadata.get('v2_samples')
-    if v2_samples is not None and str(v2_samples).isdigit() and len(pcm) != int(v2_samples) * 2:
-        raise ValueError('retained decoded PCM length mismatch')
+    if v2_samples is not None and str(v2_samples).lower() not in {'', 'unknown'}:
+        if not str(v2_samples).isdigit() or len(pcm) != int(v2_samples) * 2:
+            raise ValueError('retained decoded PCM length mismatch')
 
 
 def decode_source(raw: bytes, ref: dict, owner_key: bytes, *, frames: list[dict] | None = None) -> bytes:
@@ -297,7 +299,10 @@ def read_reference(
             and int(metadata.get('gap_count') or 0) != 0
         ):
             frames, _ = gapped_frames(client.bucket(ref['bucket']), blob, uid, metadata=metadata, memo=memo)
-    return decode_source(raw, ref, key, frames=frames)
+    pcm = decode_source(raw, ref, key, frames=frames)
+    if source_metadata:
+        ref.pop('_retained_opus_verified', None)
+    return pcm
 
 
 _EXACT_FETCH_DECODE_REASONS: dict[str, FetchDecodeFailureReason] = {
@@ -442,7 +447,7 @@ def materialize(
         raise InvalidRetainedManifest('retained audio manifest binding mismatch')
     pcm = bytearray(round(item.duration_seconds * 16000) * 2)
     previous = 0
-    previous_key, previous_memo_key, previous_source = None, None, b''
+    previous_key, previous_memo_key, previous_source_frames, previous_source = None, None, None, b''
     memo = ReadMemo() if default_on('PRIVATE_SYNC_REQUEST_READ_MEMO_ENABLED') else None
     for ref in references:
         source_key = tuple(ref.get(name) for name in ('bucket', 'path', 'generation', 'pcm_sha256'))
@@ -454,7 +459,13 @@ def materialize(
             # settings. The output digest also binds historical entries with no
             # stored source metageneration to the verified PCM for this operation.
             memo_key = json.dumps(
-                [*source_key, ref.get('source_metageneration'), ref.get('sample_rate'), ref.get('metadata')],
+                [
+                    *source_key,
+                    ref.get('source_metageneration'),
+                    ref.get('sample_rate'),
+                    ref.get('source_frames'),
+                    ref.get('metadata'),
+                ],
                 sort_keys=True,
             )
             cached = memo.get(memo_key)
@@ -462,7 +473,11 @@ def materialize(
             source, encoded_size = cached
             if source_key != previous_key:
                 avoided('batch_pack_memo', 'payload', payload_bytes=encoded_size)
-        elif pinned and (memo_key == previous_memo_key if memo is not None else source_key == previous_key):
+        elif pinned and (
+            memo_key == previous_memo_key
+            if memo is not None
+            else (source_key == previous_key and ref.get('source_frames') == previous_source_frames)
+        ):
             source = previous_source
         else:
             loaded = dict(ref)
@@ -488,7 +503,12 @@ def materialize(
                             raise RetainedPcmDigestChanged('retained PCM digest changed')
             if memo is not None and memo_key is not None:
                 memo.put(memo_key, (source, loaded.get('_gcs_payload_bytes', 0)), len(source) + len(memo_key))
-        previous_key, previous_memo_key, previous_source = source_key if pinned else None, memo_key, source
+        previous_key, previous_memo_key, previous_source_frames, previous_source = (
+            source_key if pinned else None,
+            memo_key,
+            ref.get('source_frames') if pinned else None,
+            source,
+        )
         start, offset, frames = ref.get('start_frame'), ref.get('offset_frame'), ref.get('frames')
         if any(type(v) is not int for v in (start, offset, frames)) or start < previous or offset < 0 or frames <= 0:
             raise InvalidRetainedManifest('invalid retained audio slice')

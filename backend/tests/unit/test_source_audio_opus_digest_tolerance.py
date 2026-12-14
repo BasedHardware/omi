@@ -636,3 +636,123 @@ def test_worker_health_server_exports_retained_opus_and_fallback_metrics():
     finally:
         server.shutdown()
         server.server_close()
+
+
+@pytest.mark.skipif(not _HAS_LIBOPUS, reason='libopus not available')
+def test_read_reference_source_metadata_does_not_leak_internal_verified_marker():
+    pcm = (np.sin(np.arange(16000) * 0.1) * 4000).astype('<i2').tobytes()
+    packets = _opus_packets_from_pcm(pcm, sample_rate=16000, channels=1)
+    raw = _wal_pack(packets)
+    meta = {
+        'format': WAL_FORMAT,
+        'sample_rate': '16000',
+        'channels': '1',
+        'sequence_count': str(len(packets)),
+        'sha256': hashlib.sha256(raw).hexdigest(),
+    }
+    blob = Mock(size=len(raw), metageneration=1, metadata=meta)
+    blob.download_as_bytes.return_value = raw
+    bucket = Mock()
+    bucket.blob.return_value = blob
+    client = Mock()
+    client.bucket.return_value = bucket
+
+    ref = {'bucket': 'omi-sync', 'path': 'raw-live/uid-1/conv-1/pack-1.bin', 'generation': 1}
+    out = source_audio.read_reference(
+        client,
+        ref,
+        'uid-1',
+        'conv-1',
+        {'omi-sync'},
+        b'\x00' * 32,
+        source_metadata=True,
+    )
+    assert len(out) == len(pcm)
+    assert '_retained_opus_verified' not in ref
+
+
+@pytest.mark.skipif(not _HAS_LIBOPUS, reason='libopus not available')
+def test_materialize_memo_key_separates_distinct_source_frames():
+    pcm = (np.sin(np.arange(16000) * 0.1) * 4000).astype('<i2').tobytes()
+    packets = _opus_packets_from_pcm(pcm, sample_rate=16000, channels=1)
+    raw = _wal_pack(packets)
+    meta = {
+        'format': WAL_FORMAT,
+        'sample_rate': '16000',
+        'channels': '1',
+        'sequence_count': str(len(packets)),
+        'sha256': hashlib.sha256(raw).hexdigest(),
+    }
+    item = _work_item(duration_seconds=2.0)
+    manifest = {
+        'owner_id': item.owner_id,
+        'conversation_id': item.conversation_id,
+        'capture_at': item.capture_at,
+        'context': {},
+        'sample_rate': 16000,
+        'total_frames': 32000,
+        'references': [
+            {
+                'bucket': 'omi-sync',
+                'path': 'raw-live/uid-1/conv-1/pack-1.bin',
+                'generation': 1,
+                'source_metageneration': 1,
+                'pcm_sha256': '9' * 64,
+                'source_frames': 16000,
+                'start_frame': 0,
+                'offset_frame': 0,
+                'frames': 16000,
+                'metadata': meta,
+            },
+            {
+                'bucket': 'omi-sync',
+                'path': 'raw-live/uid-1/conv-1/pack-1.bin',
+                'generation': 1,
+                'source_metageneration': 1,
+                'pcm_sha256': '9' * 64,
+                'source_frames': 15999,
+                'start_frame': 16000,
+                'offset_frame': 0,
+                'frames': 16000,
+                'metadata': meta,
+            },
+        ],
+    }
+    body = MAGIC + json.dumps(manifest).encode('utf-8')
+    with pytest.raises(ValueError, match='retained PCM digest changed'):
+        materialize(
+            body,
+            item,
+            lambda loaded: decode_source(raw, loaded, b'\x00' * 32),
+        )
+
+
+@pytest.mark.skipif(not _HAS_LIBOPUS, reason='libopus not available')
+@pytest.mark.parametrize('bad_value', ['-1', 'abc'])
+def test_invalid_non_unknown_sequence_count_or_v2_samples_rejected(bad_value):
+    pcm = (np.sin(np.arange(16000) * 0.1) * 4000).astype('<i2').tobytes()
+    packets = _opus_packets_from_pcm(pcm, sample_rate=16000, channels=1)
+    raw_wal = _wal_pack(packets)
+    wal_ref = {
+        'path': 'raw-live/uid-1/conv-1/pack-1.bin',
+        'metadata': {
+            'format': WAL_FORMAT,
+            'sample_rate': '16000',
+            'channels': '1',
+            'sequence_count': bad_value,
+            'sha256': hashlib.sha256(raw_wal).hexdigest(),
+        },
+    }
+    with pytest.raises(ValueError, match='retained decoded PCM length mismatch'):
+        decode_source(raw_wal, wal_ref, b'\x00' * 32)
+
+    raw_opus = encode_pcm_to_opus(pcm)
+    opus_ref = {
+        'path': 'chunks/uid-1/conv-1/chunk-1.opus',
+        'metadata': {
+            'v2_samples': bad_value,
+            'sha256': hashlib.sha256(raw_opus).hexdigest(),
+        },
+    }
+    with pytest.raises(ValueError, match='retained decoded PCM length mismatch'):
+        decode_source(raw_opus, opus_ref, b'\x00' * 32)
