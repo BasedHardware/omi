@@ -220,7 +220,10 @@ read walks the queue oldest first and skips such a job while its recheck is on t
 `reconcile_after_at` is at most 15 minutes past, and a worker last looked (`leased_at`) at most
 1 hour 15 minutes ago. A wait that stopped being rechecked still counts as old. The walk uses
 the existing status/created-at index and reads at most 1,000 rows. At that cap the age is that of the
-last row read: it can be too high, but it never hides an older job. Dead-letter age
+last row read: it can be too high, but it never hides an older job. The oldest row is read on
+every run. One process walks past waits at most once a minute and counts them at most once
+every 5 minutes; in between it reuses the timestamps it found, so the ages keep growing. The reconcile
+lease moves between processes, and each new holder reads for itself. Dead-letter age
 uses the stored `terminal_at` status-entry timestamp; historical rows missing it
 remain counted in stock but cannot contribute a known time in dead_letter.
 Blocked-BYOK has no `blocked_at` or `status_changed_at` in the job writer, and

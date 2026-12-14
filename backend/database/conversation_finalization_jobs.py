@@ -3817,13 +3817,13 @@ def advance_byok_abandonment_sweep_cursor(
     )
 
 
-def get_finalization_job_summary(*, firestore_client: Any = None) -> dict[str, float | int]:
+def get_finalization_job_summary(*, firestore_client: Any = None, queue_ages: Any = None) -> dict[str, float | int]:
     """Publish generation-scoped outcomes and all-generation terminal inventory.
 
     Only this startup/periodic summary performs the two server-side COUNTs;
     no job documents are downloaded for stock or the rolling abandonment count.
     Other totals retain fixed shard reads. Ages read one indexed row per status,
-    except queued: it skips scheduled missing-audio waits within a fixed cap.
+    except queued: it skips scheduled missing-audio waits within a fixed cap (``QueueAges``).
     """
     client = _client(firestore_client)
     now = _now()
@@ -3885,8 +3885,8 @@ def get_finalization_job_summary(*, firestore_client: Any = None) -> dict[str, f
         .get()
     )
 
-    # Ordered by age, independent of terminal history.
-    oldest_age_seconds = finalization_queue_age.oldest_queued_age_seconds(jobs_collection, now)
+    queue_ages = queue_ages or finalization_queue_age.QueueAges()
+    oldest_age_seconds = queue_ages.oldest_queued_age_seconds(jobs_collection, now)
     oldest_blocked_byok_age_seconds = 0.0
     oldest_dead_letter_age_seconds = 0.0
     for status in sorted(NONTERMINAL_JOB_STATUSES - {'queued'} | {'dead_letter'}):
@@ -3925,5 +3925,5 @@ def get_finalization_job_summary(*, firestore_client: Any = None) -> dict[str, f
         'oldest_nonterminal_age_seconds': oldest_age_seconds,
         'oldest_blocked_byok_age_seconds': oldest_blocked_byok_age_seconds,
         'oldest_dead_letter_age_seconds': oldest_dead_letter_age_seconds,
-        **finalization_queue_age.archive_wait_stock(jobs_collection, now),
+        **queue_ages.archive_wait_stock(jobs_collection, now),
     }

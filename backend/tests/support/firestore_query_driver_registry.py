@@ -176,6 +176,7 @@ RECEIPT_PAYLOAD_BODY_DIGESTS = {
 }
 
 BODY_DIGEST = {
+    'database.finalization_queue_age._walk_past_waits': '529ee2ed04c6d9aa59177e42bcd0e3fdffd61420b7e24bdf331b624c4387564a',
     'database.record_pushd_inventory.marked_conversations': 'd68bf7d9b962eaa98138a2c3ad4b95949d05314c527241e4ab12ba1f528687b4',
     'database.conversation_list_bookmarks._fill_in_snapshot': '50c842c5c69dc854070988d475e5af4cb7d6100829734092abbe80c760bba507',
     'database.conversation_list_bookmarks.fill_offset_page': '418ffd0e97c467e4616d125c99c6831b5d95364a5ec9c500a30a5f048bcb3a7f',
@@ -1382,21 +1383,29 @@ _add(
         patchers=(_finjob_candidate_lever_trials,),
     )
 )
-_add(DriverEntry('database.conversation_finalization_jobs.get_finalization_job_summary'))
-for _queue_age_read, _queue_age_reason in (
-    (
-        'oldest_queued_age_seconds',
-        'Called by the summary; later pages only add start_after on the same created_at order.',
-    ),
-    ('archive_wait_stock', 'Called by the summary; two equalities, unordered and capped.'),
-):
+_add(
+    DriverEntry(
+        'database.conversation_finalization_jobs.get_finalization_job_summary',
+        neutrals={'queue_ages': (None, 'reused reads; None runs every query')},
+    )
+)
+for _queue_age_read in ('oldest_queued_age_seconds', 'archive_wait_stock'):
     _add(
         CoveredByEntry(
-            f'database.finalization_queue_age.{_queue_age_read}',
+            f'database.finalization_queue_age.QueueAges.{_queue_age_read}',
             ('database.conversation_finalization_jobs.get_finalization_job_summary',),
-            _queue_age_reason,
+            'The summary runs this bounded read.',
         )
     )
+_add(
+    CoveredByEntry(
+        'database.finalization_queue_age._walk_past_waits',
+        ('database.conversation_finalization_jobs.get_finalization_job_summary',),
+        'Pages the same status/created_at query with start_after, at most 1,000 rows; needs a wait at the head.',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.finalization_queue_age._walk_past_waits'],
+    )
+)
 _add(DriverEntry('database.transcript_part_retirement.sweep_due_parts', base={'now': T0}))
 
 _add(

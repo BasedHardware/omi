@@ -39,13 +39,13 @@ def _job(hours, **fields):
 class _Jobs:
     """Firestore's rules for this read: missing fields never match, and only an indexed order is served."""
 
-    def __init__(self, rows, reads, filters=(), clock=None, cap=None, after=None):
-        self.rows, self.reads, self.filters = rows, reads, filters
+    def __init__(self, rows, reads, filters=(), clock=None, cap=None, after=None, fail=None):
+        self.rows, self.reads, self.filters, self.fail = rows, reads, filters, fail
         self.clock, self.cap, self.after = clock, cap, after
 
     def _with(self, **change):
         state = {'filters': self.filters, 'clock': self.clock, 'cap': self.cap, 'after': self.after, **change}
-        return _Jobs(self.rows, self.reads, **state)
+        return _Jobs(self.rows, self.reads, fail=self.fail, **state)
 
     def where(self, *, filter):
         assert filter.op_string in ('==', '>=', '<=')
@@ -73,6 +73,8 @@ class _Jobs:
 
     def stream(self):
         assert self.cap, 'every document read must be bounded'
+        if self.fail and self.fail(self):
+            raise RuntimeError('Firestore unavailable')
         if self.clock:
             # status + created_at and status + terminal_at are the only composites this read may use.
             assert [field for field, _op, _value in self.filters] == ['status']
@@ -89,23 +91,23 @@ class _Jobs:
 
 @pytest.fixture
 def summarize(monkeypatch):
-    monkeypatch.setattr(jobs, '_now', lambda: NOW)
-
-    def run(*rows):
+    def run(*rows, ages=None, at=NOW, fail=None):
+        monkeypatch.setattr(jobs, '_now', lambda: at)
         reads = []
         no_shard = SimpleNamespace(get=lambda: SimpleNamespace(exists=False))
         projection = SimpleNamespace(document=lambda _id: no_shard)
         client = SimpleNamespace(
             collection=lambda name: (
-                projection if name == jobs.FINALIZATION_PROJECTION_COLLECTION else _Jobs(list(rows), reads)
+                projection if name == jobs.FINALIZATION_PROJECTION_COLLECTION else _Jobs(list(rows), reads, fail=fail)
             )
         )
-        result = jobs.get_finalization_job_summary(firestore_client=client)
+        result = jobs.get_finalization_job_summary(firestore_client=client, queue_ages=ages)
         return SimpleNamespace(
             oldest=result['oldest_nonterminal_age_seconds'],
             waits=result['archive_waits'],
             oldest_wait=result['oldest_archive_wait_age_seconds'],
             queue_reads=sum(n for where, n in reads if where == {'status': 'queued'}),
+            stock_reads=sum(n for where, n in reads if 'last_failure_code' in where and 'queued' in where.values()),
         )
 
     return run
@@ -188,3 +190,89 @@ def test_at_the_read_cap_the_age_is_never_below_the_unseen_job(summarize):
 def test_leased_jobs_count_as_before(summarize):
     assert summarize(_wait(72, status='leased'), _job(2)).oldest == 72 * HOUR
     assert summarize(_wait(72), _job(6, status='leased')).oldest == 6 * HOUR
+
+
+def _later(**delta):
+    return NOW + timedelta(**delta)
+
+
+def test_two_runs_within_a_minute_walk_once_and_the_reused_age_keeps_growing(summarize):
+    ages, rows = queue_age.QueueAges(), [*[_wait(50) for _ in range(20)], _job(3)]
+
+    first = summarize(*rows, ages=ages)
+    second = summarize(*rows, ages=ages, at=_later(seconds=59))
+
+    assert first.queue_reads == 21
+    assert second.queue_reads == 1
+    assert (first.oldest, second.oldest) == (3 * HOUR, 3 * HOUR + 59)
+
+
+def test_after_a_minute_the_walk_runs_again_and_sees_a_new_real_job(summarize):
+    ages, waits = queue_age.QueueAges(), [_wait(50) for _ in range(20)]
+
+    assert summarize(*waits, ages=ages).oldest == 0.0
+    result = summarize(*waits, _job(2), ages=ages, at=_later(minutes=1))
+
+    assert result.oldest == 2 * HOUR + 60
+    assert result.queue_reads == 21
+
+
+def test_a_finished_job_is_dropped_by_the_next_walk(summarize):
+    ages = queue_age.QueueAges()
+
+    assert summarize(_wait(50), _job(3), ages=ages).oldest == 3 * HOUR
+    assert summarize(_wait(50), ages=ages, at=_later(seconds=30)).oldest == 3 * HOUR + 30
+    assert summarize(_wait(50), ages=ages, at=_later(minutes=1)).oldest == 0.0
+
+
+def test_ordinary_work_at_the_head_is_exact_on_every_run(summarize):
+    ages = queue_age.QueueAges()
+    summarize(_wait(50), _job(3), ages=ages)
+
+    result = summarize(_job(7), _wait(5), ages=ages, at=_later(seconds=10))
+    assert (result.oldest, result.queue_reads) == (7 * HOUR + 10, 1)
+    assert summarize(ages=ages, at=_later(seconds=20)).oldest == 0.0
+
+
+def test_the_wait_stock_is_read_once_per_five_minutes_and_keeps_aging(summarize):
+    ages, rows = queue_age.QueueAges(), [_wait(50), _wait(40)]
+
+    assert summarize(*rows, ages=ages).stock_reads == 2
+    reused = summarize(*rows, _wait(60), ages=ages, at=_later(seconds=299))
+    assert (reused.stock_reads, reused.waits, reused.oldest_wait) == (0, 2, 50 * HOUR + 299)
+    fresh = summarize(*rows, _wait(60), ages=ages, at=_later(minutes=5))
+    assert (fresh.stock_reads, fresh.waits, fresh.oldest_wait) == (3, 3, 60 * HOUR + 300)
+
+
+def test_a_new_lease_holder_reads_for_itself(summarize):
+    old_holder, rows = queue_age.QueueAges(), [_wait(50), _job(3)]
+    summarize(*rows, ages=old_holder)
+
+    result = summarize(*rows, ages=queue_age.QueueAges(), at=_later(seconds=10))
+
+    assert (result.oldest, result.waits) == (3 * HOUR + 10, 1)
+    assert (result.queue_reads, result.stock_reads) == (2, 1)
+
+
+@pytest.mark.parametrize(
+    'failing',
+    [lambda query: query.after is not None, lambda query: query.clock is None],
+    ids=['walk', 'stock'],
+)
+def test_a_failed_read_stores_nothing_healthy(summarize, failing):
+    ages, rows = queue_age.QueueAges(), [_wait(50), _job(3)]
+    with pytest.raises(RuntimeError):
+        summarize(*rows, ages=ages, fail=failing)
+
+    result = summarize(*rows, ages=ages, at=_later(seconds=10))
+
+    assert (result.oldest, result.waits, result.oldest_wait) == (3 * HOUR + 10, 1, 50 * HOUR + 10)
+
+
+def test_a_failed_refresh_is_not_papered_over_with_the_old_walk(summarize):
+    ages, waits = queue_age.QueueAges(), [_wait(50)]
+    assert summarize(*waits, ages=ages).oldest == 0.0
+    with pytest.raises(RuntimeError):
+        summarize(*waits, _job(3), ages=ages, at=_later(minutes=2), fail=lambda query: query.after is not None)
+
+    assert summarize(*waits, _job(3), ages=ages, at=_later(minutes=2, seconds=5)).oldest == 3 * HOUR + 125
