@@ -16,6 +16,7 @@ from models.conversation import Conversation
 from models.finalization_owner import FinalizationOwnedElsewhere, python_owns_finalization
 from utils import backlog_release, funded_processing
 from utils.processing_backlog import choose, is_active, rolls
+from utils.conversations import speaker_budget
 from utils.conversations.process_conversation import process_conversation
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.executors import db_executor, postprocess_executor, storage_executor, run_blocking
@@ -138,9 +139,10 @@ def _process_text(uid, identity) -> AttemptOutcome:
     if lease is None:
         return AttemptOutcome.RETRY
     try:
-        result = process_conversation(
-            uid, row.get('language') or 'en', Conversation(**row), trigger=ProcessingTrigger.BACKLOG_CHOICE
-        )
+        with speaker_budget.path('backlog'):
+            result = process_conversation(
+                uid, row.get('language') or 'en', Conversation(**row), trigger=ProcessingTrigger.BACKLOG_CHOICE
+            )
         return AttemptOutcome.DEFERRED if result.processing_deferred else AttemptOutcome.COMPLETE
     except FinalizationOwnedElsewhere:
         return AttemptOutcome.DEFERRED

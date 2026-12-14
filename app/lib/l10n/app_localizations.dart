@@ -735,10 +735,10 @@ abstract class AppLocalizations {
   /// **'Merge Conversations'**
   String get mergeConversations;
 
-  /// Merge confirmation message
+  /// Merge confirmation message; warns that the original conversations are permanently deleted
   ///
   /// In en, this message translates to:
-  /// **'This will combine {count} conversations into one. All content will be merged and regenerated.'**
+  /// **'This will combine {count} conversations into one. The original conversations will be deleted and can\'t be restored.'**
   String mergeConversationsMessage(int count);
 
   /// Snackbar message during merge
@@ -28077,10 +28077,10 @@ abstract class AppLocalizations {
   /// **'Your notes are on their way to Home'**
   String get voiceProfileNotesOnTheWay;
 
-  /// Notice on the Teach Omi your voice page (opened from Home or Settings) when the user already has a recording running, for example a meeting. The page does not start so that recording is not interrupted.
+  /// Notice on the Teach Omi your voice page (opened from Home or Settings) when the user already has a recording running, for example a meeting, and the page cannot end it for them. The page does not start so that recording is not interrupted. It tells the user where to end it: the conversation in progress is the first row on Home, and its page has the End Conversation button (same words as endConversation). Home is the name of the Home tab (same words as home).
   ///
   /// In en, this message translates to:
-  /// **'Omi is recording a conversation right now. Finish it first, then come back to teach Omi your voice.'**
+  /// **'Omi is recording a conversation right now. Open it at the top of Home and tap End Conversation, then come back to teach Omi your voice.'**
   String get voiceProfileRecordingInProgress;
 
   /// Screen-reader name and tooltip of the audio player's button that jumps back in the recording. {seconds} is a number such as 15.
@@ -30086,6 +30086,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Not enough free space. Saving this audio needs about {gigabytes} GB free.'**
   String phoneOnlySaveNoSpace(int gigabytes);
+
+  /// Title of the confirm shown before Download all saves audio files that no record on this phone matches to the signed-in account. {count} is how many such files. Buttons: Cancel / Continue.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 recording can\'t be matched to your account} other{{count} recordings can\'t be matched to your account}}'**
+  String phoneOnlySaveUnmatchedTitle(int count);
+
+  /// Body of the same confirm, under phoneOnlySaveUnmatchedTitle: the unmatched recordings may belong to another account that was signed in on this phone. {count} is how many (singular or plural pronoun).
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{It may come from another account used on this phone.} other{They may come from another account used on this phone.}}'**
+  String phoneOnlySaveUnmatchedMessage(int count);
 
   /// Button in Activity > On this phone that downloads every audio recording on the phone as audio files in one share sheet
   ///

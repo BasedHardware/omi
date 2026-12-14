@@ -44,6 +44,7 @@ class ReasonFamily(StrEnum):
     SYNC_PROCESSING_HOLD = 'sync_processing_hold'
     APP_REVIEW_CONFIG = 'app_review_config'
     ADMISSION_HOLD = 'admission_hold'
+    CLOUD_ADMISSION = 'cloud_admission'
     LISTEN_SESSION_TRANSCRIPT = 'listen_session_transcript'
     RECORD_PARTIAL_RERUN = 'record_partial_rerun'
     VENDOR_ROUTE = 'vendor_route'
@@ -67,6 +68,7 @@ class ReasonFamily(StrEnum):
     BATCH_REALTIME_WEBHOOK = 'batch_realtime_webhook'
     BATCH_CLEANUP = 'batch_cleanup'
     SUPERWALL_REVENUE = 'superwall_revenue'
+    PUSHER_TRIGGER_AUTH = 'pusher_trigger_auth'
 
 
 REASON_UNKNOWN_TOTAL = Counter(

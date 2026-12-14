@@ -695,6 +695,7 @@ export interface AttentionRetryAllOperation {
 
 export interface AttentionRetryAllResponse {
   operations: Array<AttentionRetryAllOperation>;
+  remaining?: number;
 }
 
 export interface AttentionRetryResponse {
@@ -5303,6 +5304,14 @@ export interface ScreenActivityRow {
   windowTitle?: string;
 }
 
+export interface ScreenActivityRow_Output {
+  appName?: string | null;
+  id: string;
+  timestamp?: string | null;
+  windowTitle?: string | null;
+  [key: string]: unknown;
+}
+
 export interface ScreenActivitySummaryResponse {
   apps: Record<string, ScreenActivityAppSummary>;
   coverage?: ScreenActivityCoverage | null;
@@ -6861,6 +6870,8 @@ export interface UserWebhooksStatusResponse {
 }
 
 export interface ValidationError {
+  ctx?: Record<string, unknown>;
+  input?: unknown;
   loc: Array<string | number>;
   msg: string;
   type: string;
@@ -7053,14 +7064,6 @@ export interface routers__desktop_tts_updates__TtsSynthesizeRequest {
   instructions?: string | null;
   text: string;
   voice_id?: string | null;
-}
-
-export interface routers__focus_sessions__ScreenActivityRow {
-  appName?: string | null;
-  id: string;
-  timestamp?: string | null;
-  windowTitle?: string | null;
-  [key: string]: unknown;
 }
 
 export interface routers__mcp__TranscriptMatchSnippet {
@@ -7774,6 +7777,7 @@ export interface OmiApiSchemas {
   "ScreenActivityCoverage": ScreenActivityCoverage;
   "ScreenActivityResponse": ScreenActivityResponse;
   "ScreenActivityRow": ScreenActivityRow;
+  "ScreenActivityRow-Output": ScreenActivityRow_Output;
   "ScreenActivitySummaryResponse": ScreenActivitySummaryResponse;
   "ScreenActivitySyncRequest": ScreenActivitySyncRequest;
   "ScreenActivitySyncResponse": ScreenActivitySyncResponse;
@@ -8013,7 +8017,6 @@ export interface OmiApiSchemas {
   "WrappedStatusResponse": WrappedStatusResponse;
   "YearlySwitchResponse": YearlySwitchResponse;
   "routers__desktop_tts_updates__TtsSynthesizeRequest": routers__desktop_tts_updates__TtsSynthesizeRequest;
-  "routers__focus_sessions__ScreenActivityRow": routers__focus_sessions__ScreenActivityRow;
   "routers__mcp__TranscriptMatchSnippet": routers__mcp__TranscriptMatchSnippet;
   "routers__memories__BatchMemoriesRequest": routers__memories__BatchMemoriesRequest;
   "routers__memories__BatchMemoriesResponse": routers__memories__BatchMemoriesResponse;
@@ -11683,7 +11686,7 @@ export interface OmiApiPaths {
     get: {
       operationId: "list_screen_activity_v1_screen_activity_get";
       responses: {
-        "200": Array<routers__focus_sessions__ScreenActivityRow>;
+        "200": Array<ScreenActivityRow_Output>;
         "401": void;
         "422": HTTPValidationError;
       };
@@ -20892,7 +20895,7 @@ export async function answer_review_open_loop_v1_review_open_loops__date___card_
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
-export async function list_screen_activity_v1_screen_activity_get(query: { date?: string | null, app_filter?: string | null, limit?: number }, header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<Array<routers__focus_sessions__ScreenActivityRow>> {
+export async function list_screen_activity_v1_screen_activity_get(query: { date?: string | null, app_filter?: string | null, limit?: number }, header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<Array<ScreenActivityRow_Output>> {
   const _base = init?.baseURL ?? "";
   const _path = `/v1/screen-activity`;
   const _params = query ? Object.entries(query)

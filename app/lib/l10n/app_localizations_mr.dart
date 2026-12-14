@@ -291,7 +291,7 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'यामुळे $count संभाषण एकात विलीन होतील. सर्व सामग्री विलीन आणि पुनः निर्मित केली जाईल.';
+    return 'यामुळे $count संभाषणे एकात विलीन होतील. मूळ संभाषणे हटवली जातील आणि ती पुनर्संचयित करता येणार नाहीत.';
   }
 
   @override
@@ -15946,7 +15946,7 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi सध्या संभाषण रेकॉर्ड करत आहे. आधी ते पूर्ण करा, मग Omi ला तुमचा आवाज शिकवण्यासाठी परत या.';
+      'Omi सध्या संभाषण रेकॉर्ड करत आहे. मुख्यपृष्ठावर सर्वात वर ते उघडा आणि “संभाषण समाप्त करा” वर टॅप करा, मग Omi ला तुमचा आवाज शिकवण्यासाठी परत या.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -17215,6 +17215,28 @@ class AppLocalizationsMr extends AppLocalizations {
     final String gigabytesString = gigabytesNumberFormat.format(gigabytes);
 
     return 'पुरेशी मोकळी जागा नाही. हा ऑडिओ सेव्ह करण्यासाठी सुमारे $gigabytesString GB मोकळी जागा लागेल.';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count रेकॉर्डिंग तुमच्या खात्याशी जुळत नाहीत',
+      one: '1 रेकॉर्डिंग तुमच्या खात्याशी जुळत नाही',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'त्या या फोनवर वापरलेल्या दुसऱ्या खात्याच्या असू शकतात.',
+      one: 'ती या फोनवर वापरलेल्या दुसऱ्या खात्याची असू शकते.',
+    );
+    return '$_temp0';
   }
 
   @override

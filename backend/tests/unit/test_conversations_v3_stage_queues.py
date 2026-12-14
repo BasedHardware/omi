@@ -388,7 +388,7 @@ def drain(monkeypatch, inline, tasks):
 async def test_off_the_grouping_task_writes_every_summary_and_reads_no_memory_marker(monkeypatch, drain):
     off(monkeypatch)
     await service.drain_processing(UID)
-    assert drain.processed == ['auto', 'ended'] and drain.tasks.seen == []
+    assert drain.processed == ['ended', 'auto'] and drain.tasks.seen == []  # the conversation the user ended first
     drain.memory.assert_not_awaited()
     created.deliver.assert_awaited_once_with(UID)
 
@@ -401,8 +401,8 @@ async def test_on_the_grouping_task_enqueues_one_summary_task_per_conversation(m
     assert drain.processed == []
     created_tasks = [(queue, payload['cid']) for queue, _, name, payload, _ in drain.tasks.seen]
     # The user-ended conversation's summary does not wait behind automatic ones: it takes the user queue.
-    assert created_tasks[:2] == [('conversations-v3-summary', 'auto'), ('conversations-v3-user', 'ended')]
-    assert drain.tasks.seen[1][3] == {'uid': UID, 'stage': 'summary', 'cid': 'ended'}
+    assert created_tasks[:2] == [('conversations-v3-user', 'ended'), ('conversations-v3-summary', 'auto')]
+    assert drain.tasks.seen[0][3] == {'uid': UID, 'stage': 'summary', 'cid': 'ended'}
     assert len({name for _, _, name, _, _ in drain.tasks.seen}) == 2  # the second pass repeated both names
     drain.memory.assert_not_awaited()  # no summary was written here, so no marker query is paid here
 
@@ -418,8 +418,8 @@ async def test_on_an_automatic_rewrite_is_handed_to_the_lowest_priority_queue(mo
     await service.drain_processing(UID)
     assert drain.processed == []
     assert [(queue, payload) for queue, _, _, payload, _ in drain.tasks.seen] == [
-        ('conversations-v3-memory', {'uid': UID, 'stage': 'summary', 'cid': 'auto'}),
         ('conversations-v3-user', {'uid': UID, 'stage': 'summary', 'cid': 'ended'}),
+        ('conversations-v3-memory', {'uid': UID, 'stage': 'summary', 'cid': 'auto'}),
     ]
 
 
@@ -450,7 +450,7 @@ async def test_on_a_missing_summary_queue_writes_the_summary_in_the_grouping_tas
     drain.tasks.missing.update({'conversations-v3-summary', 'conversations-v3-user'})
     before = fallbacks()
     await service.drain_processing(UID)
-    assert drain.processed == ['auto', 'ended'] and drain.tasks.seen == []
+    assert drain.processed == ['ended', 'auto'] and drain.tasks.seen == []
     assert fallbacks() == before + 2
     drain.memory.assert_awaited_once_with(UID)  # those passes armed the marker: it is served from here
 

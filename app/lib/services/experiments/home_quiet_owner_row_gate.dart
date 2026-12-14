@@ -6,7 +6,9 @@ import 'package:omi/services/experiments/home_discovery_prompt_gate.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 
 abstract final class HomeQuietOwnerRowGate {
-  static const enabledFlag = 'mobile-home-quiet-owner-row';
+  /// v2 carries the server-held audio and recent-connection guards. Builds before it read
+  /// `mobile-home-quiet-owner-row`, which is retired and must never be enabled.
+  static const enabledFlag = 'mobile-home-quiet-owner-row-v2';
   static const _debugForced = String.fromEnvironment('OMI_HOME_QUIET_OWNER_ROW') == '1';
 
   /// True when the rule enrolls this account, false when it is off, null when the read failed or ran late.

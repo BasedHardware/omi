@@ -289,7 +289,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return '这将把 $count 个对话合并为一个。所有内容将被合并并重新生成。';
+    return '这将把 $count 个对话合并为一个。原始对话将被删除且无法恢复。';
   }
 
   @override
@@ -15679,7 +15679,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get voiceProfileNotesOnTheWay => '您的笔记即将显示在首页';
 
   @override
-  String get voiceProfileRecordingInProgress => 'Omi 正在录制对话。请先结束录制，然后再回来教 Omi 认识您的声音。';
+  String get voiceProfileRecordingInProgress => 'Omi 正在录制对话。请在首页顶部打开这段对话并点按“结束对话”，然后再回来教 Omi 认识您的声音。';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -16929,6 +16929,28 @@ class AppLocalizationsZh extends AppLocalizations {
     final String gigabytesString = gigabytesNumberFormat.format(gigabytes);
 
     return '可用空间不足。保存这些音频大约需要 $gigabytesString GB 可用空间。';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '有 $count 条录音无法与你的账号匹配',
+      one: '有 1 条录音无法与你的账号匹配',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '它们可能来自这台手机上用过的其他账号。',
+      one: '它可能来自这台手机上用过的其他账号。',
+    );
+    return '$_temp0';
   }
 
   @override

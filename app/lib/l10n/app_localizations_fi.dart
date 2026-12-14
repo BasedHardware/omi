@@ -290,7 +290,7 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'Tämä yhdistää $count keskustelua yhdeksi. Kaikki sisältö yhdistetään ja luodaan uudelleen.';
+    return 'Tämä yhdistää $count keskustelua yhdeksi. Alkuperäiset keskustelut poistetaan, eikä niitä voi palauttaa.';
   }
 
   @override
@@ -15946,7 +15946,7 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi tallentaa parhaillaan keskustelua. Lopeta se ensin ja palaa sitten opettamaan Omille äänesi.';
+      'Omi tallentaa parhaillaan keskustelua. Avaa se Koti-näkymän yläreunasta, napauta ”Lopeta keskustelu” ja palaa sitten opettamaan Omille äänesi.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -17225,6 +17225,28 @@ class AppLocalizationsFi extends AppLocalizations {
     final String gigabytesString = gigabytesNumberFormat.format(gigabytes);
 
     return 'Vapaata tilaa ei ole tarpeeksi. Tämän äänen tallentamiseen tarvitaan noin $gigabytesString Gt.';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count tallennetta ei voida yhdistää tiliisi',
+      one: 'Yhtä tallennetta ei voida yhdistää tiliisi',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Ne voivat olla toiselta tililtä, jota on käytetty tässä puhelimessa.',
+      one: 'Se voi olla toiselta tililtä, jota on käytetty tässä puhelimessa.',
+    );
+    return '$_temp0';
   }
 
   @override

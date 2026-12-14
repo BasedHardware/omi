@@ -291,7 +291,7 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'Bus sujungti $count pokalbiai į vieną. Visas turinys bus sujungtas ir iš naujo sugeneruotas.';
+    return 'Bus sujungti $count pokalbiai į vieną. Pradiniai pokalbiai bus ištrinti ir jų nebus galima atkurti.';
   }
 
   @override
@@ -15964,7 +15964,7 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi šiuo metu įrašo pokalbį. Pirmiausia jį užbaikite, tada grįžkite mokyti Omi savo balso.';
+      'Omi šiuo metu įrašo pokalbį. Atidarykite jį Pradžios ekrano viršuje ir bakstelėkite „Baigti pokalbį“, tada grįžkite mokyti Omi savo balso.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -17238,6 +17238,28 @@ class AppLocalizationsLt extends AppLocalizations {
     final String gigabytesString = gigabytesNumberFormat.format(gigabytes);
 
     return 'Nepakanka laisvos vietos. Šiam garsui išsaugoti reikia apie $gigabytesString GB.';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Įrašai, kurių nepavyksta susieti su jūsų paskyra: $count',
+      one: 'Įrašo nepavyksta susieti su jūsų paskyra',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Jie gali būti iš kitos paskyros, naudotos šiame telefone.',
+      one: 'Jis gali būti iš kitos paskyros, naudotos šiame telefone.',
+    );
+    return '$_temp0';
   }
 
   @override

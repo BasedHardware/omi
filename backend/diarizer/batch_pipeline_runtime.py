@@ -267,39 +267,28 @@ async def supervise(
     *,
     worker_sampler_lease: LeaderLease | None = None,
 ) -> None:
-    sampling = False
-
     async def tick():
         while True:
             state.ticked_at = time.monotonic()
             await asyncio.sleep(5)
 
     async def sample():
-        nonlocal sampling
         # Independent of run_once: a replica inside a multi-minute GPU batch
         # still refreshes its queue gauges, so the HPA never goes blind when
         # every replica is busy. Failures retain the last sample and freshness.
         while True:
-            sampling = True
             try:
                 await pump.sample_metrics()
             except Exception as error:
                 logger.warning('event=batch_queue_metrics outcome=retry exception_type=%s', type(error).__name__)
-            finally:
-                sampling = False
             await asyncio.sleep(METRICS_SAMPLE_SECONDS)
 
     async def renew_sampler_lease(lease: LeaderLease):
         while True:
-            await asyncio.sleep(lease.ttl_seconds / 3)
-            # The sampler acquires its lease before reading. Renew it while the
-            # blocking reads are in flight, even when one refresh exceeds the TTL.
-            if (
-                sampling
-                and lever_enabled('batch_metrics_oldest_leader')
-                and leader_lease_enabled()
-                and lease.is_current_holder()
-            ):
+            await asyncio.sleep(min(METRICS_SAMPLE_SECONDS, lease.ttl_seconds / 3))
+            # Keep the 30 s lease alive across both slow Firestore reads and the
+            # 15 s sample sleep (whose interval equals the lease half-TTL).
+            if lever_enabled('batch_metrics_oldest_leader') and leader_lease_enabled() and lease.is_current_holder():
                 await run_blocking(db_executor, lease.acquire)
 
     tasks = [asyncio.create_task(tick())]
@@ -317,6 +306,11 @@ async def supervise(
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        claimable = getattr(getattr(pump, 'metrics', None), 'claimable', None)
+        if claimable is not None:
+            await run_blocking(db_executor, claimable.release)
+        if worker_sampler_lease is not None:
+            await run_blocking(db_executor, worker_sampler_lease.release)
 
 
 async def run_process(store: Any, artifacts: Any, registry: CollectorRegistry, state: RuntimeState) -> None:

@@ -291,7 +291,7 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'To bo $count pogovorov kombiniralo v enega. Vsa vsebina bo združena in regenerirana.';
+    return 'To bo združilo $count pogovorov v enega. Izvirni pogovori bodo izbrisani in jih ne bo mogoče obnoviti.';
   }
 
   @override
@@ -15966,7 +15966,7 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi trenutno snema pogovor. Najprej ga dokončajte, nato se vrnite in Omi naučite prepoznati svoj glas.';
+      'Omi trenutno snema pogovor. Odprite ga na vrhu zaslona Domov in tapnite »Končaj pogovor«, nato se vrnite in Omi naučite prepoznati svoj glas.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -17238,6 +17238,28 @@ class AppLocalizationsSl extends AppLocalizations {
     final String gigabytesString = gigabytesNumberFormat.format(gigabytes);
 
     return 'Ni dovolj prostora. Za shranjevanje tega zvoka potrebujete približno $gigabytesString GB.';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Posnetki, ki jih ni mogoče povezati z vašim računom: $count',
+      one: 'Posnetka ni mogoče povezati z vašim računom',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Morda so iz drugega računa, ki je bil uporabljen v tem telefonu.',
+      one: 'Morda je iz drugega računa, ki je bil uporabljen v tem telefonu.',
+    );
+    return '$_temp0';
   }
 
   @override

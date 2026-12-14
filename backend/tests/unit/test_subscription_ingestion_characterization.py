@@ -713,15 +713,64 @@ def test_schedule_event_status_matrix(lane, kind, status, schedule_status):
     if schedule_status == 'active':
         assert lane.calls == []
         return
-    assert lane.current.plan == (PlanType.plus if status in ('active', 'trialing') else PlanType.basic)
+    # A canceled live sub whose latest invoice is paid and whose period is still running keeps the
+    # paid-through grace, the same as the subscription-event path (SCA-8944).
+    keeps_paid = status in ('active', 'trialing', 'canceled')
+    assert lane.current.plan == (PlanType.plus if keeps_paid else PlanType.basic)
     assert (
         lane.current.cancel_at_period_end is True
         if schedule_status == 'canceled'
-        else lane.current.cancel_at_period_end == (status in ('active', 'trialing'))
+        else lane.current.cancel_at_period_end == keeps_paid
     )
     assert [name for name, _ in lane.calls] == ['write', 'credits'] + (
-        ['fair_use'] if schedule_status == 'completed' and status in ('active', 'trialing') else []
+        ['fair_use'] if schedule_status == 'completed' and keeps_paid else []
     )
+
+
+def _schedule_event(schedule_status):
+    return {
+        'type': f'subscription_schedule.{schedule_status}',
+        'data': {
+            'object': {
+                'id': 'sched-fixture',
+                'metadata': {'uid': 'fixture-user'},
+                'status': schedule_status,
+                'subscription': 'sub-current',
+            }
+        },
+    }
+
+
+@pytest.mark.parametrize('schedule_status', ['completed', 'canceled'])
+@pytest.mark.parametrize('latest_invoice', [{'id': 'in-renewal', 'status': 'open'}, None, 'in-missing'])
+def test_schedule_canceled_live_sub_with_unpaid_period_downgrades(lane, monkeypatch, schedule_status, latest_invoice):
+    def retrieve(invoice_id):
+        raise stripe.error.InvalidRequestError('fixture missing', 'id', code='resource_missing')
+
+    monkeypatch.setattr(payment.stripe.Invoice, 'retrieve', retrieve)
+    lane.stripe_obj = event(EVENTS[1], 'canceled')['data']['object']
+    lane.stripe_obj['latest_invoice'] = latest_invoice
+    lane.event = _schedule_event(schedule_status)
+    assert run(lane) == {'status': 'success'}
+    assert lane.current.plan == PlanType.basic
+    assert [name for name, _ in lane.calls] == ['write', 'credits']
+
+
+@pytest.mark.parametrize('schedule_status', ['completed', 'canceled'])
+def test_schedule_canceled_invoice_read_failure_retries_without_downgrade(lane, monkeypatch, schedule_status):
+    def retrieve(invoice_id):
+        raise stripe.error.APIConnectionError('fixture outage')
+
+    monkeypatch.setattr(payment.stripe.Invoice, 'retrieve', retrieve)
+    lane.current = _live_paid()
+    lane.stripe_obj = event(EVENTS[1], 'canceled')['data']['object']
+    lane.stripe_obj['latest_invoice'] = 'in-renewal'
+    lane.event = _schedule_event(schedule_status)
+    with pytest.raises(HTTPException) as raised:
+        run(lane)
+    assert raised.value.status_code == 503
+    assert lane.current == _live_paid()
+    assert lane.calls == []
 
 
 def test_schedule_write_failure_is_currently_acknowledged(lane):
@@ -1082,7 +1131,9 @@ def test_schedule_currently_overwrites_different_valid_paid_subscription(lane, s
         },
     }
     run(lane)
-    assert lane.current.plan == PlanType.basic
+    # Known residual: schedule_transition runs no different-id shield, so the old sub still overwrites the
+    # stored row. Since SCA-8944 its paid, still-running period keeps the old sub's paid-through grace.
+    assert lane.current.plan == PlanType.plus
     assert lane.current.stripe_subscription_id == 'sub-old'
 
 
@@ -1131,6 +1182,36 @@ def test_invoice_only_renews_creator_app(lane, monkeypatch, kind):
     run(lane)
     assert [name for name, _ in lane.calls] == ['paid_app']
     assert lane.current is None
+
+
+@pytest.mark.parametrize('kind', EVENTS)
+@pytest.mark.parametrize('status', ['active', 'past_due', 'canceled'])
+@pytest.mark.parametrize('with_uid', [True, False])
+def test_creator_app_subscription_event_leaves_consumer_row_untouched(lane, monkeypatch, kind, status, with_uid):
+    monkeypatch.setattr(payment.stripe.Invoice, 'retrieve', lambda *_: pytest.fail('no invoice read expected'))
+    # Without a uid the guard must still run before the Stripe-customer user lookup.
+    monkeypatch.setattr(
+        payment.users_db, 'get_user_by_stripe_customer_id', lambda *_: pytest.fail('no customer lookup expected')
+    )
+    lane.current = _live_paid()
+    before = lane.current.model_dump_json()
+    lane.event = event(kind, status)
+    lane.event['data']['object']['metadata']['app_id'] = 'creator-fixture'
+    if not with_uid:
+        del lane.event['data']['object']['metadata']['uid']
+    lane.event['data']['object']['latest_invoice'] = 'in-creator'
+    assert run(lane) == {'status': 'success'}
+    assert lane.current.model_dump_json() == before
+    assert lane.calls == []
+
+
+def test_creator_app_isolation_off_restores_consumer_write(lane, monkeypatch):
+    monkeypatch.setenv('CREATOR_APP_SUBSCRIPTION_ISOLATION_ENABLED', 'false')
+    lane.event = event(EVENTS[1], 'active', PlanType.unlimited_v2)
+    lane.event['data']['object']['metadata']['app_id'] = 'creator-fixture'
+    assert run(lane) == {'status': 'success'}
+    assert lane.current.plan == PlanType.unlimited_v2
+    assert 'write' in [name for name, _ in lane.calls]
 
 
 def test_invalid_signature_is_400_before_any_effect(lane, monkeypatch):

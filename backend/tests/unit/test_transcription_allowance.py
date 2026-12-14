@@ -62,6 +62,7 @@ def _situate(
     usage_record: Any = None,
     deepgram_streaming: bool = True,
 ) -> None:
+    monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', 'true')
     monkeypatch.setattr(sub, 'deepgram_cloud_serves_streaming', lambda: deepgram_streaming)
     monkeypatch.setenv('MARKETPLACE_APP_REVIEWERS', 'uid' if reviewer else 'someone-else')
 
@@ -75,6 +76,8 @@ def _situate(
         lambda uid: None if plan is None else SimpleNamespace(plan=plan),
         raising=False,
     )
+    monkeypatch.setattr(sub.cloud_admission_grace, 'read_funding', lambda *a, **k: (None, None))
+    monkeypatch.setattr(sub.credits, 'read_credit', lambda *a, **k: None)
     record = usage_record if usage_record is not None else {'transcription_seconds': used_seconds}
     monkeypatch.setattr(sub, 'get_monthly_usage_for_subscription', lambda uid: record)
 
@@ -90,27 +93,13 @@ MATRIX = [
         0,
         'subscription_inactive',
     ),
-    (
-        'basic under cap',
-        dict(plan=PlanType.basic, used_seconds=BASIC_CAP - 600),
-        'managed',
-        600,
-        'plan_within_allowance',
-    ),
-    ('basic at cap', dict(plan=PlanType.basic, used_seconds=BASIC_CAP), 'on_device', 0, 'plan_allowance_exhausted'),
+    ('basic unused', dict(plan=PlanType.basic), 'on_device', 0, 'plan_allowance_exhausted'),
     (
         'basic over cap',
-        dict(plan=PlanType.basic, used_seconds=BASIC_CAP + 5_000),
+        dict(plan=PlanType.basic, used_seconds=BASIC_CAP + 1),
         'on_device',
         0,
         'plan_allowance_exhausted',
-    ),
-    (
-        'basic with no usage recorded yet',
-        dict(plan=PlanType.basic, usage_record={}),
-        'managed',
-        BASIC_CAP,
-        'plan_within_allowance',
     ),
     (
         'plus under cap',
@@ -151,7 +140,7 @@ MATRIX = [
         0,
         'plan_allowance_exhausted',
     ),
-    ('desktop free, no account-age block', dict(plan=PlanType.basic), 'managed', BASIC_CAP, 'plan_within_allowance'),
+    ('free ignores usage', dict(plan=PlanType.basic, used_seconds=-5), 'on_device', 0, 'plan_allowance_exhausted'),
     (
         'desktop Deepgram BYOK pays Deepgram',
         dict(plan=None, byok_enrolled=True, byok_header=True),
@@ -173,28 +162,7 @@ MATRIX = [
         None,
         'marketplace_reviewer',
     ),
-    ('usage record negative (untrusted)', dict(plan=PlanType.basic, used_seconds=-5), 'on_device', 0, 'usage_invalid'),
-    (
-        'usage record is a string (untrusted)',
-        dict(plan=PlanType.basic, usage_record={'transcription_seconds': '12'}),
-        'on_device',
-        0,
-        'usage_invalid',
-    ),
-    (
-        'usage record is null (nothing used)',
-        dict(plan=PlanType.basic, usage_record={'transcription_seconds': None}),
-        'managed',
-        BASIC_CAP,
-        'plan_within_allowance',
-    ),
-    (
-        'usage record unreadable (not a dict)',
-        dict(plan=PlanType.basic, usage_record=object()),
-        'on_device',
-        0,
-        'usage_invalid',
-    ),
+    ('invalid paid usage', dict(plan=PlanType.plus, used_seconds=-5), 'on_device', 0, 'usage_invalid'),
 ]
 
 
@@ -230,25 +198,14 @@ def test_an_inactive_subscription_has_no_managed_minutes_for_either_question(mon
     assert sub.resolve_transcription_allowance('uid').reason == 'subscription_inactive'
 
 
-def test_desktop_free_and_release_probe_remain_managed_without_trial_state(monkeypatch, sub) -> None:
-    """Both keep the production-disabled trial's managed admission answer."""
+def test_probe_is_exempt_but_free_never_reads_usage(monkeypatch, sub):
     _situate(monkeypatch, sub, plan=PlanType.basic)
-    allowance = sub.resolve_transcription_allowance('omi-release-probe', source='desktop')
-    assert (allowance.mode, allowance.remaining_seconds, allowance.reason) == ('managed', None, 'release_probe')
-    # Ordinary Free accounts keep their managed minutes too.
-    ordinary = sub.resolve_transcription_allowance('uid', source='desktop')
-    assert (ordinary.mode, ordinary.remaining_seconds, ordinary.reason) == (
-        'managed',
-        BASIC_CAP,
-        'plan_within_allowance',
-    )
+    monkeypatch.setattr(sub, 'get_monthly_usage_for_subscription', lambda uid: pytest.fail('read free usage'))
+    assert sub.resolve_transcription_allowance('omi-release-probe').reason == 'release_probe'
+    assert sub.resolve_transcription_allowance('uid').reason == 'plan_allowance_exhausted'
 
 
 def test_transient_reasons_cover_only_unresolved_lookups_not_real_exhaustion(sub) -> None:
-    """routers/sync.py reads this set to decide whether a failed lookup may durably lock a
-    conversation (#15232): a lookup that could not be resolved must not, but a plan that is
-    genuinely out of minutes still must. Regression for the set drifting either way.
-    """
     assert sub.TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS == {'allowance_unavailable', 'usage_invalid'}
     assert 'plan_allowance_exhausted' not in sub.TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS
     assert 'subscription_inactive' not in sub.TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS
@@ -279,7 +236,7 @@ def test_both_wrappers_delegate_to_the_resolver_with_exact_arguments(monkeypatch
 def test_a_dependency_that_cannot_be_read_resolves_to_the_free_path_not_a_billed_socket(
     monkeypatch, sub, broken
 ) -> None:
-    _situate(monkeypatch, sub, plan=PlanType.basic, used_seconds=0)
+    _situate(monkeypatch, sub, plan=PlanType.plus, used_seconds=0)
 
     def boom(*_a, **_k):
         raise RuntimeError('firestore unavailable')
@@ -335,7 +292,7 @@ def test_the_answer_serialises_for_the_plan_endpoint(monkeypatch, sub) -> None:
     }
 
 
-@pytest.mark.parametrize('plan,cap', [(PlanType.basic, BASIC_CAP), (PlanType.plus, PLUS_CAP)])
+@pytest.mark.parametrize('plan,cap', [(PlanType.plus, PLUS_CAP)])
 @pytest.mark.parametrize('failure', ['invalid_usage', 'lookup_error'])
 def test_closed_result_keeps_known_catalog_total(monkeypatch, sub, plan, cap, failure):
     _situate(monkeypatch, sub, plan=plan, usage_record={'transcription_seconds': -1})
@@ -386,6 +343,28 @@ def test_noncohort_owner_keeps_legacy_launch_parity(sub, monkeypatch):
     assert sub.get_monthly_usage_for_subscription('synthetic') == {}
 
 
+def test_decline_grace_reaches_adapter_and_stops_exactly_at_expiry(sub, monkeypatch):
+    _situate(monkeypatch, sub, plan=PlanType.basic)
+    grace = dict(invoice_id='invoice', started_at=10, expires_at=172810, consumed_at=None)
+    read = MagicMock(return_value=(grace, None))
+    monkeypatch.setattr(sub.cloud_admission_grace, 'read_funding', read)
+    monkeypatch.setattr(sub, 'get_monthly_usage_for_subscription', lambda uid: pytest.fail('read free usage'))
+    monkeypatch.setattr(sub.time, 'time', lambda: 172809)
+    assert sub.resolve_transcription_allowance('uid').reason == 'trial_charge_declined'
+    read.assert_called_once()
+    monkeypatch.setattr(sub.time, 'time', lambda: 172810)
+    assert sub.resolve_transcription_allowance('uid').reason == 'plan_allowance_exhausted'
+    grace['expires_at'] += 86400
+    assert sub.resolve_transcription_allowance('uid').reason == 'allowance_unavailable'
+
+
+def test_supplied_unlimited_projection_is_paid(sub, monkeypatch):
+    _situate(monkeypatch, sub, plan=PlanType.basic)
+    projected = SimpleNamespace(plan='unlimited_v2', status='active', cancel_at_period_end=True)
+    allowance = sub.resolve_transcription_allowance('uid', subscription=projected)
+    assert allowance.reason == 'plan_unlimited'
+
+
 @pytest.mark.parametrize(
     'plan,used,expected',
     [
@@ -395,12 +374,17 @@ def test_noncohort_owner_keeps_legacy_launch_parity(sub, monkeypatch):
         (PlanType.unlimited, 10_000_000, ('managed', None, 'plan_unlimited')),
     ],
 )
+@pytest.mark.parametrize('gate', ['true', 'false'])
 def test_deepgram_byok_falls_through_when_deepgram_cloud_does_not_serve_streaming(
-    sub, monkeypatch, plan, used, expected
+    sub, monkeypatch, plan, used, expected, gate
 ):
     _situate(
         monkeypatch, sub, plan=plan, used_seconds=used, byok_enrolled=True, byok_header=True, deepgram_streaming=False
     )
+    monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', gate)
+    if gate == 'true' and plan == PlanType.basic:
+        # The enabled gate retires free monthly admission: an unfunded basic plan stays on device.
+        expected = ('on_device', 0, 'plan_allowance_exhausted')
     allowance = sub.resolve_transcription_allowance('uid')
     assert (allowance.mode, allowance.remaining_seconds, allowance.reason) == expected
     assert sub.has_transcription_credits('uid') is (expected[0] == 'managed')

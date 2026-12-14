@@ -60,6 +60,8 @@ WAKE_SOURCES = frozenset(
         'sweep',  # the */5 sweep re-wakes an owner or re-creates a summary task
         # The instant_live_text '-late-' follow-up of a refused write-driven wake
         'late_follow_up',
+        # triggers.enqueue_continuation: a delivery that settled a summary, then spent its pass budget
+        'budget_continuation',
     }
 )
 WAKE_RESULTS = ('created', 'deduped', 'error', 'skipped', 'coalesced')
@@ -96,6 +98,7 @@ NAME_CLASSES = (
     ('owed', re.compile(rf'{_OWNER}-owed-\d+-\d+')),
     ('unvisited', re.compile(rf'{_OWNER}-\d+-unvisited')),
     ('backoff', re.compile(rf'{_OWNER}-backoff-\d+')),
+    ('continue', re.compile(rf'{_OWNER}-continue-{_HEX}')),  # triggers.enqueue_continuation
     ('minute', re.compile(rf'{_OWNER}-\d+')),
     ('stage', re.compile(r'conversations-v3-summary-[0-9a-f]{32}-[0-9a-f]{16}-\d+-\d+-\d+-\d+')),
 )
@@ -127,6 +130,7 @@ DELIVERY_OUTCOMES = frozenset(
         'busy',
         'deferred',
         'budget_yield',
+        'continued',  # a budget yield after a settled summary, answered 200 with the task re-created at once
         'retry',
         'error',
         'other',

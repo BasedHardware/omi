@@ -163,6 +163,31 @@ class LeaderLease:
         self._failed_open = False
         return token is not None
 
+    def release(self) -> None:
+        """Expire only our generation. On a store failure the existing TTL still bounds takeover."""
+        with self._lock:
+            token = self.token
+            self.token = None
+            self._expires_at = None
+            self._failed_open = False
+            if token is None:
+                return
+
+            def body(tx):
+                row = tx.get(TABLE, self.role)
+                if row.get('holder') == self.holder and row.get('token') == token:
+                    tx.put(TABLE, self.role, {**row, 'expires_at': 0.0})
+
+            try:
+                self.store.run(body)
+            except Exception as error:
+                LEASE_EVENTS.labels(role=self.role, outcome='error').inc()
+                logger.warning(
+                    'event=batch_leader_lease role=%s outcome=release_failed exception_type=%s',
+                    self.role,
+                    type(error).__name__,
+                )
+
     def is_current_holder(self) -> bool:
         """Check the last acquired lease locally without renewing or writing it."""
         if self.role not in STRICT_ROLES and not leader_lease_enabled():

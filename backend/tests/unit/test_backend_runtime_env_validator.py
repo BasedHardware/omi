@@ -229,6 +229,7 @@ def with_memory_env(payload: str) -> str:
         {"name": "HOME_PROCESSING_MAX_AGE_SECONDS", "value": "21600"},
         {"name": "STT_CAP_DISPATCH_ENFORCEMENT", "value": "false"},
         {"name": "STT_CAP_DISPATCH_COHORT", "value": ""},
+        {"name": "CLOUD_ADMISSION_GATE_ENABLED", "value": "false"},
         {"name": "STT_CAP_DISPATCH_LANES", "value": "live"},
         {"name": "UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED", "value": "false"},
         {"name": "UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS", "value": "24"},
@@ -3762,7 +3763,7 @@ def test_prod_experiment_capture_token_is_only_on_the_notifications_job():
         assert name not in job_env and name not in job_secrets, name
     assert job_env['OMI_FLAGS_FIRESTORE_PROJECT']['value'] == 'based-hardware'
     assert job_env['OMI_FLAGS_FIRESTORE_DATABASE']['value'] == 'omi-flags'
-    assert job_env['FIRST_WEEK_SILENCE_PUSH_MODE']['value'] == 'dry_run'
+    assert job_env['FIRST_WEEK_SILENCE_PUSH_MODE']['value'] == 'on'
     assert job_env['SKIP_DAY_SILENCE_PUSH_MODE']['value'] == 'dry_run'
 
     classification = json.loads((ROOT.parent / 'config/deployment-setting-classification.json').read_text())

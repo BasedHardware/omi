@@ -102,13 +102,16 @@ class RecordingOrphanCensus {
   }
 }
 
-/// One audio file only a quarantined WAL index names: its path, its size, and whether any of that
-/// index's rows for it names an account other than the one signed in.
+/// One audio file only a quarantined WAL index names: its path, its size, and which account that
+/// index's rows for it name. A row naming another account wins over one naming the signed-in
+/// account; rows with no account name neither.
 class QuarantinedIndexAudio {
-  const QuarantinedIndexAudio(this.filePath, this.bytes, {required this.namesAnotherAccount});
+  const QuarantinedIndexAudio(this.filePath, this.bytes,
+      {required this.namesAnotherAccount, this.namesThisAccount = false});
   final String filePath;
   final int bytes;
   final bool namesAnotherAccount;
+  final bool namesThisAccount;
 }
 
 class OrphanAudioFile {

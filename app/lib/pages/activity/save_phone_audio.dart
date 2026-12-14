@@ -15,8 +15,9 @@ import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 
 /// Saves [recordings]' audio in one share sheet. [source]: row | all. Save All (`all`) is the
-/// phone's one audio export: it also includes every owner_unknown file on this phone (REQ-004), and
-/// [onProgress] reports its files built of the total. A total failure says so in a toast; a partial
+/// phone's one audio export: it also includes every owner_unknown file on this phone (REQ-004), after
+/// one confirm when no record matches some of them to the signed-in account, and [onProgress]
+/// reports its files built of the total. A total failure says so in a toast; a partial
 /// one, once its share sheet closes, says how many files were saved and how many couldn't be read;
 /// a phone without room for the copy says about how much space it needs. A share sheet the reader
 /// closes is not a save and stays silent.
@@ -33,7 +34,18 @@ Future<void> savePhoneAudio(
     var count = recordings.length;
     var skipped = 0;
     if (source == 'all') {
-      final result = await provider.saveAllAudio(recordings, onProgress: onProgress);
+      final result = await provider.saveAllAudio(
+        recordings,
+        onProgress: onProgress,
+        confirmUnmatched: (unmatched) async =>
+            context.mounted &&
+            await showOmiConfirm(
+              context,
+              title: l.phoneOnlySaveUnmatchedTitle(unmatched),
+              message: l.phoneOnlySaveUnmatchedMessage(unmatched),
+              confirmLabel: l.continueAction,
+            ),
+      );
       status = result.status;
       count = result.saved;
       skipped = result.skipped;

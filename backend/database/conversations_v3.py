@@ -679,6 +679,10 @@ def record_blocked(uid, token, reason, *, on_open=False, quarantine=(), head=Non
                     for rid in listed
                     if (heading and rid in added) or (rid in reasons and rid not in added)
                 }
+        if added and reason == 'document_too_large':
+            from database.processing_attention import record_size_quarantine
+
+            record_size_quarantine(tx, ref.parent.parent, added, now)
         tx.update(ref, update)
         return outcome or True
 
