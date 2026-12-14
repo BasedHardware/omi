@@ -23,6 +23,11 @@
         "flaggedEarlyAgeRemovals": {
           "type": "int",
           "wire_name": "flagged_early_age_removals"
+        },
+        "transcriptOnlyEarlyRemovals": {
+          "type": "int",
+          "wire_name": "transcript_only_early_removals",
+          "optional": true
         }
       },
       "consumers": [
