@@ -23,8 +23,9 @@ and preserves the legacy one-shot connect for launch and explicit user reconnect
 ignoring the new persisted blocks and creating no new ones. iOS derives eligibility
 from Dart's saved pairing rather than persisting the scan-discovered peripheral
 set. On Android, a Dart request to the running service re-emits readiness for
-a connected pendant. If the link is down, it replaces a passive GATT or queued
-retry with a fresh attempt. Queued starts still respect manual disconnects.
+a connected pendant. It preserves a direct connection attempt in progress and
+replaces a passive GATT or queued retry with a direct attempt. Queued starts
+still respect manual disconnects.
 `Saved Pendant Reconnect` records bounded trigger/result fields, attempt count,
 and time since the observed disconnect (launch time if the prior process's
 outage start is unknown); native and Dart counters are separate series. Each owner reports at most seven
