@@ -18,7 +18,7 @@ from utils.observability.routing_cohort import current_routing_cohort
 from utils.observability.demand_cohort import current_transport_origin
 from utils.stt_cap_dispatch import CapSocket, session_admission, suppress_socket_audio, set_cap_capture
 from utils.stt import streaming as st
-from utils.dream_vocabulary import keyterms
+from utils.dream_vocabulary import enabled as vocabulary_stt_enabled, keyterms
 from utils.stt.live_failure import PendingLiveFailover, settle_terminal_socket
 from utils.stt.live_outcome import LiveLegOutcome, record_managed_leg_handoff
 from utils.stt.live_metrics import MANAGED_LEGS_OPEN, NONWINDOW_REPLAY_SETTLES
@@ -410,6 +410,7 @@ class LiveChainSession:
                         language,
                         profile=host.language_profile,
                         idle_budget=getattr(self.receiver, 'soniox_idle_budget', None),
+                        context_terms=keywords if vocabulary_stt_enabled() else None,
                     )
                 elif service == st.STTService.modulate:
                     raw = await connect_modulate(callback, sample_rate, language)
