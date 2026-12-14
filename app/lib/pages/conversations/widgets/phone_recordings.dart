@@ -7,10 +7,12 @@ import 'package:omi/utils/l10n_extensions.dart';
 
 /// Presents unfinished phone recordings separately from cloud progress.
 /// An empty cloud queue can still leave unfinished recordings here or at the server.
-String idleSyncTitle(SyncProvider sync, AppLocalizations l) =>
-    sync.hasPhoneOnlyPending || sync.derivedWals.hasPhoneKeptWaiting || sync.uploadedWals.any((w) => w.serverHeld)
-        ? l.syncCardNoNewRecordings
-        : l.syncCardAllBackedUp;
+String idleSyncTitle(SyncProvider sync, AppLocalizations l) => sync.hasPhoneOnlyPending ||
+        sync.derivedWals.hasPhoneKeptWaiting ||
+        sync.derivedWals.hasPhoneBackups ||
+        sync.uploadedWals.any((w) => w.serverHeld)
+    ? l.syncCardNoNewRecordings
+    : l.syncCardAllBackedUp;
 
 /// Phone-only recordings are separate from the cloud queue and allowance holds.
 class PhoneRecordings extends StatelessWidget {
@@ -23,8 +25,19 @@ class PhoneRecordings extends StatelessWidget {
     // The allowance card requires a measured duration. Keep an unmeasured tail visible too.
     final views = sync.derivedWals;
     final unmeasuredHold = views.hasPhoneKeptWaiting && views.phoneKeptSeconds == 0;
-    if (!sync.hasPhoneOnlyPending && !unmeasuredHold) return const SizedBox.shrink();
     final l = context.l10n;
+    if (!sync.hasPhoneOnlyPending && !unmeasuredHold) {
+      // Copies of saved conversations wait for transcript coverage, never for the user.
+      if (!views.hasPhoneBackups) return const SizedBox.shrink();
+      final backup = views.phoneBackupSeconds;
+      return Padding(
+        padding: const EdgeInsets.only(top: OmiSpacing.sm),
+        child: Text(
+            backup > 0 ? '${l.syncDetailsBeingChecked} · ${OmiDuration.compact(backup, l)}' : l.syncDetailsBeingChecked,
+            key: const Key('phone_backup_copies'),
+            style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
+      );
+    }
     final seconds = sync.phoneOnlyPendingSeconds;
     final label = seconds > 0 ? l.syncPhonePending(OmiDuration.compact(seconds, l)) : l.onDeviceAudioWaiting;
     return Padding(

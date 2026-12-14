@@ -64,6 +64,8 @@ class _SyncDetailsSheetState extends State<SyncDetailsSheet> {
     final device = widget.device;
     final l = context.l10n;
     final amounts = SyncPipelineAmounts.fromPending(sync.derivedWals.pendingWork);
+    // Cloud copies being checked plus phone-only copies linked to a saved conversation.
+    final backupSeconds = amounts.checkingSeconds + sync.derivedWals.phoneBackupSeconds;
     final state = sync.syncState;
     final uploadedFiles = uploadsAwaitingResults(sync.uploadedWals);
     String dur(int seconds) => OmiDuration.compact(seconds, l);
@@ -104,7 +106,7 @@ class _SyncDetailsSheetState extends State<SyncDetailsSheet> {
       ),
       if (sync.hasPhoneOnlyPending)
         (l.onDeviceAudioWaiting, sync.phoneOnlyPendingSeconds > 0 ? dur(sync.phoneOnlyPendingSeconds) : l.unknown),
-      if (amounts.checkingSeconds > 0) (l.syncDetailsBeingChecked, dur(amounts.checkingSeconds)),
+      if (backupSeconds > 0) (l.syncDetailsBeingChecked, dur(backupSeconds)),
       (l.syncDetailsTranscribing, dur(amounts.processingSeconds)),
     ];
     final forSupport = <(String, String)>[

@@ -257,13 +257,19 @@ class WalDerivedViews {
 
   // Incremental even for a large local backlog. Zero-duration tails still
   // prevent a claim that everything was synced.
-  int _phoneCount = 0, _keptCount = 0, _reviewCount = 0;
-  int _phoneSeconds = 0, _keptSeconds = 0;
+  int _phoneCount = 0, _keptCount = 0, _reviewCount = 0, _backupCount = 0;
+  int _phoneSeconds = 0, _keptSeconds = 0, _backupSeconds = 0;
   bool get hasPhoneOnlyPending => _phoneCount > 0;
   bool get hasPhoneKeptWaiting => _keptCount > 0;
   bool get hasReviewCandidates => _reviewCount > 0;
   int get phoneOnlyPendingSeconds => _phoneSeconds;
   int get phoneKeptSeconds => _keptSeconds;
+
+  /// Phone-only copies linked to a saved conversation ([WalProcessing.phoneBackup]). They wait
+  /// for transcript coverage, not for transcription, so they are backups, never audio waiting.
+  /// Like cloud copies being checked, they still prevent a claim that everything was synced.
+  bool get hasPhoneBackups => _backupCount > 0;
+  int get phoneBackupSeconds => _backupSeconds;
 
   void _countPhone(_ViewEntry entry, int delta) {
     if (!entry.processing.isPhonePending) return;
@@ -271,6 +277,9 @@ class WalDerivedViews {
     if (entry.processing == WalProcessing.phoneAllowance) {
       _keptCount += delta;
       _keptSeconds += seconds;
+    } else if (entry.processing == WalProcessing.phoneBackup) {
+      _backupCount += delta;
+      _backupSeconds += seconds;
     } else {
       _phoneCount += delta;
       _phoneSeconds += seconds;
