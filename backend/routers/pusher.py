@@ -2146,6 +2146,7 @@ async def _run_websocket_util_trigger(
                     # like uvicorn's SIGTERM close; listen reconnects and replays on 1012.
                     websocket_close_code, drain_close_sent = DRAIN_CLOSE_CODE, True
                     await websocket.close(code=DRAIN_CLOSE_CODE)
+                    PUSHER_DRAIN.unregister(drain_key)  # acknowledge: the drain may let SIGTERM through
                     break
 
         except ProjectionQueueWaitTimeout:

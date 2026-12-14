@@ -32,12 +32,13 @@ from contextlib import contextmanager
 from typing import Awaitable, Callable, Iterator
 
 from utils.executors import start_background_task
-from utils.stt.pod_drain import mark_draining
 
 logger = logging.getLogger(__name__)
 
 DEREGISTER_SECONDS = 20.0
 CLOSE_TIMEOUT_SECONDS = 10.0
+# A flag socket closes at its next frame; backend-listen heartbeats every 20 s.
+ACK_TIMEOUT_SECONDS = 25.0
 DRAIN_CLOSE_CODE = 1012  # service restart: uvicorn's own SIGTERM close, reconnected by both peers
 
 LISTEN_DRAIN_JITTER_ENV = 'LISTEN_DRAIN_JITTER_SECONDS'
@@ -66,16 +67,15 @@ class WsDrain:
         jitter_env: str,
         default_jitter: float,
         *,
-        on_close_phase: Callable[[], None] | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         uniform: Callable[[float, float], float] = random.uniform,
     ) -> None:
         self.jitter_env = jitter_env
         self.default_jitter = default_jitter
-        self._on_close_phase = on_close_phase
         self._sleep = sleep
         self._uniform = uniform
         self._sockets: dict[object, Close] = {}
+        self._acks: dict[object, asyncio.Event] = {}
         self._task: asyncio.Task[None] | None = None
 
     @property
@@ -93,16 +93,24 @@ class WsDrain:
         return key
 
     def register_flag(self) -> tuple[object, asyncio.Event]:
-        """Register a socket whose own loop closes it once the returned event is set."""
+        """Register a socket whose own loop closes it once the returned event is set.
+
+        The loop must call ``unregister`` as soon as it has sent its close: the
+        drain waits for that acknowledgement before it lets SIGTERM through.
+        """
         requested = asyncio.Event()
 
         async def request() -> None:
             requested.set()
 
-        return self.register(request), requested
+        key = self.register(request)
+        self._acks[key] = asyncio.Event()
+        return key, requested
 
     def unregister(self, key: object) -> None:
         self._sockets.pop(key, None)
+        if (ack := self._acks.pop(key, None)) is not None:
+            ack.set()
 
     @contextmanager
     def track(self, close: Close) -> Iterator[None]:
@@ -123,8 +131,6 @@ class WsDrain:
         await self._sleep(DEREGISTER_SECONDS)
         if jitter <= 0:
             return  # Legacy: uvicorn closes what is left at SIGTERM.
-        if self._on_close_phase is not None:
-            self._on_close_phase()
         plan = sorted((self._uniform(0.0, jitter), key) for key in self._sockets)
         logger.info('ws_drain closing sockets=%d window_s=%.0f env=%s', len(plan), jitter, self.jitter_env)
         elapsed = 0.0
@@ -136,6 +142,11 @@ class WsDrain:
         # A straggler accepted after the plan was drawn closes at the window end.
         for key in list(self._sockets):
             await self._close(key)
+        if waits := [asyncio.ensure_future(ack.wait()) for ack in self._acks.values()]:
+            # Hold SIGTERM until flag sockets have sent their close, or one heartbeat passes.
+            _, late = await asyncio.wait(waits, timeout=ACK_TIMEOUT_SECONDS)
+            for wait in late:
+                wait.cancel()
 
     async def _close(self, key: object) -> None:
         close = self._sockets.pop(key, None)
@@ -151,10 +162,12 @@ class WsDrain:
             self._task.cancel()
         self._task = None
         self._sockets.clear()
+        self._acks.clear()
 
 
 # One coordinator per process; each image serves exactly one of these sockets.
-# Listen's close phase sets the pod-drain marker so the 1012 socket ends count as
-# planned and provider-leg deaths from here on are censored as our restart.
-LISTEN_DRAIN = WsDrain(LISTEN_DRAIN_JITTER_ENV, 240.0, on_close_phase=mark_draining)
+# The SIGTERM-only pod_drain marker is left alone: sessions still open during the
+# window keep their finalization and STT recovery. listen_rollout counts our own
+# 1012 closes as planned from LISTEN_DRAIN.draining instead.
+LISTEN_DRAIN = WsDrain(LISTEN_DRAIN_JITTER_ENV, 240.0)
 PUSHER_DRAIN = WsDrain(PUSHER_DRAIN_JITTER_ENV, 180.0)

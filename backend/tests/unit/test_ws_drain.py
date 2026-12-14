@@ -34,8 +34,8 @@ class _Clock:
         await asyncio.sleep(0)
 
 
-def _drain(clock: _Clock, *, seed: int = 7, on_close_phase=None) -> WsDrain:
-    return WsDrain(ENV, 240.0, on_close_phase=on_close_phase, sleep=clock.sleep, uniform=random.Random(seed).uniform)
+def _drain(clock: _Clock, *, seed: int = 7) -> WsDrain:
+    return WsDrain(ENV, 240.0, sleep=clock.sleep, uniform=random.Random(seed).uniform)
 
 
 def _sockets(drain: WsDrain, clock: _Clock, count: int) -> tuple[dict[int, list[float]], list[object]]:
@@ -60,8 +60,7 @@ def _env(monkeypatch):
 
 async def test_readiness_flips_before_any_wait_and_closes_spread_after_deregistration():
     clock = _Clock()
-    phases: list[float] = []
-    drain = _drain(clock, on_close_phase=lambda: phases.append(clock.now))
+    drain = _drain(clock)
     closed, _ = _sockets(drain, clock, 200)
 
     assert drain.draining is False
@@ -74,7 +73,6 @@ async def test_readiness_flips_before_any_wait_and_closes_spread_after_deregistr
     times = [stamps[0] for stamps in closed.values()]
     assert all(len(stamps) == 1 for stamps in closed.values())  # one close, so one reconnect, per socket
     assert clock.sleeps[0] == DEREGISTER_SECONDS
-    assert phases == [DEREGISTER_SECONDS]
     assert min(times) >= DEREGISTER_SECONDS  # nothing closes before the NEG has deregistered
     assert max(times) <= DEREGISTER_SECONDS + 240.0  # everything is closed by the window end
     # Spread, not a herd: every 30 s slice of the window closes some sockets, none closes most.
@@ -86,14 +84,12 @@ async def test_readiness_flips_before_any_wait_and_closes_spread_after_deregistr
 async def test_zero_jitter_is_the_legacy_path(monkeypatch):
     monkeypatch.setenv(ENV, '0')
     clock = _Clock()
-    phases: list[float] = []
-    drain = _drain(clock, on_close_phase=lambda: phases.append(clock.now))
+    drain = _drain(clock)
     closed, _ = _sockets(drain, clock, 5)
 
     await drain.begin()
     assert drain.draining is True  # readiness still flips
     assert clock.sleeps == [DEREGISTER_SECONDS]
-    assert phases == []  # no planned-drain marker: SIGTERM sets it, as before
     assert all(stamps == [] for stamps in closed.values())  # uvicorn closes them at SIGTERM
     assert drain.open_sockets == 5
 
@@ -145,3 +141,33 @@ async def test_listen_ready_and_loopback_drain(monkeypatch):
     assert LISTEN_DRAIN.draining is False
     assert (await other.drain(_Request('127.0.0.1'))).status_code == 200
     assert other.ready().status_code == 503
+
+
+async def test_flag_socket_holds_the_drain_until_its_loop_acknowledges_the_close():
+    clock = _Clock()
+    drain = _drain(clock)
+    key, requested = drain.register_flag()
+    acked: list[bool] = []
+
+    async def socket_loop() -> None:
+        await requested.wait()
+        await asyncio.sleep(0.01)  # the next frame (a heartbeat) arrives a little later
+        acked.append(True)
+        drain.unregister(key)  # sent its 1012
+
+    loop = asyncio.ensure_future(socket_loop())
+    await drain.begin()
+    assert acked == [True]  # the drain did not return (and let SIGTERM through) before the close
+    await loop
+
+
+async def test_listen_drain_does_not_set_the_sigterm_marker(monkeypatch):
+    from utils.stt import pod_drain
+
+    monkeypatch.setattr(pod_drain, '_drain_started_at', None)
+    clock = _Clock()
+    drain = _drain(clock)
+    _sockets(drain, clock, 3)
+    await drain.begin()
+    # Sessions still open in the window keep BYOK finalization and STT recovery.
+    assert pod_drain.is_draining() is False
