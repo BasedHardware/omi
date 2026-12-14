@@ -202,9 +202,10 @@ def test_every_production_wake_names_a_closed_source():
             bad.append((where, target, ast.dump(value) if isinstance(value, ast.AST) else value))
     assert not bad, bad
     assert 'unknown' not in wake_attribution.WAKE_SOURCES
-    # Sources set inside triggers.py by literal: batch_commit, native_ready, finish_landed (and late_follow_up
-    # through wake_attribution.wake). Every other enum value has a production caller.
-    assert wake_attribution.WAKE_SOURCES - used <= {'late_follow_up'}, wake_attribution.WAKE_SOURCES - used
+    # Sources set inside triggers.py by literal: batch_commit, native_ready, finish_landed (and late_follow_up and
+    # budget_continuation through wake_attribution.wake). Every other enum value has a production caller.
+    unused = wake_attribution.WAKE_SOURCES - used
+    assert unused <= {'late_follow_up', 'budget_continuation'}, unused
 
 
 def test_source_is_required():
@@ -354,7 +355,8 @@ def test_every_name_triggers_creates_has_its_class(tasks, monkeypatch):
     for kwargs, _ in cases:
         triggers.enqueue('u', **kwargs)
     triggers.enqueue_summary('u', {'id': 'c'}, source='summary_handoff')
-    expected = [expected for _, expected in cases] + ['stage']
+    triggers.enqueue_continuation('u', {'uid': 'u'}, queue_name=triggers.queue(), task_name=MINUTE_NAME, retry=0)
+    expected = [expected for _, expected in cases] + ['stage', 'continue']
     classes = [wake_attribution.name_class(name) for name in tasks.created]
     assert classes == expected
     resource_classes = [
@@ -502,6 +504,29 @@ async def test_route_counts_a_lease_only_delivery(monkeypatch, probe_on):
     response = await route.reconcile(route.ReconcileRequest(uid='u'), task_request(MINUTE_NAME), _retry=0)
     assert response == {'outcome': 'committed'}
     assert deliveries('minute', 'committed', 'lease_only') == before + 1
+
+
+@pytest.mark.asyncio
+async def test_route_counts_outline_open_separately_from_builder_wakes(monkeypatch, probe_on, tasks):
+    async def busy(uid, **kwargs):
+        return 'busy'
+
+    monkeypatch.setattr(service, 'reconcile', busy)
+    triggers.enqueue('u', source='outline_open', outline_open_id='c')
+    triggers.enqueue('u', source='self_race', wake_key='race')
+    outline_name, wake_name = tasks.created
+    assert wake_attribution.name_class(outline_name) == wake_attribution.name_class(wake_name) == 'wake'
+    before_outline = deliveries('outline_open', 'busy', '0')
+    before_wake = deliveries('wake', 'busy', '0')
+
+    outline = await route.reconcile(
+        route.ReconcileRequest(uid='u', stage='outline_open', cid='c'), task_request(outline_name), _retry=0
+    )
+    assert outline.status_code == 409
+    ordinary = await route.reconcile(route.ReconcileRequest(uid='u'), task_request(wake_name), _retry=0)
+    assert ordinary == {'outcome': 'busy'}
+    assert deliveries('outline_open', 'busy', '0') == before_outline + 1
+    assert deliveries('wake', 'busy', '0') == before_wake + 1
 
 
 @pytest.mark.asyncio

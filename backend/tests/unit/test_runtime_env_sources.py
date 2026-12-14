@@ -38,7 +38,7 @@ def test_derived_service_forbidden_env_removes_inherited_values_and_keeps_inheri
                     },
                     'forbidden_env': ['SOURCE_FORBIDDEN'],
                 },
-                'backend-projection-pump': {
+                'backend-derived': {
                     'derive_from': 'backend-integration',
                     'forbidden_env': ['INTEGRATION_ONLY'],
                 },
@@ -48,9 +48,9 @@ def test_derived_service_forbidden_env_removes_inherited_values_and_keeps_inheri
 
     COMPOSER['_resolve_derived_services'](config)
 
-    pump = config['cloud_run']['services']['backend-projection-pump']
-    assert pump['env'] == {'SHARED': {'value': 'present'}}
-    assert pump['forbidden_env'] == ['SOURCE_FORBIDDEN', 'INTEGRATION_ONLY']
+    derived = config['cloud_run']['services']['backend-derived']
+    assert derived['env'] == {'SHARED': {'value': 'present'}}
+    assert derived['forbidden_env'] == ['SOURCE_FORBIDDEN', 'INTEGRATION_ONLY']
 
 
 def test_docket_retirements_have_no_source_bindings():

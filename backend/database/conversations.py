@@ -38,7 +38,7 @@ from typing import List, Optional, Dict, Any, Callable, Literal, Tuple, overload
 from database import chat_edits
 from database import users as users_db
 from database.dream_dirty import after_write
-from database.account_deletion_marker import account_deletion_document
+from database.account_deletion_marker import account_deletion_document, account_deletion_firestore_client
 from database.account_deletion_policy import account_deletion_marker_blocks_access
 from google.api_core.exceptions import AlreadyExists, Conflict, FailedPrecondition, NotFound
 from database.conversation_queue_flow import stage_conversation_flow
@@ -2708,24 +2708,40 @@ def get_public_shared_conversation_bounded(
     firestore_client: Any = None,
 ) -> Optional[Dict[str, Any]]:
     """Read only public-chat fields and decode the transcript within fixed bounds."""
-    client = firestore_client if firestore_client is not None else get_firestore_client()
+    client = account_deletion_firestore_client(firestore_client=firestore_client)
     user_ref = client.collection('users').document(uid)
     conversation_ref = user_ref.collection(conversations_collection).document(conversation_id)
-    snapshot = conversation_ref.get(
-        field_paths=[
-            'visibility',
-            'deleted',
-            'is_locked',
-            'transcript_segments_compressed',
-            'transcript_segments',
-            'has_transcript_corrections',
-        ]
+    marker_ref = account_deletion_document(uid, firestore_client=client)
+    # Use one bounded read on the customer data plane. Firestore can return the
+    # snapshots in either order, including an explicit miss for an absent marker.
+    snapshots = {
+        doc.reference.path: doc
+        for doc in client.get_all(
+            [conversation_ref, marker_ref],
+            field_paths=[
+                'visibility',
+                'deleted',
+                'is_locked',
+                'transcript_segments_compressed',
+                'transcript_segments',
+                'has_transcript_corrections',
+                'wipe_status',
+            ],
+        )
+    }
+    marker = snapshots[marker_ref.path]
+    snapshot = snapshots[conversation_ref.path]
+    record_document_read(
+        FirestoreReadSite.USER_DELETION_WIPE_STATUS,
+        FirestoreReadOutcome.HIT if marker.exists else FirestoreReadOutcome.MISS,
     )
     record_document_read(
         FirestoreReadSite.PUBLIC_SHARED_CHAT,
         FirestoreReadOutcome.HIT if snapshot.exists else FirestoreReadOutcome.MISS,
     )
-    if not snapshot.exists:
+    if not snapshot.exists or account_deletion_marker_blocks_access(
+        marker_exists=marker.exists, raw_status=(marker.to_dict() or {}).get('wipe_status')
+    ):
         return None
     raw = snapshot.to_dict()
     if not isinstance(raw, dict):
@@ -4741,6 +4757,51 @@ def update_conversation_action_items(uid: str, conversation_id: str, action_item
         conversation_id,
         {'structured.action_items': action_items, ACTION_ITEMS_EDIT_REVISION: uuid.uuid4().hex},
     )
+
+
+@after_write('conversations')
+def set_task_completion_on_action_items(
+    uid: str, conversation_id: str, task_id: str, description: Any, completed: bool
+) -> bool:
+    """Set ``completed`` on the rows that are one standalone task's copy; True when a row changed.
+
+    The read and the write are one transaction, so two tasks of one conversation completed at
+    the same moment each change their own row of the latest list, never a stale copy of it.
+    Product conversations only: a recording row or a tombstone is never written.
+    """
+    conversation_ref = (
+        db.collection('users').document(uid).collection(conversations_collection).document(conversation_id)
+    )
+
+    @firestore.transactional
+    def _set(transaction) -> bool:
+        raw = conversation_ref.get(transaction=transaction).to_dict() or {}
+        if not raw or raw.get('recording') or is_soft_deleted(raw):
+            return False
+        stored = (raw.get('structured') or {}).get('action_items')
+        rows = copy.deepcopy(stored) if isinstance(stored, list) else []
+        changed = False
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            # A row linked to one task follows only that task; an unlinked row follows its wording.
+            linked = row.get('target_task_id')
+            same = linked == task_id if linked else row.get('description') == description
+            if same and bool(row.get('completed')) != completed:
+                row['completed'] = completed
+                row['completed_at'] = datetime.now(timezone.utc) if completed else None
+                changed = True
+        if changed:
+            transaction.update(
+                conversation_ref, {'structured.action_items': rows, ACTION_ITEMS_EDIT_REVISION: uuid.uuid4().hex}
+            )
+        return changed
+
+    changed = run_transactional(db, _set)
+    if changed:
+        invalidate_people_stats_cache(uid)
+        _sync_conversation_search_index(uid, conversation_id)
+    return changed
 
 
 def _page_eligible_action_item_count(conversation: dict, include_completed: bool) -> int:

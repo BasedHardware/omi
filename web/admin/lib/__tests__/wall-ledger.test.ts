@@ -229,16 +229,20 @@ describe("ledger → TV groups", () => {
     expect(g("openrouter_run_rate", "variable")).toBe("llm");
     expect(g("stt_deepgram", "variable")).toBe("stt");
     expect(g("pinecone", "variable")).toBe("feesPinecone");
+    // saasInfra (legend "Non-GCP infra") holds infra_non_gcp only.
     expect(g("infra_non_gcp", "fixed")).toBe("saasInfra");
-    // Basis 2026-11-28.1 (the serving writer) flags these fixed and in_all_in:
-    // they are SaaS & infra and count in the totals, as the writer sums them.
+    // Option A: every saas_* line is memo, in no group. One still flagged
+    // all-in is not infra: it stacks as Other fixed, counted, never dropped.
     for (const saas of [
       "saas_product_runtime",
       "saas_engineering_tooling",
       "saas_unknown",
       "saas_posthog",
-    ])
-      expect(g(saas, "fixed")).toBe("saasInfra");
+    ]) {
+      expect(g(saas, "memo")).toBeNull();
+      expect(g(saas, "fixed")).toBe("otherFixed");
+    }
+    expect(g("gcp_one_time", "memo")).toBeNull();
     // An unclassified SaaS class and a retired line still fall back by flags.
     expect(g("saas_new_class", "fixed")).toBe("otherFixed");
     expect(g("saas_company_overhead", "memo")).toBeNull();
@@ -276,10 +280,13 @@ describe("ledger → TV groups", () => {
     // never a fabricated 0; `gap: null` is what tells a consumer the day's
     // groups are final. The recorded Grafana run (test_fixtures/
     // cost_panel_grafana_frames.json; verify_cost_panel_local.py's
-    // ledgerCostFrame-shaped rows) consumes exactly this shape: otherFixed and
-    // otherVariable null on every complete day, and a null group stacks as no
-    // height. A gap day carries null for every cost field (see the gap test).
-    expect(last.otherFixed).toBeNull();
+    // ledgerCostFrame-shaped rows) consumes exactly this shape: a group with
+    // no line that day (here Other variable before brand_new_api) is null, and
+    // a null group stacks as no height. A gap day carries null for every cost
+    // field (see the gap test).
+    expect(rows[0].gap).toBeNull();
+    expect(rows[0].otherVariable).toBeNull();
+    expect(last.otherVariable).toBe(7);
     expect(last.gap).toBeNull();
     expect(last).toMatchObject({
       costSource: "ledger",
@@ -291,8 +298,10 @@ describe("ledger → TV groups", () => {
       feesPinecone: 35,
       otherVariable: 7,
       gcpFixed: 120,
-      saasInfra: 80,
-      otherFixed: null,
+      // infra_non_gcp only; the fixture's three all-in saas_* lines (25 + 15
+      // + 10) are not infra and stack as Other fixed.
+      saasInfra: 30,
+      otherFixed: 50,
       variableTotal: 307,
       allInTotal: 507,
       total: 507,
@@ -308,6 +317,9 @@ describe("ledger → TV groups", () => {
       ptMemo: 30,
       devMemo: 10,
       modulateModelled: 33,
+      engineeringTooling: 15,
+      // No gcp_one_time line that day: the memo field is present and null.
+      gcpOneTimeMemo: null,
     });
     // The stack adds up to the all-in total; memo is in no total.
     const stacked = [
@@ -473,7 +485,7 @@ describe("ledger variable margin", () => {
       marginPct: 66.7,
       allInMarginPct: 44.4,
     });
-    expect(m.source).toBe("Settled · Nov 26");
+    expect(m.source).toBe("7d settled · Nov 26");
   });
 
   it("falls back to the previous usable day, dated, when the newest has no 7-day value", () => {
@@ -482,7 +494,7 @@ describe("ledger variable margin", () => {
     const m = ledgerVariableMargin(l, opts);
     expect(m.headlineDay).toBe("2026-11-25");
     expect(m.rows.at(-1)?.date).toBe("2026-11-25T00:00:00Z");
-    expect(m.source).toBe("Settled · Nov 25 · Nov 26 gap");
+    expect(m.source).toBe("7d settled · Nov 25 · Nov 26 gap");
     expect(m.status).toContain("2026-11-26 not usable: no 7-day margin");
     // The chart applies the same rule to the same day.
     expect(ledgerCostFrame(l, 9).at(-1)).toMatchObject({
@@ -520,7 +532,7 @@ describe("ledger variable margin", () => {
     // margin_daily's own 91.2% for that day is never shown.
     expect(m.headlineDay).toBe("2026-11-25");
     expect(m.rows.some((r) => r.marginPct === 91.2)).toBe(false);
-    expect(m.source).toBe("Settled · Nov 25 · Nov 26 gap");
+    expect(m.source).toBe("7d settled · Nov 25 · Nov 26 gap");
     expect(m.status).toContain(`2026-11-26 not usable: ${reason}`);
 
     // Unreconciled every day: no headline at all.
@@ -625,7 +637,7 @@ describe("health and headline in ledger mode", () => {
     });
     expect(health.variableMargin.some((r) => r.marginPct === 64.3)).toBe(false);
     expect(health.variableMarginSource).toEqual([
-      { text: "Settled · Nov 26", costTitle: "Cost vs revenue" },
+      { text: "7d settled · Nov 26", costTitle: "Cost vs revenue" },
     ]);
     expect(health.marginLive).toEqual([]);
     expect(health.estimates).toEqual([]);
@@ -717,7 +729,7 @@ describe("the ledger leg", () => {
     expect(live).not.toHaveBeenCalled();
     expect(on.frames.cost.at(-1)).toMatchObject({ total: 500, gap: null });
     expect(on.frames.variableMarginSource).toEqual([
-      { text: "Settled · Nov 26", costTitle: "Cost vs revenue" },
+      { text: "7d settled · Nov 26", costTitle: "Cost vs revenue" },
     ]);
     expect(on.gaps.ledger).toBeUndefined();
 
@@ -770,7 +782,7 @@ describe("the ledger leg", () => {
       s
     );
     expect(good.frames.variableMarginSource).toEqual([
-      { text: "Settled · Nov 26", costTitle: "Cost vs revenue" },
+      { text: "7d settled · Nov 26", costTitle: "Cost vs revenue" },
     ]);
     // A successful read with spend rows but no view rows: not an outage, so the
     // cached good value is not kept.
@@ -1013,6 +1025,48 @@ describe("Option A: fixedCloud guardrail and trial-adjusted variable margin", ()
       trialAdjustedMarginPct: 43.8,
       dayTrialAdjustedMarginPct: 44,
     });
+  });
+
+  it("shows the cash margin beside a null trial-adjusted one, never a borrowed value", () => {
+    const l = ledger(9);
+    // margin_daily nulls the trial-adjusted 7-day margin while any day in its
+    // window has no trial credit; the reported margin still headlines.
+    l.margin[8] = marginDay(days(9)[8], {
+      trialAdjustedVariableMarginPct7d: null,
+    });
+    l.margin[7] = marginDay(days(9)[7], {
+      trialAdjustedVariableMarginPct7d: 61.04,
+    });
+    const m = ledgerVariableMargin(l, { days: 60, targetPct: 50 });
+    expect(m.headlineDay).toBe("2026-11-26");
+    expect(m.rows.at(-1)).toMatchObject({
+      marginPct: 70,
+      trialAdjustedMarginPct: null,
+    });
+    expect(m.rows.at(-2)).toMatchObject({ trialAdjustedMarginPct: 61 });
+    expect(m.source).toBe("7d settled · Nov 26");
+    expect(m.status).toContain(
+      "headline 2026-11-26: variable 70.0%, trial-adjusted —, all-in 50.0%"
+    );
+  });
+
+  it("carries gcp_one_time as a memo tooltip field, in no group and no total", () => {
+    const l = ledger(2);
+    const [d0, d1] = days(2);
+    l.lines.push(line(d1, "gcp_one_time", 900, "memo"));
+    const rows = ledgerCostFrame(l, 2);
+    expect(rows[0].gcpOneTimeMemo).toBeNull();
+    expect(rows[1]).toMatchObject({
+      gap: null,
+      gcpOneTimeMemo: 900,
+      allInTotal: 500,
+      variableTotal: 300,
+      gcpFixed: 120,
+      otherFixed: 50,
+    });
+    expect(rows.map((r) => r.date)).toEqual(
+      [d0, d1].map((d) => `${d}T00:00:00Z`)
+    );
   });
 
   it("excludes saas_* when falling back without margin_daily.fixed_cloud_usd", () => {

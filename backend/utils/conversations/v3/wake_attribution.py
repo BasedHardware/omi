@@ -12,11 +12,12 @@ the follow-up), and ``coalesced``, a write to owed work whose epoch-and-slot nam
 write joined that task; its follow-up, if any, is a ``late_follow_up`` attempt and an ``owed_late`` delivery).
 
 ``omi_conversations_v3_deliveries_total{name_class, outcome, writes}`` counts every delivery of the
-reconcile route by the shape of its task name, how the route answered, and which Firestore writes the
+reconcile route by its delivery class, how the route answered, and which Firestore writes the
 delivery committed: ``0``, ``lease_only`` (only the builder or summary lease claim, renewal or release,
 see ``database.conversations_v3_leases``), ``work`` (any other document write) or ``unknown`` (the
 write probe is off or not installed, so the delivery could not be measured). Every label is a closed
-set; nothing here reads or writes Firestore.
+set; nothing here reads or writes Firestore. Outline recovery uses the validated task stage for its
+class so it can keep the same deduplication name. Other deliveries use the shape of the task name.
 """
 
 import re
@@ -40,6 +41,7 @@ WAKE_SOURCES = frozenset(
         'manual_end_retry',  # manual_cuts.wake retry ladder (experiment)
         'playback_rebuild',  # record projection / sync playback rebuild re-arm
         'finalize',  # service.recording_short_path: a recording conversation completed through finalization
+        'outline_open',  # routers/conversations.py hands off recovery when an explicit detail open finds a busy builder
         # The builder's own continuations (service.py)
         'self_group',  # one wake per unfinished group after a committed pass
         'self_hold',  # a held manual-end cut's wait ends
@@ -58,6 +60,8 @@ WAKE_SOURCES = frozenset(
         'sweep',  # the */5 sweep re-wakes an owner or re-creates a summary task
         # The instant_live_text '-late-' follow-up of a refused write-driven wake
         'late_follow_up',
+        # triggers.enqueue_continuation: a delivery that settled a summary, then spent its pass budget
+        'budget_continuation',
     }
 )
 WAKE_RESULTS = ('created', 'deduped', 'error', 'skipped', 'coalesced')
@@ -94,10 +98,11 @@ NAME_CLASSES = (
     ('owed', re.compile(rf'{_OWNER}-owed-\d+-\d+')),
     ('unvisited', re.compile(rf'{_OWNER}-\d+-unvisited')),
     ('backoff', re.compile(rf'{_OWNER}-backoff-\d+')),
+    ('continue', re.compile(rf'{_OWNER}-continue-{_HEX}')),  # triggers.enqueue_continuation
     ('minute', re.compile(rf'{_OWNER}-\d+')),
     ('stage', re.compile(r'conversations-v3-summary-[0-9a-f]{32}-[0-9a-f]{16}-\d+-\d+-\d+-\d+')),
 )
-DELIVERY_NAME_CLASSES = tuple(name for name, _ in NAME_CLASSES) + ('unknown',)
+DELIVERY_NAME_CLASSES = tuple(name for name, _ in NAME_CLASSES) + ('outline_open', 'unknown')
 
 
 def name_class(task_name):
@@ -125,6 +130,7 @@ DELIVERY_OUTCOMES = frozenset(
         'busy',
         'deferred',
         'budget_yield',
+        'continued',  # a budget yield after a settled summary, answered 200 with the task re-created at once
         'retry',
         'error',
         'other',
@@ -134,7 +140,7 @@ DELIVERY_WRITES = ('0', 'lease_only', 'work', 'unknown')
 
 DELIVERIES = Counter(
     'omi_conversations_v3_deliveries_total',
-    'Reconcile task deliveries by task-name class, route outcome and committed Firestore writes '
+    'Reconcile task deliveries by delivery class, route outcome and committed Firestore writes '
     '(0, lease_only = only lease claim/renew/release, work = any other write, unknown = probe off)',
     ['name_class', 'outcome', 'writes'],
 )
@@ -153,12 +159,13 @@ def writes_class(tally):
     return 'lease_only' if lease == total else 'work'
 
 
-def delivered(task_name, outcome, tally):
+def delivered(task_name, outcome, tally, *, outline_open: bool = False):
     """Count one reconcile delivery. Never raises."""
 
     def record():
+        delivery_class = 'outline_open' if outline_open else name_class(task_name)
         DELIVERIES.labels(
-            name_class(task_name), outcome if outcome in DELIVERY_OUTCOMES else 'other', writes_class(tally)
+            delivery_class, outcome if outcome in DELIVERY_OUTCOMES else 'other', writes_class(tally)
         ).inc()
 
     safe_metric(record)

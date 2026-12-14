@@ -1,5 +1,5 @@
 // Derived by python3 tool/perf_shell.py from main.dart. Do not hand edit.
-// Extracted shell SHA256 (imports, telemetry field, builder chain): a56e59839c20efa7c9089566b53c0f469ffd3888aac2049e559e7d9932ee659d
+// Extracted shell SHA256 (imports, telemetry field, builder chain): c8d85735273aa1dfa5a8d849fd4a195ae1c11fe9cbda2e7ba032e22acb58fcc6
 // ignore_for_file: unused_import, unnecessary_import
 import 'package:omi/services/live_preview/live_preview_setup.dart';
 import 'package:omi/services/on_device/on_device_background.dart';
@@ -124,6 +124,7 @@ import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/platform/platform_service.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/utils/notification_channel_strings.dart';
+import 'package:omi/services/billing/superwall_session.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/main.dart' show MyApp, CustomErrorWidget;
 
@@ -147,6 +148,7 @@ class _PerfProductionShellState extends State<PerfProductionShell> {
     identityEpoch: () => AnalyticsManager.identityEpoch,
     diagnosticsEnabled: () => SharedPreferencesUtil().devLogsToFileEnabled,
   );
+  final ScreenContextObserver _screenContext = ScreenContextObserver();
   @override
   void initState() {
     super.initState();
@@ -175,7 +177,7 @@ class _PerfProductionShellState extends State<PerfProductionShell> {
               debugShowCheckedModeBanner: F.env == Environment.dev,
               title: F.title,
               navigatorKey: MyApp.navigatorKey,
-              navigatorObservers: [if (!PhysicalQualification.enabled) _performanceTelemetry],
+              navigatorObservers: [if (!PhysicalQualification.enabled) _performanceTelemetry, _screenContext],
               locale: context.watch<LocaleProvider>().locale,
               localizationsDelegates: const [
                 AppLocalizations.delegate,

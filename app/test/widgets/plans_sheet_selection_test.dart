@@ -89,9 +89,7 @@ UserSubscriptionResponse _subscriptionResponse(Subscription subscription) => Use
       transcriptionSecondsUsed: 0,
       transcriptionSecondsLimit: 0,
       wordsTranscribedUsed: 0,
-      wordsTranscribedLimit: 0,
       insightsGainedUsed: 0,
-      insightsGainedLimit: 0,
     );
 
 Future<_Usage> _pumpPlansSheet(

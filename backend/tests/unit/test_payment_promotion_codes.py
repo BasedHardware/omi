@@ -433,6 +433,57 @@ def test_reactivate_falls_back_to_stripe_when_local_subscription_is_stale():
     )
 
 
+def test_reactivate_resumes_a_cancelled_free_trial(payment_router):
+    """Resubscribe during a free trial that is set to cancel clears the cancellation.
+
+    Stripe reports such a subscription as trialing, not active. It used to fall through to the
+    409 "You already have a subscription", so a reader who cancelled in the trial could not undo it.
+    """
+    router = payment_router
+    router.users_db.get_user_subscription.return_value = SimpleNamespace(stripe_subscription_id="sub_trial")
+    router.users_db.set_stripe_renewal_state.return_value = True
+    stripe_subscription = MagicMock()
+    stripe_subscription.to_dict.return_value = {
+        "id": "sub_trial",
+        "status": "trialing",
+        "cancel_at_period_end": True,
+        "current_period_end": 2_000_000_000,
+        "items": {"data": [{"id": "si_1", "price": {"id": "price_same"}}]},
+    }
+
+    with patch.object(router.stripe.Subscription, "retrieve", return_value=stripe_subscription), patch.object(
+        router.stripe.Subscription, "modify", return_value={"status": "trialing", "cancel_at_period_end": False}
+    ) as mock_modify:
+        result = router._try_reactivate_subscription("u1", "price_same")
+
+    assert result is not None and result["status"] == "reactivated"
+    assert result["next_billing_date"] == 2_000_000_000
+    mock_modify.assert_called_once_with("sub_trial", cancel_at_period_end=False)
+    router.users_db.set_stripe_renewal_state.assert_called_once_with("u1", "sub_trial", cancel_at_period_end=False)
+
+
+def test_reactivate_refuses_when_stripe_does_not_confirm_the_trial_resumed(payment_router):
+    router = payment_router
+    router.users_db.get_user_subscription.return_value = SimpleNamespace(stripe_subscription_id="sub_trial")
+    stripe_subscription = MagicMock()
+    stripe_subscription.to_dict.return_value = {
+        "id": "sub_trial",
+        "status": "trialing",
+        "cancel_at_period_end": True,
+        "current_period_end": 2_000_000_000,
+        "items": {"data": [{"id": "si_1", "price": {"id": "price_same"}}]},
+    }
+
+    with patch.object(router.stripe.Subscription, "retrieve", return_value=stripe_subscription), patch.object(
+        router.stripe.Subscription, "modify", return_value={"status": "canceled", "cancel_at_period_end": False}
+    ):
+        with pytest.raises(router.HTTPException) as error:
+            router._try_reactivate_subscription("u1", "price_same")
+
+    assert error.value.status_code == 503
+    router.users_db.set_stripe_renewal_state.assert_not_called()
+
+
 def test_reactivate_records_exhausted_recovery_when_stripe_has_no_subscription(payment_router):
     router = payment_router
     router.users_db.get_user_subscription.return_value = SimpleNamespace(stripe_subscription_id=None)

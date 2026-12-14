@@ -33,6 +33,15 @@ from database.reason_labels import (
 REASON_VALUE_MAX_LENGTH = 40
 
 
+class CloudAdmissionReason(StrEnum):
+    UNKNOWN = 'unknown'
+    ADMITTED = 'admitted'
+    UNENTITLED = 'plan_allowance_exhausted'
+    INACTIVE = 'subscription_inactive'
+    UNAVAILABLE = 'allowance_unavailable'
+    INVALID_USAGE = 'usage_invalid'
+
+
 class ServerBatchSuppressionReason(StrEnum):
     UNKNOWN = 'unknown'
     SUPPRESSED = 'suppressed'
@@ -173,6 +182,18 @@ class PusherPcmErrorReason(StrEnum):
     ACQUIRE = 'acquire'
     RELEASE = 'release'
     LATE_STORAGE = 'late_storage'
+
+
+class PusherTriggerAuthOutcome(StrEnum):
+    """``omi_pusher_trigger_auth_total{outcome}``: one per trigger-stream handshake (SCA-8182)."""
+
+    UNKNOWN = 'unknown'
+    VERIFIED = 'verified'
+    UNVERIFIED_NO_SECRET = 'unverified_no_secret'
+    UNVERIFIED_NO_HEADER = 'unverified_no_header'
+    REJECTED_MISMATCH = 'rejected_mismatch'
+    REJECTED_NO_HEADER = 'rejected_no_header'
+    REJECTED_NO_SECRET = 'rejected_no_secret'
 
 
 class AppReviewConfigReason(StrEnum):
@@ -463,14 +484,6 @@ class StagingRetryOutcome(StrEnum):
     RETAINED = 'retained'
 
 
-class SyncDispatchFailureReason(StrEnum):
-    """Closed reasons for a sync v2 staging/dispatch refusal."""
-
-    UNKNOWN = 'unknown'
-    DISPATCH_HOLD = 'dispatch_hold'
-    STAGING_FAILED = 'staging_failed'
-
-
 class SyncCaptureTimeReason(StrEnum):
     """Disposition of one sync upload capture time against the shared window.
 
@@ -531,17 +544,13 @@ class BatchIntakeOutcome(StrEnum):
     """`omi_batch_intake_outcome_total{outcome}`: where one v2 sync upload's batch routing landed.
 
     Owner: `utils/batch_pipeline/intake_outcome.py`. `batch` is an upload batch
-    intake admitted fresh work; `heavy_excluded`/`language_excluded` are this
-    request's fresh exclusions that landed it on legacy; `not_cohort` is the
-    ramp cohort decision. An upload following a prior durable owner carries no
-    fresh decision and is not counted.
+    intake admitted fresh work. The legacy landing outcomes were deleted with
+    legacy sync transcription (plan C C11). An upload following a prior durable
+    owner carries no fresh decision and is not counted.
     """
 
     UNKNOWN = 'unknown'
     BATCH = 'batch'
-    HEAVY_EXCLUDED = 'heavy_excluded'
-    LANGUAGE_EXCLUDED = 'language_excluded'
-    NOT_COHORT = 'not_cohort'
 
 
 class AdmissionHoldReason(StrEnum):
@@ -953,6 +962,7 @@ class FallbackReason(StrEnum):
     SOCKET_UNAVAILABLE = 'socket_unavailable'
     MODULATE_SERVE_ERROR = 'modulate_serve_error'
     PROVIDER_BUDGET_EXHAUSTED = 'provider_budget_exhausted'
+    PROVIDER_ROUTE_EXCLUDED = 'provider_route_excluded'
     PROVIDER_AUTH_REJECTED = 'provider_auth_rejected'
     PROVIDER_RATE_LIMITED = 'provider_rate_limited'
     PROVIDER_429 = 'provider_429'
@@ -1026,6 +1036,10 @@ class FallbackReason(StrEnum):
     STORE_API_ERROR = 'store_api_error'
     # A bounded lookup stopped at its read cap before it could prove absence (v3 holdout /live).
     LOOKUP_CAP = 'lookup_cap'
+    # One pending recording's own closure is over a v3 closure budget on every pass (#27655).
+    CLOSURE_BUDGET = 'closure_budget'
+    # One pending recording's own new window keeps planning an id its owner deleted (#27655).
+    DELETED_TARGET = 'deleted_target'
 
 
 class NotesAgentForceReason(StrEnum):
@@ -1059,6 +1073,39 @@ def reason_values(enum: type[StrEnum]) -> frozenset[str]:
 def reason_label(family: ReasonFamily, value: object, enum: type[StrEnum]) -> str:
     """Normalize and count through the single shared reason telemetry core."""
     return _reason_label(family, value, enum)
+
+
+class AllowanceGraceOutcome(StrEnum):
+    """``omi_batch_allowance_auto_grace_total{outcome}``: one per owner check that reached a grace decision."""
+
+    UNKNOWN = 'unknown'
+    GRANTED = 'granted'
+    DEFERRED = 'deferred'
+    FAILED = 'failed'
+
+
+class BatchCleanupRowOutcome(StrEnum):
+    """``omi_batch_pipeline_cleanup_rows_total{outcome}``: one per due artifact receipt cleanup handled (SCA-8001)."""
+
+    UNKNOWN = 'unknown'
+    DELETED = 'deleted'
+    KEPT = 'kept'
+    HELD = 'held'
+    PARKED = 'parked'
+    DEFERRED = 'deferred'
+    RETRY = 'retry'
+    OVERFLOW = 'overflow'
+    LATE = 'late'
+    WAITING = 'waiting'
+
+
+class BatchCleanupObjectOutcome(StrEnum):
+    """``omi_batch_pipeline_cleanup_objects_total{outcome}``: one per object delete cleanup attempted (SCA-8001)."""
+
+    UNKNOWN = 'unknown'
+    DELETED = 'deleted'
+    GONE = 'gone'
+    FAILED = 'failed'
 
 
 class SummaryAutoRetryOutcome(StrEnum):
@@ -1276,6 +1323,7 @@ class BatchRealtimeWebhookOutcome(StrEnum):
     SKIPPED_NO_CONSUMER = 'skipped_no_consumer'
     SKIPPED_DEDUPE = 'skipped_dedupe'
     DROPPED_FULL = 'dropped_full'
+    DROPPED_SHUTDOWN = 'dropped_shutdown'
     ERROR = 'error'
 
 

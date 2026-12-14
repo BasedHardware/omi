@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "FC-progress-yield-paced-as-failed-attempt",
+  "family": "retry-classification",
+  "violated_contract": "A bounded pass that settled work and stops only because its budget is spent must hand the rest to a continuation that runs now, not answer the queue's retry status. Cloud Tasks paces a retry with its failure backoff (30 s, doubling to 300 s on conversations-v3), so an owner with a backlog waited that long between units. On 2026-12-13 about 10.7k v3 builder deliveries a day yielded right after writing a summary and waited a median 30 s (mean 58 s) before the next one.",
+  "canonical_prevention": "Mark progress on the pass budget when a unit settles (`pass_budget.settled()` in `service.summarise`). On a yield with progress, re-create the same task due now under a name derived from the delivery's task name and retry count (`triggers.enqueue_continuation`) and answer 200. Keep the retry answer for a refused name, a failed create and a yield without progress, so passes that cannot finish anything are still paced. Pin it with route tests for the continuation, the duplicate, the failed create and the no-progress yield.",
+  "canonical_prevention_artifact": [
+    "backend/tests/unit/test_conversations_v3_budget_continuation.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "backend/routers/conversations_v3_tasks.py",
+    "backend/utils/conversations/v3/pass_budget.py"
+  ],
+  "status": "open"
+}

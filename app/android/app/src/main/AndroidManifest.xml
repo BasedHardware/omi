@@ -241,7 +241,7 @@
         <!-- Native BLE Foreground Service — persistent BLE connection -->
         <service
             android:name="com.friend.ios.ble.OmiBleForegroundService"
-            android:foregroundServiceType="connectedDevice"
+            android:foregroundServiceType="connectedDevice|shortService"
             android:stopWithTask="false"
             android:exported="false" />
 

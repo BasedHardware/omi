@@ -1,0 +1,71 @@
+package appsstore
+
+import (
+	"context"
+	"maps"
+	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+)
+
+// markerStatusField is the deletion marker's state field (docstore's fence reads the same).
+const markerStatusField = "wipe_status"
+
+// markersKept bounds the marker memory; above it, expired entries are dropped.
+const markersKept = 20000
+
+// marker is one creator's remembered deletion state.
+type marker struct {
+	blocked bool
+	readAt  time.Time
+}
+
+// Deleting reports, per creator, whether the account-deletion marker blocks access. A
+// marker is remembered for MarkerTTL. One that cannot be read is reported as blocking for
+// this call and not remembered: absence of an answer is never read as "not deleting".
+func (s *Store) Deleting(ctx context.Context, call apix.Call, uids []string) (map[string]bool, error) {
+	if err := call.Err(); err != nil {
+		return nil, err
+	}
+	now := s.clock.Now()
+	blocked := make(map[string]bool, len(uids))
+	var unknown []string
+	s.markersMu.Lock()
+	for _, uid := range uids {
+		if known, held := s.markers[uid]; held && now.Sub(known.readAt) < MarkerTTL {
+			blocked[uid] = known.blocked
+		} else {
+			unknown = append(unknown, uid)
+		}
+	}
+	s.markersMu.Unlock()
+	read := make(map[string]marker, len(unknown))
+	for _, uid := range unknown {
+		fields, err := s.docs.ReadDeletionMarker(ctx, uid)
+		if err != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return nil, ctxErr
+			}
+			blocked[uid] = true
+			continue
+		}
+		blocked[uid] = docstore.Blocks(fields != nil, fields[markerStatusField])
+		read[uid] = marker{blocked: blocked[uid], readAt: now}
+	}
+	s.remember(read, now)
+	return blocked, nil
+}
+
+func (s *Store) remember(read map[string]marker, now time.Time) {
+	s.markersMu.Lock()
+	defer s.markersMu.Unlock()
+	if len(s.markers)+len(read) > markersKept {
+		for uid, known := range s.markers {
+			if now.Sub(known.readAt) >= MarkerTTL {
+				delete(s.markers, uid)
+			}
+		}
+	}
+	maps.Copy(s.markers, read)
+}

@@ -236,7 +236,7 @@ def admission_parallel_calls_enabled() -> bool:
 
 
 def dispatch_overlap_enabled() -> bool:
-    return os.getenv('BATCH_PIPELINE_DISPATCH_OVERLAP_ENABLED', 'false').strip().lower() == 'true'
+    return os.getenv('BATCH_PIPELINE_DISPATCH_OVERLAP_ENABLED', 'true').strip().lower() != 'false'
 
 
 def idle_poll_max_seconds() -> float:
@@ -432,13 +432,13 @@ def worker_validation_disposition_enabled() -> bool:
     )
 
 
-STRICT_VAD_SHADOW_PERCENT_DEFAULT = 10.0
+STRICT_VAD_SHADOW_PERCENT_DEFAULT = 0.0
 
 
 def strict_vad_shadow_percent() -> float:
     """Sampled share of the CPU strict-VAD shadow; 0 disables, 100 restores full."""
     try:
-        value = float(os.getenv('BATCH_PIPELINE_STRICT_VAD_SHADOW_PERCENT', '10').strip())
+        value = float(os.getenv('BATCH_PIPELINE_STRICT_VAD_SHADOW_PERCENT', '0').strip())
     except ValueError:
         return STRICT_VAD_SHADOW_PERCENT_DEFAULT
     if not math.isfinite(value):
@@ -865,21 +865,6 @@ def serving_tick_seconds() -> float:
     return _serving_effective_tick(serving_sweep_page_rows(), requested_tick)
 
 
-def projection_pump_enabled() -> bool:
-    """Process-role opt-in: only ``true`` starts the otherwise inert pump."""
-    from config.policy import kill_switch
-
-    return kill_switch('BATCH_PIPELINE_PROJECTION_PUMP_ENABLED')
-
-
-def projection_pump_tick_seconds() -> int:
-    return _pump_bound(os.getenv('BATCH_PIPELINE_PUMP_TICK_SECONDS', '20'), 20, 60, 2)
-
-
-def projection_pump_sweep_pages() -> int:
-    return _pump_bound(os.getenv('BATCH_PIPELINE_PUMP_SWEEP_PAGES', '1'), 1, 4)
-
-
 def max_owner_drains() -> int:
     return _pump_bound(os.getenv('BATCH_PIPELINE_MAX_OWNER_DRAINS', '8'), 8, 16)
 
@@ -931,6 +916,11 @@ def projection_drain_live_target_backoff_enabled() -> bool:
 def projection_privacy_refusal_resume_enabled() -> bool:
     """Default on; only off disables recovery from a stale privacy refusal."""
     return kill_switch('PROJECTION_PRIVACY_REFUSAL_RESUME')
+
+
+def projection_gone_target_head_enabled() -> bool:
+    """Default on; false keeps a chain head whose output target is gone waiting, as before #28140."""
+    return kill_switch('BATCH_PIPELINE_PROJECTION_GONE_TARGET_HEAD_ENABLED', log=False)
 
 
 def projection_drain_privacy_backoff_seconds() -> int:

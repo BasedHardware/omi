@@ -114,8 +114,7 @@ class OmiBleManager private constructor(private val application: Application) {
     interface BleConnectionListener {
         fun onGattConnected(address: String, gatt: BluetoothGatt)
         fun onGattDisconnected(address: String, gattHash: Int, status: Int)
-        fun onGattServicesDiscovered(address: String, services: List<BleService>)
-        fun onMtuChanged(address: String, mtu: Int, status: Int)
+        fun onGattServicesDiscovered(address: String, gatt: BluetoothGatt, services: List<BleService>)
     }
 
     @Volatile
@@ -712,6 +711,52 @@ class OmiBleManager private constructor(private val application: Application) {
         },
     )
 
+    @Synchronized
+    internal fun discoverServices(gatt: BluetoothGatt) {
+        val operation = GattSetupTimeout.Operation.DISCOVER_SERVICES
+        // Adoption of an already-connected link can ask for discovery while its first request is pending.
+        if (gattQueue.any { it is GattSetupTimeout && it.matches(gatt, operation) }) return
+        enqueueGattSetup(gatt, operation, gatt::discoverServices) { status ->
+            if (status != null) handleServicesDiscovered(gatt, status)
+        }
+    }
+
+    internal fun requestMtu(gatt: BluetoothGatt, mtu: Int, onFinished: () -> Unit) {
+        // A rejection or error callback can proceed to readiness at the available MTU.
+        enqueueGattSetup(gatt, GattSetupTimeout.Operation.REQUEST_MTU, { gatt.requestMtu(mtu) }) { onFinished() }
+    }
+
+    private fun enqueueGattSetup(
+        gatt: BluetoothGatt,
+        operation: GattSetupTimeout.Operation,
+        start: () -> Boolean,
+        onResult: (Int?) -> Unit,
+    ) {
+        val address = gatt.device.address.uppercase()
+        enqueueCommand(GattSetupTimeout(
+            gatt = gatt,
+            operation = operation,
+            isConnected = { connectedGatts[address] === gatt },
+            ownsCommand = ::ownsCommand,
+            completeCommand = ::completeCommand,
+            schedule = { task, delay -> mainHandler.postDelayed(task, delay) },
+            cancel = { mainHandler.removeCallbacks(it) },
+            start = {
+                try {
+                    start().also { if (!it) Log.e(TAG, "$operation returned false for $address") }
+                } catch (e: Exception) {
+                    Log.e(TAG, "$operation threw for $address", e)
+                    false
+                }
+            },
+            onResult = onResult,
+            onTimeout = {
+                Log.w(TAG, "$operation callback timed out for $address")
+                discoveryFailureRetire.onDiscoveryFailed(gatt, address, gatt.hashCode(), BluetoothGatt.GATT_FAILURE)
+            },
+        ))
+    }
+
     // ── Bulk transfer priority ──
 
     private fun requestConnectionPriority(gatt: BluetoothGatt, high: Boolean): Boolean {
@@ -859,7 +904,7 @@ class OmiBleManager private constructor(private val application: Application) {
     // ── Command queue ──
 
     @Synchronized
-    fun enqueueCommand(command: Runnable) {
+    private fun enqueueCommand(command: Runnable) {
         gattQueue.add(command)
         processNextCommand()
     }
@@ -889,9 +934,10 @@ class OmiBleManager private constructor(private val application: Application) {
     }
 
     @Synchronized
-    fun completeCommand() {
-        // An unrelated characteristic/MTU callback cannot release a CCCD owner.
-        if (!cccdWrites.tracksCommand(gattQueue.peek())) advanceCommand()
+    private fun completeCommand() {
+        // Unrelated characteristic callbacks cannot release a setup or CCCD owner.
+        val command = gattQueue.peek()
+        if (command !is GattSetupTimeout && !cccdWrites.tracksCommand(command)) advanceCommand()
     }
 
     private fun advanceCommand() {
@@ -921,8 +967,11 @@ class OmiBleManager private constructor(private val application: Application) {
 
     fun cleanupPeripheral(address: String) {
         // Clear ownership before callbacks can enqueue work for a replacement link.
-        gattQueue.clear()
-        isProcessingCommand = false
+        synchronized(this) {
+            (gattQueue.peek() as? GattSetupTimeout)?.cancelDeadline()
+            gattQueue.clear()
+            isProcessingCommand = false
+        }
         val addr = address.uppercase()
         audioBatches.end(addr)
         transferPriority.end(addr)
@@ -1004,6 +1053,37 @@ class OmiBleManager private constructor(private val application: Application) {
         return result
     }
 
+    private fun handleServicesDiscovered(gatt: BluetoothGatt, status: Int) {
+        val address = gatt.device.address.uppercase()
+        if (servicesDiscoveredFor.contains(address)) {
+            Log.i(TAG, "Ignoring duplicate onServicesDiscovered for $address")
+            return
+        }
+
+        Log.i(TAG, "Services discovered for $address (status=$status)")
+        if (status != BluetoothGatt.GATT_SUCCESS) {
+            // Retire the unusable link so the existing disconnect path resumes saved reconnect (#19453).
+            discoveryFailureRetire.onDiscoveryFailed(gatt, address, gatt.hashCode(), status)
+            return
+        }
+
+        val services = gatt.services ?: return
+        val bleServices = services.map { svc ->
+            BleService(
+                uuid = svc.uuid.toString().lowercase(),
+                characteristicUuids = svc.characteristics?.map { it.uuid.toString().lowercase() } ?: emptyList()
+            )
+        }
+
+        servicesDiscoveredFor.add(address)
+        discoveryReconnectPolicy.onDiscoverySucceeded(address)
+        transferPriority.begin(address, gatt)
+        readRssi(gatt)
+        startRssiKeepAlive(address)
+
+        connectionListener?.onGattServicesDiscovered(address, gatt, bleServices)
+    }
+
     // ── GATT callback factory ──
 
     private fun dispatchGattCallback(gatt: BluetoothGatt, callback: () -> Unit) {
@@ -1029,13 +1109,7 @@ class OmiBleManager private constructor(private val application: Application) {
                     lastAudioNotification.begin(address, gatt)
                     ringReadDiagnostics.connected(address, gatt)
 
-                    // Discover services
-                    enqueueCommand {
-                        if (!gatt.discoverServices()) {
-                            Log.e(TAG, "discoverServices returned false for $address")
-                            completeCommand()
-                        }
-                    }
+                    discoverServices(gatt)
 
                     // Notify the connection owner
                     connectionListener?.onGattConnected(address, gatt)
@@ -1057,55 +1131,11 @@ class OmiBleManager private constructor(private val application: Application) {
             } else {
                 Log.i(TAG, "MTU changed to $mtu for $address")
             }
-            completeCommand()
-
-            // Notify connection owner so it can fire onDeviceReady
-            connectionListener?.onMtuChanged(address, mtu, status)
+            (gattQueue.peek() as? GattSetupTimeout)?.onCallback(gatt, GattSetupTimeout.Operation.REQUEST_MTU, status)
         }
 
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) = dispatchGattCallback(gatt) {
-            val address = gatt.device.address.uppercase()
-
-            if (servicesDiscoveredFor.contains(address)) {
-                Log.i(TAG, "Ignoring duplicate onServicesDiscovered for $address")
-                completeCommand()
-                return@dispatchGattCallback
-            }
-
-            Log.i(TAG, "Services discovered for $address (status=$status)")
-
-            if (status != BluetoothGatt.GATT_SUCCESS) {
-                Log.e(TAG, "Service discovery failed for $address (status=$status)")
-                completeCommand()
-                // A connected link whose service discovery failed never delivers
-                // onConnectionStateChange(STATE_DISCONNECTED), so the managed service
-                // sees no disconnect to retry from (#19453). Retire the unusable link so
-                // its existing disconnect path resumes saved reconnect (iOS: #23872).
-                discoveryFailureRetire.onDiscoveryFailed(gatt, address, gatt.hashCode(), status)
-                return@dispatchGattCallback
-            }
-
-            val services = gatt.services ?: run {
-                completeCommand()
-                return@dispatchGattCallback
-            }
-            val bleServices = services.map { svc ->
-                BleService(
-                    uuid = svc.uuid.toString().lowercase(),
-                    characteristicUuids = svc.characteristics?.map { it.uuid.toString().lowercase() } ?: emptyList()
-                )
-            }
-
-            servicesDiscoveredFor.add(address)
-            discoveryReconnectPolicy.onDiscoverySucceeded(address)
-
-            transferPriority.begin(address, gatt)
-            readRssi(gatt)
-            startRssiKeepAlive(address)
-
-            completeCommand()
-
-            connectionListener?.onGattServicesDiscovered(address, bleServices)
+            (gattQueue.peek() as? GattSetupTimeout)?.onCallback(gatt, GattSetupTimeout.Operation.DISCOVER_SERVICES, status)
         }
 
         override fun onCharacteristicChanged(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, value: ByteArray) {

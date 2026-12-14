@@ -40,9 +40,7 @@ UsageProvider _atCap({required bool trialEligible}) => UsageProvider()
     transcriptionSecondsUsed: 18000,
     transcriptionSecondsLimit: 18000,
     wordsTranscribedUsed: 0,
-    wordsTranscribedLimit: 0,
     insightsGainedUsed: 0,
-    insightsGainedLimit: 0,
   ))
   ..debugSetAvailablePlans({
     'plans': <dynamic>[_price('month', 2999), _price('year', 26991)]

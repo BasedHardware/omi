@@ -151,7 +151,79 @@ class OmiAccessoryPickerPolicyTest < Minitest::Test
     assert_includes finish, 'presented: presented'
     assert_includes finish, 'migrationPresented || reason == "picker_dismissed"'
     assert_match(/case \.pickerDidPresent:.*?if case \.migrating = operation \{ migrationPresented = true \}/m, plugin)
-    assert_equal 1, plugin.scan('setDeclines(').length - 1, 'declines are written only when a migration ends'
+    reset = plugin[/    static func reset\(\) \{.*?\n    }\n/m] or raise 'missing OmiAccessoryMigrationStore.reset'
+    assert_equal 1, plugin.sub(reset, '').scan('setDeclines(').length - 1,
+                 'declines are written only when a migration ends (or reset on account deletion)'
+  end
+
+  # Account deletion (never Sign Out) gives every accessory back and clears the native pairing memory
+  # a new account on this phone must not inherit.
+  def test_remove_all_wiring
+    plugin = File.read(PLUGIN_SOURCE)
+    manager = File.read(MANAGER_SOURCE)
+    assert_match(/case "removeAll":\s+session\.removeAll \{ result\(\$0\) \}/, plugin)
+    reset = plugin[/    static func reset\(\) \{.*?\n    }\n/m]
+    assert_includes reset, 'setKnown([])'
+    assert_includes reset, 'setDeclines(0)'
+    session_class = plugin[0...plugin.index('private final class OmiAccessorySessionCore')]
+    session = session_class[/    func removeAll\(completion: @escaping \(\[String: Any\]\) -> Void\) \{.*?\n    }\n/m]
+    refute_nil session, 'missing OmiAccessorySession.removeAll'
+    assert_includes session, 'OmiAccessoryMigrationStore.reset()'
+    assert_includes session, 'OmiBleManager.shared.clearAllSavedReconnects()'
+    # Synchronous store clears precede async accessory removal so a late callback cannot wipe a new account.
+    assert_operator session.index('OmiAccessoryMigrationStore.reset()'), :<, session.index('core.removeAll(completion: finish)')
+    assert_operator session.index('OmiBleManager.shared.clearAllSavedReconnects()'), :<, session.index('core.removeAll(completion: finish)')
+    # Stores clear on every iOS version, not only when AccessorySetupKit is there.
+    assert_includes session, 'finish(["found": 0, "removed": 0, "failed": 0])'
+    core = plugin[plugin.index('private final class OmiAccessorySessionCore')..]
+    removal = core[/    func removeAll\(completion:.*?\n    }\n/m]
+    assert_includes removal, 'session.removeAccessory(accessory)'
+    assert_includes removal, 'group.notify(queue: .main)'
+    clear = manager[/    func clearAllSavedReconnects\(\) -> Int \{.*?\n    }\n/m]
+    refute_nil clear, 'missing OmiBleManager.clearAllSavedReconnects'
+    assert_includes clear, 'configureSavedReconnect(uuid: uuid, enabled: false)'
+    assert_includes clear, 'disconnectPeripheral(uuid: uuid)'
+    assert_includes clear, 'reconnectIntent.clearAll()'
+  end
+
+  # The production catalog, run (omi#27313): a Limitless Pendant found by its name maps to `limitless`, a
+  # find is classified from its advertisement when its descriptor is empty, and both Info plists declare
+  # every descriptor.
+  def test_catalog_and_discovery
+    plugin = File.read(PLUGIN_SOURCE)
+    start = plugin.index('enum OmiAccessoryCatalog {') or raise 'missing OmiAccessoryCatalog'
+    catalog = plugin[start...(plugin.index("\n}\n", start) + 3)]
+    # The host has neither AccessorySetupKit nor Flutter: drop the descriptor wrapper and the image lookup.
+    catalog = catalog.sub(/^    #if canImport\(AccessorySetupKit\)\n.*?^    #endif\n/m, '')
+                     .sub(/^    static func productImage\(.*?\n    }\n/m, '')
+    refute_includes catalog, 'ASDiscoveryDescriptor'
+    refute_includes catalog, 'UIImage'
+    assert_includes catalog, 'static func entry(service: CBUUID?, company: UInt16, name: String?) -> Entry?'
+    assert_match(/static func entry\(matching descriptor: ASDiscoveryDescriptor\) -> Entry\? \{\n\s+entry\(service: descriptor\.bluetoothServiceUUID, company: descriptor\.bluetoothCompanyIdentifier\.rawValue,\n\s+name: descriptor\.bluetoothNameSubstring\)/,
+                 plugin, 'the descriptor wrapper must pass all three filters to the tested matcher')
+    assert_includes plugin, 'if let name = entry.bluetoothName { descriptor.bluetoothNameSubstring = name }'
+    assert_includes plugin, 'result["bluetoothName"] = name', 'Dart maps a picked accessory with its name'
+    core = plugin[plugin.index('private final class OmiAccessorySessionCore')..]
+    pick = core[/func pick\(preferKnownExcluding exclude: \[String\]\?.*?\n    }\n/m]
+    assert_includes pick, 'OmiAccessoryCatalog.offered(filtering: filtering)'
+    refute_includes pick, 'OmiAccessoryCatalog.entries.map', 'every pick goes through `offered`'
+    discovered = plugin[/private func discovered\(_ accessory: ASDiscoveredAccessory\) \{.*?\n    }\n/m]
+    refute_nil discovered
+    assert_includes discovered, 'OmiAccessoryCatalog.entry(advertisedBy: accessory.bluetoothAdvertisementData)'
+    assert_includes discovered, 'let key = id?.uuidString ?? "obj-\\(ObjectIdentifier(accessory).hashValue)"',
+                    'iOS reports each accessory once: one row per accessory, not per descriptor'
+    assert_includes discovered, 'pickDiscovery.record('
+    Dir.mktmpdir('omi-accessory-catalog') do |directory|
+      source = File.join(directory, 'catalog.swift')
+      binary = File.join(directory, 'test')
+      File.write(source, "import CoreBluetooth\nimport Foundation\n\n#{catalog}")
+      harness = File.join(__dir__, 'omi_accessory_catalog_test.swift')
+      stdout, stderr, compile = Open3.capture3('swiftc', '-parse-as-library', POLICY_SOURCE, source, harness, '-o', binary)
+      assert compile.success?, "catalog harness compile failed:\n#{stdout}\n#{stderr}"
+      plists = %w[Info.plist Info-Dev.plist].map { |name| File.join(IOS_ROOT, 'Runner', name) }
+      stdout, stderr, run = Open3.capture3(binary, *plists)
+      assert run.success?, "catalog assertions failed:\n#{stdout}\n#{stderr}"
+    end
   end
 
   # The session's pick paths, run: production `pick`, `showPicker` and `finishOperation` against the

@@ -303,6 +303,8 @@ def test_voice_stream_emits_fallback_done_frame_on_pipeline_error(chat_environme
         chat_utils.emit_stream_error_fallback = spy_emit
 
         frames = _collect_voice_frames(chat_utils)
+        human = next(call.args[1] for call in chat_db.add_message.call_args_list if call.args[1]['sender'] == 'human')
+        sys.modules['database.voice_chat_wake'].publish_voice_message.assert_awaited_once_with('test-uid', human['id'])
 
         # Prove the error path actually ran -- a stale patch can never go green.
         assert stub_calls, 'failing_graph_stream was never called (binding was stale)'
@@ -575,3 +577,57 @@ def chat_environment():
         yield environment
     finally:
         _cleanup(environment[-1])
+
+
+def test_voice_stream_binds_the_stored_voice_message_to_the_turn(chat_environment):
+    client, router_module, chat_utils, chat_db, saved = chat_environment
+    try:
+        seen = {}
+
+        async def answering_graph_stream(*args, **kwargs):
+            seen.update(kwargs)
+            kwargs['callback_data']['answer'] = 'ok'
+            yield None
+
+        chat_utils.execute_graph_chat_stream = answering_graph_stream
+
+        _collect_voice_frames(chat_utils)
+
+        human_writes = [
+            call.args[1] for call in chat_db.add_message.call_args_list if call.args[1].get('sender') == 'human'
+        ]
+        assert len(human_writes) == 1
+        assert seen['voice_message_id'] == human_writes[0]['id']
+        assert 'typed_message_id' not in seen
+    finally:
+        _cleanup(saved)
+
+
+def test_typed_stream_binds_the_stored_typed_message_to_the_turn(chat_environment):
+    client, router_module, chat_utils, chat_db, saved = chat_environment
+    try:
+        seen = {}
+
+        async def answering_stream(*args, **kwargs):
+            seen.update(kwargs)
+            kwargs['callback_data']['answer'] = 'ok'
+            yield None
+
+        sys.modules['utils.chat_turn'].execute_chat_stream = answering_stream
+
+        response = client.post(
+            '/v2/messages',
+            json={'text': 'Ask infrastructure to check the test Samsung', 'device_tools': ['search_contacts']},
+            headers={'X-App-Platform': 'ios'},
+        )
+
+        assert response.status_code == 200
+        human_writes = [
+            call.args[1] for call in chat_db.add_message.call_args_list if call.args[1].get('sender') == 'human'
+        ]
+        assert len(human_writes) == 1
+        assert seen['typed_message_id'] == human_writes[0]['id']
+        assert seen.get('voice_message_id') is None
+        assert seen['device_tool_names'] == {'search_contacts'}
+    finally:
+        _cleanup(saved)

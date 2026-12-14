@@ -90,7 +90,7 @@ class ConversationDetailProvider extends ChangeNotifier
     Future<CalendarEventLink?> Function(String, String)? linkCalendar,
     Future<CalendarEventLink?> Function(String)? autoLinkCalendar,
   })  : _assignSpeaker = assignSpeaker ?? assignBulkConversationTranscriptSegments,
-        _assignRecording = assignRecording ?? (assignSpeaker == null ? assignRecordingSpeakers : null),
+        _assignRecording = assignRecording ?? (assignSpeaker == null ? correctRecordingLabels : null),
         _fetchRecording = fetchRecording ??
             (assignSpeaker == null
                 ? (id) async {
