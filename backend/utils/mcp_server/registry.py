@@ -98,7 +98,7 @@ _CONVERSATION_CARD_FIELDS: Dict[str, Any] = {
         'enum': list(CONVERSATION_KINDS),
         'description': "media and background are not the user's own conversation (TV, other people nearby)",
     },
-    'shown_on_home': {'type': 'boolean'},
+    'shown_on_home': {'type': 'boolean', 'description': 'false when Home hides the card'},
     'clock': {'type': 'string', 'enum': list(MCP_RECORDED_CLOCKS)},
     'summary_covers_through': {**_DATETIME_OR_NULL, 'description': 'Last speech the stored summary covers'},
     'duration_seconds': {
@@ -557,7 +557,8 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
         title="Get conversations",
         description=(
             "First choice for recency questions such as today, yesterday, or last week: pass start_date and "
-            "end_date. Returns conversation cards, newest first. A card's title and overview are summaries Omi "
+            "end_date. Returns conversation cards, newest first, as Home shows them: cards Home hides (junk, "
+            "fragments, media, background) need include_hidden=true or kind. A card's title and overview are summaries Omi "
             "wrote, not what was said. To answer a question, deep-read a few relevant ids with "
             "get_conversations_by_ids. To copy or sync the user's conversations verbatim (into notes, a repo, "
             "another system), pass include_transcript=true (format=lines is about a third of the size): each card "
@@ -587,6 +588,7 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
                     "description": "Inclusive server arrival timestamp with an offset. Orders completed cards by "
                     "ascending arrival. Mutually exclusive with start_date, end_date, categories and offset.",
                 },
+                **search_views.LIST_VISIBILITY_INPUT,
                 **search_views.CREATED_WINDOW_INPUT,
                 "categories": {
                     "type": "array",

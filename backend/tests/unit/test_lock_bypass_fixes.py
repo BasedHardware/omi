@@ -907,6 +907,7 @@ class TestMcpSseLockRedaction:
             end_date=None,
             categories=[],
             extra_field_paths=None,
+            hide_home=True,
         )
         assert 'action_items' not in convs[0]['structured']
         assert 'events' not in convs[0]['structured']

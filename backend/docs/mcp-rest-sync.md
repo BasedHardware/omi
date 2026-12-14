@@ -161,6 +161,14 @@ re-check those ids with `get_conversations_by_ids`. Reconcile against a
 date-window list for those and for historical cards with no stored server
 arrival.
 
+The hosted `get_conversations` tool lists cards as Home shows them: cards Home
+hides (`home_hidden`: junk, fragments, media and background talk) are left out
+unless `include_hidden=true`. Every card carries `shown_on_home` and `kind`
+(`conversation` when no kind is stored). `kind` keeps one kind; `media` and
+`background` include hidden cards by default because Home hides every one of
+them. `kind` pages with `cursor`, not `offset`, and list cursors are bound to
+both filters. The REST `GET /v1/mcp/conversations` list is unchanged.
+
 `get_conversations` and `search_conversations` accept `start_date`/`end_date`
 as `YYYY-MM-DD` (a whole local day in `timezone`) or as an ISO-8601 datetime
 (an exact instant; a naive one is read in `timezone`). Hosted list and search

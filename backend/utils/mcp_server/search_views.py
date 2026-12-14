@@ -206,3 +206,16 @@ SOURCE_STARTED_AT_OUTPUT: Dict[str, Any] = {
         'description': 'Capture time of the source conversation; null when it has none or is gone',
     }
 }
+LIST_VISIBILITY_INPUT: Dict[str, Any] = {
+    'include_hidden': {
+        'type': 'boolean',
+        'description': 'Also list cards Home hides (shown_on_home false). Default false, or true when kind is media '
+        'or background, which Home always hides.',
+    },
+    'kind': {
+        'type': 'string',
+        'enum': ['conversation', 'voice_work', 'media', 'background'],
+        'description': 'Only cards of this kind; cards without a stored kind are conversation. Page with cursor, '
+        'not offset.',
+    },
+}

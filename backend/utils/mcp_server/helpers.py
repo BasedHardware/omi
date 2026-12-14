@@ -143,8 +143,8 @@ def card_revision(card: Dict[str, Any]) -> str:
     return hashlib.sha256(encoded).hexdigest()[:16]
 
 
-# Optional card fields: present only on documents that store them (conversations v3),
-# so older cards stay the same size; ``fields`` may still name them.
+# Optional card fields: present only on documents that store them (conversations v3);
+# ``fields`` may still name them. kind and shown_on_home are on every card (kind unless unknown).
 OPTIONAL_CARD_FIELDS = ('kind', 'shown_on_home', 'summary_covers_through')
 CONVERSATION_KINDS = ('conversation', 'voice_work', 'media', 'background')
 
@@ -169,12 +169,13 @@ def conversation_state_fields(conversation: Dict[str, Any]) -> Dict[str, Any]:
         'status': status if isinstance(status, str) else None,
         'duration_seconds': round(duration) if isinstance(duration, (int, float)) else None,
     }
-    kind = conversation.get('kind')
+    # Present on every card, so a list reader can tell Home's view from everything stored: a card with
+    # no stored kind was written before conversations v3 and is a conversation; no hide flag is shown.
+    # A stored kind this server does not know is left out rather than relabeled.
+    kind = conversation.get('kind') or 'conversation'
     if kind in CONVERSATION_KINDS:
         fields['kind'] = kind
-    hidden = conversation.get('home_hidden')
-    if isinstance(hidden, bool):
-        fields['shown_on_home'] = not hidden
+    fields['shown_on_home'] = conversation.get('home_hidden') is not True
     covers = conversation.get('summary_covers_through')
     if covers is not None:
         fields['summary_covers_through'] = covers

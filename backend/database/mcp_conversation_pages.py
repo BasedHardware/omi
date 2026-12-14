@@ -72,6 +72,17 @@ def _require_cursor() -> None:
     )
 
 
+def is_listed_card(conversation: Dict[str, Any], *, hide_home: bool = False, kind: Optional[str] = None) -> bool:
+    """The list predicate: product visibility, plus the hosted tool's optional Home and kind filters.
+
+    ``hide_home`` drops cards Home hides (``home_hidden``). ``kind`` keeps one card kind; a card
+    with no stored kind (written before conversations v3) is a ``conversation``.
+    """
+    if not is_visible_conversation(conversation, presentation=True, hide_home=hide_home):
+        return False
+    return kind is None or (conversation.get('kind') or 'conversation') == kind
+
+
 def _card_field_paths(extra_field_paths: Optional[Sequence[str]]) -> List[str]:
     paths: List[str] = list(MCP_CONVERSATION_CARD_FIELD_PATHS)
     if transcribing_hold.home_transcription_presentation_gate_enabled():
@@ -98,6 +109,8 @@ def get_mcp_conversation_cards(
     firestore_client: Any = None,
     extra_field_paths: Optional[Sequence[str]] = None,
     budget: Optional[ListReadBudget] = None,
+    hide_home: bool = False,
+    kind: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """Return the transcript-free Firestore projection used by hosted MCP lists.
 
@@ -145,7 +158,7 @@ def get_mcp_conversation_cards(
                 conversation = document_data_with_revision(doc)
                 if conversation is None:
                     continue
-                if not is_visible_conversation(conversation, presentation=True):
+                if not is_listed_card(conversation, hide_home=hide_home, kind=kind):
                     continue
                 conversation.setdefault('id', doc.id)
                 conversations.append(conversation)
@@ -198,6 +211,8 @@ def get_mcp_conversation_cards_page(
     firestore_client: Any = None,
     extra_field_paths: Optional[Sequence[str]] = None,
     budget: Optional[ListReadBudget] = None,
+    hide_home: bool = False,
+    kind: Optional[str] = None,
 ) -> Tuple[List[Dict[str, Any]], Optional[Tuple[Any, str]]]:
     """Keyset page ordered ``(created_at DESC, __name__ DESC)`` for MCP lists.
 
@@ -270,7 +285,7 @@ def get_mcp_conversation_cards_page(
                 conversation = document_data_with_revision(doc)
                 if conversation is None:
                     continue
-                if not is_visible_conversation(conversation, presentation=True):
+                if not is_listed_card(conversation, hide_home=hide_home, kind=kind):
                     continue
                 conversation.setdefault('id', doc.id)
                 visible.append(conversation)
@@ -303,6 +318,8 @@ def get_mcp_conversation_ingest_page(
     pin: Optional[datetime] = None,
     budget: Optional[ListReadBudget] = None,
     firestore_client: Any = None,
+    hide_home: bool = False,
+    kind: Optional[str] = None,
 ) -> Tuple[List[Dict[str, Any]], Optional[Tuple[datetime, str]], Optional[datetime], bool, List[str]]:
     """Scan one ascending raw window, keeping the position past filtered rows.
 
@@ -345,11 +362,13 @@ def get_mcp_conversation_ingest_page(
                     alive = arrival >= active_since or (isinstance(written, datetime) and written >= active_since)
                     if alive and arrival >= earliest_pin:
                         pin = arrival if pin is None else min(pin, arrival)
-                    elif len(pending) < MCP_INGEST_PENDING_IDS_MAX and is_visible_conversation(row, presentation=True):
+                    elif len(pending) < MCP_INGEST_PENDING_IDS_MAX and is_listed_card(
+                        row, hide_home=hide_home, kind=kind
+                    ):
                         # Only cards a product read would show; hidden rows (merge sources,
                         # dream duplicates, bridge-pending captures) are never named.
                         pending.append(doc.id)
-                if status == 'completed' and is_visible_conversation(row, presentation=True):
+                if status == 'completed' and is_listed_card(row, hide_home=hide_home, kind=kind):
                     if len(rows) == limit:
                         return rows, position, pin, True, pending
                     row['id'] = doc.id

@@ -2450,7 +2450,13 @@ _add(
             'categories': [None, ['one'], ['one', 'two']],
             'extra_field_paths': [None, ('created_at',)],
         },
-        neutrals={'limit': _LIMIT, 'offset': _OFFSET, 'budget': _BUDGET},
+        neutrals={
+            'limit': _LIMIT,
+            'offset': _OFFSET,
+            'budget': _BUDGET,
+            'hide_home': (False, 'python list predicate; no query effect'),
+            'kind': (None, 'python list predicate; no query effect'),
+        },
     )
 )
 _add(
@@ -2464,7 +2470,12 @@ _add(
             'categories': [None, ['one'], ['one', 'two']],
             'extra_field_paths': [None, ('created_at',)],
         },
-        neutrals={'limit': _LIMIT, 'budget': _BUDGET},
+        neutrals={
+            'limit': _LIMIT,
+            'budget': _BUDGET,
+            'hide_home': (False, 'python list predicate; no query effect'),
+            'kind': (None, 'python list predicate; no query effect'),
+        },
     )
 )
 _add(
@@ -2472,7 +2483,13 @@ _add(
         'database.mcp_conversation_pages.get_mcp_conversation_ingest_page',
         base={'uid': UID, 'ingested_since': T0, 'query_started': T1},
         domains={'after': [None, (T0, 'doc-1')]},
-        neutrals={'limit': _LIMIT, 'budget': _BUDGET, 'pin': (None, 'watermark state; no filter effect')},
+        neutrals={
+            'limit': _LIMIT,
+            'budget': _BUDGET,
+            'pin': (None, 'watermark state; no filter effect'),
+            'hide_home': (False, 'python list predicate; no query effect'),
+            'kind': (None, 'python list predicate; no query effect'),
+        },
     )
 )
 _add(DriverEntry('database.mcp_oauth.list_user_grants', base={'uid': UID}))

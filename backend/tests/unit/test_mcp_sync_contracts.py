@@ -22,7 +22,7 @@ from utils import mcp_dates
 from utils.mcp_server.constants import MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS
 from utils.mcp_server.errors import ToolExecutionError
 from utils.mcp_server.handlers import action_items, conversations, transcripts
-from utils.mcp_server.helpers import conversation_card
+from utils.mcp_server.helpers import CONVERSATION_KINDS, conversation_card
 from utils.mcp_server.payloads import json_safe, tool_response_serialized_chars
 from utils.mcp_server.registry import TOOLS_BY_NAME
 
@@ -417,3 +417,127 @@ def test_partial_scan_with_matches_reports_reach_without_a_warning(scan):
     result = transcripts.search_transcripts(OWNER, {'query': 'series a'})
     assert [m['conversation']['id'] for m in result['matches']] == ['c0']
     assert 'warning' not in result and result['scanned_through']
+
+
+# 6. get_conversations lists what Home shows by default; include_hidden and kind reach the rest.
+
+
+@pytest.fixture
+def cards(monkeypatch):
+    rows = {}
+    client = MagicMock()
+    query = client.collection.return_value.document.return_value.collection.return_value
+    for method in ('where', 'order_by', 'select'):
+        getattr(query, method).return_value = query
+    state = {'limit': None, 'after': None}
+
+    def limit(n):
+        state['limit'] = n
+        return query
+
+    def start_after(position):
+        state['after'] = (position['created_at'], position['__name__'])
+        return query
+
+    def stream(**kwargs):
+        ordered = sorted(((row['created_at'], cid) for cid, row in rows.items()), reverse=True)
+        if state['after'] is not None:
+            ordered = [key for key in ordered if key < state['after']]
+        state['after'] = None
+        return [
+            SimpleNamespace(id=cid, update_time=None, to_dict=lambda cid=cid: dict(rows[cid]))
+            for _, cid in ordered[: state['limit']]
+        ]
+
+    query.limit.side_effect = limit
+    query.offset.side_effect = lambda n: query
+    query.start_after.side_effect = start_after
+    query.document.side_effect = lambda cid: cid
+    query.stream.side_effect = stream
+    monkeypatch.setattr(mcp_conversation_pages, 'get_firestore_client', lambda: client)
+    return rows
+
+
+def _stored(i, **extra):
+    at = T0 - timedelta(minutes=i)
+    return {'status': 'completed', 'created_at': at, 'started_at': at, 'structured': {'title': f't{i}'}, **extra}
+
+
+def _list_all(**arguments):
+    """Follow next_cursor to the end, returning every page."""
+    pages, cursor = [], None
+    while True:
+        page = conversations.get_conversations(OWNER, {**arguments, **({'cursor': cursor} if cursor else {})})
+        pages.append(page)
+        cursor = page.get('next_cursor')
+        if not cursor:
+            return pages
+
+
+def test_default_list_leaves_out_cards_home_hides_and_pages_through_them(cards):
+    for i in range(30):
+        cards[f'c{i:02d}'] = _stored(i, home_hidden=i % 3 != 0, kind='conversation')
+    pages = _list_all(limit=4)
+    listed = [c['id'] for page in pages for c in page['conversations']]
+    assert listed == [f'c{i:02d}' for i in range(0, 30, 3)]
+    assert all(page['conversations'] for page in pages)  # no empty page while has_more
+    assert all(c['shown_on_home'] is True and c['kind'] == 'conversation' for p in pages for c in p['conversations'])
+
+
+def test_include_hidden_lists_every_card_with_its_home_flag(cards):
+    cards.update(shown=_stored(1, home_hidden=False), junk=_stored(2, home_hidden=True), legacy=_stored(3))
+    page = conversations.get_conversations(OWNER, {'include_hidden': True})
+    flags = {c['id']: (c['shown_on_home'], c['kind']) for c in page['conversations']}
+    assert flags == {
+        'shown': (True, 'conversation'),
+        'junk': (False, 'conversation'),
+        'legacy': (True, 'conversation'),
+    }
+    _validate(page, 'get_conversations')
+
+
+def test_kind_filter_reaches_media_that_home_always_hides(cards):
+    cards.update(
+        talk=_stored(1, kind='conversation', home_hidden=False),
+        tv=_stored(2, kind='media', home_hidden=True),
+        legacy=_stored(3),
+        noise=_stored(4, kind='background', home_hidden=True),
+    )
+    media = conversations.get_conversations(OWNER, {'kind': 'media'})
+    assert [(c['id'], c['kind'], c['shown_on_home']) for c in media['conversations']] == [('tv', 'media', False)]
+    assert conversations.get_conversations(OWNER, {'kind': 'media', 'include_hidden': False})['conversations'] == []
+    talk = conversations.get_conversations(OWNER, {'kind': 'conversation'})
+    assert [c['id'] for c in talk['conversations']] == ['talk', 'legacy']
+
+
+@pytest.mark.parametrize(
+    'arguments', [{'kind': 'podcast'}, {'kind': 'media', 'offset': 5}, {'include_hidden': 'sometimes'}]
+)
+def test_bad_listing_filters_fail_cleanly(cards, arguments):
+    with pytest.raises(ToolExecutionError) as error:
+        conversations.get_conversations(OWNER, arguments)
+    assert error.value.code == -32602
+
+
+def test_cursor_is_bound_to_the_listing_filters(cards):
+    for i in range(6):
+        cards[f'c{i}'] = _stored(i, kind='media' if i % 2 else 'conversation')
+    first = conversations.get_conversations(OWNER, {'limit': 1})
+    for other in ({'include_hidden': True}, {'kind': 'media'}):
+        with pytest.raises(ToolExecutionError):
+            conversations.get_conversations(OWNER, {'limit': 1, 'cursor': first['next_cursor'], **other})
+    assert conversations.get_conversations(OWNER, {'limit': 1, 'cursor': first['next_cursor']})['conversations']
+
+
+def test_ingest_feed_leaves_out_hidden_cards_unless_asked(feed):
+    now, rows = feed
+    rows['shown'] = _card(now - timedelta(minutes=40), home_hidden=False)
+    rows['junk'] = _card(now - timedelta(minutes=35), home_hidden=True)
+    since = (now - timedelta(hours=1)).isoformat()
+    assert [c['id'] for c in _ingest(since)['conversations']] == ['shown']
+    assert [c['id'] for c in _ingest(since, include_hidden=True)['conversations']] == ['shown', 'junk']
+
+
+def test_kind_schema_enum_matches_the_card_kinds():
+    schema = TOOLS_BY_NAME['get_conversations'].input_schema['properties']['kind']
+    assert tuple(schema['enum']) == CONVERSATION_KINDS
