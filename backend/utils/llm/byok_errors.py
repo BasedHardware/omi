@@ -31,7 +31,7 @@ except ImportError:
 
 from utils.byok import get_byok_key, get_byok_uid
 from utils.executors import storage_executor, submit_with_context
-from utils.llm.gateway_error_contract import is_gemini_byok_invalid_key_error
+from utils.llm.gateway_error_contract import classify_conversation_topic_byok_failure
 from utils.log_sanitizer import sanitize
 
 logger = logging.getLogger(__name__)
@@ -108,11 +108,13 @@ def handle_llm_error(
             _send_byok_llm_error_notification(uid, provider, reason, redact_logs=True)
         return
 
-    # The topic helper owns the warning for this Gemini account state.
-    if CONVERSATION_TOPIC_TAG in tags and provider == 'gemini' and reason and is_gemini_byok_invalid_key_error(error):
-        if uid:
-            _send_byok_llm_error_notification(uid, provider, reason)
-        return
+    # The topic helper owns the warning for failures it surfaces to the route.
+    if CONVERSATION_TOPIC_TAG in tags and provider and source == 'byok':
+        failure = classify_conversation_topic_byok_failure(error)
+        if failure and failure.provider == provider:
+            if uid and reason:
+                _send_byok_llm_error_notification(uid, provider, reason)
+            return
 
     if source == 'byok' and reason:
         # The user's own provider account is in a state only they can fix
