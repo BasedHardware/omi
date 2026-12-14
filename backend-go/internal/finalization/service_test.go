@@ -271,6 +271,42 @@ func TestF08AudioOnlyRequiresCustodyBeforeCompletion(t *testing.T) {
 	}
 }
 
+func TestPL1115OpenArchiveReplaysOriginalIntentAfterLateReceipt(t *testing.T) {
+	t.Parallel()
+	p, req := fixture()
+	p.conversation.Transcript = nil
+	p.conversation.Batch = rules.BatchFacts{Owned: true}
+	policy := queuetest.Policy()
+	policy.Backoff = time.Second
+	s, h := setup(t, p, policy)
+	intent := admit(t, s, req)
+	h.Start(map[string]queue.Handler{Kind: s})
+
+	waiting := h.Until(intent.JobID, "archive wait is durable", func(job queue.Job) bool {
+		return job.State == queue.StateWaiting || job.Outcome != nil
+	})
+	if waiting.Outcome != nil || waiting.Reason == nil || *waiting.Reason != CauseArchiveOpen {
+		t.Fatalf("expected a nonterminal archive wait, got %+v", waiting)
+	}
+	p.mu.Lock()
+	before := p.conversation
+	changed := p.missing || p.custodyReserved || p.fanoutCommitted || p.gatewayCalls != 0
+	p.conversation.Batch.HasAudio = true
+	p.mu.Unlock()
+	if changed || before.Status != rules.Processing || before.JobID != intent.JobID || before.Revision != intent.Revision {
+		t.Fatal("open archive changed custody, conversation binding, or derived work before the receipt")
+	}
+
+	row := settled(t, h, intent, queue.TerminalSuccess)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.custodyReserved || !p.fanoutCommitted || p.missing || p.gatewayCalls != 0 ||
+		p.conversation.Status != rules.Completed || p.conversation.JobID != intent.JobID ||
+		p.conversation.Revision != intent.Revision || p.creations != 1 || row.Token <= waiting.Token {
+		t.Fatal("late receipt did not complete custody on a new claim of the original intent")
+	}
+}
+
 func TestF08ClosedEmptyArchiveFencesWithoutDerivedWork(t *testing.T) {
 	t.Parallel()
 	p, req := fixture()
