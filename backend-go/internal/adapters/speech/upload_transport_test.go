@@ -246,7 +246,7 @@ func TestSpeechContextFailure(t *testing.T) {
 		a := queuetest.Admitting(t, "owner")
 		in := Request{Audio: []byte("audio")}
 		_, modErr := NewReservedModulate("key").SendReserved(call, a, in)
-		_, sonErr := NewReservedSoniox("key", clock.System{}, nil).SendReserved(call, a, in)
+		_, sonErr := NewReservedSoniox("key", clock.System{}, nil, &memoryStaging{}).SendReserved(call, a, in)
 		for _, err := range []error{modErr, sonErr} {
 			if !errors.Is(err, call.Err()) || ReservedSendMayBePaid(err) {
 				t.Errorf("pre-dispatch %v: %v", call.Err(), err)

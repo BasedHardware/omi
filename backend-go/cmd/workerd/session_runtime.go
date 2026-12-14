@@ -41,6 +41,7 @@ type sessionRuntime struct {
 	outbox       batchfollow.SessionOutbox
 	gpu          sessionGPU
 	vendors      map[session.Route]sessionVendor
+	soniox       *speech.ReservedSoniox
 	close        func()
 }
 
@@ -82,7 +83,8 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	}
 	vendors := make(map[session.Route]sessionVendor)
 	vendors[session.Modulate] = speech.NewReservedModulate(s.modulateKey)
-	vendors[session.Soniox] = speech.NewReservedSoniox(s.sonioxKey, clock.System{}, logger)
+	soniox := speech.NewReservedSoniox(s.sonioxKey, clock.System{}, logger, store)
+	vendors[session.Soniox] = soniox
 	edge := sessionHTTP{queue: q, store: store, clock: clock.System{}, secret: []byte(s.edgeKey), vendor: vendors, byok: s.byok, admitUpload: privacy.Admit,
 		nativeRecord:  s.nativeRecord,
 		intake:        session.Intake{Queue: q, Store: store, Objects: objects},
@@ -115,7 +117,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	}
 	records := &recordPublisher{writer: batchconv.RecordWriter{SessionWriter: writer}, logger: logger}
 	return &sessionRuntime{handler: mux, store: store, steps: steps, privacy: privacy, purger: purger, writer: writer, records: records,
-		nativeRecord: s.nativeRecord, gpu: gpu, vendors: vendors, outbox: outbox, close: closeRuntime}, nil
+		nativeRecord: s.nativeRecord, gpu: gpu, vendors: vendors, soniox: soniox, outbox: outbox, close: closeRuntime}, nil
 }
 
 func registerSessionMetrics(registry *prometheus.Registry, store *sessionstore.Store) (operations, intakes, steps *prometheus.CounterVec) {
@@ -212,6 +214,7 @@ func (s *sessionRuntime) run(ctx context.Context, logger *slog.Logger) {
 		group.Go(func() { s.tick(ctx, logger, "promote", time.Second, s.promote) })
 	}
 	group.Go(func() { s.tick(ctx, logger, "compute_expiry", 15*time.Second, s.store.ExpireAuthorized) })
+	group.Go(func() { s.tick(ctx, logger, "soniox_staging", 30*time.Second, s.soniox.SweepStaging) })
 	group.Go(func() { s.tick(ctx, logger, "privacy_purge", 15*time.Second, s.purger.pass) })
 	group.Go(func() {
 		s.tick(ctx, logger, "privacy_refresh", time.Minute, func(ctx context.Context) error {

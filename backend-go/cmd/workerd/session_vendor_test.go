@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/speech"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
@@ -231,5 +232,13 @@ func TestVendorReceiptRefusalReleasesSoniox(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestSonioxStagingOutlivesTheVendorPass keeps the sweep from deleting a copy
+// a live pass may still release or read.
+func TestSonioxStagingOutlivesTheVendorPass(t *testing.T) {
+	if sessionstore.SonioxStagingGrace <= vendorLease {
+		t.Fatalf("staging grace %v must exceed the vendor lease %v", sessionstore.SonioxStagingGrace, vendorLease)
 	}
 }
