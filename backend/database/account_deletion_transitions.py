@@ -4,7 +4,8 @@ from datetime import datetime, timezone
 from typing import Any
 
 from database._client import get_firestore_client
-from google.cloud.firestore_v1 import DELETE_FIELD, transactional
+from google.cloud import firestore
+from google.cloud.firestore_v1 import transactional
 
 from database.account_deletion_policy import account_deletion_blocks_access, normalize_account_deletion_status
 from database.account_deletion_recheck import POST_DELETE_RECHECK_DELAY, RECHECK_STATUS_PENDING
@@ -61,11 +62,11 @@ def mark_wipe_completed(transaction, doc_ref, *, operation_id: str) -> bool:
         {
             'wipe_status': 'completed',
             'wipe_completed_at': completed_at,
-            'post_delete_t0_check': DELETE_FIELD,
+            'post_delete_t0_check': firestore.DELETE_FIELD,
             'post_delete_t7_status': RECHECK_STATUS_PENDING,
             'post_delete_t7_due_at': completed_at + POST_DELETE_RECHECK_DELAY,
             'post_delete_t7_attempts': 0,
-            'post_delete_t7_check': DELETE_FIELD,
+            'post_delete_t7_check': firestore.DELETE_FIELD,
         },
         merge=True,
         preimage=snapshot,
