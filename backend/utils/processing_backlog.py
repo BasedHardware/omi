@@ -61,9 +61,7 @@ def snapshot(uid: str, *, allowance=None, audio=None, summary=None, paid=None) -
     )
     return ProcessingBacklog(
         state=state,
-        budget_exhausted=not allowance.managed
-        and getattr(allowance, 'reason', 'usage_budget_exhausted')
-        in {'usage_budget_exhausted', 'plan_allowance_exhausted'},
+        budget_exhausted=not allowance.managed and allowance.reason == 'plan_allowance_exhausted',
         held_audio_count=count,
         held_audio_seconds=seconds,
         deferred_conversations=deferred,

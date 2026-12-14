@@ -2750,6 +2750,8 @@ async def sweep():
                     log=logger,
                 )
                 held = frozenset()
+            if skipped := len(ids & held):
+                metrics.safe_metric(lambda: metrics.QUARANTINED_PENDING.inc(skipped))
             if ids <= held:
                 continue
         users.add(uid)
