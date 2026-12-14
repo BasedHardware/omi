@@ -4546,7 +4546,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     if (wal.status == WalStatus.uploadRejected &&
         (!wal.holdForUser ||
             wal.uploadRejectionReason == WalUploadRejection.tooLarge ||
-            wal.uploadRejectionReason == WalUploadRejection.tooManyParts)) {
+            wal.uploadRejectionReason == WalUploadRejection.tooManyParts ||
+            wal.uploadRejectionReason == WalUploadRejection.audioDecodeFailed)) {
       return null;
     }
     final generation = _sessionGeneration;
@@ -4767,9 +4768,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
       return resp;
     } on SyncUploadHttpException catch (e) {
       if (isDefinitiveUploadRefusal(e)) {
-        final reason = WalUploadRejection.bounded(
-          e.reasonCode ?? uploadRejectionTokenForStatus(e.statusCode),
-        );
+        final reason = uploadRejectionReasonForHttpException(e);
         await applyUploadRefusal(
           walToSync,
           generation,

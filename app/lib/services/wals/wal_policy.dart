@@ -353,6 +353,19 @@ typedef WalCoverageTelemetryEmitter = void Function(Map<String, Object?> fields)
 String uploadRejectionTokenForStatus(int statusCode) =>
     statusCode == 413 ? WalUploadRejection.tooLarge : WalUploadRejection.serverRefused;
 
+/// Maps a single-file definitive HTTP refusal to its persisted WAL token.
+/// Only HTTP 400 with exact server code `audio_decode_failed` stops automatic
+/// resends permanently; all other 400s keep their existing bounded tokens.
+String uploadRejectionReasonForHttpException(SyncUploadHttpException error) {
+  if (error.statusCode == 400 &&
+      (error.serverCode == WalUploadRejection.audioDecodeFailed ||
+          error.reasonCode == WalUploadRejection.audioDecodeFailed)) {
+    return WalUploadRejection.audioDecodeFailed;
+  }
+  final token = WalUploadRejection.bounded(error.reasonCode ?? uploadRejectionTokenForStatus(error.statusCode));
+  return token == WalUploadRejection.audioDecodeFailed ? WalUploadRejection.serverRefused : token;
+}
+
 /// Capture-time refusals keep their original bytes and clocks for a later
 /// server correction. Recovery needs no install migration or receipt.
 extension InvalidCaptureTimeRepair on LocalWalSyncImpl {
@@ -472,7 +485,9 @@ extension InvalidCaptureTimeRepair on LocalWalSyncImpl {
   }
 
   Future<void> applyUploadRefusals(List<Wal> wals, int generation, SyncUploadHttpException error) async {
-    final reason = WalUploadRejection.bounded(error.reasonCode ?? uploadRejectionTokenForStatus(error.statusCode));
+    final reason = wals.length == 1
+        ? uploadRejectionReasonForHttpException(error)
+        : WalUploadRejection.bounded(error.reasonCode ?? uploadRejectionTokenForStatus(error.statusCode));
     for (final wal in wals) {
       await applyUploadRefusal(wal, generation, reason: reason, statusCode: error.statusCode);
     }
@@ -486,13 +501,22 @@ extension InvalidCaptureTimeRepair on LocalWalSyncImpl {
     final path = await Wal.getFilePath(wal.filePath);
     if (!_isCurrent(generation)) return;
     var empty = false;
+    String? fileDigest;
     if (path != null) {
       try {
-        empty = await File(path).length() <= 4;
+        final file = File(path);
+        empty = await file.length() <= 4;
+        if (!empty && reason == WalUploadRejection.audioDecodeFailed && wal.fileSha256 == null) {
+          fileDigest = (await sha256.bind(file.openRead()).first).toString();
+        }
       } catch (_) {/* Keep unreadable audio. */}
     }
     if (!_isCurrent(generation)) return;
     final now = _now().millisecondsSinceEpoch ~/ 1000;
+    if (!empty && reason == WalUploadRejection.audioDecodeFailed) {
+      if (fileDigest != null) wal.fileSha256 ??= fileDigest;
+      wal.ownerUid ??= _currentWalOwnerUid();
+    }
     wal.markUploadRejected(reasonCode: empty ? 'empty_clip' : reason, statusCode: statusCode, nowSeconds: now);
     _backlogTelemetry.uploadRefused(reason: empty ? 'empty_clip' : reason, statusCode: statusCode);
     if (empty) {

@@ -35,6 +35,55 @@ abstract final class DrainedAudioCustody {
   }
 }
 
+extension _AudioDecodeFailedLookup on LocalWalSyncImpl {
+  /// Finds an active-owner disk WAL already refused as HTTP 400
+  /// `audio_decode_failed` whose on-disk bytes match [payloadSha256].
+  Future<Wal?> findAudioDecodeFailedWal({
+    required String device,
+    required BleAudioCodec codec,
+    required String payloadSha256,
+    required int byteLength,
+    required int admittedGeneration,
+  }) async {
+    if (!_isCurrent(admittedGeneration)) return null;
+    final owner = _currentWalOwnerUid();
+    final candidates = [
+      for (final wal in _wals)
+        if (wal.status == WalStatus.uploadRejected &&
+            wal.uploadRejectionReason == WalUploadRejection.audioDecodeFailed &&
+            wal.uploadRejectionStatusCode == 400 &&
+            wal.storage == WalStorage.disk &&
+            !wal.playbackCopy &&
+            wal.device == device &&
+            wal.codec == codec &&
+            wal.ownerUid == owner &&
+            (wal.filePath?.isNotEmpty ?? false) &&
+            (wal.fileSha256 == null || wal.fileSha256 == payloadSha256))
+          wal,
+    ];
+    for (final wal in candidates) {
+      final path = await Wal.getFilePath(wal.filePath);
+      if (!_isCurrent(admittedGeneration)) return null;
+      if (!_activeWals.containsIdentity(wal) || wal.ownerUid != owner || path == null) continue;
+      final file = File(path);
+      try {
+        if (!await file.exists() || await file.length() != byteLength) continue;
+        final existingDigest = wal.fileSha256 ?? (await sha256.bind(file.openRead()).first).toString();
+        if (!_isCurrent(admittedGeneration) || !_activeWals.containsIdentity(wal) || wal.ownerUid != owner) {
+          return null;
+        }
+        if (existingDigest == payloadSha256) {
+          wal.fileSha256 ??= existingDigest;
+          return wal;
+        }
+      } catch (_) {
+        continue;
+      }
+    }
+    return null;
+  }
+}
+
 /// All device drains use this transaction: admission, identical length-prefixed
 /// bytes, flushed file, indexed WAL, then proof of durability before device ACK.
 /// Naming callbacks preserve the producer's existing collision sequence.
@@ -123,6 +172,24 @@ extension DeviceChunkPersistence on LocalWalSync {
   }) async {
     if (frames.isEmpty) throw StateError('refusing to persist an empty chunk');
     final data = encodeWalFrames(frames);
+    final payloadSha256 = sha256.convert(data).toString();
+    final self = this;
+    final refused = self is LocalWalSyncImpl
+        ? await self.findAudioDecodeFailedWal(
+            device: source.device,
+            codec: codec ?? source.codec,
+            payloadSha256: payloadSha256,
+            byteLength: data.length,
+            admittedGeneration: admittedGeneration,
+          )
+        : null;
+    if (refused != null) {
+      DebugLogManager.logEvent('pendant_chunk_decode_refused_skipped', {
+        'bytes': data.length,
+        'frames': frames.length,
+      });
+      return refused;
+    }
     if (!await ensureStorageAdmission(bytes: data.length, admittedGeneration: admittedGeneration)) {
       throw StateError('storage admission refused (cap/disk reserve)');
     }
@@ -171,7 +238,7 @@ extension DeviceChunkPersistence on LocalWalSync {
               ? WalRingPosition(downloadRingId, downloadSeqStart!, 0, recordFrameCounts)
               : null,
           downloadFileBytes: downloadRingId != null ? data.length : null,
-          fileSha256: downloadRingId != null || stampFileDigest ? sha256.convert(data).toString() : null,
+          fileSha256: downloadRingId != null || stampFileDigest ? payloadSha256 : null,
           clockRun: clockRun,
           onDeviceOnly: phoneOnly,
           capturedOnDeviceOnly: phoneOnly ? true : null);
