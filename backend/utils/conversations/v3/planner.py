@@ -184,7 +184,7 @@ def present_in(old_segments, *, recordings=None):
         s.get('id')
         for rec in (recordings or {}).values()
         for s in rec.get('transcript_segments') or ()
-        if s.get('id') and sync_repeats.is_sync(s, rec)
+        if isinstance(s, dict) and s.get('id') and sync_repeats.is_sync(s, rec)
     }
     stored_sync_ids = {
         s.get('id') for s in old_segments if s.get('id') and (sync_repeats.is_sync(s) or s.get('id') in sync_ids)
