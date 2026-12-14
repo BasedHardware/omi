@@ -97,6 +97,27 @@ def test_live_tail_of_a_stretch_still_being_spoken_stays_open():
     assert (None, 10) in cards(kept)
 
 
+def test_late_landed_tail_joins_before_its_window_finishes():
+    # A sync landing after the card locked settles from its landing, so its window is still open; the speech is
+    # old, so it joins now instead of opening a card that later locks beside this one.
+    existing, recordings = published()
+    windows = plan(turns(30), now=NOW + timedelta(seconds=900))
+    assert not windows[-1]['finished']
+    kept = planner.preserve_finished_windows(
+        windows, existing, recordings, absorb_late=True, now=NOW + timedelta(seconds=900 + 600)
+    )
+    assert cards(kept) == [('p', 30)]
+
+
+def test_recent_tail_of_an_open_window_stays_open():
+    existing, recordings = published()
+    windows = plan(turns(30), now=NOW + timedelta(seconds=900))
+    kept = planner.preserve_finished_windows(
+        windows, existing, recordings, absorb_late=True, now=NOW + timedelta(seconds=900)
+    )
+    assert (None, 10) in cards(kept)
+
+
 def test_join_stops_at_the_ninety_minute_card_cap():
     # Turns every 60 s for 100 minutes: the card takes speech only up to 90 minutes from its start.
     existing, recordings = published(end=1200)

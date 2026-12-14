@@ -15,7 +15,9 @@ lock. A card locks before the rest of its stretch lands, because batch and sync 
 title. Late speech before or inside a published card already joined it (`late_absorb.absorb_unowned`).
 `planner._join_trailing` now does the same for speech after the card, under these conditions:
 
-- the planned window is finished and is a `conversation`;
+- the planned window is a `conversation`, and either it is finished or the tail's speech ended at least the silence
+  boundary (5 min) ago. A late sync settles from its landing, so its window is still open when it lands; without
+  this it would open its own card and lock beside the earlier one;
 - the card is a locked `conversation` whose outline also called it one, with no End, and is less than a day old;
 - the tail joins line to line while each pause is shorter than the silence boundary (5 min);
 - the tail never runs past another card's start, over a line another row owns, or more than 90 minutes from the
@@ -25,8 +27,9 @@ A joined tail rewrites the notes only when it is large enough for `late_absorb.l
 the card), the same budget as late speech before a card. Duplicate tail cards published before this change stay as
 they are.
 
-The card grows (`_absorbed_late`) and takes its late notes rewrite under `late_absorb.late_rewrite`. A stretch that
-is still being spoken keeps its live tail open, as before.
+The card grows (`_absorbed_late`) and takes its late notes rewrite under `late_absorb.late_rewrite`. Recent speech
+of a stretch that is still being spoken keeps its live tail open, as before. Live speech cannot reach a locked card
+anyway: a card locks only after a silence at least as long as the join's pause limit.
 
 ## Recognizer loops and sparse script (`CONVERSATIONS_V3_JUNK_LOOP_GUARDS`)
 
