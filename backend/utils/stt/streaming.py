@@ -87,6 +87,7 @@ from utils.stt.replay_delivery import (
     paced_send,
 )
 from utils.stt.send_queue import AudioSendQueue
+from utils.stt.modulate_terms import send_modulate_config
 from utils.observability.demand_cohort import MeteredSyncTransport, create_wire_meter, telemetry_call
 from utils.stt.soniox import SafeSonioxSocket, process_audio_soniox  # fmt: skip  # pyright: ignore[reportUnusedImport]  # noqa: F401 — re-exported for backward compat
 from utils.stt.live_router import target_circuit
@@ -2133,21 +2134,6 @@ class SafeModulateSocket(STTSocket):
         if msg.get('language'):
             segments[0]['_provider_language'] = msg['language']
         self._stream_transcript(segments)
-
-
-async def send_modulate_config(ws: Any, custom_terms: Optional[List[str]]) -> None:
-    """Velma reads ``custom_terms`` only from a JSON first text frame sent before any audio;
-    with no terms nothing is sent and the connection is today's exactly."""
-    from utils.stt.modulate_batch import modulate_config
-
-    config = modulate_config(custom_terms)
-    if config is None:
-        return
-    try:
-        await ws.send(config)
-    except Exception:
-        await ws.close()
-        raise
 
 
 @live_provider('modulate', 1)

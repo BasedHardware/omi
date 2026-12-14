@@ -11,6 +11,7 @@ from utils import dream_vocabulary
 from utils.llm import known_spellings as vocab
 from utils.stt import live_session
 from utils.stt import modulate_batch
+from utils.stt import modulate_terms
 from utils.stt import soniox
 from utils.stt import streaming as st
 
@@ -199,12 +200,12 @@ async def test_soniox_never_receives_vocabulary():
 
 def test_modulate_custom_terms_stay_inside_velma_limits():
     terms = ['Omi', 'Vesper Line', '', '  ', None] + [f'Term{i:04d}' + 'x' * 40 for i in range(1500)]
-    kept = modulate_batch.modulate_custom_terms(terms)
+    kept = modulate_terms.modulate_custom_terms(terms)
     assert kept[:2] == ['Omi', 'Vesper Line'] and '' not in kept
-    assert len(kept) <= modulate_batch.MODULATE_CUSTOM_TERMS_MAX
-    assert len(json.dumps(kept, ensure_ascii=False)) < modulate_batch.MODULATE_CUSTOM_TERMS_MAX_CHARACTERS
-    assert modulate_batch.modulate_config(None) is None and modulate_batch.modulate_config(['', ' ']) is None
-    assert json.loads(modulate_batch.modulate_config(['Zoë'])) == {'custom_terms': ['Zoë']}
+    assert len(kept) <= modulate_terms.MODULATE_CUSTOM_TERMS_MAX
+    assert len(json.dumps(kept, ensure_ascii=False)) < modulate_terms.MODULATE_CUSTOM_TERMS_MAX_CHARACTERS
+    assert modulate_terms.modulate_config(None) is None and modulate_terms.modulate_config(['', ' ']) is None
+    assert json.loads(modulate_terms.modulate_config(['Zoë'])) == {'custom_terms': ['Zoë']}
 
 
 async def _modulate_batch_request(monkeypatch, **kwargs) -> dict:

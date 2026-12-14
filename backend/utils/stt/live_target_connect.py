@@ -11,6 +11,7 @@ from urllib.parse import urlencode
 import websockets
 
 from utils.stt.live_router import connecting_target
+from utils.stt.modulate_terms import send_modulate_config
 from utils.stt import streaming
 
 
@@ -46,7 +47,7 @@ async def connect_modulate(callback, sample_rate, language, custom_terms=None):
         if typed_failure is not None:
             raise typed_failure from error
         raise
-    await streaming.send_modulate_config(ws, custom_terms)
+    await send_modulate_config(ws, custom_terms)
     socket = streaming.SafeModulateSocket(ws, callback, asyncio.get_running_loop())
     setattr(socket, 'routing_endpoint', target.endpoint)
     return socket
