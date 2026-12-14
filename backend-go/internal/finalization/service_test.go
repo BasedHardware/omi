@@ -11,6 +11,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/finalization/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
+	"github.com/jackc/pgx/v5"
 )
 
 const (
@@ -278,10 +279,11 @@ func TestPL1115OpenArchiveReplaysOriginalIntentAfterLateReceipt(t *testing.T) {
 	p.conversation.Transcript = nil
 	p.conversation.Batch = rules.BatchFacts{Owned: true}
 	policy := queuetest.Policy()
-	policy.Backoff = time.Second
+	policy.Backoff = time.Hour
 	s, h := setup(t, p, policy)
 	intent := admit(t, s, req)
-	h.Start(map[string]queue.Handler{Kind: s})
+	handlers := map[string]queue.Handler{Kind: s}
+	workers := h.Start(handlers)
 
 	waiting := h.Until(intent.JobID, "archive wait is durable", func(job queue.Job) bool {
 		return job.State == queue.StateWaiting || job.Outcome != nil
@@ -289,22 +291,45 @@ func TestPL1115OpenArchiveReplaysOriginalIntentAfterLateReceipt(t *testing.T) {
 	if waiting.Outcome != nil || waiting.Reason == nil || *waiting.Reason != CauseArchiveOpen {
 		t.Fatalf("expected a nonterminal archive wait, got %+v", waiting)
 	}
+	workers.Stop()
 	p.mu.Lock()
-	before := p.conversation
-	changed := p.missing || p.custodyReserved || p.fanoutCommitted || p.gatewayCalls != 0
+	changed := p.conversation.Status != rules.Processing || p.missing || p.custodyReserved ||
+		p.fanoutCommitted || p.gatewayCalls != 0 || p.applied != 0
 	p.conversation.Batch.HasAudio = true
 	p.mu.Unlock()
-	if changed || before.Status != rules.Processing || before.JobID != intent.JobID || before.Revision != intent.Revision {
-		t.Fatal("open archive changed custody, conversation binding, or derived work before the receipt")
+	if changed {
+		t.Fatal("open archive changed custody, conversation state, or derived work before the receipt")
 	}
 
+	// Make the persisted retry due after the receipt arrives with no worker running.
+	// The restarted worker must reclaim and settle the same stored job.
+	conn, err := pgx.Connect(t.Context(), h.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := conn.Close(t.Context()); err != nil {
+			t.Error(err)
+		}
+	}()
+	tag, err := conn.Exec(t.Context(), `UPDATE queue_jobs SET ready_at=clock_timestamp()
+WHERE job_key=$1 AND state='waiting' AND ready_at>clock_timestamp()`, intent.JobID)
+	if err != nil || tag.RowsAffected() != 1 {
+		t.Fatalf("advance archive retry: %v, %v", tag, err)
+	}
+
+	h.Start(handlers)
 	row := settled(t, h, intent, queue.TerminalSuccess)
+	replayed, err := readIntent(row)
+	if err != nil || replayed != intent || row.Token <= waiting.Token {
+		t.Fatalf("replay lost the original intent: got %+v on token %d, want %+v after token %d (%v)",
+			replayed, row.Token, intent, waiting.Token, err)
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if !p.custodyReserved || !p.fanoutCommitted || p.missing || p.gatewayCalls != 0 ||
-		p.conversation.Status != rules.Completed || p.conversation.JobID != intent.JobID ||
-		p.conversation.Revision != intent.Revision || p.creations != 1 || row.Token <= waiting.Token {
-		t.Fatal("late receipt did not complete custody on a new claim of the original intent")
+		p.applied != 0 || p.conversation.Status != rules.Completed {
+		t.Fatal("late receipt did not complete custody before settling")
 	}
 }
 
