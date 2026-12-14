@@ -55,7 +55,8 @@ redisPort: "13151"  # literal in every prod chart; the ConfigMap has no port key
 ```
 
 `values-prod.yaml` carries that wiring at two replicas with the canary enabled at
-weight 0. Release installs it only through `.github/workflows/gcp_backend.yml`:
+weight 0, and loads waves 2A to 2C (below). Release installs it only through
+`.github/workflows/gcp_backend.yml`:
 
 1. `mode=apid-image-only` builds `Dockerfile.apid` for linux/amd64 from the admitted
    SHA and pushes `gcr.io/based-hardware/apid` (`<sha7>` and a `tree-v1-<tree20>` tag
@@ -64,8 +65,23 @@ weight 0. Release installs it only through `.github/workflows/gcp_backend.yml`:
    revision or backend-go tree and that the `prod-omi-apid` account exists, then runs
    `helm upgrade --install prod-omi-apid` with `--set canary.weight=0
    --set trafficEnabled=false` after `values-prod.yaml`, and verifies 2/2 ready pods
-   on that digest and the `prod-apid-neg` annotation. It sends no traffic.
+   on that digest and the `prod-apid-neg` annotation. It changes no URL-map rule.
 3. `mode=apid-rollback` with `apid_helm_revision` restores an earlier weight-0 revision.
+
+Both run as a rolling update under live traffic (ruling `event:ev-df168545de37282ef240`,
+2026-12-14T22:35Z). The Deployment rolls with `maxUnavailable: 0, maxSurge: 1`, and a new pod
+takes traffic only once Ready. Readiness requires Redis and Firestore to be reachable, and
+apid mounts every allowlisted unit before it listens, so a unit that cannot build never becomes
+Ready. The PodDisruptionBudget keeps one pod. Helm `--rollback-on-failure --wait` reverts a roll
+that never becomes Ready. After the roll the job reads the running pods. Every live pod must be
+Ready, on the release's image digest (`status.containerStatuses[].imageID`) and the release's
+allowlist; otherwise the job restores the prior revision.
+
+The one refusal (`wave_plan.py guard`, run before the Helm write) is physical. The release about
+to run, the rendered chart for an install or the stored manifest for a rollback, must load every
+unit that a live URL-map rule routes to apid. update-policy needs `updates`, and a wave at 10 or
+100 needs its route units. It also refuses an apid rule that matches no reviewed stage, since
+the units that rule needs are unknown. To drop a routed unit, first plan its routes to 0.
 
 Install and rollback hold `prod-train`; the image publish does not.
 
@@ -179,9 +195,10 @@ Each wave lists its whole cumulative `canary.allowlist`, and each is one path ru
 ### Prerequisites per wave
 
 `apid-runtime@based-hardware.iam.gserviceaccount.com` holds two conditioned custom roles.
-`apidFirestoreGet` (`datastore.entities.get`) applies on `omi-uc1`.
+`apidFirestoreGet` applies on `omi-uc1`: `datastore.entities.get`, plus `datastore.entities.list`
+added 2026-12-14T22:37Z for 2B (ruling `event:ev-df168545de37282ef240`).
 `apidFlagsRead` (`datastore.entities.get`, `datastore.entities.list`) applies on `omi-flags`.
-These were read at `ro-prod` on 2026-12-14. Firestore IAM is per database, not per collection.
+Firestore IAM is per database, not per collection.
 Every secret below is an existing key of the `prod-omi-backend-secrets` Secret, which the
 incumbent Cloud Run `backend` also reads. The chart accepts only these names (`canary.secretEnv`,
 `canary.env`).
@@ -189,7 +206,7 @@ incumbent Cloud Run `backend` also reads. The chart accepts only these names (`c
 | Wave | IAM | Env | Why |
 | --- | --- | --- | --- |
 | 2A | none | `GITHUB_TOKEN` (secret ref) | Firmware and desktop feeds refresh GitHub release lists on a shared Redis cache miss. Without the token the anonymous GitHub limit applies. The pointers, manifests and update policy are single-document gets. |
-| 2B | add `datastore.entities.list` on `omi-uc1` (David: IAM) | 2A, plus `ADMIN_KEY` (secret ref), `ADMIN_KEY_AUTH_ENABLED=true`, `GOOGLE_MAPS_API_KEY` (secret ref), `MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD=1683` | Tenant routes run queries in read-only transactions, and trends and announcements scan. Firebase routes also accept Python's `<ADMIN_KEY><uid>` form (the parity harness's principal), and Python enables it when the variable is unset. Go needs the literal `true`; that is an auth change, so David decides. Three routes accept only the admin key. `static-map` calls Google Maps. The two literals are the incumbent's values. |
+| 2B | `datastore.entities.list` on `omi-uc1` (added, above) | 2A, plus `ADMIN_KEY` (secret ref), `ADMIN_KEY_AUTH_ENABLED=true`, `GOOGLE_MAPS_API_KEY` (secret ref), `MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD=1683` | Tenant routes run queries in read-only transactions, and trends and announcements scan. Firebase routes also accept Python's `<ADMIN_KEY><uid>` form (the parity harness's principal), and Python enables it when the variable is unset. Go needs the literal `true`; David approved it for prod-omi-apid in the same ruling. Three routes accept only the admin key. `static-map` calls Google Maps. The two literals are the incumbent's values. |
 | 2C | as 2B | 2B, plus `ENCRYPTION_SECRET` (secret ref), `REVIEW_SURFACE_MODE=on` | These units decrypt user content; the chart refuses them without the key. |
 
 Firebase ID tokens need nothing new. Every unit except desktop opens Firestore, which installs
@@ -207,9 +224,11 @@ marker, a get.
    as an id: today the PUT and DELETE announcement handlers, PATCH and DELETE goals, and DELETE
    conversations, 12 lines in all. apid answers those nonsense requests 405 where Python looks up
    the id. Review them; they do not block.
-2. Land the wave's values in `values-prod.yaml` (`python3 wave_plan.py values --wave 2A` prints
-   the `canary:` keys) and install through `mode=apid-install`. That loads units and env and
-   routes nothing. A unit that cannot start fails readiness, and the install rolls back.
+2. `values-prod.yaml` already loads waves 2A to 2C (`python3 wave_plan.py values --wave 2C`),
+   installed like any apid release, while update-policy serves. Loading units routes nothing. On
+   2026-12-14 the production build booted dark with all 14 units, exactly this env and placeholder
+   secrets, against the Firestore emulator and Redis. `/readyz` answered 200. A later wave needs
+   only the map stages below.
 3. `omi-deployer` steps the map one stage at a time:
    `python3 wave_plan.py plan MAP.json --wave 2A --from-weight 0 --to-weight 10`, then `10 -> 100`.
    The plan refuses a skipped stage, drift, and a live rule that already names a wave path or sits
@@ -223,10 +242,5 @@ request under a wave `/*` that neither service mounts). The limits are `canary.j
    `non_get` counts methods other than GET and HEAD. Every GET route needs a parity sample, else
    HOLD. Any breach returns `ROLLBACK`; the inverse from any stage is `plan --to-weight 0`.
 
-`apid-install` and `apid-rollback` refuse while the URL map sends any traffic to apid. Their guard
-(`canary.current_weight`) checks the update-policy stage and fails on any other rule with an apid
-share, so a live wave blocks a pod roll. `canary.plan` still steps update-policy on its own. Any
-values change therefore costs a round trip once a route serves, 2A's `GITHUB_TOKEN` included:
-plan update-policy and every wave to 0, install, then re-stage. The cheaper order is
-to land a wave's values before its routes go live. Never drop a unit from the allowlist while a
-wave still routes to it.
+Installs and rollbacks roll under live traffic (Prod wiring, above). They refuse only a release
+that would drop a unit a live route still needs.
