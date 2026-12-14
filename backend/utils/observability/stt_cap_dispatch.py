@@ -7,6 +7,24 @@ from config.stt_cap_dispatch import execution_admission_configured as enabled
 from config.stt_cap_dispatch import recovery_cohort_state
 import logging
 
+from utils.observability.reasons import CloudAdmissionReason, ReasonFamily, reason_label
+
+CLOUD_ADMISSION_SHADOW = Counter(
+    'omi_cloud_admission_shadow_total',
+    'Shadow transcription allowance decisions before cloud admission enforcement',
+    ['reason'],
+)
+
+
+def record_cloud_admission_shadow(reason: str) -> None:
+    try:
+        CLOUD_ADMISSION_SHADOW.labels(
+            reason=reason_label(ReasonFamily.CLOUD_ADMISSION, reason, CloudAdmissionReason)
+        ).inc()
+    except Exception:
+        logger.warning('event=cloud_admission_shadow outcome=metric_unavailable')
+
+
 AUDIO_SECONDS = Counter(
     'omi_stt_cap_provider_audio_seconds',
     'Provider-accepted or cap-suppressed audio; never the legacy monthly usage counter',
@@ -97,7 +115,6 @@ def allowance_decision_reason(allowance) -> DispatchReason:
         if allowance.managed
         else {
             'plan_allowance_exhausted': DispatchReason.ALLOWANCE_EXHAUSTED,
-            'usage_budget_exhausted': DispatchReason.BUDGET_EXHAUSTED,
             'unlimited_v2_backfill_day_tx_hours_cap': DispatchReason.ALLOWANCE_EXHAUSTED,
             'allowance_unavailable': DispatchReason.ALLOWANCE_UNAVAILABLE,
             'usage_invalid': DispatchReason.ALLOWANCE_UNAVAILABLE,

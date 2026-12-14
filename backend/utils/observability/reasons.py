@@ -33,6 +33,15 @@ from database.reason_labels import (
 REASON_VALUE_MAX_LENGTH = 40
 
 
+class CloudAdmissionReason(StrEnum):
+    UNKNOWN = 'unknown'
+    ADMITTED = 'admitted'
+    UNENTITLED = 'plan_allowance_exhausted'
+    INACTIVE = 'subscription_inactive'
+    UNAVAILABLE = 'allowance_unavailable'
+    INVALID_USAGE = 'usage_invalid'
+
+
 class ServerBatchSuppressionReason(StrEnum):
     UNKNOWN = 'unknown'
     SUPPRESSED = 'suppressed'
