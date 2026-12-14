@@ -327,7 +327,7 @@
     "@mergeConversations": {
         "description": "Merge dialog title"
     },
-    "mergeConversationsMessage": "এটি {count} টি কথোপকথনকে একটিতে একত্রিত করবে। সমস্ত বিষয়বস্তু মার্জ এবং পুনরায় তৈরি করা হবে।",
+    "mergeConversationsMessage": "এটি {count} টি কথোপকথনকে একটিতে একত্রিত করবে। মূল কথোপকথনগুলি মুছে ফেলা হবে এবং পুনরুদ্ধার করা যাবে না।",
     "@mergeConversationsMessage": {
         "description": "Merge confirmation message",
         "placeholders": {
@@ -12297,7 +12297,7 @@
     "firstMemoryFreeTalkPhone": "শুধু কথা বলুন। আপাতত Omi আপনার ফোন দিয়ে শুনছে।",
     "consentPromiseEncrypted": "পাঠানোর সময় ও সংরক্ষণের সময় এনক্রিপ্ট করা থাকে।",
     "deviceUploadingQueue": "{duration} আপলোড হচ্ছে",
-    "voiceProfileRecordingInProgress": "Omi এখন একটি কথোপকথন রেকর্ড করছে। আগে সেটি শেষ করুন, তারপর Omi-কে আপনার কণ্ঠ শেখাতে ফিরে আসুন।",
+    "voiceProfileRecordingInProgress": "Omi এখন একটি কথোপকথন রেকর্ড করছে। হোম-এর একেবারে উপরে সেটি খুলুন এবং “কথোপকথন শেষ করুন” ট্যাপ করুন, তারপর Omi-কে আপনার কণ্ঠ শেখাতে ফিরে আসুন।",
     "speakerClipStop": "ক্লিপ থামান",
     "localAudioKeepAlwaysSubtitle": "প্রতিটি রেকর্ডিং এই ফোনে থাকে।",
     "firstMemoryTranscriptPlaceholder": "আপনি কথা বললে আপনার কথাগুলো এখানে দেখা যাবে।",
@@ -12617,6 +12617,11 @@
     "homeSampleConversationLine1": "হ্যালো, ডেন্টাল অফিস থেকে বলছি। আপনার বৃহস্পতিবারের দাঁত পরিষ্কারের সময় বদলাতে হবে।",
     "homeSampleConversationLine2": "শুক্রবার হতে পারে। আমি দেখে আপনাকে ফোন করছি।",
     "homeSampleConversationLine3": "ঠিক আছে। শুক্রবার ১০টা খালি আছে। বুধবারের মধ্যে ফোন করলে আমরা রেখে দেব।",
+    "phoneOnlySavePreparing": "প্রস্তুত হচ্ছে {done}/{total}",
+    "phoneOnlySavePartial": "সংরক্ষিত: {saved}/{total}টি ফাইল। পড়া যায়নি: {failed}টি।",
+    "phoneOnlySaveNoSpace": "যথেষ্ট খালি জায়গা নেই। এই অডিও সংরক্ষণ করতে প্রায় {gigabytes} GB খালি জায়গা লাগবে।",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{1টি রেকর্ডিং আপনার অ্যাকাউন্টের সঙ্গে মেলানো যাচ্ছে না} other{{count}টি রেকর্ডিং আপনার অ্যাকাউন্টের সঙ্গে মেলানো যাচ্ছে না}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{এটি এই ফোনে ব্যবহৃত অন্য কোনো অ্যাকাউন্টের হতে পারে।} other{এগুলো এই ফোনে ব্যবহৃত অন্য কোনো অ্যাকাউন্টের হতে পারে।}}",
     "phoneOnlyDownloadAll": "সব ডাউনলোড করুন",
     "captureCheckSttKey": "API কী পরীক্ষা করুন",
     "captureSttAudioRefused": "কিছু অডিও প্রতিলিপি হয়নি",

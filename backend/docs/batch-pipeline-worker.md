@@ -365,23 +365,30 @@ add at most 19 billed index reads per capped refresh. The original admissible
 gauge retains its cap. New blocked arrivals can temporarily overstate demand.
 An unblock or replacement without net growth can wait until the next census.
 
-The adapter needs fresh, recent and deep from one source, with
-`omi_batch_pipeline_claimable_refreshed_at_seconds` younger than 180 seconds
-and `omi_batch_pipeline_claimable_census_at_seconds` younger than 480 seconds.
-The former dates the capacity estimate and the latter dates its gate evidence.
-Same-token renewal keeps the previous complete census until replacement.
-A broken chain, exceeded read budget, failed walk or lost lease removes the
-signal. An incomplete capacity refresh never advances its clock. With a missing
-metric the HPA blocks scale-down and can still scale up on GPU-chain demand.
+The adapter serves exact `omi_batch_pipeline_claimable_ready_units` (preserving `0`
+when every due row is excluded) whenever all three priorities are present from one
+source with `omi_batch_pipeline_claimable_refreshed_at_seconds` younger than 180
+seconds and `omi_batch_pipeline_claimable_census_at_seconds` younger than 480
+seconds. The former dates the capacity estimate and the latter dates its gate
+evidence. Same-token renewal keeps the previous complete census until replacement.
+When an exceeded read budget (>16,384 due rows), failed walk, or lost lease causes
+the claimable clocks to expire, the adapter falls back (`or`) to fresh three-priority
+`omi_batch_pipeline_admissible_ready_units` (`omi_batch_pipeline_capacity_refreshed_at_seconds < 60`),
+matching the prior admissible HPA baseline during backlog surges rather than dropping
+the metric. An incomplete capacity refresh never advances its clock; if capacity
+refreshes themselves become stale (`>= 60s`), both branches return empty so the HPA
+still fails closed (blocking scale-down while allowing GPU-chain scale-up).
 
-Before applying the production values, Release must verify the sampler, adapter
-ConfigMap and continuous freshness on `external.metrics.k8s.io` across sampler
-handovers. Require seven days of continuous shadow coverage including peaks.
-Compare queue waits and fresh p50/p90 with the admissible baseline. Reject a
-regression or gaps at peak. If coverage drops or waits regress, set
-`autoscaling.useClaimableReady=false` in an HPA-only Helm update. This changes
-only the worker queue metric, with zero pod restarts. The GPU-chain signal,
-targets, rate limits and replica bounds stay unchanged.
+Before applying the production values, verify the sampler, adapter ConfigMap
+(including the Rev 30 surge fallback), and continuous freshness on
+`external.metrics.k8s.io` across sampler handovers, plus divergence evidence
+comparing `omi_batch_pipeline_claimable_excluded_units` against the served
+value (not merely absence of gaps, since the admissible fallback covers census
+overflow). Compare queue waits and fresh p50/p90 with the admissible baseline
+and reject any regression. If coverage drops or waits regress, set
+`autoscaling.useClaimableReady=false` in an HPA-only Helm update (zero pod
+restarts) first before rolling the adapter back to a pre-fallback revision. The
+GPU-chain signal, targets, rate limits and replica bounds stay unchanged.
 
 Production values hold a six-worker on-demand GPU floor (David, 2026-11-20;
 four from 11-01, three before) so batch keeps GPUs through vendor outages and

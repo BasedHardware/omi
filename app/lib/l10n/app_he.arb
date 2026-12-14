@@ -327,7 +327,7 @@
     "@mergeConversations": {
         "description": "Merge dialog title"
     },
-    "mergeConversationsMessage": "פעולה זו תשלב {count} שיחות לאחת. כל התוכן יוזג ויוחדש.",
+    "mergeConversationsMessage": "פעולה זו תשלב {count} שיחות לאחת. השיחות המקוריות יימחקו ולא ניתן יהיה לשחזר אותן.",
     "@mergeConversationsMessage": {
         "description": "Merge confirmation message",
         "placeholders": {
@@ -12297,7 +12297,7 @@
     "firstMemoryFreeTalkPhone": "פשוט דברו. כרגע Omi מקשיב דרך הטלפון.",
     "consentPromiseEncrypted": "המידע מוצפן בזמן העברה ובזמן אחסון.",
     "deviceUploadingQueue": "{duration} בהעלאה",
-    "voiceProfileRecordingInProgress": "Omi מקליט שיחה כרגע. סיימו אותה קודם, ואז חזרו ללמד את Omi את הקול שלכם.",
+    "voiceProfileRecordingInProgress": "Omi מקליט שיחה כרגע. פתחו אותה בראש מסך הבית והקישו על ״סיים שיחה״, ואז חזרו ללמד את Omi את הקול שלכם.",
     "speakerClipStop": "עצירת הקטע",
     "localAudioKeepAlwaysSubtitle": "כל ההקלטות נשארות בטלפון הזה.",
     "firstMemoryTranscriptPlaceholder": "המילים שלכם יופיעו כאן בזמן שתדברו.",
@@ -12617,6 +12617,11 @@
     "homeSampleConversationLine1": "שלום, מדברים ממרפאת השיניים. אנחנו צריכים להזיז את הניקוי שלך ביום חמישי.",
     "homeSampleConversationLine2": "שישי יכול להתאים. אבדוק ואחזור אליכם.",
     "homeSampleConversationLine3": "בסדר. שישי ב-10 פנוי. תתקשר עד יום רביעי ונשמור אותו.",
+    "phoneOnlySavePreparing": "מכין {done} מתוך {total}",
+    "phoneOnlySavePartial": "נשמרו {saved} מתוך {total} קבצים. לא ניתן היה לקרוא {failed}.",
+    "phoneOnlySaveNoSpace": "אין מספיק מקום פנוי. שמירת השמע הזה דורשת כ-{gigabytes} GB פנויים.",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{לא ניתן לשייך הקלטה אחת לחשבון שלך} other{לא ניתן לשייך {count} הקלטות לחשבון שלך}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{ייתכן שהיא שייכת לחשבון אחר שהיה בשימוש בטלפון הזה.} other{ייתכן שהן שייכות לחשבון אחר שהיה בשימוש בטלפון הזה.}}",
     "phoneOnlyDownloadAll": "הורד הכול",
     "captureCheckSttKey": "בדוק מפתח API",
     "captureSttAudioRefused": "חלק מהאודיו לא מתומלל",

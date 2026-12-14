@@ -191,7 +191,7 @@ jobs:
 
       - name: Setup Flutter
         if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
-        uses: subosito/flutter-action@v2
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           channel: stable
           # Match repo-checks.yml so dependency resolution cannot drift when
@@ -288,7 +288,7 @@ jobs:
 
       - name: Setup Flutter
         if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
-        uses: subosito/flutter-action@v2
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           channel: stable
           flutter-version: 3.44.5
@@ -457,7 +457,7 @@ jobs:
 
       - name: Setup Flutter
         if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
-        uses: subosito/flutter-action@v2
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           channel: stable
           flutter-version: 3.44.5
@@ -568,7 +568,7 @@ jobs:
           java-version: '21'
       - name: Setup Flutter
         if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
-        uses: subosito/flutter-action@v2
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           channel: stable
           flutter-version: 3.44.5
@@ -741,7 +741,7 @@ jobs:
           java-version: '21'
       - name: Setup Flutter
         if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
-        uses: subosito/flutter-action@v2
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           channel: stable
           flutter-version: 3.44.5
@@ -882,7 +882,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         with:
           channel: stable
@@ -925,7 +925,10 @@ jobs:
 
       - name: Install pinned Android NDK
         if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
-        # Cache-miss path: explicit install, corrupt-archive purge, one retry.
+        # Cache-miss path: explicit install, purge of partial state, one retry.
+        # The installer aborts an attempt only when it stops making progress:
+        # two fixed 240 s budgets killed attempt 1 of job 151207876125 twice
+        # while the extract was still advancing (run 49152664502).
         run: python3 .github/scripts/install_android_ndk.py --ndk-version "$NDK_VERSION"
       - name: Prepare secret-free local app inputs
         if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
@@ -1090,7 +1093,7 @@ jobs:
 
       - name: Setup Flutter
         if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
-        uses: subosito/flutter-action@v2
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           channel: stable
           flutter-version: 3.44.5
@@ -1235,7 +1238,7 @@ jobs:
         run: git ls-files -- . ':!omi/**' ':!omiGlass/**' > /tmp/nightly-all-files.txt
 
       - name: Setup Flutter
-        uses: subosito/flutter-action@v2
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           channel: stable
           flutter-version: 3.44.5
@@ -1296,7 +1299,7 @@ jobs:
         run: git ls-files -- . ':!omi/**' ':!omiGlass/**' > /tmp/nightly-all-files.txt
 
       - name: Setup Flutter
-        uses: subosito/flutter-action@v2
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           channel: stable
           flutter-version: 3.44.5

@@ -25,7 +25,7 @@ from config.policy.kill_switches import kill_switch
 from config.record_drain import capture_age_priority
 from config.record_latency import record_fresh_merge_enabled
 from database import batch_pipeline_allowance_hold as allowance_hold
-from database.batch_engine_pin import read_pin
+from database.batch_engine_pin import EXTERNAL_PIN, read_pin
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_projection_outbox import arm as arm_projection
 from database.batch_pipeline_store import Store
@@ -707,7 +707,9 @@ class OrderedMerge:
             gate['fresh_check_clear'] = False
             gate['gone_first'] = False
             owner = tx.get('owners', key)
-            gate['engine_fenced'] = not read_pin(owner).merges_python
+            pin = read_pin(owner)
+            records_only = pin.engine == 'go' and EXTERNAL_PIN not in owner
+            gate['engine_fenced'] = not pin.merges_python and not records_only
             if gate['engine_fenced']:
                 return None
             # Terminal quarantine atomically removes merge_pending; it never
@@ -720,6 +722,9 @@ class OrderedMerge:
             if candidate and candidate['state'] == 'retry':
                 stale[candidate['segment_id']] = candidate
             if candidate and candidate.get('source_alias_fallback') and candidate.get('state') == 'result_ready':
+                if records_only:
+                    gate['engine_fenced'] = True
+                    return None
                 from database.batch_pipeline_source_fallback import merge_ready
 
                 return merge_ready(tx, candidate, now)
@@ -924,6 +929,18 @@ class OrderedMerge:
                     return None
             if not candidate or candidate['state'] != 'result_ready':
                 return None
+            # Check the final selection, including fresh-first and recovery
+            # bypasses. The Go session log never appends to this Python log.
+            if records_only:
+                binding = candidate.get('projection_binding') or {}
+                if not (
+                    binding.get('native_record') is True
+                    and binding.get('record_origin') is True
+                    and candidate.get('record_lane_owner') in ('batch_live_v1', 'batch_sync_v1')
+                    and binding.get('target_conversation_id') == candidate.get('conversation_id')
+                ):
+                    gate['engine_fenced'] = True
+                    return None
             head['visited_ready'] = result_queue(candidate)
             # These two bypasses preserve native sibling order even with the fresh-merge rollout off.
             sibling_pending = (

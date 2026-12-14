@@ -186,19 +186,50 @@ func (r rig) seed(t *testing.T, path string, fields map[string]any) {
 	}
 }
 
-func (r rig) run(t *testing.T) (int, string) {
+func (r rig) run(t *testing.T, c clock.Clock) (int, string) {
 	t.Helper()
 	var logs bytes.Buffer
-	d := deps{lookup: env(r.values), clock: clock.System{}, log: slog.New(slog.NewJSONHandler(&logs, nil))}
+	d := deps{lookup: env(r.values), clock: c, log: slog.New(slog.NewJSONHandler(&logs, nil))}
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
 	return command(ctx, []string{"messaging-cleanup"}, d, os.Stderr), logs.String()
 }
 
+// cleanupSweepClock fixes Now while keeping the queue workers' polling timers.
+type cleanupSweepClock struct {
+	clock.System
+	at time.Time
+}
+
+func (c cleanupSweepClock) Now() time.Time { return c.at }
+
+func (c cleanupSweepClock) jobKey() string {
+	return messagingmaint.Key(messagingmaint.TickAt(c.Now()))
+}
+
+func TestCleanupSweepClockJobKeyAtHourBoundary(t *testing.T) {
+	t.Parallel()
+	boundary := time.Date(2026, time.December, 13, 21, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		at   time.Time
+		want string
+	}{
+		{boundary.Add(-time.Second), "messaging_cleanup:2026-12-13T20Z"},
+		{boundary, "messaging_cleanup:2026-12-13T21Z"},
+	} {
+		c := cleanupSweepClock{at: tc.at}
+		if got := c.jobKey(); got != tc.want {
+			t.Errorf("job key at %s = %q, want %q", tc.at, got, tc.want)
+		}
+	}
+}
+
 func TestMessagingCleanupSweepsItsTickOnceAndASecondRunAddsNothing(t *testing.T) {
 	t.Parallel()
 	r := openRig(t, true)
-	past, future := time.Now().Add(-time.Hour), time.Now().Add(time.Hour)
+	// Postgres compares the job's ready time with its live clock.
+	c := cleanupSweepClock{at: time.Date(2020, time.December, 13, 20, 59, 59, 0, time.UTC)}
+	past, future := c.Now().Add(-time.Hour), c.Now().Add(time.Hour)
 	r.seed(t, "channel_link_proofs/proof-test-old", map[string]any{"uid": "uid-test-a", "expires_at": past})
 	r.seed(t, "users/uid-test-a/channel_link_proofs/proof-test-old", map[string]any{"expires_at": past})
 	r.seed(t, "channel_link_proofs/proof-test-live", map[string]any{"uid": "uid-test-a", "expires_at": future})
@@ -211,7 +242,7 @@ func TestMessagingCleanupSweepsItsTickOnceAndASecondRunAddsNothing(t *testing.T)
 	r.seed(t, "channel_identities/identity-test-current/inbox/row-test-done", map[string]any{"status": "done", "done_at": stale})
 	r.seed(t, "users/uid-test-a/inbox/row-test-foreign", map[string]any{"status": "done", "done_at": stale})
 
-	code, logs := r.run(t)
+	code, logs := r.run(t, c)
 	if code != exitOK {
 		t.Fatalf("exit %d, logs %s", code, logs)
 	}
@@ -235,15 +266,15 @@ func TestMessagingCleanupSweepsItsTickOnceAndASecondRunAddsNothing(t *testing.T)
 			t.Errorf("%s exists = %v, want %v", path, got, want)
 		}
 	}
-	key := messagingmaint.Key(messagingmaint.TickAt(time.Now()))
+	key := c.jobKey()
 	first, err := r.jobs.Get(t.Context(), key)
 	if err != nil || first.Outcome == nil || *first.Outcome != queue.TerminalSuccess {
-		t.Fatalf("job %s: %+v, %v (a run that straddled the hour would use the previous key)", key, first.Outcome, err)
+		t.Fatalf("job %s: %+v, %v", key, first.Outcome, err)
 	}
 
 	// The platform retries, or an operator runs it again in the same hour: same job.
 	r.seed(t, "users/uid-test-c/channel_waitlist/imessage", map[string]any{"expires_at": past})
-	code, logs = r.run(t)
+	code, logs = r.run(t, c)
 	if code != exitOK {
 		t.Fatalf("second run: exit %d, logs %s", code, logs)
 	}
@@ -260,7 +291,7 @@ func TestMessagingCleanupRefusesAQueueItWouldHaveToMigrate(t *testing.T) {
 	t.Parallel()
 	r := openRig(t, false)
 	r.seed(t, "users/uid-test-a/channel_waitlist/imessage", map[string]any{"expires_at": time.Now().Add(-time.Hour)})
-	code, logs := r.run(t)
+	code, logs := r.run(t, clock.System{})
 	if code != exitFailed || !strings.Contains(logs, `"reason":"queue_migrations_required"`) {
 		t.Fatalf("exit %d, logs %s", code, logs)
 	}

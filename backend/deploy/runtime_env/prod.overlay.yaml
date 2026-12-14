@@ -11,9 +11,8 @@ overlay:
   conversations_v3: 'on'
   llm_gateway:
     env:
-      # SCA-6906: ships off. Release turns it on (here and in prod_omi_llm_gateway_values.yaml) only after
-      # Margin GO and the paired replay in docs/runbooks/conversation-flex-replay.md.
-      LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'off', category: rollout}
+      # SCA-6906: keep in sync with prod_omi_llm_gateway_values.yaml. Use 'off' to roll back.
+      LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
       # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
       FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
       OMI_FLAGS_FIRESTORE_PROJECT: {value: based-hardware, category: service_discovery}
@@ -732,6 +731,10 @@ overlay:
             secret: PLAY_ACCOUNT_ID_HMAC_KEY
             version: latest
         env:
+          # #28424 step 1 (chief of staff, Dec 13): the 5 blocked paid owners, tags only. Widening is the
+          # chief's call after 24 h clean; see config/feature-flags.yaml. Roll back by setting the value to ''
+          # on all four services; never delete the line (Cloud Run keeps omitted env entries).
+          SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997', category: rollout}
           GO_BATCH_WORKERD_URL: &batch_workerd_url {value: 'https://workerd-intake.internal.omi.me', category: service_discovery}
           GO_BATCH_WORKERD_AUDIENCE: &batch_workerd_audience {value: 'https://workerd-intake.internal.omi.me', category: service_auth}
           GO_QUEUE_ERASE_URL: &go_queue_erase_url {value: 'https://workerd-erase.internal.omi.me/internal/v1/tenant-erase', category: service_discovery}
@@ -783,7 +786,7 @@ overlay:
           # (CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS) is a Secret Manager binding under secrets.
           CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE: {value: '2048', category: config}
           CONVERSATIONS_V3_LOCKED_DERIVED_BYTES: {value: '8388608', category: config}
-          CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '6', category: config}
+          CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '16', category: config}
           CONVERSATIONS_V3_LOCKED_DAILY_PASSES: {value: '20', category: config}
           CONVERSATIONS_V3_LIVE_TITLE: {value: 'on', category: ops_kill}
           # Owner decision 2026-12-02: a short automatic conversation stays on Home after it ends.
@@ -1268,6 +1271,7 @@ overlay:
             secret: OMI_PLUGIN_TRANSPORT_JSON
             version: latest
         env:
+          SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997', category: rollout}
           GO_BATCH_WORKERD_URL: *batch_workerd_url
           GO_BATCH_WORKERD_AUDIENCE: *batch_workerd_audience
           GO_QUEUE_ERASE_URL: *go_queue_erase_url
@@ -1306,7 +1310,7 @@ overlay:
           # (CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS) is a Secret Manager binding under secrets.
           CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE: {value: '2048', category: config}
           CONVERSATIONS_V3_LOCKED_DERIVED_BYTES: {value: '8388608', category: config}
-          CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '6', category: config}
+          CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '16', category: config}
           CONVERSATIONS_V3_LOCKED_DAILY_PASSES: {value: '20', category: config}
           CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED:
             value: 'off'
@@ -1612,6 +1616,13 @@ overlay:
             category: rollout
           CONVERSATION_RELEVANCE_JEV_PERCENT:
             value: '100'
+          # Speaker resolution may run up to 120 s instead of 45 s, on backend-sync only. Above 45 s it goes
+          # only to v3 backfill of historical rows, capped so a v3 pass or request keeps 90 s for notes; every
+          # End and summary stays at 45 s (utils/conversations/speaker_budget.py). At 45 s, 81 of 182 long
+          # conversations (40+ segments) ran out of time in revalidation (Dec 13 17:22-18:22Z). Rollback: set
+          # '45'; never delete the line (Cloud Run keeps omitted entries). An empty, broken or >300 value falls
+          # back to 45.
+          CONVERSATION_SPEAKER_RESOLUTION_BUDGET_SECONDS: {value: '120', category: config}
           NOTES_TIER_ESCALATION_ENABLED:
             value: 'true'
             category: rollout
@@ -1792,6 +1803,7 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
+          SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997', category: rollout}
           GO_BATCH_WORKERD_URL: *batch_workerd_url
           GO_BATCH_WORKERD_AUDIENCE: *batch_workerd_audience
           GO_QUEUE_ERASE_URL: *go_queue_erase_url
@@ -1841,7 +1853,7 @@ overlay:
           # (CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS) is a Secret Manager binding under secrets.
           CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE: {value: '2048', category: config}
           CONVERSATIONS_V3_LOCKED_DERIVED_BYTES: {value: '8388608', category: config}
-          CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '6', category: config}
+          CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '16', category: config}
           CONVERSATIONS_V3_LOCKED_DAILY_PASSES: {value: '20', category: config}
           CONVERSATIONS_V3_LIVE_TITLE: {value: 'on', category: ops_kill}
           # Owner decision 2026-12-02: a short automatic conversation stays on Home after it ends.
@@ -2254,6 +2266,7 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
+          SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997', category: rollout}
           # SCA-7791: progressive stuck-defer backoff rolled back after its first 6 h window: done/processed fell
           # below baseline. Keep an explicit 'false'; deleting the line would leave the served 'true' in place.
           ENRICHMENT_STUCK_DEFER_PROGRESSIVE_BACKOFF: {value: 'false', category: rollout}
@@ -2288,7 +2301,7 @@ overlay:
           # (CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS) is a Secret Manager binding under secrets.
           CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE: {value: '2048', category: config}
           CONVERSATIONS_V3_LOCKED_DERIVED_BYTES: {value: '8388608', category: config}
-          CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '6', category: config}
+          CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '16', category: config}
           CONVERSATIONS_V3_LOCKED_DAILY_PASSES: {value: '20', category: config}
           CONVERSATIONS_V3_LIVE_TITLE: {value: 'off', category: ops_kill}
           # Owner decision 2026-12-02: a short automatic conversation stays on Home after it ends.
@@ -2687,11 +2700,11 @@ overlay:
           # UTC day. On since 2026-12-08 (Nik) after three dry-run ticks: 37 to 43 s a pass, no
           # deferred_budget, 3 distinct pairs in 45 minutes. Rollback: 'off' stops the pass before any read.
           SUMMARY_READY_PUSH_MODE: {value: 'on', category: rollout}
-          # Experiment first-week-daily-silence-push (Nik, 2026-12-12): dry_run logs which new owners
-          # would be due each day and writes nothing but its own de-dup key. 'on' is a one-line change
-          # after the dry run is read; it also needs the flag store rule (product/experiments/first-week-daily-silence-push.md).
-          # Rollback: 'off' stops the pass before any read.
-          FIRST_WEEK_SILENCE_PUSH_MODE: {value: 'dry_run', category: rollout}
+          # Experiment first-week-daily-silence-push (Nik, 2026-12-12): on sends only to accounts the
+          # flag store rule first-week-daily-silence-push enrolls; with the rule absent or inactive
+          # nobody is enrolled and nothing is sent (product/experiments/first-week-daily-silence-push.md).
+          # Rollback: set the rule inactive (next pass), or 'dry_run' / 'off' here and redeploy the job.
+          FIRST_WEEK_SILENCE_PUSH_MODE: {value: 'on', category: rollout}
           # Experiment skip-day-silence-push (Nik, 2026-12-13): dry_run logs which owners past day 14
           # would be due on silent days 1 to 3. Its only writes are Redis skip_day_silence_push:* keys:
           # the wearer index and cursor, each account's time zone (tz:, 24 h), the pass heartbeat, the

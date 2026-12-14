@@ -188,6 +188,7 @@ from utils.sync.repeat_work_metrics import (
 from utils.product_metrics import record_product_event, sanitize_app_build
 from utils.journey_metrics_contract import resolve_client_kind
 from utils.client_device import resolve_client_device, resolve_client_device_from_request
+from config.policy.kill_switches import cloud_admission_enabled
 from config.firestore_read_levers import lever_enabled
 from utils.subscription import (
     TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS,
@@ -793,6 +794,7 @@ async def sync_local_files_v2(
     x_omi_firmware_version: Optional[str] = Header(None, alias='X-Omi-Firmware-Version'),
     x_omi_device_model: Optional[str] = Header(None, alias='X-Omi-Device-Model'),
     x_omi_conversation_geolocation: Optional[str] = Header(None, alias='X-Omi-Conversation-Geolocation'),
+    x_omi_phone_first: Optional[str] = Header(None, alias='X-Omi-Phone-First', include_in_schema=False),
     x_omi_wal_retry: Optional[str] = Header(None, alias='X-Omi-Wal-Retry', include_in_schema=False),
     x_omi_wal_coverage: Optional[str] = Header(None, alias='X-Omi-Wal-Coverage', include_in_schema=False),
     x_omi_wal_coverage_recovery: Optional[str] = Header(None, alias=RECOVERY_HEADER, include_in_schema=False),
@@ -1062,24 +1064,46 @@ async def sync_local_files_v2(
             cloud_trace_context=x_cloud_trace_context if isinstance(x_cloud_trace_context, str) else None,
         )
 
-    # A lookup failure must not durably lock: unlike gating the live listen socket, nothing
-    # routinely re-checks is_locked later, so a transient blip would paywall it forever (#15232).
-    # Reuse the first answer. At 0, preserve the old wrapper + conditional second lookup,
-    # including its different lock decision if allowance state changes between calls.
-    if lever_enabled('sync_allowance_single_resolve', uid):
+    if cloud_admission_enabled():
+        should_lock = False
         allowance = await run_blocking(critical_executor, resolve_transcription_allowance, uid)
-        has_credits = allowance.managed
+        if not allowance.managed:
+            future_capture_request.mark(FutureCaptureOutcome.PREFLIGHT_REFUSED)
+            if allowance.reason in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS:
+                return JSONResponse(
+                    status_code=503, headers={'Retry-After': '60'}, content={'code': 'allowance_unavailable'}
+                )
+            if (x_omi_phone_first or '').strip() == '1':
+                return JSONResponse(
+                    status_code=202, content={'status': 'kept_on_device', 'reason_code': 'keep_on_device'}
+                )
+            return JSONResponse(
+                status_code=429,
+                headers={'Retry-After': '86400'},
+                content={
+                    'code': 'cloud_admission_refused',
+                    'detail': 'Transcription for this plan runs on the phone; local audio was not consumed',
+                },
+            )
     else:
-        has_credits = await run_blocking(critical_executor, has_transcription_credits, uid)
-        allowance = None
-    should_lock = False
-    if not has_credits:
-        if allowance is None:
+        # A lookup failure must not durably lock: unlike gating the live listen socket, nothing
+        # routinely re-checks is_locked later, so a transient blip would paywall it forever (#15232).
+        # Reuse the first answer. At 0, preserve the old wrapper + conditional second lookup,
+        # including its different lock decision if allowance state changes between calls.
+        if lever_enabled('sync_allowance_single_resolve', uid):
             allowance = await run_blocking(critical_executor, resolve_transcription_allowance, uid)
-        should_lock = (
-            allowance.reason not in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS
-            and allowance.reason != 'usage_budget_exhausted'
-        )
+            has_credits = allowance.managed
+        else:
+            has_credits = await run_blocking(critical_executor, has_transcription_credits, uid)
+            allowance = None
+        should_lock = False
+        if not has_credits:
+            if allowance is None:
+                allowance = await run_blocking(critical_executor, resolve_transcription_allowance, uid)
+            should_lock = (
+                allowance.reason not in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS
+                and allowance.reason != 'usage_budget_exhausted'
+            )
 
     # The unlimited_v2 backfill day cap is enforced here and only here: an over-cap
     # historical upload is refused retryably before any audio is consumed, so the

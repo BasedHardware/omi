@@ -327,7 +327,7 @@
     "@mergeConversations": {
         "description": "Merge dialog title"
     },
-    "mergeConversationsMessage": "Ово ќе ги спои {count} разговори во еден. Сва содржина ќе биде спојена и регенерирана.",
+    "mergeConversationsMessage": "Ово ќе ги спои {count} разговори во еден. Оригиналните разговори ќе бидат избришани и нема да можат да се вратат.",
     "@mergeConversationsMessage": {
         "description": "Merge confirmation message",
         "placeholders": {
@@ -12297,7 +12297,7 @@
     "firstMemoryFreeTalkPhone": "Само зборувајте. Засега Omi слуша преку вашиот телефон.",
     "consentPromiseEncrypted": "Шифрирани при пренос и складирање.",
     "deviceUploadingQueue": "Се прикачува {duration}",
-    "voiceProfileRecordingInProgress": "Omi снима разговор во моментов. Прво завршете го, па вратете се за да го научите Omi на вашиот глас.",
+    "voiceProfileRecordingInProgress": "Omi снима разговор во моментов. Отворете го најгоре на Почетна и допрете „Крај разговор“, па вратете се за да го научите Omi на вашиот глас.",
     "speakerClipStop": "Запри го клипот",
     "localAudioKeepAlwaysSubtitle": "Секоја снимка останува на овој телефон.",
     "firstMemoryTranscriptPlaceholder": "Вашите зборови ќе се појавуваат тука додека зборувате.",
@@ -12617,6 +12617,11 @@
     "homeSampleConversationLine1": "Добар ден, од стоматолошката ординација сме. Мора да го поместиме вашето чистење во четврток.",
     "homeSampleConversationLine2": "Петок би можел да ми одговара. Ќе проверам и ќе ве повикам.",
     "homeSampleConversationLine3": "Во ред. Петок во 10 е слободно. Јавете се до среда и ќе го чуваме.",
+    "phoneOnlySavePreparing": "Подготовка {done} од {total}",
+    "phoneOnlySavePartial": "Зачувани: {saved} од {total} датотеки. Не можеа да се прочитаат: {failed}.",
+    "phoneOnlySaveNoSpace": "Нема доволно слободен простор. За зачувување на овој звук потребни се околу {gigabytes} GB.",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{1 снимка не може да се поврзе со вашата сметка} other{{count} снимки не можат да се поврзат со вашата сметка}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{Можеби е од друга сметка користена на овој телефон.} other{Можеби се од друга сметка користена на овој телефон.}}",
     "phoneOnlyDownloadAll": "Преземи сè",
     "captureCheckSttKey": "Проверете го API клучот",
     "captureSttAudioRefused": "Дел од аудиото не е транскрибиран",

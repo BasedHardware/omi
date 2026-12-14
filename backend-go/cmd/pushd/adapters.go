@@ -13,6 +13,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
+	"github.com/BasedHardware/omi/backend-go/internal/pushd"
 )
 
 // Adapter selections. "fixed"/"shadow"/"off" adapters make no external call; "live" ones
@@ -29,7 +30,6 @@ const (
 // revision that cannot finalize. README.md says what each one needs.
 func unported() []string {
 	return []string{
-		"audio-bytes apps (trigger_realtime_audio_bytes)",
 		"private-cloud custody windows (opcodes 203/204: the session does not yet drive the GCS writer)",
 	}
 }
@@ -59,7 +59,39 @@ var projectID = regexp.MustCompile(`^[a-z][a-z0-9-]{4,28}[a-z0-9]$`)
 // production project, so a misspelled FIRESTORE_DATABASE_ID fails at startup.
 const prodFirestoreProject = "based-hardware"
 
-func readAdapterConfig(lookup lookupEnv, mode string) (adapterConfig, error) {
+// Serve-mode memory budget. A socket with live custody may hold Python's 20 MiB of buffered
+// window audio, and one with a live audio-bytes app or audio webhook the 8 MiB optional
+// audio budget (pushd.OptionalAudioMaxBytes). The Go runtime, metrics and the rest of the
+// heap get podMemoryReserve. PUSHD_POD_MEMORY_LIMIT_BYTES is the container's memory limit,
+// set by the chart from resources.limits.memory.
+const (
+	custodySocketBytes    = 20 << 20
+	audioSocketBytes      = pushd.OptionalAudioMaxBytes
+	podMemoryReserve      = 128 << 20
+	defaultPodMemoryLimit = 512 << 20
+)
+
+// checkServeMemory refuses a serve configuration whose worst case, maxSessions sockets each
+// holding every buffer its live adapters may fill, exceeds the pod limit less the reserve:
+// the pod would be OOM-killed with every socket on it instead of closing new ones 1013.
+func checkServeMemory(a adapterConfig, maxSessions int, podLimit int64) error {
+	var perSocket int64
+	if a.custody == adapterLive {
+		perSocket += custodySocketBytes
+	}
+	if a.appIntegrations == adapterLive || a.devWebhooks == adapterLive {
+		perSocket += audioSocketBytes
+	}
+	budget := podLimit - podMemoryReserve
+	if need := int64(maxSessions) * perSocket; need > budget {
+		return fmt.Errorf("PUSHD_MODE=serve: PUSHD_MAX_SESSIONS=%d sockets at %d MiB each need %d MiB, "+
+			"over the pod memory limit of %d MiB less %d MiB reserved; lower PUSHD_MAX_SESSIONS or raise the limit",
+			maxSessions, perSocket>>20, need>>20, podLimit>>20, int64(podMemoryReserve)>>20)
+	}
+	return nil
+}
+
+func readAdapterConfig(lookup lookupEnv, mode string, maxSessions int) (adapterConfig, error) {
 	a := adapterConfig{
 		settings: adapterFixed, devWebhooks: adapterShadow, appIntegrations: adapterOff,
 		fcm: adapterShadow, custody: adapterOff, speakerLearning: adapterShadow,
@@ -109,19 +141,35 @@ func readAdapterConfig(lookup lookupEnv, mode string) (adapterConfig, error) {
 	if mode != modeServe {
 		return a, nil
 	}
+	if err := a.checkServe(lookup, maxSessions); err != nil {
+		return adapterConfig{}, err
+	}
+	return a, nil
+}
+
+// checkServe is the serve gate: every adapter live, a pod that can hold maxSessions sockets
+// at their worst case, and no unported port.
+func (a *adapterConfig) checkServe(lookup lookupEnv, maxSessions int) error {
 	if a.settings != adapterLive || a.devWebhooks != adapterLive || a.appIntegrations != adapterLive ||
 		a.fcm != adapterLive || a.custody != adapterLive {
-		return adapterConfig{}, errors.New("PUSHD_MODE=serve needs PUSHD_SETTINGS=live, PUSHD_DEV_WEBHOOKS=live, " +
+		return errors.New("PUSHD_MODE=serve needs PUSHD_SETTINGS=live, PUSHD_DEV_WEBHOOKS=live, " +
 			"PUSHD_APP_INTEGRATIONS=live, PUSHD_FCM=live and PUSHD_CUSTODY=live")
 	}
 	if a.speakerLearning != adapterLive {
-		return adapterConfig{}, errors.New("PUSHD_MODE=serve needs PUSHD_SPEAKER_LEARNING=live")
+		return errors.New("PUSHD_MODE=serve needs PUSHD_SPEAKER_LEARNING=live")
+	}
+	podLimit, err := int64Env(lookup, "PUSHD_POD_MEMORY_LIMIT_BYTES", defaultPodMemoryLimit, 1)
+	if err != nil {
+		return err
+	}
+	if memoryErr := checkServeMemory(*a, maxSessions, podLimit); memoryErr != nil {
+		return memoryErr
 	}
 	if missing := unported(); len(missing) > 0 {
-		return adapterConfig{}, errors.New("PUSHD_MODE=serve needs a production adapter for: " +
+		return errors.New("PUSHD_MODE=serve needs a production adapter for: " +
 			strings.Join(missing, "; ") + ". See cmd/pushd/README.md; this build serves shadow only")
 	}
-	return a, nil
+	return nil
 }
 
 func (a *adapterConfig) readAppIntegrations(lookup lookupEnv, mode string) error {

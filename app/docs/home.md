@@ -19,7 +19,7 @@ recordings saved on this phone, held audio and pending deletes. The page turns e
 One prompt sits above the list at most: payment, then recordings at risk on this phone, then voice profile,
 then free minutes running out, then Review (`HomePromptSlot`). When none of those applies,
 the slot may hold the quiet-payer row ("No recordings in 5 days", `QuietPayerRow`), which
-decides for itself. Behind `mobile-home-quiet-owner-row` the same row also shows to half of the other
+decides for itself. Behind `mobile-home-quiet-owner-row-v2` the same row also shows to half of the other
 owners in the same situation ([test](../../product/experiments/home-quiet-owner-row.md)).
 
 The free-minutes row (`FreeMinutesRow`, "150 of 300 free minutes used") shows to a free Omi
@@ -88,7 +88,8 @@ reader leaves, or that fails, closes the plans sheet back to Home
   and never count in the row; its sheet and the Activity log list them as "Too old to
   transcribe" with Save and Delete (no Transcribe or Try Again). Save shares WAV files through the
   system share sheet (one per recording, or Save All in one sheet) and never changes custody. Save All
-  also saves the phone's `owner_unknown` files (REQ-004). Activity's On this phone offers Download all
+  also saves the phone's `owner_unknown` files (REQ-004), never another account's, after one confirm
+  when some can't be matched to the signed-in account. Activity's On this phone offers Download all
   when nothing there can be sent, including when the only available audio has no proven owner.
   Nothing is deleted on its own. Recordings made before 2026-10-22 (the WAL custody migration
   turned that backlog into held recordings; `phoneOnlyAgingBacklogCutoff`) never bring back the
