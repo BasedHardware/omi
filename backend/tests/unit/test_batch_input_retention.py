@@ -1019,3 +1019,78 @@ def test_redrive_main_passes_explicit_scope_through(monkeypatch, capsys):
     cli.main(['--as-of', '2026-11-01T00:00:00Z', '--scope', 'allowance'])
     capsys.readouterr()
     assert discover_calls == [(128, None, 'held'), (128, None, 'allowance')]
+
+
+@pytest.mark.parametrize('audio_uri,expect_deleted', [(URI, True), (KEPT_URI, False)])
+def test_projection_session_persist_stamps_input_age_deleted_only_for_session_staging(
+    monkeypatch, audio_uri, expect_deleted
+):
+    from dataclasses import asdict
+    from google.cloud import firestore
+    from database import batch_pipeline_queue_flow as flow
+    from database.batch_pipeline_projection_session import ProjectionSession
+    from database.sync_ledger import sync_content_ledger_ref
+    from tests.unit.test_batch_pipeline_projection_release import BINDING
+    from utils.batch_pipeline.scheduler import owner_key
+
+    monkeypatch.setenv('SYNC_CONTENT_ID_SECRET', 'synthetic-source-secret')
+    result_payload = {'segment_id': 'held', 'result_uri': 'gs://synthetic/result', 'outcome': 'speech'}
+    seeded = rows()
+    seeded[('batch_pipeline_prod_jobs', 'held')] = {
+        'segment_id': 'held',
+        'owner_id': OWNER,
+        'owner_key': owner_key(OWNER),
+        'state': 'committed',
+        'audio_uri': audio_uri,
+        'enqueued_at': ENQUEUED,
+        'capture_at': ENQUEUED,
+        'projection_binding': asdict(BINDING),
+        'result': result_payload,
+    }
+    seeded[('batch_pipeline_prod_results', 'held')] = {
+        'segment_id': 'held',
+        'owner_key': owner_key(OWNER),
+        'projection_state': 'pending',
+        'protocol_version': 1,
+        'committed_at': ENQUEUED + 10,
+        'capture_at': ENQUEUED,
+        'previous_segment_id': None,
+        'result': result_payload,
+    }
+    seeded[('batch_pipeline_prod_owners', owner_key(OWNER))] = {}
+    client, store = store_for(seeded)
+    ledger_ref = sync_content_ledger_ref(client, OWNER, BINDING.content_id)
+    client.rows[ledger_ref.path] = {
+        'status': 'processing',
+        'job_id': BINDING.job_id,
+        'dispatch_protocol': 'batch_v1',
+        'batch_pipeline': {
+            'protocol_version': 1,
+            'namespace': 'batch_pipeline_prod',
+            'segment_ids': list(BINDING.segment_ids),
+        },
+    }
+
+    staged_targets = []
+    real_stage_job = flow.stage_job
+    monkeypatch.setattr(
+        flow,
+        'stage_job',
+        lambda tx, old, new: (staged_targets.append(deepcopy(new)), real_stage_job(tx, old, new)),
+    )
+
+    @firestore.transactional
+    def commit(transaction):
+        session = ProjectionSession(store, 'held', BINDING, NOW_TERMINAL - 86400)
+        session.prepare(transaction)
+        session.persist(transaction, quarantined=True)
+
+    commit(client.transaction())
+    persisted = client.rows[('batch_pipeline_prod_jobs', 'held')]
+    assert persisted['recovery_state'] == 'held'
+    assert ('input_age_deleted' in persisted) is expect_deleted
+    if expect_deleted:
+        assert persisted['input_age_deleted'] is True
+        assert staged_targets and staged_targets[-1].get('input_age_deleted') is True
+    else:
+        assert staged_targets and 'input_age_deleted' not in staged_targets[-1]

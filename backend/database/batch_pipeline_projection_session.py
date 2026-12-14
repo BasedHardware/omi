@@ -40,6 +40,7 @@ from database.privacy_ttl_cache import ttl_seconds
 from database.sync_ledger import sync_content_ledger_ref, LEDGER_RETENTION_DAYS
 from database.sync_ledger_ownership import batch_projection_ledger_owner_matches
 from utils.batch_pipeline.contracts import ProjectionBinding
+from utils.batch_pipeline.input_retention import INPUT_AGE_DELETED_FIELD, age_deleted
 from utils.batch_pipeline.projection_delivery import assert_delivery_claim
 from utils.batch_pipeline.scheduler import owner_key
 from utils.sync.capture import chunk_identity
@@ -784,8 +785,11 @@ class ProjectionSession:
             # change this unit again. Hold the job in the same transaction so
             # the held-partial scan and a reviewed redrive (for example after a
             # discarded record is restored) own it; audio and result stay.
-            flow.stage_job(transaction, self.job, {**self.job, 'recovery_state': 'held'})
-            transaction.update(self.store.ref('jobs', self.segment_id), {'recovery_state': 'held'})
+            held_fields: dict[str, Any] = {'recovery_state': 'held'}
+            if age_deleted(self.job):
+                held_fields[INPUT_AGE_DELETED_FIELD] = True
+            flow.stage_job(transaction, self.job, {**self.job, **held_fields})
+            transaction.update(self.store.ref('jobs', self.segment_id), held_fields)
         for reference in self.erased_predecessors:
             transaction.update(
                 reference,
