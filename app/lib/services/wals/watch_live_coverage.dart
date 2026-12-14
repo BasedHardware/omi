@@ -39,13 +39,23 @@ class WatchLiveCoverage {
   Future<void> record(String owner, double start, double end, {required bool serverReachable}) =>
       recordMany([(owner, start, end, serverReachable)]);
 
-  Future<void> recordMany(List<(String, double, double, bool)> records) {
+  Future<void> recordMany(
+    List<(String, double, double, bool)> records, {
+    List<(String, double, double)> pruneDurable = const [],
+  }) {
     final work = _tail.then((_) async {
-      if (records.isEmpty) return;
+      if (records.isEmpty && pruneDurable.isEmpty) return;
       final payload = <String, dynamic>{'version': 3};
       for (final reachable in [false, true]) {
         final all = await _read(serverReachable: reachable);
         final cutoff = _now().millisecondsSinceEpoch / 1000 - ttl.inSeconds;
+        if (!reachable && pruneDurable.isNotEmpty) {
+          for (final prune in pruneDurable) {
+            final existing = all[prune.$1];
+            if (existing == null || existing.isEmpty || prune.$3 <= prune.$2) continue;
+            all[prune.$1] = _subtractInterval(existing, prune.$2, prune.$3);
+          }
+        }
         for (final record in records) {
           final (owner, start, end, canReachServer) = record;
           if (owner.isEmpty || end <= start || end <= cutoff || (reachable && !canReachServer)) continue;
@@ -62,7 +72,11 @@ class WatchLiveCoverage {
               merged.add(r);
             }
           }
-          all[owner] = merged;
+          if (merged.isEmpty) {
+            all.remove(owner);
+          } else {
+            all[owner] = merged;
+          }
         }
         payload[reachable ? 'reachable' : 'durable'] =
             all.map((k, v) => MapEntry(k, v.map((r) => [r.$1, r.$2]).toList()));
@@ -76,6 +90,19 @@ class WatchLiveCoverage {
     });
     _tail = work.catchError((_) {});
     return work;
+  }
+
+  static List<(double, double)> _subtractInterval(List<(double, double)> ranges, double pStart, double pEnd) {
+    final remaining = <(double, double)>[];
+    for (final r in ranges) {
+      if (r.$2 <= pStart || r.$1 >= pEnd) {
+        remaining.add(r);
+      } else {
+        if (r.$1 < pStart) remaining.add((r.$1, pStart));
+        if (r.$2 > pEnd) remaining.add((pEnd, r.$2));
+      }
+    }
+    return remaining;
   }
 
   Future<bool> covers(String owner, double start, double end, {bool serverReachable = true}) async {

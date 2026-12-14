@@ -27,7 +27,7 @@ import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/analytics/registry/typed_events.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
 import 'package:omi/services/wals/native_recording_intake.dart';
-import 'package:omi/services/wals/storage_clear.dart' show walSafeForFreeUpSpace;
+import 'package:omi/services/wals/storage_clear.dart' show walPastServerSyncLookback, walSafeForFreeUpSpace;
 import 'package:omi/services/wals/watch_live_coverage.dart';
 import 'package:omi/services/wals/recording_transfer_coordinator.dart';
 import 'package:omi/services/capture/native_batch_geolocation.dart';
@@ -3569,12 +3569,15 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
   }
 
   @override
-  Future<void> deleteAllSyncedWals({WalDeleteProgress? onProgress, bool includeUnconfirmed = false}) async {
+  Future<void> deleteAllSyncedWals({
+    WalDeleteProgress? onProgress,
+    bool includeUnconfirmed = false,
+    int? nowSeconds,
+  }) async {
     final generation = _sessionGeneration;
-    final nowSeconds = _now().millisecondsSinceEpoch ~/ 1000;
+    final now = nowSeconds ?? currentEpochSeconds;
     final syncedWals = _wals
-        .where((w) =>
-            w.status == WalStatus.synced && (includeUnconfirmed || walSafeForFreeUpSpace(w, nowSeconds: nowSeconds)))
+        .where((w) => w.status == WalStatus.synced && (includeUnconfirmed || walSafeForFreeUpSpace(w, nowSeconds: now)))
         .toList();
     await _refreshWatchCoverageFor(syncedWals);
     await _deleteEach(syncedWals, generation, onProgress);
@@ -4020,7 +4023,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
       final turnPending = clockRecoveryTurn
           ? [
               for (final wal in pending)
-                if (walCaptureTimeClass(wal, batchNowSeconds) == WalCaptureTimeClass.unknown) wal
+                if (walCaptureTimeClass(wal, batchNowSeconds) == WalCaptureTimeClass.unknown) wal,
             ]
           : pending;
       // A deferred group waits only while another group can still be served in
@@ -4033,7 +4036,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
           ? turnPending
           : [
               for (final wal in turnPending)
-                if (!deferredGroups.contains(groupKeys[wal])) wal
+                if (!deferredGroups.contains(groupKeys[wal])) wal,
             ];
       final candidates = waiting.isNotEmpty ? waiting : turnPending;
       var batch = nextSyncUploadBatch(candidates, batchNowSeconds, holdLabel: holdLabel);

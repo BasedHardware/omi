@@ -336,6 +336,72 @@ void main() {
     expect(provider.allWals, isEmpty);
   });
 
+  test(
+    'SyncProvider shares phone clock and single nowSeconds snapshot across amounts, targets, delete, and verify',
+    () async {
+      // 200 days in the past relative to wall-clock DateTime.now(): only consistent ledger clock keeps it <60d.
+      final baseNow = DateTime.now().millisecondsSinceEpoch ~/ 1000 - 200 * 86400;
+      var clock = DateTime.fromMillisecondsSinceEpoch(baseNow * 1000);
+      final phone = LocalWalSyncImpl(
+        _Listener(),
+        uploadGate: _offlineGate(),
+        now: () => clock,
+        persistWals: (_) async {},
+      );
+      // 59d 23h 59m 55s old at baseNow (5s before 60d cutoff).
+      final onBoundary = Wal(
+        timerStart: baseNow - 60 * 86400 + 5 - 60,
+        codec: BleAudioCodec.opus,
+        seconds: 60,
+        status: WalStatus.synced,
+        storage: WalStorage.disk,
+        device: 'phone',
+        conversationId: 'conv-boundary',
+        syncedAt: baseNow - 59 * 86400,
+        audioEvidence: WalAudioEvidence.transcriptOnly,
+      );
+      final confirmed = Wal(
+        timerStart: baseNow - 300,
+        codec: BleAudioCodec.opus,
+        seconds: 30,
+        status: WalStatus.synced,
+        storage: WalStorage.disk,
+        device: 'phone',
+        syncedAt: baseNow - 200,
+        audioEvidence: WalAudioEvidence.serverAudio,
+      );
+      phone.testWals = [onBoundary, confirmed];
+      final syncs = WalSyncs(_Listener(), phoneSync: phone, ringSync: RingStorageSyncImpl(_Listener()));
+      final provider = SyncProvider(
+        walService: _Service(syncs),
+        uploadGate: _offlineGate(),
+        startBackgroundSync: false,
+      );
+      addTearDown(provider.dispose);
+      await provider.initialized;
+
+      // Must use phone ledger's clock, so onBoundary (<60d at baseNow) is NOT marked uploaded.
+      expect(provider.storageAmounts.uploadedCount, 1);
+      expect(provider.storageAmounts.uploadedSeconds, 30);
+
+      final clearAtBoundary = await provider.clearStorage(StorageClearScope.uploaded);
+      expect(clearAtBoundary.complete, isTrue);
+      expect(clearAtBoundary.targetCount, 1);
+      expect(clearAtBoundary.deletedSeconds, 30);
+      expect(provider.allWals, [onBoundary]);
+
+      // Advance the ledger clock by 10 seconds across the 60d boundary: now onBoundary becomes eligible.
+      clock = clock.add(const Duration(seconds: 10));
+      expect(provider.storageAmounts.uploadedCount, 1);
+      expect(provider.storageAmounts.uploadedSeconds, 60);
+      final clearPastBoundary = await provider.clearStorage(StorageClearScope.uploaded);
+      expect(clearPastBoundary.complete, isTrue);
+      expect(clearPastBoundary.targetCount, 1);
+      expect(clearPastBoundary.deletedSeconds, 60);
+      expect(provider.allWals, isEmpty);
+    },
+  );
+
   test('an upload started outside the coordinator is waited for, and a clear never deletes it', () async {
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
     Wal waitingWal(int ago) => Wal(

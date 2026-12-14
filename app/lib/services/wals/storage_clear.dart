@@ -1,27 +1,37 @@
 // Manage Storage clear model: which recordings each clear removes, the hours
 // of audio per storage row, and the verified outcome of a clear. Pure and
 // synchronous; SyncProvider.clearStorage owns running a clear.
+import 'dart:math' show max;
+
 import 'package:omi/services/wals/recording_inventory.dart' show serverSyncLookbackSeconds;
 import 'package:omi/services/wals/wal.dart';
 
+/// Whether [wal] has a valid capture timestamp past the 60-day server cutoff.
+/// Unknown clocks (`timerStart <= 0`) and implausible clocks (`now <= cutoff`)
+/// fail closed; negative durations cannot pull the cutoff backward.
+bool walPastServerSyncLookback(Wal wal, int nowSeconds) =>
+    wal.timerStart > 0 &&
+    nowSeconds > serverSyncLookbackSeconds &&
+    wal.timerStart + max(0, wal.seconds) <= nowSeconds - serverSyncLookbackSeconds;
+
 /// Whether [wal] may be deleted by "Free up space" without risking unconfirmed
 /// local-only speech. Only playback copies, server-confirmed audio
-/// (`serverAudio`, or legacy rows with a completed upload), and recordings past
-/// the 60-day server cutoff (`serverSyncLookbackSeconds`) are safe; unproven
-/// `transcript_only`, transport-only (`syncedAt == 0`), and local-only
-/// on-device result copies stay on the phone until expired or removed via
-/// "Delete everything".
+/// (`serverAudio`, or legacy rows with a completed upload), and non-local-result
+/// recordings past the 60-day server cutoff (`serverSyncLookbackSeconds`) are
+/// safe; `onDeviceConversation` audio is protected at any age, and `<60d`
+/// `onDeviceOnly`, `transcript_only`, transport-only (`syncedAt == 0`), and
+/// `uploadedAt == 0` rows stay on the phone until removed via "Delete everything".
 bool walSafeForFreeUpSpace(Wal wal, {int? nowSeconds}) {
   if (wal.storage != WalStorage.disk || wal.status != WalStatus.synced) return false;
   if (wal.playbackCopy) return true;
+  if (wal.onDeviceConversation != null) return false;
   if (wal.audioEvidence == WalAudioEvidence.serverAudio) return true;
   final now = nowSeconds ?? DateTime.now().millisecondsSinceEpoch ~/ 1000;
-  if (wal.timerStart + wal.seconds <= now - serverSyncLookbackSeconds) return true;
+  if (walPastServerSyncLookback(wal, now)) return true;
+  if (wal.onDeviceOnly) return false;
   if (wal.audioEvidence == WalAudioEvidence.transcriptOnly) return false;
-  if (wal.onDeviceConversation != null) return false;
   if (wal.releasedByTranscriptOnly) return false;
-  if (wal.syncedAt == 0) return false;
-  return true;
+  return wal.syncedAt > 0 && wal.uploadedAt > 0;
 }
 
 /// What a Manage Storage clear removes.

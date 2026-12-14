@@ -989,8 +989,12 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     }
   }
 
+  int get _storageNowSeconds =>
+      _deviceSyncs?.phone.currentEpochSeconds ?? DateTime.now().millisecondsSinceEpoch ~/ 1000;
+
   /// Hours of audio per Manage Storage row, from the rows [clearStorage] targets.
-  StorageAmounts get storageAmounts => StorageAmounts.of(_allWals, freshDeviceSeconds: readyRingSeconds);
+  StorageAmounts get storageAmounts =>
+      StorageAmounts.of(_allWals, freshDeviceSeconds: readyRingSeconds, nowSeconds: _storageNowSeconds);
 
   bool _clearRunning = false;
 
@@ -1018,6 +1022,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     }
     _clearRunning = true;
     final syncs = _deviceSyncs;
+    final nowSeconds = _storageNowSeconds;
     final holdTransfers = scope != StorageClearScope.uploaded;
     void Function()? releaseHold;
     var failed = false;
@@ -1049,9 +1054,14 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
             DebugLogManager.logWarning('Storage clear: a transfer did not stop in time', {'scope': scope.name});
             if (!_isCurrent(generation)) return _abandonedClear(started);
             await _refreshWals(generation);
-            final pending = storageClearTargets(_allWals, scope);
+            final pending = storageClearTargets(_allWals, scope, nowSeconds: nowSeconds);
             return verifyStorageClear(
-                targets: pending, current: _allWals, elapsed: DateTime.now().difference(started), failed: true);
+              targets: pending,
+              current: _allWals,
+              elapsed: DateTime.now().difference(started),
+              failed: true,
+              nowSeconds: nowSeconds,
+            );
           }
         }
         if (!_isCurrent(generation)) return _abandonedClear(started);
@@ -1062,7 +1072,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
         await _refreshWals(generation);
       }
       if (!_isCurrent(generation)) return _abandonedClear(started);
-      targets = storageClearTargets(_allWals, scope);
+      targets = storageClearTargets(_allWals, scope, nowSeconds: nowSeconds);
       final total = targets.length;
       onProgress?.call(StorageClearProgress(StorageClearPhase.deleting, total: total));
       var base = 0;
@@ -1083,16 +1093,18 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
       }
 
       final dynamic stores = _walService.getSyncs();
-      final uploadedCount = targets.where((w) => storageClearScopeOf(w) == StorageClearScope.uploaded).length;
-      final pendingCount = targets.where((w) => storageClearScopeOf(w)?.isNotUploaded ?? false).length;
+      final uploadedCount =
+          targets.where((w) => storageClearScopeOf(w, nowSeconds: nowSeconds) == StorageClearScope.uploaded).length;
+      final pendingCount =
+          targets.where((w) => storageClearScopeOf(w, nowSeconds: nowSeconds)?.isNotUploaded ?? false).length;
       Future<void> run(String kind, WalDeleteProgress? progress) {
         if (syncs != null) {
           return switch (kind) {
             // Free up space removes phone copies only. The store-wide synced
             // delete also reaches device stores, which this scope never touches.
             'synced' => scope == StorageClearScope.uploaded
-                ? syncs.phone.deleteAllSyncedWals(onProgress: progress)
-                : syncs.deleteAllSyncedWals(onProgress: progress, includeUnconfirmed: true),
+                ? syncs.phone.deleteAllSyncedWals(onProgress: progress, nowSeconds: nowSeconds)
+                : syncs.deleteAllSyncedWals(onProgress: progress, includeUnconfirmed: true, nowSeconds: nowSeconds),
             'pending' => syncs.deleteAllPendingWals(
                 onProgress: progress,
                 includeAccepted: false,
@@ -1126,6 +1138,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
         current: _allWals,
         elapsed: DateTime.now().difference(started),
         failed: failed,
+        nowSeconds: nowSeconds,
       );
     } catch (error) {
       Logger.debug('Storage clear (${scope.name}) failed: ${error.runtimeType}');
@@ -1135,6 +1148,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
         current: _isCurrent(generation) ? _allWals : targets,
         elapsed: DateTime.now().difference(started),
         failed: true,
+        nowSeconds: nowSeconds,
       );
     } finally {
       _clearRunning = false;

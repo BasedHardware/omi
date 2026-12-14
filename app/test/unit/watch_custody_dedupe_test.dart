@@ -134,8 +134,11 @@ void main() {
     WalStatus.unsupportedAudio,
     WalStatus.outsideRecoveryWindow,
   ]) {
-    test('refused covering Watch WAL (${refusal.name}, <60d) never deletes Watch copy', () async {
+    test('refused covering Watch WAL (${refusal.name}, <60d) prunes stale durable and admits immediately', () async {
       final ledger = await openLedger();
+      // Foreign-owner durable proof and valid serverAudio reachable proof must survive active-owner pruning.
+      await coverage.record('other-owner', start.toDouble(), start + 1, serverReachable: false);
+      await coverage.record('owner', start + 100.0, start + 101.0, serverReachable: true);
       final live = Wal(
           timerStart: start,
           codec: BleAudioCodec.pcm16,
@@ -154,18 +157,56 @@ void main() {
       await ledger.addExternalWal(live, admittedGeneration: ledger.sessionGeneration);
       // Simulate prior scan/flush recording durable coverage while still miss, then server refusal.
       await ledger.refreshWatchCoverage(coverage);
+      expect(await coverage.covers('owner', start.toDouble(), start + 1, serverReachable: false), isTrue);
       live.status = refusal;
       await ledger.persistRetryMetadata(live);
 
-      final intake = openIntake(ledger);
-      await intake.scan();
-      expect(await File('${dir.path}/$name').exists(), isTrue, reason: 'deferred or admitted, never deleted');
-      clock = clock.add(NativeRecordingIntake.unboundWatchReceiptTimeout + const Duration(seconds: 1));
-      await intake.scan();
+      // Even before unboundWatchReceiptTimeout, stale durable coverage is pruned and the Watch copy admits immediately.
+      await openIntake(ledger).scan();
       expect(await File('${dir.path}/$name').exists(), isTrue);
       expect(ledger.nativeWalForFileName(name)?.status, WalStatus.miss);
+      expect(await coverage.covers('owner', start.toDouble(), start + 1, serverReachable: false), isFalse);
+      expect(await coverage.covers('other-owner', start.toDouble(), start + 1, serverReachable: false), isTrue);
+      expect(await coverage.covers('owner', start + 100.0, start + 101.0, serverReachable: true), isTrue);
     });
   }
+
+  test('unknown timerStart, negative seconds, and invalidCaptureTime never trigger 60d Watch dedupe', () {
+    const now = start + 100 * 86400;
+    final unknownClock = Wal(
+      timerStart: 0,
+      codec: BleAudioCodec.pcm16,
+      seconds: 60,
+      status: WalStatus.outsideRecoveryWindow,
+      storage: WalStorage.disk,
+      device: 'watch-live',
+      deviceType: DeviceType.appleWatch,
+    );
+    final negativeSeconds = Wal(
+      timerStart: start + 90 * 86400,
+      codec: BleAudioCodec.pcm16,
+      seconds: -60 * 86400,
+      status: WalStatus.synced,
+      storage: WalStorage.disk,
+      syncedAt: start + 90 * 86400,
+      audioEvidence: WalAudioEvidence.transcriptOnly,
+      device: 'watch-live',
+      deviceType: DeviceType.appleWatch,
+    );
+    final invalidCaptureTime = Wal(
+      timerStart: start,
+      codec: BleAudioCodec.pcm16,
+      seconds: 60,
+      status: WalStatus.uploadRejected,
+      uploadRejectionReason: WalUploadRejection.invalidCaptureTime,
+      storage: WalStorage.disk,
+      device: 'watch-live',
+      deviceType: DeviceType.appleWatch,
+    );
+    expect(watchWalConfirmedForDedupe(unknownClock, nowSeconds: now), isFalse);
+    expect(watchWalConfirmedForDedupe(negativeSeconds, nowSeconds: now), isFalse);
+    expect(watchWalConfirmedForDedupe(invalidCaptureTime, nowSeconds: now), isFalse);
+  });
 
   for (final kind in ['uploaded', 'transcript_only', 'legacy_transcript_only']) {
     test('unproven $kind covering Watch WAL (<60d) never deletes Watch copy', () async {

@@ -474,19 +474,49 @@ void main() {
         device: 'omi',
         filePath: 'audio_omi_opus_16000_1_${now - 300}.bin',
       );
-      final onDeviceResult = Wal(
-        timerStart: now - 600,
+      final onDeviceResultPast60d = Wal(
+        timerStart: now - 65 * 86400,
         codec: BleAudioCodec.opus,
         seconds: 60,
         status: WalStatus.synced,
         storage: WalStorage.disk,
         ownerUid: 'owner',
         device: 'omi',
-        filePath: 'audio_omi_opus_16000_1_${now - 600}.bin',
-        syncedAt: now - 500,
+        filePath: 'audio_omi_opus_16000_1_${now - 65 * 86400}.bin',
+        syncedAt: now - 65 * 86400,
         onDeviceOnly: true,
         onDeviceConversation: {'id': 'local-conv'},
       );
+      final liveOnDeviceOnlyRecent = Wal(
+        timerStart: now - 2 * 86400,
+        codec: BleAudioCodec.opus,
+        seconds: 60,
+        status: WalStatus.synced,
+        storage: WalStorage.disk,
+        ownerUid: 'owner',
+        device: 'omi',
+        filePath: 'audio_omi_opus_16000_1_${now - 2 * 86400}_ond.bin',
+        conversationId: 'conv-live-ond',
+        syncedAt: now - 2 * 86400,
+        onDeviceOnly: true,
+      );
+      final unprovenNoConvRecent = Wal(
+        timerStart: now - 2 * 86400,
+        codec: BleAudioCodec.opus,
+        seconds: 60,
+        status: WalStatus.synced,
+        storage: WalStorage.disk,
+        ownerUid: 'owner',
+        device: 'omi',
+        filePath: 'audio_omi_opus_16000_1_${now - 2 * 86400}_noupload.bin',
+        syncedAt: now - 2 * 86400,
+      );
+      final unknownClockTranscriptOnly = _releasedRow(1, now, evidence: 'transcript_only')
+        ..timerStart = 0
+        ..filePath = 'audio_omi_opus_16000_1_0.bin';
+      final negativeClockWal = _releasedRow(10, now, evidence: 'transcript_only')
+        ..seconds = -60 * 86400
+        ..filePath = 'audio_omi_opus_16000_1_neg.bin';
       final serverConfirmed = _releasedRow(1, now, evidence: 'server_audio')
         ..filePath = 'audio_omi_opus_16000_1_${now - 10}.bin';
       final legacyUploaded = _releasedRow(2, now, uploadedAt: now - 2 * 86400)
@@ -505,7 +535,16 @@ void main() {
       final transcriptOnlyPast60d = _releasedRow(61, now, evidence: 'transcript_only')
         ..filePath = 'audio_omi_opus_16000_1_${now - 61 * 86400}.bin';
 
-      final kept = [transcriptOnlyRecent, legacyUnprovenRecent, transportOnlyLive, onDeviceResult];
+      final kept = [
+        transcriptOnlyRecent,
+        legacyUnprovenRecent,
+        transportOnlyLive,
+        onDeviceResultPast60d,
+        liveOnDeviceOnlyRecent,
+        unprovenNoConvRecent,
+        unknownClockTranscriptOnly,
+        negativeClockWal,
+      ];
       final freed = [serverConfirmed, legacyUploaded, playback, transcriptOnlyPast60d];
       for (final wal in [...kept, ...freed]) {
         fileOf(wal).parent.createSync(recursive: true);
