@@ -39,7 +39,9 @@ podMonitoring:
 # Sized from the measured 34 KiB heap per live socket with audio flowing
 # (TestHundredsOfSessionsFitTheMemoryBudget): 1000 sockets ≈ 34 MiB plus the Go runtime.
 # The limit leaves room for users with audio apps, whose optional audio may buffer up to
-# 8 MiB per socket. Confirm with the shadow load test before any canary.
+# 8 MiB per socket. Confirm with the shadow load test before any canary. The limit reaches the
+# binary as PUSHD_POD_MEMORY_LIMIT_BYTES: serve refuses maxSessions × (20 MiB with live custody
+# + 8 MiB with live audio apps or webhooks) over the limit less 128 MiB.
 resources:
   requests: {cpu: 250m, memory: 128Mi}
   limits: {memory: 512Mi}

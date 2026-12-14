@@ -87,7 +87,8 @@ pusher
   └── ──────► parakeet / modulate / soniox (STT)
 
 pushd (Go, dark; chart replicas=0)
-  └── ──────► backend-sync POST /internal/pushd/realtime-integrations (dedicated OIDC; route disabled)
+  ├── ──────► backend-sync POST /internal/pushd/realtime-integrations (dedicated OIDC; route disabled)
+  └── ──────► backend-sync POST /internal/pushd/realtime-audio-bytes (same OIDC and gate; route disabled)
 
 backend-sync (main.py, Cloud Run)
   ├── ──────► Cloud Tasks queue `sync-jobs` ──► POST /v2/sync-jobs/run (OIDC, same service; fresh lane)

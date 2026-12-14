@@ -54,7 +54,14 @@ func openSinks(ctx context.Context, cfg config, m *metrics) (sinks, func() error
 			return sinks{}, closeAll, errors.Join(appsErr, closeAll())
 		}
 		closers = append(closers, func() error { apps.Close(); return nil })
-		s.transcripts[sinkIntegrations] = timedTranscript{name: sinkIntegrations, inner: apps, m: m}
+		audio, audioErr := pushdapps.NewAudio(ctx, pushdapps.Config{
+			URL: pushdapps.AudioURL(cfg.adapters.appIntegrationsURL), Audience: cfg.adapters.appIntegrationsAudience,
+		})
+		if audioErr != nil {
+			return sinks{}, closeAll, errors.Join(audioErr, closeAll())
+		}
+		closers = append(closers, func() error { audio.Close(); return nil })
+		bindAppIntegrations(&s, apps, audio, m)
 	}
 	if cfg.adapters.devWebhooks == adapterLive {
 		notify, closeNotify, notifyErr := openNotifier(ctx, cfg, m, fcmClient, "")
@@ -87,6 +94,14 @@ func openSinks(ctx context.Context, cfg config, m *metrics) (sinks, func() error
 		s.speaker = learning
 	}
 	return s, closeAll, nil
+}
+
+// bindAppIntegrations puts backend-sync's realtime integrations behind the transcript port
+// and its audio-bytes apps (trigger_realtime_audio_bytes) behind the audio_app port. Both
+// are selected together by PUSHD_APP_INTEGRATIONS=live.
+func bindAppIntegrations(s *sinks, transcripts transcriptSink, audio audioSink, m *metrics) {
+	s.transcripts[sinkIntegrations] = timedTranscript{name: sinkIntegrations, inner: transcripts, m: m}
+	s.audio[pushd.AudioApp] = timedAudio{name: sinkAudioApp, inner: audio, m: m}
 }
 
 // closeSinks releases connections in reverse acquisition order.
