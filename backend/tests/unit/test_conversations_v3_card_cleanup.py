@@ -283,7 +283,8 @@ def test_stale_overview_reset_off_keeps_inherited_notes(monkeypatch):
         ('Whitney museum audio', 'Narration about colour theory.'),
         ('Next stop', 'A train announcement plays over the platform speakers.'),
         ('Train announcement playing on the platform', ''),
-        ('Shipbreaking in Bangladesh', 'A documentary segment about ship recycling.'),
+        ('Shipbreaking in Bangladesh', 'A documentary about ship recycling plays.'),
+        ('Phone duo', 'A review video plays in the background.'),
     ],
 )
 def test_background_named_as_a_recording_is_media(title, line):
@@ -306,6 +307,11 @@ def test_background_named_as_a_recording_is_media(title, line):
         {'kind': 'background', 'title': 'Commercial terms', 'line': 'Speakers discuss the movie budget.'},
         {'kind': 'background', 'title': 'Advertisement campaign brainstorm', 'line': 'They pitch slogans.'},
         {'kind': 'background', 'title': 'Narrator casting', 'line': 'They pick a voice-over artist.'},
+        # "review", "clip", "segment" and "audio" name what a talk is about too; only a playback word is a cue.
+        {'kind': 'background', 'title': 'Podcast review meeting', 'line': 'They review the podcast business.'},
+        {'kind': 'background', 'title': 'Video segment planning', 'line': 'They plan a clip for the launch.'},
+        {'kind': 'background', 'title': 'Review video plan', 'line': 'They plan the review video.'},
+        {'kind': 'background', 'title': 'Podcast audio editing', 'line': 'They fix the podcast audio levels.'},
         {'kind': 'voice_work', 'title': 'Video script dictation', 'line': ''},
     ],
 )
