@@ -3574,6 +3574,25 @@ _add(
 )
 _add(
     DriverEntry(
+        'database.account_deletion_recheck.list_due_t7_rechecks',
+        neutrals={
+            'limit': _LIMIT,
+            'firestore_client': (None, 'injected Firestore client; uses default data-plane client'),
+            'now': _NOW,
+        },
+    )
+)
+_add(
+    DriverEntry(
+        'database.account_deletion_recheck.scan_overdue_deletions',
+        neutrals={
+            'firestore_client': (None, 'injected Firestore client; uses default data-plane client'),
+            'now': _NOW,
+        },
+    )
+)
+_add(
+    DriverEntry(
         'database.person_aliases.list_people',
         base={'uid': UID},
         domains={'limit': [None, 200]},

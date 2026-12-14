@@ -70,6 +70,7 @@ from utils.retrieval.frame_request_storage import (
 )
 from utils.twilio_service import delete_user_caller_ids_strict as delete_user_caller_ids
 from utils.integration_telemetry import emit_posthog_event
+from services.users import account_deletion_recheck
 from services.users.agent_vm_account_cleanup import delete_agent_vm_for_account
 from services.users.go_queue_erase import go_queue_erase_required, require_committed_erase
 from config.account_deletion_grace import (
@@ -685,6 +686,7 @@ def background_wipe_user_data(
                 'failed_operations': [failure['operation'] for failure in required_failures + best_effort_failures],
             },
         )
+        account_deletion_recheck.run_t0_check(uid)
         return True
     finally:
         wipe_gate_scope.close()
@@ -1102,6 +1104,7 @@ def reconcile_pending_deletion_wipes(limit: int = 100) -> dict[str, int]:
     skipped and also counted in ``row_errors``). Each pass exports the ``account_deletion_reconcile`` scan
     metrics and one ``event=scan_loop_pass`` line.
     """
+    account_deletion_recheck.run_monitoring_pass()
     try:
         pending = users_db.get_pending_deletion_wipes(limit=limit)
     except Exception as e:
