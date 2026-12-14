@@ -17,6 +17,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..'))
 
 import utils.promotion_redemption as redemption  # noqa: E402
 from utils.promotion_redemption import RedemptionError, redeem_promotion_code  # noqa: E402
+from utils.subscription_schedule_discounts import phase_contains_coupon, serialize_schedule_phase  # noqa: E402
 
 YEARLY = {'id': 'price_year', 'product': 'prod_unlimited', 'currency': 'usd', 'unit_amount': 26991}
 MONTHLY = {'id': 'price_month', 'product': 'prod_unlimited', 'currency': 'usd', 'unit_amount': 2999}
@@ -67,13 +68,25 @@ ATTRIBUTION = {**ISSUANCE, 'bundle_promotion_code_id': 'promo_1'}
 
 
 class _Env:
-    def __init__(self, subscription=None, promos=None, coupon=None, claim=True):
+    def __init__(self, subscription=None, promos=None, coupon=None, claim=True, schedule=None, prices=None):
         self.subscription = subscription or _subscription()
         self.promos = [_promo()] if promos is None else promos
         self.coupon = coupon or COUPON
         self.claim_result = claim
+        self.schedule = schedule
+        self.prices = {YEARLY['id']: YEARLY, MONTHLY['id']: MONTHLY, **(prices or {})}
         self.promo_modify = MagicMock()
+        self.sub_retrieve = MagicMock(side_effect=lambda sub_id: _obj(self.subscription))
         self.sub_modify = MagicMock(side_effect=lambda sub_id, **kw: _obj({**self.subscription, **kw}))
+        self.schedule_retrieve = MagicMock(side_effect=lambda sched_id: _obj(self.schedule))
+        self.schedule_modify = MagicMock(
+            side_effect=lambda sched_id, **kw: _obj(
+                {
+                    **(self.schedule or {'id': sched_id, 'status': 'active'}),
+                    'phases': kw.get('phases', (self.schedule or {}).get('phases', [])),
+                }
+            )
+        )
         self.claim = MagicMock(return_value=claim)
         self.release = MagicMock()
 
@@ -84,7 +97,12 @@ class _Env:
                 modify=self.promo_modify,
             ),
             Coupon=SimpleNamespace(retrieve=lambda coupon_id, **kw: _obj(self.coupon)),
-            Subscription=SimpleNamespace(retrieve=lambda sub_id: _obj(self.subscription), modify=self.sub_modify),
+            Price=SimpleNamespace(retrieve=lambda price_id, **kw: _obj(self.prices[price_id])),
+            Subscription=SimpleNamespace(retrieve=self.sub_retrieve, modify=self.sub_modify),
+            SubscriptionSchedule=SimpleNamespace(
+                retrieve=self.schedule_retrieve,
+                modify=self.schedule_modify,
+            ),
             error=redemption.stripe.error,
             StripeError=redemption.stripe.StripeError,
         )
@@ -182,7 +200,7 @@ def test_failed_stripe_update_gives_the_code_back():
         env.sub_modify.side_effect = redemption.stripe.error.InvalidRequestError('nope', None)
         with pytest.raises(RedemptionError):
             redeem_promotion_code('uid_1', 'OMI-AAAA-BBBB')
-    assert env.promo_modify.call_args_list[-1].kwargs == {'active': True}
+    env.promo_modify.assert_not_called()
     env.release.assert_called_once_with('promo_1')
 
 
@@ -345,3 +363,400 @@ def test_a_prepaid_plan_refuses_another_code_and_the_code_is_not_consumed():
     env.claim.assert_not_called()
     env.promo_modify.assert_not_called()
     env.sub_modify.assert_not_called()
+
+
+def _two_phase_schedule(phase0_discounts=None, phase1_discounts=None, phase1_item_discounts=None):
+    return {
+        'id': 'sub_sched_1',
+        'status': 'active',
+        'subscription': 'sub_1',
+        'current_phase': {'start_date': 1_794_000_000, 'end_date': 1_796_600_000},
+        'phases': [
+            {
+                'start_date': 1_794_000_000,
+                'end_date': 1_796_600_000,
+                'currency': 'usd',
+                'proration_behavior': 'create_prorations',
+                'coupon': None,
+                'discounts': phase0_discounts or [],
+                'items': [{'price': MONTHLY['id'], 'quantity': 1, 'discounts': []}],
+            },
+            {
+                'start_date': 1_796_600_000,
+                'end_date': 1_828_136_000,
+                'currency': 'usd',
+                'proration_behavior': 'none',
+                'coupon': None,
+                'discounts': phase1_discounts or [],
+                'items': [{'price': YEARLY['id'], 'quantity': 1, 'discounts': phase1_item_discounts or []}],
+            },
+        ],
+    }
+
+
+def test_discount_is_attached_before_promotion_code_is_deactivated():
+    order = []
+    with _Env() as env:
+
+        def record_sub(sub_id, **kw):
+            order.append('sub_modify')
+            return _obj({**env.subscription, **kw})
+
+        def record_promo(promo_id, **kw):
+            order.append('promo_modify')
+
+        env.sub_modify.side_effect = record_sub
+        env.promo_modify.side_effect = record_promo
+        result = redeem_promotion_code('uid_1', 'OMI-AAAA-BBBB')
+
+    assert result['status'] == 'applied'
+    assert order == ['sub_modify', 'promo_modify']
+
+
+def test_transient_promotion_code_deactivation_failure_retries_once():
+    with _Env() as env:
+        env.promo_modify.side_effect = [redemption.stripe.error.APIConnectionError('flake'), None]
+        result = redeem_promotion_code('uid_1', 'OMI-AAAA-BBBB')
+
+    assert result['status'] == 'applied'
+    assert env.promo_modify.call_count == 2
+    env.release.assert_not_called()
+
+
+def test_persistent_deactivation_failure_keeps_attached_discount_and_claim():
+    with _Env() as env:
+        env.promo_modify.side_effect = redemption.stripe.error.APIConnectionError('still down')
+        result = redeem_promotion_code('uid_1', 'OMI-AAAA-BBBB')
+
+    assert result['status'] == 'applied'
+    assert env.promo_modify.call_count == 2
+    env.release.assert_not_called()
+
+
+def test_scheduled_monthly_to_annual_redemption_attaches_coupon_to_phase_1():
+    order = []
+    sub = _subscription(price=MONTHLY, status='active', current_period_end=1_796_600_000, schedule='sub_sched_1')
+    schedule = _two_phase_schedule()
+    with _Env(subscription=sub, schedule=schedule) as env:
+
+        def record_schedule(sched_id, **kw):
+            order.append('schedule_modify')
+            return _obj({**schedule, 'phases': kw['phases']})
+
+        def record_promo(promo_id, **kw):
+            order.append('promo_modify')
+
+        env.schedule_modify.side_effect = record_schedule
+        env.promo_modify.side_effect = record_promo
+        result = redeem_promotion_code('uid_1', 'OMI-AAAA-BBBB')
+
+    assert result == {
+        'status': 'applied',
+        'percent_off': 100.0,
+        'amount_off': None,
+        'currency': None,
+        'applies_at': 1_796_600_000,
+    }
+    assert order == ['schedule_modify', 'promo_modify']
+    phases = env.schedule_modify.call_args.kwargs['phases']
+    assert len(phases) == 2
+    assert 'discounts' not in phases[0]
+    assert phases[0]['start_date'] == 1_794_000_000
+    assert phases[0]['end_date'] == 1_796_600_000
+    assert phases[0]['items'] == [{'price': MONTHLY['id'], 'quantity': 1}]
+    assert 'start_date' not in phases[1]
+    assert phases[1]['discounts'] == [{'coupon': 'coupon_full'}]
+    assert phases[1]['end_date'] == 1_828_136_000
+    assert phases[1]['items'] == [{'price': YEARLY['id'], 'quantity': 1}]
+    assert env.sub_modify.call_args.kwargs == {'metadata': {'redeemed_promotion_code_id': 'promo_1'}}
+    assert env.promo_modify.call_args.kwargs['active'] is False
+
+
+def test_scheduled_redemption_merges_promo_id_and_attribution_into_single_metadata_write():
+    sub = _subscription(price=MONTHLY, status='active', current_period_end=1_796_600_000, schedule='sub_sched_1')
+    with _Env(subscription=sub, promos=[_promo(metadata=ISSUANCE)], schedule=_two_phase_schedule()) as env:
+        result = redeem_promotion_code('uid_1', 'OMI-AAAA-BBBB')
+
+    assert result['status'] == 'applied'
+    assert env.sub_modify.call_count == 1
+    assert env.sub_modify.call_args.kwargs == {'metadata': {'redeemed_promotion_code_id': 'promo_1', **ATTRIBUTION}}
+
+
+def test_not_started_single_phase_schedule_targets_phase_0_and_sets_applies_at():
+    sub = _subscription(price=MONTHLY, status='active', current_period_end=1_795_000_000, schedule='sub_sched_future')
+    not_started = {
+        'id': 'sub_sched_future',
+        'status': 'not_started',
+        'subscription': 'sub_1',
+        'current_phase': None,
+        'phases': [
+            {
+                'start_date': 1_796_600_000,
+                'end_date': 1_828_136_000,
+                'currency': 'usd',
+                'discounts': [],
+                'items': [{'price': YEARLY['id'], 'quantity': 1, 'discounts': []}],
+            }
+        ],
+    }
+    with _Env(subscription=sub, schedule=not_started) as env:
+        result = redeem_promotion_code('uid_1', 'OMI-AAAA-BBBB')
+
+    assert result['status'] == 'applied'
+    assert result['applies_at'] == 1_796_600_000
+    phases = env.schedule_modify.call_args.kwargs['phases']
+    assert phases[0]['start_date'] == 1_796_600_000
+    assert phases[0]['discounts'] == [{'coupon': 'coupon_full'}]
+
+
+@pytest.mark.parametrize('status,phase_count', [('active', 3), ('not_started', 2)])
+def test_multi_phase_schedule_beyond_two_active_or_multi_not_started_fails_closed(status, phase_count):
+    sub = _subscription(price=MONTHLY, status='active', schedule='sub_sched_multi')
+    phases = [
+        {
+            'start_date': 1_794_000_000 + i * 2_600_000,
+            'end_date': 1_794_000_000 + (i + 1) * 2_600_000,
+            'currency': 'usd',
+            'discounts': [],
+            'items': [{'price': YEARLY['id'], 'quantity': 1, 'discounts': []}],
+        }
+        for i in range(phase_count)
+    ]
+    schedule = {
+        'id': 'sub_sched_multi',
+        'status': status,
+        'subscription': 'sub_1',
+        'current_phase': {'start_date': phases[0]['start_date']} if status == 'active' else None,
+        'phases': phases,
+    }
+    with _Env(subscription=sub, schedule=schedule) as env:
+        with pytest.raises(RedemptionError) as excinfo:
+            redeem_promotion_code('uid_1', 'OMI-AAAA-BBBB')
+
+    assert excinfo.value.status_code == 409
+    env.claim.assert_not_called()
+    env.schedule_modify.assert_not_called()
+    env.promo_modify.assert_not_called()
+
+
+def test_direct_sub_modify_missing_discount_on_readback_rechecks_and_never_deactivates_code():
+    with _Env() as env:
+        env.sub_modify.side_effect = lambda sub_id, **kw: _obj(env.subscription)
+        with pytest.raises(RedemptionError) as excinfo:
+            redeem_promotion_code('uid_1', 'OMI-AAAA-BBBB')
+
+    assert excinfo.value.status_code == 502
+    env.promo_modify.assert_not_called()
+    env.release.assert_called_once_with('promo_1')
+
+
+def test_indeterminate_network_error_where_coupon_landed_completes_and_deactivates_code():
+    with _Env() as env:
+        env.sub_modify.side_effect = redemption.stripe.error.APIConnectionError('read timeout')
+        landed = {
+            **env.subscription,
+            'discounts': [{'id': 'di_landed', 'source': {'coupon': {'id': 'coupon_full'}}}],
+        }
+        env.sub_retrieve.side_effect = [_obj(env.subscription), _obj(landed)]
+        result = redeem_promotion_code('uid_1', 'OMI-AAAA-BBBB')
+
+    assert result['status'] == 'applied'
+    env.release.assert_not_called()
+    assert env.promo_modify.call_args.kwargs['active'] is False
+
+
+def test_indeterminate_network_error_where_recheck_also_fails_keeps_claim_locked():
+    with _Env() as env:
+        env.sub_modify.side_effect = redemption.stripe.error.APIConnectionError('read timeout')
+        env.sub_retrieve.side_effect = [_obj(env.subscription), redemption.stripe.error.APIConnectionError('down')]
+        with pytest.raises(RedemptionError) as excinfo:
+            redeem_promotion_code('uid_1', 'OMI-AAAA-BBBB')
+
+    assert excinfo.value.status_code == 502
+    env.promo_modify.assert_not_called()
+    env.release.assert_not_called()
+
+
+def test_indeterminate_error_with_different_expanded_coupon_never_deactivates_code():
+    with _Env() as env:
+        env.sub_modify.side_effect = redemption.stripe.error.APIConnectionError('read timeout')
+        other_sub = {
+            **env.subscription,
+            'discount': {'id': 'di_other', 'coupon': {'id': 'other_coupon'}},
+            'discounts': ['di_other'],
+        }
+        env.sub_retrieve.side_effect = [_obj(env.subscription), _obj(other_sub)]
+        with pytest.raises(RedemptionError) as excinfo:
+            redeem_promotion_code('uid_1', 'OMI-AAAA-BBBB')
+
+    assert excinfo.value.status_code == 502
+    env.promo_modify.assert_not_called()
+    env.release.assert_called_once_with('promo_1')
+
+
+def test_phase_contains_coupon_rejects_mismatched_coupon_even_when_allow_existing_discount():
+    assert not phase_contains_coupon(
+        {'discounts': [{'coupon': 'other_coupon', 'discount': 'di_other'}]},
+        'coupon_full',
+        allow_existing_discount=True,
+    )
+    assert not phase_contains_coupon(
+        {'discounts': [{'discount': {'id': 'di_other', 'source': {'coupon': {'id': 'other_coupon'}}}}]},
+        'coupon_full',
+        allow_existing_discount=True,
+    )
+
+
+def test_serialize_schedule_phase_preserves_mutable_fields_and_normalizes_trial_end():
+    phase0 = serialize_schedule_phase(
+        {
+            'start_date': 1_700_000_000,
+            'end_date': 1_700_500_000,
+            'trial_end': 1_700_500_000,
+            'currency': 'usd',
+            'default_payment_method': {'id': 'pm_1'},
+            'description': 'Omi Pro',
+            'invoice_settings': {'days_until_due': 7, 'issuer': {'type': 'self'}, 'footer': 'ignored'},
+            'automatic_tax': {'enabled': True, 'disabled_reason': None, 'liability': {'type': 'self'}},
+            'billing_thresholds': {'amount_gte': 1000},
+            'add_invoice_items': [{'price': {'id': 'price_setup'}, 'quantity': 1}],
+            'metadata': {'k': 'v'},
+            'items': [
+                {
+                    'price': {'id': 'price_month'},
+                    'quantity': 1,
+                    'tax_rates': [{'id': 'txr_1'}],
+                    'discounts': [{'coupon': {'id': 'item_c'}}],
+                    'metadata': {'item_k': 'item_v'},
+                }
+            ],
+        },
+        is_first=True,
+        now=1_700_100_000,
+    )
+    assert phase0['start_date'] == 1_700_000_000
+    assert phase0['trial'] is True
+    assert 'trial_end' not in phase0
+    assert phase0['default_payment_method'] == 'pm_1'
+    assert phase0['description'] == 'Omi Pro'
+    assert phase0['invoice_settings'] == {'days_until_due': 7, 'issuer': {'type': 'self'}}
+    assert phase0['automatic_tax'] == {'enabled': True, 'liability': {'type': 'self'}}
+    assert phase0['billing_thresholds'] == {'amount_gte': 1000}
+    assert phase0['add_invoice_items'] == [{'price': 'price_setup', 'quantity': 1}]
+    assert phase0['items'] == [
+        {
+            'price': 'price_month',
+            'quantity': 1,
+            'tax_rates': ['txr_1'],
+            'metadata': {'item_k': 'item_v'},
+            'discounts': [{'coupon': 'item_c'}],
+        }
+    ]
+
+    past_trial = serialize_schedule_phase(
+        {
+            'start_date': 1_700_000_000,
+            'end_date': 1_702_500_000,
+            'trial_end': 1_700_600_000,
+            'items': [{'price': 'price_month', 'quantity': 1}],
+        },
+        is_first=True,
+        now=1_701_000_000,
+    )
+    assert 'trial_end' not in past_trial
+    assert 'trial' not in past_trial
+
+    phase1 = serialize_schedule_phase(
+        {
+            'start_date': 1_702_500_000,
+            'end_date': 1_734_000_000,
+            'items': [{'price': 'price_year', 'quantity': 1}],
+        },
+        is_first=False,
+        coupon_id='coupon_full',
+    )
+    assert 'start_date' not in phase1
+    assert phase1['end_date'] == 1_734_000_000
+    assert phase1['discounts'] == [{'coupon': 'coupon_full'}]
+
+
+@pytest.mark.parametrize(
+    'schedule',
+    [
+        _two_phase_schedule(phase1_discounts=[{'coupon': 'other_coupon', 'discount': None, 'promotion_code': None}]),
+        _two_phase_schedule(phase1_item_discounts=[{'coupon': 'other_item_coupon', 'discount': None}]),
+    ],
+)
+def test_scheduled_subscription_with_existing_phase_discount_is_refused(schedule):
+    sub = _subscription(price=MONTHLY, status='active', schedule='sub_sched_1')
+    with _Env(subscription=sub, schedule=schedule) as env:
+        with pytest.raises(RedemptionError) as excinfo:
+            redeem_promotion_code('uid_1', 'OMI-AAAA-BBBB')
+
+    assert excinfo.value.status_code == 409
+    env.claim.assert_not_called()
+    env.schedule_modify.assert_not_called()
+    env.promo_modify.assert_not_called()
+
+
+def test_scheduled_subscription_modify_failure_never_deactivates_promo_code():
+    sub = _subscription(price=MONTHLY, status='active', schedule='sub_sched_1')
+    with _Env(subscription=sub, schedule=_two_phase_schedule()) as env:
+        env.schedule_modify.side_effect = redemption.stripe.error.InvalidRequestError('phase error', None)
+        with pytest.raises(RedemptionError) as excinfo:
+            redeem_promotion_code('uid_1', 'OMI-AAAA-BBBB')
+
+    assert excinfo.value.status_code == 400
+    env.promo_modify.assert_not_called()
+    env.release.assert_called_once_with('promo_1')
+
+
+def test_scheduled_subscription_missing_phase_1_coupon_on_readback_never_deactivates_code():
+    sub = _subscription(price=MONTHLY, status='active', schedule='sub_sched_1')
+    schedule = _two_phase_schedule()
+    with _Env(subscription=sub, schedule=schedule) as env:
+        # Simulate Stripe dropping Phase 1 discounts on readback
+        env.schedule_modify.side_effect = lambda sched_id, **kw: _obj(schedule)
+        with pytest.raises(RedemptionError) as excinfo:
+            redeem_promotion_code('uid_1', 'OMI-AAAA-BBBB')
+
+    assert excinfo.value.status_code == 502
+    env.promo_modify.assert_not_called()
+    env.release.assert_called_once_with('promo_1')
+
+
+def test_single_phase_active_schedule_accepts_instantiated_discount_on_readback():
+    sub = _subscription(price=YEARLY, status='active', current_period_end=1_828_136_000, schedule='sub_sched_single')
+    single = {
+        'id': 'sub_sched_single',
+        'status': 'active',
+        'subscription': 'sub_1',
+        'current_phase': {'start_date': 1_796_600_000, 'end_date': 1_828_136_000},
+        'phases': [
+            {
+                'start_date': 1_796_600_000,
+                'end_date': 1_828_136_000,
+                'currency': 'usd',
+                'coupon': None,
+                'discounts': [],
+                'items': [{'price': YEARLY['id'], 'quantity': 1, 'discounts': []}],
+            }
+        ],
+    }
+    returned = {
+        **single,
+        'phases': [
+            {
+                **single['phases'][0],
+                'discounts': [{'coupon': None, 'discount': 'di_instantiated', 'promotion_code': None}],
+            }
+        ],
+    }
+    with _Env(subscription=sub, schedule=single) as env:
+        env.schedule_modify.side_effect = lambda sched_id, **kw: _obj(returned)
+        result = redeem_promotion_code('uid_1', 'OMI-AAAA-BBBB')
+
+    assert result['status'] == 'applied'
+    assert result['applies_at'] == 1_828_136_000
+    assert env.schedule_modify.call_args.kwargs['phases'][0]['discounts'] == [{'coupon': 'coupon_full'}]
+    assert env.promo_modify.call_args.kwargs['active'] is False
