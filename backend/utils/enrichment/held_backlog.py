@@ -19,8 +19,6 @@ import re
 import time
 from typing import Any
 
-from prometheus_client import Counter
-
 from config import reliability_experiments
 from config.plan_catalog import PAID_PLAN_IDS
 from database import users as users_db
@@ -34,8 +32,6 @@ FIELD = 'held_backlog_capture'
 FLAG = reliability_experiments.HELD_BACKLOG_SUMMARIES_FLAG_KEY
 # A ready transcript that waited this long for merge was held by the server, not late from the device.
 MERGE_HELD_SECONDS = 24 * 3600
-
-EXEMPT = Counter('omi_enrichment_age_gate_held_backlog_total', 'Held backlog rows the age gate saw', ['outcome'])
 
 
 def _number(value: object) -> bool:
@@ -82,24 +78,13 @@ def mark(payload: dict, receipt: dict, session: Any, binding: Any) -> dict:
     return payload
 
 
-def paid(uid: str, *, now: float, firestore_client: Any | None = None, transaction=None) -> bool:
-    """The commercial subscription is a paid plan that is active or inside a paid period. Promotions never count.
-
-    An unreadable plan keeps the gate (the row parks as before) and is counted.
-    """
-
+def paid(uid: str, *, now: float, firestore_client, transaction) -> bool:
+    """A malformed plan parks the row. Transient failures abort the claim transaction."""
     try:
-        if transaction is None:
-            subscription, _ = users_db.get_existing_user_subscription_and_fields_cached(
-                uid, (), firestore_client=firestore_client
-            )
-        else:
-            subscription, _ = users_db.get_existing_user_subscription_and_fields(
-                uid, (), firestore_client=firestore_client, transaction=transaction
-            )
-    except Exception as error:
-        if transaction is not None and not isinstance(error, MalformedDocError):
-            raise  # Preserve contention retries and abort the entire claim on read failure.
+        subscription, _ = users_db.get_existing_user_subscription_and_fields(
+            uid, (), firestore_client=firestore_client, transaction=transaction
+        )
+    except MalformedDocError:
         record_fallback(
             component='other',
             from_mode='held_backlog_plan_read',
@@ -117,39 +102,18 @@ def paid(uid: str, *, now: float, firestore_client: Any | None = None, transacti
     return plan in PAID_PLAN_IDS and (status == 'active' or (_number(end) and end >= now))
 
 
-def recording(row: dict, client) -> bool:
-    """The row's conversation is a hidden v3 recording row (its builder owns the visible notes)."""
-    if client is None:
-        from utils.enrichment import outbox  # outbox imports the age gate, which imports this module
-
-        client = outbox.get_firestore_client()
-    snapshot = (
-        client.collection('users')
-        .document(row['uid'])
-        .collection('conversations')
-        .document(row['conversation_id'])
-        .get(field_paths=['recording'])
-    )
-    return not snapshot.exists or bool((snapshot.to_dict() or {}).get('recording'))
-
-
-def exempt(row: dict, client, *, now: float | None = None) -> bool:
-    """True when the age gate must not park this marked row: experiment on, paid owner, not a v3 recording."""
-    uid = row.get('uid')
-    if row.get(FIELD) is not True or not uid or not row.get('conversation_id'):
+def candidate(row: dict) -> bool:
+    """Nominate from existing metadata only. The claim is the sole admission authority."""
+    if (
+        row.get(FIELD) is not True
+        or type(row.get('version')) is not int
+        or row['version'] != 1
+        or not row.get('uid')
+        or not row.get('conversation_id')
+        or any(row.get(key) for key in ('summary_seen', 'summary_repair', 'effects_only', 'age_gate_parked', 'dormant'))
+    ):
         return False
-    if not enabled(uid):
-        EXEMPT.labels(outcome='experiment_off').inc()
-        return False
-    current = time.time() if now is None else now
-    if not paid(uid, now=current, firestore_client=client):
-        EXEMPT.labels(outcome='unpaid').inc()
-        return False
-    if recording(row, client):
-        EXEMPT.labels(outcome='v3_recording').inc()
-        return False
-    EXEMPT.labels(outcome='candidate').inc()
-    return True
+    return enabled(row['uid'])
 
 
 PILOT_CAP_MICRO_USD = 20_000_000
@@ -163,18 +127,9 @@ def reserve(row: dict, client, transaction, *, now: float) -> bool:
     Release must provision the singleton once, after bounding overhead and the most expensive
     route on this build. Never initialize, rotate, reset or refund it from a worker.
     """
-    uid, cid = row.get('uid'), row.get('conversation_id')
-    if (
-        transaction is None
-        or row.get(FIELD) is not True
-        or type(row.get('version')) is not int
-        or row['version'] != 1  # Coalescing and redirect transfers both advance the obligation.
-        or not uid
-        or not cid
-        or any(row.get(key) for key in ('summary_seen', 'summary_repair', 'effects_only', 'age_gate_parked', 'dormant'))
-        or not enabled(uid)
-    ):
+    if transaction is None or not candidate(row):
         return False
+    uid, cid = row['uid'], row['conversation_id']
     sha = os.getenv('OMI_BACKEND_RELEASE_SHA', '')
     if not re.fullmatch('[a-f0-9]{40}', sha):
         return False
@@ -244,6 +199,9 @@ def reserve(row: dict, client, transaction, *, now: float) -> bool:
         )
         or present(data.get('structured'))
     ):
+        return False
+    # A slow plan or source read must not admit an expired attempt.
+    if time.time() >= expires:
         return False
     transaction.update(ref, {'reserved_micro_usd': reserved + charge})
     return True

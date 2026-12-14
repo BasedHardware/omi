@@ -120,7 +120,7 @@ def expiration_patch(
     if seconds == 0 or now <= seconds or first_week_open(row, now=now):
         return None
     if expired(row, now=now):
-        return None if allow_pilot and held_backlog.exempt(row, client, now=now) else park_row(row, now=now)
+        return None if allow_pilot and held_backlog.candidate(row) else park_row(row, now=now)
     if load_created_at is None:
         if client is None:
             from utils.enrichment import outbox
@@ -130,8 +130,7 @@ def expiration_patch(
     else:
         created_at = load_created_at()
     if expired(row, created_at, now=now):
-        # Experiment held_backlog_summaries: a paid owner's held backlog conversation is summarized.
-        return None if allow_pilot and held_backlog.exempt(row, client, now=now) else park_row(row, now=now)
+        return None if allow_pilot and held_backlog.candidate(row) else park_row(row, now=now)
     return None
 
 

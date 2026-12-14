@@ -21,8 +21,6 @@ DAY = 24 * 3600
 @pytest.fixture
 def on(monkeypatch):
     monkeypatch.setenv('OMI_RELIABILITY_EXPERIMENTS', HELD_BACKLOG_SUMMARIES_FLAG_KEY)
-    monkeypatch.setattr(held_backlog, 'paid', lambda uid, **_: True)
-    monkeypatch.setattr(held_backlog, 'recording', lambda row, client: False)
 
 
 @pytest.mark.parametrize(
@@ -71,17 +69,17 @@ def test_marked_paid_row_is_not_parked_and_keeps_its_wake(rows, on, monkeypatch)
     assert not age_gate.parked(rows[0][KEY]) and rows[0][KEY]['task_token'] == token
 
 
-@pytest.mark.parametrize('case', ['unmarked', 'experiment_off', 'unpaid', 'v3_recording'])
+@pytest.mark.parametrize('case', ['unmarked', 'experiment_off', 'coalesced', 'repaired'])
 def test_every_other_old_row_still_parks(rows, on, monkeypatch, case):  # noqa: F811
     monkeypatch.setenv('ENRICHMENT_MAX_AGE_HOURS', '72')
     now = time.time()
     _old_marked(rows, now, **({} if case == 'unmarked' else {held_backlog.FIELD: True}))
     if case == 'experiment_off':
         monkeypatch.delenv('OMI_RELIABILITY_EXPERIMENTS')
-    if case == 'unpaid':
-        monkeypatch.setattr(held_backlog, 'paid', lambda uid, **_: False)
-    if case == 'v3_recording':
-        monkeypatch.setattr(held_backlog, 'recording', lambda row, client: True)
+    if case == 'coalesced':
+        rows[0][KEY]['version'] = 2
+    if case == 'repaired':
+        rows[0][KEY]['summary_repair'] = True
     assert age_gate.park_if_expired(KEY, rows[0][KEY]['task_token'], now=now)
     assert rows[0][KEY]['deferred_reason'] == age_gate.REASON
 
@@ -111,21 +109,16 @@ def _subscription(plan, status='active', end=None):
 )
 def test_paid_is_the_commercial_plan(monkeypatch, subscription, expected):
     monkeypatch.setattr(
-        held_backlog.users_db, 'get_existing_user_subscription_and_fields_cached', lambda *a, **k: (subscription, {})
+        held_backlog.users_db, 'get_existing_user_subscription_and_fields', lambda *a, **k: (subscription, {})
     )
-    assert held_backlog.paid('u', now=NOW) is expected
+    assert held_backlog.paid('u', now=NOW, transaction=Mock(), firestore_client=Mock()) is expected
 
 
-def test_unreadable_plan_keeps_the_gate(monkeypatch):
-    monkeypatch.setattr(
-        held_backlog.users_db,
-        'get_existing_user_subscription_and_fields_cached',
-        Mock(side_effect=RuntimeError('synthetic')),
-    )
-    fallback = Mock()
-    monkeypatch.setattr(held_backlog, 'record_fallback', fallback)
-    assert held_backlog.paid('u', now=NOW) is False
-    fallback.assert_called_once()
+def test_preflight_has_no_pilot_reads(rows, pilot):  # noqa: F811
+    row = _old_marked(rows, NOW, **{held_backlog.FIELD: True})
+    assert age_gate.expiration_patch(row, pilot.client, now=NOW) is None
+    pilot.client.collection.assert_not_called()
+    pilot.paid_read.assert_not_called()
 
 
 def _mark(binding, monkeypatch, *, entry, receipt):  # noqa: F811
@@ -172,6 +165,7 @@ def test_projection_never_marks_an_append_or_a_fresh_result(binding, monkeypatch
 
 @pytest.fixture
 def pilot(monkeypatch):
+    monkeypatch.setattr(held_backlog, 'time', SimpleNamespace(time=lambda: NOW))
     monkeypatch.setenv('OMI_RELIABILITY_EXPERIMENTS', HELD_BACKLOG_SUMMARIES_FLAG_KEY)
     monkeypatch.setenv('ENRICHMENT_MAX_AGE_HOURS', '72')
     monkeypatch.setenv('OMI_BACKEND_RELEASE_SHA', 'a' * 40)
@@ -340,3 +334,30 @@ def test_malformed_plan_parks_without_debit_but_contention_aborts_claim(pilot, m
     pilot.paid_read.side_effect = Aborted('contention')
     with pytest.raises(Aborted):
         _reserve(pilot)
+
+
+def test_slow_final_read_past_expiry_neither_debits_nor_leases(rows, pilot, monkeypatch):  # noqa: F811
+    from database.outbox import Outcome
+    from database.outbox_firestore import FirestoreEnrichmentOutbox
+    from utils.enrichment import custody
+
+    row = _old_marked(rows, NOW, **{held_backlog.FIELD: True})
+    tx = Mock()
+    store = FirestoreEnrichmentOutbox(client=pilot.client)
+
+    def slow_read():
+        held_backlog.time.time = lambda: pilot.budget['expires_at']
+        return {}
+
+    def fenced(key, operation, **kwargs):
+        updated, result = operation(rows[0][key], transaction=tx)
+        rows[0][key] = updated
+        return result
+
+    pilot.source.to_dict.side_effect = slow_read
+    monkeypatch.setattr(custody, 'mutate_with_privacy_fence', fenced)
+    assert store.claim_key(KEY, row['task_token'], 120, now=NOW) == Outcome.STALE
+    pilot.source.to_dict.assert_called_once()
+    assert age_gate.parked(rows[0][KEY])
+    assert rows[0][KEY]['lease_until'] == 0 and rows[0][KEY]['owner'] is None
+    tx.update.assert_not_called()

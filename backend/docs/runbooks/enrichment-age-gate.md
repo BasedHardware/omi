@@ -79,8 +79,11 @@ and consumer is on the reviewed build, with the same route, pricing and retry
 limits. Demonstrate that **every** billable pilot dispatch needs a committed
 claim. Bound one whole attempt including all model calls, nested retries,
 fallbacks and input/output limits. Reserve a separate worst-case overhead for
-the bounded cohort and window including failed checks, reads, contention,
-writes, tasks and measurement. Averages cannot serve as upper bounds.
+the bounded cohort and window including preflight, denied or aborted claims,
+all retries, reads, writes, tasks and measurement. Preflight nominates from
+existing metadata. Each direct transaction attempt adds up to three point
+reads (ledger, plan and source). Unmarked rows add none. Check expiry again
+after the last read before staging a debit. Averages cannot serve as upper bounds.
 If a bound or the dispatch proof is missing, stop here.
 
 After the separate production write approval, provision the single durable
