@@ -413,6 +413,37 @@ void main() {
       expect(reports, hasLength(1));
       expect(reports.single.$2['transcript_only_early_removals'], 2);
     });
+
+    test('upgraded installs: overlapping legacy sweeps do not double-count early removals', () async {
+      AnalyticsManager.resetForTesting();
+      final log = _EventLog();
+      AnalyticsManager.configure(log);
+      await AnalyticsManager.init();
+      AnalyticsManager().bindIdentity('synthetic-owner');
+      await pumpEventQueue();
+      upgradedInstall();
+      passDays(59);
+      final rows = [
+        for (final days in [45.0, 40.0]) _releasedRow(days, nowSeconds(), evidence: 'transcript_only')
+      ];
+      for (final wal in rows) {
+        fileOf(wal).writeAsBytesSync([1]);
+      }
+      final ledger = await openLedger(freeBytes: 0)
+        ..testWals = [...rows];
+      final counts = await Future.wait([
+        ledger.enforceSyncedCopyRetentionForTesting(),
+        ledger.enforceSyncedCopyRetentionForTesting(),
+      ]);
+      expect(counts, [2, 2]);
+      expect(ledger.testWals, isEmpty);
+      // Advance past the 1-day telemetry throttle: an overlapping sweep must not leave phantom removals pending.
+      passDays(2);
+      expect(await ledger.enforceSyncedCopyRetentionForTesting(), 0);
+      final reports = log.events.where((event) => event.$1 == 'WAL Speech Retention Observed').toList();
+      expect(reports, hasLength(1));
+      expect(reports.single.$2['transcript_only_early_removals'], 2);
+    });
   });
 
   test('a file the user clears is removed whatever its evidence', () async {

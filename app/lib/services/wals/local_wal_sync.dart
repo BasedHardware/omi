@@ -2515,6 +2515,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
   }
 
   Future<int>? _recentRetentionInFlight;
+  Future<int>? _legacyRetentionInFlight;
   DateTime? _lastLowDiskRetentionAt;
 
   /// The 7-day / 2 GB policy (new installs; [LocalAudioRetention]). One pass at a time.
@@ -2792,6 +2793,20 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     // confirmation, whatever the hidden toggle says).
     if (!recent && !prefs.autoRemoveSyncedCopies) return removed;
     final days = recent ? 30 : prefs.autoRemoveSyncedCopiesDays;
+    return removed + await _applyLegacyAudioRetention(recent: recent, days: days);
+  }
+
+  /// Legacy synced-copy retention. One pass at a time, matching [_applyRecentAudioRetention].
+  Future<int> _applyLegacyAudioRetention({required bool recent, required int days}) =>
+      _legacyRetentionInFlight ??= () async {
+        try {
+          return await _runLegacyAudioRetention(recent: recent, days: days);
+        } finally {
+          _legacyRetentionInFlight = null;
+        }
+      }();
+
+  Future<int> _runLegacyAudioRetention({required bool recent, required int days}) async {
     final generation = _sessionGeneration;
     final nowSeconds = _now().millisecondsSinceEpoch ~/ 1000;
     final cutoff = nowSeconds - days * Duration.secondsPerDay;
@@ -2817,7 +2832,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     // This sweep has no size limit of its own, so the copies it keeps past its age get one.
     if (transcriptOnly.isNotEmpty) {
       final free = await _freeDiskBytes();
-      if (!_isCurrent(generation)) return removed;
+      if (!_isCurrent(generation)) return 0;
       final freeing = expired.fold<int>(0, (total, wal) => total + LocalAudioRetention.estimatedBytes(wal));
       expired.addAll(const LocalAudioRetention().select(
         transcriptOnly,
@@ -2828,7 +2843,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     }
     if (expired.isEmpty) {
       _reportSpeechRetention(rows, 'synced_age_days', 0, LocalAudioRetention.estimatedBytes);
-      return removed;
+      return 0;
     }
     var flaggedEarlyAgeRemovals = 0;
     var transcriptOnlyRemovals = 0;
@@ -2843,13 +2858,13 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     );
     _reportSpeechRetention(rows, 'synced_age_days', flaggedEarlyAgeRemovals, LocalAudioRetention.estimatedBytes,
         transcriptOnlyRemovals: transcriptOnlyRemovals);
-    if (result.removed == 0) return removed;
+    if (result.removed == 0) return 0;
     DebugLogManager.logEvent('wal_synced_copy_autoremove', {
       'policy': recent ? 'recent_audio_off' : 'synced_age_days',
       'days': days,
       'removed': result.removed,
     });
-    return removed + result.removed;
+    return result.removed;
   }
 
   DateTime? _lastSpeechRetentionReport;
