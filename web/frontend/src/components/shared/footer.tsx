@@ -162,7 +162,7 @@ export default function Footer() {
             </li>
             <li>
               <a
-                href={'https://airtable.com/appyGfrqMxoUaD1mg/shrkALjXdq7mJMM1W'}
+                href={'https://www.omi.me/pages/invest'}
                 className="text-zinc-400 hover:text-white hover:underline md:text-base"
               >
                 Invest
