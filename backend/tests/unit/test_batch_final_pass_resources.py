@@ -1,9 +1,10 @@
 """Admission, real SDK deadlines and peak decoded memory without external IO."""
 
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import ContextVar
 from dataclasses import replace
 from datetime import datetime, timezone
-from threading import Barrier, BoundedSemaphore, local
+from threading import Barrier, BoundedSemaphore
 from types import SimpleNamespace
 import time
 import tracemalloc
@@ -329,8 +330,9 @@ def test_full_size_pass_preserves_grouper_ownership_past_180_seconds(prod_shaped
 def test_overlapping_final_passes_log_one_correlated_artifact_deadline_each(prod_shaped, monkeypatch, caplog):
     # Production admits one pass per process. Open two slots to exercise isolation.
     monkeypatch.setattr(batch, '_SLOTS', BoundedSemaphore(2))
-    clock = local()
-    fake_time = SimpleNamespace(monotonic=lambda: clock.now, perf_counter=lambda: clock.now)
+    # One clock per pass, in its context: the pass's reference reads run on pool threads that copy it.
+    pass_clock = ContextVar('pass_clock')
+    fake_time = SimpleNamespace(monotonic=lambda: pass_clock.get().now, perf_counter=lambda: pass_clock.get().now)
     monkeypatch.setattr(batch, 'time', fake_time)
     monkeypatch.setattr(artifact_reads, 'time', fake_time)
     monkeypatch.setattr(leaf_timings, 'time', fake_time)
@@ -343,6 +345,8 @@ def test_overlapping_final_passes_log_one_correlated_artifact_deadline_each(prod
     )
 
     def read_result(*args, read_budget):
+        clock = pass_clock.get()
+
         def advance(seconds):
             clock.now += seconds
 
@@ -358,7 +362,7 @@ def test_overlapping_final_passes_log_one_correlated_artifact_deadline_each(prod
     monkeypatch.setattr(prod_shaped.artifacts, 'load_result', read_result)
 
     def run(count, metadata, download):
-        clock.now, clock.metadata, clock.download = 0, metadata, download
+        pass_clock.set(SimpleNamespace(now=0, metadata=metadata, download=download))
         conversation = prod_shaped.conversation.model_copy(deep=True)
         template = conversation.transcript_segments[0]
         conversation.transcript_segments.extend(
