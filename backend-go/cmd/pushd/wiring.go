@@ -47,21 +47,11 @@ func openSinks(ctx context.Context, cfg config, m *metrics) (sinks, func() error
 	}
 	s.settings = timedSettings{inner: live, m: m}
 	if cfg.adapters.appIntegrations == adapterLive {
-		apps, appsErr := pushdapps.New(ctx, pushdapps.Config{
-			URL: cfg.adapters.appIntegrationsURL, Audience: cfg.adapters.appIntegrationsAudience,
-		})
+		release, appsErr := openAppIntegrations(ctx, cfg.adapters, &s, m)
 		if appsErr != nil {
 			return sinks{}, closeAll, errors.Join(appsErr, closeAll())
 		}
-		closers = append(closers, func() error { apps.Close(); return nil })
-		audio, audioErr := pushdapps.NewAudio(ctx, pushdapps.Config{
-			URL: pushdapps.AudioURL(cfg.adapters.appIntegrationsURL), Audience: cfg.adapters.appIntegrationsAudience,
-		})
-		if audioErr != nil {
-			return sinks{}, closeAll, errors.Join(audioErr, closeAll())
-		}
-		closers = append(closers, func() error { audio.Close(); return nil })
-		bindAppIntegrations(&s, apps, audio, m)
+		closers = append(closers, release)
 	}
 	if cfg.adapters.devWebhooks == adapterLive {
 		notify, closeNotify, notifyErr := openNotifier(ctx, cfg, m, fcmClient, "")
@@ -94,6 +84,24 @@ func openSinks(ctx context.Context, cfg config, m *metrics) (sinks, func() error
 		s.speaker = learning
 	}
 	return s, closeAll, nil
+}
+
+// openAppIntegrations opens backend-sync's transcript and audio-bytes clients and binds
+// them; release closes both.
+func openAppIntegrations(ctx context.Context, a adapterConfig, s *sinks, m *metrics) (func() error, error) {
+	apps, err := pushdapps.New(ctx, pushdapps.Config{URL: a.appIntegrationsURL, Audience: a.appIntegrationsAudience})
+	if err != nil {
+		return nil, err
+	}
+	audio, err := pushdapps.NewAudio(ctx, pushdapps.Config{
+		URL: pushdapps.AudioURL(a.appIntegrationsURL), Audience: a.appIntegrationsAudience,
+	})
+	if err != nil {
+		apps.Close()
+		return nil, err
+	}
+	bindAppIntegrations(s, apps, audio, m)
+	return func() error { audio.Close(); apps.Close(); return nil }, nil
 }
 
 // bindAppIntegrations puts backend-sync's realtime integrations behind the transcript port

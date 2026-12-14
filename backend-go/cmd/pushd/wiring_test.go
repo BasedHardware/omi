@@ -59,7 +59,11 @@ func histogramCount(m *metrics, port, result string) uint64 {
 	if err != nil {
 		return 0
 	}
-	if err := observer.(prometheus.Metric).Write(&out); err != nil {
+	metric, ok := observer.(prometheus.Metric)
+	if !ok {
+		return 0
+	}
+	if err := metric.Write(&out); err != nil {
 		return 0
 	}
 	return out.GetHistogram().GetSampleCount()

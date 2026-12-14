@@ -141,26 +141,35 @@ func readAdapterConfig(lookup lookupEnv, mode string, maxSessions int) (adapterC
 	if mode != modeServe {
 		return a, nil
 	}
+	if err := a.checkServe(lookup, maxSessions); err != nil {
+		return adapterConfig{}, err
+	}
+	return a, nil
+}
+
+// checkServe is the serve gate: every adapter live, a pod that can hold maxSessions sockets
+// at their worst case, and no unported port.
+func (a *adapterConfig) checkServe(lookup lookupEnv, maxSessions int) error {
 	if a.settings != adapterLive || a.devWebhooks != adapterLive || a.appIntegrations != adapterLive ||
 		a.fcm != adapterLive || a.custody != adapterLive {
-		return adapterConfig{}, errors.New("PUSHD_MODE=serve needs PUSHD_SETTINGS=live, PUSHD_DEV_WEBHOOKS=live, " +
+		return errors.New("PUSHD_MODE=serve needs PUSHD_SETTINGS=live, PUSHD_DEV_WEBHOOKS=live, " +
 			"PUSHD_APP_INTEGRATIONS=live, PUSHD_FCM=live and PUSHD_CUSTODY=live")
 	}
 	if a.speakerLearning != adapterLive {
-		return adapterConfig{}, errors.New("PUSHD_MODE=serve needs PUSHD_SPEAKER_LEARNING=live")
+		return errors.New("PUSHD_MODE=serve needs PUSHD_SPEAKER_LEARNING=live")
 	}
 	podLimit, err := int64Env(lookup, "PUSHD_POD_MEMORY_LIMIT_BYTES", defaultPodMemoryLimit, 1)
 	if err != nil {
-		return adapterConfig{}, err
+		return err
 	}
-	if err := checkServeMemory(a, maxSessions, podLimit); err != nil {
-		return adapterConfig{}, err
+	if memoryErr := checkServeMemory(*a, maxSessions, podLimit); memoryErr != nil {
+		return memoryErr
 	}
 	if missing := unported(); len(missing) > 0 {
-		return adapterConfig{}, errors.New("PUSHD_MODE=serve needs a production adapter for: " +
+		return errors.New("PUSHD_MODE=serve needs a production adapter for: " +
 			strings.Join(missing, "; ") + ". See cmd/pushd/README.md; this build serves shadow only")
 	}
-	return a, nil
+	return nil
 }
 
 func (a *adapterConfig) readAppIntegrations(lookup lookupEnv, mode string) error {
