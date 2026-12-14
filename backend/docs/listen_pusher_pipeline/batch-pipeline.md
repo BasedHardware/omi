@@ -800,8 +800,9 @@ the live target and the target doc and its tombstone are both absent; the scans 
 (`ProjectionReleaseStore(placement=...)`). Both paths first run `missing_target_placement_guard`, which keeps the unit
 held (`placement_*` subtype): a tombstone or soft-deleted conversation created within 12 h either side of the capture
 (`window_full` past 128 conversations), other conversations with content spanning 15% or more of it, or, forward
-only, a chain (same target, gaps under 120 s, read either side of the unit, built only from members that would land,
-their own rules checked over one read of the chain's window) under `MIN_HOME_WORDS` (150). Release takes a scrap
+only, a chain (same target, gaps under 120 s, read either side of the unit, built only from parts that would land,
+their own rules checked over one read of the chain's window) under `MIN_HOME_WORDS` (150). A unit projected as
+several parts is judged part by part, by each part's own span. Release takes a scrap
 back only beside this run's unedited row. A plan may only create rows or
 extend this run's unedited rows (`would_change_existing`). Created rows carry `recovery_run_id`, the historical tier
 (which every derived consumer refuses) and the idle `title_emoji` marker (up to 3 title calls while the stand-in title

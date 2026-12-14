@@ -44,6 +44,8 @@ CONFLICT_HOLD = 'conflict'
 # What a fresh capture's awaiting-writer conflict stamps on its chain head while it waits
 # (Projector.resolve_failing_head); a live-target hold that waited first keeps the stamp.
 CONFLICT_BLOCK = SyncAssignmentConflict.__name__
+# Receipt states of speech a conversation already holds, or that was settled without one.
+SETTLED = frozenset({'persisted', 'ready'})
 # The live-target fence and the release redrive recheck: both refuse a target that is absent.
 FENCE_KEYS = ('_batch_require_live_target', '_batch_redrive_target')
 REFUSALS = {
@@ -99,14 +101,17 @@ def assign_or_place(assign, binding, job, projector):
         client = projector.store.client
         namespace = projector.store.store.namespace
 
+        # Assignment groups this part by its own span, not the unit's (``projection_parts.split_result``).
+        span = incoming['started_at'], incoming['finished_at']
+
         def words() -> int:
             members = guard.chain(client, namespace, owner_key(owner_id), binding, job)
-            own = guard.segment_words(incoming.get('transcript_segments'))
+            own = (*span, guard.segment_words(incoming.get('transcript_segments')))
             return guard.chain_words(
                 client, binding, run, members, own, lambda member: _member_words(projector, member['segment_id'])
             )
 
-        refused = guard.blocker(client, binding, job, run, words=words)
+        refused = guard.blocker(client, binding, job, run, span=span, words=words)
         if refused is not None:
             raise _refuse('forward', refused)
         for key in FENCE_KEYS:
@@ -134,15 +139,21 @@ def assign_or_place(assign, binding, job, projector):
     return call
 
 
-def _member_words(projector, segment_id: str) -> int | None:
-    """Words a chain member would bring, counted as the unit's own are: each part's segments after sync admission
-    (``admitted_segments``, the calls ``build_incoming`` makes), so a dropped silence marker or credit counts nothing.
-    None when it will not land beside this unit: already in a conversation, held for good or for no stored
+def _member_words(projector, segment_id: str) -> list[tuple] | None:
+    """``(start, end, words)`` of each part a chain member would still bring, as ``build_incoming`` spans and words
+    it: the part's segments, then those sync admission keeps (``admitted_segments``), so a dropped silence marker
+    or credit counts nothing. A part a receipt already settled, or one with nothing left after admission
+    (``persist_empty``), makes no row and links nothing. None when the member will not land beside this unit: a
+    record-origin unit (``admits`` never takes one), already in a conversation, held for good or for no stored
     reason, or unreadable."""
     try:
         job, entry, binding = projector.store.read(segment_id)
         result = entry.get('result') or {}
-        if result.get('outcome') != 'success' or (entry.get('projection') or {}).get('state') == 'persisted':
+        if (
+            binding.record_origin
+            or result.get('outcome') != 'success'
+            or (entry.get('projection') or {}).get('state') in SETTLED
+        ):
             return None
         if job.get('recovery_state') == 'held' and not releasable_hold(
             entry, entry.get('projection') or {}, stored_only=True
@@ -151,14 +162,19 @@ def _member_words(projector, segment_id: str) -> int | None:
         item = WorkItem(**{key: job[key] for key in WorkItem.__dataclass_fields__ if key in job})
         policy = ProjectionPolicy.from_dict(job['policy_parts']['projection'])
         payload = projector.load_result(item, result['result_uri'])
-        total = 0
-        for part, part_payload in split_result(item, payload):
-            if part_payload['words']:
-                _, admitted, _ = admitted_segments(
-                    part, binding, part_payload, batch_segment_id=segment_id, policy=policy
-                )
-                total += guard.segment_words([{'text': segment.text} for segment in admitted])
-        return total
+        receipts = entry.get('projection_parts') or {}
+        found = []
+        for index, (part, part_payload) in enumerate(split_result(item, payload)):
+            if not part_payload['words'] or (receipts.get(str(index)) or {}).get('state') in SETTLED:
+                continue
+            segments, admitted, _ = admitted_segments(
+                part, binding, part_payload, batch_segment_id=segment_id, policy=policy
+            )
+            if admitted:
+                end = part.capture_at + max(segment.end for segment in segments)
+                words = guard.segment_words([{'text': segment.text} for segment in admitted])
+                found.append((guard.moment(part.capture_at), guard.moment(end), words))
+        return found
     except Exception as error:
         logger.warning(
             'event=batch_missing_target_placement path=forward outcome=words_unread error=%s', type(error).__name__
@@ -202,8 +218,10 @@ def target_placeable(transaction, store, binding, job, entry, receipt, now) -> b
     Only a unit whose recorded projection policy requires the live target can have been held by that fence, and
     only a hold ``releasable_hold`` admits. The guard's reads then run as a bounded pre-read. Release counts no
     words, so a held scrap goes back only to join this run's row next to it; forward projection counts the chain
-    for every other hold. A guard refusal comes back as its subtype when nothing counted it yet (the forward path
-    stored it, or release noted it), so release counts it once, after its commit, and notes it.
+    for every other hold. Each held part is judged by its own span, as projection will place it, and one that may
+    land takes the unit back. A guard refusal (the first held part's) comes back as its subtype when nothing counted
+    it yet (the forward path stored it, or release noted it), so release counts it once, after its commit, and notes
+    it.
     """
     policy = ((job or {}).get('policy_parts') or {}).get('projection') or {}
     if (
@@ -220,9 +238,34 @@ def target_placeable(transaction, store, binding, job, entry, receipt, now) -> b
         or user.collection('deleted_conversations').document(target).get(transaction=transaction).exists
     ):
         return False
-    stored = (receipt or {}).get('hold_conflict_subtype')
-    words = (lambda: 0) if stored == SCRAP else None
-    refused = guard.blocker(store.client, binding, job, missing_target_placement_run_id(), words=words)
+    run = missing_target_placement_run_id()
+    refused, rows = guard.unit_rows(store.client, binding, job)
+    holds = _held_spans(entry or {}, receipt or {}, job)
     if refused is None:
-        return True
-    return False if refused in {stored, (entry or {}).get(PLACEMENT_REFUSAL_FIELD)} else refused
+        verdicts = [
+            guard.part_blocker(rows, binding, run, span, words=(lambda: 0) if stored == SCRAP else None)
+            for span, stored in holds
+        ]
+        if None in verdicts:
+            return True
+        refused = verdicts[0]
+    return (
+        False if refused in {*(stored for _, stored in holds), (entry or {}).get(PLACEMENT_REFUSAL_FIELD)} else refused
+    )
+
+
+def _held_spans(entry: dict, receipt: dict, job: dict) -> list[tuple]:
+    """Each held part's span and stored subtype, oldest first. A receipt without a span takes the whole unit's."""
+    parts = entry.get('projection_parts') or {}
+    held = [parts[key] for key in sorted(parts, key=int) if parts[key].get('state') == 'quarantined'] or [receipt]
+    return [
+        (
+            (
+                guard.unit_span(job)
+                if hold.get('capture_at') is None or hold.get('audio_end') is None
+                else (guard.moment(hold['capture_at']), guard.moment(hold['audio_end']))
+            ),
+            hold.get('hold_conflict_subtype'),
+        )
+        for hold in held
+    ]

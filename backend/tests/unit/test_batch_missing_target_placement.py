@@ -27,7 +27,12 @@ from database.conversation_idle_policy import OVERVIEW_TITLE_ATTEMPTS, TITLE_CLA
 from database.sync_ledger import sync_content_ledger_ref
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_batch_pipeline_owner_chain_projection import SUCCESS_PAYLOAD
-from utils.batch_pipeline import missing_target_placement, missing_target_placement_guard as guard, projection
+from utils.batch_pipeline import (
+    missing_target_placement,
+    missing_target_placement_guard as guard,
+    projection,
+    projection_parts,
+)
 from utils.batch_pipeline.contracts import Priority, ProjectionBinding, WorkItem
 from utils.batch_pipeline.projection_park import PARK_REASON_FIELD
 from utils.batch_pipeline.scheduler import owner_key
@@ -1253,8 +1258,11 @@ def test_a_member_that_cannot_land_never_bridges(monkeypatch, why):
         lane.row('second')['projection'].update(hold_reason='poison_head', hold_conflict_subtype=None)
     admit(monkeypatch)
     assert lane.release(unit='first')
+    lane.projector.load_result.reset_mock()
     lane.assign('first')
     assert_held(lane, 'placement_scrap', unit='first')
+    # A member the chain never reaches is never read.
+    assert not any(call.args[1].endswith('-third') for call in lane.projector.load_result.call_args_list)
 
 
 def test_a_member_already_in_a_conversation_never_bridges(monkeypatch):
@@ -1279,9 +1287,10 @@ def test_a_member_already_in_a_conversation_never_bridges(monkeypatch):
     assert_held(lane, 'placement_scrap', unit='first')
 
 
-def test_a_chain_reaches_back_through_its_members(monkeypatch):
-    """THIRD is 190 s past FIRST but 90 s past SECOND, which is 90 s past FIRST: the chain grows through SECOND to
-    FIRST, and THIRD lands with 160 words."""
+@pytest.mark.parametrize('unit', ['third', 'first'])
+def test_a_chain_reaches_through_its_members(monkeypatch, unit):
+    """THIRD is 190 s past FIRST but 90 s past SECOND, which is 90 s past FIRST: the chain grows through SECOND from
+    either end, and the unit lands with 160 words."""
     units = [
         ('first', CAPTURE_AT, 10.0, 60),
         ('second', CAPTURE_AT + 100, 10.0, 60),
@@ -1290,9 +1299,175 @@ def test_a_chain_reaches_back_through_its_members(monkeypatch):
     lane = build_lane(monkeypatch, units)
     lane.held('first', 'second', 'third')
     admit(monkeypatch)
-    assert lane.release(unit='third')
-    lane.assign('third')
-    assert lane.row('third')['projection']['state'] == 'persisted'
+    assert lane.release(unit=unit)
+    lane.assign(unit)
+    assert lane.row(unit)['projection']['state'] == 'persisted'
+
+
+def speak(lane, unit, parts):
+    """Give ``unit`` one speech span per ``(start, end, words)``; spans 120 s apart or more project as parts."""
+    suffix = '' if len(lane.units) == 1 else f'-{unit}'
+    payload = lane.payloads[f'gs://synthetic/result{suffix}']
+    payload['speech_spans'] = [{'start': start, 'end': end} for start, end, _ in parts]
+    payload['speech_seconds'] = sum(end - start for start, end, _ in parts)
+    payload['diarization'] = {'turns': [{'start': start, 'end': end, 'speaker': 'a'} for start, end, _ in parts]}
+    payload['words'] = [
+        {
+            'word': f'{unit}{start:.0f}x{n}',
+            'timestamp': [start + n * (end - start) / count, start + (n + 0.9) * (end - start) / count],
+        }
+        for start, end, count in parts
+        for n in range(count)
+    ]
+    return payload
+
+
+def member_item(lane, unit):
+    job, _, binding = lane.projector.store.read(unit)
+    item = WorkItem(**{key: job[key] for key in WorkItem.__dataclass_fields__ if key in job})
+    policy = ProjectionPolicy.from_dict(job['policy_parts']['projection'])
+    return item, binding, policy, lane.payloads[job['result']['result_uri']]
+
+
+@pytest.mark.parametrize('order', [('u', 'm'), ('m', 'u')])
+def test_a_members_far_part_neither_counts_nor_lands_beside_its_near_part(monkeypatch, order):
+    """M's far part (100 words) is 170 s before its near part (10 words), and U (60 words) starts 10 s after M.
+    Assignment would put U with the near part only: 70 words. Nothing is placed, whichever goes first."""
+    lane = build_lane(monkeypatch, [('m', CAPTURE_AT, 230.0), ('u', CAPTURE_AT + 240, 30.0, 60)])
+    speak(lane, 'm', [(0.0, 30.0, 100), (200.0, 230.0, 10)])
+    lane.held('m', 'u')
+    admit(monkeypatch)
+    for unit in order:
+        assert lane.release(unit=unit)
+        lane.assign(unit)
+        assert_held(lane, 'placement_scrap', unit=unit)
+    assert not lane.conversations_of_owner()
+    assert not lane.release(unit='u') and not lane.release(unit='m')
+
+
+def test_each_part_lands_by_its_own_time(monkeypatch):
+    """With 100 words in M's near part, U lands and the near part joins it. M's far part (40 words) is 170 s away:
+    it stays held, and release leaves it there although M as a whole touches the row."""
+    lane = build_lane(monkeypatch, [('m', CAPTURE_AT, 230.0), ('u', CAPTURE_AT + 240, 30.0, 60)])
+    speak(lane, 'm', [(0.0, 30.0, 40), (200.0, 230.0, 100)])
+    lane.held('m', 'u')
+    admit(monkeypatch)
+    for unit in ('u', 'm'):
+        assert lane.release(unit=unit)
+        lane.assign(unit)
+    ((conversation_id, row),) = lane.conversations_of_owner().items()
+    assert words_of(row) == 160 and listed_on_home(row)
+    parts = lane.row('m')['projection_parts']
+    assert parts['0']['hold_conflict_subtype'] == 'placement_scrap'
+    assert parts['1']['conversation_id'] == conversation_id
+    assert not lane.release(unit='m')
+    assert lane.client.rows[(NAMESPACE + '_jobs', 'm')]['recovery_state'] == 'held'
+
+
+def test_each_part_joins_the_row_beside_it(monkeypatch):
+    """Two rows of this run, one beside each part of M: each 10-word part joins its own."""
+    units = [('x', CAPTURE_AT, 10.0, 160), ('m', CAPTURE_AT + 20, 230.0), ('y', CAPTURE_AT + 260, 10.0, 160)]
+    lane = build_lane(monkeypatch, units)
+    speak(lane, 'm', [(0.0, 30.0, 10), (200.0, 230.0, 10)])
+    lane.held('x', 'm', 'y')
+    admit(monkeypatch)
+    for unit in ('x', 'y', 'm'):
+        assert lane.release(unit=unit)
+        lane.assign(unit)
+    landed = [part['conversation_id'] for part in lane.row('m')['projection_parts'].values()]
+    assert landed == [lane.row(unit)['projection']['conversation_id'] for unit in ('x', 'y')]
+    assert sorted(lane.conversations_of_owner()) == sorted(landed)
+
+
+def test_release_takes_a_unit_back_for_any_held_part_that_may_land(monkeypatch):
+    """Another conversation covers M's first part only. Its second part may land, so release takes M back; the
+    first part is held again as covered."""
+    lane = build_lane(monkeypatch, [('m', CAPTURE_AT, 230.0)])
+    speak(lane, 'm', [(0.0, 30.0, 160), (200.0, 230.0, 160)])
+    existing(lane, 'phone', CAPTURE_AT - 60, CAPTURE_AT + 30, has_content=True, source='phone')
+    lane.held('m')
+    admit(monkeypatch)
+    assert lane.release(unit='m')
+    lane.assign('m')
+    parts = lane.row('m')['projection_parts']
+    assert parts['0']['hold_conflict_subtype'] == 'placement_covered'
+    assert lane.conversations_of_owner()[parts['1']['conversation_id']][RUN_FIELD] == RUN
+    assert not lane.release(unit='m')
+
+
+def test_release_notes_the_first_held_parts_refusal(monkeypatch):
+    """The first part is covered and the second partly covered. Nothing may land, so release notes the first
+    part's refusal and counts it once over two passes."""
+    lane = build_lane(monkeypatch, [('m', CAPTURE_AT, 230.0)])
+    speak(lane, 'm', [(0.0, 30.0, 160), (200.0, 230.0, 160)])
+    existing(lane, 'phone', CAPTURE_AT - 60, CAPTURE_AT + 30, has_content=True, source='phone')
+    existing(lane, 'desk', CAPTURE_AT + 190, CAPTURE_AT + 210, has_content=True, source='desktop')
+    lane.held('m')
+    admit(monkeypatch)
+    covered = counted('release', 'covered')
+    assert not lane.release(unit='m') and not lane.release(unit='m')
+    assert lane.row('m')['placement_refusal'] == 'placement_covered'
+    assert counted('release', 'covered') == covered + 1
+
+
+def test_a_members_covered_part_counts_no_words(monkeypatch):
+    """A phone conversation covers M's near part, 13% of M as a whole. That part stays held, so U keeps 60 words."""
+    lane = build_lane(monkeypatch, [('m', CAPTURE_AT, 230.0), ('u', CAPTURE_AT + 340, 30.0, 60)])
+    speak(lane, 'm', [(0.0, 30.0, 40), (200.0, 230.0, 100)])
+    existing(lane, 'phone', CAPTURE_AT + 200, CAPTURE_AT + 230, has_content=True, source='phone')
+    lane.held('m', 'u')
+    admit(monkeypatch)
+    assert lane.release(unit='u')
+    lane.assign('u')
+    assert_held(lane, 'placement_scrap', unit='u')
+
+
+def test_a_units_own_parts_count_for_each_other(monkeypatch):
+    """Continuous speech longer than the VAD cap projects as two parts (0-300 s and 300-600 s) that assignment
+    joins: 80 words each, one conversation of 160."""
+    lane = build_lane(monkeypatch, [('long', CAPTURE_AT, 600.0, 160)])
+    admit(monkeypatch)
+    lane.assign('long')
+    assert len(lane.row('long')['projection_parts']) == 2
+    (row,) = lane.conversations_of_owner().values()
+    assert words_of(row) == 160 and listed_on_home(row)
+
+
+def test_a_units_own_far_part_does_not_count(monkeypatch):
+    """Two parts 170 s apart never share a row: 80 words each, both held."""
+    lane = build_lane(monkeypatch, [('split', CAPTURE_AT, 230.0)])
+    speak(lane, 'split', [(0.0, 30.0, 80), (200.0, 230.0, 80)])
+    admit(monkeypatch)
+    lane.assign('split')
+    assert_held(lane, 'placement_scrap')
+    assert not lane.conversations_of_owner()
+
+
+@pytest.mark.parametrize('state', ['persisted', 'ready'])
+def test_a_members_settled_part_counts_no_words(monkeypatch, state):
+    """A part whose receipt is settled is in a conversation already (or never will be); only the rest is left."""
+    lane = build_lane(monkeypatch, [('m', CAPTURE_AT, 230.0), ('u', CAPTURE_AT + 240, 30.0, 60)])
+    speak(lane, 'm', [(0.0, 30.0, 40), (200.0, 230.0, 100)])
+    lane.row('m')['projection_parts'] = {'1': {'state': state}}
+    found = missing_target_placement._member_words(lane.projector, 'm')
+    assert [words for *_, words in found] == [40]
+    lane.row('m')['projection'] = {'state': state}
+    assert missing_target_placement._member_words(lane.projector, 'm') is None
+
+
+def test_a_record_origin_member_counts_no_words(monkeypatch):
+    """Release never takes a record-origin unit back (``admits``), so its 100 words never reach U's row."""
+    lane = build_lane(monkeypatch, [('record', CAPTURE_AT, 10.0, 100), ('u', CAPTURE_AT + 20, 10.0, 60)])
+    lane.held('record', 'u')
+    key = (NAMESPACE + '_jobs', 'record')
+    lane.client.rows[key]['projection_binding'].update(record_origin=True, partial_record=True)
+    assert lane.projector.store.read('record')[2].record_origin
+    admit(monkeypatch)
+    assert not lane.release(unit='record')
+    assert lane.release(unit='u')
+    lane.assign('u')
+    assert_held(lane, 'placement_scrap', unit='u')
+    assert not lane.conversations_of_owner()
 
 
 @pytest.mark.parametrize('serving, placed', [(True, False), (False, True)])
@@ -1306,17 +1481,6 @@ def test_a_member_counts_only_the_words_its_row_would_receive(monkeypatch, servi
     if serving:
         monkeypatch.setenv(MEDIA_NOISE, 'shadow')
         monkeypatch.setenv(MEDIA_NOISE + '_SERVE_PERCENT', '100')
-    # Read and admitted, not dropped as unreadable: the marker lands, with no words where admission drops it, the
-    # same count the marker's own projection would give its row.
-    job, _, binding = lane.projector.store.read('marker')
-    item = WorkItem(**{key: job[key] for key in WorkItem.__dataclass_fields__ if key in job})
-    own = projection.build_incoming(
-        item, binding, lane.payloads[job['result']['result_uri']], batch_segment_id='marker'
-    )
-    assert missing_target_placement._member_words(lane.projector, 'marker') == guard.segment_words(
-        own['transcript_segments']
-    )
-    assert guard.segment_words(own['transcript_segments']) == (0 if serving else 1)
     admit(monkeypatch)
     assert lane.release(unit='a')
     lane.assign('a')
@@ -1326,6 +1490,113 @@ def test_a_member_counts_only_the_words_its_row_would_receive(monkeypatch, servi
         assert_held(lane, 'placement_scrap', unit='a')
 
 
+def test_a_member_admission_empties_never_bridges(monkeypatch):
+    """MARKER lies between A and B, 130 s apart. Once admission drops its only word it makes no row
+    (``persist_empty``), so it joins A to nothing, and A's 100 words stay held."""
+    units = [
+        ('a', CAPTURE_AT, 10.0, 100),
+        ('marker', CAPTURE_AT + 70, 10.0, 1),
+        ('b', CAPTURE_AT + 140, 10.0, 100),
+    ]
+    lane = build_lane(monkeypatch, units)
+    lane.payloads['gs://synthetic/result-marker']['words'] = [{'word': '[silence]', 'timestamp': [1.0, 2.0]}]
+    monkeypatch.setenv(MEDIA_NOISE, 'shadow')
+    monkeypatch.setenv(MEDIA_NOISE + '_SERVE_PERCENT', '100')
+    admit(monkeypatch)
+    lane.assign('a')
+    assert_held(lane, 'placement_scrap', unit='a')
+
+
+LOOP = 'Увидимся завтра ровно в полдень.'
+CREDIT = 'Thanks for watching!'
+
+
+def voiced(sentences, seconds=2.0):
+    """``(speech spans, turns, words)`` of one sentence per turn, a new voice each."""
+    spans = [(index * seconds, index * seconds + seconds - 0.5) for index in range(len(sentences))]
+    turns = [{'start': low, 'end': high, 'speaker': f'v{index}'} for index, (low, high) in enumerate(spans)]
+    words = []
+    for (low, high), sentence in zip(spans, sentences):
+        tokens = sentence.split()
+        step = (high - low) / len(tokens)
+        words += [
+            {'word': token, 'timestamp': [low + n * step, low + (n + 0.9) * step]} for n, token in enumerate(tokens)
+        ]
+    return [{'start': 0.0, 'end': 10.0}], turns, words
+
+
+@pytest.mark.parametrize(
+    'case, expected',
+    [
+        ('marker_served', []),
+        ('marker_shadow', [1]),
+        ('marker_off', [1]),
+        # One sentence from three voices: the third is the run the quality guards drop. No turn covers it, so only the
+        # unit's own label policy keeps it a segment of its own.
+        ('repeated_run', [10]),
+        ('recovery_credit', [3]),
+        ('two_parts', [40, 100]),
+        ('part_without_words', [40]),
+    ],
+)
+def test_a_member_is_counted_as_build_incoming_builds_it(monkeypatch, case, expected):
+    """Each part's span and words equal those ``build_incoming`` gives the row that part would start."""
+    lane = build_lane(monkeypatch, [('m', CAPTURE_AT, 230.0 if 'part' in case else 10.0, 5)])
+    payload = lane.payloads['gs://synthetic/result']
+    if case.startswith('marker'):
+        payload['words'] = [{'word': '[silence]', 'timestamp': [1.0, 2.0]}]
+        if case != 'marker_off':
+            monkeypatch.setenv(MEDIA_NOISE, 'shadow')
+        if case == 'marker_served':
+            monkeypatch.setenv(MEDIA_NOISE + '_SERVE_PERCENT', '100')
+    elif case == 'repeated_run':
+        monkeypatch.setenv('CONVERSATIONS_V3_QUALITY_GUARDS', 'true')
+        job = lane.client.rows[lane.job_key]
+        job['policy_parts']['projection'] = ProjectionPolicy(
+            require_live_target=True, authoritative_labels=True
+        ).to_dict()
+        payload['speech_spans'], payload['diarization']['turns'], payload['words'] = voiced([LOOP] * 3)
+        payload['diarization']['turns'].pop()
+    elif case == 'recovery_credit':
+        monkeypatch.setenv('CONVERSATIONS_V3_QUALITY_GUARDS', 'true')
+        _, _, payload['words'] = voiced(['See you tomorrow.', CREDIT], seconds=5.0)
+        payload.update(recovery_version=1, speech_spans=[{'start': 0.0, 'end': 4.5}], speech_seconds=4.5)
+        for word in payload['words']:
+            word['speaker'] = 'SPEAKER_00' if word['timestamp'][0] < 5 else 'SPEAKER_01'
+    else:
+        speak(lane, 'm', [(0.0, 30.0, 40), (200.0, 230.0, 100)])
+        if case == 'part_without_words':
+            payload['words'] = payload['words'][:40]
+    item, binding, policy, payload = member_item(lane, 'm')
+    rows = [
+        projection.build_incoming(part, binding, deepcopy(part_payload), batch_segment_id='m', policy=policy)
+        for part, part_payload in projection_parts.split_result(item, deepcopy(payload))
+        if part_payload['words']
+    ]
+    built = [
+        (row['started_at'], row['finished_at'], guard.segment_words(row['transcript_segments']))
+        for row in rows
+        if row['transcript_segments']  # an empty one is never assigned (``persist_empty``)
+    ]
+    assert [words for *_, words in built] == expected
+    assert missing_target_placement._member_words(lane.projector, 'm') == built
+
+
+@pytest.mark.parametrize('gap, joined', [(119.0, True), (120.0, False)])
+def test_a_scrap_joins_this_runs_row_only_under_the_grouping_gap(monkeypatch, gap, joined):
+    """Assignment starts a new conversation at a gap of 120 s, so a scrap exactly that far from the run's row
+    takes the scrap rule."""
+    lane = build_lane(monkeypatch, [('row', CAPTURE_AT, 10.0, 160), ('u', CAPTURE_AT + 10 + gap, 10.0, 60)])
+    lane.payloads['gs://synthetic/result-row']['words'][-1]['timestamp'][1] = 10.0  # the row ends with the unit
+    admit(monkeypatch)
+    lane.assign('row')
+    lane.assign('u')
+    if joined:
+        assert_one_conversation(lane, ['row', 'u'])
+    else:
+        assert_held(lane, 'placement_scrap', unit='u')
+
+
 @pytest.mark.parametrize('gap, joined', [(119.0, True), (120.0, False)])
 @pytest.mark.parametrize('unit', ['a', 'b'])
 def test_a_gap_of_120_seconds_breaks_the_chain(monkeypatch, gap, joined, unit):
@@ -1333,6 +1604,8 @@ def test_a_gap_of_120_seconds_breaks_the_chain(monkeypatch, gap, joined, unit):
     start decides, seen from either side: under ``CONTINUE_GAP_SECONDS`` one chain, at exactly 120 s two."""
     units = [('a', CAPTURE_AT, 10.0, 100), ('c', CAPTURE_AT + 10, 110.0, 100), ('b', CAPTURE_AT + 10 + gap, 10.0, 100)]
     lane = build_lane(monkeypatch, units)
+    for name in ('a', 'b'):  # speech ends exactly with its unit
+        lane.payloads[f'gs://synthetic/result-{name}']['words'][-1]['timestamp'][1] = 10.0
     lane.held('a', 'c', 'b')
     lane.row('c')['projection'].update(hold_reason='poison_head', hold_conflict_subtype=None)
     admit(monkeypatch)

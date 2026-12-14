@@ -11,11 +11,13 @@ Each rule keeps the unit held when it cannot rule the risk out:
   source or device): ``FULLY_COVERED`` or more is covered, ``PARTLY_COVERED`` or more partly covered, and
   only less may be placed. Time overlap overstates duplicates; a false "covered" only keeps the unit held.
 - Scraps. A unit that would start a conversation needs ``MIN_HOME_WORDS``, the minimum a live capture needs to
-  be listed on Home with a summary, across its whole chain: the units assignment groups with it (same missing
-  target, gaps under ``CONTINUE_GAP_SECONDS``), before and after it, built only from units that would land with
+  be listed on Home with a summary, across its whole chain: the speech assignment groups with it (same missing
+  target, gaps under ``CONTINUE_GAP_SECONDS``), before and after it, built only from speech that would land with
   it (``chain_words``). Every unit of a chain finds the same chain, so the release order does not matter. Only
   forward projection counts words; release counts none, so a held scrap goes back only to join this run's row
   next to it.
+- Parts. Projection splits a unit at long silences and assigns each part by its own time (``split_result``), so
+  coverage, the join beside this run's row and the chain are decided per part. Deletion is decided per unit.
 - Rows. Inside the assignment transaction a plan may only create a conversation, or add a unit of the same
   chain to the conversation this run is building, when it carries no user edit (``run_fence``); a row the user
   edited is never one this run joins. A plan that would join, extend or absorb any other conversation is
@@ -85,7 +87,7 @@ TITLE_MODE = 'title_emoji'
 STAND_IN = 'server_minimum'
 
 
-def _moment(epoch: float) -> datetime:
+def moment(epoch: float) -> datetime:
     return datetime.fromtimestamp(epoch, timezone.utc)
 
 
@@ -102,44 +104,59 @@ def user_edited(row: dict) -> bool:
     )
 
 
-def blocker(client, binding, job: dict, run: str, *, words=None) -> str | None:
-    """The refusal subtype that keeps this unit held, or None when placement may proceed.
+def blocker(client, binding, job: dict, run: str, *, span, words=None) -> str | None:
+    """The refusal subtype that keeps one part of this unit held, or None when placement may proceed.
 
-    Bounded reads only (``database.missing_target_placement_reads``). The capture window comes from the
-    job, so forward placement and release decide the same way. ``words`` counts the words of the
-    conversation this unit would start (``chain_words``); without it the scrap rule is skipped.
+    ``span`` is the part's own speech; the deletion window is the whole unit's. ``words`` counts the words of
+    the conversation the part would start (``chain_words``); without it the scrap rule is skipped.
     """
-    start, end = _span(job)
+    refused, rows = unit_rows(client, binding, job)
+    return refused or part_blocker(rows, binding, run, span, words=words)
+
+
+def unit_rows(client, binding, job: dict) -> tuple[str | None, list[dict]]:
+    """The deletion rules over the whole unit: their refusal, or the rows touching it for ``part_blocker``.
+
+    Bounded reads only (``database.missing_target_placement_reads``). The window comes from the job, so
+    forward placement and release read the same rows.
+    """
+    start, end = unit_span(job)
     if start < TOMBSTONE_CREATED_AT_SINCE:
-        return Reason.PLACEMENT_DELETED_NEARBY.value
+        return Reason.PLACEMENT_DELETED_NEARBY.value, []
     low, high = start - DELETION_WINDOW, end + DELETION_WINDOW
     # A full page of tombstones is itself deletions nearby; a full page of conversations cannot be checked.
     if reads.tombstones_created_between(client, binding.owner_id, low, high) != []:
-        return Reason.PLACEMENT_DELETED_NEARBY.value
+        return Reason.PLACEMENT_DELETED_NEARBY.value, []
     soft_deleted = reads.soft_deleted_created_between(client, binding.owner_id, low, high)
     if soft_deleted is None:
-        return Reason.PLACEMENT_WINDOW_FULL.value
+        return Reason.PLACEMENT_WINDOW_FULL.value, []
     if soft_deleted:
-        return Reason.PLACEMENT_DELETED_NEARBY.value
+        return Reason.PLACEMENT_DELETED_NEARBY.value, []
     rows = reads.rows_touching(client, binding.owner_id, start - GAP, end + GAP)
-    if rows is None:
-        return Reason.PLACEMENT_COVERED.value
-    refused, joins_run = _row_rule(rows, binding, run, start, end)
-    if refused is not None:
+    return (Reason.PLACEMENT_COVERED.value, []) if rows is None else (None, rows)
+
+
+def part_blocker(rows: list[dict], binding, run: str, span, *, words=None) -> str | None:
+    """The coverage and scrap rules for one part's ``span``, over the rows ``unit_rows`` read."""
+    refused, joins_run = _row_rule(rows, binding, run, *span)
+    if refused is not None or joins_run or words is None:
         return refused
-    if joins_run or words is None:
-        return None
     return Reason.PLACEMENT_SCRAP.value if words() < MIN_HOME_WORDS else None
 
 
-def _span(job: dict) -> tuple[datetime, datetime]:
+def unit_span(job: dict) -> tuple[datetime, datetime]:
     start = float(job['capture_at'])
-    return _moment(start), _moment(start + float(job['duration_seconds']))
+    return moment(start), moment(start + float(job['duration_seconds']))
+
+
+def _beside(start: datetime, end: datetime, low: datetime, high: datetime) -> bool:
+    """Whether assignment groups the two spans (``conversation_continuity.intervals_connect``)."""
+    return start - high < GAP and low - end < GAP
 
 
 def _row_rule(rows: list[dict], binding, run: str, start: datetime, end: datetime) -> tuple[str | None, bool]:
-    """The coverage rule over the rows touching ``[start, end]``: its refusal, and whether the unit joins this
-    run's row."""
+    """The coverage rule for ``[start, end]``: its refusal, and whether that span joins this run's row. ``rows``
+    may reach further than the span; each is clipped to it."""
     joins_run, spans = False, []
     for row in rows:
         if row.get('sync_merged_into'):
@@ -154,8 +171,8 @@ def _row_rule(rows: list[dict], binding, run: str, start: datetime, end: datetim
             and (row.get('source'), row.get('client_device_id')) == (binding.source, binding.client_device_id)
             and not user_edited(row)
         ):
-            # The conversation this run is building from the same capture: the unit joins its chain there.
-            joins_run = True
+            # The conversation this run is building from the same capture: speech beside it joins its chain there.
+            joins_run = joins_run or _beside(start, end, row['started_at'], row['finished_at'])
             continue
         if overlap[0] <= overlap[1] and row.get('has_content') is not False:
             spans.append(overlap)
@@ -190,8 +207,8 @@ def chain(client, namespace: str, owner_key: str, binding, job: dict) -> list[di
     Same missing target, a successful result, and each gap under ``CONTINUE_GAP_SECONDS`` (the recorded-time
     grouping assignment uses), read ``NEIGHBOUR_REACH_SECONDS`` on either side. Every unit of a chain finds the
     same chain, whatever order its units are released and projected in; a full page or a chain longer than the
-    reach only shortens it, so its words stay a lower bound. ``chain_words`` drops the members that would not land
-    and rebuilds the chain from the rest, inside these bounds.
+    reach only shortens it, so its words stay a lower bound. ``chain_words`` drops the members and parts that would
+    not land and rebuilds the chain from the rest, inside these bounds (a part lies inside its unit's span).
     """
     start = float(job['capture_at'])
     rows = [job]
@@ -220,49 +237,57 @@ def chain(client, namespace: str, owner_key: str, binding, job: dict) -> list[di
     return [job, *(row for row in group if row is not job)]
 
 
-def chain_words(client, binding, run: str, members: list[dict], own_words: int, member_words) -> int:
-    """The words of the conversation this unit would start: its own, then those of the ``chain`` members that
-    would land with it, read until the minimum.
+def chain_words(client, binding, run: str, members: list[dict], own: tuple, member_parts) -> int:
+    """The words of the conversation the ``own`` part (``(start, end, words)``) would start: its own, then those
+    of the parts of ``chain`` members that would land with it, read until the minimum.
 
-    A member lands when no conversation holds it yet, it is not held for good, its words can be read
-    (``member_words(member)`` answers None otherwise) and its own deletion and coverage rules pass. Any other
-    member is dropped, and the chain is rebuilt around the unit from the members left, so one past a dropped
-    member counts only when another member that lands bridges the gap. The rules run in memory over one read of
-    each kind across the whole chain's window; a full page lands no member. The total is a lower bound on what a
-    new conversation would hold.
+    Parts link the chain, not units: assignment groups each part by its own time, so a long unit's far part is no
+    bridge. ``member_parts(member)`` gives the parts no conversation holds yet, or None when the member will not
+    land (held for good, unreadable). A member's deletion rule covers its whole unit, its coverage rule each part.
+    Anything else is dropped, and the chain is rebuilt around ``own`` from the parts left, so one past a dropped
+    part counts only when another that lands bridges the gap. This unit's other parts are chain members too. The
+    rules run in memory over one read of each kind across the whole chain's window; a full page lands no member.
+    The total is a lower bound on what a new conversation would hold.
     """
-    if own_words >= MIN_HOME_WORDS or len(members) < 2:
-        return own_words
-    pending = {index: _span(member) for index, member in enumerate(members)}
-    low, high = pending.pop(0)
-    first, last = min(low, *(span[0] for span in pending.values())), max(high, *(span[1] for span in pending.values()))
+    low, high, total = own
+    job, *others = members
+    unread = [(member, *unit_span(member)) for member in others]
+    if float(job['duration_seconds']) > CONTINUE_GAP_SECONDS:  # A shorter unit has one part (``split_result``).
+        unread.append((job, *unit_span(job)))
+    if total >= MIN_HOME_WORDS or not unread:
+        return total
+    first, last = min(low, *(start for _, start, _ in unread)), max(high, *(end for *_, end in unread))
     owner = binding.owner_id
     tombstones = reads.tombstones_created_between(client, owner, first - DELETION_WINDOW, last + DELETION_WINDOW)
     soft_deleted = reads.soft_deleted_created_between(client, owner, first - DELETION_WINDOW, last + DELETION_WINDOW)
     rows = reads.rows_touching(client, owner, first - GAP, last + GAP)
     if tombstones is None or soft_deleted is None or rows is None:
-        return own_words
+        return total
     deleted = [row.get('created_at') for row in (*tombstones, *soft_deleted)]
 
-    def lands(start: datetime, end: datetime) -> bool:
-        if start < TOMBSTONE_CREATED_AT_SINCE or any(
+    def deletion_free(start: datetime, end: datetime) -> bool:
+        return start >= TOMBSTONE_CREATED_AT_SINCE and not any(
             created is None or start - DELETION_WINDOW <= created <= end + DELETION_WINDOW for created in deleted
-        ):
-            return False
-        return _row_rule(rows, binding, run, start, end)[0] is None  # It clips every row to the member's span.
+        )
 
-    total, grown = own_words, True
-    while grown and total < MIN_HOME_WORDS:
-        grown = False
-        for index, (start, end) in list(pending.items()):
-            if start - high >= GAP or low - end >= GAP:
-                continue  # Not beside the chain yet; a member that lands later may bridge to it.
-            del pending[index]
-            count = member_words(members[index]) if lands(start, end) else None
-            if count is not None:
-                total, low, high, grown = total + count, min(low, start), max(high, end), True
-                if total >= MIN_HOME_WORDS:
-                    break
+    ready: list[tuple[datetime, datetime, int]] = []
+    while total < MIN_HOME_WORDS:
+        part = next((part for part in ready if _beside(part[0], part[1], low, high)), None)
+        if part is not None:
+            ready.remove(part)
+            low, high, total = min(low, part[0]), max(high, part[1]), total + part[2]
+            continue
+        # Read a member only once the chain reaches its unit; a part that lands later may bridge to it.
+        unit = next((unit for unit in unread if _beside(unit[1], unit[2], low, high)), None)
+        if unit is None:
+            break
+        unread.remove(unit)
+        member, start, end = unit
+        for part in (member_parts(member) or ()) if deletion_free(start, end) else ():
+            if member is job and part[0] == own[0]:
+                continue  # ``own`` itself.
+            if _row_rule(rows, binding, run, part[0], part[1])[0] is None:
+                ready.append(part)
     return total
 
 

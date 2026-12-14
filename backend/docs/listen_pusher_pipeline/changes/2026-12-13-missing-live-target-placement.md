@@ -69,8 +69,11 @@ nobody) and `BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_RUN_ID` (the pilot run id; 
   `lineage_quarantine_version: 1`) are unchanged. A release clears both fields with the held receipt.
 - **Guard** (`utils/batch_pipeline/missing_target_placement_guard.py`). Before either path places a unit, bounded
   reads (`database/missing_target_placement_reads.py`) keep it held with a stored `placement_*` subtype and a counter
-  outcome of the same name. The window is the job's `capture_at` + `duration_seconds`. When a rule is unsure (a full
-  page), the unit stays held.
+  outcome of the same name. The deletion window is the job's `capture_at` + `duration_seconds`. Projection splits a
+  unit at silences of 120 s and at the 300 s VAD cap and assigns each part by its own time (`split_result`), so
+  coverage, the join beside this run's row and the chain are decided per part: the forward path uses the part's
+  `started_at`..`finished_at`, release each held receipt's `capture_at`..`audio_end`, and release takes the unit back
+  when any held part may land. When a rule is unsure (a full page), the unit stays held.
   - `deleted_nearby`: any tombstone (`deleted_conversations.created_at`) or soft-deleted conversation doc
     (`deleted: true`, `created_at`) of the owner created within 12 h either side of the capture (the chief of staff's
     bound); an overlapping soft-deleted row; a full page of 32 tombstones; or a capture before 2026-10-10 03:03:09Z.
@@ -92,12 +95,15 @@ nobody) and `BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_RUN_ID` (the pilot run id; 
     units). Every unit of a chain finds the same chain, so the order the held scan reaches them in (by document name,
     and segment ids are hashes) does not change the decision. Words are counted with that module's `text_word_count`
     over this unit's transcript plus the committed results of the chain's units that no conversation holds yet, read
-    until 150; a member's words are counted as its row would receive them, after sync admission drops silence markers,
-    repeated-sentence runs and credits. Only members that would land count, and only they link the chain: a member
-    already in a conversation, held for a reason release never takes back, held with no stored reason (nothing shows
-    it will land; it is taken back on its own and held again with its reason stored), unreadable, or kept held by its
-    own deletion or coverage rule is dropped, and the chain is rebuilt around the unit from the members left
-    (`guard.chain_words`). So no row is created on words that cannot join it. The members' rules run in memory over
+    until 150. Each part of a member counts its own span and words, as `build_incoming` gives them: after sync
+    admission drops silence markers, repeated-sentence runs and credits, before coverage admission (below). Only
+    parts that would land count, and only they link the chain, so a long unit's far part bridges nothing; the unit's
+    own other parts are members too. Dropped are: a record-origin member, one held for a reason release never takes
+    back, held with no stored reason (nothing shows it will land; it is taken back on its own and held again with its
+    reason stored), unreadable, or kept held by its own deletion rule; and a part already settled, left empty by
+    admission, or kept held by its coverage rule. The chain is rebuilt around the part from what is left
+    (`guard.chain_words`). So a row is not created on words these rules show cannot join it; the races and coverage
+    admission below are what they do not see, and `--drained` names any row left short. The rules run in memory over
     one tombstone, one `created_at` and one span query across the whole chain's window; a full page lands no member. A
     unit beside this run's unedited row joins it and skips the rule. Release counts no words: it takes a scrap hold
     back only when this run's unedited row is beside it, and the unit then joins that row.
@@ -180,8 +186,14 @@ already reached `_target_restorable`. Both now reach the placement check for adm
 The guard adds per decision: one tombstone query, one conversation query by `created_at`, one conversation query
 by span, one jobs query (`state`, `owner_key`, `capture_at` range 30 min either side, 64 rows; existing index) and,
 on the forward path only, one more tombstone, `created_at` and span query across the chain's whole window, and up to
-63 chain members read (each its job, receipt and stored result) until 150 words are counted. Release counts no words
+63 chain members read (each its job, receipt and stored result; the unit's own result again when it is longer than
+120 s) until 150 words are counted. Release counts no words
 and reads no chain members.
+
+Coverage admission (`batch_coverage.admit_projection`) runs after `build_incoming`, so a member's count does not
+see what it would drop from that member. Production is unaffected today:
+`CAPTURE_COVERAGE_MODE` is unset there (shadow) with no serving cohort, and shadow drops nothing. Recheck before
+serving it for an admitted owner.
 
 Two races are accepted. The deletion and coverage reads run just before the assignment transaction and are not
 repeated inside it: a conversation deleted, or one that lands over the capture, between those reads and the commit is
