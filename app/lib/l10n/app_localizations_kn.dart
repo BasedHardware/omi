@@ -292,7 +292,7 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'ಇದು $count ಸಂವಾದನ್ನು ಒಂದಾಗಿ ಸಂಯೋಜಿಸುತ್ತದೆ. ಎಲ್ಲಾ ವಿಷಯವಸ್ತುಗಳು ಮರ್ಜ್ ಮತ್ತು ಪುನರ್ನಿರ್ಮಾಣ ಮಾಡಲಾಗುತ್ತದೆ.';
+    return 'ಇದು $count ಸಂವಾದಗಳನ್ನು ಒಂದಾಗಿ ಸಂಯೋಜಿಸುತ್ತದೆ. ಮೂಲ ಸಂವಾದಗಳನ್ನು ಅಳಿಸಲಾಗುತ್ತದೆ ಮತ್ತು ಅವುಗಳನ್ನು ಮರುಸ್ಥಾಪಿಸಲು ಸಾಧ್ಯವಿಲ್ಲ.';
   }
 
   @override
@@ -15275,6 +15275,19 @@ class AppLocalizationsKn extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'ನಿಮ್ಮ $yearly ವಾರ್ಷಿಕ ಪಾವತಿ ಯಶಸ್ವಿಯಾಗಲಿಲ್ಲ. $date ರಂದು ಅಥವಾ ನಂತರ ನಾವು ನಿಮ್ಮನ್ನು ತಿಂಗಳಿಗೆ $monthly ಬೆಲೆಯ ಮಾಸಿಕ ಯೋಜನೆಗೆ ಬದಲಾಯಿಸುತ್ತೇವೆ. ವಾರ್ಷಿಕ ಯೋಜನೆಯಲ್ಲಿ ಉಳಿಯಲು ನಿಮ್ಮ ಕಾರ್ಡ್ ನವೀಕರಿಸಿ, ಅಥವಾ $settings ನಲ್ಲಿ ರದ್ದುಮಾಡಿ.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'ನೀವು ಈಗ ಮಾಸಿಕ ಯೋಜನೆಯಲ್ಲಿದ್ದೀರಿ';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return '$date ರಂದು $price ವಿಧಿಸಲಾಗಿದೆ ಮತ್ತು ಇದು ಪ್ರತಿ ತಿಂಗಳು ನವೀಕರಣಗೊಳ್ಳುತ್ತದೆ. $settings ನಲ್ಲಿ ರದ್ದುಮಾಡಿ. ಮರುಪಾವತಿಗಾಗಿ $email ಗೆ ಬರೆಯಿರಿ.';
+  }
+
+  @override
   String get trialChargeDeclinedMessage =>
       'ನಿಮ್ಮ Omi ಪ್ಲಾನ್ ಪ್ರಾರಂಭವಾಗಲಿಲ್ಲ. ಅದನ್ನು ಆನ್ ಮಾಡಲು ನಿಮ್ಮ ಕಾರ್ಡ್ ಅನ್ನು ಅಪ್‌ಡೇಟ್ ಮಾಡಿ.';
 
@@ -15979,7 +15992,7 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi ಈಗ ಸಂಭಾಷಣೆಯನ್ನು ರೆಕಾರ್ಡ್ ಮಾಡುತ್ತಿದೆ. ಅದನ್ನು ಮೊದಲು ಮುಗಿಸಿ, ನಂತರ Omi ಗೆ ನಿಮ್ಮ ಧ್ವನಿಯನ್ನು ಕಲಿಸಲು ಹಿಂತಿರುಗಿ.';
+      'Omi ಈಗ ಸಂಭಾಷಣೆಯನ್ನು ರೆಕಾರ್ಡ್ ಮಾಡುತ್ತಿದೆ. ಮುಖಪುಟದ ಮೇಲ್ಭಾಗದಲ್ಲಿ ಅದನ್ನು ತೆರೆಯಿರಿ ಮತ್ತು “ಸಂವಾದ ಆತೊಡೆತು” ಟ್ಯಾಪ್ ಮಾಡಿ, ನಂತರ Omi ಗೆ ನಿಮ್ಮ ಧ್ವನಿಯನ್ನು ಕಲಿಸಲು ಹಿಂತಿರುಗಿ.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -17226,6 +17239,58 @@ class AppLocalizationsKn extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'ಸರಿ. ಶುಕ್ರವಾರ 10 ಗಂಟೆ ಖಾಲಿ ಇದೆ. ಬುಧವಾರದೊಳಗೆ ಕರೆ ಮಾಡಿ, ನಾವು ಅದನ್ನು ಉಳಿಸುತ್ತೇವೆ.';
+
+  @override
+  String phoneOnlySavePreparing(int done, int total) {
+    final intl.NumberFormat doneNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String doneString = doneNumberFormat.format(done);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+
+    return 'ಸಿದ್ಧಪಡಿಸಲಾಗುತ್ತಿದೆ $doneString/$totalString';
+  }
+
+  @override
+  String phoneOnlySavePartial(int saved, int total, int failed) {
+    final intl.NumberFormat savedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String savedString = savedNumberFormat.format(saved);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+    final intl.NumberFormat failedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String failedString = failedNumberFormat.format(failed);
+
+    return 'ಉಳಿಸಲಾಗಿದೆ: $savedString/$totalString ಫೈಲ್‌ಗಳು. ಓದಲಾಗದವು: $failedString.';
+  }
+
+  @override
+  String phoneOnlySaveNoSpace(int gigabytes) {
+    final intl.NumberFormat gigabytesNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String gigabytesString = gigabytesNumberFormat.format(gigabytes);
+
+    return 'ಸಾಕಷ್ಟು ಖಾಲಿ ಸ್ಥಳವಿಲ್ಲ. ಈ ಆಡಿಯೊ ಉಳಿಸಲು ಸುಮಾರು $gigabytesString GB ಖಾಲಿ ಸ್ಥಳ ಬೇಕು.';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count ರೆಕಾರ್ಡಿಂಗ್‌ಗಳನ್ನು ನಿಮ್ಮ ಖಾತೆಗೆ ಹೊಂದಿಸಲು ಸಾಧ್ಯವಿಲ್ಲ',
+      one: '1 ರೆಕಾರ್ಡಿಂಗ್ ಅನ್ನು ನಿಮ್ಮ ಖಾತೆಗೆ ಹೊಂದಿಸಲು ಸಾಧ್ಯವಿಲ್ಲ',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'ಇವು ಈ ಫೋನ್‌ನಲ್ಲಿ ಬಳಸಿದ ಬೇರೆ ಖಾತೆಯವಾಗಿರಬಹುದು.',
+      one: 'ಇದು ಈ ಫೋನ್‌ನಲ್ಲಿ ಬಳಸಿದ ಬೇರೆ ಖಾತೆಯದ್ದಾಗಿರಬಹುದು.',
+    );
+    return '$_temp0';
+  }
 
   @override
   String get phoneOnlyDownloadAll => 'ಎಲ್ಲವನ್ನೂ ಡೌನ್‌ಲೋಡ್ ಮಾಡಿ';

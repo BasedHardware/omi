@@ -291,7 +291,7 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'To bo $count pogovorov kombiniralo v enega. Vsa vsebina bo združena in regenerirana.';
+    return 'To bo združilo $count pogovorov v enega. Izvirni pogovori bodo izbrisani in jih ne bo mogoče obnoviti.';
   }
 
   @override
@@ -15251,6 +15251,19 @@ class AppLocalizationsSl extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'Vaše letno plačilo $yearly ni uspelo. $date ali pozneje vas bomo prestavili na mesečni paket za $monthly na mesec. Posodobite kartico, če želite ostati pri letnem, ali prekličite v $settings.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'Zdaj imate mesečni paket';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return '$date je bilo zaračunano $price, paket se obnavlja mesečno. Prekličite v $settings. Za vračilo pišite na $email.';
+  }
+
+  @override
   String get trialChargeDeclinedMessage => 'Vaš paket Omi se ni začel. Posodobite kartico, da ga vklopite.';
 
   @override
@@ -15953,7 +15966,7 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi trenutno snema pogovor. Najprej ga dokončajte, nato se vrnite in Omi naučite prepoznati svoj glas.';
+      'Omi trenutno snema pogovor. Odprite ga na vrhu zaslona Domov in tapnite »Končaj pogovor«, nato se vrnite in Omi naučite prepoznati svoj glas.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -17196,6 +17209,58 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'Velja. Petek ob 10 je prost. Pokličite do srede in ga zadržimo.';
+
+  @override
+  String phoneOnlySavePreparing(int done, int total) {
+    final intl.NumberFormat doneNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String doneString = doneNumberFormat.format(done);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+
+    return 'Pripravljanje $doneString od $totalString';
+  }
+
+  @override
+  String phoneOnlySavePartial(int saved, int total, int failed) {
+    final intl.NumberFormat savedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String savedString = savedNumberFormat.format(saved);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+    final intl.NumberFormat failedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String failedString = failedNumberFormat.format(failed);
+
+    return 'Shranjeno: $savedString od $totalString datotek. Ni bilo mogoče prebrati: $failedString.';
+  }
+
+  @override
+  String phoneOnlySaveNoSpace(int gigabytes) {
+    final intl.NumberFormat gigabytesNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String gigabytesString = gigabytesNumberFormat.format(gigabytes);
+
+    return 'Ni dovolj prostora. Za shranjevanje tega zvoka potrebujete približno $gigabytesString GB.';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Posnetki, ki jih ni mogoče povezati z vašim računom: $count',
+      one: 'Posnetka ni mogoče povezati z vašim računom',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Morda so iz drugega računa, ki je bil uporabljen v tem telefonu.',
+      one: 'Morda je iz drugega računa, ki je bil uporabljen v tem telefonu.',
+    );
+    return '$_temp0';
+  }
 
   @override
   String get phoneOnlyDownloadAll => 'Prenesite vse';

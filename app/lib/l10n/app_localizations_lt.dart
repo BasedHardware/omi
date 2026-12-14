@@ -291,7 +291,7 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'Bus sujungti $count pokalbiai į vieną. Visas turinys bus sujungtas ir iš naujo sugeneruotas.';
+    return 'Bus sujungti $count pokalbiai į vieną. Pradiniai pokalbiai bus ištrinti ir jų nebus galima atkurti.';
   }
 
   @override
@@ -15247,6 +15247,19 @@ class AppLocalizationsLt extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'Jūsų metinis mokėjimas $yearly nepavyko. $date arba vėliau perkelsime jus į mėnesinį planą už $monthly per mėnesį. Atnaujinkite kortelę, kad liktumėte prie metinio, arba atšaukite čia: $settings.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'Dabar naudojate mėnesinį planą';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return '$date nuskaičiuota $price, planas atnaujinamas kas mėnesį. Atšaukite čia: $settings. Dėl pinigų grąžinimo rašykite $email.';
+  }
+
+  @override
   String get trialChargeDeclinedMessage => 'Jūsų Omi planas neprasidėjo. Atnaujinkite kortelę, kad jį įjungtumėte.';
 
   @override
@@ -15951,7 +15964,7 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi šiuo metu įrašo pokalbį. Pirmiausia jį užbaikite, tada grįžkite mokyti Omi savo balso.';
+      'Omi šiuo metu įrašo pokalbį. Atidarykite jį Pradžios ekrano viršuje ir bakstelėkite „Baigti pokalbį“, tada grįžkite mokyti Omi savo balso.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -17196,6 +17209,58 @@ class AppLocalizationsLt extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'Gerai. Penktadienį 10 val. laisva. Paskambinkite iki trečiadienio ir palaikysime.';
+
+  @override
+  String phoneOnlySavePreparing(int done, int total) {
+    final intl.NumberFormat doneNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String doneString = doneNumberFormat.format(done);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+
+    return 'Ruošiama $doneString iš $totalString';
+  }
+
+  @override
+  String phoneOnlySavePartial(int saved, int total, int failed) {
+    final intl.NumberFormat savedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String savedString = savedNumberFormat.format(saved);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+    final intl.NumberFormat failedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String failedString = failedNumberFormat.format(failed);
+
+    return 'Išsaugota: $savedString iš $totalString failų. Nepavyko perskaityti: $failedString.';
+  }
+
+  @override
+  String phoneOnlySaveNoSpace(int gigabytes) {
+    final intl.NumberFormat gigabytesNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String gigabytesString = gigabytesNumberFormat.format(gigabytes);
+
+    return 'Nepakanka laisvos vietos. Šiam garsui išsaugoti reikia apie $gigabytesString GB.';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Įrašai, kurių nepavyksta susieti su jūsų paskyra: $count',
+      one: 'Įrašo nepavyksta susieti su jūsų paskyra',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Jie gali būti iš kitos paskyros, naudotos šiame telefone.',
+      one: 'Jis gali būti iš kitos paskyros, naudotos šiame telefone.',
+    );
+    return '$_temp0';
+  }
 
   @override
   String get phoneOnlyDownloadAll => 'Atsisiųsti viską';

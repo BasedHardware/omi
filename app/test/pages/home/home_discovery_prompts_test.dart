@@ -28,6 +28,11 @@ const _uid = 'owner';
 const _dismiss = ValueKey('home-setup-dismiss');
 final _today = DateTime(2026, 12, 12, 10);
 
+// Home picks its card from the local day, and the widget rebuilds after mount (late flags,
+// refresh timers), so the whole test runs on [_today]; the real clock would pick the card.
+void _testHome(String description, WidgetTesterCallback body) =>
+    testWidgets(description, (tester) => withClock(Clock.fixed(_today), () => body(tester)));
+
 ActionItemsProvider _tasks({bool partial = false}) => ActionItemsProvider(getActionItems: ({
       int limit = 100,
       int offset = 0,
@@ -115,7 +120,7 @@ void main() {
             ));
   }
 
-  testWidgets('Mac treatment opens the share sheet and then retires the row', (tester) async {
+  _testHome('Mac treatment opens the share sheet and then retires the row', (tester) async {
     await seed(elapsed: 2);
     MethodCall? share;
     final messenger = tester.binding.defaultBinaryMessenger;
@@ -132,7 +137,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('dismissal retires Mac and the control arm never shows it', (tester) async {
+  _testHome('dismissal retires Mac and the control arm never shows it', (tester) async {
     await seed(elapsed: 2);
     await mount(tester, arm: 'control');
     expect(find.text('Get Omi for Mac'), findsNothing);
@@ -145,7 +150,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('Tasks shows the complete count and opens the existing tab', (tester) async {
+  _testHome('Tasks shows the complete count and opens the existing tab', (tester) async {
     await seed(elapsed: 3);
     final tasks = _tasks();
     final home = HomeProvider();
@@ -160,7 +165,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('Tasks stays hidden for a partial page', (tester) async {
+  _testHome('Tasks stays hidden for a partial page', (tester) async {
     await seed(elapsed: 3);
     final tasks = _tasks(partial: true);
     addTearDown(tasks.dispose);
@@ -170,7 +175,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('late flags do not leak the AI card to control, and a fresh off rule restores it', (tester) async {
+  _testHome('late flags do not leak the AI card to control, and a fresh off rule restores it', (tester) async {
     await seed(elapsed: 1, agentEligible: true);
     AgentCardGate.resetInstance(AgentCardGate(hasAnyConnection: () async => false));
     addTearDown(AgentCardGate.resetInstance);
@@ -207,7 +212,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('an eligible tasks control has no exposure until Home is selected', (tester) async {
+  _testHome('an eligible tasks control has no exposure until Home is selected', (tester) async {
     await seed(elapsed: 3);
     final tasks = _tasks();
     final home = HomeProvider()..setIndex(HomeProvider.tasksTab);
@@ -228,7 +233,7 @@ void main() {
   });
 
   if (const String.fromEnvironment('OMI_RENDER_OUTPUT').isNotEmpty) {
-    testWidgets('render Mac prompt in Home', (tester) async {
+    _testHome('render Mac prompt in Home', (tester) async {
       await seed(elapsed: 2);
       await withClock(Clock.fixed(_today), () => pumpHomeShell(tester, brightness: Brightness.light));
       expect(find.text('Get Omi for Mac'), findsOneWidget);
@@ -236,7 +241,7 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     });
 
-    testWidgets('render tasks prompt in Home', (tester) async {
+    _testHome('render tasks prompt in Home', (tester) async {
       await seed(elapsed: 3);
       final tasks = _tasks();
       addTearDown(tasks.dispose);
@@ -251,7 +256,7 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     });
 
-    testWidgets('render Mac row in Settings', (tester) async {
+    _testHome('render Mac row in Settings', (tester) async {
       await seed();
       await pumpRenderApp(
         tester,

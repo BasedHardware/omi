@@ -292,7 +292,7 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'இது $count உரையாடல்களை ஒன்றாக ஒருங்கிணைக்கும். அனைத்து உள்ளடக்கம் ஒருங்கிணைக்கப்பட்டு மீண்டும் உருவாக்கப்படும்.';
+    return 'இது $count உரையாடல்களை ஒன்றாக ஒருங்கிணைக்கும். அசல் உரையாடல்கள் நீக்கப்படும், அவற்றை மீட்டெடுக்க முடியாது.';
   }
 
   @override
@@ -15329,6 +15329,19 @@ class AppLocalizationsTa extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'உங்கள் $yearly ஆண்டுக் கட்டணம் செலுத்தப்படவில்லை. $date அன்று அல்லது அதன் பிறகு, மாதம் $monthly கட்டணத்தில் மாதாந்திரத் திட்டத்திற்கு உங்களை மாற்றுவோம். ஆண்டுத் திட்டத்தில் தொடர உங்கள் கார்டைப் புதுப்பிக்கவும், அல்லது $settings இல் ரத்து செய்யவும்.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'நீங்கள் இப்போது மாதாந்திரத் திட்டத்தில் உள்ளீர்கள்';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return '$date அன்று $price வசூலிக்கப்பட்டது, இது மாதந்தோறும் புதுப்பிக்கப்படும். $settings இல் ரத்து செய்யவும். பணத்தைத் திரும்பப் பெற $email க்கு எழுதவும்.';
+  }
+
+  @override
   String get trialChargeDeclinedMessage =>
       'உங்கள் Omi திட்டம் தொடங்கவில்லை. அதை இயக்க உங்கள் கார்டைப் புதுப்பிக்கவும்.';
 
@@ -16045,7 +16058,7 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi இப்போது உரையாடலைப் பதிவுசெய்கிறது. முதலில் அதை முடித்துவிட்டு, உங்கள் குரலை Omi-க்குக் கற்பிக்க மீண்டும் வாருங்கள்.';
+      'Omi இப்போது உரையாடலைப் பதிவுசெய்கிறது. முகப்பின் மேலே அதைத் திறந்து “உரையாடல் முடிக்கவும்” என்பதைத் தட்டவும், பிறகு உங்கள் குரலை Omi-க்குக் கற்பிக்க மீண்டும் வாருங்கள்.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -17313,6 +17326,58 @@ class AppLocalizationsTa extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'சரி. வெள்ளிக்கிழமை 10 மணி காலியாக உள்ளது. புதன்கிழமைக்குள் அழையுங்கள், நாங்கள் அதை வைத்திருக்கிறோம்.';
+
+  @override
+  String phoneOnlySavePreparing(int done, int total) {
+    final intl.NumberFormat doneNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String doneString = doneNumberFormat.format(done);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+
+    return 'தயாராகிறது $doneString/$totalString';
+  }
+
+  @override
+  String phoneOnlySavePartial(int saved, int total, int failed) {
+    final intl.NumberFormat savedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String savedString = savedNumberFormat.format(saved);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+    final intl.NumberFormat failedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String failedString = failedNumberFormat.format(failed);
+
+    return 'சேமிக்கப்பட்டவை: $savedString/$totalString கோப்புகள். படிக்க முடியாதவை: $failedString.';
+  }
+
+  @override
+  String phoneOnlySaveNoSpace(int gigabytes) {
+    final intl.NumberFormat gigabytesNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String gigabytesString = gigabytesNumberFormat.format(gigabytes);
+
+    return 'போதுமான இடம் இல்லை. இந்த ஆடியோவைச் சேமிக்க சுமார் $gigabytesString GB இடம் தேவை.';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count பதிவுகளை உங்கள் கணக்குடன் பொருத்த முடியவில்லை',
+      one: '1 பதிவை உங்கள் கணக்குடன் பொருத்த முடியவில்லை',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'இவை இந்த ஃபோனில் பயன்படுத்தப்பட்ட வேறொரு கணக்கிலிருந்து வந்திருக்கலாம்.',
+      one: 'இது இந்த ஃபோனில் பயன்படுத்தப்பட்ட வேறொரு கணக்கிலிருந்து வந்திருக்கலாம்.',
+    );
+    return '$_temp0';
+  }
 
   @override
   String get phoneOnlyDownloadAll => 'அனைத்தையும் பதிவிறக்கவும்';

@@ -327,7 +327,7 @@
     "@mergeConversations": {
         "description": "Merge dialog title"
     },
-    "mergeConversationsMessage": "Ovo će kombinovati {count} razgovora u jedan. Sav sadržaj će biti spojen i regenerisan.",
+    "mergeConversationsMessage": "Ovo će kombinovati {count} razgovora u jedan. Originalni razgovori će biti izbrisani i ne mogu se vratiti.",
     "@mergeConversationsMessage": {
         "description": "Merge confirmation message",
         "placeholders": {
@@ -12075,6 +12075,9 @@
     "referralClaimShort": "Preuzmi",
     "paymentDeclinedTitle": "Tvoja kartica je odbijena",
     "paymentDeclinedMonthlyMessage": "Ažuriraj karticu ili vrati {plan} za {price} mjesečno",
+    "paymentDeclinedAutoMonthlyMessage": "Vaše godišnje plaćanje od {yearly} nije prošlo. {date} ili kasnije prebacit ćemo vas na mjesečni plan po cijeni od {monthly} mjesečno. Ažurirajte karticu da ostanete na godišnjem ili otkažite u {settings}.",
+    "monthlyMoveTitle": "Sada ste na mjesečnom planu",
+    "monthlyMoveMessage": "{date} naplaćeno je {price} i plan se obnavlja mjesečno. Otkažite u {settings}. Za povrat novca pišite na {email}.",
     "trialChargeDeclinedMessage": "Vaš Omi plan nije počeo. Ažurirajte karticu da ga uključite.",
     "paymentDeclinedMessage": "Ažuriraj karticu da vratiš {plan}",
     "hasLinkedTasksLabel": "Ima povezane zadatke",
@@ -12294,7 +12297,7 @@
     "firstMemoryFreeTalkPhone": "Samo pričajte. Za sada Omi sluša preko vašeg telefona.",
     "consentPromiseEncrypted": "Šifrovani su tokom prenosa i pohrane.",
     "deviceUploadingQueue": "Otprema se {duration}",
-    "voiceProfileRecordingInProgress": "Omi trenutno snima razgovor. Prvo ga završite, pa se vratite da naučite Omi svom glasu.",
+    "voiceProfileRecordingInProgress": "Omi trenutno snima razgovor. Otvorite ga na vrhu ekrana Početna i dodirnite „Završi razgovor“, pa se vratite da naučite Omi svom glasu.",
     "speakerClipStop": "Zaustavi isječak",
     "localAudioKeepAlwaysSubtitle": "Svaki snimak ostaje na ovom telefonu.",
     "firstMemoryTranscriptPlaceholder": "Vaše riječi će se pojavljivati ovdje dok pričate.",
@@ -12614,6 +12617,11 @@
     "homeSampleConversationLine1": "Zdravo, ovdje stomatološka ordinacija. Moramo pomjeriti vaše čišćenje u četvrtak.",
     "homeSampleConversationLine2": "Petak bi mogao odgovarati. Provjerit ću i nazvati vas.",
     "homeSampleConversationLine3": "Može. Petak u 10 je slobodan. Nazovite do srijede i zadržat ćemo ga.",
+    "phoneOnlySavePreparing": "Priprema {done} od {total}",
+    "phoneOnlySavePartial": "Sačuvano: {saved} od {total} datoteka. Nije moguće pročitati: {failed}.",
+    "phoneOnlySaveNoSpace": "Nema dovoljno slobodnog prostora. Za čuvanje ovog zvuka potrebno je oko {gigabytes} GB.",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{1 snimku nije moguće povezati s vašim računom} other{Snimci koje nije moguće povezati s vašim računom: {count}}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{Možda potiče s drugog računa koji je korišten na ovom telefonu.} other{Možda potiču s drugog računa koji je korišten na ovom telefonu.}}",
     "phoneOnlyDownloadAll": "Preuzmi sve",
     "captureCheckSttKey": "Provjerite API ključ",
     "captureSttAudioRefused": "Dio audija nije prepisan",

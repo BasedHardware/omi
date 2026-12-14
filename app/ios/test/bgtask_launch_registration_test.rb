@@ -50,6 +50,24 @@ class BGTaskLaunchRegistrationTest < Minitest::Test
     assert_operator guard, :<, register
   end
 
+  # Crashlytics 3f625542: OnDeviceParakeet.framework is loaded after launch. Without its own settings it
+  # inherits Pods-Runner's linker flags (-ObjC plus every static pod) and Runner's bridging header, so the
+  # load runs a second copy of each pod's +load and flutter_foreground_task's copy registers its launch
+  # handler again, after launch.
+  def test_on_device_parakeet_framework_links_no_pods
+    project = File.read(File.join(APP_ROOT, 'ios', 'Runner.xcodeproj', 'project.pbxproj'))
+    list = project[%r{buildConfigurationList = (\w+) /\* Build configuration list for PBXNativeTarget "OnDeviceParakeet" \*/}, 1]
+    refute_nil list
+    ids = project[%r{^\t\t#{list} /\*.*?buildConfigurations = \((.*?)\);}m, 1].scan(%r{(\w{24}) /\*}).flatten
+    assert_equal 12, ids.size
+    ids.each do |id|
+      config = project[%r{^\t\t#{id} /\* [^*]+ \*/ = \{\n\t\t\tisa = XCBuildConfiguration;.*?^\t\t\};}m]
+      %w[OTHER_LDFLAGS FRAMEWORK_SEARCH_PATHS LIBRARY_SEARCH_PATHS HEADER_SEARCH_PATHS SWIFT_OBJC_BRIDGING_HEADER].each do |key|
+        assert_includes config, %(#{key} = "";), "OnDeviceParakeet #{config[/name = "?([^";]+)/, 1]} inherits Runner's #{key}"
+      end
+    end
+  end
+
   def test_app_uses_the_vendored_background_service
     pubspec = File.read(File.join(APP_ROOT, 'pubspec.yaml'))
     overrides = pubspec[pubspec.index("\ndependency_overrides:")..]

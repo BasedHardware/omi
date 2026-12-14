@@ -1294,6 +1294,7 @@ class BatchRealtimeWebhookOutcome(StrEnum):
     SKIPPED_NO_CONSUMER = 'skipped_no_consumer'
     SKIPPED_DEDUPE = 'skipped_dedupe'
     DROPPED_FULL = 'dropped_full'
+    DROPPED_SHUTDOWN = 'dropped_shutdown'
     ERROR = 'error'
 
 

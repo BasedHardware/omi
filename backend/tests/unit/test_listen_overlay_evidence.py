@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import re
 import sys
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import subprocess
 
 import pytest
@@ -14,10 +14,58 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPTS = ROOT / '.github/scripts'
+# A cold producer start measures ~1.5-2.2 s wall, 0.65 s of it CPU (macOS, 2026-12-13),
+# because it boots an interpreter and imports yaml plus the listen runtime. CI's shard
+# runs one pytest process per core, so the spawn competes with the whole suite: run
+# 49126037264 attempt 1 shard 5/8 tripped a 5 s bound here and the same commit passed
+# on attempt 2. The budget only has to bound a hang, and this file spawns the producer
+# 16 times in one pytest process, so it also has to stay inside test.sh's 300 s
+# per-file wall: 16 x 15 s = 240 s. That is still 7x the measured cold start.
+SCRIPT_START_SECONDS = 15
 sys.path.insert(0, str(SCRIPTS))
 spec = importlib.util.spec_from_file_location('listen_overlay_evidence', SCRIPTS / 'listen_overlay_evidence.py')
 evidence = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(evidence)
+
+
+def test_evidence_resolves_the_live_slot_and_refuses_an_unfinished_rollout():
+    service = next(url for url, target in evidence.ROUTE_TARGETS.items() if target == evidence.SLOT_B)
+    from scripts.listen_canary_routes import RULE_PATHS
+
+    rule = {'paths': sorted(RULE_PATHS), 'service': service}
+    route = {
+        'name': 'custom-domains-49a4',
+        'fingerprint': 'test',
+        'hostRules': [{'hosts': ['api.omi.me'], 'pathMatcher': 'api'}],
+        'pathMatchers': [{'name': 'api', 'pathRules': [rule]}],
+    }
+    reader = Mock()
+    reader.run.side_effect = [b'', json.dumps(route).encode()]
+    assert evidence.active_target(reader) == evidence.SLOT_B
+    rule['routeAction'] = {'weightedBackendServices': []}
+    reader.run.side_effect = [b'', json.dumps(route).encode()]
+    with pytest.raises(evidence.Refused, match='listen_route'):
+        evidence.active_target(reader)
+    reader.run.side_effect = [b'configmap/listen-weighted-rollout']
+    with pytest.raises(evidence.Refused, match='unfinished_weighted_rollout'):
+        evidence.active_target(reader)
+
+
+def test_slot_b_deploy_argv_uses_the_slot_overlay_before_private_overrides():
+    chart = ROOT / 'backend/charts/backend-listen'
+    values = chart / 'prod_omi_backend_listen_values.yaml'
+    args = evidence.helm_args(
+        chart, values, 'a' * 7, 'based-hardware', 'based-hardware', ['-f', '<private>'], target=evidence.SLOT_B
+    )
+    assert args[5] == evidence.SLOT_B
+    assert args[-6:] == [
+        '-f',
+        str(ROOT / 'backend/deploy/listen-canary-slot-b.values.yaml'),
+        '--set',
+        'autoscaling.enabled=true',
+        '-f',
+        '<private>',
+    ]
 
 
 def deployment(secret='kept-private', *, resource_version='10'):
@@ -681,7 +729,7 @@ def test_real_subprocess_output_is_capped_and_private_error_is_never_echoed(tmp_
             str(tmp_path / 'receipt.json'),
         ],
         capture_output=True,
-        timeout=5,
+        timeout=SCRIPT_START_SECONDS,
         text=True,
     )
     assert result.returncode == 3
@@ -1042,7 +1090,7 @@ def test_ordinary_image_only_request_needs_no_pinned_revision():
         'dispatch_inputs': dict(evidence.DISPATCH_DEFAULTS, expected_sha='b' * 40, image_tag='b' * 7),
         'image': 'gcr.io/based-hardware/backend@sha256:' + 'e' * 64,
         'image_tag': 'b' * 7,
-        'helm_args': list(evidence.OBSERVED_HELM_ARGS),
+        'helm_args': evidence.observed_helm_args(),
         'overlay_updated_at': '',
         'overlay_state': 'references',
         'release_actor': 'release-owner',
@@ -1074,7 +1122,7 @@ def test_image_reference_argv_equals_the_pin_argv(tmp_path, reference, pin):
             [sys.executable, str(SCRIPTS / 'listen_overlay_evidence.py'), 'argv', '--output', str(out), *image],
             check=True,
             capture_output=True,
-            timeout=10,
+            timeout=SCRIPT_START_SECONDS,
         )
         return out.read_text()
 
@@ -1105,7 +1153,7 @@ def test_image_reference_refuses_anything_but_one_listen_reference(tmp_path, ref
         [sys.executable, str(SCRIPTS / 'listen_overlay_evidence.py'), 'argv', '--output', str(out)]
         + ['--image-reference', reference],
         capture_output=True,
-        timeout=10,
+        timeout=SCRIPT_START_SECONDS,
     )
     assert result.returncode != 0 and not out.exists()
 
@@ -1116,7 +1164,7 @@ def test_image_reference_and_image_tag_are_never_combined(tmp_path):
         [sys.executable, str(SCRIPTS / 'listen_overlay_evidence.py'), 'argv', '--output', str(out)]
         + ['--image-tag', 'abcdef1', '--image-reference', 'gcr.io/based-hardware/backend:abcdef1'],
         capture_output=True,
-        timeout=10,
+        timeout=SCRIPT_START_SECONDS,
     )
     assert result.returncode != 0 and not out.exists()
 

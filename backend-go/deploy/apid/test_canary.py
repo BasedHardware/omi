@@ -23,7 +23,17 @@ ENABLED = [
     "--set", "canary.enabled=true,canary.negName=prod-apid-neg,canary.serviceAccountName=apid",
     "--set", "canary.firestoreProject=based-hardware,canary.firestoreDatabase=omi-uc1",
     "--set", "canary.flagsFirestoreProject=based-hardware,canary.flagsFirestoreDatabase=omi-flags",
+    # The backend's existing Redis, wired as the other prod-omi-backend pods wire it.
+    "--set", "redisHostConfigMap.name=prod-omi-backend-config,redisPasswordSecret.name=prod-omi-backend-secrets",
+    "--set-string", "redisPort=13151",
 ]
+REDIS_HOST = {"configMapKeyRef": {"name": "prod-omi-backend-config", "key": "REDIS_DB_HOST"}}
+REDIS_PASSWORD = {"secretKeyRef": {"name": "prod-omi-backend-secrets", "key": "REDIS_DB_PASSWORD"}}
+
+
+def env_of(objects):
+    (container,) = objects["Deployment"]["spec"]["template"]["spec"]["containers"]
+    return {v["name"]: v.get("value", v.get("valueFrom")) for v in container["env"]}
 
 
 def render(*options):
@@ -66,9 +76,9 @@ def test_enabled_publishes_only_the_neg_and_declares_the_stage(weight):
         "--mode=read-only", "--allowlist=desktop,updates", "--listen=0.0.0.0:8080", "--ops-listen=127.0.0.1:9090",
     ]
     assert pod["serviceAccountName"] == "apid" and pod["automountServiceAccountToken"] is False
-    env = {v["name"]: v["value"] for v in container["env"]}
-    assert env == {
-        "OMI_ENV_STAGE": "dev", "REDIS_DB_HOST": "redis-dark", "REDIS_DB_PORT": "6379",
+    assert env_of(objects) == {
+        "OMI_ENV_STAGE": "dev", "REDIS_DB_HOST": REDIS_HOST, "REDIS_DB_PORT": "13151",
+        "REDIS_DB_PASSWORD": REDIS_PASSWORD,
         "FIRESTORE_PROJECT": "based-hardware", "FIRESTORE_DATABASE_ID": "omi-uc1",
         # The maintenance_notice overlay reads the flag store; without it the body loses parity.
         "OMI_FLAGS_FIRESTORE_PROJECT": "based-hardware", "OMI_FLAGS_FIRESTORE_DATABASE": "omi-flags",
@@ -98,6 +108,28 @@ def test_refuses_invalid_route_or_weight(option):
 def test_enabled_canary_requires_every_prerequisite(option):
     assert refuses(*ENABLED, "--set", option)
     assert refuses(*ENABLED, "--set-string", "canary.weight=1")
+
+
+def test_enabled_canary_refuses_the_dark_redis_placeholder():
+    # Without a Redis source the pods would point at a redis-dark that does not exist.
+    unwired = ["--set", "redisHostConfigMap.name=,redisPasswordSecret.name=", "--set-string", "redisPort=6379"]
+    assert refuses(*ENABLED, *unwired)
+    # An explicit host is accepted; the password stays unset without a Secret.
+    env = env_of(render(*ENABLED, *unwired, "--set", "redisHost=redis.internal"))
+    assert env["REDIS_DB_HOST"] == "redis.internal" and env["REDIS_DB_PORT"] == "6379" and "REDIS_DB_PASSWORD" not in env
+
+
+@pytest.mark.parametrize("option", [
+    "redisPort=", "redisPort=0", "redisPort=63a9", "redisPort=65536", "redisHostConfigMap.key=", "redisPasswordSecret.key=",
+])
+def test_refuses_malformed_redis_wiring(option):
+    assert refuses(*ENABLED, "--set-string", option)
+
+
+def test_dark_chart_can_use_the_shared_redis_without_the_canary():
+    env = env_of(render("--set", "redisHostConfigMap.name=prod-omi-backend-config,redisPasswordSecret.name=prod-omi-backend-secrets",
+                        "--set", "redisPort=13151"))
+    assert env == {"OMI_ENV_STAGE": "dev", "REDIS_DB_HOST": REDIS_HOST, "REDIS_DB_PORT": "13151", "REDIS_DB_PASSWORD": REDIS_PASSWORD}
 
 
 def test_enabled_canary_requires_a_pinned_digest():
@@ -164,9 +196,26 @@ def test_plan_refuses_unexpected_live_maps(mutate):
         canary.plan(live, 0, 1)
 
 
+@pytest.mark.parametrize("weight", canary.STAGES)
+def test_plan_refuses_drifted_rollback_destination(weight):
+    rules = [canary.rule(weight)] if weight else []
+    other = canary.ROOT + "other"
+    for live in (
+        snapshot(*rules, default=other),
+        snapshot(*rules, {"paths": ["/v2/desktop/*"], "service": other}),
+    ):
+        with pytest.raises(ValueError, match="does not fall through to the backend incumbent"):
+            canary.current_weight(live)
+        with pytest.raises(ValueError, match="does not fall through to the backend incumbent"):
+            canary.plan(live, weight, 0)
+
+
 def test_more_specific_wildcard_to_incumbent_is_accepted():
     live = snapshot({"paths": ["/v2/desktop/*"], "service": canary.INCUMBENT}, default=canary.ROOT + "other")
     assert canary.current_weight(live) == 0
+    active = apply(live, canary.plan(live, 0, 1))
+    assert canary.current_weight(active) == 1
+    assert apply(active, canary.plan(active, 1, 0)) == live
 
 
 # --- SLO gate --------------------------------------------------------------------------------
@@ -174,7 +223,8 @@ def test_more_specific_wildcard_to_incumbent_is_accepted():
 def observation(weight=1, **changes):
     obs = {
         "path": canary.PATH, "weight": weight, "revisions": [REVISION], "window_minutes": 60,
-        "canary": {"requests": 1000, "status_5xx": 0, "p99_ms": 120, "non_get": {"requests": 3, "status_405": 3}},
+        "canary": {"requests": 1000, "status_5xx": 0, "p99_ms": 120,
+                   "non_get": {"requests": 3, "status_405": 3, "options_status_200_or_400": 0}},
         "incumbent": {"requests": 99000, "status_5xx": 10, "p99_ms": 150},
         "parity": {"samples": 50, "body_mismatches": 0, "header_mismatches": 0,
                    "canary_headers": {"Content-Type": "application/json"}},
@@ -223,11 +273,21 @@ def test_gate_refuses_an_empty_baseline():
     ({"parity__body_mismatches": 1}, "parity"),
     ({"parity__header_mismatches": 1}, "parity"),
     ({"parity__canary_headers": {"content-type": "text/html"}}, "header:content-type"),
-    ({"canary__non_get": {"requests": 2, "status_405": 1}}, "method"),
+    ({"canary__non_get": {"requests": 2, "status_405": 1, "options_status_200_or_400": 0}}, "method"),
 ])
 def test_gate_rolls_back_to_zero_on_any_breach(changes, reason):
     result = canary.gate(observation(**changes), REVISION, 1)
     assert result["decision"] == "ROLLBACK" and result["to_weight"] == 0 and reason in result["reasons"]
+
+
+def test_gate_exempts_preflights_from_the_method_check():
+    # One allowed and one refused preflight, alongside three 405s.
+    obs = observation(canary__non_get={"requests": 5, "status_405": 3, "options_status_200_or_400": 2})
+    assert canary.gate(obs, REVISION, 1) == {"decision": "ADVANCE", "to_weight": 10, "reasons": []}
+
+    # A POST or a plain OPTIONS with an unexpected status is still a breach.
+    obs["canary"]["non_get"]["requests"] += 1
+    assert canary.gate(obs, REVISION, 1) == {"decision": "ROLLBACK", "to_weight": 0, "reasons": ["method"]}
 
 
 def test_gate_rolls_back_even_on_thin_data():

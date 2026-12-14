@@ -291,7 +291,7 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'Ово ће комбиновати $count разговора у један. Сав садржај ће бити спојен и регенерисан.';
+    return 'Ово ће комбиновати $count разговора у један. Оригинални разговори ће бити избрисани и не могу се вратити.';
   }
 
   @override
@@ -15233,6 +15233,19 @@ class AppLocalizationsSr extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'Ваше годишње плаћање од $yearly није прошло. $date или касније пребацићемо вас на месечни план по цени од $monthly месечно. Ажурирајте картицу да останете на годишњем или откажите у $settings.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'Сада сте на месечном плану';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return '$date наплаћено је $price и план се обнавља месечно. Откажите у $settings. За повраћај новца пишите на $email.';
+  }
+
+  @override
   String get trialChargeDeclinedMessage => 'Ваш Omi план није почео. Ажурирајте картицу да бисте га укључили.';
 
   @override
@@ -15935,7 +15948,7 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Оми тренутно снима разговор. Прво га завршите, па се вратите да научите Оми свом гласу.';
+      'Оми тренутно снима разговор. Отворите га на врху екрана Почетна и додирните „Заврши разговор“, па се вратите да научите Оми свом гласу.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -17178,6 +17191,58 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'Може. Петак у 10 је слободан. Позовите до среде и задржаћемо га.';
+
+  @override
+  String phoneOnlySavePreparing(int done, int total) {
+    final intl.NumberFormat doneNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String doneString = doneNumberFormat.format(done);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+
+    return 'Припрема $doneString од $totalString';
+  }
+
+  @override
+  String phoneOnlySavePartial(int saved, int total, int failed) {
+    final intl.NumberFormat savedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String savedString = savedNumberFormat.format(saved);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+    final intl.NumberFormat failedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String failedString = failedNumberFormat.format(failed);
+
+    return 'Сачувано: $savedString од $totalString датотека. Није могуће прочитати: $failedString.';
+  }
+
+  @override
+  String phoneOnlySaveNoSpace(int gigabytes) {
+    final intl.NumberFormat gigabytesNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String gigabytesString = gigabytesNumberFormat.format(gigabytes);
+
+    return 'Нема довољно слободног простора. За чување овог звука потребно је око $gigabytesString GB.';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Снимци које није могуће повезати са вашим налогом: $count',
+      one: '1 снимак није могуће повезати са вашим налогом',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Можда потичу са другог налога који је коришћен на овом телефону.',
+      one: 'Можда потиче са другог налога који је коришћен на овом телефону.',
+    );
+    return '$_temp0';
+  }
 
   @override
   String get phoneOnlyDownloadAll => 'Преузми све';

@@ -684,7 +684,7 @@ def test_write_failure_propagates_after_customer_and_unlock_partial_effects(lane
     assert [name for name, _ in lane.calls] == ['customer', 'conversations', 'memories', 'actions']
 
 
-@pytest.mark.parametrize('kind', ['invoice.payment_failed', 'charge.refunded', 'charge.dispute.created', 'unknown'])
+@pytest.mark.parametrize('kind', ['invoice.payment_failed', 'charge.succeeded', 'charge.dispute.created', 'unknown'])
 def test_unhandled_event_has_no_entitlement_effect(lane, kind):
     lane.event = event(kind, 'active')
     assert run(lane) == {'status': 'success'}
@@ -713,15 +713,64 @@ def test_schedule_event_status_matrix(lane, kind, status, schedule_status):
     if schedule_status == 'active':
         assert lane.calls == []
         return
-    assert lane.current.plan == (PlanType.plus if status in ('active', 'trialing') else PlanType.basic)
+    # A canceled live sub whose latest invoice is paid and whose period is still running keeps the
+    # paid-through grace, the same as the subscription-event path (SCA-8944).
+    keeps_paid = status in ('active', 'trialing', 'canceled')
+    assert lane.current.plan == (PlanType.plus if keeps_paid else PlanType.basic)
     assert (
         lane.current.cancel_at_period_end is True
         if schedule_status == 'canceled'
-        else lane.current.cancel_at_period_end == (status in ('active', 'trialing'))
+        else lane.current.cancel_at_period_end == keeps_paid
     )
     assert [name for name, _ in lane.calls] == ['write', 'credits'] + (
-        ['fair_use'] if schedule_status == 'completed' and status in ('active', 'trialing') else []
+        ['fair_use'] if schedule_status == 'completed' and keeps_paid else []
     )
+
+
+def _schedule_event(schedule_status):
+    return {
+        'type': f'subscription_schedule.{schedule_status}',
+        'data': {
+            'object': {
+                'id': 'sched-fixture',
+                'metadata': {'uid': 'fixture-user'},
+                'status': schedule_status,
+                'subscription': 'sub-current',
+            }
+        },
+    }
+
+
+@pytest.mark.parametrize('schedule_status', ['completed', 'canceled'])
+@pytest.mark.parametrize('latest_invoice', [{'id': 'in-renewal', 'status': 'open'}, None, 'in-missing'])
+def test_schedule_canceled_live_sub_with_unpaid_period_downgrades(lane, monkeypatch, schedule_status, latest_invoice):
+    def retrieve(invoice_id):
+        raise stripe.error.InvalidRequestError('fixture missing', 'id', code='resource_missing')
+
+    monkeypatch.setattr(payment.stripe.Invoice, 'retrieve', retrieve)
+    lane.stripe_obj = event(EVENTS[1], 'canceled')['data']['object']
+    lane.stripe_obj['latest_invoice'] = latest_invoice
+    lane.event = _schedule_event(schedule_status)
+    assert run(lane) == {'status': 'success'}
+    assert lane.current.plan == PlanType.basic
+    assert [name for name, _ in lane.calls] == ['write', 'credits']
+
+
+@pytest.mark.parametrize('schedule_status', ['completed', 'canceled'])
+def test_schedule_canceled_invoice_read_failure_retries_without_downgrade(lane, monkeypatch, schedule_status):
+    def retrieve(invoice_id):
+        raise stripe.error.APIConnectionError('fixture outage')
+
+    monkeypatch.setattr(payment.stripe.Invoice, 'retrieve', retrieve)
+    lane.current = _live_paid()
+    lane.stripe_obj = event(EVENTS[1], 'canceled')['data']['object']
+    lane.stripe_obj['latest_invoice'] = 'in-renewal'
+    lane.event = _schedule_event(schedule_status)
+    with pytest.raises(HTTPException) as raised:
+        run(lane)
+    assert raised.value.status_code == 503
+    assert lane.current == _live_paid()
+    assert lane.calls == []
 
 
 def test_schedule_write_failure_is_currently_acknowledged(lane):
@@ -1082,7 +1131,9 @@ def test_schedule_currently_overwrites_different_valid_paid_subscription(lane, s
         },
     }
     run(lane)
-    assert lane.current.plan == PlanType.basic
+    # Known residual: schedule_transition runs no different-id shield, so the old sub still overwrites the
+    # stored row. Since SCA-8944 its paid, still-running period keeps the old sub's paid-through grace.
+    assert lane.current.plan == PlanType.plus
     assert lane.current.stripe_subscription_id == 'sub-old'
 
 
@@ -1451,3 +1502,230 @@ def test_late_paid_restore_uses_customer_lookup_and_newer_invoice_shape(lane, mo
     }
     run(lane)
     assert lane.current.plan == PlanType.unlimited_v2
+
+
+# ── A refund of the canceled period ends the grace (Support cancels, then refunds) ─────
+
+DAY = 86400
+YEAR_START, YEAR_END = NOW - 30 * DAY, NOW + 335 * DAY
+YEAR_PAID = 26991
+
+
+@pytest.fixture
+def refunds(lane, monkeypatch):
+    state = SimpleNamespace(amount_paid=YEAR_PAID, refunded=0, credit_notes=0, reads=[])
+
+    def invoice(invoice_id):
+        state.reads.append(invoice_id)
+        return stripe.Invoice.construct_from(
+            {
+                'id': invoice_id,
+                'status': 'paid',
+                'subscription': 'sub-current',
+                'amount_paid': state.amount_paid,
+                'charge': 'ch-year' if state.amount_paid else None,
+                'post_payment_credit_notes_amount': state.credit_notes,
+            },
+            'fixture',
+        )
+
+    def charge(charge_id):
+        state.reads.append(charge_id)
+        return stripe.Charge.construct_from({'id': charge_id, 'amount_refunded': state.refunded}, 'fixture')
+
+    monkeypatch.setattr(payment.stripe.Invoice, 'retrieve', invoice)
+    monkeypatch.setattr(payment.stripe.Charge, 'retrieve', charge)
+    return state
+
+
+def _yearly(status='canceled', ended_at=NOW - 60, latest_invoice='in-year'):
+    obj = event('customer.subscription.deleted', status, PlanType.unlimited_v2)['data']['object']
+    obj.update(current_period_start=YEAR_START, current_period_end=YEAR_END, latest_invoice=latest_invoice)
+    if status == 'canceled':
+        obj.update(ended_at=ended_at, canceled_at=ended_at, cancel_at_period_end=False)
+    return obj
+
+
+def _deleted(obj):
+    return {'id': 'evt-deleted', 'type': 'customer.subscription.deleted', 'created': NOW, 'data': {'object': obj}}
+
+
+def _refund_event(kind, invoice='in-year'):
+    obj = {'id': 'ch-year', 'object': 'charge', 'invoice': invoice}
+    if kind == 'credit_note.created':
+        obj = {'id': 'cn-year', 'object': 'credit_note', 'invoice': invoice}
+    return {'id': 'evt-refund', 'type': kind, 'created': NOW, 'data': {'object': obj}}
+
+
+def _graced(lane):
+    lane.event = _deleted(_yearly())
+    assert run(lane) == {'status': 'success'}
+    assert lane.current.plan == PlanType.unlimited_v2
+    assert lane.current.current_period_end == YEAR_END
+    lane.calls.clear()
+    lane.stripe_obj = _yearly()
+    return lane.current
+
+
+def test_immediate_cancel_with_the_period_refunded_drops_to_free(lane, refunds):
+    refunds.refunded = YEAR_PAID
+    lane.event = _deleted(_yearly())
+    assert run(lane) == {'status': 'success'}
+    assert lane.current.plan == PlanType.basic
+    assert lane.current.cancel_at_period_end is False
+    assert refunds.reads == ['in-year', 'ch-year']
+    assert 'conversations' not in [name for name, _ in lane.calls]
+
+
+@pytest.mark.parametrize('kind', ['charge.refunded', 'credit_note.created'])
+def test_refund_after_the_deleted_event_ends_the_grace_once(lane, refunds, kind):
+    _graced(lane)
+    if kind == 'charge.refunded':
+        refunds.refunded = YEAR_PAID
+    else:
+        refunds.credit_notes = YEAR_PAID
+    lane.event = _refund_event(kind)
+    assert run(lane) == {'status': 'success'}
+    assert lane.current.plan == PlanType.basic
+    assert lane.current.stripe_subscription_id == 'sub-current'
+    assert lane.current.limits == PlanLimits(transcription_seconds=7)
+    assert [name for name, _ in lane.calls] == ['write', 'credits']
+    lane.calls.clear()
+    assert run(lane) == {'status': 'success'}  # redelivery: the stored row is no longer a grace
+    assert lane.calls == []
+
+
+@pytest.mark.parametrize(
+    'refunded,keeps_paid',
+    [
+        (7091, True),  # a price correction: the rest of the year is still paid for
+        (24000, True),
+        (YEAR_PAID * (YEAR_END - NOW + 60) // (YEAR_END - YEAR_START), False),  # Stripe's prorated refund
+        (YEAR_PAID, False),
+    ],
+)
+@pytest.mark.parametrize('refund_first', [True, False])
+def test_partial_refund_ends_the_grace_only_when_it_covers_the_time_left(
+    lane, refunds, refunded, keeps_paid, refund_first
+):
+    if refund_first:
+        refunds.refunded = refunded
+        lane.event = _deleted(_yearly())
+    else:
+        _graced(lane)
+        refunds.refunded = refunded
+        lane.event = _refund_event('charge.refunded')
+    run(lane)
+    assert lane.current.plan == (PlanType.unlimited_v2 if keeps_paid else PlanType.basic)
+    if keeps_paid:
+        assert lane.current.current_period_end == YEAR_END
+
+
+def test_zero_invoice_cancel_keeps_todays_grace_without_a_charge_read(lane, refunds):
+    refunds.amount_paid = 0
+    _graced(lane)
+    assert refunds.reads == ['in-year']
+    lane.event = _refund_event('credit_note.created')
+    run(lane)
+    assert lane.current.plan == PlanType.unlimited_v2
+    assert lane.calls == []
+
+
+def test_refund_on_a_period_end_cancel_leaves_the_active_plan(lane, refunds):
+    lane.stripe_obj = _yearly(status='active')
+    lane.event = {'id': 'evt-up', 'type': 'customer.subscription.updated', 'data': {'object': _yearly('active')}}
+    run(lane)
+    before = lane.current
+    assert before.plan == PlanType.unlimited_v2
+    lane.calls.clear()
+    refunds.refunded = YEAR_PAID
+    lane.event = _refund_event('charge.refunded')
+    assert run(lane) == {'status': 'success'}
+    assert lane.current == before
+    assert lane.calls == []
+
+
+def test_refund_of_an_older_invoice_leaves_the_grace(lane, refunds):
+    graced = _graced(lane)
+    refunds.refunded = YEAR_PAID
+    lane.event = _refund_event('charge.refunded', invoice='in-older')
+    run(lane)
+    assert lane.current == graced
+    assert lane.calls == []
+
+
+def test_refund_never_touches_a_stored_replacement_subscription(lane, refunds):
+    lane.current = _stored_paid(sub_id='sub-replacement')
+    before = lane.current
+    refunds.refunded = YEAR_PAID
+    lane.stripe_obj = _yearly()
+    lane.event = _refund_event('charge.refunded')
+    run(lane)
+    assert lane.current == before
+    assert lane.calls == []
+    lane.event = _deleted(_yearly())  # the stale-downgrade shield still wins for the deleted event
+    run(lane)
+    assert lane.current == before
+
+
+def test_refund_leaves_the_grace_while_stripe_lists_another_active_paid_subscription(lane, refunds):
+    graced = _graced(lane)
+    lane.replacement = Subscription(plan=PlanType.operator, stripe_subscription_id='sub-new')
+    refunds.refunded = YEAR_PAID
+    lane.event = _refund_event('charge.refunded')
+    run(lane)
+    assert lane.current == graced
+    assert lane.calls == []
+
+
+def test_refund_read_failure_retries_instead_of_guessing(lane, refunds, monkeypatch):
+    graced = _graced(lane)
+
+    def retrieve(_charge_id):
+        raise stripe.error.APIConnectionError('fixture outage')
+
+    monkeypatch.setattr(payment.stripe.Charge, 'retrieve', retrieve)
+    lane.event = _refund_event('charge.refunded')
+    with pytest.raises(stripe.error.APIConnectionError):
+        run(lane)
+    assert lane.current == graced
+    assert lane.calls == []
+
+
+def test_refund_respects_pending_account_deletion(lane, refunds):
+    graced = _graced(lane)
+    lane.deletion_blocked = True
+    refunds.refunded = YEAR_PAID
+    lane.event = _refund_event('charge.refunded')
+    assert run(lane)['message'] == 'Account deletion is in progress.'
+    assert lane.current == graced
+    assert 'write' not in [name for name, _ in lane.calls]
+
+
+def test_refund_without_an_invoice_reads_nothing(lane, refunds):
+    lane.event = _refund_event('charge.refunded', invoice=None)
+    assert run(lane) == {'status': 'success'}
+    assert refunds.reads == []
+    assert lane.calls == []
+
+
+def test_late_paid_redelivery_after_a_refund_does_not_restore_the_grace(lane, refunds):
+    lane.current = _stored_basic()
+    refunds.refunded = YEAR_PAID
+    lane.stripe_obj = _yearly()
+    lane.event = {
+        'id': 'evt-invoice',
+        'type': 'invoice.paid',
+        'data': {
+            'object': {
+                'id': 'in-year',
+                'subscription': 'sub-current',
+                'status': 'paid',
+                'amount_paid': YEAR_PAID,
+                'charge': 'ch-year',
+            }
+        },
+    }
+    run(lane)
+    assert lane.current == _stored_basic()
+    assert lane.calls == []

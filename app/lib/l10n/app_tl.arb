@@ -327,7 +327,7 @@
     "@mergeConversations": {
         "description": "Merge dialog title"
     },
-    "mergeConversationsMessage": "Ito ay pagsasama ng {count} pag-uusap sa isa. Lahat ng nilalaman ay pagsasama at muling bubuo.",
+    "mergeConversationsMessage": "Pagsasamahin nito ang {count} pag-uusap sa isa. Buburahin ang mga orihinal na pag-uusap at hindi na maibabalik.",
     "@mergeConversationsMessage": {
         "description": "Merge confirmation message",
         "placeholders": {
@@ -12075,6 +12075,9 @@
     "referralClaimShort": "Kunin",
     "paymentDeclinedTitle": "Tinanggihan ang iyong card",
     "paymentDeclinedMonthlyMessage": "I-update ang card, o ibalik ang {plan} sa {price} bawat buwan",
+    "paymentDeclinedAutoMonthlyMessage": "Hindi natuloy ang taunang bayad mong {yearly}. Sa {date} o pagkatapos nito, ililipat ka namin sa buwanang plan sa halagang {monthly} kada buwan. I-update ang card mo para manatili sa taunang plan, o mag-cancel sa {settings}.",
+    "monthlyMoveTitle": "Nasa buwanang plan ka na ngayon",
+    "monthlyMoveMessage": "Noong {date}, siningil ang {price} at nagre-renew ito buwan-buwan. Mag-cancel sa {settings}. Para sa refund, sumulat sa {email}.",
     "trialChargeDeclinedMessage": "Hindi nagsimula ang iyong Omi plan. I-update ang iyong card para i-on ito.",
     "paymentDeclinedMessage": "I-update ang card para maibalik ang {plan}",
     "hasLinkedTasksLabel": "May mga naka-link na gawain",
@@ -12294,7 +12297,7 @@
     "firstMemoryFreeTalkPhone": "Magsalita ka lang. Sa ngayon, nakikinig ang Omi gamit ang phone mo.",
     "consentPromiseEncrypted": "Naka-encrypt habang ipinapadala at nakaimbak.",
     "deviceUploadingQueue": "Nag-a-upload ng {duration}",
-    "voiceProfileRecordingInProgress": "Nagre-record ng pag-uusap ang Omi ngayon. Tapusin muna ito, saka bumalik para ituro sa Omi ang boses mo.",
+    "voiceProfileRecordingInProgress": "Nagre-record ng pag-uusap ang Omi ngayon. Buksan ito sa itaas ng Home at i-tap ang “Tapusin ang Pag-uusap”, saka bumalik para ituro sa Omi ang boses mo.",
     "speakerClipStop": "Ihinto ang clip",
     "localAudioKeepAlwaysSubtitle": "Nananatili sa phone na ito ang bawat recording.",
     "firstMemoryTranscriptPlaceholder": "Lalabas dito ang mga sinasabi mo habang nagsasalita ka.",
@@ -12614,6 +12617,11 @@
     "homeSampleConversationLine1": "Hello, taga-dental clinic po ito. Kailangan po naming ilipat ang paglilinis ninyo sa Huwebes.",
     "homeSampleConversationLine2": "Puwede siguro sa Biyernes. Titingnan ko at tatawag ako ulit.",
     "homeSampleConversationLine3": "Sige po. Bakante ang Biyernes ng 10. Tumawag po kayo bago mag-Miyerkules at itatabi namin.",
+    "phoneOnlySavePreparing": "Inihahanda ang {done} sa {total}",
+    "phoneOnlySavePartial": "Na-save ang {saved} sa {total} file. Hindi nabasa ang {failed}.",
+    "phoneOnlySaveNoSpace": "Kulang ang libreng espasyo. Kailangan ng mga {gigabytes} GB na libreng espasyo para i-save ang audio na ito.",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{Hindi maitugma sa account mo ang 1 recording} other{Hindi maitugma sa account mo ang {count} recording}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{Maaaring galing ito sa ibang account na ginamit sa teleponong ito.} other{Maaaring galing ang mga ito sa ibang account na ginamit sa teleponong ito.}}",
     "phoneOnlyDownloadAll": "I-download lahat",
     "captureCheckSttKey": "Suriin ang API key",
     "captureSttAudioRefused": "May audio na hindi na-transcribe",

@@ -333,6 +333,7 @@ def test_account_wipe_drops_a_late_index_document(monkeypatch):
     monkeypatch.setattr(batch_pipeline_purge, 'purge_batch_owner', lambda uid: None)
     monkeypatch.setattr(user_data_deletion, 'search_apps_db', lambda uid, *, my_apps: [])
     monkeypatch.setattr(user_data_deletion, 'get_data_plane_firestore_client', lambda: MagicMock())
+    monkeypatch.setattr(user_data_deletion, 'purge_plugin_user_state', lambda *_a: None)
     deleted = []
     user_ref = SimpleNamespace(
         get=lambda: SimpleNamespace(exists=False),
@@ -365,6 +366,7 @@ def test_account_wipe_erases_head_recreated_after_state_collection(monkeypatch, 
     monkeypatch.setattr(batch_pipeline_purge, 'purge_batch_owner', lambda uid: None)
     monkeypatch.setattr(user_data_deletion, 'search_apps_db', lambda uid, *, my_apps: [])
     monkeypatch.setattr(user_data_deletion, 'get_data_plane_firestore_client', lambda: MagicMock())
+    monkeypatch.setattr(user_data_deletion, 'purge_plugin_user_state', lambda *_a: None)
     memory_head = ('memory_state', user_data_deletion.RELEASED_MEMORY_CHANGE_HEAD)
     list_heads = (('list_serving_versions', 'conversations'), ('list_serving_versions', 'action_items'))
     rows = {memory_head, *list_heads}

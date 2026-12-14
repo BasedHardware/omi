@@ -29,7 +29,7 @@ from uuid import NAMESPACE_URL, uuid5
 
 from google.cloud.firestore_v1 import FieldFilter
 
-from utils.conversations import end_checkpoint
+from utils.conversations import end_checkpoint, speaker_budget
 from config import reliability_experiments
 from config.conversations_v3 import (
     multipart_backfill_bound,
@@ -2389,6 +2389,8 @@ async def summarise(uid, cid, lane=handoff.BACKGROUND):
             pass_budget.admit_expensive_work(models.SUMMARY_REQUEST_TIMEOUT_SECONDS)
             lane_args = {'lane': lane} if lane != handoff.BACKGROUND else {}
             result = await _process_leased(uid, current, token, **lane_args)
+            if result != NOT_BEGUN:
+                pass_budget.settled()
     except FinalizationOwnedElsewhere:
         return 'done'
     except Conflict as error:
@@ -2421,9 +2423,10 @@ async def drain_processing(uid, lane=handoff.BACKGROUND):
     """
     pass_budget.checkpoint()
     rows = await run_blocking(db_executor, pending_processing, uid)
-    if lane == handoff.USER:
-        # The user is waiting for these; nothing else of the owner's runs in this task before them.
-        rows = sorted(rows, key=lambda row: not (row is not None and policy.manual_intent(row)))
+    # The user is waiting for the conversations they ended: on every lane they run first. A pass that spends its
+    # budget re-queues at once (routers/conversations_v3_tasks.py), so an End that lands during a backlog is
+    # written by the next pass instead of behind the backlog.
+    rows = sorted(rows, key=lambda row: not (row is not None and policy.manual_intent(row)))
     memory_owed = False
     for row in rows:
         if row is None or not python_owns_finalization(row):
@@ -2601,6 +2604,7 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
                 fence.writer(uid, row['id'], token, native_binding=row.get(policy.NATIVE_MANUAL_BINDING)),
                 models.notes_mode(uid, backfilled=bool(row.get('backfilled')), background_lease=summary_lease),
                 live_tail.summarising(tail_text),
+                speaker_budget.path('end' if manual else 'backfill' if row.get('backfilled') else 'summary'),
             ):
                 result = process_conversation(
                     uid,

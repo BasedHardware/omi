@@ -3762,7 +3762,7 @@ def test_prod_experiment_capture_token_is_only_on_the_notifications_job():
         assert name not in job_env and name not in job_secrets, name
     assert job_env['OMI_FLAGS_FIRESTORE_PROJECT']['value'] == 'based-hardware'
     assert job_env['OMI_FLAGS_FIRESTORE_DATABASE']['value'] == 'omi-flags'
-    assert job_env['FIRST_WEEK_SILENCE_PUSH_MODE']['value'] == 'dry_run'
+    assert job_env['FIRST_WEEK_SILENCE_PUSH_MODE']['value'] == 'on'
     assert job_env['SKIP_DAY_SILENCE_PUSH_MODE']['value'] == 'dry_run'
 
     classification = json.loads((ROOT.parent / 'config/deployment-setting-classification.json').read_text())
@@ -3882,7 +3882,7 @@ def test_gateway_chart_drift_fails_for_each_missing_manifest_key(stage, tmp_path
 @pytest.mark.parametrize(
     'name,entry,message',
     [
-        ('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', {'value': 'on'}, 'value mismatch'),
+        ('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', {'value': 'off'}, 'value mismatch'),
         (
             'PROACTIVITY_REDIS_PASSWORD',
             {'valueFrom': {'secretKeyRef': {'name': 'other', 'key': 'X'}}},

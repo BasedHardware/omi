@@ -678,6 +678,14 @@ backend-sync-backfill, backend-integration, pusher and backend-listen. The conte
 `event=action_item_identity mode=preserve` log and `omi_action_item_refresh_total`
 count kept_existing, added_new, transferred_from_donor, skipped_duplicate and disabled.
 
+Automatic export on first processing and on refresh skips conversations that ended more
+than 7 days ago, judged by the conversation's own clock (`recorded_end`, else
+`finished_at`, else `started_at`), never processing time. Tasks stay in Omi; manual
+creation and manual export are unaffected; an untrusted or unreadable clock exports as
+before. `ACTION_ITEM_AUTO_EXPORT_AGE_GUARD_ENABLED` (default on) turns the guard off.
+Skips log `event=task_auto_export outcome=skipped_old` and count
+`omi_task_auto_export_skipped_total{path}`.
+
 For N existing rows and A additions, reconciliation reads two control/conversation
 documents, N projected query results and N full rows, plus A collision reads; it writes
 A new tasks and one receipt. An empty query is billed at least one read. Pending P
@@ -1039,8 +1047,16 @@ worker with a current lease, supports `processing`. A terminal sibling or
 conversation failure keeps its existing presentation. Missing evidence leaves
 the previous presentation in place. The API reads authoritative Firestore jobs
 because the sampled job-store mirror cannot confirm current admission. The
-lookup makes no writes and grants no admission. Legacy clients still receive
-`transcription_wait` as an age signal.
+lookup makes no writes and grants no admission.
+
+The conversation list and detail use `transcription_wait: overdue` for an
+expired wait without a failure receipt. When
+`CONVERSATION_PENDING_TRANSCRIPTION_RETRY_ENABLED` is on, batch captures covered
+by the pending-transcription retry guard carry `transcription_wait: failed` if
+they have an upload failure, a dead-letter receipt, or a stored failed status.
+This includes captures with a user title, which keep their title. The app can
+suppress the summary retry before a tap. A retry still returns HTTP 409
+`transcription_pending` for those captures.
 
 `HOME_TRANSCRIPTION_SEAL_WAIT_ENABLED` defaults on. With the queue hold on,
 the effective anchor is the later of that original pending clock and

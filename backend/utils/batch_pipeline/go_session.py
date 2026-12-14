@@ -232,13 +232,19 @@ def status(uid, handle):
     return reply
 
 
+class GoEpochDraining(GoAdmissionUnavailable):
+    """Workerd acknowledged the seal but still has work in this epoch."""
+
+
 def sealed_receipts(uid, epoch, after):
     if type(epoch) is not int or not 0 < epoch < 2**63 - 1:
         raise ValueError('invalid Go Batch engine epoch')
     reply = _call('POST', '/internal/batch/session-seal', uid, _json_bytes({'epoch': epoch, 'after': after}))
     if (
         reply is None
+        or type(reply.get('version')) is not int
         or reply.get('version') != 1
+        or type(reply.get('epoch')) is not int
         or reply.get('epoch') != epoch
         or type(reply.get('drained')) is not bool
         or not isinstance(reply.get('receipts'), list)
@@ -246,7 +252,9 @@ def sealed_receipts(uid, epoch, after):
     ):
         raise GoAdmissionUnavailable('session seal receipt mismatch')
     if not reply['drained']:
-        raise GoAdmissionUnavailable('Go Batch custody still draining')
+        if reply['receipts']:
+            raise GoAdmissionUnavailable('session seal receipt mismatch')
+        raise GoEpochDraining('Go Batch custody still draining')
     receipts = []
     for row in reply['receipts']:
         if (

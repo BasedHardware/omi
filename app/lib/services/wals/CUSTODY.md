@@ -568,7 +568,12 @@ if the server rejects a later attempt past its lookback, the existing
 failed, and every audio byte remains retained until explicit user deletion.
 
 At most 200 oldest eligible files enter `miss` custody per pass, at most 400 per
-rolling 24 hours, and pending rows across all buckets never rise above 720.
+rolling 24 hours, and rows this phone may still upload (`inProgress`, `miss`,
+`uploadRejected`) across all buckets never rise above 720. `uploaded` rows do not
+count: the server already holds their bytes and owes only a verdict, and a server
+processing backlog must not stop adoption while orphans age out. Terminal rows
+(`corrupted`, `outsideRecoveryWindow`, `unsupportedAudio`) never upload again and
+do not count either.
 Timestamped reservations fsync to a device-local budget file before row admission; a crash/failure may spend budget
 without adoption, conservatively delaying the next pass. A torn budget blocks
 adoption; logout cannot clear this budget with account preferences. Each nonempty pass
@@ -642,7 +647,11 @@ surfaced as its held rows; `owner_unknown` remains an aggregate diagnostic.
 Save All, the phone's one audio export, also saves them as WAV files (David's 2026-12-08
 decision for REQ-004, SCA-8066). `orphan_audio_export.dart` takes its own read-only census:
 it adopts nothing, spends no recovery budget, writes no dry-run report, reclaim journal or
-frame cache, and the files stay where they are with their custody unchanged.
+frame cache, and the files stay where they are with their custody unchanged. Audio only a
+quarantined index lists is exported unless that index names another account for it. Only a
+quarantined row naming the signed-in account proves a file is theirs; every other exported
+file (`owner_unknown`, unadopted batch, unowned quarantined row) may be another account's, so
+Save All asks once, with their count, before building any WAV, and Cancel saves nothing.
 
 ## Stranded orphan reclaim
 

@@ -109,3 +109,56 @@ enum OmiAccessoryMigrationPolicy {
         return presented || timedOut ? current + 1 : current
     }
 }
+
+/// What one pick's discovery found, as bounded, id-free counts reported with the pick result
+/// (`discovery`). Below iOS 26.1 the sheet lists its finds itself and the app sees none of them
+/// (`filtered` false).
+struct OmiAccessoryDiscoverySummary {
+    static let cap = 50
+
+    var filtered = false
+    /// Discovery events the pick received.
+    private(set) var found = 0
+    /// Per catalog entry (`OmiAccessoryCatalog.Entry.key`) and per descriptor kind.
+    private(set) var byEntry: [String: Int] = [:]
+    private(set) var byKind: [String: Int] = [:]
+    /// Limitless finds whose advertisement, as iOS hands it to the app, lists the Limitless service, and
+    /// those whose advertisement does not.
+    private(set) var limitlessAdService = 0
+    private(set) var limitlessAdNoService = 0
+    /// Rows on the sheet after the last update.
+    var rows = 0
+
+    init(filtered: Bool = false) { self.filtered = filtered }
+
+    /// [limitlessService] is nil for a find that is not a Limitless Pendant.
+    mutating func record(entryKey: String?, kind: String, limitlessService: Bool?) {
+        found = min(found + 1, Self.cap)
+        if let entryKey { byEntry[entryKey] = min((byEntry[entryKey] ?? 0) + 1, Self.cap) }
+        byKind[kind] = min((byKind[kind] ?? 0) + 1, Self.cap)
+        switch limitlessService {
+        case true?: limitlessAdService = min(limitlessAdService + 1, Self.cap)
+        case false?: limitlessAdNoService = min(limitlessAdNoService + 1, Self.cap)
+        case nil: break
+        }
+    }
+
+    var payload: [String: Any] {
+        [
+            "filtered": filtered,
+            "found": found,
+            "rows": min(max(rows, 0), Self.cap),
+            "byEntry": byEntry,
+            "byKind": byKind,
+            "limitlessAdService": limitlessAdService,
+            "limitlessAdNoService": limitlessAdNoService,
+        ]
+    }
+
+    /// One line for the shared debug log: counts only.
+    var trace: String {
+        let kinds = byKind.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ",")
+        let entries = byEntry.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ",")
+        return "pick_discovery filtered=\(filtered) found=\(found) rows=\(rows) kinds=[\(kinds)] entries=[\(entries)] limitless_ad_service=\(limitlessAdService) limitless_ad_no_service=\(limitlessAdNoService)"
+    }
+}
