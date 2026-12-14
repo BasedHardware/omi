@@ -1,7 +1,6 @@
 """Memory tool handlers for the hosted MCP server."""
 
 import logging
-import re
 import time
 from typing import Any, Dict, List, Optional, Tuple, cast
 
@@ -777,71 +776,9 @@ def search_memories(
     return localize_timestamps(result, zone) if zone is not None else result
 
 
-_SEARCH_WORD_RE = re.compile(r"[^\W_]+")
-_SEARCH_MIN_WORD_LENGTH = 3
-_SEARCH_RECENT_WINDOW = 100
-
-
-def _search_words(text: Any) -> List[str]:
-    """Unique case-folded whole words long enough to identify a memory."""
-    words = _SEARCH_WORD_RE.findall(str(text or "").casefold())
-    return list(dict.fromkeys(word for word in words if len(word) >= _SEARCH_MIN_WORD_LENGTH))
-
-
-def _recent_exact_word_matches(uid: str, query: str, *, limit: int) -> List[Dict[str, Any]]:
-    """Newest listed memories whose text contains every word of the query.
-
-    The keyword and vector indexes are filled after the write, so a memory can
-    be listed before search can find it. Reading the same bounded newest-updated
-    window as get_memories keeps an exact word of a saved memory findable.
-    """
-    words = _search_words(query)
-    if not words:
-        return []
-    source = MemoryService(db_client=db).read(
-        uid,
-        limit=_SEARCH_RECENT_WINDOW,
-        offset=0,
-        budget=ListReadBudget(deadline_monotonic=time.monotonic() + LIST_READ_DEFAULT_BUDGET_SECONDS),
-    )
-    listed = filter_and_sort_memories(
-        [memory.model_dump(mode='json') for memory in source],
-        include_activity=False,
-        include_sensitive=True,
-        sort="updated_desc",
-    )
-    matches: List[Dict[str, Any]] = []
-    for memory in listed:
-        if memory.get("is_locked") or memory.get("user_review") is False or memory.get("invalid_at") is not None:
-            continue
-        memory_id = memory.get("id")
-        content = memory.get("content")
-        if not memory_id or not isinstance(content, str):
-            continue
-        if not set(words).issubset(_SEARCH_WORD_RE.findall(content.casefold())):
-            continue
-        category = memory.get("category")
-        matches.append(
-            {
-                "id": str(memory_id),
-                "content": content,
-                "category": str(getattr(category, "value", category) or "other"),
-                "relevance_score": 1.0,
-                **_memory_search_fields(memory),
-            }
-        )
-        if len(matches) >= limit:
-            break
-    return matches
-
-
 def search_memories_core(uid: str, query: str, *, limit: int) -> Dict[str, Any]:
     """Shared authorized-by-caller search; eligibility remains in MemoryService."""
-    indexed = MemoryService(db_client=db).search_mcp(uid, query, limit=limit, project_fields=_memory_search_fields)
-    capped = max(1, min(limit, 20))
-    exact = _recent_exact_word_matches(uid, query, limit=capped)
-    exact_ids = {row["id"] for row in exact}
-    rows = (exact + [row for row in indexed if row.get("id") not in exact_ids])[:capped] if exact else indexed
+    rows = MemoryService(db_client=db).search_mcp(uid, query, limit=limit, project_fields=_memory_search_fields)
     result = {"memories": rows, "effective_limit": min(limit, 20), "search_coverage": "eligible_indexed_memories"}
     if not rows:
         result["message"] = "No eligible indexed matches. This does not establish absence; use the memory list."

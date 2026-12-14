@@ -7,6 +7,7 @@ import copy
 import hashlib
 import json
 import logging
+import re
 import secrets
 import time
 from contextlib import contextmanager, nullcontext
@@ -1150,6 +1151,49 @@ def read_canonical_scan_page(
     return slots, exhausted
 
 
+_RECENT_SEARCH_WORD_RE = re.compile(r"[^\W_]+")
+_RECENT_SEARCH_MIN_WORD_LENGTH = 3
+_RECENT_SEARCH_SCAN_LIMIT = 100
+
+
+def _recent_exact_word_memory_ids(
+    uid: str,
+    query: str,
+    *,
+    limit: int,
+    db_client: Any,
+    device_scope_request: Optional[DeviceScopeRequest],
+    budget: Optional[ListReadBudget],
+    as_of: Optional[datetime],
+) -> List[str]:
+    """Ids of recently updated memories whose text contains every word of the query.
+
+    Keyword and vector entries are written after the commit, so a memory can be
+    listed before either index has it. One bounded newest-updated scan page
+    supplies those rows as search candidates; hydration decides what is returned.
+    """
+    folded = query.casefold()
+    words = {word for word in _RECENT_SEARCH_WORD_RE.findall(folded) if len(word) >= _RECENT_SEARCH_MIN_WORD_LENGTH}
+    if not words:
+        return []
+    slots, _exhausted = read_canonical_scan_page(
+        uid,
+        limit=_RECENT_SEARCH_SCAN_LIMIT,
+        db_client=db_client,
+        device_scope_request=device_scope_request,
+        budget=budget,
+        as_of=as_of,
+    )
+    memory_ids: List[str] = []
+    for memory, _cursor in slots:
+        if memory is None or not words.issubset(_RECENT_SEARCH_WORD_RE.findall((memory.content or "").casefold())):
+            continue
+        memory_ids.append(memory.id)
+        if len(memory_ids) >= limit:
+            break
+    return memory_ids
+
+
 class _VectorBudgetOptions(TypedDict, total=False):
     timeout_seconds: float
     owner_summary: bool
@@ -1246,6 +1290,19 @@ def search_canonical_memories(
             **vector_options,
         )
     vector_ids = [hit.memory_id for hit in vector_result.hits if hit.memory_id]
+    if ledger_kinds is None and not vector_only and not owner_summary:
+        keyword_ids = merge_memory_search_ids(
+            keyword_ids,
+            _recent_exact_word_memory_ids(
+                uid,
+                normalized_query,
+                limit=capped_limit,
+                db_client=client,
+                device_scope_request=device_scope_request,
+                budget=budget,
+                as_of=as_of,
+            ),
+        )
     merged_ids = merge_memory_search_ids(keyword_ids, vector_ids)
     if not merged_ids:
         return []
