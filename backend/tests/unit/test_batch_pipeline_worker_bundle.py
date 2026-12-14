@@ -706,6 +706,7 @@ def test_closed_metric_events_and_completed_seconds_include_silence_once():
     allowed = {
         worker_metrics.DISPATCH_ADMISSION_WAIT: {'stage', 'le'},
         worker_metrics.DISPATCH_RECHECK: {'within_ttl'},
+        worker_metrics.RETAINED_OPUS_DIGEST_ACCEPTED: {'source_kind'},
     }
     for collector in worker_metrics.COLLECTORS:
         for metric in collector.collect():

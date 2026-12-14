@@ -16412,6 +16412,13 @@ class AppLocalizationsMr extends AppLocalizations {
   String get voiceProfileEndAndTeach => 'संभाषण संपवा आणि शिकवा';
 
   @override
+  String get voiceProfileOmiPaused =>
+      'तुमचा Omi थांबलेला आहे. Omi ला तुमचा आवाज शिकवण्यासाठी रेकॉर्डिंग पुन्हा सुरू करा.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'रेकॉर्डिंग पुन्हा सुरू करता आले नाही. पुन्हा प्रयत्न करा.';
+
+  @override
   String get voiceProfileCouldNotEnd => 'संभाषण संपवता आले नाही. पुन्हा प्रयत्न करा.';
 
   @override

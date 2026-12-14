@@ -1297,7 +1297,7 @@ class RingStorageSyncImpl implements RingStorageSync {
               }
             }
             persistenceProgress();
-            if (independentDiscovery && stillEpoch() && chunk.isNotEmpty) {
+            if (independentDiscovery && stillEpoch() && chunk.isNotEmpty && localWal.status == WalStatus.miss) {
               _durableChunkCount++;
               final wake = onDurableChunk;
               final now = _clock();

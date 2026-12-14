@@ -93,6 +93,7 @@ class WalUploadRejection {
   static const invalidCaptureTime = 'invalid_capture_time';
   static const tooLarge = 'too_large';
   static const serverRefused = 'server_refused';
+  static const audioDecodeFailed = 'audio_decode_failed';
   static const invalidFile = 'invalid_file';
   static const emptyClip = 'empty_clip';
   static const malformedMultipart = 'malformed_multipart';
@@ -103,6 +104,7 @@ class WalUploadRejection {
         invalidCaptureTime,
         tooLarge,
         serverRefused,
+        audioDecodeFailed,
         invalidFile,
         malformedMultipart,
         tooManyParts,
@@ -330,6 +332,7 @@ class Wal implements CustodyIndexRow {
   /// the app cache only so recent conversations play from the phone. Never custody: never
   /// uploaded, stamped, judged for transcript coverage or adopted as an orphan; it ages out with
   /// the 7-day retention policy and is deleted at sign-out.
+  @override
   final bool playbackCopy;
 
   bool _holdForUser;
@@ -990,6 +993,7 @@ class Wal implements CustodyIndexRow {
   /// Why the server refused the last upload attempt, as a bounded
   /// [WalUploadRejection] token; null when the row was never refused.
   String? _uploadRejectionReason;
+  @override
   String? get uploadRejectionReason => _uploadRejectionReason;
   set uploadRejectionReason(String? value) {
     if (_uploadRejectionReason == value) return;
@@ -999,6 +1003,7 @@ class Wal implements CustodyIndexRow {
   }
 
   int _uploadRejectionStatusCode;
+  @override
   int get uploadRejectionStatusCode => _uploadRejectionStatusCode;
   set uploadRejectionStatusCode(int value) {
     if (_uploadRejectionStatusCode == value) return;
@@ -1043,7 +1048,8 @@ class Wal implements CustodyIndexRow {
   bool refusalRetryDue(int nowSeconds) {
     if (status != WalStatus.uploadRejected ||
         uploadRejectionReason == WalUploadRejection.tooLarge ||
-        uploadRejectionReason == WalUploadRejection.tooManyParts) {
+        uploadRejectionReason == WalUploadRejection.tooManyParts ||
+        uploadRejectionReason == WalUploadRejection.audioDecodeFailed) {
       return false;
     }
     final pastFirstWeek = uploadRejectedAt > 0 && nowSeconds >= uploadRejectedAt + 7 * 86400;

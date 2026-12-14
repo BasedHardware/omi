@@ -459,6 +459,13 @@ open_loops_executor = MonitoredThreadPoolExecutor(
     name="open_loops", max_workers=4, max_queue_size=64, thread_name_prefix="openloops"
 )
 
+# Labels-only speaker rerun offers (utils/conversations/speaker_label_rerun.py): one Redis count and one named
+# Cloud Task per timed-out End or v3 summary, off the resolver's thread so a slow Redis or Cloud Tasks never
+# lengthens the pass. A full queue drops the offer (ExecutorSaturatedError), counted as outcome saturated.
+speaker_label_offer_executor = MonitoredThreadPoolExecutor(
+    name="speaker_label_offer", max_workers=2, max_queue_size=64, thread_name_prefix="slr-offer"
+)
+
 _ALL_EXECUTORS = [
     quiet_replay_executor,
     critical_executor,
@@ -490,6 +497,7 @@ _ALL_EXECUTORS = [
     speaker_tag_verify_executor,
     cimd_executor,
     open_loops_executor,
+    speaker_label_offer_executor,
 ]
 
 # refactor: superseded by bounded lifecycle pools when LIFECYCLE_V2_MODE=serve

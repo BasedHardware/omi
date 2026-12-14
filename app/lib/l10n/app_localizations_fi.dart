@@ -16413,6 +16413,12 @@ class AppLocalizationsFi extends AppLocalizations {
   String get voiceProfileEndAndTeach => 'Lopeta keskustelu ja opeta';
 
   @override
+  String get voiceProfileOmiPaused => 'Omisi on keskeytetty. Jatka nauhoitusta, jotta voit opettaa Omille äänesi.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Nauhoitusta ei voitu jatkaa. Yritä uudelleen.';
+
+  @override
   String get voiceProfileCouldNotEnd => 'Keskustelua ei voitu lopettaa. Yritä uudelleen.';
 
   @override

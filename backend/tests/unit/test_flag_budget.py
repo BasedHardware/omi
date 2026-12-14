@@ -82,6 +82,7 @@ HELPER_KILL_SWITCHES = {
     'PROJECTION_PRIVACY_REFUSAL_RESUME',
     'BATCH_PIPELINE_PROJECTION_STRIPING_ENABLED',
     'BATCH_PIPELINE_RETAINED_DIGEST_HOLD_ENABLED',
+    'BATCH_PIPELINE_RETAINED_OPUS_DIGEST_TOLERANCE_ENABLED',
     'BATCH_SOURCE_RACER_UNSETTLED_LEDGER_ENABLED',
     'BATCH_REALTIME_WEBHOOK_DISPATCH_ENABLED',
     'CONVERSATION_OCCASION_RELEVANCE_ENABLED',
@@ -344,6 +345,9 @@ def test_helper_kill_switch_budget_entries_match_the_live_registry():
         elif name == 'CLOUD_ADMISSION_GATE_ENABLED':
             assert entry['owner'] == flag['owner'] == 'Goal: Pipeline'
             assert entry['review_by'] == '2026-12-26'
+        elif name == 'BATCH_PIPELINE_RETAINED_OPUS_DIGEST_TOLERANCE_ENABLED':
+            assert entry['owner'] == flag['owner'] == 'Goal: Pipeline'
+            assert entry['review_by'] == '2026-12-28'
         elif name == 'BATCH_SOURCE_RACER_UNSETTLED_LEDGER_ENABLED':
             assert entry['owner'] == flag['owner'] == 'Goal: Pipeline'
             assert entry['review_by'] == '2027-01-15'

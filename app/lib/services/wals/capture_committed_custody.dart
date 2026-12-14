@@ -108,14 +108,17 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
         rethrow;
       }
       if (!current()) return;
+      if (evidenceChanged) await _refreshWatchCoverageFor(candidates);
       _notifyUpdated(generation);
     } else if (evidenceChanged && includeReleased) {
       // Persist newly proved audio before the bounded receipt journal drops it.
       // Custody did not change, so a failed save leaves retention conservative.
+      var saved = false;
       try {
-        await _saveWalsToFile(generation);
+        saved = await _saveWalsToFile(generation);
       } catch (_) {}
       if (!current()) return;
+      if (saved) await _refreshWatchCoverageFor(candidates);
     }
     if (pending.isEmpty) return;
     try {

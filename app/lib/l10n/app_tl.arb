@@ -12407,6 +12407,8 @@
     "peopleDeletePartial": "Hindi natanggal ang lahat: {deleted}/{total} ang natanggal. Subukan ulit para sa natitira.",
     "voiceProfileEndToTeach": "Nagre-record ngayon si Omi ng pag-uusap. Tapusin ito at ise-save iyon ni Omi gaya ng dati, saka pakikinggan ang boses mo.",
     "voiceProfileEndAndTeach": "Tapusin ang Pag-uusap at Magturo",
+    "voiceProfileOmiPaused": "Naka-pause ang iyong Omi. Ipagpatuloy ang pag-record para ituro sa Omi ang boses mo.",
+    "voiceProfileCouldNotResume": "Hindi naipagpatuloy ang pag-record. Subukan ulit.",
     "voiceProfileCouldNotEnd": "Hindi natapos ang pag-uusap. Subukan ulit.",
     "voiceSetupReadyEmpty": "Banggitin ang pangalan ng isang tao sa pag-uusap at matututunan ni Omi ang boses nila",
     "storageOnThisPhone": "Sa teleponong ito",

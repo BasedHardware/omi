@@ -16389,6 +16389,13 @@ class AppLocalizationsHi extends AppLocalizations {
   String get voiceProfileEndAndTeach => 'बातचीत समाप्त करें और सिखाएं';
 
   @override
+  String get voiceProfileOmiPaused =>
+      'आपका Omi रुका हुआ है। Omi को अपनी आवाज़ सिखाने के लिए रिकॉर्डिंग फिर से शुरू करें।';
+
+  @override
+  String get voiceProfileCouldNotResume => 'रिकॉर्डिंग फिर से शुरू नहीं हो सकी। फिर से कोशिश करें।';
+
+  @override
   String get voiceProfileCouldNotEnd => 'बातचीत समाप्त नहीं हो सकी। फिर से कोशिश करें।';
 
   @override

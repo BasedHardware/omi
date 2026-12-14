@@ -490,7 +490,7 @@ def _get_structured_steps(
             if not full_v3_notes and (conversation.kind in {'media', 'background'} or words < MIN_TASK_WORDS):
                 return conversation.structured, True
             if words < MIN_HOME_WORDS and not full_v3_notes:
-                return v3_service.models.short_tasks(uid, conversation), False
+                return v3_service.models.short_tasks(uid, conversation, tz=tz), False
             covers = getattr(conversation, 'summary_covers_through', None)
             if (
                 not v3_service.models.foreground()

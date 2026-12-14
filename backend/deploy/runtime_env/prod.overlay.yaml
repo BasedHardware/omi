@@ -1665,17 +1665,9 @@ overlay:
           BATCH_PIPELINE_REQUIRE_LIVE_TARGET_ENABLED:
             value: 'false'
             category: rollout
-          # SCA-4917: Sync serving loops on; admission and shadow percent stay 0 (David, anx ev_f2bc8da1, 2026-12-12T17:13Z). Rollback: 'false'.
           BATCH_PIPELINE_SERVING_ENABLED:
-            value: 'true'
+            value: 'false'
             category: rollout
-          # Recovery dispatch is sent to Integration's fenced handler and isolated queue.
-          BATCH_PIPELINE_RECOVERY_TASK_AUDIENCE:
-            value: https://backend-integration-hhibjajaja-uc.a.run.app
-            category: service_auth
-          BATCH_PIPELINE_RECOVERY_TASKS_QUEUE:
-            value: batch-quarantine-recovery
-            category: reliability
           BATCH_PIPELINE_SPEECH_EMPTY_MULTILINGUAL_ENABLED:
             value: 'true'
             category: rollout
@@ -2154,13 +2146,6 @@ overlay:
           BATCH_PIPELINE_SERVING_ENABLED:
             value: 'false'
             category: rollout
-          # Keep recovery dispatch pointed at Integration even while Backfill serving stays off.
-          BATCH_PIPELINE_RECOVERY_TASK_AUDIENCE:
-            value: https://backend-integration-hhibjajaja-uc.a.run.app
-            category: service_auth
-          BATCH_PIPELINE_RECOVERY_TASKS_QUEUE:
-            value: batch-quarantine-recovery
-            category: reliability
           BATCH_PIPELINE_SPEECH_EMPTY_MULTILINGUAL_ENABLED:
             value: 'true'
             category: rollout

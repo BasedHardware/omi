@@ -25,7 +25,7 @@ from utils.conversations.speaker_resolution_inputs import batch_provider_keys
 from utils.conversations.final_pass_dependencies import transient_cause
 from utils.conversations.unit_fanout import fan_out
 from utils.speaker_tag_prompts.clips import pcm_to_wav
-from utils.observability.owner_recognition_diagnostics import batch_embedding, resolver_counts
+from utils.observability.owner_recognition_diagnostics import batch_embedding, read_stop, resolver_counts
 from utils.executors import BATCH_IDENTITY_REVALIDATION_WORKERS, batch_identity_revalidation_executor
 
 # Every decoded unit is revalidated (one reference transaction plus source
@@ -160,6 +160,7 @@ def load(uid, conversation, deadline, *, cache, clip_seconds, extract, max_attem
         except (ArtifactReadLimit, TimeoutError, DeadlineExceeded):
             reason('read_budget')
             resolver_counts(stop_stage='reference_read_s', stop_reason='read_budget')
+            read_stop(budget.deadline, time.monotonic())
             return None  # No references passed the complete privacy and ownership check.
     if any(not reference[2].private_cloud_sync_enabled for reference in references.values()):
         reason('private_cloud_disabled')
@@ -361,6 +362,7 @@ def load(uid, conversation, deadline, *, cache, clip_seconds, extract, max_attem
         # No retry or playback extraction is added within this invocation.
         reason('read_budget')
         resolver_counts(stop_reason='read_budget')
+        read_stop(budget.deadline, time.monotonic())  # the work deadline once set; object/byte/attempt caps: 'cap'
 
     def waited(seconds):
         timings['revalidation_wait_s'] += seconds

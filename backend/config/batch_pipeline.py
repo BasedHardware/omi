@@ -82,6 +82,35 @@ def projection_hold_recovery_enabled() -> bool:
     )
 
 
+MISSING_TARGET_PLACEMENT_ENABLED_ENV = 'BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_ENABLED'
+MISSING_TARGET_PLACEMENT_OWNERS_ENV = 'BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_OWNERS'
+
+
+def missing_target_placement_admits(owner_id: object) -> bool:
+    """Default off: whether backlog units of this owner whose named live target never persisted are placed by time.
+
+    Needs the switch and the owner's tag (sha256(uid)[:12]) in the comma-separated owner list. There is no
+    wildcard and an empty list admits nobody. Read per call.
+    """
+    if os.getenv(MISSING_TARGET_PLACEMENT_ENABLED_ENV, 'false').strip().lower() != 'true':
+        return False
+    owners = {value.strip().lower() for value in os.getenv(MISSING_TARGET_PLACEMENT_OWNERS_ENV, '').split(',')}
+    if not isinstance(owner_id, str) or not owner_id:
+        return False
+    return hashlib.sha256(owner_id.encode()).hexdigest()[:12] in owners
+
+
+MISSING_TARGET_PLACEMENT_RUN_ID_ENV = 'BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_RUN_ID'
+# Stamped on every conversation a placement creates; placement appends only to rows of its own run.
+PLACEMENT_RUN_FIELD = 'recovery_run_id'
+
+
+def missing_target_placement_run_id() -> str | None:
+    """The pilot's run id, or None (no placement runs): 1-64 of [A-Za-z0-9._-], starting alphanumeric."""
+    value = os.getenv(MISSING_TARGET_PLACEMENT_RUN_ID_ENV, '').strip()
+    return value if re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}', value) else None
+
+
 T = TypeVar('T')
 
 

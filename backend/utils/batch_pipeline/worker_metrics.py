@@ -32,7 +32,23 @@ DISPATCH_RECHECK = Counter(
     'Dispatch admission rechecks per segment, by age against the proposed permit TTL',
     ['within_ttl'],
 )
-COLLECTORS = (ADMISSION, STRICT_VAD, STRICT_CPU, COMMIT_WAKE, DISPATCH_ADMISSION_WAIT, DISPATCH_RECHECK)
+RETAINED_OPUS_DIGEST_ACCEPTED_SOURCES = ('raw_live_wal', 'raw_live_frames', 'opus_chunk')
+RETAINED_OPUS_DIGEST_ACCEPTED = Counter(
+    'omi_batch_pipeline_retained_opus_pcm_digest_accepted_total',
+    'Retained Opus decodes accepted via verified raw sha256 and exact PCM length despite pcm_sha256 mismatch',
+    ['source_kind'],
+)
+for _source_kind in RETAINED_OPUS_DIGEST_ACCEPTED_SOURCES:
+    RETAINED_OPUS_DIGEST_ACCEPTED.labels(_source_kind)
+COLLECTORS = (
+    ADMISSION,
+    STRICT_VAD,
+    STRICT_CPU,
+    COMMIT_WAKE,
+    DISPATCH_ADMISSION_WAIT,
+    DISPATCH_RECHECK,
+    RETAINED_OPUS_DIGEST_ACCEPTED,
+)
 
 
 def admission(outcome):
@@ -83,5 +99,14 @@ def dispatch_admission_wait(waits):
 def dispatch_recheck(within_ttl, amount=1):
     try:
         DISPATCH_RECHECK.labels('true' if within_ttl else 'false').inc(amount)
+    except Exception:
+        pass
+
+
+def record_retained_opus_digest_accepted(source_kind: str) -> None:
+    if source_kind not in RETAINED_OPUS_DIGEST_ACCEPTED_SOURCES:
+        raise ValueError('invalid retained opus digest source')
+    try:
+        RETAINED_OPUS_DIGEST_ACCEPTED.labels(source_kind).inc()
     except Exception:
         pass

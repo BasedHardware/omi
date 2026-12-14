@@ -22,6 +22,7 @@ from unittest.mock import Mock
 import pytest
 from google.api_core.exceptions import NotFound, PreconditionFailed
 
+from utils import encryption
 from utils.batch_pipeline import live, source_audio
 from utils.batch_pipeline.artifacts import ArtifactStore, ProtectionContext
 from utils.other import audio_frame_table, audio_opus, raw_audio_read, storage
@@ -165,8 +166,8 @@ def test_inventory_manifest_body_reuse_checks_the_current_object(remote, monkeyp
     monkeypatch.setattr(audio_frame_table, '_inventory_bodies', {})
     receipt, _, _, _ = build_pack(remote, gapped_frames(), protection=protection)
     manifest = remote.blob(receipt.manifest_path)
-    decrypt = Mock(wraps=audio_frame_table.encryption.decrypt_audio_file)
-    monkeypatch.setattr(audio_frame_table.encryption, 'decrypt_audio_file', decrypt)
+    decrypt = Mock(wraps=encryption.decrypt_audio_file)
+    monkeypatch.setattr(encryption, 'decrypt_audio_file', decrypt)
     manifest.metageneration = None if change == 'unversioned' else 1
     manifest.reload = Mock(wraps=manifest.reload)
     manifest.download_as_bytes = Mock(wraps=manifest.download_as_bytes)

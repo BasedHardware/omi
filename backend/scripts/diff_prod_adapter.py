@@ -80,7 +80,8 @@ CLAIMABLE_RULE_LIVE: dict[str, Any] = {
   (0 <= time() - omi_batch_pipeline_claimable_census_at_seconds{<<.LabelMatchers>>} < 480)
 )""",
 }
-CLAIMABLE_RULE: dict[str, Any] = {
+# Rev 30 form: capacity freshness cutoff 60 s (superseded by CLAIMABLE_RULE).
+CLAIMABLE_RULE_60: dict[str, Any] = {
     'seriesQuery': 'omi_batch_pipeline_admissible_ready_units{namespace!="",worker_release!="",priority=~"fresh|recent|deep"}',
     'resources': {'overrides': {'namespace': {'resource': 'namespace'}}},
     'name': {
@@ -120,6 +121,33 @@ and on (namespace, worker_release) (
   ) == 3
 )""",
 }
+# A 45 s capacity refresh plus reads and scrape lands at 60-80 s, so a 60 s
+# cutoff dropped the metric (FailedGetExternalMetric); 120 s keeps it served.
+CAPACITY_GUARD_60 = 'capacity_refreshed_at_seconds{<<.LabelMatchers>>} < 60)'
+CAPACITY_GUARD = 'capacity_refreshed_at_seconds{<<.LabelMatchers>>} < 120)'
+CLAIMABLE_RULE: dict[str, Any] = {
+    **CLAIMABLE_RULE_60,
+    'metricsQuery': CLAIMABLE_RULE_60['metricsQuery'].replace(CAPACITY_GUARD_60, CAPACITY_GUARD),
+}
+ADMISSIBLE_QUERY_60 = """sum by (namespace, worker_release) (
+  max by (namespace, worker_release, priority) (
+    omi_batch_pipeline_admissible_ready_units{<<.LabelMatchers>>}
+    and on (namespace, worker_release, pod)
+    (time() - omi_batch_pipeline_capacity_refreshed_at_seconds < 60)
+  )
+)
+and on (namespace, worker_release) (
+  count by (namespace, worker_release) (
+    max by (namespace, worker_release, priority) (
+      omi_batch_pipeline_admissible_ready_units{<<.LabelMatchers>>}
+      and on (namespace, worker_release, pod)
+      (time() - omi_batch_pipeline_capacity_refreshed_at_seconds < 60)
+    )
+  ) == 3
+)"""
+ADMISSIBLE_QUERY = ADMISSIBLE_QUERY_60.replace(
+    'capacity_refreshed_at_seconds < 60)', 'capacity_refreshed_at_seconds < 120)'
+)
 # The worker heartbeat keeps non-leader pods in the GPU busy-time HPA metric.
 BATCH_PIPELINE_CHAIN_RULE: dict[str, Any] = {
     'seriesQuery': 'omi_batch_pipeline_stage_seconds_sum{namespace!="",stage="worker_flight"}',
@@ -212,6 +240,10 @@ LISTEN_REQUESTS_QUERIES = {
 REVIEWED_TRANSITIONS = {
     'backend_listen_active_ws_connections_per_pod': ('listen', LISTEN_WS_QUERIES),
     'backend_listen_requests_per_pod': ('listen requests', LISTEN_REQUESTS_QUERIES),
+    'omi_batch_pipeline_admissible_ready_units': (
+        'batch capacity freshness',
+        {'metricsQuery': (ADMISSIBLE_QUERY_60, ADMISSIBLE_QUERY)},
+    ),
     'omi_batch_pipeline_gpu_chain_busy_seconds': (
         'batch worker GPU busy',
         {'metricsQuery': (BATCH_PIPELINE_CHAIN_RULE_LIVE['metricsQuery'], BATCH_PIPELINE_CHAIN_RULE['metricsQuery'])},
@@ -246,7 +278,7 @@ def expected_config(live):
     shadow = [r for r in expected['externalRules'] if r['name']['as'] == CLAIMABLE_RULE['name']['as']]
     if not shadow:
         expected['externalRules'].append(copy.deepcopy(CLAIMABLE_RULE))
-    elif shadow == [CLAIMABLE_RULE_LIVE]:
+    elif shadow in ([CLAIMABLE_RULE_LIVE], [CLAIMABLE_RULE_60]):
         shadow[0].update(copy.deepcopy(CLAIMABLE_RULE))
     elif shadow != [CLAIMABLE_RULE]:
         raise ValueError('Unexpected live claimable shadow rule: reconcile and review first')
@@ -394,7 +426,7 @@ def rollback_errors(target, configmap, deployment, apiservices, hpas):
         target_claimable = [
             rule for rule in target_config.get('externalRules', []) if rule.get('name', {}).get('as') == claimable_name
         ]
-        if live_claimable == [CLAIMABLE_RULE] and target_claimable == [CLAIMABLE_RULE_LIVE]:
+        if live_claimable in ([CLAIMABLE_RULE], [CLAIMABLE_RULE_60]) and target_claimable == [CLAIMABLE_RULE_LIVE]:
             errors.append(
                 f'Rollback target downgrades live HPA metric {claimable_name} to claimable-only selector; '
                 'switch the HPA back to admissible first and HOLD the rollback'

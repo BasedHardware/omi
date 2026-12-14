@@ -16476,6 +16476,13 @@ class AppLocalizationsMk extends AppLocalizations {
   String get voiceProfileEndAndTeach => 'Заврши го разговорот и научи го';
 
   @override
+  String get voiceProfileOmiPaused =>
+      'Вашиот Omi е паузиран. Продолжете со снимањето за да го научите Omi на вашиот глас.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Снимањето не можеше да продолжи. Обидете се повторно.';
+
+  @override
   String get voiceProfileCouldNotEnd => 'Разговорот не можеше да се заврши. Обидете се повторно.';
 
   @override
