@@ -12407,6 +12407,8 @@
     "peopleDeletePartial": "सर्वांना हटवता आले नाही: {deleted}/{total} हटवले. उरलेल्यांसाठी पुन्हा प्रयत्न करा.",
     "voiceProfileEndToTeach": "Omi सध्या संभाषण रेकॉर्ड करत आहे. ते संपवा; Omi नेहमीप्रमाणे ते सेव्ह करेल आणि मग तुमचा आवाज ऐकेल.",
     "voiceProfileEndAndTeach": "संभाषण संपवा आणि शिकवा",
+    "voiceProfileOmiPaused": "तुमचा Omi थांबलेला आहे. Omi ला तुमचा आवाज शिकवण्यासाठी रेकॉर्डिंग पुन्हा सुरू करा.",
+    "voiceProfileCouldNotResume": "रेकॉर्डिंग पुन्हा सुरू करता आले नाही. पुन्हा प्रयत्न करा.",
     "voiceProfileCouldNotEnd": "संभाषण संपवता आले नाही. पुन्हा प्रयत्न करा.",
     "voiceSetupReadyEmpty": "संभाषणात कोणाचे तरी नाव घ्या आणि Omi त्यांचा आवाज शिकेल",
     "storageOnThisPhone": "या फोनवर",

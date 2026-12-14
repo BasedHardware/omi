@@ -16286,6 +16286,12 @@ class AppLocalizationsHe extends AppLocalizations {
   String get voiceProfileEndAndTeach => 'סיום השיחה ולימוד';
 
   @override
+  String get voiceProfileOmiPaused => 'ה-Omi שלך מושהה. המשך בהקלטה כדי ללמד את Omi את קולך.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'לא ניתן להמשיך בהקלטה. נסו שוב.';
+
+  @override
   String get voiceProfileCouldNotEnd => 'לא ניתן לסיים את השיחה. נסו שוב.';
 
   @override

@@ -16457,6 +16457,12 @@ class AppLocalizationsEs extends AppLocalizations {
   String get voiceProfileEndAndTeach => 'Terminar conversación y enseñar';
 
   @override
+  String get voiceProfileOmiPaused => 'Tu Omi está en pausa. Reanuda la grabación para enseñarle tu voz a Omi.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'No se pudo reanudar la grabación. Inténtalo de nuevo.';
+
+  @override
   String get voiceProfileCouldNotEnd => 'No se pudo terminar la conversación. Inténtalo de nuevo.';
 
   @override
