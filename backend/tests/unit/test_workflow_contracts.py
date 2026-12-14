@@ -3400,6 +3400,34 @@ def test_detect_changes_sparse_checkout_covers_every_file_the_action_loads():
 BLOBLESS_CHECKOUT_JOBS = ("changes", "main-push-manifest", "hygiene", "formatting")
 
 
+def _blobless_workflow_documents(workflows: list[Path]) -> dict[str, dict]:
+    """Parse only the workflows whose text can declare a blobless checkout.
+
+    The sweep has to cover every workflow, but a full parse of all ~94 files
+    costs 1.2-1.7s of call-phase CPU against a 1.0s fast-unit fail limit, so
+    runner contention alone tripped the duration guard: Backend Unit Tests run
+    49323324718 attempt 1, shard 1/1, measured 1.65s in the shard and 1.22s in
+    isolation, and the same commit passed on attempt 2. Counting covered files
+    by reading their text keeps the sweep exhaustive while parsing only the
+    ones that can still produce a gap.
+
+    The filter is sound, not a sample: every step that
+    ``_blobless_checkout_recovery_gaps`` inspects has the literal ``blob:none``
+    in its parsed ``filter`` value, and that value is written in the file, so a
+    workflow whose text lacks the literal has no such step -- not even through
+    an expression or a matrix value, which are also spelled out in the text.
+    """
+    documents: dict[str, dict] = {}
+    for path in workflows:
+        text = path.read_text(encoding="utf-8")
+        if "blob:none" not in text:
+            continue
+        document = yaml.safe_load(text)
+        if isinstance(document, dict):
+            documents[path.name] = document
+    return documents
+
+
 def _blobless_checkout_recovery_gaps(document: dict) -> list[str]:
     """Reasons a blobless checkout's hydration retry can fail open or be absent."""
     gaps: list[str] = []
@@ -3514,12 +3542,11 @@ def test_every_blobless_checkout_in_every_workflow_retries_its_hydration():
     """
     workflows = sorted((BACKEND_DIR.parent / ".github/workflows").glob("*.yml"))
     assert workflows, "no workflows found to sweep"
+    documents = _blobless_workflow_documents(workflows)
+    assert documents, "no workflow declaring a blobless checkout found to sweep"
     gaps: list[str] = []
-    for path in workflows:
-        document = yaml.safe_load(path.read_text(encoding="utf-8"))
-        if not isinstance(document, dict):
-            continue
-        gaps.extend(f"{path.name}: {gap}" for gap in _blobless_checkout_recovery_gaps(document))
+    for name, document in documents.items():
+        gaps.extend(f"{name}: {gap}" for gap in _blobless_checkout_recovery_gaps(document))
     assert gaps == [], "\n".join(gaps)
 
 
@@ -3543,6 +3570,30 @@ def test_adversarial_blobless_checkout_recovery_removal_detected():
         assert tamper in text, tamper
         with_gap = yaml.safe_load(text.replace(tamper, replacement))
         assert _blobless_checkout_recovery_gaps(with_gap), tamper
+
+
+def test_blobless_sweep_still_parses_a_workflow_that_declares_one(tmp_path):
+    """Reading before parsing must not skip the files the sweep exists to check.
+
+    The sweep counts coverage from each workflow's text and parses only the
+    files that spell out a blobless checkout, so a prefilter that also dropped
+    such a file would retire the guard silently. A workflow added with the
+    checkout but without the recovery must still be reported.
+    """
+    clean = tmp_path / "no-checkouts.yml"
+    clean.write_text(
+        "name: no checkouts\non: push\njobs:\n  lint:\n    runs-on: ubuntu-latest\n    steps:\n      - run: true\n",
+        encoding="utf-8",
+    )
+    text = (BACKEND_DIR.parent / ".github/workflows/repo-checks.yml").read_text(encoding="utf-8")
+    broken = tmp_path / "new-lane.yml"
+    broken.write_text(text.replace("continue-on-error: true", "continue-on-error: false"), encoding="utf-8")
+
+    documents = _blobless_workflow_documents(sorted(tmp_path.glob("*.yml")))
+
+    assert sorted(documents) == ["new-lane.yml"]
+    gaps = _blobless_checkout_recovery_gaps(documents["new-lane.yml"])
+    assert any("aborts the job before the recovery can run" in gap for gap in gaps), gaps
 
 
 def test_detect_changes_reads_changed_files_from_head_in_a_sparse_worktree(tmp_path):
