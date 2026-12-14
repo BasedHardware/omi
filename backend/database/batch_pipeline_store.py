@@ -60,6 +60,7 @@ from database.batch_pipeline_transaction_labels import (
     pull_operation as pull_operation,
 )
 from utils.sync.stage import collection_name
+from utils.batch_pipeline.artifact_reads import ArtifactReadBudget
 from utils.batch_pipeline.input_retention import held_input_leg, invalid_staged_clock, staged_enqueue
 from utils.observability.fallback import record_fallback
 
@@ -183,6 +184,20 @@ class FirestoreTransaction:
             )
         return self.client.collection(f'{self.namespace}_{table}').document(key)
 
+    def _prefetch(self, table: str, keys) -> None:
+        """Populate this snapshot's point-read cache. BatchGet returns rows in arbitrary order."""
+        if self.read_budget is None:
+            raise ValueError('prefetch requires a budgeted snapshot')
+        refs = [self._ref(table, key) for key in dict.fromkeys(keys)]
+        if not refs:
+            return
+        for snapshot in self.client.get_all(
+            refs, transaction=self.transaction, timeout=self.read_budget.timeout(10), retry=None
+        ):
+            address = (table, snapshot.id)
+            self.exists[address] = snapshot.exists
+            self.cache[address] = snapshot.to_dict() or {}
+
     def get(self, table: str, key: str) -> dict:
         address = (table, key)
         if address not in self.cache:
@@ -282,6 +297,18 @@ class FirestoreTransaction:
 
     def _check_privacy(self, uid, conversation_ids, expected_generation, *, site=None):
         ids = tuple(conversation_ids)
+        if getattr(self.transaction, '_read_only', False) is True:
+            # Write certificates and token minting require a read-write transaction.
+            return assert_batch_write_allowed(
+                self.client,
+                self.transaction,
+                uid,
+                conversation_ids=ids,
+                expected_generation=expected_generation,
+                read_budget=self.read_budget,
+                allow_token_mint=False,
+                cert_site=None,
+            )
         generation = check_cached_write(
             self.client,
             self.transaction,
@@ -391,6 +418,14 @@ class FirestoreStore:
     def client(self):
         self._require_stage()
         return self._client if self._client is not None else get_data_plane_firestore_client()
+
+    def run_read_only(self, body, *, deadline: float | None = None):
+        """One strongly consistent snapshot, without transaction retries or a commit."""
+        # The snapshot runner itself imports FirestoreTransaction.
+        from database.batch_pipeline_reads import read_snapshot
+
+        budget = ArtifactReadBudget(deadline if deadline is not None else time.monotonic() + 10, 0, 0)
+        return read_snapshot(self, body, budget)
 
     def run(self, body, *, before_attempt=None):
         client = self.client

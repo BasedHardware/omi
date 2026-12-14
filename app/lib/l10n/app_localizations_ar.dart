@@ -7586,6 +7586,9 @@ class AppLocalizationsAr extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'يحتاج هذا الاتصال إلى تسجيل دخول جديد.';
+
+  @override
   String get mcpConnectionFailed => 'فشل الاتصال بخادم MCP';
 
   @override

@@ -418,8 +418,8 @@ async def test_terminal_marker_clears_before_unlocked_index_overflow(strict, mon
 def test_terminal_cleanup_checks_transactional_deletion_marker(strict, monkeypatch, wipe_status):
     raw = source('r', discarded=True, v3_pending_since=AT)
     strict.rows[path('r')] = raw.copy()
-    strict.rows[(ACCOUNT_DELETION_COLLECTION, UID)] = {'wipe_status': wipe_status}
     token = leases.acquire(UID, 'builder', firestore_client=strict)
+    strict.rows[(ACCOUNT_DELETION_COLLECTION, UID)] = {'wipe_status': wipe_status}
     query = store._oldest_pending
     coll = f'/users/{UID}/conversations'
     monkeypatch.setattr(store, '_oldest_pending', lambda _, limit: query(MemoryQuery({coll + '/r': raw}, coll), limit))

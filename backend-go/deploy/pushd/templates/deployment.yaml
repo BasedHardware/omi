@@ -54,6 +54,10 @@ spec:
             - {name: PUSHD_RECEIVE_TIMEOUT, value: {{ printf "%ds" (int .Values.receiveTimeoutSeconds) | quote }}}
             - {name: PUSHD_SHUTDOWN_GRACE, value: {{ printf "%ds" (int .Values.shutdownGraceSeconds) | quote }}}
             - {name: PUSHD_DRAIN_TIMEOUT, value: {{ printf "%ds" (int .Values.drainTimeoutSeconds) | quote }}}
+            # serve refuses PUSHD_MAX_SESSIONS the container's memory limit cannot hold.
+            - name: PUSHD_POD_MEMORY_LIMIT_BYTES
+              valueFrom:
+                resourceFieldRef: {containerName: pushd, resource: limits.memory}
             {{- if eq .Values.settings "fixed" }}
             - {name: PUSHD_SHADOW_AUDIO_APPS, value: {{ .Values.shadowSettings.audioApps | toString | quote }}}
             {{- with .Values.shadowSettings.webhookSeconds | toString }}

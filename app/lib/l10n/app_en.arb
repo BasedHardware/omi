@@ -9443,6 +9443,10 @@
             }
         }
     },
+    "mcpSignInNeeded": "This connection needs a new sign-in.",
+    "@mcpSignInNeeded": {
+        "description": "On an MCP app's page, above a Reconnect button, when its stored sign-in stopped working"
+    },
     "mcpConnectionFailed": "Failed to connect to MCP server",
     "authorizingMcpServer": "Authorizing…",
     "whereDidYouHearAboutOmi": "How did you find us?",

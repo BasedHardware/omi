@@ -9279,6 +9279,7 @@
             }
         }
     },
+    "mcpSignInNeeded": "ಈ ಸಂಪರ್ಕಕ್ಕೆ ಮತ್ತೆ ಸೈನ್ ಇನ್ ಮಾಡಬೇಕಾಗಿದೆ.",
     "mcpConnectionFailed": "MCP ಸರ್ವರ್‌ಗೆ ಸಂಪರ್ಕಿಸಲು ವಿಫಲ",
     "authorizingMcpServer": "ಪ್ರಮಾಣೀಕರಣ ನಡೆಯುತ್ತಿದೆ…",
     "whereDidYouHearAboutOmi": "ಆಪ್ತಾ ನಿಮ್ಮನ್ನು ಎಲ್ಲಿಂದ ಕಂಡುಕೊಂಡಿರಿ?",

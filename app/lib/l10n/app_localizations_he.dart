@@ -7581,6 +7581,9 @@ class AppLocalizationsHe extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'החיבור הזה דורש התחברות מחדש.';
+
+  @override
   String get mcpConnectionFailed => 'חיבור לשרת MCP נכשל';
 
   @override

@@ -8,6 +8,7 @@ import 'package:omi/services/wals/sync_wake_scope.dart';
 import 'package:omi/services/wals/sync_job_poller.dart';
 import 'package:omi/services/wals/upload_trace.dart';
 import 'package:omi/services/wals/ring_drain_policy.dart';
+import 'package:omi/services/wals/sync_transfer_keep_alive.dart';
 
 /// The event that made another recording-transfer pass worthwhile.
 ///
@@ -268,6 +269,14 @@ class RecordingTransferCoordinator {
   final _foregroundState = ValueNotifier(true);
   ValueListenable<bool> get foregroundState => _foregroundState;
   bool get _foreground => _foregroundState.value;
+  bool _backgroundLeaseLost = false;
+
+  void cancelUnprotectedPass() {
+    _backgroundLeaseLost = true;
+    _passGeneration++;
+    _pendingWake = null;
+  }
+
   bool _wasConnected = true;
   int _failureStreak = 0;
   int _cooldownGeneration = 0;
@@ -594,18 +603,28 @@ class RecordingTransferCoordinator {
       };
 
   Future<void> _run(WakeTrigger firstWake) async {
+    _backgroundLeaseLost = false;
     final manualRingGeneration = _manualRingGeneration;
     // Bind the account before native acquisition can yield. Holding an
     // abandoned pass's native lease below is not admission of another account.
     if (!_abandonedPassRunning) _onTransferAdmitted?.call();
     final acquire = _acquireTransferLease;
-    final release = acquire == null ? null : await acquire();
+    Future<void> Function()? release;
     try {
+      release = await acquire?.call();
+    } on SyncTransferLeaseUnavailable {
+      // Coalesced wakes would immediately repeat the same OS refusal.
+      _pendingWake = null;
+      return;
+    }
+    try {
+      if (_backgroundLeaseLost) return;
       WakeTrigger wake = firstWake;
       var passes = 0;
       do {
         _pendingWake = null;
         await _runPass(wake, manualRingGeneration);
+        if (_backgroundLeaseLost) return;
         passes++;
         // A superseding manual pass can exit before claiming any phone WALs.
         if (_pendingReadyPhoneWake != null &&
@@ -662,7 +681,7 @@ class RecordingTransferCoordinator {
         Logger.debug('RecordingTransferCoordinator: pass timeout hook failed: $error');
       }
       if (abandoned != null) await _holdAbandonedPass(abandoned);
-      _scheduleRetry('pass exceeded its time limit');
+      if (!_backgroundLeaseLost) _scheduleRetry('pass exceeded its time limit');
     }
   }
 
@@ -701,7 +720,12 @@ class RecordingTransferCoordinator {
 
   Future<void> _holdAbandonedPass(Future<void> abandoned) async {
     final acquire = _acquireTransferLease;
-    final release = acquire == null ? null : await acquire();
+    Future<void> Function()? release;
+    try {
+      if (!_backgroundLeaseLost) release = await acquire?.call();
+    } on SyncTransferLeaseUnavailable {
+      // Track the old pass until it exits even when its native lease expired.
+    }
     late final Future<void> tracked;
     tracked = abandoned.catchError((Object _) {}).whenComplete(() async {
       if (identical(_abandonedPass, tracked)) _abandonedPass = null;

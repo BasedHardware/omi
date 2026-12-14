@@ -9279,6 +9279,7 @@
             }
         }
     },
+    "mcpSignInNeeded": "За оваа врска е потребна нова најава.",
     "mcpConnectionFailed": "Неуспешна врска со MCP сервер",
     "authorizingMcpServer": "Овластување…",
     "whereDidYouHearAboutOmi": "Како ви се натипа Omi?",

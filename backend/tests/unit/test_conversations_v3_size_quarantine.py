@@ -139,6 +139,9 @@ def test_with_the_switch_off_a_size_park_reads_only_its_lease(lease, monkeypatch
     assert store.record_blocked('u', 'token', 'document_too_large', quarantine=('b',))
     # Off: the park transaction's own lease read and nothing else, as before the quarantine shipped.
     expected = [('builder', False), ('a', False), ('builder', True)] if enabled else [('builder', True)]
+    if enabled:
+        item_id, transactional = reads.pop()
+        assert item_id.startswith('v3-size:') and transactional
     assert reads == expected
     # Off: no prune read and no quarantine write (the settled id stays as stored); on: pruned and replaced.
     assert lease.rows[LEASE][store.SIZE_QUARANTINE_FIELD] == (['b'] if enabled else ['a'])
@@ -749,3 +752,38 @@ async def test_a_batch_capped_listed_owner_steps_down_to_one_seed_and_its_size_r
     assert owner.passes == [(['a', 'b'], ['da'])]  # the one-seed retry, rejected for size
     assert rows[LEASE][store.SIZE_QUARANTINE_FIELD] == ['a', 'b']
     assert rows[LEASE]['v3_blocked_reason'] == 'document_too_large'
+
+
+@pytest.mark.asyncio
+async def test_size_quarantine_keeps_owner_attention_until_the_recording_lands(owner, monkeypatch):
+    from database import processing_attention
+    from models.pending_work import AttentionItem
+
+    monkeypatch.setattr(service, 'python_owns_finalization', lambda row: True)
+    assert await service.reconcile('u') == 'blocked'
+    assert await service.reconcile('u') == 'committed'
+    counter = service.metrics.QUARANTINED_PENDING
+    before = counter._value.get()
+    assert await service.sweep() == 0
+    assert counter._value.get() == before + 2
+    owner.rows[C + 'a']['structured'] = {'overview': 'Earlier summary', 'title': 'Private recording'}
+    items = processing_attention.list_items('u', firestore_client=owner.client)
+    assert {item['conversation_id'] for item in items} == {'a', 'b'}
+    for item in items:
+        stored = owner.rows['/users/u/processing_attention_items/' + item['id']]
+        assert stored['generation'] != processing_attention.generation(owner.rows[C + item['conversation_id']])
+        AttentionItem.model_validate(stored)  # Previous revisions expect a complete attention document.
+        wire = AttentionItem.model_validate(item)
+        assert wire.failure_code == 'v3_size_quarantine'
+        assert not wire.retryable and not wire.seen and wire.title is None
+    assert processing_attention.list_items('other', firestore_client=owner.client) == []
+
+    # The pending receipt, not a stale lease or summary, closes this disposition.
+    owner.rows[C + 'a']['v3_pending'] = False
+    snapshots = list(processing_attention.items_ref('u', firestore_client=owner.client).stream())
+    for snap in snapshots:
+        snap.reference.update = owner.rows['/' + snap.reference.path].update
+    monkeypatch.setattr(processing_attention, '_scan_pages', lambda *a, **kw: snapshots)
+    assert [
+        item['conversation_id'] for item in processing_attention.list_items('u', firestore_client=owner.client)
+    ] == ['b']

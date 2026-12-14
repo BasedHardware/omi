@@ -7674,6 +7674,9 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'Ehhez a kapcsolathoz újra be kell jelentkezni.';
+
+  @override
   String get mcpConnectionFailed => 'Nem sikerült csatlakozni az MCP szerverhez';
 
   @override

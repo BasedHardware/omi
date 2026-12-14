@@ -7635,6 +7635,9 @@ class AppLocalizationsNo extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'Denne tilkoblingen krever ny pålogging.';
+
+  @override
   String get mcpConnectionFailed => 'Kunne ikke koble til MCP-server';
 
   @override

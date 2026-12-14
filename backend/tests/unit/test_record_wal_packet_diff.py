@@ -1,15 +1,39 @@
 """Packet-hash WAL coverage verdict (SCA-5807): identity diff, then shadow/enforce/off on the strict path."""
 
+import asyncio
+from datetime import date, datetime, timezone
 import hashlib
+import io
+import json
+from pathlib import Path
+import re
+import struct
 from types import SimpleNamespace
 
+import prometheus_client
 import pytest
+import yaml
 
 from config import record_wal_packet_diff as packet_diff_config
+from config.batch_pipeline import Priority
+from config.policy import BatchUnitPolicy
 from database.record_wal_handoff import HandoffConflict
-from utils.batch_pipeline import live_upload, record_lease_append, record_wal_metrics, record_wal_packet_diff as pd
+from tests.unit.test_batch_pipeline_scheduler import MemoryStore
+from utils.sync.content_id import compute_sync_content_id
+from utils.batch_pipeline import (
+    live_upload,
+    record_lease_append,
+    record_wal_metrics,
+    record_wal_packet_diff as pd,
+    record_wal_sample,
+    record_wal_source,
+)
 from utils.batch_pipeline.artifact_reads import ArtifactReadLimit
-from utils.batch_pipeline.record_wal_alignment import Packet
+from utils.batch_pipeline.artifacts import ArtifactStore, ProtectionContext
+from utils.batch_pipeline.contracts import WorkItem
+from utils.batch_pipeline.record_wal_alignment import CLOCK_RATE, Packet
+from utils.batch_pipeline.source_audio import MAGIC as RECORD_MAGIC
+from utils.other.raw_audio import WAL_FORMAT
 
 TICKS = 960  # 20 ms at 48 kHz
 
@@ -176,13 +200,13 @@ def test_enforce_rechecks_the_live_objects_behind_a_match(monkeypatch):
     rechecked = []
     pack = _pack('raw-live/u/c/p1', _packets(labels))
 
-    def inventory(_uid, _cid, _alternate, _budget, *, versions):
+    def inventory(_uid, _cid, _budget, *, versions, **_kwargs):
         versions.append(pack)
-        return [pack[2]], True
+        return [pack[2]], False
 
     monkeypatch.setattr(pd.authority_reads, 'authority', lambda *_args, **_kwargs: (7, {}))
     monkeypatch.setattr(pd, 'read_staged_packets', lambda *_args, **_kwargs: [('w.bin', 0, _packets(labels))])
-    monkeypatch.setattr(pd, 'read_manifest_inventory', inventory)
+    monkeypatch.setattr(pd, 'read_opus_manifest_inventory', inventory)
     monkeypatch.setattr(pd, 'recheck_manifest_inventory', lambda versions, _budget: rechecked.append(len(versions)))
     budget = pd.ArtifactReadBudget(float('inf'), 1, 1)
     whole = _attestation(('raw-live/u/c/p1', 1, 0, 10))
@@ -240,6 +264,7 @@ def strict(monkeypatch):
     async def noop(*_args, **_kwargs):
         return None
 
+    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
     monkeypatch.setenv('K_SERVICE', 'backend-sync')
     monkeypatch.setenv('RECORD_WAL_PACKET_DIFF_PERCENT', '100')
     # The registry's shadow expiry must not turn these tests off on a later date.
@@ -273,7 +298,7 @@ def strict(monkeypatch):
     )
 
     def answer(state):
-        def verdict(*_args):
+        def verdict(*_args, **_kwargs):
             verdicts.append(state)
             order.append('diff')
             return pd.PacketDiff(state)
@@ -417,7 +442,7 @@ async def test_off_does_no_packet_work(strict, monkeypatch, mode):
         raise AssertionError('packet diff read in off mode')
 
     monkeypatch.setattr(pd, 'read_staged_packets', forbidden)
-    monkeypatch.setattr(pd, 'read_manifest_inventory', forbidden)
+    monkeypatch.setattr(pd, 'read_opus_manifest_inventory', forbidden)
     monkeypatch.setattr(pd.authority_reads, 'authority', forbidden)
     assert (await strict.upload()).status_code == 503
 
@@ -459,8 +484,8 @@ async def test_the_strict_path_hands_the_intake_attestation_to_the_diff(strict, 
     monkeypatch.setenv('RECORD_WAL_PACKET_DIFF_MODE', 'shadow')
     seen = []
 
-    def verdict(*args):
-        seen.append(args[-1])
+    def verdict(*args, **_kwargs):
+        seen.append(args[8])
         return pd.PacketDiff('matched')
 
     monkeypatch.setattr(pd, 'verdict', verdict)
@@ -505,3 +530,764 @@ async def test_the_enforce_memo_key_keeps_the_coverage_ticket_shape(strict, monk
         (keys[mode],) = strict.memo
     assert all(len(key) == 64 and set(key) <= set('0123456789abcdef') for key in keys.values())
     assert keys['shadow'] != keys['enforce']
+
+
+# --- production blockers: check-time slices, opus-only inventory, raised caps, telemetry ---
+
+
+class _MemoryBlob:
+    def __init__(self, bucket, name):
+        self.bucket = bucket
+        self.name = name
+        self.metadata = {}
+        self.generation = 0
+        self.metageneration = 0
+        self.size = 0
+        self.data = b''
+        self.chunk_size = None
+
+    def upload_from_file(self, stream, **_kwargs):
+        data = stream.read() if hasattr(stream, 'read') else bytes(stream)
+        self.data = data
+        self.size = len(data)
+        self.generation = self.bucket.next_gen()
+        self.metageneration = 1
+        self.bucket.blobs[self.name] = self
+
+    def reload(self, if_generation_match=None, if_metageneration_match=None, **_kwargs):
+        stored = self.bucket.blobs[self.name]
+        if if_generation_match is not None and stored.generation != if_generation_match:
+            raise RuntimeError('generation mismatch')
+        if if_metageneration_match is not None and stored.metageneration != if_metageneration_match:
+            raise RuntimeError('metageneration mismatch')
+        self.generation = stored.generation
+        self.metageneration = stored.metageneration
+        self.size = stored.size
+        self.metadata = dict(stored.metadata)
+
+    def download_as_bytes(self, if_generation_match=None, if_metageneration_match=None, **_kwargs):
+        stored = self.bucket.blobs[self.name]
+        if if_generation_match is not None and stored.generation != if_generation_match:
+            raise RuntimeError('generation mismatch')
+        if if_metageneration_match is not None and stored.metageneration != if_metageneration_match:
+            raise RuntimeError('metageneration mismatch')
+        return stored.data
+
+
+class _MemoryBucket:
+    def __init__(self, name='omi-private-cloud-sync', page_size=1000):
+        self.name = name
+        self.page_size = page_size
+        self.blobs: dict[str, _MemoryBlob] = {}
+        self._gen = 10
+
+    def next_gen(self):
+        self._gen += 1
+        return self._gen
+
+    def put(self, name, data: bytes, metadata: dict):
+        blob = _MemoryBlob(self, name)
+        blob.data = data
+        blob.size = len(data)
+        blob.metadata = dict(metadata)
+        blob.generation = self.next_gen()
+        blob.metageneration = 1
+        self.blobs[name] = blob
+        return blob
+
+    def blob(self, name, generation=None):
+        existing = self.blobs.get(name)
+        if existing is not None:
+            copy = _MemoryBlob(self, name)
+            copy.generation = existing.generation if generation is None else generation
+            copy.metageneration = existing.metageneration
+            copy.size = existing.size
+            copy.metadata = dict(existing.metadata)
+            copy.data = existing.data
+            return copy
+        return _MemoryBlob(self, name)
+
+    def list_blobs(self, prefix='', page_size=None, **_kwargs):
+        matched = [blob for name, blob in sorted(self.blobs.items()) if name.startswith(prefix)]
+        step = min(self.page_size, page_size or self.page_size)
+        pages = [matched[i : i + step] for i in range(0, len(matched), step)] or [[]]
+        return SimpleNamespace(pages=iter(pages), next_page_token=None)
+
+
+class _MemoryClient:
+    def __init__(self, buckets):
+        self.buckets = {b.name: b for b in buckets}
+
+    def bucket(self, name):
+        return self.buckets[name]
+
+
+def _make_opus_pack_bytes(packet_payloads: list[bytes]) -> bytes:
+    return b''.join(struct.pack('<I', len(p)) + p for p in packet_payloads)
+
+
+def _add_live_opus_pack(bucket: _MemoryBucket, uid: str, cid: str, pack_id: str, payloads: list[bytes], start: float):
+    raw = _make_opus_pack_bytes(payloads)
+    media_path = f'raw-live/{uid}/{cid}/{pack_id}/0.bin'
+    manifest_path = f'audio-outbox/{uid}/{cid}/{pack_id}/manifest.json'
+    media_blob = bucket.put(
+        media_path,
+        raw,
+        {
+            'format': WAL_FORMAT,
+            'codec': 'opus',
+            'sample_rate': '16000',
+            'channels': '1',
+            'source_layout': 'mono',
+            'encrypted': 'false',
+            'conversation_id': cid,
+            'clock_source': 'server_projected',
+            'consent_state': 'private_cloud_sync_enabled',
+            'custody_schema': 'audio_custody_v1',
+            'sha256': hashlib.sha256(raw).hexdigest(),
+        },
+    )
+    frames = []
+    offset = 0
+    for idx, payload in enumerate(payloads):
+        row_bytes = 4 + len(payload)
+        frames.append(
+            {
+                'sequence': idx,
+                'start': round(start + idx * 0.02, 6),
+                'samples': 320,
+                'gap_before': False,
+                'byte_offset': offset,
+                'bytes': row_bytes,
+                'sha256': hashlib.sha256(payload).hexdigest(),
+            }
+        )
+        offset += row_bytes
+    manifest_bytes = json.dumps(
+        {
+            'schema': 'audio_custody_v1',
+            'media': {
+                'bucket': bucket.name,
+                'path': media_path,
+                'generation': str(media_blob.generation),
+                'sha256': media_blob.metadata['sha256'],
+            },
+            'capture': {'format': WAL_FORMAT, 'sample_rate': 16000, 'channels': 1},
+            'frames': frames,
+        },
+        sort_keys=True,
+        separators=(',', ':'),
+    ).encode()
+    bucket.put(
+        manifest_path,
+        manifest_bytes,
+        {
+            'format': 'audio-custody-manifest-v1',
+            'custody_schema': 'audio_custody_v1',
+            'conversation_id': cid,
+            'encrypted': 'false',
+            'sha256': hashlib.sha256(manifest_bytes).hexdigest(),
+        },
+    )
+    return media_blob
+
+
+def _add_live_pcm_pack(bucket: _MemoryBucket, uid: str, cid: str, pack_id: str, *, source_layout=None, fmt='pcm16le'):
+    codec = 'flac' if fmt == 'flac' else 'pcm16'
+    meta = {
+        'format': fmt,
+        'codec': codec,
+        'sample_rate': '16000',
+        'channels': '1',
+        'encrypted': 'false',
+        'conversation_id': cid,
+        'clock_source': 'server_projected',
+        'consent_state': 'private_cloud_sync_enabled',
+        'custody_schema': 'audio_custody_v1',
+        'sha256': hashlib.sha256(b'\x00' * 640).hexdigest(),
+    }
+    if source_layout is not None:
+        meta['source_layout'] = source_layout
+    bucket.put(f'raw-live/{uid}/{cid}/{pack_id}/0.bin', b'\x00' * 640, meta)
+    manifest_bytes = b'{"schema":"audio_custody_v1","frames":[]}'
+    bucket.put(
+        f'audio-outbox/{uid}/{cid}/{pack_id}/manifest.json',
+        manifest_bytes,
+        {
+            'format': 'audio-custody-manifest-v1',
+            'custody_schema': 'audio_custody_v1',
+            'conversation_id': cid,
+            'encrypted': 'false',
+            'sha256': hashlib.sha256(manifest_bytes).hexdigest(),
+        },
+    )
+
+
+def _artifact_store(staging_bucket: _MemoryBucket, generation: int = 7) -> ArtifactStore:
+    key = hashlib.sha256(b'test-owner-key').digest()
+    return ArtifactStore(
+        _MemoryClient([staging_bucket]),
+        bucket=staging_bucket.name,
+        namespace='batch_pipeline_test_diff',
+        authorize=lambda _item: ProtectionContext('standard', generation),
+        authorize_read=lambda _item, read_budget=None: ProtectionContext('standard', generation),
+        key_for_owner=lambda _uid: key,
+        register_artifact=lambda *_args, **_kwargs: None,
+    )
+
+
+def _stage_record_job(
+    artifacts: ArtifactStore,
+    uid: str,
+    cid: str,
+    segment_id: str,
+    capture_at: float,
+    duration: float,
+    refs: list[dict],
+    *,
+    generation: int = 7,
+    state: str = 'committed',
+    magic: bytes = RECORD_MAGIC,
+):
+    item = WorkItem(
+        segment_id=segment_id,
+        owner_id=uid,
+        capture_at=capture_at,
+        audio_uri='record:pending',
+        duration_seconds=duration,
+        priority=Priority.FRESH,
+        conversation_id=cid,
+        privacy_generation=generation,
+        requires_compute_admission=True,
+    )
+    payload = (
+        magic
+        + json.dumps(
+            {
+                'owner_id': uid,
+                'conversation_id': cid,
+                'capture_at': capture_at,
+                'references': refs,
+                'context': {'owner_id': uid, 'conversation_id': cid, 'segment_id': segment_id},
+            },
+            separators=(',', ':'),
+        ).encode()
+    )
+    uri = artifacts.stage_audio(item, payload, record_origin=True, record_lane_owner='batch_live_v1')
+    return {
+        'segment_id': segment_id,
+        'owner_id': uid,
+        'conversation_id': cid,
+        'capture_at': capture_at,
+        'duration_seconds': duration,
+        'priority': int(Priority.FRESH),
+        'privacy_generation': generation,
+        'state': state,
+        'audio_uri': uri,
+        'record_origin': True,
+    }
+
+
+def _closed_row():
+    return {
+        'record_lane_owner': 'batch_live_v1',
+        'record_audio_closed': True,
+        'record_upload_revision': 3,
+    }
+
+
+def test_check_time_derived_slices_match_intake_attestation_and_respect_overlap_trim(monkeypatch, tmp_path):
+    uid, cid = 'u1', 'c1'
+    archive = _MemoryBucket('omi-private-cloud-sync')
+    staging = _MemoryBucket('omi-staging-test')
+    artifacts = _artifact_store(staging, generation=7)
+    monkeypatch.setattr(record_wal_sample, 'get_private_cloud_sync_bucket', lambda: archive)
+    monkeypatch.setattr(pd, 'private_archive_bucket', lambda: archive.name)
+
+    # Pack 1 has 12 packets, Pack 2 has 12 packets; record jobs trimmed the first 3 packets of Pack 1
+    # (overlap trim) and skipped Pack 2 packets 8..11 (last 4 packets).
+    p1_payloads = [bytes((0xF8, i + 1)) for i in range(12)]
+    p2_payloads = [bytes((0xF8, 100 + i)) for i in range(12)]
+    b1 = _add_live_opus_pack(archive, uid, cid, 'pack1', p1_payloads, 1000.0)
+    b2 = _add_live_opus_pack(archive, uid, cid, 'pack2', p2_payloads, 1000.24)
+    # Mix in server-decoded pcm16le (source_layout=None and 'mono') and flac objects in the same folder.
+    _add_live_pcm_pack(archive, uid, cid, 'pcm-none', source_layout=None)
+    _add_live_pcm_pack(archive, uid, cid, 'pcm-mono', source_layout='mono')
+    _add_live_pcm_pack(archive, uid, cid, 'flac-1', source_layout='mono', fmt='flac')
+
+    refs1 = [
+        {
+            'bucket': archive.name,
+            'path': b1.name,
+            'generation': b1.generation,
+            'offset_frame': 3 * 320,
+            'frames': 9 * 320,
+            'sample_rate': 16000,
+            'metadata': dict(b1.metadata),
+        }
+    ]
+    refs2 = [
+        {
+            'bucket': archive.name,
+            'path': b2.name,
+            'generation': b2.generation,
+            'offset_frame': 0,
+            'frames': 8 * 320,
+            'sample_rate': 16000,
+            'metadata': dict(b2.metadata),
+        }
+    ]
+    job1 = _stage_record_job(artifacts, uid, cid, 's1', 1000.06, 0.18, refs1)
+    job2 = _stage_record_job(artifacts, uid, cid, 's2', 1000.24, 0.16, refs2)
+
+    # Intake-time attestation uses the exact same units/refs.
+    units = [(1000.06, 0.18, refs1), (1000.24, 0.16, refs2)]
+    staged = [WorkItem.from_dict(job1), WorkItem.from_dict(job2)]
+    intake_att = record_wal_source.attest(
+        archive.name, uid, cid, _closed_row(), {'record_upload_revision': 3}, units, staged
+    )
+    assert intake_att is not None
+
+    monkeypatch.setattr(pd.authority_reads, 'authority', lambda *_args, **_kwargs: (7, _closed_row()))
+    budget = pd.ArtifactReadBudget(float('inf'), pd.MAX_MANIFEST_TOTAL, pd.MAX_OBJECTS)
+    derived = pd._derive_slices(uid, cid, 7, _closed_row(), [job1, job2], artifacts, archive.name, budget)
+    assert derived == intake_att['slices']
+
+    # Upload all 24 packets: packets 0..2 and 20..23 were trimmed/unadmitted -> must be partial, NEVER matched.
+    wal_path = tmp_path / 'audio_omi_opus_16000_1_fs320_1000.bin'
+    wal_path.write_bytes(_make_opus_pack_bytes(p1_payloads + p2_payloads))
+    via_intake = pd.verdict([str(wal_path)], uid, cid, 'omi', 'd1', object(), budget, attestation=intake_att)
+    via_derived = pd.verdict(
+        [str(wal_path)],
+        uid,
+        cid,
+        'omi',
+        'd1',
+        object(),
+        budget,
+        attestation=None,
+        jobs=[job1, job2],
+        artifacts=artifacts,
+    )
+    assert via_derived == via_intake
+    assert via_derived.state == 'partial'
+    assert via_derived.unmatched_runs == {wal_path.name: ((0, 3), (20, 4))}
+
+    # Upload only the exact admitted slice (packets 3..19): shadow check-time derivation matches
+    # intake attestation, while enforce=True strictly requires explicit intake attestation.
+    admitted_wal = tmp_path / 'audio_omi_opus_16000_1_fs320_1001.bin'
+    admitted_wal.write_bytes(_make_opus_pack_bytes(p1_payloads[3:] + p2_payloads[:8]))
+    matched_intake = pd.verdict([str(admitted_wal)], uid, cid, 'omi', 'd1', object(), budget, attestation=intake_att)
+    matched_derived = pd.verdict(
+        [str(admitted_wal)],
+        uid,
+        cid,
+        'omi',
+        'd1',
+        object(),
+        budget,
+        enforce=False,
+        attestation=None,
+        jobs=[job1, job2],
+        artifacts=artifacts,
+    )
+    assert matched_derived == matched_intake
+    assert matched_derived.state == 'matched'
+
+    enforced_unattested = pd.verdict(
+        [str(admitted_wal)],
+        uid,
+        cid,
+        'omi',
+        'd1',
+        object(),
+        budget,
+        enforce=True,
+        attestation=None,
+        jobs=[job1, job2],
+        artifacts=artifacts,
+    )
+    assert enforced_unattested == pd.PacketDiff('not_attested')
+
+    called_factory = False
+
+    def _fail_factory():
+        nonlocal called_factory
+        called_factory = True
+        return artifacts
+
+    enforce_state = asyncio.run(
+        pd.evaluate(
+            mode='enforce',
+            uid=uid,
+            cid=cid,
+            source='omi',
+            device='d1',
+            paths=[str(admitted_wal)],
+            store=object(),
+            attestation=None,
+            jobs=[job1, job2],
+            artifacts_factory=_fail_factory,
+        )
+    )
+    assert enforce_state == 'not_attested'
+    assert called_factory is False
+
+
+@pytest.mark.parametrize(
+    ('row_patch', 'job_patch', 'kwargs'),
+    [
+        ({'record_audio_closed': False}, {}, {}),
+        ({'record_audio_partial': True}, {}, {}),
+        ({'record_upload_failed': True}, {}, {}),
+        ({'record_wal_handoff_present': True}, {}, {}),
+        ({}, {'state': 'result_ready'}, {}),
+        ({}, {'state': 'quarantine_parked'}, {}),
+        ({}, {'state': 'provider_pending'}, {}),
+        ({}, {'state': 'dead'}, {}),
+        ({}, {'privacy_generation': 99}, {}),
+        ({}, {'owner_id': 'other'}, {}),
+        ({}, {'conversation_id': 'other'}, {}),
+        ({}, {'artifact_disposition': {'state': 'missing'}}, {}),
+        ({}, {'live_receipt_overlap_samples': [0, 320]}, {}),
+        ({}, {}, {'coalesced': True}),
+    ],
+)
+def test_check_time_derivation_fails_closed_for_incomplete_or_untrusted_records(
+    monkeypatch, tmp_path, row_patch, job_patch, kwargs
+):
+    uid, cid = 'u1', 'c1'
+    archive = _MemoryBucket('omi-private-cloud-sync')
+    staging = _MemoryBucket('omi-staging-test')
+    artifacts = _artifact_store(staging, generation=7)
+    monkeypatch.setattr(record_wal_sample, 'get_private_cloud_sync_bucket', lambda: archive)
+    monkeypatch.setattr(pd, 'private_archive_bucket', lambda: archive.name)
+
+    payloads = [bytes((0xF8, i + 1)) for i in range(8)]
+    b1 = _add_live_opus_pack(archive, uid, cid, 'pack1', payloads, 1000.0)
+    refs = [
+        {'bucket': archive.name, 'path': b1.name, 'generation': b1.generation, 'offset_frame': 0, 'frames': 8 * 320}
+    ]
+    job = _stage_record_job(artifacts, uid, cid, 's1', 1000.0, 0.16, refs) | job_patch
+    row = _closed_row() | row_patch
+
+    monkeypatch.setattr(pd.authority_reads, 'authority', lambda *_args, **_kwargs: (7, row))
+    wal_path = tmp_path / 'audio_omi_opus_16000_1_fs320_1000.bin'
+    wal_path.write_bytes(_make_opus_pack_bytes(payloads))
+    budget = pd.ArtifactReadBudget(float('inf'), pd.MAX_MANIFEST_TOTAL, pd.MAX_OBJECTS)
+    result = pd.verdict(
+        [str(wal_path)],
+        uid,
+        cid,
+        'omi',
+        'd1',
+        object(),
+        budget,
+        jobs=[job],
+        artifacts=artifacts,
+        **kwargs,
+    )
+    assert result.state == 'not_attested'
+
+
+def test_check_time_derivation_rejects_non_manifest_and_chunks_only_and_enforces_job_cap(monkeypatch, tmp_path):
+    uid, cid = 'u1', 'c1'
+    archive = _MemoryBucket('omi-private-cloud-sync')
+    staging = _MemoryBucket('omi-staging-test')
+    artifacts = _artifact_store(staging, generation=7)
+    monkeypatch.setattr(record_wal_sample, 'get_private_cloud_sync_bucket', lambda: archive)
+    monkeypatch.setattr(pd, 'private_archive_bucket', lambda: archive.name)
+    monkeypatch.setattr(pd.authority_reads, 'authority', lambda *_args, **_kwargs: (7, _closed_row()))
+
+    payloads = [bytes((0xF8, i + 1)) for i in range(8)]
+    b1 = _add_live_opus_pack(archive, uid, cid, 'pack1', payloads, 1000.0)
+    wal_path = tmp_path / 'audio_omi_opus_16000_1_fs320_1000.bin'
+    wal_path.write_bytes(_make_opus_pack_bytes(payloads))
+    budget = pd.ArtifactReadBudget(float('inf'), pd.MAX_MANIFEST_TOTAL, pd.MAX_OBJECTS)
+
+    # Non-OMIRECORD1 staged blob (e.g. raw WAV) -> not_attested.
+    non_manifest = _stage_record_job(artifacts, uid, cid, 's-wav', 1000.0, 0.16, [], magic=b'RIFF')
+    assert (
+        pd.verdict(
+            [str(wal_path)], uid, cid, 'omi', 'd1', object(), budget, jobs=[non_manifest], artifacts=artifacts
+        ).state
+        == 'not_attested'
+    )
+
+    # Job referencing only chunks/ (no raw-live/ Opus slice) -> not_attested.
+    chunks_only = _stage_record_job(
+        artifacts,
+        uid,
+        cid,
+        's-chunk',
+        1000.0,
+        0.16,
+        [
+            {
+                'bucket': archive.name,
+                'path': f'chunks/{uid}/{cid}/1000.000.opus.enc',
+                'generation': 1,
+                'offset_frame': 0,
+                'frames': 2560,
+            }
+        ],
+    )
+    assert (
+        pd.verdict(
+            [str(wal_path)], uid, cid, 'omi', 'd1', object(), budget, jobs=[chunks_only], artifacts=artifacts
+        ).state
+        == 'not_attested'
+    )
+
+    # Mixed chunks/ + raw-live/ -> ignores chunks/, matches raw-live/ slice.
+    mixed = _stage_record_job(
+        artifacts,
+        uid,
+        cid,
+        's-mix',
+        1000.0,
+        0.16,
+        [
+            {
+                'bucket': archive.name,
+                'path': f'chunks/{uid}/{cid}/999.000.opus.enc',
+                'generation': 1,
+                'offset_frame': 0,
+                'frames': 320,
+            },
+            {
+                'bucket': archive.name,
+                'path': b1.name,
+                'generation': b1.generation,
+                'offset_frame': 0,
+                'frames': 8 * 320,
+            },
+        ],
+    )
+    assert (
+        pd.verdict([str(wal_path)], uid, cid, 'omi', 'd1', object(), budget, jobs=[mixed], artifacts=artifacts).state
+        == 'matched'
+    )
+
+    # Too many jobs -> over_limit.
+    monkeypatch.setattr(pd, 'MAX_DERIVED_JOBS', 1)
+    assert (
+        pd.verdict(
+            [str(wal_path)], uid, cid, 'omi', 'd1', object(), budget, jobs=[mixed, mixed], artifacts=artifacts
+        ).state
+        == 'over_limit'
+    )
+
+
+def test_opus_inventory_handles_many_packs_with_pcm16le_and_keeps_strict_checks(monkeypatch, tmp_path):
+    uid, cid = 'u1', 'c1'
+    # Force multi-page GCS listing (page_size=7) with 12 Opus packs + 15 pcm16le objects (> old MAX_PACKS=6).
+    archive = _MemoryBucket('omi-private-cloud-sync', page_size=7)
+    monkeypatch.setattr(record_wal_sample, 'get_private_cloud_sync_bucket', lambda: archive)
+    monkeypatch.setattr(pd.authority_reads, 'authority', lambda *_args, **_kwargs: (7, _closed_row()))
+
+    all_payloads = []
+    slices = []
+    for pack_idx in range(12):
+        payloads = [bytes((0xF8, (pack_idx * 4 + j) % 200 + 1)) for j in range(4)]
+        all_payloads.extend(payloads)
+        blob = _add_live_opus_pack(archive, uid, cid, f'op-{pack_idx:02d}', payloads, 1000.0 + pack_idx * 0.08)
+        slices.append({'path': blob.name, 'generation': blob.generation, 'first': 0, 'count': 4 * 320})
+        _add_live_pcm_pack(archive, uid, cid, f'pcm-{pack_idx:02d}', source_layout=None)
+    _add_live_pcm_pack(archive, uid, cid, 'pcm-extra-1', source_layout=None)
+    _add_live_pcm_pack(archive, uid, cid, 'pcm-extra-2', source_layout='mono')
+    _add_live_pcm_pack(archive, uid, cid, 'pcm-extra-3', source_layout=None)
+
+    wal_path = tmp_path / 'audio_omi_opus_16000_1_fs320_1000.bin'
+    wal_path.write_bytes(_make_opus_pack_bytes(all_payloads))
+    budget = pd.ArtifactReadBudget(float('inf'), pd.MAX_MANIFEST_TOTAL, pd.MAX_OBJECTS)
+    result = pd.verdict([str(wal_path)], uid, cid, 'omi', 'd1', object(), budget, attestation={'slices': slices})
+    assert result.state == 'matched'
+
+    # An Opus pack missing source_layout='mono' MUST still fail closed (check_failed), never bypass strict checks.
+    bad_blob = archive.blobs[f'raw-live/{uid}/{cid}/op-00/0.bin']
+    bad_blob.metadata.pop('source_layout')
+    assert (
+        pd.verdict([str(wal_path)], uid, cid, 'omi', 'd1', object(), budget, attestation={'slices': slices}).state
+        == 'check_failed'
+    )
+
+    # Conflicting metadata (format=WAL_FORMAT, codec='pcm16', no source_layout) MUST NOT be skipped as pcm16le.
+    bad_blob.metadata['codec'] = 'pcm16'
+    assert (
+        pd.verdict([str(wal_path)], uid, cid, 'omi', 'd1', object(), budget, attestation={'slices': slices}).state
+        == 'check_failed'
+    )
+
+    # Exceeding MAX_PACKS or MAX_LISTED_OBJECTS returns over_limit.
+    bad_blob.metadata['source_layout'] = 'mono'
+    monkeypatch.setattr(pd, 'MAX_PACKS', 5)
+    assert (
+        pd.verdict([str(wal_path)], uid, cid, 'omi', 'd1', object(), budget, attestation={'slices': slices}).state
+        == 'over_limit'
+    )
+
+    # Only pcm16le objects in raw-live/ -> no_live_packets.
+    pcm_only = _MemoryBucket('omi-private-cloud-sync')
+    _add_live_pcm_pack(pcm_only, uid, cid, 'pcm-only', source_layout=None)
+    monkeypatch.setattr(record_wal_sample, 'get_private_cloud_sync_bucket', lambda: pcm_only)
+    monkeypatch.setattr(pd, 'MAX_PACKS', 128)
+    assert (
+        pd.verdict([str(wal_path)], uid, cid, 'omi', 'd1', object(), budget, attestation={'slices': slices}).state
+        == 'no_live_packets'
+    )
+
+
+async def test_shadow_counts_matched_partial_unmatched_separately_and_exports_scraped_telemetry(strict, monkeypatch):
+    monkeypatch.setenv('RECORD_WAL_PACKET_DIFF_MODE', 'shadow')
+    for state in ('matched', 'partial', 'unmatched'):
+        strict.memo.clear()
+        strict.answer(state)
+        before_state = _count('shadow', state)
+        before_pcm = _pcm_count(state, 'miss')
+        before_dur = record_wal_metrics.packet_diff_duration_seconds._sum.get()
+        before_bytes = record_wal_metrics.packet_diff_fetch_bytes_hist._sum.get()
+        response = await strict.upload()
+        assert response.status_code == 503
+        assert _count('shadow', state) == before_state + 1
+        assert _pcm_count(state, 'miss') == before_pcm + 1
+        assert record_wal_metrics.packet_diff_duration_seconds._sum.get() >= before_dur
+        assert record_wal_metrics.packet_diff_fetch_bytes_hist._sum.get() >= before_bytes
+
+    # Verify GMP sync scrape profiles retain all packet_diff metric samples (counters + histograms).
+    backend_dir = Path(__file__).resolve().parents[2]
+    exported = prometheus_client.generate_latest().decode()
+    for profile_name in ('cloud_run_gmp_sync.yaml', 'cloud_run_gmp_backend_sync.yaml'):
+        rules = yaml.safe_load((backend_dir / 'deploy' / profile_name).read_text())['spec']['endpoints'][0][
+            'metricRelabeling'
+        ]
+        matched_names = set()
+        for line in exported.splitlines():
+            if not line.startswith('omi_record_wal_handoff_packet_diff_') or line.startswith('#'):
+                continue
+            metric_name = line.split('{', 1)[0].split(' ', 1)[0]
+            if metric_name.endswith('_created'):
+                continue
+            matched_names.add(metric_name)
+            for rule in rules:
+                if rule['sourceLabels'] == ['__name__']:
+                    assert bool(re.fullmatch(rule['regex'], metric_name)) == (rule['action'] == 'keep'), (
+                        profile_name,
+                        metric_name,
+                    )
+        assert {
+            'omi_record_wal_handoff_packet_diff_total',
+            'omi_record_wal_handoff_packet_diff_duration_seconds_bucket',
+            'omi_record_wal_handoff_packet_diff_duration_seconds_count',
+            'omi_record_wal_handoff_packet_diff_duration_seconds_sum',
+            'omi_record_wal_handoff_packet_diff_manifest_bytes_bucket',
+            'omi_record_wal_handoff_packet_diff_manifest_bytes_count',
+            'omi_record_wal_handoff_packet_diff_manifest_bytes_sum',
+        } <= matched_names
+
+
+def test_shadow_expiry_extended_and_defaults_stay_shadow_at_10_percent(monkeypatch):
+    assert packet_diff_config.SHADOW_EXPIRES[packet_diff_config.PACKET_DIFF_MODE_ENV] == '2027-01-06'
+    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
+    monkeypatch.setenv('K_SERVICE', 'backend-sync')
+    monkeypatch.delenv('RECORD_WAL_PACKET_DIFF_MODE', raising=False)
+    monkeypatch.delenv('RECORD_WAL_PACKET_DIFF_PERCENT', raising=False)
+
+    class _ClockBefore(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 12, 31, 12, 0, tzinfo=tz or timezone.utc)
+
+    monkeypatch.setattr(packet_diff_config, 'datetime', _ClockBefore)
+    modes = [packet_diff_config.packet_diff_mode(f'user-{i}') for i in range(200)]
+    assert 'shadow' in modes
+    assert 'enforce' not in modes
+    assert 5 <= modes.count('shadow') <= 40
+
+    class _ClockExpired(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2027, 1, 6, 0, 0, tzinfo=tz or timezone.utc)
+
+    monkeypatch.setattr(packet_diff_config, 'datetime', _ClockExpired)
+    assert all(packet_diff_config.packet_diff_mode(f'user-{i}') == 'off' for i in range(50))
+
+
+async def test_registered_record_response_end_to_end_check_time_shadow_counts_without_releasing(monkeypatch, tmp_path):
+    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
+    monkeypatch.setenv('K_SERVICE', 'backend-sync')
+    monkeypatch.setenv('RECORD_WAL_PACKET_DIFF_MODE', 'shadow')
+    monkeypatch.setenv('RECORD_WAL_PACKET_DIFF_PERCENT', '100')
+    monkeypatch.setenv('SYNC_RECORD_COVERAGE_WAIT_MEMO', 'false')
+    monkeypatch.setattr(live_upload.record_wal_handoff, 'handoff_enabled', lambda: False)
+    monkeypatch.setitem(packet_diff_config.SHADOW_EXPIRES, packet_diff_config.PACKET_DIFF_MODE_ENV, '2999-01-01')
+
+    async def noop(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(record_lease_append, 'retain_upload', noop)
+    monkeypatch.setattr(record_lease_append, 'rearm_partial', noop)
+
+    uid, cid = 'u1', 'c1'
+    archive = _MemoryBucket('omi-private-cloud-sync')
+    staging = _MemoryBucket('omi-staging-test')
+    artifacts = _artifact_store(staging, generation=7)
+    monkeypatch.setattr(record_wal_sample, 'get_private_cloud_sync_bucket', lambda: archive)
+    monkeypatch.setattr(pd, 'private_archive_bucket', lambda: archive.name)
+    monkeypatch.setattr(live_upload, 'artifacts_for', lambda _store: artifacts)
+    monkeypatch.setattr(live_upload, '_covered', lambda *_args: False)
+
+    payloads = [bytes((0xF8, i + 1)) for i in range(8)]
+    b1 = _add_live_opus_pack(archive, uid, cid, 'pack1', payloads, 1000.0)
+    _add_live_pcm_pack(archive, uid, cid, 'pcm-1', source_layout=None)
+    refs = [
+        {'bucket': archive.name, 'path': b1.name, 'generation': b1.generation, 'offset_frame': 0, 'frames': 8 * 320}
+    ]
+    job = _stage_record_job(artifacts, uid, cid, 's1', 1000.0, 0.16, refs)
+
+    content, _ = live_upload.record_identity(uid, cid)
+    store = MemoryStore()
+    store.privacy_generation = 7
+    store.rows['intakes', 'bp_' + content] = {'segment_ids': ['s1']}
+    store.rows['jobs', 's1'] = job
+    store.rows['content', f'{uid}/{content}'] = {'dispatch_protocol': 'batch_v1', 'job_id': 'bp_' + content}
+    row = _closed_row() | {'source': 'omi', 'client_device_id': 'd1'}
+    store.rows['conversations', f'{uid}/{cid}'] = row
+    monkeypatch.setattr(live_upload, 'FirestoreStore', lambda *_: store)
+    monkeypatch.setattr(
+        pd.authority_reads,
+        'authority',
+        lambda _store, _uid, _cid, _source, _device, _budget, _reads, expected_generation=None: (7, row),
+    )
+
+    wal_path = tmp_path / 'audio_omi_opus_16000_1_fs320_1000.bin'
+    wal_path.write_bytes(_make_opus_pack_bytes(payloads))
+    before = _count('shadow', 'matched')
+    response = await live_upload.registered_record_response(
+        uid=uid,
+        conversation_id=cid,
+        content_id=compute_sync_content_id(uid, [wal_path]),
+        paths=[str(wal_path)],
+        source='omi',
+        client_device_id='d1',
+        loaded_conversation=row,
+        policy=BatchUnitPolicy(batch_enabled=True, live_admission_enabled=True, live_record_enabled=True),
+    )
+    assert response.status_code == 503
+    assert _count('shadow', 'matched') == before + 1
+
+    # Coalesced intake must fail closed to not_attested.
+    store.rows['intakes', 'bp_' + content] = {'segment_ids': ['s1'], 'coalesce_group': 'g1'}
+    before_unattested = _count('shadow', 'not_attested')
+    response2 = await live_upload.registered_record_response(
+        uid=uid,
+        conversation_id=cid,
+        content_id=compute_sync_content_id(uid, [wal_path]),
+        paths=[str(wal_path)],
+        source='omi',
+        client_device_id='d1',
+        loaded_conversation=row,
+        policy=BatchUnitPolicy(batch_enabled=True, live_admission_enabled=True, live_record_enabled=True),
+    )
+    assert response2.status_code == 503
+    assert _count('shadow', 'not_attested') == before_unattested + 1

@@ -963,14 +963,14 @@ class OrderedMerge:
                 # Sample after the gate read on every attempt: its latency, earlier transactions
                 # and retries all count toward heartbeat age and reach, using the injected clock.
                 read_clock = lambda: now + (time.monotonic() - started)
-                token, reason = backlog_release.read(tx, candidate, read_clock, self.commit_source)
+                open_gate, reason = backlog_release.read(tx, candidate, read_clock, self.commit_source)
                 if reason:
                     backlog['refusal'] = reason
                     return None
                 if backlog_release.projection_refusal(tx, owner, depth, owner_key=key, owner_id=owner_id):
                     backlog['refusal'] = 'projection'
                     return None
-                backlog['token'] = token
+                backlog['gate'] = open_gate
             aged_gpu_release = False
             if over_cap and not fresh_first and not released.get('recovered') and _catch_up(candidate):
                 # Keep the owner's unprojected log short so a fresh row lands
@@ -1062,9 +1062,11 @@ class OrderedMerge:
                 entry['fresh_first'] = True
             if released:
                 entry['recovered_release'] = True
-            if backlog.get('token') is not None:
+            if (open_gate := backlog.get('gate')) is not None:
+                backlog['refusal'] = backlog_release.spend(tx, open_gate)
+                if backlog['refusal']:
+                    return None
                 entry['backlog_release'] = True
-                tx.put('backlog_release', 'gate', backlog['token'])
             if aged_gpu_release:
                 entry['aged_gpu_release'] = True
             tx.put('results', job['segment_id'], entry)
@@ -1470,9 +1472,7 @@ class OrderedMerge:
         if entry and entry.get('backlog_release'):
             backlog_release.COMMITTED.inc()
             backlog_release.TOKENS_GRANTED.inc()
-            backlog_release.TOKENS_USED.set(backlog['token']['tokens_used'])
-            backlog_release.WINDOW.set(backlog['token']['window'])
-            if key in backlog['token'].get('owner_keys', ()):
+            if key in backlog['gate'].owner_keys:
                 backlog_release.ALLOWLIST_HITS.inc()
         if entry:
             record_correctness('committed', source=self.commit_source)

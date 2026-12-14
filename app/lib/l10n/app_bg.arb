@@ -2404,6 +2404,7 @@
     "connectExternalAiTools": "Свързване на външни AI инструменти",
     "mcpServerUrl": "MCP Server URL",
     "mcpServerConnected": "{count} инструмента свързани успешно",
+    "mcpSignInNeeded": "Тази връзка изисква ново влизане.",
     "mcpConnectionFailed": "Неуспешно свързване с MCP сървър",
     "authorizingMcpServer": "Упълномощаване…",
     "whereDidYouHearAboutOmi": "Как ни намерихте?",

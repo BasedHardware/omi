@@ -786,7 +786,7 @@ overlay:
           # (CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS) is a Secret Manager binding under secrets.
           CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE: {value: '2048', category: config}
           CONVERSATIONS_V3_LOCKED_DERIVED_BYTES: {value: '8388608', category: config}
-          CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '6', category: config}
+          CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '16', category: config}
           CONVERSATIONS_V3_LOCKED_DAILY_PASSES: {value: '20', category: config}
           CONVERSATIONS_V3_LIVE_TITLE: {value: 'on', category: ops_kill}
           # Owner decision 2026-12-02: a short automatic conversation stays on Home after it ends.
@@ -1310,7 +1310,7 @@ overlay:
           # (CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS) is a Secret Manager binding under secrets.
           CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE: {value: '2048', category: config}
           CONVERSATIONS_V3_LOCKED_DERIVED_BYTES: {value: '8388608', category: config}
-          CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '6', category: config}
+          CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '16', category: config}
           CONVERSATIONS_V3_LOCKED_DAILY_PASSES: {value: '20', category: config}
           CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED:
             value: 'off'
@@ -1565,6 +1565,14 @@ overlay:
             value: ''
           BUCKET_SCREEN_FRAMES:
             value: based-hardware-prod-screen-frames
+          BUCKET_CHAT_FILES:
+            value: 39o4cj6tj7rcgcoy_chat_files
+          # Keep empty until backend-runtime@based-hardware.iam.gserviceaccount.com has
+          # roles/storage.objectAdmin on gs://memories-recordings.
+          BUCKET_MEMORIES_RECORDINGS:
+            value: ''
+          BUCKET_OMIGLASS:
+            value: omi_glass_images
           LISTEN_FINALIZATION_DISPATCH_MODE:
             value: cloud_tasks
             category: reliability
@@ -1653,9 +1661,17 @@ overlay:
           BATCH_PIPELINE_REQUIRE_LIVE_TARGET_ENABLED:
             value: 'false'
             category: rollout
+          # SCA-4917: Sync serving loops on; admission and shadow percent stay 0 (David, anx ev_f2bc8da1, 2026-12-12T17:13Z). Rollback: 'false'.
           BATCH_PIPELINE_SERVING_ENABLED:
-            value: 'false'
+            value: 'true'
             category: rollout
+          # Recovery dispatch is sent to Integration's fenced handler and isolated queue.
+          BATCH_PIPELINE_RECOVERY_TASK_AUDIENCE:
+            value: https://backend-integration-hhibjajaja-uc.a.run.app
+            category: service_auth
+          BATCH_PIPELINE_RECOVERY_TASKS_QUEUE:
+            value: batch-quarantine-recovery
+            category: reliability
           BATCH_PIPELINE_SPEECH_EMPTY_MULTILINGUAL_ENABLED:
             value: 'true'
             category: rollout
@@ -1853,7 +1869,7 @@ overlay:
           # (CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS) is a Secret Manager binding under secrets.
           CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE: {value: '2048', category: config}
           CONVERSATIONS_V3_LOCKED_DERIVED_BYTES: {value: '8388608', category: config}
-          CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '6', category: config}
+          CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '16', category: config}
           CONVERSATIONS_V3_LOCKED_DAILY_PASSES: {value: '20', category: config}
           CONVERSATIONS_V3_LIVE_TITLE: {value: 'on', category: ops_kill}
           # Owner decision 2026-12-02: a short automatic conversation stays on Home after it ends.
@@ -2134,6 +2150,13 @@ overlay:
           BATCH_PIPELINE_SERVING_ENABLED:
             value: 'false'
             category: rollout
+          # Keep recovery dispatch pointed at Integration even while Backfill serving stays off.
+          BATCH_PIPELINE_RECOVERY_TASK_AUDIENCE:
+            value: https://backend-integration-hhibjajaja-uc.a.run.app
+            category: service_auth
+          BATCH_PIPELINE_RECOVERY_TASKS_QUEUE:
+            value: batch-quarantine-recovery
+            category: reliability
           BATCH_PIPELINE_SPEECH_EMPTY_MULTILINGUAL_ENABLED:
             value: 'true'
             category: rollout
@@ -2301,7 +2324,7 @@ overlay:
           # (CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS) is a Secret Manager binding under secrets.
           CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE: {value: '2048', category: config}
           CONVERSATIONS_V3_LOCKED_DERIVED_BYTES: {value: '8388608', category: config}
-          CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '6', category: config}
+          CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '16', category: config}
           CONVERSATIONS_V3_LOCKED_DAILY_PASSES: {value: '20', category: config}
           CONVERSATIONS_V3_LIVE_TITLE: {value: 'off', category: ops_kill}
           # Owner decision 2026-12-02: a short automatic conversation stays on Home after it ends.
@@ -2700,11 +2723,11 @@ overlay:
           # UTC day. On since 2026-12-08 (Nik) after three dry-run ticks: 37 to 43 s a pass, no
           # deferred_budget, 3 distinct pairs in 45 minutes. Rollback: 'off' stops the pass before any read.
           SUMMARY_READY_PUSH_MODE: {value: 'on', category: rollout}
-          # Experiment first-week-daily-silence-push (Nik, 2026-12-12): dry_run logs which new owners
-          # would be due each day and writes nothing but its own de-dup key. 'on' is a one-line change
-          # after the dry run is read; it also needs the flag store rule (product/experiments/first-week-daily-silence-push.md).
-          # Rollback: 'off' stops the pass before any read.
-          FIRST_WEEK_SILENCE_PUSH_MODE: {value: 'dry_run', category: rollout}
+          # Experiment first-week-daily-silence-push (Nik, 2026-12-12): on sends only to accounts the
+          # flag store rule first-week-daily-silence-push enrolls; with the rule absent or inactive
+          # nobody is enrolled and nothing is sent (product/experiments/first-week-daily-silence-push.md).
+          # Rollback: set the rule inactive (next pass), or 'dry_run' / 'off' here and redeploy the job.
+          FIRST_WEEK_SILENCE_PUSH_MODE: {value: 'on', category: rollout}
           # Experiment skip-day-silence-push (Nik, 2026-12-13): dry_run logs which owners past day 14
           # would be due on silent days 1 to 3. Its only writes are Redis skip_day_silence_push:* keys:
           # the wearer index and cursor, each account's time zone (tz:, 24 h), the pass heartbeat, the

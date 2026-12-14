@@ -18,7 +18,7 @@ Python's `_validate_static_capabilities` checks the capabilities of a serving re
 | `devwebhook.Notifier` | [`pushdfcm`](../../internal/adapters/pushdfcm/README.md): Python's `send_notification`, with firebase_admin's message, retries and token cleanup. Under `PUSHD_FCM=shadow` notifications are counted and not sent. | `PUSHD_FCM=live`, accepted only with live developer webhooks (its only caller); FCM project is `FIRESTORE_PROJECT` |
 | `custodian` (opcode `203` windows) | [`pushdcustody`](../../internal/adapters/pushdcustody/README.md): the GCS window writer, behind the [`pushdowner`](../../internal/adapters/pushdowner/README.md) account-deletion and legal-hold fence. The settings read then goes through `pushdowner` first, so a deleting owner is closed 1008, and takes `private_cloud_sync_enabled` and `data_protection_level` from that fenced read. The session does not drive the writer yet (item 6 below), so custody stays in the serve refusal. | `PUSHD_CUSTODY=live` with `BUCKET_PRIVATE_CLOUD_SYNC` and a 32-byte `ENCRYPTION_SECRET`, accepted only with `PUSHD_MODE=serve` and live settings: a shadow pod never writes audio |
 | `speakerLearner` (opcode `105`) | Creates an unnamed Cloud Task with a 120 s delay. Backend-sync runs Python learning under the existing ledger claim. | `PUSHD_SPEAKER_LEARNING=shadow` by default. Live requires serve mode, approved backend-sync learning readback and dedicated task bindings. |
-| `transcriptSink` `realtime_integrations`, `audioSink` `audio_app` | none yet: shadow only | |
+| `transcriptSink` `realtime_integrations`, `audioSink` `audio_app` | [`pushdapps`](../../internal/adapters/pushdapps/README.md): backend-sync's private `/internal/pushd/realtime-integrations` and `/internal/pushd/realtime-audio-bytes` routes, where Python runs `trigger_realtime_integrations` and `trigger_realtime_audio_bytes`. Audio batches get one attempt and no retry. | `PUSHD_APP_INTEGRATIONS=live` with `PUSHD_APP_INTEGRATIONS_URL` (the audio route is its sibling on the same host), `PUSHD_APP_INTEGRATIONS_AUDIENCE` and both approvals, accepted only with `PUSHD_MODE=serve` and live settings; backend-sync's `PUSHD_APP_INTEGRATIONS_ENABLED` gates both routes |
 
 ## What runs today
 
@@ -31,7 +31,7 @@ Python's `_validate_static_capabilities` checks the capabilities of a serving re
 | Failure closes | An invalid frame or a text frame closes 1003. A frame over `PUSHD_MAX_FRAME_BYTES` closes 1009. No frame for `PUSHD_RECEIVE_TIMEOUT` (300 s) closes 1011. | `TestInvalidFrameClosesWith1003`, `TestOversizedFrameClosesWith1009`, `TestSilentUpstreamClosesWith1011AfterReceiveTimeout` |
 | Backpressure | A stuck audio consumer evicts the oldest optional audio. Capture keeps reading, and the drain is bounded by `PUSHD_DRAIN_TIMEOUT` plus 5 s. | `TestSlowAudioConsumerNeverStallsCaptureAndDrainIsBounded` |
 | Drain | `/ready` turns 503 on drain. `/__internal/drain` accepts only loopback peers; `pushd drain` (the preStop hook) calls it. SIGTERM closes open sockets 1012 (uvicorn's restart code) after `PUSHD_SHUTDOWN_GRACE`, and drains their queues. A listener failure runs the same drain and returns the listener error. | `TestShutdownClosesOpenSocketsWith1012`, `TestHealthReadyAndLoopbackOnlyDrain`, `TestRunServesUntilSignalThenDrains`, `TestListenerErrorStillDrainsOpenSocketsAndKeepsTheError` |
-| Memory | 300 live sockets with audio flowing stay under 256 KiB of heap each, measured with the server and client in one process. | `TestHundredsOfSessionsFitTheMemoryBudget` |
+| Memory | 300 live sockets with audio flowing stay under 256 KiB of heap each, measured with the server and client in one process. `PUSHD_MODE=serve` refuses to start when `PUSHD_MAX_SESSIONS` × per-socket worst case (20 MiB with live custody, plus 8 MiB with live audio apps or audio webhook) exceeds `PUSHD_POD_MEMORY_LIMIT_BYTES` (the container limit through the downward API; default 512 MiB) less 128 MiB. Shadow never applies it. | `TestHundredsOfSessionsFitTheMemoryBudget`, `TestServeMemoryBudgetRefusesSessionsThePodCannotHold`, `TestServeMemoryBudgetReadsThePodLimitAndNeverRefusesShadow` |
 | Config | Defaults to shadow mode with fixed settings. Bad values fail at startup. Live settings need Redis and a Firestore project, and refuse a production database outside `based-hardware`. | `TestConfigDefaultsToShadowAndRefusesServeWithoutAdapters`, `TestLiveSettingsNeedTheirStoresAndRefuseAStrayProductionDatabase` |
 | Serve gate | `PUSHD_MODE=serve` needs live settings, live developer webhooks, live FCM, live speaker learning and live custody, and is refused while any port lacks a production adapter; the refusal names each. Live webhooks and live custody are refused in shadow mode; live custody needs its bucket and key. | `TestServeIsRefusedUntilEveryPortHasAProductionAdapter`, `TestLiveSettingsNeedTheirStoresAndRefuseAStrayProductionDatabase`, `TestLiveCustodyNeedsServeLiveSettingsABucketAndAKey` |
 | Live adapters | Live settings and developer webhooks are wired to their ports and measured: `omi_pushd_settings_reads_total{result}`, `omi_pushd_firestore_reads_total{op}`, `omi_pushd_dev_webhook_deliveries_total{webhook,outcome}`, `omi_pushd_dev_webhook_attempts_total{webhook,result}`, `omi_pushd_port_seconds{port,result}`. | `TestLiveAdaptersAreWiredAndMeasured` |
@@ -94,8 +94,11 @@ delivery adapters below.
    route gate and `PUSHD_APP_INTEGRATIONS=live` are enabled. Production identity and
    backend-sync headroom readbacks remain activation gates: the rolling 7-day p99.9 peak
    concurrency must stay at or below 50% of measured free backend-sync capacity before
-   approval. **Audio-bytes apps** (`audio_app`)
-   remain unported and keep serve refused.
+   approval. **Audio-bytes apps** (`audio_app`): done under the same gates. pushd posts
+   each batched item's raw PCM to backend-sync's `/internal/pushd/realtime-audio-bytes`
+   (owner and sample rate in headers) once, without retry; the route answers 202 and runs
+   `trigger_realtime_audio_bytes` in a bounded background slot, so app lookup, delivery,
+   breaker and health stay in Python.
 4. **Finalization** (opcode `104`): Python retains the live-capture job. pushd
    counts external close notices. Unexpected legacy requests get Python's
    `job_queued` response (or `durable_job_required` when coordinates are missing).

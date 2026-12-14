@@ -2,6 +2,7 @@ import importlib.util
 import json
 import os
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -361,7 +362,7 @@ def test_removed_test_forces_full_discovered_suite(selector_and_all_tests):
     assert reason == "backend/tests/unit/test_removed_contract.py was removed or is outside backend test discovery"
 
 
-def test_every_external_workflow_contract_source_triggers_backend_unit_workflow():
+def test_every_external_workflow_contract_source_applies_to_backend_unit_prs():
     contracts = json.loads((BACKEND_DIR / "testing/workflow_contracts.json").read_text(encoding="utf-8"))
     workflow_text = (BACKEND_DIR.parent / ".github/workflows/backend-unit-tests.yml").read_text(encoding="utf-8")
 
@@ -371,12 +372,16 @@ def test_every_external_workflow_contract_source_triggers_backend_unit_workflow(
         for source in workflow.get("sources", [])
         if not source.startswith("backend/")
     }
-    triggers = re.findall(r"^\s*-\s+['\"]([^'\"]+)['\"]\s*$", workflow_text, flags=re.MULTILINE)
+    scope = runpy.run_path(str(BACKEND_DIR.parent / ".github/actions/ci-tier/backend_unit_scope.py"))
+    triggers = scope["workflow_paths"](workflow_text, "push") + [scope["FLUTTER_BACKEND_CLIENT_PATH"]]
     missing = {
         source
         for source in external_sources
         if not any(
-            source == trigger or ("*" not in source and PurePosixPath(source).match(trigger)) for trigger in triggers
+            source == trigger
+            or (trigger.endswith("/**") and source.startswith(trigger[:-2]))
+            or ("*" not in source and PurePosixPath(source).match(trigger))
+            for trigger in triggers
         )
     }
 
@@ -3404,11 +3409,22 @@ def _blobless_checkout_recovery_gaps(document: dict) -> list[str]:
             options = step.get("with", {})
             if not str(step.get("uses", "")).startswith("actions/checkout@"):
                 continue
-            if options.get("filter") != "blob:none":
+            # An expression can choose the filter per event (Backend Emulator
+            # Proofs checks out blobless on pull requests and merge groups
+            # only), so a literal comparison would skip exactly the checkouts
+            # whose depth and cone also vary.
+            if "blob:none" not in str(options.get("filter", "")):
                 continue
             where = f"{job_name} checkout"
-            if options.get("fetch-depth") != 0:
-                gaps.append(f"{where} does not keep the history a diff base needs")
+            depth = str(options.get("fetch-depth", ""))
+            # A depth expression can evaluate to '0' on some events, so the
+            # recovery must be able to restore the branch heads those events
+            # diff against.
+            keeps_history = depth == "0" or "${{" in depth
+            shallow_only = depth != "0" and "${{" not in depth
+            # The step's own working directory decides where its git commands
+            # bind; a recovery that inherits a package subdirectory repairs a
+            # different lock and evaluates a different tree.
             if step.get("id") != "checkout":
                 gaps.append(f"{where} has no id for the recovery to test")
             if step.get("continue-on-error") is not True:
@@ -3421,22 +3437,39 @@ def _blobless_checkout_recovery_gaps(document: dict) -> list[str]:
             env = recovery.get("env", {})
             if env.get("TARGET_SHA") != options.get("ref"):
                 gaps.append(f"{where} recovery fetches {env.get('TARGET_SHA')!r}, not the checked-out ref")
+            workdir = str(recovery.get("working-directory", ""))
+            if workdir and "${{ github.workspace }}" not in workdir:
+                gaps.append(f"{where} recovery runs in {workdir!r}, not the checkout root")
             for needed, reason in (
-                ("--filter=blob:none origin", "re-fetches without the blobless filter"),
-                ('git checkout --progress --force "$TARGET_SHA"', "does not re-checkout the SHA"),
-                ("git diff --quiet HEAD --", "keeps the tree-completeness gate"),
+                ("--filter=blob:none", "re-fetches without the blobless filter"),
+                ('git checkout --progress --force "$TARGET_SHA"', "does not re-checkout the target"),
+                ("git diff --quiet HEAD --", "drops the tree-completeness gate"),
             ):
                 if needed not in script:
                     gaps.append(f"{where} recovery {reason}")
+            # The recovery must restore the same depth the checkout promised: a
+            # full-history checkout whose retry is depth-1 loses the merge base
+            # every diff above starts from, and a shallow checkout whose retry
+            # is unbounded pays the transfer the shallow clone existed to skip.
+            if keeps_history:
+                if "'+refs/heads/*:refs/remotes/origin/*'" not in script:
+                    gaps.append(f"{where} recovery re-fetches without the branch heads its merge base needs")
+            elif shallow_only and "--depth=1" not in script:
+                gaps.append(f"{where} shallow recovery does not re-fetch at its own depth")
             if script.strip().splitlines()[-1].strip() != "exit 1":
                 gaps.append(f"{where} recovery does not fail the job when exhausted")
-            if options.get("sparse-checkout"):
-                cone = [line.strip() for line in str(options["sparse-checkout"]).splitlines() if line.strip()]
-                declared = str(env.get("SPARSE_PATTERNS", "")).split()
+            cone = [line.strip() for line in str(options.get("sparse-checkout", "")).splitlines() if line.strip()]
+            declared = str(env.get("SPARSE_PATTERNS", "")).split()
+            if cone:
                 if declared != cone:
                     gaps.append(f"{where} recovery does not re-apply the sparse cone")
-                elif "git sparse-checkout set --no-cone" not in script:
-                    gaps.append(f"{where} recovery never re-applies the sparse cone")
+                elif options.get("sparse-checkout-cone-mode") is False:
+                    if "git sparse-checkout set --no-cone" not in script:
+                        gaps.append(f"{where} recovery never re-applies the sparse cone")
+                elif "git sparse-checkout init --cone" not in script:
+                    gaps.append(f"{where} recovery never re-applies the cone-mode tree")
+            elif declared:
+                gaps.append(f"{where} recovery declares a sparse cone the checkout does not materialize")
     return gaps
 
 
@@ -3465,6 +3498,29 @@ def test_blobless_checkouts_retry_their_hydration():
         and step.get("with", {}).get("filter") == "blob:none"
     ]
     assert jobs == list(BLOBLESS_CHECKOUT_JOBS)
+
+
+def test_every_blobless_checkout_in_every_workflow_retries_its_hydration():
+    """The recovery pair must cover every blobless checkout, not one workflow.
+
+    FC-blobless-checkout-truncated-hydration was adopted workflow by workflow
+    and recurred in each one it had not reached yet: Backend Unit Tests run
+    49289423924 attempt 1 (job "Resolve CI Tier") died in its blobless
+    checkout's hydration with "fatal: protocol error: bad pack header" /
+    "could not fetch dbe2462... from promisor remote", and the same commit
+    passed on attempt 2 (Backend unit suite and its shard green on the rerun).
+    A new blobless checkout without the recovery reopens the class, so this
+    sweep fails on the first one that lacks it.
+    """
+    workflows = sorted((BACKEND_DIR.parent / ".github/workflows").glob("*.yml"))
+    assert workflows, "no workflows found to sweep"
+    gaps: list[str] = []
+    for path in workflows:
+        document = yaml.safe_load(path.read_text(encoding="utf-8"))
+        if not isinstance(document, dict):
+            continue
+        gaps.extend(f"{path.name}: {gap}" for gap in _blobless_checkout_recovery_gaps(document))
+    assert gaps == [], "\n".join(gaps)
 
 
 def test_adversarial_blobless_checkout_recovery_removal_detected():

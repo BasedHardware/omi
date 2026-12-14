@@ -679,7 +679,7 @@ backend-sync-backfill, backend-integration, pusher and backend-listen. The conte
 count kept_existing, added_new, transferred_from_donor, skipped_duplicate and disabled.
 
 Automatic export on first processing and on refresh skips conversations that ended more
-than 7 days ago, judged by the conversation's own clock (`recorded_end`, else
+than 3 days ago, judged by the conversation's own clock (`recorded_end`, else
 `finished_at`, else `started_at`), never processing time. Tasks stay in Omi; manual
 creation and manual export are unaffected; an untrusted or unreadable clock exports as
 before. `ACTION_ITEM_AUTO_EXPORT_AGE_GUARD_ENABLED` (default on) turns the guard off.
@@ -1133,21 +1133,13 @@ records the reader audit and unmeasured acceptance.
 
 ### Home failure age cutoff
 
-`HOME_FAILURE_AGE_CUTOFF_ENABLED` (default on) and `HOME_FAILURE_AGE_CUTOFF_SECONDS`
-(default 604800, 7 days; invalid or nonpositive values keep the default) bound how
-long a failure presents as one. On `GET /v1/conversations`, a row that presents a
-failure (`home_step=failed`, stored `status=failed` or v3 `tile_state=failed`) whose
-`finished_at`, else `created_at`, is past the cutoff projects `home_step=ready` when it
-has a real title, overview or transcript, and `home_step=noise` otherwise. The wire copy
-also reads `status=completed` (from `failed`, `processing` or `merging`), `summary_retryable=false`
-and `tile_state=done`; an empty v3 row adds `home_hidden=true`.
-`GET /v1/pending-work` drops aged `failed` conversation items. `GET /v1/attention-items`,
-the pending-work unseen count and retry-all leave out items whose latest failure or retry
-(`created_at`, retry claim `completed_at`/`created_at`) is past the cutoff; a retry with a
-live lease never ages out. Hidden items count toward a bounded read's `limit`. Nothing is
-stored or deactivated. Seen-all, reprocess, detail and search reads are unchanged. `omi_home_processing_age_total{reason="aged_out"}` counts
-aged presentations. The [change note](changes/2026-12-05-home-failure-age-cutoff.md)
-records the client mapping.
+Capture age never settles a failure. Home can omit failed rows from its default
+feed, but the list wire preserves the failure, tile state and retry affordance.
+Activity and Retry All include active unresolved items regardless of capture or
+retry date. The pending-work badge still bounds the number of candidates scanned.
+`HOME_FAILURE_AGE_CUTOFF_ENABLED` now controls only the `aged_unresolved` counter
+on attention reads. It measures time since the last failed attempt or item creation,
+independent of the capture date.
 
 ### Failure terminal summary recovery
 

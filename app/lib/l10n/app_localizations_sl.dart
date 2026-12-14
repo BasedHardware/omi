@@ -7656,6 +7656,9 @@ class AppLocalizationsSl extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'Za to povezavo je potrebna nova prijava.';
+
+  @override
   String get mcpConnectionFailed => 'Napaka pri povezavi na MCP strežnik';
 
   @override

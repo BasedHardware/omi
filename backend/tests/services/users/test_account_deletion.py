@@ -131,7 +131,7 @@ def _default_to_no_legal_hold(monkeypatch):
     monkeypatch.setattr(
         account_deletion.firebase_auth, 'UserNotFoundError', type('UserNotFoundError', (Exception,), {})
     )
-    monkeypatch.setattr(account_deletion.stripe_utils, 'find_billable_app_subscription_ids', MagicMock(return_value=[]))
+    monkeypatch.setattr(account_deletion.stripe_utils, 'find_billable_subscription_ids', MagicMock(return_value=[]))
 
 
 def test_start_account_deletion_fails_closed_when_legal_hold_is_active(monkeypatch):
@@ -1747,7 +1747,7 @@ def test_background_wipe_skips_stripe_cancel_without_plan_or_app_subscription_id
     monkeypatch.setattr(account_deletion.stripe_utils, 'cancel_subscription_for_account_deletion', cancel)
     assert account_deletion.background_wipe_user_data('uid1') is True
     cancel.assert_not_called()
-    account_deletion.stripe_utils.find_billable_app_subscription_ids.assert_called_once_with('uid1')
+    account_deletion.stripe_utils.find_billable_subscription_ids.assert_called_once_with('uid1')
     account_deletion.auth.delete_account.assert_called_once_with('uid1')
     account_deletion.users_db.get_user_subscription.assert_not_called()
 
@@ -1762,7 +1762,7 @@ def test_background_wipe_immediately_cancels_apps_before_plan_without_duplicate_
     )
     monkeypatch.setattr(
         account_deletion.stripe_utils,
-        'find_billable_app_subscription_ids',
+        'find_billable_subscription_ids',
         MagicMock(return_value=['sub_app_1', 'sub_app_2']),
     )
     cancel = MagicMock()
@@ -1777,9 +1777,58 @@ def test_background_wipe_immediately_cancels_apps_before_plan_without_duplicate_
         expected.append(call('sub_plan'))
     assert cancel.call_args_list == expected
     period_end_cancel.assert_not_called()
-    account_deletion.stripe_utils.find_billable_app_subscription_ids.assert_called_once_with('uid1')
+    account_deletion.stripe_utils.find_billable_subscription_ids.assert_called_once_with('uid1')
     account_deletion.users_db.get_user_subscription.assert_not_called()
     account_deletion.auth.delete_account.assert_called_once_with('uid1')
+
+
+def test_background_wipe_cancels_a_second_plan_the_user_document_does_not_name(monkeypatch):
+    _stub_wipe_steps_after_billing(monkeypatch)
+    monkeypatch.setattr(
+        account_deletion.users_db,
+        'get_existing_user_subscription',
+        MagicMock(return_value=SimpleNamespace(stripe_subscription_id='sub_plan')),
+    )
+    monkeypatch.setattr(
+        account_deletion.stripe_utils,
+        'find_billable_subscription_ids',
+        MagicMock(return_value=['sub_plan', 'sub_second_plan']),
+    )
+    cancel = MagicMock()
+    monkeypatch.setattr(account_deletion.stripe_utils, 'cancel_subscription_for_account_deletion', cancel)
+
+    assert account_deletion.background_wipe_user_data('uid1') is True
+
+    assert cancel.call_args_list == [call('sub_plan'), call('sub_second_plan')]
+
+
+def test_background_wipe_attempts_every_subscription_even_if_first_cancel_fails(monkeypatch):
+    _stub_wipe_steps_after_billing(monkeypatch)
+    monkeypatch.setattr(account_deletion, 'sanitize', lambda value: value)
+    monkeypatch.setattr(
+        account_deletion.users_db,
+        'get_existing_user_subscription',
+        MagicMock(return_value=SimpleNamespace(stripe_subscription_id='sub_stored_plan')),
+    )
+    monkeypatch.setattr(
+        account_deletion.stripe_utils,
+        'find_billable_subscription_ids',
+        MagicMock(return_value=['sub_fail_first', 'sub_ok_second']),
+    )
+    error = ConnectionError('Stripe error on first sub')
+
+    def _cancel(sub_id):
+        if sub_id == 'sub_fail_first':
+            raise error
+
+    cancel = MagicMock(side_effect=_cancel)
+    monkeypatch.setattr(account_deletion.stripe_utils, 'cancel_subscription_for_account_deletion', cancel)
+
+    assert account_deletion.background_wipe_user_data('uid1') is False
+    assert cancel.call_args_list == [call('sub_fail_first'), call('sub_ok_second'), call('sub_stored_plan')]
+    account_deletion.users_db.mark_user_deletion_billing_failed.assert_called_once_with(
+        'uid1', 'sub_fail_first', str(error)
+    )
 
 
 @pytest.mark.parametrize('failure_at', ['search', 'app_cancel'])
@@ -1793,7 +1842,7 @@ def test_background_wipe_parks_app_billing_transport_errors_without_deleting_aut
         search.side_effect = error
     else:
         cancel.side_effect = error
-    monkeypatch.setattr(account_deletion.stripe_utils, 'find_billable_app_subscription_ids', search)
+    monkeypatch.setattr(account_deletion.stripe_utils, 'find_billable_subscription_ids', search)
     monkeypatch.setattr(account_deletion.stripe_utils, 'cancel_subscription_for_account_deletion', cancel)
 
     assert account_deletion.background_wipe_user_data('uid1') is False

@@ -14,6 +14,8 @@ extension _RecordingTransferDrain on SyncProvider {
     }
     final syncs = _walService.getSyncs();
     final deviceSyncs = _deviceSyncs;
+    final cancellation = deviceSyncs?.uploadCancellation;
+    bool cancelled() => generation != _admittedWorkGeneration || cancellation != deviceSyncs?.uploadCancellation;
     // A Manage Storage clear owns the stores. Skipped, not contended: the clear
     // wakes the coordinator itself on release, so no cooldown retry is needed.
     if (deviceSyncs?.transfersHeldForClear == true) return const RecordingTransferDrainResult.skipped();
@@ -26,7 +28,7 @@ extension _RecordingTransferDrain on SyncProvider {
     // uploads like any new recording. The refused original is left as it is.
     if (!liveCaptureOnly && syncs is WalSyncs) {
       await syncs.phone.repairRefusedLegacyRingWals();
-      if (!_isCurrent(generation)) return const RecordingTransferDrainResult.contended();
+      if (!_isCurrent(generation) || cancelled()) return const RecordingTransferDrainResult.contended();
     }
 
     final nowSeconds = DateTime.now().millisecondsSinceEpoch ~/ 1000;
@@ -50,8 +52,6 @@ extension _RecordingTransferDrain on SyncProvider {
     // lifted; without it a stale local deadline outlives the restriction.
     // Deliberately does not gate the drain: pulling audio off the device
     // consumes no upload quota, and the upload phases carry their own guard.
-    final cancellation = deviceSyncs?.uploadCancellation;
-    bool cancelled() => cancellation != deviceSyncs?.uploadCancellation;
     await _uploadGate.prepareToUpload();
     if (!_isCurrent(generation) || cancelled()) return const RecordingTransferDrainResult.contended();
 

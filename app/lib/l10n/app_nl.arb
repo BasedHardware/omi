@@ -2413,6 +2413,7 @@
     "connectExternalAiTools": "Externe AI-tools verbinden",
     "mcpServerUrl": "MCP Server URL",
     "mcpServerConnected": "{count} tools succesvol verbonden",
+    "mcpSignInNeeded": "Voor deze verbinding moet je opnieuw inloggen.",
     "mcpConnectionFailed": "Kan geen verbinding maken met MCP-server",
     "authorizingMcpServer": "Autoriseren…",
     "whereDidYouHearAboutOmi": "Hoe heb je ons gevonden?",
