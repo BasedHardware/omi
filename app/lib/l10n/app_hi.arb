@@ -2413,6 +2413,7 @@
     "connectExternalAiTools": "बाहरी AI टूल कनेक्ट करें",
     "mcpServerUrl": "MCP Server URL",
     "mcpServerConnected": "{count} टूल सफलतापूर्वक कनेक्ट हुए",
+    "mcpSignInNeeded": "इस कनेक्शन के लिए फिर से साइन इन करना होगा।",
     "mcpConnectionFailed": "MCP सर्वर से कनेक्ट करने में विफल",
     "authorizingMcpServer": "अधिकृत किया जा रहा है…",
     "whereDidYouHearAboutOmi": "आपने हमें कैसे खोजा?",

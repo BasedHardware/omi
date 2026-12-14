@@ -7624,6 +7624,9 @@ class AppLocalizationsDa extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'Denne forbindelse kræver et nyt login.';
+
+  @override
   String get mcpConnectionFailed => 'Kunne ikke oprette forbindelse til MCP-server';
 
   @override

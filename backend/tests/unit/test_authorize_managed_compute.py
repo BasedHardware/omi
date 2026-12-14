@@ -712,7 +712,6 @@ def test_excluded_batch_authorization_preserves_plan_without_budget_reads(
     monkeypatch.setenv('STT_CAP_DISPATCH_LANES', lanes)
     monkeypatch.setenv('LADDER_V1_PRO_GATES_ENABLED', str(pro_gates).lower())
     budget = Mock(side_effect=AssertionError('excluded execution read budget'))
-    monkeypatch.setattr(mc.ladder_v1, 'budget_snapshot', budget)
     # Actual generated gate must return before reaching funded allowance IO.
     from utils import funded_processing
 

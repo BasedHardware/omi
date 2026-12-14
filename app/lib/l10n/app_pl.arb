@@ -2448,6 +2448,7 @@
     "connectExternalAiTools": "Połącz zewnętrzne narzędzia AI",
     "mcpServerUrl": "MCP Server URL",
     "mcpServerConnected": "Pomyślnie połączono {count} narzędzi",
+    "mcpSignInNeeded": "To połączenie wymaga ponownego logowania.",
     "mcpConnectionFailed": "Nie udało się połączyć z serwerem MCP",
     "authorizingMcpServer": "Autoryzacja…",
     "whereDidYouHearAboutOmi": "Jak nas znalazłeś?",

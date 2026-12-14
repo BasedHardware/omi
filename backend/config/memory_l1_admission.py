@@ -8,6 +8,10 @@ Two deterministic verdicts, both already computed by the server without a model:
 - ``short_owner_speech``: the owner spoke fewer than ``L1_MIN_OWNER_WORDS``
   words. "Thank you." yields no memory.
 
+The word floor is lower for what a person says on their first day with Omi: the
+first recording is usually one or two sentences, and answering it with no memory
+is what a new owner sees.
+
 Unknown owner attribution is never evidence of owner absence: a row whose owner
 cannot be identified still extracts.
 
@@ -28,6 +32,11 @@ COMPOSER_REUSE_ENV = 'EPISODE_COMPOSER_REUSE'
 # rate 30 words is 12-15 seconds: the shortest span that can state a fact about
 # the owner rather than an acknowledgement.
 L1_MIN_OWNER_WORDS = 30
+
+# First day after sign-up. "My dog is called Pepper" is five words and a fact;
+# the 12-word notes floor and the noise verdict still apply to the whole row.
+L1_FIRST_DAY_MIN_OWNER_WORDS = 5
+L1_FIRST_DAY_SECONDS = 24 * 60 * 60
 
 
 def noise_skip_enabled() -> bool:

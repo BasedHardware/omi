@@ -35,6 +35,7 @@ type Event struct {
 	FanoutKey      string
 	Locked         bool
 	Discarded      bool
+	Historical     bool
 }
 
 // Target is a destination resolved for this owner on the current attempt. Enabled
@@ -107,7 +108,7 @@ func planDelivery(event Event, targets []Target) ([]destination, []Receipt, erro
 	if event.FanoutKey != "" && event.FanoutKey != pythonFanoutKey(event.ConversationID, event.Revision) {
 		return nil, nil, queue.Classify(errors.New("integration: invalid persisted fanout key"), queue.Fail(CauseInvalid))
 	}
-	if event.Locked || event.Discarded {
+	if event.Locked || event.Discarded || event.Historical {
 		return nil, nil, nil
 	}
 	destinations, ids := selectDestinations(event, targets)

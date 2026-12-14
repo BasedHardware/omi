@@ -182,6 +182,7 @@ func (p Ports) refresh(ctx context.Context, c apix.Call, ch Change, server strin
 		}
 		tools, err = p.MCP.Tools(ctx, c, server, str(tokens, "access_token"))
 		ch.Fields["external_integration.mcp_oauth_tokens"] = tokens
+		ch.Fields["external_integration.mcp_sign_in_required"] = false
 	}
 	if err != nil {
 		return apix.Output{}, discoveryError(err, "Failed to discover tools")
@@ -273,7 +274,7 @@ func (p Ports) callback(ctx context.Context, c apix.Call, r request) (apix.Outpu
 	if err != nil {
 		return failurePage("Tool discovery failed", "<p>Failed to discover tools on the MCP server.</p>")
 	}
-	ch := Change{ID: id, Owner: uid, Before: d, Catalog: true, Fields: data{"external_integration.mcp_server_url": resolved(server, tools), "external_integration.mcp_oauth_tokens": tokens}}
+	ch := Change{ID: id, Owner: uid, Before: d, Catalog: true, Fields: data{"external_integration.mcp_server_url": resolved(server, tools), "external_integration.mcp_oauth_tokens": tokens, "external_integration.mcp_sign_in_required": false}}
 	result := data{}
 	if err = serialize(ch.Fields, result, tools); err != nil {
 		return apix.Output{}, err

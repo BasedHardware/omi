@@ -38,7 +38,7 @@ AUTO_EXPORT_AGE_GUARD_ENV = 'ACTION_ITEM_AUTO_EXPORT_AGE_GUARD_ENABLED'
 
 
 def auto_export_age_guard_enabled() -> bool:
-    """Automatic task export skips conversations that ended over 7 days ago; unset/blank on."""
+    """Automatic task export skips conversations that ended over 3 days ago; unset/blank on."""
     return _default_on(AUTO_EXPORT_AGE_GUARD_ENV)
 
 

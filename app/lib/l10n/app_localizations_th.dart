@@ -7603,6 +7603,9 @@ class AppLocalizationsTh extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'การเชื่อมต่อนี้ต้องลงชื่อเข้าใช้ใหม่';
+
+  @override
   String get mcpConnectionFailed => 'ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ MCP ได้';
 
   @override

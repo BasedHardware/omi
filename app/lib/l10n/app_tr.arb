@@ -2448,6 +2448,7 @@
     "connectExternalAiTools": "Harici yapay zeka araçlarını bağla",
     "mcpServerUrl": "MCP Server URL",
     "mcpServerConnected": "{count} araç başarıyla bağlandı",
+    "mcpSignInNeeded": "Bu bağlantı için yeniden giriş yapmak gerekiyor.",
     "mcpConnectionFailed": "MCP sunucusuna bağlanılamadı",
     "authorizingMcpServer": "Yetkilendiriliyor…",
     "whereDidYouHearAboutOmi": "Bizi nasıl buldunuz?",

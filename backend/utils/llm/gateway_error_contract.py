@@ -267,8 +267,20 @@ def classify_byok_provider_failure(error: BaseException) -> ByokProviderFailure 
     return None
 
 
-def is_gemini_byok_invalid_key_error(error: BaseException) -> bool:
-    return classify_byok_provider_failure(error) == ByokProviderFailure(BYOK_INVALID_KEY_FAILURE_CLASS, 'gemini')
+def classify_conversation_topic_byok_failure(error: BaseException) -> ByokProviderFailure | None:
+    """Only failures the topic helper logs and the topic route translates to 429."""
+    # The shared classifier trusts a typed gateway envelope even without request context.
+    # Topics must also verify that the request carried a validated user key.
+    if not has_validated_byok_keys():
+        return None
+    failure = classify_byok_provider_failure(error)
+    if failure in (
+        ByokProviderFailure(BYOK_INVALID_KEY_FAILURE_CLASS, 'gemini'),
+        ByokProviderFailure(BYOK_QUOTA_FAILURE_CLASS, 'openrouter'),
+        ByokProviderFailure(BYOK_QUOTA_FAILURE_CLASS, 'gateway'),
+    ):
+        return failure
+    return None
 
 
 def is_byok_quota_error(error: BaseException) -> bool:
@@ -315,7 +327,7 @@ def byok_failure_class_of(error: BaseException) -> str | None:
     return None
 
 
-def _log_byok_provider_failure(failure: ByokProviderFailure, route: str) -> None:
+def log_byok_provider_failure(failure: ByokProviderFailure, route: str) -> None:
     """One structured WARNING line; never ERROR, never a traceback, no uid, no key material."""
     logger.warning(
         'byok provider failure is user account state, not a server fault: byok=true failure_class=%s '
@@ -449,7 +461,7 @@ def conversation_processing_http_exception(
     """
     failure = classify_byok_provider_failure(error)
     if failure is not None:
-        _log_byok_provider_failure(failure, route)
+        log_byok_provider_failure(failure, route)
         if failure.failure_class == BYOK_RATE_LIMIT_FAILURE_CLASS:
             return HTTPException(status_code=429, detail=BYOK_RATE_LIMIT_ERROR_DETAIL)
         if failure.failure_class == BYOK_INVALID_KEY_FAILURE_CLASS:

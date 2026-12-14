@@ -9279,6 +9279,7 @@
             }
         }
     },
+    "mcpSignInNeeded": "இந்த இணைப்புக்கு மீண்டும் உள்நுழைய வேண்டும்.",
     "mcpConnectionFailed": "MCP சேவையகத்துடன் இணைக்க முடியவில்லை",
     "authorizingMcpServer": "அங்கீகாரம் கொடுக்கப்படுகிறது…",
     "whereDidYouHearAboutOmi": "நீங்கள் எங்களை எப்படிக் கண்டுபிடித்தீர்கள்?",

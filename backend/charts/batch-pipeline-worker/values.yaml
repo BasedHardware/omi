@@ -126,6 +126,7 @@ worker:
   stageProfilingEnabled: null
   # Same original-lane/owner policy as CPU admission. Non-live widening is
   # blocked by #22352 and needs separate approval; these defaults are inert.
+  cloudAdmissionGateEnabled: false
   capDispatchEnforcement: false
   capDispatchCohort: ""
   capDispatchLanes: live

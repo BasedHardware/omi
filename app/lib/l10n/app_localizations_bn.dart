@@ -7645,6 +7645,9 @@ class AppLocalizationsBn extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'এই সংযোগের জন্য নতুন করে সাইন ইন করতে হবে।';
+
+  @override
   String get mcpConnectionFailed => 'MCP সার্ভারে সংযোগ ব্যর্থ হয়েছে';
 
   @override

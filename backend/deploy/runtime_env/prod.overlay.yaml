@@ -786,7 +786,7 @@ overlay:
           # (CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS) is a Secret Manager binding under secrets.
           CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE: {value: '2048', category: config}
           CONVERSATIONS_V3_LOCKED_DERIVED_BYTES: {value: '8388608', category: config}
-          CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '6', category: config}
+          CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '16', category: config}
           CONVERSATIONS_V3_LOCKED_DAILY_PASSES: {value: '20', category: config}
           CONVERSATIONS_V3_LIVE_TITLE: {value: 'on', category: ops_kill}
           # Owner decision 2026-12-02: a short automatic conversation stays on Home after it ends.
@@ -1310,7 +1310,7 @@ overlay:
           # (CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS) is a Secret Manager binding under secrets.
           CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE: {value: '2048', category: config}
           CONVERSATIONS_V3_LOCKED_DERIVED_BYTES: {value: '8388608', category: config}
-          CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '6', category: config}
+          CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '16', category: config}
           CONVERSATIONS_V3_LOCKED_DAILY_PASSES: {value: '20', category: config}
           CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED:
             value: 'off'
@@ -1853,7 +1853,7 @@ overlay:
           # (CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS) is a Secret Manager binding under secrets.
           CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE: {value: '2048', category: config}
           CONVERSATIONS_V3_LOCKED_DERIVED_BYTES: {value: '8388608', category: config}
-          CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '6', category: config}
+          CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '16', category: config}
           CONVERSATIONS_V3_LOCKED_DAILY_PASSES: {value: '20', category: config}
           CONVERSATIONS_V3_LIVE_TITLE: {value: 'on', category: ops_kill}
           # Owner decision 2026-12-02: a short automatic conversation stays on Home after it ends.
@@ -2301,7 +2301,7 @@ overlay:
           # (CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS) is a Secret Manager binding under secrets.
           CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE: {value: '2048', category: config}
           CONVERSATIONS_V3_LOCKED_DERIVED_BYTES: {value: '8388608', category: config}
-          CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '6', category: config}
+          CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '16', category: config}
           CONVERSATIONS_V3_LOCKED_DAILY_PASSES: {value: '20', category: config}
           CONVERSATIONS_V3_LIVE_TITLE: {value: 'off', category: ops_kill}
           # Owner decision 2026-12-02: a short automatic conversation stays on Home after it ends.

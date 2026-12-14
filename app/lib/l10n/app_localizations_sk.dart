@@ -7629,6 +7629,9 @@ class AppLocalizationsSk extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'Toto pripojenie vyžaduje nové prihlásenie.';
+
+  @override
   String get mcpConnectionFailed => 'Nepodarilo sa pripojiť k MCP serveru';
 
   @override

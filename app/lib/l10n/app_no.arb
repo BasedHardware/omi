@@ -2413,6 +2413,7 @@
     "connectExternalAiTools": "Koble til eksterne AI-verktøy",
     "mcpServerUrl": "MCP Server URL",
     "mcpServerConnected": "{count} verktøy koblet til",
+    "mcpSignInNeeded": "Denne tilkoblingen krever ny pålogging.",
     "mcpConnectionFailed": "Kunne ikke koble til MCP-server",
     "authorizingMcpServer": "Autoriserer…",
     "whereDidYouHearAboutOmi": "Hvordan fant du oss?",

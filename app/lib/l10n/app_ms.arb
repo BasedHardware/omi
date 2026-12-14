@@ -2413,6 +2413,7 @@
     "connectExternalAiTools": "Sambungkan alat AI luaran",
     "mcpServerUrl": "MCP Server URL",
     "mcpServerConnected": "{count} alat berjaya disambungkan",
+    "mcpSignInNeeded": "Sambungan ini memerlukan log masuk baharu.",
     "mcpConnectionFailed": "Gagal menyambung ke pelayan MCP",
     "authorizingMcpServer": "Memberi kebenaran…",
     "whereDidYouHearAboutOmi": "Bagaimana anda tahu tentang kami?",

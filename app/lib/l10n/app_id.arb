@@ -2448,6 +2448,7 @@
     "connectExternalAiTools": "Hubungkan alat AI eksternal",
     "mcpServerUrl": "MCP Server URL",
     "mcpServerConnected": "{count} alat berhasil terhubung",
+    "mcpSignInNeeded": "Koneksi ini memerlukan login baru.",
     "mcpConnectionFailed": "Gagal terhubung ke server MCP",
     "authorizingMcpServer": "Mengotorisasi…",
     "whereDidYouHearAboutOmi": "Bagaimana kamu menemukan kami?",

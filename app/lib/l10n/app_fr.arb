@@ -2448,6 +2448,7 @@
     "connectExternalAiTools": "Connecter des outils IA externes",
     "mcpServerUrl": "MCP Server URL",
     "mcpServerConnected": "{count} outils connectés avec succès",
+    "mcpSignInNeeded": "Cette connexion nécessite une nouvelle authentification.",
     "mcpConnectionFailed": "Échec de la connexion au serveur MCP",
     "authorizingMcpServer": "Autorisation…",
     "whereDidYouHearAboutOmi": "Comment nous avez-vous trouvés ?",

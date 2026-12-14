@@ -2404,6 +2404,7 @@
     "connectExternalAiTools": "Připojit externí AI nástroje",
     "mcpServerUrl": "MCP Server URL",
     "mcpServerConnected": "Úspěšně připojeno {count} nástrojů",
+    "mcpSignInNeeded": "Toto připojení vyžaduje nové přihlášení.",
     "mcpConnectionFailed": "Nepodařilo se připojit k MCP serveru",
     "authorizingMcpServer": "Autorizace…",
     "whereDidYouHearAboutOmi": "Jak jste nás našli?",

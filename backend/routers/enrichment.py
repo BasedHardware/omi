@@ -29,6 +29,7 @@ from database.firestore_transaction_retry import transaction_retry_deadline_scop
 from database.outbox_firestore import provider_stt_outbox
 from utils.enrichment import fresh_demotion
 from utils.executors import db_executor, postprocess_executor, run_blocking
+from utils.observability import recovery
 from utils.observability.reasons import RetryReason
 from utils.workers.consumer import http_response
 from utils.workers.retry import firestore_retry_reason, retry_response
@@ -219,10 +220,14 @@ def maintain(now: float) -> dict[str, int]:
 
     from utils.conversations import final_pass_retry
 
+    final_pass = {}
     # Same scheduled maintenance, separate rows and speaker-only wakes.
     try:
-        final_pass_retry.sweep(now=now)
+        repaired = final_pass_retry.sweep(now=now)
+        if repaired:
+            final_pass['final_pass_repaired'] = repaired
     except Exception as error:
+        final_pass['final_pass_errors'] = 1
         logger.error('event=batch_final_pass_retry outcome=sweep_failed exception_type=%s', type(error).__name__)
     from database.owner_identity_availability import refresh
 
@@ -232,11 +237,17 @@ def maintain(now: float) -> dict[str, int]:
         logger.warning(
             'event=owner_identity_availability outcome=refresh_unavailable exception_type=%s', type(error).__name__
         )
-    swept = outbox_firestore.ENRICHMENT_OUTBOX.sweep(now=now)
+    try:
+        swept = outbox_firestore.ENRICHMENT_OUTBOX.sweep(now=now)
+        rewoken, discarded, errors = swept.rewoken, swept.discarded, swept.errors
+    except Exception as error:
+        logger.error('event=enrichment_sweep outcome=error exception_type=%s', type(error).__name__)
+        rewoken, discarded, errors = 0, 0, 1
     counts = {
-        'rewoken': swept.rewoken,
-        'discarded': swept.discarded,
-        'sweep_errors': swept.errors,
+        **final_pass,
+        'rewoken': rewoken,
+        'discarded': discarded,
+        'sweep_errors': errors,
         'provider_stt_rewoken': 0,
         'provider_stt_discarded': 0,
         'provider_stt_sweep_errors': 0,
@@ -299,6 +310,7 @@ def maintain(now: float) -> dict[str, int]:
         if moved:
             counts['provider_stt_overflow_moved'] = moved
     except Exception as error:
+        counts['provider_stt_overflow_errors'] = 1
         logger.error('event=provider_stt_overflow_pump outcome=error exception_type=%s', type(error).__name__)
     try:
         summary = summary_debt_repair.tick(now=now)
@@ -358,13 +370,38 @@ def maintain(now: float) -> dict[str, int]:
 
 @router.post('/v2/enrichment/sweep', include_in_schema=False)
 async def sweep_enrichment(_retry_count: int = Depends(verify_enrichment_task)):
-    """Cloud Scheduler ``enrichment-maintenance`` (*/2): 200 with counts; partial errors are counted, not 5xx."""
+    """Acknowledge partial progress so a sibling failure cannot replay successful work."""
     from utils.enrichment import outbox
 
     if not outbox.owns_runtime():
         return JSONResponse(status_code=200, content={'status': 'foreign_runtime'})
     counts = await run_blocking(postprocess_executor, maintain, time.time())
-    return JSONResponse(status_code=200, content={'status': 'swept', 'counts': counts})
+    outcomes = {
+        'enrichment': (counts['rewoken'] + counts['discarded'], counts['sweep_errors']),
+        'final_pass': (counts.get('final_pass_repaired', 0), counts.get('final_pass_errors', 0)),
+        'provider_stt': (
+            counts['provider_stt_rewoken'] + counts['provider_stt_discarded'],
+            counts['provider_stt_sweep_errors'],
+        ),
+        'provider_stt_running': (counts['provider_stt_running_rewoken'], counts['provider_stt_running_errors']),
+        'provider_stt_held': (
+            counts['provider_stt_held_rewoken'] + counts['provider_stt_held_expired'],
+            counts['provider_stt_held_errors'],
+        ),
+        'provider_stt_overflow': (
+            counts.get('provider_stt_overflow_moved', 0),
+            counts.get('provider_stt_overflow_errors', 0),
+        ),
+        'summary_debt': (counts['summary_debt_admitted'], counts['summary_debt_errors']),
+        'first_week': (counts['first_week_closed'], counts['first_week_errors']),
+        'first_week_force': (counts['first_week_forced'], counts['first_week_force_errors']),
+    }
+    for component, (succeeded, failed) in outcomes.items():
+        recovery.record(component, succeeded, failed)
+    stalled = any(errors for _, errors in outcomes.values()) and not any(done for done, _ in outcomes.values())
+    return JSONResponse(
+        status_code=503 if stalled else 200, content={'status': 'stalled' if stalled else 'swept', 'counts': counts}
+    )
 
 
 async def enrichment_response(payload: dict):
