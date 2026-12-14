@@ -66,13 +66,16 @@ def _old_marked(rows, now, **extra):
     return row
 
 
-def test_marked_paid_row_is_not_parked_and_keeps_its_wake(rows, on, monkeypatch):  # noqa: F811
-    monkeypatch.setenv('ENRICHMENT_MAX_AGE_HOURS', '72')
-    now = time.time()
-    row = _old_marked(rows, now, **{held_backlog.FIELD: True})
-    token = row['task_token']
-    assert age_gate.park_if_expired(KEY, token, now=now) is False
-    assert not age_gate.parked(rows[0][KEY]) and rows[0][KEY]['task_token'] == token
+def test_demand_parks_expired_marker_before_it_can_schedule_another_wake(rows, pilot, monkeypatch):  # noqa: F811
+    monkeypatch.setattr('config.demand_processing.enabled', lambda *args: True)
+    admit = Mock(return_value=False)
+    monkeypatch.setattr('utils.conversations.demand_processing.admit', admit)
+    row = _old_marked(rows, NOW, due_at=NOW + 60, **{held_backlog.FIELD: True})
+    assert ENRICHMENT_OUTBOX.claim_key(KEY, row['task_token'], 120, now=NOW) == Outcome.STALE
+    assert age_gate.parked(rows[0][KEY])
+    admit.assert_not_called()
+    pilot.ref.get.assert_not_called()
+    pilot.paid_read.assert_not_called()
 
 
 @pytest.mark.parametrize('case', ['unmarked', 'experiment_off', 'coalesced', 'repaired'])
@@ -90,12 +93,12 @@ def test_every_other_old_row_still_parks(rows, on, monkeypatch, case):  # noqa: 
     assert rows[0][KEY]['deferred_reason'] == age_gate.REASON
 
 
-def test_created_time_branch_is_exempt_too(rows, on, monkeypatch):  # noqa: F811
+def test_demand_parks_an_expired_creation_time_too(rows, on, monkeypatch):  # noqa: F811
     monkeypatch.setenv('ENRICHMENT_MAX_AGE_HOURS', '72')
     now = time.time()
     rows[0][KEY].update(first_pending_at=now - 60, **{held_backlog.FIELD: True})
     monkeypatch.setattr(age_gate, 'conversation_created_at', lambda *_: now - 30 * DAY)
-    assert age_gate.park_if_expired(KEY, rows[0][KEY]['task_token'], now=now) is False
+    assert age_gate.park_if_expired(KEY, rows[0][KEY]['task_token'], now=now) is True
 
 
 def _subscription(plan, status='active', end=NOW + 3600):

@@ -141,9 +141,9 @@ def record_parked() -> None:
 def park_if_expired(row_id: str, token: str | None, *, now: float | None = None, client=None) -> bool:
     """CAS park only this unleased wake. True means it is durably parked.
 
-    Created time is immutable scheduling metadata. No transcript is read; only a
-    row marked held_backlog_capture reads its owner's plan (experiment
-    held_backlog_summaries). A missing timestamp cannot prove that work is historical.
+    Demand admission can schedule another wake before reaching a claim. It cannot
+    reserve pilot funds, so even a marked row must park here if expired. A
+    missing timestamp cannot prove that work is historical.
     """
     seconds = max_age_seconds()
     current = time.time() if now is None else now
@@ -162,7 +162,7 @@ def park_if_expired(row_id: str, token: str | None, *, now: float | None = None,
             return old, True
         if old.get('dormant') or not owns_wake or not unleased:
             return old, False
-        updated = expiration_patch(old, client, now=current)
+        updated = expiration_patch(old, client, now=current, allow_pilot=False)
         return (updated, True) if updated else (old, False)
 
     result = outbox.mutate_row(row_id, update, client=client)
