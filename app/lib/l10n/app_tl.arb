@@ -9279,6 +9279,7 @@
             }
         }
     },
+    "mcpSignInNeeded": "Kailangan ng bagong pag-sign in para sa koneksyong ito.",
     "mcpConnectionFailed": "Nabigo ang pagkonekta sa MCP server",
     "authorizingMcpServer": "Nag-authorize…",
     "whereDidYouHearAboutOmi": "Paano ka nakahanap sa amin?",
@@ -12297,7 +12298,7 @@
     "firstMemoryFreeTalkPhone": "Magsalita ka lang. Sa ngayon, nakikinig ang Omi gamit ang phone mo.",
     "consentPromiseEncrypted": "Naka-encrypt habang ipinapadala at nakaimbak.",
     "deviceUploadingQueue": "Nag-a-upload ng {duration}",
-    "voiceProfileRecordingInProgress": "Nagre-record ng pag-uusap ang Omi ngayon. Tapusin muna ito, saka bumalik para ituro sa Omi ang boses mo.",
+    "voiceProfileRecordingInProgress": "Nagre-record ng pag-uusap ang Omi ngayon. Buksan ito sa itaas ng Home at i-tap ang “Tapusin ang Pag-uusap”, saka bumalik para ituro sa Omi ang boses mo.",
     "speakerClipStop": "Ihinto ang clip",
     "localAudioKeepAlwaysSubtitle": "Nananatili sa phone na ito ang bawat recording.",
     "firstMemoryTranscriptPlaceholder": "Lalabas dito ang mga sinasabi mo habang nagsasalita ka.",

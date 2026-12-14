@@ -7705,6 +7705,9 @@ class AppLocalizationsTl extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'Kailangan ng bagong pag-sign in para sa koneksyong ito.';
+
+  @override
   String get mcpConnectionFailed => 'Nabigo ang pagkonekta sa MCP server';
 
   @override
@@ -16072,7 +16075,7 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Nagre-record ng pag-uusap ang Omi ngayon. Tapusin muna ito, saka bumalik para ituro sa Omi ang boses mo.';
+      'Nagre-record ng pag-uusap ang Omi ngayon. Buksan ito sa itaas ng Home at i-tap ang “Tapusin ang Pag-uusap”, saka bumalik para ituro sa Omi ang boses mo.';
 
   @override
   String playbackSkipBack(String seconds) {

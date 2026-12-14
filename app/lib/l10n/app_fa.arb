@@ -9279,6 +9279,7 @@
             }
         }
     },
+    "mcpSignInNeeded": "این اتصال به ورود دوباره نیاز دارد.",
     "mcpConnectionFailed": "اتصال به سرور MCP ناموفق بود",
     "authorizingMcpServer": "تأیید هویت…",
     "whereDidYouHearAboutOmi": "چگونه ما را پیدا کردید؟",
@@ -12297,7 +12298,7 @@
     "firstMemoryFreeTalkPhone": "فقط صحبت کنید. فعلاً Omi از طریق گوشی‌تان گوش می‌دهد.",
     "consentPromiseEncrypted": "داده‌ها هنگام انتقال و ذخیره‌سازی رمزگذاری می‌شوند.",
     "deviceUploadingQueue": "در حال بارگذاری {duration}",
-    "voiceProfileRecordingInProgress": "Omi در حال ضبط گفتگو است. ابتدا آن را تمام کنید و بعد برای آموزش صدایتان به Omi برگردید.",
+    "voiceProfileRecordingInProgress": "Omi در حال ضبط گفتگو است. آن را از بالای «خانه» باز کنید و روی «پایان‌دادن به گفتگو» بزنید، سپس برای آموزش صدایتان به Omi برگردید.",
     "speakerClipStop": "توقف کلیپ",
     "localAudioKeepAlwaysSubtitle": "همه ضبط‌ها در این گوشی می‌مانند.",
     "firstMemoryTranscriptPlaceholder": "هنگام صحبت، حرف‌هایتان اینجا نمایش داده می‌شوند.",

@@ -9443,6 +9443,10 @@
             }
         }
     },
+    "mcpSignInNeeded": "This connection needs a new sign-in.",
+    "@mcpSignInNeeded": {
+        "description": "On an MCP app's page, above a Reconnect button, when its stored sign-in stopped working"
+    },
     "mcpConnectionFailed": "Failed to connect to MCP server",
     "authorizingMcpServer": "Authorizing…",
     "whereDidYouHearAboutOmi": "How did you find us?",
@@ -19630,9 +19634,9 @@
     "@voiceProfileNotesOnTheWay": {
         "description": "Toast after the reader finishes the Teach Omi your voice page (opened from Home or Settings): what they said is being turned into a conversation that will appear on the Home screen."
     },
-    "voiceProfileRecordingInProgress": "Omi is recording a conversation right now. Finish it first, then come back to teach Omi your voice.",
+    "voiceProfileRecordingInProgress": "Omi is recording a conversation right now. Open it at the top of Home and tap End Conversation, then come back to teach Omi your voice.",
     "@voiceProfileRecordingInProgress": {
-        "description": "Notice on the Teach Omi your voice page (opened from Home or Settings) when the user already has a recording running, for example a meeting. The page does not start so that recording is not interrupted."
+        "description": "Notice on the Teach Omi your voice page (opened from Home or Settings) when the user already has a recording running, for example a meeting, and the page cannot end it for them. The page does not start so that recording is not interrupted. It tells the user where to end it: the conversation in progress is the first row on Home, and its page has the End Conversation button (same words as endConversation). Home is the name of the Home tab (same words as home)."
     },
     "playbackSkipBack": "Back {seconds} seconds",
     "@playbackSkipBack": {

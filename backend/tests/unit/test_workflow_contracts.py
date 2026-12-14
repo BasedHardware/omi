@@ -2,6 +2,7 @@ import importlib.util
 import json
 import os
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -361,7 +362,7 @@ def test_removed_test_forces_full_discovered_suite(selector_and_all_tests):
     assert reason == "backend/tests/unit/test_removed_contract.py was removed or is outside backend test discovery"
 
 
-def test_every_external_workflow_contract_source_triggers_backend_unit_workflow():
+def test_every_external_workflow_contract_source_applies_to_backend_unit_prs():
     contracts = json.loads((BACKEND_DIR / "testing/workflow_contracts.json").read_text(encoding="utf-8"))
     workflow_text = (BACKEND_DIR.parent / ".github/workflows/backend-unit-tests.yml").read_text(encoding="utf-8")
 
@@ -371,12 +372,16 @@ def test_every_external_workflow_contract_source_triggers_backend_unit_workflow(
         for source in workflow.get("sources", [])
         if not source.startswith("backend/")
     }
-    triggers = re.findall(r"^\s*-\s+['\"]([^'\"]+)['\"]\s*$", workflow_text, flags=re.MULTILINE)
+    scope = runpy.run_path(str(BACKEND_DIR.parent / ".github/actions/ci-tier/backend_unit_scope.py"))
+    triggers = scope["workflow_paths"](workflow_text, "push") + [scope["FLUTTER_BACKEND_CLIENT_PATH"]]
     missing = {
         source
         for source in external_sources
         if not any(
-            source == trigger or ("*" not in source and PurePosixPath(source).match(trigger)) for trigger in triggers
+            source == trigger
+            or (trigger.endswith("/**") and source.startswith(trigger[:-2]))
+            or ("*" not in source and PurePosixPath(source).match(trigger))
+            for trigger in triggers
         )
     }
 

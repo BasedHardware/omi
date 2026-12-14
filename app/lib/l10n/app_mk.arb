@@ -9279,6 +9279,7 @@
             }
         }
     },
+    "mcpSignInNeeded": "За оваа врска е потребна нова најава.",
     "mcpConnectionFailed": "Неуспешна врска со MCP сервер",
     "authorizingMcpServer": "Овластување…",
     "whereDidYouHearAboutOmi": "Како ви се натипа Omi?",
@@ -12297,7 +12298,7 @@
     "firstMemoryFreeTalkPhone": "Само зборувајте. Засега Omi слуша преку вашиот телефон.",
     "consentPromiseEncrypted": "Шифрирани при пренос и складирање.",
     "deviceUploadingQueue": "Се прикачува {duration}",
-    "voiceProfileRecordingInProgress": "Omi снима разговор во моментов. Прво завршете го, па вратете се за да го научите Omi на вашиот глас.",
+    "voiceProfileRecordingInProgress": "Omi снима разговор во моментов. Отворете го најгоре на Почетна и допрете „Крај разговор“, па вратете се за да го научите Omi на вашиот глас.",
     "speakerClipStop": "Запри го клипот",
     "localAudioKeepAlwaysSubtitle": "Секоја снимка останува на овој телефон.",
     "firstMemoryTranscriptPlaceholder": "Вашите зборови ќе се појавуваат тука додека зборувате.",

@@ -7656,6 +7656,9 @@ class AppLocalizationsBs extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'Za ovu vezu potrebna je nova prijava.';
+
+  @override
   String get mcpConnectionFailed => 'Nije uspelo povezivanje na MCP server';
 
   @override
@@ -15964,7 +15967,7 @@ class AppLocalizationsBs extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi trenutno snima razgovor. Prvo ga završite, pa se vratite da naučite Omi svom glasu.';
+      'Omi trenutno snima razgovor. Otvorite ga na vrhu ekrana Početna i dodirnite „Završi razgovor“, pa se vratite da naučite Omi svom glasu.';
 
   @override
   String playbackSkipBack(String seconds) {

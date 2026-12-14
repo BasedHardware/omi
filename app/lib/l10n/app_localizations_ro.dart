@@ -7674,6 +7674,9 @@ class AppLocalizationsRo extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'Această conexiune necesită o nouă autentificare.';
+
+  @override
   String get mcpConnectionFailed => 'Conectarea la serverul MCP a eșuat';
 
   @override
@@ -16009,7 +16012,7 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi înregistrează o conversație chiar acum. Termin-o mai întâi, apoi revino pentru a-ți învăța vocea pe Omi.';
+      'Omi înregistrează o conversație chiar acum. Deschide-o din partea de sus a ecranului Acasă și atinge „Încheie conversația”, apoi revino pentru a-ți învăța vocea pe Omi.';
 
   @override
   String playbackSkipBack(String seconds) {

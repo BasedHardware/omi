@@ -37,6 +37,15 @@ Infrastructure failures on mobile-app-checks.yml:
   :posthog_flutter:compileDebugKotlin failed on main (run 44867593537).
   The root build must force a 3.x release on every project, because the
   plugin resolves its own compile classpath.
+* Flutter action ref. subosito/flutter-action deletes and re-creates its moving
+  `v2` tag on every release, so a job that resolves actions while the tag is
+  gone dies in "Prepare all required actions" with "unable to resolve action
+  `subosito/flutter-action@v2`, unable to find version `v2`" before any step
+  runs: 2026-12-13 Repo Checks/Formatting and Mobile PR Checks/Dart Analyze &
+  Tests on PR 28462 (runs 49169047347 job 151255620999, 49169047549 job
+  151256229721) failed on attempt 1 and passed on the same commit's attempt 2,
+  minutes after the re-created tag was published. Every use must name a full
+  commit SHA, which GitHub resolves without a moving ref.
 """
 
 import os
@@ -73,6 +82,11 @@ ANALYZE_AND_TEST_TIMEOUT_MINUTES = 50
 BUILD_GRADLE_NDK_PIN_RE = re.compile(
     r'ndkVersion\s+System\.getenv\(\)\["NDK_VERSION"\]\s*\?:\s*"([0-9][0-9.]*)"'
 )
+
+# subosito/flutter-action moves `v2` by deleting and re-creating the tag, so a
+# use that names a version ref can fail at action setup on any repo workflow.
+FLUTTER_ACTION_USE_RE = re.compile(r"uses:\s*subosito/flutter-action@([^\s#]+)")
+IMMUTABLE_ACTION_SHA_RE = re.compile(r"\A[0-9a-f]{40}\Z")
 
 
 def load_workflow() -> dict:
@@ -266,6 +280,29 @@ class MobileCIInfraGuardTests(unittest.TestCase):
                 java_index = actions.index("actions/setup-java")
                 self.assertEqual(str(steps[java_index]["with"]["java-version"]), "21")
                 self.assertLess(java_index, actions.index("subosito/flutter-action"))
+
+    def test_every_flutter_action_use_is_pinned_to_a_commit_sha(self) -> None:
+        # Resolving `v2` needs a live tag lookup in "Prepare all required
+        # actions"; the moving tag is absent for a moment on each release and
+        # the job fails before any step runs. A commit SHA needs no ref lookup.
+        uses: dict[Path, set[str]] = {}
+        workflows = REPO_ROOT / ".github" / "workflows"
+        for path in sorted([*workflows.glob("*.yml"), *workflows.glob("*.yaml")]):
+            refs = FLUTTER_ACTION_USE_RE.findall(path.read_text(encoding="utf-8"))
+            if refs:
+                uses[path.relative_to(REPO_ROOT)] = set(refs)
+        self.assertTrue(uses, "no subosito/flutter-action use found; this guard would cover nothing")
+        for path, refs in uses.items():
+            with self.subTest(workflow=str(path)):
+                for ref in sorted(refs):
+                    self.assertRegex(
+                        ref,
+                        IMMUTABLE_ACTION_SHA_RE,
+                        f"{path}: subosito/flutter-action@{ref} must be a full commit SHA "
+                        "(for example the commit a v2.x.y release tag points at), because the "
+                        "moving v2 tag is briefly unresolvable on every flutter-action release "
+                        "and the job fails before its first step",
+                    )
 
     def test_ndk_pin_matches_build_gradle_fallback(self) -> None:
         expected = build_gradle_ndk_pin()

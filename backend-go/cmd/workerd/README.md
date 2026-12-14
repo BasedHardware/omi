@@ -154,6 +154,42 @@ registry still requires the complete set of serving ports.
 | F10. One notes POST across a lost response and a retryable bare 404 during recovery | `TestF10WorkerdRecoversNotesThroughKeyedGateway` |
 | F10. The durable creation time enforces the paid replay cutoff | `TestF10WorkerdRefusesPaidSubmissionAtOriginalJobCutoff` |
 
+## Session publication
+
+Each workerd pass groups eligible sessions by time from capture end to latest
+intake. Zero through ten minutes is fresh. Other sessions catch up. Each
+group gets 16 attempts, with unused slots available to the other group.
+Owners take turns within each group. At most four distinct sessions run at
+once. A failed attempt waits 30 seconds before this replica tries again.
+The recording rollover delay remains ten minutes.
+
+Discovery checks four windows of up to 128 sessions each. Two cover recent
+intake and the oldest dirty results. A third walks unsummarized sessions by
+intake up to the start of its sweep. This keeps new arrivals from delaying
+the next sweep after a failed upload drains without a dirty clock. The fourth walks
+session keys, including ties and later results on summarized sessions. It
+advances past attempted and ineligible work but retains eligible overflow
+for the next pass. A restart resets cursors,
+owner turns and cooldowns. The session revision, privacy checks, subject lock
+and handback barrier still govern every attempt.
+
+Use `omi_go_batch_publication_selected_age_seconds` by cohort for selection
+age and count, and `omi_go_batch_publication_retry_deferred_total` for
+deferred failures. Selection includes retries and initialization and does
+not prove a transcript reached a conversation.
+
+| Rule | Test |
+| --- | --- |
+| Failed writes wait while fresh and catch-up sessions progress | `TestPublishPassProtectsFreshAndRetriesAfterFailure` |
+| A slow pass cannot let older failures monopolize one owner | `TestPublishSlowPoisonDoesNotStarveSameOwner` |
+| Erasure leaves a peer intact and rejects stale replay after restart | `TestPublicationEraseRaceKeepsPeerAndRefusesStaleReplay` |
+| Drained uploads retire beyond the recent intake window and the summarized archive | `TestPublishRetiresDrainedOutsideRecentWindow` |
+| A session that fails after discovery is revisited during continuous intake | `TestPublishRevisitsLateDrainUnderContinuousIntake` |
+| An idle class lends its slots and owners rotate | `TestPublishRotatesOwnersAndBorrowsVacancies` |
+| A quiet owner progresses behind a failing prefix during fresh ingest | `TestPublishWalkReachesQuietOwnerDuringFreshIngest` |
+| Handback waits for the exact outstanding revision | `TestPublishHandbackWaitsForSelectedRevision` |
+| At most four concurrent subjects and 32 attempts | `TestPublishBoundsConcurrentSubjects` |
+
 ## Native recording sessions
 
 `GO_BATCH_SESSION_NATIVE_RECORD` is `on` or `off`; unset or empty is `off`.

@@ -7645,6 +7645,9 @@ class AppLocalizationsBn extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'এই সংযোগের জন্য নতুন করে সাইন ইন করতে হবে।';
+
+  @override
   String get mcpConnectionFailed => 'MCP সার্ভারে সংযোগ ব্যর্থ হয়েছে';
 
   @override
@@ -15934,7 +15937,7 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi এখন একটি কথোপকথন রেকর্ড করছে। আগে সেটি শেষ করুন, তারপর Omi-কে আপনার কণ্ঠ শেখাতে ফিরে আসুন।';
+      'Omi এখন একটি কথোপকথন রেকর্ড করছে। হোম-এর একেবারে উপরে সেটি খুলুন এবং “কথোপকথন শেষ করুন” ট্যাপ করুন, তারপর Omi-কে আপনার কণ্ঠ শেখাতে ফিরে আসুন।';
 
   @override
   String playbackSkipBack(String seconds) {

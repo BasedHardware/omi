@@ -28,7 +28,9 @@ after those readbacks are recorded.
 - **Resources**: requests 250m / 128 Mi, limit 512 Mi, from the measured 34 KiB heap per
   live socket (1000 sockets ≈ 34 MiB) plus the runtime; the limit covers audio-app users,
   whose optional audio may buffer up to 8 MiB per socket. The shadow load test confirms or
-  replaces these numbers before a canary.
+  replaces these numbers before a canary. The container limit reaches the binary as
+  `PUSHD_POD_MEMORY_LIMIT_BYTES` (downward API), and `serve` refuses a `maxSessions` whose
+  worst case does not fit it.
 - **Live settings** (`settings: live`) need `redisSecret` (a Secret holding
   `REDIS_DB_HOST`, `REDIS_DB_PORT`, `REDIS_DB_PASSWORD`, the Python pusher's values) and
   `firestoreServiceAccount` (a read-only Firestore identity). Each socket then costs the

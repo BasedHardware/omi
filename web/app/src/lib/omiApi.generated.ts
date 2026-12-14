@@ -695,6 +695,7 @@ export interface AttentionRetryAllOperation {
 
 export interface AttentionRetryAllResponse {
   operations: Array<AttentionRetryAllOperation>;
+  remaining?: number;
 }
 
 export interface AttentionRetryResponse {
@@ -2832,6 +2833,7 @@ export interface ExternalIntegration {
   chat_tools_manifest_url?: string | null;
   is_instructions_url?: boolean;
   mcp_server_url?: string | null;
+  mcp_sign_in_required?: boolean;
   setup_completed_url?: string | null;
   setup_instructions_file_path?: string | null;
   triggers_on?: string | null;

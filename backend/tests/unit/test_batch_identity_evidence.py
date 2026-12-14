@@ -386,8 +386,8 @@ def test_reserve_scales_with_units_and_never_takes_most_of_the_budget():
     one = evidence.revalidation_reserve(0, [], 45)
     many = evidence.revalidation_reserve(47, [0.2] * 47, 45)
     waves = -(-48 // evidence.REVALIDATION_WORKERS)
-    assert one == pytest.approx(2 * 0.5 * 1.5 + 3)
-    assert many == pytest.approx(2 * waves * 0.2 * 1.5 + 3)
+    assert one == pytest.approx(2 * 0.5 * 1.5 + 4)
+    assert many == pytest.approx(2 * waves * 0.2 * 1.5 + 4)
     assert evidence.revalidation_reserve(300, [1.0] * 300, 45) == pytest.approx(18)
     assert evidence.revalidation_reserve(0, [], 5) == pytest.approx(2)
 

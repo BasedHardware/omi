@@ -9279,6 +9279,7 @@
             }
         }
     },
+    "mcpSignInNeeded": "ఈ కనెక్షన్ కోసం మళ్లీ సైన్ ఇన్ చేయాలి.",
     "mcpConnectionFailed": "MCP సర్వర్‌కు కనెక్ట్ చేయడం విఫలమైంది",
     "authorizingMcpServer": "అధికారం ఇస్తోంది…",
     "whereDidYouHearAboutOmi": "మీరు amin గురించి ఎలా తెలుసుకున్నారు?",
@@ -12297,7 +12298,7 @@
     "firstMemoryFreeTalkPhone": "మాట్లాడండి చాలు. ప్రస్తుతానికి Omi మీ ఫోన్ ద్వారా వింటోంది.",
     "consentPromiseEncrypted": "పంపేటప్పుడు, నిల్వ చేసినప్పుడు గుప్తీకరించబడతాయి.",
     "deviceUploadingQueue": "{duration} అప్‌లోడ్ అవుతోంది",
-    "voiceProfileRecordingInProgress": "Omi ప్రస్తుతం సంభాషణను రికార్డ్ చేస్తోంది. ముందుగా దాన్ని ముగించి, ఆపై మీ స్వరాన్ని Omiకి నేర్పించడానికి తిరిగి రండి.",
+    "voiceProfileRecordingInProgress": "Omi ప్రస్తుతం సంభాషణను రికార్డ్ చేస్తోంది. హోమ్ పైభాగంలో దాన్ని తెరిచి “సంభాషణను ముగించండి” నొక్కండి, ఆపై మీ స్వరాన్ని Omiకి నేర్పించడానికి తిరిగి రండి.",
     "speakerClipStop": "క్లిప్‌ను ఆపండి",
     "localAudioKeepAlwaysSubtitle": "ప్రతి రికార్డింగ్ ఈ ఫోన్‌లోనే ఉంటుంది.",
     "firstMemoryTranscriptPlaceholder": "మీరు మాట్లాడుతుండగా మీ మాటలు ఇక్కడ కనిపిస్తాయి.",

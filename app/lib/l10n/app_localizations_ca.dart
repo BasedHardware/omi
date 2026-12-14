@@ -7680,6 +7680,9 @@ class AppLocalizationsCa extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'Aquesta connexió necessita un inici de sessió nou.';
+
+  @override
   String get mcpConnectionFailed => 'No s\'ha pogut connectar al servidor MCP';
 
   @override
@@ -16021,7 +16024,7 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi està enregistrant una conversa ara mateix. Acaba-la primer i després torna per ensenyar la teva veu a Omi.';
+      'Omi està enregistrant una conversa ara mateix. Obre-la a la part superior d\'Inici, toca «Finalitzar conversa» i després torna per ensenyar la teva veu a Omi.';
 
   @override
   String playbackSkipBack(String seconds) {

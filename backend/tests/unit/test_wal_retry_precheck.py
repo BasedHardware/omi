@@ -95,7 +95,7 @@ def multipart_sync(monkeypatch, tmp_path):
     monkeypatch.setattr(sync, 'get_hard_restriction_status', lambda *_: (False, None))
     monkeypatch.setattr(sync, 'is_daily_audio_ceiling_exceeded', lambda *_: False)
     monkeypatch.setattr(sync, 'lever_enabled', lambda *_: True)
-    monkeypatch.setattr(sync, 'resolve_transcription_allowance', lambda *_: SimpleNamespace(managed=True))
+    monkeypatch.setattr(sync, 'resolve_transcription_allowance', lambda *_, **__: SimpleNamespace(managed=True))
     monkeypatch.setattr(sync, 'retained_source_offsets', lambda *a, **kw: {})
     monkeypatch.setattr(sync, 'ramp_admission_policy', lambda uid, policy, **kw: policy)
     monkeypatch.setattr(live_upload, 'remember_record_wait', lambda *_: None)

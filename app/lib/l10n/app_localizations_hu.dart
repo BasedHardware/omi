@@ -7674,6 +7674,9 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'Ehhez a kapcsolathoz újra be kell jelentkezni.';
+
+  @override
   String get mcpConnectionFailed => 'Nem sikerült csatlakozni az MCP szerverhez';
 
   @override
@@ -15997,7 +16000,7 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Az Omi éppen beszélgetést rögzít. Fejezd be előbb, majd térj vissza, hogy megtanítsd az Ominek a hangodat.';
+      'Az Omi éppen beszélgetést rögzít. Nyisd meg a Kezdőlap tetején, koppints a „Beszélgetés befejezése” gombra, majd térj vissza, hogy megtanítsd az Ominak a hangodat.';
 
   @override
   String playbackSkipBack(String seconds) {

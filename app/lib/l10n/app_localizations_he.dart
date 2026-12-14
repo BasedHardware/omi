@@ -7581,6 +7581,9 @@ class AppLocalizationsHe extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'החיבור הזה דורש התחברות מחדש.';
+
+  @override
   String get mcpConnectionFailed => 'חיבור לשרת MCP נכשל';
 
   @override
@@ -15823,7 +15826,7 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi מקליט שיחה כרגע. סיימו אותה קודם, ואז חזרו ללמד את Omi את הקול שלכם.';
+      'Omi מקליט שיחה כרגע. פתחו אותה בראש מסך הבית והקישו על ״סיים שיחה״, ואז חזרו ללמד את Omi את הקול שלכם.';
 
   @override
   String playbackSkipBack(String seconds) {

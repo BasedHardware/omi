@@ -4676,6 +4676,11 @@
             },
             "title": "Operations",
             "type": "array"
+          },
+          "remaining": {
+            "default": 0,
+            "title": "Remaining",
+            "type": "integer"
           }
         },
         "required": [
@@ -18179,6 +18184,11 @@
               }
             ],
             "title": "Mcp Server Url"
+          },
+          "mcp_sign_in_required": {
+            "default": false,
+            "title": "Mcp Sign In Required",
+            "type": "boolean"
           },
           "setup_completed_url": {
             "anyOf": [

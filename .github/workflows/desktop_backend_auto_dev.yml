@@ -284,6 +284,7 @@ jobs:
             STT_CAP_DISPATCH_ENFORCEMENT=false
             DELETION_MARKER_FOUND_CACHE=false
             STT_CAP_DISPATCH_COHORT=
+            CLOUD_ADMISSION_GATE_ENABLED=false
             STT_CAP_DISPATCH_LANES=live
             DEMAND_PROCESSING_ENABLED=false
             DEMAND_PROCESSING_LAZY_ENABLED=false

@@ -7642,6 +7642,9 @@ class AppLocalizationsLt extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'Šiam ryšiui reikia prisijungti iš naujo.';
+
+  @override
   String get mcpConnectionFailed => 'Nepavyko prisijungti prie MCP serverio';
 
   @override
@@ -15964,7 +15967,7 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi šiuo metu įrašo pokalbį. Pirmiausia jį užbaikite, tada grįžkite mokyti Omi savo balso.';
+      'Omi šiuo metu įrašo pokalbį. Atidarykite jį Pradžios ekrano viršuje ir bakstelėkite „Baigti pokalbį“, tada grįžkite mokyti Omi savo balso.';
 
   @override
   String playbackSkipBack(String seconds) {

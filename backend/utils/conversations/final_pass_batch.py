@@ -35,7 +35,7 @@ from database.batch_final_pass import (
     ReferenceUnavailable,
     receipt_sources,
     source_epoch,
-    source_recording_fence,
+    source_recording_fences,
 )
 from database import recurring_voices
 from utils.observability.recurring_voices import identity_speech
@@ -55,6 +55,8 @@ from utils.conversations import final_pass_split as splitting
 from utils.conversations.final_pass_dependencies import transient_cause
 from utils.conversations.final_pass_pyannote import run_final_pass, OUTCOMES, OWNER_DELTA
 from utils.conversations.speaker_resolution_inputs import owner_comparison_receipt
+from utils.conversations.unit_fanout import fan_out
+from utils.executors import batch_identity_lookup_executor
 from utils.manual_speaker_assignments import manual_owner_reserved
 from utils.observability.fallback import record_fallback
 from utils.observability.reasons import BatchFinalPassOutcome, ReasonFamily, reason_label
@@ -288,13 +290,14 @@ class SourceScope:
     fingerprint: str
 
 
-def source_scope(uid, conversation) -> SourceScope | None:
+def source_scope(uid, conversation, *, timeout: float = 10) -> SourceScope | None:
     sources = receipt_sources(conversation)
     if not sources:
         return None
     intervals, evidence = [], []
+    recordings = source_recording_fences(uid, sources, timeout=timeout)
     for rid in sources:
-        recording = source_recording_fence(uid, rid)
+        recording = recordings.get(rid)
         if not recording or recording.get('deleted') or recording.get('is_locked'):
             raise ReferenceUnavailable('skipped_merged')
         claims = [c for c in recording.get('claims') or [] if c.get('conversation_id') == conversation.id]
@@ -351,15 +354,31 @@ def read_unit_references(
     store, uid, conversation, units, read_budget, diagnostics, failure_context: UnitFailureContext
 ):
     references, errors, shared, absent = {}, [], [], []
-    for unit in units:
+
+    def read(unit):
         read_budget.timeout(3)
+        reference = load_reference(
+            store, uid, unit, conversation.id, read_budget=read_budget, source_ids=receipt_sources(conversation)
+        )
+        if reference is None:
+            raise IncompleteCoverage('no_job')
+        return reference
+
+    def dependency_failed(error):
+        return transient_cause(error) is not None or isinstance(error, ArtifactReadLimit)
+
+    def look_up(some):
+        return fan_out(
+            batch_identity_lookup_executor, read, some, stop=lambda lookup: dependency_failed(lookup.exception())
+        )
+
+    # The first read alone fills the privacy memo that the parallel ones reuse.
+    lookups = look_up(units[:1])
+    if lookups and not dependency_failed(lookups[0].exception()):
+        lookups += look_up(units[1:])
+    for unit, lookup in zip(units, lookups):
         try:
-            reference = load_reference(
-                store, uid, unit, conversation.id, read_budget=read_budget, source_ids=receipt_sources(conversation)
-            )
-            if reference is None:
-                raise IncompleteCoverage('no_job')
-            references[unit] = reference
+            references[unit] = lookup.result()
         except Exception as error:
             logger.warning(
                 'event=batch_final_pass outcome=unit_unavailable exception_type=%s reason=%s location=%s',
@@ -367,7 +386,7 @@ def read_unit_references(
                 error_details(error)['reason'],
                 error_details(error)['location'],
             )
-            if transient_cause(error) is not None or isinstance(error, ArtifactReadLimit):
+            if dependency_failed(error):
                 failure_context.unit = unit
                 raise
             if isinstance(error, ReferenceUnavailable) and error.reason == 'no_job':
@@ -452,7 +471,7 @@ def decode_unit_evidence(
     identity_turns=None,
 ):
     total_bytes = 0
-    owned = source_scope(uid, conversation)
+    owned = source_scope(uid, conversation, timeout=read_budget.timeout(10))
     for unit, reference in references.items():
         read_budget.timeout(60)
         try:
@@ -561,13 +580,14 @@ def decode_unit_evidence(
 
             def validate(unit=unit, reference=reference, owned=owned):
                 try:
-                    current = source_scope(uid, conversation)
+                    check_budget = ArtifactReadBudget(deadline, 0, 0)
+                    current = source_scope(uid, conversation, timeout=check_budget.timeout(10))
                     return load_reference(
                         store,
                         uid,
                         unit,
                         conversation.id,
-                        read_budget=ArtifactReadBudget(deadline, 0, 0),
+                        read_budget=check_budget,
                         source_ids=receipt_sources(conversation),
                     ) == reference and (current.fingerprint if current else None) == (
                         owned.fingerprint if owned else None

@@ -446,15 +446,18 @@ def is_subscription_terminal(subscription_id: str) -> bool:
     return subscription.get('status') in TERMINAL_SUBSCRIPTION_STATUSES
 
 
-def find_billable_app_subscription_ids(uid: str) -> list[str]:
+def find_billable_subscription_ids(uid: str) -> list[str]:
+    """Every non-terminal plan and marketplace-app subscription stamped with this account.
+
+    The user document stores one plan subscription, so a second one is only found here.
+    """
     if not stripe.api_key:
         return []
-    subscriptions = stripe.Subscription.search(query=f"metadata['uid']:'{uid}'")
+    subscriptions = stripe.Subscription.search(query=f"metadata['uid']:'{_search_escape(uid)}'")
     return [
         subscription.id
         for subscription in subscriptions.auto_paging_iter()
-        if subscription.get('metadata', {}).get('app_id')
-        and subscription.get('status') not in TERMINAL_SUBSCRIPTION_STATUSES
+        if subscription.get('status') not in TERMINAL_SUBSCRIPTION_STATUSES
     ]
 
 

@@ -9279,6 +9279,7 @@
             }
         }
     },
+    "mcpSignInNeeded": "Za to povezavo je potrebna nova prijava.",
     "mcpConnectionFailed": "Napaka pri povezavi na MCP strežnik",
     "authorizingMcpServer": "Preverjam …",
     "whereDidYouHearAboutOmi": "Kako si spoznal Omi?",
@@ -12297,7 +12298,7 @@
     "firstMemoryFreeTalkPhone": "Samo govorite. Za zdaj Omi posluša prek telefona.",
     "consentPromiseEncrypted": "Šifrirano med prenosom in shranjevanjem.",
     "deviceUploadingQueue": "{duration} se nalaga",
-    "voiceProfileRecordingInProgress": "Omi trenutno snema pogovor. Najprej ga dokončajte, nato se vrnite in Omi naučite prepoznati svoj glas.",
+    "voiceProfileRecordingInProgress": "Omi trenutno snema pogovor. Odprite ga na vrhu zaslona Domov in tapnite »Končaj pogovor«, nato se vrnite in Omi naučite prepoznati svoj glas.",
     "speakerClipStop": "Ustavi izsek",
     "localAudioKeepAlwaysSubtitle": "Vsi posnetki ostanejo v tem telefonu.",
     "firstMemoryTranscriptPlaceholder": "Med govorom se bodo vaše besede prikazale tukaj.",

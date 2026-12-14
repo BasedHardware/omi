@@ -210,16 +210,29 @@ crash between conversion commit and counter increment, and counts each currently
 matching job document once. A replay out of dead_letter removes that job from the
 count; this is a rolling inventory, not a permanent event ledger.
 
-Both aggregations run only on the existing summary publisher at startup and on
+A third COUNT selects `status == queued` with `last_failure_code == live_archive_uncommitted`: the jobs waiting for
+missing audio. It needs no composite index.
+
+These aggregations run only on the existing summary publisher at startup and on
 the reconciliation cadence above (60 seconds by default with production values),
 never on a request path. They download aggregate results, not job documents;
 Firestore COUNT reads scale with matching index entries (about one billed read
-per 1,000). Oldest ages read at most one indexed row per status. Dead-letter age
+per 1,000). Oldest ages read one indexed row per status. The exceptions are `queued` and `leased`: a
+job waiting for missing audio (`last_failure_code = live_archive_uncommitted`) can wait for days by
+design, so the read walks each status oldest first and skips such a job while its recheck is on time.
+Between rechecks, on time means `reconcile_after_at` is at most 15 minutes past, and a worker last
+looked (`leased_at`) at most 1 hour 15 minutes ago. During a recheck it means the lease was claimed at
+most 2 minutes ago, so a worker that hangs or dies with the lease still counts. A wait that stopped
+being rechecked counts as old. The walk uses the existing status/created-at index and reads at most
+1,000 rows per status. At that cap the age is that of the last row read: it can be too high, but it
+never hides an older job. The longest wait comes from the same rows. A wait behind the first other
+job is not read, but it is younger than that job. Dead-letter age
 uses the stored `terminal_at` status-entry timestamp; historical rows missing it
 remain counted in stock but cannot contribute a known time in dead_letter.
 Blocked-BYOK has no `blocked_at` or `status_changed_at` in the job writer, and
 `updated_at` is mutable bookkeeping, so its age explicitly remains since
-`created_at`, not time in blocked_byok. Queued/leased clocks are unchanged.
+`created_at`, not time in blocked_byok. Queued/leased jobs age since `created_at`; a missing-audio
+wait ages since `live_archive_wait_started_at`.
 Aggregate replicated gauges with `max()`, never `sum()`. The status/terminal-at
 age index and status/failure-code/terminal-at window index are declared in the
 Firestore registry and generated manifest; the rollout lead must verify READY
@@ -229,7 +242,9 @@ Operational signals:
 
 | Metric | Action threshold |
 | --- | --- |
-| `listen_finalization_oldest_nonterminal_age_seconds` | Oldest `queued` + `leased` job (system-owned work); alert on sustained age above the queue/lease budget. |
+| `listen_finalization_oldest_nonterminal_age_seconds` | Oldest `queued` + `leased` job (system-owned work), without missing-audio waits whose recheck is on time; alert on sustained age above the queue/lease budget. |
+| `listen_finalization_archive_waits` | Queued jobs waiting for missing audio, overdue ones included. Informational above 50 for 1 hour. |
+| `listen_finalization_oldest_archive_wait_age_seconds` | Longest of those waits. Informational above 24 hours for 1 hour. |
 | `listen_finalization_oldest_blocked_byok_age_seconds` | Informational above 3 days; page above 7 days (both sustained 15 minutes). Reconnect with valid user keys before the 14-day abandonment bound. |
 | `listen_finalization_jobs{status="queued"}` / `{status="leased"}` | Alert on sustained backlog, not a single recovery. |
 | `listen_finalization_retries_total` | Investigate a rate increase with queue/worker error rates. |
@@ -242,10 +257,11 @@ Operational signals:
 | `omi_conversation_finalization_budget_requeues_total` | Attempt-budget exhaustion requeues granted, by cause class. |
 | `omi_fallback_total{component="pusher",reason="enqueue_failed"}` | Investigate task configuration or task API availability. |
 
-All five dwell/stock/conversion alerts are owned by `two-lane-lead`. The
+All six dwell/stock/conversion alerts are owned by `two-lane-lead`. The
 informational rules use the existing `severity=warning`, `tier=agent`,
 `audience=agent` routing; only the 7-day BYOK rule uses `severity=critical`,
-`tier=page`, `audience=human`. Missing summary data remains `NoData`; the existing
+`tier=page`, `audience=human`. Missing summary data remains `NoData` (`OK` for
+`omi-finalization-archive-waits`, whose gauges first appear with a later deploy); the existing
 summary-freshness alerts distinguish a stalled publisher from a healthy empty queue.
 
 | Alert UID | Runbook action |
@@ -254,7 +270,17 @@ summary-freshness alerts distinguish a stalled publisher from a healthy empty qu
 | `omi-finalization-byok-dwell-page` | The first deploy will page on the existing 13-day backlog. On-call should do nothing beyond confirming automatic conversion at day 14. Do not replay jobs or alter the bound. |
 | `omi-finalization-dead-letter-stock` | Assign triage, classify failure codes, fix the cause, and record a disposition for affected jobs. Use the approved recovery procedure below. |
 | `omi-finalization-dead-letter-age` | Triage oldest captures and record disposition, including explicit reprocess where a summary is missing. A retained terminal row can keep this alert firing after triage; do not delete rows merely to clear it. |
+| `omi-finalization-archive-waits` | Many waits at once: check server-batch archive commits and the last backend-sync release. A few old waits: the audio never arrived and nothing ends the job; check whether it can be recovered before any manual disposition. |
 | `omi-finalization-byok-abandoned` | Review `byok_session_abandoned` conversions in the last day, count affected conversations, and arrange explicit reprocessing with valid user keys. Record the outcome. |
+
+The wait limits come from the 263 jobs that waited for audio from 2026-11-29 to 2026-12-13. All 206 that got it did so
+within 9 minutes. The other 57, about 4 a day, never did and became dead letters, which an open archive no longer does.
+At most 7 waited at the same time. A wait over 24 hours is therefore lost audio, and 50 waits are about 4 times the
+worst day of losses (13). Expect the alert to fire from about a day after the first such recording, and to stay on until
+those jobs are ended.
+
+`omi-queue-oldest-ready` (a ready item over 6 hours) reads the same finalization age, so it leaves healthy waits out too.
+It is paused by an admission hold. `omi-finalization-archive-waits` covers what it would have shown.
 
 The 2026-11-03 latch audit reported 363 blocked BYOK jobs (oldest 13 days) and
 2,000+ dead letters (bounded probe cap). The all-generation dead-letter COUNT

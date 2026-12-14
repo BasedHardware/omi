@@ -7662,6 +7662,9 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'Для этого подключения нужно войти заново.';
+
+  @override
   String get mcpConnectionFailed => 'Не удалось подключиться к серверу MCP';
 
   @override
@@ -15991,7 +15994,7 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Сейчас Omi записывает разговор. Сначала завершите его, а затем вернитесь, чтобы обучить Omi своему голосу.';
+      'Сейчас Omi записывает разговор. Откройте его вверху экрана «Главная» и нажмите «Завершить разговор», а затем вернитесь, чтобы обучить Omi своему голосу.';
 
   @override
   String playbackSkipBack(String seconds) {

@@ -742,17 +742,23 @@ def _retry_firestore_write(
 
 
 def _cancel_stripe_for_account_deletion(uid: str) -> None:
-    subscription_id = None
     try:
         sub = users_db.get_existing_user_subscription(uid)
-        app_subscription_ids = stripe_utils.find_billable_app_subscription_ids(uid)
-        for subscription_id in app_subscription_ids:
-            stripe_utils.cancel_subscription_for_account_deletion(subscription_id)
-        subscription_id = getattr(sub, 'stripe_subscription_id', None) if sub else None
-        if subscription_id and subscription_id not in app_subscription_ids:
-            stripe_utils.cancel_subscription_for_account_deletion(subscription_id)
+        billable_ids = list(stripe_utils.find_billable_subscription_ids(uid))
+        stored_id = getattr(sub, 'stripe_subscription_id', None) if sub else None
+        if stored_id and stored_id not in billable_ids:
+            billable_ids.append(stored_id)
     except Exception as error:
-        raise DeletionBillingError(subscription_id, error) from error
+        raise DeletionBillingError(None, error) from error
+    first_failure: tuple[str, Exception] | None = None
+    for candidate_id in billable_ids:
+        try:
+            stripe_utils.cancel_subscription_for_account_deletion(candidate_id)
+        except Exception as error:
+            if first_failure is None:
+                first_failure = (candidate_id, error)
+    if first_failure is not None:
+        raise DeletionBillingError(first_failure[0], first_failure[1]) from first_failure[1]
 
 
 def _cancel_subscription_for_account_deletion(uid: str) -> None:

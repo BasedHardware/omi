@@ -69,11 +69,18 @@ def test_last_day_needs_some_money_back_and_a_bad_period_needs_all_of_it():
     assert refunded_period.returned_covers_unused(no_start, PAID, PAID) is True
 
 
-def test_zero_invoice_and_period_end_cancel_never_read_stripe(monkeypatch):
+def test_zero_invoice_and_running_plan_never_read_stripe(monkeypatch):
     monkeypatch.setattr(stripe.Charge, 'retrieve', lambda *_: pytest.fail('no charge read expected'))
     assert refunded_period.period_refunded(_sub(), _invoice(amount_paid=0, charge='ch-x')) is False
-    assert refunded_period.period_refunded(_sub(ended_at=END), _invoice(charge='ch-x')) is False
+    assert refunded_period.period_refunded(_sub(ended_at=END), _invoice(amount_paid=0, charge='ch-x')) is False
     assert refunded_period.period_refunded(_sub(status='active'), _invoice(charge='ch-x')) is False
+
+
+@pytest.mark.parametrize('returned,refunded', [(0, False), (7091, False), (PAID - 1, False), (PAID, True)])
+def test_period_that_ran_to_its_end_is_refunded_only_in_full(returned, refunded):
+    ran_out = _sub(ended_at=END)
+    assert refunded_period.period_refunded(ran_out, _invoice(charge={'amount_refunded': returned})) is refunded
+    assert refunded_period.period_refunded(ran_out, _invoice(credit_notes=returned)) is refunded
 
 
 def test_charge_refund_is_read_by_id(monkeypatch):

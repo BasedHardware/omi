@@ -9279,6 +9279,7 @@
             }
         }
     },
+    "mcpSignInNeeded": "Za ovu vezu potrebna je nova prijava.",
     "mcpConnectionFailed": "Nije uspjelo povezivanje s MCP serverom",
     "authorizingMcpServer": "Autorizacija…",
     "whereDidYouHearAboutOmi": "Kako ste čuli za nas?",
@@ -12297,7 +12298,7 @@
     "firstMemoryFreeTalkPhone": "Samo govorite. Zasad Omi sluša putem telefona.",
     "consentPromiseEncrypted": "Podaci su šifrirani tijekom prijenosa i pohrane.",
     "deviceUploadingQueue": "{duration} prenosi se",
-    "voiceProfileRecordingInProgress": "Omi trenutačno snima razgovor. Najprije ga dovršite, a zatim se vratite i naučite Omi svom glasu.",
+    "voiceProfileRecordingInProgress": "Omi trenutačno snima razgovor. Otvorite ga na vrhu zaslona Početna i dodirnite „Završi razgovor”, a zatim se vratite i naučite Omi svom glasu.",
     "speakerClipStop": "Zaustavi isječak",
     "localAudioKeepAlwaysSubtitle": "Sve snimke ostaju na ovom telefonu.",
     "firstMemoryTranscriptPlaceholder": "Vaše će se riječi prikazivati ovdje dok govorite.",

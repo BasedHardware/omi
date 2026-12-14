@@ -7655,6 +7655,9 @@ class AppLocalizationsMs extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'Sambungan ini memerlukan log masuk baharu.';
+
+  @override
   String get mcpConnectionFailed => 'Gagal menyambung ke pelayan MCP';
 
   @override
@@ -15982,7 +15985,7 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi sedang merakam perbualan sekarang. Selesaikannya dahulu, kemudian kembali untuk mengajar Omi suara anda.';
+      'Omi sedang merakam perbualan sekarang. Buka perbualan itu di bahagian atas Utama dan ketik “Tamatkan Perbualan”, kemudian kembali untuk mengajar Omi suara anda.';
 
   @override
   String playbackSkipBack(String seconds) {

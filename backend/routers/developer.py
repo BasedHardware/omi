@@ -154,6 +154,7 @@ from utils.executors import (
     db_executor,
     from_segments_executor,
     ios_from_segments_executor,
+    macos_from_segments_executor,
     postprocess_executor,
     run_blocking,
     start_background_task,
@@ -178,6 +179,12 @@ logger = logging.getLogger(__name__)
 router = APIRouter(route_class=FromSegments503Route)
 FROM_SEGMENTS_CLAIM_STALE_AFTER = timedelta(minutes=15)
 FROM_SEGMENTS_PROCESSING_BUDGET_SECONDS = 300.0
+# These clients retry a keyed upload until it answers 200, so their worker keeps
+# its own budget and its claim after the HTTP wait ends.
+BACKGROUND_FROM_SEGMENTS_EXECUTORS = {
+    'mobile_ios': ios_from_segments_executor,
+    'desktop_macos': macos_from_segments_executor,
+}
 
 _FROM_SEGMENTS_CONVERSATION_NAMESPACE = uuid.UUID('fb2f1f36-3c84-47a4-9c62-b3f6fdb3fd13')
 
@@ -2210,7 +2217,7 @@ def _ingest_conversation_from_segments(
             if (
                 existing_conversation.get('status') == ConversationStatus.in_progress
                 and metadata.get('from_segments_client_session_id') == request.client_session_id
-            ) or (stale_claim is not None and (client_kind == 'mobile_ios' or async_notes)):
+            ) or (stale_claim is not None and (client_kind in BACKGROUND_FROM_SEGMENTS_EXECUTORS or async_notes)):
                 # The persisted projection is display data. Strip it before
                 # model validation so it cannot block or drive transcript reuse.
                 resumable_conversation = OmiConversation.model_validate(
@@ -2372,7 +2379,7 @@ def _process_validated_from_segments(
     async_notes: bool,
 ) -> Steps[ConversationResponse]:
     require_request_budget()
-    resumable_processing = bool(conversation_id and (client_kind == 'mobile_ios' or async_notes))
+    resumable_processing = bool(conversation_id and (client_kind in BACKGROUND_FROM_SEGMENTS_EXECUTORS or async_notes))
     if conversation_id:
         if create_payload is None:
             claim_updates = {'external_data.from_segments_claimed_at': datetime.now(timezone.utc)}
@@ -2557,7 +2564,7 @@ async def _run_continued_from_segments(
         return error
 
 
-def _run_inline_ios_from_segments(process: Callable[[], Steps[ConversationResponse]]) -> ConversationResponse:
+def _run_background_from_segments(process: Callable[[], Steps[ConversationResponse]]) -> ConversationResponse:
     try:
         return run_inline(_budgeted_from_segments_steps(process))
     except Exception as error:
@@ -2583,11 +2590,9 @@ async def create_conversation_from_segments_user(
     keyed = bool(request.client_session_id or request.sent_blank_client_session_id)
     timing = FromSegmentsTiming(http_request.state.from_segments_started, client_kind, keyed)
     http_request.state.from_segments_timing = timing
-    keyed_ios = keyed and client_kind == 'mobile_ios'
-    async_notes = (
-        keyed
-        and client_kind in {'desktop_macos', 'mobile_ios'}
-        and serving_for(FROM_SEGMENTS_CONTINUED_PROCESSING_MODE_ENV, uid, default='off')
+    background_executor = BACKGROUND_FROM_SEGMENTS_EXECUTORS.get(client_kind) if keyed else None
+    async_notes = background_executor is not None and serving_for(
+        FROM_SEGMENTS_CONTINUED_PROCESSING_MODE_ENV, uid, default='off'
     )
     timing.continued = async_notes
     try:
@@ -2598,7 +2603,7 @@ async def create_conversation_from_segments_user(
                 partial(
                     _prepare_conversation_from_segments,
                     uid,
-                    request,
+                    developer_segments.repair_segments(request, client_kind),
                     client_device_id=device_ctx.client_device_id,
                     client_platform=device_ctx.platform,
                     client_kind=client_kind,
@@ -2614,13 +2619,13 @@ async def create_conversation_from_segments_user(
             # After an unkeyed create commits, a retry has no stable identity
             # to reuse. Keep waiting for its response once processing starts.
             return await run_in_threadpool(lambda: run_inline(prepared()))
-        if not async_notes and not keyed_ios:
+        if background_executor is None:
             return await await_within_request_deadline(
                 lambda: run_blocking(from_segments_executor, lambda: run_inline(prepared()))
             )
         if not async_notes:
             return await await_within_request_deadline(
-                lambda: run_blocking(ios_from_segments_executor, _run_inline_ios_from_segments, prepared)
+                lambda: run_blocking(background_executor, _run_background_from_segments, prepared)
             )
 
         require_request_budget()

@@ -86,7 +86,7 @@ def users_service():
         service.account_deletion_grace_enabled = lambda: False
         service.users_db.mark_user_deletion_wipe_started.return_value = True
         service.users_db.get_existing_user_subscription.return_value = None
-        service.stripe_utils.find_billable_app_subscription_ids.return_value = []
+        service.stripe_utils.find_billable_subscription_ids.return_value = []
         service.firebase_auth.revoke_refresh_tokens = MagicMock()
         service.delete_account_credentials = MagicMock()
         yield service

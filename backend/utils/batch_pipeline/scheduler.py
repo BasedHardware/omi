@@ -1408,10 +1408,10 @@ class Scheduler:
         owner = tx.get('owners', job['owner_key'])
         owner['revision'] = owner.get('revision', 0) + 1
         if job.get('state') == 'quarantine_parked':
-            from utils.batch_pipeline.input_retention import staged_enqueue, TERMINAL_SECONDS
+            from utils.batch_pipeline.input_retention import age_deleted, staged_enqueue, TERMINAL_SECONDS
 
             staged = staged_enqueue(job)
-            if staged is None or now - staged >= TERMINAL_SECONDS:
+            if staged is None or (age_deleted(job) and now - staged >= TERMINAL_SECONDS):
                 return None
             job.pop('quarantine_parked_at', None)
             job.pop('recovery_state', None)
