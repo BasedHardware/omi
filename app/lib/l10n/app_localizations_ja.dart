@@ -16157,6 +16157,12 @@ class AppLocalizationsJa extends AppLocalizations {
   String get voiceProfileEndAndTeach => '会話を終了して教える';
 
   @override
+  String get voiceProfileOmiPaused => 'Omiは一時停止中です。録音を再開してOmiにあなたの声を教えましょう。';
+
+  @override
+  String get voiceProfileCouldNotResume => '録音を再開できませんでした。もう一度お試しください。';
+
+  @override
   String get voiceProfileCouldNotEnd => '会話を終了できませんでした。もう一度お試しください。';
 
   @override

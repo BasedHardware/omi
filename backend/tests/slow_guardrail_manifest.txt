@@ -61,3 +61,6 @@ tests/unit/test_verify_backend_release_vector.py
 
 # Full shadow replay calibration runs outside the per-test CPU lane.
 tests/unit/test_live_shadow_replay.py
+
+# Whole-run stop/resume replays sit just over the 1.0 s fast-unit CPU guard.
+tests/unit/test_missing_target_release.py

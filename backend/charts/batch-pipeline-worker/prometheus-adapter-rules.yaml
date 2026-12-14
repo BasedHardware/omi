@@ -45,7 +45,7 @@ external:
         max by (namespace, worker_release, priority) (
           omi_batch_pipeline_admissible_ready_units{<<.LabelMatchers>>}
           and on (namespace, worker_release, pod)
-          (time() - omi_batch_pipeline_capacity_refreshed_at_seconds < 60)
+          (time() - omi_batch_pipeline_capacity_refreshed_at_seconds < 120)
         )
       )
       and on (namespace, worker_release) (
@@ -53,7 +53,7 @@ external:
           max by (namespace, worker_release, priority) (
             omi_batch_pipeline_admissible_ready_units{<<.LabelMatchers>>}
             and on (namespace, worker_release, pod)
-            (time() - omi_batch_pipeline_capacity_refreshed_at_seconds < 60)
+            (time() - omi_batch_pipeline_capacity_refreshed_at_seconds < 120)
           )
         ) == 3
       )
@@ -80,14 +80,14 @@ external:
         and
         (0 <= time() - omi_batch_pipeline_claimable_census_at_seconds{<<.LabelMatchers>>} < 480)
         and
-        (0 <= time() - omi_batch_pipeline_capacity_refreshed_at_seconds{<<.LabelMatchers>>} < 60)
+        (0 <= time() - omi_batch_pipeline_capacity_refreshed_at_seconds{<<.LabelMatchers>>} < 120)
       )
       or
       sum by (namespace, worker_release) (
         max by (namespace, worker_release, priority) (
           omi_batch_pipeline_admissible_ready_units{priority=~"fresh|recent|deep",<<.LabelMatchers>>}
           and ignoring (priority)
-          (0 <= time() - omi_batch_pipeline_capacity_refreshed_at_seconds{<<.LabelMatchers>>} < 60)
+          (0 <= time() - omi_batch_pipeline_capacity_refreshed_at_seconds{<<.LabelMatchers>>} < 120)
         )
       )
       and on (namespace, worker_release) (
@@ -95,7 +95,7 @@ external:
           max by (namespace, worker_release, priority) (
             omi_batch_pipeline_admissible_ready_units{priority=~"fresh|recent|deep",<<.LabelMatchers>>}
             and ignoring (priority)
-            (0 <= time() - omi_batch_pipeline_capacity_refreshed_at_seconds{<<.LabelMatchers>>} < 60)
+            (0 <= time() - omi_batch_pipeline_capacity_refreshed_at_seconds{<<.LabelMatchers>>} < 120)
           )
         ) == 3
       )

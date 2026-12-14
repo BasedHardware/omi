@@ -20294,6 +20294,14 @@
     "@voiceProfileEndAndTeach": {
         "description": "Teach Omi your voice page: primary button that ends and saves the conversation being recorded, then starts teaching Omi the user's voice"
     },
+    "voiceProfileOmiPaused": "Your Omi is paused. Resume recording to teach Omi your voice.",
+    "@voiceProfileOmiPaused": {
+        "description": "Notice on the Teach Omi your voice page when the reader's Omi pendant is connected and paused with no open conversation. Tapping Resume Recording unpauses it so voice setup can start."
+    },
+    "voiceProfileCouldNotResume": "Couldn't resume recording. Try again.",
+    "@voiceProfileCouldNotResume": {
+        "description": "Teach Omi your voice page: error toast when resuming a paused Omi failed."
+    },
     "voiceProfileCouldNotEnd": "Couldn't end the conversation. Try again.",
     "@voiceProfileCouldNotEnd": {
         "description": "Teach Omi your voice page: error toast when ending the running conversation failed"

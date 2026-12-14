@@ -16441,6 +16441,12 @@ class AppLocalizationsUk extends AppLocalizations {
   String get voiceProfileEndAndTeach => 'Завершити розмову й навчити';
 
   @override
+  String get voiceProfileOmiPaused => 'Ваш Omi на паузі. Відновіть запис, щоб навчити Omi вашому голосу.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Не вдалося відновити запис. Спробуйте ще раз.';
+
+  @override
   String get voiceProfileCouldNotEnd => 'Не вдалося завершити розмову. Спробуйте ще раз.';
 
   @override

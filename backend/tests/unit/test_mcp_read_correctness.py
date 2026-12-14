@@ -65,7 +65,7 @@ def test_mcp_pre_origin_projection_preserves_fetch_bounds_and_conversation_origi
     ]
     monkeypatch.setattr(conversations, 'fetch_conversation_for_detail', lambda *a, **k: stored)
     result = conversations.get_conversation_by_id(
-        OWNER, {'conversation_id': stored['id'], 'max_segments': 2, 'max_chars': 100}
+        OWNER, {'conversation_id': stored['id'], 'max_segments': 2, 'max_chars': 100, 'format': 'segments'}
     )
     projected = result['conversation']
     assert result['truncated']
@@ -168,6 +168,7 @@ def test_batch_honors_twenty_ids_under_large_unicode_payload(monkeypatch):
         'get_mcp_conversations_by_id',
         lambda *a, **k: [card(cid, '漢' * 24000) for cid in ids],
     )
+    # No format: projecting transcript_segments keeps the per-segment format it was written for.
     result = conversations.get_conversations_by_ids(
         OWNER, {'conversation_ids': ids, 'max_chars': 4000, 'fields': ['transcript_segments', 'structured.title']}
     )

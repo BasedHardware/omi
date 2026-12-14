@@ -4933,6 +4933,8 @@
     "peopleDeletePartial": "सभी को हटाया नहीं जा सका: {deleted}/{total} हटाए गए। बाकी के लिए फिर से कोशिश करें।",
     "voiceProfileEndToTeach": "Omi अभी बातचीत रिकॉर्ड कर रहा है। इसे समाप्त करें; Omi इसे हमेशा की तरह सेव करेगा, फिर आपकी आवाज़ सुनेगा।",
     "voiceProfileEndAndTeach": "बातचीत समाप्त करें और सिखाएं",
+    "voiceProfileOmiPaused": "आपका Omi रुका हुआ है। Omi को अपनी आवाज़ सिखाने के लिए रिकॉर्डिंग फिर से शुरू करें।",
+    "voiceProfileCouldNotResume": "रिकॉर्डिंग फिर से शुरू नहीं हो सकी। फिर से कोशिश करें।",
     "voiceProfileCouldNotEnd": "बातचीत समाप्त नहीं हो सकी। फिर से कोशिश करें।",
     "voiceSetupReadyEmpty": "बातचीत में किसी व्यक्ति का नाम बताएं और Omi उस आवाज़ को पहचानना सीख जाएगा",
     "storageOnThisPhone": "इस फ़ोन पर",

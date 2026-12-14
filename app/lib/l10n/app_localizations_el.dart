@@ -16523,6 +16523,13 @@ class AppLocalizationsEl extends AppLocalizations {
   String get voiceProfileEndAndTeach => 'Τερματισμός συνομιλίας και εκπαίδευση';
 
   @override
+  String get voiceProfileOmiPaused =>
+      'Το Omi σας είναι σε παύση. Συνεχίστε την εγγραφή για να μάθετε στο Omi τη φωνή σας.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Δεν ήταν δυνατή η συνέχιση της εγγραφής. Δοκιμάστε ξανά.';
+
+  @override
   String get voiceProfileCouldNotEnd => 'Δεν ήταν δυνατός ο τερματισμός της συνομιλίας. Δοκιμάστε ξανά.';
 
   @override

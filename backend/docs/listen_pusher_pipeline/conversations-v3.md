@@ -375,11 +375,11 @@ See the [outline recovery follow-up](./changes/2026-12-10-v3-outline-recovery-re
 Its reconcile deliveries use `name_class="outline_open"` in the
 [delivery counter](./changes/2026-12-11-v3-outline-recovery-delivery-attribution.md).
 
-The `/v1/conversations-v3/reconcile` and `/v1/conversations-v3/backfill` Cloud Tasks
-routes answer retryable provider faults with HTTP 409 `dependency_warming`; Cloud Tasks
+The `/v1/conversations-v3/reconcile`, `/v1/conversations-v3/memory` and `/v1/conversations-v3/backfill`
+Cloud Tasks routes answer retryable provider faults with HTTP 409 `dependency_warming`; Cloud Tasks
 uses queue backoff and ignores `Retry-After`. A typed retryable 503 from the shared
 composition boundary is translated without a second metric. Owner-busy on native
-manual-ready reconcile and backfill answers 409 `locked`; ordinary background
+manual-ready reconcile, memory (`lock`/`claim`) and backfill answers 409 `locked`; ordinary background
 reconcile acknowledges `busy` with HTTP 200 while another pass owns the work. The
 `CONVERSATION_PROCESSING_RETRYABLE_PROVIDER_FAILURE_ENABLED` switch defaults to on;
 off restores the generic 500 provider-failure path. Synchronous mobile processing
