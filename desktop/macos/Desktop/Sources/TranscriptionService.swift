@@ -199,19 +199,34 @@ class TranscriptionService: @unchecked Sendable {
   private static let pendingAudioFlushFrameBytes = 32_000
   #if DEBUG
     /// Test seam: when set, receives each outgoing audio frame instead of the socket.
-    /// Returning `false` simulates a failed send; its completion runs on
-    /// `sendCompletionQueueForTesting`, as URLSession runs it off the sending thread.
+    /// Returning `false` simulates a failed send. Every completion (success or failure)
+    /// runs on `sendCompletionQueueForTesting`, as URLSession runs it off the sending thread.
     var audioFrameSinkForTesting: ((Data) -> Bool)?
     let sendCompletionQueueForTesting = DispatchQueue(label: "TranscriptionService.sendCompletionForTesting")
   #endif
 
-  /// Replay frames from one open. A frame whose send fails goes back into
+  /// Bumped on every socket open. Each send is bound to the generation it went out on,
+  /// so a late callback from a replaced socket can neither tear down its successor nor
+  /// lose its frame.
+  private var socketGeneration = 0
+
+  /// Replay frames sent on one open. A frame whose send fails goes back into
   /// `pendingAudio` at `restoredCount`, so failed frames keep their order ahead of
-  /// audio deferred after the failure.
+  /// audio deferred after the failure. While a batch from an older socket still has
+  /// sends outstanding, a newer socket holds all audio in `pendingAudio` until the batch
+  /// settles, so a late failure is restored ahead of everything the new socket sends.
   private final class ReplayBatch: @unchecked Sendable {  // mutated only under audioBufferLock
-    let socket: URLSessionWebSocketTask?
+    let generation: Int
+    var outstanding = 0
     var restoredCount = 0
-    init(socket: URLSessionWebSocketTask?) { self.socket = socket }
+    init(generation: Int) { self.generation = generation }
+  }
+  private var unsettledReplayBatch: ReplayBatch?
+
+  /// True while a replay batch from an older socket has sends in flight. Caller holds `audioBufferLock`.
+  private var awaitingStaleReplayLocked: Bool {
+    guard let batch = unsettledReplayBatch else { return false }
+    return batch.generation != socketGeneration
   }
 
   // MARK: - Initialization
@@ -320,6 +335,7 @@ class TranscriptionService: @unchecked Sendable {
       pendingAudio.removeAll()
       pendingAudioBytes = 0
       pendingAudioTruncatedBytes = 0
+      unsettledReplayBatch = nil
       audioBufferLock.unlock()
     } else {
       // Ordinary turn finalization flushes its final partial chunk. Owner
@@ -406,8 +422,9 @@ class TranscriptionService: @unchecked Sendable {
   /// Send audio data to the backend (buffered for efficiency)
   func sendAudio(_ data: Data) {
     audioBufferLock.lock()
-    guard isConnected else {
-      // Socket down or reconnecting: keep the audio for replay instead of dropping it.
+    guard isConnected, !awaitingStaleReplayLocked else {
+      // Socket down, reconnecting, or waiting for an older socket's replay to settle:
+      // keep the audio for replay instead of dropping or reordering it.
       if shouldReconnect { deferAudioLocked(data) }
       audioBufferLock.unlock()
       return
@@ -453,13 +470,27 @@ class TranscriptionService: @unchecked Sendable {
   private func openAndFlushPendingAudio() {
     audioBufferLock.lock()
     isConnected = true
+    socketGeneration += 1
+    if awaitingStaleReplayLocked {
+      // The previous socket's replay sends have not all reported back. Replaying now
+      // would let a late failure land behind live audio, so the last of them flushes instead.
+      log("TranscriptionService: audio_replay_waiting older socket replay still in flight")
+      audioBufferLock.unlock()
+      return
+    }
+    flushPendingAudioLocked()
+  }
+
+  /// Send `pendingAudio` on the current socket as one replay batch and log the replay.
+  /// Caller holds `audioBufferLock`; this releases it.
+  private func flushPendingAudioLocked() {
     let replay = pendingAudio
     let replayBytes = pendingAudioBytes
     let truncatedBytes = pendingAudioTruncatedBytes
     pendingAudio.removeAll()
     pendingAudioBytes = 0
     pendingAudioTruncatedBytes = 0
-    let batch = ReplayBatch(socket: webSocketTask)
+    let batch = ReplayBatch(generation: socketGeneration)
     var frames: [Data] = []
     var frame = Data()
     for chunk in replay {
@@ -471,8 +502,16 @@ class TranscriptionService: @unchecked Sendable {
     }
     if !frame.isEmpty { frames.append(frame) }
     for replayFrame in frames {
-      sendAudioChunk(replayFrame) { [weak self] in self?.restoreFailedReplayFrame(replayFrame, batch: batch) }
+      let dispatched = sendAudioChunk(replayFrame) { [weak self] succeeded in
+        self?.settleReplayFrame(replayFrame, batch: batch, succeeded: succeeded)
+      }
+      if dispatched {
+        batch.outstanding += 1
+      } else {
+        restoreReplayFrameLocked(replayFrame, batch: batch)
+      }
     }
+    if batch.outstanding > 0 { unsettledReplayBatch = batch }
     audioBufferLock.unlock()
 
     if replayBytes > 0 || truncatedBytes > 0 {
@@ -483,15 +522,27 @@ class TranscriptionService: @unchecked Sendable {
     }
   }
 
-  /// A replay frame's send failed: keep it for the next open instead of losing it.
-  /// Dropped if a newer socket is already open, since live audio has moved past it.
-  private func restoreFailedReplayFrame(_ frame: Data, batch: ReplayBatch) {
+  /// A replay frame's send reported back. A failed frame is kept for the next replay.
+  /// When the last frame of an older socket's batch settles and a newer socket is
+  /// already open, that socket's held audio is replayed now.
+  private func settleReplayFrame(_ frame: Data, batch: ReplayBatch, succeeded: Bool) {
     audioBufferLock.lock()
-    defer { audioBufferLock.unlock() }
-    if isConnected, webSocketTask !== batch.socket {
-      log("TranscriptionService: audio_truncated replay frame failed after a newer socket opened")
+    if !succeeded { restoreReplayFrameLocked(frame, batch: batch) }
+    batch.outstanding -= 1
+    guard batch.outstanding == 0, unsettledReplayBatch === batch else {
+      audioBufferLock.unlock()
       return
     }
+    unsettledReplayBatch = nil
+    guard isConnected, batch.generation != socketGeneration else {
+      audioBufferLock.unlock()
+      return
+    }
+    flushPendingAudioLocked()
+  }
+
+  /// Put a failed replay frame back ahead of audio deferred after it. Caller holds `audioBufferLock`.
+  private func restoreReplayFrameLocked(_ frame: Data, batch: ReplayBatch) {
     pendingAudio.insert(frame, at: min(batch.restoredCount, pendingAudio.count))
     batch.restoredCount += 1
     pendingAudioBytes += frame.count
@@ -515,30 +566,45 @@ class TranscriptionService: @unchecked Sendable {
     }
   }
 
-  /// Actually send an audio chunk to the backend
-  private func sendAudioChunk(_ data: Data, onFailure: (@Sendable () -> Void)? = nil) {
+  /// Actually send an audio chunk to the backend. `onComplete` reports whether the send
+  /// succeeded; it runs only when this returns `true` (the chunk was handed to the socket).
+  /// A failure disconnects only the socket the chunk went out on.
+  @discardableResult
+  private func sendAudioChunk(_ data: Data, onComplete: (@Sendable (Bool) -> Void)? = nil) -> Bool {
+    let generation = socketGeneration
     #if DEBUG
       if let sink = audioFrameSinkForTesting {
-        if isConnected, !sink(data) {
-          sendCompletionQueueForTesting.async { [weak self] in
-            onFailure?()
-            self?.handleDisconnection()
-          }
+        guard isConnected else { return false }
+        let succeeded = sink(data)
+        sendCompletionQueueForTesting.async { [weak self] in
+          onComplete?(succeeded)
+          if !succeeded { self?.handleSendFailure(generation: generation) }
         }
-        return
+        return true
       }
     #endif
-    // No synchronous onFailure here: replay sends run under audioBufferLock.
-    guard isConnected, let webSocketTask = webSocketTask else { return }
+    // onComplete never runs synchronously here: replay sends run under audioBufferLock.
+    guard isConnected, let webSocketTask = webSocketTask else { return false }
 
     let message = URLSessionWebSocketTask.Message.data(data)
     webSocketTask.send(message) { [weak self] error in
       if let error = error {
         logError("TranscriptionService: Send error", error: error)
-        onFailure?()
-        self?.handleDisconnection()
       }
+      onComplete?(error == nil)
+      if error != nil { self?.handleSendFailure(generation: generation) }
     }
+    return true
+  }
+
+  /// A send failed. Only tear down the socket it was sent on: a late failure from a
+  /// replaced socket must not disconnect its successor.
+  private func handleSendFailure(generation: Int) {
+    guard generation == socketGeneration else {
+      log("TranscriptionService: ignoring send failure from a replaced socket")
+      return
+    }
+    handleDisconnection()
   }
 
   /// Check if connected
