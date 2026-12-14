@@ -306,7 +306,11 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
     _listeningSince = DateTime.now();
     final capture = _capture;
     if (capture is VoiceSampleProgress && !SharedPreferencesUtil().hasSpeakerProfile) {
-      _voiceGoal = (capture as VoiceSampleProgress).voiceProgress;
+      // The bar follows the rule that saves the voice (loud speech or enough words), so two full
+      // sentences fill it; a capture that cannot say so shows the loud-speech part only.
+      _voiceGoal = capture is VoiceEnrollProgress
+          ? (capture as VoiceEnrollProgress).enrollProgress
+          : (capture as VoiceSampleProgress).voiceProgress;
     }
     _watchAudio();
     // Only once listening began: a fallback to today's step sends today's own Started.

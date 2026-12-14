@@ -116,6 +116,13 @@ abstract class VoiceSampleProgress {
   ValueListenable<double> get voiceProgress;
 }
 
+/// A capture that says how close its voice sample is to being saved as the voice profile (0–1),
+/// by the same rule that saves it: enough loud speech or enough of the server's words. It is full
+/// only when the sample would be saved, so a bar that follows it never says "done" too early or late.
+abstract class VoiceEnrollProgress {
+  ValueListenable<double> get enrollProgress;
+}
+
 /// A capture that can say when each of its words was spoken, so a step that asks several questions
 /// in one recording shows each question only its own words. Cutting [ActivationCapture.liveText] by
 /// length is not safe: the server's words replace the phone's, so the text can shrink or grow.
@@ -146,7 +153,13 @@ abstract class EndsRecordingInProgress {
 }
 
 class PipelineActivationCapture
-    implements ActivationCapture, VoiceSampleProgress, EndsRecordingInProgress, TimedLiveText, CountsAudioArrival {
+    implements
+        ActivationCapture,
+        VoiceSampleProgress,
+        VoiceEnrollProgress,
+        EndsRecordingInProgress,
+        TimedLiveText,
+        CountsAudioArrival {
   factory PipelineActivationCapture(BuildContext context, {bool expectDevice = false, bool standalone = false}) {
     final capture = context.read<CaptureProvider>();
     final live = context.read<ConversationsV3Provider?>();
@@ -277,6 +290,39 @@ class PipelineActivationCapture
   @override
   ValueListenable<double> get voiceProgress => _voiceProgress;
 
+  final ValueNotifier<double> _enrollProgress = ValueNotifier(0);
+
+  @override
+  ValueListenable<double> get enrollProgress => _enrollProgress;
+
+  /// How close a sample is to being saved: the further of loud speech and server words, full only
+  /// when [worthEnrolling] says it would be saved.
+  @visibleForTesting
+  static double enrollProgressFor({required int pcmBytes, required double voicedSeconds, required int words}) {
+    if (worthEnrolling(pcmBytes: pcmBytes, voicedSeconds: voicedSeconds, words: words)) return 1;
+    final seconds = voicedSeconds / voiceTargetSeconds;
+    final said = words / _minVoiceWords;
+    return (seconds > said ? seconds : said).clamp(0.0, 0.99);
+  }
+
+  /// The server's words heard so far, counted once each time they change (not on every packet).
+  int _heardWords = 0;
+
+  /// The bar's next value: it only moves forward while filling, so it never shrinks as the server's
+  /// words settle, but it leaves "full" if the sample would no longer be saved, so "done" stays true.
+  @visibleForTesting
+  static double nextEnrollProgress(double current, double computed) {
+    if (computed >= 1) return 1;
+    if (current >= 1) return computed;
+    return computed > current ? computed : current;
+  }
+
+  void _moveEnroll() {
+    final computed = enrollProgressFor(pcmBytes: _voice.length, voicedSeconds: _voicedSeconds, words: _heardWords);
+    final next = nextEnrollProgress(_enrollProgress.value, computed);
+    if (next != _enrollProgress.value) _enrollProgress.value = next;
+  }
+
   /// Keeps [pcm] (16 kHz mono PCM16) for the voice sample and moves [voiceProgress].
   void _keepVoice(List<int> pcm) {
     if (_voice.length >= _maxVoiceSeconds * _bytesPerSecond) return;
@@ -286,6 +332,7 @@ class PipelineActivationCapture
       final progress = (_voicedSeconds / voiceTargetSeconds).clamp(0.0, 1.0);
       if (progress - _voiceProgress.value >= 0.01 || progress == 1.0) _voiceProgress.value = progress;
     }
+    _moveEnroll();
   }
 
   /// The PCM inside one Omi packet: the three-byte transport header comes off, then opus is decoded
@@ -371,6 +418,8 @@ class PipelineActivationCapture
     final start = _startIndex;
     _heardText.value = segments.skip(start).map((s) => s.text.trim()).where((t) => t.isNotEmpty).join(' ');
     _live.value = [_heard, _phoneWords(segments)].where((t) => t.isNotEmpty).join(' ');
+    _heardWords = _wordsOf(_heard).length;
+    _moveEnroll();
   }
 
   @override

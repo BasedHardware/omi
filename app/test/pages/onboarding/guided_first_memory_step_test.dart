@@ -100,6 +100,14 @@ class _VoiceCapture extends _Capture implements VoiceSampleProgress {
   ValueListenable<double> get voiceProgress => voice;
 }
 
+/// A capture that also says how close the sample is to being saved (words or loud speech).
+class _EnrollCapture extends _VoiceCapture implements VoiceEnrollProgress {
+  final ValueNotifier<double> enroll = ValueNotifier(0);
+
+  @override
+  ValueListenable<double> get enrollProgress => enroll;
+}
+
 /// Keeps what the step reports instead of sending it.
 class _Events extends GuidedFirstMemoryEvents {
   final sent = <RegisteredEvent>[];
@@ -615,6 +623,23 @@ void main() {
       expect(next(tester).onPressed, isNull, reason: 'Done still waits for this answer, not for the bar');
       capture.voice.value = 1;
       await tester.pump();
+      expect(find.text(l10nOf(tester).firstMemoryGotYourVoice), findsOneWidget);
+      expect(find.text(l10nOf(tester).guidedFirstMemoryLearningVoice), findsNothing);
+      await _leave(tester);
+    });
+
+    testWidgets('the bar follows how close the voice is to being saved, not loud speech alone', (tester) async {
+      final capture = _EnrollCapture();
+      await tester.pumpWidget(_app(GuidedFirstMemoryStep(
+        deviceConnected: true,
+        capture: capture,
+        onDone: ({required bool made}) {},
+      )));
+      await _tapVisible(tester, find.text(l10nOf(tester).guidedFirstMemoryLetsGo));
+      await tester.pump();
+      capture.voice.value = 0.2; // short loud speech
+      capture.enroll.value = 1; // but enough words: the voice will be saved
+      await tester.pump(const Duration(milliseconds: 300));
       expect(find.text(l10nOf(tester).firstMemoryGotYourVoice), findsOneWidget);
       expect(find.text(l10nOf(tester).guidedFirstMemoryLearningVoice), findsNothing);
       await _leave(tester);
