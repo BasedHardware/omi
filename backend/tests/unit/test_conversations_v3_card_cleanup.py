@@ -35,6 +35,13 @@ def test_long_run_of_a_one_word_clause_keeps_one_copy():
     assert removed == 22
 
 
+def test_unspaced_script_backchannels_never_collapse():
+    # A wearer whose identity resolution abstained says はい through a listener's turn: real Japanese speech.
+    segments = [said('はい。', 2.0 * i, 2.0 * i + 1) for i in range(10)]
+    kept, removed = pre_filter.collapse_segments(segments)
+    assert (len(kept), removed) == (10, 0)
+
+
 def test_takk_card_leaves_home_as_a_fragment():
     kept, _ = pre_filter.collapse_segments(takk_card())
     row = card('takk', 690, kept)
@@ -110,7 +117,7 @@ def test_owner_speech_keeps_a_sparse_script_card(extra):
     assert visibility.hide_fragments([card('cough', 100, cough_card(**extra))], {}) == []
 
 
-@pytest.mark.parametrize('language', ['ja', 'zh', 'zh-Hans', 'ko'])
+@pytest.mark.parametrize('language', ['ja', 'zh', 'zh-Hans', 'ko', 'multi', ''])  # only a known spaced label
 def test_card_in_an_unspaced_script_language_stays(language):
     assert visibility.hide_fragments([card('cough', 100, cough_card(), language=language)], {}) == []
 
@@ -220,6 +227,10 @@ def test_background_named_as_a_recording_is_media(title, line):
         {'kind': 'background', 'title': 'Twilio event announcements', 'line': 'Event audio mentions the challenge.'},
         {'kind': 'background', 'title': 'Video call about the launch', 'line': 'Others talk on a video call.'},
         {'kind': 'conversation', 'title': 'Launch video plan', 'line': 'You planned the launch video.'},
+        # A real talk the outline mislabels background, about media: wearer uncertainty still lists it.
+        {'kind': 'background', 'title': 'Launch video plan', 'line': 'They plan the product video.'},
+        {'kind': 'background', 'title': 'Podcast launch plan', 'line': 'They plan the first podcast episode.'},
+        {'kind': 'background', 'title': 'Commercial terms', 'line': 'Speakers discuss the movie budget.'},
         {'kind': 'voice_work', 'title': 'Video script dictation', 'line': ''},
     ],
 )

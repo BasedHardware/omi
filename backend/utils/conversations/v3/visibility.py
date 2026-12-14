@@ -163,7 +163,7 @@ def _owner_speech(segment):
 
 def _fragment_words(row):
     """``_words`` as ``hide_fragments`` weighs them (``CONVERSATIONS_V3_JUNK_LOOP_GUARDS``): a card with no recognised
-    or hand-labelled owner speech, in a language not written in unspaced script, whose unspaced-script letters come
+    or hand-labelled owner speech, labelled with a spaced language (never ``multi`` or none), whose unspaced-script letters come
     slower than ``pre_filter.ISLAND_MAX_RATE`` a second over the card, counts only its other words. That is the sparse
     script a recognizer writes over near-silence (``pre_filter``'s islands), here also when speaker resolution
     abstained, so the transcript keeps it but Home does not list it as speech. Real speech in that script is denser."""
@@ -177,7 +177,7 @@ def _fragment_words(row):
     if (
         not junk_loop_guards_enabled()
         or span is None
-        or language in pre_filter.UNSPACED_LANGUAGES
+        or language in {'', 'multi', *pre_filter.UNSPACED_LANGUAGES}
         or any(
             pre_filter.default_is_owner(s) or s.get('speaker_label_source') in pre_filter.MANUAL_LABEL_SOURCES
             for s in segments

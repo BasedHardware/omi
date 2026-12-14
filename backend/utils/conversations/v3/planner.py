@@ -730,11 +730,23 @@ def ending_cut(finished_at, cuts, silence_gap):
 
 # Words with which the outline itself says a passive chapter is a recording, not people in the room. The outline's
 # own title and line, never the transcript: a background chapter that names one is media (``media_kind``).
-_MEDIA_WORDS = re.compile(
-    r'\b(?:videos?(?! ?(?:calls?|chats?|meetings?|conferenc\w*))|advert(?:isement)?s?|commercials?|broadcasts?|podcasts?|audiobooks?|documentar(?:y|ies)|trailers?|'
-    r'voice-?overs?|narrations?|narrators?|audio (?:guide|tour)s?|museum audio|livestreams?|sign-?offs?|lyrics|songs?|'
-    r'music|television|tv|films?|movies?|gameplay|game (?:audio|clip)s?|performers?|comedians?|'
-    r'(?:train|station|platform|subway|airport|flight|boarding|public address) announcements?)\b',
+# A source of played audio: names a recording by itself.
+_MEDIA_SOURCE = re.compile(
+    r'\b(?:advertisements?|voice-?overs?|narrations?|narrators?|announcers?|audio (?:guide|tour)s?|museum audio|'
+    r'sign-?offs?|lyrics|(?:train|station|platform|subway|airport|flight|boarding|public address) announcements?)\b',
+    re.IGNORECASE,
+)
+# Media that a real talk also discusses ("They plan the launch video"): a recording only beside a cue that it is
+# being heard (``_MEDIA_HEARD``).
+_MEDIA_TOPIC = re.compile(
+    r'\b(?:videos?(?! ?(?:calls?|chats?|meetings?|conferenc\w*))|commercials?|broadcasts?|podcasts?|audiobooks?|'
+    r'documentar(?:y|ies)|trailers?|livestreams?|songs?|music|television|tv|films?|movies?|gameplay|game (?:audio|clip)s?|'
+    r'performers?|comedians?)\b',
+    re.IGNORECASE,
+)
+_MEDIA_HEARD = re.compile(
+    r'\b(?:audio|audible|playing|plays|played back|clips?|excerpts?|segments?|reviews?|hands-on|unboxing|'
+    r'in the background|on (?:tv|the radio|screen))\b',
     re.IGNORECASE,
 )
 # Notes fields a rebuilt card drops with the notes it no longer matches (``_notes_lost_span``).
@@ -743,8 +755,8 @@ _NOTES_FIELDS = ('overview', 'sections', 'participants', 'gist')
 
 def media_kind(window, existing=None):
     """The window's kind for Home: ``media`` for a ``background`` chapter whose outline title or line names a
-    recording (``CONVERSATIONS_V3_MEDIA_FROM_OUTLINE_WORDS``), so wearer uncertainty never lists it as a
-    conversation. Hidden like every media card, kept and retrievable. A card stored as such media stays media
+    recording (``CONVERSATIONS_V3_MEDIA_FROM_OUTLINE_WORDS``): a played-audio source, or media named beside a cue
+    that it is being heard, never a talk about media. Wearer uncertainty then never lists it as a conversation. Hidden like every media card, kept and retrievable. A card stored as such media stays media
     when a later pass re-plans it from its stored title. Every other kind is the outline's."""
     kind = window.get('outline_kind', window['kind'])
     if kind != 'background' or not media_from_outline_words_enabled():
@@ -752,7 +764,8 @@ def media_kind(window, existing=None):
     if (existing or {}).get('kind') == 'media' and (existing or {}).get('outline_kind') == 'background':
         return 'media'
     described = f"{window.get('title') or ''} {window.get('line') or ''}"
-    return 'media' if _MEDIA_WORDS.search(described) else kind
+    heard = _MEDIA_SOURCE.search(described) or (_MEDIA_TOPIC.search(described) and _MEDIA_HEARD.search(described))
+    return 'media' if heard else kind
 
 
 def _notes_lost_span(existing, start, end):
@@ -1354,13 +1367,14 @@ def _absorb_unowned(owners, now=None, lines=None, recordings=None):
     return absorb_unowned(owners, now, lines, recordings, absorbing=_absorbing)
 
 
-def _join_trailing(window, owners, lines, existing, ownership, now):
+def _join_trailing(window, owners, lines, existing, ownership, now, recordings):
     """Speech after a locked conversation card that the outline planned into the same conversation joins that card
     (``CONVERSATIONS_V3_ONE_STRETCH_MERGE``): one wear stretch is one card even when the card locked before the rest
     of the stretch landed. The tail joins line to line across pauses shorter than the silence boundary, never past
     another card, an End, or ``ONE_STRETCH_CAP`` from the card's start, and never onto a card already past the main
     size budget (``SIZE_EXTENDED_FIELD``); dictation, media and background never join, and neither does a window
-    the outline failed to plan (``outline.fallback``: one window for the whole stretch, which a later outline splits). Before the window finishes,
+    the outline failed to plan (``outline.fallback``: one window for the whole stretch, which a later outline splits),
+    nor speech off the card's clock anchor (``late_sync.can_prepend``, as late speech before a card). Before the window finishes,
     only speech that ended a silence boundary ago joins: a late batch or sync landing after the card locked (it
     would otherwise open its own card and lock beside it). Recent speech of a stretch still being spoken keeps its
     live tail open, as before.
@@ -1389,6 +1403,8 @@ def _join_trailing(window, owners, lines, existing, ownership, now):
         if row['id'] != owner['id'] and row.get('started_at') and row['started_at'] >= owner['finished_at']
     ]
     stop = min(later) if later else None
+    # A card on an estimated clock takes only speech that shares its clock anchor (``late_sync.can_prepend``).
+    keys = late_sync.clock_partition(owner, recordings)
     end = max(line['end'] for line, held in zip(lines, owners) if held is owner)
     for index in range(last + 1, len(lines)):
         line = lines[index]
@@ -1398,6 +1414,7 @@ def _join_trailing(window, owners, lines, existing, ownership, now):
             or line['end'] - owner['started_at'] > ONE_STRETCH_CAP
             or (stop is not None and line['end'] > stop)
             or not (window.get('finished') or (now is not None and now - line['end'] >= SILENCE))
+            or not late_sync.can_prepend(keys, recordings.get(line['conversation_id']) or {})
         ):
             return
         owners[index] = owner
@@ -1513,7 +1530,7 @@ def preserve_finished_windows(
                     cap=CAP,
                 )
                 if one_stretch_merge_enabled():
-                    _join_trailing(window, filled, window['lines'], existing, ownership, now)
+                    _join_trailing(window, filled, window['lines'], existing, ownership, now, recordings)
             absorbed = {owner['id'] for before, owner in zip(owners, filled) if before is None and owner is not None}
             owners = filled
         for line, owner in zip(window['lines'], owners):

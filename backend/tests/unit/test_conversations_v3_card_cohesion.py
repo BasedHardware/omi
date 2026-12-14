@@ -99,6 +99,14 @@ def test_a_window_the_outline_failed_to_plan_never_joins():
     assert (None, 10) in cards(kept)
 
 
+def test_a_tail_off_the_cards_clock_anchor_never_joins():
+    # A card on an estimated (untrusted) clock takes late speech only on its own clock anchor (late_sync.can_prepend).
+    existing, recordings = published()
+    recordings['r']['capture_time_trust'] = 'untrusted'
+    kept = planner.preserve_finished_windows(plan(turns(30)), existing, recordings, absorb_late=True)
+    assert (None, 10) in cards(kept)
+
+
 def test_live_tail_of_a_stretch_still_being_spoken_stays_open():
     existing, recordings = published()
     windows = plan(turns(30), now=NOW + timedelta(seconds=900))

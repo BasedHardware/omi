@@ -21,6 +21,8 @@ title. Late speech before or inside a published card already joined it (`late_ab
 - the window comes from a real outline: a window the outline failed to plan (`outline.fallback`, one window for the
   whole stretch) never joins, since a later outline splits it and a join would make the failure permanent;
 - the card is a locked `conversation` whose outline also called it one, with no End, and is less than a day old;
+- on a card with an estimated (untrusted) clock, the tail shares the card's clock anchor (`late_sync.can_prepend`,
+  the same test late speech before a card takes);
 - the tail joins line to line while each pause is shorter than the silence boundary (5 min);
 - the tail never runs past another card's start, over a line another row owns, or more than 90 minutes from the
   card's start, and never joins a card already past the main size budget (`v3_size_extended`).
@@ -45,9 +47,10 @@ anyway: a card locks only after a silence at least as long as the join's pause l
 - `pre_filter`: a clause of one or two words said 8 or more times in a row by speakers other than the owner keeps
   one copy. This applies inside a segment and across consecutive segments that say nothing else. Runs of 3 to 7
   copies ("yeah. yeah. yeah.") are backchannel and stay. Clauses of three or more words keep the existing rule of 3.
+  A clause in unspaced script (はい, 对) never collapses here: in Japanese and Chinese it is real backchannel.
 - `visibility.hide_fragments`: a listed short card counts only its non-script words against the 20-word fragment
-  floor when it has no recognised or hand-labelled owner speech, is not in a language written in unspaced script,
-  and has unspaced-script letters arriving slower than 1.5 a second (`pre_filter.ISLAND_MAX_RATE`) over the card.
+  floor when it has no recognised or hand-labelled owner speech, carries a spaced-language label (never `multi` or
+  none, so mixed-language and unlabelled speech keep every word), and has unspaced-script letters arriving slower than 1.5 a second (`pre_filter.ISLAND_MAX_RATE`) over the card.
   This covers the cards where speaker resolution abstained, which `pre_filter`'s islands leave in. The transcript
   keeps the text.
 
@@ -66,8 +69,11 @@ ended, backfilled and user-curated cards (a user title, a star, photos) never re
 ## Background the outline describes as a recording is media (`CONVERSATIONS_V3_MEDIA_FROM_OUTLINE_WORDS`)
 
 A `background` chapter whose own outline title or line names a recording is passed to `visibility.project` as
-`media`. Such words include video, advertisement, broadcast, podcast, documentary, audio guide, narration, music,
-film, and train or station announcement (`planner._MEDIA_WORDS`). The card is hidden, kept, retrievable and out of
+`media`. A played-audio source names one by itself (advertisement, narration, announcer, audio guide, lyrics,
+sign-off, train or station announcement: `planner._MEDIA_SOURCE`). Media a real talk also discusses (video,
+podcast, broadcast, documentary, music, film: `_MEDIA_TOPIC`) counts only beside a cue that it is being heard
+(audio, audible, playing, clip, review, on screen: `_MEDIA_HEARD`). So "They plan the product video", a real talk
+the outline mislabels as background, stays a listed conversation under the wearer-uncertain rule. The card is hidden, kept, retrievable and out of
 the life graph. Before this rule, the wearer-uncertain rule promoted such a chapter to a listed conversation. The
 stored `outline_kind` stays as the outline said, and a card stored as such media stays media when a later pass
 re-plans it from its stored title. "Video call" is not media. The word list is English, so a non-English outline

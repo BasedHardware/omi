@@ -191,7 +191,8 @@ def _script_islands(
 
 def _collapse_short_runs(segments: list[Any], is_owner: Callable[[Any], bool]) -> tuple[list[Any], int]:
     """``(segments, removed)``: a run of consecutive non-owner segments that say nothing but one short clause
-    (``short_loop_unit``) with SHORT_REPEAT_MIN_RUN+ copies in all keeps its first segment, holding one copy."""
+    (``short_loop_unit``) with SHORT_REPEAT_MIN_RUN+ copies in all keeps its first segment, holding one copy. A clause
+    in unspaced script never collapses here."""
     kept: list[Any] = []
     removed = 0
     index = 0
@@ -200,6 +201,8 @@ def _collapse_short_runs(segments: list[Any], is_owner: Callable[[Any], bool]) -
         unit = None
         if isinstance(segment, Mapping) and not is_owner(segment):
             unit = short_loop_unit(str(segment_field(segment, 'text', '') or ''))
+            if unit and has_unspaced_script(unit[0]):
+                unit = None  # はい / 对 backchannels are real speech in Japanese and Chinese; never collapsed here
         end, copies = index + 1, unit[1] if unit else 0
         while unit and end < len(segments):
             other = segments[end]
