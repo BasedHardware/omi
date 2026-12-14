@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import Mapping, Sequence
 from collections import Counter
+from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 import hashlib
 import json
@@ -29,7 +30,7 @@ from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, ArtifactRead
 from utils.batch_pipeline.record_wal_alignment import CLOCK_RATE, Packet, index_live, overlap, tick
 from utils.executors import db_executor, run_blocking, storage_executor, sync_executor
 from utils.wal_source_positions import live_fields
-from utils.other.audio_frame_table import MAX_MANIFEST_BYTES, media_name, validate_frames
+from utils.other.audio_frame_table import FRAME_SCHEMA, MAX_MANIFEST_BYTES, media_name, validate_frames
 from utils.other.audio_opus import opus_packet_samples
 from utils.other.raw_audio import WAL_FORMAT, filename_provenance, wal_packets
 from utils.other.storage import get_private_cloud_sync_bucket
@@ -238,7 +239,7 @@ def _manifest(bucket, uid, cid, media, listed, budget, *, positions=False):
     )
     if len(raw) != listed.size:
         raise ValueError('manifest length changed')
-    budget.received_bytes += len(raw)
+    budget.record_received(len(raw))
     if before['encrypted'] == 'true':
         raw = encryption.decrypt_audio_file(raw, uid)
     if hashlib.sha256(raw).hexdigest() != before.get('sha256'):
@@ -260,7 +261,8 @@ def _manifest(bucket, uid, cid, media, listed, budget, *, positions=False):
     if capture['format'] != live['format'] or int(capture['channels']) != 1 or int(live['channels']) != 1:
         raise ValueError('unsupported live capture geometry')
     frames = manifest['frames']
-    validate_frames(frames, rate)
+    framed = live.get('frame_schema') == FRAME_SCHEMA
+    validate_frames(frames, rate, allow_empty=not framed)
     result = []
     cursor = 0
     for frame in frames:
@@ -273,7 +275,10 @@ def _manifest(bucket, uid, cid, media, listed, budget, *, positions=False):
         if frame['byte_offset'] != cursor:
             raise ValueError('invalid packet offset')
         cursor += length
-        if not 0 < frame['samples'] <= rate * 120 // 1000:
+        samples = frame['samples']
+        if not pcm and not framed and samples == 0:
+            continue
+        if not 0 < samples <= rate * 120 // 1000:
             raise ValueError('invalid frame duration')
         position = frame.get('source')
         source = (
@@ -345,16 +350,48 @@ def _list_bounded(bucket, prefix, max_entries, budget):
     return items
 
 
-def read_opus_manifest_inventory(uid, cid, budget, *, versions=None, max_listed=MAX_PACKS, max_packs=MAX_PACKS):
+def read_opus_manifest_inventory(
+    uid, cid, budget, *, versions=None, max_listed=MAX_PACKS, max_packs=MAX_PACKS, max_workers=4
+):
     """Read only canonical Opus packs and their manifests, skipping derived pcm16le/flac objects."""
     bucket = get_private_cloud_sync_bucket()
-    media = _list_bounded(bucket, f'raw-live/{uid}/{cid}/', max_listed, budget)
-    opus_media = [item for item in media if not _is_non_opus_live_object(item)]
-    if not opus_media:
-        return [], False
-    if len(opus_media) > max_packs:
-        raise ArtifactReadLimit('WAL packet diff pack count')
-    manifests = _list_bounded(bucket, f'audio-outbox/{uid}/{cid}/', max_listed, budget)
+    if max_workers > 1:
+        with ThreadPoolExecutor(max_workers=2, thread_name_prefix='wal-diff-list') as pool:
+            media_future = pool.submit(_list_bounded, bucket, f'raw-live/{uid}/{cid}/', max_listed, budget)
+            manifests_future = pool.submit(_list_bounded, bucket, f'audio-outbox/{uid}/{cid}/', max_listed, budget)
+            try:
+                done, pending = wait(
+                    (media_future, manifests_future),
+                    timeout=budget.timeout(60),
+                    return_when=FIRST_EXCEPTION,
+                )
+                if len(done) < 2 and (not done or any(fut.exception() is not None for fut in done)):
+                    for fut in pending:
+                        fut.cancel()
+                    if not done:
+                        raise ArtifactReadLimit('artifact read deadline')
+                    wait(pending)
+            except BaseException:
+                media_future.cancel()
+                manifests_future.cancel()
+                raise
+        media = media_future.result()
+        opus_media = [item for item in media if not _is_non_opus_live_object(item)]
+        if not opus_media:
+            manifests_future.exception()
+            return [], False
+        if len(opus_media) > max_packs:
+            manifests_future.exception()
+            raise ArtifactReadLimit('WAL packet diff pack count')
+        manifests = manifests_future.result()
+    else:
+        media = _list_bounded(bucket, f'raw-live/{uid}/{cid}/', max_listed, budget)
+        opus_media = [item for item in media if not _is_non_opus_live_object(item)]
+        if not opus_media:
+            return [], False
+        if len(opus_media) > max_packs:
+            raise ArtifactReadLimit('WAL packet diff pack count')
+        manifests = _list_bounded(bucket, f'audio-outbox/{uid}/{cid}/', max_listed, budget)
     needed = {media_name(item.name, uid) for item in opus_media}
     prefix = f'audio-outbox/{uid}/'
     by_name = {}
@@ -365,13 +402,45 @@ def read_opus_manifest_inventory(uid, cid, budget, *, versions=None, max_listed=
         if name in by_name:
             raise ValueError('conflicting live manifests')
         by_name[name] = manifest
+    pairs = [(idx, item, by_name[media_name(item.name, uid)]) for idx, item in enumerate(opus_media)]
+    ordered_entries: list[tuple[Any, Any, list] | None] = [None] * len(pairs)
+    if len(pairs) > 1 and max_workers > 1:
+        worker_count = min(max_workers, len(pairs))
+        with ThreadPoolExecutor(max_workers=worker_count, thread_name_prefix='wal-diff-manifest') as pool:
+            futures = {}
+            try:
+                for idx, item, manifest in pairs:
+                    budget.timeout(2)
+                    fut = pool.submit(_manifest, bucket, uid, cid, item, manifest, budget, positions=False)
+                    futures[fut] = (idx, item, manifest)
+                pending = set(futures)
+                while pending:
+                    done, pending = wait(pending, timeout=budget.timeout(60), return_when=FIRST_EXCEPTION)
+                    if not done:
+                        raise ArtifactReadLimit('artifact read deadline')
+                    for fut in done:
+                        idx, item, manifest = futures[fut]
+                        ordered_entries[idx] = (item, manifest, fut.result())
+            except BaseException:
+                for fut in futures:
+                    fut.cancel()
+                raise
+    else:
+        for idx, item, manifest in pairs:
+            run = _manifest(bucket, uid, cid, item, manifest, budget, positions=False)
+            ordered_entries[idx] = (item, manifest, run)
     runs = []
-    for item in opus_media:
-        manifest = by_name[media_name(item.name, uid)]
-        run = _manifest(bucket, uid, cid, item, manifest, budget, positions=False)
+    for entry in ordered_entries:
+        if entry is None:
+            continue
+        item, manifest, run = entry
+        if not run:
+            continue
         runs.append(run)
         if versions is not None:
             versions.append((item, manifest, run))
+    if not runs:
+        return [], False
     return sorted(runs, key=lambda run: run[0].start), False
 
 
@@ -404,34 +473,56 @@ def read_manifest_inventory(uid, cid, check_alternate_sources, budget, *, versio
     return sorted(runs, key=lambda run: run[0].start), not alternate
 
 
-def admitted_positions(slices, ordered, budget):
+def admitted_positions(slices, ordered, budget, *, allow_chunk_windows=False):
     """``(run, packet)`` indexes of live packets inside the record jobs' admitted source slices.
 
     ``slices`` is the record intake's source attestation (``path``, ``generation``, ``first``,
-    ``count`` in 16 kHz frames); ``ordered`` is the inventory's ``(media, manifest, run)`` in run
-    start order, the order ``read_manifest_inventory`` returns runs in. A packet the record
-    trimmed or never admitted is outside every slice.
+    ``count`` in 16 kHz frames) or shadow-only ``chunk_window`` entries (``start_tick``, ``end_tick``
+    in 48 kHz ticks); ``ordered`` is the inventory's ``(media, manifest, run)`` in run start
+    order, the order ``read_manifest_inventory`` returns runs in. A packet the record trimmed or
+    never admitted is outside every slice.
     """
-    spans: dict[tuple[str, int], list[tuple[int, int]]] = {}
+    raw_spans: dict[tuple[str, int], list[tuple[int, int]]] = {}
+    chunk_windows: list[tuple[int, int]] = []
     for entry in slices:
-        spans.setdefault((entry['path'], entry['generation']), []).append(
-            (entry['first'], entry['first'] + entry['count'])
-        )
+        kind = entry.get('kind', 'raw_live')
+        if kind == 'raw_live':
+            raw_spans.setdefault((entry['path'], entry['generation']), []).append(
+                (entry['first'], entry['first'] + entry['count'])
+            )
+        elif kind == 'chunk_window':
+            if not allow_chunk_windows:
+                raise ValueError('chunk_window slices require shadow mode')
+            start_tick = entry['start_tick']
+            end_tick = entry['end_tick']
+            if type(start_tick) is not int or type(end_tick) is not int or start_tick >= end_tick:
+                raise ValueError('invalid chunk_window slice')
+            chunk_windows.append((start_tick, end_tick))
+        else:
+            raise ValueError('unknown slice kind')
     covered = set()
     for index, (obj, _, run) in enumerate(ordered):
-        if (obj.metadata or {}).get('sample_rate') != '16000':
-            continue
+        obj_spans = raw_spans.get((obj.name, obj.generation), ())
+        is_16k = (obj.metadata or {}).get('sample_rate') == '16000'
         # At 16 kHz the admitted PCM offsets count the same samples as the
-        # packet frame table. Other rate/trim conventions stay ineligible.
+        # packet frame table. Other rate/trim conventions stay ineligible for raw_live slices.
         offset = 0
         for pos, packet in enumerate(run):
             budget.timeout(2)
-            if packet.ticks % 3:
-                raise ValueError('nonintegral live source coordinate')
-            end = offset + packet.ticks // 3
-            if any(lo <= offset and end <= hi for lo, hi in spans.get((obj.name, obj.generation), ())):
+            in_raw = False
+            if is_16k:
+                if packet.ticks % 3:
+                    raise ValueError('nonintegral live source coordinate')
+                end = offset + packet.ticks // 3
+                in_raw = any(lo <= offset and end <= hi for lo, hi in obj_spans)
+                offset = end
+            # 1-tick tolerance covers float64 ULP / JSON rounding between tick(capture_at)
+            # + frame*3 and tick(frame['start']); Opus packets are >= 120 ticks.
+            in_chunk = bool(chunk_windows) and any(
+                lo - 1 <= packet.start and packet.start + packet.ticks <= hi + 1 for lo, hi in chunk_windows
+            )
+            if in_raw or in_chunk:
                 covered.add((index, pos))
-            offset = end
     return covered
 
 

@@ -9,6 +9,7 @@ callers must not substitute cached profile data for that transactional check.
 from dataclasses import dataclass
 import hashlib
 import json
+import math
 import os
 import re
 import threading
@@ -397,7 +398,7 @@ class ArtifactStore:
         else:
             sealed = download(reload_size())
         if read_budget is not None:
-            read_budget.received_bytes += len(sealed)
+            read_budget.record_received(len(sealed))
             read_budget.timeout(60)
         if len(sealed) > limit + len(MAGIC) + 28 or not sealed.startswith(MAGIC):
             raise ValueError('invalid batch artifact envelope')
@@ -473,8 +474,8 @@ class ArtifactStore:
     def load_record_plan(self, item: WorkItem, uri: str) -> dict:
         return json.loads(self._read(item, uri, 'audio', RESULT_LIMIT))
 
-    def load_record_references(self, item: WorkItem, *, read_budget=None) -> list[dict[str, Any]]:
-        """Read and verify only a staged record job's OMIRECORD1 source reference table (no audio decode)."""
+    def load_record_source_table(self, item: WorkItem, *, read_budget=None) -> tuple[float, list[dict[str, Any]]]:
+        """Read and verify only a staged record job's OMIRECORD1 capture_at and source references."""
         body = self._read(item, item.audio_uri, 'audio', RESULT_LIMIT, read_budget=read_budget)
         if not body.startswith(RECORD_MAGIC):
             raise InvalidRetainedManifest('record job audio is not a retained source manifest')
@@ -485,20 +486,29 @@ class ArtifactStore:
         finally:
             del body
         references = manifest.get('references') if isinstance(manifest, dict) else None
+        capture_at = manifest.get('capture_at') if isinstance(manifest, dict) else None
         if (
             not isinstance(references, list)
             or not isinstance(manifest.get('context'), dict)
             or not 1 <= len(references) <= MAX_REFERENCES
             or manifest.get('owner_id') != item.owner_id
             or manifest.get('conversation_id') != item.conversation_id
-            or manifest.get('capture_at') != item.capture_at
+            or isinstance(capture_at, bool)
+            or not isinstance(capture_at, (int, float))
+            or not math.isfinite(capture_at)
+            or capture_at <= 0
+            or capture_at != item.capture_at
         ):
             raise InvalidRetainedManifest('retained audio manifest binding mismatch')
         result = [dict(ref) for ref in references if isinstance(ref, dict)]
         manifest.clear()
         if len(result) != len(references):
             raise InvalidRetainedManifest('malformed retained audio manifest')
-        return result
+        return float(capture_at), result
+
+    def load_record_references(self, item: WorkItem, *, read_budget=None) -> list[dict[str, Any]]:
+        """Read and verify only a staged record job's OMIRECORD1 source reference table (no audio decode)."""
+        return self.load_record_source_table(item, read_budget=read_budget)[1]
 
     def fetch_audio(self, item: WorkItem, *, read_budget=None, confirm_retained_digest=False) -> bytes:
         body = self._read(item, item.audio_uri, 'audio', AUDIO_LIMIT, read_budget=read_budget)
