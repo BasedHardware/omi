@@ -8,10 +8,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/BasedHardware/omi/backend-go/internal/finalization/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
-	"github.com/jackc/pgx/v5"
 )
 
 const (
@@ -308,8 +309,8 @@ func TestPL1115OpenArchiveReplaysOriginalIntentAfterLateReceipt(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() {
-		if err := conn.Close(t.Context()); err != nil {
-			t.Error(err)
+		if closeErr := conn.Close(t.Context()); closeErr != nil {
+			t.Error(closeErr)
 		}
 	}()
 	tag, err := conn.Exec(t.Context(), `UPDATE queue_jobs SET ready_at=clock_timestamp()
