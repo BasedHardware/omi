@@ -37,6 +37,7 @@ from diarizer.batch_pipeline import (
     SAMPLE_RATE,
     bounded_window_words,
     crop_model_vad_spans,
+    is_fatal_cuda_error,
     padded_retry_fits,
     padded_retry_seconds,
 )
@@ -426,6 +427,8 @@ def arm_parakeet_decoding(model, config):
             pin_parakeet_decoding(model, cuda_graphs=config.asr_cuda_graphs, phrase_boosting=True)
             return phrase_boost.install(model, cuda_graphs=config.asr_cuda_graphs)
         except Exception as exc:
+            if is_fatal_cuda_error(exc):
+                raise  # A poisoned CUDA context is never served; the chain quarantines it.
             logger.error('event=batch_asr_phrase_boost_unavailable exception_type=%s', type(exc).__name__)
             record_fallback(
                 component='stt_prerecorded',

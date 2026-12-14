@@ -50,6 +50,7 @@ OWNER_BACKLOG_EXCEPTIONS: dict[str, dict[str, str]] = {
     "goal: pipeline": {
         "expires": "2026-12-21",
         "reason": "SCA-9157 dark Parakeet phrase-boosting switch (ramp due 2027-01-31) behind six stale rows",
+        "keys": "BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED",
     },
 }
 
@@ -282,6 +283,10 @@ def check_owner_backlog(
                     f"after this diff (cap {MAX_UNRAMPED_PER_OWNER}); ramp or retire before adding"
                 )
             exception = OWNER_BACKLOG_EXCEPTIONS.get(owner)
+            # An exception may name the only keys it admits (comma-separated); others still hit the cap.
+            if exception is not None and "keys" in exception:
+                if entry["key"] not in {key.strip() for key in exception["keys"].split(",")}:
+                    exception = None
             if exception is None:
                 errors.append(message)
                 continue

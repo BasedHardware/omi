@@ -458,3 +458,14 @@ def test_unarmable_reservation_falls_back_to_plain_decoding(monkeypatch):
     monkeypatch.setattr(pb, 'nemo_tree_factory', lambda tokenizer: failing)
     assert arm_parakeet_decoding(model, config(True)) is None
     assert model.decoding.decoding.decoding_computer.biasing_multi_model is None
+
+
+def test_fatal_cuda_error_while_arming_is_never_served(monkeypatch):
+    model = FakeBiasingASR()
+
+    def poisoned(phrases):
+        raise RuntimeError('CUDA error: an illegal memory access was encountered')
+
+    monkeypatch.setattr(pb, 'nemo_tree_factory', lambda tokenizer: poisoned)
+    with pytest.raises(RuntimeError, match='illegal memory access'):
+        arm_parakeet_decoding(model, config(True))
