@@ -12,9 +12,16 @@ printed patch itself behind the map fingerprint.
   python3 wave_plan.py plan URLMAP.json --wave 2A --from-weight 0 --to-weight 10
   python3 wave_plan.py gate OBSERVATION.json --wave 2A --revision <40 hex> --weight 10
   python3 wave_plan.py guard URLMAP.json MANIFEST.yaml   # gcp_backend.yml apid-install/rollback
+  python3 wave_plan.py convert URLMAP.json > CONVERTED.json
+  python3 wave_plan.py diff URLMAP.json CONVERTED.json [--apid APID_ROUTES.json --python PYTHON_ROUTES.json]
+  python3 wave_plan.py restore SAVED.json LIVE.json > ROLLBACK.json
 
-A URL-map path rule matches every method. A path therefore joins a wave only if Python serves
-exactly the wave's methods there, so no write can land on read-only apid (`audit`).
+The api.omi.me matcher runs on path rules today and on method-aware route rules after the
+one-time conversion (urlmap.py; ruling 2026-12-14T23:12Z). Every command reads either mode. On
+route rules a wave is one rule with one matchRule per (method, path), so Python keeps every
+other method of a shared path. On path rules a rule takes every method; `audit` lists the
+paths where that would move a Python route (`path_rule_unsafe`), and those must wait for route
+rules.
 """
 
 from __future__ import annotations
@@ -27,6 +34,7 @@ import re
 import sys
 
 import canary
+import urlmap
 
 CONTRACT = json.loads((Path(__file__).parent / 'waves.json').read_text())
 STAGES = tuple(CONTRACT['stages'])
@@ -58,6 +66,31 @@ def rule(w: dict, weight: int) -> dict:
     return {'paths': paths(w), 'routeAction': {'weightedBackendServices': weights}}
 
 
+def routes(w: dict) -> list[tuple[str, str]]:
+    return [(r['method'], url_path(r)) for r in w['routes']]
+
+
+def priority(name: str) -> int:
+    """Route-rule priority of a wave: below update-policy's, above every converted rule."""
+    return 100 + 10 * list(WAVES).index(name)
+
+
+def description(name: str) -> str:
+    return f'apid wave {name}'
+
+
+def managed() -> list[dict]:
+    """apid's rules for `urlmap.convert`: update-policy and every wave, with their route-rule slots."""
+    return [{'paths': [canary.PATH], 'priority': canary.PRIORITY, 'description': canary.DESCRIPTION},
+            *({'paths': paths(w), 'priority': priority(n), 'description': description(n)} for n, w in WAVES.items())]
+
+
+def _path_mode(w: dict) -> None:
+    bad = [p for p in paths(w) if not urlmap.path_rule_expressible(p)]
+    if bad:
+        raise ValueError(f'path rules cannot express {bad}; convert api.omi.me to route rules first')
+
+
 def _probe(path: str) -> str:
     return path[:-1] + 'probe' if path.endswith('/*') else path
 
@@ -71,6 +104,10 @@ def current_weight(snapshot: dict, name: str) -> int:
     w = wave(name)
     own = set(paths(w))
     matcher = canary._matcher(snapshot)
+    if urlmap.mode(matcher) == 'route':
+        return urlmap.managed_weight(matcher, routes(w), priority(name), description(name), STAGES,
+                                     canary.INCUMBENT, canary.TARGET)
+    _path_mode(w)
     rules = matcher.get('pathRules', [])
     touching = [r for r in rules if own & set(r['paths'])]
     others = [r for r in rules if r not in touching]
@@ -104,6 +141,10 @@ def plan(snapshot: dict, name: str, from_weight: int, to_weight: int) -> dict:
     own = set(paths(w))
     matchers = deepcopy(snapshot['pathMatchers'])
     matcher = canary._matcher({**snapshot, 'pathMatchers': matchers})
+    if urlmap.mode(matcher) == 'route':
+        matchers[matchers.index(matcher)] = urlmap.managed_plan(
+            matcher, routes(w), priority(name), description(name), to_weight, canary.INCUMBENT, canary.TARGET)
+        return {'fingerprint': snapshot['fingerprint'], 'pathMatchers': matchers}
     matcher['pathRules'] = [r for r in matcher.get('pathRules', []) if not own & set(r['paths'])]
     if to_weight:
         matcher['pathRules'].append(rule(w, to_weight))
@@ -115,18 +156,19 @@ def routed_units(snapshot: dict) -> set[str]:
     matcher = canary._matcher(snapshot)
     if matcher.get('defaultService') == canary.TARGET:
         raise ValueError('the api.omi.me default service is apid')
-    rules = matcher.get('pathRules', [])
+    rules = matcher.get('pathRules', []) or matcher.get('routeRules', [])
     units, claimed = set(), []
     if canary.current_weight(snapshot):
         units.add('updates')
-        claimed += [r for r in rules if canary.PATH in r['paths']]
+        claimed += urlmap.managed_rules(matcher, canary.DESCRIPTION, {canary.PATH})
     for name, w in WAVES.items():
         if current_weight(snapshot, name):
             units |= {r['unit'] for r in w['routes']}
-            claimed += [r for r in rules if set(paths(w)) & set(r['paths'])]
+            claimed += urlmap.managed_rules(matcher, description(name), set(paths(w)))
     for r in rules:
         if canary._to_apid(r) and r not in claimed:
-            raise ValueError(f'a live rule for {r["paths"]} routes to apid outside every reviewed stage')
+            raise ValueError(f'a live rule for {r.get("paths") or r.get("matchRules")} routes to apid '
+                             'outside every reviewed stage')
     return units
 
 
@@ -152,6 +194,71 @@ def manifest_allowlist(manifest: str) -> list[str]:
     if len(found) != 1:
         raise ValueError('expected one --allowlist argument')
     return found[0].split(',')
+
+
+OUTPUT_ONLY = ('kind', 'id', 'creationTimestamp', 'selfLink')
+
+
+def convert(snapshot: dict) -> dict:
+    """The whole map with api.omi.me on route rules and api.omi.me tests; nothing else changes.
+
+    Every managed apid rule keeps its current weight in the method-agnostic form a path rule
+    had, at its route-rule priority. The next plan of that route set emits the method-scoped form.
+    """
+    matcher = canary._matcher(snapshot)
+    converted = urlmap.convert(matcher, managed())
+    # Output-only fields from `describe`; `validate` and `import` refuse them.
+    out = {k: deepcopy(v) for k, v in snapshot.items() if k not in OUTPUT_ONLY}
+    out['pathMatchers'] = [converted if m['name'] == matcher['name'] else m for m in out['pathMatchers']]
+    host = canary.CONTRACT['host']
+    kept = [t for t in snapshot.get('tests', []) if t.get('host') != host]
+    out['tests'] = kept + urlmap.tests(host, converted)
+    if len(out['tests']) > urlmap.LIMITS['tests']:
+        raise ValueError(f'{len(out["tests"])} URL-map tests exceed the cap of {urlmap.LIMITS["tests"]}')
+    return out
+
+
+def restore(saved: dict, live: dict) -> dict:
+    """The saved pre-conversion map, importable over the live one: output-only fields dropped
+    and the live fingerprint, so the rollback is fenced against any write since."""
+    if saved.get('name') != live.get('name'):
+        raise ValueError('the saved map is for another URL map')
+    return {**{k: deepcopy(v) for k, v in saved.items() if k not in OUTPUT_ONLY}, 'fingerprint': live['fingerprint']}
+
+
+def _samples(apid_routes: list[dict], python_routes: list[dict]) -> list[str]:
+    def concrete(pattern: str) -> str:
+        return re.sub(r'\{[^}]*:path\}', 'a/b', re.sub(r'\{[^}:]*\}', 'sample', pattern))
+    out = ['/', '/url-map-sample-default']
+    out += [concrete(r['path']) for r in apid_routes + python_routes if r['path'].startswith('/')]
+    for w in CONTRACT['waves']:
+        out += [urlmap.sample(p) for p in paths(w)]
+    return out
+
+
+def dry_diff(before: dict, after: dict, apid_routes: list[dict] = (), python_routes: list[dict] = ()) -> dict:
+    """Offline equivalence: the backend for every sampled (method, path) is unchanged, and the
+    map differs only in the api.omi.me matcher and api.omi.me tests."""
+    problems = []
+    a, b = canary._matcher(before), canary._matcher(after)
+    strip = lambda m, name: {k: v for k, v in m.items() if k not in ('tests', 'fingerprint', *OUTPUT_ONLY)} | {
+        'pathMatchers': [x for x in m['pathMatchers'] if x['name'] != name]}
+    if strip(before, a['name']) != strip(after, b['name']) or a['name'] != b['name']:
+        problems.append('the maps differ outside the api.omi.me path matcher and tests')
+    host = canary.CONTRACT['host']
+    if [t for t in before.get('tests', []) if t.get('host') != host] != [t for t in after.get('tests', []) if t.get('host') != host]:
+        problems.append('tests for other hosts changed')
+    samples = urlmap.rule_samples(a) + urlmap.rule_samples(b) + _samples(list(apid_routes), list(python_routes))
+    for t in after.get('tests', []):
+        if t.get('host') == host:
+            samples.append(t['path'])
+            if urlmap.resolve(b, 'GET', t['path']) != {'service': t['service']}:
+                problems.append(f'test {t["path"]} expects {t["service"]}')
+    changed = urlmap.diff(a, b, samples)
+    return {'equivalent': not problems and not changed, 'problems': problems, 'changed': changed,
+            'samples': len(set(samples)) * len(urlmap.METHODS),
+            'before': urlmap.counts(a), 'after': urlmap.check_limits(b), 'limits': urlmap.LIMITS,
+            'tests': len(after.get('tests', []))}
 
 
 def gate(observation: dict, name: str, revision: str, weight: int) -> dict:
@@ -180,26 +287,41 @@ def _norm(pattern: str) -> str:
     return re.sub(r'\{[^}]*\}', '{}', pattern)
 
 
-def _template(pattern: str) -> re.Pattern:
-    """A Starlette path template as a regex: `{name}` is one segment, `{name:path}` the rest."""
-    parts = re.split(r'(\{[^}]*\})', pattern)
-    return re.compile('^' + ''.join(('.+' if p.endswith(':path}') else '[^/]+') if p.startswith('{') else re.escape(p)
-                                    for p in parts) + '$')
+def _captures(template: str, prefix: str) -> bool:
+    """Whether a Starlette template matches some path that starts with prefix."""
+    pre, tpl = prefix.split('/'), template.split('/')
+    for i, seg in enumerate(pre):
+        if i >= len(tpl):
+            return False
+        t, last = tpl[i], i == len(pre) - 1
+        if t.startswith('{') and t.endswith(':path}'):
+            return True
+        if t.startswith('{'):
+            if last or seg:
+                continue
+            return False
+        if last:
+            return t.startswith(seg)
+        if t != seg:
+            return False
+    return True
 
 
 def audit(apid_routes: list[dict], python_routes: list[dict]) -> tuple[list[str], list[str]]:
-    """Static checks against fresh dumps from the admitted SHA: (problems, shadowed).
+    """Static checks against fresh dumps from the admitted SHA: (problems, path_rule_unsafe).
 
     apid_routes: `go run ./cmd/apid --dump-routes --mode=read-only` (backend-go).
     python_routes: [{"method", "path"}] for every route of the FastAPI app behind `backend`.
 
-    Problems block the wave. Shadowed lines are informational: a Python template that also
-    matches a literal wave path (PATCH /v1/goals/{goal_id} for /v1/goals/all) only ever sees
-    that literal as an id. apid answers such a request 405 where Python looked the id up.
+    Problems block the wave on route rules: every (method, path) must be mounted read-only in
+    apid and served by Python, and a prefix may capture no other Python route of the same
+    method. path_rule_unsafe lists Python routes of another method on a wave path (or under its
+    prefix); a path rule would move them, so such a wave waits for route rules.
     """
-    problems, shadowed = [], []
+    problems, unsafe = [], []
     mountable = {(r['method'], r['path']): r for r in apid_routes if r['mountable_in_mode']}
     readable_units = {r['unit'] for r in mountable.values()}
+    served = {(r['method'], _norm(r['path'])) for r in python_routes}
     seen: dict[str, str] = {}
     for w in CONTRACT['waves']:
         name = w['name']
@@ -213,24 +335,31 @@ def audit(apid_routes: list[dict], python_routes: list[dict]) -> tuple[list[str]
                 problems.append(f'{name}: {r["method"]} {r["pattern"]} is not mountable read-only in {r["unit"]}')
             elif r['unit'] not in w['allowlist']:
                 problems.append(f'{name}: unit {r["unit"]} is not in the wave allowlist')
+            if (r['method'], _norm(r['pattern'])) not in served:
+                problems.append(f'{name}: Python does not serve {r["method"]} {r["pattern"]}')
+            if r['method'] == 'OPTIONS':
+                problems.append(f'{name}: OPTIONS stays on backend')
         for p in paths(w):
             if p in seen:
                 problems.append(f'{name}: {p} is already in wave {seen[p]}')
             seen[p] = name
-            if p == canary.PATH or _under(canary.PATH, p):
+            if p == canary.PATH or (p.endswith('*') and canary.PATH.startswith(p[:-1])):
                 problems.append(f'{name}: {p} would take the update-policy canary path')
             wanted = {(r['method'], _norm(r['pattern'])) for r in w['routes'] if url_path(r) == p}
-            served = {(r['method'], _norm(r['path'])) for r in python_routes
-                      if (r['path'].startswith(p[:-1]) if p.endswith('/*') else _norm(r['path']) == p)}
-            for method, path in sorted(served - wanted):
-                problems.append(f'{name}: Python also serves {method} {path} under {p}')
-            for method, path in sorted(wanted - served):
-                problems.append(f'{name}: Python does not serve {method} {path}')
-            if not p.endswith('/*'):
-                for r in python_routes:
-                    if '{' in r['path'] and (r['method'], p) not in wanted and _template(r['path']).match(p):
-                        shadowed.append(f'{name}: {r["method"]} {r["path"]} matches {p}')
-    return problems, shadowed
+            methods = {m for m, _ in wanted}
+            under = {(r['method'], _norm(r['path'])) for r in python_routes
+                     if (_captures(r['path'], p[:-1]) if p.endswith('*') else _norm(r['path']) == _norm(p))}
+            for method, path in sorted(under - wanted):
+                if method in methods:
+                    problems.append(f'{name}: {p} would also capture Python {method} {path}')
+            # A path rule moves every method. Literal siblings only: a template whose id segment
+            # could equal a wave literal (PATCH /v1/action-items/{id}/completed, id "shared")
+            # sees only nonsense ids, which apid answers 405.
+            literal = {(r['method'], _norm(r['path'])) for r in python_routes
+                       if (r['path'].startswith(p[:-1]) if p.endswith('*') else _norm(r['path']) == _norm(p))}
+            for method, path in sorted(literal - wanted):
+                unsafe.append(f'{name}: Python {method} {path} shares {p}')
+    return problems, unsafe
 
 
 def main(argv: list[str]) -> int:
@@ -252,6 +381,16 @@ def main(argv: list[str]) -> int:
     r = sub.add_parser('guard')
     r.add_argument('snapshot', type=Path)
     r.add_argument('manifest', type=Path)
+    k = sub.add_parser('convert')
+    k.add_argument('snapshot', type=Path)
+    d = sub.add_parser('diff')
+    d.add_argument('before', type=Path)
+    d.add_argument('after', type=Path)
+    d.add_argument('--apid', type=Path)
+    d.add_argument('--python', type=Path)
+    o = sub.add_parser('restore')
+    o.add_argument('saved', type=Path)
+    o.add_argument('live', type=Path)
     g = sub.add_parser('gate')
     g.add_argument('observation', type=Path)
     g.add_argument('--wave', required=True)
@@ -260,13 +399,23 @@ def main(argv: list[str]) -> int:
     args = parser.parse_args(argv)
     try:
         if args.command == 'audit':
-            problems, shadowed = audit(json.loads(args.apid_routes.read_text()), json.loads(args.python_routes.read_text()))
-            print(json.dumps({'clean': not problems, 'problems': problems, 'shadowed': shadowed}, indent=2))
+            problems, unsafe = audit(json.loads(args.apid_routes.read_text()), json.loads(args.python_routes.read_text()))
+            print(json.dumps({'clean': not problems, 'problems': problems, 'path_rule_unsafe': unsafe}, indent=2))
             return 1 if problems else 0
+        if args.command == 'diff':
+            load = lambda f: json.loads(f.read_text()) if f else []
+            result = dry_diff(json.loads(args.before.read_text()), json.loads(args.after.read_text()),
+                              load(args.apid), load(args.python))
+            print(json.dumps(result, indent=2))
+            return 0 if result['equivalent'] else 1
         if args.command == 'values':
             result = values(args.wave)
         elif args.command == 'current':
             result = {'wave': args.wave, 'weight': current_weight(json.loads(args.snapshot.read_text()), args.wave)}
+        elif args.command == 'restore':
+            result = restore(json.loads(args.saved.read_text()), json.loads(args.live.read_text()))
+        elif args.command == 'convert':
+            result = convert(json.loads(args.snapshot.read_text()))
         elif args.command == 'guard':
             result = guard(json.loads(args.snapshot.read_text()), manifest_allowlist(args.manifest.read_text()))
         elif args.command == 'plan':

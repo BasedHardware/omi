@@ -18,12 +18,17 @@ from pathlib import Path
 import re
 import sys
 
+import urlmap
+
 CONTRACT = json.loads((Path(__file__).parent / 'canary.json').read_text())
 ROOT = f'https://www.googleapis.com/compute/v1/projects/{CONTRACT["project"]}/global/backendServices/'
 INCUMBENT = ROOT + CONTRACT['incumbentBackendService']
 TARGET = ROOT + CONTRACT['canaryBackendService']
 PATH = CONTRACT['path']
 STAGES = tuple(CONTRACT['stages'])
+# Route-rule mode (urlmap.py): update-policy's managed rule, GET only, above every converted rule.
+PRIORITY, DESCRIPTION = 10, 'apid update-policy'
+ROUTES = [('GET', PATH)]
 
 
 def rule(weight: int) -> dict:
@@ -40,8 +45,9 @@ def _matcher(snapshot: dict) -> dict:
     if len(hosts) != 1 or hosts[0]['hosts'] != [CONTRACT['host']]:
         raise ValueError('expected a host rule exclusive to api.omi.me')
     matched = [m for m in snapshot['pathMatchers'] if m['name'] == hosts[0]['pathMatcher']]
-    if len(matched) != 1 or matched[0].get('routeRules'):
-        raise ValueError('expected one path-rule matcher for api.omi.me')
+    if len(matched) != 1:
+        raise ValueError('expected one path matcher for api.omi.me')
+    urlmap.mode(matched[0])  # path rules or route rules, never both
     return matched[0]
 
 
@@ -65,6 +71,8 @@ def _to_apid(r: dict) -> bool:
 def current_weight(snapshot: dict) -> int:
     """The update-policy stage. Other apid rules (wave_plan.py waves) do not affect it."""
     matcher = _matcher(snapshot)
+    if urlmap.mode(matcher) == 'route':
+        return urlmap.managed_weight(matcher, ROUTES, PRIORITY, DESCRIPTION, STAGES, INCUMBENT, TARGET)
     if _fallthrough(matcher) != INCUMBENT:
         raise ValueError('the canary path does not fall through to the backend incumbent')
     rules = [r for r in matcher.get('pathRules', []) if PATH in r['paths']]
@@ -88,6 +96,10 @@ def plan(snapshot: dict, from_weight: int, to_weight: int) -> dict:
         raise ValueError('the live route differs from the expected stage')
     matchers = deepcopy(snapshot['pathMatchers'])
     matcher = _matcher({**snapshot, 'pathMatchers': matchers})
+    if urlmap.mode(matcher) == 'route':
+        matchers[matchers.index(matcher)] = urlmap.managed_plan(matcher, ROUTES, PRIORITY, DESCRIPTION, to_weight,
+                                                                INCUMBENT, TARGET)
+        return {'fingerprint': snapshot['fingerprint'], 'pathMatchers': matchers}
     matcher['pathRules'] = [r for r in matcher.get('pathRules', []) if PATH not in r['paths']]
     if to_weight:
         matcher['pathRules'].append(rule(to_weight))

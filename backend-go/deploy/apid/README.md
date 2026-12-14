@@ -156,14 +156,10 @@ fast-track `10% for 1h, clean -> 100%`, batched by domain unit instead of one ro
 four stages. `waves.json` is the contract and `wave_plan.py` stages it (`test_wave_plan.py`).
 update-policy keeps its own `canary.py` stages, and no wave may take its path.
 
-### Why most of the 110 cannot move yet
+### Where the 110 stand
 
 `cmd/apid --dump-routes --mode=read-only` admits 110 routes from 18 units: 7 whole units and 11
-mixed ones. The api.omi.me matcher is path-rule only (`canary.py` refuses `routeRules`). A path
-rule matches **every method** and either an exact path or a trailing `/*`. A path joins a wave
-only if Python serves exactly the wave's methods there, so a write never reaches read-only apid,
-and a templated route moves only through a `/*` that holds nothing else. `wave_plan.py audit`
-checks both against fresh dumps.
+mixed ones.
 
 | Disposition | Routes |
 | --- | ---: |
@@ -172,15 +168,98 @@ checks both against fresh dumps.
 | Wave 2C | 7 |
 | update-policy canary (`canary.py`) | 1 |
 | 2D, POST compatibility routes (need a POST-aware gate) | 10 |
-| Held: Python serves writes on the same path | 24 |
-| Held: templated, and its `/*` prefix holds other Python routes | 10 |
+| Movable once api.omi.me runs on route rules, in a later PR (same-path writes, templated paths) | 34 |
 | Held: `appscatalog` refuses the incumbent's `OMI_PLUGIN_TRANSPORT_JSON` (`ErrPluginTransportSet`) | 12 |
 | Never routed: `/`, `/health`, `/ready`, `/metrics` | 4 |
 | **Total** | **110** |
 
-The two held groups of 34 need a different matcher. Options are `routeRules` with
-`pathTemplateMatch` plus a method match, or a Go port of the writes. That needs a separate
-design and is not in this rail.
+A path rule matches every method, so on path rules a path could join a wave only if Python
+served exactly the wave's methods there. Route rules (next section) give each method its own
+matchRule, so that limit, and the two hold categories it created, go away.
+
+## Method-aware route rules on api.omi.me
+
+Ruling (David, 2026-12-14T23:12Z): api.omi.me moves to route rules (option A of
+`omi-knowledge-base/projects/backend-target-architecture/apid-routing-beyond-path-rules-2026-12-14.md`).
+Python `backend` stays the default. Release applies a one-time conversion; this directory only
+builds and checks it (`urlmap.py`, `test_urlmap.py`).
+
+- **Matcher modes.** `canary.py` and `wave_plan.py` read either mode. On path rules they behave
+  as before. On route rules a managed apid rule is one rule at a fixed priority with a fixed
+  description: update-policy is `10` / `apid update-policy`, and wave *n* is `100 + 10n` /
+  `apid wave <name>`. It holds one matchRule per (method, path), and the method is an
+  `exactMatch` on `:method`. HEAD moves only where apid mounts it (the wave lists it), and
+  OPTIONS never moves, so preflights stay on Python. Paths are written `fullPathMatch` for an
+  exact path and `prefixMatch` for `prefix*`, at any character (for example
+  `/v2/sync-local-files/bp_go_*`); path rules cannot express the latter, and refuse it. A plan
+  refuses any change that would move a request outside its own paths. It also refuses a rule that
+  does not otherwise reach `backend`, a priority clash and drift. A rule carried by the conversion
+  keeps its method-agnostic form until its next plan, which emits the method-scoped form.
+- **Audit.** Every wave (method, path) must be mounted read-only in apid and served by Python. A
+  prefix may capture no other Python route of a wave method, matched as Starlette templates
+  (`{id}` is one segment, `{p:path}` the rest). `path_rule_unsafe` lists literal siblings of
+  another method on a wave path. A path rule would move them, so that wave waits for route rules;
+  2A to 2C list none. The old `shadowed` lines are gone: on route rules a template that reads a
+  literal wave path as an id keeps its other methods on Python.
+- **Convert.** `python3 wave_plan.py convert URLMAP.json` emits the whole map, changed only in
+  path matcher `api-omi-me` and the api.omi.me `tests`. The `describe` output-only fields (`kind`,
+  `id`, `selfLink`, `creationTimestamp`) are dropped because `validate` refuses them; the
+  `fingerprint` is kept so the import is fenced. Each apid path rule keeps its current target at
+  its managed priority. Every other path becomes one route rule (exact paths first, then
+  prefixes longest first, from priority 100000 in steps of 10). The `/*` rule that only repeats
+  the default is dropped. One test covers each plain-service rule plus the default; weighted rules
+  have no single expected service and are left to the dry diff. The cap is 100 tests per map.
+- **Dry diff.** `python3 wave_plan.py diff BEFORE.json AFTER.json --apid apid.json --python
+  python.json` resolves every method (GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS) on samples:
+  each rule's paths in both maps, each apid and Python route, each wave path, `/` and an unmatched
+  path. It fails if any request changes backend, if the maps differ outside `api-omi-me` and its
+  tests, or if a generated test disagrees with the converted matcher. It prints rule and predicate
+  counts against the limits: 1,000 rules, 1,000 predicates (header matches count),
+  100 `pathTemplateMatch` per matcher and 100 tests per map.
+- **URL-map tests and methods.** The URL-map reference (2026-12-14) gives `tests[]` a `headers`
+  list of `{name, value}`. It does not say whether a pseudo-header such as `:method` is honoured
+  there, while `headerMatches[].headerName` documents `:method` explicitly. The generated tests
+  therefore assert host and path only, and the dry diff is the proof for method cases.
+
+**Live map, 2026-12-14** (`custom-domains-49a4`, fingerprint `IMW9xmyB20M=`, read at `ro-prod`):
+
+| | Before | After |
+| --- | ---: | ---: |
+| Rules | 5 path rules | 12 route rules |
+| Predicates | 13 | 12 |
+| `pathTemplateMatch` | 0 | 0 |
+| Tests | 0 | 13 |
+
+The dry diff found no change across 4,970 (method, path) samples. The `ro-prod` tier cannot run
+`validate`: the server requires `compute.backendServices.use` on every backend the map names, so
+the read-only account got a 403. The local schema check passed.
+
+### Operator runbook (Release; this PR applies nothing)
+
+1. Freeze stages: every apid rule at 0 or 100% (`canary.py`/`wave_plan.py current`). Save the
+   map and its fingerprint to evidence:
+   `gcloud compute url-maps describe custom-domains-49a4 --global --format=json > before.json`.
+2. Run `python3 wave_plan.py convert before.json > converted.json`.
+3. Run `gcloud compute url-maps validate --source=converted.json --global
+   --load-balancing-scheme=EXTERNAL_MANAGED` with an account that holds
+   `compute.backendServices.use`. It must report no test failures; it applies nothing.
+4. Run `python3 wave_plan.py diff before.json converted.json --apid apid.json --python python.json`,
+   with the dumps from the admitted SHA (Activating a wave, step 1). It must print
+   `"equivalent": true`.
+5. Apply, fenced by the fingerprint in `converted.json`:
+   `gcloud compute url-maps import custom-domains-49a4 --global --source=converted.json`. A
+   changed fingerprint means someone else wrote the map; start again from step 1.
+6. Soak for 24 h against the prior day:
+   - per-backend `loadbalancing.googleapis.com/https/request_count` and its 4xx/5xx share
+     within range;
+   - apid still receives exactly its staged routes (update-policy at 100%);
+   - no new 404 or 405 class on `backend`.
+7. Rollback: read the live map (`describe > live.json`), then run
+   `python3 wave_plan.py restore before.json live.json > rollback.json` (drops the output-only
+   fields and takes the live fingerprint). Then run one call:
+   `gcloud compute url-maps import custom-domains-49a4 --global --source=rollback.json`. Route
+   rules carry no state, so nothing is lost. A wave staged after the conversion is rolled back
+   with it; plan such waves to 0 first if their traffic must stop in a known order.
 
 ### Waves
 
@@ -220,10 +299,7 @@ marker, a get.
    `go run ./cmd/apid --dump-routes --mode=read-only > apid.json`. Dump the FastAPI routes of
    `backend/main.py` as `[{"method", "path"}]` with `OMI_ROLE=all` under the hermetic bootstrap
    in `backend/scripts/export_openapi.py`. Then run `python3 wave_plan.py audit apid.json python.json`.
-   It must say `clean`. The `shadowed` lines are Python templates that read a literal wave path
-   as an id: today the PUT and DELETE announcement handlers, PATCH and DELETE goals, and DELETE
-   conversations, 12 lines in all. apid answers those nonsense requests 405 where Python looks up
-   the id. Review them; they do not block.
+   It must say `clean`; on path rules `path_rule_unsafe` must also be empty.
 2. `values-prod.yaml` already loads waves 2A to 2C (`python3 wave_plan.py values --wave 2C`),
    installed like any apid release, while update-policy serves. Loading units routes nothing. On
    2026-12-14 the production build booted dark with all 14 units, exactly this env and placeholder
