@@ -17618,8 +17618,8 @@ class AppLocalizationsEl extends AppLocalizations {
   String get taskProjectPickerTitle => 'Έργο';
 
   @override
-  String get syncDetailsWaitingToUpload => 'Waiting to upload';
+  String get syncDetailsWaitingToUpload => 'Αναμονή για μεταφόρτωση';
 
   @override
-  String get syncDetailsOnDeviceOnly => 'On-device only';
+  String get syncDetailsOnDeviceOnly => 'Μόνο στη συσκευή';
 }

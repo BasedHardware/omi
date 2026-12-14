@@ -17481,8 +17481,8 @@ class AppLocalizationsFa extends AppLocalizations {
   String get taskProjectPickerTitle => 'پروژه';
 
   @override
-  String get syncDetailsWaitingToUpload => 'Waiting to upload';
+  String get syncDetailsWaitingToUpload => 'در انتظار آپلود';
 
   @override
-  String get syncDetailsOnDeviceOnly => 'On-device only';
+  String get syncDetailsOnDeviceOnly => 'فقط روی دستگاه';
 }

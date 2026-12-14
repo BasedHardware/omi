@@ -5220,6 +5220,6 @@
     "projectChooseTitle": "Alege o sarcină",
     "projectCreatedFeedback": "Proiectul a fost creat",
     "taskProjectPickerTitle": "Proiect",
-    "syncDetailsWaitingToUpload": "Waiting to upload",
-    "syncDetailsOnDeviceOnly": "On-device only"
+    "syncDetailsWaitingToUpload": "În așteptarea încărcării",
+    "syncDetailsOnDeviceOnly": "Doar pe dispozitiv"
 }

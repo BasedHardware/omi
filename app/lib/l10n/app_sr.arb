@@ -12694,6 +12694,6 @@
     "projectChooseTitle": "Изабери задатак",
     "projectCreatedFeedback": "Пројекат је направљен",
     "taskProjectPickerTitle": "Пројекат",
-    "syncDetailsWaitingToUpload": "Waiting to upload",
-    "syncDetailsOnDeviceOnly": "On-device only"
+    "syncDetailsWaitingToUpload": "Чека на отпремање",
+    "syncDetailsOnDeviceOnly": "Само на уређају"
 }

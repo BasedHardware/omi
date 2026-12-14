@@ -17509,8 +17509,8 @@ class AppLocalizationsId extends AppLocalizations {
   String get taskProjectPickerTitle => 'Proyek';
 
   @override
-  String get syncDetailsWaitingToUpload => 'Waiting to upload';
+  String get syncDetailsWaitingToUpload => 'Menunggu untuk diunggah';
 
   @override
-  String get syncDetailsOnDeviceOnly => 'On-device only';
+  String get syncDetailsOnDeviceOnly => 'Hanya di perangkat';
 }

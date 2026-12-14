@@ -5220,6 +5220,6 @@
     "projectChooseTitle": "Chọn nhiệm vụ",
     "projectCreatedFeedback": "Đã tạo dự án",
     "taskProjectPickerTitle": "Dự án",
-    "syncDetailsWaitingToUpload": "Waiting to upload",
-    "syncDetailsOnDeviceOnly": "On-device only"
+    "syncDetailsWaitingToUpload": "Đang chờ tải lên",
+    "syncDetailsOnDeviceOnly": "Chỉ trên thiết bị"
 }

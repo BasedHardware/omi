@@ -17533,8 +17533,8 @@ class AppLocalizationsHr extends AppLocalizations {
   String get taskProjectPickerTitle => 'Projekt';
 
   @override
-  String get syncDetailsWaitingToUpload => 'Waiting to upload';
+  String get syncDetailsWaitingToUpload => 'Čeka prijenos';
 
   @override
-  String get syncDetailsOnDeviceOnly => 'On-device only';
+  String get syncDetailsOnDeviceOnly => 'Samo na uređaju';
 }

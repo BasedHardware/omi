@@ -5220,6 +5220,6 @@
     "projectChooseTitle": "Aufgabe auswählen",
     "projectCreatedFeedback": "Projekt erstellt",
     "taskProjectPickerTitle": "Projekt",
-    "syncDetailsWaitingToUpload": "Waiting to upload",
-    "syncDetailsOnDeviceOnly": "On-device only"
+    "syncDetailsWaitingToUpload": "Wartet auf Upload",
+    "syncDetailsOnDeviceOnly": "Nur auf dem Gerät"
 }

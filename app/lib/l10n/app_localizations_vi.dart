@@ -17487,8 +17487,8 @@ class AppLocalizationsVi extends AppLocalizations {
   String get taskProjectPickerTitle => 'Dự án';
 
   @override
-  String get syncDetailsWaitingToUpload => 'Waiting to upload';
+  String get syncDetailsWaitingToUpload => 'Đang chờ tải lên';
 
   @override
-  String get syncDetailsOnDeviceOnly => 'On-device only';
+  String get syncDetailsOnDeviceOnly => 'Chỉ trên thiết bị';
 }

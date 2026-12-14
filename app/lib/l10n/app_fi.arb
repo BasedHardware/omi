@@ -5220,6 +5220,6 @@
     "projectChooseTitle": "Valitse tehtävä",
     "projectCreatedFeedback": "Projekti luotiin",
     "taskProjectPickerTitle": "Projekti",
-    "syncDetailsWaitingToUpload": "Waiting to upload",
-    "syncDetailsOnDeviceOnly": "On-device only"
+    "syncDetailsWaitingToUpload": "Odottaa lataamista",
+    "syncDetailsOnDeviceOnly": "Vain laitteella"
 }

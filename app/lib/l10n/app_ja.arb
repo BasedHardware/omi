@@ -5220,6 +5220,6 @@
     "projectChooseTitle": "タスクを選択",
     "projectCreatedFeedback": "プロジェクトを作成しました",
     "taskProjectPickerTitle": "プロジェクト",
-    "syncDetailsWaitingToUpload": "Waiting to upload",
-    "syncDetailsOnDeviceOnly": "On-device only"
+    "syncDetailsWaitingToUpload": "アップロード待ち",
+    "syncDetailsOnDeviceOnly": "デバイス内のみ"
 }

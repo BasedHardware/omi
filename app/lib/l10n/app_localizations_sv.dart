@@ -17502,8 +17502,8 @@ class AppLocalizationsSv extends AppLocalizations {
   String get taskProjectPickerTitle => 'Projekt';
 
   @override
-  String get syncDetailsWaitingToUpload => 'Waiting to upload';
+  String get syncDetailsWaitingToUpload => 'Väntar på uppladdning';
 
   @override
-  String get syncDetailsOnDeviceOnly => 'On-device only';
+  String get syncDetailsOnDeviceOnly => 'Endast på enheten';
 }

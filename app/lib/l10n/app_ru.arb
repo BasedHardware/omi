@@ -5255,6 +5255,6 @@
     "projectChooseTitle": "Выбрать задачу",
     "projectCreatedFeedback": "Проект создан",
     "taskProjectPickerTitle": "Проект",
-    "syncDetailsWaitingToUpload": "Waiting to upload",
-    "syncDetailsOnDeviceOnly": "On-device only"
+    "syncDetailsWaitingToUpload": "Ожидает загрузки",
+    "syncDetailsOnDeviceOnly": "Только на устройстве"
 }

@@ -17502,8 +17502,8 @@ class AppLocalizationsTr extends AppLocalizations {
   String get taskProjectPickerTitle => 'Proje';
 
   @override
-  String get syncDetailsWaitingToUpload => 'Waiting to upload';
+  String get syncDetailsWaitingToUpload => 'Yükleme bekleniyor';
 
   @override
-  String get syncDetailsOnDeviceOnly => 'On-device only';
+  String get syncDetailsOnDeviceOnly => 'Yalnızca cihazda';
 }

@@ -5255,6 +5255,6 @@
     "projectChooseTitle": "Görev Seçin",
     "projectCreatedFeedback": "Proje oluşturuldu",
     "taskProjectPickerTitle": "Proje",
-    "syncDetailsWaitingToUpload": "Waiting to upload",
-    "syncDetailsOnDeviceOnly": "On-device only"
+    "syncDetailsWaitingToUpload": "Yükleme bekleniyor",
+    "syncDetailsOnDeviceOnly": "Yalnızca cihazda"
 }

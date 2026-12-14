@@ -17582,8 +17582,8 @@ class AppLocalizationsCa extends AppLocalizations {
   String get taskProjectPickerTitle => 'Projecte';
 
   @override
-  String get syncDetailsWaitingToUpload => 'Waiting to upload';
+  String get syncDetailsWaitingToUpload => 'Pendent de pujar';
 
   @override
-  String get syncDetailsOnDeviceOnly => 'On-device only';
+  String get syncDetailsOnDeviceOnly => 'Només al dispositiu';
 }

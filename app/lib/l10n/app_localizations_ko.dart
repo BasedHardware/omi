@@ -17238,8 +17238,8 @@ class AppLocalizationsKo extends AppLocalizations {
   String get taskProjectPickerTitle => '프로젝트';
 
   @override
-  String get syncDetailsWaitingToUpload => 'Waiting to upload';
+  String get syncDetailsWaitingToUpload => '업로드 대기 중';
 
   @override
-  String get syncDetailsOnDeviceOnly => 'On-device only';
+  String get syncDetailsOnDeviceOnly => '기기에만 저장됨';
 }

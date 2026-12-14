@@ -17500,8 +17500,8 @@ class AppLocalizationsFi extends AppLocalizations {
   String get taskProjectPickerTitle => 'Projekti';
 
   @override
-  String get syncDetailsWaitingToUpload => 'Waiting to upload';
+  String get syncDetailsWaitingToUpload => 'Odottaa lataamista';
 
   @override
-  String get syncDetailsOnDeviceOnly => 'On-device only';
+  String get syncDetailsOnDeviceOnly => 'Vain laitteella';
 }

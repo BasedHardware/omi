@@ -5220,6 +5220,6 @@
     "projectChooseTitle": "Izvēlēties uzdevumu",
     "projectCreatedFeedback": "Projekts izveidots",
     "taskProjectPickerTitle": "Projekts",
-    "syncDetailsWaitingToUpload": "Waiting to upload",
-    "syncDetailsOnDeviceOnly": "On-device only"
+    "syncDetailsWaitingToUpload": "Gaida augšupielādi",
+    "syncDetailsOnDeviceOnly": "Tikai ierīcē"
 }

@@ -12694,6 +12694,6 @@
     "projectChooseTitle": "कार्य निवडा",
     "projectCreatedFeedback": "प्रोजेक्ट तयार झाला",
     "taskProjectPickerTitle": "प्रोजेक्ट",
-    "syncDetailsWaitingToUpload": "Waiting to upload",
-    "syncDetailsOnDeviceOnly": "On-device only"
+    "syncDetailsWaitingToUpload": "अपलोडसाठी प्रतीक्षेत",
+    "syncDetailsOnDeviceOnly": "फक्त डिव्हाइसवर"
 }

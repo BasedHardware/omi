@@ -5220,6 +5220,6 @@
     "projectChooseTitle": "Επιλογή εργασίας",
     "projectCreatedFeedback": "Το έργο δημιουργήθηκε",
     "taskProjectPickerTitle": "Έργο",
-    "syncDetailsWaitingToUpload": "Waiting to upload",
-    "syncDetailsOnDeviceOnly": "On-device only"
+    "syncDetailsWaitingToUpload": "Αναμονή για μεταφόρτωση",
+    "syncDetailsOnDeviceOnly": "Μόνο στη συσκευή"
 }

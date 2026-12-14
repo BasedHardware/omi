@@ -17483,8 +17483,8 @@ class AppLocalizationsEt extends AppLocalizations {
   String get taskProjectPickerTitle => 'Projekt';
 
   @override
-  String get syncDetailsWaitingToUpload => 'Waiting to upload';
+  String get syncDetailsWaitingToUpload => 'Ootab üleslaadimist';
 
   @override
-  String get syncDetailsOnDeviceOnly => 'On-device only';
+  String get syncDetailsOnDeviceOnly => 'Ainult seadmes';
 }

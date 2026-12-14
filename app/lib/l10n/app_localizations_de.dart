@@ -17629,8 +17629,8 @@ class AppLocalizationsDe extends AppLocalizations {
   String get taskProjectPickerTitle => 'Projekt';
 
   @override
-  String get syncDetailsWaitingToUpload => 'Waiting to upload';
+  String get syncDetailsWaitingToUpload => 'Wartet auf Upload';
 
   @override
-  String get syncDetailsOnDeviceOnly => 'On-device only';
+  String get syncDetailsOnDeviceOnly => 'Nur auf dem Gerät';
 }

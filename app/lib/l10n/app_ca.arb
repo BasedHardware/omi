@@ -5220,6 +5220,6 @@
     "projectChooseTitle": "Tria una tasca",
     "projectCreatedFeedback": "Projecte creat",
     "taskProjectPickerTitle": "Projecte",
-    "syncDetailsWaitingToUpload": "Waiting to upload",
-    "syncDetailsOnDeviceOnly": "On-device only"
+    "syncDetailsWaitingToUpload": "Pendent de pujar",
+    "syncDetailsOnDeviceOnly": "Només al dispositiu"
 }

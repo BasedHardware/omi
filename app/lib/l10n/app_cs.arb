@@ -5220,6 +5220,6 @@
     "projectChooseTitle": "Zvolit úkol",
     "projectCreatedFeedback": "Projekt vytvořen",
     "taskProjectPickerTitle": "Projekt",
-    "syncDetailsWaitingToUpload": "Waiting to upload",
-    "syncDetailsOnDeviceOnly": "On-device only"
+    "syncDetailsWaitingToUpload": "Čeká na nahrání",
+    "syncDetailsOnDeviceOnly": "Pouze v zařízení"
 }

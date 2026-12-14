@@ -17220,8 +17220,8 @@ class AppLocalizationsJa extends AppLocalizations {
   String get taskProjectPickerTitle => 'プロジェクト';
 
   @override
-  String get syncDetailsWaitingToUpload => 'Waiting to upload';
+  String get syncDetailsWaitingToUpload => 'アップロード待ち';
 
   @override
-  String get syncDetailsOnDeviceOnly => 'On-device only';
+  String get syncDetailsOnDeviceOnly => 'デバイス内のみ';
 }

@@ -12694,6 +12694,6 @@
     "projectChooseTitle": "کام منتخب کریں",
     "projectCreatedFeedback": "پروجیکٹ بنا دیا گیا",
     "taskProjectPickerTitle": "پروجیکٹ",
-    "syncDetailsWaitingToUpload": "Waiting to upload",
-    "syncDetailsOnDeviceOnly": "On-device only"
+    "syncDetailsWaitingToUpload": "اپ لوڈ کا انتظار",
+    "syncDetailsOnDeviceOnly": "صرف ڈیوائس پر"
 }

@@ -5220,6 +5220,6 @@
     "projectChooseTitle": "Vybrať úlohu",
     "projectCreatedFeedback": "Projekt bol vytvorený",
     "taskProjectPickerTitle": "Projekt",
-    "syncDetailsWaitingToUpload": "Waiting to upload",
-    "syncDetailsOnDeviceOnly": "On-device only"
+    "syncDetailsWaitingToUpload": "Čaká na nahranie",
+    "syncDetailsOnDeviceOnly": "Iba v zariadení"
 }

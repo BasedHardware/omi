@@ -5220,6 +5220,6 @@
     "projectChooseTitle": "اختيار مهمة",
     "projectCreatedFeedback": "تم إنشاء المشروع",
     "taskProjectPickerTitle": "المشروع",
-    "syncDetailsWaitingToUpload": "Waiting to upload",
-    "syncDetailsOnDeviceOnly": "On-device only"
+    "syncDetailsWaitingToUpload": "في انتظار الرفع",
+    "syncDetailsOnDeviceOnly": "على الجهاز فقط"
 }

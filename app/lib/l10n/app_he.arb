@@ -12694,6 +12694,6 @@
     "projectChooseTitle": "בחירת משימה",
     "projectCreatedFeedback": "הפרויקט נוצר",
     "taskProjectPickerTitle": "פרויקט",
-    "syncDetailsWaitingToUpload": "Waiting to upload",
-    "syncDetailsOnDeviceOnly": "On-device only"
+    "syncDetailsWaitingToUpload": "ממתין להעלאה",
+    "syncDetailsOnDeviceOnly": "במכשיר בלבד"
 }

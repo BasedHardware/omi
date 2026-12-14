@@ -17555,8 +17555,8 @@ class AppLocalizationsTe extends AppLocalizations {
   String get taskProjectPickerTitle => 'ప్రాజెక్ట్';
 
   @override
-  String get syncDetailsWaitingToUpload => 'Waiting to upload';
+  String get syncDetailsWaitingToUpload => 'అప్‌లోడ్ కోసం వేచి ఉంది';
 
   @override
-  String get syncDetailsOnDeviceOnly => 'On-device only';
+  String get syncDetailsOnDeviceOnly => 'డివైస్‌లో మాత్రమే';
 }

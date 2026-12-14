@@ -17200,8 +17200,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get taskProjectPickerTitle => '项目';
 
   @override
-  String get syncDetailsWaitingToUpload => 'Waiting to upload';
+  String get syncDetailsWaitingToUpload => '等待上传';
 
   @override
-  String get syncDetailsOnDeviceOnly => 'On-device only';
+  String get syncDetailsOnDeviceOnly => '仅在设备上';
 }

@@ -17558,8 +17558,8 @@ class AppLocalizationsMk extends AppLocalizations {
   String get taskProjectPickerTitle => 'Проект';
 
   @override
-  String get syncDetailsWaitingToUpload => 'Waiting to upload';
+  String get syncDetailsWaitingToUpload => 'Се чека подигнување';
 
   @override
-  String get syncDetailsOnDeviceOnly => 'On-device only';
+  String get syncDetailsOnDeviceOnly => 'Само на уред';
 }

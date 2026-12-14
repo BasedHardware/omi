@@ -17648,8 +17648,8 @@ class AppLocalizationsFr extends AppLocalizations {
   String get taskProjectPickerTitle => 'Projet';
 
   @override
-  String get syncDetailsWaitingToUpload => 'Waiting to upload';
+  String get syncDetailsWaitingToUpload => 'En attente d\'envoi';
 
   @override
-  String get syncDetailsOnDeviceOnly => 'On-device only';
+  String get syncDetailsOnDeviceOnly => 'Sur l\'appareil uniquement';
 }

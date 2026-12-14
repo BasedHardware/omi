@@ -5220,6 +5220,6 @@
     "projectChooseTitle": "Pasirinkti užduotį",
     "projectCreatedFeedback": "Projektas sukurtas",
     "taskProjectPickerTitle": "Projektas",
-    "syncDetailsWaitingToUpload": "Waiting to upload",
-    "syncDetailsOnDeviceOnly": "On-device only"
+    "syncDetailsWaitingToUpload": "Laukia įkėlimo",
+    "syncDetailsOnDeviceOnly": "Tik įrenginyje"
 }

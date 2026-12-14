@@ -12694,6 +12694,6 @@
     "projectChooseTitle": "பணியைத் தேர்ந்தெடுக்கவும்",
     "projectCreatedFeedback": "ப்ராஜெக்ட் உருவாக்கப்பட்டது",
     "taskProjectPickerTitle": "ப்ராஜெக்ட்",
-    "syncDetailsWaitingToUpload": "Waiting to upload",
-    "syncDetailsOnDeviceOnly": "On-device only"
+    "syncDetailsWaitingToUpload": "பதிவேற்றுவதற்காக காத்திருக்கிறது",
+    "syncDetailsOnDeviceOnly": "சாதனத்தில் மட்டுமே"
 }

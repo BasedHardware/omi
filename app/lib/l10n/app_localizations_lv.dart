@@ -17521,8 +17521,8 @@ class AppLocalizationsLv extends AppLocalizations {
   String get taskProjectPickerTitle => 'Projekts';
 
   @override
-  String get syncDetailsWaitingToUpload => 'Waiting to upload';
+  String get syncDetailsWaitingToUpload => 'Gaida augšupielādi';
 
   @override
-  String get syncDetailsOnDeviceOnly => 'On-device only';
+  String get syncDetailsOnDeviceOnly => 'Tikai ierīcē';
 }

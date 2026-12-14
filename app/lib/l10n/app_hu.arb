@@ -5313,6 +5313,6 @@
     "projectChooseTitle": "Feladat kiválasztása",
     "projectCreatedFeedback": "Projekt létrehozva",
     "taskProjectPickerTitle": "Projekt",
-    "syncDetailsWaitingToUpload": "Waiting to upload",
-    "syncDetailsOnDeviceOnly": "On-device only"
+    "syncDetailsWaitingToUpload": "Feltöltésre vár",
+    "syncDetailsOnDeviceOnly": "Csak az eszközön"
 }

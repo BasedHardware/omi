@@ -5220,6 +5220,6 @@
     "projectChooseTitle": "Вибрати завдання",
     "projectCreatedFeedback": "Проєкт створено",
     "taskProjectPickerTitle": "Проєкт",
-    "syncDetailsWaitingToUpload": "Waiting to upload",
-    "syncDetailsOnDeviceOnly": "On-device only"
+    "syncDetailsWaitingToUpload": "Очікує на завантаження",
+    "syncDetailsOnDeviceOnly": "Лише на пристрої"
 }

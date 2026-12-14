@@ -17532,8 +17532,8 @@ class AppLocalizationsMs extends AppLocalizations {
   String get taskProjectPickerTitle => 'Projek';
 
   @override
-  String get syncDetailsWaitingToUpload => 'Waiting to upload';
+  String get syncDetailsWaitingToUpload => 'Menunggu untuk dimuat naik';
 
   @override
-  String get syncDetailsOnDeviceOnly => 'On-device only';
+  String get syncDetailsOnDeviceOnly => 'Pada peranti sahaja';
 }

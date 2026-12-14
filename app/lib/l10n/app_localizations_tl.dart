@@ -17634,8 +17634,8 @@ class AppLocalizationsTl extends AppLocalizations {
   String get taskProjectPickerTitle => 'Proyekto';
 
   @override
-  String get syncDetailsWaitingToUpload => 'Waiting to upload';
+  String get syncDetailsWaitingToUpload => 'Naghihintay na i-upload';
 
   @override
-  String get syncDetailsOnDeviceOnly => 'On-device only';
+  String get syncDetailsOnDeviceOnly => 'Sa device lamang';
 }

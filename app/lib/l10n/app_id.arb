@@ -5255,6 +5255,6 @@
     "projectChooseTitle": "Pilih Tugas",
     "projectCreatedFeedback": "Proyek dibuat",
     "taskProjectPickerTitle": "Proyek",
-    "syncDetailsWaitingToUpload": "Waiting to upload",
-    "syncDetailsOnDeviceOnly": "On-device only"
+    "syncDetailsWaitingToUpload": "Menunggu untuk diunggah",
+    "syncDetailsOnDeviceOnly": "Hanya di perangkat"
 }

@@ -17513,8 +17513,8 @@ class AppLocalizationsLt extends AppLocalizations {
   String get taskProjectPickerTitle => 'Projektas';
 
   @override
-  String get syncDetailsWaitingToUpload => 'Waiting to upload';
+  String get syncDetailsWaitingToUpload => 'Laukia įkėlimo';
 
   @override
-  String get syncDetailsOnDeviceOnly => 'On-device only';
+  String get syncDetailsOnDeviceOnly => 'Tik įrenginyje';
 }

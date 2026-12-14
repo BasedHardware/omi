@@ -5220,6 +5220,6 @@
     "projectChooseTitle": "Välj en uppgift",
     "projectCreatedFeedback": "Projektet har skapats",
     "taskProjectPickerTitle": "Projekt",
-    "syncDetailsWaitingToUpload": "Waiting to upload",
-    "syncDetailsOnDeviceOnly": "On-device only"
+    "syncDetailsWaitingToUpload": "Väntar på uppladdning",
+    "syncDetailsOnDeviceOnly": "Endast på enheten"
 }

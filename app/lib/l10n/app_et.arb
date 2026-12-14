@@ -5220,6 +5220,6 @@
     "projectChooseTitle": "Valige ülesanne",
     "projectCreatedFeedback": "Projekt loodi",
     "taskProjectPickerTitle": "Projekt",
-    "syncDetailsWaitingToUpload": "Waiting to upload",
-    "syncDetailsOnDeviceOnly": "On-device only"
+    "syncDetailsWaitingToUpload": "Ootab üleslaadimist",
+    "syncDetailsOnDeviceOnly": "Ainult seadmes"
 }
