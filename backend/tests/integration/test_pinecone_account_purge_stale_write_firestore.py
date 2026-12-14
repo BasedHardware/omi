@@ -58,16 +58,21 @@ def test_purge_waits_for_a_recent_write_then_finishes_once_it_is_stale(purge, mo
     monkeypatch.setattr(state, 'ACCOUNT_PURGE_STALE_WRITE_AFTER', timedelta(0))
     _purge(scoped, key)
     assert state.get_route(key, firestore_client=client).uncertain_count == 1
-    with pytest.raises(state.PartitionBusy):
+    # Remove the deletion marker so begin_migration tests the unsettled write, not the deletion guard.
+    client.collection('account_deletions').document(key.uid).delete()
+    with pytest.raises(state.PartitionBusy, match='unfinished provider mutations'):
         state.begin_migration(key, uuid.uuid4().hex, firestore_client=client)
 
 
-def test_purge_refuses_a_write_admitted_after_the_request(purge, monkeypatch):
+def test_purge_refuses_a_write_admitted_after_the_request(purge, monkeypatch, caplog):
     scoped, _, key, client = purge
     monkeypatch.setattr(state, 'ACCOUNT_PURGE_STALE_WRITE_AFTER', timedelta(0))
     _request_deletion(client, key, datetime.now(timezone.utc) - timedelta(days=1))
-    with pytest.raises(state.PartitionBusy, match='outstanding vector work'):
-        _purge(scoped, key)
+    with caplog.at_level('ERROR', logger=state.logger.name):
+        with pytest.raises(state.PartitionBusy, match='outstanding vector work'):
+            _purge(scoped, key)
+    assert 'outcome=uncertain_write_after_deletion_request' in caplog.text
+    assert key.uid not in caplog.text
 
 
 def test_purge_finds_a_stale_write_that_landed_after_its_delete(purge, monkeypatch):

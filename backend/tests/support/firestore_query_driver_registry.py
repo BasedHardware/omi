@@ -326,7 +326,7 @@ BODY_DIGEST = {
     # Reviewed 2026-11-15: bounded reconcile-page operator CLI, not a serving caller.
     'database.jobstore.reconcile._primary_keys': '47158c3d453cda1ca78ea73d191f342a72e677bb2012ac67ee0c172f4e673cc8',
     'database.jobstore.reconcile.process_page': '0a7c1c343f8a0397e152558629477f9d0127e9e10a73fa829c7863d7209a0eea',
-    'database.pinecone_partition_state._uncertain_mutations_allow_account_purge': '4de19f0561a60842080928c569b6a3d1bf3dacf2aa62d7059155b92cf59041cf',
+    'database.pinecone_partition_state._uncertain_mutations_allow_account_purge': '190362434ac85bbaadef2007c13692aaece20a2070acd1ec6e75ecc81e7382eb',
     'database.pinecone_partition_state.uncertain_mutations_allow_account_purge': 'c37ffc7ae1271725c605d026e965aea4034837e6d12a67e978d03a02a62bc9a0',
 }
 

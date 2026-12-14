@@ -14,13 +14,18 @@ import json
 import logging
 from threading import Lock
 from time import sleep
-from typing import Any, Mapping, Sequence, cast
+from typing import Any, Mapping, Sequence, TypeGuard, cast
 from uuid import uuid4
 
 from google.api_core.exceptions import Aborted, DeadlineExceeded, Unauthenticated, ServiceUnavailable
 
 from database import _client as firestore_clients
-from database.account_deletion_policy import account_deletion_marker_blocks_access
+from database.account_deletion_policy import (
+    ACCOUNT_DELETION_INVALID_STATUS,
+    account_deletion_blocks_access,
+    account_deletion_marker_blocks_access,
+    normalize_account_deletion_status,
+)
 from database.firestore_transaction_retry import equal_jitter_delay
 from database.pinecone_mutation_lifecycle import MutationRegistry, UNCERTAIN
 
@@ -500,13 +505,17 @@ def uncertain_mutations_allow_account_purge(
     )
 
 
+def _is_aware_datetime(value: Any) -> TypeGuard[datetime]:
+    return isinstance(value, datetime) and value.tzinfo is not None and value.utcoffset() is not None
+
+
 @_transactional
 def _uncertain_mutations_allow_account_purge(
     transaction: Any, ref: Any, key: PartitionKey, revision: int, deletion_ref: Any
 ) -> bool:
     row = _read(ref, key, transaction)
     expected = row['uncertain_count']
-    if row['revision'] != revision or row['pending']:
+    if row['revision'] != revision or row['pending'] or row['mode'] == 'copying':
         return False
     refs = _uncertain_operation_refs(ref, transaction, expected + 1)
     if len(refs) != expected:
@@ -524,18 +533,22 @@ def _uncertain_mutations_allow_account_purge(
         writes.append(snapshot)
     if not writes:
         return allow
-    requested_at = (deletion_ref.get(transaction=transaction).to_dict() or {}).get('wipe_intent_at')
-    if not isinstance(requested_at, datetime) or requested_at.tzinfo is None:
+    deletion_snapshot = deletion_ref.get(transaction=transaction)
+    if not deletion_snapshot.exists:
+        return False
+    deletion = deletion_snapshot.to_dict()
+    if not isinstance(deletion, dict):
+        return False
+    wipe_status = normalize_account_deletion_status(marker_exists=True, raw_status=deletion.get('wipe_status'))
+    if wipe_status == ACCOUNT_DELETION_INVALID_STATUS or not account_deletion_blocks_access(wipe_status):
+        return False
+    requested_at = deletion.get('wipe_intent_at')
+    if not _is_aware_datetime(requested_at):
         return False
     for snapshot in writes:
         # Server clocks only: the journal row's admission time and this read's time.
         admitted_at, read_at = getattr(snapshot, 'create_time', None), getattr(snapshot, 'read_time', None)
-        if (
-            not isinstance(admitted_at, datetime)
-            or admitted_at.tzinfo is None
-            or not isinstance(read_at, datetime)
-            or read_at.tzinfo is None
-        ):
+        if not _is_aware_datetime(admitted_at):
             allow = False
             continue
         if admitted_at >= requested_at:
@@ -545,6 +558,9 @@ def _uncertain_mutations_allow_account_purge(
                 key.document_id,
             )
             return False
+        if not _is_aware_datetime(read_at):
+            allow = False
+            continue
         if read_at - admitted_at < ACCOUNT_PURGE_STALE_WRITE_AFTER:
             allow = False
     return allow
