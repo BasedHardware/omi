@@ -14,6 +14,14 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPTS = ROOT / '.github/scripts'
+# A cold producer start measures ~1.5-2.2 s wall, 0.65 s of it CPU (macOS, 2026-12-13),
+# because it boots an interpreter and imports yaml plus the listen runtime. CI's shard
+# runs one pytest process per core, so the spawn competes with the whole suite: run
+# 49126037264 attempt 1 shard 5/8 tripped a 5 s bound here and the same commit passed
+# on attempt 2. The budget only has to bound a hang, and this file spawns the producer
+# 16 times in one pytest process, so it also has to stay inside test.sh's 300 s
+# per-file wall: 16 x 15 s = 240 s. That is still 7x the measured cold start.
+SCRIPT_START_SECONDS = 15
 sys.path.insert(0, str(SCRIPTS))
 spec = importlib.util.spec_from_file_location('listen_overlay_evidence', SCRIPTS / 'listen_overlay_evidence.py')
 evidence = importlib.util.module_from_spec(spec)
@@ -721,7 +729,7 @@ def test_real_subprocess_output_is_capped_and_private_error_is_never_echoed(tmp_
             str(tmp_path / 'receipt.json'),
         ],
         capture_output=True,
-        timeout=5,
+        timeout=SCRIPT_START_SECONDS,
         text=True,
     )
     assert result.returncode == 3
@@ -1114,7 +1122,7 @@ def test_image_reference_argv_equals_the_pin_argv(tmp_path, reference, pin):
             [sys.executable, str(SCRIPTS / 'listen_overlay_evidence.py'), 'argv', '--output', str(out), *image],
             check=True,
             capture_output=True,
-            timeout=10,
+            timeout=SCRIPT_START_SECONDS,
         )
         return out.read_text()
 
@@ -1145,7 +1153,7 @@ def test_image_reference_refuses_anything_but_one_listen_reference(tmp_path, ref
         [sys.executable, str(SCRIPTS / 'listen_overlay_evidence.py'), 'argv', '--output', str(out)]
         + ['--image-reference', reference],
         capture_output=True,
-        timeout=10,
+        timeout=SCRIPT_START_SECONDS,
     )
     assert result.returncode != 0 and not out.exists()
 
@@ -1156,7 +1164,7 @@ def test_image_reference_and_image_tag_are_never_combined(tmp_path):
         [sys.executable, str(SCRIPTS / 'listen_overlay_evidence.py'), 'argv', '--output', str(out)]
         + ['--image-tag', 'abcdef1', '--image-reference', 'gcr.io/based-hardware/backend:abcdef1'],
         capture_output=True,
-        timeout=10,
+        timeout=SCRIPT_START_SECONDS,
     )
     assert result.returncode != 0 and not out.exists()
 

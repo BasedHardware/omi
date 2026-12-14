@@ -1053,3 +1053,12 @@ approved. Authorization approval and backend-sync capacity readbacks are both
 required; the rolling 7-day p99.9 peak concurrency must be no more than 50% of
 measured free backend-sync capacity before headroom approval. See the
 [implementation note](changes/2026-12-11-pushd-app-integration-adapter.md).
+
+Audio-bytes apps use the sibling route `POST /internal/pushd/realtime-audio-bytes`
+behind the same gate, flag and caller identity. The body is the batched raw PCM
+(`application/octet-stream`, at most 4 MiB + 4 KiB); `X-Pushd-Uid` and
+`X-Pushd-Sample-Rate` (8000–48000) carry the owner and rate. The route returns
+`202 {"outcome": "accepted"}` and runs `trigger_realtime_audio_bytes` in one of
+24 per-process background slots (503 when full); that function keeps its own
+account-deletion check, app lookup, delivery, breaker and health. Pushd makes one
+attempt per batch and never retries, as the Python pusher drops optional audio.

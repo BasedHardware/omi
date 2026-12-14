@@ -36,6 +36,7 @@ from config.firestore_read_levers import lever_enabled
 from config.go_batch import session_log_configured
 from config.prerecorded_language import language_guard_enabled, language_class
 from config.reliability_experiments import enabled as experiment
+from config.policy.kill_switches import cloud_admission_enabled
 from config.request_clock import context_fields
 from config.stt_cap_dispatch import offline_enforcement_enabled
 from config.stt_provider_policy import normalized_stt_language, PARAKEET_SUPPORTED_LANGUAGES_BY_MODEL
@@ -500,17 +501,8 @@ def durable_status(store, uid: str, job_id: str, *, poll: bool = False) -> dict 
             'poll_after_ms': 0 if completed or failed else 3000,
         }
         if status in {'queued', 'processing'} and not recovering and _waiting_on_allowance(jobs):
-            # Read-only projection of rows this read already holds: the upload waits for the
-            # monthly allowance. The phone shows when (retry_after, seconds to the next UTC month
-            # reset, when the hold controller re-offers it at the latest) and how (upgrade). A
-            # grant or plan change can release it sooner; nothing here writes job or hold state.
-            from utils.sync.held_audio_summary import next_utc_month_start
-
-            answer.update(
-                reason_code=ALLOWANCE_HELD_REASON_CODE,
-                retry_after=max(0, next_utc_month_start() - int(time.time())),
-                poll_after_ms=300000,
-            )
+            # A new month restores allowance, but held work still needs an explicit release.
+            answer.update(reason_code=ALLOWANCE_HELD_REASON_CODE, poll_after_ms=300000)
         return answer
 
     status = store.run(read)
@@ -577,7 +569,8 @@ async def _probe_upload_allowance(
 ) -> allowance_hold.IntakeRefusal | None:
     """Recognize the funded gate's monthly refusal using a verified usage total."""
     if not (
-        policy.stt_route == 'parakeet'
+        not cloud_admission_enabled()
+        and policy.stt_route == 'parakeet'
         and policy.provider_reason != 'byok'
         and lane in {'fresh', 'backfill'}
         and any(item.requires_compute_admission and item.segment_id not in source_aliases for item in items)

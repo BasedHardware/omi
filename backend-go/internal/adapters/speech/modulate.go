@@ -116,6 +116,8 @@ type Request struct {
 type Transcript struct {
 	Utterances []Utterance
 	Language   string
+	// Release removes reserved vendor staging only after a durable receipt.
+	Release func() `json:"-"`
 }
 
 // Utterance is one non-blank vendor turn in capture-relative seconds.

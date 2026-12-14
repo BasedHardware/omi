@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import inspect
 from contextlib import contextmanager
+from typing import Any
 from unittest.mock import MagicMock, Mock
 
 import pytest
@@ -40,8 +41,10 @@ def _protocol(cls) -> set[str]:
     return {name for name in vars(cls) if not name.startswith('_')}
 
 
-# Every public read the Firestore store serves, plus the declared protocols.
-STORE_METHODS = sorted(_protocol(firestore_store.Store) | (_public(firestore_store.FirestoreStore) - {'client'}))
+# run_read_only is an optional Firestore transaction runner, not a serving
+# query. Other backends execute the same callback through the Store.run protocol.
+FIRESTORE_ONLY = {'client', 'run_read_only'}
+STORE_METHODS = sorted(_protocol(firestore_store.Store) | (_public(firestore_store.FirestoreStore) - FIRESTORE_ONLY))
 TRANSACTION_METHODS = sorted(_protocol(firestore_store.Transaction) | _public(firestore_store.FirestoreTransaction))
 
 
@@ -77,7 +80,7 @@ def test_pg_sim_forwards_the_due_page_cursor(clock):
     store = object.__new__(PgSimStore)
     store.pg = Mock()
     store.pg.projection_page.return_value = (['a'], (10.0, 3.0, 'a'))
-    cutoffs = dict(due_before=None, followup_due_before=None)
+    cutoffs: dict[str, Any] = dict(due_before=None, followup_due_before=None)
     cutoffs[clock] = 10.0
     assert store.projection_page(1, after=(5.0,), states=('ready',), exclude_async=False, **cutoffs) == (
         ['a'],
@@ -132,7 +135,7 @@ def test_every_serving_read_is_in_the_executable_parity_census():
         'defer_privacy_blocked_record',
         'defer_privacy_blocked_overflow',
     }
-    assert STORE_QUERIES == _public(firestore_store.FirestoreStore) - mutations - {'client'}
+    assert STORE_QUERIES == _public(firestore_store.FirestoreStore) - mutations - FIRESTORE_ONLY
     assert TRANSACTION_QUERIES == _public(firestore_store.FirestoreTransaction) - {
         'put',
         'patch',
@@ -247,14 +250,16 @@ def test_async_finish_exclusion_does_not_hide_independent_followup_work(backend)
 
 
 @pytest.mark.parametrize('clock', ['due_before', 'followup_due_before'])
-def test_postgres_async_lower_bound_only_applies_to_finish_ordering(clock):
+def test_postgres_async_lower_bound_only_applies_to_finish_ordering(clock, monkeypatch):
     store = object.__new__(PostgresStore)
     store.namespace = 'batch_pipeline_test_clock'
     connection = MagicMock()
     connection.execute.return_value.fetchall.return_value = []
-    store._read_conn = MagicMock()
-    store._read_conn.return_value.__enter__.return_value = connection
-    assert store.projection_page(10, exclude_async=True, **{clock: 10.0}) == ([], None)
+    read_conn = MagicMock()
+    read_conn.return_value.__enter__.return_value = connection
+    monkeypatch.setattr(store, '_read_conn', read_conn)
+    cutoff: dict[str, Any] = {clock: 10.0}
+    assert store.projection_page(10, exclude_async=True, **cutoff) == ([], None)
     statement, _ = connection.execute.call_args.args
     statement = statement.as_string(None)
     assert ('>= 0' in statement) is (clock == 'due_before')
@@ -264,14 +269,16 @@ def test_postgres_async_lower_bound_only_applies_to_finish_ordering(clock):
     'clock,field', [('due_before', 'projection_finish_due_at'), ('followup_due_before', 'projection_followup_due_at')]
 )
 @pytest.mark.parametrize('after,expected_params', [((5.0,), (5.0,)), ((5.0, 2.0, 'a'), (5.0, 2.0, 'a'))])
-def test_postgres_selected_clock_governs_filter_order_and_cursor(clock, field, after, expected_params):
+def test_postgres_selected_clock_governs_filter_order_and_cursor(clock, field, after, expected_params, monkeypatch):
     store = object.__new__(PostgresStore)
     store.namespace = 'batch_pipeline_test_clock'
     connection = MagicMock()
     connection.execute.return_value.fetchall.return_value = [('b', 3.0, 10.0)]
-    store._read_conn = MagicMock()
-    store._read_conn.return_value.__enter__.return_value = connection
-    assert store.projection_page(1, after=after, states=('ready',), **{clock: 10.0}) == (['b'], (10.0, 3.0, 'b'))
+    read_conn = MagicMock()
+    read_conn.return_value.__enter__.return_value = connection
+    monkeypatch.setattr(store, '_read_conn', read_conn)
+    cutoff: dict[str, Any] = {clock: 10.0}
+    assert store.projection_page(1, after=after, states=('ready',), **cutoff) == (['b'], (10.0, 3.0, 'b'))
     statement, params = connection.execute.call_args.args
     statement = statement.as_string(None)
     selected = f"(doc->>'{field}')::float8"
@@ -300,7 +307,7 @@ def existence_stores(monkeypatch):
             assert existing_only is True  # Observations cannot initiate connections.
             yield conn
 
-    postgres = PostgresStore(primary.namespace, pool=Pool(), customer_client=None)
+    postgres = PostgresStore(primary.namespace, pool=Mock(wraps=Pool()), customer_client=None)
     simulator = SimStore(CustomerData(), namespace=primary.namespace)
     simulator.rows.update({('owners', key): value for key, value in documents.items()})
     return primary, postgres, simulator

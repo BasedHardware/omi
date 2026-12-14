@@ -863,6 +863,17 @@ def test_dispatch_overlap_renders_as_an_opt_in(arguments, expected):
     assert env['BATCH_PIPELINE_DISPATCH_OVERLAP_ENABLED'] == expected
 
 
+@pytest.mark.parametrize(
+    'arguments,expected', [((), 'true'), (('--set', 'worker.dispatchOverlapEnabled=false'), 'false')]
+)
+def test_production_dispatch_overlap_and_rollback(arguments, expected):
+    result = render_prod(*arguments)
+    assert result.returncode == 0, result.stderr
+    primary = by_name([doc for doc in yaml.safe_load_all(result.stdout) if doc], 'Deployment')['synthetic-worker']
+    env = {v['name']: v.get('value') for v in primary['spec']['template']['spec']['containers'][0]['env']}
+    assert env['BATCH_PIPELINE_DISPATCH_OVERLAP_ENABLED'] == expected
+
+
 @pytest.mark.parametrize('arguments,expected', [((), 'true'), (('--set', 'worker.shardSpreadEnabled=false'), 'false')])
 def test_shard_spread_ships_on_with_helm_kill_switch(arguments, expected):
     result = render(*enabled_arguments(), *arguments)

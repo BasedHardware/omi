@@ -279,6 +279,7 @@ from utils.other.request_deadline import (
 from utils.webhooks import conversation_created_webhook
 from utils.notifications import send_action_item_data_message, sync_action_item_reminder
 from utils.task_sync import auto_sync_action_items_batch
+from utils.conversations.task_export_age import conversation_ended_at, skip_old_export
 from utils.task_intelligence import conversation_capture
 from utils.conversations.action_item_refresh import preserve as preserve_refresh_tasks
 from utils.conversations.action_item_extraction import action_items_for_write, filter_extracted_items
@@ -2360,7 +2361,9 @@ def _write_action_items(uid: str, conversation: Conversation, trigger: Optional[
 
     @no_provider_call  # a task-integration export: never holds the summary permit's drain (SCA-3508)
     def _run_auto_sync():
-        asyncio.run(auto_sync_action_items_batch(uid, identity.deliverable(created_items)))
+        items = identity.deliverable(created_items)  # an old conversation keeps its tasks in Omi only
+        if not skip_old_export('process_conversation', conversation.id, conversation_ended_at(conversation), items):
+            asyncio.run(auto_sync_action_items_batch(uid, items))
 
     if not identity.deliver_after_persist:
         submit_with_context(postprocess_executor, _run_auto_sync)

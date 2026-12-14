@@ -44,7 +44,7 @@ import 'package:omi/services/services.dart';
 import 'package:omi/services/sync_health_watchdog.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/analytics/intercom.dart';
-import 'package:omi/utils/device.dart';
+import 'package:omi/utils/help_articles.dart';
 import 'package:omi/utils/error_message.dart';
 import 'package:omi/utils/firmware_update_build_policy.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -321,15 +321,7 @@ class _DeviceSettingsState extends State<DeviceSettings> {
       await IntercomManager.instance.displayChargingArticle(deviceName);
       return;
     }
-    final String url;
-    if (deviceName == 'Omi DevKit 2') {
-      url = 'https://www.omi.me/pages/charging-devkit2';
-    } else if (DeviceUtils.isDefaultOmiName(deviceName)) {
-      url = 'https://www.omi.me/pages/charging-omi';
-    } else {
-      url = 'https://www.omi.me/pages/charging';
-    }
-    final uri = Uri.parse(url);
+    final uri = HelpArticle.charging(deviceName).url;
     if (await canLaunchUrl(uri)) {
       await launchUrl(uri, mode: LaunchMode.externalApplication);
     }

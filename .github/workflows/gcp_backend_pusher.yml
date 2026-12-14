@@ -1,10 +1,10 @@
 name: Deploy Backend Pusher to GKE
 
 on:
-#  push:
-#    branches: [ "main" ]
-#    paths:
-#      - 'backend/**'
+  workflow_run:
+    workflows: [Auto Deploy Backend Pusher to GKE (Development)]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
     inputs:
       environment:
@@ -105,7 +105,7 @@ on:
 # the shared backend-config ConfigMap (deploy-backend-config.sh), as Listen does, so
 # the 2026-12-02 per-surface prod locks leave it on the shared lock.
 concurrency:
-  group: ${{ github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && (github.event.inputs.service || 'pusher') != 'llm-gateway' && (github.event.inputs.pusher_canary_only == 'true' || (github.event.inputs.pusher_image_only || 'disabled') != 'disabled') && 'deploy-gke-pusher-prod' || github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'prod-train' || (github.event.inputs.service || 'pusher') == 'llm-gateway' && format('deploy-backend-stack-{0}', github.event.inputs.environment) || format('deploy-gke-pusher-{0}', github.event.inputs.environment) }}
+  group: ${{ github.event_name == 'workflow_run' && 'deploy-gke-pusher-prod' || github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && (github.event.inputs.service || 'pusher') != 'llm-gateway' && (github.event.inputs.pusher_canary_only == 'true' || (github.event.inputs.pusher_image_only || 'disabled') != 'disabled') && 'deploy-gke-pusher-prod' || github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'prod-train' || (github.event.inputs.service || 'pusher') == 'llm-gateway' && format('deploy-backend-stack-{0}', github.event.inputs.environment) || format('deploy-gke-pusher-{0}', github.event.inputs.environment) }}
   cancel-in-progress: false
 
 env:
@@ -118,7 +118,13 @@ env:
 
 jobs:
   deploy:
-    if: inputs.pusher_verify_helm_revision == '' && (inputs.pusher_image_only == '' || inputs.pusher_image_only == 'disabled')
+    if: github.event_name == 'workflow_dispatch' && inputs.pusher_verify_helm_revision == '' && (inputs.pusher_image_only == '' || inputs.pusher_image_only == 'disabled')
+    # The full Helm writer also takes the Pusher image lock while holding the
+    # shared train lock. Isolated and break-glass runs already hold it at the
+    # workflow level and use a run-scoped job group to avoid self-deadlock.
+    concurrency:
+      group: ${{ inputs.environment == 'prod' && (inputs.service || 'pusher') == 'pusher' && !inputs.break_glass_lock && !inputs.pusher_canary_only && 'deploy-gke-pusher-prod' || format('pusher-dispatch-job-{0}', github.run_id) }}
+      cancel-in-progress: false
     environment: ${{ github.event.inputs.environment == 'prod' && 'prod' || 'development' }}
     env:
       # A canary_only run stops after the isolated canary and its inverse receipt.
@@ -1297,29 +1303,47 @@ jobs:
           telegram_chat_id: ${{ secrets.TELEGRAM_CHAT_ID }}
 
   pusher-image-only:
-    if: inputs.pusher_verify_helm_revision == '' && inputs.pusher_image_only != '' && inputs.pusher_image_only != 'disabled'
-    environment: prod
+    if: >-
+      github.repository == 'BasedHardware/omi' && github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'workflow_dispatch' && inputs.pusher_verify_helm_revision == '' && inputs.pusher_image_only != '' && inputs.pusher_image_only != 'disabled') ||
+       (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' &&
+        github.event.workflow_run.head_repository.full_name == github.repository))
+    environment: ${{ github.event_name == 'workflow_run' && 'pusher-prod-auto' || 'prod' }}
     permissions:
       actions: read
       contents: read
       id-token: write
     runs-on: ubuntu-latest
-    # Every path has at most one 160-minute rollout wait: the post-move inverse is
-    # decided before the forward wait, and a failed forward wait holds instead of
-    # reversing. 220 = 160 rollout + 10 for the two 5-minute status reports +
-    # about 20 for checkout, auth, evidence and dry-run checks + about 30 so the
-    # receipt upload, summary and page land before the ceiling. A shorter ceiling
-    # also bounds how long the run holds prod-train.
-    timeout-minutes: 220
+    # Automatic recovery can use both 160-minute rollout waits. Keep the
+    # bounded manual timeout for paths that only verify one rollout.
+    timeout-minutes: ${{ github.event_name == 'workflow_run' && 360 || 220 }}
     steps:
+      - name: Validate automatic production entry
+        if: github.event_name == 'workflow_run'
+        env:
+          AUTO_ENABLED: ${{ vars.PUSHER_AUTO_PROMOTE_ENABLED }}
+          SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+          QUALIFICATION_RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          set -euo pipefail
+          if [[ "$AUTO_ENABLED" != true || "$GITHUB_RUN_ATTEMPT" != 1 ||
+                "$GITHUB_SHA" != "$GITHUB_WORKFLOW_SHA" ||
+                ! "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ || "$SOURCE_SHA" == 0000000000000000000000000000000000000000 ||
+                ! "$QUALIFICATION_RUN_ID" =~ ^[1-9][0-9]*$ ]]; then
+            echo "Automatic Pusher promotion requires an enabled environment and a first-attempt immutable main workflow." >&2
+            exit 1
+          fi
+
       - name: Validate protected image-only dispatch
+        if: github.event_name == 'workflow_dispatch'
         env:
           MODE: ${{ inputs.pusher_image_only }}
           TARGET_ENV: ${{ inputs.environment }}
           TARGET_SERVICE: ${{ env.SERVICE }}
-          SOURCE_SHA: ${{ inputs.branch }}
+          SOURCE_SHA: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || inputs.branch }}
           REQUESTED_DIGEST: ${{ inputs.pusher_image_digest }}
-          QUALIFICATION_RUN_ID: ${{ inputs.pusher_dev_qualification_run_id }}
+          QUALIFICATION_RUN_ID: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.id || inputs.pusher_dev_qualification_run_id }}
           ROLE_DIGEST: ${{ inputs.pusher_role_image_digest }}
           SKIP_CAPACITY: ${{ inputs.skip_live_capacity_gate }}
           SKIP_LOCK: ${{ inputs.break_glass_lock }}
@@ -1372,7 +1396,7 @@ jobs:
         if: inputs.pusher_image_only != 'rollback'
         uses: ./.github/firestore-workflow/.github/actions/firestore-readiness
         with:
-          source_sha: ${{ inputs.branch }}
+          source_sha: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || inputs.branch }}
           project_id: ${{ vars.RUNTIME_GCP_PROJECT_ID }}
           database: omi-uc1
           workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
@@ -1404,10 +1428,10 @@ jobs:
       - name: Verify evidence and execute the selected image-only operation
         env:
           GH_TOKEN: ${{ github.token }}
-          IMAGE_ONLY_MODE: ${{ inputs.pusher_image_only }}
-          SOURCE_SHA: ${{ inputs.branch }}
+          IMAGE_ONLY_MODE: ${{ github.event_name == 'workflow_run' && 'auto-promote' || inputs.pusher_image_only }}
+          SOURCE_SHA: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || inputs.branch }}
           REQUESTED_DIGEST: ${{ inputs.pusher_image_digest }}
-          QUALIFICATION_RUN_ID: ${{ inputs.pusher_dev_qualification_run_id }}
+          QUALIFICATION_RUN_ID: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.id || inputs.pusher_dev_qualification_run_id }}
           PUSHER_IMAGE_ONLY_EVIDENCE: ${{ inputs.pusher_image_only_evidence }}
         run: |
           set -euo pipefail
@@ -1457,7 +1481,7 @@ jobs:
         if: always() && steps.hold.outputs.status == 'HOLD'
         uses: ./.github/actions/deployment-notifier
         with:
-          deployment_tag: ${{ inputs.pusher_image_digest }}
+          deployment_tag: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || inputs.pusher_image_digest }}
           environment: prod
           # Built from a closed character set by the detect step.
           release_version: ${{ steps.hold.outputs.page }}
@@ -1469,7 +1493,7 @@ jobs:
         if: always() && steps.hold.outputs.status == 'REVERSED'
         uses: ./.github/actions/deployment-notifier
         with:
-          deployment_tag: ${{ inputs.pusher_image_digest }}
+          deployment_tag: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || inputs.pusher_image_digest }}
           environment: prod
           release_version: ${{ steps.hold.outputs.page }}
           status: failure
@@ -1477,7 +1501,7 @@ jobs:
           telegram_chat_id: ${{ secrets.TELEGRAM_CHAT_ID }}
 
   pusher-verify-only:
-    if: inputs.pusher_verify_helm_revision != ''
+    if: github.event_name == 'workflow_dispatch' && inputs.pusher_verify_helm_revision != ''
     environment: prod
     permissions:
       contents: read

@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-home-quiet-owner-row.png",
+      "platform": "mobile-ios",
+      "description": "Home, free owner in the test arm, Omi offline 7 days and nothing held on the server: the quiet row still shows",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-home-held-audio-no-quiet-row.png",
+      "platform": "mobile-ios",
+      "description": "Home, same owner with 3 recordings held on the server: no quiet row, the waiting row shows instead",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}
