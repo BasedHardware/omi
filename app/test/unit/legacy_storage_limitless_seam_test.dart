@@ -4,6 +4,9 @@ import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:omi/backend/preferences.dart';
 
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
@@ -14,6 +17,7 @@ import 'package:omi/services/wals/storage_sync.dart';
 import 'package:omi/services/wals/device_capture_clock.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/wal.dart';
+import 'package:omi/services/wals/wal_frame_encoder.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/services/wals/wal_syncs.dart';
 
@@ -55,6 +59,8 @@ class _FakeLocalSync implements LocalWalSync {
 
   final int? failOnChunk;
   Future<void>? addGate;
+  Completer<void>? addEntered;
+  int? refuseAfter;
   final added = <Wal>[];
   final events = <String>[];
 
@@ -63,6 +69,8 @@ class _FakeLocalSync implements LocalWalSync {
 
   @override
   Future<void> addExternalWal(Wal wal, {required int admittedGeneration}) async {
+    addEntered?.complete();
+    addEntered = null;
     final gate = addGate;
     if (gate != null) await gate;
     if (failOnChunk == added.length + 1) {
@@ -74,7 +82,8 @@ class _FakeLocalSync implements LocalWalSync {
   }
 
   @override
-  Future<bool> ensureStorageAdmission({required int bytes, required int admittedGeneration}) async => true;
+  Future<bool> ensureStorageAdmission({required int bytes, required int admittedGeneration}) async =>
+      added.length != refuseAfter;
 
   @override
   Future<bool> hasDurableWal(Wal wal, {required int admittedGeneration}) async => added.contains(wal);
@@ -89,7 +98,7 @@ class _FakeLocalSync implements LocalWalSync {
 class _FakeStorageDevice implements DeviceConnection {
   _FakeStorageDevice({required this.script});
 
-  final List<List<int>> script;
+  final Iterable<List<int>> script;
   bool deleteConfirmed = true;
   final writes = <List<int>>[];
   final deletes = <int>[];
@@ -203,11 +212,11 @@ class _FakeLimitless implements LimitlessDeviceConnection {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-List<int> _dataPacket(List<int> frameSizes) {
+List<int> _dataPacket(List<int> frameSizes, {int sample = 0xAB}) {
   final audio = <int>[];
   for (final s in frameSizes) {
     audio.add(s);
-    audio.addAll(List<int>.filled(s, 0xAB));
+    audio.addAll(List<int>.filled(s, sample));
   }
   audio.addAll(List<int>.filled(440 - audio.length, 0));
   final ts = ByteData(4)..setUint32(0, 1700000000, Endian.big);
@@ -224,7 +233,9 @@ void main() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel('plugins.flutter.io/path_provider'),
       (MethodCall call) async {
-        if (call.method == 'getApplicationDocumentsDirectory') return tempDir.path;
+        if (call.method == 'getApplicationDocumentsDirectory' || call.method == 'getTemporaryDirectory') {
+          return tempDir.path;
+        }
         return null;
       },
     );
@@ -235,6 +246,7 @@ void main() {
       const MethodChannel('plugins.flutter.io/path_provider'),
       null,
     );
+    await SharedPreferencesUtil.rawPreferences?.remove('uid');
     if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
   });
 
@@ -630,6 +642,88 @@ void main() {
     expect(await sync.getMissingWals(), isEmpty);
     await card.controller.close();
     await sync.stop();
+  });
+
+  const framesPerPacket = 11;
+  const frameBytes = 38;
+  final framesPerChunk = sdcardChunkSizeSecs * BleAudioCodec.opus.getFramesPerSecond();
+  final packetsPerFirstChunk = (framesPerChunk + framesPerPacket - 1) ~/ framesPerPacket;
+
+  List<int> packetAt(int index) => _dataPacket(List.filled(framesPerPacket, frameBytes), sample: index & 0xff);
+
+  Iterable<List<int>> packets(int start, int end) sync* {
+    for (var i = start; i < end; i++) {
+      yield packetAt(i);
+    }
+  }
+
+  Future<void> expectFullBufferBytes(List<Wal> chunks, int packetCount) async {
+    final referenceFrames = [
+      for (var i = 0; i < packetCount; i++)
+        for (var frame = 0; frame < framesPerPacket; frame++) List<int>.filled(frameBytes, i & 0xff),
+    ];
+    final actual = BytesBuilder();
+    for (final chunk in chunks) {
+      actual.add(await File('${tempDir.path}/${chunk.filePath}').readAsBytes());
+    }
+    expect(actual.takeBytes(), encodeWalFrames(referenceFrames));
+  }
+
+  for (final minutes in [2, 5]) {
+    test('StorageSync: ${minutes}min backlog stays within one chunk plus one packet', () async {
+      final packetCount = (minutes * framesPerChunk) ~/ framesPerPacket + 1;
+      final card = _FakeStorageDevice(script: packets(0, packetsPerFirstChunk));
+      final gate = Completer<void>();
+      final entered = Completer<void>();
+      final local = _FakeLocalSync()
+        ..addGate = gate.future
+        ..addEntered = entered;
+      final wal = storageWal(totalBytes: packetCount * 440, timerStart: 1704067200);
+      final sync = storageSyncWith(local, card, wal);
+      addTearDown(card.controller.close);
+      final transfer = sync.syncWal(wal: wal);
+      await entered.future;
+      expect(card.deletes, isEmpty, reason: 'the first chunk is being registered before the transfer ends');
+      for (final packet in packets(packetsPerFirstChunk, packetCount)) {
+        card.onBytes!(packet);
+      }
+      expect(card.deletes, isEmpty, reason: 'the entire backlog arrived while registration was stalled');
+      gate.complete();
+      await transfer;
+
+      expect(card.deletes, [wal.fileNum]);
+      expect(local.added.map((chunk) => chunk.totalFrames).take(minutes), List.filled(minutes, framesPerChunk));
+      expect(sync.testPeakRetainedFrameBytes,
+          inInclusiveRange(framesPerChunk * frameBytes, framesPerChunk * frameBytes + 444));
+      await expectFullBufferBytes(local.added, packetCount);
+    });
+  }
+
+  test('StorageSync: a new instance resumes at the durable packet cursor after a later write fails', () async {
+    SharedPreferences.setMockInitialValues({'uid': 'littlefs-owner'});
+    await SharedPreferencesUtil.init();
+
+    final packetCount = 2 * packetsPerFirstChunk;
+    final first = _FakeStorageDevice(script: packets(0, packetCount));
+    final local = _FakeLocalSync()..refuseAfter = 1;
+    final wal = storageWal(totalBytes: packetCount * 440, timerStart: 1704067200);
+    addTearDown(first.controller.close);
+    await expectLater(storageSyncWith(local, first, wal).syncWal(wal: wal), throwsException);
+    expect(local.added.single.totalFrames, framesPerChunk);
+    expect(first.deletes, isEmpty);
+    final resumePacket = packetsPerFirstChunk - 1;
+    expect(wal.storageOffset, resumePacket * 440);
+
+    // Both the listing object and the sync instance are recreated after restart.
+    final listedAgain = storageWal(totalBytes: wal.storageTotalBytes, fileNum: 0, timerStart: wal.timerStart);
+    final retry = _FakeStorageDevice(script: packets(resumePacket, packetCount));
+    addTearDown(retry.controller.close);
+    local.refuseAfter = null;
+    await storageSyncWith(local, retry, listedAgain).syncWal(wal: listedAgain);
+    expect(retry.writes.single, [0, 0x11, resumePacket * 440]);
+    expect(retry.deletes, [0]);
+    expect(local.added[1].timerStart, wal.timerStart + sdcardChunkSizeSecs);
+    await expectFullBufferBytes(local.added, packetCount);
   });
 
   test('StorageSync: a device switch during persistence never issues DELETE on either connection', () async {
