@@ -1,7 +1,9 @@
 """Parsing and projection helpers shared by hosted MCP tool handlers."""
 
+import hashlib
+import json
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from models.recorded_span import RecordedClock
@@ -91,7 +93,7 @@ def conversation_card(
     structured = project_structured_defaults({"structured": structured}, fold_invalid_category=False)["structured"]
     clock = conversation.get("clock")
     stamped = clock in MCP_RECORDED_CLOCKS
-    return {
+    card = {
         **(
             conversation_participants(conversation, include_display=include_display)
             if include_participants
@@ -112,9 +114,34 @@ def conversation_card(
             key: structured.get(key) for key in ("title", "overview", "category", "emoji") if key in structured
         },
     }
+    card["revision"] = card_revision(card)
+    return card
 
 
 _conversation_card = conversation_card
+
+# What a sync client keeps from a card. updated_at moves on any document write, including ones that
+# change nothing visible, and participants/duration depend on whether a transcript was loaded.
+_REVISION_FIELDS = ('created_at', 'started_at', 'finished_at', 'status', 'discarded', 'language', 'kind', 'structured')
+
+
+def _revision_value(value: Any) -> Any:
+    if isinstance(value, datetime):
+        return (value if value.tzinfo is None else value.astimezone(timezone.utc)).isoformat()
+    return getattr(value, 'value', value)  # an Enum and its stored string digest alike
+
+
+def card_revision(card: Dict[str, Any]) -> str:
+    """Deterministic digest of a card's visible content (title, overview, span, status).
+
+    Equal on every read of the same content, so a held copy whose revision differs was rewritten
+    (reprocessed, retitled, merged into) even when the card did not move in the list.
+    """
+    material = {key: _revision_value(card.get(key)) for key in _REVISION_FIELDS}
+    material['structured'] = {key: _revision_value(value) for key, value in (card.get('structured') or {}).items()}
+    encoded = json.dumps(material, sort_keys=True, ensure_ascii=False, default=str).encode('utf-8')
+    return hashlib.sha256(encoded).hexdigest()[:16]
+
 
 # Optional card fields: present only on documents that store them (conversations v3),
 # so older cards stay the same size; ``fields`` may still name them.

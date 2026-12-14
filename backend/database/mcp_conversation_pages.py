@@ -40,6 +40,14 @@ from utils.conversations import transcribing_hold
 # soft-deleted tombstones between visible rows (an offset page counts the rows
 # past its first window).
 MCP_CARD_PAGE_SCAN_BUDGET = 500
+# An unfinished card holds the ingest watermark back only while it is alive: written (Firestore
+# update_time) or arrived within this window, and arrived within the hard 24h bound. A card stuck
+# in processing would otherwise pin every poll for a day behind cards that completed after it.
+MCP_INGEST_ACTIVE_WINDOW = timedelta(minutes=30)
+MCP_INGEST_MAX_PIN_AGE = timedelta(hours=24)
+# Stale unfinished cards are named on the page so a client can re-check them by id.
+MCP_INGEST_PENDING_IDS_MAX = 20
+_IN_FLIGHT_STATUSES = ('in_progress', 'processing', 'merging')
 logger = logging.getLogger(__name__)
 
 
@@ -295,8 +303,14 @@ def get_mcp_conversation_ingest_page(
     pin: Optional[datetime] = None,
     budget: Optional[ListReadBudget] = None,
     firestore_client: Any = None,
-) -> Tuple[List[Dict[str, Any]], Optional[Tuple[datetime, str]], Optional[datetime], bool]:
-    """Scan one ascending raw window, keeping the position past filtered rows."""
+) -> Tuple[List[Dict[str, Any]], Optional[Tuple[datetime, str]], Optional[datetime], bool, List[str]]:
+    """Scan one ascending raw window, keeping the position past filtered rows.
+
+    Returns ``(rows, position, pin, has_more, pending_ids)``. ``pin`` is the earliest arrival of
+    an unfinished card that is still active (see ``MCP_INGEST_ACTIVE_WINDOW``); the caller keeps
+    its watermark at or before it so the card is redelivered once it completes. ``pending_ids``
+    names unfinished cards this scan passed that are stale and do not hold the watermark.
+    """
     client = firestore_client if firestore_client is not None else get_firestore_client()
     collection = client.collection('users').document(uid).collection(conversations_collection)
     query = MCP_CONVERSATION_INGEST_QUERY.build(
@@ -312,8 +326,10 @@ def get_mcp_conversation_ingest_page(
         query = query.start_after(BookmarkDict(arrival_at=after[0], __name__=collection.document(after[1])))
 
     rows = []
+    pending: List[str] = []
     position = after
-    earliest_pin = query_started - timedelta(hours=24)
+    earliest_pin = query_started - MCP_INGEST_MAX_PIN_AGE
+    active_since = query_started - MCP_INGEST_ACTIVE_WINDOW
     scanned = 0
     try:
         for doc in projected_stream_iter(query, budget, surface='mcp_cards'):
@@ -324,14 +340,21 @@ def get_mcp_conversation_ingest_page(
                 continue
             if not row.get('deleted') and not row.get('discarded'):
                 status = row.get('status')
-                if status in ('in_progress', 'processing', 'merging') and arrival >= earliest_pin:
-                    pin = arrival if pin is None else min(pin, arrival)
+                if status in _IN_FLIGHT_STATUSES:
+                    written = row.get('updated_at')
+                    alive = arrival >= active_since or (isinstance(written, datetime) and written >= active_since)
+                    if alive and arrival >= earliest_pin:
+                        pin = arrival if pin is None else min(pin, arrival)
+                    elif len(pending) < MCP_INGEST_PENDING_IDS_MAX and is_visible_conversation(row, presentation=True):
+                        # Only cards a product read would show; hidden rows (merge sources,
+                        # dream duplicates, bridge-pending captures) are never named.
+                        pending.append(doc.id)
                 if status == 'completed' and is_visible_conversation(row, presentation=True):
                     if len(rows) == limit:
-                        return rows, position, pin, True
+                        return rows, position, pin, True, pending
                     row['id'] = doc.id
                     rows.append(row)
             position = (arrival, doc.id)
     except ListReadBudgetExhausted:
-        return rows, position, pin, True
-    return rows, position, pin, scanned == MCP_CARD_PAGE_SCAN_BUDGET
+        return rows, position, pin, True, pending
+    return rows, position, pin, scanned == MCP_CARD_PAGE_SCAN_BUDGET, pending

@@ -56,7 +56,7 @@ from utils.mcp_server.helpers import (
     public_transcript_timing,
     select_card_fields,
 )
-from utils.mcp_server.payloads import tool_response_serialized_chars
+from utils.mcp_server.payloads import admitted_prefix_count, tool_response_serialized_chars
 from utils.mcp_server import detail_views
 
 logger = logging.getLogger(__name__)
@@ -325,7 +325,9 @@ def get_conversations(
             )
         return _ingested_conversations(uid, arguments, limit)
 
-    start_dt, end_dt, zone = local_date_window(uid, start_date, end_date, arguments.get('timezone'))
+    start_dt, end_dt, zone = local_date_window(
+        uid, start_date, end_date, arguments.get('timezone'), allow_datetime=True
+    )
 
     valid_categories: List[str] = []
     for cat in categories_list:
@@ -367,7 +369,7 @@ def get_conversations(
                 code=-32602,
             )
 
-    return _conversation_list_result(cards, limit, next_cursor, zone)
+    return _conversation_list_result(cards, limit, next_cursor, zone, budget_capped=stopped_after is not None)
 
 
 def _render_conversation_cards(uid, page, arguments, zone, transcript_filters):
@@ -411,7 +413,7 @@ def _ingested_conversations(uid: str, arguments: Dict[str, Any], limit: int) -> 
     transcript_filters = _list_transcript_filters(arguments) if include_transcript else None
 
     try:
-        page, resume, pin, has_more = mcp_conversation_pages.get_mcp_conversation_ingest_page(
+        page, resume, pin, has_more, pending_ids = mcp_conversation_pages.get_mcp_conversation_ingest_page(
             uid,
             limit,
             ingested_since=since,
@@ -436,7 +438,11 @@ def _ingested_conversations(uid: str, arguments: Dict[str, Any], limit: int) -> 
         if pin is not None:
             position['pin'] = serialize_timestamp(pin)
         next_cursor = seal_mcp_cursor(uid=uid, filters=filters, content=position)
-    result = _conversation_list_result(cards, limit, next_cursor, zone)
+    result = _conversation_list_result(cards, limit, next_cursor, zone, budget_capped=stopped_after is not None)
+    if pending_ids:
+        # Unfinished cards this page passed that no longer hold the watermark (no write for
+        # MCP_INGEST_ACTIVE_WINDOW): the feed will not redeliver them, so name them for a by-id re-check.
+        result['pending_ids'] = pending_ids
     if not has_more:
         watermark = query_started - timedelta(seconds=60)
         if pin is not None:
@@ -445,12 +451,16 @@ def _ingested_conversations(uid: str, arguments: Dict[str, Any], limit: int) -> 
     return result
 
 
-def _conversation_list_result(cards, limit, next_cursor, zone) -> Dict[str, Any]:
+def _conversation_list_result(cards, limit, next_cursor, zone, *, budget_capped: bool = False) -> Dict[str, Any]:
+    # effective_limit is the page size actually served: the admitted card count when the
+    # serialized response budget stopped the page before limit.
     result: Dict[str, Any] = {
         "conversations": cards,
         "has_more": next_cursor is not None,
-        "effective_limit": limit,
+        "effective_limit": len(cards) if budget_capped else limit,
     }
+    if budget_capped:
+        result["truncated_by"] = "response_budget"
     if next_cursor is not None:
         result["next_cursor"] = next_cursor
     result["timezone"] = str(zone)
@@ -1085,7 +1095,9 @@ def search_conversations(
     start_date = arguments.get("start_date")
     end_date = arguments.get("end_date")
 
-    start_dt, end_dt, zone = local_date_window(uid, start_date, end_date, arguments.get('timezone'))
+    start_dt, end_dt, zone = local_date_window(
+        uid, start_date, end_date, arguments.get('timezone'), allow_datetime=True
+    )
 
     hits = search_conversation_hits(uid, query, limit=limit, start_dt=start_dt, end_dt=end_dt)
     coverage, unavailable = search_views.search_coverage(vectors_ok=hits.vectors_ok, keyword_ok=hits.keyword_ok)
@@ -1121,4 +1133,12 @@ def search_conversations(
         )
         results.append(select_card_fields(card, arguments.get("fields")) | {"match_basis": card["match_basis"]})
 
-    return localize_timestamps({"conversations": results, **envelope, "timezone": str(zone)}, zone)
+    results = localize_timestamps(results, zone)
+    admitted = admitted_prefix_count(
+        results, "conversations", MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS - _LIST_ENVELOPE_RESERVE
+    )
+    if admitted < len(results):
+        # Ranked hits past the response budget are named, not dropped: read them by id.
+        envelope["truncated_by"] = "response_budget"
+        envelope["omitted_ids"] = [str(card.get("id")) for card in results[admitted:]]
+    return {"conversations": results[:admitted], **envelope, "timezone": str(zone)}

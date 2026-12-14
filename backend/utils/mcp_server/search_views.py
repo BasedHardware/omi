@@ -149,4 +149,11 @@ SEARCH_TRANSCRIPTS_OUTPUT_FIELDS: Dict[str, Any] = {
     'unreadable': {'type': 'integer', 'description': 'Conversations that could not be read; coverage is partial'},
     'next_cursor': {'type': ['string', 'null']},
     'search_coverage': {'type': 'string'},
+    'scanned_through': {
+        'type': ['string', 'null'],
+        'format': 'date-time',
+        'description': 'When complete is false: created_at of the oldest conversation examined; older ones were '
+        'not searched by this call',
+    },
+    'warning': {'type': 'string', 'description': 'Present when a partial scan found no match'},
 }
