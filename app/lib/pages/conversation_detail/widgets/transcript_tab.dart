@@ -705,7 +705,6 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
               'transcript-heading',
               _TranscriptHeading(
                 conversation: conversation,
-                segments: segments,
                 holdHint: experimental,
                 onSelect: provider.speakerLabelingSessionActive || _selection != null
                     ? null
@@ -788,22 +787,24 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
 /// "Transcript · 2 speakers" over the lines (Omi v8 transcript heading): how many voices took part,
 /// counting the owner once. The length is in the header's date chip, so it is not repeated here.
 class _TranscriptHeading extends StatelessWidget {
-  const _TranscriptHeading({required this.conversation, this.segments, this.onSelect, this.holdHint = false});
+  const _TranscriptHeading({required this.conversation, this.onSelect, this.holdHint = false});
 
   /// Experimental design: no heading chip and no Select button (the tab already says Transcript, and
   /// holding a line offers Select); a line of text says how to name speakers instead.
   final bool holdHint;
 
   final ServerConversation conversation;
-  final List<TranscriptSegment>? segments;
 
   /// "Select": choose several lines and name their speaker at once. Null hides it (already labeling).
   final VoidCallback? onSelect;
 
   /// Missing or uncountable resolution omits the count, matching the header chip's uncounted
   /// "others" rule.
-  static int? _speakerCount(
-      ServerConversation conversation, List<Person> people, String you, List<TranscriptSegment> segments) {
+  ///
+  /// Counts this conversation's own lines, as the header chip does: the resolution names their ids,
+  /// while the lines on screen are renumbered once the whole recording loads.
+  static int? _speakerCount(ServerConversation conversation, List<Person> people, String you) {
+    final segments = conversation.transcriptSegments;
     if (segments.any((s) => s.sttProvider?.startsWith('on_device:') == true)) return null;
     final participants = ConversationDetailMeta.participants(segments,
         you: you, personName: (id) => personById(people, id)?.name, speakers: conversation.speakerResolution);
@@ -839,7 +840,7 @@ class _TranscriptHeading extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final people = context.watch<PeopleProvider?>()?.people ?? SharedPreferencesUtil().cachedPeople;
-    final count = _speakerCount(conversation, people, l10n.you, segments ?? conversation.transcriptSegments);
+    final count = _speakerCount(conversation, people, l10n.you);
     final label = [l10n.transcript, if (count != null) l10n.transcriptSpeakerCount(count)].join(' · ');
     if (holdHint) {
       final note = OmiType.footnote.copyWith(color: OmiColors.textSecondary);

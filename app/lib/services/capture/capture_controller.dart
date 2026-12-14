@@ -40,6 +40,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:omi/services/capture/capture_evidence_identity.dart';
 
 import 'package:omi/backend/http/api/conversations.dart';
+import 'package:omi/backend/http/api/speaker_labels.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
@@ -401,6 +402,7 @@ class CaptureController extends ChangeNotifier
   @override
   CaptureExternalActions externalActions;
   final Future<bool> Function(String, List<String>)? _excludeSpeaker;
+  final SpeakerLineRejectionCall _excludeLine;
   DeviceOnboardingProvider? deviceOnboardingProvider;
 
   // Cache refresh for backend-created persons
@@ -642,6 +644,7 @@ class CaptureController extends ChangeNotifier
   CaptureController({
     CaptureExternalActions? externalActions,
     Future<bool> Function(String, List<String>)? excludeSpeaker,
+    SpeakerLineRejectionCall excludeLine = rejectConversationLine,
     ConversationLocationCapture? conversationLocationCapture,
     Future<void> Function()? inProgressConversationLoader,
     Future<BleAudioCodec> Function(String deviceId)? audioCodecLoader,
@@ -674,6 +677,7 @@ class CaptureController extends ChangeNotifier
     CalendarCaptureGapMonitor? calendarGapMonitor,
     MobileStandardBatch? mobileStandardBatch,
   })  : _excludeSpeaker = excludeSpeaker,
+        _excludeLine = excludeLine,
         externalActions = externalActions ?? const NoopCaptureExternalActions(),
         _conversationLocationCapture = conversationLocationCapture ?? ConversationLocationCapture(),
         _inProgressConversationLoader = inProgressConversationLoader,
@@ -4708,33 +4712,40 @@ class CaptureController extends ChangeNotifier
     final conversationId = speakerAssignmentConversation?.id;
     final sessionId = activeCaptureSessionId;
     if (segmentIds.isEmpty || conversationId == null || speakerAssignmentClosed) return false;
+    // Speech placed with no voice is only its own line: its speaker id can be a real voice's too.
+    final line = segments.where((s) => s.id == segmentIds.first && s.isUnplacedSpeech).firstOrNull;
+    bool excluded(TranscriptSegment s) => line == null ? s.speakerId == speakerId : s.id == line.id;
     final targets = [
       for (final segment in segments)
-        if (segment.speakerId == speakerId) segment.id,
+        if (excluded(segment)) segment.id,
     ];
     if (targets.isEmpty) return false;
     taggingSegmentIds = [...taggingSegmentIds, ...targets];
     speakerLabelsChanged();
     if (!speakerAssignmentClosed) notifyListeners();
     try {
-      final saved = await _excludeMediaSpeaker(conversationId, targets);
+      final saved = line == null
+          ? await _excludeMediaSpeaker(conversationId, targets)
+          : await _excludeLine(conversationId, line, SpeakerRejection.notAPerson) is ApiSuccess<ServerConversation>;
       if (!saved) return false;
       if (_conversation?.id != conversationId || activeCaptureSessionId != sessionId) return true;
-      _excludedSpeakers.add(speakerId);
-      // The acknowledgement is itself a decision event: bump the epoch so
-      // any refresh that starts afterwards is strictly newer and may retire
-      // this exclusion, while one already in flight (requestEpoch recorded
-      // earlier) stays fenced.
-      _excludedAtEpoch[speakerId] = ++_snapshotEpoch;
-      _manualSpeakerDefaults.remove(speakerId);
+      if (line == null) {
+        _excludedSpeakers.add(speakerId);
+        // The acknowledgement is itself a decision event: bump the epoch so
+        // any refresh that starts afterwards is strictly newer and may retire
+        // this exclusion, while one already in flight (requestEpoch recorded
+        // earlier) stays fenced.
+        _excludedAtEpoch[speakerId] = ++_snapshotEpoch;
+        _manualSpeakerDefaults.remove(speakerId);
+      }
       for (final voice in {
         for (final segment in segments)
-          if (segment.speakerId == speakerId) segment.recordingVoice,
+          if (excluded(segment)) segment.recordingVoice,
       }) {
         _manualSpeakerDefaults.remove(voice);
       }
       for (final segment in segments) {
-        if (segment.speakerId == speakerId) {
+        if (excluded(segment)) {
           segment.isUser = false;
           segment.personId = null;
           segment.speakerLabelSource = null;
@@ -4753,7 +4764,8 @@ class CaptureController extends ChangeNotifier
           }),
         );
       }
-      suggestionsBySegmentId.removeWhere((key, value) => targets.contains(key) || value.speakerId == speakerId);
+      suggestionsBySegmentId
+          .removeWhere((key, value) => targets.contains(key) || (line == null && value.speakerId == speakerId));
       return true;
     } catch (_) {
       return false;

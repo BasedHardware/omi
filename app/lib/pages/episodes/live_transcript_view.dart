@@ -575,15 +575,8 @@ class _LiveTranscriptViewState extends State<LiveTranscriptView> {
       suggestion: suggestion,
       defaultApplyToSpeaker: true,
       wholeRecording: true,
-      onNotAPerson: () => provider.assignSpeakerToConversation(
-          speakerId,
-          '',
-          '',
-          [
-            for (final segment in provider.segments)
-              if (segment.speakerId == speakerId) segment.id,
-          ],
-          notAPerson: true),
+      // Capture works out the rest of that voice's lines from this one.
+      onNotAPerson: () => provider.assignSpeakerToConversation(speakerId, '', '', [segmentId], notAPerson: true),
       onSpeakerAssigned: (speakerId, personId, personName, segmentIds, applyToSpeaker) async {
         final identity = provider.speakerAssignmentIdentity;
         var reported = false;
@@ -659,7 +652,7 @@ class _LiveTranscriptViewState extends State<LiveTranscriptView> {
 
   /// A pinned near-miss the backend asked about for this unlabeled segment, if its person is known.
   Person? _pinnedSuggestion(TranscriptSegment segment, CaptureProvider provider, List<Person> people) {
-    if (segment.isUser || segment.personId != null) return null;
+    if (segment.isUser || segment.personId != null || segment.isUnplacedSpeech) return null;
     final suggestedId = provider.suggestionsBySegmentId[segment.id]?.suggestedPersonId;
     return suggestedId == null ? null : personById(people, suggestedId);
   }

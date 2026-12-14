@@ -95,6 +95,25 @@ void main() {
       expect(rows.skip(8).map(names.forSegment).toSet(), {'Speaker'});
     });
 
+    test('a name given to unplaced speech does not lift a brief voice with the same id out of Others', () {
+      final rows = [
+        for (var id = 0; id < 9; id++) seg(id)..end = id == 8 ? 0.1 : 10,
+        gap(8, personId: 'p1')..end = 60,
+      ];
+      final names = SpeakerNames.forSegments(rows, people: [person('p1', 'Ada')], l10n: en);
+      expect(names.forSegment(rows[8]), 'Others');
+      expect(names.forSegment(rows[9]), 'Ada');
+    });
+
+    test('only the label the batch pipeline writes counts, whatever the id', () {
+      bool unplaced(String? label, {int id = 3}) => (seg(id)..speaker = label).isUnplacedSpeech;
+      expect(unplaced('BATCH_UNASSIGNED_unit_0'), isTrue);
+      expect(unplaced('BATCH_UNASSIGNED_unit_0', id: 4200), isTrue);
+      for (final label in [null, '', 'SPEAKER_3', 'BATCH_UNIT_3', 'X_BATCH_UNASSIGNED_3']) {
+        expect(unplaced(label), isFalse, reason: '$label');
+      }
+    });
+
     test('keeps a name somebody gave it, and the other gaps and numbers do not move', () {
       final people = [person('p1', 'Ada')];
       final rows = [gap(1, personId: 'p1'), gap(2), seg(3), gap(4, isUser: true), gap(5, personId: 'deleted')];
