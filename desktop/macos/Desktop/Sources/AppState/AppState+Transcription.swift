@@ -58,7 +58,7 @@ extension AppState {
       return
     }
     sttSession.prepareForStart()
-    silentMicRecoveryAttempts = 0
+    resetCaptureRecoveryBudgets()
     isMicrophoneSignalMissing = false
     currentConversationRole = conversationRole
     meetingBoundaryInProgress = false
@@ -540,7 +540,7 @@ extension AppState {
             guard let self, self.recordingGeneration == captureGeneration,
               let current = self.audioCaptureService, ObjectIdentifier(current) == captureIdentity
             else { return }
-            self.captureAttempt?.noteFirstAudioFrame()
+            self.noteMicrophoneFirstFrame()
           }
           let audioData = dictationGate.gated(rawAudioData)
           if AudioCaptureService.containsLivePCM(audioData) {
@@ -604,6 +604,7 @@ extension AppState {
   func startSystemAudioCaptureIfNeeded() async {
     guard let systemService = systemAudioCaptureService as? SystemAudioCaptureService else { return }
     guard !systemService.capturing else { return }
+    wireSystemAudioTapStall(systemService)
     do {
       let useLocalSTT = sttSession.useLocalSTT
       let localSystem = localSystemService
@@ -611,9 +612,9 @@ extension AppState {
       let probeAudioGate = armedMicrophoneRecovery.outboundAudioGate
       let firstAudioFrame = CaptureAttemptFirstAudioFrameLatch()
       try await systemService.startCapture(
-        onAudioChunk: { [weak self] audioData in
+        onAudioChunk: { [weak self, weak systemService] audioData in
           firstAudioFrame.noteFirstAudioFrame { [weak self] in
-            self?.captureAttempt?.noteFirstAudioFrame()
+            self?.noteSystemAudioTapFirstFrame(from: systemService)
           }
           if useLocalSTT {
             probeAudioGate.forward(audioData) { chunk in
@@ -1403,7 +1404,7 @@ extension AppState {
     pendingCoreAudioCaptureRecovery = nil
     pendingPreferredMicReapplyDeviceID = nil
     pendingPreferredMicReapplyDeviceName = nil
-    silentMicRecoveryAttempts = 0
+    resetCaptureRecoveryBudgets()
     isMicrophoneSignalMissing = false
     silentMicHealedDeviceID = nil
     isAwaitingMeeting = false

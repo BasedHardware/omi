@@ -513,6 +513,10 @@ class AppState: ObservableObject {
   let preferredMicrophoneReconnectMonitor = PreferredMicrophoneReconnectMonitor()
   /// Session-owned recovery budget survives microphone driver replacement.
   var silentMicRecoveryAttempts = 0
+  /// Consecutive restarts of a microphone driver that died / a system tap that stalled;
+  /// a live frame from the rebuilt driver resets each (SCA-8953).
+  var microphoneCaptureDeathRestarts = 0
+  var systemAudioTapStallRestarts = 0
   /// No microphone signal after bounded recovery; system audio can still be live.
   @Published var isMicrophoneSignalMissing = false
   var armedMicrophoneTransitionInFlight = false
