@@ -1833,6 +1833,7 @@ def _extract_memories_canonical(
                 external_kwargs = {'user_name': prompt_name, 'memories_str': prompt_memories}
                 content_date = content_date or current_date_for_uid(uid)
             known_spellings = conversation_known_spellings(uid)
+            gate_user_name = get_user_name(uid)
             if dedupe_enabled():
                 l1_digest, matched = llm_input_dedupe.l1_input(
                     uid,

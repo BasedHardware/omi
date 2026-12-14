@@ -191,11 +191,13 @@ def claim(content: Any) -> tuple[frozenset[str], tuple[str, ...], bool] | None:
 
 
 def claim_match(new: Any, old: Any) -> str | None:
-    """'duplicate' when one claim restates the other, 'conflict' when only the numbers differ, else None."""
+    """'duplicate' when the new claim restates the old one, 'conflict' when only the numbers differ, else None.
+
+    The new claim must add no word the old one lacks: a candidate that carries more detail is a new memory.
+    """
     if new is None or old is None or new[2] != old[2]:
         return None
-    small, large = sorted((new[0], old[0]), key=len)
-    if not small <= large or len(small) / len(large) < CLAIM_MIN_COVERAGE:
+    if not new[0] <= old[0] or len(new[0]) / len(old[0]) < CLAIM_MIN_COVERAGE:
         return None
     return 'claim_conflict' if new[1] and old[1] and new[1] != old[1] else 'claim_duplicate'
 

@@ -168,6 +168,8 @@ def test_instagram_restated_on_another_card_is_stored_once(monkeypatch):
     before = dropped('claim_duplicate')
     assert gate(monkeypatch, [INSTAGRAM_FIRST]).drop(owner_said(INSTAGRAM_AGAIN), 'unknown')
     assert dropped('claim_duplicate') == before + 1
+    # A shorter restatement of a richer stored claim adds nothing either.
+    assert gate(monkeypatch, ['David uses Cursor daily.']).drop(owner_said('David uses Cursor.'), 'unknown')
 
 
 def test_a_tenure_that_changes_only_the_number_is_a_conflict_not_a_new_memory(monkeypatch):
@@ -188,6 +190,7 @@ def test_restatements_within_one_batch_are_stored_once(monkeypatch):
         ('David uses Instagram every day.', INSTAGRAM_FIRST),  # opposite claim, not a restatement
         ('David lives in Seattle.', NETHERLANDS),  # a different value is not a duplicate
         ('David likes coffee.', 'David likes coffee with oat milk and honey.'),  # adds detail
+        ('David joined the Omi team five months ago.', 'David joined the Omi hardware team five months ago.'),
         ('David joined the gym two months ago.', 'David joined the company five months ago.'),
         (TENURE_FIVE, 'David joined his current early-stage startup team five months ago.'),
         ('David has two kids.', 'David has three kids.'),  # too short to compare
@@ -274,3 +277,34 @@ def test_canonical_extraction_hands_the_gate_each_candidates_quoted_segments(mon
     )
     result = pc._extract_memories_canonical('u', conversation, db_client=MagicMock())
     assert result.count == stored
+
+
+def test_imported_text_knows_the_owner_by_name(monkeypatch, pc):
+    # Imported text names the owner as written; a prescription about the owner is a fact, not a spec.
+    monkeypatch.setenv('CONVERSATION_LLM_INPUT_DEDUPE_ENABLED', 'false')
+    from models.memories import Memory, MemoryCategory
+
+    conversation = Conversation(
+        structured={'title': 'Notes', 'overview': '', 'category': 'personal'},
+        id='imported',
+        created_at=datetime(2026, 12, 9, 16, tzinfo=timezone.utc),
+        started_at=datetime(2026, 12, 9, 16, tzinfo=timezone.utc),
+        finished_at=datetime(2026, 12, 9, 16, 30, tzinfo=timezone.utc),
+        source='external_integration',
+        external_data={'text': 'Reminder for David: renew the passport before March.', 'text_source': 'other'},
+        transcript_segments=[],
+    )
+    service = MagicMock()
+    monkeypatch.setattr(pc, 'MemoryService', lambda **_kwargs: service)
+    monkeypatch.setattr(pc, 'get_user_name', lambda *_args, **_kwargs: 'David')
+    monkeypatch.setattr(pc.quality_levers.memories_db, 'get_non_filtered_memories', lambda uid, **kw: [])
+    monkeypatch.setattr(
+        pc,
+        'extract_memories_from_text',
+        lambda *_args, **_kwargs: [
+            Memory(content='David should renew his passport before March.', category=MemoryCategory.system),
+            Memory(content='The game should let gates replace walls.', category=MemoryCategory.interesting),
+        ],
+    )
+    result = pc._extract_memories_canonical('u', conversation, db_client=MagicMock())
+    assert result.count == 1

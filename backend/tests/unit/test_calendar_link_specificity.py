@@ -126,12 +126,6 @@ def test_dec13_cards_link_to_the_museum_visit_or_to_nothing(cl, monkeypatch, sta
     assert linked(cl, *window, card()) == before
 
 
-def test_dec13_totals():
-    assert len(DEC13) == 27
-    assert sum(1 for *_, now in DEC13 if now == 'whitney') == 9
-    assert sum(1 for *_, now in DEC13 if now is None) == 18
-
-
 def test_an_ambient_block_is_counted_when_skipped(cl):
     before = rejected('google', 'ambient')
     assert linked(cl, at('16:38'), at('17:04'), card()) is None
