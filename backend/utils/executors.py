@@ -347,10 +347,12 @@ from_segments_executor = MonitoredThreadPoolExecutor(
     thread_name_prefix="from-segments",
 )
 # Isolate read-only enrichment calls which can outlive their stage waiter.
+# Covers every active from_segments (8), ios_from_segments (4), and
+# macos_from_segments (8) worker plus headroom for abandoned reads.
 from_segments_enrichment_executor = MonitoredThreadPoolExecutor(
     name="from_segments_enrichment",
-    max_workers=8,
-    max_queue_size=4,
+    max_workers=20,
+    max_queue_size=8,
     wait_on_saturation=True,
     thread_name_prefix="from-segments-enrichment",
 )

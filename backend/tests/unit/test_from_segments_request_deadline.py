@@ -98,6 +98,58 @@ def test_enrichment_leaves_other_callers_on_their_own_thread(budget):
     assert call_from_segments_enrichment(threading.get_ident) == threading.get_ident()
 
 
+def test_enrichment_pool_covers_all_from_segments_workers():
+    upstream_workers = (
+        executors.from_segments_executor._max_workers
+        + executors.ios_from_segments_executor._max_workers
+        + executors.macos_from_segments_executor._max_workers
+    )
+    assert executors.from_segments_enrichment_executor._max_workers >= upstream_workers
+
+
+def test_eight_active_mac_enrichments_do_not_saturate_an_ios_enrichment(monkeypatch):
+    monkeypatch.setattr(request_deadline, 'FROM_SEGMENTS_REQUEST_BUDGET_SECONDS', 2.0)
+    mac_workers = executors.macos_from_segments_executor._max_workers
+    all_entered = threading.Barrier(mac_workers + 1)
+    release = threading.Event()
+    errors: list[BaseException] = []
+
+    def hold_enrichment() -> None:
+        async def run() -> None:
+            route_budget = from_segments_request_deadline()
+            await anext(route_budget)
+            try:
+                call_from_segments_enrichment(lambda: (all_entered.wait(timeout=5), release.wait(timeout=5)))
+            finally:
+                await route_budget.aclose()
+
+        try:
+            asyncio.run(run())
+        except BaseException as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=hold_enrichment) for _ in range(mac_workers)]
+    for thread in threads:
+        thread.start()
+    try:
+        all_entered.wait(timeout=5)
+
+        async def run_ios() -> str:
+            route_budget = from_segments_request_deadline()
+            await anext(route_budget)
+            try:
+                return call_from_segments_enrichment(lambda: 'ios-ok')
+            finally:
+                await route_budget.aclose()
+
+        assert asyncio.run(run_ios()) == 'ios-ok'
+    finally:
+        release.set()
+        for thread in threads:
+            thread.join(timeout=5)
+    assert errors == []
+
+
 def test_unset_budget_changes_nothing():
     assert request_deadline_remaining_seconds() is None
     assert request_deadline_exceeded() is False
