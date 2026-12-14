@@ -1,6 +1,7 @@
 """Prevent the prod values/live drift that would remove Parakeet HPA metrics."""
 
 import copy
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -531,14 +532,24 @@ def test_claimable_adapter_requires_complete_same_scrape_before_deduplication():
         assert CLAIMABLE_RULE['seriesQuery'] == admissible['seriesQuery']
         assert CLAIMABLE_RULE['name']['matches'] == admissible['name']['matches']
     query = CLAIMABLE_RULE['metricsQuery']
-    assert 'max by (namespace, worker_release)' in query
-    assert 'sum without (priority)' in query and 'count without (priority)' in query and '== 3' in query
-    assert query.count('priority=~"fresh|recent|deep"') == 4
+    branches = query.split('\nor\n')
+    assert len(branches) == 2
+    primary, fallback = branches
+    assert 'max by (namespace, worker_release)' in primary
+    assert 'omi_batch_pipeline_claimable_ready_units' in primary
+    assert 'omi_batch_pipeline_admissible_ready_units' not in primary
+    assert 'sum without (priority)' in primary and 'count without (priority)' in primary and '== 3' in primary
+    assert primary.count('priority=~"fresh|recent|deep"') == 2
     from utils.batch_pipeline import claimable_ready
 
-    assert f'claimable_refreshed_at_seconds{{<<.LabelMatchers>>}} < {claimable_ready.CAPACITY_TTL}' in query
-    assert f'claimable_census_at_seconds{{<<.LabelMatchers>>}} < {claimable_ready.CENSUS_TTL}' in query
-    assert 'capacity_refreshed_at_seconds{<<.LabelMatchers>>} < 60' in query and 'vector(0)' not in query
+    assert f'claimable_refreshed_at_seconds{{<<.LabelMatchers>>}} < {claimable_ready.CAPACITY_TTL}' in primary
+    assert f'claimable_census_at_seconds{{<<.LabelMatchers>>}} < {claimable_ready.CENSUS_TTL}' in primary
+    assert 'omi_batch_pipeline_admissible_ready_units' in fallback
+    assert 'omi_batch_pipeline_claimable_ready_units' not in fallback
+    assert 'capacity_refreshed_at_seconds{<<.LabelMatchers>>} < 60' in fallback
+    assert 'and on (namespace, worker_release)' in fallback and '== 3' in fallback
+    assert fallback.count('priority=~"fresh|recent|deep"') == 2
+    assert 'vector(0)' not in query
 
 
 @pytest.mark.parametrize('existing', [None, CLAIMABLE_RULE_LIVE, CLAIMABLE_RULE])
@@ -549,14 +560,19 @@ def test_claimable_upgrade_accepts_only_reviewed_rules(existing):
     assert expected_config(live) == normalized_config(_values_config())
 
 
-def test_claimable_rollback_preserves_consumed_metric():
+def test_claimable_rollback_requires_hpa_switch_before_downgrade():
     target, live, deployment, apiservices = _comparison_inputs()
     live['data']['config.yaml'] = target[0]['data']['config.yaml']
     config = yaml.safe_load(live['data']['config.yaml'])
     config['externalRules'][config['externalRules'].index(CLAIMABLE_RULE)] = CLAIMABLE_RULE_LIVE
     target[0]['data']['config.yaml'] = yaml.safe_dump(config)
-    hpas = {'items': [_live_hpa('prod', 'batch', _external_hpa_metric(CLAIMABLE_RULE['name']['as']))]}
-    assert rollback_errors(target, live, deployment, apiservices, hpas) == []
+    hpas_claimable = {'items': [_live_hpa('prod', 'batch', _external_hpa_metric(CLAIMABLE_RULE['name']['as']))]}
+    errors = rollback_errors(target, live, deployment, apiservices, hpas_claimable)
+    assert len(errors) == 1 and 'downgrades' in errors[0] and 'HOLD' in errors[0]
+    hpas_admissible = {
+        'items': [_live_hpa('prod', 'batch', _external_hpa_metric('omi_batch_pipeline_admissible_ready_units'))]
+    }
+    assert rollback_errors(target, live, deployment, apiservices, hpas_admissible) == []
 
 
 def test_claimable_upgrade_rejects_drift():
@@ -568,7 +584,7 @@ def test_claimable_upgrade_rejects_drift():
 
 
 def test_claimable_promql_deduplicates_and_rejects_incomplete_or_stale_sources(tmp_path):
-    promtool = shutil.which('promtool')
+    promtool = os.environ.get('PROMTOOL_BIN') or shutil.which('promtool')
     if not promtool:
         pytest.skip('local PromQL execution requires promtool')
     scope = 'namespace="prod",worker_release="batch"'

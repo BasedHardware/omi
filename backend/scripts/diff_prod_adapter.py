@@ -372,17 +372,33 @@ def rollback_errors(target, configmap, deployment, apiservices, hpas):
     maps = [obj for obj in target if obj['kind'] == 'ConfigMap' and 'config.yaml' in obj.get('data', {})]
     if len(maps) != 1:
         return ['Rollback target has no single adapter rules ConfigMap; HOLD the rollback']
-    target_names = _rule_names(yaml.safe_load(maps[0]['data']['config.yaml']))
-    live_names = _rule_names(yaml.safe_load(configmap['data']['config.yaml']))
+    target_config = yaml.safe_load(maps[0]['data']['config.yaml'])
+    live_config = yaml.safe_load(configmap['data']['config.yaml'])
+    target_names = _rule_names(target_config)
+    live_names = _rule_names(live_config)
     missing = live_names - target_names
     missing -= ROLLBACK_REMOVABLE_RULES
     if missing:
         errors.append(f'Rollback target drops live rules {sorted(missing)}; HOLD the rollback')
     # Only metrics the live adapter serves can gate the rollback: HPAs may
     # reference reviewed held-back rules before their rollout lands them.
-    unserved = (hpa_adapter_metric_names(hpas) & live_names) - target_names
+    consumed = hpa_adapter_metric_names(hpas)
+    unserved = (consumed & live_names) - target_names
     if unserved:
         errors.append(f'Rollback target drops rules live HPAs consume {sorted(unserved)}; HOLD the rollback')
+    claimable_name = CLAIMABLE_RULE['name']['as']
+    if claimable_name in consumed:
+        live_claimable = [
+            rule for rule in live_config.get('externalRules', []) if rule.get('name', {}).get('as') == claimable_name
+        ]
+        target_claimable = [
+            rule for rule in target_config.get('externalRules', []) if rule.get('name', {}).get('as') == claimable_name
+        ]
+        if live_claimable == [CLAIMABLE_RULE] and target_claimable == [CLAIMABLE_RULE_LIVE]:
+            errors.append(
+                f'Rollback target downgrades live HPA metric {claimable_name} to claimable-only selector; '
+                'switch the HPA back to admissible first and HOLD the rollback'
+            )
     deployments = [obj for obj in target if obj['kind'] == 'Deployment']
     live_args = deployment['spec']['template']['spec']['containers'][0]['args']
     if len(deployments) != 1 or deployments[0]['spec']['template']['spec']['containers'][0]['args'] != live_args:
