@@ -13,11 +13,12 @@ from fastapi.routing import APIRoute
 from database import users as users_db
 from routers import conversations as conversations_router
 from tests.unit.fixtures.gemini_errors import GEMINI_FREE_TIER_UNAVAILABLE, gemini_permission_denied
+from tests.unit.fixtures.openrouter_errors import openrouter_credits_exhausted
 from utils.byok import set_byok_uid, set_validated_byok_keys
 from utils.llm import byok_errors
 from utils.llm import conversation_topic as conversation_topic_llm
 from utils.llm.conversation_topic import ConversationTopic
-from utils.llm.gateway_error_contract import BYOK_INVALID_KEY_ERROR_DETAIL
+from utils.llm.gateway_error_contract import BYOK_INVALID_KEY_ERROR_DETAIL, BYOK_QUOTA_ERROR_DETAIL
 
 UID = 'uid-conversation-topic'
 
@@ -56,15 +57,24 @@ async def test_generate_topic_fails_closed_when_generation_returns_none(monkeypa
     assert exc.value.status_code == 502
 
 
-@pytest.mark.parametrize('byok', [True, False], ids=['gemini-byok', 'server-paid'])
-async def test_topic_gemini_permission_denied(monkeypatch, caplog, byok):
+@pytest.mark.parametrize('byok', [True, False], ids=['byok', 'server-paid'])
+@pytest.mark.parametrize(
+    ('provider', 'error_factory', 'detail', 'reason', 'private_text'),
+    [
+        ('gemini', gemini_permission_denied, BYOK_INVALID_KEY_ERROR_DETAIL, 'permission', GEMINI_FREE_TIER_UNAVAILABLE),
+        ('openrouter', openrouter_credits_exhausted, BYOK_QUOTA_ERROR_DETAIL, 'quota', 'Private billing details'),
+    ],
+)
+async def test_topic_provider_failure(monkeypatch, caplog, byok, provider, error_factory, detail, reason, private_text):
+    error = error_factory()
+    key = f'test-{provider}-key'
     path = '/v1/conversations/topic'
     app = FastAPI()
     app.include_router(conversations_router.router)
     route = next(route for route in app.routes if isinstance(route, APIRoute) and route.path == path)
 
     async def authenticated_user():
-        set_validated_byok_keys({'gemini': 'test-gemini-key'} if byok else {}, UID)
+        set_validated_byok_keys({provider: key} if byok else {}, UID)
         try:
             yield UID
         finally:
@@ -76,17 +86,18 @@ async def test_topic_gemini_permission_denied(monkeypatch, caplog, byok):
     notifications = []
     monkeypatch.setattr(byok_errors, '_send_byok_llm_error_notification', lambda *args: notifications.append(args))
 
+    requests = []
+
     def reject(_client, request, **kwargs):
-        assert request.url.host == 'generativelanguage.googleapis.com'
-        assert request.headers['authorization'] == 'Bearer test-gemini-key'
-        return httpx.Response(403, json=gemini_permission_denied().body, request=request)
+        requests.append((request.url.host, request.headers.get('authorization')))
+        return httpx.Response(error.status_code, json=error.body, request=request)
 
     if byok:
         monkeypatch.setattr(httpx.Client, 'send', reject)
     else:
 
         def reject_paid(_prompt, *, config):
-            raise gemini_permission_denied()
+            raise error
 
         monkeypatch.setattr(conversation_topic_llm, 'get_llm', lambda _: SimpleNamespace(invoke=reject_paid))
 
@@ -101,16 +112,21 @@ async def test_topic_gemini_permission_denied(monkeypatch, caplog, byok):
 
     if byok:
         assert response.status_code == 429
-        assert response.json() == {'detail': BYOK_INVALID_KEY_ERROR_DETAIL}
-        assert notifications == [(UID, 'gemini', 'permission')]
+        assert requests == [(error.request.url.host, f'Bearer {key}')]
+        assert response.json() == {'detail': detail}
+        assert notifications == [(UID, provider, reason)]
         assert not any(record.levelno >= logging.ERROR for record in caplog.records)
         # Provider selection emits its own telemetry before the provider responds.
         records = [record for record in caplog.records if not record.getMessage().startswith('omi_fallback_event ')]
         assert len(records) == 1
         assert records[0].levelno == logging.WARNING
         assert records[0].exc_info is None
-        assert 'failure_class=byok_invalid_key provider=gemini route=conversation_topic' in records[0].getMessage()
-        assert GEMINI_FREE_TIER_UNAVAILABLE not in caplog.text
+        assert (
+            f"byok=true failure_class={detail['code']} provider={provider} route=conversation_topic"
+            in records[0].getMessage()
+        )
+        assert private_text not in caplog.text
+        assert key not in caplog.text
     else:
         assert response.status_code == 502
         assert response.json() == {'detail': 'conversation_topic_failed'}

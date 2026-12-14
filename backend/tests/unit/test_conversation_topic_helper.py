@@ -9,7 +9,8 @@ import pytest
 
 from database import users as users_db
 from tests.unit.fixtures.gemini_errors import gemini_permission_denied
-from utils.byok import set_byok_uid, set_validated_byok_keys
+from tests.unit.fixtures.openrouter_errors import openrouter_credits_exhausted
+from utils.byok import set_byok_keys, set_byok_uid, set_validated_byok_keys
 from utils.llm import conversation_topic
 
 
@@ -150,6 +151,29 @@ def test_gemini_byok_rejection_surfaces_typed_failure(monkeypatch):
             conversation_topic.generate_conversation_topic(
                 'uid', 'some transcript that is long enough to clear the deterministic word floor'
             )
+    finally:
+        set_validated_byok_keys({}, 'uid')
+        set_byok_uid(None)
+
+
+@pytest.mark.parametrize('validated', [True, False], ids=['validated', 'unvalidated'])
+def test_openrouter_credits_require_validated_key(monkeypatch, validated):
+    def reject(_prompt, *, config):
+        raise openrouter_credits_exhausted()
+
+    monkeypatch.setattr(conversation_topic, 'get_llm', lambda _: SimpleNamespace(invoke=reject))
+    keys = {'openrouter': 'test-openrouter-key'}
+    transcript = 'some transcript that is long enough to clear the deterministic word floor'
+    if validated:
+        set_validated_byok_keys(keys, 'uid')
+    else:
+        set_byok_keys(keys)
+    try:
+        if validated:
+            with pytest.raises(conversation_topic.ConversationTopicByokQuotaError):
+                conversation_topic.generate_conversation_topic('uid', transcript)
+        else:
+            assert conversation_topic.generate_conversation_topic('uid', transcript) is None
     finally:
         set_validated_byok_keys({}, 'uid')
         set_byok_uid(None)
