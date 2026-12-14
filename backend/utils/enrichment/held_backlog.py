@@ -72,7 +72,9 @@ def reserve(row: dict, client, transaction, *, now: float) -> bool:
         or not re.fullmatch('[a-f0-9]{64}', proof)
         or not finite_number(expires)
         or expires <= now
-        or not all(type(value) is int for value in (overhead, reserved, charge))
+        or type(overhead) is not int
+        or type(reserved) is not int
+        or type(charge) is not int
         or min(overhead, charge) <= 0
         or reserved < 0
         or overhead + reserved + charge > PILOT_CAP_MICRO_USD

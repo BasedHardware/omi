@@ -13,7 +13,7 @@ are hidden and their builder writes the visible notes.
 """
 
 import math
-from typing import Any
+from typing import Any, TypeGuard
 
 from config import reliability_experiments
 
@@ -23,7 +23,7 @@ FLAG = reliability_experiments.HELD_BACKLOG_SUMMARIES_FLAG_KEY
 MERGE_HELD_SECONDS = 24 * 3600
 
 
-def finite_number(value: object) -> bool:
+def finite_number(value: object) -> TypeGuard[int | float]:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
