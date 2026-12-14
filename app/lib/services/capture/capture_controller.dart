@@ -2537,7 +2537,11 @@ class CaptureController extends ChangeNotifier
 
         if (blePayload != null &&
             codec == BleAudioCodec.opusFS320 &&
-            _journalPacket(packetIndex, snapshot[2], blePayload)) return;
+            _journalPacket(packetIndex, snapshot[2], blePayload)) {
+          // The journal owns custody, but preview and live words still observe the frame.
+          _captureFrameListeners.emit(blePayload, null);
+          return;
+        }
         final socket = _socket;
         if (_socketHealthRecordingId case final id? when frames.isNotEmpty) {
           _sampleBackgroundSocketHealth(socket, id);

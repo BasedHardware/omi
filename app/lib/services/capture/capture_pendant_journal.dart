@@ -50,9 +50,12 @@ extension _PendantJournalCapture on CaptureController {
 
   bool _journalPacket(int counter, int fragment, List<int> payload) {
     final barrier = _pendingEnd;
-    final exact = barrier?.barrier == EndBarrier.pendantMarker && barrier?.targetPacket == counter;
+    final exact = barrier != null &&
+        barrier.barrier == EndBarrier.pendantMarker &&
+        barrier.targetPacket != null &&
+        barrier.closedBy(counter);
     final accepted = PendantJournal.instance.append(this, counter, fragment, payload, end: exact);
-    if (accepted && exact) barrier?.complete(EndLane.pending);
+    if (accepted && exact) barrier.complete(EndLane.pending);
     return accepted;
   }
 }
