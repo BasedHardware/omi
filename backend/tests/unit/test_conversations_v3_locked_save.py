@@ -164,7 +164,7 @@ async def test_opening_a_conversation_does_not_wait_for_a_long_save(closure, mon
     async def wait_for(work, timeout):
         allowed.append(timeout)
         assert await asyncio.to_thread(halfway.wait, 10)
-        return await real_wait(work, timeout=0.01)  # the eight seconds are over while batch nine is still to come
+        return await real_wait(work, timeout=0.5)  # ends for certain: batch nine waits for the answer
 
     with monkeypatch.context() as patched:
         patched.setattr(routes, '_get_valid_conversation_by_id', lambda *a: dict(row))
