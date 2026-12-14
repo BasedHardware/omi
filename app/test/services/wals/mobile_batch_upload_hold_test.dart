@@ -251,7 +251,6 @@ void main() {
         enabled: () => enabled,
         wake: () => wakes++,
         now: () => _start.add(time.elapsed),
-        foreground: false,
         refreshFlags: () async {
           refreshes.add(time.elapsed);
           if (refreshes.length == 2) {
@@ -259,7 +258,7 @@ void main() {
             enabled = false;
           }
         },
-      );
+      )..setPreview(true);
       final file = _wal(1, 7);
       _publish(hold, file);
       time.elapse(const Duration(seconds: 59));
@@ -267,6 +266,7 @@ void main() {
       time.elapse(const Duration(seconds: 1));
       expect(refreshes, [Duration.zero, const Duration(minutes: 1)]);
       expect(hold.isHeld(file), isTrue);
+      expect(wakes, 0);
 
       disableRefresh.complete();
       time.flushMicrotasks();
@@ -311,16 +311,20 @@ void main() {
   for (final (seconds, count, firstBatchSize) in [(55, 6, 5), (14, 22, 20)]) {
     test('one hold release drains every file with $firstBatchSize files in the first bounded request', () {
       fakeAsync((time) {
+        var wakes = 0;
         final hold = MobileBatchUploadHold(
           enabled: () => true,
-          wake: () {},
+          wake: () => wakes++,
           now: () => _start.add(time.elapsed),
-          foreground: false,
-        );
+        )..setPreview(true);
         final files = [for (var i = 0; i < count; i++) _wal(i, seconds)];
-        for (final file in files) {
+        for (final file in files.take(count - 1)) {
           _publish(hold, file);
         }
+        expect(wakes, 0);
+        expect(files.take(count - 1).every(hold.isHeld), isTrue);
+        _publish(hold, files.last);
+        expect(wakes, 1);
         final pending = files.where((file) => !hold.isHeld(file)).toList();
         expect(pending, hasLength(count));
         final now = _start.millisecondsSinceEpoch ~/ 1000 + count;
