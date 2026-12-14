@@ -309,11 +309,11 @@ func TestCombinedHTTP(t *testing.T) {
 	t.Setenv("SPACES_SYNC_API_ENABLED", "false")
 	for _, mode := range []string{"read-only", "all"} {
 		t.Run(mode, func(t *testing.T) {
-			if mode == "all" {
-				t.Setenv("APID_DATABASE_URL", audioDatabase(t))
-			} else {
-				t.Setenv("APID_DATABASE_URL", "invalid")
-			}
+			// Read-only serving opens the session database only for synchttp-receipts-wait.
+			t.Setenv("APID_DATABASE_URL", audioDatabase(t))
+			// Each boot reads the flag store afresh: admit the viewer in one mode only.
+			admitted := mode == "read-only"
+			receiptWaitRule(t, bench, uid, admitted)
 			var names []string
 			for _, d := range registeredUnits() {
 				if mode == "all" || d.Mode == ModeReadOnly || d.Reads != nil {
@@ -371,6 +371,7 @@ func TestCombinedHTTP(t *testing.T) {
 				t.Fatalf("subscription: %s", sub)
 			}
 			apidRequest(t, client, "POST", base+"/v1/users/processing-backlog/process", "", want)
+			checkReceiptWait(t, client, base, token, uid, admitted)
 		})
 	}
 }

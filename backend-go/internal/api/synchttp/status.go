@@ -125,12 +125,15 @@ func backstop(version string) bool {
 	return err == nil && (a > 1 || a == 1 && (b > 0 || d >= 601))
 }
 
+// ReceiptLongPoll is the flag-store rule that opens receipts/wait for an account.
+const ReceiptLongPoll = "receipt_long_poll"
+
 func (p Ports) wait(ctx context.Context, c apix.Call, in apix.Input) output {
 	requested, polls, o := waitFields(in.Body)
 	if o.Status != 0 {
 		return o
 	}
-	if !p.ReceiptWait {
+	if !p.ReceiptWait || p.Gate != nil && !p.Gate.Enabled(ctx, c, ReceiptLongPoll) {
 		return detail(404, "Not Found")
 	}
 	if o := p.throttle(ctx, c, "Receipt requests too frequent", true); o.Status != 0 {
