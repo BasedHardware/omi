@@ -1064,6 +1064,12 @@ async def _after_projection(
         metrics.safe_metric(lambda: metrics.FINISH_HELD.inc())
         at = max(min(holds), now + timedelta(minutes=1))
         await wakes.add(at, partial(enqueue, uid, source='self_hold', at=at))
+    copies = [r[outline.COPY_HOLD] for r in recordings.values() if r.get(outline.COPY_HOLD) is not None]
+    if copies and not derive:
+        # An upload copy held for its live capture's transcript groups when its wait ends, even if none lands.
+        metrics.safe_metric(lambda: metrics.COPY_HELD.inc(len(copies)))
+        at = max(min(copies), now + timedelta(minutes=1))
+        await wakes.add(at, partial(enqueue, uid, source='self_hold', at=at))
     settling = [r[outline.SETTLE_UNTIL] for r in recordings.values() if r.get(outline.SETTLE_UNTIL) is not None]
     unscheduled = False  # a settlement wake that could not be created: the pass reports more work
     dues = []  # settlement deadlines given their own task

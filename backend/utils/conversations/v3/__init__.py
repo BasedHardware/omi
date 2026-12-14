@@ -101,8 +101,8 @@ class SiblingReads:
 
 
 def preview_wakes(rows, recordings, now: datetime | None = None) -> dict[str, datetime]:
-    """Keep one recording pending per preview, each source a held Finish waits on, and each source of a
-    settling older stretch, until its deadline."""
+    """Keep one recording pending per preview, each source a held Finish waits on, each held upload copy, and each
+    source of a settling older stretch, until its deadline."""
     wakes: dict[str, datetime] = {}
     for row in rows:
         due = row.get('_v3_preview_due_at')
@@ -119,11 +119,13 @@ def preview_wakes(rows, recordings, now: datetime | None = None) -> dict[str, da
         if rid is not None:
             wakes[rid] = min(due, wakes.get(rid, due))
     # A held Finish keeps its own recording, and every source whose speech after the cut waits, pending
-    # until the hold ends (outline.HOLD_UNTIL): the next load still finds the cut and that speech.
+    # until the hold ends (outline.HOLD_UNTIL): the next load still finds the cut and that speech. So does an upload
+    # copy held for its live capture's transcript (outline.COPY_HOLD): the landing's pass or the deadline plans it.
     for rid, recording in recordings.items():
-        due = recording.get('_v3_hold_until')
-        if isinstance(due, datetime) and not recording.get('deleted'):
-            wakes[rid] = min(due, wakes.get(rid, due))
+        for key in ('_v3_hold_until', '_v3_copy_hold_until'):
+            due = recording.get(key)
+            if isinstance(due, datetime) and not recording.get('deleted'):
+                wakes[rid] = min(due, wakes.get(rid, due))
     # An older stretch left out while its speech settles (outline.SETTLE_UNTIL) keeps its sources pending until then.
     # One held past its deadline (an unloaded pending sibling) is looked at again SETTLE_RETRY after ``now`` instead of
     # heading every page: rotated on its own, before it meets the source's other wakes, so it never moves an earlier
