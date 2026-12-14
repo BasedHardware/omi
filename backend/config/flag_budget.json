@@ -1345,6 +1345,11 @@
       "review_by": "2026-12-06",
       "reason": "Production-use review and keep-or-retire decision due December 3 at 16:00 UTC, tracked on SCA-3850."
     },
+    "CLOUD_ADMISSION_GATE_ENABLED": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2026-12-26",
+      "registry": "config/feature-flags.yaml"
+    },
     "BATCH_RESULT_PROTOCOL_GUARD_ENABLED": {
       "owner": "pipeline-driver",
       "review_by": "2026-12-17",

@@ -327,7 +327,7 @@
     "@mergeConversations": {
         "description": "Merge dialog title"
     },
-    "mergeConversationsMessage": "ಇದು {count} ಸಂವಾದನ್ನು ಒಂದಾಗಿ ಸಂಯೋಜಿಸುತ್ತದೆ. ಎಲ್ಲಾ ವಿಷಯವಸ್ತುಗಳು ಮರ್ಜ್ ಮತ್ತು ಪುನರ್ನಿರ್ಮಾಣ ಮಾಡಲಾಗುತ್ತದೆ.",
+    "mergeConversationsMessage": "ಇದು {count} ಸಂವಾದಗಳನ್ನು ಒಂದಾಗಿ ಸಂಯೋಜಿಸುತ್ತದೆ. ಮೂಲ ಸಂವಾದಗಳನ್ನು ಅಳಿಸಲಾಗುತ್ತದೆ ಮತ್ತು ಅವುಗಳನ್ನು ಮರುಸ್ಥಾಪಿಸಲು ಸಾಧ್ಯವಿಲ್ಲ.",
     "@mergeConversationsMessage": {
         "description": "Merge confirmation message",
         "placeholders": {
@@ -12297,7 +12297,7 @@
     "firstMemoryFreeTalkPhone": "ಮಾತನಾಡಲು ಪ್ರಾರಂಭಿಸಿ. ಸದ್ಯಕ್ಕೆ Omi ನಿಮ್ಮ ಫೋನ್ ಮೂಲಕ ಆಲಿಸುತ್ತದೆ.",
     "consentPromiseEncrypted": "ಕಳುಹಿಸುವಾಗ ಮತ್ತು ಸಂಗ್ರಹಿಸುವಾಗ ಎನ್‌ಕ್ರಿಪ್ಟ್ ಮಾಡಲಾಗುತ್ತದೆ.",
     "deviceUploadingQueue": "{duration} ಅಪ್‌ಲೋಡ್ ಆಗುತ್ತಿದೆ",
-    "voiceProfileRecordingInProgress": "Omi ಈಗ ಸಂಭಾಷಣೆಯನ್ನು ರೆಕಾರ್ಡ್ ಮಾಡುತ್ತಿದೆ. ಅದನ್ನು ಮೊದಲು ಮುಗಿಸಿ, ನಂತರ Omi ಗೆ ನಿಮ್ಮ ಧ್ವನಿಯನ್ನು ಕಲಿಸಲು ಹಿಂತಿರುಗಿ.",
+    "voiceProfileRecordingInProgress": "Omi ಈಗ ಸಂಭಾಷಣೆಯನ್ನು ರೆಕಾರ್ಡ್ ಮಾಡುತ್ತಿದೆ. ಮುಖಪುಟದ ಮೇಲ್ಭಾಗದಲ್ಲಿ ಅದನ್ನು ತೆರೆಯಿರಿ ಮತ್ತು “ಸಂವಾದ ಆತೊಡೆತು” ಟ್ಯಾಪ್ ಮಾಡಿ, ನಂತರ Omi ಗೆ ನಿಮ್ಮ ಧ್ವನಿಯನ್ನು ಕಲಿಸಲು ಹಿಂತಿರುಗಿ.",
     "speakerClipStop": "ಕ್ಲಿಪ್ ನಿಲ್ಲಿಸಿ",
     "localAudioKeepAlwaysSubtitle": "ಎಲ್ಲಾ ರೆಕಾರ್ಡಿಂಗ್‌ಗಳು ಈ ಫೋನ್‌ನಲ್ಲೇ ಇರುತ್ತವೆ.",
     "firstMemoryTranscriptPlaceholder": "ನೀವು ಮಾತನಾಡುವಾಗ ನಿಮ್ಮ ಮಾತುಗಳು ಇಲ್ಲಿ ಕಾಣಿಸುತ್ತವೆ.",
@@ -12617,6 +12617,11 @@
     "homeSampleConversationLine1": "ನಮಸ್ಕಾರ, ದಂತ ಚಿಕಿತ್ಸಾಲಯದಿಂದ ಕರೆ ಮಾಡುತ್ತಿದ್ದೇವೆ. ನಿಮ್ಮ ಗುರುವಾರದ ಸ್ವಚ್ಛತೆಯ ಸಮಯವನ್ನು ಬದಲಾಯಿಸಬೇಕಿದೆ.",
     "homeSampleConversationLine2": "ಶುಕ್ರವಾರ ಆಗಬಹುದು. ನೋಡಿ ಮತ್ತೆ ಕರೆ ಮಾಡುತ್ತೇನೆ.",
     "homeSampleConversationLine3": "ಸರಿ. ಶುಕ್ರವಾರ 10 ಗಂಟೆ ಖಾಲಿ ಇದೆ. ಬುಧವಾರದೊಳಗೆ ಕರೆ ಮಾಡಿ, ನಾವು ಅದನ್ನು ಉಳಿಸುತ್ತೇವೆ.",
+    "phoneOnlySavePreparing": "ಸಿದ್ಧಪಡಿಸಲಾಗುತ್ತಿದೆ {done}/{total}",
+    "phoneOnlySavePartial": "ಉಳಿಸಲಾಗಿದೆ: {saved}/{total} ಫೈಲ್‌ಗಳು. ಓದಲಾಗದವು: {failed}.",
+    "phoneOnlySaveNoSpace": "ಸಾಕಷ್ಟು ಖಾಲಿ ಸ್ಥಳವಿಲ್ಲ. ಈ ಆಡಿಯೊ ಉಳಿಸಲು ಸುಮಾರು {gigabytes} GB ಖಾಲಿ ಸ್ಥಳ ಬೇಕು.",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{1 ರೆಕಾರ್ಡಿಂಗ್ ಅನ್ನು ನಿಮ್ಮ ಖಾತೆಗೆ ಹೊಂದಿಸಲು ಸಾಧ್ಯವಿಲ್ಲ} other{{count} ರೆಕಾರ್ಡಿಂಗ್‌ಗಳನ್ನು ನಿಮ್ಮ ಖಾತೆಗೆ ಹೊಂದಿಸಲು ಸಾಧ್ಯವಿಲ್ಲ}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{ಇದು ಈ ಫೋನ್‌ನಲ್ಲಿ ಬಳಸಿದ ಬೇರೆ ಖಾತೆಯದ್ದಾಗಿರಬಹುದು.} other{ಇವು ಈ ಫೋನ್‌ನಲ್ಲಿ ಬಳಸಿದ ಬೇರೆ ಖಾತೆಯವಾಗಿರಬಹುದು.}}",
     "phoneOnlyDownloadAll": "ಎಲ್ಲವನ್ನೂ ಡೌನ್‌ಲೋಡ್ ಮಾಡಿ",
     "captureCheckSttKey": "API ಕೀ ಪರಿಶೀಲಿಸಿ",
     "captureSttAudioRefused": "ಕೆಲವು ಆಡಿಯೋ ಪ್ರತಿಲಿಪಿಗೊಂಡಿಲ್ಲ",

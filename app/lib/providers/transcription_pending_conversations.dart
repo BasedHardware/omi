@@ -32,14 +32,17 @@ class TranscriptionPendingConversations {
   }
 
   /// Whether [conversation] shows "Not transcribed yet" instead of a summary retry: the server
-  /// copy says its transcription wait ran out, or a retry was just answered 409.
+  /// copy says its wait expired or has a failure receipt, or a retry was just answered 409.
   static bool shows(ServerConversation conversation) =>
-      conversation.transcriptionWait == overdueWait || contains(conversation.id);
+      conversation.transcriptionWait == overdueWait ||
+      conversation.transcriptionWait == failedWait ||
+      contains(conversation.id);
 
   /// `transcription_wait` on a server copy whose audio is kept and still awaiting transcription.
   static const overdueWait = 'overdue';
+  static const failedWait = 'failed';
 
-  /// The English title the server synthesizes on reads for an overdue hold:
+  /// The English title the server synthesizes on reads for an expired or failed hold:
   /// backend/utils/conversations/transcribing_hold.py `transcription_presentation` (~49), pinned by
   /// backend/tests/unit/test_transcription_pending_retry.py. The hold projection applies only to
   /// rows with no stored or user title, so on such a row this text is never a title someone gave it.

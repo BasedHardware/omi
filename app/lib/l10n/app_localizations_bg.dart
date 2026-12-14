@@ -292,7 +292,7 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'Това ще комбинира $count разговора в един. Всичко съдържание ще бъде обединено и регенерирано.';
+    return 'Това ще комбинира $count разговора в един. Оригиналните разговори ще бъдат изтрити и не могат да бъдат възстановени.';
   }
 
   @override
@@ -15993,7 +15993,7 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'В момента Omi записва разговор. Завършете го първо, след което се върнете, за да научите Omi на гласа си.';
+      'В момента Omi записва разговор. Отворете го най-горе в „Начало“ и докоснете „Край на разговор“, след което се върнете, за да научите Omi на гласа си.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -17245,6 +17245,58 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'Добре. Петък в 10 е свободно. Обадете се до сряда и ще го запазим.';
+
+  @override
+  String phoneOnlySavePreparing(int done, int total) {
+    final intl.NumberFormat doneNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String doneString = doneNumberFormat.format(done);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+
+    return 'Подготовка $doneString от $totalString';
+  }
+
+  @override
+  String phoneOnlySavePartial(int saved, int total, int failed) {
+    final intl.NumberFormat savedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String savedString = savedNumberFormat.format(saved);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+    final intl.NumberFormat failedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String failedString = failedNumberFormat.format(failed);
+
+    return 'Запазени: $savedString от $totalString файла. Не можаха да бъдат прочетени: $failedString.';
+  }
+
+  @override
+  String phoneOnlySaveNoSpace(int gigabytes) {
+    final intl.NumberFormat gigabytesNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String gigabytesString = gigabytesNumberFormat.format(gigabytes);
+
+    return 'Няма достатъчно свободно място. За запазване на този звук са нужни около $gigabytesString ГБ.';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count записа не могат да бъдат свързани с профила ви',
+      one: '1 запис не може да бъде свързан с профила ви',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Може да са от друг профил, използван на този телефон.',
+      one: 'Може да е от друг профил, използван на този телефон.',
+    );
+    return '$_temp0';
+  }
 
   @override
   String get phoneOnlyDownloadAll => 'Изтегли всички';

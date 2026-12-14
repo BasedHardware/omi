@@ -473,7 +473,6 @@ def test_campaign_off_subscription_writer_round_trips_paid_since_at_user_level(m
     monkeypatch.setattr(users_db, 'db', Client())
     monkeypatch.setattr(users_db, 'invalidate_subscription', lambda _uid: None)
     monkeypatch.setenv(guarantee.FIRST_WEEK_ENABLED_ENV, 'true')
-    monkeypatch.setattr('config.referral_campaign.campaign_enabled', lambda: False)
 
     users_db.update_user_subscription.__wrapped__(
         'uid',
@@ -566,7 +565,6 @@ def test_subscription_writer_preserves_trial_origin_through_past_due(monkeypatch
     monkeypatch.setattr(users_db, 'run_transactional', lambda _client, function, **_kwargs: function(Transaction()))
     monkeypatch.setattr(users_db, 'db', Client())
     monkeypatch.setattr(users_db, 'invalidate_subscription', lambda _uid: None)
-    monkeypatch.setattr('config.referral_campaign.campaign_enabled', lambda: False)
     monkeypatch.setenv(guarantee.FIRST_WEEK_ENABLED_ENV, 'true')
 
     def write(payment_status, *, paid_since=None, period_start=PAID):
@@ -623,7 +621,6 @@ def test_campaign_off_flag_off_writer_keeps_subscription_payload_unchanged(monke
 
     monkeypatch.setattr(users_db, 'db', Client())
     monkeypatch.setattr(users_db, 'invalidate_subscription', lambda _uid: None)
-    monkeypatch.setattr('config.referral_campaign.campaign_enabled', lambda: False)
     monkeypatch.setenv(guarantee.FIRST_WEEK_ENABLED_ENV, 'false')
     incoming = {
         'plan': 'unlimited',

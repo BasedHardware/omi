@@ -710,7 +710,7 @@ def _run(uid, conversation, receipt, load_prints, apply, failure_context: UnitFa
     deadline = time.monotonic() + 600
     # Independent byte/time bounds and three artifacts per admitted unit
     # (result, staged audio, retained source). Reference RPCs share the deadline.
-    read_budget = ArtifactReadBudget(min(deadline, time.monotonic() + 180), 320 * 1024 * 1024, 3 * MAX_UNITS)
+    read_budget = ArtifactReadBudget(deadline, 320 * 1024 * 1024, 3 * MAX_UNITS)
     diagnostics = {}
     stream = _units(
         uid, conversation, read_budget, deadline=deadline, diagnostics=diagnostics, failure_context=failure_context

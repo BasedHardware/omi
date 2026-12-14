@@ -60,7 +60,7 @@ func TestReservedSendsRefuseOwnerKeysWithoutNetworkOrLeak(t *testing.T) {
 // managed key and never with any owner key.
 func TestReservedSendsUseTheManagedCredential(t *testing.T) {
 	t.Parallel()
-	var seen atomic.Int32
+	var seen, removed atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seen.Add(1)
 		got := r.Header.Get("X-API-Key") + r.Header.Get("Authorization")
@@ -79,6 +79,9 @@ func TestReservedSendsUseTheManagedCredential(t *testing.T) {
 		case "GET /transcriptions/0b8a1c1e-58c7-4d65-9d44-8f1b0f0e6d11/transcript":
 			body = `{"text":"hi","tokens":[{"text":"hi","start_ms":0,"end_ms":500,"speaker":"1","is_final":true}]}`
 		default:
+			if r.Method == http.MethodDelete {
+				removed.Add(1)
+			}
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
@@ -94,8 +97,16 @@ func TestReservedSendsUseTheManagedCredential(t *testing.T) {
 		t.Fatalf("modulate managed send = %+v, %v", got, err)
 	}
 	soniox := &ReservedSoniox{origin: server.URL, key: byokManagedKey, http: server.Client(), clock: clock.Fixed{}}
-	if got, err := soniox.SendReserved(t.Context(), a, in); err != nil || len(got.Utterances) != 1 {
+	got, err := soniox.SendReserved(t.Context(), a, in)
+	if err != nil || len(got.Utterances) != 1 {
 		t.Fatalf("soniox managed send = %+v, %v", got, err)
+	}
+	if removed.Load() != 0 || got.Release == nil {
+		t.Fatal("Soniox must leave cleanup to the receipt holder")
+	}
+	got.Release()
+	if removed.Load() != 2 {
+		t.Fatal("expected both transcription and file cleanup")
 	}
 	if seen.Load() < 2 {
 		t.Fatalf("vendor saw %d requests", seen.Load())

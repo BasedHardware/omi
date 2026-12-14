@@ -111,12 +111,12 @@ DEFAULT_LEASE_SECONDS = 1500
 DEFAULT_RECONCILE_STALE_SECONDS = 300
 LIVE_ARCHIVE_UNCOMMITTED = 'live_archive_uncommitted'
 LIVE_ARCHIVE_RECHECK_INTERVAL = timedelta(seconds=10)
-# Past this bound an uncommitted archive takes the counted not-closed retry again.
-LIVE_ARCHIVE_MAX_WAIT = timedelta(minutes=10)
-
-
-class LiveArchiveWaitExpired(Exception):
-    """The live archive stayed uncommitted for LIVE_ARCHIVE_MAX_WAIT; the job was not written."""
+LIVE_ARCHIVE_FAST_RECHECK_WINDOW = timedelta(minutes=10)
+LIVE_ARCHIVE_SLOW_RECHECK_INTERVAL = timedelta(minutes=1)
+# A socket silent for an hour rarely commits. Minutely rechecks of those jobs would fill the
+# reconcile passes and hold up every other due retry.
+LIVE_ARCHIVE_SLOW_RECHECK_WINDOW = timedelta(hours=1)
+LIVE_ARCHIVE_IDLE_RECHECK_INTERVAL = timedelta(hours=1)
 
 
 OWNERSHIP_RECHECK_INTERVAL = timedelta(hours=1)
@@ -1031,6 +1031,15 @@ def _claim_finalization_job_txn(
         return _claim_result('blocked_byok')
     if int(job.get('dispatch_generation') or 1) != dispatch_generation:
         return _claim_result('stale_generation')
+    if (
+        count_worker_claim
+        and status == 'queued'
+        and job.get('last_failure_code') == LIVE_ARCHIVE_UNCOMMITTED
+        and not isinstance(job.get('dispatch_requested_at'), datetime)
+    ):
+        # Reconciliation owns redispatch after an archive wait. ACK duplicates
+        # of the delivery that yielded instead of letting them bypass the wait.
+        return _claim_result('not_actionable')
     if job.get('finalization_waiting_on_owner'):
         return _claim_result('not_actionable')
     if job.get('sync_revision_waiting') and not (
@@ -1776,13 +1785,16 @@ def _mark_finalization_retryable_txn(
     park = failure_code == FINALIZATION_OWNER_REFUSAL and not count_attempt and ownership_target_id is not None
     waiting_for_archive = failure_code == LIVE_ARCHIVE_UNCOMMITTED and not count_attempt
     wait_started = parse_timestamp(job.get('live_archive_wait_started_at')) or now
-    if waiting_for_archive and now >= wait_started + LIVE_ARCHIVE_MAX_WAIT:
-        raise LiveArchiveWaitExpired(failure_code)
     retry_after = get_finalization_reconcile_stale_after()
     if park:
         retry_after = OWNERSHIP_RECHECK_INTERVAL
     elif waiting_for_archive:
-        retry_after = LIVE_ARCHIVE_RECHECK_INTERVAL
+        if now < wait_started + LIVE_ARCHIVE_FAST_RECHECK_WINDOW:
+            retry_after = LIVE_ARCHIVE_RECHECK_INTERVAL
+        elif now < wait_started + LIVE_ARCHIVE_SLOW_RECHECK_WINDOW:
+            retry_after = LIVE_ARCHIVE_SLOW_RECHECK_INTERVAL
+        else:
+            retry_after = LIVE_ARCHIVE_IDLE_RECHECK_INTERVAL
     transaction.update(
         job_ref,
         {

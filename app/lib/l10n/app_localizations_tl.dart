@@ -292,7 +292,7 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'Ito ay pagsasama ng $count pag-uusap sa isa. Lahat ng nilalaman ay pagsasama at muling bubuo.';
+    return 'Pagsasamahin nito ang $count pag-uusap sa isa. Buburahin ang mga orihinal na pag-uusap at hindi na maibabalik.';
   }
 
   @override
@@ -16072,7 +16072,7 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Nagre-record ng pag-uusap ang Omi ngayon. Tapusin muna ito, saka bumalik para ituro sa Omi ang boses mo.';
+      'Nagre-record ng pag-uusap ang Omi ngayon. Buksan ito sa itaas ng Home at i-tap ang “Tapusin ang Pag-uusap”, saka bumalik para ituro sa Omi ang boses mo.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -17329,6 +17329,58 @@ class AppLocalizationsTl extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'Sige po. Bakante ang Biyernes ng 10. Tumawag po kayo bago mag-Miyerkules at itatabi namin.';
+
+  @override
+  String phoneOnlySavePreparing(int done, int total) {
+    final intl.NumberFormat doneNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String doneString = doneNumberFormat.format(done);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+
+    return 'Inihahanda ang $doneString sa $totalString';
+  }
+
+  @override
+  String phoneOnlySavePartial(int saved, int total, int failed) {
+    final intl.NumberFormat savedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String savedString = savedNumberFormat.format(saved);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+    final intl.NumberFormat failedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String failedString = failedNumberFormat.format(failed);
+
+    return 'Na-save ang $savedString sa $totalString file. Hindi nabasa ang $failedString.';
+  }
+
+  @override
+  String phoneOnlySaveNoSpace(int gigabytes) {
+    final intl.NumberFormat gigabytesNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String gigabytesString = gigabytesNumberFormat.format(gigabytes);
+
+    return 'Kulang ang libreng espasyo. Kailangan ng mga $gigabytesString GB na libreng espasyo para i-save ang audio na ito.';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Hindi maitugma sa account mo ang $count recording',
+      one: 'Hindi maitugma sa account mo ang 1 recording',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Maaaring galing ang mga ito sa ibang account na ginamit sa teleponong ito.',
+      one: 'Maaaring galing ito sa ibang account na ginamit sa teleponong ito.',
+    );
+    return '$_temp0';
+  }
 
   @override
   String get phoneOnlyDownloadAll => 'I-download lahat';

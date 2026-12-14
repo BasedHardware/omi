@@ -31,6 +31,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Callable, Mapping
 
+from config.policy.kill_switches import cloud_admission_enabled
 from config.support_credit import FIELD, MAX_EXPIRES_DAYS, enabled
 
 
@@ -111,12 +112,13 @@ def remaining_by_grant(
     ``month_used`` returns a past month's ``transcription_seconds`` and raises
     when it cannot be read; it is called at most once per past month. A past
     month's plan is unknown, so it uses the smallest allowance recorded by a
-    grant live that month (more overage, never less).
+    grant live that month. Cloud admission also caps it at today’s allowance.
     """
     remaining = {grant.action_id: grant.seconds for grant in grants}
     if not grants:
         return remaining
     current = month_of(now)
+    cap_past_allowance = cloud_admission_enabled()
     for month in _months(month_of(grants[0].granted_at), current):
         start, end = month_bounds(month)
         live = [grant for grant in grants if grant.granted_at < end and grant.expires_at > start]
@@ -126,6 +128,8 @@ def remaining_by_grant(
             used, allowance = current_used, current_allowance
         else:
             used, allowance = month_used(month), min(grant.allowance_seconds for grant in live)
+            if cap_past_allowance:
+                allowance = min(current_allowance, allowance)
         _charge(live, remaining, used=used, allowance=allowance, month_start=start, now=now)
     return remaining
 
@@ -265,3 +269,14 @@ def after_plan(uid: str, raw: Any = UNREAD, *, used: int, allowance: int, now: f
     if usable <= 0:
         return None
     return TranscriptionAllowance('managed', usable, REASON, limit_seconds=allowance)
+
+
+def balance(uid: str, grants: list[Grant], *, used: int, allowance: int, now: float) -> int:
+    left = remaining_by_grant(
+        grants,
+        now=now,
+        current_used=used,
+        current_allowance=allowance,
+        month_used=lambda month: past_month_used(uid, month),
+    )
+    return usable_seconds(grants, left, now)

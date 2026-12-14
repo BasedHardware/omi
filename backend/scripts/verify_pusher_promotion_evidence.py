@@ -60,6 +60,7 @@ CONTRACT_FILES = (
 # Runtime env is compared semantically through the shared Pusher projection.
 CONTROL_PATHS = (
     "backend/scripts",
+    "backend/cloud-run-guard.json",
     "backend/config/memory_rollout.py",
     # Pure policy modules imported by the deployment validators/renderers.
     "backend/config/prerecorded_stt.py",
