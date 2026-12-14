@@ -343,8 +343,8 @@ def test_live_title_write_checks_transactional_deletion_marker(strict, wipe_stat
     if title:
         row[policy.LIVE_TITLE_STATE] = 'attempted'
     strict.rows[path(cid)] = deepcopy(row)
-    strict.rows[(ACCOUNT_DELETION_COLLECTION, UID)] = {'wipe_status': wipe_status}
     token = store.leases.acquire(UID, 'builder', firestore_client=strict)
+    strict.rows[(ACCOUNT_DELETION_COLLECTION, UID)] = {'wipe_status': wipe_status}
 
     written = store.write_live_title_preview(UID, token, cid, 1, title=title, firestore_client=strict)
     actual = strict.rows[path(cid)]
